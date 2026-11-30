@@ -124,7 +124,7 @@ certs)
     cp "$WATCH/ClusterConfiguration.before.yaml" "$dir/"
     # kubeadm would take the node's name and address from the hostname and the
     # default route; they are the ones the node has in the cluster.
-    { printf 'apiVersion: %s\nkind: InitConfiguration\nlocalAPIEndpoint: {advertiseAddress: "%s", bindPort: %s}\nnodeRegistration: {name: %s, criSocket: "unix://%s"}\n---\n' \
+    { printf 'apiVersion: %s\nkind: InitConfiguration\nlocalAPIEndpoint: {advertiseAddress: "%s", bindPort: %s}\nnodeRegistration: {name: "%s", criSocket: "unix://%s"}\n---\n' \
         "$(sed -n 's/^apiVersion: //p' "$WATCH/ClusterConfiguration")" "${endpoint%:*}" "${endpoint##*:}" "$node" "$SOCKET"; cat "$WATCH/ClusterConfiguration"; } > "$dir/kubeadm.yaml"
     # Only the certificates are taken out of the archive on the way back: the
     # kubelet makes every static pod anew whose manifest is written again.

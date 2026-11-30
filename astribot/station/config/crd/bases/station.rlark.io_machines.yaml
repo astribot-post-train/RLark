@@ -72,7 +72,8 @@ spec:
                   hostKeyFingerprint:
                     description: |-
                       HostKeyFingerprint is the scanned key of a machine no class recognises,
-                      as the administrator admitted it: RLark logs in to no other.
+                      as the administrator admitted it: RLark logs in to no other, except the
+                      one it gave the machine itself when it joined (rotateHostKey).
                     maxLength: 50
                     type: string
                   labels:

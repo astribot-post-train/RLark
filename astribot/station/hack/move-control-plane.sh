@@ -46,7 +46,7 @@ spec:
   ttlSecondsAfterFinished: 86400
   template:
     spec:
-      nodeName: $node
+      nodeName: "$node"
       hostNetwork: true
       hostPID: true
       restartPolicy: Never

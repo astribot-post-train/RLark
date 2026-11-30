@@ -167,9 +167,9 @@ func MachineView(object *unstructured.Unstructured, joins map[string]*MachineJoi
 		}
 	}
 	// A request is acted on from when it is written until the join it starts succeeds or stops; station-controller
-	// may first read the Machine, and retries a fault that is not the Machine's. One it refused (the number is taken,
-	// the machine shows another key) waits for the administrator to admit the machine anew.
-	refused := view.Phase == "Discovered" && view.AdmitClusterID != "" && (view.Problem == "NumberTaken" || view.Problem == "HostKeyChanged")
+	// may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
+	// Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
+	refused := view.Phase == "Discovered" && view.AdmitClusterID != "" && view.Problem != "" && view.Problem != "HubUnreachable" && view.Problem != "InspectFailed"
 	view.Joining = !refused && view.Phase != "Joined" && view.AdmitClusterID != "" && (view.Join == nil || view.Join.Phase != "Succeeded" && view.Join.Phase != "Blocked" && view.Join.Phase != "Failed")
 	// Read means its entry device let RLark in and the computer behind it answered.
 	entryCandidate := view.Phase == "Discovered" && view.Problem == "" && view.NodeClass == "" && view.Source == "Discovery" && view.Address != "" && text("status", "entry", "hostKeyFingerprint") != "" && view.HostKeyAlgorithm != ""

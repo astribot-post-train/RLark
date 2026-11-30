@@ -296,6 +296,91 @@ func TestAMachineNoClassRecognisesJoinsUnderTheKeyItWasAdmittedWith(t *testing.T
 	}
 }
 
+func TestAMachineNoClassRecognisesThatRefusedThePasswordIsNotOfferedItAgain(t *testing.T) {
+	ctx := context.Background()
+	machine := discoveredMachine(1, true)
+	machine.Spec.NodeClass, machine.Spec.Admit.NodeClass, machine.Spec.Admit.HostKeyFingerprint = "", "s1u", factoryKey
+	r, c, inspections := machineFixture(t, machine)
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	inspections.refused[machine.Status.Entry.Address] = ErrSSHCredentialRejected
+	for range 3 {
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(machineInspectEvery)
+	}
+	stored := &stationv1alpha1.Machine{}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+	if inspections.calls != 1 || stored.Status.Problem != stationv1alpha1.MachineCredentialRejected {
+		t.Fatalf("logged in to %d times: %+v", inspections.calls, stored.Status)
+	}
+	// Admitted anew, it is tried again.
+	stored.Spec.Admit.RequestedAt = metav1.NewTime(now)
+	if err := c.Update(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil || inspections.calls != 2 {
+		t.Fatalf("admitted anew, logged in to %d times: %v", inspections.calls, err)
+	}
+}
+
+func TestRejoinOfAMachineNoClassRecognisesUsesTheKeyItWasAdmittedWith(t *testing.T) {
+	ctx := context.Background()
+	admitted, seen := "SHA256:"+strings.Repeat("s", 43), "SHA256:"+strings.Repeat("x", 43)
+	for _, test := range []struct{ own, want string }{{"", admitted}, {"SHA256:own", "SHA256:own"}} {
+		machine := discoveredMachine(8, true)
+		machine.Spec.NodeClass, machine.Spec.Admit.NodeClass, machine.Spec.Admit.HostKeyFingerprint = "", "s1u", admitted
+		machine.Spec.RejoinRequestID = "retry-001"
+		// A scan has seen another key at its hardware address since it joined.
+		machine.Status.Entry.HostKeyFingerprint = seen
+		machine.Status.Phase, machine.Status.ClusterID, machine.Status.NodeName, machine.Status.Serial = stationv1alpha1.MachineJoined, "robots", "s1u-07-x86", "1794925030610"
+		admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86", Annotations: map[string]string{EntryHostKeyAnnotation: test.own}}, Spec: stationv1alpha1.NodeAdmissionSpec{
+			ClusterID: "robots", Serial: machine.Status.Serial, NodeClass: "s1u", Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"},
+		}}
+		r, c, inspections := machineFixture(t, machine, admission)
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		stored, operation := &stationv1alpha1.Machine{}, &stationv1alpha1.NodeOperation{}
+		_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+		if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil || operation.Spec.SSH.Jump.HostKeyFingerprint != test.want || inspections.calls != 0 {
+			t.Fatalf("own key %q: the rejoin logs in by %+v: %v", test.own, operation.Spec, err)
+		}
+		// The machine shows the other key: the join stops. Admitted anew with that key, it rejoins by it.
+		operation.Status.Phase = "Blocked"
+		operation.Status.Conditions = []metav1.Condition{{Type: "Progressing", Status: metav1.ConditionFalse, Reason: stationv1alpha1.MachineHostKeyChanged, LastTransitionTime: metav1.Now()}}
+		if err := c.Status().Update(ctx, operation); err != nil {
+			t.Fatal(err)
+		}
+		if test.own != "" {
+			continue
+		}
+		stored.Status.Entry.HostKeyFingerprint = seen
+		if err := c.Status().Update(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+		if stored.Status.Problem != stationv1alpha1.MachineHostKeyChanged || stored.Status.Phase != stationv1alpha1.MachineAdmitted || stored.Status.Entry.HostKeyFingerprint != seen {
+			t.Fatalf("a rejoin stopped at another key: %+v", stored.Status)
+		}
+		stored.Spec.Admit.HostKeyFingerprint, stored.Spec.RejoinRequestID = seen, "retry-002"
+		if err := c.Update(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+		if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil || operation.Spec.SSH.Jump.HostKeyFingerprint != seen {
+			t.Fatalf("admitted anew, the rejoin logs in by %+v: %v", operation.Spec, err)
+		}
+	}
+}
+
 func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testing.T) {
 	ctx := context.Background()
 	machine := discoveredMachine(8, false)

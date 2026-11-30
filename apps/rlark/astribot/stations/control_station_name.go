@@ -17,7 +17,8 @@ import (
 const (
 	// StationLabel is the robot Station a node stands at (336; S01 for the first
 	// ones). The station-controller gives a robot its node's number, in three
-	// digits, when it admits the machine; its NodeAdmission holds it as one of the machine's own labels
+	// digits, when it admits the machine; its NodeAdmission holds it as one of
+	// the machine's own labels
 	// (station.rlark.io/machine-labels) and puts it on the RLark Node.
 	StationLabel          = "rlark.io/station"
 	AdmissionOwnLabels    = "station.rlark.io/machine-labels"

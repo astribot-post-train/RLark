@@ -84,7 +84,7 @@ spec:
   template:
     metadata: {labels: {app: rlark-kube-upgrade}}
     spec:
-      nodeName: $node
+      nodeName: "$node"
       hostNetwork: true
       hostPID: true
       restartPolicy: Never
@@ -95,7 +95,7 @@ spec:
         image: $IMAGE
         imagePullPolicy: IfNotPresent
         securityContext: {privileged: true}
-        env: [{name: PHASE, value: $phase}, {name: KUBE_VERSION, value: $VERSION}, {name: WATCHDOG_SECONDS, value: "$watchdog"}, {name: NODE_NAME, value: $node}]
+        env: [{name: PHASE, value: $phase}, {name: KUBE_VERSION, value: $VERSION}, {name: WATCHDOG_SECONDS, value: "$watchdog"}, {name: NODE_NAME, value: "$node"}]
 JOB
   local began=$(date +%s)
   until status=$(k -n "$NS" get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null) && [[ $status == 1/* || $status == */1 ]]; do

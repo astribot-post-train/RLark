@@ -38,7 +38,7 @@ spec:
   template:
     metadata: {labels: {app: rlark-node-volumes}}
     spec:
-      nodeName: $NODE
+      nodeName: "$NODE"
       hostNetwork: true
       hostPID: true
       restartPolicy: Never
@@ -50,7 +50,7 @@ spec:
         imagePullPolicy: IfNotPresent
         args: [volumes${ACTION:+, $ACTION}]
         securityContext: {privileged: true}
-        env: [$detach {name: NODE_NAME, value: $NODE}, {name: NODE_VOLUMES, value: "$VOLUMES"}]
+        env: [$detach {name: NODE_NAME, value: "$NODE"}, {name: NODE_VOLUMES, value: "$VOLUMES"}]
 JOB
 t0=$(date +%s)
 stamp "$NODE: ${ACTION:-move into $VOLUMES} (Job $NS/$name)"

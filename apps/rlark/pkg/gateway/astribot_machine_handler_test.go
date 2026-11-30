@@ -144,6 +144,8 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeClass", "metadata": map[string]interface{}{"name": "s1u"},
 		"spec": map[string]interface{}{"kind": "Robot", "model": "s1u", "discovery": map[string]interface{}{}},
 	}}
+	other := class.DeepCopy()
+	other.SetName("s1u-other")
 	unclassified := func(name string) *unstructured.Unstructured {
 		machine := handlerMachine(name, "Discovered", "", "")
 		unstructured.RemoveNestedField(machine.Object, "spec", "nodeClass")
@@ -153,7 +155,7 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		stationClusterGVR: "ClusterList", nodeAdmissionGVR: "NodeAdmissionList", machineGVR: "MachineList", nodeClassGVR: "NodeClassList", nodeOperationGVR: "NodeOperationList",
-	}, stationHandlerCluster("cluster-a", "agent-a"), class, unclassified("lab-11"), unclassified("lab-12"))
+	}, stationHandlerCluster("cluster-a", "agent-a"), class, other, unclassified("lab-11"), unclassified("lab-12"))
 	g := &Gateway{astribotState: astribotState{stationClient: client}}
 	machines := client.Resource(machineGVR).Namespace("station-system")
 	admit := func(body string) (int, []stations.MachineAdmissionResult) {
@@ -183,15 +185,21 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 			t.Fatalf("what was written on %s: %v", name, written)
 		}
 	}
-	// A refused request can be made again; one being acted on cannot.
-	refused, _ := machines.Get(t.Context(), "lab-11", metav1.GetOptions{})
-	_ = unstructured.SetNestedField(refused.Object, "NumberTaken", "status", "problem")
-	if _, err := machines.Update(t.Context(), refused, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
+	// A request that stands at a problem of the machine can be made again, under another class; one being acted on cannot.
+	for _, problem := range []string{"CredentialRejected", "NumberTaken", "HubUnreachable"} {
+		refused, _ := machines.Get(t.Context(), "lab-11", metav1.GetOptions{})
+		_ = unstructured.SetNestedField(refused.Object, problem, "status", "problem")
+		if _, err := machines.Update(t.Context(), refused, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		_, answers = admit(`{"cluster_id":"cluster-a","node_class":"s1u-other","machines":[{"name":"lab-11","number":337},{"name":"lab-12","number":338}]}`)
+		if answers[0].Admitted != (problem != "HubUnreachable") || answers[1].Admitted {
+			t.Fatalf("asked again at %s: %+v", problem, answers)
+		}
 	}
-	_, answers = admit(`{"cluster_id":"cluster-a","node_class":"s1u","machines":[{"name":"lab-11","number":337},{"name":"lab-12","number":338}]}`)
-	if !answers[0].Admitted || answers[1].Admitted {
-		t.Fatalf("asked again: %+v", answers)
+	stored, _ := machines.Get(t.Context(), "lab-11", metav1.GetOptions{})
+	if class, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "nodeClass"); class != "s1u-other" {
+		t.Fatalf("admitted again under %q", class)
 	}
 }
 

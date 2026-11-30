@@ -151,6 +151,10 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 			if answer.Error == "" && candidateKey == "" {
 				answer.Error = "the machine has no scanned host key"
 			}
+			// station-controller asks a robot's entry device for its ED25519 key only.
+			if answer.Error == "" && declaredClass == "" && view.HostKeyAlgorithm != "ssh-ed25519" {
+				answer.Error = "the machine's scanned host key is not ED25519; a robot's is"
+			}
 			if answer.Error == "" && declaredClass != "" && !slices.Contains(fingerprints, candidateKey) {
 				answer.Error = "the candidate host key is not declared by the selected Robot class"
 			}

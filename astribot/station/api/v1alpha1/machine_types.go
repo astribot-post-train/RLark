@@ -75,7 +75,8 @@ type MachineAdmit struct {
 	// +kubebuilder:validation:Maximum=999
 	Number *int32 `json:"number,omitempty"`
 	// HostKeyFingerprint is the scanned key of a machine no class recognises,
-	// as the administrator admitted it: RLark logs in to no other.
+	// as the administrator admitted it: RLark logs in to no other, except the
+	// one it gave the machine itself when it joined (rotateHostKey).
 	// +kubebuilder:validation:MaxLength=50
 	HostKeyFingerprint string `json:"hostKeyFingerprint,omitempty"`
 	// RequestedBy is the authenticated identity at the Gateway.

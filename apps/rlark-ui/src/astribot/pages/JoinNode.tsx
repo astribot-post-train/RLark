@@ -34,6 +34,7 @@ import {
   machineClassAccess,
   machineLabelChoices,
   machineNotTickable,
+  machineStateLabel,
   machineReach,
   machineUnseen,
   parseLabelLines,
@@ -436,7 +437,8 @@ function UnjoinedMachines({ zh, clusterID, clusterName, site, scanEnabled, ticke
           {visibleScanned.map((machine) => {
             const hasClassMatch = hasRegisteredRobotClass(machine, list?.classes ?? {});
             const reach = hasClassMatch ? machineReach(machine, zh) : undefined;
-            const why = hasClassMatch ? machineNotTickable(machine, zh) : "";
+            // A machine whose request stands at a problem can be ticked again: the problem is still said.
+            const why = machine.admissible && machine.problem ? machineStateLabel(machine, zh) : hasClassMatch ? machineNotTickable(machine, zh) : "";
             const inProgress = machine.joining && machine.admit_cluster_id === clusterID;
             const checked = selectable(machine) && ticked.includes(machine.name);
             return <article className={`join-machine-card${machine.admissible ? "" : " is-disabled"}${inProgress ? " is-joining" : ""}${checked ? " is-selected" : ""}`} key={machine.name}>

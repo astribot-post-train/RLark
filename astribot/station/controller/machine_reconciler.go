@@ -304,6 +304,21 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+class.Name+" declares no access or no discovery"
 		return reconcile.Result{}, nil
 	}
+	// The key its entry device was given when it joined, as its NodeAdmission records it.
+	ownKey := ""
+	if status.NodeName != "" {
+		namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
+		if err != nil {
+			return reconcile.Result{}, fmt.Errorf("resolve cluster %s: %w", status.ClusterID, err)
+		}
+		admission := &stationv1alpha1.NodeAdmission{}
+		if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.NodeName}, admission); err != nil && !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, fmt.Errorf("read NodeAdmission %s: %w", status.NodeName, err)
+		}
+		if !apierrors.IsNotFound(err) {
+			ownKey = admission.Annotations[EntryHostKeyAnnotation]
+		}
+	}
 	if requestID := machine.Spec.RejoinRequestID; requestID != "" && requestID != status.RejoinRequestID {
 		retryStoppedRejoin := false
 		if status.Phase == stationv1alpha1.MachineAdmitted && status.RejoinRequestID != "" && status.Operation != "" {
@@ -343,6 +358,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		}
 		digest := sha256.Sum256([]byte(status.NodeName + "\x00" + requestID))
 		operationID := "rejoin-" + hex.EncodeToString(digest[:8])
+		status.Entry.HostKeyFingerprint = entryLoginKey(machine, ownKey)
 		if err := r.startJoinRequest(ctx, machine, class, namespace, requestedBy, "rejoin-"+requestID, operationID); err != nil {
 			return reconcile.Result{}, err
 		}
@@ -359,28 +375,15 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 	// one again. A joined machine written with its class's factory key is
 	// looked at by that key: set up anew, it shows it.
 	factory := class.Spec.Discovery.HostKeyFingerprints
-	ownKey := ""
-	if status.NodeName != "" {
-		namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
-		if err != nil {
-			return reconcile.Result{}, fmt.Errorf("resolve cluster %s: %w", status.ClusterID, err)
-		}
-		admission := &stationv1alpha1.NodeAdmission{}
-		if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.NodeName}, admission); err != nil && !apierrors.IsNotFound(err) {
-			return reconcile.Result{}, fmt.Errorf("read NodeAdmission %s: %w", status.NodeName, err)
-		}
-		if !apierrors.IsNotFound(err) {
-			ownKey = admission.Annotations[EntryHostKeyAnnotation]
-		}
-	}
 	if ownKey != "" && ownKey != status.Entry.HostKeyFingerprint &&
 		(status.Phase == stationv1alpha1.MachineJoined && !slices.Contains(factory, status.Entry.HostKeyFingerprint) || status.Problem == stationv1alpha1.MachineHostKeyChanged) {
 		status.Entry.HostKeyFingerprint, status.InspectedAt = ownKey, nil
 	}
 	factoryKey := slices.Contains(factory, status.Entry.HostKeyFingerprint)
+	showsLoginKey := status.Entry.HostKeyFingerprint == entryLoginKey(machine, ownKey)
 	switch status.Phase {
 	case stationv1alpha1.MachineAdmitted:
-		return r.follow(ctx, machine, class)
+		return r.follow(ctx, machine, class, ownKey)
 	case stationv1alpha1.MachineJoined:
 		removed, err := r.nodeRemoved(ctx, status.ClusterID, status.NodeName)
 		if err != nil {
@@ -391,17 +394,23 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 			status.Phase, status.ClusterID, status.NodeName, status.Operation, status.InspectedAt = stationv1alpha1.MachineDiscovered, "", "", "", nil
 			break
 		}
-		if !factoryKey {
+		if !factoryKey || !showsLoginKey {
 			return reconcile.Result{}, nil
 		}
 		// A joined machine that shows the factory's key again was set up anew.
 		status.InspectedAt = nil
 	}
 
-	if admit := machine.Spec.Admit; admit != nil && admit.HostKeyFingerprint != "" &&
-		status.Entry.HostKeyFingerprint != admit.HostKeyFingerprint && status.Entry.HostKeyFingerprint != ownKey {
+	if !showsLoginKey {
 		status.Phase, status.InspectedAt = stationv1alpha1.MachineDiscovered, nil
 		status.Problem, status.Message = stationv1alpha1.MachineHostKeyChanged, "the machine no longer shows the key it was admitted with; admit it again if it is the same machine"
+		return reconcile.Result{}, nil
+	}
+
+	// A machine no class recognises that refused a password of the class may be a stranger: it is not offered it again
+	// until an administrator admits it anew.
+	if admit := machine.Spec.Admit; admit != nil && admit.HostKeyFingerprint != "" && status.InspectedAt != nil && !status.InspectedAt.Before(&admit.RequestedAt) &&
+		(status.Problem == stationv1alpha1.MachineCredentialRejected || status.Problem == stationv1alpha1.MachineNodeCredentialRejected) {
 		return reconcile.Result{}, nil
 	}
 
@@ -449,6 +458,18 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 	}
 	return r.admit(ctx, machine, class)
+}
+
+// entryLoginKey is the key RLark logs in to a machine's entry device by: the
+// one it was seen with, unless no class recognises it. Such a machine is
+// logged in to only by the key it was admitted with or was given when it
+// joined, whatever a scan has seen at its hardware address since.
+func entryLoginKey(machine *stationv1alpha1.Machine, ownKey string) string {
+	seen, admit := machine.Status.Entry.HostKeyFingerprint, machine.Spec.Admit
+	if admit == nil || admit.HostKeyFingerprint == "" || seen == admit.HostKeyFingerprint || seen == ownKey {
+		return seen
+	}
+	return cmp.Or(ownKey, admit.HostKeyFingerprint)
 }
 
 // settle places a machine that has just been inspected among the others:
@@ -648,7 +669,7 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 }
 
 // follow says on the Machine how its join goes.
-func (r *MachineReconciler) follow(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) (reconcile.Result, error) {
+func (r *MachineReconciler) follow(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, ownKey string) (reconcile.Result, error) {
 	status := &machine.Status
 	namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
 	if err != nil {
@@ -678,6 +699,7 @@ func (r *MachineReconciler) follow(ctx context.Context, machine *stationv1alpha1
 			if err := r.Client.Delete(ctx, operation); err != nil && !apierrors.IsNotFound(err) {
 				return reconcile.Result{}, fmt.Errorf("remove the stopped NodeOperation %s: %w", operation.Name, err)
 			}
+			status.Entry.HostKeyFingerprint = entryLoginKey(machine, ownKey)
 			return reconcile.Result{}, r.startJoin(ctx, machine, class, namespace, machine.Spec.Admit.RequestedBy)
 		}
 		status.Problem, status.Message = stationv1alpha1.MachineJoinBlocked, "the join stopped"
