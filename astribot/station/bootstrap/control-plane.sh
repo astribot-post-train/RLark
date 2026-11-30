@@ -519,7 +519,7 @@ KUBEADM
     install -d $K && tar -xpf "$FROM_SNAPSHOT/pki.tar" -C $K
     rm -rf /var/lib/etcd
     "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io run --rm --mount "type=bind,src=/var/lib,dst=/var/lib,options=rbind:rw" --mount "type=bind,src=$FROM_SNAPSHOT,dst=/from,options=rbind:ro" \
-      "$(kubeadm config images list --kubernetes-version "$VERSION" 2>/dev/null | grep '/etcd:')" rlark-etcd-restore etcdctl snapshot restore "/from/$(basename "$snapshot")" --data-dir /var/lib/etcd \
+      "$(kubeadm config images list --kubernetes-version "$VERSION" 2>/dev/null | grep '/etcd:')" rlark-etcd-restore etcdutl snapshot restore "/from/$(basename "$snapshot")" --data-dir /var/lib/etcd \
       --bump-revision 1000000000 --mark-compacted \
       --name "$NODE_NAME" --initial-cluster "$NODE_NAME=https://$ADDRESS:2380" --initial-advertise-peer-urls "https://$ADDRESS:2380" > "$S/etcd-restore.log" 2>&1 ||
       { tail -20 "$S/etcd-restore.log" >&2; fail "etcd restore from $snapshot"; }
