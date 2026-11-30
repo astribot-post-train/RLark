@@ -17,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm"
 	rlarkadmtypes "github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -146,8 +147,11 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	if err != nil {
 		return "", fmt.Errorf("install the cluster agent: %w", err)
 	}
-	// The agent reports in; its nodes are online once their node agents run, which are the Cluster's declaration.
-	if err := r.g.waitCluster(ctx, p.Name, 5*time.Minute, rlarkv1alpha1.ClusterOnline, rlarkv1alpha1.ClusterDowngraded); err != nil {
+	// The agent reports in; its nodes, and so the Cluster, are online once their node agents run, which are the
+	// Cluster's declaration.
+	if err := r.g.waitCluster(ctx, p.Name, 5*time.Minute, "its agent connected", func(status rlarkv1alpha1.ClusterStatus) bool {
+		return meta.IsStatusConditionTrue(status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected)
+	}); err != nil {
 		return "the agent is installed", err
 	}
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -173,7 +177,9 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	if err != nil {
 		return "the agent reports in", err
 	}
-	if err := r.g.waitCluster(ctx, p.Name, 5*time.Minute, rlarkv1alpha1.ClusterOnline); err != nil {
+	if err := r.g.waitCluster(ctx, p.Name, 5*time.Minute, "Online", func(status rlarkv1alpha1.ClusterStatus) bool {
+		return status.Phase == rlarkv1alpha1.ClusterOnline
+	}); err != nil {
 		return "the agent reports in; node agents " + nodeAgents, err
 	}
 	readback := fmt.Sprintf("Cluster %s Online (agent %s…); node agents %s", p.Name, provisioning.ShortDigest(strings.TrimPrefix(rel.Images["cluster-agent"][strings.LastIndex(rel.Images["cluster-agent"], "@")+1:], "sha256:")), nodeAgents)
@@ -189,8 +195,8 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	return readback + "; the release's credential stored (" + release.CredentialNamespace + "/" + release.CredentialName(p.Name) + ")", nil
 }
 
-// waitCluster waits until the Cluster is in one of phases.
-func (g *Service) waitCluster(ctx context.Context, name string, within time.Duration, phases ...rlarkv1alpha1.ClusterPhase) error {
+// waitCluster waits until the Cluster's status is what reached tells, which what names.
+func (g *Service) waitCluster(ctx context.Context, name string, within time.Duration, what string, reached func(rlarkv1alpha1.ClusterStatus) bool) error {
 	phase := "absent"
 	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
 		cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, name, metav1.GetOptions{})
@@ -200,11 +206,12 @@ func (g *Service) waitCluster(ctx context.Context, name string, within time.Dura
 		if err != nil {
 			return err
 		}
-		if phase = string(cluster.Status.Phase); slices.Contains(phases, cluster.Status.Phase) {
+		phase = string(cluster.Status.Phase)
+		if reached(cluster.Status) {
 			return nil
 		}
 	}
-	return fmt.Errorf("cluster %s is %s after %s", name, phase, within)
+	return fmt.Errorf("cluster %s is %s after %s, not %s", name, phase, within, what)
 }
 
 // station registers the cluster with the site's Station: what the cluster runs for it, and how the management
