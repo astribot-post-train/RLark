@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 1 | `precheck` | SSH 登录并记下主机指纹；系统、内核、`modprobe wireguard`、GPU、`/var/lib` 剩余、内网地址；节点名 = 主机名小写，不能重名 | 不满足的项写清楚并停下 |
 | 2 | `bundle` | 从 Station API 取安装包流进 `/var/lib/rlark/bootstrap`；装 station-gateway；机器上生成 WireGuard 私钥 | 包的 sha256 一致 |
-| 3 | `declare` | 写 SiteNetwork：名字 `cp.<集群>.rlark.internal`、新场站、这台枢纽（地址池里挑隧道地址，公网端点 `:51820`）；从 10.200.0.0/16 起挑不冲突的 Pod / Service 网段 | `status.declared` 里有这台 |
+| 3 | `declare` | 写 SiteNetwork：名字 `cp.<集群>.rlark.internal`、新场站、这台枢纽（地址池里挑隧道地址，公网端点 `:51820`；端点是内网地址时只声明成 `Site`，并和同网段已有枢纽的场站互相 `reaches`）；从 10.200.0.0/16 起挑不冲突的 Pod / Service 网段 | `status.declared` 里有这台 |
 | 4 | `control-plane` | `station-bootstrap control-plane`；空闲盘 ≥300G 时加节点卷 `site-cache` | 节点 Ready；Gateway 经隧道连上 `<隧道地址>:6443` |
 | 5 | `agent` | 签 agent 证书和拉取凭据，装集群 agent，声明节点 agent，给发布建凭据 | Cluster Online |
 | 6 | `station` | Station 成员登记（`apps/rlark/astribot/stationmember`） | station-agent-host 就绪，节点 Enrolled |

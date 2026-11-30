@@ -259,6 +259,42 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	}
 }
 
+// A private endpoint is dialled only on its own network: other sites there reach it and are reached, a cloud's hubs
+// never dial it.
+func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
+	fixture := provisionTestNetwork(map[string]interface{}{"clusterID": "rlark-dev-gpu", "nodeName": "dev-1", "config": "{}"})
+	fixture.SetUID("network-uid")
+	nodes, _, _ := unstructured.NestedSlice(fixture.Object, "spec", "nodes")
+	nodes[0].(map[string]interface{})["clusterID"] = "rlark-local-dev-gpu"
+	nodes[0].(map[string]interface{})["endpoints"] = []interface{}{map[string]interface{}{"address": "192.168.60.173:51820", "scope": "Site"}}
+	_ = unstructured.SetNestedSlice(fixture.Object, nodes, "spec", "nodes")
+	g := provisionGateway(t, fixture)
+	p := &rlarkv1alpha1.ClusterProvision{
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-dev-gpu", UID: "provision-uid"},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "dev", Machine: rlarkv1alpha1.ClusterProvisionMachine{Address: "192.168.60.171", Port: 22, User: "ops", TunnelEndpoint: "192.168.60.171:51820"}},
+		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{
+			NodeName: "dev-1", PrivateAddress: "192.168.60.171", PublicKey: "KEY", Routes: []string{"172.17.0.0/16", "192.168.60.0/24"},
+		}},
+	}
+	for range 2 {
+		if _, err := (&provisionRun{g: g}).declare(context.Background(), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	network, _ := g.provisionNetwork(context.Background())
+	hub := network.Entries("spec", "nodes")[1]
+	endpoints := hub["endpoints"].([]interface{})
+	if len(endpoints) != 1 || endpoints[0].(map[string]interface{})["scope"] != "Site" || hub["nodeAddress"] != nil {
+		t.Fatalf("hub = %v", hub)
+	}
+	for _, site := range network.Entries("spec", "sites") {
+		want := map[interface{}]string{"office": "dev", "dev": "office"}[site["name"]]
+		if reaches, _, _ := unstructured.NestedStringSlice(site, "reaches"); len(reaches) != 1 || reaches[0] != want {
+			t.Fatalf("site %v", site)
+		}
+	}
+}
+
 func TestDeclareRefusesASiteThatIsTaken(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork())
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-office-gpu"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "office"},

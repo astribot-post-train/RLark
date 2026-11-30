@@ -144,18 +144,78 @@ func ChooseSubnets(taken []netip.Prefix) (string, string, error) {
 
 // HubEntry is the SiteNetwork's declaration of a hub by its key: a machine that reaches Station API only through its
 // tunnel. It listens on its tunnel endpoint's port; other sites dial the endpoint, and the machines of its own site
-// its private address at that port (a cloud's machines behind one address do not reach each other at it).
+// its private address at that port (a cloud's machines behind one address do not reach each other at it). A private
+// endpoint is dialled from its own network alone: its site's, and the sites NeighborSites finds there.
 func HubEntry(cluster, node, tunnelAddress, privateAddress, publicKey, endpoint string) map[string]interface{} {
 	_, port, _ := net.SplitHostPort(endpoint)
 	listen, _ := strconv.ParseInt(port, 10, 32)
-	return map[string]interface{}{
+	entry := map[string]interface{}{
 		"clusterID": cluster, "nodeName": node, "role": "Hub", "address": tunnelAddress,
-		"nodeAddress": privateAddress, "publicKey": publicKey, "listenPort": listen,
-		"endpoints": []interface{}{
-			map[string]interface{}{"address": endpoint, "scope": "Public"},
-			map[string]interface{}{"address": net.JoinHostPort(privateAddress, port), "scope": "Site"},
-		},
+		"publicKey": publicKey, "listenPort": listen,
 	}
+	if PrivateEndpoint(endpoint) {
+		entry["endpoints"] = []interface{}{map[string]interface{}{"address": endpoint, "scope": "Site"}}
+		return entry
+	}
+	entry["nodeAddress"] = privateAddress
+	entry["endpoints"] = []interface{}{
+		map[string]interface{}{"address": endpoint, "scope": "Public"},
+		map[string]interface{}{"address": net.JoinHostPort(privateAddress, port), "scope": "Site"},
+	}
+	return entry
+}
+
+// PrivateEndpoint reports whether only the endpoint's own network dials it.
+func PrivateEndpoint(endpoint string) bool {
+	parsed, err := netip.ParseAddrPort(endpoint)
+	return err == nil && parsed.Addr().IsPrivate()
+}
+
+// NeighborSites names the sites with a hub whose Site-scoped endpoint is in subnet: their machines and those of a
+// hub with a private endpoint there dial each other directly.
+func (n Network) NeighborSites(subnet netip.Prefix) []string {
+	var sites []string
+	for _, entry := range n.Entries("spec", "nodes") {
+		endpoints, _, _ := unstructured.NestedSlice(entry, "endpoints")
+		for _, raw := range endpoints {
+			endpoint, _ := raw.(map[string]interface{})
+			text, _ := endpoint["address"].(string)
+			address, err := netip.ParseAddrPort(text)
+			if err != nil || endpoint["scope"] != "Site" || !subnet.Contains(address.Addr()) {
+				continue
+			}
+			cluster, _ := entry["clusterID"].(string)
+			if site := n.SiteOf(cluster); site != "" && !slices.Contains(sites, site) {
+				sites = append(sites, site)
+			}
+		}
+	}
+	return sites
+}
+
+// OwnSubnet is the narrowest of routes that holds address.
+func OwnSubnet(address string, routes []string) netip.Prefix {
+	var own netip.Prefix
+	parsed, err := netip.ParseAddr(address)
+	for _, route := range routes {
+		if prefix, e := netip.ParsePrefix(route); err == nil && e == nil && prefix.Contains(parsed) && prefix.Bits() > own.Bits() {
+			own = prefix
+		}
+	}
+	return own
+}
+
+// WithReach is sites with the two reaching each other's Site-scoped endpoints.
+func WithReach(sites []interface{}, a, b string) []interface{} {
+	for _, raw := range sites {
+		entry, _ := raw.(map[string]interface{})
+		to := map[interface{}]string{a: b, b: a}[entry["name"]]
+		reaches, _ := entry["reaches"].([]interface{})
+		if to != "" && !slices.Contains(reaches, interface{}(to)) {
+			entry["reaches"] = append(reaches, to)
+		}
+	}
+	return sites
 }
 
 // ValidTunnelEndpoint is an IPv4 ip:port with a port, as a SiteNetwork endpoint is.

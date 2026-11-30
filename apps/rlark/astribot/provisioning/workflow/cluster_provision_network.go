@@ -265,6 +265,13 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 				"names": []interface{}{map[string]interface{}{"name": registryHost, "address": origin}},
 			})
 		}
+		if provisioning.PrivateEndpoint(p.Spec.Machine.TunnelEndpoint) {
+			for _, neighbor := range network.NeighborSites(provisioning.OwnSubnet(facts.PrivateAddress, facts.Routes)) {
+				if neighbor != p.Spec.Site {
+					sites = provisioning.WithReach(sites, p.Spec.Site, neighbor)
+				}
+			}
+		}
 		nodes, _, _ := unstructured.NestedSlice(object.Object, "spec", "nodes")
 		nodes = provisioning.WithHub(nodes, provisioning.HubEntry(p.Name, facts.NodeName, facts.TunnelAddress, facts.PrivateAddress, facts.PublicKey, p.Spec.Machine.TunnelEndpoint))
 		for path, value := range map[string][]interface{}{"names": names, "sites": sites, "nodes": nodes} {

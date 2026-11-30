@@ -202,18 +202,22 @@ func Run(client *ssh.Client, command string, stdin io.Reader) (string, error) {
 	return string(output), err
 }
 
+// sudoMark is the line between the password and what the command reads.
+const sudoMark = "--rlark-stdin--"
+
 // Sudo is the prefix that runs a command as root for user: sudo reads the
-// password from its standard input (SudoInput). root needs none.
+// password from its standard input (SudoInput). A sudo that asks for none
+// leaves the password there, so the command starts past the mark. root needs none.
 func Sudo(user string) string {
 	if user == "root" {
 		return ""
 	}
-	return "sudo -S -p '' "
+	return "sudo -S -p '' sh -c 'while IFS= read -r line; do [ \"$line\" = " + sudoMark + " ] && break; done; exec \"$@\"' sh "
 }
 
 // SudoInput is what sudo reads the password from; the caller clears it.
 func SudoInput(password []byte) []byte {
-	return append(append([]byte{}, password...), '\n')
+	return append(append([]byte{}, password...), "\n"+sudoMark+"\n"...)
 }
 
 // SudoStdin is the standard input of a command run with Sudo: input
