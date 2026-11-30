@@ -159,7 +159,7 @@ own_runtime() {
   SOCKET=/run/containerd-fleet/containerd.sock
   [ ! -S $SOCKET ] || ! systemctl is-enabled containerd-fleet >/dev/null 2>&1 || return 0
   install -d /etc/containerd-fleet
-  /opt/rlark/bin/containerd config default | sed -e 's#/var/lib/containerd#/var/lib/containerd-fleet#g' -e 's#/run/containerd#/run/containerd-fleet#g' \
+  /opt/rlark/bin/containerd config default | sed -e 's#/var/lib/containerd#/var/lib/containerd-fleet#g' -e 's#/run/containerd#/run/containerd-fleet#g' -e 's#/etc/containerd/conf.d#/etc/containerd-fleet/conf.d#' \
     -e 's#SystemdCgroup = false#SystemdCgroup = true#' -e "s#registry.k8s.io/pause:[0-9.]*#$(cat "$B"/images/pause.ref)#" \
     -e "s#^\\( *config_path = \\).*#\\1'/etc/containerd-fleet/certs.d'#" \
     > /etc/containerd-fleet/config.toml

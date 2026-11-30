@@ -1,7 +1,7 @@
 name: nvidia-gpu
 displayName: NVIDIA GPU
 category: device-plugin
-version: v0.1.1
+version: v0.1.2
 description: |
   让带 NVIDIA 卡的节点能跑 GPU 工作负载，节点只需自带驱动：按节点标签（nodeSelector）自动下发到每台 GPU 节点，不在节点上手工装任何东西。
   运行时：NVIDIA Container Toolkit 装到宿主 /usr/local/nvidia/toolkit，并写进节点 kubelet 所用运行时（containerd、containerd-fleet 等，按 /var/lib/kubelet 的配置找）的配置，nvidia 设为默认运行时；配置变了才重启一次该运行时（已在跑的容器不受影响，原文件带时间备份在旁边），没变不重启。驱动用宿主机自带的（驱动根 /）。

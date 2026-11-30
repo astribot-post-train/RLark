@@ -40,6 +40,8 @@ spec:
               config=/host/etc/$runtime/config.toml
               stamp=$(date -u +%Y%m%dT%H%M%SZ)
               cp -p "$config" "$config.nvidia-gpu.$stamp"
+              # containerd's default config imports the host's own containerd's drop-ins, which override this one's.
+              sed -i "s#/etc/containerd/conf.d#/etc/$runtime/conf.d#" "$config"
               # The toolkit into the host's /usr/local/nvidia (mounted at the same path, so the runtime's
               # configuration names host paths), nvidia the runtime's default; the host's own driver. A container
               # gets the GPUs the device plugin gave it and no other: an image's NVIDIA_VISIBLE_DEVICES (all, in
