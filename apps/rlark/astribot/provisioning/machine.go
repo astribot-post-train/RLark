@@ -52,7 +52,7 @@ dev=$(ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev")
 ip -4 route show | awk '$1 != "default" {print "route=" $1}'
 ip -4 -o addr show | awk '{print "route=" $4}'
 echo "bundle=$(cat ` + BootstrapDir + `/bundle.sha256 2>/dev/null)"
-[ -s /var/lib/station/wg/private.key ] && [ -x /opt/rlark/bin/station-gateway ] && echo "publickey=$(/opt/rlark/bin/station-gateway --public-key)"
+if [ -s /var/lib/station/wg/private.key ] && [ -x /opt/rlark/bin/station-gateway ]; then echo "publickey=$(/opt/rlark/bin/station-gateway --public-key)"; fi
 `
 
 // ReadMachine reads what a machine that becomes a node of a site needs, and refuses one that lacks it: systemd, tar,

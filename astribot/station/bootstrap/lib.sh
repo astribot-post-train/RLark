@@ -142,6 +142,15 @@ kernel() {
     done
   } > /etc/sysctl.d/90-rlark.conf
   sysctl -q -p /etc/sysctl.d/90-rlark.conf
+  # A distribution whose policy for fusermount3 names the directories it may mount in (Ubuntu 25.04 and later): the
+  # kubelet's, where the pods' storage volumes (csi-driver-rclone) are FUSE mounts, is not one of them.
+  if [ -e /etc/apparmor.d/fusermount3 ] && ! grep -q /var/lib/kubelet /etc/apparmor.d/local/fusermount3 2>/dev/null; then
+    cat >> /etc/apparmor.d/local/fusermount3 <<'POLICY'
+mount fstype=@{fuse_types} options=(nosuid,nodev) options in (ro,rw,noatime,dirsync,nodiratime,noexec,sync) -> /var/lib/kubelet/**/,
+umount /var/lib/kubelet/**/,
+POLICY
+    apparmor_parser -r /etc/apparmor.d/fusermount3 || fail "apparmor_parser refused /etc/apparmor.d/fusermount3"
+  fi
 }
 
 # own_runtime: a containerd of its own for the kubelet, the one the bundle
