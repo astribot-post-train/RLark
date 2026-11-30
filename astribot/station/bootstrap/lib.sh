@@ -142,6 +142,13 @@ kernel() {
     done
   } > /etc/sysctl.d/90-rlark.conf
   sysctl -q -p /etc/sysctl.d/90-rlark.conf
+  # A distribution that restricts unconfined programs (Ubuntu 24.04 and later) names its own runc as excepted. Without
+  # the same for the bundle's, a container's label is another than its profile's own, and the programs in it
+  # may not signal one another.
+  if [ -e /etc/apparmor.d/runc ]; then
+    sed 's#^profile runc [^ ]*runc #profile rlark-runc /opt/rlark/bin/runc #' /etc/apparmor.d/runc > /etc/apparmor.d/rlark-runc
+    apparmor_parser -r /etc/apparmor.d/rlark-runc || fail "apparmor_parser refused /etc/apparmor.d/rlark-runc"
+  fi
 }
 
 # own_runtime: a containerd of its own for the kubelet, the one the bundle
