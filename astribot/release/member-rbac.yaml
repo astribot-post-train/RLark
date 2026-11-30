@@ -1,6 +1,6 @@
 # What the release command may do in a member cluster, as the ServiceAccount rlark-system/rlark-release whose
 # credential is the cluster's in the management plane (rlark-release-member-credentials/release-<cluster>,
-# release.IssueMemberCredential): the cluster agent's and Station's Deployments and DaemonSets it changes, the Pods and
+# release.IssueMemberCredential): the cluster agent's Deployment and Station's DaemonSets it changes, the Pods and
 # Nodes it reads them back by, the namespaces it retires, and the member definitions of a release's tree (crds-rbac), which it can write only
 # holding what they grant (escalate, bind). Every release writes this file again into every member cluster, so a
 # release that needs more states it here.
@@ -115,16 +115,13 @@ subjects:
   name: rlark-release
   namespace: rlark-system
 ---
-# Station's DaemonSets, and Station API and its controller where the cluster runs them (station-system).
+# Station's DaemonSets (station-system).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: rlark-release
   namespace: station-system
 rules:
-- apiGroups: ["apps"]
-  resources: ["deployments"]
-  verbs: ["get", "list", "update"]
 - apiGroups: ["apps"]
   resources: ["daemonsets"]
   verbs: ["get", "list", "update"]

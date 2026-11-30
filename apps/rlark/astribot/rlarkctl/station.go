@@ -14,8 +14,8 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 )
 
-// stationCommand registers a cluster the Gateway did not make with the site's Station: the cluster Station itself
-// runs in, which is there before Station is. A cluster made by "new cluster" is registered by the Gateway, with the
+// stationCommand registers a cluster the Gateway did not make with the site's Station: one whose control plane the
+// installer made by itself. A cluster made by "new cluster" is registered by the Gateway, with the
 // same code (stationmember).
 func stationCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "station", Short: "A member cluster of the site's Station."}

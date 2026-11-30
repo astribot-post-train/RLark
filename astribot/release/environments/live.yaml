@@ -1,37 +1,39 @@
-# The live site: its management machine (the office's, 10.11.14.128) runs the command, as root, and builds its releases
+# The live site: its management machine (the 5090 of the data collection site, 192.168.60.173) runs the command, as root, and builds its releases
 # (astribot/release). The paths are the management machine's. The clusters are the management plane's, each reached by the release's
 # credential for it there (rlark-release-member-credentials/release-<cluster>).
 name: live
 release: ../releases/ci-1f76a58-b7a3965.yaml
 management:
-  # The command's own identity in kcp (rlarkadm identity issue --output-dir /home/cailiang/.local/share/rlark-runtime/identity).
-  kubeconfig: /home/cailiang/.local/share/rlark-runtime/identity/rlark-release/kubeconfig
+  # The command's own identity in kcp (rlarkadm identity issue --station --output-dir /home/server/rl/management/runtime/identity).
+  kubeconfig: /home/server/rl/management/runtime/identity/rlark-release/kubeconfig
 # The Addon catalog directory the Gateway is given (its RLARK_ADDON_CATALOG_DIR, the compose file's ADDONS): the
 # command publishes an Addon's Package from it as the Gateway does.
-addonCatalog: /var/lib/rlark/addons
+addonCatalog: /home/server/rl/management/addons
 controlPlane:
   project: rlark
-  compose: /var/lib/rlark/rlark.compose.yaml
-  env: /var/lib/rlark/control-plane.env
-  # The site's values of the compose file (astribot/release/control-plane/rlark.compose.yaml) besides station.bootstrapURL and
-  # addonCatalog: where the components' identities, certificates and database configuration are, the Gateway's way to
+  compose: /home/server/rl/management/rlark.compose.yaml
+  env: /home/server/rl/management/control-plane.env
+  # The site's values of the compose file (astribot/release/control-plane/rlark.compose.yaml) besides station's,
+  # the installer and addonCatalog: where the components' identities, certificates and database configuration are, the Gateway's way to
   # Station API, and how long a console login lasts. A release writes the file and these values.
   variables:
-    R: /home/cailiang/.local/share/rlark-runtime
+    R: /home/server/rl/management/runtime
     STATION_API_ADDRESS: https://10.254.240.1:18443
     GATEWAY_TOKEN_TTL: 168h
-  # The control plane's machine pulls from a registry of its own: a release's image there by the same digest.
+  # The control plane's machine pulls from a registry of its own: a release's image there by the same digest. It does
+  # not depend on a member cluster, as the site's registry does.
   images:
     registry.rlark.internal:5443/rlark/agent: localhost:5555/rlark
     registry.rlark.internal:5443/rlark/rlark-ui: localhost:5555/rlark-ui
+    registry.rlark.internal:5443/rlark/station-controller: localhost:5555/station-controller
 station:
-  cluster: rlark-local-dev-gpu
-  # The account Station's Deployments pull with: what RLark delivers into station-system under the image registry
-  # credential's id (in all three clusters since 11-16 14:5x).
+  # The account Station's DaemonSets pull with: what RLark delivers into station-system under the image registry
+  # credential's id.
   pullSecret: ir-8be41d25ef634987
-  # Where both Station Deployments read the installer, and Station API as a machine that joins reaches it.
-  bootstrapDir: /var/lib/rlark/station-bootstrap
-  bootstrapURL: https://10.11.14.128:18443
+  # Where Station API and its controller read the installer and Station API's CA (ca.crt), and Station API as a machine
+  # that joins reaches it before it has a tunnel.
+  bootstrapDir: /home/server/rl/management/station-bootstrap
+  bootstrapURL: https://192.168.60.173:18443
 # The installer Station API serves: the release's installer-live, which a release's build makes of the release's tree
 # (astribot/release/run.sh, Dockerfile.installer) over this base, with the site registry's CA, the first trust a machine it
 # installs has. The base gives Kubernetes v1.36.6, containerd, the CNI and the image archives (install-v1.36.6-ff8958a,
@@ -42,8 +44,8 @@ installer:
 # The registries, as the management machine reaches them. source: the cloud's, which releases are kept in (their
 # images and installer, copied there by digest when they are built: rlarkctl release copy), through the tunnel,
 # trusted by the site's CA, with the account the management plane holds for it (ir-667c8af90d294c2b), which the
-# release's identity reads there. site: the office's own, on cailiang's disk (site-registry's local entry, HTTP, no
-# account), which releases are built into and the office's and the robots' clusters pull from: a run copies what of
+# release's identity reads there. site: the site's own, on the management machine's disk (site-registry's local entry,
+# HTTP, no account), which releases are built into and the robots' cluster pulls from: a run copies what of
 # the release it lacks into it first (stage images).
 registry:
   name: registry.rlark.internal:5443
@@ -51,16 +53,30 @@ registry:
   site: {address: "http://127.0.0.1:5443"}
 # The Addons the site itself has a release install and keep, with the site's values (cluster -> Addon -> values).
 addons:
-  rlark-local-dev-gpu:
+  rlark-robot-s1u-01:
+    # The site's registry, on the management machine. A run copies the release's images into it (stage images) before
+    # it writes Addons, so it is first installed through the Gateway, with these values. Its images are the installer's
+    # (astribot/release/pinned.yaml site-registry and site-registry-relay): the node has them before it can pull.
+    site-registry:
+      role: registry
+      storage: filesystem
+      dataDir: /var/lib/rlark/site-registry
+      volumeSize: 200G
+      listen: 192.168.60.173:5443
+      localListen: 127.0.0.1:5443
+      nodeSelector: kubernetes.io/hostname=server008
+      secret: site-registry
+      image: registry.rlark.internal:5443/rlark/registry@sha256:e681a91fae320795d41e98897eff8f61c01359cfc1dde1ddd716d7d0be22b18e
+      relayImage: registry.rlark.internal:5443/rlark/agent@sha256:073476a2f62ac55df00d76d8bb8fd4dc10df6ef1229b905f2a65dbacd079b71f
     # The robots' episode relay, on the management machine until the site's cache workstation has joined: the robots
     # reach it at the hub's tunnel address (10.254.240.1:8030, the first data hop of Fleet's Runs). Its volume is 60 GB
     # of the machine's disk, of which the relay keeps 20 GB free (Fleet's configs/workers/site_relay.yaml).
     fleet-episode-relay:
       # The relay runs the verified dd5e62b build independently of the robot device image.
       image: registry.rlark.internal:5443/fleet/robot@sha256:9f948f819969b4a09b7593260f4a94f896a88e1b1391641c145940543488cbc7
-      nodeSelector: kubernetes.io/hostname=cailiang
+      nodeSelector: kubernetes.io/hostname=server008
       volumeSize: 60G
       imagePullSecret: ir-8be41d25ef634987
 # The records of runs. The release's Addons follow it in every cluster that has them installed; the robots' values
 # other than the release's (powerOff, reboot, ...) stay as the site set them.
-state: /var/lib/rlark/release/runs
+state: /home/server/rl/management/release/runs

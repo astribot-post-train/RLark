@@ -1,6 +1,6 @@
 # 构建和上线
 
-发布在办公室管理机（10.11.14.128，ssh 别名 `cailiang_rlark`，用 sudo）上构建和上线，不经 CI。
+发布在管理机（数采场的 5090，192.168.60.173，ssh 别名 `5090`，用 sudo）上构建和上线，不经 CI。
 
 ## 文件
 
@@ -9,12 +9,12 @@
 | `astribot/release/build.sh` | 在工作站执行：把提交的树（`git archive`）送到管理机 `/var/lib/rlark/release/builds/<名字>/`，由树里的 `run.sh` 构建；构建完把发布文件拷回 `releases/` |
 | `astribot/release/run.sh` | 在管理机上构建（见下） |
 | `astribot/release/images` | 要构建的镜像：仓库、Dockerfile、它是发布里的哪些组件、BuildKit 参数 |
-| `astribot/release/mirror` | 构建要用的公网底座镜像，按摘要拷进办公室仓库的 `mirror/…` |
+| `astribot/release/mirror` | 构建要用的公网底座镜像，按摘要拷进站点仓库的 `mirror/…` |
 | `astribot/release/pinned.yaml` | 不由本树构建的镜像（按摘要）和各集群都一样的 Addon 取值；`installer` 列出打进安装包的镜像 |
 | `astribot/release/releases/<名字>.yaml` | 一个发布：`source`（RLark 和 Fleet 的提交）、`images`（组件 → 摘要）、`addons`（版本、取值、`after` 顺序） |
-| `astribot/release/environments/live.yaml` | 现网：用哪个发布、管理面身份、控制面 compose 的位置和取值、Station 所在集群、安装器底座、两个仓库、运行记录目录 |
+| `astribot/release/environments/live.yaml` | 现网：用哪个发布、管理面身份、控制面 compose 的位置和取值、Station 的安装包目录和入网地址、安装器底座、两个仓库、运行记录目录 |
 | `apps/rlark/astribot/release/stages.yaml` | 上线的阶段、顺序、检查 |
-| `astribot/release/control-plane/rlark.compose.yaml` | 控制面服务和默认关闭的 MediaMTX 单站 profile |
+| `astribot/release/control-plane/rlark.compose.yaml` | 控制面服务（含 Station API、station-controller）和默认关闭的 MediaMTX 单站 profile |
 | `astribot/release/member-rbac.yaml` | 每个成员集群里发布和只读账号的 RBAC |
 
 ## 整套构建
@@ -25,11 +25,11 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 ```
 
 `run.sh release` 依次：
-1. 缺的底座镜像拷进办公室仓库 `mirror/…`；
+1. 缺的底座镜像拷进站点仓库 `mirror/…`；
 2. 跑测试（`Dockerfile.test` 和 `s1u-robot` 的 test target），按 `images` 构建并推进 `127.0.0.1:5443`；
 3. 从 rlark-server 镜像里取出这次的 `rlarkctl`；
 4. 安装包和升级包（`installer-live`、`rlark/node-bootstrap`），底座是 `live.yaml` 的 `installer.base`；
-5. Fleet 的镜像（`fleet-robot`、`fleet-run-gpu`）从金山云仓库按摘要拷进办公室仓库；Fleet 提交和上一发布相同就沿用；
+5. Fleet 的镜像（`fleet-robot`、`fleet-run-gpu`）从金山云仓库按摘要拷进站点仓库；Fleet 提交和上一发布相同就沿用；
 6. `rlarkctl release candidate` 写发布文件；
 7. 这次构建的镜像按摘要拷进金山云仓库（`rlarkctl release copy --to source`）。
 
@@ -45,16 +45,16 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 
 改动只涉及一两个程序时，不跑整套构建。改动碰到 `astribot/station/bootstrap/` 或 `pinned.yaml` 的 `installer` 时不适用：`installer-live` 只有整套构建会重做，快速上线沿用上一个发布的安装包。
 
-前两步在工作站，其余在管理机上以 root（发布身份的 kubeconfig 在 `/home/cailiang/…` 下，见 `live.yaml`）：
+前两步在工作站，其余在管理机上以 root（发布身份的 kubeconfig 在 `/home/server/rl/management/runtime` 下，见 `live.yaml`）：
 
 1. 跑全量测试（[README](../README.md) 的命令）。
 2. 只构建改了源码的镜像，推进管理机的 `127.0.0.1:5443`，记下摘要。一个程序的改动可以把新编译的二进制叠在现网镜像上（`FROM <现网镜像>@sha256:…` 加一行 `COPY`）。注意 `rlark/agent` 一个镜像是六个组件（见 `images`），只给改了的组件换摘要。
 3. 树送到管理机并解开（发布文件的 `source.rlark` 必须是这个提交，`apply` 会核对）：
    ```bash
    W=/var/lib/rlark/release/builds/<名字>
-   ssh cailiang_rlark sudo mkdir -p $W/rlark
-   git archive <提交> | ssh cailiang_rlark sudo tee $W/rlark.tar >/dev/null
-   ssh cailiang_rlark sudo tar -C $W/rlark -xf $W/rlark.tar
+   ssh 5090 sudo mkdir -p $W/rlark
+   git archive <提交> | ssh 5090 sudo tee $W/rlark.tar >/dev/null
+   ssh 5090 sudo tar -C $W/rlark -xf $W/rlark.tar
    ```
 4. 按这个提交编译 `rlarkctl`（`cd apps/rlark && go build -o rlarkctl ./cmd/rlarkctl`），拷到 `$W/rlarkctl`。Addon 目录编在 `rlarkctl` 里，用旧的会发布旧的 Addon 版本或报某版本没发布过。
 5. 在管理机 `$W/rlark/astribot/release` 下，从上一个发布生成新的：
@@ -81,6 +81,19 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 
 - `s1u-robot` v1.7.5 使用新的不可变 Addon 包发布相机 RTSP 参数，默认关闭。现网站点的 `fleet-episode-relay` 保持经核对的现有镜像摘要，独立于机器人 `deviceImage`。
 
+## Station 的两个服务
+
+`station-api`、`station-controller` 是控制面 compose 里的两个宿主机网络容器，和 gateway 一样由发布换镜像和定义。它们在成员集群之前就要有，所以第一次不靠 `apply`（`apply` 要读每个成员集群），在管理机上备好下面的文件后直接起：
+
+1. 身份：`rlarkadm identity issue --kcp-kubeconfig <kcp 本次启动写的 admin.kubeconfig> --kcp-server https://172.18.0.2:6443 --output-dir ${R}/identity --station`。kcp 里的账号和 RBAC（`astribot/station/deploy/management-rbac.yaml`）由 `crds-rbac` 阶段维护。
+2. 服务证书 `${R}/station-api-tls/{tls.crt,tls.key}`：SAN 含隧道地址和 `station.bootstrapURL` 的地址，由成员集群已信任的 CA 签；CA 本身放在 `${STATION_BOOTSTRAP_DIR}/ca.crt` 和 `${R}/station-network-summary/station-ca.crt`。
+3. Gateway 凭据 `${R}/station-service-credential/token`（Gateway 挂的同一份）。
+4. 安装包：发布文件里 `installer-live` 的那份，放在 `${STATION_BOOTSTRAP_DIR}/<installer-live 的完整镜像引用>`（引用里的 `/` 就是目录）。以后每次发布由 `station-api` 阶段从 `registry.source` 取来放好。
+5. env 文件加上 `STATION_BOOTSTRAP_DIR`、`STATION_INSTALLER`（同一个引用）、`STATION_API_IMAGE`、`STATION_CONTROLLER_IMAGE`，再 `docker compose -p rlark -f rlark.compose.yaml --env-file control-plane.env up -d --no-deps station-controller station-api`。
+
+控制面的镜像从管理机自己的 `localhost:5555` 拉（`controlPlane.images`），发布前把 `rlark/agent`、`rlark/rlark-ui`、`rlark/station-controller` 按摘要推进去，缺了停在 `prewarm`。
+以前在成员集群 `station-system` 里的 Deployment `station-api`、`station-controller` 不再由发布管，留着会和这两个容器争用（controller 有 kcp 里的 leader 租约，不会同时干活）：随那个集群一起删。
+
 ## 站点自己装的 Addon（`live.yaml` 的 `addons`）
 
 发布只更新一个集群里已经装了的 Addon。要由发布在某个集群里装上、并一直按站点的取值保持的 Addon，写在环境文件里：
@@ -93,7 +106,7 @@ addons:
 
 发布里有这个 Addon（`releases/<名字>.yaml` 的 `addons`，带版本和随发布走的取值，比如镜像）时，`addons` 阶段在这个集群里装上它（计划里一行 `<集群>/<Addon>: install <版本>`），之后每次运行把这里写的取值和发布的取值对到现网。控制台里装的 Addon 不用写在这里。
 
-- `fleet-episode-relay`（场站 episode 中继，Fleet 的 `fleet.workers.relay_service`）：镜像是发布的 `fleet-robot`；站点的取值是所在节点（`nodeSelector`）、卷大小（`volumeSize`，建好后不能改）、拉镜像的账号。现在在办公室集群的管理机上（机器人经 `10.254.240.1:8030` 访问）；搬到场地缓存机时改 `nodeSelector`（和那台机器所在的集群），原节点上的卷和里面没转走的 episode 留在原地。
+- `fleet-episode-relay`（场站 episode 中继，Fleet 的 `fleet.workers.relay_service`）：镜像是发布的 `fleet-robot`；站点的取值是所在节点（`nodeSelector`）、卷大小（`volumeSize`，建好后不能改）、拉镜像的账号。现在在机器人集群的管理机节点上（机器人经 `10.254.240.1:8030` 访问）；搬到场地缓存机时改 `nodeSelector`（和那台机器所在的集群），原节点上的卷和里面没转走的 episode 留在原地。
 
 ## 提高文档级别的改动（分两次 apply）
 
@@ -128,7 +141,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 
 - `--dry-run` 只打印每个阶段会改什么。
 - 不带 `-r` 用 `live.yaml` 的 `release:`。`--tree` 是发布那个提交的 `git archive`（CRD、RBAC、清单从这里取）。`--timeout` 是每阶段的等待（默认 10 分钟，乘 `timeoutFactor`）。
-- 运行前把现状记在 `/var/lib/rlark/release/runs/<时间>-before.json`，日志在同目录 `<时间>-<发布>.log`。同时只有一个运行（kcp 里的 Lease）。
+- 运行前把现状记在 `/home/server/rl/management/release/runs/<时间>-before.json`，日志在同目录 `<时间>-<发布>.log`。同时只有一个运行（kcp 里的 Lease）。
 - 每个阶段改完就读回并跑检查，直到成立或超时；一个阶段不成立就停下，打印回退命令。原地再执行同一条命令会从停下处接着做（已经符合的阶段跳过）。
 - 成功后写发布记录 `rlark-system/rlark-release-current`。
 - 上线后提交 `releases/<名字>.yaml`，并把 `live.yaml` 的 `release:` 指向它。
@@ -137,12 +150,12 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 
 | 阶段 | 改什么 | 检查 |
 |---|---|---|
-| `images` | 发布里办公室仓库缺的镜像，从金山云仓库按摘要拷进来 | 逐个读回 |
+| `images` | 发布里站点仓库缺的镜像，从金山云仓库按摘要拷进来 | 逐个读回 |
 | `prewarm` | 控制面的镜像预先拉到管理机 | `nodes-unpressured` |
 | `crds-rbac` | `rlinf.io`、`station.rlark.io` 的 CRD；RLark 组件（含集群升级所需的 Gateway 和 Controller Manager 角色）和 Station 的管理面 RBAC；各成员集群的 Station RBAC | — |
 | `gateway` | 控制面 gateway 容器（和 compose、env 文件） | `clusters-online`、`addons-ready` |
-| `station-api` | Deployment station-api；安装器放到 Station API 的机器上 | `enrollments-enrolled`、`observations-fresh` |
-| `controller` | Deployment station-controller（先等所有网关认得新文档级别） | `documents-unchanged`、`enrollments-enrolled`、`network-connected` |
+| `station-api` | 安装器放进 `station.bootstrapDir`，再换 station-api 容器；读回 Station API 就绪、发的安装器是这一份 | `enrollments-enrolled`、`observations-fresh` |
+| `controller` | station-controller 容器（先等所有网关认得新文档级别）；读回它就绪 | `documents-unchanged`、`enrollments-enrolled`、`network-connected` |
 | `cluster-agents` | 每个集群的 agent，一个集群一个集群来 | `clusters-online`、`addons-ready`、`nodes-ready`、`nodes-unpressured` |
 | `node-agents` | 每个集群的节点 agent（Cluster `spec.nodeAgents.image`） | `clusters-online`、`nodes-ready`、`nodes-unpressured` |
 | `station-agents` | 各成员集群已有的 Station DaemonSet 改成这棵树的 `station-agent.yaml` 写的样子（整个 `spec`，selector 除外），镜像和拉取账号在同一次写入里换成发布的，模板和它启动的二进制始终出自同一个提交。计划里逐个字段列出差异（和集群 API server 对这份清单 dry-run 的结果比，补的默认值不算差异）。DaemonSet 是 OnDelete，由集群 agent 按 `rlark.io/rollout` 换 Pod，这个阶段等它们换完。不带树的运行（`--back`、`--to`）只改镜像和拉取账号，模板其余部分不退回 | `observations-fresh`、`enrollments-enrolled`、`links-connected`、`documents-unchanged`、`network-connected`、`nodes-unpressured` |
@@ -176,7 +189,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 ## 回退
 
 ```bash
-rlarkctl release apply -e environments/live.yaml --to /var/lib/rlark/release/runs/<时间>-before.json --back
+rlarkctl release apply -e environments/live.yaml --to /home/server/rl/management/release/runs/<时间>-before.json --back
 ```
 
 `--back` 倒序走标了 `back` 的阶段（先 server，再各 agent）。CRD 和 Station 的放置不退；一个发布删掉的 CRD 字段或枚举值，旧版本不再接受，有这类对象在用时不要退过这个发布。

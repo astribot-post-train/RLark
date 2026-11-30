@@ -1,11 +1,11 @@
 #!/bin/bash
-# A build on the office's management machine (10.11.14.128), as root, of the tree build.sh sent into WORK
+# A build on the management machine, as root, of the tree build.sh sent into WORK
 # (/var/lib/rlark/release/builds/<name>: rlark.tar, the git archive of RLARK_COMMIT, unpacked into rlark/). build.sh
 # holds /var/lib/rlark/release/builds/lock from before it lays WORK down until this ends: one build at a time.
 #   run.sh release WORK RLARK_COMMIT FLEET_COMMIT   the release ci-<r7>-<f7>
 #   run.sh base WORK RLARK_COMMIT                   the installer's base of the tree's Kubernetes version
 # A release:
-#   1. the public images the Dockerfiles start from, into the office registry's mirror/… (the file mirror, skopeo);
+#   1. the public images the Dockerfiles start from, into the site's registry's mirror/… (the file mirror, skopeo);
 #   2. RLark's tests (Dockerfile.test, s1u-robot's --target test), then its images (the file images), pushed into the
 #      office registry at its local entry (127.0.0.1:5443, which every node names registry.rlark.internal:5443);
 #   3. the release's command: rlarkctl of the rlark-server image built (WORK/rlarkctl);
@@ -13,7 +13,7 @@
 #      installer.base, with its registry's CA, over the tree's installer images of each platform (rlarkctl release
 #      archive), as an artifact (installer-live) and as an image (rlark/node-bootstrap, hack/upgrade-cluster.sh IMAGE);
 #   5. Fleet's images of FLEET_COMMIT, each the base release has, which Fleet's build Jobs push into the cloud's
-#      registry (fleet/<image>:<f7>), copied into the office registry by their digests; one not there stops the build
+#      registry (fleet/<image>:<f7>), copied into the site's registry by their digests; one not there stops the build
 #      (a release of RLark alone names the base's Fleet commit, whose images are there);
 #   6. the release: environments/live.yaml's with these images and the tree's pins and Addon versions (rlarkctl
 #      release candidate), WORK/rlark/astribot/release/releases/<name>.yaml;
@@ -21,8 +21,8 @@
 #      pulls from and Station's installer is read from (rlarkctl release copy).
 # The base: Dockerfile.base into rlark/staging-artifact:install-<version>-<r7>, an environment's next installer.base.
 # BuildKit runs in a container of BUILD_MEMORY GB (6), BUILD_CPUS CPUs (4) and BUILD_PARALLELISM steps and Go packages
-# at once (2): the machine is cailiang's desktop, often a few GB from running out of memory and without swap, and a
-# build step starts only once BUILD_MEMORY GB and BUILD_RESERVE GB (3) more for the desktop are available, waited for
+# at once (2): the machine also runs the control plane and a cluster's node, and a
+# build step starts only once BUILD_MEMORY GB and BUILD_RESERVE GB (3) more for them are available, waited for
 # up to BUILD_WAIT minutes (120). Fleet's own BuildKit on this machine is not bounded by these: the two are not run at
 # once. The build's log is WORK/build.log.
 set -euo pipefail
@@ -64,7 +64,7 @@ while read -r mirror source; do
     skopeo --insecure-policy copy -q --preserve-digests --retry-times 3 --dest-tls-verify=false "docker://$source" "docker://$LOCAL/$mirror"
 done < "$TREE/astribot/release/mirror"
 
-# BuildKit, bounded, reading the office registry's mirror/… at its local entry.
+# BuildKit, bounded, reading the site's registry's mirror/… at its local entry.
 memory BuildKit || exit 1
 cat > "$WORK/buildkitd.toml" <<TOML
 [worker.oci]
@@ -101,7 +101,7 @@ digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$L
 
 if [[ $what == base ]]; then
   tag=install-$(sed -n 's/^ARG VERSION=//p' "$TREE/astribot/station/bootstrap/Dockerfile.base")-${RLARK_COMMIT:0:7}
-  # Its images are read from the office registry's local entry, which the build's steps reach on the host's network.
+  # Its images are read from the site's registry's local entry, which the build's steps reach on the host's network.
   build astribot/station/bootstrap/Dockerfile.base --allow network.host \
     --output "$(push "rlark/staging-artifact:$tag")" > "$WORK/build-base.log" 2>&1 || failed build-base.log "the installer's base"
   echo "base $REGISTRY/rlark/staging-artifact@$(digest "rlark/staging-artifact:$tag"): environments/live.yaml's installer.base, for the releases built after it"

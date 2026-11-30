@@ -1,6 +1,6 @@
 # The images of RLark a release is built into (run.sh): repository, Dockerfile, the release's components it is, and the
 # rest of the line BuildKit's options for it (--opt target=…, --opt build-arg:…). Built from the tree's root. The
-# images the Dockerfiles start from are the office registry's mirror/… (the file mirror); Go modules come from
+# images the Dockerfiles start from are the site registry's mirror/… (the file mirror); Go modules come from
 # goproxy.cn, npm's from npmmirror, s1u-robot's apt from repo.huaweicloud.com over HTTPS. A component no line names
 # keeps the base release's image.
 rlark/agent  astribot/release/rlark.Dockerfile  rlark-server,rlark-controller-manager,rlark-gateway,cluster-agent,node-agent,station-api,astribot-iam  --opt build-arg:GO_BASE_IMAGE=registry.rlark.internal:5443/mirror/golang@sha256:f496f8c537ed506626ee1a6913afb32c45068a48697163c088f604cc775a0c38 --opt build-arg:RUNTIME_BASE_IMAGE=registry.rlark.internal:5443/mirror/ubuntu@sha256:45e9ddc6895604674618a409ca9f73d301da8fdb75fe330e8e9a27b3b219e4ad --opt build-arg:GOPROXY=https://goproxy.cn

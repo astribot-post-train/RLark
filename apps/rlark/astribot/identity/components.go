@@ -14,7 +14,7 @@ const RootContext = "root"
 // Namespace holds the RLark components' accounts in kcp.
 const Namespace = "rlark-system"
 
-// StationNamespace holds Station's accounts in kcp and its Secrets in the cluster it runs in.
+// StationNamespace holds Station's accounts in kcp.
 const StationNamespace = "station-system"
 
 // Server is kcp's address for the components: the administrator's, or override's scheme and host with
@@ -71,14 +71,6 @@ func Station() []Component {
 		{Name: "station-api", Namespace: StationNamespace, ServiceAccount: "station-api"},
 		{Name: "station-controller", Namespace: StationNamespace, ServiceAccount: "station-controller"},
 	}
-}
-
-// StationSecretName is the Secret Station's Deployments mount their management kubeconfig from.
-func StationSecretName(c Component) string {
-	if c.Name == "station-controller" {
-		return "station-management-kubeconfig-controller"
-	}
-	return "station-management-kubeconfig"
 }
 
 var (

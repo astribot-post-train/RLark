@@ -49,7 +49,7 @@ const (
 	cache    = "registry.rlark.internal:5443/rlark/registry@sha256:aaaaaaaaaaaa00000000000000000000000000000000000000000000000000f1"
 )
 
-// fakeSite is a site of two clusters (office holds Station API) that does
+// fakeSite is a site of two clusters that does
 // what the real one does when it is written to: a Deployment or DaemonSet
 // written gets Pods of its new template, an Addon written is observed and
 // published, a compose service set runs its image. Every write is logged.
@@ -68,7 +68,10 @@ type fakeSite struct {
 	configs map[string]string
 	writes  []string
 	uid     int
-	// stuck is a Deployment ("<cluster>/<name>") whose new Pods never get ready.
+	// put is every installer laid down on the management machine.
+	put []string
+	// stuck is a Deployment ("<cluster>/<name>") whose new Pods never get ready, or the Station service that does not
+	// say it is ready.
 	stuck string
 	// unrolled is a DaemonSet ("<cluster>/<name>") whose Pods the cluster agent does not come to replace.
 	unrolled string
@@ -95,7 +98,8 @@ func object(apiVersion, kind, namespace, name string, fields map[string]any) *un
 
 func newFakeSite(t *testing.T) *fakeSite {
 	s := &fakeSite{t: t, members: map[string]*fake.Clientset{}, memberDefinitions: map[string]*dynamicfake.FakeDynamicClient{}, mcore: fake.NewClientset(),
-		plane:   map[string]string{"rlark-server": oldRLark, "rlark-controller-manager": oldRLark, "rlark-gateway": oldRLark, "rlark-ui": oldUI},
+		plane: map[string]string{"rlark-server": oldRLark, "rlark-controller-manager": oldRLark, "rlark-gateway": oldRLark, "rlark-ui": oldUI,
+			stationAPI: oldRLark, stationController: oldRLark},
 		compose: ComposeFile{File: "services: {}\n", Variables: map[string]string{"R": "/var/lib/rlark"}}, configs: map[string]string{}}
 	for service, image := range s.plane {
 		s.configs[service] = fakeHash(s.compose, service, image)
@@ -169,15 +173,7 @@ func newFakeSite(t *testing.T) *fakeSite {
 			s.create(member, daemonSet)
 			s.rollDaemonSet(cluster, daemonSet)
 		}
-		if cluster == "office" {
-			for _, name := range []string{stationAPI, stationController} {
-				deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: stationNamespace, Name: name}, Spec: appsv1.DeploymentSpec{
-					Replicas: &replicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: name, Image: oldRLark}}}},
-				}}
-				s.create(member, deployment)
-				s.rollDeployment(cluster, deployment)
-			}
-		} else {
+		if cluster == "lab" {
 			s.pod(cluster, "rlark-system", "s1u-robot", "DaemonSet", "", corev1.Container{Name: "robot", Image: oldRobot})
 		}
 		member.PrependReactor("update", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -339,6 +335,26 @@ func (s *fakeSite) Set(_ context.Context, service, image string) error {
 	return nil
 }
 
+// installerSum is the SHA-256 of an installer by its artifact.
+func installerSum(artifact string) string { return fileDigest(artifact)[7:] }
+
+func (s *fakeSite) Put(_ context.Context, artifact string) (string, error) {
+	s.put = append(s.put, artifact)
+	return installerSum(artifact), nil
+}
+
+// Served: Station API serves the installer the compose values name.
+func (s *fakeSite) Served(context.Context) (string, error) {
+	return installerSum(s.compose.Variables[installerVariable]), nil
+}
+
+func (s *fakeSite) Ready(_ context.Context, service string) error {
+	if service == s.stuck {
+		return errors.New("answers 503 Service Unavailable")
+	}
+	return nil
+}
+
 // reactors are the management plane's controllers as far as a release meets them: an Addon written is observed
 // (its generation, Ready) and the robots' one replaces its Pods when its image changed; a Cluster's node agents
 // written are rolled; every write is logged.
@@ -398,7 +414,7 @@ func (s *fakeSite) site(environment Environment) *Site {
 	for name, definitions := range s.memberDefinitions {
 		memberDefinitions[name] = definitions
 	}
-	return &Site{Environment: environment, Management: s.management, Core: s.mcore, Members: members, MemberDefinitions: memberDefinitions, Plane: s}
+	return &Site{Environment: environment, Management: s.management, Core: s.mcore, Members: members, MemberDefinitions: memberDefinitions, Plane: s, Station: s}
 }
 
 const releaseYAML = `name: candidate
@@ -433,7 +449,7 @@ release: ../releases/candidate.yaml
 management: {kubeconfig: /dev/null}
 addonCatalog: /dev/null
 controlPlane: {project: rlark, compose: /dev/null, env: /dev/null}
-station: {cluster: office, pullSecret: ir-0123456789abcdef}
+station: {pullSecret: ir-0123456789abcdef}
 registry: {name: registry.rlark.internal:5443, source: {address: "http://registry.example:5000"}}
 state: STATE
 `
@@ -550,8 +566,9 @@ func TestApplyWalksTheStagesInOrderAndReadsBack(t *testing.T) {
 	}
 	for _, pair := range [][2]string{
 		{"compose rlark-gateway", "lab deployment rlark-agent"},
-		{"office deployment station-api", "office deployment station-controller"},
-		{"office deployment station-controller", "lab deployment rlark-agent"},
+		{"compose rlark-gateway", "compose station-api"},
+		{"compose station-api", "compose station-controller"},
+		{"compose station-controller", "lab deployment rlark-agent"},
 		{"lab deployment rlark-agent", "office deployment rlark-cluster-agent"}, // one cluster at a time
 		{"office deployment rlark-cluster-agent", "node-agents lab"},
 		{"node-agents office", "lab daemonset station-agent-host OnDelete"},
@@ -575,12 +592,6 @@ func TestApplyWalksTheStagesInOrderAndReadsBack(t *testing.T) {
 	}
 	if len(plan) != 0 {
 		t.Errorf("the site is not the release after the run: %v", plan)
-	}
-	for _, name := range []string{stationAPI, stationController} {
-		deployment, _ := s.members["office"].AppsV1().Deployments(stationNamespace).Get(context.Background(), name, metav1.GetOptions{})
-		if secrets := deployment.Spec.Template.Spec.ImagePullSecrets; len(secrets) != 1 || secrets[0].Name != "ir-0123456789abcdef" {
-			t.Errorf("%s pulls with %v, not the site registry's account", name, secrets)
-		}
 	}
 	agent, _ := s.members["office"].AppsV1().Deployments(agentNamespace).Get(context.Background(), "rlark-cluster-agent", metav1.GetOptions{})
 	if args := agent.Spec.Template.Spec.Containers[0].Args; !slices.Equal(args, []string{"--mode=cluster", "--image", oldRLark}) {
@@ -713,21 +724,21 @@ func TestApplyStopsAtAStageThatDoesNotSettle(t *testing.T) {
 
 func TestApplyGoesOnWhereARunStopped(t *testing.T) {
 	s := newFakeSite(t)
-	s.stuck = "office/station-api"
+	s.stuck = stationAPI
 	_, environment, release := writeFiles(t)
 	desired := environment.Desired(release, testClusters)
 	var out bytes.Buffer
 	if err := newRun(t, s, environment, desired, &out).Apply(context.Background()); err == nil {
 		t.Fatal("a Station API that does not come up did not stop the run")
 	}
-	// What stopped it is mended; the same command again: the stage whose image is already as stated is done again.
+	// What stopped it is mended; the same command again: it goes on after the stage that is as stated.
 	s.stuck, s.writes = "", nil
 	out.Reset()
 	if err := newRun(t, s, environment, desired, &out).Apply(context.Background()); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "station-api: as the release states but not settled") || !slices.Contains(s.writes, "office deployment station-api "+newRLark) {
-		t.Errorf("the stage was not done again: %v\n%s", s.writes, out.String())
+	if len(s.put) != 1 || !strings.Contains(out.String(), "station-api: as the release states, nothing to do") || !slices.Contains(s.writes, "compose station-controller "+newRLark) {
+		t.Errorf("the run did not go on at the controller: %v %v\n%s", s.put, s.writes, out.String())
 	}
 }
 
@@ -1192,7 +1203,7 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 
 // Every Station DaemonSet pulls with the cluster's account of the site's registry and no other (live 11-16: the
 // office's station-agent had none, and a node that joined could not pull its image; 11-17: station-agent-network
-// named the temporary station-registry besides); a cluster that states its own takes it, Station's Deployments too.
+// named the temporary station-registry besides); a cluster that states its own takes it.
 func TestStationDaemonSetsPullWithTheClustersAccount(t *testing.T) {
 	s := newFakeSite(t)
 	daemonSets := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}
@@ -1230,12 +1241,6 @@ func TestStationDaemonSetsPullWithTheClustersAccount(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{stationAPI, stationController} {
-		deployment, _ := s.members["office"].AppsV1().Deployments(stationNamespace).Get(context.Background(), name, metav1.GetOptions{})
-		if pulls := deployment.Spec.Template.Spec.ImagePullSecrets; !slices.Equal(pulls, []corev1.LocalObjectReference{{Name: "ir-0123456789abcdef"}}) {
-			t.Errorf("%s pulls with %v", name, pulls)
-		}
-	}
 }
 
 // The control plane's compose file and values are the tree's and the environment's: written once, before the first
@@ -1245,14 +1250,16 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 	s := newFakeSite(t)
 	_, environment, release := writeFiles(t)
 	environment.ControlPlane.Variables = map[string]string{"R": "/var/lib/rlark", "STATION_API_ADDRESS": "https://10.254.240.1:18443", "GATEWAY_TOKEN_TTL": "168h"}
-	environment.Station.BootstrapURL, environment.AddonCatalog = "https://10.11.14.128:18443", "/var/lib/rlark/addons"
+	environment.Station.BootstrapURL, environment.Station.BootstrapDir, environment.AddonCatalog = "https://192.168.60.173:18443", "/var/lib/rlark/station-bootstrap", "/var/lib/rlark/addons"
+	release.Images["installer-"+environment.Name] = newInstaller
 	desired := environment.Desired(release, testClusters)
 	// The release's images are the ones running: only the definitions change.
 	desired.ControlPlane = maps.Clone(s.plane)
 	desired.ControlPlane["astribot-iam"] = oldRLark
-	desired.Compose = environment.Compose(Tree{Compose: "services: {gateway: {}}\n"})
+	desired.Compose = environment.Compose(Tree{Compose: "services: {gateway: {}}\n"}, release)
 	if want := map[string]string{"R": "/var/lib/rlark", "STATION_API_ADDRESS": "https://10.254.240.1:18443", "GATEWAY_TOKEN_TTL": "168h",
-		"STATION_API_BOOTSTRAP_URL": "https://10.11.14.128:18443", "ADDONS": "/var/lib/rlark/addons"}; !maps.Equal(desired.Compose.Variables, want) {
+		"STATION_API_BOOTSTRAP_URL": "https://192.168.60.173:18443", "STATION_BOOTSTRAP_DIR": "/var/lib/rlark/station-bootstrap",
+		installerVariable: newInstaller, "ADDONS": "/var/lib/rlark/addons"}; !maps.Equal(desired.Compose.Variables, want) {
 		t.Fatalf("the compose values: %v", desired.Compose.Variables)
 	}
 	machine := s.compose
@@ -1265,12 +1272,13 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 	}
 	var planned []string
 	for _, change := range plan {
-		if slices.Contains([]string{"gateway", "server", "console"}, change.Stage) {
+		if slices.Contains([]string{"gateway", "station-api", "controller", "server", "console"}, change.Stage) {
 			planned = append(planned, change.Stage+" "+change.What)
 		}
 	}
 	if want := []string{"gateway control plane compose file", "gateway control plane ADDONS", "gateway control plane GATEWAY_TOKEN_TTL",
-		"gateway control plane STATION_API_ADDRESS", "gateway control plane STATION_API_BOOTSTRAP_URL", "gateway rlark-gateway definition",
+		"gateway control plane STATION_API_ADDRESS", "gateway control plane STATION_API_BOOTSTRAP_URL", "gateway control plane STATION_BOOTSTRAP_DIR",
+		"gateway control plane STATION_INSTALLER", "gateway rlark-gateway definition", "station-api station-api definition", "controller station-controller definition",
 		"server rlark-server definition", "server rlark-controller-manager definition", "console astribot-iam", "console rlark-ui definition"}; !slices.Equal(planned, want) {
 		t.Errorf("the plan: %v", planned)
 	}
@@ -1283,7 +1291,7 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 			plane = append(plane, strings.Fields(write)[1])
 		}
 	}
-	if want := []string{"files", "rlark-gateway", "rlark-server", "rlark-controller-manager", "astribot-iam", "rlark-ui"}; !slices.Equal(plane, want) {
+	if want := []string{"files", "rlark-gateway", stationAPI, stationController, "rlark-server", "rlark-controller-manager", "astribot-iam", "rlark-ui"}; !slices.Equal(plane, want) {
 		t.Errorf("the control plane's writes: %v", plane)
 	}
 	if s.compose.File != desired.Compose.File || !maps.Equal(s.compose.Variables, desired.Compose.Variables) {

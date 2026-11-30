@@ -17,7 +17,7 @@
 # Back, before that: give the name back (SiteNetwork, names), "control-plane
 # resume" on the old machine, "control-plane undo" on the new one.
 set -euo pipefail
-: "${KCP:=/home/cailiang/.local/share/rlark-runtime/kcp-admin.kubeconfig}"
+: "${KCP:=/home/server/rl/management/runtime/kcp-admin.kubeconfig}"
 K=$1 TO=$2 IMAGE=$3
 k() { kubectl --kubeconfig "$K" "$@"; }
 mgmt() { kubectl --kubeconfig "$KCP" "$@"; }

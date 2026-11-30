@@ -33,7 +33,7 @@ Set `RLARK_MANAGEMENT_NAMESPACE` to the namespace used by the Gateway's `--kube-
 
 ## First deployment
 
-Before applying a release that records workload submitters, run `sudo env R=/home/cailiang/.local/share/rlark-runtime astribot/release/iam-provision.sh --submission-keys-only` on the management host. This step is safe to repeat and reuses the existing key pair. Back up `${R}/iam/submission-private.pem` (mode 0600) with the IAM upstream credentials. The Gateway mounts only `submission-public.pem`.
+Before applying a release that records workload submitters, run `sudo env R=/home/server/rl/management/runtime astribot/release/iam-provision.sh --submission-keys-only` on the management host. This step is safe to repeat and reuses the existing key pair. Back up `${R}/iam/submission-private.pem` (mode 0600) with the IAM upstream credentials. The Gateway mounts only `submission-public.pem`.
 
 For Job and Workflow creation, IAM signs a short-lived assertion with the user ID and username. The Gateway verifies its signature, expiry, route, and service account, then records `rlark.io/submitted-by` and `rlark.io/submitter-id`. Gateway writes preserve these annotations on edits. During a mixed-version rollout, a request from a shared account without an assertion can still submit jobs, with no human attribution. Roll Gateway, the controller manager, IAM, and the console together, then verify that two different users and a Workflow-generated job have the expected submitters.
 
@@ -41,7 +41,7 @@ For Job and Workflow creation, IAM signs a short-lived assertion with the user I
 2. Provision the upstream service accounts on the management machine as root (the script writes the token hashes directly to management-namespace Secrets without using native login; rerun with `--rotate-upstream-tokens` to rotate):
 
    ```bash
-   sudo env R=/home/cailiang/.local/share/rlark-runtime \
+   sudo env R=/home/server/rl/management/runtime \
      astribot/release/iam-provision.sh
    ```
 

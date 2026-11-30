@@ -22,17 +22,21 @@ import (
 // The objects of a member cluster the release deploys by itself: what a
 // cluster is in RLark with (rlarkadm's agent) and Station's own.
 const (
-	agentNamespace    = "rlark-system"
-	nodeAgentDaemon   = "rlark-agent-node"
-	stationNamespace  = "station-system"
-	stationAPI        = "station-api"
-	stationController = "station-controller"
+	agentNamespace   = "rlark-system"
+	nodeAgentDaemon  = "rlark-agent-node"
+	stationNamespace = "station-system"
 	// rolloutAnnotation hands a DaemonSet's rollout to the cluster agent.
 	rolloutAnnotation = "rlark.io/rollout"
 	// templateGenerationLabel is the label the DaemonSet controller gives each Pod, the template generation it was
 	// made from (the DaemonSet's is its appsv1.DeprecatedTemplateGeneration annotation); the agent's rollout
 	// (astribot/rollout) replaces Pods by the same pair.
 	templateGenerationLabel = "pod-template-generation"
+)
+
+// Station's services of the control plane.
+const (
+	stationAPI        = "station-api"
+	stationController = "station-controller"
 )
 
 // RetiredNamespaces are what a site ran by hand beside Station and Station now
@@ -55,7 +59,8 @@ var (
 )
 
 // ControlPlane is the management machine's containers: RLark's server,
-// controller-manager, gateway and console, one compose service each.
+// controller-manager, gateway and console, Station's API and controller, one
+// compose service each.
 type ControlPlane interface {
 	// Images is service -> the image its running container was started from.
 	Images(ctx context.Context) (map[string]string, error)
@@ -88,8 +93,8 @@ type Site struct {
 	// Registry is the registry the release is kept in (environment registry.source); SiteRegistry the site's own
 	// (registry.site).
 	Registry, SiteRegistry *RegistryClient
-	// Installer is Station API's machine, where the installer is laid down.
-	Installer InstallerHost
+	// Station is Station's API and controller on the management machine, where the installer is laid down.
+	Station StationHost
 }
 
 // The management plane's objects, as far as the command reads them.
@@ -166,17 +171,6 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 	}
 	if state.Compose, err = s.Plane.Compose(ctx); err != nil {
 		return State{}, err
-	}
-	station := s.Members[s.Environment.Station.Cluster]
-	for name, into := range map[string]*string{stationAPI: &state.StationAPI, stationController: &state.StationController} {
-		deployment, err := station.AppsV1().Deployments(stationNamespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return State{}, err
-		}
-		*into = deployment.Spec.Template.Spec.Containers[0].Image
-		if name == stationAPI {
-			state.Installer = deployment.Annotations[installerAnnotation]
-		}
 	}
 	if state.Record, err = readRecord(ctx, s.Core); err != nil {
 		return State{}, err

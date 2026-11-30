@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds a release, or the installer's base, on the office's management machine from this clone of RLark:
+# Builds a release, or the installer's base, on the management machine from this clone of RLark:
 #   astribot/release/build.sh RLARK_COMMIT FLEET_COMMIT   the release ci-<r7>-<f7>; its file comes back into astribot/release/releases/
 #   astribot/release/build.sh base RLARK_COMMIT            the installer's base of the commit's Dockerfile.base
 # The commit's tree (git archive) goes to the machine (ENTRY, its ssh destination, whose user runs sudo) into
@@ -11,7 +11,7 @@
 # run.sh's on the machine. A build takes long: run it where the ssh session is not lost (tmux); its log
 # stays in the build's directory either way.
 set -euo pipefail
-entry=${ENTRY:-cailiang_rlark}
+entry=${ENTRY:-5090}
 VITE_STATION_WHEP=${VITE_STATION_WHEP:-0}
 VITE_STATION_WHEP_NODES=${VITE_STATION_WHEP_NODES:-}
 valid_node_list() {

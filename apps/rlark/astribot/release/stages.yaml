@@ -24,7 +24,7 @@
 #                     more; one that states none does not understand.
 stages:
   - name: images
-    note: The office's and the robots' clusters pull from the site's registry, whose store is its own disk; an image the release brings is there before anything of the release pulls it. A site without registry.site pulls from the source itself and has nothing done here.
+    note: The robots' cluster pulls from the site's registry, whose store is its own disk; an image the release brings is there before anything of the release pulls it. A site without registry.site pulls from the source itself and has nothing done here.
 
   - name: prewarm
     requires: [images]
@@ -46,8 +46,7 @@ stages:
     requires: [gateway]
     back: true
     check: [enrollments-enrolled, observations-fresh]
-    recreates: [station-system/station-api, station-system/station-controller]
-    note: The installer holds the site registry's CA, so it is the environment's, not the release's. Read back by what Station API serves (its SHA-256); the earlier installer's file stays beside it.
+    note: The installer holds the site registry's CA, so it is the environment's, not the release's. It is laid down before Station API is started on it and read back by what Station API serves (its SHA-256); the earlier installer's file stays beside it.
 
   - name: controller
     requires: [station-api]
@@ -55,7 +54,6 @@ stages:
     gate:
       - gateways-understand: 4
     check: [documents-unchanged, enrollments-enrolled, network-connected]
-    recreates: [station-system/station-controller]
     note: A gateway refuses a document with a field it does not know. The level is that of the document this build's controller writes, DocumentLevel in astribot/station/network, and the commit that raises that raises it here.
 
   - name: cluster-agents

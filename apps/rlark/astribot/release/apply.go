@@ -56,8 +56,8 @@ type Run struct {
 	// stage copies into the site's registry; none for a run that goes back to a recorded state.
 	Images []string
 
-	// installed is the installer this run laid down, which the station-api stage reads back.
-	installed installed
+	// installerSum is the SHA-256 of the installer this run laid down, which the station-api stage reads back.
+	installerSum string
 	// addonVersions are the Addons ("<cluster>/<addon>") whose version this run has written, and the version: the
 	// checks of every later stage, which compare with the baseline taken before the run, take an Addon at that
 	// version as the run made it (going back, addons is the first stage, and the agents' stages come after it).
@@ -65,8 +65,6 @@ type Run struct {
 	memberGuards  map[string]*clusterupgrade.Guard
 	stockDeferred map[string]string
 }
-
-type installed struct{ file, sum string }
 
 // StageError is a run stopped at a stage, with what it read there.
 type StageError struct {
@@ -189,7 +187,7 @@ func (r *Run) changes(ctx context.Context, stage string, current State) ([]Chang
 			changes = append(changes, member...)
 		}
 		return changes, nil
-	case "gateway", "server", "console":
+	case "gateway", "station-api", "controller", "server", "console":
 		desired, err := r.planeDesired(ctx, current)
 		if err != nil {
 			return nil, err
@@ -211,8 +209,8 @@ func (r *Run) planeDesired(ctx context.Context, current State) (State, error) {
 	return desired, nil
 }
 
-// setPlane writes the stated compose file and values where the machine's differ (whichever of the gateway, server
-// and console stages a run comes to first: the gateway's going forward, the console's going back) and starts each
+// setPlane writes the stated compose file and values where the machine's differ (whichever of the control plane's
+// stages a run comes to first: the gateway's going forward, the console's going back) and starts each
 // of services anew whose image or definition is not as stated.
 func (r *Run) setPlane(ctx context.Context, current State, services ...string) error {
 	desired, err := r.planeDesired(ctx, current)
@@ -513,56 +511,16 @@ func (r *Run) act(ctx context.Context, stage string, current State) error {
 	case "gateway":
 		return r.setPlane(ctx, current, "rlark-gateway")
 	case "station-api":
-		cluster := site.Environment.Station.Cluster
-		member, pullSecret := site.Members[cluster], site.Environment.Station.PullSecret
-		check := func(ctx context.Context) error { return r.checkMemberLease(ctx, cluster) }
-		if desired.Installer == "" || current.Installer == desired.Installer {
-			return setDeployment(ctx, member, stationNamespace, stationAPI, desired.StationAPI, pullSecret, check)
+		// The installer first: Station API, and its controller after it, start with the one their definition names.
+		installer := cmp.Or(desired.Compose, current.Compose).Variables[installerVariable]
+		var err error
+		if r.installerSum, err = site.Station.Put(ctx, installer); err != nil {
+			return fmt.Errorf("lay down the installer %s: %w", short(installer), err)
 		}
-		// The installer first, then both Deployments read it: Station API with its new image, the controller as it is.
-		if err := check(ctx); err != nil {
-			return err
-		}
-		file, sum, err := site.Installer.Put(ctx, desired.Installer)
-		if err != nil {
-			return fmt.Errorf("lay down the installer %s: %w", short(desired.Installer), err)
-		}
-		r.installed = installed{file: file, sum: sum}
-		r.log.printf("station-api: installer %s is %s, SHA-256 %s", short(desired.Installer), file, sum)
-		for name, flag := range map[string]string{stationAPI: apiBundleFlag, stationController: controllerBundleFlag} {
-			deployment, err := member.AppsV1().Deployments(stationNamespace).Get(ctx, name, metav1.GetOptions{})
-			if err != nil {
-				return err
-			}
-			if err := pointAtInstaller(deployment, flag, file, desired.Installer); err != nil {
-				return err
-			}
-			if name == stationAPI {
-				for i := range deployment.Spec.Template.Spec.Containers {
-					deployment.Spec.Template.Spec.Containers[i].Image = desired.StationAPI
-				}
-			}
-			deployment.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: pullSecret}}
-			if err := check(ctx); err != nil {
-				return err
-			}
-			if _, err := member.AppsV1().Deployments(stationNamespace).Update(ctx, deployment, metav1.UpdateOptions{}); err != nil {
-				return err
-			}
-		}
+		r.log.printf("station-api: installer %s, SHA-256 %s", short(installer), r.installerSum)
+		return r.setPlane(ctx, current, stationAPI)
 	case "controller":
-		deployment, err := site.Members[site.Environment.Station.Cluster].AppsV1().Deployments(stationNamespace).Get(ctx, stationController, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		container := &deployment.Spec.Template.Spec.Containers[0]
-		container.Image = desired.StationController
-		deployment.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: site.Environment.Station.PullSecret}}
-		if err := r.checkMemberLease(ctx, site.Environment.Station.Cluster); err != nil {
-			return err
-		}
-		_, err = site.Members[site.Environment.Station.Cluster].AppsV1().Deployments(stationNamespace).Update(ctx, deployment, metav1.UpdateOptions{})
-		return err
+		return r.setPlane(ctx, current, stationController)
 	case "cluster-agents":
 		for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
 			deployment, err := setAgent(ctx, site.Members[name], desired.Clusters[name], func(ctx context.Context) error { return r.checkMemberLease(ctx, name) })
@@ -789,14 +747,17 @@ func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (stri
 	}
 	switch stage.Name {
 	case "station-api", "controller":
-		name := map[string]string{"station-api": stationAPI, "controller": stationController}[stage.Name]
-		image := map[string]string{"station-api": desired.StationAPI, "controller": desired.StationController}[stage.Name]
-		if reading, err := deploymentSettled(ctx, site.Members[site.Environment.Station.Cluster], stationNamespace, name, image); err != nil || reading != "" {
-			return reading, err
+		service := map[string]string{"station-api": stationAPI, "controller": stationController}[stage.Name]
+		if err := site.Station.Ready(ctx, service); err != nil {
+			return service + ": " + err.Error(), nil
 		}
-		if stage.Name == "station-api" && r.installed.file != "" {
-			if reading, err := installerSettled(ctx, site.Members[site.Environment.Station.Cluster], site.Installer, desired.Installer, r.installed.file, r.installed.sum); err != nil || reading != "" {
-				return reading, err
+		if stage.Name == "station-api" && r.installerSum != "" {
+			served, err := site.Station.Served(ctx)
+			if err != nil {
+				return "Station API: " + err.Error(), nil
+			}
+			if served != r.installerSum {
+				return fmt.Sprintf("Station API serves an installer of SHA-256 %s, not %s", served[:12], r.installerSum[:12]), nil
 			}
 		}
 	case "node-agents", "station-agents":
@@ -904,24 +865,6 @@ func outOfService(node corev1.Node) string {
 		}
 	}
 	return "not Ready"
-}
-
-// setDeployment gives one of Station's Deployments its image, which it pulls with the site registry's account as
-// Station's DaemonSets do: the node it runs on need not have had the image pulled for it.
-func setDeployment(ctx context.Context, member kubernetes.Interface, namespace, name, image, pullSecret string, check func(context.Context) error) error {
-	deployment, err := member.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-	for i := range deployment.Spec.Template.Spec.Containers {
-		deployment.Spec.Template.Spec.Containers[i].Image = image
-	}
-	deployment.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: pullSecret}}
-	if err := check(ctx); err != nil {
-		return err
-	}
-	_, err = member.AppsV1().Deployments(namespace).Update(ctx, deployment, metav1.UpdateOptions{})
-	return err
 }
 
 // agentReadyPort is where the cluster agent answers /readyz.

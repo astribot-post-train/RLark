@@ -1,13 +1,12 @@
 # 架构
 
 ```
-管理机 10.11.14.128（办公室）
-  docker compose：rlark-server、rlark-controller-manager、rlark-gateway（:19000）、rlark-ui（:80）
+管理机 192.168.60.173（数采场的 5090，节点名 server008）
+  docker compose：rlark-server、rlark-controller-manager、rlark-gateway（:19000）、rlark-ui（:80）、station-api（:18443）、station-controller
   另一组容器：kcp、数据库、本机仓库 localhost:5555（发布不动）
-  site-registry 办公室仓库（:5443）
+  site-registry 站点仓库（:5443）
         │ 场站隧道 WireGuard 10.254.240.0/24（station-gateway）
-        ├── rlark-local-dev-gpu   办公室集群；Station API、station-controller 在它的 station-system 里
-        ├── rlark-robot-s1u-01    机器人集群（S1U 的 x86）
+        ├── rlark-robot-s1u-01    机器人集群（S1U 的 x86），控制面在管理机上
         ├── rlark-ksyun-gpu       金山云
         └── rlark-baidu-gpu       百度云
 ```
@@ -16,7 +15,7 @@
 
 ## 控制面
 
-`astribot/release/control-plane/rlark.compose.yaml` 定义四个服务，镜像都出自同一个发布：
+`astribot/release/control-plane/rlark.compose.yaml` 定义控制面的服务（IAM 见 [iam](iam/deploy.zh-CN.md)），镜像都出自同一个发布：
 
 | 服务 | 做什么 | 端口 |
 |---|---|---|
@@ -24,11 +23,12 @@
 | `rlark-controller-manager` | 官方控制器：Job、Task | — |
 | `rlark-gateway` | REST 接口和我们加的全部接口（[swagger.yaml](swagger.yaml)）、新建集群、SSH 入网、机器人占用清扫 | 19000 |
 | `rlark-ui` | 控制台，`/api/` 转给 gateway | 80 |
+| `station-api`、`station-controller` | 场站节点（下面的“程序”）。宿主机网络；只靠 kcp、服务证书、Gateway 凭据和安装包目录，不在任何成员集群里，集群没了也能用它们重建 | 18443；controller 只听本机 18080（指标）、18081（探针） |
 
-- compose 文件和 env 文件由发布写（`/var/lib/rlark/rlark.compose.yaml`、`/var/lib/rlark/control-plane.env`），机器上不手改。
-- 每个组件用自己在 kcp 里的身份：`${R}/identity/<组件>/{kubeconfig,token}`，`R=/home/cailiang/.local/share/rlark-runtime`。`rlarkadm identity issue` 写出，`rlarkadm identity rotate` 轮换（一分钟内生效，不用重启）。
+- compose 文件和 env 文件由发布写（`/home/server/rl/management/rlark.compose.yaml`、`/home/server/rl/management/control-plane.env`），机器上不手改。
+- 每个组件用自己在 kcp 里的身份：`${R}/identity/<组件>/{kubeconfig,token}`，`R=/home/server/rl/management/runtime`。`rlarkadm identity issue --station --output-dir` 写出，`rlarkadm identity rotate` 轮换（一分钟内生效，不用重启）。
 - Gateway 必须有 `--station-api-address`、`--station-api-ca-file`、`--station-gateway-credential-file`、`--station-api-bootstrap-url`、`--registry-browse-allowed-hosts`，缺一个不启动。
-- Addon 目录：内置的编在程序里；`RLARK_ADDON_CATALOG_DIR`（`/var/lib/rlark/addons`）放别的版本，每版本一个子目录，5 秒内生效。
+- Addon 目录：内置的编在程序里；`RLARK_ADDON_CATALOG_DIR`（`/home/server/rl/management/addons`）放别的版本，每版本一个子目录，5 秒内生效。
 - 发布记录：kcp 里 `rlark-system/rlark-release-current`。新建集群时 Gateway 只从它取镜像和 Addon 取值。
 
 ## 成员集群里的 RLark
@@ -46,7 +46,7 @@
 
 | 对象 | 用途 |
 |---|---|
-| `SiteNetwork`（`station-system/default`） | 全站网络的唯一声明：地址池、场站、名字表、非叶子节点。改拓扑只改它 |
+| `SiteNetwork`（`station-system/default`） | 全站网络的唯一声明：地址池、场站、名字表、非叶子节点。改拓扑只改它：管理员 `GET`/`PUT /api/v1/station/site-network/spec` 读写 `nodes`、`names`、`sites` 三个列表（给了哪个换哪个，带读到的 `resourceVersion`，同一次写入；被别人改过回 409），schema 不认的字段被拒绝；算不算得出网络看 status 的 conditions |
 | `NetworkEnrollment` | 场站节点：每台节点一个，在集群的命名空间里按 Node 名命名。spec 是身份（`nodeUID`、`systemUUID`：station-api 验上报的令牌时读到的 Node 的 UID 和 `status.nodeInfo.systemUUID`，不由 agent 自报；建记录时写入，名字转给另一个 Node 时由 controller 改写）、入网登记（公钥、自报地址；没有公钥的节点只有身份、不在隧道网里）和 `retired`（节点已删除）；status 分三块，各有一个写者：算出来的隧道文档（controller 的网络部分）、`observation`（agent 每 30 s 的上报：上报的 Node 的 `nodeUID` 和 `systemUUID`（控制台显示和搜索的 System UUID）、心跳、开机时间、隧道探测、网关版本，station-api 写）、`node`（`state` Bound / Offline / Conflict / Retired、重启次数、各条件，controller 写） |
 | `NodeClass`（集群级） | 一类机器：标签和污点、命名、怎么在网上认出（discovery）、登录账号放哪（access）、上联（uplink，如机器人经 Orin 上网的脚本） |
 | `Machine` | RLark 知道的一台机器：扫到的或自己登记的，管理员从这里勾选入网 |
@@ -59,7 +59,7 @@
 
 | 程序 | 在哪 | 做什么 |
 |---|---|---|
-| station-api | `rlark-local-dev-gpu` 的 `station-system`；入网的机器经 `https://10.11.14.128:18443`，Gateway 经 `https://10.254.240.1:18443` | 节点上报（TokenReview 核对 Pod→Node，写进它的 NetworkEnrollment）、入网登记、发安装包和入网码兑换（`/b/<码>`、`/v1/bootstrap/*`）、节点凭隧道密钥取文档（`/v1/network/document`）和交断网记录（`/v1/network/link`）、扫描请求（`/v1/network/discovery-scan`）和结果（`/v1/network/discovered`） |
+| station-api | 管理机的 compose；入网的机器经 `https://192.168.60.173:18443`，Gateway 经 `https://10.254.240.1:18443` | 节点上报（TokenReview 核对 Pod→Node，写进它的 NetworkEnrollment）、入网登记、发安装包和入网码兑换（`/b/<码>`、`/v1/bootstrap/*`）、节点凭隧道密钥取文档（`/v1/network/document`）和交断网记录（`/v1/network/link`）、扫描请求（`/v1/network/discovery-scan`）和结果（`/v1/network/discovered`） |
 | station-controller | 同上 | 每台节点的在线状态和身份变化、每台节点的隧道文档、NodeClass、Machine、NodeOperation |
 | station-agent | 每个成员集群的 DaemonSet | 心跳、登记公钥、取回文档、探测对端 |
 | station-gateway | 每台节点 | 按文档维护 WireGuard 接口、对端、路由、`/etc/hosts` 里的站点名字、给 kubelet 的 `resolv.conf`、到场站网段的转发；每 10 s 协调一次 |
@@ -227,12 +227,12 @@ Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationC
 
 | 仓库 | 谁从这里拉 | 存储 | 入口 |
 |---|---|---|---|
-| 办公室（管理机） | 办公室集群、机器人集群 | 节点卷 `/var/lib/rlark/site-registry`（loop ext4，200G） | `10.11.14.128:5443`（TLS，要账号）；管理机本机 `127.0.0.1:5443`（HTTP，不要账号） |
+| 数采场（管理机） | 机器人集群 | 节点卷 `/var/lib/rlark/site-registry`（loop ext4，200G） | `192.168.60.173:5443`（TLS，要账号）；管理机本机 `127.0.0.1:5443`（HTTP，不要账号） |
 | 金山云（`10-0-2-57`） | 金山云集群；发布的镜像都存一份在这里 | KS3 `stardust` `/ks3-regular/post_train/rlark/registry` | `0.0.0.0:5443`；管理机经隧道 `https://10.0.2.57:5443` |
 | Gateway 新建的场站 | 本场站 | 本机 `site-cache` 卷 | `role=cache`，回源 `origin.rlark.internal` |
 
 - 每边只从自己的仓库拉。一个镜像两边都要，就按摘要各放一份（发布的 `images` 阶段和 `rlarkctl release copy` 做）。
-- 拉取凭据：`ir-8be41d25ef634987` 发到办公室和机器人集群，`ir-667c8af90d294c2b` 发到金山云；仓库名都是 `registry.rlark.internal:5443`。集群 agent 按镜像前缀给任务和 Addon 的 Pod 注入；Station 的 Pod 用环境文件的 `station.pullSecret`。凭据变了，已就绪的 Pod 不换，要等它的任务或 Addon 下次变更。
+- 拉取凭据：`ir-8be41d25ef634987` 发到机器人集群，`ir-667c8af90d294c2b` 发到金山云；仓库名都是 `registry.rlark.internal:5443`。集群 agent 按镜像前缀给任务和 Addon 的 Pod 注入；Station 的 Pod 用环境文件的 `station.pullSecret`。凭据变了，已就绪的 Pod 不换，要等它的任务或 Addon 下次变更。
 - 引导镜像：`site-registry`、`site-registry-relay`、`registry-trust`、`registry-trust-kubectl` 在节点能拉镜像之前就要有，写在 `astribot/release/pinned.yaml` 的 `installer`，打进安装包，入网时导入并钉住。`site-registry` 的 `image`、`relayImage` 是各站点自己的取值，发布不写。它的 Deployment 是 `Recreate`，新 Pod 要从刚停掉的仓库拉：要换，先用一次性 RLark Job（钉在仓库节点，`imagePullPolicy: IfNotPresent`）把新镜像拉到那台节点并读回节点上有了，再 PUT Addon。
 - 列表和详情不返回仓库密码；管理员 `GET /api/v1/image-registries/{id}/password` 读，记审计。控制台可浏览仓库（`--registry-browse-allowed-hosts` 放行的地址）。
 

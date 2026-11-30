@@ -2,19 +2,20 @@
 
 ## 管理机
 
-办公室管理机 10.11.14.128（`ssh cailiang_rlark`，用 sudo）。这里跑控制面和办公室仓库，它也是办公室集群 `rlark-local-dev-gpu`（Station API 所在）的节点；构建和上线都在这里。
+数采场的 5090 192.168.60.173（`ssh 5090`，用 sudo）。这里跑控制面、Station API 和 station-controller、站点仓库，它也是机器人集群 `rlark-robot-s1u-01` 的控制面节点 `server008`；构建和上线都在这里。
 
 | 东西 | 路径 |
 |---|---|
-| 控制面 compose 和 env | `/var/lib/rlark/rlark.compose.yaml`、`/var/lib/rlark/control-plane.env`（发布写，不手改） |
-| 组件身份 | `/home/cailiang/.local/share/rlark-runtime/identity/<组件>/kubeconfig` |
+| 控制面 compose 和 env | `/home/server/rl/management/rlark.compose.yaml`、`/home/server/rl/management/control-plane.env`（发布写，不手改） |
+| 组件身份 | `/home/server/rl/management/runtime/identity/<组件>/kubeconfig` |
 | 发布用的身份 | `.../identity/rlark-release/kubeconfig`（`live.yaml` 的 `management.kubeconfig`） |
-| kcp 管理员 | `/home/cailiang/.local/share/rlark-runtime/kcp-admin.kubeconfig`（运维脚本默认的 `KCP`） |
-| Addon 目录 | `/var/lib/rlark/addons` |
+| kcp 管理员 | `/home/server/rl/management/runtime/kcp-admin.kubeconfig`（运维脚本默认的 `KCP`） |
+| Addon 目录 | `/home/server/rl/management/addons` |
 | 构建 | `/var/lib/rlark/release/builds/<名字>/`（`build.log`、各步 `*.log`、`rlark.tar`、`rlarkctl`） |
-| 上线记录 | `/var/lib/rlark/release/runs/<时间>-<发布>.log`、`<时间>-before.json` |
-| 安装器 | `/var/lib/rlark/station-bootstrap`（Station API 发给入网的机器） |
-| 办公室仓库的卷 | `/var/lib/rlark/site-registry`（`findmnt` 应是 loop、ext4） |
+| 上线记录 | `/home/server/rl/management/release/runs/<时间>-<发布>.log`、`<时间>-before.json` |
+| 安装器、Station API 的 CA | `/home/server/rl/management/station-bootstrap/<镜像引用>`（Station API 发给入网的机器）、`ca.crt` |
+| Station API 的服务证书 | `/home/server/rl/management/runtime/station-api-tls/{tls.crt,tls.key}`，SAN 含 `10.254.240.1` 和 `192.168.60.173` |
+| 站点仓库的卷 | `/var/lib/rlark/site-registry`（`findmnt` 应是 loop、ext4） |
 
 不在文档里写任何口令和令牌；凭据在 RLark 的对象里，按名字引用。
 
@@ -23,7 +24,7 @@
 | 看什么 | 怎么看 |
 |---|---|
 | 控制面 | 管理机上 `docker logs --since 1h rlark-gateway`（`rlark-server`、`rlark-controller-manager`、`rlark-ui` 同理） |
-| Station API、controller | `rlarkctl release kubectl -e environments/live.yaml --cluster rlark-local-dev-gpu -- -n station-system logs deploy/station-api`（`deploy/station-controller`） |
+| Station API、controller | 管理机上 `docker logs --since 1h station-api`（`station-controller`）；就绪 `curl --cacert /home/server/rl/management/station-bootstrap/ca.crt https://192.168.60.173:18443/readyz`、`curl http://127.0.0.1:18081/readyz`，controller 的指标 `http://127.0.0.1:18080/metrics` |
 | 集群 agent、节点 agent | `... --cluster <集群> -- -n rlark-system logs <Pod>` |
 | 某台节点的 Station | `... -n station-system logs <station-agent-host-…> -c station-agent`（或 `-c gateway-program`） |
 | 节点上的隧道 | 机器上 `journalctl -u rlark-station-gateway`；`station-gateway --config /etc/rlark/station/bootstrap.json --status`（接口、对端、最近握手） |

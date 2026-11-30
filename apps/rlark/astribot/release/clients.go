@@ -23,6 +23,8 @@ var composeVariables = map[string]string{
 	"rlark-gateway":            "RLARK_GATEWAY_IMAGE",
 	"rlark-ui":                 "RLARK_UI_IMAGE",
 	"astribot-iam":             "ASTRIBOT_IAM_IMAGE",
+	stationAPI:                 "STATION_API_IMAGE",
+	stationController:          "STATION_CONTROLLER_IMAGE",
 }
 
 // Compose is the control plane as docker compose runs it on the management

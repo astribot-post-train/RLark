@@ -24,7 +24,6 @@ writes anew at every start, the tokens stay valid when kcp restarts.
 The credentials go where the components read them:
   --output-dir DIR          <DIR>/<component>/{kubeconfig,token}, for components started by docker compose
   --cluster-kubeconfig F    Secrets rlark-<component>-kcp in --namespace of that cluster (rlarkadm's Kubernetes mode)
-  --station-kubeconfig F    Station's Secrets station-management-kubeconfig(-controller) in station-system of that cluster
   --station                 Station's credentials too, into --output-dir (Station's API and controller run by docker)
 
 A component reads its token from the file beside its kubeconfig and reads it again within a minute when it
@@ -105,7 +104,6 @@ type identityOptions struct {
 	outputDir         string
 	clusterKubeconfig string
 	namespace         string
-	stationKubeconfig string
 	station           bool
 	only              []string
 }
@@ -117,7 +115,6 @@ func (o *identityOptions) flags(cmd *cobra.Command) {
 	f.StringVar(&o.outputDir, "output-dir", "", "Write the RLark components' credentials under this directory")
 	f.StringVar(&o.clusterKubeconfig, "cluster-kubeconfig", "", "Write the RLark components' credentials as Secrets into this cluster")
 	f.StringVar(&o.namespace, "namespace", "rlark-system", "Namespace of the Secrets written with --cluster-kubeconfig")
-	f.StringVar(&o.stationKubeconfig, "station-kubeconfig", "", "Write Station's credentials as Secrets into this cluster (the one Station's API and controller run in)")
 	f.BoolVar(&o.station, "station", false, "Also write Station's credentials into --output-dir")
 	f.StringSliceVar(&o.only, "component", nil, "Only these components (default: all that have somewhere to go)")
 }
@@ -128,14 +125,11 @@ func (o *identityOptions) run(ctx context.Context, act identityAction) error {
 	if o.kcpKubeconfig == "" {
 		return fmt.Errorf("--kcp-kubeconfig is required")
 	}
-	if (o.outputDir == "") == (o.clusterKubeconfig == "") && o.stationKubeconfig == "" {
-		return fmt.Errorf("give one of --output-dir and --cluster-kubeconfig, or --station-kubeconfig")
+	if (o.outputDir == "") == (o.clusterKubeconfig == "") {
+		return fmt.Errorf("give one of --output-dir and --cluster-kubeconfig")
 	}
 	if o.station && o.outputDir == "" {
-		return fmt.Errorf("--station writes into --output-dir; for a cluster give --station-kubeconfig")
-	}
-	if o.outputDir != "" && o.clusterKubeconfig != "" {
-		return fmt.Errorf("--output-dir and --cluster-kubeconfig are two places for the same credentials; give one")
+		return fmt.Errorf("--station writes into --output-dir")
 	}
 	admin, err := clientcmd.LoadFromFile(o.kcpKubeconfig)
 	if err != nil {
@@ -173,13 +167,6 @@ func (o *identityOptions) run(ctx context.Context, act identityAction) error {
 			return err
 		}
 		targets = append(targets, target{RLark(), Secrets{Client: cluster, Namespace: o.namespace, Name: RLarkSecretName}})
-	}
-	if o.stationKubeconfig != "" {
-		cluster, err := clusterClient(o.stationKubeconfig)
-		if err != nil {
-			return err
-		}
-		targets = append(targets, target{Station(), Secrets{Client: cluster, Namespace: StationNamespace, Name: StationSecretName}})
 	}
 	for _, t := range targets {
 		for _, c := range t.components {

@@ -23,13 +23,9 @@ type State struct {
 	Compose *ComposeFile `json:"compose,omitempty"`
 	// ControlPlaneConfig is compose service -> the hash of its definition (docker compose config --hash): its
 	// running container's (read), or what the stated file, values and image make of it.
-	ControlPlaneConfig map[string]string `json:"controlPlaneConfig,omitempty"`
-	StationAPI         string            `json:"stationAPI"`
-	// Installer is the artifact of the installer Station API serves and its controller sends.
-	Installer         string                  `json:"installer"`
-	StockExecutor     string                  `json:"stockExecutor,omitempty"`
-	StationController string                  `json:"stationController"`
-	Clusters          map[string]ClusterState `json:"clusters"`
+	ControlPlaneConfig map[string]string       `json:"controlPlaneConfig,omitempty"`
+	StockExecutor      string                  `json:"stockExecutor,omitempty"`
+	Clusters           map[string]ClusterState `json:"clusters"`
 	// AddonsAfter is Addon -> the Addons it is written after.
 	AddonsAfter map[string][]string `json:"addonsAfter,omitempty"`
 	// Record is the record of the release the site runs (CurrentRelease), written when a run is done; none is
@@ -125,10 +121,9 @@ func Changes(stage string, current, desired State) []Change {
 		}
 		changedService(stage, "rlark-gateway", current, desired, &out)
 	case "station-api":
-		changed(stage, "station-api", current.StationAPI, desired.StationAPI, &out)
-		changed(stage, "installer", current.Installer, desired.Installer, &out)
+		changedService(stage, stationAPI, current, desired, &out)
 	case "controller":
-		changed(stage, "station-controller", current.StationController, desired.StationController, &out)
+		changedService(stage, stationController, current, desired, &out)
 	case "cluster-agents":
 		for _, name := range clusters {
 			now, want := current.Clusters[name], desired.Clusters[name]

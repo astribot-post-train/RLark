@@ -20,7 +20,7 @@
 # Afterwards the node's leftovers in the old cluster are removed: its Node
 # object and its NetworkEnrollment (its site node record there).
 set -euo pipefail
-: "${KCP:=/home/cailiang/.local/share/rlark-runtime/kcp-admin.kubeconfig}" "${CA:=/tmp/station-api-ca.crt}"
+: "${KCP:=/home/server/rl/management/runtime/kcp-admin.kubeconfig}" "${CA:=/tmp/station-api-ca.crt}"
 OLD=$1 NEW=$2 CLUSTER=$3 NODE=$4 STATION_API=$5 IMAGE=$6; shift 6
 HERE=$(cd "$(dirname "$0")" && pwd)
 old() { kubectl --kubeconfig "$OLD" "$@"; }

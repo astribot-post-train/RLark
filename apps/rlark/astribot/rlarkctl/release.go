@@ -78,9 +78,6 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 			return nil, err
 		}
 	}
-	if _, found := site.Members[environment.Station.Cluster]; !found {
-		return nil, fmt.Errorf("station.cluster %q is not a cluster of the management plane", environment.Station.Cluster)
-	}
 	// The registry the release is kept in, by the account the management plane holds for it, and the site's own.
 	if site.Registry, err = release.NewRegistryClient(ctx, environment.Registry.Name, environment.Registry.Source, core); err != nil {
 		return nil, err
@@ -88,7 +85,7 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 	if site.SiteRegistry, err = release.NewRegistryClient(ctx, environment.Registry.Name, environment.Registry.Site, core); err != nil {
 		return nil, err
 	}
-	site.Installer = &release.StationBootstrap{Dir: environment.Station.BootstrapDir, URL: environment.Station.BootstrapURL, Owner: release.BootstrapUser, Registry: site.Registry}
+	site.Station = &release.StationServices{Dir: environment.Station.BootstrapDir, URL: environment.Station.BootstrapURL, Registry: site.Registry}
 	return site, nil
 }
 
@@ -150,7 +147,7 @@ the command that takes the site back. --dry-run prints what each stage would cha
 						return fmt.Errorf("%s is the tree of %s; release %s is built from %s", treePath, tree.Commit, rel.Name, rel.Source.RLark)
 					}
 					run.Tree = &tree
-					run.Desired.Compose = environment.Compose(tree)
+					run.Desired.Compose = environment.Compose(tree, rel)
 					if run.Desired.Record, err = release.CurrentRelease(environment, rel, tree); err != nil {
 						return err
 					}
@@ -177,7 +174,7 @@ func credentialCommand() *cobra.Command {
 	var environmentPath, cluster, kubeconfig, treePath string
 	cmd := &cobra.Command{
 		Use:   "credential",
-		Short: "Give the release its credential for a member cluster the Gateway did not make (Station's own).",
+		Short: "Give the release its credential for a member cluster the Gateway did not make.",
 		Long: `Write into the member cluster what the release may do there (the tree's astribot/release/member-rbac.yaml: the
 ServiceAccount rlark-system/rlark-release, its token, its roles), as the cluster's administrator (--kubeconfig), and
 keep its token in the management plane as the cluster's credential (rlark-release-member-credentials/release-<cluster>):

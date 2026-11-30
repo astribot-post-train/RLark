@@ -171,6 +171,8 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 		stationNodeOperations.GET("/:name", g.handleGetNodeOperation)
 	}
 	adminAPI.GET("/station/site-network", g.handleGetSiteNetwork)
+	adminAPI.GET("/station/site-network/spec", g.handleGetSiteNetworkSpec)
+	adminAPI.PUT("/station/site-network/spec", g.handleUpdateSiteNetworkSpec)
 	adminAPI.PUT("/station/site-network/sites/:site/discovery", g.handleUpdateSiteDiscovery)
 	adminAPI.GET("/station/site-network/sites/:site/scan", g.handleDiscoveryScan)
 	adminAPI.POST("/station/site-network/sites/:site/scan", g.handleDiscoveryScan)

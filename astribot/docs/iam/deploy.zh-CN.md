@@ -33,7 +33,7 @@ Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `d
 
 ## 首次部署
 
-应用记录任务提交人的发布前，在管理机执行 `sudo env R=/home/cailiang/.local/share/rlark-runtime astribot/release/iam-provision.sh --submission-keys-only`。可重复执行，它会复用已有密钥对。将 `${R}/iam/submission-private.pem`（权限 0600）与 IAM 上游凭据一起备份。Gateway 只挂载 `submission-public.pem`。
+应用记录任务提交人的发布前，在管理机执行 `sudo env R=/home/server/rl/management/runtime astribot/release/iam-provision.sh --submission-keys-only`。可重复执行，它会复用已有密钥对。将 `${R}/iam/submission-private.pem`（权限 0600）与 IAM 上游凭据一起备份。Gateway 只挂载 `submission-public.pem`。
 
 创建任务或工作流时，IAM 用短时签名声明传递用户 ID 和用户名。Gateway 验证签名、有效期、路由和服务账号后，记录 `rlark.io/submitted-by` 和 `rlark.io/submitter-id`，资源编辑时保留这两项注解。混合版本发布期间，共享账号未携带声明时仍能提交任务，该任务缺少个人记录。协调更新 Gateway、Controller Manager、IAM 和控制台后，验证两个不同用户以及工作流生成的任务都显示预期提交人。
 
@@ -41,7 +41,7 @@ Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `d
 2. 在管理机上以 root 供给上游 service account（脚本直接写入管理命名空间里的 Secret 哈希，不使用原生登录；传入 `--rotate-upstream-tokens` 可轮换）：
 
    ```bash
-   sudo env R=/home/cailiang/.local/share/rlark-runtime \
+   sudo env R=/home/server/rl/management/runtime \
      astribot/release/iam-provision.sh
    ```
 

@@ -641,6 +641,36 @@ paths:
         '200': {description: Site network view, content: {application/json: {schema: {$ref: '#/components/schemas/SiteNetworkView'}}}}
         '404': {description: SiteNetwork is not initialized}
         '502': {description: Management API request failed}
+  /api/v1/station/site-network/spec:
+    get:
+      tags: [Station]
+      summary: Read the SiteNetwork's declared nodes, names and sites with their resourceVersion (administrator only)
+      responses:
+        '200': {description: The lists as the spec has them, content: {application/json: {schema: {$ref: '#/components/schemas/SiteNetworkLists'}}}}
+        '403': {description: Administrator access required}
+        '404': {description: SiteNetwork is not initialized}
+        '503': {description: Management API does not answer}
+    put:
+      tags: [Station]
+      summary: Replace the SiteNetwork's declared nodes, names or sites (administrator only)
+      description: |
+        Read the lists, change them and send back those that changed with the resourceVersion read. Each list given
+        replaces the spec's whole list (sites carry their discovery settings), all in one write; a list not given stays.
+        The SiteNetwork's schema checks the entries and a field it does not have is refused. A concurrent update
+        returns 409 and is not retried. Whether the network can be computed from what is declared is reported in the
+        SiteNetwork's status conditions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SiteNetworkLists'}
+      responses:
+        '200': {description: The lists after the update, content: {application/json: {schema: {$ref: '#/components/schemas/SiteNetworkLists'}}}}
+        '400': {description: 'No list given, an unknown field, or the schema refuses an entry (the message says which)'}
+        '403': {description: Administrator access required}
+        '404': {description: SiteNetwork is not initialized}
+        '409': {description: SiteNetwork changed since it was read}
+        '503': {description: Management API does not answer}
   /api/v1/station/robot-models:
     get:
       tags: [Station]
@@ -1822,6 +1852,25 @@ components:
         ahead of the source, frequency_ppm, source, device, at}). On every node kind, rlark.io/link: the node's own
         record of its tunnel (see link of GET /api/v1/site-nodes/{name}), which Station API alone writes. status.addresses: the address of type InternalIP is the one the node reaches its cluster at,
         for a robot its WireGuard tunnel address (10.254.240.x), at which its device layer and vendor page answer.
+    SiteNetworkLists:
+      type: object
+      required: [resourceVersion]
+      additionalProperties: false
+      description: The entries are the SiteNetwork CRD's (astribot/station/config/crd/bases/station.rlark.io_sitenetworks.yaml, spec.nodes, spec.names and spec.sites).
+      properties:
+        resourceVersion: {type: string, minLength: 1}
+        nodes:
+          type: array
+          description: The nodes that need more than the leaf default, such as hubs with their endpoints and advertised networks.
+          items: {type: object, required: [clusterID, nodeName], additionalProperties: true, properties: {clusterID: {type: string}, nodeName: {type: string}}}
+        names:
+          type: array
+          description: What every node of the network resolves to the same address.
+          items: {type: object, required: [name, address], additionalProperties: false, properties: {name: {type: string}, address: {type: string, format: ipv4}}}
+        sites:
+          type: array
+          description: The sites with their clusters, own names, name servers, leaf uplink and discovery settings.
+          items: {type: object, required: [name], additionalProperties: true, properties: {name: {type: string}}}
     SiteNetworkView:
       type: object
       required: [resourceVersion, generation, sites, members, nodeClasses, status]

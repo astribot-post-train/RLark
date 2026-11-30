@@ -32,10 +32,6 @@ func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) 
 			members[cluster] = r.Desired.Clusters[cluster]
 		}
 	}
-	if station := r.Site.Environment.Station.Cluster; station != "" &&
-		(r.Desired.StationAPI != "" || r.Desired.StationController != "" || r.Desired.Installer != "") {
-		members[station] = r.Desired.Clusters[station]
-	}
 	var guards []*clusterupgrade.Guard
 	r.memberGuards = make(map[string]*clusterupgrade.Guard, len(members))
 	release := func() {

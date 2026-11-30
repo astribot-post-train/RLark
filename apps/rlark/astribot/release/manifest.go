@@ -66,16 +66,15 @@ type Environment struct {
 		Env     string `json:"env"`
 		// Images is a release's repository -> the one the control plane's machine pulls it by, the same digest.
 		Images map[string]string `json:"images"`
-		// Variables are the site's values of the compose file; the env file is these, STATION_API_BOOTSTRAP_URL,
-		// ADDONS (Compose) and the services' images.
+		// Variables are the site's values of the compose file; the env file is these, the ones of
+		// station, installer and addonCatalog (Compose) and the services' images.
 		Variables map[string]string `json:"variables"`
 	} `json:"controlPlane"`
-	// Station is the cluster Station API and its controller run in, the account of the site's registry Station's
-	// Pods pull with in every cluster (the Secret RLark delivers into station-system under the image registry
-	// credential's id), the directory on Station API's machine both Station Deployments read the installer from (and
-	// Station API's CA, ca.crt), and Station API as a machine that joins reaches it.
+	// Station is the account of the site's registry Station's Pods pull with in every cluster (the Secret RLark
+	// delivers into station-system under the image registry credential's id), the directory of this machine Station
+	// API and its controller read the installer from (and Station API's CA, ca.crt), and Station API as a machine
+	// that joins reaches it.
 	Station struct {
-		Cluster      string `json:"cluster"`
 		PullSecret   string `json:"pullSecret"`
 		BootstrapDir string `json:"bootstrapDir"`
 		BootstrapURL string `json:"bootstrapURL"`
@@ -184,13 +183,15 @@ func (r Release) render(values map[string]string) (map[string]string, error) {
 }
 
 // Compose is the control plane's compose file of tree and the site's values of it: the environment's variables,
-// STATION_API_BOOTSTRAP_URL its station.bootstrapURL and ADDONS its addonCatalog.
-func (e Environment) Compose(tree Tree) *ComposeFile {
+// STATION_API_BOOTSTRAP_URL and STATION_BOOTSTRAP_DIR its station's, STATION_INSTALLER the release's installer for it
+// and ADDONS its addonCatalog.
+func (e Environment) Compose(tree Tree, r Release) *ComposeFile {
 	variables := maps.Clone(e.ControlPlane.Variables)
 	if variables == nil {
 		variables = map[string]string{}
 	}
-	variables["STATION_API_BOOTSTRAP_URL"], variables["ADDONS"] = e.Station.BootstrapURL, e.AddonCatalog
+	variables["STATION_API_BOOTSTRAP_URL"], variables["STATION_BOOTSTRAP_DIR"] = e.Station.BootstrapURL, e.Station.BootstrapDir
+	variables[installerVariable], variables["ADDONS"] = r.Images["installer-"+e.Name], e.AddonCatalog
 	return &ComposeFile{File: tree.Compose, Variables: variables}
 }
 
@@ -200,13 +201,10 @@ func (e Environment) Compose(tree Tree) *ComposeFile {
 func (e Environment) Desired(r Release, clusters map[string][]string) State {
 	images := r.Images
 	state := State{
-		ControlPlane:      map[string]string{},
-		StationAPI:        images["station-api"],
-		StockExecutor:     images["rlark-upgrade"],
-		StationController: images["station-controller"],
-		Installer:         images["installer-"+e.Name],
-		Clusters:          map[string]ClusterState{},
-		AddonsAfter:       map[string][]string{},
+		ControlPlane:  map[string]string{},
+		StockExecutor: images["rlark-upgrade"],
+		Clusters:      map[string]ClusterState{},
+		AddonsAfter:   map[string][]string{},
 	}
 	for service := range composeVariables {
 		// An image as the control plane's machine names it.

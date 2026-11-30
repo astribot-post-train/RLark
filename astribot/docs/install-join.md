@@ -19,7 +19,7 @@
 - 镜像和 Addon 取值只取发布记录 `rlark-system/rlark-release-current`，没有就拒绝。
 - 每个阶段都能重做：先看机器和对象已是什么样。`POST .../{name}/retry` 从停下的阶段接着做；Gateway 重启时在跑的记录标为 Failed，重试即可。
 - `POST .../{name}/clear` `{password?, user?, machine_gone?}` 只回收能验证归属的资源。Cluster 删除带原 UID 前置条件，同名实例替换或缺少原 Cluster UID 时返回 409。凭据和 SiteNetwork 声明也必须匹配原身份，场站节点登记和入网许可须另行核实处理。执行宿主机回退前校验操作标记及原生集群身份，无法确认时先由运维单独处理机器。
-- 不是 Gateway 建的集群（如 Station 所在的集群）用 `rlarkctl station register` 登记成员，`rlarkctl release credential` 给发布建凭据。
+- 不是 Gateway 建的集群（如控制面用安装器直接装的机器人集群）用 `rlarkctl station register` 登记成员，`rlarkctl release credential` 给发布建凭据。
 
 ## 机器怎么入网
 
