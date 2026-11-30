@@ -146,8 +146,8 @@ test("the console shell is always confirmed with the server", () => {
 test("page and API authorization use separate internal IAM endpoints", () => {
   assert.match(nginx, /location = \/login \{[\s\S]*?add_header Set-Cookie "astribot_session=; Path=\/; Max-Age=0; HttpOnly; SameSite=Lax" always;[\s\S]*?try_files \/login\.html =404;/);
   assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;/);
-  assert.match(nginx, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$\{ASTRIBOT_IAM_URL\}\/internal\/admit;[\s\S]*?proxy_set_header X-Original-URI \$request_uri;/);
-  assert.match(nginx, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$\{ASTRIBOT_IAM_URL\}\/internal\/authorize;[\s\S]*?proxy_set_header X-Original-URI \$request_uri;/);
+  assert.match(nginx, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;[\s\S]*?proxy_set_header X-Original-URI \$request_uri;/);
+  assert.match(nginx, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;[\s\S]*?proxy_set_header X-Original-URI \$request_uri;/);
 });
 
 test("the proxy takes the workload submitter assertion from IAM", () => {

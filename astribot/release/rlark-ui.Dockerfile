@@ -19,6 +19,8 @@ FROM ${BASE_IMAGE}
 # Where /api/ goes. The default is the in-cluster Service rlarkadm creates; a compose
 # deployment sets it to the gateway container (astribot/release/control-plane/rlark.compose.yaml).
 ENV RLARK_GATEWAY_URL=http://rlark-gateway.rlark-system.svc:8090
+# The image's entrypoint then gives the configuration the machine's name servers (NGINX_LOCAL_RESOLVERS).
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.template
 # 门户登录页与其静态资源（发布树里 dist 的资产名带哈希，复制成固定名供 login.html 引用）。
 COPY astribot/release/login.html /usr/share/nginx/html/login.html
