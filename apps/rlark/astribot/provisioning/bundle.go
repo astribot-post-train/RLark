@@ -30,6 +30,12 @@ func SendInstaller(ctx context.Context, bootstrap BundleSource, machine Machine,
 	if err != nil {
 		return installed, "", fmt.Errorf("read the installer's sha256 from Station API: %w", err)
 	}
+	// The precheck's reading is old by now: an earlier try that stopped after sending may have left the installer.
+	if have != want {
+		if held, err := machine.Run(ctx, "cat "+BootstrapDir+"/bundle.sha256", nil, nil); err == nil {
+			have = strings.TrimSpace(held)
+		}
+	}
 	var out, readback string
 	if have == want {
 		if out, err = machine.Run(ctx, TunnelKeyScript(registry), nil, nil); err != nil {

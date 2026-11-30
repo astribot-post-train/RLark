@@ -184,10 +184,10 @@ func TestBundleStreamsStationAPIsInstallerAndChecksWhatTheMachineHolds(t *testin
 	if machine.stdin[0] != fakeInstaller || p.Status.Facts.PublicKey != key || p.Status.Facts.RegistryCA != ca {
 		t.Fatalf("stdin %q facts %+v", machine.stdin, p.Status.Facts)
 	}
-	if !strings.Contains(machine.ran[0], "certs.d/registry.rlark.internal:5443/ca.crt") {
+	if !strings.Contains(machine.ran[1], "certs.d/registry.rlark.internal:5443/ca.crt") {
 		t.Fatal("the registry's CA is read from the installer by the release's registry")
 	}
-	if !strings.Contains(machine.ran[0], `[ "$sum" = "`+sha256Hex(fakeInstaller)+`" ]`) || !strings.Contains(machine.ran[0], "echo \"$sum\" > $D/bundle.sha256") {
+	if !strings.Contains(machine.ran[1], `[ "$sum" = "`+sha256Hex(fakeInstaller)+`" ]`) || !strings.Contains(machine.ran[1], "echo \"$sum\" > $D/bundle.sha256") {
 		t.Fatal("the machine checks what it received against Station API's sha256 and marks the installer with it")
 	}
 	// A machine that holds Station API's installer already is not sent it again: it only makes its key.
