@@ -39,7 +39,7 @@ type provisionAddon struct {
 }
 
 // installProvisionAddon installs an Addon at the release's version, or brings an installed one to it, and waits
-// until it is Ready.
+// until it is Ready. An installed one that was brought past the release's version keeps its own.
 func (g *Service) installProvisionAddon(ctx context.Context, cluster string, release provisionRelease, addon provisionAddon) (string, error) {
 	brought, found := release.Addons[addon.name]
 	if !found {
@@ -69,6 +69,9 @@ func (g *Service) installProvisionAddon(ctx context.Context, cluster string, rel
 		}
 		if err != nil {
 			return err
+		}
+		if addons.VersionLess(meta.Version, current.Spec.Version) {
+			meta.Version = current.Spec.Version
 		}
 		if current.Spec.Version == meta.Version && maps.Equal(current.Spec.Values, values) {
 			return nil

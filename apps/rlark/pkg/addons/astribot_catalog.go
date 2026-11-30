@@ -263,7 +263,7 @@ func (r *catalog) Get(name string) (*Item, bool) {
 	}
 	var current *Item
 	for _, a := range r.fromDir() {
-		if a.meta.Name == name && (current == nil || versionLess(current.meta.Version, a.meta.Version)) {
+		if a.meta.Name == name && (current == nil || VersionLess(current.meta.Version, a.meta.Version)) {
 			current = a
 		}
 	}
@@ -351,8 +351,8 @@ func (r *catalog) GetVersion(name, version string) (*Item, bool) {
 	return nil, false
 }
 
-// versionLess orders versions as numbers where both read as such (v0.9.3 before v0.10.0), else as text.
-func versionLess(a, b string) bool {
+// VersionLess orders versions as numbers where both read as such (v0.9.3 before v0.10.0), else as text.
+func VersionLess(a, b string) bool {
 	left, errLeft := utilversion.ParseGeneric(a)
 	right, errRight := utilversion.ParseGeneric(b)
 	if errLeft != nil || errRight != nil {
