@@ -15,17 +15,17 @@ import (
 )
 
 const (
-	// StationLabel is the robot Station a node stands at (S01, S02, …). The
-	// station-controller gives a robot the first free one when it admits the
-	// machine; its NodeAdmission holds it as one of the machine's own labels
+	// StationLabel is the robot Station a node stands at (336; S01 for the first
+	// ones). The station-controller gives a robot its node's number, in three
+	// digits, when it admits the machine; its NodeAdmission holds it as one of the machine's own labels
 	// (station.rlark.io/machine-labels) and puts it on the RLark Node.
 	StationLabel          = "rlark.io/station"
 	AdmissionOwnLabels    = "station.rlark.io/machine-labels"
 	stationLabelRefused   = "a robot's Station (label " + StationLabel + ") is set with PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/station"
-	stationNameDescriptor = "station must be S followed by two or three digits, as S01"
+	stationNameDescriptor = "station must be three digits, as 336, or S followed by two or three digits, as S01"
 )
 
-var stationNamePattern = regexp.MustCompile(`^S[0-9]{2,3}$`)
+var stationNamePattern = regexp.MustCompile(`^([0-9]{3}|S[0-9]{2,3})$`)
 
 // setName answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/station:
 // the Station a robot stands at, unique in its cluster. The node's

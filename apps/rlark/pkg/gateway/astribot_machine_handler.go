@@ -354,7 +354,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 // for by itself: one that cannot be admitted does not hold the others back.
 func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	var request stations.MachineAdmissionRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
 		return
 	}
 	if err := request.Validate(); err != nil {

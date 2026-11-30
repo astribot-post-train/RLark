@@ -87,12 +87,15 @@ func TestTheStationIsTheAdmissionsOwnLabelAndUniqueInTheCluster(t *testing.T) {
 	if response := put(`{"station":"S01"}`); response.Code != 200 || nodes["s1u-01-x86"].Labels[stations.StationLabel] != "S01" {
 		t.Fatalf("set S01: %d %s", response.Code, response.Body)
 	}
+	if response := put(`{"station":"336"}`); response.Code != 200 || nodes["s1u-01-x86"].Labels[stations.StationLabel] != "336" {
+		t.Fatalf("set 336: %d %s", response.Code, response.Body)
+	}
 	stored, err := client.Resource(nodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "s1u-01-x86", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	labels, _, _ := unstructured.NestedStringMap(stored.Object, "spec", "labels")
-	if labels[stations.StationLabel] != "S01" || stored.GetAnnotations()[stations.AdmissionOwnLabels] != "rlark.io/robot-id,rlark.io/station" {
+	if labels[stations.StationLabel] != "336" || stored.GetAnnotations()[stations.AdmissionOwnLabels] != "rlark.io/robot-id,rlark.io/station" {
 		t.Fatalf("the admission keeps the Station as the machine's own label: %v %v", labels, stored.GetAnnotations())
 	}
 }

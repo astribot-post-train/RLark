@@ -36,6 +36,8 @@
 - 入网码只回答一次；NodeAdmission 只存它的 SHA-256，记发码人和时间。
 - 命令先下载 Station API 的 CA 并核对摘要，再 `curl https://<Station API>/b/<码> | sudo sh`。机器在自带上联设备后面（NodeClass 的 `uplink.setup`，如机器人的 Orin）时，命令先 SSH 到那台设备放行。
 - 扫到的机器：场站已保存 `discovery` 设置且管理员点击“开始扫描”后，本站已配置的 Hub在声明的 `ranges` 和枢纽自己接着的每个私有 IPv4 网段（如办公网 10.11.12.0/22、Wi-Fi，比 /22 大的只扫自己地址所在的 /22；不含公网、隧道、容器和集群网络）里找认得出的机器，报给 Station API，成为 `Machine`；它的转发口让管理面 SSH 过去（同样只到这些网段）。机器人插上枢纽所在的任何网都能被扫到，不用先把网段写进 `ranges`。在“场站节点 → 扫描设置”保存网段和管理面拨号源（`from`）。可在扫描设置或加入节点页面开始扫描，并查看 Hub 返回结果的进度。任务可在结束或 5 分钟超时后重试。
+- 号：勾选入网时可以给每台机器一个号（0–999，机器人用 SN 的后三位），节点名、`robot-id` 按 NodeClass 的 `naming` 带这个号，Station 名就是这个号的三位数字（如 `336`）；`naming.nodeName` 写 `%03d` 时节点名也是 `336`。不填取第一个空号。号被占时机器的问题是 `NumberTaken`，重新勾选换一个号；已有节点名的机器保留原来的号。
+- 没有机型认得的机器（扫描设置开了“未分类 SSH 候选”）：勾选时选 NodeClass 就能作为机器人入网，可多选。勾选即认定扫到的主机密钥（`Machine.spec.admit.hostKeyFingerprint`），之后露出别的密钥不登录，问题是 `HostKeyChanged`，重新扫描核对后再勾选。`NodeClass.spec.discovery.hostKeyFingerprints` 因此可以不写。
 - SSH 入网在机器上以 systemd 单元 `rlark-join` 运行，日志 `/var/log/rlark-join.log`；Gateway 断开不影响它。
 
 ## 安装器做什么

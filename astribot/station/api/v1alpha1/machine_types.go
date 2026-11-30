@@ -68,6 +68,16 @@ type MachineAdmit struct {
 	// this machine: the body of a robot that is not the usual one.
 	// +kubebuilder:validation:MaxProperties=8
 	Labels map[string]string `json:"labels,omitempty"`
+	// Number is the number of its class's naming the machine is to have (a
+	// robot's: the last three digits of its SN). Without it the machine takes
+	// the first free one.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=999
+	Number *int32 `json:"number,omitempty"`
+	// HostKeyFingerprint is the scanned key of a machine no class recognises,
+	// as the administrator admitted it: RLark logs in to no other.
+	// +kubebuilder:validation:MaxLength=50
+	HostKeyFingerprint string `json:"hostKeyFingerprint,omitempty"`
 	// RequestedBy is the authenticated identity at the Gateway.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
@@ -122,6 +132,9 @@ const (
 	// A password of the machine's class has not been entered in RLark: nobody
 	// logs in to the machine.
 	MachineAccessUnconfigured = "AccessUnconfigured"
+	// The machine cannot have the number it was admitted with; Status.Message
+	// says why.
+	MachineNumberTaken = "NumberTaken"
 	// The machine's join stopped; Status.Message says where.
 	MachineJoinBlocked = "JoinBlocked"
 	// The Server admission exists, but its NodeJoin has not appeared yet.

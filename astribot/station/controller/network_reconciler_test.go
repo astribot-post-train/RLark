@@ -869,6 +869,9 @@ func TestNetworkTellsTheHubsOfADiscoverySiteWhatToLookForAndSaysWhenOneGoesSilen
 		machine := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: testNetworkKey.Namespace, Name: name},
 			Spec:   stationv1alpha1.MachineSpec{Site: at[0], NodeClass: "s1u", Source: "Discovery"},
 			Status: stationv1alpha1.MachineStatus{Entry: stationv1alpha1.MachineEntry{HostKeyFingerprint: at[1]}}}
+		if at[1] == rotated { // no class recognised it; it was admitted under one
+			machine.Spec.NodeClass, machine.Spec.Admit = "", &stationv1alpha1.MachineAdmit{NodeClass: "s1u"}
+		}
 		if err := c.Create(ctx, machine); err != nil {
 			t.Fatal(err)
 		}

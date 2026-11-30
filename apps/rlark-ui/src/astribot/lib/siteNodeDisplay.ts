@@ -158,7 +158,7 @@ export interface Machine {
   discovery_scan_id?: string;
   cluster_id?: string;
   node_name?: string;
-  // It can be ticked: it was read and has no problem, or its join stopped.
+  // It can be ticked: it was read and has no problem, or its request was refused, or its join stopped.
   admissible: boolean;
   // An administrator's request for it is being acted on, until the join it starts succeeds or stops.
   joining: boolean;
@@ -212,6 +212,7 @@ const machineProblems: Record<string, [string, string]> = {
   AlreadyNode: ["已是别处的节点", "A node elsewhere already"],
   ClassIncomplete: ["机型声明不全", "Node class incomplete"],
   AccessUnconfigured: ["该机型的口令未配置", "A password of the class has not been entered"],
+  NumberTaken: ["号已被占用", "Number is taken"],
   JoinBlocked: ["入网停住了", "Join stopped"],
 };
 

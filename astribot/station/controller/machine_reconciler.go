@@ -301,7 +301,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		}
 	}
 	if class.Spec.Access == nil || class.Spec.Discovery == nil {
-		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+machine.Spec.NodeClass+" declares no access or no discovery"
+		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+class.Name+" declares no access or no discovery"
 		return reconcile.Result{}, nil
 	}
 	if requestID := machine.Spec.RejoinRequestID; requestID != "" && requestID != status.RejoinRequestID {
@@ -396,6 +396,13 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		}
 		// A joined machine that shows the factory's key again was set up anew.
 		status.InspectedAt = nil
+	}
+
+	if admit := machine.Spec.Admit; admit != nil && admit.HostKeyFingerprint != "" &&
+		status.Entry.HostKeyFingerprint != admit.HostKeyFingerprint && status.Entry.HostKeyFingerprint != ownKey {
+		status.Phase, status.InspectedAt = stationv1alpha1.MachineDiscovered, nil
+		status.Problem, status.Message = stationv1alpha1.MachineHostKeyChanged, "the machine no longer shows the key it was admitted with; admit it again if it is the same machine"
+		return reconcile.Result{}, nil
 	}
 
 	// A machine with a problem is looked at again when it is asked for anew, not at every sighting; one
@@ -509,8 +516,9 @@ func (r *MachineReconciler) settle(ctx context.Context, machine *stationv1alpha1
 }
 
 // admit gives the machine its node name and starts its join. The name bound
-// to the machine's serial is its name again; a new machine takes the first
-// number of its class no admission of the cluster has. Creating the
+// to the machine's serial is its name again; a new machine takes the number it
+// was admitted with, or the first one of its class no admission of the cluster
+// has. A number it cannot have is said on the Machine. Creating the
 // NodeAdmission is what takes the number: of two machines that reach for the
 // same one, one is told it exists and takes the next.
 func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) (reconcile.Result, error) {
@@ -533,7 +541,22 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 			name = admissions.Items[i].Name
 		}
 	}
-	for number := 1; name == ""; number++ {
+	number := 1
+	if admit.Number != nil {
+		number = int(*admit.Number)
+		asked := fmt.Sprintf(class.Spec.Naming.NodeName, number)
+		problem := ""
+		if name != "" && name != asked {
+			problem = fmt.Sprintf("the machine is %s already and keeps its number, not %d", name, number)
+		} else if name == "" && slices.ContainsFunc(admissions.Items, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == asked }) {
+			problem = fmt.Sprintf("number %d is taken: %s is another machine; admit it again with another number", number, asked)
+		}
+		if problem != "" {
+			status.Problem, status.Message = stationv1alpha1.MachineNumberTaken, problem
+			return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
+		}
+	}
+	for ; name == ""; number++ {
 		candidate := fmt.Sprintf(class.Spec.Naming.NodeName, number)
 		if slices.ContainsFunc(admissions.Items, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == candidate }) {
 			continue
@@ -569,7 +592,7 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 				Labels: labels, Taints: class.Spec.Taints, NodeClass: class.Name, Serial: status.Serial, IssuedBy: admit.RequestedBy,
 				Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: effectiveModel(class), Body: admit.Labels["rlark.io/robot-body"]}},
 		}
-		if err := r.Client.Create(ctx, admission); apierrors.IsAlreadyExists(err) {
+		if err := r.Client.Create(ctx, admission); apierrors.IsAlreadyExists(err) && admit.Number == nil {
 			continue
 		} else if err != nil {
 			return reconcile.Result{}, fmt.Errorf("admit Machine %s as %s: %w", machine.Name, candidate, err)

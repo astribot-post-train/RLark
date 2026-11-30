@@ -79,7 +79,7 @@ test("rejoin opens the node's existing SSH record, or starts its form with the m
 test("the password dialog writes class credentials before admitting", () => {
   assert.match(dialog, /role="dialog"/);
   assert.match(dialog, /aria-modal="true"/);
-  assert.match(dialog, /joinCredentialGroups\(machines, classes\)/);
+  assert.match(dialog, /joinCredentialGroups\(machines\.map\(/);
   assert.match(dialog, /joinCredentialProblem\(groups, credentials, zh\)/);
   assert.ok(dialog.indexOf("!canSubmitMachines()") < dialog.indexOf("machinesApi.setClassAccess"), "stale selection is rejected before writing credentials");
   assert.ok(dialog.indexOf("machinesApi.setClassAccess") < dialog.indexOf("machinesApi.admit"), "credentials are written before admit");

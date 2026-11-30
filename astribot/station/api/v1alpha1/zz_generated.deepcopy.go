@@ -91,6 +91,11 @@ func (in *MachineAdmit) DeepCopyInto(out *MachineAdmit) {
 			(*out)[key] = val
 		}
 	}
+	if in.Number != nil {
+		in, out := &in.Number, &out.Number
+		*out = new(int32)
+		**out = **in
+	}
 	in.RequestedAt.DeepCopyInto(&out.RequestedAt)
 }
 

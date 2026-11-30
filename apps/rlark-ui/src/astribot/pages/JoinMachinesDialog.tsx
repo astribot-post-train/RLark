@@ -5,7 +5,7 @@ import { overlayContainer } from "../../utils/overlayContainer";
 import { ApiError } from "../../api";
 import { machinesApi, nodeJoinsApi, robotModelsApi, type RobotModelItem } from "../api";
 import { useAction } from "../components/useAction";
-import { joinCredentialGroups, joinCredentialProblem, type JoinCredentialInput } from "../lib/machineJoin";
+import { joinCredentialGroups, joinCredentialProblem, joinNumberProblem, type JoinCredentialInput } from "../lib/machineJoin";
 import { sshJoinFailure, type AdmittedMachine, type Machine, type MachineList } from "../lib/siteNodeDisplay";
 import "./JoinMachinesDialog.css";
 
@@ -24,12 +24,12 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
   onClose: () => void;
   onJoined: () => Promise<unknown> | void;
 }) {
-  const groups = joinCredentialGroups(machines, classes);
   const [credentials, setCredentials] = useState<Record<string, JoinCredentialInput>>({});
   const [answers, setAnswers] = useState<AdmittedMachine[]>([]);
   const [problem, setProblem] = useState("");
   const [machineType, setMachineType] = useState<"Robot" | "Server" | "Unknown">(() => machines.every((machine) => machine.machine_type === "Robot") ? "Robot" : machines.length === 1 && machines[0].machine_type === "Server" ? "Server" : "Unknown");
   const [nodeClass, setNodeClass] = useState(machines.length === 1 ? machines[0].node_class : "");
+  const [numbers, setNumbers] = useState<Record<string, string>>({});
   const [customModel, setCustomModel] = useState("");
   const [models, setModels] = useState<RobotModelItem[]>([]);
   const [server, setServer] = useState({ user: "", password: "", sudo: "", nodeName: "" });
@@ -41,8 +41,11 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
   const label = (name: string) => name === "s1u" ? "S1U" : name;
   const robotClasses = Object.entries(classes).filter(([, item]) => item.kind === "Robot" || Boolean(item.model || item.labels?.["rlark.io/robot-model"]));
   const selectedClass = classes[nodeClass];
+  // A machine no class recognises joins under the selected one.
+  const unclassified = machines.some((machine) => !machine.node_class);
+  const groups = joinCredentialGroups(machines.map((machine) => ({ ...machine, node_class: machine.node_class || nodeClass })).filter((machine) => machine.node_class), classes);
   const selectedMachine = machines.length === 1 ? machines[0] : undefined;
-  const model = machines.length === 1 ? selectedClass?.model || selectedClass?.labels?.["rlark.io/robot-model"] || selectedMachine?.machine_model || "" : "";
+  const model = selectedClass?.model || selectedClass?.labels?.["rlark.io/robot-model"] || selectedMachine?.machine_model || "";
   const selectedRobotModel = model || customModel;
   const observedModel = selectedMachine?.observed_identity?.model;
   const observedModelKnown = !observedModel || models.some((item) => item.name === observedModel);
@@ -114,12 +117,16 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
       return;
     }
     if (machineType === "Robot") {
-      const found = joinCredentialProblem(groups, credentials, zh);
-      if (found) { setProblem(found); return; }
-      if (machines.length === 1 && (!nodeClass || !selectedRobotModel)) {
+      if ((unclassified || machines.length === 1) && (!nodeClass || !selectedRobotModel)) {
         setProblem(zh ? "请选择机器人配置和型号。" : "Select a robot class profile and model.");
         return;
       }
+      if (unclassified && machines.some((machine) => machine.node_class && machine.node_class !== nodeClass)) {
+        setProblem(zh ? "所选机器里有别的机型，请分开加入。" : "Some selected machines are of another class. Join them separately.");
+        return;
+      }
+      const found = joinNumberProblem(numbers, zh) || joinCredentialProblem(groups, credentials, zh);
+      if (found) { setProblem(found); return; }
       if (machines.some((machine) => machine.machine_type === "Server")) {
         setProblem(zh ? "请按类型筛选后单独加入机器人或服务器。" : "Filter by type and submit Robot and Server candidates separately.");
         return;
@@ -168,9 +175,9 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
       }
       const result = await machinesApi.admit({
         cluster_id: clusterID,
-        machines: machines.map((machine) => machine.name),
+        machines: machines.map(({ name }) => ({ name, ...(numbers[name]?.trim() ? { number: Number(numbers[name]) } : {}) })),
         machine_type: "Robot",
-        ...(machines.length === 1 ? { node_class: nodeClass } : {}),
+        ...(nodeClass ? { node_class: nodeClass } : {}),
         ...(selectedRobotModel ? { machine_model: selectedRobotModel } : {}),
         ...(Object.keys(labels).length ? { labels } : {}),
       });
@@ -209,7 +216,22 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
 
         <div className="modal-body join-machines-body">
           <div className="join-machines-selected">
-            {machines.map((machine) => <span className="join-machines-chip" key={machine.name}>{machine.serial || machine.address || machine.name}</span>)}
+            {machines.map((machine) => <div className="join-machines-row" key={machine.name}>
+              <span className="mono">{machine.address || machine.name}</span>
+              <span className="mono">{machine.mac || "—"}</span>
+              <small title={machine.host_key}>{machine.serial || machine.banner || ""}</small>
+              {machineType === "Robot" && (machine.node_name ? <strong>{machine.node_name}</strong> : <input
+                value={numbers[machine.name] ?? ""}
+                inputMode="numeric"
+                maxLength={3}
+                autoComplete="off"
+                disabled={pending}
+                placeholder={zh ? "号（空：第一个空号）" : "Number (empty: first free)"}
+                aria-label={zh ? `${machine.address} 的号：SN 后三位` : `Number of ${machine.address}: last three digits of its SN`}
+                onChange={(event) => { setNumbers((current) => ({ ...current, [machine.name]: event.target.value })); setProblem(""); }}
+              />)}
+            </div>)}
+            {machineType === "Robot" && <small>{zh ? "号填机器人 SN 的后三位：节点和 Station 按它命名，入网后不变。请按 MAC 核对机器。" : "The number is the last three digits of the robot's SN. Its node and Station are named by it and keep it. Check each machine by its MAC."}</small>}
           </div>
 
           <label className="join-machines-field"><span>{zh ? "机器类型" : "Machine type"}</span>
@@ -220,7 +242,7 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
             </select>
           </label>
 
-          {machineType === "Robot" && machines.length === 1 && <>
+          {machineType === "Robot" && (unclassified || machines.length === 1) && <>
             <label className="join-machines-field"><span>{zh ? "机器人配置" : "Robot class profile"}</span>
               <select value={nodeClass} onChange={(event) => setNodeClass(event.target.value)} disabled={pending}>
                 <option value="">{zh ? "选择 NodeClass" : "Select NodeClass"}</option>

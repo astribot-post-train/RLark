@@ -103,3 +103,10 @@ test("join credentials are grouped once per NodeClass and validated before admit
   assert.match(joinCredentialProblem(joinCredentialGroups([machine("a")], noAccess), { s1u: { password: "typed", sudo: "" } }, true), /没有声明登录方式/);
   assert.match(joinCredentialProblem([], {}, false), /No machines/);
 });
+
+test("numbers are three digits at most and of one machine each; an empty one is the first free", async () => {
+  const { joinNumberProblem } = await import("../dist/test/astribot/lib/machineJoin.js");
+  assert.equal(joinNumberProblem({ a: "336", b: " 036 ", c: "", d: "" }, true), "");
+  assert.match(joinNumberProblem({ a: "S36" }, true), /SN 的后三位/);
+  assert.match(joinNumberProblem({ a: "036", b: "36" }, false), /the same number/);
+});

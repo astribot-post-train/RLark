@@ -440,7 +440,7 @@ export const machinesApi = {
   list(site = "", signal?: AbortSignal) {
     return requestJson<MachineList>(withQuery("/api/v1/station/machines", { site }), { signal });
   },
-  admit(input: { cluster_id: string; machines: string[]; node_class?: string; machine_type?: "Robot" | "Server"; machine_model?: string; model?: string; labels?: Record<string, string> }) {
+  admit(input: { cluster_id: string; machines: { name: string; number?: number }[]; node_class?: string; machine_type?: "Robot" | "Server"; machine_model?: string; model?: string; labels?: Record<string, string> }) {
     return requestJson<{ machines: AdmittedMachine[] }>("/api/v1/station/machines/admit", {
       method: "POST",
       body: input,

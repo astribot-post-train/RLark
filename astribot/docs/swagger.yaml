@@ -602,8 +602,8 @@ paths:
                         discovery_scan_id: {type: string, format: uuid, description: ID of the manual scan that observed the entry}
                         cluster_id: {type: string}
                         node_name: {type: string}
-                        admissible: {type: boolean, description: "Whether the machine can be admitted now: one that is not a node, was read (serial, inspected_at, node_host_key_fingerprint) and has no problem, or one whose join stopped; never one that is joining"}
-                        joining: {type: boolean, description: "An administrator's request for the machine is being acted on, from when it is written until the join it starts succeeds or stops; it is not admitted again meanwhile"}
+                        admissible: {type: boolean, description: "Whether the machine can be admitted now: one that is not a node, was read (serial, inspected_at, node_host_key_fingerprint) and has no problem, or one whose join stopped or whose request was refused (NumberTaken, HostKeyChanged); never one that is joining"}
+                        joining: {type: boolean, description: "An administrator's request for the machine is being acted on, from when it is written until the join it starts succeeds or stops, or the request is refused (NumberTaken, HostKeyChanged); it is not admitted again meanwhile"}
                         requested_by: {type: string}
                         requested_at: {type: string, format: date-time}
                         admit_cluster_id: {type: string, description: The cluster the machine was admitted to}
@@ -755,8 +755,10 @@ paths:
       tags: [Station]
       summary: Admit machines of the list as nodes of a cluster (administrator only)
       description: >-
-        Writes the decision on each Machine with who made it and when. station-controller gives each machine
-        the next name of its class, a NodeAdmission and the NodeOperation that joins it over SSH; nobody types
+        Writes the decision on each Machine with who made it and when. A machine no class recognises needs node_class
+        and is joined under the host key it was scanned with; one that shows another key by then is not logged in to
+        (problem HostKeyChanged). station-controller gives each machine the name of the number it was admitted with,
+        or the next one of its class (a taken number is the machine's problem NumberTaken), a NodeAdmission and the NodeOperation that joins it over SSH; nobody types
         anything at the machine. Each machine is answered for by itself; one that is being joined already (joining in
         the list) is refused, with the cluster, who asked and when.
       requestBody:
@@ -769,8 +771,18 @@ paths:
               additionalProperties: false
               properties:
                 cluster_id: {type: string}
-                machines: {type: array, minItems: 1, maxItems: 500, items: {type: string}}
-                node_class: {type: string, description: Robot NodeClass profile}
+                machines:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [name]
+                    additionalProperties: false
+                    properties:
+                      name: {type: string}
+                      number: {type: integer, minimum: 0, maximum: 999, description: "The number of the machine's node and Station, such as the last three digits of a robot's SN; unique in the request; the first free one when left out, and kept by a machine that has a node name"}
+                node_class: {type: string, description: Robot NodeClass profile; required for machines no class recognises}
                 machine_type: {type: string, enum: [Robot], description: Server machines must use NodeJoin}
                 machine_model: {type: string, description: RobotModel for the selected Robot profile}
                 model: {type: string, description: Compatibility alias for machine_model}
@@ -1487,8 +1499,9 @@ paths:
       tags: [Node]
       summary: Set the robot Station a robot stands at (administrator or operator; audited with its actor)
       description: >-
-        The label rlark.io/station (S01, S02, …), unique among the cluster's robots. station-controller gives a robot
-        the first free one when it admits the machine; this changes it. The node's NodeAdmission takes it as one of
+        The label rlark.io/station (336; S01 for the first robots), unique among the cluster's robots. station-controller
+        gives a robot its node's number in three digits when it admits the machine, or the first free one when another
+        robot stands there; this changes it. The node's NodeAdmission takes it as one of
         the machine's own labels (station.rlark.io/machine-labels), so that its NodeClass keeps it and the machine
         joined again stands at the same Station, and the RLark Node carries it at once. The Node's PATCH and PUT
         refuse a body that would change the label.
@@ -1503,8 +1516,8 @@ paths:
               type: object
               required: [station]
               properties:
-                station: {type: string, pattern: '^S[0-9]{2,3}$'}
-            example: {station: S01}
+                station: {type: string, pattern: '^([0-9]{3}|S[0-9]{2,3})$'}
+            example: {station: '336'}
       responses:
         '200':
           description: The Node with its new label
@@ -1512,7 +1525,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Node'
-        '400': {description: station is not S and two or three digits, or the node is not a robot}
+        '400': {description: station is not three digits or S and two or three digits, or the node is not a robot}
         '403': {description: Neither administrator nor operator}
         '404': {description: Not Found}
         '409': {description: Another robot of the cluster stands at that Station, the robot has no NodeAdmission, or the admission changed meanwhile}
@@ -1843,7 +1856,7 @@ components:
     Node:
       description: >-
         What a robot's Node carries for its users besides the official fields. Labels: rlark.io/robot-id,
-        rlark.io/robot-body, rlark.io/robot-model; rlark.io/station, the Station it stands at (S01, …; PUT
+        rlark.io/robot-body, rlark.io/robot-model; rlark.io/station, the Station it stands at (336, …; PUT
         nodes/{name}/station); rlark.io/robot-claim; rlark.io/station-mark; rlark.io/robot-power (desired),
         rlark.io/power-state; rlark.io/clock-state (the clock container: locked within 50 ms of the site's time source, slewing, no_source, unreachable, no_hardware_clock).
         Annotations: rlark.io/power ({desired, used_by_a_run, state, waiting, recovered, errors, restart}),

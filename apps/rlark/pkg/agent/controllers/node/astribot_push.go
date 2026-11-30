@@ -22,7 +22,7 @@ const (
 	// The accelerator a node has (nvidia): the management plane declares it, and the nvidia-gpu Addon selects by it
 	// (the Gateway's new cluster labels its GPU machine so; a node never labels itself).
 	nodeAcceleratorLabel = "rlark.io/accelerator"
-	// The robot Station a node stands at (S01, S02, …): given at its admission, changed through the Gateway.
+	// The robot Station a node stands at (336): given at its admission, changed through the Gateway.
 	nodeStationLabel = "rlark.io/station"
 )
 

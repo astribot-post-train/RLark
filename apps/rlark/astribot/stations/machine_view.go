@@ -37,7 +37,7 @@ type Machine struct {
 	ClusterID       string `json:"cluster_id,omitempty"`
 	NodeName        string `json:"node_name,omitempty"`
 	// Admissible says whether the Machine can be admitted now: one that is
-	// not a node, was read and has no problem, or one whose join stopped.
+	// not a node, was read and has no problem, or one whose request was refused or join stopped.
 	Admissible bool `json:"admissible"`
 	// Joining says that an administrator's request for the Machine is being
 	// acted on: it is not admitted again until its join succeeds or stops.
@@ -167,12 +167,14 @@ func MachineView(object *unstructured.Unstructured, joins map[string]*MachineJoi
 		}
 	}
 	// A request is acted on from when it is written until the join it starts succeeds or stops; station-controller
-	// may first read the Machine, and retries a fault that is not the Machine's.
-	view.Joining = view.Phase != "Joined" && view.AdmitClusterID != "" && (view.Join == nil || view.Join.Phase != "Succeeded" && view.Join.Phase != "Blocked" && view.Join.Phase != "Failed")
+	// may first read the Machine, and retries a fault that is not the Machine's. One it refused (the number is taken,
+	// the machine shows another key) waits for the administrator to admit the machine anew.
+	refused := view.Phase == "Discovered" && view.AdmitClusterID != "" && (view.Problem == "NumberTaken" || view.Problem == "HostKeyChanged")
+	view.Joining = !refused && view.Phase != "Joined" && view.AdmitClusterID != "" && (view.Join == nil || view.Join.Phase != "Succeeded" && view.Join.Phase != "Blocked" && view.Join.Phase != "Failed")
 	// Read means its entry device let RLark in and the computer behind it answered.
 	entryCandidate := view.Phase == "Discovered" && view.Problem == "" && view.NodeClass == "" && view.Source == "Discovery" && view.Address != "" && text("status", "entry", "hostKeyFingerprint") != "" && view.HostKeyAlgorithm != ""
 	view.Admissible = !view.Joining && (view.Serial != "" && (view.Phase == "Discovered" && view.Problem == "" && view.InspectedAt != "" && view.NodeHostKeyFingerprint != "" ||
-		view.Phase == "Admitted" && view.Problem != "") || entryCandidate)
+		view.Phase == "Admitted" && view.Problem != "") || entryCandidate || refused)
 	return view
 }
 

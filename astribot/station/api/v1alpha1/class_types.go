@@ -68,9 +68,9 @@ const (
 // machine installed anew is the node it was.
 type NodeClassNaming struct {
 	// NodeName is the node's name with one decimal verb for the number, as
-	// "s1u-%02d-x86".
+	// "s1u-%03d-x86", or "%03d" for the number itself.
 	// +kubebuilder:validation:MaxLength=63
-	// +kubebuilder:validation:Pattern=`^[a-z0-9][-a-z0-9.]*%(0[1-9])?d([-a-z0-9.]*[a-z0-9])?$|^%(0[1-9])?d[-a-z0-9.]*[a-z0-9]$`
+	// +kubebuilder:validation:Pattern=`^([a-z0-9][-a-z0-9.]*)?%(0[1-9])?d([-a-z0-9.]*[a-z0-9])?$`
 	NodeName string `json:"nodeName"`
 	// Labels are labels whose values carry the same number, written the same way.
 	// +kubebuilder:validation:MaxProperties=8
@@ -81,13 +81,12 @@ type NodeClassDiscovery struct {
 	// HostKeyFingerprints are the SHA256 fingerprints of the ED25519 SSH host
 	// keys a machine of the class shows as it leaves the factory, one for every
 	// image the factory has used. A host that shows one is a machine of the
-	// class that has not joined; nothing else on the network is asked to
-	// authenticate anybody.
-	// +kubebuilder:validation:MinItems=1
+	// class that has not joined. A class without any is given to the machines
+	// an administrator ticks (Machine spec.admit).
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:Pattern=`^SHA256:[A-Za-z0-9+/]{43}$`
 	// +listType=set
-	HostKeyFingerprints []string `json:"hostKeyFingerprints"`
+	HostKeyFingerprints []string `json:"hostKeyFingerprints,omitempty"`
 }
 
 type NodeClassAccess struct {

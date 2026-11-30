@@ -3,6 +3,7 @@ package stations
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -15,14 +16,21 @@ import (
 )
 
 type MachineAdmissionRequest struct {
-	ClusterID    string   `json:"cluster_id"`
-	Machines     []string `json:"machines"`
-	NodeClass    string   `json:"node_class,omitempty"`
-	MachineType  string   `json:"machine_type,omitempty"`
-	MachineModel string   `json:"machine_model,omitempty"`
-	Model        string   `json:"model,omitempty"`
+	ClusterID    string            `json:"cluster_id"`
+	Machines     []AdmittedMachine `json:"machines"`
+	NodeClass    string            `json:"node_class,omitempty"`
+	MachineType  string            `json:"machine_type,omitempty"`
+	MachineModel string            `json:"machine_model,omitempty"`
+	Model        string            `json:"model,omitempty"`
 	// Labels replace, for these machines, the values of labels their class declares.
 	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// AdmittedMachine is one Machine of the batch. Number is the number its node
+// and Station are to have; without it the machine takes the first free one.
+type AdmittedMachine struct {
+	Name   string `json:"name"`
+	Number *int64 `json:"number,omitempty"`
 }
 
 type MachineAdmissionResult struct {
@@ -45,6 +53,19 @@ func (request *MachineAdmissionRequest) Validate() error {
 	if request.MachineModel == "" {
 		request.MachineModel = request.Model
 	}
+	numbers := map[int64]bool{}
+	for _, machine := range request.Machines {
+		if machine.Number == nil {
+			continue
+		}
+		if *machine.Number < 0 || *machine.Number > 999 {
+			return errors.New("number must be 0 to 999")
+		}
+		if numbers[*machine.Number] {
+			return fmt.Errorf("number %d is given to two machines", *machine.Number)
+		}
+		numbers[*machine.Number] = true
+	}
 	for key, value := range request.Labels {
 		if len(validation.IsQualifiedName(key)) > 0 || len(validation.IsValidLabelValue(value)) > 0 {
 			return errors.New("labels must be valid Kubernetes labels")
@@ -60,7 +81,8 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 	classCache := map[string]*unstructured.Unstructured{}
 	now := requestedAt.UTC().Format(time.RFC3339)
 	answers := make([]MachineAdmissionResult, 0, len(request.Machines))
-	for _, name := range request.Machines {
+	for _, target := range request.Machines {
+		name := target.Name
 		answer := MachineAdmissionResult{Name: name}
 		object, err := resource.Get(ctx, name, metav1.GetOptions{})
 		var view Machine
@@ -76,6 +98,8 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 			answer.Error = "the machine is being joined to cluster " + view.AdmitClusterID + " already, as " + view.RequestedBy + " asked at " + view.RequestedAt
 		case !view.Admissible:
 			answer.Error = "the machine cannot be admitted as it is"
+		case target.Number != nil && view.NodeName != "":
+			answer.Error = "the machine is " + view.NodeName + " already and keeps its number"
 		}
 		if answer.Error == "" {
 			declaredClass, _, _ := unstructured.NestedString(object.Object, "spec", "nodeClass")
@@ -122,8 +146,12 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 			if class != nil {
 				fingerprints, _, _ = unstructured.NestedStringSlice(class.Object, "spec", "discovery", "hostKeyFingerprints")
 			}
+			// A Machine no class recognises is admitted on the administrator's word, for the key it was scanned with.
 			candidateKey, _, _ := unstructured.NestedString(object.Object, "status", "entry", "hostKeyFingerprint")
-			if answer.Error == "" && (candidateKey == "" || !slices.Contains(fingerprints, candidateKey)) {
+			if answer.Error == "" && candidateKey == "" {
+				answer.Error = "the machine has no scanned host key"
+			}
+			if answer.Error == "" && declaredClass != "" && !slices.Contains(fingerprints, candidateKey) {
 				answer.Error = "the candidate host key is not declared by the selected Robot class"
 			}
 			model := request.MachineModel
@@ -149,6 +177,12 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 				}
 			}
 			admit := map[string]interface{}{"clusterID": request.ClusterID, "type": "Robot", "nodeClass": className, "model": model, "requestedBy": actor, "requestedAt": now}
+			if declaredClass == "" {
+				admit["hostKeyFingerprint"] = candidateKey
+			}
+			if target.Number != nil {
+				admit["number"] = *target.Number
+			}
 			if len(request.Labels) > 0 {
 				labels := map[string]interface{}{}
 				for key, value := range request.Labels {

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ const (
 	// nodeClassLabelsAnnotation lists, on a management Node, the label keys
 	// its class gave it, so that a key the class drops is taken off again.
 	nodeClassLabelsAnnotation = "station.rlark.io/node-class-labels"
-	// stationLabel is the robot Station a node stands at (S01, S02, …).
+	// stationLabel is the robot Station a node stands at (336; S01 for the first ones).
 	stationLabel = "rlark.io/station"
 )
 
@@ -126,9 +127,9 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 }
 
 // giveStations gives every robot of the class that has none a Station of its
-// own in its cluster, as one of the machine's own labels: the one of its node's
-// number (s1u-03-x86 stands at S03) while no other admission of the cluster
-// has that, else the first free one. A Station changed since (the Gateway's PUT
+// own in its cluster, as one of the machine's own labels: its node's number in
+// three digits (s1u-336-x86 stands at 336) while no other admission of the
+// cluster has that, else the first free one. A Station changed since (the Gateway's PUT
 // nodes/{name}/station) stays. One reconcile at a time: two robots never take
 // the same.
 func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.NodeAdmission) error {
@@ -144,14 +145,18 @@ func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1
 			continue
 		}
 		station := ""
-		if number := 0; class.Spec.Naming != nil {
-			if _, err := fmt.Sscanf(admission.Name, class.Spec.Naming.NodeName, &number); err == nil && !taken[admission.Namespace+"/"+fmt.Sprintf("S%02d", number)] {
-				station = fmt.Sprintf("S%02d", number)
+		if class.Spec.Naming != nil {
+			// fmt.Sscanf reads no more digits than the verb's width: "%02d" of s1u-336-x86 is 33.
+			prefix, rest, _ := strings.Cut(class.Spec.Naming.NodeName, "%")
+			_, suffix, _ := strings.Cut(rest, "d")
+			number, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(admission.Name, prefix), suffix))
+			if candidate := fmt.Sprintf("%03d", number); err == nil && fmt.Sprintf(class.Spec.Naming.NodeName, number) == admission.Name && !taken[admission.Namespace+"/"+candidate] {
+				station = candidate
 			}
 		}
 		for number := 1; station == ""; number++ {
-			if !taken[admission.Namespace+"/"+fmt.Sprintf("S%02d", number)] {
-				station = fmt.Sprintf("S%02d", number)
+			if candidate := fmt.Sprintf("%03d", number); !taken[admission.Namespace+"/"+candidate] {
+				station = candidate
 			}
 		}
 		taken[admission.Namespace+"/"+station] = true

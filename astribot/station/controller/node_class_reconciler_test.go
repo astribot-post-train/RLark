@@ -45,10 +45,10 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 	numbered := admission("s1u-05-x86", map[string]string{"rlark.io/robot-model": "old", "rlark.io/robot-id": "s1u-05", "rlark.io/node-category": "observer"})
 	numbered.Annotations = map[string]string{machineLabelsAnnotation: "rlark.io/node-category,rlark.io/robot-id"}
 	// s1u-04's number is a Station someone gave s1u-01 by hand: it takes the first free one.
-	byHand.Spec.Labels[stationLabel] = "S04"
+	byHand.Spec.Labels[stationLabel] = "004"
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class,
 		admission("s1u-03-x86", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/robot-body": "shadow"}),
-		admission("s1u-04-x86", nil), byHand, numbered,
+		admission("s1u-04-x86", nil), admission("s1u-336-x86", nil), byHand, numbered,
 		node("s1u-03-x86", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/robot-body": "shadow", "kubernetes.io/hostname": "s1u-03-x86"},
 			map[string]string{nodeClassLabelsAnnotation: "rlark.io/robot-body,rlark.io/robot-model"}),
 		node("s1u-01-x86", map[string]string{"rlark.io/robot-id": "s1u-01"}, nil)).Build()
@@ -60,7 +60,7 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 		}
 	}
 
-	for name, station := range map[string]string{"s1u-03-x86": "S03", "s1u-04-x86": "S01"} {
+	for name, station := range map[string]string{"s1u-03-x86": "003", "s1u-04-x86": "001", "s1u-336-x86": "336"} {
 		var stored stationv1alpha1.NodeAdmission
 		if err := c.Get(ctx, client.ObjectKey{Namespace: "agents-robot", Name: name}, &stored); err != nil ||
 			!reflect.DeepEqual(stored.Spec.Labels, map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot", stationLabel: station}) ||
@@ -70,14 +70,14 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 	}
 	var kept stationv1alpha1.NodeAdmission
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "agents-robot", Name: "s1u-05-x86"}, &kept); err != nil ||
-		!reflect.DeepEqual(kept.Spec.Labels, map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/robot-id": "s1u-05", "rlark.io/node-category": "observer", stationLabel: "S05"}) {
+		!reflect.DeepEqual(kept.Spec.Labels, map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/robot-id": "s1u-05", "rlark.io/node-category": "observer", stationLabel: "005"}) {
 		t.Fatalf("the labels a machine has of its own stay: %+v %v", kept.Spec.Labels, err)
 	}
 	got := node("s1u-03-x86", nil, nil)
 	if err := c.Get(ctx, client.ObjectKeyFromObject(got), got); err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot", "kubernetes.io/hostname": "s1u-03-x86", stationLabel: "S03"}; !reflect.DeepEqual(got.GetLabels(), want) ||
+	if want := map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot", "kubernetes.io/hostname": "s1u-03-x86", stationLabel: "003"}; !reflect.DeepEqual(got.GetLabels(), want) ||
 		got.GetAnnotations()[nodeClassLabelsAnnotation] != "rlark.io/node-category,rlark.io/robot-model,rlark.io/station" {
 		t.Fatalf("management Node of s1u-03: %v %v", got.GetLabels(), got.GetAnnotations())
 	}

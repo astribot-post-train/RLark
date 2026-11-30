@@ -16,6 +16,14 @@ test("scanned onboarding selects Robot or Server and uses the scanned identity f
   assert.doesNotMatch(dialog, /relay_endpoint|relay_address/i);
 });
 
+test("machines of a multi-select take one class and a number each", async () => {
+  const dialog = await read("../src/astribot/pages/JoinMachinesDialog.tsx");
+  assert.match(dialog, /machineType === "Robot" && \(unclassified \|\| machines\.length === 1\)/);
+  assert.match(dialog, /number: Number\(numbers\[name\]\)/);
+  assert.match(dialog, /\.\.\.\(nodeClass \? \{ node_class: nodeClass \} : \{\}\)/);
+  assert.match(dialog, /\{machine\.mac \|\| "—"\}/);
+});
+
 test("join-code robot model choices are loaded from the RobotModel API", async () => {
   const page = await read("../src/astribot/pages/JoinNode.tsx");
   assert.match(page, /robotModelsApi\.list\(\)/);

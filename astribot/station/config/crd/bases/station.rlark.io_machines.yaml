@@ -69,6 +69,12 @@ spec:
                     maxLength: 128
                     minLength: 1
                     type: string
+                  hostKeyFingerprint:
+                    description: |-
+                      HostKeyFingerprint is the scanned key of a machine no class recognises,
+                      as the administrator admitted it: RLark logs in to no other.
+                    maxLength: 50
+                    type: string
                   labels:
                     additionalProperties:
                       type: string
@@ -87,6 +93,15 @@ spec:
                       uses spec.nodeClass.
                     maxLength: 63
                     type: string
+                  number:
+                    description: |-
+                      Number is the number of its class's naming the machine is to have (a
+                      robot's: the last three digits of its SN). Without it the machine takes
+                      the first free one.
+                    format: int32
+                    maximum: 999
+                    minimum: 0
+                    type: integer
                   requestedAt:
                     description: |-
                       RequestedAt is when; asking again for a machine whose join stopped
@@ -116,19 +131,22 @@ spec:
                 - requestedAt
                 - requestedBy
                 type: object
-              rejoinRequestID:
-                description: RejoinRequestID identifies a one-shot retry for the existing node. It never changes or replaces the NodeAdmission.
-                maxLength: 128
-                type: string
-              rejoinRequestedBy:
-                description: RejoinRequestedBy is the authenticated Gateway actor for that request.
-                maxLength: 256
-                type: string
               nodeClass:
                 description: |-
                   NodeClass is the legacy class hint. Empty means Station API observed a
                   host that no registered class fingerprint identifies.
                 maxLength: 63
+                type: string
+              rejoinRequestID:
+                description: |-
+                  RejoinRequestID identifies a one-shot retry for the existing node.
+                  It never changes or replaces the NodeAdmission.
+                maxLength: 128
+                type: string
+              rejoinRequestedBy:
+                description: RejoinRequestedBy is the authenticated Gateway actor
+                  for that request.
+                maxLength: 256
                 type: string
               site:
                 maxLength: 63
@@ -145,10 +163,6 @@ spec:
             type: object
           status:
             properties:
-              rejoinRequestID:
-                description: RejoinRequestID is the last rejoin request started by station-controller.
-                maxLength: 128
-                type: string
               clusterID:
                 description: ClusterID and NodeName are the node the machine is or
                   is becoming.
@@ -275,6 +289,11 @@ spec:
                 type: string
               problem:
                 maxLength: 64
+                type: string
+              rejoinRequestID:
+                description: RejoinRequestID is the last rejoin request started by
+                  station-controller.
+                maxLength: 128
                 type: string
               serial:
                 description: Serial is the machine's serial, read on its entry device.

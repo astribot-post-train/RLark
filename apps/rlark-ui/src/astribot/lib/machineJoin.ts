@@ -138,6 +138,14 @@ export function joinCredentialGroups(machines: Machine[], classes: MachineList["
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// Why the numbers typed for the machines, by machine name, cannot be submitted; an empty one is the first free number.
+export function joinNumberProblem(numbers: Record<string, string>, zh: boolean): string {
+  const typed = Object.values(numbers).map((number) => number.trim()).filter(Boolean);
+  if (typed.some((number) => !/^\d{1,3}$/.test(number))) return zh ? "号是 0–999，填机器人 SN 的后三位。" : "A number is 0 to 999: the last three digits of the robot's SN.";
+  if (new Set(typed.map(Number)).size < typed.length) return zh ? "两台机器填了同一个号。" : "Two machines have the same number.";
+  return "";
+}
+
 // Why the dialog cannot submit yet: a class whose entry device password is missing, or whose x86 password is neither
 // stored nor typed. Empty when every group can be joined.
 export function joinCredentialProblem(groups: JoinCredentialGroup[], credentials: Record<string, JoinCredentialInput>, zh: boolean): string {

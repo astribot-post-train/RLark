@@ -211,6 +211,91 @@ func TestAMachineAdmittedAgainIsTheNodeItWas(t *testing.T) {
 	}
 }
 
+func TestAMachineTakesTheNumberItWasAdmittedWithOrSaysThatItIsTaken(t *testing.T) {
+	ctx := context.Background()
+	number := int32(336)
+	first, second := discoveredMachine(1, true), discoveredMachine(2, true)
+	first.Spec.Admit.Number, second.Spec.Admit.Number = &number, &number
+	r, c, inspections := machineFixture(t, first, second)
+	for i, machine := range []*stationv1alpha1.Machine{first, second} {
+		inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: fmt.Sprintf("17949250306%02d", i), NodeHostKey: "SHA256:node"}
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored := &stationv1alpha1.Machine{}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(first), stored)
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-336-x86"}, admission); err != nil || stored.Status.NodeName != "s1u-336-x86" ||
+		admission.Spec.Serial != "1794925030600" || admission.Spec.Labels["rlark.io/robot-id"] != "s1u-336" {
+		t.Fatalf("the machine admitted as 336: %+v %+v %v", stored.Status, admission.Spec, err)
+	}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(second), stored)
+	if stored.Status.Phase != stationv1alpha1.MachineDiscovered || stored.Status.Problem != stationv1alpha1.MachineNumberTaken || stored.Status.NodeName != "" {
+		t.Fatalf("a machine admitted with a taken number: %+v", stored.Status)
+	}
+	// Admitted again with another number, it joins.
+	other := int32(291)
+	stored.Spec.Admit.Number, stored.Spec.Admit.RequestedAt = &other, metav1.NewTime(time.Now().Add(time.Minute))
+	if err := c.Update(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, machineRequest(second)); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(second), stored)
+	if stored.Status.NodeName != "s1u-291-x86" || stored.Status.Problem != "" {
+		t.Fatalf("the machine admitted again with a free number: %+v", stored.Status)
+	}
+	// The machine of a serial that has a name keeps it.
+	again := discoveredMachine(3, true)
+	again.Spec.Admit.Number = &other
+	inspections.seen[again.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
+	if err := c.Delete(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Create(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, machineRequest(again)); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(again), stored)
+	if stored.Status.Problem != stationv1alpha1.MachineNumberTaken || !strings.Contains(stored.Status.Message, "s1u-336-x86 already") {
+		t.Fatalf("a named machine admitted with another number: %+v", stored.Status)
+	}
+}
+
+func TestAMachineNoClassRecognisesJoinsUnderTheKeyItWasAdmittedWith(t *testing.T) {
+	ctx := context.Background()
+	scanned := "SHA256:" + strings.Repeat("s", 43)
+	machine := discoveredMachine(1, true)
+	machine.Spec.NodeClass, machine.Status.Entry.HostKeyFingerprint = "", "SHA256:"+strings.Repeat("o", 43)
+	machine.Spec.Admit.NodeClass, machine.Spec.Admit.HostKeyFingerprint = "s1u", scanned
+	r, c, inspections := machineFixture(t, machine)
+	inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030610", NodeHostKey: "SHA256:node"}
+	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+		t.Fatal(err)
+	}
+	stored := &stationv1alpha1.Machine{}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+	if inspections.calls != 0 || stored.Status.Problem != stationv1alpha1.MachineHostKeyChanged {
+		t.Fatalf("a machine that shows another key was logged in to %d times: %+v", inspections.calls, stored.Status)
+	}
+	stored.Status.Entry.HostKeyFingerprint = scanned
+	if err := c.Status().Update(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+	operation := &stationv1alpha1.NodeOperation{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil || stored.Status.NodeName != "s1u-01-x86" || operation.Spec.SSH.Jump.HostKeyFingerprint != scanned {
+		t.Fatalf("the join under the admitted key: %+v %+v %v", stored.Status, operation.Spec, err)
+	}
+}
+
 func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testing.T) {
 	ctx := context.Background()
 	machine := discoveredMachine(8, false)

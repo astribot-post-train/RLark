@@ -177,17 +177,14 @@ spec:
                       HostKeyFingerprints are the SHA256 fingerprints of the ED25519 SSH host
                       keys a machine of the class shows as it leaves the factory, one for every
                       image the factory has used. A host that shows one is a machine of the
-                      class that has not joined; nothing else on the network is asked to
-                      authenticate anybody.
+                      class that has not joined. A class without any is given to the machines
+                      an administrator ticks (Machine spec.admit).
                     items:
                       pattern: ^SHA256:[A-Za-z0-9+/]{43}$
                       type: string
                     maxItems: 16
-                    minItems: 1
                     type: array
                     x-kubernetes-list-type: set
-                required:
-                - hostKeyFingerprints
                 type: object
               kind:
                 allOf:
@@ -234,9 +231,9 @@ spec:
                   nodeName:
                     description: |-
                       NodeName is the node's name with one decimal verb for the number, as
-                      "s1u-%02d-x86".
+                      "s1u-%03d-x86", or "%03d" for the number itself.
                     maxLength: 63
-                    pattern: ^[a-z0-9][-a-z0-9.]*%(0[1-9])?d([-a-z0-9.]*[a-z0-9])?$|^%(0[1-9])?d[-a-z0-9.]*[a-z0-9]$
+                    pattern: ^([a-z0-9][-a-z0-9.]*)?%(0[1-9])?d([-a-z0-9.]*[a-z0-9])?$
                     type: string
                 required:
                 - nodeName

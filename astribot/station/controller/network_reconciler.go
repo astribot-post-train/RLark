@@ -219,7 +219,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 	}
 	machineKeys := map[string][]string{}
 	for _, machine := range machines.Items {
-		if key := machine.Status.Entry.HostKeyFingerprint; key != "" && machine.Spec.NodeClass != "" {
+		if key := machine.Status.Entry.HostKeyFingerprint; key != "" && machineClassName(&machine) != "" {
 			machineKeys[machine.Spec.Site] = append(machineKeys[machine.Spec.Site], key)
 		}
 	}

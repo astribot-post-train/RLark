@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -87,7 +88,7 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	}
 
 	status, body = nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "",
-		`{"cluster_id":"cluster-a","machines":["lab-01","lab-02","lab-03","lab-04","lab-99"],"labels":{"rlark.io/robot-body":"s1u_observer"}}`)
+		`{"cluster_id":"cluster-a","machines":[{"name":"lab-01","number":336},{"name":"lab-02"},{"name":"lab-03"},{"name":"lab-04"},{"name":"lab-99"}],"labels":{"rlark.io/robot-body":"s1u_observer"}}`)
 	var answer struct {
 		Machines []stations.MachineAdmissionResult `json:"machines"`
 	}
@@ -104,7 +105,7 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	stored, _ := client.Resource(machineGVR).Namespace("station-system").Get(context.Background(), "lab-01", metav1.GetOptions{})
 	admit, _, _ := unstructured.NestedMap(stored.Object, "spec", "admit")
 	labels, _, _ := unstructured.NestedStringMap(stored.Object, "spec", "admit", "labels")
-	if admit["clusterID"] != "cluster-a" || admit["requestedBy"] != "alice" || admit["requestedAt"] == nil || labels["rlark.io/robot-body"] != "s1u_observer" {
+	if admit["clusterID"] != "cluster-a" || admit["requestedBy"] != "alice" || admit["requestedAt"] == nil || admit["number"] != int64(336) || admit["hostKeyFingerprint"] != nil || labels["rlark.io/robot-body"] != "s1u_observer" {
 		t.Fatalf("what was written on the Machine: %v", admit)
 	}
 	refused, _ := client.Resource(machineGVR).Namespace("station-system").Get(context.Background(), "lab-02", metav1.GetOptions{})
@@ -118,7 +119,7 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	if status != 200 || listed.Items[2].Name != "lab-01" || !listed.Items[2].Joining || listed.Items[2].Admissible {
 		t.Fatalf("a machine whose admission is being acted on %d: %s", status, body)
 	}
-	status, body = nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "", `{"cluster_id":"cluster-a","machines":["lab-01"]}`)
+	status, body = nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "", `{"cluster_id":"cluster-a","machines":[{"name":"lab-01"}]}`)
 	_ = json.Unmarshal(body, &answer)
 	if status != 200 || answer.Machines[0].Admitted || !strings.Contains(answer.Machines[0].Error, "being joined to cluster cluster-a already, as alice asked at") {
 		t.Fatalf("the same machine admitted twice: %d %s", status, body)
@@ -126,13 +127,71 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 
 	// A label the class does not declare is nobody's to set here.
 	status, body = nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "",
-		`{"cluster_id":"cluster-a","machines":["lab-03"],"labels":{"rlark.io/tenant":"other"}}`)
+		`{"cluster_id":"cluster-a","machines":[{"name":"lab-03"}],"labels":{"rlark.io/tenant":"other"}}`)
 	_ = json.Unmarshal(body, &answer)
 	if status != 200 || answer.Machines[0].Admitted || !strings.Contains(answer.Machines[0].Error, "rlark.io/tenant") {
 		t.Fatalf("a label of no class: %d %s", status, body)
 	}
 	if status, _ := nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "", `{"cluster_id":"cluster-a","machines":[]}`); status != 400 {
 		t.Fatalf("no machines: %d", status)
+	}
+}
+
+// Machines no class recognises are admitted together under the class the administrator names, each with its number.
+func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	class := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeClass", "metadata": map[string]interface{}{"name": "s1u"},
+		"spec": map[string]interface{}{"kind": "Robot", "model": "s1u", "discovery": map[string]interface{}{}},
+	}}
+	unclassified := func(name string) *unstructured.Unstructured {
+		machine := handlerMachine(name, "Discovered", "", "")
+		unstructured.RemoveNestedField(machine.Object, "spec", "nodeClass")
+		_ = unstructured.SetNestedField(machine.Object, "ssh-ed25519", "status", "entry", "hostKeyAlgorithm")
+		_ = unstructured.SetNestedField(machine.Object, "SHA256:"+name, "status", "entry", "hostKeyFingerprint")
+		return machine
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		stationClusterGVR: "ClusterList", nodeAdmissionGVR: "NodeAdmissionList", machineGVR: "MachineList", nodeClassGVR: "NodeClassList", nodeOperationGVR: "NodeOperationList",
+	}, stationHandlerCluster("cluster-a", "agent-a"), class, unclassified("lab-11"), unclassified("lab-12"))
+	g := &Gateway{astribotState: astribotState{stationClient: client}}
+	machines := client.Resource(machineGVR).Namespace("station-system")
+	admit := func(body string) (int, []stations.MachineAdmissionResult) {
+		status, response := nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "", body)
+		var answer struct {
+			Machines []stations.MachineAdmissionResult `json:"machines"`
+		}
+		_ = json.Unmarshal(response, &answer)
+		return status, answer.Machines
+	}
+	for _, numbers := range [][2]int{{336, 336}, {336, 1000}} {
+		if status, _ := admit(fmt.Sprintf(`{"cluster_id":"cluster-a","node_class":"s1u","machines":[{"name":"lab-11","number":%d},{"name":"lab-12","number":%d}]}`, numbers[0], numbers[1])); status != 400 {
+			t.Fatalf("numbers %v: %d", numbers, status)
+		}
+	}
+	if status, answers := admit(`{"cluster_id":"cluster-a","machines":[{"name":"lab-11"}]}`); status != 200 || answers[0].Admitted {
+		t.Fatalf("no class: %d %+v", status, answers)
+	}
+	status, answers := admit(`{"cluster_id":"cluster-a","node_class":"s1u","machine_type":"Robot","machines":[{"name":"lab-11","number":336},{"name":"lab-12","number":36}]}`)
+	if status != 200 || !answers[0].Admitted || !answers[1].Admitted {
+		t.Fatalf("admit %d %+v", status, answers)
+	}
+	for name, number := range map[string]int64{"lab-11": 336, "lab-12": 36} {
+		stored, _ := machines.Get(t.Context(), name, metav1.GetOptions{})
+		written, _, _ := unstructured.NestedMap(stored.Object, "spec", "admit")
+		if written["number"] != number || written["nodeClass"] != "s1u" || written["hostKeyFingerprint"] != "SHA256:"+name {
+			t.Fatalf("what was written on %s: %v", name, written)
+		}
+	}
+	// A refused request can be made again; one being acted on cannot.
+	refused, _ := machines.Get(t.Context(), "lab-11", metav1.GetOptions{})
+	_ = unstructured.SetNestedField(refused.Object, "NumberTaken", "status", "problem")
+	if _, err := machines.Update(t.Context(), refused, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, answers = admit(`{"cluster_id":"cluster-a","node_class":"s1u","machines":[{"name":"lab-11","number":337},{"name":"lab-12","number":338}]}`)
+	if !answers[0].Admitted || answers[1].Admitted {
+		t.Fatalf("asked again: %+v", answers)
 	}
 }
 
