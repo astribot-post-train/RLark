@@ -65,7 +65,7 @@ func TestExchangeNetworkProbeClassifiesFailures(t *testing.T) {
 			if tt.serve != nil {
 				dial = func(context.Context) (net.Conn, error) {
 					client, server := net.Pipe()
-					go func() { defer server.Close(); tt.serve(server) }()
+					go func() { defer func() { _ = server.Close() }(); tt.serve(server) }()
 					return client, nil
 				}
 			}
@@ -77,9 +77,9 @@ func TestExchangeNetworkProbeClassifiesFailures(t *testing.T) {
 
 func TestExchangeNetworkProbeSeparatesSetupAndRTT(t *testing.T) {
 	client, server := net.Pipe()
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 	go func() {
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 		_, _ = readProbeHeader(client)
 		time.Sleep(45 * time.Millisecond)
 		_ = observability.WriteProbeReady(client, true)
@@ -98,8 +98,8 @@ func TestExchangeNetworkProbeSeparatesSetupAndRTT(t *testing.T) {
 
 func TestExchangeNetworkProbeHonorsContextDeadline(t *testing.T) {
 	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
+	defer func() { _ = client.Close() }()
+	defer func() { _ = server.Close() }()
 	go func() {
 		_, _ = readProbeHeader(server)
 		_ = observability.WriteProbeReady(server, true)

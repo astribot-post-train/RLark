@@ -40,12 +40,12 @@ func TestProbeEchoClosesIncompleteRequestAfterDeadline(t *testing.T) {
 	go func() { done <- ServeProbeEcho(ctx, listener) }()
 	defer func() {
 		cancel()
-		<-done
+		require.NoError(t, <-done)
 	}()
 
 	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_, err = conn.Write(probePrefix[:])
 	require.NoError(t, err)
 	_ = conn.SetReadDeadline(time.Now().Add(ProbeTimeout + time.Second))
@@ -57,8 +57,8 @@ func TestProbeEchoClosesIncompleteRequestAfterDeadline(t *testing.T) {
 func TestExchangeProbeClassifiesBusyAndRejectsInvalidEcho(t *testing.T) {
 	t.Run("busy", func(t *testing.T) {
 		client, server := net.Pipe()
-		defer client.Close()
-		defer server.Close()
+		defer func() { _ = client.Close() }()
+		defer func() { _ = server.Close() }()
 		go func() {
 			var request [probeSize]byte
 			if _, err := io.ReadFull(server, request[:]); err == nil {
@@ -70,8 +70,8 @@ func TestExchangeProbeClassifiesBusyAndRejectsInvalidEcho(t *testing.T) {
 
 	t.Run("invalid echo", func(t *testing.T) {
 		client, server := net.Pipe()
-		defer client.Close()
-		defer server.Close()
+		defer func() { _ = client.Close() }()
+		defer func() { _ = server.Close() }()
 		go func() {
 			var response [probeSize]byte
 			if _, err := io.ReadFull(server, response[:]); err == nil {

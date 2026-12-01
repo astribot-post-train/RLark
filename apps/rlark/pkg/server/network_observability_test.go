@@ -95,7 +95,7 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 		defer transport.CloseIdleConnections()
 		response, requestErr := client.Post(testServer.URL+path, "application/json", bytes.NewReader(body))
 		require.NoError(t, requestErr)
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		var data bytes.Buffer
 		_, err := data.ReadFrom(response.Body)
 		require.NoError(t, err)
@@ -117,7 +117,7 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	disabledClient := &http.Client{Transport: disabledTransport}
 	disabledResponse, err := disabledClient.Post(disabledHTTP.URL+"/api/network-telemetry/v1alpha1/certificates", "application/json", bytes.NewReader([]byte(`{}`)))
 	require.NoError(t, err)
-	disabledResponse.Body.Close()
+	_ = disabledResponse.Body.Close()
 	disabledTransport.CloseIdleConnections()
 	require.Equal(t, http.StatusNotFound, disabledResponse.StatusCode, "the preview route stays absent when disabled by default")
 	telemetryCertPath := "/api/network-telemetry/v1alpha1/certificates"
