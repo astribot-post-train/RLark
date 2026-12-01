@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -100,8 +101,7 @@ func (o *options) confirm(cmd *cobra.Command, what string) error {
 		return errors.New("not done: there is no terminal to ask at; add --yes")
 	}
 	fmt.Fprint(cmd.ErrOrStderr(), "yes to go on: ")
-	var answer string
-	if _, _ = fmt.Scanln(&answer); answer != "yes" {
+	if answer, _ := bufio.NewReader(os.Stdin).ReadString('\n'); strings.TrimSpace(answer) != "yes" {
 		return errors.New("not done")
 	}
 	return nil
@@ -274,6 +274,9 @@ func (o *options) command(op, list operation) *cobra.Command {
 	words := strings.Fields(op.use)
 	_, use, _ := strings.Cut(op.use, " ")
 	cmd := &cobra.Command{Use: use, Short: op.short, Long: op.short + ".\n\n" + op.method + " " + op.path}
+	if op.unasked != "" {
+		cmd.Long += "\nIt does not ask first: " + op.unasked + "."
+	}
 	var named []string
 	many := false
 	for _, word := range words[2:] {
@@ -345,6 +348,10 @@ func (o *options) command(op, list operation) *cobra.Command {
 	if op.sealed {
 		_ = cmd.MarkFlagRequired("out")
 	}
+	var all bool
+	if op.allOf != "" {
+		flags.BoolVar(&all, "all", false, "Every cluster there is, instead of naming them")
+	}
 	var follow bool
 	var timeout time.Duration
 	if op.wait != nil {
@@ -394,6 +401,11 @@ func (o *options) command(op, list operation) *cobra.Command {
 				body = put(body, p.path, value)
 			}
 		}
+		if op.allOf != "" {
+			if body, err = c.everyCluster(ctx, body, op.allOf, all); err != nil {
+				return err
+			}
+		}
 		in := invocation{operation: op, cmd: cmd, c: c, query: query, values: values, body: body, out: out, follow: follow, timeout: timeout}
 		targets := []picked{{}}
 		if many {
@@ -409,20 +421,7 @@ func (o *options) command(op, list operation) *cobra.Command {
 			}
 			args = args[:len(named)-1]
 		}
-		if op.danger != "" {
-			what := op.short
-			for _, target := range targets {
-				line := append(words[:2:2], args...)
-				if many {
-					line = append(line, target.shown)
-				}
-				what += "\n  " + strings.Join(line, " ")
-			}
-			if err := o.confirm(cmd, what+"\n"+op.danger); err != nil {
-				return err
-			}
-		}
-		return inTurn(targets, func(target picked) error {
+		argumentsOf := func(target picked) map[string]string {
 			arguments := map[string]string{"now": time.Now().UTC().Format(time.RFC3339), "id": uuid.NewString()}
 			given := args
 			if many {
@@ -431,8 +430,19 @@ func (o *options) command(op, list operation) *cobra.Command {
 			for i, name := range named {
 				arguments[name] = given[i]
 			}
-			return o.request(in, arguments, target.namespace)
-		})
+			return arguments
+		}
+		if own, ok := decode([]byte(op.body)).(map[string]any); ok {
+			if field := disagreement(own, body, argumentsOf(targets[0])); field != "" {
+				return fmt.Errorf("the body's %s is not what the command says", field)
+			}
+		}
+		if op.method != "GET" && op.unasked == "" {
+			if err := o.confirm(cmd, in.question(append(words[:2:2], args...), targets)); err != nil {
+				return err
+			}
+		}
+		return inTurn(targets, func(target picked) error { return o.request(in, argumentsOf(target), target.namespace) })
 	}
 	return cmd
 }
@@ -463,6 +473,72 @@ func (in invocation) given(flag string) string {
 		return *value
 	}
 	return ""
+}
+
+// question is what is asked before the operation is done: what it does, to what, with which body.
+func (in invocation) question(command []string, targets []picked) string {
+	what := in.short
+	for _, target := range targets {
+		what += "\n  " + strings.TrimSpace(strings.Join(command, " ")+" "+target.shown)
+		for _, p := range in.query {
+			if value := in.given(p.flag()); value != "" {
+				what += " --" + p.flag() + " " + value
+			}
+		}
+	}
+	if in.body != nil {
+		body := in.body
+		for _, hidden := range append(parameters(strings.ReplaceAll(in.secrets, "?", "")), parameters(in.private)...) {
+			if lookup(body, hidden.path) != nil {
+				body = put(body, hidden.path, "(not shown)")
+			}
+		}
+		data, _ := json.Marshal(body)
+		what += "\n  " + string(data)
+	}
+	return strings.TrimSpace(what + "\n" + in.note)
+}
+
+// disagreement is a field of what the command itself sends (an id it makes up excepted) that body has otherwise: the
+// object asked about would not be the one acted on.
+func disagreement(own, body map[string]any, arguments map[string]string) string {
+	for key, value := range own {
+		given, there := body[key]
+		text, isText := value.(string)
+		if !there || isText && strings.Contains(text, "{id}") {
+			continue
+		}
+		if inner, ok := value.(map[string]any); ok {
+			if object, ok := given.(map[string]any); !ok {
+				return key
+			} else if field := disagreement(inner, object, arguments); field != "" {
+				return key + "." + field
+			}
+		} else if given != fillTexts(value, arguments) {
+			return key
+		}
+	}
+	return ""
+}
+
+// everyCluster keeps an empty list of clusters, which the server takes for all of them, from being sent: all names
+// them, so that they are asked about and no others are meant.
+func (c *client) everyCluster(ctx context.Context, body map[string]any, path string, all bool) (map[string]any, error) {
+	named, _ := lookup(body, path).([]any)
+	if all == (len(named) > 0) {
+		return nil, errors.New("name the clusters, or give --all")
+	}
+	if !all {
+		return body, nil
+	}
+	rows, err := c.rows(ctx, "/api/v1/clusters")
+	if err == nil && len(rows) == 0 {
+		err = errors.New("there are no clusters")
+	}
+	for _, row := range rows {
+		named = append(named, text(row, "id"))
+	}
+	return put(body, path, named), err
 }
 
 // request does an operation once; namespace is that of the row --select found.

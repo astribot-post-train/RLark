@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
 )
@@ -248,11 +249,11 @@ func TestBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		{"node", "annotate", "s1u-1", "rlark.io/city=shenzhen", "rlark.io/gpu-model-"},
-		{"job", "set-tags", "j", "team=a,b", "kind=test"},
-		{"machine", "admit", "m1=336", "m2", "--cluster-id", "a"},
+		{"node", "annotate", "s1u-1", "rlark.io/city=shenzhen", "rlark.io/gpu-model-", "-y"},
+		{"job", "set-tags", "j", "team=a,b", "kind=test", "-y"},
+		{"machine", "admit", "m1=336", "m2", "--cluster-id", "a", "-y"},
 		{"domain", "create", "d"},
-		{"registry", "create", "--name", "r", "--clusters", "a,b", "--mode", "Selected", "-d", "registry: host:5000", "--password-file", password},
+		{"registry", "create", "--name", "r", "--clusters", "a,b", "--mode", "Selected", "-d", "registry: host:5000", "--password-file", password, "-y"},
 		{"task", "delete", "t", "--namespace", "agent-a", "-y"},
 		{"storage", "rm", "s", "a b/c.txt", "-y"},
 	} {
@@ -393,15 +394,158 @@ func TestWhatIsAskedAboutIsTheCommand(t *testing.T) {
 	}
 }
 
-func TestPatchesAskAsTheCommandsTheyCanDo(t *testing.T) {
-	f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster})
-	question(t, "job", "patch", "j", "-d", `{"spec":{"suspended":true}}`)
-	question(t, "workflow", "patch", "w", "-d", `{"spec":{"suspended":true}}`)
-	question(t, "task", "patch", "t", "--namespace", "agent-a", "-d", `{}`)
-	question(t, "pod", "patch", "p", "--namespace", "agent-a", "-d", `{}`)
-	question(t, "node", "patch", "s1u-1", "-d", `{"metadata":{"labels":{"rlark.io/restart-request":"r1"}}}`)
-	question(t, "node", "replace", "s1u-1", "-d", `{"metadata":{"labels":{"rlark.io/restart-request":"r1"}}}`)
-	question(t, "user", "update", "u1", "--display-name", "x", "--role", "user", "--disabled=true")
+// unasked are the operations that act without asking, all of them.
+var unasked = []string{
+	"job create", "job start", "workflow create", "workflow start", "robot stop-move", "robot claim", "provision create-by-code",
+	"provision migration-host", "network scan", "storage create", "domain create", "sshkey add", "secret create", "user create",
+}
+
+// commandLine is an operation's command with everything it requires.
+func commandLine(op operation, file string) []string {
+	var args []string
+	for _, word := range strings.Fields(op.use) {
+		if !strings.HasPrefix(word, "[") {
+			args = append(args, strings.Trim(word, "<>."))
+		}
+	}
+	if op.fill != nil {
+		args = append(args, "k=1")
+	}
+	for _, p := range append(parameters(op.query), parameters(op.fields)...) {
+		if p.required {
+			value := "x"
+			if p.kind == "bool" {
+				value = "true"
+			}
+			args = append(args, "--"+p.flag(), value)
+		}
+	}
+	for _, p := range parameters(strings.ReplaceAll(op.secrets, "?", "")) {
+		p.fromFile = true
+		args = append(args, "--"+p.flag(), file)
+	}
+	if op.takesBody {
+		args = append(args, "-d", `{"k":1}`)
+	}
+	if op.allOf != "" {
+		args = append(args, "--all")
+	}
+	if op.sealed {
+		args = append(args, "--out", file+".out")
+	}
+	return args
+}
+
+func TestEveryOperationThatIsNotAGetAsks(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("hush"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var exempt []string
+	for _, op := range operations() {
+		use := strings.Join(strings.Fields(op.use)[:2], " ")
+		if op.unasked != "" {
+			exempt = append(exempt, use)
+		}
+		if op.method == "GET" || op.unasked != "" {
+			continue
+		}
+		f := console(t, map[string]any{"GET /api/v1/clusters": oneCluster})
+		args := commandLine(op, file)
+		asked := question(t, args...)
+		if !strings.Contains(asked, op.short) || !strings.Contains(asked, use) || strings.Contains(asked, "hush") {
+			t.Error(args, asked)
+		}
+		want(t, f.sent(), []string{})
+	}
+	slices.Sort(exempt)
+	want(t, exempt, slices.Sorted(slices.Values(unasked)))
+}
+
+func TestTheQuestionSaysWhatIsChanged(t *testing.T) {
+	f := console(t, map[string]any{"GET /api/v1/clusters": twoClusters, "POST /api/v1/upgrade-jobs": `{}`})
+	for command, says := range map[string][]string{
+		"upgrade create --image i@sha --all":                         {`"clusterNames":["a","b"]`, `"image":"i@sha"`},
+		"upgrade create --image i@sha --cluster-names b":             {`"clusterNames":["b"]`},
+		"cluster node-agents a --enabled=false":                      {"node-agents a", `{"enabled":false}`, "removes every node agent"},
+		"node label n rlark.io/enabled-":                             {"node label n", `{"labels":{"rlark.io/enabled":null}}`},
+		"robot mark r1 r2 --mark repair":                             {"robot mark r1", "robot mark r2", `"mark":"repair"`},
+		"robot release r1 --holder h --force true":                   {"robot release r1 --holder h --force true"},
+		`storage update cls --type ks3 -d {"name":"other"}`:          {"storage update cls", `"name":"other"`},
+		`secret update hf -d {"clusters":["a"],"data":{"k":"hush"}}`: {`"clusters":["a"]`, `"data":"(not shown)"`},
+		"api DELETE /api/v1/x -q namespace=a":                        {"DELETE /api/v1/x?namespace=a"},
+	} {
+		asked := question(t, strings.Fields(command)...)
+		for _, part := range says {
+			if !strings.Contains(asked, part) {
+				t.Errorf("%s does not say %s:\n%s", command, part, asked)
+			}
+		}
+	}
+	want(t, f.sent(), []string{})
+	// The clusters asked about are the ones sent, not whatever there is then.
+	if _, err := run("upgrade", "create", "--image", "i", "--all", "-y"); err != nil || !strings.Contains(f.sent()[0], `"clusterNames":["a","b"]`) {
+		t.Fatal(f.sent(), err)
+	}
+}
+
+func TestAnUpgradeOfNoNamedClusterIsRefused(t *testing.T) {
+	f := console(t, map[string]any{"GET /api/v1/clusters": `{"data":[]}`, "POST /api/v1/upgrade-jobs": `{}`})
+	for _, more := range [][]string{{}, {"--cluster-names", ""}, {"--cluster-names", ","}, {"-d", `{"spec":{"clusterNames":[]}}`}, {"-d", `{"spec":{"clusterSelector":{}}}`}, {"--cluster-names", "a", "--all"}, {"--all"}} {
+		if _, err := run(append([]string{"upgrade", "create", "--image", "i", "-y"}, more...)...); err == nil || !strings.Contains(err.Error(), "clusters") {
+			t.Error(more, err)
+		}
+	}
+	want(t, f.sent(), []string{})
+}
+
+func TestTheBodyIsOfTheObjectAskedAbout(t *testing.T) {
+	f := console(t, map[string]any{})
+	for _, args := range [][]string{
+		{"admission", "clear", "nodeA", "--cluster-id", "a", "-d", `{"node_name":"nodeB"}`},
+		{"admission", "clear", "nodeA", "--cluster-id", "a", "-d", `{"action":"Join"}`},
+		{"sshkey", "add", "alice", "-d", `{"user":"bob","public_key":"k"}`},
+		{"domain", "create", "d", "-d", `{"metadata":{"name":"e"}}`},
+		{"domain", "create", "d", "-d", `{"metadata":null}`},
+	} {
+		if _, err := run(append(args, "-y")...); err == nil || !strings.Contains(err.Error(), "is not what the command says") {
+			t.Error(args, err)
+		}
+	}
+	want(t, f.sent(), []string{})
+	// What the command makes up may be given.
+	f.answers["POST /api/v1/station/machines/m/rejoin"] = `{}`
+	if _, err := run("machine", "rejoin", "m", "--cluster-id", "a", "--request-id", "again", "-y"); err != nil {
+		t.Fatal(err)
+	}
+	want(t, f.sent(), []string{`POST /api/v1/station/machines/m/rejoin {"cluster_id":"a","request_id":"again"}`})
+}
+
+func TestOnlyTheWholeAnswerYesIsYes(t *testing.T) {
+	f := console(t, map[string]any{"PATCH " + crds + "jobs/j1": `{}`})
+	stdin := os.Stdin
+	defer func() { os.Stdin = stdin }()
+	for answer, done := range map[string]int{"yes but not j2\n": 0, "y\n": 0, "\n": 0, "yes\n": 1} {
+		terminal, tty, err := pty.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stdin = tty
+		_, _ = terminal.WriteString(answer)
+		if _, err := run("job", "stop", "j1"); (err == nil) != (done == 1) || len(f.sent()) != done {
+			t.Error(answer, f.sent(), err)
+		}
+		f.asked = nil
+		_ = terminal.Close()
+		_ = tty.Close()
+	}
+}
+
+func TestUploadsOfOneKeyAreRefused(t *testing.T) {
+	f := console(t, map[string]any{})
+	if _, err := run("storage", "upload", "s", "d1/m.pt", "d2/m.pt", "--prefix", "p/", "-y"); err == nil || !strings.Contains(err.Error(), "d1/m.pt and d2/m.pt would both be p/m.pt") {
+		t.Fatal(err)
+	}
 	want(t, f.sent(), []string{})
 }
 
@@ -467,7 +611,7 @@ func TestAFailureDoesNotKeepTheOthersFromBeingDone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err = run("storage", "upload", "s", one, filepath.Join(dir, "absent"), two)
+	out, err = run("storage", "upload", "s", one, filepath.Join(dir, "absent"), two, "-y")
 	if err == nil || !strings.Contains(err.Error(), one) || !strings.Contains(err.Error(), "absent") || !strings.Contains(out, "uploaded two") {
 		t.Fatal(out, err)
 	}
@@ -521,7 +665,7 @@ func TestPagesOfAListWithoutAQuery(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"n2","namespace":"a"}}]}`)
 	}, "GET /api/v1/clusters": `{"data":[]}`, "PATCH " + nodes + "/n2": `{}`})
-	if _, err := run("node", "cordon", "n2"); err != nil {
+	if _, err := run("node", "cordon", "n2", "-y"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -547,7 +691,7 @@ func TestWaitOfARetryIsOfTheRetry(t *testing.T) {
 	for group, path := range map[string]string{"join": "/api/v1/station/node-joins/r", "provision": "/api/v1/cluster-provisions/r"} {
 		f := console(t, map[string]any{"POST " + path + "/retry": record("5", "Failed"),
 			"GET " + path: in(record("5", "Failed"), record("6", "Running"), record("7", "Succeeded"))})
-		retry := []string{group, "retry", "r", "--user", "u", "--password-file", password, "--wait"}
+		retry := []string{group, "retry", "r", "--user", "u", "--password-file", password, "--wait", "-y"}
 		if _, err := run(retry...); err != nil {
 			t.Fatal(group, err)
 		}
@@ -861,7 +1005,7 @@ func TestNodesOfOneNameAreToldApart(t *testing.T) {
 	for _, args := range [][]string{
 		{"robot", "power", "off", "n1", "--namespace", "agent-b", "--yes"},
 		{"robot", "power", "off", "--select", "metadata.labels[x]=bad", "--yes"},
-		{"node", "cordon", "--select", "metadata.labels[x]=bad"},
+		{"node", "cordon", "--select", "metadata.labels[x]=bad", "-y"},
 		{"node", "network", "n1", "--cluster-id", "b"},
 	} {
 		if _, err := run(args...); err != nil {
@@ -883,7 +1027,7 @@ func TestNodesOfOneNameAreToldApart(t *testing.T) {
 func TestTheNodesAreReadOnceForAllTargets(t *testing.T) {
 	f := console(t, map[string]any{"GET " + nodes: `{"items":[{"metadata":{"name":"n1","namespace":"a"}},{"metadata":{"name":"n2","namespace":"a"}},{"metadata":{"name":"n3","namespace":"a"}}]}`,
 		"GET /api/v1/clusters": `{"data":[]}`, "PATCH " + nodes + "/n1": `{}`, "PATCH " + nodes + "/n2": `{}`, "PATCH " + nodes + "/n3": `{}`})
-	if _, err := run("node", "cordon", "n1", "n2", "n3"); err != nil {
+	if _, err := run("node", "cordon", "n1", "n2", "n3", "-y"); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.asked) != 5 {
@@ -948,7 +1092,7 @@ func TestStorageFiles(t *testing.T) {
 	if err := os.WriteFile(file, []byte("content"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run("storage", "upload", "s", file, "--prefix", "dir/"); err != nil {
+	if _, err := run("storage", "upload", "s", file, "--prefix", "dir/", "-y"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run("storage", "download", "s", "dir/f.txt", filepath.Join(dir, "got")); err != nil {
@@ -1020,7 +1164,7 @@ func TestPodTerminalAndFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "up"), content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run("pod", "upload", "p", filepath.Join(dir, "up")); err != nil || !bytes.Equal(file, content) {
+	if _, err := run("pod", "upload", "p", filepath.Join(dir, "up"), "-y"); err != nil || !bytes.Equal(file, content) {
 		t.Fatal(len(file), err)
 	}
 	if _, err := run("pod", "download", "p", "/x/up", filepath.Join(dir, "down")); err != nil {

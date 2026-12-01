@@ -483,7 +483,8 @@ func (o *options) networkDiscovery() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := o.confirm(cmd, what+" the discovery settings of "+args[0]+"."); err != nil {
+			shown, _ := json.Marshal(settings)
+			if err := o.confirm(cmd, what+" the discovery settings of "+args[0]+": "+string(shown)); err != nil {
 				return err
 			}
 			body := map[string]any{"resourceVersion": lookup(network, "resourceVersion"), "discovery": nil}

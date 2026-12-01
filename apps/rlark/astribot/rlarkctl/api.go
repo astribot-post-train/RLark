@@ -20,8 +20,7 @@ func (o *options) apiCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "api <METHOD> <path>", Short: "Make any request of the API", Args: cobra.ExactArgs(2),
 		Long: `Make any request of the API with the login's token. The answer is written as it comes, a stream line by line; JSON is
-indented at the end of it with -o json and converted with -o yaml. Every method but GET is asked
-about first. A robot's movement is refused.`,
+indented at the end of it with -o json and converted with -o yaml. Every method but GET is asked about first. A robot's movement is refused.`,
 		Example: `  rlarkctl api GET /api/v1/rlinf.io/v1alpha1/jobs -q labelSelector=team=a -o json
   rlarkctl api PATCH /api/v1/rlinf.io/v1alpha1/jobs/<name> -d '{"spec":{"suspended":true}}'
   rlarkctl api GET /api/v1/station/node-events`,
@@ -65,7 +64,7 @@ about first. A robot's movement is refused.`,
 			}
 			// A path does not say what it costs to call it: only reading is taken to cost nothing.
 			if method != "GET" {
-				if err := o.confirm(cmd, method+" "+address); err != nil {
+				if err := o.confirm(cmd, method+" "+withQuery(address, parameters)); err != nil {
 					return err
 				}
 			}

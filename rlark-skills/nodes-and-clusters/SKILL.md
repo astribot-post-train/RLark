@@ -24,6 +24,8 @@ rlarkctl node label <节点> key=value old-            # 数据面 Node 的标�
 rlarkctl node annotate <节点> rlark.io/city=shenzhen rlark.io/gpu-model=A100 rlark.io/device-model-
 ```
 
+`label`、`annotate` 照写任何键：`rlark.io/` 下的系统键会重启、断电或取消纳管机器，用对应的命令，不用这两条写。
+
 管理元数据的键：`rlark.io/city`、`rlark.io/gpu-model`、`rlark.io/device-model`、`rlark.io/node-category-cloud|edge|robot`；`键-` 是去掉。
 
 ## 移除节点
@@ -50,6 +52,8 @@ rlarkctl cluster type <集群> robot
 rlarkctl cluster display-name <集群> '名字'
 rlarkctl cluster node-agents <集群> --enabled true --image <镜像@摘要>
 ```
+
+`node-agents` 替换整个声明：`--enabled false` 删掉全部节点 agent；没给的 `nodeSelector`（没有就是全部纳管节点）、`rollout` 会丢，先 `cluster get` 看 `nodeAgents`，`rollout` 用 `-d` 带上。
 
 ## 新建集群
 

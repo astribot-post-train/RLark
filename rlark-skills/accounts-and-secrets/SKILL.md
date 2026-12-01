@@ -33,7 +33,7 @@ rlarkctl serviceaccount rotate <名> --out token-new.json   # 旧令牌立刻失
 rlarkctl serviceaccount delete <名>
 ```
 
-服务账号令牌只有 Gateway 直连认；要投递到集群用 `--deliver '{"clusters":["a"],"secret_name":"n"}'`。
+服务账号令牌只有 Gateway 直连认；要投递到集群用 `--deliver '{"clusters":["a"],"secret_name":"n"}'`；同名的任务密钥会被替换。
 
 ## 任务密钥、公钥、证书、租户
 
@@ -46,7 +46,7 @@ rlarkctl sshkey list --user <用户>
 rlarkctl sshkey add <用户> --public-key "$(cat ~/.ssh/id_ed25519.pub)"
 rlarkctl sshkey delete <用户> ~/.ssh/id_ed25519.pub  # 按内容找，不按会移位的序号
 rlarkctl certificate list
-rlarkctl certificate sign <集群> --out agent.json
+rlarkctl certificate sign <集群> --out agent.json    # 替换存着的证书
 rlarkctl certificate revoke --cert-type x509 --serial-number <序列号> --subject-key-id <id> --reason '…'
 rlarkctl tenant list
 rlarkctl tenant me

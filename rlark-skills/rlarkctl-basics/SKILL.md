@@ -56,13 +56,13 @@ rlarkctl robot list -o json
 
 ## 请求体和秘密
 
-- 字段都是参数（`--cluster-id`、`--values a=b,c=d`）；复杂的用 `-f 文件` 或 `-d '…'`（JSON/YAML），参数盖在它上面。
+- 字段都是参数（`--cluster-id`、`--values a=b,c=d`）；复杂的用 `-f 文件` 或 `-d '…'`（JSON/YAML），参数盖在它上面；请求体里的对象名和命令行的不一致时拒绝。
 - 密码类字段在终端输入，或 `--<字段>-file`。不写在命令行里。
 - 回答里有秘密的命令（证书、服务账号令牌、入网码、仓库密码、签名地址）必须给 `--out <新文件>`（0600），`--out -` 才打印。Claude 不用 `--out -`，也不读这些文件的内容。
 
 ## 安全规则
 
-- 会停、会删、会断电的命令（以及什么都能写的 `patch`、`replace`、`user update`）先说要做什么，在终端等 `yes`；没有终端时要 `--yes`。**`--yes` 只在用户已经明确要这个动作、对象也核对过时用**：先跑同样 `--select` 的 list。
+- **除了读，每条命令都先说要对什么做什么（对象、参数、请求体，秘密不显示），在终端等整行的 `yes`**；没有终端时要 `--yes`。不问的只有：新建且不动别的（`job create`、`workflow create`、`provision create-by-code`、`storage create`、`domain create`、`sshkey add`、`secret create`、`user create`）、启动（`job start`、`workflow start`）、占用和续租（`robot claim`）、停住移动（`robot stop-move`）、只看的（`network scan`、`provision migration-host`），以及 `login`、`logout`、`pod terminal`。`--help` 里写着不问的理由。**`--yes` 只在用户已经明确要这个动作、对象也核对过时用**：先跑同样 `--select` 的 list。
 - **不发运动指令**：按住回位没有命令，`api` 发 `robot-pose` 的 hold 也会被拒绝——它要人看着机器人、按着按钮。`robot stop-move` 只停。
 - 下电一律先停驱动（手臂慢慢落下）、等 5 秒、再断电；`robot power off` 由机器人的电源服务按这个顺序做。
 - 接管会结束正在开着的官方遥操作。

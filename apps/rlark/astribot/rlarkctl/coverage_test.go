@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ var compositeRequests = []struct{ use, args, request, body string }{
 	{"job clean-start", "job clean-start j -y", "POST " + crds + "jobs/{}/start", ""},
 	{"job logs", "job logs j", "GET " + crds + "jobs/{}/logs", ""},
 	{"pod terminal", "pod terminal p", "GET " + crds + "pods/{}/terminal", ""},
-	{"pod upload", "pod upload p FILE", "GET " + crds + "pods/{}/terminal", ""},
+	{"pod upload", "pod upload p FILE -y", "GET " + crds + "pods/{}/terminal", ""},
 	{"pod download", "pod download p /x OUT", "GET " + crds + "pods/{}/terminal", ""},
 	{"node remove", "node remove s1u-1 --no-wait -y", "POST /api/v1/station/node-operations", `{"action":"Remove","cluster_id":"a","node_name":"s1u-1","node_uid":"uid-1","request_id":"remove-`},
 	{"robot power", "robot power off s1u-1 -y", "PUT " + nodes + "/{}/robot-power", `{"desired":"off"}`},
@@ -35,11 +36,11 @@ var compositeRequests = []struct{ use, args, request, body string }{
 	{"network discovery", `network discovery lab -d {"enabled":true} -y`, "PUT /api/v1/station/site-network/sites/{}/discovery", `{"discovery":{"enabled":true},"resourceVersion":"8"}`},
 	{"network discovery", "network discovery lab --off -y", "PUT /api/v1/station/site-network/sites/{}/discovery", `{"discovery":null,"resourceVersion":"8"}`},
 	{"addon configure", "addon configure a x --values l=n -y", "PUT /api/v1/clusters/{}/addons/{}", `{"addonName":"x","values":{"k":"v","l":"n"},"version":"1"}`},
-	{"storage upload", "storage upload s FILE", "POST /api/v1/storage/storageclass/{}/upload", ""},
+	{"storage upload", "storage upload s FILE -y", "POST /api/v1/storage/storageclass/{}/upload", ""},
 	{"storage download", "storage download s f OUT", "GET /api/v1/storage/storageclass/{}/object/{}", ""},
 	{"sshkey delete", "sshkey delete alex FILE -y", "DELETE /api/v1/ssh-user-keys/{}", ""},
 	{"user disable", "user disable bo -y", "PUT /api/iam/users/{}", `{"disabled":true,"displayName":"Bo","role":"viewer"}`},
-	{"user enable", "user enable bo", "PUT /api/iam/users/{}", `{"disabled":false,"displayName":"Bo","role":"viewer"}`},
+	{"user enable", "user enable bo -y", "PUT /api/iam/users/{}", `{"disabled":false,"displayName":"Bo","role":"viewer"}`},
 }
 
 // pathPattern is a path with holes as a whole address without its query.
@@ -100,12 +101,25 @@ func TestCompositesSendWhatTheyCover(t *testing.T) {
 				_, _ = runWith("exit 3\n", args...)
 			}
 			pattern := pathPattern(composite.request)
-			for _, asked := range f.asked {
-				if end := pattern.FindStringIndex(asked); end != nil && strings.HasPrefix(asked[end[1]:], composite.body) {
-					return
+			sends := func(asked string) bool {
+				end := pattern.FindStringIndex(asked)
+				return end != nil && strings.HasPrefix(asked[end[1]:], composite.body)
+			}
+			if !slices.ContainsFunc(f.asked, sends) {
+				t.Fatalf("%s %s was not sent:\n%s", composite.request, composite.body, strings.Join(f.asked, "\n"))
+			}
+			// What is done is asked about, but for one's own session.
+			command, yes := strings.CutSuffix(composite.args, " -y")
+			if !yes && !strings.HasPrefix(composite.request, "GET ") && composite.use != "login" && composite.use != "logout" {
+				t.Fatal("it does not ask")
+			}
+			if yes {
+				f.asked = nil
+				question(t, strings.Fields(strings.ReplaceAll(command, "FILE", file))...)
+				if slices.ContainsFunc(f.asked, sends) {
+					t.Fatal("it did not wait for the answer")
 				}
 			}
-			t.Fatalf("%s %s was not sent:\n%s", composite.request, composite.body, strings.Join(f.asked, "\n"))
 		})
 	}
 	// No command is outside the table and this list.
@@ -127,14 +141,14 @@ func TestCompositesSendWhatTheyCover(t *testing.T) {
 var sharedRequests = []struct{ args, sent string }{
 	{"job stop j -y", `PATCH ` + crds + `jobs/j {"spec":{"suspended":true}}`},
 	{"job restart j -y", `PATCH ` + crds + `jobs/j {"metadata":{"annotations":{"rlark.io/restarted-at":"NOW"}},"spec":{"suspended":false}}`},
-	{"job display-name j new", `PATCH ` + crds + `jobs/j {"metadata":{"annotations":{"rlark.io/display-name":"new"}}}`},
-	{"job set-tags j team=a", `PATCH ` + crds + `jobs/j {"spec":{"tags":[{"key":"team","values":["a"]}]}}`},
+	{"job display-name j new -y", `PATCH ` + crds + `jobs/j {"metadata":{"annotations":{"rlark.io/display-name":"new"}}}`},
+	{"job set-tags j team=a -y", `PATCH ` + crds + `jobs/j {"spec":{"tags":[{"key":"team","values":["a"]}]}}`},
 	{`job patch j -d {"spec":{"k":1}} -y`, `PATCH ` + crds + `jobs/j {"spec":{"k":1}}`},
 	{"workflow stop w -y", `PATCH ` + crds + `workflows/w {"spec":{"suspended":true}}`},
 	{"workflow start w", `PATCH ` + crds + `workflows/w {"spec":{"suspended":false}}`},
 	{`workflow patch w -d {"spec":{"k":1}} -y`, `PATCH ` + crds + `workflows/w {"spec":{"k":1}}`},
-	{"node cordon s1u-1", `PATCH ` + node1 + `?namespace=agent-a {"spec":{"unschedulable":true}}`},
-	{"node annotate s1u-1 k=v", `PATCH ` + node1 + `?namespace=agent-a {"metadata":{"annotations":{"k":"v"}}}`},
+	{"node cordon s1u-1 -y", `PATCH ` + node1 + `?namespace=agent-a {"spec":{"unschedulable":true}}`},
+	{"node annotate s1u-1 k=v -y", `PATCH ` + node1 + `?namespace=agent-a {"metadata":{"annotations":{"k":"v"}}}`},
 	{`node patch s1u-1 -d {"spec":{"k":1}} -y`, `PATCH ` + node1 + `?namespace=agent-a {"spec":{"k":1}}`},
 	{"node list --namespace agent-a", `GET ` + nodes + `?namespace=agent-a`},
 	{"robot list --namespace agent-a", `GET ` + nodes + `?namespace=agent-a`},

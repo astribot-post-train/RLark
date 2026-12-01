@@ -41,7 +41,7 @@ rlarkctl pod list --label-selector 'rlark.io/task-name in (<job>-learner,<job>-e
 rlarkctl pod events <pod>
 rlarkctl pod terminal <pod>                          # 交互；--container、--command 可换
 echo 'nvidia-smi' | rlarkctl pod terminal <pod>      # 非交互：输入跑完就退出，退出码不为 0 时报错
-rlarkctl pod upload <pod> ./file [/路径]
+rlarkctl pod upload <pod> ./file [/路径]              # 会覆盖，先问
 rlarkctl pod download <pod> /路径 [./file]
 ```
 

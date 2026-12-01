@@ -30,11 +30,13 @@ rlarkctl upgrade get <名字>
 rlarkctl upgrade delete <名字>
 ```
 
+不给集群会被服务器当成全部集群，所以命令拒绝空的 `--cluster-names`；要全部就写 `--all`，它把现有集群逐个列进请求，问的时候列出集群和镜像。
+
 ## 系统设置
 
 ```bash
 rlarkctl systemconfig get
-rlarkctl systemconfig set --jump-host <主机> --jump-port <端口>
+rlarkctl systemconfig set --jump-host <主机> --jump-port <端口>   # ssh、log 各段整体替换
 rlarkctl systemconfig set -f log.yaml                # 日志后端：{log:{backend,config:{…}}}，文件不进仓库
 rlarkctl systemconfig api-reference
 ```

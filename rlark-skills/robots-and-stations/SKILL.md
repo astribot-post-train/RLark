@@ -59,7 +59,7 @@ rlarkctl robot stop-move <节点>                      # 停住一次按住回�
 rlarkctl robot claim <节点> --holder <持有者> --job <job> --lease-seconds 120   # 要自己续租：--renew true
 rlarkctl robot release <节点> --holder <持有者>      # 别人的：--force true --reason '…'
 rlarkctl robot restart-driver <节点> --holder <持有者> --level driver           # 持有占用的 Run 用
-rlarkctl robot mark <节点> --mark repair --reason '…'
+rlarkctl robot mark <节点> --mark repair --reason '…'   # 占着它的 Run 会失去它
 rlarkctl robot mark <节点> --mark=                   # 清掉
 rlarkctl robot station <节点> 336
 ```

@@ -185,6 +185,9 @@ func (o *options) podUpload() *cobra.Command {
 			if len(args) == 3 {
 				into = args[2]
 			}
+			if err := o.confirm(cmd, "Put "+args[1]+" into the worker "+args[0]+" as "+into+". A file there is replaced."); err != nil {
+				return err
+			}
 			c, err := o.client()
 			if err != nil {
 				return err

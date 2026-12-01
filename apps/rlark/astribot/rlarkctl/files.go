@@ -28,8 +28,17 @@ func (o *options) storageUpload() *cobra.Command {
 				return err
 			}
 			var files []picked
+			keys := map[string]string{}
 			for _, name := range args[1:] {
-				files = append(files, picked{name: name})
+				key := prefix + filepath.Base(name)
+				if other, taken := keys[key]; taken {
+					return fmt.Errorf("%s and %s would both be %s", other, name, key)
+				}
+				keys[key] = name
+				files = append(files, picked{name: name, shown: name + " as " + key})
+			}
+			if err := o.confirm(cmd, "Put into the storage "+args[0]+":"+shown(files)+"\nA file there of the same key is replaced."); err != nil {
+				return err
 			}
 			return inTurn(files, func(target picked) error {
 				file, err := os.Open(target.name)
@@ -172,10 +181,12 @@ func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
 			if len(rows) != 1 {
 				return fmt.Errorf("there is no user %s", args[0])
 			}
+			what := "Enable " + args[0] + ": it can sign in again."
 			if disabled {
-				if err := o.confirm(cmd, "Disable "+args[0]+": its sessions end and it cannot sign in."); err != nil {
-					return err
-				}
+				what = "Disable " + args[0] + ": its sessions end and it cannot sign in."
+			}
+			if err := o.confirm(cmd, what); err != nil {
+				return err
 			}
 			_, err = c.call(cmd.Context(), http.MethodPut, "/api/iam/users/"+url.PathEscape(text(rows[0], "id")),
 				map[string]any{"displayName": lookup(rows[0], "displayName"), "role": lookup(rows[0], "role"), "disabled": disabled})

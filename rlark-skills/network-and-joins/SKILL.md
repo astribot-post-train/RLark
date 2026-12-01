@@ -33,7 +33,7 @@ rlarkctl join clear <集群>.<节点> --machine-gone true
 ## 入网码
 
 ```bash
-rlarkctl admission issue --cluster-id <集群> --node-name <节点> --category Server --out code.json
+rlarkctl admission issue --cluster-id <集群> --node-name <节点> --category Server --out code.json   # 已有的入网会被替换，旧码失效
 rlarkctl admission list --cluster-id <集群>
 rlarkctl admission reissue <节点> --cluster-id <集群> --out code-new.json
 rlarkctl admission revoke <节点> --cluster-id <集群>
