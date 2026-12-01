@@ -216,24 +216,31 @@ func (a *containerNetworkAdapter) getPodDomainByPodUID(ctx context.Context, podU
 
 // GetContainerNetworkDial returns the containerNetworkDial.
 func (a *containerNetworkAdapter) GetContainerNetworkDial(ctx context.Context, cred *containerNetworkCred, host string, query url.Values) (utils.Dial, error) {
-	logger := log.FromContext(ctx)
-
-	dpeer, err := a.domainPeerLister.DomainPeers(a.globalNamespace).Get(cred.DomainID)
+	domain, target, err := a.resolveNetworkTarget(cred.DomainID, host)
 	if err != nil {
-		return nil, fmt.Errorf("get domain peer: %w", err)
+		return nil, err
 	}
-	var targetPod v1alpha1.DomainPodInfo
-	for _, pod := range dpeer.Spec.Pods {
-		if pod.Name == host || pod.IP == host {
-			targetPod = pod
-			break
+	if target.Node == "" || target.IP == "" {
+		return func(context.Context) (net.Conn, error) { return nil, fmt.Errorf("server not found") }, nil
+	}
+	return a.containerDial(ctx, domain, target, cred.DomainID)
+}
+
+func (a *containerNetworkAdapter) resolveNetworkTarget(domainID, host string) (*v1alpha1.DomainPeer, v1alpha1.DomainPodInfo, error) {
+	domain, err := a.domainPeerLister.DomainPeers(a.globalNamespace).Get(domainID)
+	if err != nil {
+		return nil, v1alpha1.DomainPodInfo{}, fmt.Errorf("get domain peer: %w", err)
+	}
+	for _, target := range domain.Spec.Pods {
+		if target.Name == host || target.IP == host {
+			return domain, target, nil
 		}
 	}
-	if targetPod.Node == "" || targetPod.IP == "" {
-		return func(ctx context.Context) (net.Conn, error) {
-			return nil, fmt.Errorf("server not found")
-		}, nil
-	}
+	return domain, v1alpha1.DomainPodInfo{}, nil
+}
+
+func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1alpha1.DomainPeer, targetPod v1alpha1.DomainPodInfo, domainID string) (utils.Dial, error) {
+	logger := log.FromContext(ctx)
 	// 1. 如果在同一个集群内，可以直接通过节点访问
 	if targetPod.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
 		logger.V(1).Info("Target pod is in the same cluster, using direct node access", "targetPod", targetPod.LocalIP)
@@ -261,7 +268,7 @@ func (a *containerNetworkAdapter) GetContainerNetworkDial(ctx context.Context, c
 		logger.V(1).Info("Target pod is in a different cluster, using control plane proxy", "targetPod", target)
 		return func(ctx context.Context) (net.Conn, error) {
 			dialer := a.sshDialerManager.GetDialer(sshdialer.DomainInfo{
-				ID:          cred.DomainID,
+				ID:          domainID,
 				SSHAddress:  a.sshAddr,
 				Certificate: dpeer.Spec.Cert,
 				PrivateKey:  dpeer.Spec.Key,
@@ -276,7 +283,47 @@ func (a *containerNetworkAdapter) GetContainerNetworkDial(ctx context.Context, c
 		}, nil
 	}
 
-	return nil, fmt.Errorf("container network dialer for domain %s not implemented", cred.DomainID)
+	return nil, fmt.Errorf("container network dialer for domain %s not implemented", domainID)
+}
+
+// ProbeNetwork uses the same source NodeServer dial as business traffic after
+// verifying that the fixed diagnostic workload still belongs to the selected route.
+func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) (time.Duration, bool) {
+	domain, target, err := a.resolveNetworkTarget(domainID, pod)
+	if err != nil || target.Node != route.Node || target.GlobalNamespace != route.Namespace ||
+		net.ParseIP(target.IP) == nil || net.ParseIP(target.LocalIP) == nil {
+		return 0, false
+	}
+	transport := observability.SSHRelay
+	if target.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
+		transport = observability.DirectTCP
+	}
+	if transport != route.Transport {
+		return 0, false
+	}
+	dial, err := a.containerDial(ctx, domain, target, domainID)
+	if err != nil {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, observability.ProbeTimeout)
+	defer cancel()
+	start := time.Now()
+	conn, err := dial(ctx)
+	if err != nil {
+		return 0, true
+	}
+	defer func() { _ = conn.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	targetURL := url.URL{Scheme: "tcp", Host: net.JoinHostPort(target.IP, observability.ProbePort)}
+	header := targetURL.String() + "\n"
+	if n, err := conn.Write([]byte(header)); err != nil || n != len(header) {
+		return 0, true
+	}
+	if err := observability.ExchangeProbe(conn); err != nil {
+		return 0, true
+	}
+	return time.Since(start), true
 }
 
 // GetContainerNetworkDomainHosts returns the domain hosts for the given container network credentials.

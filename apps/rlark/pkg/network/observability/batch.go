@@ -62,6 +62,7 @@ type Window struct {
 	Start                time.Time       `json:"start"`
 	End                  time.Time       `json:"end"`
 	Business             *BusinessWindow `json:"business"`
+	ProbeConfigured      bool            `json:"probeConfigured,omitempty"`
 	Probe                *ProbeWindow    `json:"probe"`
 }
 

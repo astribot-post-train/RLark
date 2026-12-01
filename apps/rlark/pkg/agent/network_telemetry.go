@@ -26,6 +26,18 @@ type telemetryDestination struct {
 	Namespace string                  `json:"agentNamespace"`
 	Node      observability.NodeRef   `json:"node"`
 	Transport observability.Transport `json:"transport"`
+	Probe     *telemetryProbe         `json:"probe,omitempty"`
+}
+
+type telemetryProbe struct {
+	Domain string `json:"domain"`
+	Pod    string `json:"pod"`
+}
+
+type networkTelemetry struct {
+	collector *observability.BusinessCollector
+	probes    map[observability.Route]telemetryProbe
+	send      func(context.Context, observability.Batch) (time.Duration, error)
 }
 
 type networkTelemetryConfig struct {
@@ -35,52 +47,60 @@ type networkTelemetryConfig struct {
 	Destinations []telemetryDestination `json:"destinations"`
 }
 
-func (c Config) buildNetworkTelemetry() (*observability.BusinessCollector, func(context.Context, observability.Batch) (time.Duration, error), error) {
+func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 	options, err := readNetworkTelemetry(c.NetworkTelemetryConfig)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !options.Source.Valid() || options.Source.Name != c.NodeName {
-		return nil, nil, fmt.Errorf("telemetry source must match the local node")
+		return nil, fmt.Errorf("telemetry source must match the local node")
 	}
 	routes := make(map[observability.Route]observability.NodeRef, len(options.Destinations))
 	destinations := make(map[observability.NodeRef]struct{})
+	probes := make(map[observability.Route]telemetryProbe)
 	for _, target := range options.Destinations {
 		if !target.Node.Valid() || target.Node == options.Source || len(validation.IsDNS1123Label(target.Namespace)) != 0 {
-			return nil, nil, fmt.Errorf("invalid telemetry destination")
+			return nil, fmt.Errorf("invalid telemetry destination")
 		}
 		route := observability.Route{Namespace: target.Namespace, Node: target.Node.Name, Transport: target.Transport}
 		switch target.Transport {
 		case observability.DirectTCP:
 			if target.Namespace != c.ClientConfig.ServerNamespace || target.Node.ClusterID != options.Source.ClusterID || !c.EnableSameClusterDirect {
-				return nil, nil, fmt.Errorf("direct telemetry requires an enabled local route")
+				return nil, fmt.Errorf("direct telemetry requires an enabled local route")
 			}
 			route.ID = "direct"
 		case observability.SSHRelay:
 			if c.RLarkServerSSHAddress == "" ||
 				(target.Namespace == c.ClientConfig.ServerNamespace && c.EnableSameClusterDirect) {
-				return nil, nil, fmt.Errorf("invalid SSH telemetry route")
+				return nil, fmt.Errorf("invalid SSH telemetry route")
 			}
 			route.ID = observability.SSHRouteID(c.RLarkServerSSHAddress)
 		default:
-			return nil, nil, fmt.Errorf("unsupported telemetry transport")
+			return nil, fmt.Errorf("unsupported telemetry transport")
 		}
 		if _, exists := routes[route]; exists {
-			return nil, nil, fmt.Errorf("duplicate telemetry destination route")
+			return nil, fmt.Errorf("duplicate telemetry destination route")
 		}
 		routes[route] = target.Node
+		if target.Probe != nil {
+			if len(validation.IsDNS1123Subdomain(target.Probe.Domain)) != 0 ||
+				len(validation.IsDNS1123Subdomain(target.Probe.Pod)) != 0 || len(probes) == 4 {
+				return nil, fmt.Errorf("invalid configured diagnostic workload or more than four probe paths")
+			}
+			probes[route] = *target.Probe
+		}
 		destinations[target.Node] = struct{}{}
 	}
 	if len(routes) == 0 || len(routes) > observability.MaxWindowsPerBatch || len(destinations) > observability.MaxDestinationsPerBatch {
-		return nil, nil, fmt.Errorf("invalid telemetry destination count")
+		return nil, fmt.Errorf("invalid telemetry destination count")
 	}
 	client, err := c.networkTelemetryClient(options)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	endpoint, err := url.JoinPath(c.ClientConfig.ServerAddress, "/api/network-telemetry/v1alpha1/batches")
 	if err != nil {
-		return nil, nil, fmt.Errorf("build telemetry endpoint: %w", err)
+		return nil, fmt.Errorf("build telemetry endpoint: %w", err)
 	}
 	send := func(ctx context.Context, batch observability.Batch) (time.Duration, error) {
 		body, err := json.Marshal(batch)
@@ -119,7 +139,10 @@ func (c Config) buildNetworkTelemetry() (*observability.BusinessCollector, func(
 		}
 	}
 	collector := observability.NewBusinessCollector(options.Source, routes, time.Now())
-	return collector, send, nil
+	for route := range probes {
+		collector.ConfigureProbe(route)
+	}
+	return &networkTelemetry{collector: collector, send: send, probes: probes}, nil
 }
 
 func readNetworkTelemetry(path string) (networkTelemetryConfig, error) {

@@ -1,0 +1,71 @@
+package observability
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"net"
+	"sync"
+	"time"
+)
+
+const ProbePort = "18080"
+const ProbeTimeout = 3 * time.Second
+
+var probePrefix = [...]byte{'R', 'L', 'A', 'R', 'K', 1}
+
+const probeSize = len(probePrefix) + 16
+
+// ExchangeProbe confirms a response from the workload via an already selected route.
+func ExchangeProbe(conn net.Conn) error {
+	var sent, received [probeSize]byte
+	copy(sent[:], probePrefix[:])
+	if _, err := rand.Read(sent[len(probePrefix):]); err != nil {
+		return err
+	}
+	if n, err := conn.Write(sent[:]); err != nil || n != len(sent) {
+		return io.ErrShortWrite
+	}
+	if _, err := io.ReadFull(conn, received[:]); err != nil {
+		return err
+	}
+	if sent != received {
+		return fmt.Errorf("unexpected network probe response")
+	}
+	return nil
+}
+
+// ServeProbeEcho runs the fixed-size diagnostic workload listener.
+func ServeProbeEcho(ctx context.Context, listener net.Listener) error {
+	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stop()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	active := make(chan struct{}, 16)
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		select {
+		case active <- struct{}{}:
+		default:
+			_ = conn.Close()
+			continue
+		}
+		workers.Go(func() {
+			defer func() { <-active }()
+			defer func() { _ = conn.Close() }()
+			_ = conn.SetDeadline(time.Now().Add(ProbeTimeout))
+			var packet [probeSize]byte
+			if _, err := io.ReadFull(conn, packet[:]); err == nil && bytes.Equal(packet[:len(probePrefix)], probePrefix[:]) {
+				_, _ = conn.Write(packet[:])
+			}
+		})
+	}
+}
