@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -123,9 +124,11 @@ func (c *BusinessCollector) Run(ctx context.Context, send func(context.Context, 
 				if ctx.Err() == nil {
 					onError(err)
 				}
-				retryAt = time.Now().Add(max(backoff, retryAfter) + rand.N(500*time.Millisecond))
-				backoff = min(backoff*2, 30*time.Second)
-				continue
+				if !errors.Is(err, ErrBatchRejected) {
+					retryAt = time.Now().Add(max(backoff, retryAfter) + rand.N(500*time.Millisecond))
+					backoff = min(backoff*2, 30*time.Second)
+					continue
+				}
 			}
 			backoff = 2 * time.Second
 			pending[0] = Batch{}

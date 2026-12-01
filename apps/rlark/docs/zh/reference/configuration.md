@@ -291,6 +291,8 @@ Node Agent 或嵌入节点服务可通过 `--network-telemetry-config` 指定登
 
 Agent 为已配置路径上报约 10 秒的 TCP 业务字节窗口，完整的零字节窗口也会上报。采集和交付独立于业务转发。上报端最多保存六个待发窗口，并以有界退避重试。
 
+目的节点登记实例变更时，送达回执列出被拒绝的窗口，并确认同批其余窗口已提交。重新登记节点后，请更新 Agent 配置中的目的节点 UID。
+
 ## rlark-network-sidecar
 
 网络 Sidecar。与每个 Task Pod 一起运行，通过 TUN 设备和 gVisor netstack 实现跨集群 Pod 到 Pod 网络通信。

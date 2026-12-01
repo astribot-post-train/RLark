@@ -201,7 +201,7 @@ func (n *nodeAgent) Build(ctx context.Context) error {
 				nodeserver.ObserveBusiness(collector.Observer)
 				eg.Go(func() error {
 					collector.Run(nodeCtx, send, func(err error) {
-						logger.V(1).Info("Network telemetry batch delayed", "error", err)
+						logger.V(1).Info("Network telemetry delivery issue", "error", err)
 					}, func() {
 						logger.Info("Network telemetry buffer full; discarded oldest batch")
 					})

@@ -67,8 +67,6 @@ func (a *networkAdmission) acquire(uid string) bool {
 	return false
 }
 
-var errNetworkNodeUnregistered = errors.New("node instance is not registered")
-
 func decodeNetworkRequest(c *gin.Context, dst any, limit int64) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	decoder.DisallowUnknownFields()
@@ -117,52 +115,50 @@ func (s *Server) networkRegistrations(ctx context.Context) (map[string]networkCl
 	return registrations, nil
 }
 
-func (s *Server) verifyNetworkNodes(ctx context.Context, refs map[observability.NodeRef]struct{}) (map[string]networkClusterRegistration, error) {
+// A missing or replaced instance is a permanent rejection for that reference.
+func (s *Server) verifyNetworkNodes(ctx context.Context, refs map[observability.NodeRef]struct{}) (map[observability.NodeRef]networkClusterRegistration, error) {
 	before, err := s.networkRegistrations(ctx)
 	if err != nil {
 		return nil, err
 	}
+	valid := make(map[observability.NodeRef]networkClusterRegistration, len(refs))
 	client := s.rlarkClient.RlinfV1alpha1()
 	for ref := range refs {
 		registration, exists := before[ref.ClusterID]
 		if !exists {
-			return nil, errNetworkNodeUnregistered
+			continue
 		}
 		node, err := client.Nodes(registration.namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			return nil, errNetworkNodeUnregistered
+			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read network telemetry node: %w", err)
 		}
-		if string(node.UID) != ref.UID || !node.DeletionTimestamp.IsZero() {
-			return nil, errNetworkNodeUnregistered
+		if string(node.UID) == ref.UID && node.DeletionTimestamp.IsZero() {
+			valid[ref] = registration
 		}
 	}
 	after, err := s.networkRegistrations(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for ref := range refs {
-		if before[ref.ClusterID] != after[ref.ClusterID] {
-			return nil, errNetworkNodeUnregistered
+	for ref, registration := range valid {
+		if registration != after[ref.ClusterID] {
+			delete(valid, ref)
 		}
 	}
-	return after, nil
+	return valid, nil
 }
 
-func (s *Server) authorizeNetworkNodes(c *gin.Context, refs map[observability.NodeRef]struct{}) map[string]networkClusterRegistration {
-	registrations, err := s.verifyNetworkNodes(c.Request.Context(), refs)
-	if err == nil {
-		return registrations
-	}
-	if errors.Is(err, errNetworkNodeUnregistered) {
-		c.JSON(http.StatusForbidden, gin.H{"error": errNetworkNodeUnregistered.Error()})
-	} else {
+func (s *Server) authorizeNetworkNodes(c *gin.Context, refs map[observability.NodeRef]struct{}) map[observability.NodeRef]networkClusterRegistration {
+	nodes, err := s.verifyNetworkNodes(c.Request.Context(), refs)
+	if err != nil {
 		log.FromContext(c.Request.Context()).Error(err, "Network telemetry registration lookup failed")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "node registration unavailable"})
+		return nil
 	}
-	return nil
+	return nodes
 }
 
 func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
@@ -191,6 +187,11 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 	if registrations == nil {
 		return
 	}
+	registration, exists := registrations[request.Node]
+	if !exists {
+		c.JSON(http.StatusForbidden, gin.H{"error": "node instance is not registered"})
+		return
+	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil || serial.Sign() == 0 || len(s.ca) == 0 {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "certificate signing unavailable"})
@@ -210,7 +211,7 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 	cert.SetX509CertMeta(template, map[string]string{
 		apis.MetaCertRole: networkTelemetryRole,
 		networkCluster:    request.Node.ClusterID,
-		networkClusterUID: registrations[request.Node.ClusterID].uid,
+		networkClusterUID: registration.uid,
 		networkNode:       request.Node.Name,
 		networkNodeUID:    request.Node.UID,
 	})
@@ -261,18 +262,37 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 	if registrations == nil {
 		return
 	}
-	if registrations[source.ClusterID].uid != meta[networkClusterUID] {
-		c.JSON(http.StatusForbidden, gin.H{"error": "cluster instance does not match certificate"})
+	if registration, exists := registrations[source]; !exists || registration.uid != meta[networkClusterUID] {
+		c.JSON(http.StatusForbidden, gin.H{"error": "source instance does not match certificate or registration"})
 		return
 	}
-	if err := s.dbClient.InsertNetworkBatch(c.Request.Context(), batch, now); err != nil {
-		if errors.Is(err, db.ErrNetworkWindowQuota) {
-			c.Header("Retry-After", "30")
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry source quota exceeded"})
+
+	accepted := batch
+	accepted.Windows = make([]observability.Window, 0, len(batch.Windows))
+	receipt := observability.BatchReceipt{}
+	for index, window := range batch.Windows {
+		if _, exists := registrations[window.Destination]; exists {
+			accepted.Windows = append(accepted.Windows, window)
+		} else {
+			receipt.RejectedWindows = append(receipt.RejectedWindows, observability.RejectedWindow{
+				Index: index, Reason: observability.DestinationUnregistered,
+			})
+		}
+	}
+	if len(accepted.Windows) > 0 {
+		if err := s.dbClient.InsertNetworkBatch(c.Request.Context(), accepted, now); err != nil {
+			if errors.Is(err, db.ErrNetworkWindowQuota) {
+				c.Header("Retry-After", "30")
+				c.JSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry source quota exceeded"})
+				return
+			}
+			log.FromContext(c.Request.Context()).Error(err, "Network telemetry batch write failed")
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "telemetry storage unavailable"})
 			return
 		}
-		log.FromContext(c.Request.Context()).Error(err, "Network telemetry batch write failed")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "telemetry storage unavailable"})
+	}
+	if len(receipt.RejectedWindows) > 0 {
+		c.JSON(http.StatusOK, receipt)
 		return
 	}
 	c.Status(http.StatusNoContent)

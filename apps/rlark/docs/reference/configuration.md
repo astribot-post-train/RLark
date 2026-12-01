@@ -289,6 +289,8 @@ Set `--network-telemetry-config` on the Node Agent or an embedded node service. 
 
 The Agent reports ten-second TCP business byte windows for these configured paths, including observed zero-byte windows. Collection and delivery run independently of business forwarding. The sender retains up to six pending windows and retries with bounded backoff.
 
+The sender consumes an acknowledgment listing any windows rejected because a destination node registration changed. Other windows in that batch are committed. Update the destination UID in the Agent configuration after reprovisioning.
+
 ## rlark-network-sidecar
 
 Network sidecar. Runs alongside each Task Pod to provide cross-cluster Pod-to-Pod networking via TUN device and gVisor netstack.

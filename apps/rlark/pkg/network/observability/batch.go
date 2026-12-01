@@ -3,6 +3,7 @@
 package observability
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -63,6 +64,35 @@ type Batch struct {
 	Source  NodeRef  `json:"source"`
 	Epoch   string   `json:"epoch"`
 	Windows []Window `json:"windows"`
+}
+
+// BatchReceipt acknowledges committed windows and identifies any windows
+// rejected for a permanent destination registration mismatch.
+type BatchReceipt struct {
+	RejectedWindows []RejectedWindow `json:"rejectedWindows"`
+}
+
+type RejectedWindow struct {
+	Index  int    `json:"index"`
+	Reason string `json:"reason"`
+}
+
+const DestinationUnregistered = "destination_unregistered"
+
+var ErrBatchRejected = errors.New("network telemetry windows permanently rejected")
+
+func (r BatchReceipt) Validate(windowCount int) error {
+	if len(r.RejectedWindows) == 0 || len(r.RejectedWindows) > windowCount {
+		return fmt.Errorf("invalid rejected window count")
+	}
+	lastIndex := -1
+	for _, result := range r.RejectedWindows {
+		if result.Index <= lastIndex || result.Index >= windowCount || result.Reason != DestinationUnregistered {
+			return fmt.Errorf("invalid rejected window")
+		}
+		lastIndex = result.Index
+	}
+	return nil
 }
 
 func (b Batch) Validate(now time.Time) error {
