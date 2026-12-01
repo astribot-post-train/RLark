@@ -1514,6 +1514,8 @@
 
 .stations-tabs-row { flex-wrap: wrap; }
 .stations-page .stations-tabs-row .stations-phase-tabs { margin-bottom: 0; }
+.stations-tabs-row > .stations-view-options { margin: 0 0 0 auto; }
+.stations-tabs-row > .stations-view-options + .stations-view-switch { margin-inline-start: 0; }
 
 .stations-kpis {
   gap: 6px;
@@ -1606,8 +1608,17 @@
 .stations-group-toggle small { font-variant-numeric: tabular-nums; }
 .stations-robot-group > .stations-group-toggle { align-self: flex-start; margin-bottom: 8px; }
 .stations-selection:empty { display: none; }
-.stations-page .stations-selection > .robot-controls { padding: 0; border: 0; background: transparent; }
-.stations-page .stations-selection > .stations-view-options { flex: 1 1 auto; margin: 0 0 0 8px; }
+/* The bars' buttons share one line: what a bar says goes to the end of it, and only a failure may add a line. Why the
+   home button is off is its tooltip. */
+.stations-page .stations-selection { gap: 6px; }
+.stations-page .stations-selection .secondary-button { padding-inline: 8px; }
+.stations-page .stations-selection > .robot-controls { display: contents; }
+/* The count and the all-or-none button keep their width, so the buttons after them stay put as the choice changes. */
+.stations-page .stations-selection > .robot-controls > span { min-width: 102px; }
+.stations-page .stations-selection > .robot-controls > span + button { min-width: 88px; justify-content: center; }
+.stations-page .stations-selection small { order: 1; font-size: 11px; }
+.stations-page .stations-selection .robot-pose-hint:not([role]) { display: none; }
+.stations-page .stations-selection small:not([role="alert"]) { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stations-batch-panel {
   position: fixed;
   z-index: 30;

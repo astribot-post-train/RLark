@@ -203,15 +203,16 @@ export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh:
 }
 
 // The robot buttons of a page: power on and start the driver, stop the driver and power off, and hold-to-move to
-// the home pose, for the chosen robots of those shown. single is a page of one robot: no count of chosen ones.
-export function RobotControls({ robots, chosen, power, zh, single = false, showMessage = true, showPose = true }: {
+// the home pose, for the chosen robots of those shown. single is a page of one robot: no count of chosen ones;
+// showCount is off where the page counts them itself.
+export function RobotControls({ robots, chosen, power, zh, single = false, showMessage = true, showCount = true }: {
   robots: ControlledRobot[];
   chosen: ControlledRobot[];
   power: RobotPower;
   zh: boolean;
   single?: boolean;
   showMessage?: boolean;
-  showPose?: boolean;
+  showCount?: boolean;
 }) {
   const press = async (desired: RobotPowerDesired, label: string) => {
     // The machine must not be moving while a person is asked: release first, bounded, then let useRobotPower run its
@@ -222,10 +223,10 @@ export function RobotControls({ robots, chosen, power, zh, single = false, showM
   return (
     <div className="robot-controls" role="group" aria-label={zh ? "机器人控制" : "Robot controls"}>
       <Power size={14} />
-      <span>{single ? (zh ? "机器人" : "Robot") : (zh ? `机器人：已选 ${chosen.length} / ${robots.length} 台` : `Robots: ${chosen.length} of ${robots.length} chosen`)}</span>
+      {showCount && <span>{single ? (zh ? "机器人" : "Robot") : (zh ? `机器人：已选 ${chosen.length} / ${robots.length} 台` : `Robots: ${chosen.length} of ${robots.length} chosen`)}</span>}
       <button type="button" className="secondary-button" disabled={power.pending || chosen.length === 0} onClick={() => void press("ready", zh ? "上电并启动驱动" : "Power on and start driver")}>{zh ? "上电并启动驱动" : "Power on and start driver"}</button>
       <button type="button" className="secondary-button" disabled={power.pending || chosen.length === 0} onClick={() => void press("off", zh ? "关闭驱动并下电" : "Stop driver and power off")}>{zh ? "关闭驱动并下电" : "Stop driver and power off"}</button>
-      {showPose && <RobotPoseButton robots={chosen} zh={zh} />}
+      <RobotPoseButton robots={chosen} zh={zh} />
       {showMessage && power.message && <small role="status">{power.message}</small>}
     </div>
   );

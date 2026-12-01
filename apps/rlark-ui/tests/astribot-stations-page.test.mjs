@@ -591,6 +591,19 @@ test("robots keep their places whoever holds them, in a fixed order, and move ho
   assert.match(page, /pageItems\.filter\(\(item\) => isRobotPlace\(item\)/);
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);
-  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} \/>/);
+  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} showCount=\{false\} \/>/);
   assert.match(controls, /按住一起回位/);
+});
+
+test("the filters and the selection are one line each, and a question is asked above the open details", async () => {
+  const [tabs, selection] = [page.indexOf('className="stations-tabs-row"'), page.indexOf('className="stations-selection"')];
+  const options = page.indexOf('className="stations-view-options"');
+  assert.ok(tabs < options && options < selection);
+  const styles = await readFile(new URL("../src/astribot/pages/Stations.css", import.meta.url), "utf8");
+  assert.match(styles, /\.stations-selection > \.robot-controls \{ display: contents; \}/);
+  const dialog = await readFile(new URL("../src/astribot/components/ConfirmDialog.tsx", import.meta.url), "utf8");
+  assert.match(dialog, /showModal\(\)/);
+  for (const file of ["astribot/pages/Stations.tsx", "astribot/pages/StationRecords.tsx", "astribot/pages/RobotModels.tsx", "admin/Addons.tsx"]) {
+    assert.doesNotMatch(await readFile(new URL(`../src/${file}`, import.meta.url), "utf8"), /window\.confirm/);
+  }
 });

@@ -90,11 +90,11 @@ export function RobotHolderBar({ nodes, chosen, onChoose, zh }: { nodes: CRDNode
   };
   return (
     <div className="robot-controls" role="group" aria-label={zh ? "机器人归属" : "Who holds the robots"}>
-      <span>{zh ? `机器人归属：已选 ${picked.length} / ${robots.length} 台` : `Robots' holder: ${picked.length} of ${robots.length} chosen`}</span>
+      <span>{zh ? `归属：已选 ${picked.length} / ${robots.length} 台` : `Robots' holder: ${picked.length} of ${robots.length} chosen`}</span>
       <button type="button" className="secondary-button" onClick={() => onChoose(robots.map(keyOf), picked.length < robots.length)}>{picked.length < robots.length ? (zh ? "全选机器人" : "Choose all robots") : (zh ? "取消全选" : "Choose none")}</button>
       <button type="button" className="secondary-button" disabled={pending || !picked.length} onClick={() => setAsking("rlark")}>{zh ? "RLark 接管" : "RLark takes over"}</button>
       <button type="button" className="secondary-button" disabled={pending || !picked.length} onClick={() => setAsking("vendor")}>{zh ? "归还厂商" : "Return to vendor"}</button>
-      {error ? <small role="alert">{error}</small> : sent && <small role="status">{sent}</small>}
+      {error ? <small role="alert">{error}</small> : sent && <small role="status" title={sent}>{sent}</small>}
       {asking && <HolderConfirm nodes={picked} holder={asking} zh={zh} onAnswer={(yes) => yes ? void press(asking) : setAsking(undefined)} />}
     </div>
   );
