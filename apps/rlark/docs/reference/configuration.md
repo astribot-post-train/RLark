@@ -179,7 +179,7 @@ Data plane agent. Deployed on each cluster or node. Manages node registration, T
 | `--task-runtime-resync-period` | duration | `15m` | Base period for cluster-mode shared Task Runtime repair scans; intervals use 80–120% jitter, `0` disables scans, and negative values are invalid; node-only mode accepts the shared flag but does not run the scanner |
 | `--addon-pull-controller-workers` | int | `8` | Maximum concurrent Addon pull reconciles |
 | `--task-runtime-push-controller-workers` | int | `8` | Maximum concurrent root/instance hint reconciles per registered workload root; see [Agent guide](../admin-guide/agent.md) for RBAC preflight and flag migration |
-| `--node-push-controller-workers` | int | `8` | Maximum concurrent Node push reconciles |
+| `--node-push-controller-workers` | int | `128` | Maximum concurrent Node push and pull reconciles |
 | `--pod-push-controller-workers` | int | `8` | Maximum concurrent Pod push reconciles |
 | `--pod-orphan-sweep-interval` | duration | `5m` | Interval between management Pod orphan sweeps, including legacy Pod CRs whose local Pod no longer exists |
 | `--pod-orphan-sweep-page-size` | int | `200` | Management Pods processed per orphan sweep page |

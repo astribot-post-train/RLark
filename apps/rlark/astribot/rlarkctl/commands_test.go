@@ -172,27 +172,48 @@ func TestLoginKeepsTheSessionForItsOwnAddressOnly(t *testing.T) {
 }
 
 func TestRobotMotionIsRefused(t *testing.T) {
-	f := console(t, map[string]any{"POST " + node1 + "/robot-pose": `{}`, "GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster})
+	const pose, home = crds + "robots/pose", `{"action":"home","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`
+	f := console(t, map[string]any{"POST " + pose: `[{"namespace":"agent-a","name":"s1u-1","status":200,"reason":""}]`, "GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster})
 	// A base that ends in a query moves the path into it: what the server sees is the base's.
-	hiding := f.URL + node1 + "/robot-pose?q="
-	if _, err := run("api", "POST", "/x", "--url", hiding, "-d", `{"pose":"home","action":"hold"}`, "-y"); err != errMotion {
+	if _, err := run("api", "POST", "/x", "--url", f.URL+pose+"?q=", "-d", home, "-y"); err != errMotion {
 		t.Fatal(err)
 	}
-	if _, err := run("api", "PUT", node1+"/robot-pose", "-y"); err != errMotion {
+	if _, err := run("api", "PUT", pose, "-y"); err != errMotion {
 		t.Fatal("without a body", err)
 	}
-	for _, path := range []string{node1 + "/robot-pose?namespace=a", node1 + "/robot-pose/", node1 + "/robot%2Dpose", node1 + "/x/../robot-pose"} {
-		if _, err := run("api", "POST", path, "-d", `{"pose":"home","action":"hold"}`, "-y"); err != errMotion {
+	for _, path := range []string{pose + "?namespace=a", pose + "/", crds + "robots%2Fpose", crds + "robots/p%6Fse", crds + "robots/x/../pose"} {
+		if _, err := run("api", "POST", path, "-d", home, "-y"); err != errMotion {
 			t.Fatal(path, err)
 		}
 	}
-	if _, err := run("api", "post", node1+"/robot-pose", "--content-type", "text/plain", "-y", "-d", `{"action":"stop","Action":"hold"}`); err == nil {
-		t.Fatal("a body that names the action twice was sent")
+	if _, err := run("api", "post", pose, "--content-type", "text/plain", "-y", "-d", `{"action":"stop","Action":"home"}`); err != errMotion {
+		t.Fatal("a body that names the action twice was sent", err)
 	}
-	if _, err := run("robot", "stop-move", "s1u-1"); err != nil {
+	want(t, f.sent(), []string{})
+	if out, err := run("robot", "stop-move", "s1u-1"); err != nil || !strings.Contains(out, "s1u-1: stopped") {
+		t.Fatal(out, err)
+	}
+	// Of a body that names it twice, what was judged is what is sent.
+	if _, err := run("api", "post", pose, "--content-type", "text/plain", "-y", "-d", `{"action":"home","Action":"stop"}`); err != nil {
 		t.Fatal(err)
 	}
-	want(t, f.sent(), []string{"POST " + node1 + `/robot-pose?namespace=agent-a {"pose":"home","action":"stop"}`})
+	want(t, strings.Join(f.sent(), "\n"), "POST "+pose+` {"action":"stop","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`+"\n"+"POST "+pose+` {"action":"stop","robots":null}`)
+}
+
+func TestStopMoveIsOneRequest(t *testing.T) {
+	f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster, "POST " + crds + "robots/pose": `[{"namespace":"agent-a","name":"s1u-1","status":200,"reason":""}]`})
+	// A name that is none keeps no robot from being stopped.
+	if _, err := run("robot", "stop-move", "gone", "s1u-1"); err == nil || !strings.Contains(err.Error(), "named gone") {
+		t.Fatal(err)
+	}
+	want(t, f.sent(), []string{"POST " + crds + `robots/pose {"action":"stop","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`})
+	// With the namespace nothing is read first.
+	f.asked = nil
+	f.answers["POST "+crds+"robots/pose"] = `[{"namespace":"b","name":"r1","status":200,"reason":""},{"namespace":"b","name":"r2","status":502,"reason":"unconfirmed: HTTP 503"}]`
+	if out, err := run("robot", "stop-move", "r1", "r2", "--namespace", "b"); err == nil || !strings.Contains(out, "r1: stopped") || !strings.Contains(err.Error(), "emergency stop: r2: HTTP 502: unconfirmed") {
+		t.Fatal(out, err)
+	}
+	want(t, f.asked, []string{"POST " + crds + `robots/pose {"action":"stop","robots":[{"namespace":"b","name":"r1"},{"namespace":"b","name":"r2"}]}`})
 }
 
 func TestListsAreReadWholeSelectedAndPrinted(t *testing.T) {
@@ -396,7 +417,7 @@ func TestWhatIsAskedAboutIsTheCommand(t *testing.T) {
 
 // unasked are the operations that act without asking, all of them.
 var unasked = []string{
-	"job start", "workflow start", "robot stop-move", "robot claim", "provision create-by-code",
+	"job start", "workflow start", "robot claim", "provision create-by-code",
 	"provision migration-host", "network scan", "storage create", "domain create", "sshkey add", "secret create", "user create",
 }
 
@@ -622,7 +643,7 @@ func TestApiAsksBeforeWhatIsNotAGet(t *testing.T) {
 	if asked := question(t, "api", "POST", "/api/v1/clusters/c/delete"); !strings.Contains(asked, "POST /api/v1/clusters/c/delete") {
 		t.Fatal(asked)
 	}
-	question(t, "api", "PUT", node1+"/robot-power", "-d", `{"desired":"off"}`)
+	question(t, "api", "PUT", crds+"robots/power", "-d", `{"desired":"off","robots":[]}`)
 	question(t, "api", "PATCH", crds+"jobs/j", "-d", `{}`)
 	want(t, f.sent(), []string{})
 	if _, err := run("api", "GET", "/api/v1/clusters"); err != nil {
@@ -842,32 +863,61 @@ func TestDesiredPowerIsTheConsolesButtons(t *testing.T) {
 }
 
 func TestRobotPowerWaitsForTheReport(t *testing.T) {
-	state := func(label string) string {
-		return `{"metadata":{"labels":{"rlark.io/power-state":"` + label + `","rlark.io/power-desired":"ready"},"annotations":{"rlark.io/power":"{\"waiting\":\"the driver stops\"}"}}}`
+	list := func(label string) string {
+		return `{"items":[{"metadata":{"name":"s1u-1","namespace":"agent-a","labels":{"rlark.io/power-state":"` + label + `","rlark.io/power-desired":"ready"},"annotations":{"rlark.io/power":"{\"waiting\":\"the driver stops\"}"}}}]}`
 	}
-	f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster,
-		"GET " + node1: in(state("ready"), state("ready"), state("off")), "PUT " + node1 + "/robot-power": `{}`})
+	f := console(t, map[string]any{"GET " + nodes: in(list("ready"), list("ready"), list("off")), "GET /api/v1/clusters": oneCluster,
+		"PUT " + crds + "robots/power": `[{"namespace":"agent-a","name":"s1u-1","status":200,"reason":""}]`})
 	out, err := run("robot", "power", "off", "s1u-1", "--yes")
 	if err != nil || !strings.Contains(out, "the driver stops") || !strings.Contains(out, "is off") {
 		t.Fatal(out, err)
 	}
-	want(t, f.sent(), []string{"PUT " + node1 + `/robot-power?namespace=agent-a {"desired":"off"}`})
+	want(t, f.sent(), []string{"PUT " + crds + `robots/power {"desired":"off","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`})
 	// A read that fails on the way says nothing of the robot.
 	reads := 0
-	f.answers["GET "+node1] = func(w http.ResponseWriter, _ *http.Request) {
+	f.answers["GET "+nodes] = func(w http.ResponseWriter, _ *http.Request) {
 		if reads++; reads == 2 {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		_, _ = io.WriteString(w, state(map[bool]string{true: "off", false: "ready"}[reads > 2]))
+		_, _ = io.WriteString(w, list(map[bool]string{true: "off", false: "ready"}[reads > 2]))
 	}
 	if _, err := run("robot", "power", "off", "s1u-1", "--yes"); err != nil {
 		t.Fatal(err)
 	}
-	f.answers["GET "+node1] = state("estop")
+	f.answers["GET "+nodes] = list("estop")
 	if _, err := run("robot", "power", "on", "s1u-1", "--yes", "--timeout", "20ms"); err == nil || !strings.Contains(err.Error(), "it reports estop") {
 		t.Fatal(err)
 	}
+}
+
+func TestRobotPowerIsOneRequestForEachPower(t *testing.T) {
+	var rows, refs, results []string
+	for i := range 128 {
+		name, desired := fmt.Sprintf("r%03d", i), "powered"
+		if i == 0 {
+			desired = "ready"
+		} else {
+			refs = append(refs, `{"namespace":"a","name":"`+name+`"}`)
+		}
+		rows = append(rows, `{"metadata":{"name":"`+name+`","namespace":"a","labels":{"rlark.io/robot-model":"s1u","rlark.io/power-state":"`+desired+`","rlark.io/power-desired":"`+desired+`"}}}`)
+		results = append(results, `{"namespace":"a","name":"`+name+`","status":200,"reason":""}`)
+	}
+	results[5] = `{"namespace":"a","name":"r005","status":409,"reason":"superseded"}`
+	f := console(t, map[string]any{"GET " + nodes: `{"items":[` + strings.Join(rows, ",") + `]}`, "GET /api/v1/clusters": `{"data":[]}`,
+		"PUT " + crds + "robots/power": `[` + strings.Join(results, ",") + `]`})
+	// One that is refused and one that is not found keep no other from being done.
+	if _, err := run("robot", "power", "on", "--select", "metadata.name~r", "--yes"); err == nil || !strings.Contains(err.Error(), "r005: HTTP 409: superseded") {
+		t.Fatal(err)
+	}
+	sent := f.sent()
+	slices.Sort(sent)
+	want(t, strings.Join(sent, "\n"), "PUT "+crds+`robots/power {"desired":"powered","robots":[`+strings.Join(refs, ",")+"]}\n"+
+		"PUT "+crds+`robots/power {"desired":"ready","robots":[{"namespace":"a","name":"r000"}]}`)
+	if _, err := run("robot", "power", "on", "gone", "r001", "--yes"); err == nil || !strings.Contains(err.Error(), "named gone") {
+		t.Fatal(err)
+	}
+	want(t, f.sent()[2], "PUT "+crds+`robots/power {"desired":"powered","robots":[{"namespace":"a","name":"r001"}]}`)
 }
 
 func TestRobotTakeoverWaitsUntilItChangedHands(t *testing.T) {
@@ -957,8 +1007,8 @@ func TestNodeRemoveIsOfTheVerifiedInstance(t *testing.T) {
 }
 
 const (
-	twoNodes = `{"items":[{"metadata":{"name":"n1","namespace":"agent-a","labels":{"x":"bad","rlark.io/robot-model":"s1u"}},"status":{"kubernetesNodeUID":"uid-a"}},` +
-		`{"metadata":{"name":"n1","namespace":"agent-b","labels":{"rlark.io/robot-model":"s1u"}},"status":{"kubernetesNodeUID":"uid-b"}}]}`
+	twoNodes = `{"items":[{"metadata":{"name":"n1","namespace":"agent-a","labels":{"x":"bad","rlark.io/robot-model":"s1u","rlark.io/power-state":"off"}},"status":{"kubernetesNodeUID":"uid-a"}},` +
+		`{"metadata":{"name":"n1","namespace":"agent-b","labels":{"rlark.io/robot-model":"s1u","rlark.io/power-state":"off"}},"status":{"kubernetesNodeUID":"uid-b"}}]}`
 	twoClusters = `{"data":[{"id":"a","agentNamespace":"agent-a"},{"id":"b","agentNamespace":"agent-b"}]}`
 )
 
@@ -996,9 +1046,8 @@ func TestNodeRemoveSelectsInItsClusterOnly(t *testing.T) {
 }
 
 func TestNodesOfOneNameAreToldApart(t *testing.T) {
-	ready := `{"metadata":{"labels":{"rlark.io/power-state":"off"}}}`
-	f := console(t, map[string]any{"GET " + nodes: nodesOf, "GET /api/v1/clusters": twoClusters, "GET " + nodes + "/n1": ready,
-		"PUT " + nodes + "/n1/robot-power": `{}`, "PATCH " + nodes + "/n1": `{}`, "GET /api/v1/node-networks/n1": `{}`})
+	f := console(t, map[string]any{"GET " + nodes: nodesOf, "GET /api/v1/clusters": twoClusters,
+		"PUT " + crds + "robots/power": `[{"namespace":"agent-a","name":"n1","status":200},{"namespace":"agent-b","name":"n1","status":200}]`, "PATCH " + nodes + "/n1": `{}`, "GET /api/v1/node-networks/n1": `{}`})
 	if _, err := run("robot", "power", "off", "n1", "--yes"); err == nil || !strings.Contains(err.Error(), "2 Nodes are named n1") {
 		t.Fatal(err)
 	}
@@ -1013,8 +1062,8 @@ func TestNodesOfOneNameAreToldApart(t *testing.T) {
 		}
 	}
 	want(t, strings.Join(f.sent(), "\n"), strings.Join([]string{
-		"PUT " + nodes + `/n1/robot-power?namespace=agent-b {"desired":"off"}`,
-		"PUT " + nodes + `/n1/robot-power?namespace=agent-a {"desired":"off"}`,
+		"PUT " + crds + `robots/power {"desired":"off","robots":[{"namespace":"agent-b","name":"n1"}]}`,
+		"PUT " + crds + `robots/power {"desired":"off","robots":[{"namespace":"agent-a","name":"n1"}]}`,
 		"PATCH " + nodes + `/n1?namespace=agent-a {"spec":{"unschedulable":true}}`,
 	}, "\n"))
 	for _, args := range [][]string{{"robot", "takeover"}, {"robot", "return"}, {"robot", "reboot"}} {

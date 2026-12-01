@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -15,6 +14,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
 
 const (
@@ -73,6 +73,13 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 		AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 			return g.authorizeTenantObjectByName(c, "nodes", ns, name)
 		},
+		TenantScope: func(c *gin.Context) (func(metav1.Object) bool, bool) {
+			scope, ok := g.tenantScopeFor(c, "nodes")
+			if !ok || scope.admin {
+				return nil, ok
+			}
+			return func(node metav1.Object) bool { return scope.allows(tenant.IDOf(node)) }, true
+		},
 		Actor: func(c *gin.Context) string {
 			return c.GetString(authSubjectKey)
 		},
@@ -94,5 +101,5 @@ func (g *Gateway) forwardRobotPose(ctx context.Context, agent, node, actor strin
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Remote-User", actor)
-	return (&http.Client{Transport: g.serverTransport, Timeout: 5 * time.Second}).Do(req)
+	return (&http.Client{Transport: g.serverTransport}).Do(req)
 }

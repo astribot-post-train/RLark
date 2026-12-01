@@ -10,7 +10,7 @@ import (
 
 func TestDefaultControllerConcurrency(t *testing.T) {
 	got := DefaultConfig().ControllerConcurrency
-	if got.TaskPull != 8 || got.AddonPull != 8 || got.TaskRuntimePush != 8 || got.NodePush != 8 || got.PodPush != 8 {
+	if got.TaskPull != 8 || got.AddonPull != 8 || got.TaskRuntimePush != 8 || got.NodePush != 128 || got.PodPush != 8 {
 		t.Fatalf("default controller concurrency = %+v, want all 8", got)
 	}
 	if err := got.Validate(); err != nil {

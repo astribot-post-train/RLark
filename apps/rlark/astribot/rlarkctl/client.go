@@ -170,9 +170,9 @@ type apiError struct {
 
 func (e *apiError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.message) }
 
-// errMotion: the console moves a robot only while a person holds the button and watches it. A command cannot show that
-// anyone does, so nothing here sends the hold.
-var errMotion = errors.New("robot motion is not a command: hold the button in the console, next to the robot (robot stop-move stops it)")
+// errMotion: a robot is moved by a person who sees it and has its emergency stop at hand. A command cannot show that
+// anyone does, so nothing here starts a movement.
+var errMotion = errors.New("robot motion is not a command: press the button in the console, next to the robot (robot stop-move stops it)")
 
 // send makes the request and returns an answer of status 2xx, whose body the caller closes.
 func (c *client) send(ctx context.Context, method, address string, contentType string, body io.Reader) (*http.Response, error) {
@@ -188,7 +188,7 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 	if err != nil {
 		return nil, err
 	}
-	if method != http.MethodGet && path.Base(path.Clean(target.Path)) == "robot-pose" {
+	if method != http.MethodGet && strings.HasSuffix(path.Clean(target.Path), "/robots/pose") {
 		if body == nil {
 			return nil, errMotion
 		}
@@ -197,13 +197,15 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 			return nil, err
 		}
 		var pose struct {
-			Action string `json:"action"`
+			Action string     `json:"action"`
+			Robots []robotRef `json:"robots"`
 		}
 		if json.Unmarshal(data, &pose) != nil || pose.Action != "stop" {
 			return nil, errMotion
 		}
 		// Only the stop itself is sent on: two members of one name could be read differently by the server.
-		body = strings.NewReader(`{"pose":"home","action":"stop"}`)
+		data, _ = json.Marshal(pose)
+		body = bytes.NewReader(data)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {

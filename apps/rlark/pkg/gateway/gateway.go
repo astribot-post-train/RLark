@@ -193,6 +193,8 @@ func (g *Gateway) init(ctx context.Context) error {
 			Certificates: []tls.Certificate{cert},
 			RootCAs:      caPool,
 		},
+		MaxIdleConnsPerHost: 256,
+		IdleConnTimeout:     90 * time.Second,
 	}
 
 	return nil

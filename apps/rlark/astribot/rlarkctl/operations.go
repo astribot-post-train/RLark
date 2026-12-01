@@ -140,7 +140,6 @@ func operations() []operation {
 		{use: "node unmanage <agent_id> <node>", method: post, path: "/api/v1/data-plane-nodes/{agent_id}/nodes/{node}/unmanage", short: "Stop managing a Node of a cluster", note: "RLark no longer schedules on it."},
 
 		{use: "robot list", method: get, path: nodes, short: "List robots with their holder, power and claim", query: "namespace", columns: robotColumns, only: "metadata.labels[rlark.io/robot-model]!="},
-		{use: "robot stop-move <name...>", method: post, path: nodes + "/{name}/robot-pose", short: "Stop a hold-to-move; nothing here starts one", query: "namespace=@namespace", body: `{"pose":"home","action":"stop"}`, unasked: "it only ends a movement, and at once"},
 		{use: "robot claim <name>", method: put, path: nodes + "/{name}/robot-claim", short: "Claim a robot for a Run, or renew the claim", query: "namespace=@namespace renew", fields: "holder! job leaseSeconds:number=60", unasked: "a robot that another holds is refused, and programs renew"},
 		{use: "robot release <name>", method: remove, path: nodes + "/{name}/robot-claim", short: "Release a robot's claim", query: "namespace=@namespace holder force reason", note: "The Run that holds it loses the robot."},
 		{use: "robot restart-driver <name>", method: post, path: nodes + "/{name}/robot-restart", short: "Restart the driver (or motors and driver) for the Run that holds the robot", query: "namespace=@namespace", body: `{"request_id":"ctl-{id}"}`, fields: "level=driver holder!", note: "The robot's driver stops; the arms come down."},

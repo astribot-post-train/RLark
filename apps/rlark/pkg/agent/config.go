@@ -21,7 +21,11 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/server"
 )
 
-const defaultControllerMaxConcurrentReconciles = 8
+const (
+	defaultControllerMaxConcurrentReconciles = 8
+	// Nodes are changed together (a site's robots powered on at once), so each gets its own worker.
+	defaultNodeMaxConcurrentReconciles = 128
+)
 
 // ControllerConcurrencyConfig configures worker concurrency for Agent controllers.
 type ControllerConcurrencyConfig struct {
@@ -37,7 +41,7 @@ func defaultControllerConcurrencyConfig() ControllerConcurrencyConfig {
 		TaskPull:        defaultControllerMaxConcurrentReconciles,
 		AddonPull:       defaultControllerMaxConcurrentReconciles,
 		TaskRuntimePush: defaultControllerMaxConcurrentReconciles,
-		NodePush:        defaultControllerMaxConcurrentReconciles,
+		NodePush:        defaultNodeMaxConcurrentReconciles,
 		PodPush:         defaultControllerMaxConcurrentReconciles,
 	}
 }
@@ -46,7 +50,7 @@ func (c *ControllerConcurrencyConfig) SetupFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.TaskPull, "task-pull-controller-workers", c.TaskPull, "Maximum concurrent Task pull reconciles")
 	fs.IntVar(&c.AddonPull, "addon-pull-controller-workers", c.AddonPull, "Maximum concurrent Addon pull reconciles")
 	fs.IntVar(&c.TaskRuntimePush, "task-runtime-push-controller-workers", c.TaskRuntimePush, "Maximum concurrent Task Runtime push reconciles per registered workload root")
-	fs.IntVar(&c.NodePush, "node-push-controller-workers", c.NodePush, "Maximum concurrent Node push reconciles")
+	fs.IntVar(&c.NodePush, "node-push-controller-workers", c.NodePush, "Maximum concurrent Node push and pull reconciles")
 	fs.IntVar(&c.PodPush, "pod-push-controller-workers", c.PodPush, "Maximum concurrent Pod push reconciles")
 }
 

@@ -236,11 +236,4 @@ func TestARobotIsHeldByOneRunAtATimeUntilItIsReleasedOrItsLeaseIsOver(t *testing
 	if line := audit(); len(node.Labels)+len(node.Annotations) != 0 || line["action"] != "expire" || line["holder"] != "run-a" {
 		t.Fatalf("sweep: %v, %v", node.ObjectMeta, line)
 	}
-	// An operator sets a robot's desired power; a user does not.
-	if status, _ := call(http.MethodPut, "/robot-power?namespace=rlark-robot", "bob", "user", `{"desired":"off"}`); status != http.StatusForbidden {
-		t.Fatalf("power set by a user: %d", status)
-	}
-	if status, _ := call(http.MethodPut, "/robot-power?namespace=rlark-robot", "olga", roleOperator, `{"desired":"off"}`); status != http.StatusOK || !strings.HasPrefix(node.Labels[stations.RobotPowerLabel], "off.") {
-		t.Fatalf("power set by an operator: %d", status)
-	}
 }

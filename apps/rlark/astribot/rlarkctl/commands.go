@@ -60,7 +60,7 @@ func apiCommands() []*cobra.Command {
 	byGroup["job"].AddCommand(o.jobWait(lists["job"]), o.jobCleanStart(lists["job"]), o.jobLogs())
 	byGroup["pod"].AddCommand(o.podTerminal(), o.podUpload(), o.podDownload())
 	byGroup["node"].AddCommand(o.nodeRemove(lists["node"]))
-	byGroup["robot"].AddCommand(o.robotPower(lists["robot"]), o.robotHolder("takeover", "rlark", lists["robot"]),
+	byGroup["robot"].AddCommand(o.robotPower(lists["robot"]), o.robotStopMove(lists["robot"]), o.robotHolder("takeover", "rlark", lists["robot"]),
 		o.robotHolder("return", "vendor", lists["robot"]), o.robotReboot())
 	byGroup["network"].AddCommand(o.networkRelay(), o.networkDiscovery())
 	byGroup["addon"].AddCommand(o.addonConfigure())

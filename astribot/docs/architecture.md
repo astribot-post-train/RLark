@@ -176,7 +176,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 
 | 东西 | 在哪 |
 |---|---|
-| 期望电源 | 节点标签 `rlark.io/robot-power` = `off`/`powered`/`ready`（没有按 `ready`），经 Gateway `PUT .../nodes/{name}/robot-power` 或控制台改 |
+| 期望电源 | 节点标签 `rlark.io/robot-power` = `off`/`powered`/`ready`（没有按 `ready`），后面带设定时刻（毫秒），经 Gateway `PUT .../robots/power`（一次多台，同时写；晚写入的旧请求回 `superseded`，不盖后来的）或控制台改 |
 | 电源现状 | 标签 `rlark.io/power-state`（`off`/`powered`/`ready`/`estop`/`fault`/`unknown`），注解 `rlark.io/power` |
 | 电源服务 | 本机 socket `/run/rlark/services/s1u-power.sock`（`GET /power`：厂商状态码读出的状态、`restart`、`desired`（生效的期望 off/powered/ready）、`waiting`（为什么没在收敛，没有为空串）、`station`（节点标签 `rlark.io/station`，如 `S03`，没有为 null）、`station_mark`（节点注解 `rlark.io/station-mark-set` 的 `{mark: disabled/repair, reason, by, at}`，没有为 null），后两项取自最近一次 watch 到的节点；`POST /power {action, force, reason}`、`POST /pose {action: check / start / stop}`：按一下回位（初始姿势），`check` 发 3 秒许可、`start` 凭许可起动后自己走完、`stop` 后 5 秒内不再起动；进度在注解 `rlark.io/power` 的 `pose`；网关 `POST robots/pose` 经 Server 的 `nodeproxy` 和该节点的节点 agent 转到这里） |
 | 占用 | 节点标签 `rlark.io/robot-claim`；`power` 盯着自己的节点，一秒内写到 `/run/rlark/s1u/claim`（`{"holder"}`，没人持有时没有文件） |
@@ -271,7 +271,7 @@ Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationC
 | 提交、停止 Run | 官方 Job 接口；停止是 `PATCH spec.suspended`；用服务账号（`operator`）的令牌 |
 | 节点身份、地址、在线 | `GET /api/v1/site-nodes[/{node}]?cluster_id=&label=k=v`：`node_uid`、`phase`、`online`、`tunnel`、`rlark_node`、`boot_time`、`reboots`、`network.address`（别的节点找它用的地址）、`robot_id`、全部标签 |
 | 用机器人 | 占用接口（上一节）；机器人上的 Station 容器读占用，向 `stationControlURL` 取连接参数 |
-| 机器人电源 | `PUT .../nodes/{name}/robot-power` |
+| 机器人电源、回位和停止（一次多台） | `PUT .../robots/power`、`POST .../robots/pose {action: home / stop}` |
 | Run 里重启驱动或断电重启 | `POST .../nodes/{name}/robot-restart`（上一节“重启”），进度读节点的 `rlark.io/power` 的 `restart` |
 | 工位停用、维修或解除 | `PUT .../nodes/{name}/station-mark`，网关记录原因、操作者和时间。标记同时释放既有认领，拒绝新的认领和续租，直到解除标记 |
 | 数据、模型 | 按名字引用的存储 |

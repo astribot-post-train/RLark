@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,22 +16,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// each does one thing for several robots at once, six at a time, and says what became of each.
+// each does one thing that takes long for several robots, six at a time, and says what became of each.
 func each(cmd *cobra.Command, targets []picked, do func(ctx context.Context, target picked, say func(string)) error) error {
 	var group sync.WaitGroup
 	var printing sync.Mutex
-	say := func(name, what string) {
-		printing.Lock()
-		defer printing.Unlock()
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s\n", time.Now().Format(time.TimeOnly), name, what)
-	}
 	places := make(chan struct{}, 6)
 	failures := make([]error, len(targets))
 	for i, target := range targets {
 		group.Go(func() {
 			places <- struct{}{}
 			defer func() { <-places }()
-			if err := do(cmd.Context(), target, func(what string) { say(target.name, what) }); err != nil {
+			if err := do(cmd.Context(), target, func(what string) {
+				printing.Lock()
+				defer printing.Unlock()
+				say(cmd, target.name, what)
+			}); err != nil {
 				failures[i] = fmt.Errorf("%s: %w", target.name, err)
 			}
 		})
@@ -54,6 +54,179 @@ func desiredPower(action, desired string) string {
 		return "powered"
 	}
 	return "ready"
+}
+
+// robotRef and robotResult are the Gateway's: a robot of a batch, and what became of it.
+type robotRef struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+}
+
+type robotResult struct {
+	robotRef
+	Status int    `json:"status"`
+	Reason string `json:"reason"`
+}
+
+// batch asks for one thing of several robots in one request. done are those that were not refused.
+func (c *client) batch(ctx context.Context, method, path string, body map[string]any, robots []robotRef) (done map[robotRef]bool, failed error) {
+	body["robots"] = robots
+	answer, err := c.call(ctx, method, crds+"robots/"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	data, _ := json.Marshal(answer)
+	var results []robotResult
+	if err := json.Unmarshal(data, &results); err != nil {
+		return nil, fmt.Errorf("the answer is not a list of robots: %w", err)
+	}
+	done = map[robotRef]bool{}
+	for _, result := range results {
+		if result.Status/100 == 2 {
+			done[result.robotRef] = true
+		} else {
+			failed = errors.Join(failed, fmt.Errorf("%s: HTTP %d: %s", result.Name, result.Status, result.Reason))
+		}
+	}
+	return done, failed
+}
+
+// poweredRobot is a robot that robot power waits for: wanted desired once the Gateway took it, over when it reports it.
+type poweredRobot struct {
+	robotRef
+	desired, state, waiting string
+	waited                  bool
+}
+
+// robotNode is a robot's row of a list of Nodes; nil when it is not in it.
+func robotNode(rows []any, robot robotRef) any {
+	rows, _ = selected(rows, []string{"metadata.name=" + robot.Name, "metadata.namespace=" + robot.Namespace})
+	if len(rows) == 0 {
+		return nil
+	}
+	return rows[0]
+}
+
+func say(cmd *cobra.Command, name, what string) {
+	fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s\n", time.Now().Format(time.TimeOnly), name, what)
+}
+
+// setPower asks for the power action means for each robot, in one request for each power that is asked for, all sent
+// at once. The robots the Gateway took are waited for.
+func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRobot) error {
+	rows, err := c.rows(cmd.Context(), nodes)
+	if err != nil {
+		return err
+	}
+	byDesired := map[string][]*poweredRobot{}
+	for _, robot := range robots {
+		node := robotNode(rows, robot.robotRef)
+		robot.desired = desiredPower(action, text(node, powerDesiredLabel))
+		say(cmd, robot.Name, "is "+firstOf(text(node, powerStateLabel), "unreported")+", wanted "+robot.desired)
+		byDesired[robot.desired] = append(byDesired[robot.desired], robot)
+	}
+	var group sync.WaitGroup
+	var collecting sync.Mutex
+	var failed error
+	for desired, same := range byDesired {
+		group.Go(func() {
+			var refs []robotRef
+			for _, robot := range same {
+				refs = append(refs, robot.robotRef)
+			}
+			done, err := c.batch(cmd.Context(), http.MethodPut, "power", map[string]any{"desired": desired}, refs)
+			for _, robot := range same {
+				robot.waited = done[robot.robotRef]
+			}
+			collecting.Lock()
+			defer collecting.Unlock()
+			failed = errors.Join(failed, err)
+		})
+	}
+	group.Wait()
+	return failed
+}
+
+// awaitPower reads the Nodes until every robot waited for reports the power it is wanted to have.
+func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout time.Duration) error {
+	robots = slices.DeleteFunc(robots, func(robot *poweredRobot) bool { return !robot.waited })
+	ended := poll(cmd.Context(), timeout, func() (bool, error) {
+		answer, err := c.list(cmd.Context(), nodes, nil)
+		if err != nil {
+			return false, unlessRetryable(err)
+		}
+		rows, _ := items(answer)
+		robots = slices.DeleteFunc(robots, func(robot *poweredRobot) bool {
+			node := robotNode(rows, robot.robotRef)
+			robot.state = text(node, powerStateLabel)
+			var power struct{ Waiting string }
+			_ = json.Unmarshal([]byte(text(node, "metadata.annotations[rlark.io/power]")), &power)
+			if power.Waiting != "" && power.Waiting != robot.waiting {
+				say(cmd, robot.Name, power.Waiting)
+			}
+			robot.waiting = power.Waiting
+			if robot.state == robot.desired {
+				say(cmd, robot.Name, "is "+robot.state)
+			}
+			return robot.state == robot.desired
+		})
+		return len(robots) == 0, nil
+	})
+	var failed error
+	for _, robot := range robots {
+		failed = errors.Join(failed, fmt.Errorf("%s: unconfirmed, it reports %s (%s): %w", robot.Name, firstOf(robot.state, "nothing"), firstOf(robot.waiting, "no reason given"), ended))
+	}
+	return failed
+}
+
+// robotStopMove stops home movements, all in one request. With the names and their namespace given it reads nothing
+// first; a robot that is not found keeps no other from being stopped.
+func (o *options) robotStopMove(list operation) *cobra.Command {
+	var namespace string
+	cmd := &cobra.Command{
+		Use: "stop-move <name...>", Short: "Stop home movements; nothing here starts one",
+		Long: "Stop home movements; nothing here starts one.\n\nPOST " + crds + "robots/pose\nIt does not ask first: it only ends a movement, and at once.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {namespace}}, args)
+			if err != nil {
+				return err
+			}
+			var robots []robotRef
+			var failed []error
+			for _, target := range targets {
+				in := firstOf(target.namespace, namespace)
+				if in == "" {
+					place, err := c.place(cmd.Context(), target.name, "", "")
+					if err != nil {
+						failed = append(failed, err)
+						continue
+					}
+					in = place["@namespace"]
+				}
+				robots = append(robots, robotRef{in, target.name})
+			}
+			if len(robots) == 0 {
+				return errors.Join(failed...)
+			}
+			done, err := c.batch(cmd.Context(), http.MethodPost, "pose", map[string]any{"action": "stop"}, robots)
+			for _, robot := range robots {
+				if done[robot] {
+					say(cmd, robot.Name, "stopped")
+				}
+			}
+			if err != nil {
+				failed = append(failed, fmt.Errorf("not confirmed, press the emergency stop: %w", err))
+			}
+			return errors.Join(failed...)
+		},
+	}
+	o.selectFlag(cmd)
+	namespaceFlag(cmd, &namespace)
+	return cmd
 }
 
 func namespaceFlag(cmd *cobra.Command, namespace *string) {
@@ -88,43 +261,18 @@ robot otherwise.`,
 			if err := o.confirm(cmd, what+":"+shown(targets)); err != nil {
 				return err
 			}
-			return each(cmd, targets, func(ctx context.Context, target picked, say func(string)) error {
-				place, err := c.place(ctx, target.name, firstOf(namespace, target.namespace), "")
+			var robots []*poweredRobot
+			var failed []error
+			for _, target := range targets {
+				place, err := c.place(cmd.Context(), target.name, firstOf(namespace, target.namespace), "")
 				if err != nil {
-					return err
+					failed = append(failed, err)
+					continue
 				}
-				power, query := nodes+"/"+url.PathEscape(target.name)+"/robot-power", url.Values{"namespace": {place["@namespace"]}}
-				path := withQuery(nodes+"/"+url.PathEscape(target.name), query)
-				node, err := c.call(ctx, http.MethodGet, path, nil)
-				if err != nil {
-					return err
-				}
-				desired := desiredPower(action, text(node, powerDesiredLabel))
-				say("is " + firstOf(text(node, powerStateLabel), "unreported") + ", wanted " + desired)
-				if _, err := c.call(ctx, http.MethodPut, withQuery(power, query), map[string]string{"desired": desired}); err != nil {
-					return err
-				}
-				state, waiting := "", ""
-				err = poll(ctx, timeout, func() (bool, error) {
-					node, err := c.call(ctx, http.MethodGet, path, nil)
-					if err != nil {
-						return false, unlessRetryable(err)
-					}
-					state = text(node, powerStateLabel)
-					var power struct{ Waiting string }
-					_ = json.Unmarshal([]byte(text(node, "metadata.annotations[rlark.io/power]")), &power)
-					if power.Waiting != "" && power.Waiting != waiting {
-						say(power.Waiting)
-					}
-					waiting = power.Waiting
-					return state == desired, nil
-				})
-				if err != nil {
-					return fmt.Errorf("unconfirmed, it reports %s (%s): %w", firstOf(state, "nothing"), firstOf(waiting, "no reason given"), err)
-				}
-				say("is " + state)
-				return nil
-			})
+				robots = append(robots, &poweredRobot{robotRef: robotRef{place["@namespace"], target.name}})
+			}
+			failed = append(failed, c.setPower(cmd, action, robots), c.awaitPower(cmd, robots, timeout))
+			return errors.Join(failed...)
 		},
 	}
 	o.selectFlag(cmd)

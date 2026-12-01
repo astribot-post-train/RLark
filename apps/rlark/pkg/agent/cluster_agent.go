@@ -135,6 +135,8 @@ func (c *clusterAgent) Build(ctx context.Context) error {
 	// Setup Node controllers
 	nodeController := bc
 	nodeController.PushMaxConcurrentReconciles = c.a.config.ControllerConcurrency.NodePush
+	nodeController.PullMaxConcurrentReconciles = c.a.config.ControllerConcurrency.NodePush
+	nodeController.ManagementCachedClient = mm.GetClient()
 	nc := node.NewNodeController(nodeController)
 	if err := lm.Add(node.NewOfflineSweeper(nc, 0)); err != nil {
 		return fmt.Errorf("setup node offline sweeper: %w", err)

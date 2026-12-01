@@ -179,7 +179,7 @@ rlark-controller-manager \
 | `--task-runtime-resync-period` | duration | `15m` | cluster 模式共享 Task Runtime 修复扫描的基础周期；实际间隔使用 80%–120% 抖动，`0` 表示禁用，负值无效；node-only 模式接受这个共享 flag，但不会运行扫描器 |
 | `--addon-pull-controller-workers` | int | `8` | Addon pull 控制器最大并发调和数 |
 | `--task-runtime-push-controller-workers` | int | `8` | 每个已注册 workload root 的 root/instance hint 调谐并发上限；RBAC preflight 与 flag 迁移见 [Agent 指南](../admin-guide/agent.md) |
-| `--node-push-controller-workers` | int | `8` | Node push 控制器最大并发调和数 |
+| `--node-push-controller-workers` | int | `128` | Node push 和 pull 控制器最大并发调和数 |
 | `--pod-push-controller-workers` | int | `8` | Pod push 控制器最大并发调和数 |
 | `--pod-orphan-sweep-interval` | duration | `5m` | 管理 Pod 孤儿扫描间隔，包含本地 Pod 已不存在的旧版（legacy）Pod CR |
 | `--pod-orphan-sweep-page-size` | int | `200` | 每页扫描的管理 Pod 数量 |

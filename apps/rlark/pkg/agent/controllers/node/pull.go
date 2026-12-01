@@ -201,7 +201,7 @@ func (r *pullNodeReconciler) removeStaleDrainRequests(ctx context.Context, local
 	}
 
 	var tasks rlarkv1alpha1.TaskList
-	if err := r.c.ManagementClient.List(ctx, &tasks, client.InNamespace(mgmtNode.Namespace)); err != nil {
+	if err := r.c.ManagementCachedClient.List(ctx, &tasks, client.InNamespace(mgmtNode.Namespace)); err != nil {
 		return fmt.Errorf("list Tasks for drain request cleanup: %w", err)
 	}
 	for i := range tasks.Items {

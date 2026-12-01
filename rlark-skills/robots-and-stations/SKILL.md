@@ -9,7 +9,7 @@ description: 用 rlarkctl 接管/归还机器人（RLark 与厂商软件）、�
 
 ## 规矩
 
-- **不发运动指令。** 回初始姿势要现场的人按住控制台按钮，没有命令。
+- **不发运动指令。** 回初始姿势由现场的人在控制台按，没有命令。
 - 下电：先停驱动（手臂慢慢落下），等 5 秒，再断电。`robot power off` 只说想要 off，机器人的电源服务按这个顺序做；不要自己拆成别的顺序。
 - 接管会结束正在开着的官方遥操作（归还时按原样再启动）；接管、归还不动电机和驱动。
 - 做之前读一次状态，做之后读回（命令会等机器人自己上报）。
@@ -48,7 +48,7 @@ rlarkctl robot power driver-on <节点>...             # 启动驱动（没电�
 rlarkctl robot power driver-off <节点>...
 rlarkctl robot power off <节点>...
 rlarkctl robot reboot <节点>                         # 整机重启；核对身份，只发一次，等到重新启动
-rlarkctl robot stop-move <节点>                      # 停住一次按住回位
+rlarkctl robot stop-move <节点>...                   # 停住回位，不问
 ```
 
 超时是“没确认”，不是“没做”：看 `robot list` 的 POWER 和报出的等待原因（急停、故障、等占用）。刚下电约 10 秒内不能再上电。

@@ -28,7 +28,8 @@ var compositeRequests = []struct{ use, args, request, body string }{
 	{"pod upload", "pod upload p FILE -y", "GET " + crds + "pods/{}/terminal", ""},
 	{"pod download", "pod download p /x OUT", "GET " + crds + "pods/{}/terminal", ""},
 	{"node remove", "node remove s1u-1 --no-wait -y", "POST /api/v1/station/node-operations", `{"action":"Remove","cluster_id":"a","node_name":"s1u-1","node_uid":"uid-1","request_id":"remove-`},
-	{"robot power", "robot power off s1u-1 -y", "PUT " + nodes + "/{}/robot-power", `{"desired":"off"}`},
+	{"robot power", "robot power off s1u-1 -y", "PUT " + crds + "robots/power", `{"desired":"off","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`},
+	{"robot stop-move", "robot stop-move s1u-1", "POST " + crds + "robots/pose", `{"action":"stop","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`},
 	{"robot takeover", "robot takeover s1u-1 --no-wait -y", "PUT " + nodes + "/{}/robot-holder", `{"holder":"rlark"}`},
 	{"robot return", "robot return s1u-1 --no-wait -y", "PUT " + nodes + "/{}/robot-holder", `{"holder":"vendor"}`},
 	{"robot reboot", "robot reboot s1u-1 --timeout 5ms -y", "PATCH " + nodes + "/{}", `{"metadata":{"labels":{"rlark.io/restart-request":"ctl-`},
@@ -71,7 +72,8 @@ func TestCompositesSendWhatTheyCover(t *testing.T) {
 				"GET /api/v1/clusters":                        oneCluster,
 				"GET " + node1:                                `{"metadata":{"resourceVersion":"7","labels":{"rlark.io/power-state":"off"}},"status":{"kubernetesNodeUID":"uid-1"}}`,
 				"PATCH " + node1:                              `{}`,
-				"PUT " + node1 + "/robot-power":               `{}`,
+				"PUT " + crds + "robots/power":                `[]`,
+				"POST " + crds + "robots/pose":                `[]`,
 				"PUT " + node1 + "/robot-holder":              `{}`,
 				"GET /api/v1/station/machines":                `{"items":[{"node_name":"s1u-1","cluster_id":"a"}]}`,
 				"GET /api/v1/station/stations":                `{"items":[{"metadata":{"name":"s1u-1","namespace":"agent-a"},"spec":{"nodeUID":"uid-1"}}]}`,
@@ -108,9 +110,9 @@ func TestCompositesSendWhatTheyCover(t *testing.T) {
 			if !slices.ContainsFunc(f.asked, sends) {
 				t.Fatalf("%s %s was not sent:\n%s", composite.request, composite.body, strings.Join(f.asked, "\n"))
 			}
-			// What is done is asked about, but for one's own session.
+			// What is done is asked about, but for one's own session and for a stop.
 			command, yes := strings.CutSuffix(composite.args, " -y")
-			if !yes && !strings.HasPrefix(composite.request, "GET ") && composite.use != "login" && composite.use != "logout" {
+			if !yes && !strings.HasPrefix(composite.request, "GET ") && composite.use != "login" && composite.use != "logout" && composite.use != "robot stop-move" {
 				t.Fatal("it does not ask")
 			}
 			if yes {

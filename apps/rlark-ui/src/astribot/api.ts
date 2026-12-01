@@ -224,9 +224,10 @@ export const stationsApi = {
       for (const line of lines) if (line) onEvent(JSON.parse(line) as NodeEvent);
     }
   },
-  // The desired power of a robot's Node, which its Addon converges on; the Gateway records who set it.
-  setRobotPower(node: string, namespace: string, desired: RobotPowerDesired) {
-    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-power`, { namespace }), { method: "PUT", body: { desired } });
+  // The desired power of robots, which their Addon converges on; the Gateway records who set it. 409 "superseded": a
+  // later request was written first.
+  setRobotPower(robots: RobotRef[], desired: RobotPowerDesired) {
+    return requestJson<RobotResult[]>("/api/v1/rlinf.io/v1alpha1/robots/power", { method: "PUT", body: { desired, robots } });
   },
   // Who is to hold a robot: its vendor's software or RLark.
   setRobotHolder(node: string, namespace: string, holder: RobotHolder) {
@@ -245,15 +246,11 @@ export const stationsApi = {
       },
     }, namespace);
   },
-  // Hold-to-move to a pose (初始姿势 is home; administrator or operator): hold about every 200 ms while the button is
-  // held, stop when it is let go; the robot stops by itself 0.5 s after the last hold. A refusal is an ApiError of
-  // status 409 whose body is RobotPoseRefusal; 502 when the vendor's web server failed or the robot is not reached.
-  robotPose(node: string, namespace: string, action: "hold" | "stop", pose: RobotPose = "home", signal?: AbortSignal) {
-    return requestJson<RobotPoseAnswer>(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-pose`, { namespace }), {
-      method: "POST",
-      signal,
-      body: { pose, action },
-    });
+  // Home (初始姿势) in one press, or its stop (administrator or operator). A home that is given up by signal starts no
+  // robot the Gateway had not told yet. Home: 202 started, 409 refused, 502 not started, 504 unknown (it may move).
+  // Stop: 200 taken, anything else unconfirmed.
+  robotPose(robots: RobotRef[], action: "home" | "stop", signal?: AbortSignal) {
+    return requestJson<RobotResult[]>("/api/v1/rlinf.io/v1alpha1/robots/pose", { method: "POST", signal, body: { action, robots } });
   },
 };
 
@@ -262,14 +259,15 @@ export interface NodeEvent {
   node: CRDNode;
 }
 
-export type RobotPose = "home";
-export interface RobotPoseAnswer {
-  pose: RobotPose;
-  moving: boolean;
-  // This hold started the movement (the vendor was sent pose_running).
-  started: boolean;
-  // The vendor's reply to pose_running or pose_stop; null when none was sent.
-  vendor: unknown;
+export interface RobotRef {
+  namespace: string;
+  name: string;
+}
+
+// What became of one robot of a batch: an HTTP status, and why when it was not done.
+export interface RobotResult extends RobotRef {
+  status: number;
+  reason: string;
 }
 
 export interface SiteNetworkMember {

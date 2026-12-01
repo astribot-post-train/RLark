@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	defaultClientQPS               = 50
-	defaultClientBurst             = 100
+	defaultClientQPS               = 1000
+	defaultClientBurst             = 2000
 	defaultSSHMaxPendingTargets    = 64
 	defaultSSHAdmissionWaitTimeout = 5 * time.Second
 )

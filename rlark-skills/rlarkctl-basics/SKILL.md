@@ -63,7 +63,7 @@ rlarkctl robot list -o json
 ## 安全规则
 
 - **除了读，每条命令都先说要对什么做什么（对象、参数、请求体，秘密不显示），在终端等整行的 `yes`**；没有终端时要 `--yes`。不问的只有：新建且不动别的（`provision create-by-code`、`storage create`、`domain create`、`sshkey add`、`secret create`、`user create`）、启动（`job start`、`workflow start`）、占用和续租（`robot claim`）、停住移动（`robot stop-move`）、只看的（`network scan`、`provision migration-host`），以及 `login`、`logout`、`pod terminal`。`--help` 里写着不问的理由。**`--yes` 只在用户已经明确要这个动作、对象也核对过时用**：先跑同样 `--select` 的 list。
-- **不发运动指令**：按住回位没有命令，`api` 发 `robot-pose` 的 hold 也会被拒绝——它要人看着机器人、按着按钮。`robot stop-move` 只停。
+- **不发运动指令**：回位没有命令，`api` 对 `robots/pose` 也只放行 `stop`——起动要人在机器人旁边、手在急停上，在控制台按。`robot stop-move` 只停。
 - 下电一律先停驱动（手臂慢慢落下）、等 5 秒、再断电；`robot power off` 由机器人的电源服务按这个顺序做。
 - 接管会结束正在开着的官方遥操作。
 - 负载只以 RLark Job 提交，不绕过 RLark 去 `kubectl apply`。

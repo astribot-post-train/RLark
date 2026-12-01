@@ -1661,71 +1661,75 @@ paths:
         '404': {description: No robot joined from the list of machines is this node}
         '409': {description: "The robot is changing hands, a Run holds it, or it joined before robots had holders"}
         '502': {description: Management API request failed}
-  /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-power:
+  /api/v1/rlinf.io/v1alpha1/robots/power:
     put:
       tags: [Node]
-      summary: Set the power a robot is wanted to have (administrator or operator; audited with its actor)
+      summary: Set the power robots are wanted to have (administrator or operator; every robot audited with the actor)
       description: >-
-        Writes the Node's label rlark.io/robot-power (the state and the time it was set) and the annotation
-        rlark.io/robot-power-set (desired, by, at). The robot's model Addon converges on the label. This is the
-        only way the label changes: the Node's PATCH and PUT refuse a body that would change it.
-      parameters:
-        - $ref: '#/components/parameters/namespace'
-        - $ref: '#/components/parameters/name'
+        Writes each Node's label rlark.io/robot-power (the state and the time the request came, in milliseconds) and the
+        annotation rlark.io/robot-power-set (desired, by, at), all Nodes at once; one that fails keeps no other from being
+        written, and a caller who goes away neither. Ends within 10 s. The robot's model Addon converges on the label.
+        This is the only way the label changes: the Node's PATCH and PUT refuse a body that would change it.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [desired]
+              required: [desired, robots]
               properties:
                 desired: {type: string, enum: ['off', powered, ready]}
+                robots: {type: array, items: {$ref: '#/components/schemas/RobotRef'}}
       responses:
         '200':
-          description: The Node with its new label
+          description: >-
+            A row for each robot, in the order of the request. Its status is 200 (written), 404, 409 with the reason
+            no_power_service (no label rlark.io/power-state), held_by_vendor, superseded (a request that came later is
+            written already) or the management API's conflict, or the status of the management API's failure (502: not
+            answered, it may be written).
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Node'
-        '400': {description: desired is not off, powered or ready}
-        '404': {description: Not Found}
-  /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-pose:
+              schema: {type: array, items: {$ref: '#/components/schemas/RobotResult'}}
+        '400': {description: desired is not off, powered or ready, or a robot has no namespace or name}
+        '403': {description: Neither administrator nor operator}
+  /api/v1/rlinf.io/v1alpha1/robots/pose:
     post:
       tags: [Node]
-      summary: Hold-to-move a robot to a pose (administrator or operator; a movement's start and end and every refusal audited with its actor)
+      summary: Move robots home in one press, or stop them (administrator or operator; every robot audited with the actor)
       description: >-
-        The vendor page's 初始姿势 (Home Pose), a momentary command and no desired state. Send hold while the button is
-        held, about every 200 ms, and stop when it is let go. The robot's power service (s1u-robot Addon) moves the
-        robot from the first hold (the vendor's pose_running) and stops it (pose_stop) on stop or 0.5 s after the last
-        hold. It refuses a robot not powered, without its driver, held by a Run, in use or in maintenance; a hold
-        refused while the robot moves stops it. The vendor checks the robot's state, control source and permission
-        itself. The request reaches the service on the robot's Unix socket through the server and that node's own
-        Agent (/api/nodeproxy/{agent}/{node}/api/astribot/services/s1u-power/pose).
-      parameters:
-        - $ref: '#/components/parameters/namespace'
-        - $ref: '#/components/parameters/name'
+        The vendor page's 初始姿势 (Home Pose) and its stop, commands and no desired state, to all robots at once; one that
+        fails or hangs delays no other. Each reaches the robot's power service (s1u-robot Addon) on the robot's Unix
+        socket through the server and that node's own Agent (/api/nodeproxy/{agent}/{node}/api/astribot/services/s1u-power/pose).
+        home: the service permits the movement for 3 s (check) and is told to start it (start), all within 3 s; started,
+        the movement goes on by itself, the service watches it and it ends by itself. A caller who goes away starts no
+        robot that was not told yet. stop: goes out even if the caller goes away and whoever holds the robot, is tried up
+        to 3 times within 5 s, and nothing starts for 5 s after it. What became of a movement is in the Node's annotation
+        rlark.io/power, pose: {phase (moving, stopping, arrived, stopped or failed), reason, at}.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [pose, action]
+              required: [action, robots]
               properties:
-                pose: {type: string, enum: [home]}
-                action: {type: string, enum: [hold, stop]}
+                action: {type: string, enum: [home, stop]}
+                robots: {type: array, items: {$ref: '#/components/schemas/RobotRef'}}
       responses:
         '200':
-          description: "{pose, moving, started: this hold started the movement, vendor: the vendor's reply to pose_running or pose_stop (null when none was sent)}"
-        '400': {description: pose or action is invalid, or the Node is not a robot with a power service (no rlark.io/power-state)}
-        '403': {description: Neither administrator nor operator}
-        '404': {description: Not Found}
-        '409':
           description: >-
-            Refused, {reason, state}: reason is estop, fault, not_powered, driver_not_running, claimed, in_use, "maintenance: <why>"
-            or vendor_monitor_down; state is the robot's state as GET /power on the node reads it
-        '502': {description: "UPSTREAM_UNAVAILABLE: the vendor's web server failed, or the node, its Agent or the power service is not reached"}
+            A row for each robot, in the order of the request. home: status 202 (started); 404; 409 refused, the reason is
+            no_power_service, held_by_vendor, vendor_monitor_down, desired, estop, "fault: <codes>", not_powered,
+            driver_not_running, teleoperation, restarting, claimed, in_use, "maintenance: <why>", moving, just_stopped,
+            expired, control_unknown, "control_source: <source>" or control_not_ready; 502 "not_started: <why>" (the
+            service was not reached or did not permit it); 504 "unknown: <why>" (the start was sent and not answered: it
+            may move). The status of the management API's failure when the Node could not be read: nothing was started.
+            stop: 200, or 502 "unconfirmed: <why>": press the emergency stop.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/RobotResult'}}
+        '400': {description: action is neither home nor stop, or a robot has no namespace or name}
+        '403': {description: Neither administrator nor operator}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim:
     put:
       tags: [Node]
@@ -1985,13 +1989,27 @@ components:
         uid: {type: string}
         resource_version: {type: string}
 
+    RobotRef:
+      type: object
+      required: [namespace, name]
+      properties:
+        namespace: {type: string, description: The namespace of the robot's Node}
+        name: {type: string, description: The robot's Node}
+    RobotResult:
+      type: object
+      description: What became of one robot of a batch
+      properties:
+        namespace: {type: string}
+        name: {type: string}
+        status: {type: integer, description: An HTTP status}
+        reason: {type: string, description: Why it was not done; empty when it was}
     Node:
       description: >-
         What a robot's Node carries for its users besides the official fields. Labels: rlark.io/robot-id,
         rlark.io/robot-body, rlark.io/robot-model; rlark.io/station, the Station it stands at (336, …; PUT
         nodes/{name}/station); rlark.io/robot-claim; rlark.io/station-mark; rlark.io/robot-power (desired),
         rlark.io/power-state; rlark.io/clock-state (the clock container: locked within 50 ms of the site's time source, slewing, contested: more than one phc2sys sets the system clock, no_source, unreachable, no_hardware_clock).
-        Annotations: rlark.io/power ({desired, used_by_a_run, state, waiting, recovered, errors, restart}),
+        Annotations: rlark.io/power ({desired, used_by_a_run, state, waiting, recovered, errors, restart, pose}),
         rlark.io/power.restart (the last restart asked for, POST nodes/{name}/robot-restart), rlark.io/robot-claim-set,
         rlark.io/station-mark-set, rlark.io/cameras, rlark.io/self-check, rlark.io/clock-report ({offset_ms: the robot
         ahead of the source, frequency_ppm, source, device, at}; while contested, contested: how many phc2sys, and surplus: how many copies of the vendor's time chain a repair would end now, in place of offset_ms). On every node kind, rlark.io/link: the node's own

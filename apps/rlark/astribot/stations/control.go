@@ -13,11 +13,13 @@ import (
 
 // ControlRoutes binds the station operations to the Gateway’s node store and authorization.
 type ControlRoutes struct {
-	GetNode                 func(context.Context, string, string) (*rlarkv1alpha1.Node, error)
-	ListNodes               func(context.Context, string, metav1.ListOptions) (*rlarkv1alpha1.NodeList, error)
-	PatchNode               func(context.Context, string, string, []byte) (*rlarkv1alpha1.Node, error)
-	Admissions              func(string) dynamic.ResourceInterface
-	AuthorizeNode           func(*gin.Context, string, string) bool
+	GetNode       func(context.Context, string, string) (*rlarkv1alpha1.Node, error)
+	ListNodes     func(context.Context, string, metav1.ListOptions) (*rlarkv1alpha1.NodeList, error)
+	PatchNode     func(context.Context, string, string, []byte) (*rlarkv1alpha1.Node, error)
+	Admissions    func(string) dynamic.ResourceInterface
+	AuthorizeNode func(*gin.Context, string, string) bool
+	// TenantScope says which Nodes the caller may act on (nil: any), or answers the request itself and says not ok.
+	TenantScope             func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
 	Actor                   func(*gin.Context) string
 	IsOperator              func(*gin.Context) bool
 	RespondError            func(*gin.Context, int, ErrorKind, string)
@@ -29,11 +31,9 @@ type ControlRoutes struct {
 
 // Register mounts the station operations with the caller’s shared operator middleware.
 func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
-	nodes.PUT("/:name/robot-power", requireOperator, r.notHeld, r.SetPower)
 	nodes.PUT("/:name/station-mark", requireOperator, r.setMark)
 	nodes.POST("/:name/robot-restart", r.notHeld, r.restart)
 	nodes.PUT("/:name/station", requireOperator, r.setName)
-	nodes.POST("/:name/robot-pose", requireOperator, r.notHeld, r.Pose)
 	nodes.PUT("/:name/robot-claim", r.notHeld, r.claim)
 	nodes.DELETE("/:name/robot-claim", r.release)
 }
