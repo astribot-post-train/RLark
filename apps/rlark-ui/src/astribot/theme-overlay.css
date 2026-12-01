@@ -20,6 +20,8 @@
   --canvas: #f7f7f5;
   --sunken: #f2f2f0;
   --app-bg: #f7f7f5;
+  /* :root beats a plain html background, so the light viewport is set here. */
+  background: #f7f7f5;
   --blue: #5b4bc4;
   --blue-2: #7d6dd6;
   --blue-bg: #f1eefb;
