@@ -1084,8 +1084,10 @@ def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_t
 
     # Where nothing lowers a robot by itself (S1U_NODE_REBOOT "never"), the driver is left running.
     monkeypatch.setenv("S1U_NODE_REBOOT", "never")
-    follow(6082.6)
-    assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
+    for power in (None, "unknown", "ready"):  # a Node that just registered says nothing yet
+        robot.labels.update({node_tuner.POWER_STATE: power})
+        follow(6082.6)
+        assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     monkeypatch.setenv("S1U_NODE_REBOOT", "idle")
     (tmp_path / "claim").write_text(json.dumps(dict(holder="run_a")))
     follow(6082.6)
