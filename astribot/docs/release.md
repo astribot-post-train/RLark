@@ -187,6 +187,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-11-30 14:0x：Fleet a515f578 的 `fleet/robot@sha256:efbb1a2c011d3081c4ffc44797ccd1e39171bf2401e4db7de35805343b8c2f97`（新底座 `fleet/robot@sha256:dbee36c0fb3d98158d77f40e763c1d92fdc95b8637ade61d24b47e08f3c59bd7`，SDK d2df88e；管理机 `/var/lib/rlark/release/builds/fleet-robot-a515f57`，只在办公室仓库）经 Gateway PUT 换 `rlark-robot-s1u-01/s1u-robot` 的 `deviceImage`（generation 55）和 `rlark-local-dev-gpu/fleet-episode-relay` 的 `image`（generation 5），Addon 版本不变。换时没有 Run 占用机器人。
 - 2026-12-01 00:5x–01:2x：只换 Gateway，现在是 `localhost:5555/rlark@sha256:8c615e5bd63563c569027c11f2d37ac904f8a7538c6abdc09cf7f5e823d690a3`（e9346a0 的 gateway 叠在 f657c70a 上，原环境文件 `control-plane.env.bak-gateway-f657c70a`）。目录 `addons/nvidia-gpu-v0.1.0` 给发布记录里的旧版本用；`rlark-dongguan-dev`、`rlark-baidu-5090` 的 `nvidia-gpu` 是 v0.1.2，发布记录仍是 v0.1.0。安装包（a614c352…）还没带上 e9346a0 的 `lib.sh` 改动（不导入宿主 containerd 的 drop-in），v0.1.2 插件已在节点上补上。
 - 2026-12-01 08:1x：只换控制台，`localhost:5555/rlark-ui@sha256:51bb4bbfc2ddd2ca72a7826e1e922145f367c40dc8605590b7fa752f08b8aa59`（d1fe467 的 dist 叠在 b0f48c73 上；原环境文件 `control-plane.env.bak-ui-b0f48c73`）。
+- 2026-12-01 09:03：只换 Gateway，`localhost:5555/rlark@sha256:cf5d1168e3ec1689578533a8d2c0d3326a524dba96ab29fd7bcb97ff436044f6`（5584fe3 的 gateway 叠在 8c615e5b 上；原环境文件 `control-plane.env.bak-gateway-8c615e5b`）：新建集群和 SSH 入网给节点写 `rlark.io/gpu-model`。
 
 ## 回退
 
