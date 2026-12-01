@@ -209,3 +209,8 @@ test("a node the hubs hear down and nothing restarts needs a person", () => {
   const html = render({ site: { ...silentLeaf, self: fresh } }, false);
   assert.match(html, /node-link down"[^>]*><span class="node-network-label">Self-heal<\/span><span>needs a person to restart/);
 });
+
+test("a node that has recorded no action yet has an empty list", () => {
+  const self = nodeSelfLink('{"state":"up","since":1796059414,"restarts":0,"actions":null}');
+  assert.deepEqual(self.actions, []);
+});

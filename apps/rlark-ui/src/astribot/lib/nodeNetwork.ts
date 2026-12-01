@@ -106,7 +106,10 @@ export function nodeLinkLine(site: SiteNodeLinks, zh: boolean): string {
 
 // Station API alone writes the record, as typed JSON.
 export function nodeSelfLink(raw?: string): NodeSelfLink | undefined {
-  return raw ? (JSON.parse(raw) as NodeSelfLink) : undefined;
+  if (!raw) return undefined;
+  const link = JSON.parse(raw) as Omit<NodeSelfLink, "actions"> & { actions: NodeSelfLink["actions"] | null };
+  // A node that has done nothing yet records null.
+  return { ...link, actions: link.actions ?? [] };
 }
 
 const selfSteps: Record<string, [string, string]> = {
