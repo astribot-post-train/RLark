@@ -10,6 +10,7 @@ import {
   type NetworkPathsResponse,
   type NetworkPathsSort,
   type NetworkProbeSample,
+  type NetworkProbeState,
   type NetworkSamplePoint,
   type NetworkSampleRangeSeconds,
   type NetworkSortOrder,
@@ -33,7 +34,7 @@ export interface OverlayLayers {
 
 export interface NetworkTableQuery {
   transport: NetworkTransport | "";
-  state: string;
+  state: NetworkProbeState | "";
   source: string;
   destination: string;
   sort: NetworkPathsSort;
@@ -86,7 +87,6 @@ export interface ClusterTopologyNode {
   name: string;
   nodeCount: number;
   anomalyCount: number;
-  tone: NetworkTone;
   x: number;
   y: number;
 }
@@ -98,7 +98,6 @@ export interface ClusterTopologyEdge {
   isLoop: boolean;
   paths: NetworkPathSummary[];
   worstPath: NetworkPathSummary;
-  tone: NetworkTone;
   dashed: boolean;
   anomalyCount: number;
   pathCount: number;
@@ -110,27 +109,16 @@ export interface ClusterTopologyEdge {
   y2: number;
 }
 
-export interface NodeTopologyNode {
-  uid: string;
-  name: string;
-  clusterId: string;
-  online: boolean | null;
-  tone: NetworkTone;
-  x: number;
-  y: number;
+export interface NodeMatrixEntry {
+  sourceIndex: number;
+  destinationIndex: number;
+  paths: NetworkPathSummary[];
 }
 
-export interface NodeTopologyEdge {
-  id: string;
-  path: NetworkPathSummary;
-  tone: NetworkTone;
-  dashed: boolean;
-  x1: number;
-  y1: number;
-  cx: number;
-  cy: number;
-  x2: number;
-  y2: number;
+export interface NodeMatrixGroup {
+  clusterId: string;
+  start: number;
+  size: number;
 }
 
 export interface TrendSeriesPoint {
@@ -182,7 +170,10 @@ export interface NetworkObservabilityController {
   dispose: () => void;
   refreshNow: () => Promise<void>;
   retryAfterDisabled: () => Promise<void>;
-  setScope: (next: Partial<NetworkObservabilityScope>) => Promise<void>;
+  setScope: (
+    next: Partial<NetworkObservabilityScope>,
+    pathId?: string,
+  ) => Promise<void>;
   setTableQuery: (next: Partial<NetworkTableQuery>) => Promise<void>;
   selectPath: (pathId: string | null) => Promise<void>;
   setRangeSeconds: (rangeSeconds: NetworkSampleRangeSeconds) => Promise<void>;
@@ -201,22 +192,21 @@ const DEFAULT_TABLE_QUERY: NetworkTableQuery = {
   limit: DEFAULT_PATHS_LIMIT,
 };
 
-const SEVERITY_ORDER: Record<string, number> = {
-  timeout: 0,
-  degraded: 1,
-  offline: 2,
-  probe_unavailable: 3,
-  business_unavailable: 4,
-  probe_stale: 5,
-  business_stale: 6,
-  insufficient_samples: 7,
-  queued: 8,
-  unsupported: 9,
-  unconfigured: 10,
-  missing: 11,
-  unknown: 12,
-  healthy: 13,
-};
+const SEVERITY_ORDER = [
+  "unreachable",
+  "timeout",
+  "degraded",
+  "offline",
+  "probe_unavailable",
+  "probe_stale",
+  "insufficient_samples",
+  "queued",
+  "unsupported",
+  "unconfigured",
+  "missing",
+  "unknown",
+  "healthy",
+];
 
 export function toggleOverlayLayer(
   layers: OverlayLayers,
@@ -228,18 +218,22 @@ export function toggleOverlayLayer(
   };
 }
 
-export function calculateTimeoutRate(
+export function calculateNoReplyRate(
   probe: NetworkProbeSample | null | undefined,
 ): number | null {
   if (!probe || probe.settledCount <= 0) return null;
-  return probe.timeoutCount / probe.settledCount;
+  return (
+    (probe.timeoutCount + (probe.disconnectCount ?? 0)) / probe.settledCount
+  );
 }
 
 export function isAnomalousPath(path: NetworkPathSummary): boolean {
   return (
     path.probe?.state === "fresh" &&
+    path.health.reason !== "sidecar_unconfirmed" &&
     (path.health.probeState === "degraded" ||
-      path.health.probeState === "timeout")
+      path.health.probeState === "timeout" ||
+      path.health.probeState === "unreachable")
   );
 }
 
@@ -249,9 +243,31 @@ export function classifyPathStatus(
 ): PathStatusInfo {
   const zh = lang === "zh";
   const probe = path.probe;
-  const business = path.business;
   const probeState = path.health.probeState;
 
+  if (path.health.reason === "sidecar_unconfirmed") {
+    return {
+      key: "unknown",
+      label: zh ? "未知" : "Unknown",
+      tone: "muted",
+      hint: zh ? "目的侧车未确认" : "Destination sidecar unconfirmed",
+    };
+  }
+  if (probeState === "unreachable") {
+    return {
+      key: "unreachable",
+      label: zh ? "不可达" : "Unreachable",
+      tone: "bad",
+      hint:
+        path.health.reason === "dial_failed"
+          ? zh
+            ? "探测建连失败"
+            : "Probe connection failed"
+          : zh
+            ? "探测连接已断开"
+            : "Probe disconnected",
+    };
+  }
   if (path.health.sourceOnline === false) {
     return {
       key: "offline",
@@ -283,30 +299,10 @@ export function classifyPathStatus(
       tone: "warn",
       hint: zh
         ? "新鲜探测存在应答缺失或高时延"
-        : "Fresh probes show timeouts or elevated latency",
+        : "Fresh probes show missing replies or elevated latency",
     };
   }
   if (probe?.state === "fresh" && probeState === "healthy") {
-    if (path.businessExpected && business?.state === "unavailable") {
-      return {
-        key: "business_unavailable",
-        label: zh ? "业务不可用" : "Business unavailable",
-        tone: "warn",
-        hint: zh
-          ? "探测正常，业务采集端不可用"
-          : "Probe healthy; business collector unavailable",
-      };
-    }
-    if (path.businessExpected && business?.state === "stale") {
-      return {
-        key: "business_stale",
-        label: zh ? "业务过期" : "Business stale",
-        tone: "muted",
-        hint: zh
-          ? "探测正常，业务读数为最后已知值"
-          : "Probe healthy; business shows last known value",
-      };
-    }
     return {
       key: "healthy",
       label: zh ? "正常" : "Healthy",
@@ -364,24 +360,6 @@ export function classifyPathStatus(
       label: zh ? "探测过期" : "Probe stale",
       tone: "muted",
       hint: zh ? "保留最后已知探测读数" : "Retaining last known probe reading",
-    };
-  }
-  if (path.businessExpected && business?.state === "unavailable") {
-    return {
-      key: "business_unavailable",
-      label: zh ? "业务不可用" : "Business unavailable",
-      tone: "warn",
-      hint: zh ? "业务采集端不可用" : "Business collector unavailable",
-    };
-  }
-  if (path.businessExpected && business?.state === "stale") {
-    return {
-      key: "business_stale",
-      label: zh ? "业务过期" : "Business stale",
-      tone: "muted",
-      hint: zh
-        ? "保留最后已知业务读数"
-        : "Retaining last known business reading",
     };
   }
   if (!probe || probe.state === "missing") {
@@ -443,15 +421,15 @@ export function formatRttMs(ms: number | null | undefined): string {
   return `${ms >= 100 ? ms.toFixed(0) : ms.toFixed(1)} ms`;
 }
 
-export function formatTimeoutRate(
+export function formatNoReplyRate(
   probe: NetworkProbeSample | null | undefined,
   includeCount = false,
 ): string {
-  const ratio = calculateTimeoutRate(probe);
+  const ratio = calculateNoReplyRate(probe);
   if (ratio == null || !probe) return "—";
   const percent = `${(ratio * 100).toFixed(ratio === 0 || ratio === 1 ? 0 : 1)}%`;
   return includeCount
-    ? `${percent} (${probe.timeoutCount}/${probe.settledCount})`
+    ? `${percent} (${probe.timeoutCount + (probe.disconnectCount ?? 0)}/${probe.settledCount})`
     : percent;
 }
 
@@ -492,28 +470,16 @@ export function formatAge(
   return rem > 0 ? `${minutes}m ${rem}s ago` : `${minutes}m ago`;
 }
 
-function severityOf(path: NetworkPathSummary): number {
-  return SEVERITY_ORDER[classifyPathStatus(path, "en").key] ?? 99;
-}
-
-function toneForPaths(paths: NetworkPathSummary[]): NetworkTone {
-  if (paths.some((item) => classifyPathStatus(item, "en").tone === "bad")) {
-    return "bad";
-  }
-  if (paths.some((item) => classifyPathStatus(item, "en").tone === "warn")) {
-    return "warn";
-  }
-  if (
-    paths.some(
-      (item) =>
-        item.health.sourceOnline === false ||
-        item.health.destinationOnline === false ||
-        item.probe?.state !== "fresh",
-    )
-  ) {
-    return "muted";
-  }
-  return "good";
+function comparePaths(
+  left: NetworkPathSummary,
+  right: NetworkPathSummary,
+): number {
+  return (
+    Number(isAnomalousPath(right)) - Number(isAnomalousPath(left)) ||
+    SEVERITY_ORDER.indexOf(classifyPathStatus(left, "en").key) -
+      SEVERITY_ORDER.indexOf(classifyPathStatus(right, "en").key) ||
+    left.pathId.localeCompare(right.pathId)
+  );
 }
 
 export function aggregateMetricLabel(
@@ -546,7 +512,7 @@ export function aggregateMetricLabel(
     return formatRttMs(Math.max(...values));
   }
   const ratios = paths
-    .map((item) => calculateTimeoutRate(item.probe))
+    .map((item) => calculateNoReplyRate(item.probe))
     .filter((value): value is number => value != null);
   if (ratios.length === 0) return "—";
   const worst = Math.max(...ratios);
@@ -557,9 +523,12 @@ export function buildClusterTopology(
   clusters: NetworkClusterRef[],
   nodes: NetworkNodeRef[],
   paths: NetworkPathSummary[],
-  width = 880,
-  height = 300,
-): { nodes: ClusterTopologyNode[]; edges: ClusterTopologyEdge[] } {
+): {
+  nodes: ClusterTopologyNode[];
+  edges: ClusterTopologyEdge[];
+  width: number;
+  height: number;
+} {
   const clusterMap = new Map<string, NetworkClusterRef>();
   for (const cluster of clusters) {
     clusterMap.set(cluster.id, cluster);
@@ -587,12 +556,16 @@ export function buildClusterTopology(
     }
   }
 
-  const list = Array.from(clusterMap.values());
-  const count = Math.max(list.length, 1);
+  const list = Array.from(clusterMap.values()).sort((left, right) =>
+    left.id.localeCompare(right.id),
+  );
+  const count = list.length;
+  const radiusX = Math.max(226, count * 30);
+  const radiusY = Math.max(68, count * 18);
+  const width = (radiusX + 108) * 2;
+  const height = (radiusY + 128) * 2 - 38;
   const centerX = width / 2;
-  const centerY = height / 2;
-  const radiusX = Math.min(width * 0.34, 290);
-  const radiusY = Math.min(height * 0.31, 96);
+  const centerY = radiusY + 128;
 
   const positionedNodes: ClusterTopologyNode[] = list.map((cluster, index) => {
     const angle =
@@ -613,7 +586,6 @@ export function buildClusterTopology(
       name: cluster.name || cluster.id,
       nodeCount,
       anomalyCount,
-      tone: relatedPaths.length > 0 ? toneForPaths(relatedPaths) : "muted",
       x,
       y,
     };
@@ -622,7 +594,10 @@ export function buildClusterTopology(
   const byId = new Map(positionedNodes.map((item) => [item.id, item]));
   const grouped = new Map<string, NetworkPathSummary[]>();
   for (const path of paths) {
-    const key = `${path.source.clusterId}->${path.destination.clusterId}`;
+    const key = JSON.stringify([
+      path.source.clusterId,
+      path.destination.clusterId,
+    ]);
     const bucket = grouped.get(key) ?? [];
     bucket.push(path);
     grouped.set(key, bucket);
@@ -630,11 +605,7 @@ export function buildClusterTopology(
 
   const edges: ClusterTopologyEdge[] = [];
   for (const [key, group] of grouped.entries()) {
-    const sorted = [...group].sort(
-      (left, right) =>
-        severityOf(left) - severityOf(right) ||
-        left.pathId.localeCompare(right.pathId),
-    );
+    const sorted = group.sort(comparePaths);
     const worstPath = sorted[0];
     const srcNode = byId.get(worstPath.source.clusterId);
     const dstNode = byId.get(worstPath.destination.clusterId);
@@ -652,12 +623,11 @@ export function buildClusterTopology(
       const dx = dstNode.x - srcNode.x;
       const dy = dstNode.y - srcNode.y;
       const length = Math.hypot(dx, dy) || 1;
-      const offset = 34;
+      const offset = 56;
       cx = midX - (dy / length) * offset;
       cy = midY + (dx / length) * offset;
     }
 
-    const tone = toneForPaths(sorted);
     const dashed = sorted.every((item) => item.probe?.state !== "fresh");
     edges.push({
       id: key,
@@ -666,7 +636,6 @@ export function buildClusterTopology(
       isLoop,
       paths: sorted,
       worstPath,
-      tone,
       dashed,
       anomalyCount: sorted.filter(isAnomalousPath).length,
       pathCount: sorted.length,
@@ -679,102 +648,92 @@ export function buildClusterTopology(
     });
   }
 
-  return { nodes: positionedNodes, edges };
+  edges.sort((left, right) => left.anomalyCount - right.anomalyCount);
+  return { nodes: positionedNodes, edges, width, height };
 }
 
-export function buildNodeTopology(
-  nodes: NetworkNodeRef[],
+/** Index the displayed paths by ordered endpoint pair. Keep parallel routes together. */
+export function buildNodeMatrix(
+  inventory: NetworkNodeRef[],
   paths: NetworkPathSummary[],
-  width = 880,
-  height = 300,
-): { nodes: NodeTopologyNode[]; edges: NodeTopologyEdge[] } {
-  const nodeMap = new Map<string, NetworkNodeRef>();
-  for (const path of paths) {
-    nodeMap.set(path.source.uid, path.source);
-    nodeMap.set(path.destination.uid, path.destination);
-  }
-  if (nodeMap.size === 0) {
-    for (const node of nodes.slice(0, 12)) {
-      nodeMap.set(node.uid, node);
+  scope: NetworkObservabilityScope,
+) {
+  const nodeById = new Map<string, NetworkNodeRef>();
+  for (const node of inventory) {
+    if (
+      scope.node
+        ? node.uid === scope.node
+        : !scope.cluster || node.clusterId === scope.cluster
+    ) {
+      nodeById.set(node.uid, node);
     }
   }
+  for (const path of paths) {
+    nodeById.set(path.source.uid, path.source);
+    nodeById.set(path.destination.uid, path.destination);
+  }
 
-  const list = Array.from(nodeMap.values()).sort(
+  const nodes = [...nodeById.values()].sort(
     (left, right) =>
       left.clusterId.localeCompare(right.clusterId) ||
-      left.name.localeCompare(right.name),
+      left.name.localeCompare(right.name) ||
+      left.uid.localeCompare(right.uid),
   );
-  const count = Math.max(list.length, 1);
-  const centerX = width / 2;
-  const centerY = height / 2;
-  const radiusX = Math.min(width * 0.37, 320);
-  const radiusY = Math.min(height * 0.35, 108);
-
-  const positionedNodes: NodeTopologyNode[] = list.map((node, index) => {
-    const angle =
-      count === 1 ? 0 : -Math.PI / 2 + (index * Math.PI * 2) / count;
-    const related = paths.filter(
-      (item) =>
-        item.source.uid === node.uid || item.destination.uid === node.uid,
-    );
-    let online: boolean | null = null;
-    for (const item of related) {
-      if (item.source.uid === node.uid && item.health.sourceOnline !== null) {
-        online = item.health.sourceOnline;
-        if (online === false) break;
-      }
-      if (
-        item.destination.uid === node.uid &&
-        item.health.destinationOnline !== null
-      ) {
-        online = item.health.destinationOnline;
-        if (online === false) break;
-      }
-    }
-    return {
-      uid: node.uid,
-      name: node.name,
-      clusterId: node.clusterId,
-      online,
-      tone:
-        online === false
-          ? "muted"
-          : related.length > 0
-            ? toneForPaths(related)
-            : "muted",
-      x: count === 1 ? centerX : centerX + Math.cos(angle) * radiusX,
-      y: count === 1 ? centerY : centerY + Math.sin(angle) * radiusY,
-    };
-  });
-
-  const byUid = new Map(positionedNodes.map((item) => [item.uid, item]));
-  const edges: NodeTopologyEdge[] = [];
-  for (const path of paths) {
-    const src = byUid.get(path.source.uid);
-    const dst = byUid.get(path.destination.uid);
-    if (!src || !dst) continue;
-    const midX = (src.x + dst.x) / 2;
-    const midY = (src.y + dst.y) / 2;
-    const dx = dst.x - src.x;
-    const dy = dst.y - src.y;
-    const length = Math.hypot(dx, dy) || 1;
-    const offset = 26;
-    const status = classifyPathStatus(path, "en");
-    edges.push({
-      id: path.pathId,
-      path,
-      tone: status.tone,
-      dashed: path.probe?.state !== "fresh",
-      x1: src.x,
-      y1: src.y,
-      cx: midX - (dy / length) * offset,
-      cy: midY + (dx / length) * offset,
-      x2: dst.x,
-      y2: dst.y,
-    });
+  const groups: NodeMatrixGroup[] = [];
+  const nodeIndex = new Map<string, number>();
+  for (const [index, node] of nodes.entries()) {
+    nodeIndex.set(node.uid, index);
+    const group = groups.at(-1);
+    if (group?.clusterId === node.clusterId) group.size++;
+    else groups.push({ clusterId: node.clusterId, start: index, size: 1 });
   }
+  const byPair = new Map<number, NodeMatrixEntry>();
+  for (const path of paths) {
+    const sourceIndex = nodeIndex.get(path.source.uid);
+    const destinationIndex = nodeIndex.get(path.destination.uid);
+    if (sourceIndex === undefined || destinationIndex === undefined) continue;
+    const index = sourceIndex * nodes.length + destinationIndex;
+    const entry = byPair.get(index);
+    if (entry) entry.paths.push(path);
+    else byPair.set(index, { sourceIndex, destinationIndex, paths: [path] });
+  }
+  const entries = [...byPair.values()].sort(
+    (left, right) =>
+      left.sourceIndex - right.sourceIndex ||
+      left.destinationIndex - right.destinationIndex,
+  );
+  for (const entry of entries) entry.paths.sort(comparePaths);
+  return { nodes, groups, entries };
+}
 
-  return { nodes: positionedNodes, edges };
+/** Missing readings stay empty. The scale is shared by all cells and snapshots. */
+export function matrixMetricIntensity(
+  paths: NetworkPathSummary[],
+  metric: NetworkMapMetric,
+  overlays: OverlayLayers,
+): number | null {
+  if (metric === "rate") {
+    if (!overlays.business) return null;
+    const rates = paths.flatMap(({ business }) =>
+      business?.state === "fresh" &&
+      business.upBps != null &&
+      business.downBps != null
+        ? [business.upBps + business.downBps]
+        : [],
+    );
+    return rates.length
+      ? Math.min(1, rates.reduce((sum, rate) => sum + rate, 0) / 100_000_000)
+      : null;
+  }
+  if (!overlays.diagnostic) return null;
+  const values = paths.flatMap(({ probe }) => {
+    const value =
+      metric === "loss" ? calculateNoReplyRate(probe) : probe?.rttP95Ms;
+    return value == null ? [] : [value];
+  });
+  return values.length
+    ? Math.min(1, Math.max(...values) / (metric === "loss" ? 1 : 150))
+    : null;
 }
 
 export function extractTrendSeries(
@@ -794,7 +753,7 @@ export function extractTrendSeries(
     }
     if (metric === "loss") {
       const probe = point.probe;
-      const ratio = calculateTimeoutRate(probe);
+      const ratio = calculateNoReplyRate(probe);
       return {
         windowStart: point.windowStart,
         windowEnd: point.windowEnd,
@@ -1020,6 +979,11 @@ export function createNetworkObservabilityController(
     return { paths, selectedPathId, samples };
   }
 
+  let overviewScope: NetworkObservabilityScope | null = null;
+  const overviewMatchesScope = () =>
+    overviewScope?.cluster === state.scope.cluster &&
+    overviewScope?.node === state.scope.node;
+
   async function runCycle(cycleOptions: {
     fetchOverview: boolean;
     samplesOnly?: boolean;
@@ -1033,6 +997,7 @@ export function createNetworkObservabilityController(
     activeAbort = controller;
     const { signal } = controller;
     const hasGoodData = state.overview !== null;
+    const requestScope = state.scope;
 
     updateState({
       loading: !hasGoodData,
@@ -1043,7 +1008,11 @@ export function createNetworkObservabilityController(
       let currentOverview = state.overview;
       let staleRefresh = state.staleRefresh;
 
-      if (cycleOptions.fetchOverview || !currentOverview) {
+      if (
+        cycleOptions.fetchOverview ||
+        !currentOverview ||
+        !overviewMatchesScope()
+      ) {
         currentOverview = await api.getOverview(
           {
             cluster: state.scope.cluster || undefined,
@@ -1089,6 +1058,7 @@ export function createNetworkObservabilityController(
               signal,
             );
             if (seq !== requestSeq || disposed || signal.aborted) return;
+            overviewScope = requestScope;
             updateState({
               loading: false,
               refreshing: false,
@@ -1131,6 +1101,7 @@ export function createNetworkObservabilityController(
 
       if (seq !== requestSeq || disposed || signal.aborted) return;
 
+      overviewScope = requestScope;
       updateState({
         loading: false,
         refreshing: false,
@@ -1235,7 +1206,7 @@ export function createNetworkObservabilityController(
       updateState({ disabled: false, error: null });
       await runCycle({ fetchOverview: true });
     },
-    setScope: async (next) => {
+    setScope: async (next, pathId) => {
       const nextScope: NetworkObservabilityScope = {
         cluster:
           next.cluster !== undefined
@@ -1245,6 +1216,7 @@ export function createNetworkObservabilityController(
       };
       updateState({
         scope: nextScope,
+        selectedPathId: pathId ?? state.selectedPathId,
         tableQuery: { ...state.tableQuery, cursor: "" },
       });
       await runCycle({ fetchOverview: true });
@@ -1275,16 +1247,16 @@ export function createNetworkObservabilityController(
         return;
       }
       await runCycle({
-        fetchOverview: state.overview === null,
-        samplesOnly: state.overview !== null,
+        fetchOverview: state.overview === null || !overviewMatchesScope(),
+        samplesOnly: state.overview !== null && overviewMatchesScope(),
       });
     },
     setRangeSeconds: async (rangeSeconds) => {
       updateState({ rangeSeconds });
       if (!state.selectedPathId) return;
       await runCycle({
-        fetchOverview: state.overview === null,
-        samplesOnly: state.overview !== null,
+        fetchOverview: state.overview === null || !overviewMatchesScope(),
+        samplesOnly: state.overview !== null && overviewMatchesScope(),
       });
     },
     setPaused: (paused) => {

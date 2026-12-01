@@ -16,11 +16,12 @@ import {
   POLL_INTERVAL_MS,
   aggregateMetricLabel,
   buildClusterTopology,
-  buildNodeTopology,
-  calculateTimeoutRate,
+  buildNodeMatrix,
+  calculateNoReplyRate,
   classifyPathStatus,
   createNetworkObservabilityController,
   extractTrendSeries,
+  formatNoReplyRate,
   isAnomalousPath,
   toggleOverlayLayer,
 } from "../dist/test/utils/networkObservability.js";
@@ -105,9 +106,12 @@ function makeFixtureSnapshot(
         state: "fresh",
         settledCount: 30,
         timeoutCount: 0,
+        disconnectCount: 0,
         successCount: 30,
         rttP50Ms: 110,
         rttP95Ms: 148,
+        connectP50Ms: 4,
+        connectP95Ms: 8,
       },
       business: {
         windowStart: "2026-12-01T11:59:50.000Z",
@@ -141,6 +145,8 @@ function makeFixtureSnapshot(
         successCount: 22,
         rttP50Ms: 42,
         rttP95Ms: 88,
+        connectP50Ms: 5,
+        connectP95Ms: 12,
       },
       business: {
         windowStart: "2026-12-01T11:58:00.000Z",
@@ -611,16 +617,19 @@ test("business and diagnostic overlays toggle independently and preserve source 
 
   // Zero-denominator timeout rate must be null.
   assert.equal(
-    calculateTimeoutRate({
+    calculateNoReplyRate({
       windowStart: null,
       windowEnd: null,
       lastUpdatedAt: null,
       state: "missing",
       settledCount: 0,
       timeoutCount: 0,
+      disconnectCount: 0,
       successCount: 0,
       rttP50Ms: null,
       rttP95Ms: null,
+      connectP50Ms: null,
+      connectP95Ms: null,
     }),
     null,
   );
@@ -629,9 +638,46 @@ test("business and diagnostic overlays toggle independently and preserve source 
   assert.equal(isAnomalousPath(paths[0]), false);
   assert.equal(isAnomalousPath(paths[1]), true);
   assert.equal(classifyPathStatus(paths[1], "en").key, "degraded");
+  assert.equal(
+    calculateNoReplyRate({
+      ...paths[0].probe,
+      settledCount: 10,
+      timeoutCount: 1,
+      disconnectCount: 2,
+    }),
+    0.3,
+  );
+  assert.equal(
+    formatNoReplyRate(
+      {
+        ...paths[0].probe,
+        settledCount: 10,
+        timeoutCount: 1,
+        disconnectCount: 2,
+      },
+      true,
+    ),
+    "30.0% (3/10)",
+  );
+  const unreachable = {
+    ...paths[0],
+    health: {
+      ...paths[0].health,
+      probeState: "unreachable",
+      reason: "dial_failed",
+    },
+  };
+  assert.equal(isAnomalousPath(unreachable), true);
+  assert.equal(classifyPathStatus(unreachable, "en").key, "unreachable");
+  const unconfirmed = {
+    ...unreachable,
+    health: { ...unreachable.health, reason: "sidecar_unconfirmed" },
+  };
+  assert.equal(isAnomalousPath(unconfirmed), false);
+  assert.equal(classifyPathStatus(unconfirmed, "en").key, "unknown");
 });
 
-test("topology aggregation, node drill-down, and trend extraction preserve gaps and stale flags", () => {
+test("topology aggregation, directed node matrix, and trend extraction preserve gaps and stale flags", () => {
   const fixture = makeFixtureSnapshot();
   const clusterGraph = buildClusterTopology(
     fixture.overview.clusters,
@@ -644,12 +690,48 @@ test("topology aggregation, node drill-down, and trend extraction preserve gaps 
   assert.ok(loopEdge);
   assert.equal(loopEdge.worstPath.pathId, "p-hz01-hz02-direct");
 
-  const nodeGraph = buildNodeTopology(
+  const matrix = buildNodeMatrix(
     fixture.overview.nodes,
     fixture.overview.paths,
+    { cluster: "", node: "" },
   );
-  assert.equal(nodeGraph.nodes.length, 3);
-  assert.equal(nodeGraph.edges.length, 2);
+  assert.equal(matrix.nodes.length, 3);
+  assert.equal(matrix.entries.length, 2);
+  assert.deepEqual(
+    matrix.entries.map(({ sourceIndex, destinationIndex, paths }) => [
+      paths[0].source.name,
+      paths[0].destination.name,
+      sourceIndex,
+      destinationIndex,
+    ]),
+    [
+      ["hz-01", "hz-02", 0, 1],
+      ["hz-01", "sz-01", 0, 2],
+    ],
+  );
+  const forward = fixture.overview.paths[1];
+  const reverse = {
+    ...forward,
+    pathId: "reverse",
+    source: forward.destination,
+    destination: forward.source,
+  };
+  const bidirectional = buildNodeMatrix(
+    fixture.overview.nodes,
+    [forward, reverse],
+    { cluster: "", node: "" },
+  );
+  assert.equal(bidirectional.entries.length, 2);
+  assert.deepEqual(
+    bidirectional.entries.map(({ sourceIndex, destinationIndex }) => [
+      sourceIndex,
+      destinationIndex,
+    ]),
+    [
+      [0, 1],
+      [1, 0],
+    ],
+  );
 
   const rttTrend = extractTrendSeries(fixture.samples.points, "rtt");
   assert.equal(rttTrend.points.length, 3);

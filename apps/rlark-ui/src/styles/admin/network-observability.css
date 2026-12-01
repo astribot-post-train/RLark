@@ -398,6 +398,17 @@
   stroke-width: 1.4;
 }
 
+.network-observability-page .netobs-badge-bg.netobs-badge-anomaly {
+  fill: #fff1f1;
+  stroke: #c83747;
+  stroke-width: 1.5px;
+}
+
+.network-observability-page .netobs-badge-anomaly + .netobs-badge-text {
+  fill: #a82031;
+  font-weight: 700;
+}
+
 .network-observability-page .netobs-badge-bg.netobs-tone-good {
   stroke: var(--green);
 }
@@ -772,5 +783,312 @@
   }
   .network-observability-page .netobs-detail-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.network-observability-page .netobs-topology-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 0.72fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.network-observability-page .netobs-topology-layout > .netobs-panel {
+  min-width: 0;
+}
+
+.network-observability-page .netobs-topology-layout > .netobs-detail {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+.network-observability-page .netobs-topology-layout .netobs-detail-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.network-observability-page .netobs-topology-caption {
+  margin: -12px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.network-observability-page .netobs-edge-group {
+  cursor: pointer;
+  outline: none;
+}
+
+.network-observability-page .netobs-edge-target {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18px;
+}
+
+.network-observability-page .netobs-edge-path {
+  fill: none;
+  stroke: var(--blue, #5575a8);
+  stroke-width: 2px;
+  opacity: 0.45;
+  vector-effect: non-scaling-stroke;
+}
+
+.network-observability-page .netobs-edge-group:hover .netobs-edge-path,
+.network-observability-page .netobs-edge-group:focus-visible .netobs-edge-path {
+  opacity: 0.95;
+  stroke-width: 3px;
+}
+
+.network-observability-page .netobs-badge-bg {
+  fill: var(--surface, #fff);
+  stroke: var(--border, #cbd5e1);
+}
+
+.network-observability-page .netobs-node-group {
+  cursor: pointer;
+}
+
+.network-observability-page .netobs-cluster-box {
+  fill: var(--surface, #fff);
+  stroke: var(--border, #cbd5e1);
+  stroke-width: 1.5px;
+}
+
+.network-observability-page .netobs-node-title,
+.network-observability-page .netobs-node-sub,
+.network-observability-page .netobs-badge-text {
+  fill: var(--ink, #162338);
+  font-size: 12px;
+}
+
+.network-observability-page .netobs-node-sub {
+  fill: var(--muted, #667085);
+  font-size: 10px;
+}
+
+.network-observability-page .netobs-matrix-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.network-observability-page .netobs-matrix-scale,
+.network-observability-page .netobs-matrix-key > span:last-child,
+.network-observability-page .netobs-matrix-key > span:nth-last-child(2) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.network-observability-page .netobs-matrix-scale i {
+  display: inline-block;
+  width: 48px;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #70c4a0, #e7b864, #d65c69);
+}
+
+.network-observability-page .netobs-matrix-key-missing,
+.network-observability-page .netobs-matrix-key-anomaly {
+  width: 12px;
+  height: 12px;
+  border: 1px dashed #9aa7b8;
+  border-radius: 3px;
+}
+
+.network-observability-page .netobs-matrix-key-anomaly {
+  border-color: #db5966;
+}
+
+.network-observability-page .netobs-matrix-scroll {
+  max-height: min(66vh, 720px);
+  overflow: auto;
+  border: 1px solid var(--border, #d5dce6);
+  border-radius: 8px;
+  scrollbar-gutter: stable;
+}
+
+.network-observability-page .netobs-matrix {
+  --netobs-cell-size: 30px;
+  position: relative;
+  display: grid;
+  width: max-content;
+  min-width: 100%;
+  padding: 8px;
+  background: var(--surface, #fff);
+}
+
+.network-observability-page .netobs-matrix-corner,
+.network-observability-page .netobs-matrix-cluster,
+.network-observability-page .netobs-matrix-column,
+.network-observability-page .netobs-matrix-row {
+  position: sticky;
+  z-index: 2;
+  background: var(--surface, #fff);
+  font-size: 10px;
+}
+
+.network-observability-page .netobs-matrix-corner {
+  grid-row: 1 / span 2;
+  grid-column: 1;
+  left: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 0;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.network-observability-page .netobs-matrix-cluster {
+  top: 0;
+  z-index: 4;
+  overflow: hidden;
+  padding: 4px 0;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 2px solid #8898ad;
+}
+
+.network-observability-page .netobs-matrix-column {
+  top: 25px;
+  align-self: end;
+  overflow: hidden;
+  height: 28px;
+  padding: 3px 2px;
+  text-align: center;
+  text-overflow: ellipsis;
+  writing-mode: vertical-rl;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border, #d5dce6);
+}
+
+.network-observability-page .netobs-matrix-row {
+  left: 0;
+  display: flex;
+  width: max-content;
+  max-width: 144px;
+  align-items: center;
+  gap: 5px;
+  padding-right: 8px;
+  text-align: left;
+  border: 0;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.network-observability-page .netobs-matrix-row small {
+  color: var(--muted);
+}
+
+.network-observability-page .netobs-matrix-row[aria-pressed="true"] {
+  color: var(--blue, #315ca8);
+  font-weight: 700;
+}
+
+.network-observability-page .netobs-matrix-block {
+  z-index: 0;
+  border: 1px solid rgb(119 138 163 / 22%);
+  pointer-events: none;
+}
+
+.network-observability-page .netobs-matrix-block.local {
+  background: rgb(100 125 158 / 5%);
+}
+
+.network-observability-page .netobs-matrix-cell {
+  z-index: 1;
+  min-width: 25px;
+  min-height: 25px;
+  margin: 2px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: hsl(calc(145 - var(--netobs-intensity) * 145) 62% 66%);
+  color: #172234;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.network-observability-page .netobs-matrix-cell.missing {
+  border-color: #c8d0dc;
+  background: transparent;
+}
+
+.network-observability-page .netobs-matrix-cell.anomalous {
+  box-shadow: inset 0 0 0 2px #cf374b;
+}
+
+.network-observability-page .netobs-matrix-cell.stale::after {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    rgb(255 255 255 / 55%) 4px 7px
+  );
+  content: "";
+  pointer-events: none;
+}
+
+.network-observability-page .netobs-matrix-cell:focus-visible,
+.network-observability-page .netobs-matrix-row:focus-visible {
+  outline: 2px solid var(--blue, #315ca8);
+  outline-offset: 1px;
+}
+
+.network-observability-page .netobs-path-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.network-observability-page .netobs-dot[data-freshness="stale"] {
+  background: var(--muted);
+}
+
+.network-observability-page .netobs-dot[data-freshness="unavailable"] {
+  background: var(--orange);
+}
+
+.network-observability-page .netobs-trend-point {
+  fill: #5575a8;
+  stroke: var(--surface, #fff);
+  stroke-width: 1.5px;
+}
+
+.network-observability-page .netobs-trend-point.stale {
+  fill: var(--muted);
+}
+
+.network-observability-page .netobs-trend-tick {
+  stroke: var(--muted);
+  stroke-width: 1px;
+}
+
+@media (max-width: 1000px) {
+  .network-observability-page .netobs-topology-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .network-observability-page .netobs-topology-layout > .netobs-detail {
+    position: static;
+    max-height: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .network-observability-page .netobs-matrix {
+    --netobs-cell-size: 26px;
   }
 }

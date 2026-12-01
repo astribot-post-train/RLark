@@ -17,37 +17,33 @@ import {
   type NetworkObservabilityClient,
   type NetworkPathSummary,
   type NetworkPathsSort,
-  type NetworkSampleRangeSeconds,
+  type NetworkProbeState,
   type NetworkTransport,
 } from "../api";
 import type { Lang } from "../i18n";
 import {
-  aggregateMetricLabel,
-  buildClusterTopology,
-  buildNodeTopology,
   classifyPathStatus,
   createNetworkObservabilityController,
   describeSourceState,
-  extractTrendSeries,
   formatAge,
   formatDirectionalRate,
   formatRateMbps,
   formatRttMs,
-  formatTimeoutRate,
+  formatNoReplyRate,
   formatUtcClock,
-  formatWindowRange,
   isAnomalousPath,
   type NetworkMapMetric,
   type NetworkObservabilityState,
   type NetworkTone,
-  type NetworkTrendMetric,
-  type TrendSeriesPoint,
 } from "../utils/networkObservability";
 import {
   buildNetworkObservabilityPath,
   parseNetworkObservabilityScope,
   type NetworkObservabilityScope,
 } from "../utils/route";
+import { Topology } from "./network-observability/Topology";
+import { PathDetail } from "./network-observability/PathDetail";
+import { formatTransport } from "./network-observability/formatTransport";
 
 interface NetworkObservabilityPageProps {
   lang: Lang;
@@ -55,13 +51,9 @@ interface NetworkObservabilityPageProps {
   onDisabled?: () => void;
 }
 
-const TOPOLOGY_WIDTH = 880;
-const TOPOLOGY_HEIGHT = 300;
-const TREND_WIDTH = 820;
-const TREND_HEIGHT = 176;
-
 const PROBE_STATE_OPTIONS = [
   { value: "", zh: "全部探测状态", en: "All probe states" },
+  { value: "unreachable", zh: "不可达", en: "Unreachable" },
   { value: "timeout", zh: "超时", en: "Timeout" },
   { value: "degraded", zh: "降级", en: "Degraded" },
   { value: "healthy", zh: "正常", en: "Healthy" },
@@ -70,88 +62,7 @@ const PROBE_STATE_OPTIONS = [
   { value: "unconfigured", zh: "未配置", en: "Unconfigured" },
   { value: "unsupported", zh: "不支持", en: "Unsupported" },
   { value: "unknown", zh: "未知", en: "Unknown" },
-];
-
-function quadMidpoint(
-  x1: number,
-  y1: number,
-  cx: number,
-  cy: number,
-  x2: number,
-  y2: number,
-) {
-  return {
-    x: 0.25 * x1 + 0.5 * cx + 0.25 * x2,
-    y: 0.25 * y1 + 0.5 * cy + 0.25 * y2,
-  };
-}
-
-function toneStrokeClass(tone: NetworkTone): string {
-  return `netobs-tone-${tone}`;
-}
-
-function formatTransport(transport: NetworkTransport, zh: boolean): string {
-  return transport === "ssh_relay"
-    ? zh
-      ? "SSH 中继"
-      : "SSH Relay"
-    : zh
-      ? "TCP 直连"
-      : "Direct TCP";
-}
-
-function formatOnline(online: boolean | null, zh: boolean): string {
-  if (online === true) return zh ? "在线" : "Online";
-  if (online === false) return zh ? "离线" : "Offline";
-  return zh ? "未知" : "Unknown";
-}
-
-function buildTrendSegments(
-  points: TrendSeriesPoint[],
-  maxValue: number,
-  x0: number,
-  x1: number,
-  y0: number,
-  y1: number,
-) {
-  const segments: { path: string; stale: boolean }[] = [];
-  const step = points.length > 1 ? (x1 - x0) / (points.length - 1) : 0;
-  let currentPath = "";
-  let currentStale = false;
-  let hasPrevious = false;
-
-  points.forEach((point, index) => {
-    if (point.value == null) {
-      if (currentPath) {
-        segments.push({ path: currentPath, stale: currentStale });
-        currentPath = "";
-      }
-      hasPrevious = false;
-      return;
-    }
-    const coordX = points.length === 1 ? (x0 + x1) / 2 : x0 + step * index;
-    const ratio =
-      maxValue > 0 ? Math.min(1, Math.max(0, point.value / maxValue)) : 0;
-    const coordY = y1 - (y1 - y0) * ratio;
-    if (!hasPrevious) {
-      currentPath = `M ${coordX.toFixed(1)} ${coordY.toFixed(1)}`;
-      currentStale = point.stale;
-      hasPrevious = true;
-    } else if (point.stale !== currentStale) {
-      currentPath += ` L ${coordX.toFixed(1)} ${coordY.toFixed(1)}`;
-      segments.push({ path: currentPath, stale: currentStale });
-      currentPath = `M ${coordX.toFixed(1)} ${coordY.toFixed(1)}`;
-      currentStale = point.stale;
-    } else {
-      currentPath += ` L ${coordX.toFixed(1)} ${coordY.toFixed(1)}`;
-    }
-  });
-
-  if (currentPath) {
-    segments.push({ path: currentPath, stale: currentStale });
-  }
-  return segments;
-}
+] satisfies Array<{ value: NetworkProbeState | ""; zh: string; en: string }>;
 
 export function NetworkObservabilityPage({
   lang,
@@ -160,7 +71,6 @@ export function NetworkObservabilityPage({
 }: NetworkObservabilityPageProps) {
   const zh = lang === "zh";
   const [mapMetric, setMapMetric] = useState<NetworkMapMetric>("rtt");
-  const [trendMetric, setTrendMetric] = useState<NetworkTrendMetric>("rtt");
   const [searchText, setSearchText] = useState("");
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
   const anomalyCursorRef = useRef(0);
@@ -201,13 +111,13 @@ export function NetworkObservabilityPage({
     };
   }, [controller]);
 
-  const syncScope = (nextScope: NetworkObservabilityScope) => {
+  const syncScope = (nextScope: NetworkObservabilityScope, pathId?: string) => {
     const nextPath = buildNetworkObservabilityPath(nextScope);
     if (window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState({}, "", nextPath);
     }
     setCursorHistory([]);
-    void controller.setScope(nextScope);
+    void controller.setScope(nextScope, pathId);
   };
 
   const overview = state.overview;
@@ -256,32 +166,6 @@ export function NetworkObservabilityPage({
   }, [state.selectedPathId, tableItems, topologyPaths]);
 
   const isGlobalTopology = !state.scope.cluster && !state.scope.node;
-  const clusterTopology = useMemo(
-    () =>
-      isGlobalTopology
-        ? buildClusterTopology(
-            clusters,
-            nodes,
-            topologyPaths,
-            TOPOLOGY_WIDTH,
-            TOPOLOGY_HEIGHT,
-          )
-        : null,
-    [isGlobalTopology, clusters, nodes, topologyPaths],
-  );
-  const nodeTopology = useMemo(
-    () =>
-      !isGlobalTopology
-        ? buildNodeTopology(
-            nodes,
-            topologyPaths,
-            TOPOLOGY_WIDTH,
-            TOPOLOGY_HEIGHT,
-          )
-        : null,
-    [isGlobalTopology, nodes, topologyPaths],
-  );
-
   const anomalousPaths = useMemo(
     () =>
       topologyPaths
@@ -290,20 +174,16 @@ export function NetworkObservabilityPage({
     [topologyPaths],
   );
 
-  const trendSeries = useMemo(
-    () => extractTrendSeries(state.samples?.points ?? [], trendMetric),
-    [state.samples, trendMetric],
-  );
-
   const handleLocateAnomaly = () => {
     if (anomalousPaths.length === 0) return;
     const target =
       anomalousPaths[anomalyCursorRef.current % anomalousPaths.length];
     anomalyCursorRef.current += 1;
     if (isGlobalTopology) {
-      syncScope({ cluster: target.source.clusterId, node: "" });
+      syncScope({ cluster: target.source.clusterId, node: "" }, target.pathId);
+    } else {
+      void controller.selectPath(target.pathId);
     }
-    void controller.selectPath(target.pathId);
   };
 
   const handleSort = (column: NetworkPathsSort) => {
@@ -389,25 +269,6 @@ export function NetworkObservabilityPage({
     ? (nodes.find((item) => item.uid === state.scope.node)?.name ??
       state.scope.node)
     : "";
-
-  const trendUnit =
-    trendMetric === "rtt" ? " ms" : trendMetric === "loss" ? "%" : " Mbps";
-
-  const trendX0 = 64;
-  const trendX1 = TREND_WIDTH - 16;
-  const trendY0 = 16;
-  const trendY1 = TREND_HEIGHT - 28;
-  const trendSegments =
-    trendSeries.hasValues && trendSeries.maxValue != null
-      ? buildTrendSegments(
-          trendSeries.points,
-          trendSeries.maxValue,
-          trendX0,
-          trendX1,
-          trendY0,
-          trendY1,
-        )
-      : [];
 
   return (
     <div className="page-content resource-page network-observability-page">
@@ -662,6 +523,11 @@ export function NetworkObservabilityPage({
               : "—"}
           </strong>
           <small>
+            {zh
+              ? "业务覆盖仅包含已配置路径"
+              : "Business coverage includes only configured paths"}
+          </small>
+          <small>
             {!state.overlays.business
               ? zh
                 ? "业务覆盖层已隐藏"
@@ -692,8 +558,8 @@ export function NetworkObservabilityPage({
           </strong>
           <small>
             {zh
-              ? "新鲜探测降级或超时 · 点击定位"
-              : "Fresh degraded or timeout · Click to locate"}
+              ? "新鲜探测降级、超时或不可达 · 点击定位"
+              : "Fresh degraded, timeout or unreachable · Click to locate"}
           </small>
         </button>
 
@@ -724,389 +590,118 @@ export function NetworkObservabilityPage({
         </div>
       </section>
 
-      <section
-        className="netobs-panel"
-        aria-labelledby="netobs-topology-heading"
-      >
-        <div className="netobs-panel-head">
-          <div className="netobs-panel-title">
-            <h2 id="netobs-topology-heading">
-              {zh ? "路径拓扑" : "Path Topology"}
-            </h2>
-            <span className="netobs-pill">
-              {isGlobalTopology
-                ? zh
-                  ? "集群聚合视图"
-                  : "Cluster Aggregate"
-                : zh
-                  ? "节点下钻视图"
-                  : "Node Drill-down"}
-            </span>
-          </div>
-          <div
-            className="netobs-map-tools"
-            role="group"
-            aria-label={zh ? "拓扑连线指标" : "Topology edge metric"}
-          >
-            {(
-              [
-                { id: "rtt", zh: "RTT P95", en: "RTT P95" },
-                { id: "rate", zh: "业务速率", en: "Business Rate" },
-                { id: "loss", zh: "应答缺失", en: "Timeout Rate" },
-              ] as const
-            ).map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className={`netobs-seg-btn ${mapMetric === option.id ? "active" : ""}`}
-                aria-pressed={mapMetric === option.id}
-                onClick={() => setMapMetric(option.id)}
-              >
-                {zh ? option.zh : option.en}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="netobs-btn"
-              disabled={anomalousPaths.length === 0}
-              onClick={handleLocateAnomaly}
-            >
-              {zh ? "定位异常" : "Locate Anomaly"}
-            </button>
-          </div>
-        </div>
-
-        <div className="netobs-legend-row">
-          <div className="netobs-legend">
-            <span className="netobs-text-good">
-              ● {zh ? "正常" : "Healthy"}
-            </span>
-            <span className="netobs-text-warn">
-              ● {zh ? "降级" : "Degraded"}
-            </span>
-            <span className="netobs-text-bad">● {zh ? "超时" : "Timeout"}</span>
-            <span className="netobs-text-muted">
-              ╍{" "}
-              {zh
-                ? "过期 / 未测 / 离线 / 不支持"
-                : "Stale / Unmeasured / Offline / Unsupported"}
-            </span>
-          </div>
-          <span className="netobs-help-text">
-            {isGlobalTopology
-              ? zh
-                ? "点击集群或连线可下钻到节点视图"
-                : "Click a cluster or edge to drill down to nodes"
-              : zh
-                ? "点击节点切换节点范围，点击连线查看路径详情"
-                : "Click a node to scope by UID, or click an edge for details"}
-          </span>
-        </div>
-
-        {overview?.topologyTruncated ? (
-          <div className="netobs-legend-row">
-            <span className="netobs-help-text netobs-text-warn">
-              {zh
-                ? "拓扑仅绘制最优先的 400 条路径；其余路径可在下方路径列表翻页查看"
-                : "Topology draws only the top 400 prioritized paths; page through the path list below to inspect the rest"}
-            </span>
-          </div>
-        ) : null}
-
-        <div className="netobs-graph-wrap">
-          {state.loading && !overview ? (
-            <div className="netobs-empty-state">
-              {zh ? "正在加载拓扑快照…" : "Loading topology snapshot…"}
+      <div className="netobs-topology-layout">
+        <section
+          className="netobs-panel"
+          aria-labelledby="netobs-topology-heading"
+        >
+          <div className="netobs-panel-head">
+            <div className="netobs-panel-title">
+              <h2 id="netobs-topology-heading">
+                {zh ? "路径拓扑" : "Path Topology"}
+              </h2>
+              <span className="netobs-pill">
+                {isGlobalTopology
+                  ? zh
+                    ? "集群聚合视图"
+                    : "Cluster Aggregate"
+                  : zh
+                    ? "节点下钻视图"
+                    : "Node Drill-down"}
+              </span>
             </div>
-          ) : topologyPaths.length === 0 && clusters.length === 0 ? (
-            <div className="netobs-empty-state">
+            <div
+              className="netobs-map-tools"
+              role="group"
+              aria-label={zh ? "拓扑连线指标" : "Topology edge metric"}
+            >
+              {(
+                [
+                  { id: "rtt", zh: "RTT P95", en: "RTT P95" },
+                  { id: "rate", zh: "业务速率", en: "Business Rate" },
+                  { id: "loss", zh: "无应答率", en: "No Reply Rate" },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={`netobs-seg-btn ${mapMetric === option.id ? "active" : ""}`}
+                  aria-pressed={mapMetric === option.id}
+                  onClick={() => setMapMetric(option.id)}
+                >
+                  {zh ? option.zh : option.en}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="netobs-btn"
+                disabled={anomalousPaths.length === 0}
+                onClick={handleLocateAnomaly}
+              >
+                {zh ? "定位异常" : "Locate Anomaly"}
+              </button>
+            </div>
+          </div>
+
+          {isGlobalTopology && (
+            <p className="netobs-topology-caption">
+              {zh
+                ? "连线显示异常路径数 / 总路径数。选择集群或连线查看节点。"
+                : "Edges show anomalous paths / total paths. Select a cluster or edge to inspect its nodes."}
+            </p>
+          )}
+
+          {overview?.topologyTruncated ? (
+            <div className="netobs-legend-row">
+              <span className="netobs-help-text netobs-text-warn">
+                {zh
+                  ? "拓扑仅绘制最优先的 400 条路径；其余路径可在下方路径列表翻页查看"
+                  : "Topology draws only the top 400 prioritized paths; page through the path list below to inspect the rest"}
+              </span>
+            </div>
+          ) : null}
+
+          {state.loading && !overview ? (
+            <p className="netobs-empty-state">
+              {zh ? "正在加载拓扑快照…" : "Loading topology snapshot…"}
+            </p>
+          ) : topologyPaths.length === 0 &&
+            clusters.length === 0 &&
+            nodes.length === 0 ? (
+            <p className="netobs-empty-state">
               {zh
                 ? "当前范围暂无拓扑路径"
                 : "No topology paths in current scope"}
-            </div>
+            </p>
           ) : (
-            <svg
-              className="netobs-svg"
-              viewBox={`0 0 ${TOPOLOGY_WIDTH} ${TOPOLOGY_HEIGHT}`}
-              role="img"
-              aria-label={zh ? "网络路径拓扑图" : "Network path topology"}
-            >
-              {isGlobalTopology &&
-                clusterTopology?.edges.map((edge) => {
-                  const pathD = edge.isLoop
-                    ? `M ${edge.x1} ${edge.y1 - 18} C ${edge.x1 - 56} ${edge.y1 - 92}, ${edge.x1 + 56} ${edge.y1 - 92}, ${edge.x1} ${edge.y1 - 18}`
-                    : `M ${edge.x1} ${edge.y1} Q ${edge.cx} ${edge.cy} ${edge.x2} ${edge.y2}`;
-                  const labelPoint = edge.isLoop
-                    ? { x: edge.x1, y: edge.y1 - 74 }
-                    : quadMidpoint(
-                        edge.x1,
-                        edge.y1,
-                        edge.cx,
-                        edge.cy,
-                        edge.x2,
-                        edge.y2,
-                      );
-                  const metricText = aggregateMetricLabel(
-                    edge.paths,
-                    mapMetric,
-                    state.overlays,
-                  );
-                  return (
-                    <g
-                      key={edge.id}
-                      className="netobs-edge-group"
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`${edge.sourceClusterId} -> ${edge.destinationClusterId} (${edge.pathCount})`}
-                      onClick={() => {
-                        syncScope({
-                          cluster: edge.worstPath.source.clusterId,
-                          node: "",
-                        });
-                        void controller.selectPath(edge.worstPath.pathId);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          syncScope({
-                            cluster: edge.worstPath.source.clusterId,
-                            node: "",
-                          });
-                          void controller.selectPath(edge.worstPath.pathId);
-                        }
-                      }}
-                    >
-                      <path
-                        d={pathD}
-                        className={`netobs-edge-path ${toneStrokeClass(edge.tone)} ${edge.dashed ? "dashed" : ""}`}
-                      />
-                      <g
-                        transform={`translate(${labelPoint.x}, ${labelPoint.y})`}
-                        className="netobs-edge-badge"
-                      >
-                        <rect
-                          x={-44}
-                          y={-11}
-                          width={88}
-                          height={22}
-                          rx={11}
-                          className={`netobs-badge-bg ${toneStrokeClass(edge.tone)}`}
-                        />
-                        <text
-                          textAnchor="middle"
-                          dy="0.35em"
-                          className="netobs-badge-text"
-                        >
-                          {metricText}
-                        </text>
-                      </g>
-                    </g>
-                  );
-                })}
-
-              {isGlobalTopology &&
-                clusterTopology?.nodes.map((clusterNode) => (
-                  <g
-                    key={clusterNode.id}
-                    transform={`translate(${clusterNode.x}, ${clusterNode.y})`}
-                    className="netobs-node-group"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${clusterNode.name} (${clusterNode.nodeCount})`}
-                    onClick={() =>
-                      syncScope({ cluster: clusterNode.id, node: "" })
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        syncScope({ cluster: clusterNode.id, node: "" });
-                      }
-                    }}
-                  >
-                    <rect
-                      x={-68}
-                      y={-24}
-                      width={136}
-                      height={48}
-                      rx={10}
-                      className={`netobs-cluster-box ${toneStrokeClass(clusterNode.tone)}`}
-                    />
-                    <text
-                      textAnchor="middle"
-                      y={-4}
-                      className="netobs-node-title"
-                    >
-                      {clusterNode.name}
-                    </text>
-                    <text
-                      textAnchor="middle"
-                      y={14}
-                      className="netobs-node-sub"
-                    >
-                      {zh
-                        ? `${clusterNode.nodeCount} 节点${clusterNode.anomalyCount > 0 ? ` · ${clusterNode.anomalyCount} 异常` : ""}`
-                        : `${clusterNode.nodeCount} nodes${clusterNode.anomalyCount > 0 ? ` · ${clusterNode.anomalyCount} issues` : ""}`}
-                    </text>
-                  </g>
-                ))}
-
-              {!isGlobalTopology &&
-                nodeTopology?.edges.map((edge) => {
-                  const pathD = `M ${edge.x1} ${edge.y1} Q ${edge.cx} ${edge.cy} ${edge.x2} ${edge.y2}`;
-                  const labelPoint = quadMidpoint(
-                    edge.x1,
-                    edge.y1,
-                    edge.cx,
-                    edge.cy,
-                    edge.x2,
-                    edge.y2,
-                  );
-                  const isSelected = edge.path.pathId === state.selectedPathId;
-                  const metricText = aggregateMetricLabel(
-                    [edge.path],
-                    mapMetric,
-                    state.overlays,
-                  );
-                  return (
-                    <g
-                      key={edge.id}
-                      className={`netobs-edge-group ${isSelected ? "selected" : ""}`}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`${edge.path.source.name} -> ${edge.path.destination.name}`}
-                      onClick={() =>
-                        void controller.selectPath(edge.path.pathId)
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          void controller.selectPath(edge.path.pathId);
-                        }
-                      }}
-                    >
-                      <path
-                        d={pathD}
-                        className={`netobs-edge-path ${toneStrokeClass(edge.tone)} ${edge.dashed ? "dashed" : ""} ${isSelected ? "selected" : ""}`}
-                      />
-                      <g
-                        transform={`translate(${labelPoint.x}, ${labelPoint.y})`}
-                        className="netobs-edge-badge"
-                      >
-                        <rect
-                          x={-42}
-                          y={-10}
-                          width={84}
-                          height={20}
-                          rx={10}
-                          className={`netobs-badge-bg ${toneStrokeClass(edge.tone)} ${isSelected ? "selected" : ""}`}
-                        />
-                        <text
-                          textAnchor="middle"
-                          dy="0.35em"
-                          className="netobs-badge-text"
-                        >
-                          {metricText}
-                        </text>
-                      </g>
-                    </g>
-                  );
-                })}
-
-              {!isGlobalTopology &&
-                nodeTopology?.nodes.map((nodeItem) => {
-                  const isScoped = state.scope.node === nodeItem.uid;
-                  return (
-                    <g
-                      key={nodeItem.uid}
-                      transform={`translate(${nodeItem.x}, ${nodeItem.y})`}
-                      className={`netobs-node-group ${isScoped ? "selected" : ""}`}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`${nodeItem.name} (${nodeItem.clusterId})`}
-                      onClick={() =>
-                        syncScope({
-                          cluster: state.scope.cluster,
-                          node: isScoped ? "" : nodeItem.uid,
-                        })
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          syncScope({
-                            cluster: state.scope.cluster,
-                            node: isScoped ? "" : nodeItem.uid,
-                          });
-                        }
-                      }}
-                    >
-                      <rect
-                        x={-58}
-                        y={-20}
-                        width={116}
-                        height={40}
-                        rx={8}
-                        className={`netobs-cluster-box ${toneStrokeClass(nodeItem.tone)} ${isScoped ? "selected" : ""}`}
-                      />
-                      <text
-                        textAnchor="middle"
-                        y={-2}
-                        className="netobs-node-title"
-                      >
-                        {nodeItem.name}
-                      </text>
-                      <text
-                        textAnchor="middle"
-                        y={13}
-                        className="netobs-node-sub"
-                      >
-                        {nodeItem.clusterId}
-                      </text>
-                    </g>
-                  );
-                })}
-            </svg>
+            <Topology
+              zh={zh}
+              clusters={clusters}
+              nodes={nodes}
+              paths={topologyPaths}
+              scope={state.scope}
+              metric={mapMetric}
+              overlays={state.overlays}
+              selectedPathId={state.selectedPathId}
+              onScope={syncScope}
+              onPath={(pathId) => void controller.selectPath(pathId)}
+            />
           )}
-        </div>
-
-        {selectedPath && (
-          <div className="netobs-readout">
-            <div>
-              <strong className="netobs-mono">
-                {selectedPath.source.name} → {selectedPath.destination.name}
-              </strong>
-              <span className="netobs-pill">
-                {formatTransport(selectedPath.transport, zh)}
-              </span>
-            </div>
-            <dl className="netobs-readout-metrics netobs-mono">
-              <div>
-                <dt>{zh ? "上行 / 下行" : "Up / Down"}</dt>
-                <dd>
-                  {state.overlays.business
-                    ? formatDirectionalRate(selectedPath.business)
-                    : "—"}
-                </dd>
-              </div>
-              <div>
-                <dt>RTT P95</dt>
-                <dd>
-                  {state.overlays.diagnostic
-                    ? formatRttMs(selectedPath.probe?.rttP95Ms)
-                    : "—"}
-                </dd>
-              </div>
-              <div>
-                <dt>{zh ? "应答缺失" : "Timeout Rate"}</dt>
-                <dd>
-                  {state.overlays.diagnostic
-                    ? formatTimeoutRate(selectedPath.probe, true)
-                    : "—"}
-                </dd>
-              </div>
-            </dl>
-          </div>
-        )}
-      </section>
+        </section>
+        <PathDetail
+          lang={lang}
+          selectedPath={selectedPath}
+          samples={
+            state.samples?.pathId === state.selectedPathId
+              ? state.samples
+              : null
+          }
+          overlays={state.overlays}
+          serverTime={overview?.serverTime}
+          rangeSeconds={state.rangeSeconds}
+          onRange={(range) => void controller.setRangeSeconds(range)}
+        />
+      </div>
 
       <section className="netobs-panel" aria-labelledby="netobs-paths-heading">
         <div className="netobs-panel-head">
@@ -1156,7 +751,11 @@ export function NetworkObservabilityPage({
               value={state.tableQuery.state}
               onChange={(event) => {
                 setCursorHistory([]);
-                void controller.setTableQuery({ state: event.target.value });
+                const option = PROBE_STATE_OPTIONS.find(
+                  ({ value }) => value === event.target.value,
+                );
+                if (option)
+                  void controller.setTableQuery({ state: option.value });
               }}
             >
               {PROBE_STATE_OPTIONS.map((option) => (
@@ -1220,8 +819,18 @@ export function NetworkObservabilityPage({
                     <ArrowUpDown size={12} />
                   </button>
                 </th>
-                <th scope="col">{zh ? "诊断探测" : "Diagnostic"}</th>
-                <th scope="col">{zh ? "业务采集" : "Business"}</th>
+                <th
+                  scope="col"
+                  aria-label={zh ? "诊断新鲜度" : "Diagnostic freshness"}
+                >
+                  ●
+                </th>
+                <th
+                  scope="col"
+                  aria-label={zh ? "业务新鲜度" : "Business freshness"}
+                >
+                  ●
+                </th>
                 <th scope="col">
                   <button
                     type="button"
@@ -1236,9 +845,9 @@ export function NetworkObservabilityPage({
                   <button
                     type="button"
                     className="netobs-sort-btn"
-                    onClick={() => handleSort("timeoutRate")}
+                    onClick={() => handleSort("noReplyRate")}
                   >
-                    <span>{zh ? "应答缺失" : "Timeout Rate"}</span>
+                    <span>{zh ? "无应答率" : "No Reply Rate"}</span>
                     <ArrowUpDown size={12} />
                   </button>
                 </th>
@@ -1283,9 +892,13 @@ export function NetworkObservabilityPage({
                   >
                     <td>
                       <div className="netobs-path-cell">
-                        <strong className="netobs-mono">
+                        <button
+                          type="button"
+                          className="netobs-path-button netobs-mono"
+                          aria-pressed={isSelected}
+                        >
                           {item.source.name} → {item.destination.name}
-                        </strong>
+                        </button>
                         <small>
                           {clusterNameById.get(item.source.clusterId) ??
                             item.source.clusterId}{" "}
@@ -1308,54 +921,51 @@ export function NetworkObservabilityPage({
                         {status.label}
                       </span>
                     </td>
-                    <td>
-                      {state.overlays.diagnostic ? (
-                        <div className="netobs-source-cell">
+                    {(
+                      [
+                        {
+                          key: "diagnostic",
+                          enabled: item.probeConfigured,
+                          sample: item.probe,
+                          badge: probeBadge,
+                          label: zh ? "诊断" : "Diagnostic",
+                        },
+                        {
+                          key: "business",
+                          enabled: item.businessExpected,
+                          sample: item.business,
+                          badge: businessBadge,
+                          label: zh ? "业务" : "Business",
+                        },
+                      ] as const
+                    ).map(({ key, enabled, sample, badge, label }) => {
+                      const freshness = !state.overlays[key]
+                        ? zh
+                          ? "已隐藏"
+                          : "Overlay hidden"
+                        : !enabled
+                          ? zh
+                            ? "未配置"
+                            : "Unconfigured"
+                          : `${badge.label} · ${formatAge(sample?.lastUpdatedAt, overview?.serverTime, lang)}`;
+                      const tone =
+                        state.overlays[key] && enabled ? badge.tone : "muted";
+                      return (
+                        <td key={key}>
                           <span
-                            className={`netobs-chip netobs-chip-${probeBadge.tone}`}
-                          >
-                            {item.probeConfigured
-                              ? probeBadge.label
-                              : zh
-                                ? "未配置"
-                                : "Off"}
-                          </span>
-                          <small className="netobs-mono">
-                            {formatAge(
-                              item.probe?.lastUpdatedAt,
-                              overview?.serverTime,
-                              lang,
-                            )}
-                          </small>
-                        </div>
-                      ) : (
-                        <span className="netobs-text-muted">—</span>
-                      )}
-                    </td>
-                    <td>
-                      {state.overlays.business ? (
-                        <div className="netobs-source-cell">
-                          <span
-                            className={`netobs-chip netobs-chip-${businessBadge.tone}`}
-                          >
-                            {item.businessExpected
-                              ? businessBadge.label
-                              : zh
-                                ? "仅诊断"
-                                : "Probe only"}
-                          </span>
-                          <small className="netobs-mono">
-                            {formatAge(
-                              item.business?.lastUpdatedAt,
-                              overview?.serverTime,
-                              lang,
-                            )}
-                          </small>
-                        </div>
-                      ) : (
-                        <span className="netobs-text-muted">—</span>
-                      )}
-                    </td>
+                            className={`netobs-dot netobs-dot-${tone}`}
+                            role="img"
+                            title={`${label} · ${freshness}`}
+                            aria-label={`${label} · ${freshness}`}
+                            data-freshness={
+                              state.overlays[key] && enabled
+                                ? (sample?.state ?? "missing")
+                                : undefined
+                            }
+                          />
+                        </td>
+                      );
+                    })}
                     <td className="netobs-mono">
                       {state.overlays.business
                         ? formatDirectionalRate(item.business)
@@ -1363,7 +973,7 @@ export function NetworkObservabilityPage({
                     </td>
                     <td className="netobs-mono">
                       {state.overlays.diagnostic
-                        ? formatTimeoutRate(item.probe)
+                        ? formatNoReplyRate(item.probe)
                         : "—"}
                     </td>
                     <td className="netobs-mono">
@@ -1413,256 +1023,6 @@ export function NetworkObservabilityPage({
             </button>
           </div>
         )}
-      </section>
-
-      <section className="netobs-panel" aria-labelledby="netobs-detail-heading">
-        <div className="netobs-panel-head">
-          <div>
-            <h2 id="netobs-detail-heading">
-              {selectedPath
-                ? `${selectedPath.source.name} → ${selectedPath.destination.name}`
-                : zh
-                  ? "选择一条路径查看详情与趋势"
-                  : "Select a path for details & trends"}
-            </h2>
-            {selectedPath && (
-              <p className="netobs-detail-meta">
-                {formatTransport(selectedPath.transport, zh)} ·{" "}
-                {zh ? "源节点" : "Source"}:{" "}
-                {formatOnline(selectedPath.health.sourceOnline, zh)} ·{" "}
-                {zh ? "目的节点" : "Destination"}:{" "}
-                {formatOnline(selectedPath.health.destinationOnline, zh)}
-                {selectedPath.health.reason
-                  ? ` · ${selectedPath.health.reason}`
-                  : ""}
-              </p>
-            )}
-          </div>
-          <div className="netobs-table-filters">
-            <select
-              aria-label={zh ? "趋势指标" : "Trend metric"}
-              value={trendMetric}
-              onChange={(event) =>
-                setTrendMetric(event.target.value as NetworkTrendMetric)
-              }
-            >
-              <option value="rtt">RTT P95</option>
-              <option value="loss">{zh ? "应答缺失率" : "Timeout Rate"}</option>
-              <option value="up">{zh ? "业务上行" : "Business Up"}</option>
-              <option value="down">{zh ? "业务下行" : "Business Down"}</option>
-            </select>
-            <select
-              aria-label={zh ? "趋势时间范围" : "Trend range"}
-              value={String(state.rangeSeconds)}
-              onChange={(event) =>
-                void controller.setRangeSeconds(
-                  Number(event.target.value) as NetworkSampleRangeSeconds,
-                )
-              }
-            >
-              <option value="300">{zh ? "近 5 分钟" : "Last 5 min"}</option>
-              <option value="900">{zh ? "近 15 分钟" : "Last 15 min"}</option>
-            </select>
-          </div>
-        </div>
-
-        {selectedPath && (
-          <div className="netobs-detail-grid">
-            <div
-              className={`netobs-source-card ${!state.overlays.diagnostic ? "netobs-tile-muted" : ""}`}
-            >
-              <div className="netobs-source-head">
-                <h3>{zh ? "诊断探测（独立数据源）" : "Diagnostic Probe"}</h3>
-                <span
-                  className={`netobs-chip netobs-chip-${describeSourceState(selectedPath.probe?.state, lang).tone}`}
-                >
-                  {selectedPath.probeConfigured
-                    ? describeSourceState(selectedPath.probe?.state, lang).label
-                    : zh
-                      ? "未配置"
-                      : "Unconfigured"}
-                </span>
-              </div>
-              <div className="netobs-kv-list">
-                <div className="netobs-kv">
-                  <span>{zh ? "探测状态" : "Probe State"}</span>
-                  <b className="netobs-mono">
-                    {selectedPath.health.probeState}
-                  </b>
-                </div>
-                <div className="netobs-kv">
-                  <span>RTT P50 / P95</span>
-                  <b className="netobs-mono">
-                    {formatRttMs(selectedPath.probe?.rttP50Ms)} /{" "}
-                    {formatRttMs(selectedPath.probe?.rttP95Ms)}
-                  </b>
-                </div>
-                <div className="netobs-kv">
-                  <span>{zh ? "应答缺失" : "Timeout Rate"}</span>
-                  <b className="netobs-mono">
-                    {formatTimeoutRate(selectedPath.probe, true)}
-                  </b>
-                </div>
-                <div className="netobs-kv">
-                  <span>{zh ? "采集窗口" : "Window"}</span>
-                  <b className="netobs-mono">
-                    {formatWindowRange(selectedPath.probe)}
-                  </b>
-                </div>
-                <div className="netobs-kv">
-                  <span>{zh ? "最近更新" : "Last Updated"}</span>
-                  <b className="netobs-mono">
-                    {formatUtcClock(selectedPath.probe?.lastUpdatedAt)} (
-                    {formatAge(
-                      selectedPath.probe?.lastUpdatedAt,
-                      overview?.serverTime,
-                      lang,
-                    )}
-                    )
-                  </b>
-                </div>
-              </div>
-            </div>
-
-            <div
-              className={`netobs-source-card ${!state.overlays.business ? "netobs-tile-muted" : ""}`}
-            >
-              <div className="netobs-source-head">
-                <h3>{zh ? "业务采集（独立数据源）" : "Business Forwarding"}</h3>
-                <span
-                  className={`netobs-chip netobs-chip-${describeSourceState(selectedPath.business?.state, lang).tone}`}
-                >
-                  {selectedPath.businessExpected
-                    ? describeSourceState(selectedPath.business?.state, lang)
-                        .label
-                    : zh
-                      ? "仅诊断"
-                      : "Probe only"}
-                </span>
-              </div>
-              <div className="netobs-kv-list">
-                <div className="netobs-kv">
-                  <span>{zh ? "上行 / 下行" : "Up / Down"}</span>
-                  <b className="netobs-mono">
-                    {formatDirectionalRate(selectedPath.business)}
-                  </b>
-                </div>
-                <div className="netobs-kv">
-                  <span>{zh ? "采集窗口" : "Window"}</span>
-                  <b className="netobs-mono">
-                    {formatWindowRange(selectedPath.business)}
-                  </b>
-                </div>
-                <div className="netobs-kv">
-                  <span>{zh ? "最近更新" : "Last Updated"}</span>
-                  <b className="netobs-mono">
-                    {formatUtcClock(selectedPath.business?.lastUpdatedAt)} (
-                    {formatAge(
-                      selectedPath.business?.lastUpdatedAt,
-                      overview?.serverTime,
-                      lang,
-                    )}
-                    )
-                  </b>
-                </div>
-                <div className="netobs-kv">
-                  <span>{zh ? "统计口径" : "Scope"}</span>
-                  <b>
-                    {zh
-                      ? "仅统计完整窗口内源侧转发应用字节，不含探针与控制流量"
-                      : "Source-forwarded application bytes over complete windows only"}
-                  </b>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="netobs-trend-wrap">
-          {!selectedPath ? (
-            <div className="netobs-empty-state">
-              {zh
-                ? "在上方拓扑或路径表中选择一条路径"
-                : "Select a path above to inspect its trend"}
-            </div>
-          ) : !trendSeries.hasValues ? (
-            <div className="netobs-empty-state">
-              {zh
-                ? "当前时间窗口内暂无可用样本点（缺失窗口已保留空点）"
-                : "No valid sample points in this time window (missing windows preserved as gaps)"}
-            </div>
-          ) : (
-            <svg
-              className="netobs-trend-svg"
-              viewBox={`0 0 ${TREND_WIDTH} ${TREND_HEIGHT}`}
-              role="img"
-              aria-label={
-                zh
-                  ? `${selectedPath.source.name} 到 ${selectedPath.destination.name} 趋势图`
-                  : `Trend chart for ${selectedPath.source.name} to ${selectedPath.destination.name}`
-              }
-            >
-              {[0, 1, 2, 3].map((index) => {
-                const coordY = trendY0 + ((trendY1 - trendY0) * index) / 3;
-                const tickValue =
-                  trendSeries.maxValue != null
-                    ? trendSeries.maxValue * (1 - index / 3)
-                    : 0;
-                return (
-                  <g key={index}>
-                    <line
-                      x1={trendX0}
-                      x2={trendX1}
-                      y1={coordY}
-                      y2={coordY}
-                      className="netobs-trend-grid"
-                    />
-                    <text
-                      x={trendX0 - 8}
-                      y={coordY + 3}
-                      textAnchor="end"
-                      className="netobs-trend-label"
-                    >
-                      {tickValue.toFixed(tickValue >= 10 ? 0 : 1)}
-                      {trendUnit}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {trendSegments.map((segment, index) => (
-                <path
-                  key={index}
-                  d={segment.path}
-                  className={`netobs-trend-line ${segment.stale ? "stale" : ""}`}
-                />
-              ))}
-
-              {trendSeries.points.length > 0 && (
-                <>
-                  <text
-                    x={trendX0}
-                    y={TREND_HEIGHT - 8}
-                    className="netobs-trend-label"
-                  >
-                    {formatUtcClock(trendSeries.points[0].windowStart)}
-                  </text>
-                  <text
-                    x={trendX1}
-                    y={TREND_HEIGHT - 8}
-                    textAnchor="end"
-                    className="netobs-trend-label"
-                  >
-                    {formatUtcClock(
-                      trendSeries.points[trendSeries.points.length - 1]
-                        .windowEnd,
-                    )}
-                  </text>
-                </>
-              )}
-            </svg>
-          )}
-        </div>
       </section>
     </div>
   );

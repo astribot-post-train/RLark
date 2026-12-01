@@ -165,13 +165,30 @@ export type NetworkProbeState =
   | "healthy"
   | "degraded"
   | "timeout"
+  | "unreachable"
   | "unknown";
+
+export type NetworkHealthReason =
+  | "timeout"
+  | "dial_failed"
+  | "disconnected"
+  | "sidecar_unconfirmed"
+  | "route_mismatch"
+  | "target_busy"
+  | "exchange_failed"
+  | "high_rtt"
+  | "no_reply_rate"
+  // Older telemetry and preview fixtures can still carry these reasons.
+  | "collector_unavailable"
+  | "old_agent"
+  | "node_heartbeat_missing"
+  | "insufficient_samples";
 
 export type NetworkSourceState =
   "fresh" | "stale" | "missing" | "unavailable" | "unsupported";
 
 export type NetworkPathsSort =
-  "state" | "upBps" | "timeoutRate" | "rttP95Ms" | "updatedAt";
+  "state" | "upBps" | "timeoutRate" | "noReplyRate" | "rttP95Ms" | "updatedAt";
 
 export type NetworkSortOrder = "asc" | "desc";
 
@@ -192,7 +209,7 @@ export interface NetworkPathHealth {
   sourceOnline: boolean | null;
   destinationOnline: boolean | null;
   probeState: NetworkProbeState;
-  reason: string | null;
+  reason: NetworkHealthReason | null;
 }
 
 export interface NetworkBusinessSample {
@@ -211,9 +228,12 @@ export interface NetworkProbeSample {
   state: NetworkSourceState;
   settledCount: number;
   timeoutCount: number;
+  disconnectCount?: number;
   successCount: number;
   rttP50Ms: number | null;
   rttP95Ms: number | null;
+  connectP50Ms: number | null;
+  connectP95Ms: number | null;
 }
 
 export interface NetworkPathSummary {
@@ -258,7 +278,7 @@ export interface NetworkPathsParams {
   cursor?: string;
   limit?: number;
   transport?: NetworkTransport | "";
-  state?: string;
+  state?: NetworkProbeState | "";
   source?: string;
   destination?: string;
   sort?: NetworkPathsSort;
