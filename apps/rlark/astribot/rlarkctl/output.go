@@ -109,12 +109,15 @@ func setItems(answer any, rows []any) {
 	}
 }
 
+// spaced: a path or a value that begins or ends with a space, which no row has and != would take for all of them.
+var spaced = regexp.MustCompile(`^\s|\s$|^[^=!~]*(\s[=!~]|(=|!=|~)\s)`)
+
 // matches says whether a row is selected: every one of path=value, path!=value, path~part.
 func matches(row any, selects []string) (bool, error) {
 	for _, s := range selects {
 		i := strings.IndexAny(s, "=!~")
-		if i <= 0 || s[i] == '!' && !strings.HasPrefix(s[i:], "!=") {
-			return false, fmt.Errorf("--select %q is not <path>=<value>, <path>!=<value> or <path>~<part>", s)
+		if i <= 0 || s[i] == '!' && !strings.HasPrefix(s[i:], "!=") || s[i:] == "~" || spaced.MatchString(s) {
+			return false, fmt.Errorf("--select %q is not <path>=<value>, <path>!=<value> or <path>~<part>, without spaces around them", s)
 		}
 		is := text(row, s[:i])
 		var ok bool

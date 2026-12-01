@@ -469,6 +469,12 @@ func (o *options) networkDiscovery() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			what := "Take away"
+			if !off {
+				if what = "Replace"; settings == nil {
+					return errors.New("give the settings, or --off to take them away")
+				}
+			}
 			c, err := o.client()
 			if err != nil {
 				return err
@@ -477,11 +483,11 @@ func (o *options) networkDiscovery() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := o.confirm(cmd, "Replace the discovery settings of "+args[0]+"."); err != nil {
+			if err := o.confirm(cmd, what+" the discovery settings of "+args[0]+"."); err != nil {
 				return err
 			}
 			body := map[string]any{"resourceVersion": lookup(network, "resourceVersion"), "discovery": nil}
-			if !off {
+			if settings != nil {
 				body["discovery"] = settings
 			}
 			_, err = c.call(cmd.Context(), http.MethodPut, siteNetwork+"/sites/"+url.PathEscape(args[0])+"/discovery", body)

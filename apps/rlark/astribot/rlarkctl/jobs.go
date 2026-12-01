@@ -2,6 +2,7 @@ package rlarkctl
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -29,12 +30,13 @@ func (o *options) jobWait(list operation) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var failed error
 			for _, target := range targets {
 				if err := c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), nil, timeout); err != nil {
-					return fmt.Errorf("%s: %w", target.name, err)
+					failed = errors.Join(failed, fmt.Errorf("%s: %w", target.name, err))
 				}
 			}
-			return nil
+			return failed
 		},
 	}
 	o.selectFlag(cmd)
@@ -62,8 +64,7 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 			if err := o.confirm(cmd, "Stop and start:"+shown(targets)+"\nTheir workers end."); err != nil {
 				return err
 			}
-			for _, target := range targets {
-				name := target.name
+			cleanStart := func(name string) error {
 				stopped, err := c.call(ctx, http.MethodPatch, jobPath(name), decode([]byte(`{"spec":{"suspended":true}}`)))
 				if err != nil {
 					return fmt.Errorf("%s: %w", name, err)
@@ -85,8 +86,13 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 					return fmt.Errorf("%s was stopped and is not started: %w", name, err)
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "started", name)
+				return nil
 			}
-			return nil
+			var failed error
+			for _, target := range targets {
+				failed = errors.Join(failed, cleanStart(target.name))
+			}
+			return failed
 		},
 	}
 	o.selectFlag(cmd)

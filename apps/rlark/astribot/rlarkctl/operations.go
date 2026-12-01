@@ -54,6 +54,9 @@ const (
 	crds  = "/api/v1/rlinf.io/v1alpha1/"
 	nodes = crds + "nodes"
 
+	// patched is of what is written as given, which can do what other commands ask about.
+	patched = "It is written as given: it can stop work, or restart a machine."
+
 	jobColumns     = "NAME=metadata.name DISPLAY=metadata.annotations[rlark.io/display-name] PHASE=status.phase SUSPENDED=spec.suspended BY=metadata.annotations[rlark.io/submitted-by] CREATED=metadata.creationTimestamp"
 	nodeColumns    = "NAME=metadata.name DISPLAY=spec.displayName NAMESPACE=metadata.namespace PHASE=status.phase UNSCHEDULABLE=spec.unschedulable"
 	robotColumns   = "NAME=metadata.name DISPLAY=spec.displayName MODEL=metadata.labels[rlark.io/robot-model] HOLDER=metadata.labels[rlark.io/robot-holder] POWER=metadata.labels[rlark.io/power-state] DESIRED=metadata.labels[rlark.io/power-desired] CLAIM=metadata.labels[rlark.io/robot-claim] NAMESPACE=metadata.namespace"
@@ -102,14 +105,14 @@ func operations() []operation {
 
 		{use: "pod list", method: get, path: crds + "pods", short: "List workers", query: "namespace labelSelector fieldSelector limit continue", columns: "NAME=metadata.name TASK=spec.taskName POD=spec.podName NODE=status.node PHASE=status.phase NAMESPACE=metadata.namespace"},
 		{use: "pod get <name>", method: get, path: crds + "pods/{name}", short: "Read a worker", query: "namespace!"},
-		{use: "pod patch <name>", method: patch, path: crds + "pods/{name}", short: "Patch a worker (--data)", query: "namespace!", takesBody: true},
+		{use: "pod patch <name>", method: patch, path: crds + "pods/{name}", short: "Patch a worker (--data)", query: "namespace!", takesBody: true, danger: patched},
 		{use: "pod events <name>", method: get, path: crds + "pods/{name}/events", short: "A worker's events"},
 
 		{use: "node list", method: get, path: nodes, short: "List Nodes", query: "namespace limit continue", columns: nodeColumns},
 		{use: "node get <name>", method: get, path: nodes + "/{name}", short: "Read a Node", query: "namespace=@namespace"},
 		{use: "node create", method: post, path: nodes, short: "Create a management Node (--file)", query: "namespace!", takesBody: true},
-		{use: "node replace <name>", method: put, path: nodes + "/{name}", short: "Replace a management Node (--file)", query: "namespace=@namespace", takesBody: true},
-		{use: "node patch <name...>", method: patch, path: nodes + "/{name}", short: "Patch a management Node (--data)", query: "namespace=@namespace", takesBody: true},
+		{use: "node replace <name>", method: put, path: nodes + "/{name}", short: "Replace a management Node (--file)", query: "namespace=@namespace", takesBody: true, danger: patched},
+		{use: "node patch <name...>", method: patch, path: nodes + "/{name}", short: "Patch a management Node (--data)", query: "namespace=@namespace", takesBody: true, danger: patched},
 		{use: "node cordon <name...>", method: patch, path: nodes + "/{name}", short: "Stop new work on a Node", query: "namespace=@namespace", body: `{"spec":{"unschedulable":true}}`},
 		{use: "node uncordon <name...>", method: post, path: nodes + "/{name}/uncordon", short: "Let work on a Node again; a drain ends too", query: "namespace=@namespace"},
 		{use: "node drain <name...>", method: post, path: nodes + "/{name}/drain", short: "Stop a Node's work", query: "namespace=@namespace", danger: "The Jobs on it stop and stay stopped until they are started."},
@@ -262,7 +265,7 @@ func operations() []operation {
 		{use: "user me", method: get, path: "/api/iam/me", short: "Who the session is"},
 		{use: "user list", method: get, path: "/api/iam/users", short: "List console users", columns: "ID=id USERNAME=username DISPLAY=displayName ROLE=role DISABLED=disabled LASTLOGIN=lastLoginAt"},
 		{use: "user create", method: post, path: "/api/iam/users", short: "Create a console user", fields: "username! displayName! role! disabled:bool", secrets: "password"},
-		{use: "user update <id...>", method: put, path: "/api/iam/users/{id}", short: "Change a user's display name and role", fields: "displayName! role! disabled:bool"},
+		{use: "user update <id...>", method: put, path: "/api/iam/users/{id}", short: "Change a user's display name and role", fields: "displayName! role! disabled:bool", danger: "Its role is what it may do from then on; a disabled user's sessions end."},
 		{use: "user delete <id...>", method: remove, path: "/api/iam/users/{id}", short: "Delete a user", danger: "The user and its sessions go."},
 		{use: "user reset-password <id...>", method: post, path: "/api/iam/users/{id}/reset-password", short: "Set a user's password", secrets: "newPassword", danger: "The user's sessions end."},
 		{use: "user password", method: post, path: "/api/iam/password", short: "Change one's own password; sign in again after it", secrets: "currentPassword newPassword"},
@@ -297,7 +300,7 @@ func operations() []operation {
 		}
 		ops = append(ops, operation{use: resource.group + " get <name>", method: get, path: one, short: "Read a " + resource.group, query: query},
 			operation{use: resource.group + " replace <name>", method: put, path: one, short: "Replace a " + resource.group + " (--file, of get -o json)", query: query, takesBody: true, danger: "The stored " + resource.group + " becomes the file's."},
-			operation{use: resource.group + " patch <name...>", method: patch, path: one, short: "Patch a " + resource.group + " (--data, a merge patch)", query: query, takesBody: true},
+			operation{use: resource.group + " patch <name...>", method: patch, path: one, short: "Patch a " + resource.group + " (--data, a merge patch)", query: query, takesBody: true, danger: patched},
 			operation{use: resource.group + " delete <name...>", method: remove, path: one, short: "Delete a " + resource.group, query: query, danger: resource.danger})
 		if resource.group != "domain" {
 			create := operation{use: resource.group + " create", method: post, path: path, short: "Create a " + resource.group + " (--file)", query: query, takesBody: true}

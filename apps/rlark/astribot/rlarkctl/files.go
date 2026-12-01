@@ -27,10 +27,12 @@ func (o *options) storageUpload() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var failed error
 			for _, name := range args[1:] {
 				file, err := os.Open(name)
 				if err != nil {
-					return err
+					failed = errors.Join(failed, err)
+					continue
 				}
 				key := prefix + filepath.Base(name)
 				// The file is written into the request as it is sent.
@@ -47,12 +49,13 @@ func (o *options) storageUpload() *cobra.Command {
 				_ = body.Close()
 				_ = file.Close()
 				if err != nil {
-					return fmt.Errorf("%s: %w", name, err)
+					failed = errors.Join(failed, fmt.Errorf("%s: %w", name, err))
+					continue
 				}
 				_ = response.Body.Close()
 				fmt.Fprintln(cmd.OutOrStdout(), "uploaded", key)
 			}
-			return nil
+			return failed
 		},
 	}
 	cmd.Flags().StringVar(&prefix, "prefix", "", "What goes before the files' names, such as models/")
@@ -76,7 +79,7 @@ func (o *options) storageDownload() *cobra.Command {
 			if len(args) == 3 {
 				out = args[2]
 			}
-			return writeOut(cmd, out, func() (io.ReadCloser, error) {
+			return writeOut(cmd, out, false, func() (io.ReadCloser, error) {
 				request, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, text(answer, "url"), nil)
 				var response *http.Response
 				if err == nil {
@@ -117,23 +120,34 @@ func (o *options) sshKeyDelete() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			answer, err := c.list(cmd.Context(), "/api/v1/ssh-user-keys", nil)
+			find := func() (any, error) {
+				answer, err := c.list(cmd.Context(), "/api/v1/ssh-user-keys", nil)
+				if err != nil {
+					return nil, err
+				}
+				rows, _ := items(answer)
+				rows, _ = selected(rows, []string{"user=" + args[0]})
+				i := slices.IndexFunc(rows, func(row any) bool {
+					stored := strings.Fields(text(row, "public_key"))
+					return len(stored) > 1 && stored[0] == words[0] && stored[1] == words[1]
+				})
+				if i < 0 {
+					return nil, fmt.Errorf("%s has no such key", args[0])
+				}
+				return rows[i], nil
+			}
+			found, err := find()
 			if err != nil {
 				return err
 			}
-			rows, _ := items(answer)
-			rows, _ = selected(rows, []string{"user=" + args[0]})
-			i := slices.IndexFunc(rows, func(row any) bool {
-				stored := strings.Fields(text(row, "public_key"))
-				return len(stored) > 1 && stored[0] == words[0] && stored[1] == words[1]
-			})
-			if i < 0 {
-				return fmt.Errorf("%s has no such key", args[0])
-			}
-			if err := o.confirm(cmd, "Delete "+args[0]+"'s key "+text(rows[i], "public_key")); err != nil {
+			if err := o.confirm(cmd, "Delete "+args[0]+"'s key "+text(found, "public_key")); err != nil {
 				return err
 			}
-			_, err = c.call(cmd.Context(), http.MethodDelete, withQuery("/api/v1/ssh-user-keys/"+text(rows[i], "index"), url.Values{"user": {args[0]}}), nil)
+			// Another key may have gone while the question waited.
+			if found, err = find(); err != nil {
+				return err
+			}
+			_, err = c.call(cmd.Context(), http.MethodDelete, withQuery("/api/v1/ssh-user-keys/"+text(found, "index"), url.Values{"user": {args[0]}}), nil)
 			return err
 		},
 	}

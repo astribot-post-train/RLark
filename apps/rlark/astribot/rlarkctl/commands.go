@@ -202,12 +202,20 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	if len(args) > 0 {
 		return nil, errors.New("names or --select, not both")
 	}
-	rows, err := o.rows(ctx, c, list, query)
+	rows, listed, err := o.rows(ctx, c, list, query)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
 		return nil, errors.New("--select selects nothing")
+	}
+	// A mistyped path is in no row: != would act on all of them. A column of the list may be empty in all.
+	for _, s := range o.selects {
+		path := s[:strings.IndexAny(s, "=!~")]
+		known := slices.ContainsFunc(strings.Fields(list.columns), func(column string) bool { return strings.HasSuffix(column, "="+path) })
+		if !known && !slices.ContainsFunc(listed, func(row any) bool { return lookup(row, path) != nil }) {
+			return nil, fmt.Errorf("--select %q: nothing listed has %s", s, path)
+		}
 	}
 	columns := strings.Fields(list.columns)
 	_, name, _ := strings.Cut(columns[0], "=")
@@ -227,17 +235,18 @@ func shown(targets []picked) string {
 	return lines
 }
 
-func (o *options) rows(ctx context.Context, c *client, list operation, query url.Values) ([]any, error) {
+// rows are those --select selects, and all of the list.
+func (o *options) rows(ctx context.Context, c *client, list operation, query url.Values) (kept, listed []any, err error) {
 	answer, err := c.list(ctx, list.path, query)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	rows, _ := items(answer)
-	selects := o.selects
+	listed, _ = items(answer)
 	if list.only != "" {
-		selects = append([]string{list.only}, selects...)
+		listed, _ = selected(listed, []string{list.only})
 	}
-	return selected(rows, selects)
+	kept, err = selected(listed, o.selects)
+	return kept, listed, err
 }
 
 func (o *options) selectFlag(cmd *cobra.Command) {
@@ -370,7 +379,7 @@ func (o *options) command(op, list operation) *cobra.Command {
 			}
 		}
 		in := invocation{operation: op, cmd: cmd, c: c, query: query, values: values, body: body, out: out, follow: follow, timeout: timeout}
-		targets := []picked{{shown: strings.Join(args, " ")}}
+		targets := []picked{{}}
 		if many {
 			// The list is asked for with what the two have in common, such as the cluster.
 			listed := url.Values{}
@@ -387,7 +396,11 @@ func (o *options) command(op, list operation) *cobra.Command {
 		if op.danger != "" {
 			what := op.short
 			for _, target := range targets {
-				what += "\n  " + strings.Join(append(words[:2:2], append(slices.Clone(args), target.shown)...), " ")
+				line := append(words[:2:2], args...)
+				if many {
+					line = append(line, target.shown)
+				}
+				what += "\n  " + strings.Join(line, " ")
 			}
 			if err := o.confirm(cmd, what+"\n"+op.danger); err != nil {
 				return err
@@ -476,7 +489,7 @@ func (o *options) request(in invocation, arguments map[string]string, namespace 
 		sent = body
 	}
 	if op.raw {
-		return writeOut(cmd, in.out, func() (io.ReadCloser, error) {
+		return writeOut(cmd, in.out, false, func() (io.ReadCloser, error) {
 			response, err := c.send(ctx, op.method, withQuery(address, parameters), "", nil)
 			if err != nil {
 				return nil, err
@@ -485,7 +498,7 @@ func (o *options) request(in invocation, arguments map[string]string, namespace 
 		})
 	}
 	if op.sealed {
-		return writeOut(cmd, in.out, func() (io.ReadCloser, error) {
+		return writeOut(cmd, in.out, true, func() (io.ReadCloser, error) {
 			answer, err := c.call(ctx, op.method, withQuery(address, parameters), sent)
 			if err != nil {
 				return nil, err
@@ -512,7 +525,7 @@ func (o *options) request(in invocation, arguments map[string]string, namespace 
 
 func (o *options) printList(cmd *cobra.Command, c *client, op operation, address string, query url.Values) error {
 	op.path = address
-	rows, err := o.rows(cmd.Context(), c, op, query)
+	rows, _, err := o.rows(cmd.Context(), c, op, query)
 	if err != nil {
 		return err
 	}
@@ -681,9 +694,16 @@ func askSecret(cmd *cobra.Command, name, instead string) (string, error) {
 	return string(typed), err
 }
 
-// writeOut writes what get gets to a new file only its owner reads, or with - or nothing to the output. The file is
-// made before the request: what cannot be kept is not asked for, as an answer may hold what is given once.
-func writeOut(cmd *cobra.Command, out string, get func() (io.ReadCloser, error)) error {
+// answerRoom is more than any answer with a secret takes.
+const answerRoom = 64 << 10
+
+// writeOut writes what get gets to a new file only its owner reads, or with - or no --out to the output. The file is
+// made before the request, and with once, of an answer that is not given again, so is the room for it: what cannot be
+// kept is not asked for.
+func writeOut(cmd *cobra.Command, out string, once bool, get func() (io.ReadCloser, error)) error {
+	if out == "" && cmd.Flags().Changed("out") {
+		return errors.New("--out names no file (-: the terminal)")
+	}
 	if out == "" || out == "-" {
 		from, err := get()
 		if err != nil {
@@ -697,11 +717,22 @@ func writeOut(cmd *cobra.Command, out string, get func() (io.ReadCloser, error))
 	if err != nil {
 		return err
 	}
-	from, err := get()
+	var from io.ReadCloser
+	if once {
+		_, err = file.Write(make([]byte, answerRoom))
+		_, atStart := file.Seek(0, io.SeekStart)
+		err = errors.Join(err, file.Sync(), atStart)
+	}
+	if err == nil {
+		from, err = get()
+	}
 	if err != nil {
 		return errors.Join(err, file.Close(), os.Remove(out))
 	}
 	defer from.Close()
-	_, err = io.Copy(file, from)
+	written, err := io.Copy(file, from)
+	if once {
+		err = errors.Join(err, file.Truncate(written))
+	}
 	return errors.Join(err, file.Close())
 }

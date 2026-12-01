@@ -69,7 +69,7 @@ about first. A robot's movement is refused.`,
 					return err
 				}
 			}
-			return writeOut(cmd, out, func() (io.ReadCloser, error) {
+			return writeOut(cmd, out, method != "GET", func() (io.ReadCloser, error) {
 				response, err := c.send(cmd.Context(), method, withQuery(address, parameters), contentType, body)
 				if err != nil {
 					return nil, err

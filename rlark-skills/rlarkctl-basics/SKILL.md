@@ -49,7 +49,7 @@ rlarkctl job stop --select metadata.name~smoke --select status.phase=Running   #
 rlarkctl robot list -o json
 ```
 
-- 列表默认是表格，`-o json|yaml` 是全部字段；`--select <路径>=值`、`!=`、`~部分`，可重复，全部成立才选中。标签这样写：`metadata.labels[rlark.io/power-state]=ready`。
+- 列表默认是表格，`-o json|yaml` 是全部字段；`--select <路径>=值`、`!=`、`~部分`，可重复，全部成立才选中。路径和值两边不留空格，`~` 后不能空；动作命令还拒绝没有一行有的路径。标签这样写：`metadata.labels[rlark.io/power-state]=ready`。
 - 名字后面带 `<name...>` 的命令可以一次给多个，或用 `--select` 从本组 list 里选。
 - 列表自动翻完所有页；给了 `--limit` 就只取那一页。
 - 节点命令自己按名字找命名空间和集群；重名时给 `--namespace` 或 `--cluster-id`（命令有哪个给哪个）；`--select` 选中的行自带命名空间，`node list`、`robot list` 没有标签选择器，用 `--select`。
@@ -62,7 +62,7 @@ rlarkctl robot list -o json
 
 ## 安全规则
 
-- 会停、会删、会断电的命令先说要做什么，在终端等 `yes`；没有终端时要 `--yes`。**`--yes` 只在用户已经明确要这个动作、对象也核对过时用**：先跑同样 `--select` 的 list。
+- 会停、会删、会断电的命令（以及什么都能写的 `patch`、`replace`、`user update`）先说要做什么，在终端等 `yes`；没有终端时要 `--yes`。**`--yes` 只在用户已经明确要这个动作、对象也核对过时用**：先跑同样 `--select` 的 list。
 - **不发运动指令**：按住回位没有命令，`api` 发 `robot-pose` 的 hold 也会被拒绝——它要人看着机器人、按着按钮。`robot stop-move` 只停。
 - 下电一律先停驱动（手臂慢慢落下）、等 5 秒、再断电；`robot power off` 由机器人的电源服务按这个顺序做。
 - 接管会结束正在开着的官方遥操作。

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -317,12 +318,147 @@ func TestOneTimeAnswersAreNotAskedForWithoutTheirFile(t *testing.T) {
 
 func TestSelectRefusesWhatItDoesNotUnderstand(t *testing.T) {
 	f := console(t, map[string]any{"GET " + crds + "jobs": `{"items":[{"metadata":{"name":"a"},"status":{"phase":"Running"}},{"metadata":{"name":"b"},"status":{"phase":"Failed"}}]}`})
-	for _, malformed := range []string{"status.phase!Running", "status.phase!", "status.phase", "=Running"} {
+	for _, malformed := range []string{"status.phase!Running", "status.phase!", "status.phase", "=Running", "metadata.name~", "status.phase != Failed", "status.phase!= Failed", " status.phase=Running"} {
 		if _, err := run("job", "delete", "--select", malformed, "--yes"); err == nil || !strings.Contains(err.Error(), "is not <path>=<value>") {
 			t.Fatal(malformed, err)
 		}
 	}
 	want(t, f.sent(), []string{})
+}
+
+func TestAnOutThatIsEmptyPrintsNothing(t *testing.T) {
+	f := console(t, map[string]any{"POST /api/v1/service-accounts/fleet/token": `{"token":"rlsa.secret"}`})
+	for _, args := range [][]string{{"serviceaccount", "rotate", "fleet"}, {"api", "POST", "/api/v1/service-accounts/fleet/token"}} {
+		if printed, err := run(append(args, "--yes", "--out", "")...); err == nil || printed != "" {
+			t.Fatal(args, printed, err)
+		}
+	}
+	want(t, f.sent(), []string{})
+}
+
+func TestOneTimeAnswersAreNotAskedForWithoutRoom(t *testing.T) {
+	f := console(t, map[string]any{"POST /api/v1/service-accounts/fleet/token": `{"token":"rlsa.secret"}`})
+	out := filepath.Join(t.TempDir(), "token")
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 0, Max: limit.Max}); err != nil {
+		t.Fatal(err)
+	}
+	var errs []error
+	for _, args := range [][]string{{"serviceaccount", "rotate", "fleet"}, {"api", "POST", "/api/v1/service-accounts/fleet/token"}} {
+		_, err := run(append(args, "--yes", "--out", out)...)
+		errs = append(errs, err)
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	if errs[0] == nil || errs[1] == nil {
+		t.Fatal(errs)
+	}
+	want(t, f.sent(), []string{})
+	// With room again the same command does it, and the room reserved is not part of the answer.
+	if _, err := run("serviceaccount", "rotate", "fleet", "--yes", "--out", out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(out)
+	want(t, string(data), "{\n  \"token\": \"rlsa.secret\"\n}\n")
+}
+
+func TestSelectActsOnNothingByAPathNoRowHas(t *testing.T) {
+	f := console(t, map[string]any{
+		"GET " + crds + "jobs":      `{"items":[{"metadata":{"name":"a"},"status":{"phase":"Running"}},{"metadata":{"name":"b"},"status":{"phase":"Failed"}}]}`,
+		"DELETE " + crds + "jobs/a": `{}`, "DELETE " + crds + "jobs/b": `{}`,
+	})
+	for _, typo := range []string{"stauts.phase!=Running", "stauts.phase="} {
+		if _, err := run("job", "delete", "--select", typo, "--yes"); err == nil || !strings.Contains(err.Error(), "stauts.phase") {
+			t.Fatal(typo, err)
+		}
+	}
+	want(t, f.sent(), []string{})
+	// A column of the list may be empty in every row.
+	if _, err := run("job", "delete", "--select", "spec.suspended!=true", "--select", "status.phase=Failed", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	want(t, f.sent(), []string{"DELETE " + crds + "jobs/b"})
+}
+
+func TestWhatIsAskedAboutIsTheCommand(t *testing.T) {
+	console(t, map[string]any{})
+	for _, command := range []string{"cluster delete c1", "addon remove c1 x", "secret update hf -d {}"} {
+		asked := strings.Split(question(t, strings.Fields(command)...), "\n")
+		command, _, _ = strings.Cut(command, " -d")
+		want(t, asked[1], "  "+command)
+	}
+}
+
+func TestPatchesAskAsTheCommandsTheyCanDo(t *testing.T) {
+	f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster})
+	question(t, "job", "patch", "j", "-d", `{"spec":{"suspended":true}}`)
+	question(t, "workflow", "patch", "w", "-d", `{"spec":{"suspended":true}}`)
+	question(t, "task", "patch", "t", "--namespace", "agent-a", "-d", `{}`)
+	question(t, "pod", "patch", "p", "--namespace", "agent-a", "-d", `{}`)
+	question(t, "node", "patch", "s1u-1", "-d", `{"metadata":{"labels":{"rlark.io/restart-request":"r1"}}}`)
+	question(t, "node", "replace", "s1u-1", "-d", `{"metadata":{"labels":{"rlark.io/restart-request":"r1"}}}`)
+	question(t, "user", "update", "u1", "--display-name", "x", "--role", "user", "--disabled=true")
+	want(t, f.sent(), []string{})
+}
+
+func TestDiscoveryIsTakenAwayByOffOnly(t *testing.T) {
+	f := console(t, map[string]any{"GET " + siteNetwork: `{"resourceVersion":"5"}`, "PUT " + siteNetwork + "/sites/s1/discovery": `{}`})
+	for _, empty := range [][]string{{"-d", ""}, {"-f", ""}, {"--off=false"}} {
+		if _, err := run(append([]string{"network", "discovery", "s1", "--yes"}, empty...)...); err == nil {
+			t.Fatal(empty)
+		}
+	}
+	want(t, f.sent(), []string{})
+}
+
+func TestSSHKeyIsFoundAgainAfterTheYes(t *testing.T) {
+	f := console(t, map[string]any{
+		"GET /api/v1/ssh-user-keys": in(
+			`[{"index":0,"user":"alex","public_key":"ssh-ed25519 AAAA"},{"index":1,"user":"alex","public_key":"ssh-ed25519 BBBB"},{"index":2,"user":"alex","public_key":"ssh-ed25519 CCCC"}]`,
+			`[{"index":0,"user":"alex","public_key":"ssh-ed25519 BBBB"},{"index":1,"user":"alex","public_key":"ssh-ed25519 CCCC"}]`),
+		"DELETE /api/v1/ssh-user-keys/0": `{}`, "DELETE /api/v1/ssh-user-keys/1": `{}`,
+	})
+	if _, err := run("sshkey", "delete", "alex", "ssh-ed25519 BBBB", "-y"); err != nil {
+		t.Fatal(err)
+	}
+	want(t, f.sent(), []string{"DELETE /api/v1/ssh-user-keys/0?user=alex"})
+}
+
+func TestAFailureDoesNotKeepTheOthersFromBeingDone(t *testing.T) {
+	uploads := 0
+	f := console(t, map[string]any{
+		"PATCH " + crds + "jobs/b":      `{}`,
+		"GET " + crds + "jobs/b":        `{"status":{"phase":"Stopped"}}`,
+		"POST " + crds + "jobs/b/start": `{}`,
+		"POST /api/v1/storage/storageclass/s/upload": func(w http.ResponseWriter, _ *http.Request) {
+			if uploads++; uploads == 1 {
+				w.WriteHeader(http.StatusForbidden)
+			}
+		},
+	})
+	out, err := run("job", "clean-start", "a", "b", "c", "--yes")
+	if err == nil || !strings.Contains(out, "started b") || !strings.Contains(err.Error(), "a: HTTP 404") || !strings.Contains(err.Error(), "c: HTTP 404") {
+		t.Fatal(out, err)
+	}
+	f.asked = nil
+	if _, err := run("job", "wait", "a", "b", "--until", "Stopped", "--timeout", "20ms"); err == nil || !strings.Contains(err.Error(), "a: ") || !slices.Contains(f.asked, "GET "+crds+"jobs/b") {
+		t.Fatal(f.asked, err)
+	}
+	dir := t.TempDir()
+	one, two := filepath.Join(dir, "one"), filepath.Join(dir, "two")
+	for _, name := range []string{one, two} {
+		if err := os.WriteFile(name, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err = run("storage", "upload", "s", one, filepath.Join(dir, "absent"), two)
+	if err == nil || !strings.Contains(err.Error(), one) || !strings.Contains(err.Error(), "absent") || !strings.Contains(out, "uploaded two") {
+		t.Fatal(out, err)
+	}
 }
 
 func TestApiAsksBeforeWhatIsNotAGet(t *testing.T) {
