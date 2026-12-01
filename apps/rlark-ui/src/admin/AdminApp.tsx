@@ -22,6 +22,7 @@ import { AddonsPage } from "./Addons";
 import { UpgradeJobsPage } from "./UpgradeJobs";
 import { AdminPage } from "./AdminPage";
 import { AdminDashboard } from "./AdminDashboard";
+import { NetworkObservabilityPage } from "./NetworkObservabilityPage";
 import { Header, Logo, PlatformFooter } from "../components/shared";
 import { useBackendMode, usePersistentState } from "../hooks";
 import { SSHKeysPage } from "../pages/SSHKeys";
@@ -31,8 +32,10 @@ import { SystemConfigPage } from "../pages/SystemConfig";
 import { JobsPage } from "../pages/Jobs";
 import { parseAdminRoute } from "../utils/route";
 import {
+  ApiError,
   clearAuthSession,
   hasAuthSession,
+  networkObservabilityApi,
   storeAuthSession,
   UNAUTHORIZED_EVENT,
   type AuthRole,
@@ -240,8 +243,25 @@ export function AdminApp({ portalRole }: { portalRole?: AuthRole } = {}) {
   const initialRoute = parseAdminRoute();
   const [adminPage, setAdminPage] = useState(initialRoute.page);
   const [adminSub, setAdminSub] = useState(initialRoute.sub);
+  const [networkObsDisabled, setNetworkObsDisabled] = useState(false);
   const c = copy[lang];
   const zh = lang === "zh";
+
+  const visibleAdminNavItems = useMemo(
+    () =>
+      adminNavItems.map((item) =>
+        item.children
+          ? {
+              ...item,
+              children: item.children.filter(
+                (child) =>
+                  !(networkObsDisabled && child.id === "network-observability"),
+              ),
+            }
+          : item,
+      ),
+    [networkObsDisabled],
+  );
 
   const adminPageTitle = useMemo(() => {
     const item = adminNavItems
@@ -275,6 +295,22 @@ export function AdminApp({ portalRole }: { portalRole?: AuthRole } = {}) {
   useEffect(() => {
     if (portal && !loggedIn) void returnToPortal(addressPath(window.location));
   }, [portal, loggedIn]);
+  useEffect(() => {
+    if (!loggedIn) return;
+    const controller = new AbortController();
+    networkObservabilityApi
+      .getOverview({}, { signal: controller.signal })
+      .then(() => {
+        if (!controller.signal.aborted) setNetworkObsDisabled(false);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 404) {
+          setNetworkObsDisabled(true);
+        }
+      });
+    return () => controller.abort();
+  }, [loggedIn]);
   if (!loggedIn) {
     if (portal) {
       return (
@@ -320,7 +356,7 @@ export function AdminApp({ portalRole }: { portalRole?: AuthRole } = {}) {
         <Logo lang={lang} />
         <nav>
           <span className="nav-label">{zh ? "管理后台" : "Admin"}</span>
-          {adminNavItems.map((item) => {
+          {visibleAdminNavItems.map((item) => {
             const Icon = item.icon;
             const itemLabel = zh ? item.zh : item.en;
             const isParent = item.children && item.children.length > 0;
@@ -433,6 +469,12 @@ export function AdminApp({ portalRole }: { portalRole?: AuthRole } = {}) {
             copy={c}
             selectedNode={adminSub}
             onNavigate={(sub?: string) => navigate("clusters-nodes", sub)}
+          />
+        )}
+        {adminPage === "network-observability" && (
+          <NetworkObservabilityPage
+            lang={lang}
+            onDisabled={() => setNetworkObsDisabled(true)}
           />
         )}
         {adminPage === "clusters-list" && (
