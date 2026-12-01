@@ -4,7 +4,11 @@
 # be, so that nothing is lowered or raised. While the vendor's teleoperation runs, or what the robot is cannot be read,
 # it changes nothing and prints busy=<why>. The machine's network as the vendor left it is kept for release.sh.
 set -eu
-if pgrep -f '[v]r_control_main[.]py' >/dev/null; then echo "busy=厂商遥操作在跑，先退出遥操作"; exit 0; fi
+# The program holds the robot's SDK while it is open, whether or not somebody wears the headset.
+if pid=$(pgrep -o -f '[v]r_control_main[.]py'); then
+  echo "busy=官方遥操作程序还开着（进程 $pid，从 $(date -d "$(ps -o lstart= -p "$pid" 2>/dev/null)" '+%m-%d %H:%M' 2>/dev/null) 起），没人操作也算：先在厂商页面停止遥操作"
+  exit 0
+fi
 # The vendor's system monitor publishes every component's status codes: module 12 while the motors are on, 13 while the
 # driver runs.
 codes=$(timeout 8 bash -c 'source /opt/ros/noetic/setup.bash; export ROS_MASTER_URI=http://192.168.0.10:11311

@@ -59,7 +59,7 @@ func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
 		return []string{"Resume", "VerifyNode", "VerifyRLark", "Schedulable"}, true
 	}
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldRLark {
-		return []string{"Idle", "Preflight", "Uplink", "Push", "Install", "VerifyNode", "VerifyRLark", "VerifyAddons", "Schedulable"}, true
+		return []string{"Idle", "Preflight", "Uplink", "Push", "Install", "VerifyNode", "VerifyRLark", "Settle", "VerifyAddons", "Schedulable"}, true
 	}
 	stages, ok := nodeOperationStages[op.Spec.Action]
 	return stages, ok

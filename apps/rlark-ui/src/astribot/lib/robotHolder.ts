@@ -22,7 +22,8 @@ const takeover: Record<string, [string, string]> = {
   Push: ["安装节点组件", "Installing the node"],
   Install: ["等节点就绪", "Waiting for the node"],
   VerifyNode: ["等节点登记", "Waiting for its record"],
-  VerifyRLark: ["收尾", "Finishing"],
+  VerifyRLark: ["按节点规格重启 kubelet", "Restarting kubelet"],
+  Settle: ["等机器人插件就绪", "Waiting for the robot's Addon"],
   VerifyAddons: ["收尾", "Finishing"],
 };
 const giveBack: Record<string, [string, string]> = {

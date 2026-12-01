@@ -1159,7 +1159,7 @@ def handover(tmp_path, script, running=(), codes="11000000", before="", **enviro
     monitor publishes ``codes`` (None: it does not answer)."""
     commands = tmp_path / "bin"
     commands.mkdir(exist_ok=True)
-    for name, body in {"pgrep": 'for p in %s; do case "$2" in *$p*) exit 0;; esac; done; exit 1' % (" ".join(running) or "none-at-all"),
+    for name, body in {"pgrep": 'for p in %s; do case "$*" in *$p*) echo 18010; exit 0;; esac; done; exit 1' % (" ".join(running) or "none-at-all"),
                        "cset": "exit 0", "udevadm": "exit 0", "systemctl": 'echo "$@" >> %s/systemctl' % tmp_path,
                        "systemd-tmpfiles": "exit 0", "sleep": "exit 0",
                        "getent": "echo robot:x:1:1::%s/home:/bin/sh" % tmp_path,
@@ -1177,7 +1177,7 @@ def test_a_robot_is_taken_over_as_it_is_only_when_the_vendors_software_lets_go(t
     (tmp_path / "etc/NetworkManager/system-connections").mkdir(parents=True)
     wired = tmp_path / "etc/NetworkManager/system-connections/wired"
     wired.write_text("factory")
-    assert "遥操作在跑" in handover(tmp_path, "idle.sh", ["r_control_main"])
+    assert "官方遥操作程序还开着" in handover(tmp_path, "idle.sh", ["r_control_main"])
     # Wanted as it is, so that nothing lowers or raises it; what cannot be read is not guessed.
     assert "busy=读不到" in handover(tmp_path, "idle.sh", codes=None)
     for codes, power in (("11000000", "off"), ("", "off"), ("11000000,12000000", "powered"), ("12000000,13000000", "ready"), ("13000000", "ready")):

@@ -234,6 +234,8 @@ func (d *InstallerJoinDriver) Execute(ctx context.Context, op *stationv1alpha1.N
 		return d.idle(ctx, op, class, accounts, at)
 	case "Resume":
 		return d.resume(ctx, op, class, accounts, at)
+	case "Settle":
+		return d.settle(ctx, op, class, accounts, at)
 	case "Park":
 		return d.park(ctx, class, accounts, at)
 	case "Hold":

@@ -26,7 +26,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(addons, "s1u-robot", "bootstrap", "handover"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"idle.sh", "resume.sh", "release.sh", "release-entry.sh"} {
+	for _, name := range []string{"idle.sh", "settle.sh", "resume.sh", "release.sh", "release-entry.sh"} {
 		if err := os.WriteFile(filepath.Join(addons, "s1u-robot", "bootstrap", "handover", name), []byte("# "+name+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -91,6 +91,14 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	// Wanted as it is, so that nothing lowers or raises it.
 	if done, err := run("Idle"); !done || err != nil || holder() != RobotHeldRLark || !strings.HasPrefix(power(), "ready.") {
 		t.Fatalf("an idle robot: %v %v, held by %s, wanted %s", done, err, holder(), power())
+	}
+	said["# settle.sh"] = "wait=节点规格还没装上\n"
+	if done, err := run("Settle"); done || err != nil {
+		t.Fatalf("a profile that is not there yet: %v %v", done, err)
+	}
+	said["# settle.sh"] = "wait=\n"
+	if done, err := run("Settle"); !done || err != nil {
+		t.Fatalf("settled: %v %v", done, err)
 	}
 	// Somebody uses it: it stays RLark's, and nothing of its entry device is taken back.
 	said["# release.sh"] = "busy=机器人在用\n"

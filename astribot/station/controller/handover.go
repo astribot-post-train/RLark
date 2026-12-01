@@ -17,8 +17,8 @@ import (
 )
 
 // A robot passes between its vendor and RLark by what its model's Addon
-// publishes for it, beside the uplink setup of its class: idle.sh, resume.sh
-// and release.sh run on its computer, release-entry.sh on its entry device.
+// publishes for it, beside the uplink setup of its class: idle.sh, settle.sh,
+// resume.sh and release.sh run on its computer, release-entry.sh on its entry device.
 // Each is run as root and knows its model; RLark does not. Neither way
 // restarts the robot or touches its motors: a returned robot keeps its node's
 // components, stopped, and its node leaves the cluster; taken over again it
@@ -124,6 +124,17 @@ func (d *InstallerJoinDriver) resume(ctx context.Context, op *stationv1alpha1.No
 		return false, "", fmt.Errorf("%w: the robot no longer has its node's components (%s); take it over again and it is installed anew", ErrInstallerFailed, said["gone"])
 	}
 	return true, "", nil
+}
+
+// settle is done when the robot's kubelet runs with what its model's Addon made of the machine.
+func (d *InstallerJoinDriver) settle(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
+	node, sudo, _, err := dialNode(ctx, class, accounts, at)
+	if err != nil {
+		return false, "", err
+	}
+	defer node.Close()
+	said, err := d.runHandover(ctx, class, node, sudo, "settle.sh", "")
+	return err == nil && said["wait"] == "", op.Status.NodeUID, err
 }
 
 // park gives both of the robot's computers back to its vendor.

@@ -8,9 +8,9 @@ for mark in /run/rlark/in-use/*; do
 done
 if [ -e /run/rlark/s1u/claim ]; then echo "busy=有任务占用着机器人"; exit 0; fi
 systemctl disable --quiet --now kubelet 2>/dev/null || true
-tree=/sys/fs/cgroup/systemd
-[ -d $tree ] || tree=/sys/fs/cgroup
-containers() { find $tree -path '*kubepods.slice*' -name cgroup.procs -exec cat {} + 2>/dev/null | sort -u; }
+# In every hierarchy: a process can be out of one's tree of Pods and in another's.
+containers() { for tree in /sys/fs/cgroup/*/kubepods.slice; do find "$tree" -name cgroup.procs -exec cat {} + 2>/dev/null; done | sort -u; }
+named() { while read -r pid; do echo "$pid $(cat "/proc/$pid/comm" 2>/dev/null) $(awk '/^State/ {print $2}' "/proc/$pid/status" 2>/dev/null) $(grep -E 'cpuset|name=systemd' "/proc/$pid/cgroup" 2>/dev/null | cut -c1-90 | tr '\n' ' ')"; done | tr '\n' ';'; }
 # Two seconds to end by themselves (the power service stops a pose somebody holds), then by force.
 kill -TERM $(containers) 2>/dev/null || true
 n=0
@@ -19,11 +19,21 @@ while pids=$(containers) && [ -n "$pids" ] && [ $n -lt 50 ]; do
   n=$((n + 1))
   sleep 0.1
 done
-[ -z "$(containers)" ] || { echo "busy=有容器停不掉"; exit 0; }
+[ -z "$(containers)" ] || { echo "busy=有容器停不掉：$(containers | head -5 | named)"; exit 0; }
 systemctl disable --quiet --now containerd-fleet 2>/dev/null || true
-# The vendor's teleoperation shields all CPUs, which fails while a kubelet's cpusets hold any.
-find /sys/fs/cgroup -depth -type d -path '*/cpuset*/kubepods.slice*' -exec rmdir {} + 2>/dev/null || true
-if [ -d /sys/fs/cgroup/cpuset/kubepods.slice ]; then echo "busy=集群的 CPU 分组还在（kubepods.slice）"; exit 0; fi
+# The vendor's teleoperation shields all CPUs, which fails while a kubelet's cpusets hold any. A container's processes
+# leave its cpuset a moment after they ended.
+cpusets=/sys/fs/cgroup/cpuset/kubepods.slice
+n=0
+while [ -d $cpusets ] && [ $n -lt 50 ]; do
+  find $cpusets -depth -type d -exec rmdir {} \; 2>/dev/null || true
+  n=$((n + 1))
+  [ ! -d $cpusets ] || sleep 0.1
+done
+if [ -d $cpusets ]; then
+  echo "busy=集群的 CPU 分组还在（$(find $cpusets -type d | wc -l) 个）"
+  exit 0
+fi
 [ ! -x /usr/local/sbin/rlark-s1u-profile ] || /usr/local/sbin/rlark-s1u-profile park
 keep=/var/lib/rlark/handover/system-connections
 if [ -d $keep ]; then
