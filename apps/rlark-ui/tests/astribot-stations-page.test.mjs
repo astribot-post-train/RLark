@@ -79,8 +79,8 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   assert.match(card, /station-tile-strip/);
   assert.match(card, /station-camera-state/);
   // Camera frames stay clickable and enlarge; they never expand the tile.
-  assert.match(card, /onZoom\(big\.view, event\.currentTarget, fps\)/);
-  assert.match(card, /onZoom\(cell\.view, event\.currentTarget, fps\)/);
+  assert.match(card, /onZoom\(big\.view, event\.currentTarget\)/);
+  assert.match(card, /onZoom\(cell\.view, event\.currentTarget\)/);
   assert.match(card, /aria-haspopup="dialog"/);
   // The identity overlay carries the details entry, labelled in words rather than an icon alone; the id, the
   // expanded state and the control target are unchanged, so focus can still return to it.
@@ -237,11 +237,10 @@ test("Hub links show a collapsed summary below the station detail columns", () =
   assert.match(nodeLinks, /<details className="station-network-links">\s*<summary>[\s\S]+nodeLinkLine\(site, zh\)/);
 });
 
-test("the camera dialog streams at the selected rate and returns focus to its button", () => {
+test("the camera dialog streams at the page's rate and returns focus to its button", () => {
   assert.match(dialog, /showModal\(\)/);
   assert.match(dialog, /addEventListener\("close"/);
   assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps\)/);
-  assert.match(dialog, /FPS_OPTIONS = CAMERA_FPS_OPTIONS/);
   assert.match(dialog, /sameCameraFrame\(lastFrame, jpeg\)/);
   assert.match(dialog, /active\?\.abort\(\)/);
   assert.match(card, /setTimeout\(\(\) => void ask\(\), cameraMediaScheduler\.nextSnapshotDelayMs\(\)\)/);
@@ -283,15 +282,16 @@ test("the card top line carries the main camera name, frame age and fetch time",
   assert.match(cardsStyles, /@container stations-frame \(max-width: 720px\)/);
 });
 
-test("the card preview rate sits left of the online label and defaults to the lowest tier", () => {
-  assert.match(card, /CAMERA_FPS_OPTIONS\.map/);
-  assert.match(card, /<select value=\{previewFps\}/);
-  assert.match(card, /className="station-tile-fps"[\s\S]*?className=\{`station-tile-phase status/);
-  assert.match(card, /useState<CameraFps>\(DEFAULT_CAMERA_FPS\)/);
-  assert.match(dialog, /useState<CameraFps>\(initialFps \?\? 10\)/);
-  assert.match(page, /initialFps=\{zoom\.fps\}/);
-  assert.match(page, /onZoom: \(camera, trigger, fps\) => cardHandlers\.current\.openZoom\(item, camera, trigger, fps\)/);
-  assert.match(cardsStyles, /\.stations-page \.station-tile-fps select/);
+test("one rate and one live-stream maximum are set on the page, not on a picture", () => {
+  assert.match(page, /CAMERA_FPS_OPTIONS\.map/);
+  assert.match(page, /LIVE_STREAM_CHOICES\.map/);
+  assert.match(page, /usePersistentState<CameraFps>/);
+  assert.match(page, /usePersistentState<LiveStreamChoice>/);
+  assert.match(page, /cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
+  for (const picture of [card, dialog]) assert.doesNotMatch(picture, /<select/);
+  assert.match(page, /<CameraPreviewDialog [^>]*fps=\{fps\}/);
+  assert.match(page, /<CameraWallView[\s\S]*?fps=\{fps\}/);
+  assert.match(page, /liveEnabled=\{cardLive\}\s*fps=\{fps\}/);
 });
 
 test("changing the rate restarts the card's single stream at the new fps", () => {
@@ -299,7 +299,7 @@ test("changing the rate restarts the card's single stream at the new fps", () =>
   assert.match(card, /cameraStreamPath\(node, namespace, streamView, fps\)/);
   assert.match(card, /sameCameraFrame\(lastFrame, jpeg\)/);
   assert.match(card, /URL\.createObjectURL\(new Blob\(\[jpeg\], \{ type: "image\/jpeg" \}\)\)/);
-  // Fetch time is measured to the first complete JPEG, not merely to the response headers.
+  // Fetch time is measured to the first complete JPEG.
   assert.match(card, /firstFrameFetch \?\?= receivedAt - started/);
   // Only one subscription exists: the render for a new rate aborts the old one first.
   assert.match(card, /\[streaming, node, namespace, streamView, fps, zh\]/);
@@ -318,20 +318,18 @@ test("high-frequency camera numbers never re-render React", () => {
   assert.match(card, /Keep the last frame's record so the metrics line can turn stale/);
 });
 
-test("the card's rate selector shows the rate the browser actually received", () => {
-  // Distinct frames are counted after the identical-frame check, in windows of about one second.
-  assert.match(card, /sameCameraFrame\(lastFrame, jpeg\)\) continue;\s*lastFrame = jpeg;\s*distinct\+\+;/);
-  assert.match(card, /measuredAt = performance\.now\(\);\s*for await \(const \{ jpeg, capturedAtMs, ageSeconds \} of readCameraFrames\(response\)\)/);
+test("a card shows the rate the browser actually received, or that it is snapshots and why", () => {
+  // Distinct frames are counted after the identical-frame check, in windows of about one second from the first frame.
+  assert.match(card, /sameCameraFrame\(lastFrame, jpeg\)\) continue;\s*lastFrame = jpeg;[\s\S]*?if \(measuredAt\) distinct\+\+;\s*else measuredAt = receivedAt;/);
   assert.match(card, /showMeasuredFps\(distinct \* 1000 \/ \(now - measuredAt\)\)/);
-  // The reading sits beside the selector inside the same label, so a wrapping top line never splits them.
-  assert.match(card, /className="station-tile-fps"[\s\S]*?<select value=\{previewFps\}[\s\S]*?<small ref=\{measuredFps\} className="station-tile-measured-fps"/);
-  assert.match(cardsStyles, /\.stations-page \.station-tile-fps \.station-tile-measured-fps/);
-  // Until measured, while the stream is down, in a hidden tab and in still-frame fallback it reads —.
-  assert.match(card, /rate === null \? "—" : `\$\{zh \? "实测" : "Measured"\} \$\{rate\.toFixed\(1\)\} FPS`/);
+  assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
+  assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
+  assert.match(card, /rate === null \? \(zh \? "抽帧" : "Snapshots"\) : `\$\{zh \? "实测" : "Measured"\} \$\{rate\.toFixed\(1\)\} FPS`/);
+  assert.match(card, /label\.textContent = snapshots \? \(zh \? "抽帧" : "Snapshots"\) : ""/);
   assert.match(card, /const clear = \(\) => \{[\s\S]*?showMeasuredFps\(null\)/);
   assert.match(card, /const disconnect = \(\) => \{[\s\S]*?showMeasuredFps\(null\)/);
   assert.match(card, /connection = undefined;\s*distinct = 0;\s*measuredAt = 0;\s*showMeasuredFps\(null\)/);
-  // The dialog keeps its own measured rate, unchanged by the card's.
+  // The dialog keeps its own measured rate, apart from the card's.
   assert.match(dialog, /station-preview-actual-fps/);
 });
 
@@ -532,7 +530,7 @@ test("only virtual rows mount and live connections use shared view budgets and d
   assert.match(card, /useCameraClock\(node, namespace, streaming\)/);
   assert.match(wall, /size = columns \* columns/);
   assert.match(wall, /setMaxLiveStreams\(size\)/);
-  assert.match(wall, /setMaxLiveStreams\(3\)/);
+  assert.match(page, /if \(view !== "wall"\) cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
   assert.match(dialog, /cameraMediaScheduler\.acquire\(.*"dialog", setLiveGranted\)/);
 });
 

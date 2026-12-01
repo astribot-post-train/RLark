@@ -1,6 +1,6 @@
 import "../components/nodeNetwork.css";
 import { RobotHolderBar, RobotHolderSwitch, useHolderMachines } from "../components/RobotHolderSwitch";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Boxes, Check, ChevronDown, KeyRound, ListFilter, Server } from "lucide-react";
 import { ApiError } from "../../api";
@@ -8,7 +8,7 @@ import { clustersApi, nodesApi } from "../../backend";
 import { machinesApi, nodeAdmissionsApi, selfHealApi, siteNodesApi, stationsApi, type NodeOperation, type StationItem, type StationSummary } from "../api";
 import { stationDeletable, stationHasNodeUIDConflict, stationsOfPhase } from "../lib/nodeRemoval";
 import { PageToolbar, RefreshOverlay } from "../../components/shared";
-import { useAutoRefresh } from "../../hooks";
+import { useAutoRefresh, usePersistentState } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { confirmInPage, useConfirmHost } from "../components/ConfirmDialog";
@@ -25,7 +25,9 @@ import { assessRobotRejoin } from "../lib/robotRejoin";
 import { clearRejoinObservations, isRejoinTerminal, isRobotRejoinOperation, machinesForRejoin, newRejoinRequestID, pickRejoinOperation, publishRejoinObservation, readOperationPages, readRejoinTracks, rejoinBusy, rejoinCoarseKey, rejoinObservation, robotModelForRejoin, writeRejoinTrack, type RobotRejoinCardState, type RobotRejoinTrack } from "../lib/robotRejoinTask";
 import { isControlPlaneLabels } from "../../utils/nodeVisibility";
 import { admissionStateLabel, controlledRobot, isRobotNode, machineModel, robotPowerAfter, robotPowerDesired, type IssuedNodeAdmission, type NodeAdmission, type RobotPowerAction, type SiteNode } from "../lib/siteNodeDisplay";
-import { cameraCells, publishedCameras, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
+import { CAMERA_FPS_OPTIONS, DEFAULT_CAMERA_FPS, cameraCells, publishedCameras, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
+import { CAMERA_STREAMS_PER_VIEWER, LIVE_STREAM_CHOICES, liveStreamLimit, type LiveStreamChoice } from "../lib/cameraLiveSettings";
+import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { computeFleetSummary, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, selectFleetSummary, type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode } from "../lib/stationFleet";
 import { CameraWallView, FleetPagination } from "./CameraWallView";
@@ -113,6 +115,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [cardPage, setCardPage] = useState(1);
   const [cardPageSize, setCardPageSize] = useState(24);
   const [cardLive, setCardLive] = useState(true);
+  const [liveStreams, setLiveStreams] = usePersistentState<LiveStreamChoice>("rlark.stations.liveStreams", 3);
+  const [fps, setFps] = usePersistentState<CameraFps>("rlark.stations.cameraFps", DEFAULT_CAMERA_FPS);
   const [wallKeys, setWallKeys] = useState<Set<string>>(new Set());
   const [showAdmissions, setShowAdmissions] = useState(false);
   const [admissionsLoading, setAdmissionsLoading] = useState(false);
@@ -133,7 +137,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   // One station is open at a time; its detail spans the row below its card. Every station starts closed.
   const [openKey, setOpenKey] = useState("");
-  const [zoom, setZoom] = useState<{ item: StationItem; view: CameraView; cell?: CameraCell; trigger: HTMLElement; fps?: CameraFps }>();
+  const [zoom, setZoom] = useState<{ item: StationItem; view: CameraView; cell?: CameraCell; trigger: HTMLElement }>();
   const [now, setNow] = useState(() => Date.now());
   // The dialog keeps showing the last known record for its key even when a filter would hide the row.
   const detailItem = openKey ? items.find((item) => keyOf(item) === openKey) : undefined;
@@ -376,6 +380,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const cardPages = Math.max(1, Math.ceil(unfolded.length / cardPageSize));
   const currentCardPage = Math.min(cardPage, cardPages);
   const cardKeys = new Set(unfolded.slice((currentCardPage - 1) * cardPageSize, currentCardPage * cardPageSize).map(keyOf));
+  const liveLimit = liveStreamLimit(liveStreams, unfolded.filter((item) => cardKeys.has(keyOf(item)) && isRobotPlace(item)).length);
+  // The camera wall streams every cell of its grid and sets its own maximum.
+  useLayoutEffect(() => {
+    if (view !== "wall") cameraMediaScheduler.setMaxLiveStreams(liveLimit);
+  }, [view, liveLimit]);
   useEffect(() => setCardPage(1), [phase, search, model, zone, powerFilter, occupancy, alertOnly, sort, clusterID, summaryFilter]);
 
   const selectionKey = (item: StationItem) => `${keyOf(item)}/${item.spec.nodeUID}`;
@@ -420,9 +429,9 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     focusExpander(item);
   };
 
-  const openZoom = (item: StationItem, view: CameraView, trigger: HTMLElement, fps?: CameraFps) => {
+  const openZoom = (item: StationItem, view: CameraView, trigger: HTMLElement) => {
     const cells = cameraCells(publishedCameras(siteNodeOf(item)?.cameras ?? fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"]), zh, siteDataState !== "unavailable");
-    setZoom({ item, view, cell: cells.find((cell) => cell.view === view), trigger, fps });
+    setZoom({ item, view, cell: cells.find((cell) => cell.view === view), trigger });
   };
   const closeZoom = () => {
     const trigger = zoom?.trigger;
@@ -822,7 +831,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       run: () => void cardHandlers.current.recheck(item),
       onToggle: () => cardHandlers.current.toggleOpen(item),
       onChoose: (checked) => choose(item, checked),
-      onZoom: (camera, trigger, fps) => cardHandlers.current.openZoom(item, camera, trigger, fps),
+      onZoom: (camera, trigger) => cardHandlers.current.openZoom(item, camera, trigger),
     }]));
   }, [places, choose]);
   const card = (item: StationItem, variant: StationCardVariant) => {
@@ -863,6 +872,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       zh={zh}
       expanded={openKey === key}
       liveEnabled={cardLive}
+      fps={fps}
       chosen={chosen.has(selectionKey(item))}
       power={{ pending: power.pending, press: actions.press, request: power.requests[key] }}
       restart={machineModel(labels).toLowerCase() === "s1u" && !item.spec.retired ? {
@@ -957,16 +967,29 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
             {tab.label}<span>{count(tab.value)}</span>
           </button>)}
         </div>
-        {view === "cards" && <div className="stations-view-options">
-          <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
-            {[12, 24, 48].map((size) => <option key={size}>{size}</option>)}
-          </select></label>
-          <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
-            <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流（最多 3 路）" : "Live (up to 3)"}</button>
-            <button type="button" aria-pressed={!cardLive} onClick={() => setCardLive(false)}>{zh ? "省流抽帧" : "Snapshots"}</button>
-          </div>
-          <FleetPagination page={currentCardPage} pageCount={cardPages} zh={zh} onPage={setCardPage} />
-        </div>}
+        <div className="stations-view-options">
+          {view === "cards" && <>
+            <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
+              {[12, 24, 48].map((size) => <option key={size}>{size}</option>)}
+            </select></label>
+            <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
+              <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流" : "Live"}</button>
+              <button type="button" aria-pressed={!cardLive} onClick={() => setCardLive(false)}>{zh ? "省流抽帧" : "Snapshots"}</button>
+            </div>
+            <select value={liveStreams} aria-label={zh ? "最多几路实时流" : "Maximum live streams"}
+              title={zh ? `最多同时几路实时流；“全部”是本页所有机器人，每人最多 ${CAMERA_STREAMS_PER_VIEWER} 路` : `How many robots stream at once; “All” is every robot on this page, at most ${CAMERA_STREAMS_PER_VIEWER} per viewer`}
+              onChange={(event) => setLiveStreams(LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value)!)}>
+              {LIVE_STREAM_CHOICES.map((choice) => <option key={choice} value={choice}>
+                {choice === "all" ? `${zh ? "全部" : "All"} (≤ ${CAMERA_STREAMS_PER_VIEWER})` : zh ? `${choice} 路` : `${choice} ${choice === 1 ? "stream" : "streams"}`}
+              </option>)}
+            </select>
+          </>}
+          {view !== "table" && <select value={fps} aria-label={zh ? "相机帧率" : "Camera frame rate"} title={zh ? "所有画面（卡片、监控墙、放大预览）的实时流帧率" : "Live frame rate of every picture: cards, camera wall and enlarged preview"}
+            onChange={(event) => setFps(Number(event.target.value) as CameraFps)}>
+            {CAMERA_FPS_OPTIONS.map((rate) => <option key={rate} value={rate}>{rate} FPS</option>)}
+          </select>}
+          {view === "cards" && <FleetPagination page={currentCardPage} pageCount={cardPages} zh={zh} onPage={setCardPage} />}
+        </div>
         <div className="stations-segments stations-view-switch" role="group" aria-label={zh ? "视图" : "View"}>
           {modes.map(([mode, label]) => <button key={mode} type="button" aria-pressed={view === mode} onClick={() => changeView(mode)}>{label}</button>)}
         </div>
@@ -1061,7 +1084,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       <section className={`stations-groups refreshable-region${refreshing ? " is-refreshing" : ""}`} aria-busy={refreshing} aria-label={zh ? "场站节点" : "Site nodes"}>
         {loading && items.length === 0 ? <div className="stations-state muted">{zh ? "正在加载…" : "Loading…"}</div>
           : view === "wall" ? <CameraWallView items={wallKeys.size ? fleet.filter((item) => isRobotItem(item) && wallKeys.has(selectionKey(item))) : visibleRobots}
-              metaByKey={metaByKey} zh={zh} selected={wallKeys.size > 0} onClear={() => setWallKeys(new Set())} onPreview={openZoom} />
+              metaByKey={metaByKey} zh={zh} fps={fps} selected={wallKeys.size > 0} onClear={() => setWallKeys(new Set())} onPreview={openZoom} />
           : visible.length === 0 ? <div className="stations-state muted">{zh ? "没有匹配的场站节点" : "No matching site nodes"}</div>
           : view === "table" ? <StationsTableView items={unfolded} metaByKey={metaByKey} nodesByKey={nodesByKey} chosen={new Set(visible.filter((item) => (isRobotItem(item) || isHolderItem(item)) && chosen.has(selectionKey(item))).map(keyOf))} holder={holderSwitch}
               now={now} zh={zh} restartBusy={(item) => Boolean(outstandingRestart(restartObservationOf(item)) ||
@@ -1102,7 +1125,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           : <AdmissionRecords admissions={recordAdmissions} clusters={clusters} loadError={admissionError} zh={zh} onJoin={onJoin} onChanged={() => load()} />)}
       </section>
       </div>
-      {zoom && <CameraPreviewDialog node={zoom.item.metadata.name} namespace={zoom.item.metadata.namespace} view={zoom.view} cell={zoom.cell} zh={zh} initialFps={zoom.fps} onDismiss={closeZoom} />}
+      {zoom && <CameraPreviewDialog node={zoom.item.metadata.name} namespace={zoom.item.metadata.namespace} view={zoom.view} cell={zoom.cell} zh={zh} fps={fps} onDismiss={closeZoom} />}
       {detailItem && <StationDetailDialog labelledBy={`${detailsID}-title`} onClose={() => closePanel(detailItem)}>
         {panel(detailItem)}
       </StationDetailDialog>}

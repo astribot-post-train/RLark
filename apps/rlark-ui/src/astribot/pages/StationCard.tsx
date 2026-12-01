@@ -11,15 +11,14 @@ import type { RobotPowerRequest } from "../components/useRobotPower";
 import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import { useCameraClock } from "../components/useCameraClock";
 import {
-  CAMERA_FPS_OPTIONS, DEFAULT_CAMERA_FPS, cameraCells, cameraFramePath, cameraStreamPath, formatCameraMilliseconds,
-  isCameraFps, publishedCameras, readCameraAge,
+  cameraCells, cameraFramePath, cameraStreamPath, formatCameraMilliseconds, publishedCameras, readCameraAge,
   type CameraCell, type CameraFps, type CameraView,
 } from "../lib/cameras";
 import {
   cameraTransportPlan, phaseAfterWhepFailure, startScheduledStationWhepPreview, stationWhepEnabled, whepRetryBlocked,
   type WhepUiPhase,
 } from "../lib/cameraWhep";
-import { readCameraFrames, sameCameraFrame } from "../lib/cameraStream";
+import { cameraFrames, sameCameraFrame } from "../lib/cameraStream";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/robotRejoinTask";
 import { stationFacts } from "../lib/stationDrawer";
 import { shortUID, stationNetworkState, stationPhase, stationPhaseLabel, stationRecoveryHint, stationStatusClass } from "../lib/stationDisplay";
@@ -35,7 +34,7 @@ import {
 } from "../lib/siteNodeDisplay";
 import { NetworkBadge } from "./StationFields";
 
-// A robot's cameras as the tile's media surface: the main view streams at the card's preview rate, and the strip
+// A robot's cameras as the tile's media surface: the main view streams at the page's preview rate, and the strip
 // of smaller views refreshes a still frame every five seconds. A frame click enlarges that camera and never
 // expands the card. The card stops its stream while it is off screen, the tab is hidden, the robot is offline or
 // the detail/zoom dialog is open, which then owns the only stream.
@@ -59,7 +58,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
   placeholder?: string;
   fps: CameraFps;
   measuredFps: RefObject<HTMLSpanElement | null>;
-  onZoom: (view: CameraView, trigger: HTMLElement, fps: CameraFps) => void;
+  onZoom: (view: CameraView, trigger: HTMLElement) => void;
   overlayTop?: (metrics: RefObject<HTMLSpanElement | null>) => ReactNode;
 }) {
   const wall = useRef<HTMLDivElement>(null);
@@ -252,12 +251,17 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       ].filter(Boolean).join(" · ");
     };
     // The measured rate counts distinct JPEGs over about one second, so it follows what the browser really
-    // painted rather than the requested rate. A dash means nothing was measured: no stream yet, a broken stream,
-    // a hidden tab, or a still frame standing in for the stream.
+    // painted rather than the requested rate. While there is nothing to measure the label says what the picture is.
     let distinct = 0;
     let measuredAt = 0;
+    let refusal = "";
     const showMeasuredFps = (rate: number | null) => {
-      if (measuredFps.current) measuredFps.current.textContent = rate === null ? "—" : `${zh ? "实测" : "Measured"} ${rate.toFixed(1)} FPS`;
+      if (!measuredFps.current) return;
+      measuredFps.current.textContent = rate === null ? (zh ? "抽帧" : "Snapshots") : `${zh ? "实测" : "Measured"} ${rate.toFixed(1)} FPS`;
+      measuredFps.current.title = rate === null && refusal
+        ? (zh ? `实时流没有开起来：${refusal}；先显示抽帧，会自动重试` : `The live stream did not start: ${refusal}; a snapshot stands in and it retries by itself`)
+        : rate === null ? (zh ? "实时流还没有画面（正在连接，或被 Gateway 的路数上限、网络挡住），先显示抽帧，会自动重试" : "The live stream has no picture yet (connecting, or refused by the Gateway's stream limit or the network); a snapshot stands in and it retries by itself")
+        : (zh ? "约一秒内浏览器收到的不同画面" : "Different frames the browser received in about a second");
     };
     const clear = () => {
       live.current = undefined;
@@ -293,36 +297,36 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       let lastFrame: Uint8Array | undefined;
       let firstFrameFetch: number | undefined;
       const started = performance.now();
+      refusal = "";
       const resetWatchdog = () => {
         window.clearTimeout(watchdog);
         watchdog = window.setTimeout(() => controller.abort(), 8000);
       };
       resetWatchdog();
       try {
-        const response = await request(cameraStreamPath(node, namespace, streamView, fps), { signal: controller.signal });
-        if (connection !== controller) return;
-        distinct = 0;
-        measuredAt = performance.now();
-        for await (const { jpeg, capturedAtMs, ageSeconds } of readCameraFrames(response)) {
+        for await (const { jpeg, capturedAtMs, ageSeconds } of cameraFrames(cameraStreamPath(node, namespace, streamView, fps), controller.signal)) {
           if (connection !== controller || controller.signal.aborted) break;
           resetWatchdog();
           if (sameCameraFrame(lastFrame, jpeg)) continue;
           lastFrame = jpeg;
-          distinct++;
           const receivedAt = performance.now();
+          // The measuring window opens at the first frame, so connecting does not read as a low rate.
+          if (measuredAt) distinct++;
+          else measuredAt = receivedAt;
           const next = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
           if (image) image.src = next;
           if (previousUrl) URL.revokeObjectURL(previousUrl);
           previousUrl = url;
           url = next;
-          // Fetch time runs from the request to the first complete JPEG, not merely to the response headers.
+          // Fetch time runs from opening the stream to the first complete JPEG.
           firstFrameFetch ??= receivedAt - started;
           live.current = { capturedAtMs, ageSeconds, fetchMs: firstFrameFetch, receivedAt };
           if (!hasFrame) { hasFrame = true; setHasLiveFrame(true); }
           schedulePaint();
         }
-      } catch {
+      } catch (error) {
         // A disconnected stream is retried below while the card is on screen.
+        refusal = (error as Error).message;
       } finally {
         window.clearTimeout(watchdog);
         controller.abort();
@@ -413,9 +417,20 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       if (image) image.removeAttribute("src");
       clear();
     };
-    // The stream follows the card, the machine and the chosen rate; changing any of them aborts the old stream.
+    // The stream follows the card, the machine and the page's rate; changing any of them aborts the old stream.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streaming, node, namespace, streamView, fps, zh]);
+
+  // A card that does not stream says so, and why, where a streaming one shows its rate.
+  useEffect(() => {
+    const label = measuredFps.current;
+    if (streaming || !label) return;
+    const snapshots = online && streamView && !whepPlaying;
+    label.textContent = snapshots ? (zh ? "抽帧" : "Snapshots") : "";
+    label.title = !snapshots ? ""
+      : !liveEnabled ? (zh ? "页面选了省流抽帧，每几秒一帧" : "The page is set to snapshots: a frame every few seconds")
+        : (zh ? "实时流已到页面设置的最大路数，每几秒一帧；点画面右下角可让它开流" : "The page's live-stream maximum is in use: a frame every few seconds; click the picture's lower right corner to stream it");
+  }, [streaming, node, namespace, online, streamView, whepPlaying, liveEnabled, fps, zh, measuredFps]);
 
   const bigTitle = big ? [big.badge, big.note, big.advice].filter(Boolean).join(" · ") : undefined;
   const metricsFor = (cell: CameraCell) => {
@@ -433,7 +448,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
   return <div ref={wall} className="station-tile-media" role="group" aria-label={zh ? "相机" : "Cameras"}>
     <div className="station-tile-main">
       {big ? <button type="button" className={`station-camera is-big${big.present === false ? " is-missing" : ""}`}
-        onClick={(event) => onZoom(big.view, event.currentTarget, fps)} aria-haspopup="dialog"
+        onClick={(event) => onZoom(big.view, event.currentTarget)} aria-haspopup="dialog"
         aria-label={`${big.name} · ${big.badge}`} title={bigTitle}>
         <span className={`station-camera-frame is-${big.tone}`}>
           {big.present === false
@@ -458,7 +473,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     </div>
     {!monitor && small.length > 0 && <div className="station-tile-strip" role="group" aria-label={zh ? "其余相机" : "Other cameras"}>
       {small.map((cell) => <button key={cell.view} type="button" className={`station-camera${cell.present === false ? " is-missing" : ""}`}
-        onClick={(event) => onZoom(cell.view, event.currentTarget, fps)} aria-haspopup="dialog"
+        onClick={(event) => onZoom(cell.view, event.currentTarget)} aria-haspopup="dialog"
         aria-label={`${cell.name} · ${cell.badge}`} title={[cell.badge, metricsFor(cell), cell.note, cell.advice].filter(Boolean).join(" · ")}>
         <span className={`station-camera-frame is-${cell.tone}`}>{!placeholder && frames[cell.view] ? <img src={frames[cell.view]?.url} alt="" /> : cell.present === false ? <span aria-hidden="true">—</span> : <Camera size={16} aria-hidden="true" />}</span>
         <span className="station-camera-caption"><strong>{cell.name}</strong><span className={`station-camera-state is-${cell.tone}`}><i />{cell.badge}</span></span>
@@ -578,15 +593,16 @@ interface StationCardProps {
   rejoin: StationRejoinControl;
   variant: StationCardVariant;
   liveEnabled: boolean;
+  fps: CameraFps;
   onToggle: () => void;
   onChoose: (checked: boolean) => void;
   // The Machine of a robot that passes between its vendor and RLark.
   holderMachine?: Machine;
-  onZoom: (view: CameraView, trigger: HTMLElement, fps: CameraFps) => void;
+  onZoom: (view: CameraView, trigger: HTMLElement) => void;
 }
 
 export const StationCard = memo(function StationCard({
-  station, cluster, node, siteNode, admission, labels, powerNote, siteDataState, now, zh, expanded, chosen, power, restart, recheck, rejoin, variant, liveEnabled,
+  station, cluster, node, siteNode, admission, labels, powerNote, siteDataState, now, zh, expanded, chosen, power, restart, recheck, rejoin, variant, liveEnabled, fps,
   onToggle, onChoose, holderMachine, onZoom, cameraReport,
 }: StationCardProps) {
   const subscribeRejoin = useCallback((listener: () => void) => subscribeRejoinObservation(rejoin.liveKey, listener), [rejoin.liveKey]);
@@ -622,8 +638,6 @@ export const StationCard = memo(function StationCard({
   const nameID = `${detailsID}-card-name`;
   const expanderID = `station-expand-${station.metadata.namespace}-${station.metadata.name}`;
   const cameraList = robot ? cameraCells(publishedCameras(siteNode?.cameras ?? cameraReport), zh, siteDataState !== "unavailable") : [];
-  // The card's own preview rate; the lowest by default so a wall of robots does not stream at high rates.
-  const [previewFps, setPreviewFps] = useState<CameraFps>(DEFAULT_CAMERA_FPS);
   // The measured rate is painted straight into this node by the stream effect, like the frame-age line.
   const measuredFps = useRef<HTMLSpanElement>(null);
   const online = phase === "Bound" && !held;
@@ -683,13 +697,7 @@ export const StationCard = memo(function StationCard({
             <small>{machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code></small>
             <RobotHolderSwitch node={{ ...node, metadata: { ...node.metadata, namespace: station.metadata.namespace, labels } } as CRDNode} machine={holderMachine} zh={zh} />
           </div>
-          <label className="station-tile-fps" title={zh ? "该卡主相机预览帧率；右侧实测值由浏览器按约一秒内收到的不同画面统计，断流或未测得时显示「—」" : "Preview rate for this card's main camera; the measured rate counts different frames the browser received in about a second, and reads — until measured or while the stream is down"}>
-            <select value={previewFps} aria-label={zh ? "主相机预览帧率" : "Main camera preview frame rate"}
-              onChange={(event) => { const rate = Number(event.target.value); if (isCameraFps(rate)) setPreviewFps(rate); }}>
-              {CAMERA_FPS_OPTIONS.map((rate) => <option key={rate} value={rate}>{rate} FPS</option>)}
-            </select>
-            <small ref={measuredFps} className="station-tile-measured-fps" />
-          </label>
+          <small ref={measuredFps} className="station-tile-measured-fps" />
           <span className={`station-tile-phase status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
           <button id={expanderID} type="button" className="station-tile-expand" aria-expanded={expanded} aria-haspopup="dialog" aria-controls={detailsID} aria-label={expanded ? (zh ? "收起详情" : "Collapse details") : (zh ? "展开详情" : "Expand details")} title={expanded ? (zh ? "收起详情" : "Collapse details") : (zh ? "展开详情" : "Expand details")} onClick={onToggle}>
             <span className="station-tile-expand-label">{expanded ? (zh ? "收起" : "Hide") : (zh ? "详情" : "Details")}</span>
@@ -752,7 +760,7 @@ export const StationCard = memo(function StationCard({
       </div>
     </footer>;
     return <article className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
-      <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online} expanded={expanded} liveEnabled={liveEnabled} fps={previewFps} measuredFps={measuredFps} onZoom={onZoom} overlayTop={overlayTop} placeholder={placeholder} />
+      <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} overlayTop={overlayTop} placeholder={placeholder} />
       {dock}
       <dl className="station-tile-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
       {(recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">

@@ -1,100 +1,75 @@
-const MAX_HEADER_BYTES = 8192;
-const MAX_JPEG_BYTES = 16 * 1024 * 1024;
-const LF = 10;
+export interface CameraFrame {
+  jpeg: Uint8Array<ArrayBuffer>;
+  capturedAtMs?: number;
+  ageSeconds?: number;
+}
 
-// The camera service sends a Content-Length for every JPEG. Reading exactly
-// that many bytes also allows boundary-like bytes inside the JPEG.
-export async function* readCameraFrames(response: Response) {
-  const contentType = response.headers.get("Content-Type") ?? "";
-  const boundary = /;\s*boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(
-    contentType,
-  );
-  const marker = boundary?.[1] ?? boundary?.[2];
-  if (
-    !/^multipart\/x-mixed-replace\s*;/i.test(contentType) ||
-    !marker ||
-    !response.body
-  ) {
-    throw new Error("Invalid camera stream");
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  const header = new Uint8Array(MAX_HEADER_BYTES);
-  let headerSize = 0;
-  let lineStart = 0;
-  let frame: Uint8Array<ArrayBuffer> | undefined;
-  let frameSize = 0;
-  let capturedAtMs: number | undefined;
-  let ageSeconds: number | undefined;
+// A live camera stream over a WebSocket, which takes none of the six HTTP/1.1
+// connections the page's own requests share. Each message is one frame; it is
+// answered once the caller has taken it, so the Gateway never sends a viewer
+// more than it keeps up with. The session's cookie authenticates it. A stream
+// the Gateway refuses or cannot start fails with the reason it closes with.
+export async function* cameraFrames(
+  path: string,
+  signal: AbortSignal,
+): AsyncGenerator<CameraFrame> {
+  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(`${protocol}//${location.host}${path}`);
+  socket.binaryType = "arraybuffer";
+  const messages: ArrayBuffer[] = [];
+  let ended = false;
+  let refusal = "";
+  let wake = () => {};
+  const end = () => {
+    ended = true;
+    wake();
+  };
+  socket.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+    messages.push(event.data);
+    wake();
+  };
+  socket.onclose = (event) => {
+    refusal = event.reason;
+    end();
+  };
+  signal.addEventListener("abort", end);
   try {
-    while (true) {
-      const { value: chunk, done } = await reader.read();
-      if (done) {
-        if (frame || headerSize) throw new Error("Incomplete camera frame");
-        return;
-      }
-      for (let offset = 0; offset < chunk.length;) {
-        if (frame) {
-          const size = Math.min(
-            chunk.length - offset,
-            frame.length - frameSize,
-          );
-          frame.set(chunk.subarray(offset, offset + size), frameSize);
-          offset += size;
-          frameSize += size;
-          if (frameSize === frame.length) {
-            yield { jpeg: frame, capturedAtMs, ageSeconds };
-            frame = undefined;
-            frameSize = 0;
-          }
-        } else {
-          const byte = chunk[offset++];
-          if (headerSize === header.length)
-            throw new Error("Camera frame headers are too large");
-          header[headerSize++] = byte;
-          if (byte !== LF) continue;
-          const line = decoder
-            .decode(header.subarray(lineStart, headerSize))
-            .trim();
-          if (line === `--${marker}--`) return;
-          if (line) {
-            lineStart = headerSize;
-            continue;
-          }
-          const headers = decoder.decode(header.subarray(0, lineStart)).trim();
-          headerSize = 0;
-          lineStart = 0;
-          if (!headers) continue; // CRLF between frames
-          const length = Number(
-            /^content-length:\s*(\d+)\s*$/im.exec(headers)?.[1],
-          );
-          if (
-            headers.split(/\r?\n/, 1)[0] !== `--${marker}` ||
-            !/^content-type:\s*image\/jpeg\s*$/im.test(headers) ||
-            !Number.isSafeInteger(length) ||
-            length <= 0 ||
-            length > MAX_JPEG_BYTES
-          ) {
-            throw new Error("Invalid camera frame headers");
-          }
-          frame = new Uint8Array(length);
-          const stamp = Number(
-            /^x-camera-capture-ms:\s*(\d+(?:\.\d+)?)\s*$/im.exec(headers)?.[1],
-          );
-          capturedAtMs =
-            Number.isFinite(stamp) && stamp > 0 ? stamp : undefined;
-          const age = Number(
-            /^x-age-seconds:\s*(\d+(?:\.\d+)?)\s*$/im.exec(headers)?.[1],
-          );
-          ageSeconds = Number.isFinite(age) && age >= 0 ? age : undefined;
-        }
+    while (!ended) {
+      const message = messages.shift();
+      if (message) {
+        yield parseCameraFrame(message);
+        socket.send("");
+      } else {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
       }
     }
+    if (refusal) throw new Error(refusal);
   } finally {
-    void reader.cancel().catch(() => {});
-    reader.releaseLock();
+    socket.close();
   }
+}
+
+// The frame's headers, an empty line and the JPEG.
+export function parseCameraFrame(message: ArrayBuffer): CameraFrame {
+  const text = new TextDecoder("latin1").decode(
+    new Uint8Array(message, 0, Math.min(message.byteLength, 1024)),
+  );
+  const end = text.indexOf("\r\n\r\n");
+  if (end < 0) throw new Error("Invalid camera frame");
+  const headers = text.slice(0, end);
+  const stamp = Number(
+    /^x-camera-capture-ms:\s*(\d+(?:\.\d+)?)\s*$/im.exec(headers)?.[1],
+  );
+  const age = Number(
+    /^x-age-seconds:\s*(\d+(?:\.\d+)?)\s*$/im.exec(headers)?.[1],
+  );
+  return {
+    jpeg: new Uint8Array(message, end + 4),
+    capturedAtMs: Number.isFinite(stamp) && stamp > 0 ? stamp : undefined,
+    ageSeconds: Number.isFinite(age) && age >= 0 ? age : undefined,
+  };
 }
 
 export function sameCameraFrame(

@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
@@ -27,7 +29,12 @@ func (g *Gateway) stationObservation() stations.ObservationRoutes {
 }
 
 func (g *Gateway) readStationMember(ctx context.Context, agentID, path string) (*http.Response, error) {
-	return g.proxyKubeRequest(ctx, http.MethodGet, agentID, path, nil)
+	answer, err := g.proxyKubeRequest(ctx, http.MethodGet, agentID, path, nil)
+	// What failed, without the Gateway's internal URL: the message is shown to the viewer, in a close frame's 123 bytes.
+	if failed, ok := errors.AsType[*url.Error](err); ok {
+		err = failed.Err
+	}
+	return answer, err
 }
 
 func respondStationError(c *gin.Context, status int, kind stations.ErrorKind, message string) {

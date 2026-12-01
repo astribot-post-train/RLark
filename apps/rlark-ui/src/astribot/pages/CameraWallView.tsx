@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import {
   cameraCells,
-  DEFAULT_CAMERA_FPS,
   publishedCameras,
   type CameraFps,
   type CameraView,
@@ -34,8 +34,10 @@ export function FleetPagination({
         className="secondary-button"
         disabled={page <= 1}
         onClick={() => onPage(page - 1)}
+        aria-label={zh ? "上一页" : "Previous page"}
+        title={zh ? "上一页" : "Previous page"}
       >
-        {zh ? "上一页" : "Previous"}
+        <ChevronLeft size={14} aria-hidden="true" />
       </button>
       <span aria-live="polite">
         {page} / {pageCount}
@@ -45,8 +47,10 @@ export function FleetPagination({
         className="secondary-button"
         disabled={page >= pageCount}
         onClick={() => onPage(page + 1)}
+        aria-label={zh ? "下一页" : "Next page"}
+        title={zh ? "下一页" : "Next page"}
       >
-        {zh ? "下一页" : "Next"}
+        <ChevronRight size={14} aria-hidden="true" />
       </button>
     </div>
   );
@@ -152,16 +156,17 @@ function WallTile({
   item,
   meta,
   zh,
+  fps,
   onPreview,
 }: {
   item: FleetStation;
   meta: StationFleetMeta;
   zh: boolean;
+  fps: CameraFps;
   onPreview: (
     item: FleetStation,
     view: CameraView,
     trigger: HTMLElement,
-    fps?: CameraFps,
   ) => void;
 }) {
   const measuredFps = useRef<HTMLSpanElement>(null);
@@ -181,9 +186,9 @@ function WallTile({
         namespace={item.metadata.namespace}
         zh={zh}
         online={phase === "Bound"}
-        fps={DEFAULT_CAMERA_FPS}
+        fps={fps}
         measuredFps={measuredFps}
-        onZoom={(view, trigger, fps) => onPreview(item, view, trigger, fps)}
+        onZoom={(view, trigger) => onPreview(item, view, trigger)}
         monitor
       />
       <footer>
@@ -202,6 +207,7 @@ export function CameraWallView({
   items,
   metaByKey,
   zh,
+  fps,
   onPreview,
   onClear,
   selected,
@@ -209,13 +215,13 @@ export function CameraWallView({
   items: FleetStation[];
   metaByKey: ReadonlyMap<string, StationFleetMeta>;
   zh: boolean;
+  fps: CameraFps;
   selected: boolean;
   onClear: () => void;
   onPreview: (
     item: FleetStation,
     view: CameraView,
     trigger: HTMLElement,
-    fps?: CameraFps,
   ) => void;
 }) {
   const [columns, setColumns] = useState<2 | 3>(2);
@@ -225,10 +231,8 @@ export function CameraWallView({
   const size = columns * columns;
   const pageCount = Math.max(1, Math.ceil(items.length / size));
   const currentPage = Math.min(page, pageCount);
-  useLayoutEffect(() => {
-    cameraMediaScheduler.setMaxLiveStreams(size);
-    return () => cameraMediaScheduler.setMaxLiveStreams(3);
-  }, [size]);
+  // Every cell streams; the page sets the other views' maximum.
+  useLayoutEffect(() => cameraMediaScheduler.setMaxLiveStreams(size), [size]);
   useLayoutEffect(() => {
     const wall = wallRef.current;
     if (!wall) return;
@@ -290,13 +294,6 @@ export function CameraWallView({
             </button>
           ))}
         </div>
-        {columns === 3 && (
-          <small className="muted">
-            {zh
-              ? "HTTP/1.1 浏览器连接上限可能让部分画面排队。"
-              : "The browser’s HTTP/1.1 connection limit may queue some streams."}
-          </small>
-        )}
         {selected && (
           <button
             type="button"
@@ -333,6 +330,7 @@ export function CameraWallView({
                   item={item}
                   meta={metaByKey.get(key)!}
                   zh={zh}
+                  fps={fps}
                   onPreview={onPreview}
                 />
               );

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
@@ -72,7 +73,7 @@ func robotCameraPath(c *gin.Context) (string, bool) {
 
 // cameras answers GET /api/v1/rlinf.io/v1alpha1/nodes/{name}/cameras[/…]: what the robot's camera
 // service answers (its state, a view's newest JPEG or its stream, the wall), passed on as it comes, a stream part by
-// part. Anyone signed in may look, as anyone may claim a robot.
+// part, or over a WebSocket frame by frame (openCameraViewer). Anyone signed in may look, as anyone may claim a robot.
 func (r CameraRoutes) cameras(c *gin.Context) {
 	path, ok := robotCameraPath(c)
 	if !ok {
@@ -86,13 +87,25 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 		}
 		defer release()
 	}
-	agent, pod, ok := r.RunningRobotAddon(c)
+	agent, ok := r.robotCluster(c)
 	if !ok {
 		return
 	}
-	ctx := c.Request.Context()
+	var viewer *cameraViewer
+	if strings.HasSuffix(c.FullPath(), "/stream") && websocket.IsWebSocketUpgrade(c.Request) {
+		// From here a refusal is the WebSocket's close, and the requests to the cluster end with the viewer.
+		if viewer, ok = openCameraViewer(c); !ok {
+			return
+		}
+		defer viewer.close()
+		r.RespondError = viewer.refuse
+	}
+	pod, ok := r.robotAddonPod(c, agent)
+	if !ok {
+		return
+	}
 
-	answer, err := r.ReadMember(ctx, agent, fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%s/proxy%s",
+	answer, err := r.ReadMember(c.Request.Context(), agent, fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%s/proxy%s",
 		RobotAddonNamespace, pod, RobotCameraPort, path))
 	if err != nil {
 		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf("the robot's cameras: %v", err))
@@ -115,6 +128,10 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 		default:
 			r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf("the robot's cameras: HTTP %d: %s", answer.StatusCode, message))
 		}
+		return
+	}
+	if viewer != nil {
+		viewer.relay(answer.Body)
 		return
 	}
 	for _, header := range []string{"Content-Type", "Content-Length", "X-Age-Seconds"} {
@@ -143,39 +160,51 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 
 // RunningRobotAddon looks up the authorized node and the standing robot Addon Pod on it.
 func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (string, string, bool) {
-	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
-	if !r.AuthorizeNode(c, namespace, name) {
+	agent, ok := r.robotCluster(c)
+	if !ok {
 		return "", "", false
+	}
+	pod, ok := r.robotAddonPod(c, agent)
+	return agent, pod, ok
+}
+
+// robotCluster authorizes the node and names its cluster; it asks nothing of that cluster.
+func (r CameraRoutes) robotCluster(c *gin.Context) (string, bool) {
+	namespace := c.Query("namespace")
+	if !r.AuthorizeNode(c, namespace, c.Param("name")) {
+		return "", false
 	}
 	agent, ok := strings.CutPrefix(namespace, apis.RLarkAgentNamespacePrefix)
 	if !ok {
 		r.RespondError(c, http.StatusBadRequest, InvalidRequest, "namespace is the robot's cluster ("+apis.RLarkAgentNamespacePrefix+"<cluster>)")
-		return "", "", false
 	}
+	return agent, ok
+}
 
-	// The node's camera service: its s1u-robot Pod that runs.
+// robotAddonPod is the node's camera service: its s1u-robot Pod that runs.
+func (r CameraRoutes) robotAddonPod(c *gin.Context, agent string) (string, bool) {
+	ctx, name := c.Request.Context(), c.Param("name")
 	listed, err := r.ReadMember(ctx, agent, fmt.Sprintf("/api/v1/namespaces/%s/pods?%s", RobotAddonNamespace,
 		url.Values{"labelSelector": {RobotAddonSelector}, "fieldSelector": {"spec.nodeName=" + name}}.Encode()))
 	if err != nil {
 		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf("the cluster's Pods: %v", err))
-		return "", "", false
+		return "", false
 	}
 	var pods corev1.PodList
 	err = json.NewDecoder(listed.Body).Decode(&pods)
 	_ = listed.Body.Close()
 	if listed.StatusCode != http.StatusOK || err != nil {
 		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf("the cluster's Pods: HTTP %d", listed.StatusCode))
-		return "", "", false
+		return "", false
 	}
 	running := slices.IndexFunc(pods.Items, func(pod corev1.Pod) bool {
 		return pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodRunning
 	})
 	if running < 0 {
 		r.RespondError(c, http.StatusNotFound, NotFound, "no s1u-robot Pod runs on "+name)
-		return "", "", false
+		return "", false
 	}
-
-	return agent, pods.Items[running].Name, true
+	return pods.Items[running].Name, true
 }
 
 // stationLogs reads the bounded tail of the standing Station container.

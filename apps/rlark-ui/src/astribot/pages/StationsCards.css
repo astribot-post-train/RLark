@@ -1001,12 +1001,10 @@
   font-size: 11px;
 }
 
-/* The card's preview rate, to the left of the online label: a compact dark select plus the rate the browser
-   actually received. They sit together as one unit so a wrapping top line never splits them. */
-.stations-page .station-tile-fps { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-
-/* The measured rate: one short mono value that stays on the select's line on a narrow tile. */
-.stations-page .station-tile-fps .station-tile-measured-fps {
+/* The rate the browser actually received, or that the picture is snapshots: one short mono value to the left of the
+   online label. */
+.stations-page .station-tile-measured-fps {
+  flex: none;
   min-width: 2.6em;
   color: rgb(255 255 255 / .82);
   font-size: 11px;
@@ -1015,24 +1013,6 @@
   white-space: nowrap;
   text-shadow: 0 1px 6px rgb(0 0 0 / .6);
 }
-
-.stations-page .station-tile-fps select {
-  min-height: 28px;
-  padding: 0 6px;
-  border: 1px solid rgb(255 255 255 / .32);
-  border-radius: 8px;
-  background: rgb(6 10 12 / .42);
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color-scheme: dark;
-  cursor: pointer;
-  backdrop-filter: blur(2px);
-}
-
-.stations-page .station-tile-fps select:hover { background-color: rgb(6 10 12 / .62); }
-.stations-page .station-tile-fps select option { background: var(--panel); color: var(--ink); }
 
 .stations-page .station-tile-phase {
   flex: none;
@@ -1897,7 +1877,7 @@
 
 
 .stations-page .station-tile-overlay.is-top { pointer-events: none; }
-.stations-page .station-tile-overlay.is-top :is(button, input, select, a) { pointer-events: auto; }
+.stations-page .station-tile-overlay.is-top :is(button, input, select, a, .station-tile-measured-fps) { pointer-events: auto; }
 .stations-page .stations-frame { gap: 10px; }
 .stations-page .stations-frame > :is(.stations-fleet-filters, .stations-selection, .stations-table-clusters) { margin-block: 0; }
 

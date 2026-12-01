@@ -128,10 +128,6 @@ export const CAMERA_FPS_OPTIONS = [5, 10, 15, 30] as const;
 export type CameraFps = (typeof CAMERA_FPS_OPTIONS)[number];
 export const DEFAULT_CAMERA_FPS: CameraFps = CAMERA_FPS_OPTIONS[0];
 
-export function isCameraFps(value: number): value is CameraFps {
-  return (CAMERA_FPS_OPTIONS as readonly number[]).includes(value);
-}
-
 export function cameraStreamPath(node: string, namespace: string, view: CameraView, fps: number): string {
   return withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras/${view}/stream`, { namespace, fps });
 }
