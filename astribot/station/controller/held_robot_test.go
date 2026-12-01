@@ -30,8 +30,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	_ = stationv1alpha1.AddToScheme(scheme)
 	_ = coordinationv1.AddToScheme(scheme)
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-314"},
-		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", RobotHolderLabel: RobotHeldVendor}},
-		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed, Config: "{}", Address: "10.254.240.12"}}
+		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{X stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed, Config: "{}", Address: "10.254.240.12"}}
 	pending := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-114"},
 		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
 	status := &unstructured.Unstructured{}
@@ -54,7 +53,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	addresses, _, _ := unstructured.NestedSlice(node.Object, "status", "addresses")
-	if blocked, _, _ := unstructured.NestedBool(node.Object, "spec", "unschedulable"); !blocked || node.GetLabels()["rlark.io/robot-model"] != "s1u" || len(addresses) != 1 {
+	if blocked, _, _ := unstructured.NestedBool(node.Object, "spec", "unschedulable"); !blocked || node.GetLabels()["rlark.io/robot-model"] != "s1u" || node.GetAnnotations()[nodeCategoryKey] != "robot" || len(addresses) != 1 {
 		t.Fatalf("the Node of a held robot: %v", node.Object)
 	}
 	lease := &coordinationv1.Lease{}

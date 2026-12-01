@@ -26,6 +26,8 @@ const (
 	RobotHolderLabel = "rlark.io/robot-holder"
 	RobotHeldVendor  = "vendor"
 
+	nodeCategoryKey = "rlark.io/node-category"
+
 	// The RLark agent's own lease of a node's heartbeat, which the management plane judges a node by.
 	nodeHeartbeatLeasePrefix = "node-heartbeat-"
 	heldLeaseSeconds         = 90
@@ -93,6 +95,13 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	// A Node an agent has reported is the agent's.
 	if uid, _, _ := unstructured.NestedString(node.Object, "status", "kubernetesNodeUID"); uid != "" {
 		return reconcile.Result{RequeueAfter: heldPeriod}, nil
+	}
+	// The console groups nodes by the management plane's annotation.
+	if category := admission.Spec.Labels[nodeCategoryKey]; category != "" && node.GetAnnotations()[nodeCategoryKey] != category {
+		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]any{nodeCategoryKey: category}}})
+		if err := r.Client.Patch(ctx, node, client.RawPatch(types.MergePatchType, patch)); err != nil {
+			return reconcile.Result{}, fmt.Errorf("write the category of held robot %s: %w", admission.Name, err)
+		}
 	}
 	wanted := []any{map[string]any{"type": "InternalIP", "address": address}}
 	if addresses, _, _ := unstructured.NestedSlice(node.Object, "status", "addresses"); len(addresses) != 1 || addresses[0].(map[string]any)["address"] != address {
