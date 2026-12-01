@@ -2,9 +2,11 @@ import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore, t
 import { Camera, ChevronDown } from "lucide-react";
 import { request } from "../../api";
 import type { StationItem } from "../api";
-import type { ClusterSummary } from "../../types";
+import type { ClusterSummary, CRDNode } from "../../types";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { RobotPoseButton } from "../components/RobotControls";
+import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
+import type { Machine } from "../lib/siteNodeDisplay";
 import type { RobotPowerRequest } from "../components/useRobotPower";
 import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import { useCameraClock } from "../components/useCameraClock";
@@ -566,12 +568,14 @@ interface StationCardProps {
   liveEnabled: boolean;
   onToggle: () => void;
   onChoose: (checked: boolean) => void;
+  // The Machine of a robot that passes between its vendor and RLark.
+  holderMachine?: Machine;
   onZoom: (view: CameraView, trigger: HTMLElement, fps: CameraFps) => void;
 }
 
 export const StationCard = memo(function StationCard({
   station, cluster, node, siteNode, admission, labels, siteDataState, now, zh, expanded, chosen, power, restart, recheck, rejoin, variant, liveEnabled,
-  onToggle, onChoose, onZoom, cameraReport,
+  onToggle, onChoose, holderMachine, onZoom, cameraReport,
 }: StationCardProps) {
   const subscribeRejoin = useCallback((listener: () => void) => subscribeRejoinObservation(rejoin.liveKey, listener), [rejoin.liveKey]);
   const readRejoin = useCallback(() => readRejoinObservation(rejoin.liveKey), [rejoin.liveKey]);
@@ -662,6 +666,7 @@ export const StationCard = memo(function StationCard({
               <small ref={cameraMetrics} className="station-tile-camera-metrics" title={zh ? "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。" : "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser."} />
             </div>
             <small>{machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code></small>
+            <RobotHolderSwitch node={{ ...node, metadata: { ...node.metadata, namespace: station.metadata.namespace, labels } } as CRDNode} machine={holderMachine} zh={zh} />
           </div>
           <label className="station-tile-fps" title={zh ? "该卡主相机预览帧率；右侧实测值由浏览器按约一秒内收到的不同画面统计，断流或未测得时显示「—」" : "Preview rate for this card's main camera; the measured rate counts different frames the browser received in about a second, and reads — until measured or while the stream is down"}>
             <select value={previewFps} aria-label={zh ? "主相机预览帧率" : "Main camera preview frame rate"}

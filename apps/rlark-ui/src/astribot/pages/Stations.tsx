@@ -1,4 +1,5 @@
 import "../components/nodeNetwork.css";
+import { RobotHolderBar, RobotHolderSwitch, useHolderMachines } from "../components/RobotHolderSwitch";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Boxes, Check, ChevronDown, KeyRound, ListFilter, Server } from "lucide-react";
@@ -366,6 +367,12 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     });
   }, []);
   const visibleRobots = visible.filter(isRobotItem);
+  // The robots that pass between their vendor and RLark: one its vendor holds is not RLark's to command and is chosen here all the same.
+  const isHolderItem = (item: StationItem) => Boolean(labelsOf(item)?.["rlark.io/robot-holder"]) && stationPhase(item) !== "Retired";
+  const holderItems = visible.filter(isHolderItem);
+  const holderNode = (item: StationItem): CRDNode => ({ ...nodesByKey[keyOf(item)], metadata: { ...nodesByKey[keyOf(item)]?.metadata, name: item.metadata.name, namespace: item.metadata.namespace, labels: labelsOf(item) } } as CRDNode);
+  const holderMachines = useHolderMachines(holderItems.length > 0);
+  const holderSwitch = (item: StationItem) => isHolderItem(item) ? <RobotHolderSwitch node={holderNode(item)} machine={holderMachines[item.metadata.name]} zh={zh} /> : null;
   const chosenItems = visibleRobots.filter((item) => chosen.has(selectionKey(item)));
   const entries = visibleRobots.map((item) => ({ key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace, labels: item.labels }));
   const selectedKeys = new Set(chosenItems.map(keyOf));
@@ -772,10 +779,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const detailsID = `station-details-${item.metadata.namespace}-${item.metadata.name}`;
     return <div key={key} className={`station-inv${openKey === key ? " is-expanded" : ""}${phase === "Retired" ? " is-retired" : ""}`}>
       <div className="station-inv-row">
-        <span className="station-inv-icon" aria-hidden="true"><Server size={15} /></span>
+        {isHolderItem(item) ? <input type="checkbox" checked={chosen.has(selectionKey(item))} aria-label={`${zh ? "选择" : "Select"} ${item.metadata.name}`} onChange={(event) => choose(item, event.target.checked)} /> : <span className="station-inv-icon" aria-hidden="true"><Server size={15} /></span>}
         <div className="station-inv-name">
           <h3><NodeName node={nodeOf(item)} /></h3>
-          <small>{identityOff ? <strong className="is-alert">{zh ? "身份不匹配" : "identity mismatch"}</strong> : null}{admission ? <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : showAdmissions && !admissionsLoading ? <span>{zh ? "未用入网码" : "No code"}</span> : null} <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>{labelsOf(item)?.["rlark.io/robot-holder"] === "vendor" && <span className="node-held-pill">{zh ? "已归还厂商" : "Held by vendor"}</span>}</small>
+          <small>{identityOff ? <strong className="is-alert">{zh ? "身份不匹配" : "identity mismatch"}</strong> : null}{admission ? <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : showAdmissions && !admissionsLoading ? <span>{zh ? "未用入网码" : "No code"}</span> : null} <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code></small>
+          {holderSwitch(item)}
         </div>
         <span className={`station-inv-status status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
         <dl className="station-inv-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
@@ -827,6 +835,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       : undefined;
     return <StationCard
       key={key}
+      holderMachine={holderMachines[item.metadata.name]}
       station={item}
       cluster={clusterForStation(clusters, item.metadata.namespace)}
       node={nodeOf(item)}
@@ -1002,6 +1011,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       </div>
 
       {view !== "wall" && <>
+        <RobotHolderBar nodes={holderItems.map(holderNode)} chosen={new Set(holderItems.filter((item) => chosen.has(selectionKey(item))).map(keyOf))} zh={zh}
+          onChoose={(keys, on) => holderItems.filter((item) => keys.includes(keyOf(item))).forEach((item) => choose(item, on))} />
         <div className="stations-selection">
           <button type="button" className="secondary-button" disabled={!entries.length || chosenEntries.length === entries.length} onClick={() => {
             setChosen((current) => new Set([...current, ...visibleRobots.map(selectionKey)]));
@@ -1035,7 +1046,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           : view === "wall" ? <CameraWallView items={wallKeys.size ? fleet.filter((item) => isRobotItem(item) && wallKeys.has(selectionKey(item))) : visibleRobots}
               metaByKey={metaByKey} zh={zh} selected={wallKeys.size > 0} onClear={() => setWallKeys(new Set())} onPreview={openZoom} />
           : visible.length === 0 ? <div className="stations-state muted">{zh ? "没有匹配的场站节点" : "No matching site nodes"}</div>
-          : view === "table" ? <StationsTableView items={unfolded} metaByKey={metaByKey} nodesByKey={nodesByKey} chosen={selectedKeys}
+          : view === "table" ? <StationsTableView items={unfolded} metaByKey={metaByKey} nodesByKey={nodesByKey} chosen={new Set(visible.filter((item) => (isRobotItem(item) || isHolderItem(item)) && chosen.has(selectionKey(item))).map(keyOf))} holder={holderSwitch}
               now={now} zh={zh} busy={power.pending} restartBusy={(item) => Boolean(outstandingRestart(restartObservationOf(item)) ||
                 (restart.pending && restart.activeLabel === item.metadata.name))}
               recheckKey={recheckKey} onChoose={choose} onPower={powerPress} onDetails={toggleOpen} onRecheck={(item) => void recheck(item)}

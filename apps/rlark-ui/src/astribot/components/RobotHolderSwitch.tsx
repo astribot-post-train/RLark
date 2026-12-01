@@ -37,35 +37,41 @@ export function RobotHolderSwitch({ node, machine, zh }: { node: CRDNode; machin
   const state = robotHolderState(node, machine, zh);
   if (!state) return null;
   const right = state.desired === "rlark";
-  const press = async () => {
+  const press = async (holder: RobotHolder) => {
     setPending(true);
-    // A change that stopped is asked for again; the other way is a press more.
-    setError(await change([node], state.phase === "stopped" ? (window.confirm(zh ? `${state.text}\n\n确定：再试一次。取消：改回另一边。` : `${state.text}\n\nOK: try again. Cancel: the other way.`) ? state.desired : right ? "vendor" : "rlark") : right ? "vendor" : "rlark", zh));
+    setError(await change([node], holder, zh));
     setPending(false);
   };
   return (
     <span className="robot-holder" onClick={(event) => event.stopPropagation()}>
       <button type="button" role="switch" aria-checked={right} aria-label={zh ? "RLark 接管" : "RLark holds the robot"} title={right ? (zh ? "滑回左边：归还厂商" : "Slide left: return to the vendor") : (zh ? "滑到右边：RLark 接管" : "Slide right: RLark takes over")}
-        className={`robot-holder-switch is-${state.phase}`} disabled={pending || state.phase === "changing"} onClick={() => void press()}><i /></button>
+        className={`robot-holder-switch is-${state.phase}`} disabled={pending || state.phase === "changing"} onClick={() => void press(right ? "vendor" : "rlark")}><i /></button>
       <span className={`robot-holder-text is-${state.phase}`} title={error || state.text}>{error || state.text}</span>
+      {state.phase === "stopped" && <button type="button" className="secondary-button robot-holder-retry" disabled={pending} onClick={() => void press(state.desired)}>{zh ? "重试" : "Retry"}</button>}
     </span>
   );
 }
 
-// The same for the chosen robots of a list.
-export function RobotHolderBatch({ nodes, zh }: { nodes: CRDNode[]; zh: boolean }) {
+// The robots of a list that pass between their vendor and RLark, all or the chosen ones at once: the same bar on every
+// page that lists nodes. nodes are those the page shows, chosen their keys (namespace/name).
+export function RobotHolderBar({ nodes, chosen, onChoose, zh }: { nodes: CRDNode[]; chosen: ReadonlySet<string>; onChoose: (keys: string[], on: boolean) => void; zh: boolean }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const robots = nodes.filter((node) => node.metadata.labels?.["rlark.io/robot-holder"]);
+  const keyOf = (node: CRDNode) => `${node.metadata.namespace ?? ""}/${node.metadata.name}`;
+  const picked = robots.filter((node) => chosen.has(keyOf(node)));
+  if (!robots.length) return null;
   const press = async (holder: RobotHolder) => {
     setPending(true);
-    setError(await change(nodes.filter((node) => node.metadata.labels?.["rlark.io/robot-holder"] !== holder), holder, zh));
+    setError(await change(picked, holder, zh));
     setPending(false);
   };
   return (
     <div className="robot-controls" role="group" aria-label={zh ? "机器人归属" : "Who holds the robots"}>
-      <span>{zh ? `归属：已选 ${nodes.length} 台` : `Holder: ${nodes.length} chosen`}</span>
-      <button type="button" className="secondary-button" disabled={pending || !nodes.some((node) => node.metadata.labels?.["rlark.io/robot-holder"] === "vendor")} onClick={() => void press("rlark")}>{zh ? "RLark 接管" : "RLark takes over"}</button>
-      <button type="button" className="secondary-button" disabled={pending || !nodes.some((node) => node.metadata.labels?.["rlark.io/robot-holder"] === "rlark")} onClick={() => void press("vendor")}>{zh ? "归还厂商" : "Return to vendor"}</button>
+      <span>{zh ? `机器人归属：已选 ${picked.length} / ${robots.length} 台` : `Robots' holder: ${picked.length} of ${robots.length} chosen`}</span>
+      <button type="button" className="secondary-button" onClick={() => onChoose(robots.map(keyOf), picked.length < robots.length)}>{picked.length < robots.length ? (zh ? "全选机器人" : "Choose all robots") : (zh ? "取消全选" : "Choose none")}</button>
+      <button type="button" className="secondary-button" disabled={pending || !picked.length} onClick={() => void press("rlark")}>{zh ? "RLark 接管" : "RLark takes over"}</button>
+      <button type="button" className="secondary-button" disabled={pending || !picked.length} onClick={() => void press("vendor")}>{zh ? "归还厂商" : "Return to vendor"}</button>
       {error && <small role="alert">{error}</small>}
     </div>
   );

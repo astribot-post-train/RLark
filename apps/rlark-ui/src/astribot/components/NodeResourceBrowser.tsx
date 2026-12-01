@@ -26,7 +26,7 @@ import {
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { NodeNetworkAddresses } from "../components/NodeNetworkAddresses";
 import { heldByVendor } from "../lib/siteNodeDisplay";
-import { RobotHolderSwitch, useHolderMachines } from "./RobotHolderSwitch";
+import { RobotHolderBar, RobotHolderSwitch, useHolderMachines } from "./RobotHolderSwitch";
 import { useNodeNetworks } from "../components/useNodeNetworks";
 import { getNodeAllLabels, isControlPlaneLabels } from "../../utils/nodeVisibility";
 import { RemoveNodeDialog } from "../pages/RemoveNodeDialog";
@@ -375,6 +375,13 @@ export function NodeResourceBrowser({
             <span>{zh ? "点击节点查看详情" : "Select a node for details"}</span>
           )}
         </div>
+        {selectable && selectedNodeKeys && onSelectionChange && (
+          <RobotHolderBar nodes={filteredNodes} chosen={selectedNodeKeys} zh={zh} onChoose={(keys, on) => {
+            const next = new Set(selectedNodeKeys);
+            keys.forEach((key) => on ? next.add(key) : next.delete(key));
+            onSelectionChange(next);
+          }} />
+        )}
         <div className="node-resource-table">
           <div
             className={`node-resource-table-head${onToggleScheduling ? " has-admin-actions" : ""}${selectable ? " has-selection" : ""}`}

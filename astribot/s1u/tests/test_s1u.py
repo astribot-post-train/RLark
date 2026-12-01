@@ -1173,15 +1173,20 @@ def test_the_tuner_declares_itself_the_owner_of_a_robots_restart_and_takes_it_ba
 HANDOVER = CATALOG / "bootstrap/handover"
 
 
-def handover(tmp_path, script, running=(), **environment):
-    """A handover script with the machine's commands answered: those of ``running`` are found by pgrep."""
+def handover(tmp_path, script, running=(), powered=False, stuck=False, **environment):
+    """A handover script with the machine's commands answered: those of ``running`` are found by pgrep, until the
+    vendor's service is asked to stop them unless they are ``stuck``."""
+    (tmp_path / "bash").unlink(missing_ok=True)
     commands = tmp_path / "bin"
     commands.mkdir(exist_ok=True)
     found = " ".join(running)
-    for name, body in {"pgrep": 'for p in %s; do case "$2" in *$p*) exit 0;; esac; done; exit 1' % (found or "none-at-all"),
+    for name, body in {"pgrep": 'case "$2" in astribot_driver) %s;; esac; for p in %s; do case "$2" in *$p*) exit 0;; esac; done; exit 1' % (
+                           ":" if stuck else "grep -q driver_command %s/bash 2>/dev/null && exit 1" % tmp_path, found or "none-at-all"),
+                       "sleep": 'echo sleep $1 >> %s/bash' % tmp_path,
                        "cset": "exit 0", "udevadm": "exit 0", "systemctl": 'echo "$@" >> %s/systemctl' % tmp_path,
                        "getent": "echo robot:x:1:1::%s/home:/bin/sh" % tmp_path,
-                       "bash": 'echo "$@" >> %s/bash; exit 0' % tmp_path}.items():
+                       "bash": 'echo "$@" >> %s/bash; case "$*" in *multi_error_code*) %s;; esac; exit 0' % (
+                           tmp_path, "grep -q power_command %s/bash || echo 12000000" % tmp_path if powered else ":")}.items():
         (commands / name).write_text("#!/bin/sh\n%s\n" % body)
         (commands / name).chmod(0o755)
     text = (HANDOVER / script).read_text().replace("/sys/fs/cgroup", str(tmp_path / "cgroup")).replace(
@@ -1194,11 +1199,16 @@ def test_a_robot_is_taken_over_only_when_the_vendors_software_lets_go(tmp_path):
     (tmp_path / "etc/NetworkManager/system-connections").mkdir(parents=True)
     (tmp_path / "etc/NetworkManager/system-connections/wired").write_text("factory")
     assert "遥操作在跑" in handover(tmp_path, "idle.sh", ["r_control_main"])
-    assert "驱动在跑" in handover(tmp_path, "idle.sh", ["astribot_driver"])
+    assert "bash" not in {path.name for path in tmp_path.iterdir()}, "nothing is asked of a robot somebody drives"
+    # Lowered in the order it always is: the driver, five seconds, the motors.
+    assert handover(tmp_path, "idle.sh", ["astribot_driver"], powered=True) == "busy=\n"
+    asked = (tmp_path / "bash").read_text()
+    assert asked.index("driver_command data: false") < asked.index("sleep 5") < asked.index("power_command data: false")
+    assert "驱动关不掉" in handover(tmp_path, "idle.sh", ["astribot_driver"], stuck=True)
     (tmp_path / "cgroup/cpuset/user").mkdir(parents=True)
     assert "cset shield" in handover(tmp_path, "idle.sh")
     (tmp_path / "cgroup/cpuset/user").rmdir()
-    assert handover(tmp_path, "idle.sh") == "busy=\n"
+    assert handover(tmp_path, "idle.sh") == "busy=\n" and "command" not in (tmp_path / "bash").read_text()
     # The machine's network as it was is kept, and put back when the robot is returned.
     wired = tmp_path / "etc/NetworkManager/system-connections/wired"
     wired.write_text("profile's")

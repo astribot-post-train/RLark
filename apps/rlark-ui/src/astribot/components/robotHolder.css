@@ -8,6 +8,7 @@
 }
 
 .robot-holder-switch {
+  appearance: none;
   position: relative;
   flex: none;
   width: 34px;
@@ -15,24 +16,25 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--canvas);
+  background: #e7e8eb;
   cursor: pointer;
 }
 
 .robot-holder-switch i {
+  display: block;
   position: absolute;
   top: 1px;
   left: 1px;
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--muted);
+  background: #8b8f98;
   transition: transform 0.15s;
 }
 
 .robot-holder-switch[aria-checked="true"] {
-  background: var(--purple);
-  border-color: var(--purple);
+  background: var(--purple, #6d4ae0);
+  border-color: var(--purple, #6d4ae0);
 }
 
 .robot-holder-switch[aria-checked="true"] i {
@@ -45,18 +47,24 @@
   opacity: 0.6;
 }
 
-.robot-holder-switch.is-stopped {
-  border-color: var(--red);
+.robot-holder-switch.is-stopped,
+.robot-holder-switch.is-stopped[aria-checked="true"] {
+  border-color: var(--red, #c0392b);
 }
 
 .robot-holder-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.35;
   font-size: 11px;
   color: var(--muted);
 }
 
 .robot-holder-text.is-stopped {
-  color: var(--red);
+  color: var(--red, #c0392b);
+}
+
+.robot-holder-retry {
+  flex: none;
+  padding: 1px 8px;
+  font-size: 11px;
 }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Camera } from "lucide-react";
 import { NodeName } from "../components/NodeName";
 import type { CRDNode } from "../../types";
@@ -69,6 +69,7 @@ export function StationsTableView({
   onChoose,
   onPower,
   onPreview,
+  holder,
   onDetails,
   onRecheck,
   onRejoin,
@@ -89,6 +90,7 @@ export function StationsTableView({
     label: string,
   ) => void;
   onPreview: (item: FleetStation, trigger: HTMLElement) => void;
+  holder?: (item: FleetStation) => ReactNode;
   onDetails: (item: FleetStation) => void;
   onRecheck: (item: FleetStation) => void;
   onRejoin: (item: FleetStation) => void;
@@ -213,7 +215,7 @@ export function StationsTableView({
                   data-severity={meta.alertSeverity}
                 >
                   <span role="cell">
-                    {robot && (
+                    {(robot || item.labels?.["rlark.io/robot-holder"]) && (
                       <input
                         type="checkbox"
                         checked={chosen.has(key)}
@@ -235,6 +237,7 @@ export function StationsTableView({
                       />
                     </strong>
                     <small>{item.clusterName || item.metadata.namespace}</small>
+                    {holder?.(item)}
                   </span>
                   <span role="cell">
                     <strong>{meta.model || "—"}</strong>
