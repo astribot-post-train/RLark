@@ -176,6 +176,22 @@ func (s *Server) handleCertCheck(ctx *gin.Context) {
 	var meta map[string]string
 	if len(ctx.Request.TLS.PeerCertificates) > 0 {
 		clientCert := ctx.Request.TLS.PeerCertificates[0]
+		meta, _ = cert.GetX509CertMeta(clientCert)
+		if meta[apis.MetaCertRole] == networkTelemetryRole {
+			if ctx.FullPath() != networkBatchPath || ctx.Request.Method != http.MethodPost {
+				ctx.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate is scoped to telemetry intake"})
+				return
+			}
+			if !s.networkAdmission.acquire(meta[networkNodeUID]) {
+				ctx.Header("Retry-After", "1")
+				ctx.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry intake is busy"})
+				return
+			}
+			defer func() { <-s.networkAdmission.active }()
+			requestCtx, cancel := context.WithTimeout(ctx.Request.Context(), 10*time.Second)
+			defer cancel()
+			ctx.Request = ctx.Request.WithContext(requestCtx)
+		}
 		subjectKeyID := fmt.Sprintf("%x", clientCert.SubjectKeyId)
 		revoked, err := s.checkCertRevoked(ctx, "x509", clientCert.SerialNumber.String(), subjectKeyID)
 		if err != nil {
@@ -188,18 +204,12 @@ func (s *Server) handleCertCheck(ctx *gin.Context) {
 			ctx.Abort()
 			return
 		}
-		meta, _ = cert.GetX509CertMeta(clientCert)
 	} else {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "client certificate required"})
 		ctx.Abort()
 		return
 	}
 
-	if meta[apis.MetaCertRole] == networkTelemetryRole && ctx.FullPath() != networkBatchPath {
-		ctx.JSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate is scoped to telemetry intake"})
-		ctx.Abort()
-		return
-	}
 	if meta != nil {
 		ctx.Set(ContextKeyCertMeta, meta)
 	}

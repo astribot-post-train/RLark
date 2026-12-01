@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math/big"
 	"net/http"
@@ -16,12 +17,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"golang.org/x/time/rate"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth"
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth/cert"
+	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 )
@@ -30,61 +33,128 @@ const (
 	networkTelemetryRole = "network-telemetry"
 	networkBatchPath     = "/api/network-telemetry/v1alpha1/batches"
 	networkCluster       = "network-cluster"
+	networkClusterUID    = "network-cluster-uid"
 	networkNode          = "network-node"
 	networkNodeUID       = "network-node-uid"
 )
+
+type networkAdmission struct {
+	global  *rate.Limiter
+	sources [256]*rate.Limiter
+	active  chan struct{}
+}
+
+func newNetworkAdmission() *networkAdmission {
+	a := &networkAdmission{global: rate.NewLimiter(24, 8), active: make(chan struct{}, 4)}
+	for i := range a.sources {
+		a.sources[i] = rate.NewLimiter(2, 4)
+	}
+	return a
+}
+
+func (a *networkAdmission) acquire(uid string) bool {
+	select {
+	case a.active <- struct{}{}:
+	default:
+		return false
+	}
+	key := fnv.New32a()
+	_, _ = key.Write([]byte(uid))
+	if a.sources[key.Sum32()%uint32(len(a.sources))].Allow() && a.global.Allow() {
+		return true
+	}
+	<-a.active
+	return false
+}
 
 var errNetworkNodeUnregistered = errors.New("node instance is not registered")
 
 func decodeNetworkRequest(c *gin.Context, dst any, limit int64) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err == nil {
-		if err := decoder.Decode(new(any)); err == io.EOF {
+	err := decoder.Decode(dst)
+	if err == nil {
+		err = decoder.Decode(new(any))
+		if err == io.EOF {
 			return true
 		}
 	}
-	c.JSON(http.StatusBadRequest, gin.H{"error": "invalid network telemetry request"})
+	var oversized *http.MaxBytesError
+	if errors.As(err, &oversized) {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "network telemetry request exceeds size limit"})
+	} else {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid network telemetry request"})
+	}
 	return false
 }
 
-func (s *Server) verifyNetworkNodes(ctx context.Context, refs map[observability.NodeRef]struct{}) error {
-	client := s.rlarkClient.RlinfV1alpha1()
-	clusters, err := client.Clusters().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return fmt.Errorf("list network telemetry clusters: %w", err)
-	}
-	namespaces := make(map[string]string, len(clusters.Items))
-	claims := make(map[string]int, len(clusters.Items))
-	for _, cluster := range clusters.Items {
-		claims[cluster.Spec.AgentNamespace]++
-		if cluster.DeletionTimestamp.IsZero() && !cluster.Spec.Delisted {
-			namespaces[cluster.Name] = cluster.Spec.AgentNamespace
-		}
-	}
-	for ref := range refs {
-		namespace := namespaces[ref.ClusterID]
-		if namespace == "" || claims[namespace] != 1 {
-			return errNetworkNodeUnregistered
-		}
-		node, err := client.Nodes(namespace).Get(ctx, ref.Name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return errNetworkNodeUnregistered
-		}
-		if err != nil {
-			return fmt.Errorf("read network telemetry node: %w", err)
-		}
-		if string(node.UID) != ref.UID || !node.DeletionTimestamp.IsZero() {
-			return errNetworkNodeUnregistered
-		}
-	}
-	return nil
+type networkClusterRegistration struct {
+	namespace string
+	uid       string
 }
 
-func (s *Server) authorizeNetworkNodes(c *gin.Context, refs map[observability.NodeRef]struct{}) bool {
-	err := s.verifyNetworkNodes(c.Request.Context(), refs)
+func (s *Server) networkRegistrations(ctx context.Context) (map[string]networkClusterRegistration, error) {
+	clusters, err := s.rlarkClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list network telemetry clusters: %w", err)
+	}
+	registrations := make(map[string]networkClusterRegistration, len(clusters.Items))
+	claims := make(map[string]int, len(clusters.Items))
+	for _, cluster := range clusters.Items {
+		if !cluster.DeletionTimestamp.IsZero() {
+			continue
+		}
+		claims[cluster.Spec.AgentNamespace]++
+		if !cluster.Spec.Delisted && cluster.Spec.AgentNamespace != "" && cluster.UID != "" {
+			registrations[cluster.Name] = networkClusterRegistration{cluster.Spec.AgentNamespace, string(cluster.UID)}
+		}
+	}
+	for id, registration := range registrations {
+		if claims[registration.namespace] != 1 {
+			delete(registrations, id)
+		}
+	}
+	return registrations, nil
+}
+
+func (s *Server) verifyNetworkNodes(ctx context.Context, refs map[observability.NodeRef]struct{}) (map[string]networkClusterRegistration, error) {
+	before, err := s.networkRegistrations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	client := s.rlarkClient.RlinfV1alpha1()
+	for ref := range refs {
+		registration, exists := before[ref.ClusterID]
+		if !exists {
+			return nil, errNetworkNodeUnregistered
+		}
+		node, err := client.Nodes(registration.namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil, errNetworkNodeUnregistered
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read network telemetry node: %w", err)
+		}
+		if string(node.UID) != ref.UID || !node.DeletionTimestamp.IsZero() {
+			return nil, errNetworkNodeUnregistered
+		}
+	}
+	after, err := s.networkRegistrations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for ref := range refs {
+		if before[ref.ClusterID] != after[ref.ClusterID] {
+			return nil, errNetworkNodeUnregistered
+		}
+	}
+	return after, nil
+}
+
+func (s *Server) authorizeNetworkNodes(c *gin.Context, refs map[observability.NodeRef]struct{}) map[string]networkClusterRegistration {
+	registrations, err := s.verifyNetworkNodes(c.Request.Context(), refs)
 	if err == nil {
-		return true
+		return registrations
 	}
 	if errors.Is(err, errNetworkNodeUnregistered) {
 		c.JSON(http.StatusForbidden, gin.H{"error": errNetworkNodeUnregistered.Error()})
@@ -92,7 +162,7 @@ func (s *Server) authorizeNetworkNodes(c *gin.Context, refs map[observability.No
 		log.FromContext(c.Request.Context()).Error(err, "Network telemetry registration lookup failed")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "node registration unavailable"})
 	}
-	return false
+	return nil
 }
 
 func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
@@ -117,7 +187,8 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid certificate request signature"})
 		return
 	}
-	if !s.authorizeNetworkNodes(c, map[observability.NodeRef]struct{}{request.Node: {}}) {
+	registrations := s.authorizeNetworkNodes(c, map[observability.NodeRef]struct{}{request.Node: {}})
+	if registrations == nil {
 		return
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
@@ -130,14 +201,16 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: networkTelemetryRole},
 		NotBefore:    now.Add(-time.Minute), NotAfter: now.Add(24 * time.Hour),
-		PublicKey:    csr.PublicKey,
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		SubjectKeyId: []byte(uuid.NewString()),
+		PublicKey:             csr.PublicKey,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		SubjectKeyId:          []byte(uuid.NewString()),
+		BasicConstraintsValid: true,
 	}
 	cert.SetX509CertMeta(template, map[string]string{
 		apis.MetaCertRole: networkTelemetryRole,
 		networkCluster:    request.Node.ClusterID,
+		networkClusterUID: registrations[request.Node.ClusterID].uid,
 		networkNode:       request.Node.Name,
 		networkNodeUID:    request.Node.UID,
 	})
@@ -148,7 +221,10 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusCreated, gin.H{"certPem": string(certificate), "expiresAt": template.NotAfter})
+	c.JSON(http.StatusCreated, gin.H{
+		"certPem": string(certificate), "expiresAt": template.NotAfter,
+		"serialNumber": serial.String(), "subjectKeyId": fmt.Sprintf("%x", template.SubjectKeyId),
+	})
 }
 
 func (s *Server) handleNetworkBatch(c *gin.Context) {
@@ -156,6 +232,12 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 	if meta[apis.MetaCertRole] != networkTelemetryRole {
 		c.JSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate required"})
 		return
+	}
+	if deadline, ok := c.Request.Context().Deadline(); ok {
+		writer := http.NewResponseController(c.Writer)
+		if writer.SetReadDeadline(deadline) == nil {
+			defer func() { _ = writer.SetReadDeadline(time.Time{}) }()
+		}
 	}
 	var batch observability.Batch
 	if !decodeNetworkRequest(c, &batch, observability.MaxBatchBytes) {
@@ -175,10 +257,20 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 	for _, window := range batch.Windows {
 		refs[window.Destination] = struct{}{}
 	}
-	if !s.authorizeNetworkNodes(c, refs) {
+	registrations := s.authorizeNetworkNodes(c, refs)
+	if registrations == nil {
+		return
+	}
+	if registrations[source.ClusterID].uid != meta[networkClusterUID] {
+		c.JSON(http.StatusForbidden, gin.H{"error": "cluster instance does not match certificate"})
 		return
 	}
 	if err := s.dbClient.InsertNetworkBatch(c.Request.Context(), batch, now); err != nil {
+		if errors.Is(err, db.ErrNetworkWindowQuota) {
+			c.Header("Retry-After", "30")
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry source quota exceeded"})
+			return
+		}
 		log.FromContext(c.Request.Context()).Error(err, "Network telemetry batch write failed")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "telemetry storage unavailable"})
 		return
@@ -189,19 +281,20 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 // Cleanup continues after an operator switches the preview off.
 func (s *Server) cleanupNetworkWindows(ctx context.Context) {
 	logger := log.FromContext(ctx)
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
+		case now := <-timer.C:
 			queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			err := s.dbClient.DeleteExpiredNetworkWindows(queryCtx, now.Add(-observability.Retention))
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				logger.Error(err, "Network telemetry retention cleanup failed")
 			}
+			timer.Reset(time.Minute)
 		}
 	}
 }

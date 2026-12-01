@@ -6,7 +6,7 @@
 
 | 类型 | 字段与约束 |
 | --- | --- |
-| `NodeRef` | `id` 为登记节点 ID，`uid` 为当前 RLark Node 实例 UID，`clusterId` 为经 `Cluster.spec.agentNamespace` 解析的集群 ID。 |
+| `NodeRef` | `name` 为登记 Node CR 的 `metadata.name`，`uid` 为当前 Node CR 的实例 UID，`clusterId` 为 Cluster CR 的 `metadata.name`。节点成员关系以 `Cluster.spec.agentNamespace` 为准。 |
 | `Path` | `pathId` 为不透明稳定 ID，另含 `source`、`destination`、`transport`（`direct_tcp` 或 `ssh_relay`）、`probeConfigured`、`businessExpected`。同一方向可有多条路由，反向、实例重建或实际路由变化使用独立 `pathId`。 |
 | `PathHealth` | `sourceOnline`、`destinationOnline` 分别为 `true`、`false` 或 `null`（未知）。`probeState` 取 `unconfigured`、`queued`、`unsupported`、`insufficient_samples`、`healthy`、`degraded`、`timeout` 或 `unknown`，另有可空的有限枚举 `reason`。 |
 | `BusinessSample` | `windowStart`、`windowEnd`、`lastUpdatedAt`、`state`、`upBps`、`downBps`。速率为非负数或 `null`。仅在完整覆盖窗口内从源端成功转发的两方向应用字节计算速率。诊断探针和路由控制字节不计入。 |
@@ -34,7 +34,7 @@ Server 启用 `--network-observability` 及 PostgreSQL 后在双向 TLS 接口�
 
 | 端点 | 请求和响应 |
 | --- | --- |
-| `POST /api/network-telemetry/v1alpha1/certificates` | 管理员凭证提交 `node` 和 `csrPem`。由节点生成 CSR 和保留私钥，控制面核对登记后返回 `certPem` 与 `expiresAt`。 |
-| `POST /api/network-telemetry/v1alpha1/batches` | 独立节点凭证提交 `version`、`source`、进程 `epoch` 及闭合的 `windows`。上报用的节点引用为 `clusterId`、Node CR 的 `name` 和 `uid`。每批至多 128 个窗口和 256 KiB。提交成功返回 204，相同路径、进程和序号的重试保留首次提交。 |
+| `POST /api/network-telemetry/v1alpha1/certificates` | 管理员凭证提交 `node` 和 `csrPem`。由节点生成 CSR 和保留私钥，控制面核对登记后返回 `certPem`、`expiresAt`、`serialNumber` 与 `subjectKeyId`。存量证书以管理员显式撤销或到期为止。 |
+| `POST /api/network-telemetry/v1alpha1/batches` | 独立节点凭证提交 `version`、`source`、进程 `epoch` 及闭合的 `windows`。上报用的节点引用为 `clusterId`、Node CR 的 `name` 和 `uid`。每批至多 16 个目的节点、128 个窗口和 256 KiB。同批内不能重复同一路径窗口。每个源节点 UID 全库最多保留 4096 行。写入并发、频率和退避按 HTTP 429 与 `Retry-After` 处理。提交成功返回 204，相同路径、进程和序号的重试保留首次提交。 |
 
-窗口带目的节点引用、传输类型、路由 ID、正整数序号和起止时间。业务源提交有效覆盖期间的双向转发字节增量，诊断源提交已结算的超时次数及成功探针 RTT 微秒值。任一数据源可为空。Server 在接收时校验两端仍属于相应登记集群且 UID 为当前实例。角色权限仅允许上报，撤销沿用既有 mTLS 证书撤销。
+窗口带目的节点引用、传输类型、路由 ID、正整数序号和起止时间。业务源提交有效覆盖期间的双向转发字节增量，诊断源提交已结算的超时次数及成功探针 RTT 微秒值。任一数据源可为空。Server 在接收时校验两端仍属于相应登记集群且 UID 为当前实例。证书绑定集群实例 UID 和节点 UID。角色权限仅允许上报。完成轮换后，用响应返回的十进制 serial 和 hex SKI 调用既有 mTLS 撤销接口撤销旧证书。

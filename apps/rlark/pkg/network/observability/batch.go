@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	BatchVersion       = "network-observability/v1alpha1"
-	MaxBatchBytes      = 256 << 10
-	MaxWindowsPerBatch = 128
-	Retention          = 15 * time.Minute
+	BatchVersion            = "network-observability/v1alpha1"
+	MaxBatchBytes           = 256 << 10
+	MaxWindowsPerBatch      = 128
+	MaxDestinationsPerBatch = 16
+	Retention               = 15 * time.Minute
 )
 
 type NodeRef struct {
@@ -72,10 +73,27 @@ func (b Batch) Validate(now time.Time) error {
 	if len(b.Windows) == 0 || len(b.Windows) > MaxWindowsPerBatch {
 		return fmt.Errorf("invalid batch size")
 	}
+	type windowKey struct {
+		DestinationUID string
+		Transport      Transport
+		RouteID        string
+		Sequence       int64
+	}
+	keys := make(map[windowKey]struct{}, len(b.Windows))
+	destinations := make(map[NodeRef]struct{})
 	for i, window := range b.Windows {
 		if err := window.validate(b.Source, now); err != nil {
 			return fmt.Errorf("window %d: %w", i, err)
 		}
+		key := windowKey{window.Destination.UID, window.Transport, window.RouteID, window.Sequence}
+		if _, exists := keys[key]; exists {
+			return fmt.Errorf("window %d: duplicate path sequence", i)
+		}
+		keys[key] = struct{}{}
+		destinations[window.Destination] = struct{}{}
+	}
+	if len(destinations) > MaxDestinationsPerBatch {
+		return fmt.Errorf("too many batch destinations")
 	}
 	return nil
 }
