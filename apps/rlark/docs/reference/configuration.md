@@ -84,6 +84,7 @@ API gateway. Handles all REST API requests including cluster management, job man
 | ------ | ------ | --------- | ------------- |
 | `--addr` | string | `:8080` | API gateway bind address; `rlarkadm` overrides it to `:8090` |
 | `--db-config` | string | `""` | Database configuration file path |
+| `--network-observability` | bool | `false` | Enable the administrator network observability API. Requires PostgreSQL. |
 | `--server-address` | string | `https://rlark-server.rlark-system.svc:8443` | RLark server address for certificate signing |
 | `--kubeconfig` | string | `$KUBECONFIG` | kubeconfig file path |
 | `--master` | string | `""` | Kubernetes API server address |
@@ -292,6 +293,8 @@ The Agent reports ten-second TCP business byte windows for these configured path
 The sender consumes an acknowledgment listing any windows rejected because a destination node registration changed. Other windows in that batch are committed. Update the destination UID in the Agent configuration after reprovisioning.
 
 Set `agentNamespace` to the destination Cluster’s `spec.agentNamespace`. The Server checks that mapping before accepting a window; the Agent exposes a component counter for relays that match no configured route.
+
+Add `"probe": {"domain": "diagnostics", "pod": "network-echo"}` to a destination to start a TCP probe from the NodeServer. Run `rlark-tools network-probe-echo` in that workload, with RLark networking enabled. Port 18080 and the echo protocol are fixed. Up to four explicitly configured paths run per Agent at approximately ten-second intervals. The reported RTT starts at the source NodeServer and includes the routed connection and target workload response.
 
 ## rlark-network-sidecar
 

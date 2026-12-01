@@ -162,3 +162,7 @@ kubectl exec <pod> -c <app> -- wget -qO- http://127.0.0.1:5790/metrics
 - Review DomainPeer resources for unexpected cross-cluster connections
 - SSH keys for Worker access should be managed through the platform, not directly on nodes
 - Control-plane certificates are auto-generated but should be monitored for expiration
+
+## Network diagnostic workloads
+
+Use a dedicated RLark diagnostics Domain and configure each source Agent with only the approved destination nodes and diagnostic Pods. The probe resolves that Pod on the selected node, verifies the selected transport, and uses the same dial and target-side proxy as business traffic. An unresolved or mismatched target creates no settled observation.

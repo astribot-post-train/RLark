@@ -175,3 +175,7 @@ StorageClass routes manage control-plane declarations. Replication and Delivery 
 `GET /api/v1/station/stations` accepts `q`, `phase`, `model`, `zone`, `power_state`, `occupancy`, `alert_only`, and `sort`. Filtered requests aggregate all pages before applying the existing `limit` (1–500) and a numeric offset in `continue`; responses include `totalMatched`. Phase filters are case-insensitive. Requests without filters retain Kubernetes continuation tokens.
 
 Both endpoints return `409 Conflict` when the requested cluster lacks a unique `spec.agentNamespace` mapping. Fleet-wide summary and filtered list requests also return `409 Conflict` if a namespace shared by multiple clusters contains an enrollment. Assign each cluster a distinct agent namespace before retrying.
+
+## Network observability preview
+
+The administrator-only endpoints are `GET /api/v1/network/overview`, `GET /api/v1/network/paths`, and `GET /api/v1/network/paths/{id}/samples`. Use an administrator JWT. The overview accepts `cluster` and `node` (the Cluster name and Node UID) and returns a 30-second snapshot ID. Reuse it with the same scope and cursor for path pagination. Use the same ID for 300- or 900-second trends. On HTTP 409, load a new overview. Disabled deployments return HTTP 404.

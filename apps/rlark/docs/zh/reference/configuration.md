@@ -84,6 +84,7 @@ API 网关。处理所有 REST API 请求，包括集群管理、任务管理和
 | ------ | ------ | -------- | ------ |
 | `--addr` | string | `:8080` | API 网关绑定地址；`rlarkadm` 会覆盖为 `:8090` |
 | `--db-config` | string | `""` | 数据库配置文件路径 |
+| `--network-observability` | bool | `false` | 启用管理员网络观测 API。需要 PostgreSQL。 |
 | `--server-address` | string | `https://rlark-server.rlark-system.svc:8443` | 证书签名的 RLark Server 地址 |
 | `--kubeconfig` | string | `$KUBECONFIG` | kubeconfig 文件路径 |
 | `--master` | string | `""` | Kubernetes API Server 地址 |
@@ -294,6 +295,8 @@ Agent 为已配置路径上报约 10 秒的 TCP 业务字节窗口，完整的�
 目的节点登记实例变更时，送达回执列出被拒绝的窗口，并确认同批其余窗口已提交。重新登记节点后，请更新 Agent 配置中的目的节点 UID。
 
 `agentNamespace` 使用目的 Cluster 的 `spec.agentNamespace`。Server 在接收窗口前核对该映射，Agent 通过组件计数器记录未匹配到配置的转发。
+
+目的端可加 `"probe": {"domain": "diagnostics", "pod": "network-echo"}`，启用从 NodeServer 发出的 TCP 探测。在该工作负载中开启 RLark 网络并运行 `rlark-tools network-probe-echo`。端口固定为 18080。每个 Agent 最多配置四条探测路径，周期约 10 秒。RTT 从源 NodeServer 发起拨号开始，覆盖所选业务路由和目标工作负载回包。
 
 ## rlark-network-sidecar
 
