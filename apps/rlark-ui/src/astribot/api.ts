@@ -211,6 +211,18 @@ export const stationsApi = {
   getNodeOperation(name: string, clusterID: string, signal?: AbortSignal) {
     return requestJson<NodeOperation>(withQuery(`/api/v1/station/node-operations/${encodeURIComponent(name)}`, { cluster_id: clusterID }), { signal });
   },
+  // Every Node as it is, then each change of one the moment it happens, told to onEvent until the stream ends or signal.
+  async followNodes(onEvent: (event: NodeEvent) => void, signal: AbortSignal) {
+    const reader = (await request("/api/v1/station/node-events", { signal })).body!.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const lines = (rest + value).split("\n");
+      rest = lines.pop()!;
+      for (const line of lines) if (line) onEvent(JSON.parse(line) as NodeEvent);
+    }
+  },
   // The desired power of a robot's Node, which its Addon converges on; the Gateway records who set it.
   setRobotPower(node: string, namespace: string, desired: RobotPowerDesired) {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-power`, { namespace }), { method: "PUT", body: { desired } });
@@ -243,6 +255,11 @@ export const stationsApi = {
     });
   },
 };
+
+export interface NodeEvent {
+  type: "ADDED" | "MODIFIED" | "DELETED";
+  node: CRDNode;
+}
 
 export type RobotPose = "home";
 export interface RobotPoseAnswer {

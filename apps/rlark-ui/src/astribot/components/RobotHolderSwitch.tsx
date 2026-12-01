@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import type { CRDNode } from "../../types";
-import { overlayContainer } from "../../utils/overlayContainer";
 import { machinesApi, stationsApi } from "../api";
 import { nodeLabel } from "../lib/displayName";
 import { robotHolderConfirm, robotHolderState, type RobotHolder } from "../lib/robotHolder";
 import type { Machine } from "../lib/siteNodeDisplay";
+import { ConfirmDialog } from "./ConfirmDialog";
 import "./robotHolder.css";
 
 // The robots' Machines by node name, read while the page shows robots that pass between their vendor and RLark. Only
@@ -31,27 +30,9 @@ async function change(nodes: CRDNode[], holder: RobotHolder, zh: boolean): Promi
   return results.flatMap((result, i) => result.status === "rejected" ? [`${nodeLabel(nodes[i])}: ${(result.reason as Error).message}`] : []).join(zh ? "；" : "; ");
 }
 
-// The page's own question: an embedded browser answers window.confirm "no" without showing it.
 function HolderConfirm({ nodes, holder, zh, onAnswer }: { nodes: CRDNode[]; holder: RobotHolder; zh: boolean; onAnswer: (yes: boolean) => void }) {
-  const [title, ...rest] = robotHolderConfirm(nodes.map(nodeLabel), holder, zh).split("\n\n");
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") onAnswer(false); };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [onAnswer]);
-  return createPortal(
-    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onAnswer(false)}>
-      <section className="modal robot-holder-confirm" role="alertdialog" aria-modal="true" aria-label={title}>
-        <h2>{title}</h2>
-        <p>{rest.join("\n")}</p>
-        <div className="robot-holder-confirm-actions">
-          <button type="button" className="secondary-button" onClick={() => onAnswer(false)}>{zh ? "取消" : "Cancel"}</button>
-          <button type="button" className="primary-button" autoFocus onClick={() => onAnswer(true)}>{holder === "rlark" ? (zh ? "接管" : "Take over") : (zh ? "归还" : "Return")}</button>
-        </div>
-      </section>
-    </div>,
-    overlayContainer(),
-  );
+  return <ConfirmDialog text={robotHolderConfirm(nodes.map(nodeLabel), holder, zh)} zh={zh} onAnswer={onAnswer}
+    yes={holder === "rlark" ? (zh ? "接管" : "Take over") : (zh ? "归还" : "Return")} />;
 }
 
 // One robot's slider: to the right RLark holds it, to the left its vendor does.

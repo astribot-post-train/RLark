@@ -139,7 +139,8 @@ test("a power request reports sending, acceptance and the robot's own observatio
   // Per-robot request state in the hook, followed on the Node source the page already uses, not a refresh loop.
   assert.match(power, /export interface RobotPowerRequest/);
   assert.match(power, /const \[requests, setRequests\]/);
-  assert.match(power, /OBSERVE_INTERVAL_MS = 5000/);
+  assert.match(power, /const OBSERVE_INTERVAL_MS = 500;/);
+  assert.match(power, /await confirmInPage\(/);
   assert.match(power, /ACTION_WINDOW_MS/);
   assert.match(power, /watchRef\.current\?\.observe/);
   assert.match(power, /phase: "unconfirmed"/);
@@ -422,13 +423,13 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(page, /stationPhase\(item\) === "Bound"/);
   assert.match(page, /const restartPress = \(item: StationItem\)/);
   // The confirmation says someone must be on site and that the tuner's guards still apply.
-  assert.match(page, /window\.confirm\(zh/);
+  assert.match(page, /confirmInPage\(zh/);
   assert.match(page, /现场有人/);
   assert.match(page, /someone is on site/);
   assert.match(page, /急停守卫|emergency-stop guards/);
   // The hold is released first, and only an explicit "released" proceeds to the confirmation and the write; the
   // browser never blocks on the dialog while the machine may still be moving.
-  assert.match(page, /releasePoseSessions\(\[\{ key: keyOf\(item\), node: name, namespace: item\.metadata\.namespace, labels: labelsOf\(item\) \}\]\)\s*\.then\(\(release\) => \{[\s\S]*?release !== "released"[\s\S]*?window\.confirm\(zh/);
+  assert.match(page, /releasePoseSessions\(\[\{ key: keyOf\(item\), node: name, namespace: item\.metadata\.namespace, labels: labelsOf\(item\) \}\]\)\s*\.then\(async \(release\) => \{[\s\S]*?release !== "released"[\s\S]*?confirmInPage\(zh/);
   assert.match(page, /restart\.reject\(name/);
   assert.match(page, /nodeUID: item\.spec\.nodeUID/);
   // Only the standalone label is written through the existing admin Node PATCH; the claim holder's annotation and
@@ -458,7 +459,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(card, /station-tile-action-group is-restart/);
   assert.match(card, /整机重启|Restart/);
   assert.match(card, /is-restart/);
-  assert.match(restartHook, /RESTART_OBSERVE_INTERVAL_MS = 5000/);
+  assert.match(restartHook, /RESTART_OBSERVE_INTERVAL_MS = 1000/);
   assert.match(restartHook, /RESTART_WINDOW_MS = 8 \* 60 \* 1000/);
   assert.match(restartHook, /nodesApi\.get\(target\.node, \{ namespace: target\.namespace \}\)/);
   assert.match(restartLib, /rlark\.io\/restart-request-state/);

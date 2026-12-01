@@ -56,7 +56,6 @@ test("five power targets use one fleet refresh per round and settle from the ret
   runInNewContext(outputText, {
     exports, performance: { now: () => now },
     window: {
-      confirm: () => true,
       setTimeout: (callback, delay) => {
         const timerId = ++sequence;
         timers.set(timerId, { callback, at: now + delay });
@@ -67,6 +66,7 @@ test("five power targets use one fleet refresh per round and settle from the ret
     require(name) {
       if (name === "react") return hooks;
       if (name === "../api") return { stationsApi: { setRobotPower: async () => { writes++; } } };
+      if (name === "./ConfirmDialog") return { confirmInPage: async () => true };
       if (name === "../lib/siteNodeDisplay") return siteNodeDisplay;
       throw new Error(`Unexpected module ${name}`);
     },

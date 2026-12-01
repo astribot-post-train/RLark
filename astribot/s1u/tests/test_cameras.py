@@ -108,7 +108,7 @@ def test_a_camera_is_ok_slow_stale_or_absent_by_its_topic_alone(tmp_path):
     assert robot.said()["cameras"]["torso"]["state"] == "slow"
     robot.sending = {"head", "torso"}
     robot.run(5)
-    assert robot.said()["cameras"]["wrist_left"]["state"] == "ok"  # 5 s without a frame is not yet stale
+    assert robot.cameras.states(robot.now)["wrist_left"] == "ok"  # for the ladder 5 s without a frame is not yet stale
     robot.run(1)
     left = robot.said()["cameras"]["wrist_left"]
     assert left["state"] == "stale" and left["age_seconds"] == 6.0
@@ -454,8 +454,7 @@ def test_a_restarted_ros_master_ends_the_process():
     master = SimpleXMLRPCServer(("127.0.0.1", 0), logRequests=False)
     master.register_function(lambda caller: [1, "", pids.pop(0) if len(pids) > 1 else pids[0]], "getPid")
     threading.Thread(target=master.serve_forever, daemon=True).start()
-    with pytest.raises(RuntimeError, match="restarted .process 202, was 101"):
-        cameras.watch_master("http://127.0.0.1:%d" % master.server_address[1])
+    assert cameras.watch_master("http://127.0.0.1:%d" % master.server_address[1], "/s1u_cameras") is None and len(pids) == 1
     master.shutdown()
     master.server_close()
 
@@ -719,3 +718,32 @@ def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(serve
     headers, jpeg = part(response)
     assert image(jpeg).shape == (144, 256, 3) and "X-Age-Seconds" not in headers
     response.close()
+
+
+def test_a_camera_driver_that_is_gone_is_started_at_once_and_once_for_each_time(tmp_path, monkeypatch):
+    robot, started, told = Robot(tmp_path), [], []
+    # Each look's (seconds, cameras sending); at 2.2 s the vendor's monitor is away, asked again, and it takes.
+    looks = iter([(0.1, cameras.VIEWS), (0.6, ()), (0.1, ()), (5.0, ()), (0.1, ("head",)), (0.6, ()), (0.1, ())])
+    failing = iter([True, False, False])
+
+    def start():
+        started.append(round(robot.now, 1))
+        if next(failing):
+            raise RuntimeError("away")
+
+    def look(seconds):
+        if seconds != cameras.LOOK_SECONDS:
+            return
+        passed, sending = next(looks, (None, None))
+        if passed is None:
+            sys.exit()
+        robot.now += passed
+        for view in sending:
+            robot.cameras.receive(view, b"frame")
+
+    monkeypatch.setattr(cameras.time, "sleep", look)
+    for view in cameras.VIEWS:
+        robot.cameras.receive(view, b"frame")
+    with pytest.raises(SystemExit):
+        cameras.revive(robot.cameras, start, lambda *event: told.append(event[0]))
+    assert started == [0.7, 0.8, 6.5] and told == ["CameraDriverStart"] * 2

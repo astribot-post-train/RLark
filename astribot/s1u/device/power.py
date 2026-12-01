@@ -66,11 +66,15 @@ wants it up, RLark starts it"). It is RLark's, on the robot's Node object:
                                        {"holder"}, no file while nobody holds the robot, within a moment of its
                                        change: the Node is watched (watch).
 
-This service converges the robot on it every few seconds, for as long as the x86 is up (converge):
+This service converges the robot on it, for as long as the x86 is up (converge): the moment the Node's label, the
+vendor's codes or the driver's process changes, and every LOOK_SECONDS for what only time or a file changes:
 - up, always: wanted powered or ready and the motors are off, they are powered; wanted ready and the driver is down
-  (it crashed, someone stopped it at the vendor's own page), it is started. Each such recovery is recorded. Not while
-  the emergency stop is pressed or the hardware reports an error: the robot stays in that named state and converges
-  once it is cleared. An attempt that does not take is repeated after 30 s, then 60 s, up to 10 minutes.
+  (it crashed, someone stopped it at the vendor's own page), it is started. Each such recovery is recorded. The end of
+  the driver's process is known at once (a pidfd of the process behind its node; the vendor's codes say it 0.8 s
+  later), and the driver started again as soon as the hardware has reported itself healthy after it (30 Hz), so about
+  0.1 s later. Not while the emergency stop is pressed or the hardware reports an error: the robot stays in that named
+  state and converges once it is cleared. An attempt that does not take is repeated after RETRY_SECONDS, then twice
+  that, up to 10 minutes; a driver that does not stay up for STEADY_SECONDS counts as one that did not take.
 - down, only when a person lowers the desired state: the driver is stopped, the motors powered off, once, as soon as no
   other component marks the robot in use. A robot wanted off or powered that is found higher is otherwise left alone.
 - a Run that uses the robot brings it up whatever is desired (the device layer's bring_up on the socket when a
@@ -102,26 +106,37 @@ Powering a robot off for good is done at RLark: with the desired state still rea
 is recovered from. The last desired state seen is kept on the host (S1U_POWER_STATE) for while the API server is away.
 On the socket, a press that lowers the robot below its desired state is refused (409 desired).
 """
+import ctypes
 import json
 import os
 import re
+import select
 import signal
 import socketserver
 import ssl
+import sys
 import threading
 import time
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler
+from math import ceil
 from pathlib import Path
 from urllib.request import Request, urlopen
+from xmlrpc.client import ServerProxy
 
 SERVICES = {"power_on": ("power_command", True), "power_off": ("power_command", False),
             "driver_on": ("driver_command", True), "driver_off": ("driver_command", False),
             "restart": ("reboot_command", True)}
 EMERGENCY_STOP, DRIVER_NORMAL = "12200100", "13000000"
 POWER_OFF_SECONDS = 10.0  # the vendor's page: "关节电机下电后需等待10s后方可上电"
-CODES_SECONDS = 1.5  # a status code is its component's this long after its last publication (vendor: 0.8 s)
+CODES_SECONDS = 0.5  # the vendor's monitor publishes at 30 Hz
+# The hardware reports at 30 Hz while the motors are on, and its code stays in the monitor's publications for 0.8 s after
+# it: without a report during this many of them (0.3 s; counted, not timed: a stall of this process is no loss of power)
+# the motors are off.
+MOTORS_PUBLICATIONS = 9
 TOPIC = "/astribot_error_code/multi_error_code"
+HARDWARE_TOPIC, DRIVER_TOPIC = "/astribot_error_code/device_driver", "/astribot_error_code/control_driver"
+PIDFD_OPEN = 434  # the system call (Python 3.8 has no os.pidfd_open)
 IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
 MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
 CLAIM_FILE = Path("/host/claim")  # the Run that holds the robot, in the host's /run/rlark/s1u
@@ -132,7 +147,13 @@ SHUT_DOWN_SECONDS = 30.0
 # RLark's to make, by lowering it).
 DESIRED = ("off", "powered", "ready")
 LOWERS = {"driver_off": "powered", "power_off": "off", "shut_down": "off", "restart": "off"}
-RETRY_SECONDS = (30.0, 600.0)
+RETRY_SECONDS, RETRY_LIMIT = dict(power_on=30.0, driver_on=10.0), 600.0  # the vendor takes 8 s and 3 s
+STEADY_SECONDS = 20.0
+DOWN_RETRY_SECONDS = 5.0  # a step down whose effect the codes do not show yet is asked for again after this
+LOOK_SECONDS, SERVICE_SECONDS = 0.2, 5.0  # between looks; after a failure of the vendor's service
+# The end of the driver: its codes stay in the monitor's publications for 0.8 s after it, and the hardware's code
+# counts as reported after it once it is this much younger (the code's own period is 33 ms).
+GONE_SECONDS, HEALTH_SECONDS = 1.0, 0.1
 POSES = {"home": "home_pose"}  # the vendor page's poses by our name
 HOLD_SECONDS = 0.5  # a moving pose stops this long after the last hold
 VENDOR_WEB_PORT = 5141
@@ -164,8 +185,8 @@ def robot_state(codes, powered_off_s=None, driver_stop_wait_s=0.0):
     errors = sorted(code for code in codes if code[2] == "2")
     return dict(monitor=True, powered=level("12") is not None, driver=level("13") is not None,
                 emergency_stop=EMERGENCY_STOP in codes, ready=DRIVER_NORMAL in codes and not errors, errors=errors,
-                power_level=level("12"), driver_level=level("13"), power_wait_s=round(wait, 1),
-                driver_stop_wait_s=round(driver_stop_wait_s, 1))
+                power_level=level("12"), driver_level=level("13"), power_wait_s=ceil(wait * 10) / 10,  # never less than what is left
+                driver_stop_wait_s=ceil(driver_stop_wait_s * 10) / 10)
 
 
 def marks():
@@ -231,6 +252,10 @@ class Power:
         self.codes, self.codes_at, self.powered_off_at = [], -float("inf"), None
         # When the driver was last seen running, and how long after it the motors keep their power.
         self.driver_at, self.driver_stop_seconds = -float("inf"), driver_stop_seconds
+        # When the driver's process was last seen to end, and when the hardware last reported its own code.
+        self.gone_at, self.hardware_at, self.unreported = -float("inf"), None, 0  # publications since the last report
+        self.process = None  # the driver's process, while it lives
+        self.changed = threading.Event()  # something the convergence goes by changed (follow)
         self.lock = threading.Lock()  # one button at a time
         # The desired state as last read from the Node and the one the robot was last lowered to, on the host (None:
         # in memory only) for while the API server is away and through restarts.
@@ -261,7 +286,8 @@ class Power:
         self.waiting, self.recovered = "", []
         # The Node as last watched: {"labels", "annotations"}, empty until it was read (watch).
         self.node = {}
-        self.tried, self.pause, self.retry_at, self.converged = None, RETRY_SECONDS[0], 0.0, False
+        self.tried, self.pause, self.retry_at, self.converged = None, 0.0, 0.0, False
+        self.steady_at, self.down = None, (None, 0.0)  # up since; the last step down, and when it may be sent again
 
     def keep(self, desired, applied):
         self.desired, self.applied = desired, applied
@@ -283,10 +309,29 @@ class Power:
             os.replace(self.restarts.with_suffix(".new"), self.restarts)
 
     def receive(self, text):
-        """One publication of the status codes (comma-separated)."""
-        self.codes, self.codes_at = [code for code in text.split(",") if code], time.monotonic()
+        """One publication of the status codes (comma-separated); those of a driver that just ended are not its."""
+        now, before = time.monotonic(), self.codes
+        self.unreported += 1
+        off = self.hardware_at is not None and self.unreported > MOTORS_PUBLICATIONS
+        self.codes, self.codes_at = [code for code in text.split(",") if code and not (
+            code.startswith("13") and now - self.gone_at < GONE_SECONDS or code.startswith("12") and off)], now
         if any(code.startswith("13") for code in self.codes):
             self.driver_at = self.codes_at
+        if sorted(self.codes) != sorted(before):
+            self.changed.set()
+
+    def hardware(self, codes):
+        """One publication of the hardware's own codes: while it answers, the motors are on."""
+        if any(str(code).startswith("12") for code in codes):
+            self.hardware_at, self.unreported = time.monotonic(), 0
+            if self.gone_at + HEALTH_SECONDS < self.hardware_at < self.gone_at + GONE_SECONDS:
+                self.changed.set()
+
+    def ended(self):
+        """The driver's process ended."""
+        self.process, self.driver_at, self.gone_at = None, time.monotonic(), time.monotonic()
+        self.codes = [code for code in self.codes if not code.startswith("13")]
+        self.changed.set()
 
     def state(self):
         fresh = time.monotonic() - self.codes_at < CODES_SECONDS
@@ -339,7 +384,7 @@ class Power:
         while time.monotonic() < until:
             if check(self.state()):
                 return True
-            sleep(0.5)
+            sleep(0.1)
         return check(self.state())
 
     def shut_down(self, sleep, force=False):
@@ -363,8 +408,8 @@ class Power:
         return 200, dict(sent="shut_down", value=False, success=True, message="off", state=self.state())
 
     def bring_up(self, sleep):
-        """Powered and the driver ready: power on unless powered, the driver once the motors are on (by itself
-        within 5 s where the desired state is ready, else asked for), each step waited for up to BRING_UP_SECONDS."""
+        """Powered and the driver ready: power on unless powered, the driver once the motors are on, each step waited
+        for up to BRING_UP_SECONDS."""
         def wait(check, seconds):
             return self.wait(check, seconds, sleep)
 
@@ -376,7 +421,7 @@ class Power:
             self.send("power_on")
             if not wait(lambda s: s["powered"], BRING_UP_SECONDS):
                 return 504, dict(detail="not powered within %d s" % BRING_UP_SECONDS, state=self.state())
-        if not wait(lambda s: s["driver"], 5.0):
+        if not self.state()["driver"]:
             self.send("driver_on")
         if not wait(lambda s: s["ready"] or s["errors"], BRING_UP_SECONDS):
             return 504, dict(detail="not ready within %d s" % BRING_UP_SECONDS, state=self.state())
@@ -469,7 +514,7 @@ class Power:
         if desired != self.desired or label != self.label:
             self.label = label
             self.keep(desired, self.applied)
-            self.tried = None
+            self.tried, self.down = None, (None, 0.0)
         state, self.waiting = self.state(), ""
         if not state["monitor"]:
             self.waiting = "the vendor's system monitor does not answer"
@@ -487,12 +532,16 @@ class Power:
                     self.waiting = "in use (%s): %s waits" % (busy, down)
                     return
                 if down == "power_off" and state["driver_stop_wait_s"] > 0:
-                    self.waiting = "power_off %.0f s from now: the arms sink after the driver's stop" % state["driver_stop_wait_s"]
+                    self.waiting = "power_off waits: the arms sink for %.0f s after the driver's stop" % self.driver_stop_seconds
+                    return
+                if down and down == self.down[0] and now < self.down[1]:
+                    self.waiting = "%s: asked for" % down
                     return
                 if down:
                     print("%s %s: %s" % (time.strftime("%F %T"), down, "maintenance: %s" % lease["why"] if lowered else
                                          "the desired state is %s" % desired), flush=True)
                     self.send(down)
+                    self.tried, self.down = None, (down, now + DOWN_RETRY_SECONDS)
                     return
                 # What it comes back up from was asked for: bringing it up again is no recovery.
                 self.keep(wanted, desired)
@@ -503,8 +552,12 @@ class Power:
                 self.waiting = "maintenance: %s" % lease["why"]
                 return
             if up is None:
-                self.tried, self.converged = None, True
+                self.converged = True
+                self.steady_at = now if self.steady_at is None else self.steady_at
+                if now - self.steady_at >= STEADY_SECONDS:
+                    self.tried = None
                 return
+            self.steady_at = None
             if lease is None:
                 self.waiting = "the node tuner has not said yet whether this boot needs a maintenance"
                 return
@@ -514,17 +567,28 @@ class Power:
             if up == "driver_on" and state["power_level"] not in (0, 1) or up == "power_on" and state["power_wait_s"] > 0:
                 self.waiting = "the motors are not ready for %s yet" % up
                 return
+            if up == "driver_on" and self.process is not None:
+                # It says nothing any more and its process lives on: the vendor starts no second one.
+                self.waiting = "driver_off: the driver's process hangs"
+                if self.down[0] != "driver_off" or now >= self.down[1]:
+                    print("%s driver_off: the driver's process %d hangs" % (time.strftime("%F %T"), self.process), flush=True)
+                    self.down = ("driver_off", now + DOWN_RETRY_SECONDS)
+                    self.send("driver_off")
+                return
+            if up == "driver_on" and self.hardware_at is not None and self.hardware_at < self.gone_at + HEALTH_SECONDS:
+                self.waiting = "driver_on: the hardware has not reported since the driver's end"
+                return
             if up != self.tried:  # the step before took: this one is a first attempt
-                self.tried, self.pause, self.retry_at = up, RETRY_SECONDS[0], 0.0
+                self.tried, self.pause, self.retry_at = up, RETRY_SECONDS[up], 0.0
             if now < self.retry_at:
-                self.waiting = "%s did not take, again in %d s" % (up, self.retry_at - now)
+                self.waiting = "%s asked for; again %d s after it if it does not take" % (up, self.pause / 2)
                 return
             print("%s %s: the desired state is %s and the robot is %s" % (
                 time.strftime("%F %T"), up, desired, self.summary()), flush=True)
             if self.converged:  # it was as desired and fell from it: a recovery, for people to read
                 self.recovered = (self.recovered + [dict(at=time.time(), action=up, was=self.summary())])[-5:]
             self.send(up)
-            self.retry_at, self.pause = now + self.pause, min(self.pause * 2, RETRY_SECONDS[1])
+            self.retry_at, self.pause = now + self.pause, min(self.pause * 2, RETRY_LIMIT)
 
 
 class Pose:
@@ -688,10 +752,34 @@ def vital(target, *args):
     threading.Thread(target=run, daemon=True).start()
 
 
-def watch(seen):
+def again(target, *args):
+    """``target`` on a thread of its own whose end starts this program anew, in its own container at once."""
+    def run():
+        target(*args)
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    threading.Thread(target=run, daemon=True).start()
+
+
+def watch_master(uri, caller):
+    """Until the ROS master this program subscribed at is another one (it restarted): the subscriptions are gone with
+    the old master, and rospy does not subscribe again at a new one."""
+    first = None
+    while True:
+        try:
+            pid = ServerProxy(uri).getPid(caller)[2]
+        except OSError:  # the master is down
+            pid = first
+        first = first or pid
+        if pid != first:
+            print("the ROS master at %s restarted (process %s, was %s)" % (uri, pid, first), flush=True)
+            return
+        time.sleep(LOOK_SECONDS)
+
+
+def watch(seen, changed):
     """This robot's Node as the API server tells each change of it (a watch of this one Node, as kubelet's own): its
     labels into ``seen``, and the Run that holds the robot (the label CLAIM) into CLAIM_FILE for whatever drives the
-    robot, within a moment of the change. Each watch starts with the Node as it is and ends after 30 s (a connection
+    robot, within a moment of the change; ``changed`` is set at each. Each watch starts with the Node as it is and ends after 30 s (a connection
     cut without a word is found within 35 s); one that fails is tried again 5 s later. While the API server is away
     both stay as last read: a claim ends at RLark, not here."""
     while True:
@@ -709,34 +797,52 @@ def watch(seen):
                         CLAIM_FILE.with_suffix(".new").replace(CLAIM_FILE)
                     else:
                         CLAIM_FILE.unlink(missing_ok=True)
+                    changed.set()
         except (OSError, ValueError, HTTPException) as error:  # IncompleteRead: the stream cut in the middle
             print("the Node is not watched, its claim and desired state stay as last read: %s" % error, flush=True)
             time.sleep(5.0)
 
 
 def follow(power):
-    """Every 5 s: a restart asked for at RLark started, the desired state from the Node as last watched (the last one
-    seen while the API server is away), one step towards it, and what the robot is, why it is not converging and the
-    restart's progress published when they change."""
-    published, seen = None, power.node
-    vital(watch, seen)
+    """At every change, and every LOOK_SECONDS: a restart asked for at RLark started, the desired state from the Node
+    as last watched (the last one seen while the API server is away), one step towards it, and what the robot is, why
+    it is not converging and the restart's progress reported when they change (tell)."""
+    seen, report, reported = power.node, [None], threading.Event()
+    vital(watch, seen, power.changed)
+    vital(tell, power, report, reported)
     while True:
         label = seen["labels"].get(WANTED, "") if "labels" in seen else power.label
         if "annotations" in seen and RESTART in seen["annotations"]:
             power.restart_step(json.loads(seen["annotations"][RESTART]))
         try:
             power.converge(label, in_use(), time.monotonic(), maintenance())
+            pause = LOOK_SECONDS
         except Exception as error:  # the vendor's service is gone or failed: said, and tried again
-            power.waiting = "vendor service failed: %s" % error
-        state = power.state()
-        now = (power.summary(), power.desired, json.dumps(dict(
-            desired=power.desired, used_by_a_run=power.used is not None, state=power.summary(), waiting=power.waiting,
-            recovered=power.recovered, errors=state["errors"], restart=power.restart)))
-        if now != published:
-            if published is None or now[0] != published[0]:
+            power.waiting, pause = "vendor service failed: %s" % error, SERVICE_SECONDS
+        errors, summary = power.state()["errors"], power.summary()
+        now = (summary, power.desired, json.dumps(dict(
+            desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
+            recovered=power.recovered, errors=errors, restart=power.restart)))
+        if now != report[0]:
+            if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
-                print("%s state %s%s" % (time.strftime("%F %T"), now[0], " (codes %s)" % ",".join(state["errors"])
-                                         if state["errors"] else ""), flush=True)
+                print("%s state %s%s" % (time.strftime("%F %T"), summary, " (codes %s)" % ",".join(errors) if errors else ""),
+                      flush=True)
+            report[0] = now
+            reported.set()
+        power.changed.wait(pause)
+        power.changed.clear()
+
+
+def tell(power, report, reported):
+    """The ``report`` on the Node when it changes (``reported``): on a thread of its own, so that a slow API server
+    holds no step of the robot's up."""
+    published = None
+    while True:
+        reported.wait()
+        reported.clear()
+        now = report[0]
+        if now != published:
             annotations = {ANNOTATION: now[2]}
             if power.restart:  # never written empty: a restart is not forgotten at the Node either
                 annotations[RESTARTED] = json.dumps(power.restart)
@@ -746,7 +852,40 @@ def follow(power):
                 published = now
             except OSError as error:
                 print("the Node is not written: %s" % error, flush=True)
-        time.sleep(5.0)
+                time.sleep(5.0)
+                reported.set()
+
+
+def driver_process(master, caller="/s1u_power"):
+    """The process of the driver's node now (the publisher of DRIVER_TOPIC), or None: none, or one that is gone."""
+    published = dict(master.getSystemState(caller)[2][0])
+    for name in published.get(DRIVER_TOPIC, []):
+        try:
+            return ServerProxy(master.lookupNode(caller, name)[2]).getPid(caller)[2]
+        except OSError:  # a registration its process left behind
+            continue
+    return None
+
+
+def watch_driver(power, process):
+    """Tells ``power`` the end of the driver's process the moment it ends: ``process()`` is its process now or None."""
+    system_call = ctypes.CDLL(None, use_errno=True).syscall
+    while True:
+        try:
+            found = process() if power.state()["driver"] else None
+        except Exception:  # the master is not there, or answers something else
+            found = None
+        descriptor = system_call(PIDFD_OPEN, found, 0) if found else -1
+        if descriptor < 0:
+            time.sleep(LOOK_SECONDS)
+            continue
+        power.process = found
+        ended = select.poll()
+        ended.register(descriptor, select.POLLIN)
+        ended.poll()
+        os.close(descriptor)
+        power.ended()
+        print("%s the driver's process %d ended" % (time.strftime("%F %T"), found), flush=True)
 
 
 def main():
@@ -755,7 +894,7 @@ def main():
     profile = {key: value.strip('"') for key, value in lines}
     os.environ.update(ROS_MASTER_URI="http://%s:11311" % profile["S1U_ROS_IP_ADDRESS"], ROS_IP=profile["S1U_ROS_IP_ADDRESS"])
     import rospy
-    from std_msgs.msg import String
+    from std_msgs.msg import Int32MultiArray, String
     from std_srvs.srv import SetBool
 
     def call(name, value):
@@ -793,7 +932,10 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     rospy.init_node("s1u_power", disable_signals=True)  # waits for the master
     rospy.Subscriber(TOPIC, String, lambda message: power.receive(message.data), queue_size=1)
+    rospy.Subscriber(HARDWARE_TOPIC, Int32MultiArray, lambda message: power.hardware(message.data), queue_size=1)
     vital(follow, power)
+    again(watch_master, os.environ["ROS_MASTER_URI"], "/s1u_power")
+    vital(watch_driver, power, lambda: driver_process(ServerProxy(os.environ["ROS_MASTER_URI"])))
     print("power of this robot on %s" % path, flush=True)
     threading.Event().wait()
 

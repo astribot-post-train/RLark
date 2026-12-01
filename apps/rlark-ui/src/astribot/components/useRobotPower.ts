@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { stationsApi } from "../api";
 import type { CRDNode } from "../../types";
+import { confirmInPage } from "./ConfirmDialog";
 import { robotPowerState, robotPowerWaiting, type RobotPowerAction, type RobotPowerDesired } from "../lib/siteNodeDisplay";
 
 // The desired power of robots' Nodes, which the Addon's power service converges on: one request per robot, each
@@ -36,10 +37,12 @@ export interface RobotPowerWatch {
   observe: (targets: RobotPowerObservationTarget[]) => Promise<RobotPowerNodes>;
 }
 
-// The power service reconciles every 5 s and publishes its state on the Node only when it changes, so reads follow
-// that cadence rather than racing it. A power-off also holds power-on back for about 10 s, which the shorter driver
-// window does not have to cover.
-const OBSERVE_INTERVAL_MS = 5000;
+// The power service acts on a request and publishes the robot's state the moment either changes, so a few robots are
+// read by name at this pace; a larger batch reads the whole Node list, less often. A power-off also holds power-on back
+// for about 10 s, which the shorter driver window does not have to cover.
+const OBSERVE_INTERVAL_MS = 500;
+const OBSERVE_LIST_INTERVAL_MS = 2000;
+const OBSERVE_BY_NAME = 3;
 const OBSERVED_LINGER_MS = 20000;
 const ACTION_WINDOW_MS: Record<RobotPowerAction, number> = {
   driver_on: 30000,
@@ -117,13 +120,14 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     const deadline = performance.now() + windowFor(targets);
     const unresolved = new Set(targets.map((target) => target.key));
     const waiting = new Map<string, string>();
+    const pace = (robots: number) => robots > OBSERVE_BY_NAME && options.onCoalescedRefresh ? OBSERVE_LIST_INTERVAL_MS : OBSERVE_INTERVAL_MS;
     const step = async () => {
       if (!mounted.current) return;
       const live = targets.filter((target) => unresolved.has(target.key) && generations.current.get(target.key) === generation);
       if (!live.length) return;
       let nodes: RobotPowerNodes = {};
       try {
-        nodes = live.length > 3 && options.onCoalescedRefresh
+        nodes = live.length > OBSERVE_BY_NAME && options.onCoalescedRefresh
           ? await options.onCoalescedRefresh()
           : await observer(live);
       } catch {
@@ -156,15 +160,15 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
         }
         return;
       }
-      schedule(step, OBSERVE_INTERVAL_MS);
+      schedule(step, pace(unresolved.size));
     };
-    schedule(step, OBSERVE_INTERVAL_MS);
+    schedule(step, pace(targets.length));
   };
 
   const set = async (targets: RobotPowerTarget[], label: string) => {
     if (!targets.length || pending) return;
     const names = targets.map((entry) => entry.node).join(zh ? "、" : ", ");
-    if (!window.confirm(zh ? `${label}：${names}\n\n请确认这些机器人周围安全、现场有人守着急停。` : `${label}: ${names}\n\nMake sure the robots' surroundings are safe and someone is at their emergency stops.`)) return;
+    if (!await confirmInPage(zh ? `${label}：${names}\n\n请确认这些机器人周围安全、现场有人守着急停。` : `${label}: ${names}\n\nMake sure the robots' surroundings are safe and someone is at their emergency stops.`, label, zh)) return;
     const generation = ++sequence.current;
     setPending(true);
     setActiveLabel(label);
@@ -230,8 +234,8 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
           ? `已受理（${label}，${targets.length} 台）。卡片先显示「已受理」，观测到机器人真实状态后变为「已生效」；限时内没跟上的原因见节点注解 rlark.io/power 的 waiting。`
           : `Accepted (${label}, ${targets.length}). The cards show "Accepted" until the robots' own report confirms the state, then "Applied"; why one does not follow in time is in its Node's annotation rlark.io/power (waiting).`)
         : (zh
-          ? `期望状态已改（${label}，${targets.length} 台），机器人几秒内跟上；没跟上的原因见节点注解 rlark.io/power 的 waiting。`
-          : `Desired state set (${label}, ${targets.length}); the robots follow within seconds. Why one does not is in its Node's annotation rlark.io/power (waiting).`));
+          ? `期望状态已改（${label}，${targets.length} 台），机器人马上跟上；没跟上的原因见节点注解 rlark.io/power 的 waiting。`
+          : `Desired state set (${label}, ${targets.length}); the robots follow at once. Why one does not is in its Node's annotation rlark.io/power (waiting).`));
     setPending(false);
     const accepted = new Set(batchItems.current.filter((item) => item.status === "succeeded").map((item) => item.key));
     observe(generation, targets.filter((target) => accepted.has(target.key)));

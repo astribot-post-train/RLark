@@ -3,7 +3,9 @@ ROS on the host, the Unix socket."""
 import contextlib
 import http.client
 import json
+import queue
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -154,6 +156,7 @@ def test_home_pose_moves_while_held_and_stops_when_the_holds_stop(tmp_path, monk
     monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
     monkeypatch.setattr(power, "MAINTENANCE", tmp_path / "maintenance")
     monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
+    monkeypatch.setattr(power, "CODES_SECONDS", 60.0)  # the codes are those received here
     (tmp_path / "in-use").mkdir()
     service, sent = power.Power(lambda name, value: (True, "")), []
     pose = power.Pose(service, lambda message: sent.append(message["msg_id"]) or {"code": 0})
@@ -207,12 +210,153 @@ def test_a_robot_wanted_ready_is_brought_up_and_brought_back_when_its_driver_die
     service.converge("ready", "", 15.0, NONE)
     assert vendor.sent[-1] == ("driver_command", True) and service.summary() == "ready"
     assert [(entry["action"], entry["was"]) for entry in service.recovered] == [("driver_on", "powered")]
-    # A driver that does not come up is tried again after 30 s, then 60 s, not every few seconds.
+    # One that fell again at once did not take: tried again 10 s after the first try, then 20 s, then 40 s.
     service.receive("12000000")
     vendor.stuck = True
-    for now in (20.0, 25.0, 45.0, 51.0, 60.0, 110.0, 112.0):
+    for now in (15.2, 20.0, 24.9, 25.0, 44.0, 45.0, 84.0):
         service.converge("ready", "", now, NONE)
-    assert vendor.sent[3:] == [("driver_command", True)] * 2 and "did not take" in service.waiting  # at 45 s and 110 s
+    assert vendor.sent[3:] == [("driver_command", True)] * 2 and "does not take" in service.waiting  # at 25 s and 45 s
+    # Up for STEADY_SECONDS, its next end is a first one again.
+    service.receive("12000000,13000000")
+    for now in (90.0, 90.0 + power.STEADY_SECONDS):
+        service.converge("ready", "", now, NONE)
+    service.receive("12000000")
+    service.converge("ready", "", 111.0, NONE)
+    assert len(vendor.sent) == 6
+
+
+def test_the_end_of_the_drivers_process_is_seen_at_once_and_the_driver_started_once_the_hardware_reported(tmp_path, monkeypatch):
+    service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
+    clock = [100.0]
+    monkeypatch.setattr(power.time, "monotonic", lambda: clock[0])
+    service.receive("12000000,13000000")
+    service.hardware((12000000,))
+    service.converge("ready", "", clock[0], NONE)
+    # A process of this host's as the driver's: its end is told without the codes having changed.
+    driver = subprocess.Popen(["sleep", "60"])
+    monkeypatch.setattr(power.time, "sleep", lambda _: sys.exit())  # the driver is down: the thread is done
+
+    def watch():
+        with pytest.raises(SystemExit):
+            power.watch_driver(service, lambda: driver.pid)
+
+    thread = threading.Thread(target=watch)
+    thread.start()
+    clock[0] = 200.0
+    service.receive("12000000,13000000")
+    service.changed.clear()
+    driver.kill()
+    thread.join(5.0)
+    assert not thread.is_alive() and service.changed.is_set() and not service.state()["driver"] and service.gone_at == 200.0
+    # The monitor goes on saying the driver's last code for 0.8 s: it is not a driver's.
+    clock[0] = 200.05
+    service.receive("12000000,13000000")
+    service.hardware((12000000,))  # it may have been on its way when the driver ended
+    service.converge("ready", "", clock[0], NONE)
+    assert vendor.sent == [] and not service.state()["driver"] and "has not reported" in service.waiting
+    clock[0] = 200.11
+    service.hardware((12000000,))
+    service.converge("ready", "", clock[0], NONE)
+    assert vendor.sent == [("driver_command", True)]
+    # The emergency stop that ended it, or motors that lost their power, are reported instead: nothing is started.
+    for codes in ("12200100", ""):
+        service.ended()
+        vendor.sent.clear()
+        clock[0] += 60.0
+        service.receive(codes)
+        service.hardware(tuple(int(code) for code in codes.split(",") if code))
+        service.converge("ready", "", clock[0], NONE)
+        assert ("driver_command", True) not in vendor.sent
+
+
+def test_the_drivers_process_is_that_of_the_node_publishing_its_codes(monkeypatch):
+    class Master:
+        def getSystemState(self, caller):
+            return 1, "", [[["/other", ["/a"]], [power.DRIVER_TOPIC, ["/gone", "/driver"]]], [], []]
+
+        def lookupNode(self, caller, name):
+            return 1, "", name
+
+    class Node:
+        def __init__(self, uri):
+            self.uri = uri
+
+        def getPid(self, caller):
+            if self.uri == "/gone":
+                raise ConnectionRefusedError
+            return 1, "", 434330
+
+    monkeypatch.setattr(power, "ServerProxy", Node)
+    assert power.driver_process(Master()) == 434330
+
+
+def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
+    service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
+    written = queue.Queue()
+
+    class Reply:
+        close = staticmethod(lambda: None)
+
+    monkeypatch.setenv("NODE_NAME", "s1u-114")
+    monkeypatch.setattr(power, "node", lambda query, patch: written.put(patch["labels"][power.STATE]) or Reply)
+    monkeypatch.setattr(power, "vital", lambda target, *args: threading.Thread(target=target, args=args, daemon=True).start())
+    monkeypatch.setattr(power, "maintenance", lambda: NONE)
+    monkeypatch.setattr(power, "LOOK_SECONDS", 60.0)  # nothing is found by looking again
+    monkeypatch.setattr(power, "watch", lambda seen, changed: None)
+    service.node.update(labels={power.WANTED: "ready.1"}, annotations={})
+
+
+    def follow():
+        with pytest.raises(SystemExit):
+            power.follow(service)
+
+    following = threading.Thread(target=follow)
+    following.start()
+    assert written.get(timeout=2) == "ready"
+    service.receive("12000000")  # its driver is down
+    states = [written.get(timeout=2)]
+    while states[-1] != "ready":
+        states.append(written.get(timeout=2))
+    assert vendor.sent == [("driver_command", True)]
+    service.changed.clear()
+    service.node["labels"][power.WANTED] = "powered.2"
+    service.changed.set()  # what the watch does
+    while written.get(timeout=2) != "powered":
+        pass
+    assert vendor.sent[1:] == [("driver_command", False)]
+    monkeypatch.setattr(service, "converge", lambda *_: sys.exit())
+    service.changed.set()
+    following.join(2)
+
+
+def test_motors_that_lost_their_power_are_seen_by_the_hardwares_silence_and_a_stall_of_this_program_is_none(tmp_path, monkeypatch):
+    service, vendor = robot(tmp_path, monkeypatch)
+    for _ in range(3):
+        service.hardware((12000000,))
+        service.receive("12000000,13000000")
+    for _ in range(power.MOTORS_PUBLICATIONS - 3):  # the first publications after a stall, before the hardware's
+        service.receive("12000000,13000000")
+    service.hardware((12000000,))
+    service.receive("12000000,13000000")
+    assert service.state()["powered"]
+    for _ in range(power.MOTORS_PUBLICATIONS):  # 0.3 s of them, the hardware silent: the code is an old one
+        service.receive("12000000")
+    assert not service.state()["powered"]
+    service.converge("ready", "", 0.0, NONE)
+    assert vendor.sent == [("power_command", True)]
+
+
+def test_a_driver_that_hangs_is_stopped_and_started(tmp_path, monkeypatch):
+    service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
+    service.process = 4711
+    service.converge("ready", "", 0.0, NONE)
+    service.receive("12000000")  # it says nothing, and lives on: the vendor's start would be none
+    service.converge("ready", "", 1.0, NONE)
+    service.converge("ready", "", 1.2, NONE)
+    assert vendor.sent == [("driver_command", False)] and "hangs" in service.waiting
+    service.ended()
+    service.converge("ready", "", 1.3, NONE)
+    assert vendor.sent[1:] == [("driver_command", True)]
 
 
 def test_a_robot_wanted_off_or_powered_is_left_alone_and_lowered_only_when_a_person_lowers_it(tmp_path, monkeypatch):
@@ -449,7 +593,7 @@ def test_the_motors_go_off_no_sooner_than_the_models_seconds_after_the_driver_wa
 def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_server_is_away(tmp_path, monkeypatch):
     monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
     monkeypatch.setenv("NODE_NAME", "s1u-03-x86")
-    seen, files, asked = {}, [], []
+    seen, files, asked, changed = {}, [], [], threading.Event()
 
     def claim():
         return json.loads((tmp_path / "claim").read_text()) if (tmp_path / "claim").exists() else None
@@ -474,8 +618,8 @@ def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_
     monkeypatch.setattr(power, "node", node)
     monkeypatch.setattr(power.time, "sleep", lambda _: files.append(claim()))
     with pytest.raises(StopIteration):
-        power.watch(seen)
-    assert files == [dict(holder="run-a"), dict(holder="run-a"), dict(holder="run-b"), dict(holder="run-b"), None]
+        power.watch(seen, changed)
+    assert changed.is_set() and files == [dict(holder="run-a"), dict(holder="run-a"), dict(holder="run-b"), dict(holder="run-b"), None]
     assert asked[0] == ("?watch=true&fieldSelector=metadata.name%3Ds1u-03-x86&timeoutSeconds=30", 35) and seen == dict(labels={}, annotations={})
 
 

@@ -17,8 +17,9 @@ through the cluster's API server (the Pod's proxy) and decides who may look:
     GET /cameras/wall/stream?fps=N      each 128 x 72, a view that is missing or stale black; N 1..10 (5)
 Only the wall decodes (OpenCV, at a quarter of the size in libjpeg itself), and only while someone asks for it.
 
-A camera is ok | slow (under 10 frames a second for 30 s) | stale (no frame for 5 s) | absent (none since this
-started). Health is the topic alone: the vendor's /astribot_error_code/multi_error_code keeps only the last of the
+A camera is ok | slow (under 10 frames a second for 30 s) | stale (no frame for 0.5 s) | absent (none since this
+started). All of them without a frame for 0.5 s are a camera driver that is gone (it crashed, the robot booted): it is
+asked to start at once, once for each time they go (revive; the vendor's monitor leaves one that runs as it is). Health is the topic alone: the vendor's /astribot_error_code/multi_error_code keeps only the last of the
 camera driver's codes and is not read. A camera that is stale or absent for 30 s (longer than the blank of a driver
 restart, anyone's) is brought back by a ladder (Recovery), each camera on its own place of it, each step an Event on
 the Node:
@@ -49,8 +50,8 @@ to usb ({name: {path, device, speed, hubs}}), which the report carries, with adv
 cameras than another hub on its root port (usb_advice).
 
 The state is on the Node, written when it changes: label rlark.io/camera-state ok | recovering | degraded (slow
-cameras only) | stuck, annotation rlark.io/cameras the JSON of GET /cameras. A restart of the robot's ROS master ends
-this process (rospy does not subscribe again at a new master): kubelet starts it afresh, stuck cameras with it.
+cameras only) | stuck, annotation rlark.io/cameras the JSON of GET /cameras. A restart of the robot's ROS master starts
+this program anew (rospy does not subscribe again at a new master), stuck cameras with it.
 """
 
 import hmac
@@ -69,14 +70,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
-from xmlrpc.client import ServerProxy
 
 import cv2
 import numpy
 
 import body_observer
 from camera_rtsp import SourceLease
-from power import in_use, vital
+from power import again, in_use, vital, watch_master
 
 # Each view by the vendor driver's name of its camera, in the wall's order.
 VENDOR = {"head": "head_rgbd", "torso": "torso_rgbd", "wrist_left": "left_wrist_rgbd", "wrist_right": "right_wrist_rgbd"}
@@ -88,7 +88,9 @@ BOUNDARY = "s1ucamera"
 CELL = (128, 72)
 STREAMS = 16  # open streams at most
 
-STALE_SECONDS = 5.0
+STALE_SECONDS = 5.0  # for the ladder and the wall: a frame this old is none
+SILENT_SECONDS = 0.5  # for what is reported, and for a driver that is gone: 15 frames
+LOOK_SECONDS = 0.1
 SLOW_FPS, SLOW_SECONDS, SLOW_RESTART_SECONDS = 10.0, 30.0, 3600.0
 GRACE_SECONDS = 90.0
 SETTLE_SECONDS = 30.0  # cameras down for less are left alone: a driver restart blanks them for about 25 s
@@ -162,10 +164,10 @@ class Cameras:
                 sending = frame["received"] is not None and now - frame["received"] <= STALE_SECONDS
                 frame["slow_since"] = (frame["slow_since"] or now) if sending and self.fps(view) < SLOW_FPS else None
 
-    def states(self, now):
+    def states(self, now, stale=STALE_SECONDS):
         with self.lock:
             return {view: "absent" if frame["received"] is None else
-                    "stale" if now - frame["received"] > STALE_SECONDS else
+                    "stale" if now - frame["received"] > stale else
                     "slow" if frame["slow_since"] is not None and now - frame["slow_since"] >= SLOW_SECONDS else "ok"
                     for view, frame in self.frames.items()}
 
@@ -443,7 +445,7 @@ class Recovery:
 
 def report(cameras, recovery, now, wall):
     """What GET /cameras answers and the Node's annotation holds."""
-    states = cameras.states(now)
+    states = cameras.states(now, SILENT_SECONDS)
     down = [view for view, state in states.items() if state in ("stale", "absent")]
     overall = ("stuck" if any(view in recovery.stuck for view in down) else "recovering" if down else
                "degraded" if "slow" in states.values() else "ok")
@@ -596,30 +598,35 @@ def api(method, path, body=None):
 
 
 def follow(cameras, recovery, node):
-    """Every second: the rates, one step of the ladder, and the state on the Node when it changed."""
-    published = None
+    """Every second the rates and one step of the ladder; the state on the Node the moment it changed."""
+    published, ticked = None, -float("inf")
     while True:
         now = cameras.clock()
-        cameras.sample(now)
-        recovery.tick(now)
+        if now - ticked >= 1.0:
+            cameras.sample(now)
+            recovery.tick(now)
+            ticked = now
         published = publish(report(cameras, recovery, now, time.time), published,
                             lambda patch: api("PATCH", "/api/v1/nodes/" + node, dict(metadata=patch)))
-        time.sleep(1.0)
+        time.sleep(LOOK_SECONDS)
 
 
-def watch_master(uri):
-    """Once a second, the process ID of the ROS master this process subscribed at; when it changes (the master
-    restarted), the subscriptions are gone with the old master and this ends the process (vital)."""
-    first = None
+def revive(cameras, start, event):
+    """The camera driver started the moment every camera is silent, once for each time they go."""
+    asked = False
     while True:
-        try:
-            pid = ServerProxy(uri).getPid("/s1u_cameras")[2]
-        except OSError:  # the master is down
-            pid = first
-        first = first or pid
-        if pid != first:
-            raise RuntimeError("the ROS master at %s restarted (process %s, was %s)" % (uri, pid, first))
-        time.sleep(1.0)
+        states = cameras.states(cameras.clock(), SILENT_SECONDS)
+        if not all(state in ("stale", "absent") for state in states.values()):
+            asked = False
+        elif not asked:
+            try:
+                start()
+                asked = True
+                event("CameraDriverStart", "every camera is silent: the camera driver asked to start", "Normal")
+            except Exception as error:  # the vendor's monitor is away (a boot) or refused: asked again
+                print("the camera driver is not started: %s" % error, flush=True)
+                time.sleep(1.0)
+        time.sleep(LOOK_SECONDS)
 
 
 def main():
@@ -652,10 +659,19 @@ def main():
         finally:
             caller.shutdown(wait=False)
 
+    switching = threading.Lock()  # a restart's stop is not answered with a start
+
+    def start():
+        with switching:
+            reply = call(True)
+        if not reply.success:
+            raise RuntimeError(reply.message)
+
     def restart():
-        call(False)  # a driver that does not run (after a boot) has nothing to stop: only the start must succeed
-        time.sleep(2.0)
-        reply = call(True)
+        with switching:
+            call(False)  # a driver that does not run (after a boot) has nothing to stop: only the start must succeed
+            time.sleep(2.0)
+            reply = call(True)
         if not reply.success:
             raise RuntimeError(reply.message)
 
@@ -691,12 +707,13 @@ def main():
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     vital(follow, cameras, recovery, node)
-    vital(watch_master, os.environ["ROS_MASTER_URI"])
+    again(watch_master, os.environ["ROS_MASTER_URI"], "/s1u_cameras")
     print("Cameras of %s (%s, %s) on %s:%d" % (node, body, ", ".join(cameras.views), os.environ["S1U_NODE_ADDRESS"], PORT), flush=True)
     rospy.init_node("s1u_cameras", disable_signals=True)  # waits for the master
     for view in cameras.views:
         rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg, lambda message, view=view: cameras.receive(view, message._buff),
                          queue_size=1, buff_size=16 * 1024 * 1024)
+    vital(revive, cameras, start, event)
     try:
         capabilities = json.loads(Path("/s1u/device/capabilities.json").read_text())
         observer, body_subscriptions = body_observer.subscribe(rospy, capabilities, body, metadata["uid"])

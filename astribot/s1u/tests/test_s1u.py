@@ -1,5 +1,6 @@
 """The S1U robot x86's model configuration (astribot/s1u): the node tuner, the node profile, the Orin and the
 clock. Run with pytest from any directory: python3 -m pytest astribot/s1u/tests."""
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -9,6 +10,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from pathlib import Path
 
@@ -257,6 +259,43 @@ def test_kubelets_restart_stops_the_driver_only_and_a_persons_request_is_a_maint
     asked = json.loads(robot.annotations[node_tuner.REQUESTED])
     assert asked["done"].endswith("Z") and asked["attempts"] == 1 and ("reboot",) not in robot.calls
     assert robot.maintenance() == ("none", "")
+
+
+def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robot(tmp_path, monkeypatch):
+    robot = Tuned(monkeypatch, tmp_path, mode="staged", status="ok     everything\n")
+    # Other robots' maintenances fill the site's bound and one failed: a person's request is not a rollout.
+    robot.others = [dict(name=name, wave=None, ready=True, since=0.0, rollout={}, maintenance=dict(
+        state=state, since=1.0, change="registry/rlark/s1u-robot@sha256:1", why="w")) for name, state in (("a", "acting"), ("b", "failed"))]
+    robot.labels[node_tuner.REQUEST] = "8"
+    assert robot.follow() is False and robot.calls[-1] == ("reboot",)
+    # The Node's watch tells it: each new request once, and a Node without one is none.
+    monkeypatch.setattr(node_tuner, "ACCOUNT", str(tmp_path))
+    (tmp_path / "token").write_text("t")
+    for name in ("KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"):
+        monkeypatch.setenv(name, "1")
+    told, requested = [], threading.Event()
+
+    def events(values):
+        for value in values:
+            yield json.dumps(dict(object=dict(metadata=dict(labels={node_tuner.REQUEST: value} if value else {})))).encode()
+            told.append(requested.is_set())
+            requested.clear()
+
+    watches = iter([events(["7", "7", "8", "8", "9"]), OSError("away"), events(["9", None])])
+
+    def urlopen(request, context, timeout):
+        assert "watch=true&fieldSelector=metadata.name%3Ds1u-03-x86" in request.full_url
+        reply = next(watches)
+        if isinstance(reply, OSError):
+            raise reply
+        return contextlib.nullcontext(reply)
+
+    monkeypatch.setattr(node_tuner.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(node_tuner.ssl, "create_default_context", lambda cafile: None)
+    monkeypatch.setattr(node_tuner.time, "sleep", lambda seconds: None)
+    with pytest.raises(StopIteration):
+        node_tuner.watch(requested)
+    assert told == [False, False, True, False, True, False, False]
 
 
 def test_the_orins_payload_is_switched_under_the_tuners_lease(tmp_path, monkeypatch):

@@ -168,6 +168,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 		station.DELETE("/:name/conflict", g.handleForgetConflictingStation)
 	}
 	adminAPI.GET("/station/summary", g.handleStationSummary)
+	adminAPI.GET("/station/node-events", g.handleNodeEvents)
 	stationNodeOperations := adminAPI.Group("/station/node-operations")
 	{
 		stationNodeOperations.POST("", g.handleCreateNodeOperation)

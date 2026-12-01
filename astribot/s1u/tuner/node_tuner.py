@@ -94,12 +94,16 @@ import shutil
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 
 import node_spec
 
 HOST = "/host"  # the host's /run/rlark/s1u
+READER = ThreadPoolExecutor(1)
 SOURCE = os.path.dirname(os.path.abspath(__file__))
 ON_HOST = "/run/rlark/s1u"
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -283,13 +287,13 @@ def lease(**held):
 
 def lowered(kind, sleep=time.sleep):
     """Why the robot is not down yet for a restart of ``kind`` after LOWER_PASS_SECONDS, "" once it is: the power
-    service stops the driver and powers the motors off a few seconds after it reads the lease."""
+    service stops the driver at once when it reads the lease, and the motors once the arms have sunk."""
     until = time.monotonic() + LOWER_PASS_SECONDS
     while True:
         up = host("up", kind, quiet=True)[1].strip()
         if not up or time.monotonic() >= until:
             return up
-        sleep(5)
+        sleep(0.5)
 
 
 def running(kind):
@@ -350,6 +354,7 @@ def follow(profile, source):
     """One pass against the API server: the state on the Node, and one step of the maintenance the robot needs.
     Whether the next pass should come at once (the robot queued for its lease just now)."""
     value, report = state(host("status")[1])
+    reading = READER.submit(host, "facts", quiet=True)  # while the robot comes down, not after it
     labels, annotations = node()
     identify(labels, value)
     name, mode, change, now = os.environ["NODE_NAME"], os.environ["S1U_NODE_ROLLOUT"], os.environ["S1U_IMAGE"], time.time()
@@ -418,8 +423,9 @@ def follow(profile, source):
             where = "waiting"
             if not why:
                 queued = mine.get("since") if mine.get("state") == "queued" else None
-                why = "" if mode == "all" else place(name, queued, others, os.environ["S1U_NODE_ROLLOUT_PARALLEL"], change)
-                where, again = "queued", queued is None and mode != "all"
+                alone = mode == "all" or work["of"].startswith("request")  # a person's request waits for no other robot's
+                why = "" if alone else place(name, queued, others, os.environ["S1U_NODE_ROLLOUT_PARALLEL"], change)
+                where, again = "queued", queued is None and not alone
             if not why:
                 # Asked for, the marks read again, then held: a session let onto the robot before the power service
                 # read the lease has its mark by now, and keeps the robot.
@@ -469,7 +475,7 @@ def follow(profile, source):
     rollout = dict(change=change, state=stage, why="" if stage == "done" else why if stage == "failed" else wave, since=(
         rolled["since"] if (rolled.get("change"), rolled.get("state")) == (change, stage) else now))
     # The whole node against its specification (node_spec.py), and which body the box drives.
-    facts = node_spec.parse(host("facts", quiet=True)[1])
+    facts = node_spec.parse(reading.result()[1])
     failing, marks = node_spec.conformance(name, facts, labels, annotations, value, source)
     identity = dict(marks, **{
         SERIAL: facts["record"]["body serial"], PARAMETERS: facts["record"]["body parameters"],
@@ -488,6 +494,28 @@ def follow(profile, source):
         said = host("reboot" if work["kind"] == "host" else "restart-kubelet")[1]
         publish(value, report, conforms, **dict(identity, **{work["record"]: json.dumps(dict(attempt, said=said[-300:]))}))
     return again
+
+
+def watch(requested):
+    """Sets ``requested`` the moment a restart is asked for on this Node (the label REQUEST; a watch of this one Node,
+    started anew every 30 s). The request the Node has when this begins is the first pass's."""
+    seen, first = None, True
+    while True:
+        request = urllib.request.Request(
+            "https://%s:%s/api/v1/nodes?watch=true&fieldSelector=metadata.name%%3D%s&timeoutSeconds=30" % (
+                os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"], os.environ["NODE_NAME"]),
+            headers={"Authorization": "Bearer " + open(f"{ACCOUNT}/token").read()})
+        try:
+            context = ssl.create_default_context(cafile=f"{ACCOUNT}/ca.crt")
+            with urllib.request.urlopen(request, context=context, timeout=35) as events:
+                for line in events:
+                    value = json.loads(line)["object"].get("metadata", {}).get("labels", {}).get(REQUEST)
+                    if value and value != seen and not first:
+                        requested.set()
+                    seen, first = value, False
+        except (OSError, ValueError, HTTPException) as error:
+            print("the Node is not watched, a restart asked for is seen within a minute: %s" % error, flush=True)
+            time.sleep(5)
 
 
 def main():
@@ -526,8 +554,12 @@ def main():
                       if line.startswith("S1U_KUBERNETES_CPUS="))
     os.sched_setaffinity(0, {cpu for part in kubernetes.split(",")
                              for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)})
+    requested = threading.Event()
+    threading.Thread(target=watch, args=(requested,), daemon=True).start()
     while True:
-        host("apply")  # what needs no API server: a robot cut off from the site still follows its profile
+        if not requested.is_set():  # a restart asked for does not wait for what the next pass does as well
+            host("apply")  # what needs no API server: a robot cut off from the site still follows its profile
+        requested.clear()
         again = False
         try:
             # The restart a cut-off robot needs first: with it held, nothing of the API server's is done meanwhile.
@@ -536,7 +568,8 @@ def main():
             print("the Node is not reached, again in a minute: %s" % error, flush=True)
         if "--once" in sys.argv:
             return
-        time.sleep(10 if again else 60)
+        requested.wait(10 if again else 60)
+
 
 if __name__ == "__main__":
     main()

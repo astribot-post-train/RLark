@@ -11,9 +11,11 @@ import { PageToolbar, RefreshOverlay } from "../../components/shared";
 import { useAutoRefresh } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
+import { confirmInPage } from "../components/ConfirmDialog";
 import { RobotControls } from "../components/RobotControls";
 import { NodeName } from "../components/NodeName";
 import { useNodeRestart } from "../components/useNodeRestart";
+import { useNodeEvents } from "../components/useNodeEvents";
 import { useRobotPower } from "../components/useRobotPower";
 import { outstandingRestart, readNodeRestart, restartPhaseLabel } from "../lib/nodeRestart";
 import { nodeLabel } from "../lib/displayName";
@@ -241,6 +243,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clusterID]);
   useAutoRefresh(() => load(), 30000);
+  useNodeEvents((nodes, gone) => setNodesByKey((current) => {
+    const next = { ...current, ...indexNodes(nodes) };
+    for (const key of gone) delete next[key];
+    return next;
+  }));
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 15000);
     return () => window.clearInterval(timer);
@@ -752,18 +759,18 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     if (restart.pending) return;
     const name = item.metadata.name;
     // Stop any live home-pose hold first, then confirm: only a robot confirmed stopped is asked to reboot, and the
-    // confirmation (which blocks the browser) never runs while the machine may still be moving.
+    // confirmation never runs while the machine may still be moving.
     void releasePoseSessions([{ key: keyOf(item), node: name, namespace: item.metadata.namespace, labels: labelsOf(item) }])
-      .then((release) => {
+      .then(async (release) => {
         if (release !== "released") {
           restart.reject(name, zh
             ? `回位会话没有确认停止（${release}），本次不提交整机重启；请先确认机器人已停止。`
             : `The home-pose session was not confirmed stopped (${release}); the restart is not submitted. Make sure the robot has stopped first.`);
           return;
         }
-        if (!window.confirm(zh
+        if (!await confirmInPage(zh
           ? `整机重启 ${name}？\n\n这会写入一次性 Node 标签 rlark.io/restart-request：robot tuner 会停驱动、下电并重启整机一次。它的节点配置、占用（Run 或设备会话）与急停守卫仍然生效，可能排队或拒绝。\n\n请确认现场有人、机器人周围安全、急停可及；重启完成前不要下发其他动作。`
-          : `Restart the whole machine ${name}?\n\nThis writes the one-shot Node label rlark.io/restart-request: the robot's tuner stops the driver, powers off and reboots the machine once, under its node-profile, occupancy (a Run or device session) and emergency-stop guards, so it may queue or refuse.\n\nMake sure someone is on site, the robot's surroundings are safe, and its emergency stop is reachable; send no other action until it finishes.`)) return;
+          : `Restart the whole machine ${name}?\n\nThis writes the one-shot Node label rlark.io/restart-request: the robot's tuner stops the driver, powers off and reboots the machine once, under its node-profile, occupancy (a Run or device session) and emergency-stop guards, so it may queue or refuse.\n\nMake sure someone is on site, the robot's surroundings are safe, and its emergency stop is reachable; send no other action until it finishes.`, zh ? "整机重启" : "Restart", zh)) return;
         restart.start({ key: keyOf(item), node: name, namespace: item.metadata.namespace, nodeUID: item.spec.nodeUID });
       });
   };

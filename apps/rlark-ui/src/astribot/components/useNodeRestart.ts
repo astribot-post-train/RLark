@@ -18,7 +18,7 @@ import {
 // tuner acts on it once under its own guards. The console follows the Node's own records (rlark.io/restart-request-state
 // and rlark.io/maintenance) with a bounded series of by-name reads, never a page refresh loop; when the outcome is
 // terminal it asks the page to reload once.
-export const RESTART_OBSERVE_INTERVAL_MS = 5000;
+export const RESTART_OBSERVE_INTERVAL_MS = 1000;
 // A restart lowers the robot, waits about ten seconds, boots the host, and only then can the tuner record "done". The
 // window is longer than a reboot path, not a claim about how long the machine takes.
 export const RESTART_WINDOW_MS = 8 * 60 * 1000;

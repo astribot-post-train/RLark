@@ -34,8 +34,7 @@ const sessionKeys = (robots: ControlledRobot[]) => robots.map((robot) => `${robo
 const shares = (a: Set<string>, b: Set<string>) => [...a].some((key) => b.has(key));
 
 // Releases any live session that involves these robots, bounded, and reports the outcome. Safe to call when
-// nothing is held. The power controls call this before their confirmation so the machine is not moving while
-// the browser blocks the event loop on window.confirm.
+// nothing is held. The power controls call this before their confirmation so the machine is not moving meanwhile.
 export async function releasePoseSessions(robots: ControlledRobot[]): Promise<PoseReleaseState> {
   const keys = new Set(sessionKeys(robots));
   const live = [...sessions.values()].filter((session) => shares(session.keys, keys));
@@ -215,8 +214,8 @@ export function RobotControls({ robots, chosen, power, zh, single = false, showM
   showPose?: boolean;
 }) {
   const press = async (desired: RobotPowerDesired, label: string) => {
-    // The machine must not be moving while the browser blocks on the confirmation: release first, bounded, then
-    // let useRobotPower run its confirm and requests.
+    // The machine must not be moving while a person is asked: release first, bounded, then let useRobotPower run its
+    // confirmation and requests.
     await releasePoseSessions(chosen);
     void power.set(chosen.map((robot) => ({ key: robot.key, node: robot.node, namespace: robot.namespace, desired, action: desired === "off" ? "power_off" : "power_on" })), label);
   };

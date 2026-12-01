@@ -1238,6 +1238,14 @@ paths:
         '404': {description: Station record or member Node was not found}
         '409': {description: Cluster ownership or node instance could not be verified}
         '502': {description: Upstream connection or collector response failed}
+  /api/v1/station/node-events:
+    get:
+      tags: [Station]
+      summary: Follow the Nodes (administrator only)
+      description: 'One JSON document a line (application/x-ndjson), {"type": ADDED | MODIFIED | DELETED, "node": the Node}: every Node of the clusters as it is, then each change the moment it happens. An empty line every 15 s is a heartbeat. The stream ends when a cluster''s watch ends; the client begins anew.'
+      responses:
+        '200': {description: The stream}
+        '403': {description: Administrator access required}
   /api/v1/station/node-operations:
     post:
       tags: [Station]

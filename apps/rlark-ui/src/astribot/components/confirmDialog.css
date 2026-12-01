@@ -1,0 +1,26 @@
+/* The page's own question (ConfirmDialog). */
+.confirm-dialog {
+  width: min(460px, calc(100vw - 32px));
+  padding: 20px 22px;
+  white-space: normal;
+}
+
+.confirm-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.confirm-dialog p {
+  margin: 0 0 18px;
+  white-space: pre-line;
+  line-height: 1.6;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
