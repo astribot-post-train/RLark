@@ -134,7 +134,7 @@ func (r ControlRoutes) setPower(c *gin.Context) {
 // setRobotPower writes the label on the version of the Node it judged, so that a request that came earlier but is
 // written late is refused and does not undo a later one.
 func (r ControlRoutes) setRobotPower(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, desired, actor string, received time.Time) (status int, reason, was string) {
-	for range 3 {
+	for { // the robot's own reports are written to the same Node: a conflict is judged anew until ctx ends
 		var node *rlarkv1alpha1.Node
 		if node, status, reason = r.drivenRobot(ctx, robot, allows); reason != "" {
 			return status, reason, was
@@ -159,7 +159,6 @@ func (r ControlRoutes) setRobotPower(ctx context.Context, robot robotRef, allows
 			return status, reason, was
 		}
 	}
-	return status, reason, was
 }
 
 // pose answers POST /api/v1/rlinf.io/v1alpha1/robots/pose: home (初始姿势) in one press and its stop, commands and no

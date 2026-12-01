@@ -892,7 +892,8 @@ class Pose:
                     taken, self.quiet_until = True, max(self.quiet_until, time.monotonic() + QUIET_SECONDS)
             if now >= self.quiet_until + TAKEN_BACK_SECONDS:
                 driver = any(code.startswith("13") for code in self.power.codes)  # as last heard
-                if not driver or feed.source not in (None, "WEB") or taken and feed.still(1.0):
+                still = feed.still(1.0)
+                if not driver and still is not False or feed.source not in (None, "WEB") or taken and still:
                     break
                 if self.report["phase"] != "failed":
                     self.tell("failed", "not_stopped")

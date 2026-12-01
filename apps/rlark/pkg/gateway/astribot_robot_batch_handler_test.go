@@ -443,9 +443,9 @@ func TestAPowerWrittenLateDoesNotUndoALaterOne(t *testing.T) {
 			t.Fatalf("held up before its %s: %s", heldUp, label)
 		}
 	}
-	// Another's change of the Node meanwhile is no reason to refuse; changes without end are.
+	// Another's changes of the Node meanwhile, however many, are no reason to refuse the latest order.
 	f := newRobotFloor(t, "r1")
-	changes := 2
+	changes := 20
 	f.beforePatch = func(string) {
 		if changes--; changes >= 0 {
 			f.mu.Lock()
@@ -454,8 +454,4 @@ func TestAPowerWrittenLateDoesNotUndoALaterOne(t *testing.T) {
 		}
 	}
 	wantRows(t, f.power(t.Context(), "ready", "r1"), "r1 200")
-	changes = 3
-	if rows := f.power(t.Context(), "off", "r1"); rows[0].Status != http.StatusConflict || !strings.HasPrefix(f.label("r1"), "ready.") {
-		t.Fatal(rows, f.label("r1"))
-	}
 }

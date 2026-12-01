@@ -420,6 +420,10 @@ def test_a_movement_that_starts_after_the_stop_is_stopped_again_and_one_that_is_
     stops = vendor.count("pose_stop")
     assert pose.stop() and vendor.count("pose_stop") > stops and pose.report["reason"] == "not_stopped"
     until(lambda: vendor.count("pose_stop") >= stops + 3)
+    service.receive("12000000")  # a publication without its driver's codes: its joints are seen moving all the same
+    time.sleep(1.5)
+    assert pose.moving and pose.report["reason"] == "not_stopped"
+    service.receive("12000000,13000000")
     vendor.obeys = True
     assert pose.stop()
     assert ended(pose) == ("stopped", "stop")  # seen to lie still
