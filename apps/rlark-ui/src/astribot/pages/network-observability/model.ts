@@ -242,7 +242,10 @@ export function layoutLiveTopology(
   for (const id of order) {
     const list = members.get(id) ?? [];
     const size = clusterSize(list.length, clusterMaxWidth);
-    if (cursorX > MARGIN && cursorX + size.width > DESKTOP_SCENE_WIDTH - MARGIN) {
+    if (
+      cursorX > MARGIN &&
+      cursorX + size.width > DESKTOP_SCENE_WIDTH - MARGIN
+    ) {
       cursorX = MARGIN;
       cursorY += rowHeight + CLUSTER_GAP;
       rowHeight = 0;
@@ -373,15 +376,19 @@ export interface RegistryClusterInput {
   id: string;
   name: string;
   agentNamespace?: string;
+  agentNamespaceConflict?: boolean;
+  phase?: string;
 }
 
 export interface RegistryNodeInput {
+  uid?: string;
   name: string;
   namespace?: string;
   agentConnected?: string;
 }
 
 export interface ManagementNode {
+  uid: string;
   name: string;
   namespace: string;
   agent: AgentLinkState;
@@ -421,8 +428,19 @@ export function inventoryFromRegistry(
 ): ManagementInventory {
   const groups: ManagementGroup[] = [];
   const byId = new Map<string, ManagementGroup>();
+  const claims = new Map<string, number>();
   for (const cluster of clusters) {
-    if (!cluster.id || byId.has(cluster.id)) continue;
+    if (cluster.agentNamespace) {
+      claims.set(
+        cluster.agentNamespace,
+        (claims.get(cluster.agentNamespace) ?? 0) + 1,
+      );
+    }
+  }
+  const owners = new Map<string, ManagementGroup>();
+  for (const cluster of clusters) {
+    if (!cluster.id || byId.has(cluster.id) || cluster.phase === "Delisted")
+      continue;
     const group: ManagementGroup = {
       id: cluster.id,
       name: cluster.name || cluster.id,
@@ -431,6 +449,14 @@ export function inventoryFromRegistry(
     };
     byId.set(cluster.id, group);
     groups.push(group);
+    const namespace = cluster.agentNamespace;
+    if (
+      namespace &&
+      claims.get(namespace) === 1 &&
+      !cluster.agentNamespaceConflict
+    ) {
+      owners.set(namespace, group);
+    }
   }
 
   const unmatched = new Map<string, ManagementGroup>();
@@ -439,12 +465,12 @@ export function inventoryFromRegistry(
     if (!name) continue;
     const namespace = (node.namespace ?? "").trim();
     const item: ManagementNode = {
+      uid: node.uid ?? "",
       name,
       namespace,
       agent: agentState(node.agentConnected),
     };
-    const cluster = matchCluster(namespace, clusters);
-    const group = cluster ? byId.get(cluster.id) : undefined;
+    const group = owners.get(namespace);
     if (group) {
       group.nodes.push(item);
       continue;
@@ -481,7 +507,9 @@ export function layoutRegistry(inventory: ManagementInventory): RegistryScene {
   let rowWidth = 0;
   for (const item of sized) {
     const next =
-      row.length === 0 ? item.size.width : rowWidth + CLUSTER_GAP + item.size.width;
+      row.length === 0
+        ? item.size.width
+        : rowWidth + CLUSTER_GAP + item.size.width;
     if (
       row.length > 0 &&
       (row.length >= MAX_CLUSTER_COLUMNS ||
@@ -541,7 +569,7 @@ export function layoutRegistry(inventory: ManagementInventory): RegistryScene {
         const col = nodeIndex % item.size.cols;
         const nodeRow = Math.floor(nodeIndex / item.size.cols);
         placed.nodes.push({
-          uid: node.name,
+          uid: node.uid,
           name: node.name,
           label: fitLabel(
             node.name,
@@ -549,7 +577,8 @@ export function layoutRegistry(inventory: ManagementInventory): RegistryScene {
             LIVE_NODE_FONT,
           ),
           clusterId: item.group.id,
-          x: placed.x + CLUSTER_PAD_X + col * (item.size.nodeW + item.size.gapX),
+          x:
+            placed.x + CLUSTER_PAD_X + col * (item.size.nodeW + item.size.gapX),
           y:
             placed.y +
             CLUSTER_PAD_TOP +
@@ -602,22 +631,6 @@ function agentState(status: string | undefined): AgentLinkState {
   return "unknown";
 }
 
-function matchCluster(
-  namespace: string,
-  clusters: readonly RegistryClusterInput[],
-): RegistryClusterInput | undefined {
-  if (!namespace) return undefined;
-  const byAgent = clusters.find(
-    (cluster) => cluster.agentNamespace && cluster.agentNamespace === namespace,
-  );
-  if (byAgent) return byAgent;
-  const byId = clusters.find((cluster) => cluster.id === namespace);
-  if (byId) return byId;
-  return clusters.find(
-    (cluster) => cluster.name === namespace && cluster.name !== cluster.id,
-  );
-}
-
 function nonzero(value: number | null | undefined): boolean {
   return typeof value === "number" && Number.isFinite(value) && value !== 0;
 }
@@ -644,7 +657,10 @@ function nodeMetrics(count: number): {
   };
 }
 
-function clusterSize(count: number, maxWidth: number): {
+function clusterSize(
+  count: number,
+  maxWidth: number,
+): {
   cols: number;
   rows: number;
   width: number;
@@ -775,7 +791,11 @@ function sshPath(
     relay.x + relay.width - 8,
   );
   const portY = Math.round(relay.y + relay.height);
-  const start = edgePort(source, { x: portInX, y: laneY, width: 0, height: 0 }, sign);
+  const start = edgePort(
+    source,
+    { x: portInX, y: laneY, width: 0, height: 0 },
+    sign,
+  );
   const end = edgePort(
     destination,
     { x: portOutX, y: laneY, width: 0, height: 0 },

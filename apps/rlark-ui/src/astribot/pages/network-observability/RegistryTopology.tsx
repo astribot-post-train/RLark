@@ -46,8 +46,11 @@ export function RegistryTopologyView({
               id: cluster.id,
               name: cluster.name || cluster.id,
               agentNamespace: cluster.agentNamespace,
+              agentNamespaceConflict: cluster.agentNamespaceConflict,
+              phase: cluster.phase,
             })),
             nodes.map((node) => ({
+              uid: node.metadata?.uid,
               name: node.metadata?.name ?? "",
               namespace: node.metadata?.namespace,
               agentConnected: agentCondition(node),
@@ -71,6 +74,16 @@ export function RegistryTopologyView({
       cancelled = true;
     };
   }, [reload]);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible") {
+        setReload((value) => value + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, []);
 
   const scene = useMemo(
     () => (load.status === "ready" ? layoutRegistry(load.inventory) : null),
@@ -220,8 +233,15 @@ export function RegistryTopologyView({
                     </text>
                     {group.nodes.map((node, index) => {
                       const agent = group.agents[index] ?? "unknown";
+                      const cluster = group.registered ? group.id : "";
                       const selected =
-                        scope.cluster === group.id && scope.node === node.name;
+                        Boolean(node.uid) &&
+                        scope.cluster === cluster &&
+                        scope.node === node.uid;
+                      const compact = node.height < 44;
+                      const select = () => {
+                        if (node.uid) onScope({ cluster, node: node.uid });
+                      };
                       return (
                         <g key={`${group.id}-${node.name}`}>
                           <rect
@@ -234,31 +254,25 @@ export function RegistryTopologyView({
                             width={node.width}
                             height={node.height}
                             rx="8"
-                            role="button"
-                            tabIndex={0}
-                            aria-pressed={selected}
+                            role={node.uid ? "button" : undefined}
+                            tabIndex={node.uid ? 0 : undefined}
+                            aria-pressed={node.uid ? selected : undefined}
                             aria-label={`${node.name} · ${agentLabel(agent, zh)}`}
                             onClick={(event) => {
                               event.stopPropagation();
-                              onScope({
-                                cluster: group.registered ? group.id : "",
-                                node: node.name,
-                              });
+                              select();
                             }}
                             onKeyDown={(event) => {
                               if (event.key !== "Enter" && event.key !== " ")
                                 return;
                               event.preventDefault();
-                              onScope({
-                                cluster: group.registered ? group.id : "",
-                                node: node.name,
-                              });
+                              select();
                             }}
                           />
                           <text
                             className="live-topo-node-label"
                             x={node.x + 12}
-                            y={node.y + 22}
+                            y={node.y + (compact ? 12 : 22)}
                           >
                             <title>{node.name}</title>
                             {node.label}
@@ -266,10 +280,14 @@ export function RegistryTopologyView({
                           <text
                             className={"registry-agent is-" + agent}
                             x={node.x + 12}
-                            y={node.y + 40}
+                            y={node.y + (compact ? node.height - 5 : 40)}
                           >
                             {agentLabel(agent, zh)}
-                            {zh ? " · 暂无读数" : " · No reading"}
+                            {compact
+                              ? ""
+                              : zh
+                                ? " · 暂无读数"
+                                : " · No reading"}
                           </text>
                         </g>
                       );
@@ -291,7 +309,10 @@ export function RegistryTopologyView({
         <button
           type="button"
           className="netobs-btn netobs-btn-primary"
-          onClick={onRetry}
+          onClick={() => {
+            setReload((value) => value + 1);
+            onRetry();
+          }}
         >
           {zh ? "重新检测观测接口" : "Check Observability Again"}
         </button>
