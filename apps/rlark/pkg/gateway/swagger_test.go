@@ -44,8 +44,8 @@ func TestSwaggerOperationsAreRegisteredRoutes(t *testing.T) {
 			if _, ok := registered[method+" "+path]; !ok {
 				t.Errorf("OpenAPI operation is not registered by Gateway.RegisterRoutes: %s %s", method, path)
 			}
-			jwtProtectedStationRoute := strings.HasPrefix(path, "/api/v1/station/")
-			if _, ok := operation.Responses["401"]; ok && !jwtProtectedStationRoute && (method != "POST" || path != "/api/v1/certificates/revoke") {
+			jwtProtectedRoute := strings.HasPrefix(path, "/api/v1/station/") || strings.HasPrefix(path, "/api/v1/network/")
+			if _, ok := operation.Responses["401"]; ok && !jwtProtectedRoute && (method != "POST" || path != "/api/v1/certificates/revoke") {
 				t.Errorf("OpenAPI operation declares unsupported 401 response: %s %s", method, path)
 			}
 		}
@@ -80,7 +80,7 @@ func registeredRoutes(t *testing.T) map[string]struct{} {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	(&Gateway{}).RegisterRoutes(router)
+	(&Gateway{config: Config{NetworkObservability: true}}).RegisterRoutes(router)
 
 	routes := map[string]struct{}{}
 	for _, route := range router.Routes() {

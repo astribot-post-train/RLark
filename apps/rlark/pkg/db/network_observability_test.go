@@ -112,6 +112,21 @@ func TestNetworkObservabilityPostgres(t *testing.T) {
 	require.Empty(t, observations[1].Window.Probe.RTTMicroseconds)
 	require.Equal(t, 1, observations[1].Window.Probe.TimeoutCount)
 
+	// A stored snapshot must exclude a later commit even when its event time
+	// falls inside the snapshot's query window.
+	snapshot := NetworkSnapshot{
+		ID: uuid.NewString(), CapturedAt: now, ClusterID: source.ClusterID, NodeUID: source.UID,
+		Inventory: []byte(`{"clusters":[],"nodes":[]}`),
+	}
+	require.NoError(t, db.CreateNetworkSnapshot(ctx, &snapshot))
+	late := batch
+	late.Epoch = "7a1af5c0-2e72-4c1e-96e5-4e0705830171"
+	late.Windows = []observability.Window{{Sequence: 3, Destination: destination, Transport: observability.DirectTCP, RouteID: "route-late", Start: now.Add(-time.Minute), End: now.Add(-time.Second), Business: &observability.BusinessWindow{UpBytes: 91}}}
+	require.NoError(t, db.InsertNetworkBatch(ctx, late, now))
+	visible, err := db.ReadNetworkWindows(ctx, snapshot, nil, observability.Retention)
+	require.NoError(t, err)
+	require.Len(t, visible, 2, "a write committed after snapshot capture is excluded")
+
 	require.NoError(t, db.DeleteExpiredNetworkWindows(ctx, now))
 	count, err = db.NewSelect().Model((*NetworkWindow)(nil)).Where("source_uid = ?", source.UID).Count(ctx)
 	require.NoError(t, err)
