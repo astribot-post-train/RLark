@@ -74,7 +74,13 @@ type SiteNetworkSpec struct {
 // SiteNetworkClock is the expectation of every node's clock against the
 // management plane's, which keeps public time.
 type SiteNetworkClock struct {
-	// MaxOffsetMilliseconds is the most a node's clock may be off.
+	// LocalMaxOffsetMilliseconds is the most the clock of a node on the management plane's own network may be off: one
+	// a measurement reaches and returns from in 10 ms.
+	// +kubebuilder:default=5
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	LocalMaxOffsetMilliseconds int32 `json:"localMaxOffsetMilliseconds,omitempty"`
+	// MaxOffsetMilliseconds is the most any other node's clock may be off.
 	// +kubebuilder:default=50
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=1000

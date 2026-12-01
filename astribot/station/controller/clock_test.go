@@ -20,13 +20,13 @@ func TestANodesClockIsMeasuredAgainstTheExpectation(t *testing.T) {
 	_ = stationv1alpha1.AddToScheme(scheme)
 	node := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-114"},
 		Status: stationv1alpha1.NetworkEnrollmentStatus{Phase: stationv1alpha1.NetworkEnrollmentEnrolled, TunnelAddress: "10.254.240.11"}}
-	network := &stationv1alpha1.SiteNetwork{ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: "default"}, Spec: stationv1alpha1.SiteNetworkSpec{Clock: stationv1alpha1.SiteNetworkClock{MaxOffsetMilliseconds: 50}}}
+	network := &stationv1alpha1.SiteNetwork{ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: "default"}, Spec: stationv1alpha1.SiteNetworkSpec{Clock: stationv1alpha1.SiteNetworkClock{LocalMaxOffsetMilliseconds: 5, MaxOffsetMilliseconds: 50}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(node).WithObjects(node, network).Build()
 	now := time.Unix(1796110000, 0)
-	offset, failure, synced := 72*time.Second, error(nil), true
+	offset, trip, failure, synced := 72*time.Second, time.Millisecond, error(nil), true
 	r := &ClockReporter{Reader: c, Writer: c, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}, Synced: func() bool { return synced }, Now: func() time.Time { return now },
 		Measure: func(context.Context, string) (ClockSample, error) {
-			return ClockSample{Offset: offset, RoundTrip: time.Millisecond}, failure
+			return ClockSample{Offset: offset, RoundTrip: trip}, failure
 		}}
 	pass := func() stationv1alpha1.NodeClock {
 		t.Helper()
@@ -47,9 +47,13 @@ func TestANodesClockIsMeasuredAgainstTheExpectation(t *testing.T) {
 	if clock := pass(); !clock.Since.Equal(&started) || !clock.MeasuredAt.Time.Equal(now) {
 		t.Fatalf("a clock still off: %+v", clock)
 	}
-	offset, now = -40*time.Millisecond, now.Add(time.Second)
-	if clock := pass(); clock.State != stationv1alpha1.NodeClockAligned || !clock.Since.Time.Equal(now) {
-		t.Fatalf("a clock set right: %+v", clock)
+	offset, now = -40*time.Millisecond, now.Add(2*time.Minute)
+	if clock := pass(); clock.State != stationv1alpha1.NodeClockOff || clock.MaxOffsetMilliseconds != 5 {
+		t.Fatalf("a node beside it, 40 ms off: %+v", clock)
+	}
+	trip, now = 80*time.Millisecond, now.Add(time.Second)
+	if clock := pass(); clock.State != stationv1alpha1.NodeClockAligned || clock.MaxOffsetMilliseconds != 50 || !clock.Since.Time.Equal(now) {
+		t.Fatalf("a node far away, 40 ms off: %+v", clock)
 	}
 	// One lost answer says nothing; three in a row do, and the last measurement stays.
 	failure = errors.New("no answer")

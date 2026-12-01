@@ -22,7 +22,8 @@ const (
 	clockRefresh   = time.Minute // a measurement that changes nothing is written this often
 	clockMisses    = 3           // periods without an answer before the clock is Unknown
 	clockExchanges = 6
-	ntpUnixEpoch   = 2208988800 // seconds from 1900 to 1970
+	clockLocalTrip = 10 * time.Millisecond // a node this near has its measurement within half of it
+	ntpUnixEpoch   = 2208988800            // seconds from 1900 to 1970
 )
 
 // ClockSample is a clock against this machine's: how far it is ahead, and the round trip of the exchange it is from.
@@ -68,7 +69,6 @@ func (r *ClockReporter) report(ctx context.Context) error {
 	if err := r.Reader.List(ctx, enrollments); err != nil {
 		return fmt.Errorf("list NetworkEnrollments: %w", err)
 	}
-	most := time.Duration(network.Spec.Clock.MaxOffsetMilliseconds) * time.Millisecond
 	synced := r.Synced()
 	samples, failures := make([]ClockSample, len(enrollments.Items)), make([]error, len(enrollments.Items))
 	var measuring sync.WaitGroup
@@ -100,7 +100,7 @@ func (r *ClockReporter) report(ctx context.Context) error {
 		} else if r.misses[name]++; r.misses[name] < clockMisses {
 			continue
 		}
-		clock := clockOf(enrollment.Status.Clock, samples[i], failures[i], most, metav1.NewTime(r.Now().Truncate(time.Second)))
+		clock := clockOf(enrollment.Status.Clock, samples[i], failures[i], network.Spec.Clock, metav1.NewTime(r.Now().Truncate(time.Second)))
 		if clock == nil {
 			continue
 		}
@@ -114,9 +114,13 @@ func (r *ClockReporter) report(ctx context.Context) error {
 }
 
 // clockOf is what a measurement makes of a node's clock, nil when there is nothing new to write.
-func clockOf(before *stationv1alpha1.NodeClock, sample ClockSample, failure error, most time.Duration, now metav1.Time) *stationv1alpha1.NodeClock {
-	clock := &stationv1alpha1.NodeClock{State: stationv1alpha1.NodeClockAligned, Since: now, OffsetMicroseconds: sample.Offset.Microseconds(), RoundTripMicroseconds: sample.RoundTrip.Microseconds(), MaxOffsetMilliseconds: int32(most.Milliseconds()), MeasuredAt: &now}
-	if sample.Offset.Abs() > most {
+func clockOf(before *stationv1alpha1.NodeClock, sample ClockSample, failure error, expected stationv1alpha1.SiteNetworkClock, now metav1.Time) *stationv1alpha1.NodeClock {
+	most := expected.MaxOffsetMilliseconds
+	if sample.RoundTrip <= clockLocalTrip {
+		most = expected.LocalMaxOffsetMilliseconds
+	}
+	clock := &stationv1alpha1.NodeClock{State: stationv1alpha1.NodeClockAligned, Since: now, OffsetMicroseconds: sample.Offset.Microseconds(), RoundTripMicroseconds: sample.RoundTrip.Microseconds(), MaxOffsetMilliseconds: most, MeasuredAt: &now}
+	if sample.Offset.Abs() > time.Duration(most)*time.Millisecond {
 		clock.State = stationv1alpha1.NodeClockOff
 	}
 	if failure != nil {

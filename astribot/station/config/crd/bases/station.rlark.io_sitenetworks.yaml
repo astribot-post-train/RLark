@@ -58,10 +58,19 @@ spec:
                 default: {}
                 description: Clock is what every node's clock is held to.
                 properties:
+                  localMaxOffsetMilliseconds:
+                    default: 5
+                    description: |-
+                      LocalMaxOffsetMilliseconds is the most the clock of a node on the management plane's own network may be off: one
+                      a measurement reaches and returns from in 10 ms.
+                    format: int32
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
                   maxOffsetMilliseconds:
                     default: 50
-                    description: MaxOffsetMilliseconds is the most a node's clock
-                      may be off.
+                    description: MaxOffsetMilliseconds is the most any other node's
+                      clock may be off.
                     format: int32
                     maximum: 1000
                     minimum: 1

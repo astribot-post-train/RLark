@@ -105,7 +105,7 @@
 
 ### 时钟
 
-所有接入的节点（机器人、GPU、开发机，不管机器人归谁）的时钟都对着管理机比，管理机跟公网时间。期望写在 SiteNetwork `spec.clock.maxOffsetMilliseconds`（默认 50）。
+所有接入的节点（机器人、GPU、开发机，不管机器人归谁）的时钟都对着管理机比，管理机跟公网时间。期望写在 SiteNetwork `spec.clock`：测量往返不超过 10 ms 的（局域网）`localMaxOffsetMilliseconds`（默认 5），其它 `maxOffsetMilliseconds`（默认 50）。
 
 - 测：station-controller 每 30 s 经隧道向每台已入网节点的隧道地址 udp/123 测一次（SNTP，节点的 station-gateway 提供，节点上不另装东西），6 次交换取往返最短的一次，写进 NetworkEnrollment `status.clock`：`state`（`Aligned` / `Off` 超过期望 / `Unknown` 连续三次没测到，或管理机自己的时钟失去公网同步，`reason` 写明）、`since`、偏差、往返（误差不超过它的一半）、判定用的期望、测的时刻。状态变了马上写，没变一分钟写一次。
 - 看：`GET /api/v1/site-nodes` 的 `clock`；控制台节点页“时钟”一行，超过期望是红的。

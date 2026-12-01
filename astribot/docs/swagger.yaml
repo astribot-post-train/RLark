@@ -141,7 +141,7 @@ paths:
                       reason: {type: string}
                       offset_ms: {type: number, description: How far the clock was ahead, within half of round_trip_ms}
                       round_trip_ms: {type: number}
-                      max_offset_ms: {type: integer}
+                      max_offset_ms: {type: integer, description: "What the state was judged by: 5 for a node on the management plane's own network, 50 for any other (SiteNetwork spec.clock)"}
                       measured_at: {type: string, format: date-time}
                   robot_id: {type: string}
                   workstation_id: {type: string}
