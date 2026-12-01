@@ -72,7 +72,7 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   assert.doesNotMatch(card, /overlayBottom/);
   assert.match(card, /<footer className="station-tile-dock">/);
   assert.match(card, /station-tile-dock-status/);
-  assert.match(card, /overlayTop=\{overlayTop\} \/>\s*\{dock\}/);
+  assert.match(card, /overlayTop=\{overlayTop\} placeholder=\{placeholder\} \/>\s*\{dock\}/);
   assert.match(card, /station-tile-strip/);
   assert.match(card, /station-camera-state/);
   // Camera frames stay clickable and enlarge; they never expand the tile.
@@ -347,7 +347,10 @@ test("the card stream pauses in a hidden tab, falls back to a still and cleans u
   // Unmount and rate changes release timers, subscriptions, animation frames and object URLs.
   assert.match(card, /window\.clearInterval\(tick\)/);
   assert.match(card, /window\.cancelAnimationFrame\(painting\)/);
-  assert.match(card, /if \(url\) URL\.revokeObjectURL\(url\)/);
+  // The last picture stays (lastShots): its object URL is released when the next one replaces it.
+  assert.match(card, /if \(url\) keepShot\(streamView, \{ url/);
+  assert.match(card, /if \(previous\) window\.setTimeout\(\(\) => URL\.revokeObjectURL\(previous\.url\), 1000\)/);
+  assert.doesNotMatch(card, /setFrames\(\{\}\)/);
   assert.match(card, /if \(previousUrl\) URL\.revokeObjectURL\(previousUrl\)/);
   assert.match(card, /if \(image\) image\.removeAttribute\("src"\)/);
   assert.match(card, /if \(!streaming \|\| !streamView\)/);
@@ -581,4 +584,13 @@ test("the offline recovery line explains the robot boundary and keeps an explici
   assert.match(rejoinLib, /POST \/api\/v1\/station\/machines/);
   assert.match(rejoinLib, /Machine 与 NodeClass 入网/);
   assert.match(rejoinLib, /SSH 入网只支持 Server/);
+});
+
+test("robots keep their places whoever holds them, in a fixed order, and move home together", () => {
+  assert.match(page, /useState<FleetSortKey>\("name"\)/);
+  assert.match(page, /pageItems\.filter\(\(item\) => isRobotPlace\(item\)/);
+  assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
+  assert.match(card, /归厂商使用/);
+  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} \/>/);
+  assert.match(controls, /按住一起回位/);
 });

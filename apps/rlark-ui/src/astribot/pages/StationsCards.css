@@ -1925,3 +1925,9 @@
 .stations-page .station-tile-overlay.is-top :is(button, input, select, a) { pointer-events: auto; }
 .stations-page .stations-frame { gap: 10px; }
 .stations-page .stations-frame > :is(.stations-fleet-filters, .stations-selection, .stations-table-clusters) { margin-block: 0; }
+
+/* A tile's picture is dark while there is none yet, as it is under one, and a robot that is away keeps its place. */
+.stations-page .station-tile .station-camera-frame { background: #101418; }
+.stations-page .station-tile-placeholder { color: rgb(255 255 255 / .62); font-size: 14px; font-weight: 600; }
+/* The home button's reason is its tooltip and the state note's line: a line of its own would move the tile's rows. */
+.stations-page .station-tile-dock .robot-pose-hint { display: none; }

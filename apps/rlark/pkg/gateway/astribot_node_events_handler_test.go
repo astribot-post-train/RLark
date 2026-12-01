@@ -40,12 +40,18 @@ func TestNodeEventsTellAChangeOfANodeOfAClusterAsItHappens(t *testing.T) {
 	}()
 	nodes := client.RlinfV1alpha1()
 	ctx := t.Context()
-	robot := &rlarkiov1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-314", Namespace: "agent-cluster-a", Labels: map[string]string{"rlark.io/power-state": "ready"}}}
+	robot := &rlarkiov1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-314", Namespace: "agent-cluster-a", UID: "u", Labels: map[string]string{"rlark.io/power-state": "ready"}}}
 	if _, err := nodes.Nodes("agent-cluster-a").Create(ctx, robot, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// A Node of no cluster is not the list's, nor the stream's.
 	if _, err := nodes.Nodes("orphan").Create(ctx, &rlarkiov1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "orphan"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// Its heartbeat alone is told to nobody.
+	now := metav1.Now()
+	robot.Status.LastHeartbeatTime = &now
+	if _, err := nodes.Nodes("agent-cluster-a").Update(ctx, robot, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	robot.Labels["rlark.io/power-state"] = "estop"

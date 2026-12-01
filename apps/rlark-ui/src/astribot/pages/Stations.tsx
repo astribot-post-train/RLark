@@ -108,7 +108,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [zone, setZone] = useState("");
   const [powerFilter, setPowerFilter] = useState<FleetPowerFilter>("all");
   const [occupancy, setOccupancy] = useState<FleetOccupancyFilter>("all");
-  const [sort, setSort] = useState<FleetSortKey>("alert");
+  const [sort, setSort] = useState<FleetSortKey>("name");
   const [savedView, setSavedView] = useState<FleetViewMode | null>(savedViewMode);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [cardPage, setCardPage] = useState(1);
@@ -190,7 +190,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   };
 
   const loadSiteData = async (latestClusters: ClusterSummary[], signal: AbortSignal) => {
-    setSiteDataState("loading");
+    setSiteDataState((current) => current === "ready" ? current : "loading");
     const targets = latestClusters.filter((cluster) => (!clusterID || cluster.id === clusterID) && !cluster.agentNamespaceConflict);
     const results = await Promise.allSettled(targets.map((cluster) => siteNodesApi.list(cluster.id, signal)));
     if (signal.aborted) return;
@@ -283,7 +283,15 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const admissionsByKey = useMemo(() => new Map(admissions.map((entry) => [`${entry.cluster_id}/${entry.node_name}`, entry])), [admissions]);
   const admissionOf = (item: StationItem) => admissionsByKey.get(`${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`);
   // Prefer the management Node for live power labels. The site view supplies identity and camera metadata.
-  const fleet = useMemo(() => items.map((item): FleetStation => {
+  const holderMachines = useHolderMachines(items.length > 0);
+  const robotPlaces = useRef(new Map<string, StationItem>());
+  // The records, and the place of a robot whose record is away while it changes hands (its Machine stays).
+  const places = useMemo(() => {
+    const present = new Set(items.map(keyOf));
+    const away = [...robotPlaces.current].filter(([key, item]) => !present.has(key) && holderMachines[item.metadata.name] && (!clusterID || clusterForStation(clusters, item.metadata.namespace)?.id === clusterID));
+    return [...items, ...away.map(([, item]): StationItem => ({ ...item, status: { ...item.status, node: { ...item.status?.node, state: "Offline" } } }))];
+  }, [items, holderMachines, clusterID, clusters]);
+  const fleet = useMemo(() => places.map((item): FleetStation => {
     const cluster = clusterForStation(clusters, item.metadata.namespace);
     const site = siteNodes[`${cluster?.id}/${item.metadata.name}`];
     const admission = admissionsByKey.get(`${cluster?.id}/${item.metadata.name}`);
@@ -293,11 +301,14 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       labels: { ...admission?.labels, ...site?.labels, ...node?.status?.observedNodeLabels, ...node?.metadata.labels },
       annotations: node?.metadata.annotations, site,
     };
-  }), [items, clusters, siteNodes, admissionsByKey, nodesByKey]);
+  }), [places, clusters, siteNodes, admissionsByKey, nodesByKey]);
+  for (const item of fleet) if (item.labels?.["rlark.io/robot-model"]) robotPlaces.current.set(keyOf(item), item);
   const fleetByKey = useMemo(() => new Map(fleet.map((item) => [keyOf(item), item])), [fleet]);
   const metaByKey = useMemo(() => new Map(fleet.map((item) => [keyOf(item), extractStationMeta(item)])), [fleet]);
   const labelsOf = (item: StationItem) => fleetByKey.get(keyOf(item))?.labels;
   const isRobotItem = (item: StationItem) => isRobotNode(labelsOf(item)) && stationPhase(item) !== "Retired";
+  // A robot's place on the page is its own whoever holds it and whether or not it is there: one seen once keeps it.
+  const isRobotPlace = (item: StationItem) => (robotPlaces.current.has(keyOf(item)) || Boolean(holderMachines[item.metadata.name])) && stationPhase(item) !== "Retired";
   // The restart records a Node carries: its own labels and annotations, as the page's node list has them. Keeping an
   // older request visible is what stops a second, untracked request being queued over it.
   const restartObservationOf = (item: StationItem) => {
@@ -349,7 +360,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const zones = [...new Set([...metaByKey.values()].map((meta) => meta.zone).filter(Boolean))].sort();
   const groupOf = (item: FleetStation) => item.clusterID ?? item.metadata.namespace;
   const groups = new Map<string, FleetGroup>();
-  for (const item of visible) {
+  for (const item of sort === "name" ? [...visible].sort((a, b) => groupOf(a).localeCompare(groupOf(b))) : visible) {
     const id = groupOf(item);
     const group = groups.get(id) ?? { id, name: item.clusterName ?? item.metadata.namespace, items: [], online: 0, alerts: 0 };
     group.items.push(item);
@@ -378,7 +389,6 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const isHolderItem = (item: StationItem) => Boolean(labelsOf(item)?.["rlark.io/robot-holder"]) && stationPhase(item) !== "Retired";
   const holderItems = visible.filter(isHolderItem);
   const holderNode = (item: StationItem): CRDNode => ({ ...nodesByKey[keyOf(item)], metadata: { ...nodesByKey[keyOf(item)]?.metadata, name: item.metadata.name, namespace: item.metadata.namespace, labels: labelsOf(item) } } as CRDNode);
-  const holderMachines = useHolderMachines(holderItems.length > 0);
   const holderSwitch = (item: StationItem) => isHolderItem(item) ? <RobotHolderSwitch node={holderNode(item)} machine={holderMachines[item.metadata.name]} zh={zh} /> : null;
   const chosenItems = visibleRobots.filter((item) => chosen.has(selectionKey(item)));
   const entries = visibleRobots.map((item) => ({ key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace, labels: item.labels }));
@@ -809,7 +819,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       start: () => void;
       run: () => void;
     };
-    return new Map(items.map((item): [string, Actions] => [keyOf(item), {
+    return new Map(places.map((item): [string, Actions] => [keyOf(item), {
       press: (action, label) => cardHandlers.current.powerPress(item, action, label),
       start: () => cardHandlers.current.restartPress(item),
       run: () => void cardHandlers.current.recheck(item),
@@ -817,7 +827,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       onChoose: (checked) => choose(item, checked),
       onZoom: (camera, trigger, fps) => cardHandlers.current.openZoom(item, camera, trigger, fps),
     }]));
-  }, [items, choose]);
+  }, [places, choose]);
   const card = (item: StationItem, variant: StationCardVariant) => {
     const key = keyOf(item);
     const labels = labelsOf(item);
@@ -1014,7 +1024,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           <option value="idle">{zh ? "空闲" : "Idle"}</option><option value="occupied">{zh ? "占用中" : "Occupied"}</option>
         </select>
         <select aria-label={zh ? "排序" : "Sort"} value={sort} onChange={(event) => setSort(event.target.value as FleetSortKey)}>
-          <option value="alert">{zh ? "异常优先" : "Alerts first"}</option><option value="name">{zh ? "按名称" : "By name"}</option>
+          <option value="name">{zh ? "按名称" : "By name"}</option><option value="alert">{zh ? "异常优先" : "Alerts first"}</option>
           <option value="heartbeat">{zh ? "最近上报" : "Latest report"}</option><option value="restarts">{zh ? "重启次数" : "Reboots"}</option>
         </select>
       </div>
@@ -1026,13 +1036,13 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           {entries.length > 0 && <button type="button" className="secondary-button" disabled={chosenEntries.length === entries.length} onClick={() => {
             setChosen((current) => new Set([...current, ...visibleRobots.map(selectionKey)]));
           }}>{zh ? `选中当前筛选全部 ${entries.length} 台` : `Select all ${entries.length} matching robots`}</button>}
-          {chosen.size > 0 && <button type="button" className="secondary-button" onClick={() => setChosen(new Set())}>{zh ? "清空选择" : "Clear selection"}</button>}
-          {chosenEntries.length > 0 && <>
-            <button type="button" className="secondary-button" onClick={() => {
+          {entries.length > 0 && <button type="button" className="secondary-button" disabled={!chosen.size} onClick={() => setChosen(new Set())}>{zh ? "清空选择" : "Clear selection"}</button>}
+          {entries.length > 0 && <>
+            <button type="button" className="secondary-button" disabled={!chosenEntries.length} onClick={() => {
               setWallKeys((current) => new Set([...current, ...chosenItems.map(selectionKey)]));
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
-            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showPose={false} />
+            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} />
           </>}
           {view === "cards" && <div className="stations-view-options">
             <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
@@ -1069,8 +1079,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
             const isCollapsed = collapsed.has(group.id);
             if (!isCollapsed && !pageItems.length) return null;
             const controls = pageItems.filter((item) => isControlPlaneLabels(labelsOf(item)));
-            const robots = pageItems.filter((item) => isRobotItem(item) && !isControlPlaneLabels(labelsOf(item)));
-            const others = pageItems.filter((item) => !isControlPlaneLabels(labelsOf(item)) && !isRobotItem(item));
+            const robots = pageItems.filter((item) => isRobotPlace(item) && !isControlPlaneLabels(labelsOf(item)));
+            const others = pageItems.filter((item) => !isControlPlaneLabels(labelsOf(item)) && !isRobotPlace(item));
             return <section className="stations-group stations-robot-group" key={group.id} aria-label={group.name}>
               {groupToggle(group)}
               {!isCollapsed && <>

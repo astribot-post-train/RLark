@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 
 	rlarkiov1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -20,7 +21,8 @@ const nodeEventsHeartbeat = 15 * time.Second
 // list shows, one JSON document {"type": ADDED | MODIFIED | DELETED, "node"}
 // a line, each the moment it changes: first every Node as it is, then its
 // changes, until the client goes or a cluster's watch ends (the client begins
-// anew). An empty line is a heartbeat.
+// anew). A heartbeat of the node's or a new measure of its storage is no
+// change. An empty line is the stream's own heartbeat.
 func (g *Gateway) handleNodeEvents(c *gin.Context) {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
@@ -57,6 +59,7 @@ func (g *Gateway) handleNodeEvents(c *gin.Context) {
 	heartbeat := time.NewTicker(nodeEventsHeartbeat)
 	defer heartbeat.Stop()
 	encoder := json.NewEncoder(c.Writer)
+	told := map[types.UID]string{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -70,6 +73,13 @@ func (g *Gateway) handleNodeEvents(c *gin.Context) {
 			if !ok { // the watch's own error: the client begins anew
 				return
 			}
+			node = node.DeepCopy()
+			node.ManagedFields = nil
+			content := nodeContent(node)
+			if event.Type == watch.Modified && told[node.UID] == content {
+				continue
+			}
+			told[node.UID] = content
 			err = encoder.Encode(gin.H{"type": event.Type, "node": node})
 		}
 		if err != nil {
@@ -77,4 +87,12 @@ func (g *Gateway) handleNodeEvents(c *gin.Context) {
 		}
 		c.Writer.Flush()
 	}
+}
+
+// nodeContent is the Node without what changes by itself.
+func nodeContent(node *rlarkiov1alpha1.Node) string {
+	still := node.DeepCopy()
+	still.ResourceVersion, still.Status.LastHeartbeatTime, still.Status.Storage = "", nil, nil
+	content, _ := json.Marshal(still)
+	return string(content)
 }

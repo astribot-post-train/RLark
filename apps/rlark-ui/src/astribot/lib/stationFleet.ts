@@ -200,7 +200,7 @@ export function filterAndSortFleetItems<T extends FleetStation>(
     if (filters.alertOnly && !meta.alertSeverity) return false;
     return true;
   });
-  const sort = filters.sort ?? "alert";
+  const sort = filters.sort ?? "name";
   return selected.sort((a, b) => {
     const ma = extractStationMeta(a),
       mb = extractStationMeta(b);
@@ -210,7 +210,7 @@ export function filterAndSortFleetItems<T extends FleetStation>(
       return mb.heartbeatMs - ma.heartbeatMs;
     if (sort === "restarts" && ma.restarts !== mb.restarts)
       return mb.restarts - ma.restarts;
-    if (sort === "name") return a.metadata.name.localeCompare(b.metadata.name);
+    if (sort === "name") return a.metadata.name.localeCompare(b.metadata.name, undefined, { numeric: true });
     const ca =
       clusterForStation(clusters, a.metadata.namespace)?.name ??
       a.clusterName ??

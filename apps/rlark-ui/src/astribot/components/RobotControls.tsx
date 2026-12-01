@@ -84,7 +84,7 @@ export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh:
             : blockedState === "unknown"
               ? (zh ? "读不到电源状态，厂商监控没有应答" : "The power state is unreadable; the vendor's monitor does not answer")
               : (zh ? "电源状态未上报" : "The power state has not been reported");
-  const blockedHint = unavailable ? (zh ? `回位不可用：${unavailable}` : `Home pose unavailable: ${unavailable}`) : "";
+  const blockedHint = unavailable ? (zh ? `回位不可用：${robots.length > 1 ? `${blocked!.node} ` : ""}${unavailable}` : `Home pose unavailable: ${robots.length > 1 ? `${blocked!.node}: ` : ""}${unavailable}`) : "";
 
   const send = async (action: "hold" | "stop", targets: ControlledRobot[]) => (await Promise.all(targets.map((robot) =>
     stationsApi.robotPose(robot.node, robot.namespace, action, "home", AbortSignal.timeout(action === "stop" ? STOP_TIMEOUT_MS : HOLD_TIMEOUT_MS)).then(() => "", (reason) => poseFailure(robot, reason, zh))))).filter(Boolean);
@@ -174,7 +174,7 @@ export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh:
     if (!ready) releaseRef.current();
   }, [ready]);
 
-  const label = zh ? "按住回位" : "Hold home";
+  const label = robots.length > 1 ? (zh ? `按住一起回位（${robots.length} 台）` : `Hold home (${robots.length})`) : zh ? "按住回位" : "Hold home";
   const moving = phase === "holding";
   const confirming = phase === "confirming";
   const releasing = phase === "releasing";
@@ -196,7 +196,7 @@ export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh:
     >
       <House size={14} />{confirming ? (zh ? "请求中…" : "Requesting…") : moving ? (zh ? "移动中…松开即停" : "Moving… let go") : releasing ? (zh ? "停止中…" : "Stopping…") : label}
     </button>
-    {!ready && <small className="robot-pose-hint">{blockedHint}</small>}
+    {!ready && robots.length > 0 && <small className="robot-pose-hint">{blockedHint}</small>}
     {hint && <small className="robot-pose-hint" role="status">{hint}</small>}
     {message && <small role="alert" className="robot-controls-error">{message}</small>}
   </>;

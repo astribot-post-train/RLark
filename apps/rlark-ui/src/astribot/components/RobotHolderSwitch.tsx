@@ -15,7 +15,15 @@ export function useHolderMachines(enabled: boolean): Record<string, Machine> {
     if (!enabled) return;
     const abort = new AbortController();
     const read = () => machinesApi.list("", abort.signal).then(
-      (list) => setMachines(Object.fromEntries(list.items.filter((machine) => machine.node_name && machine.holder).map((machine) => [machine.node_name!, machine]))),
+      // A machine that reads as before stays the same object: what shows it is not drawn again.
+      (list) => setMachines((current) => {
+        const next = Object.fromEntries(list.items.filter((machine) => machine.node_name && machine.holder).map((machine) => {
+          const before = current[machine.node_name!];
+          return [machine.node_name!, before && JSON.stringify(before) === JSON.stringify(machine) ? before : machine];
+        }));
+        const names = Object.keys(next);
+        return names.length === Object.keys(current).length && names.every((name) => next[name] === current[name]) ? current : next;
+      }),
       () => undefined,
     );
     void read();

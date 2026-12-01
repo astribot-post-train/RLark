@@ -40,10 +40,13 @@ import { NetworkBadge } from "./StationFields";
 // expands the card. The card stops its stream while it is off screen, the tab is hidden, the robot is offline or
 // the detail/zoom dialog is open, which then owns the only stream.
 type Snapshot = { url: string; age?: number; fetchMs: number; receivedAt: number };
+// Each camera's last picture ("<namespace>/<node>/<view>"), kept through what starts a preview anew (scrolled away and
+// back, a live slot given or taken, the robot's cameras restarting): a tile shows it until the next one comes.
+const lastShots = new Map<string, Snapshot>();
 // The newest streamed frame: its capture time, the camera's reported age and the time the response arrived.
 type LiveFrame = { capturedAtMs?: number; ageSeconds?: number; fetchMs?: number; receivedAt: number };
 
-export function CameraWall({ cells, node, namespace, zh, online, expanded = false, fps, measuredFps, onZoom, overlayTop, liveEnabled = true, monitor = false }: {
+export function CameraWall({ cells, node, namespace, zh, online, expanded = false, fps, measuredFps, onZoom, overlayTop, liveEnabled = true, monitor = false, placeholder }: {
   cells: CameraCell[];
   node: string;
   namespace: string;
@@ -52,6 +55,8 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
   expanded?: boolean;
   liveEnabled?: boolean;
   monitor?: boolean;
+  // What stands in the picture's place while there is none to show: why.
+  placeholder?: string;
   fps: CameraFps;
   measuredFps: RefObject<HTMLSpanElement | null>;
   onZoom: (view: CameraView, trigger: HTMLElement, fps: CameraFps) => void;
@@ -63,7 +68,15 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
   const live = useRef<LiveFrame | undefined>(undefined);
   const [visible, setVisible] = useState(false);
   const [hasLiveFrame, setHasLiveFrame] = useState(false);
-  const [frames, setFrames] = useState<Partial<Record<CameraView, Snapshot>>>({});
+  const shotKey = (view: CameraView) => `${namespace}/${node}/${view}`;
+  const [frames, setFrames] = useState<Partial<Record<CameraView, Snapshot>>>(() => Object.fromEntries(
+    cells.flatMap((cell) => { const shot = lastShots.get(shotKey(cell.view)); return shot ? [[cell.view, shot]] : []; })));
+  const keepShot = (view: CameraView, shot: Snapshot) => {
+    const previous = lastShots.get(shotKey(view));
+    lastShots.set(shotKey(view), shot);
+    setFrames((current) => ({ ...current, [view]: shot }));
+    if (previous) window.setTimeout(() => URL.revokeObjectURL(previous.url), 1000);
+  };
   const [big, ...small] = cells;
   // Only a camera that has sent a frame can be streamed; the detail and zoom dialogs take over the picture.
   const streamView = big?.frames && big.present !== false ? big.view : undefined;
@@ -169,8 +182,6 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     if (!previewActive || !snapshotKey) return;
     const snapshotViews = snapshotKey.split(",") as CameraView[];
     let inFlight: AbortController | undefined;
-    const shots: Partial<Record<CameraView, Snapshot>> = {};
-    setFrames({});
     let timer = 0;
     let stopped = false;
     const schedule = () => {
@@ -190,15 +201,12 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
             const blob = await response.blob();
             if (batch.signal.aborted) return;
             const receivedAt = performance.now();
-            const previous = shots[view];
-            if (previous) URL.revokeObjectURL(previous.url);
-            shots[view] = {
+            keepShot(view, {
               url: URL.createObjectURL(blob),
               age: readCameraAge(response.headers.get("X-Age-Seconds")),
               fetchMs: receivedAt - started,
               receivedAt,
-            };
-            setFrames({ ...shots });
+            });
           } catch {
             // Keep the last picture until the next successful fetch.
           }
@@ -208,13 +216,14 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
         if (!stopped && !document.hidden) schedule();
       }
     };
-    timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs(1800, 300));
+    // The first one at once where there is no picture yet; the jitter keeps a wall of cards from asking together.
+    timer = window.setTimeout(() => void ask(), Math.random() * (snapshotViews.every((view) => lastShots.has(shotKey(view))) ? 1500 : 300));
     return () => {
       stopped = true;
       inFlight?.abort();
       window.clearTimeout(timer);
-      Object.values(shots).forEach((shot) => { if (shot) URL.revokeObjectURL(shot.url); });
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewActive, node, namespace, snapshotKey]);
 
   // The main camera streams at the card's rate. Frames are painted straight onto the <img> and the frame-age /
@@ -398,7 +407,8 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       disconnect();
       window.clearInterval(tick);
       window.cancelAnimationFrame(painting);
-      if (url) URL.revokeObjectURL(url);
+      // The stream's last picture stays until a still or the next stream replaces it.
+      if (url) keepShot(streamView, { url, age: live.current?.ageSeconds, fetchMs: live.current?.fetchMs ?? 0, receivedAt: live.current?.receivedAt ?? performance.now() });
       if (previousUrl) URL.revokeObjectURL(previousUrl);
       if (image) image.removeAttribute("src");
       clear();
@@ -432,7 +442,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
               {whepOn && <video ref={whepVideo} autoPlay playsInline muted hidden={!whepPlaying} style={whepPlaying ? { display: "block", width: "100%", height: "100%", objectFit: "contain" } : undefined} />}
               {whepPhase === "unauthorized"
                 ? <span className="status status-stopped"><i />{zh ? "无权查看" : "Not authorized"}</span>
-                : whepPlaying || (streaming && hasLiveFrame) ? null : frames[big.view] ? <img src={frames[big.view]?.url} alt="" /> : <Camera size={22} aria-hidden="true" />}
+                : whepPlaying || (streaming && hasLiveFrame) ? null : !placeholder && frames[big.view] ? <img src={frames[big.view]?.url} alt="" /> : placeholder ? <span className="station-tile-placeholder">{placeholder}</span> : <Camera size={22} aria-hidden="true" />}
               <img ref={bigImage} alt="" hidden={!streaming || !hasLiveFrame} />
             </>}
         </span>
@@ -450,7 +460,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       {small.map((cell) => <button key={cell.view} type="button" className={`station-camera${cell.present === false ? " is-missing" : ""}`}
         onClick={(event) => onZoom(cell.view, event.currentTarget, fps)} aria-haspopup="dialog"
         aria-label={`${cell.name} · ${cell.badge}`} title={[cell.badge, metricsFor(cell), cell.note, cell.advice].filter(Boolean).join(" · ")}>
-        <span className={`station-camera-frame is-${cell.tone}`}>{frames[cell.view] ? <img src={frames[cell.view]?.url} alt="" loading="lazy" /> : cell.present === false ? <span aria-hidden="true">—</span> : <Camera size={16} aria-hidden="true" />}</span>
+        <span className={`station-camera-frame is-${cell.tone}`}>{!placeholder && frames[cell.view] ? <img src={frames[cell.view]?.url} alt="" /> : cell.present === false ? <span aria-hidden="true">—</span> : <Camera size={16} aria-hidden="true" />}</span>
         <span className="station-camera-caption"><strong>{cell.name}</strong><span className={`station-camera-state is-${cell.tone}`}><i />{cell.badge}</span></span>
       </button>)}
     </div>}
@@ -603,7 +613,8 @@ export const StationCard = memo(function StationCard({
       { action: "driver_off", label: zh ? "关闭驱动" : "Stop driver" },
     ] },
   ];
-  const stateNote = robotPowerStateNote(powerNow, zh);
+  const held = labels?.["rlark.io/robot-holder"] === "vendor";
+  const stateNote = held ? "" : robotPowerStateNote(powerNow, zh);
   const requestView = power.request ? powerRequestText(power.request, zh) : undefined;
   const detailsID = `station-details-${station.metadata.namespace}-${station.metadata.name}`;
   const nameID = `${detailsID}-card-name`;
@@ -613,10 +624,12 @@ export const StationCard = memo(function StationCard({
   const [previewFps, setPreviewFps] = useState<CameraFps>(DEFAULT_CAMERA_FPS);
   // The measured rate is painted straight into this node by the stream effect, like the frame-age line.
   const measuredFps = useRef<HTMLSpanElement>(null);
-  const online = phase === "Bound";
+  const online = phase === "Bound" && !held;
+  // A robot that is away keeps its place: its tile stands as it does with a picture, saying why there is none.
+  const placeholder = held ? (zh ? "归厂商使用" : "Held by its vendor") : online ? undefined : (zh ? "离线" : "Offline");
   // Only a station the plane does not see as Bound gets the recovery line; the facts above it already carry the last
   // report, and the tags carry the tunnel's state.
-  const recoveryHint = !online && !retired ? stationRecoveryHint(station, now, zh) : "";
+  const recoveryHint = !online && !retired && !held ? stationRecoveryHint(station, now, zh) : "";
   // A request this page follows wins over an older outstanding one; otherwise the Node's own record is shown so an
   // untracked request is visible to everyone who opens the tile.
   const restartView = restart?.request
@@ -717,13 +730,13 @@ export const StationCard = memo(function StationCard({
       <div className="station-tile-actions">
         {actionGroups.map((group) => <div key={group.key} className={`station-tile-action-group is-${group.key}`} role="group" aria-label={group.label}>
           {group.actions.map(({ action, label }) => {
-            const blocked = robotPowerActionBlocked(action, powerNow, zh);
+            const blocked = placeholder ?? robotPowerActionBlocked(action, powerNow, zh);
             return <button key={action} type="button" className="station-tile-action" disabled={power.pending || restart?.pending || restartActive || Boolean(blocked)}
               title={blocked || robotPowerActionWait(action, zh)} onClick={() => power.press(action, label)}>{label}</button>;
           })}
         </div>)}
         <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
-          <RobotPoseButton robots={[{ key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels }]} zh={zh} />
+          <RobotPoseButton robots={[{ key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels: placeholder ? {} : labels }]} zh={zh} />
         </div>
         {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
           <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}
@@ -734,7 +747,7 @@ export const StationCard = memo(function StationCard({
       </div>
     </footer>;
     return <article className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
-      <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online} expanded={expanded} liveEnabled={liveEnabled} fps={previewFps} measuredFps={measuredFps} onZoom={onZoom} overlayTop={overlayTop} />
+      <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online} expanded={expanded} liveEnabled={liveEnabled} fps={previewFps} measuredFps={measuredFps} onZoom={onZoom} overlayTop={overlayTop} placeholder={placeholder} />
       {dock}
       <dl className="station-tile-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
       {(recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">
