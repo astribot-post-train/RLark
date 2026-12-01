@@ -56,6 +56,9 @@ func TestGPUsInSeveralInstancesGetTheClustersRDMA(t *testing.T) {
 			t.Fatal(err)
 		}
 		container := task.Spec.Workload.Template.Spec.Containers[0]
+		if task.Spec.Workload.Template.Spec.HostNetwork != test.rdma {
+			t.Fatalf("%+v: host network %v", test, !test.rdma)
+		}
 		request, limit := container.Resources.Requests["rdma/hca"], container.Resources.Limits["rdma/hca"]
 		if !test.rdma {
 			if !request.IsZero() || container.SecurityContext != nil || len(container.Env) != 1 {

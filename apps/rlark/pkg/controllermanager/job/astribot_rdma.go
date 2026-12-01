@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 )
 
 const (
@@ -23,7 +24,7 @@ const (
 // the Job has GPUs in several instances.
 func (r *Reconciler) resolveTemplate(ctx context.Context, job *rlarkv1alpha1.Job, t rlarkv1alpha1.JobTaskTemplate, namespace string) (rlarkv1alpha1.JobTaskTemplate, error) {
 	t, err := r.resolveTemplateStorage(ctx, t, namespace)
-	if err != nil || !templateHasGPUs(t) || gpuInstances(job) < 2 {
+	if err != nil || !templateHasGPUs(t) || gpuInstances(job) < 2 || crossesClusters(t) {
 		return t, err
 	}
 	var addons rlarkv1alpha1.AddonList
@@ -36,6 +37,14 @@ func (r *Reconciler) resolveTemplate(ctx context.Context, job *rlarkv1alpha1.Job
 		}
 	}
 	return t, nil
+}
+
+// crossesClusters: a Task with RLark's cross-domain network talks to other
+// clusters through its sidecar, which no RDMA card reaches.
+func crossesClusters(t rlarkv1alpha1.JobTaskTemplate) bool {
+	return slices.ContainsFunc(t.Environments, func(e rlarkv1alpha1.TaskEnvironment) bool {
+		return e.Type == taskapi.EnvironmentTypeNetwork
+	})
 }
 
 func requestsGPUs(container corev1.Container) bool {
@@ -60,7 +69,7 @@ func gpuInstances(job *rlarkv1alpha1.Job) int32 {
 
 // templateWithRDMA gives each container with GPUs the cluster's RDMA cards, the
 // capability to register memory with them and the Addon's environment, which
-// makes NCCL use them or fail rather than fall back to TCP. What the Job itself
+// makes NCCL use them or fail rather than fall back to TCP, on the node's network. What the Job itself
 // declares stays. Only the Addon's declaration counts, never its health: a
 // Task's template must not change (and restart it) as the plugin comes and goes.
 func templateWithRDMA(t rlarkv1alpha1.JobTaskTemplate, values map[string]string) rlarkv1alpha1.JobTaskTemplate {
@@ -74,6 +83,9 @@ func templateWithRDMA(t rlarkv1alpha1.JobTaskTemplate, values map[string]string)
 		environment = "NCCL_NET=IB"
 	}
 	t = *t.DeepCopy()
+	// A RoCE card's addresses are the node's: a Pod's own network has none of them.
+	t.Workload.Template.Spec.HostNetwork = true
+	t.Workload.Template.Spec.DNSPolicy = corev1.DNSClusterFirstWithHostNet
 	for i := range t.Workload.Template.Spec.Containers {
 		container := &t.Workload.Template.Spec.Containers[i]
 		if !requestsGPUs(*container) {
