@@ -614,6 +614,22 @@ def make_orin(tmp_path, monkeypatch, payloads=(), retired=()):
                      "Documents/system_setup.sh", list(retired))
 
 
+def test_a_stopped_clock_leaves_no_trim_behind(tmp_path, monkeypatch):
+    """12-01: returned to its vendor, a robot kept the trim its servo had last set, and its clock ran off at it."""
+    asked = []
+    monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: asked.append((device, ppm)))
+    state = tmp_path / "clock.json"
+    monkeypatch.setattr(clock.os.path, "exists", lambda path, real=os.path.exists: real(state if path == "/host/clock.json" else path))
+    monkeypatch.setattr(clock.os, "remove", lambda path: state.unlink())
+    monkeypatch.setattr(clock, "open", lambda path, *rest: open(state, *rest), raising=False)
+    clock.untrim()
+    assert asked == []
+    state.write_text(json.dumps(dict(device="/dev/ptp0", frequency_ppm=-500.0)))
+    clock.untrim()
+    clock.untrim()
+    assert asked == [("/dev/ptp0", 0.0)]
+
+
 def test_a_payload_has_one_version_of_its_files_and_a_changed_host_key_stops_everything_until_confirmed(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch, {"quest-bridge": {"install": "#!/bin/sh\n", "bridge/bridge.py": "x"}})
     version, archive = robot.payloads["quest-bridge"]

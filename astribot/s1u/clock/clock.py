@@ -11,7 +11,8 @@ This trims the root: every PERIOD_SECONDS it measures the system clock against t
 (S1U_SITE_TIME_SOURCE, the Addon's parameter timeSource: the site's, not the robot model's; the best
 of a few exchanges) and sets the frequency of the hardware clock phc2sys reads (a
 PI servo, within LIMIT_PPM). The vendor's chain carries the correction to the system clock and to the Orin. It only
-changes the rate: 1 s is made up in about 35 minutes. A jump is made only while the clock is more than STEP_SECONDS off,
+changes the rate: 1 s is made up in about 35 minutes. Stopped (the robot returned to its vendor among
+them), it leaves the hardware clock at its own rate. A jump is made only while the clock is more than STEP_SECONDS off,
 the vendor's driver is not running, and no Run holds the robot nor any component uses it (the claim file and the marks
 under /run/rlark/in-use, as the power service reads them): a Run's timestamps never jump. For a robot that sits
 unclaimed and idle with its driver running, the node tuner stops the driver for the jump (its maintenance "clock",
@@ -29,6 +30,7 @@ import ctypes
 import glob
 import json
 import os
+import signal
 import socket
 import ssl
 import struct
@@ -132,6 +134,14 @@ def adjust(device, ppm=None, step=None):
         os.close(descriptor)
 
 
+def untrim():
+    """The hardware clock back at its own rate, where it was trimmed: nothing follows it any more."""
+    if os.path.exists("/host/clock.json"):
+        device = json.load(open("/host/clock.json"))["device"]
+        adjust(device, ppm=0.0)
+        os.remove("/host/clock.json")
+
+
 def publish(node, label, report=None):
     annotations = {} if report is None else {REPORT: json.dumps(report)}
     request = urllib.request.Request(
@@ -154,13 +164,12 @@ def main():
     servo, label, failures, published = Servo(), None, 0, 0.0
     print("Clock of %s against %s" % (node, source or "no site time source"), flush=True)
     if os.environ["S1U_NODE_WANTED"] == "removed":
-        device = hardware_clock(list(processes()))
-        if device and os.path.exists("/host/clock.json"):  # it was trimmed: back to its own rate
-            adjust(device, ppm=0.0)
-            os.remove("/host/clock.json")
+        untrim()
         publish(node, "removed")
         while True:
             time.sleep(3600)
+    # A robot returned to its vendor has no servo: a trim left behind would carry its clock off for good.
+    signal.signal(signal.SIGTERM, lambda *_: (untrim(), os._exit(0)))
     while True:
         report, wait = None, PERIOD_SECONDS
         commands = list(processes())
