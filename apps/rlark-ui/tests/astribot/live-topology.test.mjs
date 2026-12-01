@@ -288,9 +288,7 @@ test("registry fixture shows five clusters, fourteen nodes, three columns, and a
   assert.ok(columns <= MAX_CLUSTER_COLUMNS);
   assert.ok(columns >= 2);
   assert.ok(scene.width <= DESKTOP_SCENE_WIDTH);
-  assert.ok(
-    Math.abs(scene.hub.x + scene.hub.width / 2 - scene.width / 2) < 1,
-  );
+  assert.ok(Math.abs(scene.hub.x + scene.hub.width / 2 - scene.width / 2) < 1);
   for (const wire of scene.wires) {
     const group = scene.groups.find((item) => item.id === wire.groupId);
     const points = polyline(wire.d);
@@ -356,7 +354,9 @@ test("ssh forward and reverse use separate tracks and ports on the relay edge", 
     },
     { showBusiness: false },
   );
-  const byId = Object.fromEntries(scene.edges.map((edge) => [edge.pathId, edge]));
+  const byId = Object.fromEntries(
+    scene.edges.map((edge) => [edge.pathId, edge]),
+  );
   assert.notEqual(byId["ssh-forward"].d, byId["ssh-reverse"].d);
   assert.notEqual(byId["tcp-forward"].d, byId["tcp-reverse"].d);
   const relay = scene.relay;
@@ -405,21 +405,23 @@ test("registry inventory joins namespaces without inventing business paths", () 
   );
   assert.deepEqual(
     byId["cluster-a"].nodes.map((node) => [node.name, node.agent]),
-    [
-      ["node-1", "connected"],
-      ["node-3", "unknown"],
-    ],
+    [["node-1", "connected"]],
   );
   assert.deepEqual(
     byId["cluster-b"].nodes.map((node) => node.name),
     ["node-2"],
   );
   assert.equal(byId["cluster-b"].nodes[0].agent, "disconnected");
+  assert.equal(byId.same.nodes.length, 0);
   assert.deepEqual(
-    byId.same.nodes.map((node) => node.name),
+    byId["unmatched:same"].nodes.map((node) => node.name),
     ["node-4"],
   );
   assert.equal(byId["shared"].nodes.length, 0);
+  assert.deepEqual(
+    byId["unmatched:Cluster A"].nodes.map((node) => node.name),
+    ["node-3"],
+  );
   assert.equal(byId["unmatched:ns-z"].registered, false);
   assert.deepEqual(
     byId["unmatched:ns-z"].nodes.map((node) => node.name),
@@ -430,6 +432,165 @@ test("registry inventory joins namespaces without inventing business paths", () 
   assert.equal(JSON.stringify(scene).includes("bps"), false);
   assert.equal(JSON.stringify(scene).includes("rtt"), false);
   assert.ok(scene.labelFont >= LIVE_MIN_FONT);
+});
+
+test("registry inventory only assigns uniquely owned, active namespaces", () => {
+  const inventory = inventoryFromRegistry(
+    [
+      { id: "active", name: "Active", agentNamespace: "ns-active" },
+      { id: "conflict-a", name: "Conflict A", agentNamespace: "ns-conflict" },
+      { id: "conflict-b", name: "Conflict B", agentNamespace: "ns-conflict" },
+      {
+        id: "flagged",
+        name: "Flagged",
+        agentNamespace: "ns-flagged",
+        agentNamespaceConflict: true,
+      },
+      {
+        id: "retired-claim",
+        name: "Retired Claim",
+        agentNamespace: "ns-retired",
+      },
+      {
+        id: "retired",
+        name: "Retired",
+        agentNamespace: "ns-retired",
+        phase: "Delisted",
+      },
+    ],
+    [
+      {
+        uid: "uid-active",
+        name: "worker",
+        namespace: "ns-active",
+        agentConnected: "True",
+      },
+      {
+        uid: "uid-conflict",
+        name: "worker",
+        namespace: "ns-conflict",
+        agentConnected: "True",
+      },
+      {
+        uid: "uid-flagged",
+        name: "worker",
+        namespace: "ns-flagged",
+        agentConnected: "True",
+      },
+      {
+        uid: "uid-retired",
+        name: "worker",
+        namespace: "ns-retired",
+        agentConnected: "True",
+      },
+    ],
+  );
+  const byId = Object.fromEntries(
+    inventory.groups.map((group) => [group.id, group]),
+  );
+
+  assert.deepEqual(
+    byId.active.nodes.map((node) => node.uid),
+    ["uid-active"],
+  );
+  assert.equal(byId["conflict-a"].nodes.length, 0);
+  assert.equal(byId["conflict-b"].nodes.length, 0);
+  assert.equal(byId.flagged.nodes.length, 0);
+  assert.equal(byId["retired-claim"].nodes.length, 0);
+  assert.equal(byId.retired, undefined);
+  for (const namespace of ["ns-conflict", "ns-flagged", "ns-retired"]) {
+    assert.deepEqual(
+      byId[`unmatched:${namespace}`].nodes.map((node) => node.uid),
+      [`uid-${namespace.replace("ns-", "")}`],
+    );
+  }
+});
+
+test("registry nodes keep UID identity when names repeat across namespaces", () => {
+  const inventory = inventoryFromRegistry(
+    [
+      { id: "cluster-a", name: "A", agentNamespace: "ns-a" },
+      { id: "cluster-b", name: "B", agentNamespace: "ns-b" },
+    ],
+    [
+      {
+        uid: "uid-a",
+        name: "same-name",
+        namespace: "ns-a",
+        agentConnected: "True",
+      },
+      {
+        uid: "uid-b",
+        name: "same-name",
+        namespace: "ns-b",
+        agentConnected: "False",
+      },
+      { name: "no-uid", namespace: "ns-a", agentConnected: "Unknown" },
+    ],
+  );
+  const byId = Object.fromEntries(
+    inventory.groups.map((group) => [group.id, group]),
+  );
+  assert.deepEqual(
+    byId["cluster-a"].nodes.map((node) => [node.uid, node.name]),
+    [
+      ["", "no-uid"],
+      ["uid-a", "same-name"],
+    ],
+  );
+  assert.notEqual(
+    byId["cluster-a"].nodes[1].uid,
+    byId["cluster-a"].nodes[1].name,
+  );
+  assert.deepEqual(
+    byId["cluster-b"].nodes.map((node) => [node.uid, node.name]),
+    [["uid-b", "same-name"]],
+  );
+  const scene = layoutRegistry(inventory);
+  assert.equal(
+    scene.groups
+      .flatMap((group) => group.nodes)
+      .filter((node) => node.name === "same-name").length,
+    2,
+  );
+});
+
+test("sixteen agent cards keep labels and status baselines inside each card", () => {
+  const inventory = inventoryFromRegistry(
+    [{ id: "large", name: "Large", agentNamespace: "ns-large" }],
+    Array.from({ length: 16 }, (_, index) => ({
+      uid: `uid-${index}`,
+      name: `agent-${index}-with-a-long-name`,
+      namespace: "ns-large",
+      agentConnected: index % 2 === 0 ? "True" : "False",
+    })),
+  );
+  const scene = layoutRegistry(inventory);
+  const cards = scene.groups[0].nodes;
+  assert.equal(cards.length, 16);
+  for (const card of cards) {
+    assert.ok(textWidth(card.label, scene.labelFont) <= card.width - 24);
+    const labelBaseline = card.y + 12;
+    const statusBaseline = card.y + card.height - 5;
+    assert.ok(labelBaseline > card.y && labelBaseline < card.y + card.height);
+    assert.ok(statusBaseline > card.y && statusBaseline < card.y + card.height);
+  }
+});
+
+test("nodes without UID remain visible but cannot become deep-link targets", async () => {
+  const source = await readFile(
+    new URL(
+      "../../src/astribot/pages/network-observability/RegistryTopology.tsx",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(source, /role=\{node\.uid \? "button" : undefined\}/);
+  assert.match(source, /tabIndex=\{node\.uid \? 0 : undefined\}/);
+  assert.match(
+    source,
+    /if \(node\.uid\) onScope\(\{ cluster, node: node\.uid \}\)/,
+  );
 });
 
 test("page wiring keeps the registry reachable and the motion rules in css", async () => {
