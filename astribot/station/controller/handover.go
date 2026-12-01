@@ -18,7 +18,7 @@ import (
 
 // A robot passes between its vendor and RLark by what its model's Addon
 // publishes for it, beside the uplink setup of its class: idle.sh, settle.sh,
-// resume.sh and release.sh run on its computer, release-entry.sh on its entry device.
+// resume.sh, release.sh and restore.sh run on its computer, release-entry.sh on its entry device.
 // Each is run as root and knows its model; RLark does not. Neither way
 // restarts the robot or touches its motors: a returned robot keeps its node's
 // components, stopped, and its node leaves the cluster; taken over again it
@@ -154,6 +154,9 @@ func (d *InstallerJoinDriver) park(ctx context.Context, class *stationv1alpha1.N
 		return false, "", err
 	}
 	if _, err := d.runHandover(ctx, class, entry, entrySudo, "release-entry.sh", ""); err != nil {
+		return false, "", err
+	}
+	if _, err := d.runHandover(ctx, class, node, sudo, "restore.sh", ""); err != nil {
 		return false, "", err
 	}
 	return true, "", nil

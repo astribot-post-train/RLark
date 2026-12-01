@@ -26,7 +26,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(addons, "s1u-robot", "bootstrap", "handover"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"idle.sh", "settle.sh", "resume.sh", "release.sh", "release-entry.sh"} {
+	for _, name := range []string{"idle.sh", "settle.sh", "resume.sh", "release.sh", "release-entry.sh", "restore.sh"} {
 		if err := os.WriteFile(filepath.Join(addons, "s1u-robot", "bootstrap", "handover", name), []byte("# "+name+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,8 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 		t.Fatalf("a robot in use: %v %v %q", done, err, robot.entryScripts)
 	}
 	said["# release.sh"] = "busy=\n"
-	if done, err := run("Park"); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") || holder() != RobotHeldRLark {
+	if done, err := run("Park"); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") || holder() != RobotHeldRLark ||
+		!strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# restore.sh") {
 		t.Fatalf("park: %v %v %q", done, err, robot.entryScripts)
 	}
 	kept := func() string {

@@ -1215,11 +1215,15 @@ def test_a_robot_is_taken_over_as_it_is_and_the_vendors_teleoperation_is_ended_a
     (tmp_path / "run/in-use").mkdir(parents=True)
     (tmp_path / "etc/tmpfiles.d").mkdir()
     assert handover(tmp_path, "release.sh") == "busy=\n"
+    assert handover(tmp_path, "restore.sh") == "busy=\n"
     assert "systemd-run --quiet --collect --unit rlark-teleoperation /bin/sh %s/teleoperation.sh" % tmp_path in (
         tmp_path / "systemctl").read_text().splitlines()
     script = (tmp_path / "teleoperation.sh").read_text()
     assert script.index("vr_start_vr_driver true") < script.index("vr_start_teleop_driver true") < script.index("rm -f $kept")
+    # Nothing of the vendor's teleoperation ran: nothing is started.
     (tmp_path / "var/rlark/handover/teleoperation").unlink()
+    (tmp_path / "systemctl").unlink()
+    assert handover(tmp_path, "restore.sh") == "busy=\n" and not (tmp_path / "systemctl").exists()
     wired.write_text("factory")
     # Wanted as it is, so that nothing lowers or raises it; what cannot be read is not guessed.
     assert "busy=读不到" in handover(tmp_path, "idle.sh", codes=None)
