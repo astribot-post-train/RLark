@@ -1,7 +1,14 @@
 package controller
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,5 +78,45 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	run("s1u-114")
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "robots", Name: "s1u-114"}, node); !apierrors.IsNotFound(err) {
 		t.Fatalf("a machine that has no tunnel: %v", err)
+	}
+}
+
+func TestAMachineThatRunsNoContainersIsSentTheInstallerWithoutImages(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	whole := filepath.Join(t.TempDir(), "installer.tar")
+	file, err := os.Create(whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := tar.NewWriter(file)
+	for _, name := range []string{"./install.sh", "./images/calico.tar", "./bin/station-gateway"} {
+		if err := out.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: 4, Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = out.Write([]byte("data"))
+	}
+	_, _ = out.Close(), file.Close()
+	d := &InstallerJoinDriver{BundleFile: whole}
+	small, digest, err := d.bundle(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(small)
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != digest {
+		t.Fatalf("the digest is not the file's")
+	}
+	var names []string
+	for in := tar.NewReader(bytes.NewReader(data)); ; {
+		header, err := in.Next()
+		if err != nil {
+			break
+		}
+		names = append(names, header.Name)
+	}
+	if strings.Join(names, " ") != "./install.sh ./bin/station-gateway" {
+		t.Fatalf("sent: %v", names)
+	}
+	if same, _, err := d.bundle(false); err != nil || same != whole {
+		t.Fatalf("the whole installer: %s %v", same, err)
 	}
 }

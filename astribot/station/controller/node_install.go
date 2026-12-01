@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
@@ -73,9 +74,9 @@ type InstallerJoinDriver struct {
 	StationAPI, CAFile string
 	Now                func() time.Time
 
-	mu     sync.Mutex
-	digest string
-	stamp  time.Time
+	mu      sync.Mutex
+	digests map[bool]string
+	stamp   time.Time
 }
 
 func (d *InstallerJoinDriver) refreshExistingTunnel(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) error {
@@ -258,7 +259,7 @@ func (d *InstallerJoinDriver) Execute(ctx context.Context, op *stationv1alpha1.N
 		}
 		return true, "", nil
 	case "Push":
-		digest, err := d.bundleDigest()
+		file, digest, err := d.bundle(op.Spec.Holder == RobotHeldVendor)
 		if err != nil {
 			return false, "", err
 		}
@@ -282,12 +283,13 @@ func (d *InstallerJoinDriver) Execute(ctx context.Context, op *stationv1alpha1.N
 				return joined, "", err
 			}
 		}
-		bundle, err := os.Open(d.BundleFile)
+		bundle, err := os.Open(file)
 		if err != nil {
 			return false, "", fmt.Errorf("open the installer: %w", err)
 		}
 		defer bundle.Close()
-		receive := fmt.Sprintf(`set -eu; B=%s; mkdir -p $B; cat > $B/installer.tar.new; echo "%s  $B/installer.tar.new" | sha256sum -c - >/dev/null; tar -xf $B/installer.tar.new -C $B; mv $B/installer.tar.new $B/installer.tar`, installerStage, digest)
+		// Somebody may be using the machine meanwhile.
+		receive := fmt.Sprintf(`set -eu; renice -n 19 $$ >/dev/null; ionice -c 3 -p $$ || true; B=%s; mkdir -p $B; cat > $B/installer.tar.new; echo "%s  $B/installer.tar.new" | sha256sum -c - >/dev/null; tar -xf $B/installer.tar.new -C $B; mv $B/installer.tar.new $B/installer.tar`, installerStage, digest)
 		if _, err := RunNodeSudoStream(ctx, node, receive, sudo, bundle); err != nil {
 			return false, "", fmt.Errorf("send the installer to the machine: %w", err)
 		}
@@ -403,27 +405,69 @@ func (d *InstallerJoinDriver) published(addon, name string) ([]byte, error) {
 	return nil, os.ErrNotExist
 }
 
-func (d *InstallerJoinDriver) bundleDigest() (string, error) {
+// bundle is the installer to send and its digest; without its container
+// images, nine tenths of it, for a machine that runs no containers.
+func (d *InstallerJoinDriver) bundle(withoutImages bool) (string, string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	info, err := os.Stat(d.BundleFile)
 	if err != nil {
-		return "", fmt.Errorf("the installer: %w", err)
+		return "", "", fmt.Errorf("the installer: %w", err)
 	}
-	if d.digest != "" && info.ModTime().Equal(d.stamp) {
-		return d.digest, nil
+	if !info.ModTime().Equal(d.stamp) {
+		d.digests, d.stamp = map[bool]string{}, info.ModTime()
 	}
-	file, err := os.Open(d.BundleFile)
+	file := d.BundleFile
+	if withoutImages {
+		file = filepath.Join(os.TempDir(), "installer-without-images.tar")
+	}
+	if digest := d.digests[withoutImages]; digest != "" {
+		return file, digest, nil
+	}
+	bundle, err := os.Open(d.BundleFile)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	defer file.Close()
+	defer bundle.Close()
 	sum := sha256.New()
-	if _, err := io.Copy(sum, file); err != nil {
-		return "", err
+	if !withoutImages {
+		if _, err := io.Copy(sum, bundle); err != nil {
+			return "", "", err
+		}
+	} else {
+		small, err := os.Create(file)
+		if err != nil {
+			return "", "", err
+		}
+		defer small.Close()
+		if err := withoutImagesOf(io.MultiWriter(small, sum), bundle); err != nil {
+			return "", "", fmt.Errorf("take the images out of the installer: %w", err)
+		}
 	}
-	d.digest, d.stamp = hex.EncodeToString(sum.Sum(nil)), info.ModTime()
-	return d.digest, nil
+	d.digests[withoutImages] = hex.EncodeToString(sum.Sum(nil))
+	return file, d.digests[withoutImages], nil
+}
+
+func withoutImagesOf(to io.Writer, from io.Reader) error {
+	in, out := tar.NewReader(from), tar.NewWriter(to)
+	for {
+		header, err := in.Next()
+		if err == io.EOF {
+			return out.Close()
+		}
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(header.Name, "./images/") && header.Typeflag == tar.TypeReg {
+			continue
+		}
+		if err := out.WriteHeader(header); err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			return err
+		}
+	}
 }
 
 // installObservation is what the machine says of its installation.
@@ -589,7 +633,7 @@ RLARK_CODE=%[5]s
 RLARK_CA_FILE=%[1]s/station-api-ca.crt
 RLARK_HOLDER=%[6]s
 RLARK_ENV
-systemd-run --unit rlark-node-install --collect --quiet -p EnvironmentFile=/run/rlark-node-install.env \
+systemd-run --unit rlark-node-install --collect --quiet -p Nice=19 -p IOSchedulingClass=idle -p EnvironmentFile=/run/rlark-node-install.env \
   /bin/sh -c 'rm -f /run/rlark-node-install.env; %[1]s/station-bootstrap > %[1]s/install.log 2>&1; echo $? > %[1]s/install.result'
 `, installerStage, op.UID, strings.TrimRight(string(ca), "\n")+"\n", d.StationAPI, code, op.Spec.Holder)
 	if _, err := RunNodeSudoScript(ctx, node, start, sudo); err != nil {
