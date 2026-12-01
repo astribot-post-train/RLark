@@ -199,6 +199,7 @@ Data plane agent. Deployed on each cluster or node. Manages node registration, T
 | `--containerd-namespace` | string | `k8s.io` | Containerd namespace |
 | `--node-name` | string | `$NODE_NAME` | Local node name |
 | `--nodeserver-unix-socket` | string | `/var/run/rlark/nodeserver.sock` | NodeServer Unix socket path |
+| `--network-telemetry-config` | string | `""` | Path to the optional node network telemetry JSON file. Empty disables collection. |
 | `--kubeconfig` | string | `$KUBECONFIG` | kubeconfig file path |
 | `--master` | string | `""` | Kubernetes API server address |
 | `--in-cluster` | bool | `false` | Use in-cluster Kubernetes config |
@@ -266,6 +267,27 @@ Explicit new cluster-only options are rejected in node mode, including `node-sta
 Local diagnostics do not prove credential validity, authorization, backend identity or API availability. Normal startup still builds clients and performs the existing bounded Task assembly permission/metadata preflight before starting managers. Management scope derives from the certificate namespace; node name is not proof of identity or authorization. Lower-case startup type maps explicitly to the existing `Kubernetes` API/Provider/claimant kind; persistent selectors are unchanged.
 
 Normal startup checks local dependencies before starting a supervised bootstrap tunnel. Its successful handshake confirms Server registration before management API preflight runs; permission propagation is retried within a deadline, never skipped. Local checks, registration waiting, management checks and initial node informer sync each have a 30-second deadline. Every selected role must be built before business workers start. Failures close/join the bootstrap tunnel without rolling back registered objects; restore access/configuration and restart. See the [Agent guide](../admin-guide/agent.md). Local diagnostic subcommands never connect, register or perform these API checks.
+
+### Node network telemetry preview
+
+Set `--network-telemetry-config` on the Node Agent or an embedded node service. The file selects the registered source and destination instances and their routed transport (`direct_tcp` or `ssh_relay`). Use the current RLark Node UID for each endpoint. Certificate and key paths may be relative to the JSON file. Use a dedicated telemetry certificate from the Server, and restart the Agent after rotation or a destination mapping change. Uploads verify the Server using the configured CA or system roots.
+
+```json
+{
+  "source": {"clusterId": "cluster-a", "name": "node-a", "uid": "replace-with-source-node-uid"},
+  "certificate": "telemetry.crt",
+  "key": "telemetry.key",
+  "destinations": [
+    {
+      "agentNamespace": "rlark-cluster-b",
+      "node": {"clusterId": "cluster-b", "name": "node-b", "uid": "replace-with-destination-node-uid"},
+      "transport": "ssh_relay"
+    }
+  ]
+}
+```
+
+The Agent reports ten-second TCP business byte windows for these configured paths, including observed zero-byte windows. Collection and delivery run independently of business forwarding. The sender retains up to six pending windows and retries with bounded backoff.
 
 ## rlark-network-sidecar
 

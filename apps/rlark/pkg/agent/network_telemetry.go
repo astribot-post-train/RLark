@@ -1,0 +1,163 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
+)
+
+type telemetryDestination struct {
+	Namespace string                  `json:"agentNamespace"`
+	Node      observability.NodeRef   `json:"node"`
+	Transport observability.Transport `json:"transport"`
+}
+
+type networkTelemetryConfig struct {
+	Source       observability.NodeRef  `json:"source"`
+	Certificate  string                 `json:"certificate"`
+	Key          string                 `json:"key"`
+	Destinations []telemetryDestination `json:"destinations"`
+}
+
+func (c Config) buildNetworkTelemetry() (*observability.BusinessCollector, func(context.Context, observability.Batch) (time.Duration, error), error) {
+	options, err := readNetworkTelemetry(c.NetworkTelemetryConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !options.Source.Valid() || options.Source.Name != c.NodeName {
+		return nil, nil, fmt.Errorf("telemetry source must match the local node")
+	}
+	routes := make(map[observability.Route]observability.NodeRef, len(options.Destinations))
+	destinations := make(map[observability.NodeRef]struct{})
+	for _, target := range options.Destinations {
+		if !target.Node.Valid() || target.Node == options.Source || len(validation.IsDNS1123Label(target.Namespace)) != 0 {
+			return nil, nil, fmt.Errorf("invalid telemetry destination")
+		}
+		route := observability.Route{Namespace: target.Namespace, Node: target.Node.Name, Transport: target.Transport}
+		switch target.Transport {
+		case observability.DirectTCP:
+			if target.Namespace != c.ClientConfig.ServerNamespace || target.Node.ClusterID != options.Source.ClusterID || !c.EnableSameClusterDirect {
+				return nil, nil, fmt.Errorf("direct telemetry requires an enabled local route")
+			}
+			route.ID = "direct"
+		case observability.SSHRelay:
+			if c.RLarkServerSSHAddress == "" ||
+				(target.Namespace == c.ClientConfig.ServerNamespace && c.EnableSameClusterDirect) {
+				return nil, nil, fmt.Errorf("invalid SSH telemetry route")
+			}
+			route.ID = observability.SSHRouteID(c.RLarkServerSSHAddress)
+		default:
+			return nil, nil, fmt.Errorf("unsupported telemetry transport")
+		}
+		if _, exists := routes[route]; exists {
+			return nil, nil, fmt.Errorf("duplicate telemetry destination route")
+		}
+		routes[route] = target.Node
+		destinations[target.Node] = struct{}{}
+	}
+	if len(routes) == 0 || len(routes) > observability.MaxWindowsPerBatch || len(destinations) > observability.MaxDestinationsPerBatch {
+		return nil, nil, fmt.Errorf("invalid telemetry destination count")
+	}
+	client, err := c.networkTelemetryClient(options)
+	if err != nil {
+		return nil, nil, err
+	}
+	endpoint, err := url.JoinPath(c.ClientConfig.ServerAddress, "/api/network-telemetry/v1alpha1/batches")
+	if err != nil {
+		return nil, nil, fmt.Errorf("build telemetry endpoint: %w", err)
+	}
+	send := func(ctx context.Context, batch observability.Batch) (time.Duration, error) {
+		body, err := json.Marshal(batch)
+		if err != nil {
+			return 0, fmt.Errorf("encode telemetry: %w", err)
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return 0, fmt.Errorf("build telemetry request: %w", err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		response, err := client.Do(request)
+		if err != nil {
+			return 0, fmt.Errorf("send network telemetry: %w", err)
+		}
+		defer func() { _ = response.Body.Close() }()
+		if response.StatusCode != http.StatusNoContent {
+			seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
+			return time.Duration(min(max(seconds, 0), 60)) * time.Second,
+				fmt.Errorf("network telemetry rejected: HTTP %d", response.StatusCode)
+		}
+		return 0, nil
+	}
+	collector := observability.NewBusinessCollector(options.Source, routes, time.Now())
+	return collector, send, nil
+}
+
+func readNetworkTelemetry(path string) (networkTelemetryConfig, error) {
+	var config networkTelemetryConfig
+	file, err := os.Open(path)
+	if err != nil {
+		return config, fmt.Errorf("open network telemetry configuration: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, (64<<10)+1))
+	if err != nil || len(data) > 64<<10 {
+		return config, fmt.Errorf("read network telemetry configuration: file unreadable or exceeds 64 KiB")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&config); err != nil {
+		return config, fmt.Errorf("decode network telemetry configuration: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return config, fmt.Errorf("network telemetry configuration must contain one JSON object")
+	}
+	for _, field := range []*string{&config.Certificate, &config.Key} {
+		if *field == "" {
+			return config, fmt.Errorf("network telemetry requires both certificate and key files")
+		}
+		if !filepath.IsAbs(*field) {
+			*field = filepath.Join(filepath.Dir(path), *field)
+		}
+	}
+	return config, nil
+}
+
+func (c Config) networkTelemetryClient(options networkTelemetryConfig) (*http.Client, error) {
+	certificate, err := tls.LoadX509KeyPair(options.Certificate, options.Key)
+	if err != nil {
+		return nil, fmt.Errorf("load independent network telemetry key pair: %w", err)
+	}
+	tlsConfig := &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		ServerName:   c.ClientConfig.ServerHostname, MinVersion: tls.VersionTLS12,
+	}
+	if c.ClientConfig.CAPath != "" {
+		pem, err := os.ReadFile(c.ClientConfig.CAPath)
+		if err != nil {
+			return nil, fmt.Errorf("read telemetry server trust roots: %w", err)
+		}
+		tlsConfig.RootCAs = x509.NewCertPool()
+		if !tlsConfig.RootCAs.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("telemetry server trust roots contain no certificate")
+		}
+	}
+	return &http.Client{
+		Timeout:       3 * time.Second,
+		Transport:     &http.Transport{TLSClientConfig: tlsConfig, IdleConnTimeout: 30 * time.Second},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
+}

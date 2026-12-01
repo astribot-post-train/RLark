@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-logr/logr"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
@@ -41,6 +42,7 @@ type NodeServer[C PodCred] struct {
 	marshalCred        func(C) (string, error)
 	unmarshalCred      func(string) (C, error)
 	localServiceDialer utils.Dial
+	observeRelay       func(observability.Route) func(bool, int)
 
 	connectionsMu sync.Mutex
 	connections   map[*utils.WrapConn]net.Conn
@@ -66,6 +68,30 @@ func NewNodeServer[C PodCred](
 		unmarshalCred: unmarshalCred,
 		connections:   make(map[*utils.WrapConn]net.Conn),
 	}
+}
+
+// ObserveBusiness attaches a byte observer before the NodeServer starts.
+func (s *NodeServer[C]) ObserveBusiness(observer func(observability.Route) func(bool, int)) {
+	s.observeRelay = observer
+}
+
+// RoutedConnection annotates an actual upstream dial without affecting I/O.
+type RoutedConnection struct {
+	net.Conn
+	Route observability.Route
+}
+
+type measuredConnection struct {
+	net.Conn
+	record func(int)
+}
+
+func (c measuredConnection) Write(data []byte) (int, error) {
+	n, err := c.Conn.Write(data)
+	if n > 0 {
+		c.record(n)
+	}
+	return n, err
 }
 
 func (s *NodeServer[C]) startLocalService() func() {
@@ -294,7 +320,16 @@ func (s *NodeServer[C]) handleConnection(ctx context.Context, conn *utils.WrapCo
 	}
 	s.setUpstreamConnection(conn, conn2)
 
-	err1, err2 := utils.RelayConnections(conn, conn2, "sidecar", "upstream")
+	var sidecar, upstream net.Conn = conn, conn2
+	if s.observeRelay != nil && network == "tcp" {
+		if routed, ok := conn2.(*RoutedConnection); ok {
+			if record := s.observeRelay(routed.Route); record != nil {
+				sidecar = measuredConnection{Conn: conn, record: func(n int) { record(false, n) }}
+				upstream = measuredConnection{Conn: routed.Conn, record: func(n int) { record(true, n) }}
+			}
+		}
+	}
+	err1, err2 := utils.RelayConnections(sidecar, upstream, "sidecar", "upstream")
 	if err1 != nil {
 		logger.Error(err1, "Error relaying connection", "host", host, "port", port)
 	}

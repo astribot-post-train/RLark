@@ -192,6 +192,23 @@ func (n *nodeAgent) Build(ctx context.Context) error {
 		)
 
 		eg, nodeCtx := n.startAstribot(ctx)
+		if n.a.config.NetworkTelemetryConfig != "" {
+			collector, send, err := n.a.config.buildNetworkTelemetry()
+			if err != nil {
+				logger.Error(err, "Network telemetry is unavailable")
+			} else {
+				networkAdapter.ObserveRoutes()
+				nodeserver.ObserveBusiness(collector.Observer)
+				eg.Go(func() error {
+					collector.Run(nodeCtx, send, func(err error) {
+						logger.V(1).Info("Network telemetry batch delayed", "error", err)
+					}, func() {
+						logger.Info("Network telemetry buffer full; discarded oldest batch")
+					})
+					return nil
+				})
+			}
+		}
 		eg.Go(func() error {
 			return nodeserver.Run(nodeCtx, n.a)
 		})

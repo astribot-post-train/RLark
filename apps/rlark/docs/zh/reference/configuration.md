@@ -199,6 +199,7 @@ rlark-controller-manager \
 | `--containerd-namespace` | string | `k8s.io` | Containerd 命名空间 |
 | `--node-name` | string | `$NODE_NAME` | 本地节点名称 |
 | `--nodeserver-unix-socket` | string | `/var/run/rlark/nodeserver.sock` | NodeServer Unix Socket 地址 |
+| `--network-telemetry-config` | string | `""` | 可选的节点网络遥测 JSON 配置路径。为空时关闭采集。 |
 | `--kubeconfig` | string | `$KUBECONFIG` | kubeconfig 文件路径 |
 | `--master` | string | `""` | Kubernetes API Server 地址 |
 | `--in-cluster` | bool | `false` | 使用 in-cluster 配置 |
@@ -268,6 +269,27 @@ node 模式拒绝显式新 cluster 专属选项，包括 `node-startup: external
 本地诊断不证明凭据有效、授权、backend 身份或 API 可达。正常启动仍构建客户端，在 manager 启动前执行现有有期限的 Task 装配权限/metadata preflight。管理范围来自证书 namespace；节点名不是身份或授权证明。小写启动类型显式映射现有 `Kubernetes` API/Provider/claimant Kind，持久 selector 不变。
 
 正常启动先检查本地依赖，再启动受监督的 bootstrap tunnel。成功握手确认 Server 已注册，之后才执行管理 API preflight；权限传播在期限内重试，绝不跳过。本地检查、注册等待、管理检查和节点 informer 初次同步各有 30 秒 deadline。业务 worker 启动前必须构建全部选定角色。失败时关闭/join bootstrap tunnel，不回滚注册对象；修正访问/配置并重启，见 [Agent 指南](../admin-guide/agent.md)。本地诊断子命令不连接、不注册，也不执行这些 API 检查。
+
+### 节点网络遥测预览
+
+Node Agent 或嵌入节点服务可通过 `--network-telemetry-config` 指定登记的源、目的实例及路由类型（`direct_tcp` 或 `ssh_relay`）。端点使用当前 RLark Node UID。证书和私钥路径可相对 JSON 文件。使用 Server 签发的独立遥测证书，更换证书或更新目的端映射后重启 Agent。上报请求通过配置的 CA 或系统信任根验证 Server。
+
+```json
+{
+  "source": {"clusterId": "cluster-a", "name": "node-a", "uid": "replace-with-source-node-uid"},
+  "certificate": "telemetry.crt",
+  "key": "telemetry.key",
+  "destinations": [
+    {
+      "agentNamespace": "rlark-cluster-b",
+      "node": {"clusterId": "cluster-b", "name": "node-b", "uid": "replace-with-destination-node-uid"},
+      "transport": "ssh_relay"
+    }
+  ]
+}
+```
+
+Agent 为已配置路径上报约 10 秒的 TCP 业务字节窗口，完整的零字节窗口也会上报。采集和交付独立于业务转发。上报端最多保存六个待发窗口，并以有界退避重试。
 
 ## rlark-network-sidecar
 

@@ -88,6 +88,7 @@ type Config struct {
 	TaskRuntimeResyncPeriod time.Duration
 
 	NodeServerConfig           nodeserver.Config
+	NetworkTelemetryConfig     string
 	Image                      string
 	RLarkServerSSHAddress      string
 	RLarkServerSSHHostKey      string
@@ -149,6 +150,7 @@ func (c *Config) SetupFlags(fs *pflag.FlagSet) {
 	c.ClientConfig.SetupFlags(fs)
 	c.KubeClientConfig.SetupFlags(fs)
 	c.NodeServerConfig.SetupFlags(fs)
+	fs.StringVar(&c.NetworkTelemetryConfig, "network-telemetry-config", c.NetworkTelemetryConfig, "Path to independent node network telemetry JSON configuration")
 
 	fs.StringVar(&c.AgentType, "agent-type", c.AgentType, "Agent runtime: kubernetes/docker/raw (Docker/Raw execution unsupported)")
 	fs.StringVar(&c.Mode, "mode", c.Mode, "Agent role: cluster/node")
@@ -204,6 +206,9 @@ func (c Config) HasNode() bool {
 // Validate performs local checks only, before clients, listeners or workers.
 // Explicit option applicability is checked by the startup input loader.
 func (c Config) Validate() error {
+	if c.NetworkTelemetryConfig != "" && !c.HasNode() {
+		return fmt.Errorf("network telemetry requires node services")
+	}
 	if c.Mode != "cluster" && c.Mode != "node" {
 		return fmt.Errorf("mode must be cluster or node; legacy combined role is not supported")
 	}

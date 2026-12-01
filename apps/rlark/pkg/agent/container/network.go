@@ -19,6 +19,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	nodeservermetrics "github.com/rlinf/rlark/apps/rlark/pkg/network/nodeserver"
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/network/sshdialer"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
@@ -73,6 +74,7 @@ type containerNetworkAdapter struct {
 	domainPeerLister    listerv1alpha1.DomainPeerLister
 	managementPodLister listerv1alpha1.PodLister
 	sshAddr             string
+	observeRoutes       bool
 	sshDialerManager    *sshdialer.DialerManager
 
 	enableSameClusterDirect  bool
@@ -110,6 +112,20 @@ func NewContainerNetworkAdapter(
 		kubeletDir:               kubeletDir,
 		podUIDCache:              gocache.New(5*time.Minute, 10*time.Minute),
 	}
+}
+
+// ObserveRoutes annotates successful business dials before the adapter starts.
+func (a *containerNetworkAdapter) ObserveRoutes() {
+	a.observeRoutes = true
+}
+
+func (a *containerNetworkAdapter) routedConnection(conn net.Conn, target v1alpha1.DomainPodInfo, transport observability.Transport, id string) net.Conn {
+	if !a.observeRoutes || conn == nil {
+		return conn
+	}
+	return &nodeservermetrics.RoutedConnection{Conn: conn, Route: observability.Route{
+		Namespace: target.GlobalNamespace, Node: target.Node, Transport: transport, ID: id,
+	}}
 }
 
 func (a *containerNetworkAdapter) Close() error {
@@ -230,7 +246,7 @@ func (a *containerNetworkAdapter) GetContainerNetworkDial(ctx context.Context, c
 				status = "error"
 			}
 			nodeservermetrics.Metrics().IncDial("direct", status)
-			return conn, err
+			return a.routedConnection(conn, targetPod, observability.DirectTCP, "direct"), err
 		}, nil
 	}
 
@@ -256,7 +272,7 @@ func (a *containerNetworkAdapter) GetContainerNetworkDial(ctx context.Context, c
 				status = "error"
 			}
 			nodeservermetrics.Metrics().IncDial("ssh", status)
-			return conn, err
+			return a.routedConnection(conn, targetPod, observability.SSHRelay, observability.SSHRouteID(a.sshAddr)), err
 		}, nil
 	}
 

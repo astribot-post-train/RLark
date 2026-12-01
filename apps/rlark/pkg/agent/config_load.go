@@ -30,7 +30,7 @@ type InputError struct {
 func (e *InputError) Error() string { return e.Message }
 func (e *InputError) Unwrap() error { return e.Cause }
 
-var configPathOptions = map[string]bool{"client-cert": true, "client-key": true, "ca-cert": true, "kubeconfig": true, "kubelet-dir": true, "containerd-socket": true, "nodeserver-unix-socket": true}
+var configPathOptions = map[string]bool{"client-cert": true, "client-key": true, "ca-cert": true, "kubeconfig": true, "kubelet-dir": true, "containerd-socket": true, "nodeserver-unix-socket": true, "network-telemetry-config": true}
 
 // LoadStartupConfig reuses the registered flag contracts for a strict v1 YAML
 // options map. Explicit CLI wins over file, then compatibility environment/defaults.
