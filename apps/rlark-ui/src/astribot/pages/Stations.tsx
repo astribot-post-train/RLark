@@ -936,16 +936,15 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   return (
     <div className="page-content resource-page stations-page">
       <div className="stations-frame">
-      <div className="stations-kpis" role="group" aria-label={zh ? "机群态势" : "Fleet summary"}>
-        {kpis.map(({ id, label, count: value }) => <button type="button" key={id} data-metric={id} aria-pressed={summaryFilter === id}
-          onClick={() => setSummaryFilter(id === summaryFilter ? "" : id)}>
-          <span>{label}</span><strong>{value}</strong>
-        </button>)}
-      </div>
-      <div className="stations-phase-tabs" role="group" aria-label={zh ? "按状态筛选" : "Filter by status"}>
-        {phaseTabs.map((tab) => <button key={tab.value} type="button" aria-pressed={phase === tab.value} className={phase === tab.value ? "is-active" : ""} onClick={() => setPhase(tab.value)}>
-          {tab.label}<span>{count(tab.value)}</span>
-        </button>)}
+      <div className="stations-tabs-row">
+        <div className="stations-phase-tabs" role="group" aria-label={zh ? "按状态筛选" : "Filter by status"}>
+          {phaseTabs.map((tab) => <button key={tab.value} type="button" aria-pressed={phase === tab.value} className={phase === tab.value ? "is-active" : ""} onClick={() => setPhase(tab.value)}>
+            {tab.label}<span>{count(tab.value)}</span>
+          </button>)}
+        </div>
+        <div className="stations-segments stations-view-switch" role="group" aria-label={zh ? "视图" : "View"}>
+          {modes.map(([mode, label]) => <button key={mode} type="button" aria-pressed={view === mode} onClick={() => changeView(mode)}>{label}</button>)}
+        </div>
       </div>
 
       <div className="stations-toolbar">
@@ -983,6 +982,12 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       {error && <div className="cert-error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
 
       <div className="stations-fleet-filters">
+        <div className="stations-kpis" role="group" aria-label={zh ? "机群态势" : "Fleet summary"}>
+          {kpis.map(({ id, label, count: value }) => <button type="button" key={id} data-metric={id} aria-pressed={summaryFilter === id}
+            onClick={() => setSummaryFilter(id === summaryFilter ? "" : id)}>
+            <span>{label}</span><strong>{value}</strong>
+          </button>)}
+        </div>
         <button type="button" className="secondary-button" aria-pressed={alertOnly} onClick={() => setAlertOnly(!alertOnly)}>
           <AlertTriangle size={14} />{zh ? "仅看异常" : "Alerts only"}
         </button>
@@ -1005,18 +1010,15 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           <option value="alert">{zh ? "异常优先" : "Alerts first"}</option><option value="name">{zh ? "按名称" : "By name"}</option>
           <option value="heartbeat">{zh ? "最近上报" : "Latest report"}</option><option value="restarts">{zh ? "重启次数" : "Reboots"}</option>
         </select>
-        <div className="stations-segments stations-view-switch" role="group" aria-label={zh ? "视图" : "View"}>
-          {modes.map(([mode, label]) => <button key={mode} type="button" aria-pressed={view === mode} onClick={() => changeView(mode)}>{label}</button>)}
-        </div>
       </div>
 
       {view !== "wall" && <>
-        <RobotHolderBar nodes={holderItems.map(holderNode)} chosen={new Set(holderItems.filter((item) => chosen.has(selectionKey(item))).map(keyOf))} zh={zh}
-          onChoose={(keys, on) => holderItems.filter((item) => keys.includes(keyOf(item))).forEach((item) => choose(item, on))} />
         <div className="stations-selection">
-          <button type="button" className="secondary-button" disabled={!entries.length || chosenEntries.length === entries.length} onClick={() => {
+          <RobotHolderBar nodes={holderItems.map(holderNode)} chosen={new Set(holderItems.filter((item) => chosen.has(selectionKey(item))).map(keyOf))} zh={zh}
+            onChoose={(keys, on) => holderItems.filter((item) => keys.includes(keyOf(item))).forEach((item) => choose(item, on))} />
+          {entries.length > 0 && <button type="button" className="secondary-button" disabled={chosenEntries.length === entries.length} onClick={() => {
             setChosen((current) => new Set([...current, ...visibleRobots.map(selectionKey)]));
-          }}>{zh ? `选中当前筛选全部 ${entries.length} 台` : `Select all ${entries.length} matching robots`}</button>
+          }}>{zh ? `选中当前筛选全部 ${entries.length} 台` : `Select all ${entries.length} matching robots`}</button>}
           {chosen.size > 0 && <button type="button" className="secondary-button" onClick={() => setChosen(new Set())}>{zh ? "清空选择" : "Clear selection"}</button>}
           {chosenEntries.length > 0 && <>
             <button type="button" className="secondary-button" onClick={() => {
@@ -1025,21 +1027,21 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
             <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showPose={false} />
           </>}
+          {view === "cards" && <div className="stations-view-options">
+            <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
+              {[12, 24, 48].map((size) => <option key={size}>{size}</option>)}
+            </select></label>
+            <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
+              <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流（最多 3 路）" : "Live (up to 3)"}</button>
+              <button type="button" aria-pressed={!cardLive} onClick={() => setCardLive(false)}>{zh ? "省流抽帧" : "Snapshots"}</button>
+            </div>
+            <FleetPagination page={currentCardPage} pageCount={cardPages} zh={zh} onPage={setCardPage} />
+          </div>}
         </div>
         {view === "table" && groups.size > 0 && <div className="stations-table-clusters" role="group" aria-label={zh ? "折叠集群" : "Collapse clusters"}>
           {[...groups.values()].map(groupToggle)}
         </div>}
       </>}
-      {view === "cards" && <div className="stations-view-options">
-        <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
-          {[12, 24, 48].map((size) => <option key={size}>{size}</option>)}
-        </select></label>
-        <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
-          <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流（最多 3 路）" : "Live (up to 3)"}</button>
-          <button type="button" aria-pressed={!cardLive} onClick={() => setCardLive(false)}>{zh ? "省流抽帧" : "Snapshots"}</button>
-        </div>
-        <FleetPagination page={currentCardPage} pageCount={cardPages} zh={zh} onPage={setCardPage} />
-      </div>}
 
       <section className={`stations-groups refreshable-region${refreshing ? " is-refreshing" : ""}`} aria-busy={refreshing} aria-label={zh ? "场站节点" : "Site nodes"}>
         {loading && items.length === 0 ? <div className="stations-state muted">{zh ? "正在加载…" : "Loading…"}</div>

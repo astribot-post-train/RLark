@@ -1924,4 +1924,4 @@
 .stations-page .station-tile-overlay.is-top { pointer-events: none; }
 .stations-page .station-tile-overlay.is-top :is(button, input, select, a) { pointer-events: auto; }
 .stations-page .stations-frame { gap: 10px; }
-.stations-page .stations-frame > :is(.stations-kpis, .stations-fleet-filters, .stations-selection, .stations-table-clusters, .stations-view-options) { margin-block: 0; }
+.stations-page .stations-frame > :is(.stations-fleet-filters, .stations-selection, .stations-table-clusters) { margin-block: 0; }

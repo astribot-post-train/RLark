@@ -1500,6 +1500,7 @@
   color: var(--text-secondary);
 }
 
+.stations-tabs-row,
 .stations-kpis,
 .stations-fleet-filters,
 .stations-table-clusters,
@@ -1511,10 +1512,14 @@
   gap: 8px;
 }
 
+.stations-tabs-row { flex-wrap: wrap; }
+.stations-page .stations-tabs-row .stations-phase-tabs { margin-bottom: 0; }
+
 .stations-kpis {
   gap: 6px;
+  max-width: 100%;
   overflow-x: auto;
-  padding: 2px 1px 8px;
+  margin-inline-end: 4px;
 }
 
 .stations-kpis button,
@@ -1600,7 +1605,9 @@
 .stations-group-toggle strong { color: var(--ink); }
 .stations-group-toggle small { font-variant-numeric: tabular-nums; }
 .stations-robot-group > .stations-group-toggle { align-self: flex-start; margin-bottom: 8px; }
-.stations-selection .robot-controls { flex-wrap: wrap; }
+.stations-selection:empty { display: none; }
+.stations-page .stations-selection > .robot-controls { padding: 0; border: 0; background: transparent; }
+.stations-page .stations-selection > .stations-view-options { flex: 1 1 auto; margin: 0 0 0 8px; }
 .stations-batch-panel {
   position: fixed;
   z-index: 30;
