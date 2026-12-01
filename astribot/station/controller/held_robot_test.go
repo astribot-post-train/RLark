@@ -1,0 +1,75 @@
+package controller
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	coordinationv1 "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+)
+
+func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	_ = stationv1alpha1.AddToScheme(scheme)
+	_ = coordinationv1.AddToScheme(scheme)
+	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-314"},
+		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", RobotHolderLabel: RobotHeldVendor}},
+		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed, Config: "{}", Address: "10.254.240.12"}}
+	pending := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-114"},
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
+	status := &unstructured.Unstructured{}
+	status.SetGroupVersionKind(rlarkNodeGVK)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status).WithObjects(admission, pending).Build()
+	answers, now := true, time.Now().Truncate(time.Second)
+	r := &HeldRobotReconciler{Client: c, Reader: c, Answers: func(_ context.Context, address string) bool { return answers && address == "10.254.240.12" }, Now: func() time.Time { return now }}
+	run := func(name string) reconcile.Result {
+		t.Helper()
+		result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "robots", Name: name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	run("s1u-314")
+	node := &unstructured.Unstructured{}
+	node.SetGroupVersionKind(rlarkNodeGVK)
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "robots", Name: "s1u-314"}, node); err != nil {
+		t.Fatal(err)
+	}
+	addresses, _, _ := unstructured.NestedSlice(node.Object, "status", "addresses")
+	if blocked, _, _ := unstructured.NestedBool(node.Object, "spec", "unschedulable"); !blocked || node.GetLabels()["rlark.io/robot-model"] != "s1u" || len(addresses) != 1 {
+		t.Fatalf("the Node of a held robot: %v", node.Object)
+	}
+	lease := &coordinationv1.Lease{}
+	renewed := func() time.Time {
+		t.Helper()
+		if err := c.Get(ctx, client.ObjectKey{Namespace: "robots", Name: "node-heartbeat-s1u-314"}, lease); err != nil {
+			t.Fatal(err)
+		}
+		return lease.Spec.RenewTime.Time
+	}
+	if !renewed().Equal(now) {
+		t.Fatalf("the heartbeat of a robot that answers: %v, not %v", renewed(), now)
+	}
+	// One that no longer answers goes offline when its lease runs out.
+	first := now
+	answers, now = false, now.Add(time.Minute)
+	if result := run("s1u-314"); result.RequeueAfter == 0 || !renewed().Equal(first) {
+		t.Fatalf("a robot that does not answer: %+v, renewed %v", result, renewed())
+	}
+	// A machine without its tunnel is no node yet.
+	run("s1u-114")
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "robots", Name: "s1u-114"}, node); !apierrors.IsNotFound(err) {
+		t.Fatalf("a machine that has no tunnel: %v", err)
+	}
+}

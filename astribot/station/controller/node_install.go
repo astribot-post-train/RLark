@@ -519,9 +519,11 @@ func (d *InstallerJoinDriver) install(ctx context.Context, op *stationv1alpha1.N
 	switch {
 	case seen.Running:
 		return false, "", nil
+	case op.Spec.Holder == RobotHeldVendor && seen.Operation == string(op.UID) && seen.Result == "0":
+		return true, "", nil
 	case seen.Node != "" && seen.Node != op.Spec.NodeName:
 		return false, "", fmt.Errorf("%w: it is node %s", ErrNodeAlreadyConfigured, seen.Node)
-	case seen.Node != "" && (seen.Operation != string(op.UID) || seen.Result == "0"):
+	case seen.Node != "" && op.Spec.Holder != RobotHeldVendor && (seen.Operation != string(op.UID) || seen.Result == "0"):
 		// A node under this name already, or made one by this operation.
 		member, err := d.Members.Client(ctx, op.Spec.ClusterID)
 		if err != nil {
@@ -585,10 +587,11 @@ cat > /run/rlark-node-install.env <<'RLARK_ENV'
 RLARK_SERVER=%[4]s
 RLARK_CODE=%[5]s
 RLARK_CA_FILE=%[1]s/station-api-ca.crt
+RLARK_HOLDER=%[6]s
 RLARK_ENV
 systemd-run --unit rlark-node-install --collect --quiet -p EnvironmentFile=/run/rlark-node-install.env \
   /bin/sh -c 'rm -f /run/rlark-node-install.env; %[1]s/station-bootstrap > %[1]s/install.log 2>&1; echo $? > %[1]s/install.result'
-`, installerStage, op.UID, strings.TrimRight(string(ca), "\n")+"\n", d.StationAPI, code)
+`, installerStage, op.UID, strings.TrimRight(string(ca), "\n")+"\n", d.StationAPI, code, op.Spec.Holder)
 	if _, err := RunNodeSudoScript(ctx, node, start, sudo); err != nil {
 		return false, "", fmt.Errorf("start the installer: %w", err)
 	}

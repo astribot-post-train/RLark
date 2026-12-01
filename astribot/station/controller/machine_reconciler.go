@@ -401,6 +401,20 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 	case stationv1alpha1.MachineAdmitted:
 		return r.follow(ctx, machine, class, ownKey)
 	case stationv1alpha1.MachineJoined:
+		if admit := machine.Spec.Admit; admit != nil && admit.Holder == RobotHeldVendor && status.Operation != "" {
+			// It has no kubelet that says what node it is, and shows the key it left the factory with.
+			operation := &stationv1alpha1.NodeOperation{}
+			namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
+			if err != nil {
+				return reconcile.Result{}, fmt.Errorf("resolve cluster %s: %w", status.ClusterID, err)
+			}
+			if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.Operation}, operation); err == nil && operation.Spec.Holder == RobotHeldVendor {
+				removed, err := r.nodeRemoved(ctx, status.ClusterID, status.NodeName)
+				if err != nil || !removed {
+					return reconcile.Result{}, err
+				}
+			}
+		}
 		removed, err := r.nodeRemoved(ctx, status.ClusterID, status.NodeName)
 		if err != nil {
 			return reconcile.Result{}, err
@@ -656,6 +670,13 @@ func (r *MachineReconciler) startJoin(ctx context.Context, machine *stationv1alp
 
 func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace, requestedBy, requestID, operationID string) error {
 	status, access := &machine.Status, class.Spec.Access
+	holder := ""
+	if machine.Spec.Admit != nil && !strings.HasPrefix(operationID, "rejoin-") {
+		holder = machine.Spec.Admit.Holder
+	}
+	if err := r.setHolder(ctx, types.NamespacedName{Namespace: namespace, Name: status.NodeName}, holder); err != nil {
+		return err
+	}
 	operationName := "join-" + status.NodeName + "-" + operationID
 	operationGeneration := operationID
 	if strings.HasPrefix(operationID, "rejoin-") {
@@ -666,7 +687,7 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: operationName,
 			Labels: map[string]string{MachineLabel: machine.Name}, Annotations: map[string]string{machineRequestAnnotation: operationGeneration}},
 		Spec: stationv1alpha1.NodeOperationSpec{RequestID: requestID, Action: "Join", ClusterID: status.ClusterID, NodeName: status.NodeName,
-			Admission: status.NodeName, NodeClass: class.Name, RequestedBy: requestedBy,
+			Admission: status.NodeName, NodeClass: class.Name, RequestedBy: requestedBy, Holder: holder,
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: access.Node.Address, Port: access.Node.Port, User: access.Node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
 				Jump: &stationv1alpha1.NodeSSHHop{Address: status.Entry.Address, Port: access.Entry.Port, User: access.Entry.User, HostKeyFingerprint: status.Entry.HostKeyFingerprint, Via: status.Entry.Via}}},
 	}
@@ -690,6 +711,38 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 		return fmt.Errorf("start the join of Machine %s: %w", machine.Name, err)
 	}
 	status.Phase, status.Operation, status.Problem, status.Message = stationv1alpha1.MachineAdmitted, operation.Name, "", ""
+	return nil
+}
+
+// setHolder writes who is to hold a robot on its NodeAdmission, as one of the
+// machine's own labels.
+func (r *MachineReconciler) setHolder(ctx context.Context, name types.NamespacedName, holder string) error {
+	if holder == "" {
+		return nil
+	}
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := r.Reader.Get(ctx, name, admission); err != nil {
+		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
+	}
+	if admission.Spec.Labels[RobotHolderLabel] == holder {
+		return nil
+	}
+	if admission.Spec.Labels == nil {
+		admission.Spec.Labels = map[string]string{}
+	}
+	if admission.Annotations == nil {
+		admission.Annotations = map[string]string{}
+	}
+	admission.Spec.Labels[RobotHolderLabel] = holder
+	own := strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
+	if !slices.Contains(own, RobotHolderLabel) {
+		own = append(own, RobotHolderLabel)
+	}
+	slices.Sort(own)
+	admission.Annotations[machineLabelsAnnotation] = strings.Join(own, ",")
+	if err := r.Client.Update(ctx, admission); err != nil {
+		return fmt.Errorf("write the holder of %s: %w", name.Name, err)
+	}
 	return nil
 }
 

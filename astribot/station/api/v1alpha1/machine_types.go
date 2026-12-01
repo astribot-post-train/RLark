@@ -75,6 +75,11 @@ type MachineAdmit struct {
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=999
 	Number *int32 `json:"number,omitempty"`
+	// Holder is who the machine is to be held by when it has joined. Held by
+	// its vendor, it gets its tunnel and nothing that takes the vendor's
+	// software anything: no kubelet, no restart, no power.
+	// +kubebuilder:validation:Enum=vendor;rlark
+	Holder string `json:"holder,omitempty"`
 	// HostKeyFingerprint is the scanned key of a machine no class recognises,
 	// as the administrator admitted it: RLark logs in to no other, except the
 	// one it gave the machine itself when it joined (rotateHostKey).

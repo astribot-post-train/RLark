@@ -523,6 +523,9 @@ export interface ControlledRobot {
 }
 
 // A robot's RLark Node as the robot controls take it.
+// A robot its vendor holds has its tunnel and no kubelet.
+export const heldByVendor = (node: CRDNode) => node.metadata.labels?.["rlark.io/robot-holder"] === "vendor";
+
 export const controlledRobot = (node: CRDNode): ControlledRobot => ({
   key: `${node.metadata.namespace ?? ""}/${node.metadata.name}`,
   node: node.metadata.name,

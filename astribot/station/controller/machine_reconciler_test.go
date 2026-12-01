@@ -313,6 +313,43 @@ func TestAMachineIsNumberedByItsBodysSerial(t *testing.T) {
 	}
 }
 
+func TestAMachineItsVendorHoldsJoinsWithItsTunnelAlone(t *testing.T) {
+	ctx := context.Background()
+	machine := discoveredMachine(1, true)
+	machine.Spec.Admit.Holder = RobotHeldVendor
+	r, c, inspections := machineFixture(t, machine)
+	inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
+	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+		t.Fatal(err)
+	}
+	stored, admission, operation := &stationv1alpha1.Machine{}, &stationv1alpha1.NodeAdmission{}, &stationv1alpha1.NodeOperation{}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+	_ = c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, admission)
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
+		t.Fatal(err)
+	}
+	stages, _ := operationStages(operation)
+	if operation.Spec.Holder != RobotHeldVendor || stages[len(stages)-1] != "Install" || admission.Spec.Labels[RobotHolderLabel] != RobotHeldVendor ||
+		!strings.Contains(admission.Annotations[machineLabelsAnnotation], RobotHolderLabel) {
+		t.Fatalf("the join of a machine its vendor holds: %+v %v %+v", operation.Spec, stages, admission)
+	}
+	operation.Status.Phase = "Succeeded"
+	if err := c.Status().Update(ctx, operation); err != nil {
+		t.Fatal(err)
+	}
+	// Joined, it is left alone: it still shows its factory key and has no kubelet to say what node it is.
+	calls := inspections.calls
+	for range 3 {
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+	if stored.Status.Phase != stationv1alpha1.MachineJoined || stored.Status.NodeName != "s1u-01-x86" || inspections.calls != calls {
+		t.Fatalf("a joined machine its vendor holds: %+v, %d inspections", stored.Status, inspections.calls-calls)
+	}
+}
+
 func TestAMachineNoClassRecognisesJoinsUnderTheKeyItWasAdmittedWith(t *testing.T) {
 	ctx := context.Background()
 	scanned := "SHA256:" + strings.Repeat("s", 43)

@@ -25,6 +25,7 @@ import {
 } from "../../components/shared";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { NodeNetworkAddresses } from "../components/NodeNetworkAddresses";
+import { heldByVendor } from "../lib/siteNodeDisplay";
 import { useNodeNetworks } from "../components/useNodeNetworks";
 import { getNodeAllLabels, isControlPlaneLabels } from "../../utils/nodeVisibility";
 import { RemoveNodeDialog } from "../pages/RemoveNodeDialog";
@@ -503,6 +504,7 @@ export function NodeResourceBrowser({
                   </span>
                   <span className="node-row-status">
                     <StatusBadge phase={phase} copy={c} />
+                    {heldByVendor(node) && <span className="node-held-pill" title={zh ? "机器人由厂商软件使用，RLark 不在上面运行任何东西" : "The vendor's software has the robot; RLark runs nothing on it"}>{zh ? "已归还厂商" : "Held by vendor"}</span>}
                     {removalEntry && (removalActive || removalFailed || removalDone) && (
                       <span
                         className={`node-removal-pill${removalActive ? " active" : removalFailed ? " failed" : " succeeded"}`}

@@ -49,6 +49,15 @@
   background: var(--canvas);
 }
 
+.node-held-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--purple);
+  background: var(--purple-soft, var(--canvas));
+}
+
 .node-vendor-page {
   display: inline-flex;
   align-items: center;

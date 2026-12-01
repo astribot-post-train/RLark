@@ -2,6 +2,7 @@ import { ExternalLink } from "lucide-react";
 import type { CRDNode } from "../../types";
 import { CopyButton } from "./CopyButton.js";
 import { nodeLinkHealth, nodeLinkLine, nodeNeedsPerson, nodeNetworkModel, nodeSelfLine, type NodeNetworkDisplay } from "../lib/nodeNetwork.js";
+import { heldByVendor } from "../lib/siteNodeDisplay.js";
 import { formatChinaDateTime } from "../../utils/time.js";
 
 export function NodeNetworkAddresses({ node, network, zh }: { node: CRDNode; network?: NodeNetworkDisplay; zh: boolean }) {
@@ -48,7 +49,7 @@ export function NodeNetworkAddresses({ node, network, zh }: { node: CRDNode; net
           </a>
         </span>
       )}
-      {model.message && (
+      {model.message && !heldByVendor(node) && (
         <span className={`node-network-line node-network-note ${model.message}`}>
           <span className="node-network-label">WG</span>
           <span>

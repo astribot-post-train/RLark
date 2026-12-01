@@ -46,6 +46,9 @@ func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
 	if op.Spec.Action == "Join" && strings.HasPrefix(op.Spec.RequestID, "rejoin-") {
 		return []string{"Preflight", "VerifyNode", "VerifyRLark"}, true
 	}
+	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldVendor {
+		return []string{"Preflight", "Uplink", "Push", "Install"}, true
+	}
 	stages, ok := nodeOperationStages[op.Spec.Action]
 	return stages, ok
 }

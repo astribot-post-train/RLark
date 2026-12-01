@@ -69,6 +69,15 @@ spec:
                     maxLength: 128
                     minLength: 1
                     type: string
+                  holder:
+                    description: |-
+                      Holder is who the machine is to be held by when it has joined. Held by
+                      its vendor, it gets its tunnel and nothing that takes the vendor's
+                      software anything: no kubelet, no restart, no power.
+                    enum:
+                    - vendor
+                    - rlark
+                    type: string
                   hostKeyFingerprint:
                     description: |-
                       HostKeyFingerprint is the scanned key of a machine no class recognises,

@@ -148,7 +148,9 @@ func main() {
 	}
 	response.Body.Close()
 	if at, err := http.ParseTime(response.Header.Get("Date")); err == nil {
-		if skew := time.Since(at); skew > time.Minute || skew < -time.Minute {
+		// A machine its vendor holds joins no cluster: its clock is set when RLark takes it over.
+		held := os.Getenv("RLARK_HOLDER") == "vendor"
+		if skew := time.Since(at); !held && (skew > time.Minute || skew < -time.Minute) {
 			log.Fatalf("this machine's clock is %s off the server's; set the clock and run again", skew.Round(time.Second))
 		}
 	}

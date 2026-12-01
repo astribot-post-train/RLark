@@ -97,6 +97,21 @@ station-gateway --config /etc/rlark/station/bootstrap.json --await-peers ||
 tunnel_address_is "$TUNNEL_ADDRESS"
 stamp "tunnel up: $TUNNEL_ADDRESS on $TUNNEL_INTERFACE"
 
+# A machine its vendor holds stops here. The vendor's software may want every
+# CPU for itself (an S1U's teleoperation makes exclusive cpusets of them all,
+# which fails while a kubelet has cpusets, and a kubelet fails while they
+# are), so no kubelet runs and what one left is taken away. The mark keeps the
+# tunnel service's self-repair off the machine's own network.
+if [ "${RLARK_HOLDER:-}" = vendor ]; then
+  systemctl disable --now kubelet containerd-fleet >/dev/null 2>&1 || true
+  find /sys/fs/cgroup -depth -type d -path '*/kubepods.slice*' -exec rmdir {} + 2>/dev/null || true
+  printf 'd /run/rlark/in-use 0755\nf /run/rlark/in-use/vendor 0644 - - - the vendor holds this machine\n' > /etc/tmpfiles.d/rlark-held.conf
+  systemd-tmpfiles --create /etc/tmpfiles.d/rlark-held.conf
+  stamp "held by the vendor: the tunnel is up and nothing else runs"
+  exit 0
+fi
+rm -f /etc/tmpfiles.d/rlark-held.conf /run/rlark/in-use/vendor
+
 # 2. A containerd for the kubelet, with the images a node needs before it
 #    can pull anything.
 [ -n "${KEEP_RUNTIME:-}" ] || { kernel; own_runtime; }

@@ -68,6 +68,13 @@ spec:
                 maxLength: 128
                 minLength: 1
                 type: string
+              holder:
+                description: Holder is who holds the machine once this Join is done
+                  (MachineAdmit).
+                enum:
+                - vendor
+                - rlark
+                type: string
               nodeClass:
                 description: NodeClass names the NodeClass whose standing accounts
                   a Join logs in with.

@@ -101,6 +101,11 @@ test("an S1U links to its vendor page at the node's address, another node does n
   assert.doesNotMatch(render(current), /5141/);
 });
 
+test("a robot its vendor holds is not said to lack its WG report", () => {
+  const held = { ...node, metadata: { ...node.metadata, labels: { "rlark.io/robot-holder": "vendor" } } };
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(NodeNetworkAddresses, { node: held, zh: true })), /未上报/);
+});
+
 test("empty node and WG address lists do not create copy controls", () => {
   const empty = { metadata: { name: "empty" }, spec: {} };
   const html = renderToStaticMarkup(

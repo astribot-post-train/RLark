@@ -92,6 +92,7 @@ func main() {
 		Clusters: registration, Namespace: networkNamespace}).SetupWithManager(manager), "register Machine reconciler")
 	must(operations.SetupWithManager(manager), "register node operation reconciler")
 	must((&controller.NodeClassReconciler{Client: writer, Reader: reader}).SetupWithManager(manager), "register NodeClass reconciler")
+	must((&controller.HeldRobotReconciler{Client: writer, Reader: reader, Answers: controller.AnswersSSH, Now: time.Now}).SetupWithManager(manager), "register held robot reconciler")
 	networkReconciler := controller.NewNetworkReconciler(writer, reader, network, time.Now)
 	networkReconciler.MemberCredentialNamespaces = memberCredentialNamespaces
 	must(networkReconciler.SetupWithManager(manager), "register SiteNetwork reconciler")

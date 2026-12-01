@@ -47,6 +47,9 @@ type NodeOperationSpec struct {
 	// typed command runs, and comes out the same node.
 	// +kubebuilder:validation:MaxLength=253
 	Admission string `json:"admission,omitempty"`
+	// Holder is who holds the machine once this Join is done (MachineAdmit).
+	// +kubebuilder:validation:Enum=vendor;rlark
+	Holder string `json:"holder,omitempty"`
 	// NodeClass names the NodeClass whose standing accounts a Join logs in with.
 	// +kubebuilder:validation:MaxLength=63
 	NodeClass string `json:"nodeClass,omitempty"`

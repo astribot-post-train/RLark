@@ -888,6 +888,9 @@ func nodePhase(node *rlarkv1alpha1.Node, connected bool) rlarkv1alpha1.NodePhase
 	if !connected {
 		return rlarkv1alpha1.NodeOffline
 	}
+	if heldByVendor(node) {
+		return rlarkv1alpha1.NodeOnline
+	}
 	if node.Status.KubernetesReady == nil {
 		return rlarkv1alpha1.NodeRegistering
 	}

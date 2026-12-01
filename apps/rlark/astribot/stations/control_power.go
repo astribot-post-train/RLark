@@ -47,6 +47,10 @@ func (r ControlRoutes) SetPower(c *gin.Context) {
 		r.RespondKubeError(c, err.Error(), err)
 		return
 	}
+	if existing.GetLabels()["rlark.io/robot-holder"] == "vendor" {
+		r.RespondError(c, http.StatusConflict, InvalidRequest, "the robot is held by its vendor: RLark does not power it")
+		return
+	}
 	was := existing.GetLabels()[RobotPowerLabel]
 	actor, now := r.Actor(c), time.Now().UTC()
 	record, _ := json.Marshal(map[string]string{"desired": request.Desired, "by": actor, "at": now.Format(time.RFC3339)})

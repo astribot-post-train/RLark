@@ -24,6 +24,9 @@ type MachineAdmissionRequest struct {
 	Model        string            `json:"model,omitempty"`
 	// Labels replace, for these machines, the values of labels their class declares.
 	Labels map[string]string `json:"labels,omitempty"`
+	// Holder is who holds the robots once they have joined: vendor (the default; nothing of the robot's
+	// own software is touched until RLark is told to take it over) or rlark.
+	Holder string `json:"holder,omitempty"`
 }
 
 // AdmittedMachine is one Machine of the batch. Number is the number its node
@@ -52,6 +55,12 @@ func (request *MachineAdmissionRequest) Validate() error {
 	}
 	if request.MachineModel == "" {
 		request.MachineModel = request.Model
+	}
+	if request.Holder == "" {
+		request.Holder = "vendor"
+	}
+	if request.Holder != "vendor" && request.Holder != "rlark" {
+		return errors.New("holder must be vendor or rlark")
 	}
 	numbers := map[int64]bool{}
 	for _, machine := range request.Machines {
@@ -180,7 +189,7 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 					}
 				}
 			}
-			admit := map[string]interface{}{"clusterID": request.ClusterID, "type": "Robot", "nodeClass": className, "model": model, "requestedBy": actor, "requestedAt": now}
+			admit := map[string]interface{}{"clusterID": request.ClusterID, "type": "Robot", "nodeClass": className, "model": model, "holder": request.Holder, "requestedBy": actor, "requestedAt": now}
 			if declaredClass == "" {
 				admit["hostKeyFingerprint"] = candidateKey
 			}

@@ -783,6 +783,7 @@ paths:
                     properties:
                       name: {type: string}
                       number: {type: integer, minimum: 0, maximum: 999, description: "The number of the machine's node and Station, such as the last three digits of a robot's SN; unique in the request; the first free one when left out, and kept by a machine that has a node name"}
+                holder: {type: string, enum: [vendor, rlark], description: "Who holds the robots once they have joined; vendor by default: the tunnel and no kubelet, no restart, no power"}
                 node_class: {type: string, description: Robot NodeClass profile; required for machines no class recognises}
                 machine_type: {type: string, enum: [Robot], description: Server machines must use NodeJoin}
                 machine_model: {type: string, description: RobotModel for the selected Robot profile}

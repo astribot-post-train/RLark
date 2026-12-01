@@ -724,6 +724,9 @@ const JoinTokenIssuedAnnotation = "station.rlark.io/join-token-issued-at"
 // stands, from what the management plane holds of it: the console shows it,
 // and offers to clear the name and start again.
 func joinStep(admission *stationv1alpha1.NodeAdmission, enrollment *stationv1alpha1.NetworkEnrollment) string {
+	if admission.Spec.Labels[RobotHolderLabel] == RobotHeldVendor {
+		return "" // it has its tunnel, which is all it is to have while its vendor holds it
+	}
 	token, _ := time.Parse(time.RFC3339, admission.Annotations[JoinTokenIssuedAnnotation])
 	switch {
 	case token.IsZero() || admission.Spec.RedeemedAt != nil && token.Before(admission.Spec.RedeemedAt.Time):
