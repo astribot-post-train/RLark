@@ -1,0 +1,67 @@
+package main
+
+import (
+	"net"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/vishvananda/netlink"
+)
+
+func TestTheTimeServerIsTheOneTheConfigurationNamesAndNeverThisNode(t *testing.T) {
+	address, _ := netlink.ParseAddr("10.254.240.12/32")
+	d := &desired{config: config{Names: []hostName{{Name: "gateway.rlark.internal", Address: "10.254.240.2"}, {Name: timeName, Address: "10.254.240.1"}}}, address: address}
+	if got := timeServer(d); got.String() != "10.254.240.1" {
+		t.Fatal(got)
+	}
+	d.address, _ = netlink.ParseAddr("10.254.240.1/32")
+	if got := timeServer(d); got.IsValid() {
+		t.Fatalf("the time service follows itself: %s", got)
+	}
+}
+
+func TestAClockAheadIsSlowedWithinItsLimitAndSettles(t *testing.T) {
+	servo, offset := &clockServo{}, 1.0 // a second ahead
+	for pass := range 400 {
+		rate := servo.frequency(time.Duration(offset * 1e9))
+		if rate > clockLimitPPM || rate < -clockLimitPPM {
+			t.Fatalf("pass %d: %v ppm", pass, rate)
+		}
+		if pass == 0 && rate != -clockLimitPPM {
+			t.Fatalf("a second ahead is made up at the limit: %v", rate)
+		}
+		offset += (rate + 20) * 1e-6 * clockPeriod.Seconds() // the oscillator is 20 ppm fast
+	}
+	if offset > 0.001 || offset < -0.001 {
+		t.Fatalf("still %v s off", offset)
+	}
+}
+
+func TestTheHardwareClockIsTheOneTheVendorsPhc2sysFollows(t *testing.T) {
+	glob := func(pattern string) ([]string, error) {
+		if pattern == "/sys/class/net/enp3s0/device/ptp/ptp*" {
+			return []string{"/sys/class/net/enp3s0/device/ptp/ptp1"}, nil
+		}
+		return nil, filepath.ErrBadPattern
+	}
+	if got := hardwareClockOf([]string{"/usr/sbin/ptp4l\x00-i\x00enp3s0\x00", "/usr/sbin/phc2sys\x00-s\x00enp3s0\x00-c\x00CLOCK_REALTIME\x00"}, glob); got != "/dev/ptp1" {
+		t.Fatal(got)
+	}
+	if got := hardwareClockOf([]string{"/bin/sh\x00-s\x00enp3s0\x00"}, glob); got != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestAClockIsMeasuredAgainstTheTimeService(t *testing.T) {
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	go serveTime(conn)
+	offset, roundTrip, err := measureClock(conn.LocalAddr().String())
+	if err != nil || offset.Abs() > 20*time.Millisecond || roundTrip > 100*time.Millisecond {
+		t.Fatal(offset, roundTrip, err)
+	}
+}

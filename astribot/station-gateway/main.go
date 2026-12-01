@@ -693,6 +693,10 @@ func main() {
 		_, d, _, _ := from.read()
 		return d
 	})
+	go keepClock(func() *desired {
+		_, d, _, _ := from.read()
+		return d
+	})
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	ticker := time.NewTicker(10 * time.Second)

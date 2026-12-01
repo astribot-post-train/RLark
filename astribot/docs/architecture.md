@@ -109,7 +109,12 @@
 
 - 测：station-controller 每 30 s 经隧道向每台已入网节点的隧道地址 udp/123 测一次（SNTP，节点的 station-gateway 提供，节点上不另装东西），6 次交换取往返最短的一次，写进 NetworkEnrollment `status.clock`：`state`（`Aligned` / `Off` 超过期望 / `Unknown` 连续三次没测到，或管理机自己的时钟失去公网同步，`reason` 写明）、`since`、偏差、往返（误差不超过它的一半）、判定用的期望、测的时刻。状态变了马上写，没变一分钟写一次。
 - 看：`GET /api/v1/site-nodes` 的 `clock`；控制台节点页“时钟”一行，超过期望是红的。
-- 校：机器人归 RLark 时由 `s1u-robot` 的 `clock` 容器校（见下面 S1U 的“时钟”）。归厂商的机器人、GPU 和开发机现在只测不校。
+- 校：节点的 station-gateway（主机服务）每 16 s 对站点网络里名字 `time.rlark.internal` 的时间服务测一次，一台机器的时钟始终只有一个东西在调：
+  - 归厂商的机器人（`/run/rlark/in-use/vendor` 在、厂商的 `phc2sys` 在跑）：只调网卡时钟的快慢，最多 500 ppm（1 s 约 35 分钟），不跳；时间服务连续三次不答而快慢正在极限上时归零。
+  - 归 RLark 的机器人：station-gateway 不动，由 `s1u-robot` 的 `clock` 容器校（见下面 S1U 的“时钟”）。
+  - 和时间服务往返不超过 20 ms 的其它机器：把它自己的授时服务指到时间服务（chrony 写 `/etc/chrony/sources.d/rlark.sources`，systemd-timesyncd 写 `/run/systemd/timesyncd.conf.d/rlark.conf`）。
+  - 更远的机器（金山云、百度）：不动，它们自己的授时服务比跨公网测的准。
+- 网关在 Pod 里的节点（`station-agent-network`）只测不校；站点网络没有 `time.rlark.internal` 的站点也只测不校。
 
 ### 断网自愈
 
