@@ -637,6 +637,41 @@ def test_the_clock_servo_closes_a_second_within_its_rate_limit_and_only_while_th
     assert clock.hardware_clock([["bash"], ["sudo", "-S", "phc2sys", "-s", "nonexistent0", "-c", "CLOCK_REALTIME"]]) is None
 
 
+@pytest.mark.parametrize("phc2sys, state", [(1, "locked"), (2, "contested")])
+def test_a_clock_two_phc2sys_set_is_contested_not_locked(tmp_path, monkeypatch, phc2sys, state):
+    """The vendor's start script, run twice, leaves two phc2sys on one system clock: it saws, and its offset is an alias."""
+    (tmp_path / "profile").write_text("S1U_KUBERNETES_CPUS=0\nS1U_VENDOR_DRIVER=astribot_driver\n")
+    for name, value in dict(S1U_NODE_PROFILE=str(tmp_path / "profile"), S1U_SITE_TIME_SOURCE="10.254.240.1",
+                            NODE_NAME="s1u-01-x86", S1U_NODE_WANTED="installed").items():
+        monkeypatch.setenv(name, value)
+    writer = ["/usr/sbin/phc2sys", "-s", "enp2s0", "-c", "CLOCK_REALTIME", "-O", "0"]
+    # A sudo wrapper, and a phc2sys the other way round, do not set the system clock.
+    others = [["sudo", "-S", *writer], ["phc2sys", "-s", "CLOCK_REALTIME", "-c", "enp2s0"], [""], []]
+    adjusted, published = [], []
+    monkeypatch.setattr(clock, "processes", lambda: [writer] * phc2sys + others)
+    monkeypatch.setattr(clock, "hardware_clock", lambda commands: "/dev/ptp0")
+    monkeypatch.setattr(clock, "measure", lambda source: 0.02)
+    monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: adjusted.append((device, ppm, step)))
+    monkeypatch.setattr(clock, "publish", lambda node, label, report=None: published.append((label, report)))
+    monkeypatch.setattr(clock.os, "sched_setaffinity", lambda *_: None)
+    monkeypatch.setattr(clock.os, "replace", lambda *_: None)
+    monkeypatch.setattr(clock.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(clock, "open", lambda path, *rest: open(tmp_path / os.path.basename(path), *rest), raising=False)
+
+    def stop(seconds):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(clock.time, "sleep", stop)
+    with pytest.raises(KeyboardInterrupt):
+        clock.main()
+    (label, report), = published
+    assert label == state
+    assert json.loads((tmp_path / "clock.json.new").read_text()) == report
+    if state == "contested":
+        assert adjusted == [("/dev/ptp0", 0.0, None)] and report["contested"] == 2 and "offset_ms" not in report
+    else:
+        assert adjusted[0][1] < 0 and report["offset_ms"] == 20.0
+
+
 def make_orin(tmp_path, monkeypatch, payloads=(), retired=()):
     """An Orin keeper with the payload directories given ({name: {file: text}}), its login in tmp_path."""
     monkeypatch.setattr(orin.tempfile, "mkdtemp", lambda dir: str(tmp_path))
@@ -1142,6 +1177,11 @@ def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_t
     assert robot.maintenance()[0] == "acting" and robot.lease()["held"]
     # Jumped: the lease is given up and the power service brings the driver back.
     follow(3.1)
+    assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
+    # A contested clock has no offset to jump by.
+    robot.now += 60.0
+    (tmp_path / "clock.json").write_text(json.dumps(dict(contested=2, at=robot.now - 5)))
+    node_tuner.follow("p1", "10.254.240.1")
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     # A jump that does not come is given up, the driver let up again.
     follow(-250.0)

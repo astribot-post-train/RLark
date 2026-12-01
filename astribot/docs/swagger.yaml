@@ -136,7 +136,7 @@ paths:
                     type: object
                     description: The node's clock against the management plane's, measured through the tunnel; absent until it was first measured
                     properties:
-                      state: {type: string, enum: [Aligned, Off, Unknown], description: "Off: further off than max_offset_ms (SiteNetwork spec.clock); Unknown: not measured for three periods of 30 s, reason says why"}
+                      state: {type: string, enum: [Aligned, Off, Unknown], description: "Off: further off than max_offset_ms (SiteNetwork spec.clock); Unknown: not measured for three periods of 30 s, or the node says more than one phc2sys sets its clock (reason starts with contested); reason says why"}
                       since: {type: string, format: date-time}
                       reason: {type: string}
                       offset_ms: {type: number, description: How far the clock was ahead, within half of round_trip_ms}
@@ -1989,11 +1989,11 @@ components:
         What a robot's Node carries for its users besides the official fields. Labels: rlark.io/robot-id,
         rlark.io/robot-body, rlark.io/robot-model; rlark.io/station, the Station it stands at (336, …; PUT
         nodes/{name}/station); rlark.io/robot-claim; rlark.io/station-mark; rlark.io/robot-power (desired),
-        rlark.io/power-state; rlark.io/clock-state (the clock container: locked within 50 ms of the site's time source, slewing, no_source, unreachable, no_hardware_clock).
+        rlark.io/power-state; rlark.io/clock-state (the clock container: locked within 50 ms of the site's time source, slewing, contested: more than one phc2sys sets the system clock, no_source, unreachable, no_hardware_clock).
         Annotations: rlark.io/power ({desired, used_by_a_run, state, waiting, recovered, errors, restart}),
         rlark.io/power.restart (the last restart asked for, POST nodes/{name}/robot-restart), rlark.io/robot-claim-set,
         rlark.io/station-mark-set, rlark.io/cameras, rlark.io/self-check, rlark.io/clock-report ({offset_ms: the robot
-        ahead of the source, frequency_ppm, source, device, at}). On every node kind, rlark.io/link: the node's own
+        ahead of the source, frequency_ppm, source, device, at}; while contested, contested: how many phc2sys, in place of offset_ms). On every node kind, rlark.io/link: the node's own
         record of its tunnel (see link of GET /api/v1/site-nodes/{name}), which Station API alone writes. status.addresses: the address of type InternalIP is the one the node reaches its cluster at,
         for a robot its WireGuard tunnel address (10.254.240.x), at which its device layer and vendor page answer.
     SiteNetworkLists:

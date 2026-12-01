@@ -391,7 +391,8 @@ def follow(profile, source):
     elif source and os.path.exists(f"{HOST}/clock.json") and (
             os.environ["S1U_NODE_REBOOT"] == "idle" or labels.get(POWER_STATE) in ("off", "powered")):
         clocked = json.load(open(f"{HOST}/clock.json"))
-        if now - clocked["at"] < 60 and abs(clocked["offset_ms"]) > STEP_SECONDS * 1e3:
+        # A contested clock (clock.py) has no offset to jump by.
+        if now - clocked["at"] < 60 and abs(clocked.get("offset_ms", 0.0)) > STEP_SECONDS * 1e3:
             work = dict(kind="clock", of="clock", why="jumping the clock %+.0f ms to the site's time" % -clocked["offset_ms"])
     before, held = json.loads(annotations.get(MAINTENANCE, "{}")), {}
     if os.path.exists(f"{HOST}/maintenance"):

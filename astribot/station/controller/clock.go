@@ -26,6 +26,9 @@ const (
 	ntpUnixEpoch   = 2208988800            // seconds from 1900 to 1970
 )
 
+// clockContestedReason is shown as it is by Fleet (after "RLark 测不到它的时钟："); the console knows it by "contested".
+const clockContestedReason = "contested：不止一个 phc2sys 在改它的系统时钟，测到的偏差不可信；整机重启机器人后恢复"
+
 // ClockSample is a clock against this machine's: how far it is ahead, and the round trip of the exchange it is from.
 type ClockSample struct{ Offset, RoundTrip time.Duration }
 
@@ -179,6 +182,9 @@ func measureSNTP(ctx context.Context, address string) (ClockSample, error) {
 		received := time.Now()
 		if err != nil {
 			continue
+		}
+		if reply[0]>>6 == 3 { // leap indicator 3: the node's station-gateway says more than one phc2sys sets its clock
+			return ClockSample{}, errors.New(clockContestedReason)
 		}
 		there, back := ntpInstant(reply[32:40]), ntpInstant(reply[40:48])
 		sample := ClockSample{Offset: (there.Sub(sent) + back.Sub(received)) / 2, RoundTrip: received.Sub(sent) - back.Sub(there)}

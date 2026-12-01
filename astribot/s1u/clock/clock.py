@@ -21,8 +21,13 @@ clock (astribot/station-gateway/sntp.go), usually by a name the site's network d
 in the machine's /etc/hosts, which this container mounts as its own, so every measurement resolves it anew. Without a time source in the profile, or while none answers, it changes
 nothing.
 
-The state is on the Node: label rlark.io/clock-state (locked | slewing | no_source | unreachable |
-no_hardware_clock) and annotation rlark.io/clock-report (offset_ms, frequency_ppm, source, at), and in
+While more than one phc2sys sets the system clock (the vendor's start script has no lock, so two starts of it leave
+two), it saws by tens of ms and any measurement of it is an alias: the state is contested, nothing is measured or
+stepped, and the hardware clock runs at its own rate. The vendor's processes are left as they are.
+
+The state is on the Node: label rlark.io/clock-state (locked | slewing | contested | no_source | unreachable |
+no_hardware_clock) and annotation rlark.io/clock-report (offset_ms, frequency_ppm, source, device, at; contested has
+contested, how many phc2sys there are, in place of offset_ms), and in
 /run/rlark/s1u/clock.json on the host, which node_profile.sh status notes.
 
 Standard library only (/usr/bin/python3); privileged for the hardware clock's device, in the host's PID namespace."""
@@ -174,7 +179,14 @@ def main():
         report, wait = None, PERIOD_SECONDS
         commands = list(processes())
         device = hardware_clock(commands)
-        if not source:
+        # argv[0]: the sudo that started a phc2sys carries its arguments too.
+        writers = sum(1 for command in commands if command and os.path.basename(command[0]) == "phc2sys"
+                      and ("-c", "CLOCK_REALTIME") in zip(command, command[1:]))
+        if device and writers > 1:
+            now, failures, servo = "contested", 0, Servo()
+            adjust(device, ppm=0.0)
+            report = dict(contested=writers, frequency_ppm=0.0, source=source, device=device, at=time.time())
+        elif not source:
             now = "no_source"
         elif device is None:
             now = "no_hardware_clock"  # the vendor's phc2sys is not up (yet)
@@ -196,9 +208,10 @@ def main():
                 now = "locked" if abs(offset) <= LOCKED_SECONDS else "slewing"
                 report = dict(offset_ms=round(offset * 1e3, 2), frequency_ppm=round(ppm, 2), source=source,
                               device=device, at=time.time())
-                with open("/host/clock.json.new", "w") as target:
-                    json.dump(report, target)
-                os.replace("/host/clock.json.new", "/host/clock.json")
+        if report:
+            with open("/host/clock.json.new", "w") as target:
+                json.dump(report, target)
+            os.replace("/host/clock.json.new", "/host/clock.json")
         if now != label or (report and time.time() - published > 60):
             if now != label:  # one line per change
                 print("Clock: %s %s" % (now, report or ""), flush=True)

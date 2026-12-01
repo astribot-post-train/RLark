@@ -114,6 +114,7 @@ test("a node shows its clock against what every clock is held to", () => {
   assert.match(render(clock), /node-link down.*时钟.*偏差 \+71\.9 s，超过 50 ms/);
   assert.match(render({ ...clock, state: "Aligned", offset_ms: -12.4 }), /node-link connected.*−12 ms/);
   assert.match(render({ ...clock, state: "Unknown", reason: "no answer" }), /no answer.*测不到/);
+  assert.match(render({ ...clock, state: "Unknown", reason: "contested：不止一个 phc2sys" }), /node-link down.*时钟.*不准：不止一个 phc2sys 在改系统时钟/);
 });
 
 test("empty node and WG address lists do not create copy controls", () => {

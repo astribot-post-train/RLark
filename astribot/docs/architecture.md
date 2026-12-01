@@ -112,6 +112,7 @@
 - 校：节点的 station-gateway（主机服务）每 16 s 对站点的时间服务（名字 `time.rlark.internal`，站点没有就是管理机 `gateway.rlark.internal`）测一次，一台机器的时钟始终只有一个东西在调：
   - 归厂商的机器人（`/run/rlark/in-use/vendor` 在、厂商的 `phc2sys` 在跑）：只调网卡时钟的快慢，最多 500 ppm（1 s 约 35 分钟），不跳；时间服务连续三次不答而快慢正在极限上时归零。
   - 归 RLark 的机器人：station-gateway 不动，由 `s1u-robot` 的 `clock` 容器校（见下面 S1U 的“时钟”）。
+  - 一台机器上有不止一个 `phc2sys`（按 argv[0] 数，拉起它的 sudo 不算）在写 `CLOCK_REALTIME`，不管机器人归谁：系统时钟来回摆几十毫秒，测到的偏差是混叠的，所以不测、不跳，网卡时钟的快慢归零（归 RLark 的由 `clock` 容器、归厂商的由 station-gateway）。station-gateway 的 SNTP 应答带“未同步”（leap 3），管理机连续三次不采用就是 `Unknown`、`reason` 以 `contested` 开头：控制台“时钟”一行是红的，Fleet 不占用这台机器人。原因是厂商的 `x86_sync.sh` 没有加锁，两次启动相隔不到一秒就留下两套 `ptp4l`、`phc2sys`；要厂商给脚本加锁，RLark 不杀厂商的进程，整机重启后恢复。
   - 和时间服务往返不超过 20 ms 的其它机器：把它自己的授时服务指到时间服务（chrony 写 `/etc/chrony/sources.d/rlark.sources`，systemd-timesyncd 写 `/run/systemd/timesyncd.conf.d/rlark.conf`），每 16–32 s 对一次：timesyncd 默认会把间隔拉到半小时，几十毫秒来回摆。
   - 更远的机器（金山云、百度）：不动，它们自己的授时服务比跨公网测的准。
 - 网关在 Pod 里的节点（`station-agent-network`）只测不校。
@@ -185,7 +186,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 | 机器人是谁 | tuner 从标签 `rlark.io/robot-id`、`rlark.io/robot-body` 写 `/run/rlark/s1u/robot.json` |
 | Station 名 | 管理面节点标签 `rlark.io/station`（三位数字，如 `336`；早先的机器人是 `S01`…）：station-controller 准入机器时按节点名里的号给（`s1u-336-x86` 是 `336`），别的机器人占着就给第一个空着的，记在 NodeAdmission 的机器自有标签里；经 Gateway `PUT .../nodes/{name}/station` 改（集群内唯一，准入记录和节点一起改） |
 | 地址 | 节点 `status.addresses` 里 `InternalIP`：机器人的隧道地址（10.254.240.x），设备层 `:33334`、厂商页面 `:5141` 在这个地址上；浏览器从控制台开厂商页面，`http://<控制台地址>:5141/<隧道地址>/`（rlark-ui 的 nginx，operator 和 admin）：厂商脚本写死了 `ws://192.168.0.10:5143/ws`，直接开隧道地址时姿态不动，连接超时后报“网络已断联”。相机的 WebRTC offer（厂商写死 `192.168.0.11:5100`）经 `POST /api/v1/vendor-pages/{隧道地址}/offer` 送到这台机器人的 Orin（Machine 的入口地址），画面由浏览器和 Orin 直连，所以要和 Orin 在一个网里看 |
-| 时钟 | `clock` 容器按 `timeSource`（站点 Hub 的隧道地址；每台节点的 station-gateway 在自己隧道地址的 udp/123 用 SNTP 给出本机时间，Hub 的就是站点时间）微调网卡时钟；差 100 ms 以上时跳，只在驱动没跑、没认领、没在用时；没人认领又空闲的由 tuner 做维护 `clock`（停驱动 → 跳 → 放开）。标签 `rlark.io/clock-state`（`locked` = 50 ms 内），注解 `rlark.io/clock-report`（`offset_ms`…） |
+| 时钟 | `clock` 容器按 `timeSource`（站点 Hub 的隧道地址；每台节点的 station-gateway 在自己隧道地址的 udp/123 用 SNTP 给出本机时间，Hub 的就是站点时间）微调网卡时钟；差 100 ms 以上时跳，只在驱动没跑、没认领、没在用时；没人认领又空闲的由 tuner 做维护 `clock`（停驱动 → 跳 → 放开）。标签 `rlark.io/clock-state`（`locked` = 50 ms 内；`contested` = 不止一个 `phc2sys` 在写系统时钟，节点不符合规格，见上面“时钟”），注解 `rlark.io/clock-report`（`offset_ms`…） |
 | 规格和机体 | `/etc/rlark/s1u/node_profile.env`、`bodies.json` |
 | Orin 主机密钥 | 标签 `s1u.rlark.io/orin-state`；密钥变了由人把注解 `s1u.rlark.io/orin-host-key-confirm` 设成新指纹 |
 | 重启机器人 | 节点标签 `rlark.io/restart-request` 设一个新值（同一个值只做一次），作为一次维护做；结果在注解 `rlark.io/restart-request-state` |
