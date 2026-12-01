@@ -31,6 +31,8 @@ addons:
       timeSource: time.rlark.internal
     version: v1.8.6
   site-registry:
+    values:
+      prewarm: '{{images.s1u-robot}},{{images.fleet-robot}},{{images.quest-bridge}},{{images.lamp-bridge}}'
     version: v0.3.0
 images:
   fleet-episode-relay: registry.rlark.internal:5443/fleet/robot@sha256:415256be60b45ce212a003be71513924067be6dcb5207f543fe27f6a53a722ed

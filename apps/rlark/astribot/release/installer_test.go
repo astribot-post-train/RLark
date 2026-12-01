@@ -53,6 +53,20 @@ func TestApplyLaysDownTheEnvironmentsInstaller(t *testing.T) {
 	}
 }
 
+// The site's registry holds the release's images and the base the installer is built over, not the installer.
+func TestSiteImagesAreWithoutTheInstaller(t *testing.T) {
+	_, environment, release := writeFiles(t)
+	environment.Installer.Base = strings.Replace(newInstaller, "b1", "b0", 1)
+	without := environment.SiteImages(release)
+	release.Images["installer-"+environment.Name] = newInstaller
+	if images := environment.SiteImages(release); !slices.Equal(images, without) || !slices.Contains(images, environment.Installer.Base) || !slices.Contains(images, newRobot) {
+		t.Errorf("the site's images: %v", images)
+	}
+	if release.Images["installer-"+environment.Name] != newInstaller {
+		t.Error("the release lost its installer")
+	}
+}
+
 // staleStation serves the installer the site had.
 type staleStation struct{ *fakeSite }
 

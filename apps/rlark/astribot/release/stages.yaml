@@ -24,7 +24,7 @@
 #                     more; one that states none does not understand.
 stages:
   - name: images
-    note: The robots' cluster pulls from the site's registry, whose store is its own disk; an image the release brings is there before anything of the release pulls it. A site without registry.site pulls from the source itself and has nothing done here.
+    note: The robots' cluster pulls from the site's registry, whose store is its own disk; an image the release brings is there before anything of the release pulls it. The installer is not copied (Station API serves it as a file), nor is an image the release names by another registry (the control plane's machine's own). A site without registry.site pulls from the source itself and has nothing done here.
 
   - name: prewarm
     requires: [images]

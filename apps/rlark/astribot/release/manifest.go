@@ -199,6 +199,14 @@ func (e Environment) Compose(tree Tree, r Release) *ComposeFile {
 	return &ComposeFile{File: tree.Compose, Variables: variables}
 }
 
+// SiteImages are the images the site's registry is to hold: every image of the release but the environment's
+// installer, which Station API serves as a file, and the installer's base.
+func (e Environment) SiteImages(r Release) []string {
+	images := maps.Clone(r.Images)
+	delete(images, "installer-"+e.Name)
+	return append(slices.Sorted(maps.Values(images)), e.Installer.Base)
+}
+
 // Desired is the state the environment is to run with the release, in its clusters (cluster -> the Addons installed
 // there, Site.Installed): every one of them runs the release's agents and Station, and the release's Addons where they
 // are installed or the environment states them for the cluster (Addons), those with the site's values.

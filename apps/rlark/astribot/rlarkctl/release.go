@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -135,11 +133,7 @@ the command that takes the site back. --dry-run prints what each stage would cha
 					return err
 				}
 				run.Desired = environment.Desired(rel, installed)
-				// What the site's registry is to hold: every image of the release but its installer, which Station API
-				// serves as a file, and the installer's base.
-				images := maps.Clone(rel.Images)
-				delete(images, "installer-"+environment.Name)
-				run.Images = append(slices.Sorted(maps.Values(images)), environment.Installer.Base)
+				run.Images = environment.SiteImages(rel)
 				run.Name = rel.Name
 				if !back {
 					tree, err := release.ReadTree(treePath)

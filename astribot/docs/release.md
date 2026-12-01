@@ -56,8 +56,8 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
    git archive <提交> | ssh 5090 sudo tee $W/rlark.tar >/dev/null
    ssh 5090 sudo tar -C $W/rlark -xf $W/rlark.tar
    ```
-4. 按这个提交编译 `rlarkctl`（`cd apps/rlark && go build -o rlarkctl ./cmd/rlarkctl`），拷到 `$W/rlarkctl`。Addon 目录编在 `rlarkctl` 里，用旧的会发布旧的 Addon 版本或报某版本没发布过。
-5. 在管理机 `$W/rlark/astribot/release` 下，从上一个发布生成新的：
+4. 按这个提交编译 `rlarkctl`（`cd apps/rlark && go build -o rlarkctl ./cmd/rlarkctl`；这个提交不含 a4e1f7a 时，换成含它的提交，见“上线”），拷到 `$W/rlarkctl`。Addon 目录编在 `rlarkctl` 里，用旧的会发布旧的 Addon 版本或报某版本没发布过。
+5. 在管理机 `$W/rlark/astribot/release` 下（这个提交不含 a4e1f7a 时，用编译 `rlarkctl` 的那个提交的 `astribot/release/`，`--tree` 仍是 `$W/rlark.tar`），从上一个发布生成新的：
    ```bash
    $W/rlarkctl release candidate --base releases/<上一个>.yaml --tree $W/rlark.tar --name ci-<r7>-<f7> \
      --fleet <Fleet 提交> --image <组件>=registry.rlark.internal:5443/<仓库>@sha256:<摘要> ...
@@ -141,6 +141,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 ```
 
 - `--dry-run` 只打印每个阶段会改什么。
+- `rlarkctl`、`environments/live.yaml` 和 `releases/` 取自含 a4e1f7a 的提交（`git merge-base --is-ancestor a4e1f7a <提交>`；历史压缩后看 `manifest.go` 有没有 `gatewayPrograms`），通常是分支最新的；只有 `--tree` 是发布那个提交的树。更早的 `rlarkctl` 严格读取 `live.yaml`，不认 `station.gatewayPrograms` 就报错；更早的 `live.yaml` 没有这一项，会把有自己网关镜像的集群换回发布的 `station-wireguard`。发布的提交比 a4e1f7a 早时，不要用那棵树里的 `rlarkctl` 和 `live.yaml`。
 - 不带 `-r` 用 `live.yaml` 的 `release:`。`--tree` 是发布那个提交的 `git archive`（CRD、RBAC、清单从这里取）。`--timeout` 是每阶段的等待（默认 10 分钟，乘 `timeoutFactor`）。
 - 运行前把现状记在 `/home/server/rl/management/release/runs/<时间>-before.json`，日志在同目录 `<时间>-<发布>.log`。同时只有一个运行（kcp 里的 Lease）。
 - 每个阶段改完就读回并跑检查，直到成立或超时；一个阶段不成立就停下，打印回退命令。原地再执行同一条命令会从停下处接着做（已经符合的阶段跳过）。
@@ -151,7 +152,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 
 | 阶段 | 改什么 | 检查 |
 |---|---|---|
-| `images` | 发布里站点仓库缺的镜像，从金山云仓库按摘要拷进来 | 逐个读回 |
+| `images` | 发布里站点仓库缺的镜像和安装器底座，从金山云仓库按摘要拷进来；不拷安装包（`installer-live`，Station API 发的是文件）和写成别的仓库名字（`localhost:5555/…`）的镜像 | 逐个读回 |
 | `prewarm` | 控制面的镜像预先拉到管理机 | `nodes-unpressured` |
 | `crds-rbac` | `rlinf.io`、`station.rlark.io` 的 CRD；RLark 组件（含集群升级所需的 Gateway 和 Controller Manager 角色）和 Station 的管理面 RBAC；各成员集群的 Station RBAC | — |
 | `gateway` | 控制面 gateway 容器（和 compose、env 文件） | `clusters-online`、`addons-ready` |
@@ -184,8 +185,8 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 管理面 gateway、controller-manager、station-api、station-controller、`astribot-iam`、控制台的镜像只在 `localhost:5555`，发布文件就按那个名字写。`installer-live`（0734b025）两个仓库都没有，只有 `station-bootstrap` 下的文件和 KS3 的一份；`images` 阶段不再往站点仓库拷安装包（Station API 发的是文件，文件不在时才从 `registry.source` 取）。重装管理机前先把这些推进仓库。
 - `station-wireguard` 各集群不同：发布是 18e24f08（全部 `station-agent-network`，以及金山云、百度、深圳的 `station-agent-host`）；`rlark-robot-s1u-01`、`rlark-dongguan-dev` 的 `gateway-program` 是 7a550939、ddc15b58，写在 `live.yaml` 的 `station.gatewayPrograms`。发布带更新的 `station-wireguard` 时删掉这两行，否则这两个集群的网关不跟着换。
 - `rdma-device-plugin` 各集群不同（百度 v0.3.0、金山云 v0.1.0），不在这个发布里，`apply` 不碰它；但 `pinned.yaml` 有它，`release candidate` 生成的下一个发布会把金山云从 v0.1.0 升到树里的版本。不想升就从生成的发布文件里删掉这一项。
-- `site-registry` 的 `prewarm` 只对 `role: cache` 起作用，现网没有，发布不再写它；金山云上留着的旧取值不动。
-- 管理机的 `~/rl/management/bin/rlarkctl` 和 `~/rl/RLark` 是 11-30 的：它还要 `station.cluster`，对现在的 `live.yaml` 报它为空，也不认 `gatewayPrograms`。上线按上面的步骤用发布那个提交编译的 `rlarkctl` 和解开的树，不用这两份。
+- `site-registry` 的 `prewarm` 只对 `role: cache` 起作用，现网没有。发布仍要写它：Gateway 新建集群的站点缓存从发布记录取这个值，没有就不预热。下一次 `apply` 会把装了 `site-registry` 的集群的这个取值对到发布（包括金山云上的旧值），不是 cache 的清单不变。
+- 管理机的 `~/rl/management/bin/rlarkctl` 和 `~/rl/RLark` 是 11-30 的：它还要 `station.cluster`，对现在的 `live.yaml` 报它为空，也不认 `gatewayPrograms`。上线不用这两份，`rlarkctl`、`live.yaml` 和 `--tree` 从哪个提交取见“上线”。
 - 分支历史压缩后，`source.rlark` 要改成内容相同的新提交，`apply` 才认 `--tree`。
 
 - 2026-11-27 20:31：Fleet dd5e62b 的机器人镜像 `fleet/robot@sha256:9f948f819969b4a09b7593260f4a94f896a88e1b1391641c145940543488cbc7`（底座 f3c2e900 未变）经 Gateway `PUT /api/v1/clusters/<集群>/addons/<名字>` 只换两处：`rlark-robot-s1u-01/s1u-robot` 的 `deviceImage`、`rlark-local-dev-gpu/fleet-episode-relay` 的 `image`（都从 `cb6d0171…` 换来），Addon 版本不变（v1.7.4、v0.1.0）。没走发布：dry-run 会把控制面 gateway、rlark-ui、astribot-iam 换回发布里的镜像，而它们跑着 liangcai 当天 20:08 的热部署。两集群 site-registry 的 `prewarm` 仍列旧摘要。按这次的现网生成的发布文件在管理机 `/var/lib/rlark/release/builds/ci-13b2594-dd5e62b/rlark/astribot/release/releases/ci-13b2594-dd5e62b.yaml`（没 apply，所以不进 `releases/`）。

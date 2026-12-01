@@ -52,8 +52,8 @@ type Run struct {
 	Out             io.Writer
 
 	log logTo
-	// Images are the images of the release (its images and the environment's installer base), which the images
-	// stage copies into the site's registry; none for a run that goes back to a recorded state.
+	// Images are the images the images stage copies into the site's registry (Environment.SiteImages: the release's
+	// but the installer, and the installer's base); none for a run that goes back to a recorded state.
 	Images []string
 
 	// installerSum is the SHA-256 of the installer this run laid down, which the station-api stage reads back.
@@ -1056,8 +1056,8 @@ func podReady(pod corev1.Pod) bool {
 // siteImage is an image of the release by its repository in the registry and its digest.
 type siteImage struct{ repository, digest string }
 
-// missingImages are the images of the release, of the registry, that the site's registry does not hold. An image of
-// another registry (a release names the registry's images only) is no business of it.
+// missingImages are the run's Images, of the registry, that the site's registry does not hold. An image of another
+// registry (one only the control plane's machine has, localhost:5555/…) is no business of it.
 func (r *Run) missingImages(ctx context.Context) ([]siteImage, error) {
 	var missing []siteImage
 	for _, image := range r.Images {
