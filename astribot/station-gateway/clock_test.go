@@ -15,6 +15,9 @@ func TestTheTimeServerIsTheOneTheConfigurationNamesAndNeverThisNode(t *testing.T
 	if got := timeServer(d); got.String() != "10.254.240.1" {
 		t.Fatal(got)
 	}
+	if got := timeServer(&desired{config: config{Names: d.Names[:1]}, address: address}); got.String() != "10.254.240.2" {
+		t.Fatalf("a site that names no time service follows the management plane's machine: %s", got)
+	}
 	d.address, _ = netlink.ParseAddr("10.254.240.1/32")
 	if got := timeServer(d); got.IsValid() {
 		t.Fatalf("the time service follows itself: %s", got)

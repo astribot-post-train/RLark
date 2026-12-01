@@ -16,7 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The node's clock, held to the time service the site network names (timeName). What steers a clock is the machine's
+// The node's clock, held to the time service its site names (timeName), else to the management plane's machine. What steers a clock is the machine's
 // own, and stays the only thing that does:
 //   - an S1U its vendor holds (its mark in use, the vendor's phc2sys making the system clock follow a NIC's hardware
 //     clock): the hardware clock's rate, within clockLimitPPM, never a jump, whatever the robot does;
@@ -25,6 +25,7 @@ import (
 //   - a machine further away: nothing, its own daemon is closer to public time than a measurement over that path.
 const (
 	timeName         = "time.rlark.internal"
+	managementName   = "gateway.rlark.internal"
 	clockPeriod      = 16 * time.Second
 	clockLimitPPM    = 500.0
 	clockMisses      = 3
@@ -37,8 +38,14 @@ const (
 // timeServer is the address of the time service in the node's configuration; invalid where it names none, and on the
 // machine that is it.
 func timeServer(d *desired) netip.Addr {
-	for _, name := range d.Names {
-		if name.Name == timeName && name.Address != d.address.IP.String() {
+	for _, wanted := range []string{timeName, managementName} {
+		for _, name := range d.Names {
+			if name.Name != wanted {
+				continue
+			}
+			if name.Address == d.address.IP.String() {
+				return netip.Addr{}
+			}
 			address, _ := netip.ParseAddr(name.Address)
 			return address
 		}
