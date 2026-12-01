@@ -193,6 +193,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-01 13:4x：只换控制台，`localhost:5555/rlark-ui@sha256:0600f267798f481b3c153fee52cc9b0d4efb6c9424f1554c5704d78001ce7c43`（63eb920 的 dist 叠在 3be86aad 上，JS 内容与 3be86aad 相同，只有样式不同；原环境文件 `control-plane.env.bak-ui-3be86aad`）。
 - 2026-12-01 13:3x–13:5x：归厂商的机器人写同一份 NetworkEnrollment。management-rbac（station-controller 可建 networkenrollments）、`networkenrollments` CRD（只改说明）；Gateway `rlark@58edb7a05e05…`、station-controller `station-controller@a7eeec1d4ee9…`、控制台 `rlark-ui@d377b805fd66…`（含 63eb920；中间的 7fef4f09 约几分钟盖掉过 63eb920 的样式）。原环境文件 `control-plane.env.bak-views-7a5f67af`。
 - 2026-12-01 14:2x：接管和归还的滑块（ba30720）。`nodeoperations` CRD（Action `Return`）；Gateway `rlark@edc8a0916006…`、IAM `rlark@ab890b7a6edc…`、station-controller `station-controller@2914190de3a1…`（连同插件目录）、控制台 `rlark-ui@d35bdacf5c3a…`、安装包 `staging-artifact@sha256:606379d19ddeb…`（station-bootstrap 的时钟上限 4 分钟）；`rlark-robot-s1u-01` 的 `s1u-robot` 升到 v1.7.6（只多 `bootstrap/handover/`，镜像不变）。原环境文件 `control-plane.env.bak-holder-58edb7a0`。没有在真机上切换过。
+- 2026-12-01 14:0x：厂商页面改从控制台开（5141 端口）。控制台 `rlark-ui@sha256:0200a801444cfb49a43b1d15d4f162b478250376f55fb9c6a8150285c41a9399`（叠在 d35bdacf 上，含 ba30720）、`astribot-iam` `rlark@sha256:cc3c0c97a0a33cfd8c5997c7d924b2e84fc9b11eb1cfe1355e35fed8188f34bf`（叠在 ab890b7a 上，operator 可开厂商页面），compose 的 rlark-ui 加 `5141:5141`。原文件 `control-plane.env.bak-vendor-page-d35bdacf`、`rlark.compose.yaml.bak-vendor-page`。下一个换控制台的要带上 `rlark-ui.nginx.conf` 的这一段，否则厂商页面入口会没有。
 
 ## 回退
 
