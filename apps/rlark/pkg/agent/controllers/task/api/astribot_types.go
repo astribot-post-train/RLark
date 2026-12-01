@@ -25,3 +25,10 @@ type KubernetesDaemonSetCarrierParametersV1 struct {
 type KubernetesJobCarrierParametersV1 struct {
 	Completions *int32 `json:"completions,omitempty"`
 }
+
+// RunOnceFinished: a run-once Task that ended is never run again, also when its Job is gone. It holds no node, so a
+// drain leaves it alone.
+func RunOnceFinished(task *rlarkv1alpha1.Task) bool {
+	return task.Spec.Workload.Carrier.Type == CarrierTypeKubernetesJob &&
+		(task.Status.Phase == rlarkv1alpha1.TaskPhaseSucceeded || task.Status.Phase == rlarkv1alpha1.TaskPhaseFailed)
+}

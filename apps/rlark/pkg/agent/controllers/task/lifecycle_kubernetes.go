@@ -43,7 +43,7 @@ func (l kubernetesLifecycle) BeforeReconcile(ctx context.Context, input host.Lif
 	if err != nil {
 		return host.LifecycleDecision{}, err
 	}
-	if runOnceFinished(task) {
+	if taskapi.RunOnceFinished(task) {
 		return keepFinished(task), nil
 	}
 	if err := l.releaseStaleDrainRequests(ctx, task); err != nil {

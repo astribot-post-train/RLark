@@ -13,18 +13,18 @@ import (
 // placeTask keeps a Task that already exists in its cluster while that cluster still has Nodes its template
 // selects: the devices a running Task uses, a cordon or a Node's health decide where a new Task goes, not where
 // this one is. A Task a drain stopped and a per-node Task are placed as before. A run-once Task that ended stays with
-// its result also when the Nodes are gone: placed anew it would run again.
+// its result, also when the Nodes are gone or a drain marked it while it ran: placed anew it would run again.
 func (r *Reconciler) placeTask(ctx context.Context, job *rlarkv1alpha1.Job, t *rlarkv1alpha1.JobTaskTemplate) (string, error) {
 	tasks, err := r.findOwnedTasksByTemplate(ctx, job)
 	if err != nil {
 		return "", err
 	}
 	task := tasks[t.Name]
+	if task != nil && taskapi.RunOnceFinished(task) {
+		return task.Namespace, nil
+	}
 	if task == nil || taskStoppedByDrain(task) || t.Placement.PerNode {
 		return r.resolveTaskNamespace(ctx, t)
-	}
-	if t.Workload.Carrier.Type == taskapi.CarrierTypeKubernetesJob && taskTerminal(task) {
-		return task.Namespace, nil
 	}
 	var nodes rlarkv1alpha1.NodeList
 	if err := r.List(ctx, &nodes, client.InNamespace(task.Namespace)); err != nil {

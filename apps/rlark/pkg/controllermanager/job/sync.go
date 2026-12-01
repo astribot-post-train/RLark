@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 	"github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/controller"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	sharedreconcile "github.com/rlinf/rlark/apps/rlark/pkg/reconcile"
@@ -357,7 +358,7 @@ func (r *Reconciler) honourDrainStops(ctx context.Context, job *rlarkv1alpha1.Jo
 	}
 	honouring := false
 	for _, task := range tasksByTemplate {
-		if !taskStoppedByDrain(task) {
+		if !taskStoppedByDrain(task) || taskapi.RunOnceFinished(task) {
 			continue
 		}
 		honouring = true

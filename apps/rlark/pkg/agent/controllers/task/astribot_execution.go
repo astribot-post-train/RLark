@@ -34,12 +34,6 @@ func statusFromReconcile(result coordinator.ReconcileResult, snapshot coordinati
 	}
 }
 
-// runOnceFinished: a run-once Task that ended is never run again, also when its Job is gone.
-func runOnceFinished(task *rlarkv1alpha1.Task) bool {
-	return task.Spec.Workload.Carrier.Type == taskapi.CarrierTypeKubernetesJob &&
-		(task.Status.Phase == rlarkv1alpha1.TaskPhaseSucceeded || task.Status.Phase == rlarkv1alpha1.TaskPhaseFailed)
-}
-
 // keepFinished leaves a finished run-once Task as it is. It holds no node, so a drain that asked it to stop is done.
 func keepFinished(task *rlarkv1alpha1.Task) host.LifecycleDecision {
 	intent := host.IntentForTask(task, task.Status.Phase, task.Status.Message, task.Status.ObservedNodes, host.StatusPriorityLifecycle)

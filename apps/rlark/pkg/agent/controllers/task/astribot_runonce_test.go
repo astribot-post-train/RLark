@@ -114,6 +114,47 @@ func TestRunOnceTaskRunsOnce(t *testing.T) {
 	}
 }
 
+func TestNodeDrainRestartsARunningRunOnceTask(t *testing.T) {
+	agent := newRunOnceAgent(t)
+	task, job := agent.reconcile("rlark:v1")
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: job.Namespace, Name: "task-0", Labels: job.Spec.Selector.MatchLabels,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	if err := agent.local.Create(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	if task, _ = agent.reconcile("rlark:v1"); task.Status.Phase != rlarkv1alpha1.TaskPhaseRunning {
+		t.Fatalf("status=%#v", task.Status)
+	}
+
+	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: task.Namespace, Name: "node"}, Spec: rlarkv1alpha1.NodeSpec{Operations: []rlarkv1alpha1.NodeOperationRequest{{ID: "drain-1", Type: rlarkv1alpha1.NodeOperationDrain}}}}
+	if err := agent.management.Create(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	task.Spec.DrainRequests = []rlarkv1alpha1.TaskDrainRequest{{OperationID: "drain-1", NodeUID: "node-uid", NodeName: "node"}}
+	if err := agent.management.Update(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	if task, job = agent.reconcile("rlark:v1"); job != nil || task.Status.Phase != rlarkv1alpha1.TaskPhaseStopped {
+		t.Fatalf("drained: job=%v status=%#v", job, task.Status)
+	}
+
+	// Kubernetes deletes the Pod with its Job.
+	if err := agent.local.Delete(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.management.Delete(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	if task, job = agent.reconcile("rlark:v1"); job == nil || task.Status.Phase != rlarkv1alpha1.TaskPhasePending {
+		t.Fatalf("undrained: job=%v status=%#v", job, task.Status)
+	}
+}
+
 func TestSuspendingARunOnceTaskDeletesItsJob(t *testing.T) {
 	agent := newRunOnceAgent(t)
 	task, _ := agent.reconcile("rlark:v1")
