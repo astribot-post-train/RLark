@@ -192,7 +192,9 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 			text := func(key string) string { value, _ := clock[key].(string); return value }
 			micro := func(key string) float64 { value, _ := clock[key].(int64); return float64(value) / 1000 }
 			most, _ := clock["maxOffsetMilliseconds"].(int64)
-			result.Clock = &siteNodeClock{State: text("state"), Since: text("since"), Reason: text("reason"), OffsetMS: micro("offsetMicroseconds"), RoundTripMS: micro("roundTripMicroseconds"), MaxOffsetMS: most, MeasuredAt: text("measuredAt")}
+			// Passed on for display as station-controller wrote it; no metric is labelled with it.
+			reason := text("reason")
+			result.Clock = &siteNodeClock{State: text("state"), Since: text("since"), Reason: reason, OffsetMS: micro("offsetMicroseconds"), RoundTripMS: micro("roundTripMicroseconds"), MaxOffsetMS: most, MeasuredAt: text("measuredAt")}
 		}
 		// A node without a key is not in the tunnel network.
 		if key, _, _ := unstructured.NestedString(enrollment.Object, "spec", "publicKey"); key != "" {
