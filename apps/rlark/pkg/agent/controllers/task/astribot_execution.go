@@ -6,9 +6,40 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 	raykubernetes "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/workload/ray/kubernetes"
+	"github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/coordination"
+	"github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/coordination/coordinator"
+	"github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/host"
 	agentruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/runtime"
 )
+
+// statusFromReconcile is the status a full reconcile of a per-node or run-once Task reports. A run-once Task may end
+// while the Agent is away, and nothing of it changes after that for the targeted observation to report.
+func statusFromReconcile(result coordinator.ReconcileResult, snapshot coordination.TaskSnapshot) *host.StatusIntent {
+	observed := result.Evaluation
+	observation := host.TaskObservation{Nodes: instanceNodes(observed.Instances)}
+	switch snapshot.CarrierSelector.Type {
+	case taskapi.CarrierTypeKubernetesDaemonSet:
+		observation.Instances = perNodeInstances(observed.Instances)
+	case taskapi.CarrierTypeKubernetesJob:
+	default:
+		return nil
+	}
+	return &host.StatusIntent{
+		ObjectUID: snapshot.Identity.ObjectUID, Generation: snapshot.Identity.Generation,
+		Phase: string(observed.Observation.Phase), MessageSet: true, Message: observed.Observation.Message,
+		ObservedSet: true, Observed: observation,
+		Priority: host.StatusPriorityWorkload,
+	}
+}
+
+// keepFinished leaves a finished run-once Task as it is. It holds no node, so a drain that asked it to stop is done.
+func keepFinished(task *rlarkv1alpha1.Task) host.LifecycleDecision {
+	intent := host.IntentForTask(task, task.Status.Phase, task.Status.Message, task.Status.ObservedNodes, host.StatusPriorityLifecycle)
+	intent.Observed.DrainRequests = host.StoppedTaskDrainStatuses(task)
+	return host.LifecycleDecision{Action: host.LifecycleWait, Reason: "RunOnceFinished", Status: &intent, Retry: host.RetryDirective{Class: host.RetryOnChange}}
+}
 
 // perNodeInstances projects a per-node Task's observed Pods into its status
 // instances, sorted by node. An instance is Running when its Pod runs and is

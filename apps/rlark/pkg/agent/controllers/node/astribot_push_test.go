@@ -166,3 +166,29 @@ func TestTheStationMarkReachesTheRobotAndGoesWithIt(t *testing.T) {
 		t.Fatalf("the cleared mark stays: %v", local.Annotations)
 	}
 }
+
+func TestDrainDoesNotStopTasksWhosePodsFinished(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = rlarkv1alpha1.AddToScheme(scheme)
+	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&rlarkv1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "cluster", UID: "task-uid"}},
+	).Build()
+	local := fake.NewClientBuilder().WithScheme(scheme).
+		WithIndex(&corev1.Pod{}, podNodeNameField, func(object client.Object) []string { return []string{object.(*corev1.Pod).Spec.NodeName} }).
+		WithObjects(&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "task-0-abcde", Namespace: "runtime", Annotations: map[string]string{
+				"rlark.io/management-task-namespace": "cluster", "rlark.io/management-task-name": "task", "rlark.io/management-task-uid": "task-uid",
+			}},
+			Spec: corev1.PodSpec{NodeName: "node"}, Status: corev1.PodStatus{Phase: corev1.PodSucceeded},
+		}).Build()
+	r := &pullNodeReconciler{c: &Controller{Controller: base.Controller{LocalKubeClient: local, ManagementClient: management}}}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid"}}
+	if err := r.recordDrainRequests(context.Background(), node, &rlarkv1alpha1.NodeOperationRequest{ID: "drain-1"}); err != nil {
+		t.Fatal(err)
+	}
+	var task rlarkv1alpha1.Task
+	if err := management.Get(context.Background(), types.NamespacedName{Namespace: "cluster", Name: "task"}, &task); err != nil || len(task.Spec.DrainRequests) != 0 {
+		t.Fatalf("drain requests=%#v, %v", task.Spec.DrainRequests, err)
+	}
+}

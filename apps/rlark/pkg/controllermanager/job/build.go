@@ -399,6 +399,9 @@ func taskReplicas(t rlarkv1alpha1.JobTaskTemplate) int32 {
 	if t.Placement.PerNode {
 		return perNodeReplicas
 	}
+	if t.Workload.Carrier.Type == taskapi.CarrierTypeKubernetesJob {
+		return runOnceInstances(t)
+	}
 	if t.Workload.Carrier.Type != taskapi.CarrierTypeKubernetesDeployment && t.Workload.Carrier.Type != taskapi.CarrierTypeKubernetesStatefulSet {
 		return 1
 	}
@@ -443,6 +446,9 @@ func validateTaskTemplates(job *rlarkv1alpha1.Job) error {
 			return fmt.Errorf("%s.workload.carrier.version must not be empty", path)
 		}
 		if err := validatePerNodeTemplate(template, path); err != nil {
+			return err
+		}
+		if err := validateRunOnceTemplate(job, template, path); err != nil {
 			return err
 		}
 

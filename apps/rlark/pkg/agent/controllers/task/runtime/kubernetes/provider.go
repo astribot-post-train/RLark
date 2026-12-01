@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -797,6 +798,8 @@ func applyWorkload(current, desired client.Object, task agentruntime.TaskIdentit
 		kubernetesobjects.MergeWorkloadAnnotations(existing, compatTask)
 		specChanged = !reflect.DeepEqual(existing.Spec.Replicas, want.Spec.Replicas) || !reflect.DeepEqual(existing.Spec.Template, want.Spec.Template)
 		existing.Spec.Replicas, existing.Spec.Template = want.Spec.Replicas, want.Spec.Template
+	case *batchv1.Job:
+		kubernetesobjects.MergeWorkloadAnnotations(existing, compatTask)
 	}
 	// 5. The successful update establishes the canonical generation marker and
 	// removes the one-generation legacy-adoption marker.
@@ -1328,6 +1331,8 @@ func workloadSelector(object client.Object) *metav1.LabelSelector {
 		return value.Spec.Selector
 	case *appsv1.StatefulSet:
 		return value.Spec.Selector
+	case *batchv1.Job:
+		return value.Spec.Selector
 	}
 	return nil
 }
@@ -1359,6 +1364,8 @@ func workloadKind(object client.Object) string {
 		return "DaemonSet"
 	case *appsv1.StatefulSet:
 		return "StatefulSet"
+	case *batchv1.Job:
+		return "Job"
 	}
 	return ""
 }

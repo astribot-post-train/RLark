@@ -37,6 +37,7 @@
 - **节点 agent**：在 Cluster 上声明，`PUT /api/v1/clusters/{id}/node-agents` `{"enabled", "image", "nodeSelector"}`（默认选 `rlark.io/enabled=true`）。集群 agent 建 DaemonSet `rlark-agent-node`。节点 agent 把 `/run/rlark/in-use/` 下的文件名写到节点注解 `rlark.io/in-use`。指标端口 10381，健康 10382。
 - **滚动**：带注解 `rlark.io/rollout` 的 DaemonSet 是 `OnDelete`，集群 agent 先换一台，再每次换就绪节点的十分之一；关机的节点不挡别人；机器人只在空闲时换。
 - **按节点放置的 Task**：Job 的 `placement.perNode: true` 加 `nodeSelector`，每台匹配节点一个实例（carrier `rlinf.io/kubernetes-daemonset`），`whenIdle: true` 只在 `rlark.io/in-use` 为空时替换。没有 head 的 Job 不组 Ray 集群。
+- **跑一次的 Task**：carrier `rlinf.io/kubernetes-job`，版本 `v1`，参数只有 `completions`（同时跑几个实例，默认 1；每个实例的序号是 `JOB_COMPLETION_INDEX`）。集群 agent 建 `batch/v1` Job（`backoffLimit: 0`，Pod `restartPolicy: Never`），prepare 和 run 合成一段脚本，Task 按脚本的退出码结束：0 是 `Succeeded`，别的是 `Failed`（消息里有退出码）；几个实例有一个失败，整个 Job 就失败。拉不下镜像、排不上的实例让 Task 停在 `Pending`，消息是原因，不算失败。RLark Job 随 Task 变成 `Succeeded`（全部成功）或 `Failed`（有一个失败，别的 Task 继续跑完）；这两种结果不归档，删 Job 才清掉 Pod。跑完的 Task 不会再跑（agent 重启、成员集群的 Job 被删、跑完后的节点排空和集群排空都不会），要再跑就重启 Job；排空时还在跑的照常停掉，恢复是重新跑。Pod 建好后模板不再变，改了 Task 也要重启 Job 才生效。暂停会删掉 Job、停掉 Pod，恢复是重新跑。所在的 RLark Job 不能有 head。成员集群要支持原生 sidecar（Kubernetes 1.29 起默认；`KUBERNETES_SUPPORT_SIDECAR_FEATURE=false` 时 TensorBoard 和跨域网络的 sidecar 不退出，Task 不会结束）。
 
 ## Station（场站节点）
 
@@ -251,7 +252,7 @@ Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationC
 | Gateway 新建的场站 | 本场站 | 本机 `site-cache` 卷 | `role=cache`，回源 `origin.rlark.internal` |
 
 - 每边只从自己的仓库拉。一个镜像两边都要，就按摘要各放一份（发布的 `images` 阶段和 `rlarkctl release copy` 做）。
-- 拉取凭据：`ir-8be41d25ef634987` 发到机器人集群，`ir-667c8af90d294c2b` 发到金山云；仓库名都是 `registry.rlark.internal:5443`。集群 agent 按镜像前缀给任务和 Addon 的 Pod 注入；Station 的 Pod 用环境文件的 `station.pullSecret`。凭据变了，已就绪的 Pod 不换，要等它的任务或 Addon 下次变更。
+- 拉取凭据：`ir-8be41d25ef634987` 发到机器人集群，`ir-667c8af90d294c2b` 发到金山云；仓库名都是 `registry.rlark.internal:5443`。集群 agent 按镜像前缀给任务和 Addon 的 Pod 注入；Station 的 Pod 用环境文件的 `station.pullSecret`。凭据变了，已就绪的 Pod 不换，要等它的任务或 Addon 下次变更；任务没变、Pod 全部就绪时，集群 agent 换 `--image` 也不换任务的 Pod。有 Pod 没就绪的任务，下次对账用当前的凭据和镜像。
 - 引导镜像：`site-registry`、`site-registry-relay`、`registry-trust`、`registry-trust-kubectl` 在节点能拉镜像之前就要有，写在 `astribot/release/pinned.yaml` 的 `installer`，打进安装包，入网时导入并钉住。`site-registry` 的 `image`、`relayImage` 是各站点自己的取值，发布不写。它的 Deployment 是 `Recreate`，新 Pod 要从刚停掉的仓库拉：要换，先用一次性 RLark Job（钉在仓库节点，`imagePullPolicy: IfNotPresent`）把新镜像拉到那台节点并读回节点上有了，再 PUT Addon。
 - 列表和详情不返回仓库密码；管理员 `GET /api/v1/image-registries/{id}/password` 读，记审计。控制台可浏览仓库（`--registry-browse-allowed-hosts` 放行的地址）。
 
