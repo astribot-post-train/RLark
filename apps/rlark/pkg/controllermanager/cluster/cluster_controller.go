@@ -556,7 +556,7 @@ func (r *Reconciler) observe(ctx context.Context, cluster *rlarkv1alpha1.Cluster
 	if err := r.List(ctx, &nodes, client.InNamespace(cluster.Spec.AgentNamespace)); err != nil {
 		return "", sharedreconcile.HeartbeatObservation{}, nodeSummary{}, fmt.Errorf("list Nodes in agent namespace: %w", err)
 	}
-	summary := summarizeNodes(nodes.Items)
+	summary := summarizeNodes(notHeld(nodes.Items))
 
 	heartbeat, err := r.observeHeartbeat(ctx, cluster, now)
 	if err != nil {
