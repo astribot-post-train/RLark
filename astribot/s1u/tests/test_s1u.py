@@ -641,7 +641,7 @@ class TimeChain:
     """A robot's processes as clock.py reads them (/proc), its files and what main does to them, one pass at a time."""
 
     def __init__(self, tmp_path, monkeypatch):
-        self.proc, self.adjusted, self.published, self.killed, self.up, self.offset = tmp_path / "proc", [], [], [], 5000.0, 0.02
+        self.proc, self.adjusted, self.published, self.killed, self.offset = tmp_path / "proc", [], [], [], 0.02
         (tmp_path / "in-use").mkdir()
         self.host, self.monkeypatch = tmp_path, monkeypatch
         (tmp_path / "profile").write_text("S1U_KUBERNETES_CPUS=0\nS1U_VENDOR_DRIVER=astribot_driver\n")
@@ -653,7 +653,6 @@ class TimeChain:
             monkeypatch.setattr(clock, name, value)
         monkeypatch.setattr(clock, "hardware_clock", lambda commands: "/dev/ptp0")
         monkeypatch.setattr(clock, "measure", lambda source: self.offset)
-        monkeypatch.setattr(clock, "since_boot", lambda: self.up)
         monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: self.adjusted.append((device, ppm, step)))
         monkeypatch.setattr(clock, "publish", lambda node, label, report=None: self.published.append((label, report)))
         monkeypatch.setattr(clock.os, "sched_setaffinity", lambda *_: None)
@@ -747,12 +746,12 @@ def test_an_idle_robots_surplus_copies_end_and_the_newest_pair_stays(time_chain,
     # Measured again, and steered from 0.
     label, report = time_chain.step()
     assert label == "locked" and report["frequency_ppm"] == round(clock.Servo().frequency(0.02), 2) and not time_chain.killed
-    # Twice again: not within ten minutes of the repair, and no driver is to be stopped for it.
+    # Twice again: one repair a boot, and no driver is to be stopped for it.
     time_chain.vendor(400, 2000)
     label, report = time_chain.step()
     assert label == "contested" and report["surplus"] == 0 and not time_chain.killed
-    assert "contested again after a repair" in capsys.readouterr().out
-    time_chain.up += clock.REPAIR_SECONDS
+    assert "contested again after this boot's repair" in capsys.readouterr().out
+    os.remove(clock.REPAIRED)  # the next boot
     time_chain.step()
     assert time_chain.killed == [201, 200]
 

@@ -25,8 +25,8 @@ While more than one phc2sys sets the system clock (the vendor's start script has
 two), it saws by tens of ms and any measurement of it is an alias: the state is contested, nothing is measured or
 stepped, and the hardware clock runs at its own rate. Where a jump would be allowed (below: the robot idle, its driver
 stopped), the surplus copies get SIGTERM (repair): of the phc2sys that write the system clock from one NIC, and of
-that NIC's ptp4l, all but one each; nothing else of the vendor's is touched, and no more than once per
-REPAIR_SECONDS. Both that stay are of one run of the script: the one whose output the vendor's ptp_monitor holds open,
+that NIC's ptp4l, all but one each; nothing else of the vendor's is touched, and no more than once a
+boot (a vendor that starts two again would have its arms lowered again and again). Both that stay are of one run of the script: the one whose output the vendor's ptp_monitor holds open,
 else the newest. The next pass measures again.
 
 The state is on the Node: label rlark.io/clock-state (locked | slewing | contested | no_source | unreachable |
@@ -53,8 +53,8 @@ PERIOD_SECONDS, LONGEST_SECONDS = 16, 900
 LIMIT_PPM = 500.0
 LOCKED_SECONDS = 0.05  # the profile's promise: within 50 ms of the site
 STEP_SECONDS = 0.1
-REPAIR_SECONDS, ENDED_SECONDS = 600, 10  # between two repairs of one boot; a copy ends within this of its SIGTERM
-REPAIRED = "/host/clock-repair.json"  # the last repair, seconds since boot (the host's /run: gone with the boot)
+ENDED_SECONDS = 10  # a copy ends within this of its SIGTERM
+REPAIRED = "/host/clock-repair.json"  # this boot's repair (the host's /run: gone with the boot)
 PROC = "/proc"
 NTP_EPOCH = 2208988800  # seconds from 1900 to 1970
 CLAIM, IN_USE = "/host/claim", "/in-use"  # the Run that holds the robot; each component's mark of its use
@@ -187,14 +187,10 @@ def surplus(chain, held):
     return [copy for group, (kept,) in zip(doubled, read) for copy in group if copy is not kept]
 
 
-def since_boot():
-    return time.clock_gettime(time.CLOCK_BOOTTIME)
-
-
 def repair(ending):
     """SIGTERM to each copy of ``ending`` that is still the process it was, and what became of the chain."""
     with open(REPAIRED, "w") as target:
-        json.dump(dict(at=since_boot(), ended=ending), target)
+        json.dump(dict(at=time.time(), ended=ending), target)
     for copy in copies():
         print("Time chain before: %s%s" % ("ending " if copy in ending else "", copy), flush=True)
     for copy in ending:
@@ -283,14 +279,13 @@ def main():
         if device and len(writers(chain)) > 1:
             now, failures, servo = "contested", 0, Servo()
             adjust(device, ppm=0.0)
-            last = json.load(open(REPAIRED))["at"] if os.path.exists(REPAIRED) else None
-            again = 0 if last is None else max(0, last + REPAIR_SECONDS - since_boot())
-            ending = [] if again else surplus(chain, monitored())
+            repaired = os.path.exists(REPAIRED)
+            ending = [] if repaired else surplus(chain, monitored())
             if ending and idle(driver):
                 repair(ending)
                 ending = []
-            elif again and label != "contested":
-                print("Clock: contested again after a repair, the next not within %d s" % again, flush=True)
+            elif repaired and label != "contested":
+                print("Clock: contested again after this boot's repair: left to the vendor", flush=True)
             report = dict(contested=len(writers(chain)), surplus=len(ending), frequency_ppm=0.0, source=source,
                           device=device, at=time.time())
         elif not source:
