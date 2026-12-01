@@ -39,13 +39,14 @@ type networkCoverage struct {
 }
 
 type networkOverviewResponse struct {
-	Version    string               `json:"version"`
-	SnapshotID string               `json:"snapshotId"`
-	ServerTime time.Time            `json:"serverTime"`
-	Clusters   []networkClusterRef  `json:"clusters"`
-	Nodes      []networkNode        `json:"nodes"`
-	Paths      []networkPathSummary `json:"paths"`
-	Coverage   networkCoverage      `json:"coverage"`
+	Version           string               `json:"version"`
+	SnapshotID        string               `json:"snapshotId"`
+	ServerTime        time.Time            `json:"serverTime"`
+	Clusters          []networkClusterRef  `json:"clusters"`
+	Nodes             []networkNode        `json:"nodes"`
+	Paths             []networkPathSummary `json:"paths"`
+	Coverage          networkCoverage      `json:"coverage"`
+	TopologyTruncated bool                 `json:"topologyTruncated"`
 }
 
 func (g *Gateway) networkInventory(ctx context.Context, c *gin.Context) (networkInventory, error) {
@@ -140,10 +141,20 @@ func (g *Gateway) getNetworkOverview(c *gin.Context) {
 	paths := networkSummaries(rows, inventory, snapshot.CapturedAt)
 	sortNetworkPaths(paths, "state", false)
 	coverage := summarizeNetworkCoverage(paths, inventory, snapshot)
+	inventory.Paths = paths
+	snapshot.Inventory, err = json.Marshal(inventory)
+	if err == nil {
+		err = g.dbClient.SetNetworkSnapshotInventory(ctx, snapshot)
+	}
+	if err != nil {
+		networkUnavailable(c, err)
+		return
+	}
+	const maxTopologyEdges = 400
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, networkOverviewResponse{
 		Version: observability.BatchVersion, SnapshotID: snapshot.ID, ServerTime: snapshot.CapturedAt,
-		Clusters: inventory.Clusters, Nodes: inventory.Nodes, Paths: paths[:min(200, len(paths))], Coverage: coverage,
+		Clusters: inventory.Clusters, Nodes: inventory.Nodes, Paths: paths[:min(maxTopologyEdges, len(paths))], Coverage: coverage, TopologyTruncated: len(paths) > maxTopologyEdges,
 	})
 }
 
@@ -158,7 +169,7 @@ func summarizeNetworkCoverage(paths []networkPathSummary, inventory networkInven
 			coverage.RegisteredNodes++
 		}
 	}
-	var latestBusinessWindow time.Time
+	var sum int64
 	for _, path := range paths {
 		if path.ProbeConfigured {
 			coverage.ConfiguredProbes++
@@ -181,20 +192,11 @@ func summarizeNetworkCoverage(paths []networkPathSummary, inventory networkInven
 				if coverage.BusinessUpdatedAt == nil || updated.After(*coverage.BusinessUpdatedAt) {
 					coverage.BusinessUpdatedAt = &updated
 				}
-				if path.Business.WindowEnd.After(latestBusinessWindow) {
-					latestBusinessWindow = path.Business.WindowEnd
-				}
-			}
-		}
-	}
-	if !latestBusinessWindow.IsZero() {
-		interval := latestBusinessWindow.Truncate(networkTrendBucket)
-		var sum int64
-		for _, path := range paths {
-			if path.Business != nil && path.Business.State == "fresh" && path.Business.WindowEnd.Truncate(networkTrendBucket).Equal(interval) {
 				sum = min(9007199254740991, sum+path.Business.UpBPS+path.Business.DownBPS)
 			}
 		}
+	}
+	if coverage.FreshBusinessPaths > 0 {
 		coverage.BusinessRateBPS = &sum
 	}
 	return coverage
@@ -309,12 +311,10 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, err.Error())
 		return
 	}
-	rows, err := g.dbClient.ReadNetworkWindows(ctx, snapshot, nil, observability.Retention)
-	if err != nil {
-		networkUnavailable(c, err)
-		return
+	paths := slices.Clone(inventory.Paths)
+	if paths == nil {
+		paths = []networkPathSummary{}
 	}
-	paths := networkSummaries(rows, inventory, snapshot.CapturedAt)
 	paths = slices.DeleteFunc(paths, func(path networkPathSummary) bool {
 		return (query.Transport != "" && query.Transport != string(path.Transport)) ||
 			(query.State != "" && query.State != path.Health.ProbeState) ||
@@ -400,13 +400,13 @@ func (g *Gateway) getNetworkSamples(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rows, err := g.dbClient.ReadNetworkWindows(ctx, snapshot, &key, observability.Retention)
-	if err != nil {
-		networkUnavailable(c, err)
+	if !slices.ContainsFunc(inventory.Paths, func(path networkPathSummary) bool { return path.PathID == c.Param("id") }) {
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "network path is not in the snapshot")
 		return
 	}
-	if len(networkSummaries(rows, inventory, snapshot.CapturedAt)) == 0 {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "network path is not in the snapshot")
+	rows, err := g.dbClient.ReadNetworkWindows(ctx, snapshot, &key, history)
+	if err != nil {
+		networkUnavailable(c, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")

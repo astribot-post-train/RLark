@@ -18,12 +18,18 @@ func init() {
 			)`); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS network_windows_by_path_end ON network_windows (source_uid, destination_uid, transport, route_id, window_end)"); err != nil {
+				return err
+			}
 			_, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS network_snapshots_by_capture ON network_snapshots (captured_at)")
 			return err
 		})
 	}, func(ctx context.Context, database *bun.DB) error {
 		return database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS network_snapshots"); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "DROP INDEX IF EXISTS network_windows_by_path_end"); err != nil {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, "ALTER TABLE network_windows DROP COLUMN IF EXISTS write_xid")

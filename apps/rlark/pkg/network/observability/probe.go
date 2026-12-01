@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,9 +15,23 @@ import (
 const ProbePort = "18080"
 const ProbeTimeout = 3 * time.Second
 
+type ProbeOutcome string
+
+const (
+	ProbeSucceeded     ProbeOutcome = "success"
+	ProbeTimedOut      ProbeOutcome = "timeout"
+	ProbeRouteMismatch ProbeOutcome = "route_mismatch"
+	ProbeBusy          ProbeOutcome = "target_busy"
+	ProbeFailed        ProbeOutcome = "exchange_failed"
+)
+
+var ErrProbeBusy = errors.New("network probe target is busy")
+
 var probePrefix = [...]byte{'R', 'L', 'A', 'R', 'K', 1}
 
 const probeSize = len(probePrefix) + 16
+
+var probeBusyFrame = [probeSize]byte{'R', 'L', 'A', 'R', 'K', 0}
 
 // ExchangeProbe confirms a response from the workload via an already selected route.
 func ExchangeProbe(conn net.Conn) error {
@@ -30,6 +45,9 @@ func ExchangeProbe(conn net.Conn) error {
 	}
 	if _, err := io.ReadFull(conn, received[:]); err != nil {
 		return err
+	}
+	if received == probeBusyFrame {
+		return ErrProbeBusy
 	}
 	if sent != received {
 		return fmt.Errorf("unexpected network probe response")
@@ -55,6 +73,8 @@ func ServeProbeEcho(ctx context.Context, listener net.Listener) error {
 		select {
 		case active <- struct{}{}:
 		default:
+			_ = conn.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+			_, _ = conn.Write(probeBusyFrame[:])
 			_ = conn.Close()
 			continue
 		}

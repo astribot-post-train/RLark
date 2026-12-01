@@ -49,8 +49,9 @@ type BusinessWindow struct {
 }
 
 type ProbeWindow struct {
-	TimeoutCount    int     `json:"timeoutCount"`
-	RTTMicroseconds []int64 `json:"rttMicroseconds"`
+	Outcomes        []ProbeOutcome `json:"outcomes,omitempty"`
+	TimeoutCount    int            `json:"timeoutCount"`
+	RTTMicroseconds []int64        `json:"rttMicroseconds"`
 }
 
 type Window struct {
@@ -61,6 +62,7 @@ type Window struct {
 	RouteID              string          `json:"routeId"`
 	Start                time.Time       `json:"start"`
 	End                  time.Time       `json:"end"`
+	BusinessConfigured   bool            `json:"businessConfigured,omitempty"`
 	Business             *BusinessWindow `json:"business"`
 	ProbeConfigured      bool            `json:"probeConfigured,omitempty"`
 	Probe                *ProbeWindow    `json:"probe"`
@@ -151,7 +153,7 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 		w.End.Before(now.Add(-Retention)) || w.End.After(now.Add(5*time.Second)) {
 		return fmt.Errorf("invalid window bounds")
 	}
-	if w.Business == nil && w.Probe == nil {
+	if w.Business == nil && w.Probe == nil && !w.BusinessConfigured && !w.ProbeConfigured {
 		return fmt.Errorf("no observations")
 	}
 	if w.Business != nil && (w.Business.UpBytes < 0 || w.Business.DownBytes < 0) {
@@ -160,8 +162,25 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 	if w.Probe != nil {
 		p := w.Probe
 		if p.TimeoutCount < 0 || p.TimeoutCount > 128 || len(p.RTTMicroseconds) > 128-p.TimeoutCount ||
-			p.TimeoutCount+len(p.RTTMicroseconds) == 0 {
+			(p.TimeoutCount+len(p.RTTMicroseconds) == 0 && len(p.Outcomes) == 0) || len(p.Outcomes) > 128 {
 			return fmt.Errorf("invalid settled probe count")
+		}
+		if len(p.Outcomes) > 0 {
+			var success, timeouts int
+			for _, outcome := range p.Outcomes {
+				switch outcome {
+				case ProbeSucceeded:
+					success++
+				case ProbeTimedOut:
+					timeouts++
+				case ProbeRouteMismatch, ProbeBusy, ProbeFailed:
+				default:
+					return fmt.Errorf("invalid probe outcome")
+				}
+			}
+			if success != len(p.RTTMicroseconds) || timeouts != p.TimeoutCount {
+				return fmt.Errorf("probe outcomes do not match settled counts")
+			}
 		}
 		for _, rtt := range p.RTTMicroseconds {
 			if rtt < 0 || rtt > int64((30*time.Second)/time.Microsecond) {

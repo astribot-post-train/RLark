@@ -29,8 +29,9 @@ type networkNode struct {
 }
 
 type networkInventory struct {
-	Clusters []networkClusterRef `json:"clusters"`
-	Nodes    []networkNode       `json:"nodes"`
+	Clusters []networkClusterRef  `json:"clusters"`
+	Nodes    []networkNode        `json:"nodes"`
+	Paths    []networkPathSummary `json:"paths,omitempty"`
 }
 
 type networkPathHealth struct {
@@ -125,11 +126,11 @@ func networkBusiness(row db.NetworkWindow, now time.Time) *networkBusinessSample
 	}
 }
 
-func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration) (*networkProbeSample, string) {
+func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration) (*networkProbeSample, string, *string) {
 	var timeouts int
 	var rtts []int64
 	var last db.NetworkWindow
-	var finalOutcomes []bool
+	var outcomes []observability.ProbeOutcome
 	cutoff := now.Add(-history)
 	for _, row := range rows {
 		p := row.Window.Probe
@@ -139,12 +140,21 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 		last = row
 		timeouts += p.TimeoutCount
 		rtts = append(rtts, p.RTTMicroseconds...)
-		finalOutcomes = append(finalOutcomes, p.TimeoutCount > 0 && len(p.RTTMicroseconds) == 0)
+		if len(p.Outcomes) > 0 {
+			outcomes = append(outcomes, p.Outcomes...)
+		} else {
+			for range p.TimeoutCount {
+				outcomes = append(outcomes, observability.ProbeTimedOut)
+			}
+			for range p.RTTMicroseconds {
+				outcomes = append(outcomes, observability.ProbeSucceeded)
+			}
+		}
 	}
 	success := len(rtts)
 	settled := timeouts + success
-	if settled == 0 {
-		return nil, "queued"
+	if len(outcomes) == 0 {
+		return nil, "queued", nil
 	}
 	sourceState := networkWindowFreshness(now, last.WindowEnd)
 	result := &networkProbeSample{
@@ -158,19 +168,36 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 		result.P50, result.P95 = &p50, &p95
 	}
 	if sourceState == "stale" {
-		return result, "unknown"
+		return result, "unknown", nil
 	}
-	if n := len(finalOutcomes); n >= 3 && finalOutcomes[n-1] && finalOutcomes[n-2] && finalOutcomes[n-3] {
-		return result, "timeout"
+	latest := outcomes[len(outcomes)-1]
+	reason := string(latest)
+	switch latest {
+	case observability.ProbeRouteMismatch:
+		sample := &networkProbeSample{networkSampleWindow: result.networkSampleWindow}
+		sample.State = "unsupported"
+		return sample, "unsupported", &reason
+	case observability.ProbeBusy, observability.ProbeFailed:
+		sample := &networkProbeSample{networkSampleWindow: result.networkSampleWindow}
+		sample.State = "unavailable"
+		return sample, "unknown", &reason
+	}
+	if n := len(outcomes); n >= 3 && outcomes[n-1] == observability.ProbeTimedOut &&
+		outcomes[n-2] == observability.ProbeTimedOut && outcomes[n-3] == observability.ProbeTimedOut {
+		return result, "timeout", &reason
 	}
 	if settled < 5 {
-		return result, "insufficient_samples"
+		return result, "insufficient_samples", nil
 	}
-	recentFailure := len(finalOutcomes) >= 2 && (finalOutcomes[len(finalOutcomes)-1] || finalOutcomes[len(finalOutcomes)-2])
-	if recentFailure && float64(timeouts)/float64(settled) >= .2 || (result.P95 != nil && *result.P95 >= 150) {
-		return result, "degraded"
+	recentFailure := slices.Contains(outcomes[max(0, len(outcomes)-2):], observability.ProbeTimedOut)
+	if (recentFailure && float64(timeouts)/float64(settled) >= .2) || (result.P95 != nil && *result.P95 >= 150) {
+		degraded := "high_rtt"
+		if recentFailure && float64(timeouts)/float64(settled) >= .2 {
+			degraded = "timeout_rate"
+		}
+		return result, "degraded", &degraded
 	}
-	return result, "healthy"
+	return result, "healthy", nil
 }
 
 func networkSummaries(rows []db.NetworkWindow, inventory networkInventory, now time.Time) []networkPathSummary {
@@ -198,12 +225,15 @@ func networkSummaries(rows []db.NetworkWindow, inventory networkInventory, now t
 			Health:          networkPathHealth{SourceOnline: from.Online, DestinationOnline: to.Online, ProbeState: "unconfigured"},
 		}
 		if path.ProbeConfigured {
-			path.Probe, path.Health.ProbeState = networkProbe(windows, now, networkProbeWindow)
+			path.Probe, path.Health.ProbeState, path.Health.Reason = networkProbe(windows, now, networkProbeWindow)
 		}
-		for i := len(windows) - 1; i >= 0; i-- {
-			if sample := networkBusiness(windows[i], now); sample != nil {
-				path.Business, path.BusinessExpected = sample, true
-				break
+		path.BusinessExpected = last.Window.BusinessConfigured || last.Window.Business != nil
+		if path.BusinessExpected {
+			for i := len(windows) - 1; i >= 0; i-- {
+				if sample := networkBusiness(windows[i], now); sample != nil {
+					path.Business = sample
+					break
+				}
 			}
 		}
 		paths = append(paths, path)
@@ -237,7 +267,7 @@ func networkTrend(rows []db.NetworkWindow, now time.Time, history time.Duration)
 			}
 		}
 		if slices.ContainsFunc(bucket, func(row db.NetworkWindow) bool { return row.Window.Probe != nil }) {
-			point.Probe, _ = networkProbe(rows, bucketEnd, networkProbeWindow)
+			point.Probe, _, _ = networkProbe(bucket, bucketEnd, networkTrendBucket)
 		}
 		points[i] = point
 	}

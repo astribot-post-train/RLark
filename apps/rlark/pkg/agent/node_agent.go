@@ -19,6 +19,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/nodeevents"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/network/nodeserver"
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 )
 
 // node agent
@@ -201,7 +202,7 @@ func (n *nodeAgent) Build(ctx context.Context) error {
 				nodeserver.ObserveBusiness(telemetry.collector.Observer)
 				for route, target := range telemetry.probes {
 					eg.Go(func() error {
-						telemetry.collector.RunProbe(nodeCtx, route, func(probeCtx context.Context) (time.Duration, bool) {
+						telemetry.collector.RunProbe(nodeCtx, route, func(probeCtx context.Context) (time.Duration, observability.ProbeOutcome) {
 							return networkAdapter.ProbeNetwork(probeCtx, target.Domain, target.Pod, route)
 						})
 						return nil

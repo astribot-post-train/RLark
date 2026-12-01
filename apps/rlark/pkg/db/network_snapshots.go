@@ -33,6 +33,12 @@ func (d *DB) ReadNetworkSnapshot(ctx context.Context, id string, now time.Time) 
 	return snapshot, err
 }
 
+// SetNetworkSnapshotInventory materializes the exact summary for later pages.
+func (d *DB) SetNetworkSnapshotInventory(ctx context.Context, snapshot NetworkSnapshot) error {
+	_, err := d.NewUpdate().Model(&snapshot).Column("inventory").WherePK().Exec(ctx)
+	return err
+}
+
 type NetworkPathKey struct {
 	SourceUID      string
 	DestinationUID string

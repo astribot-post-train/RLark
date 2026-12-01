@@ -29,10 +29,11 @@ func SSHRouteID(address string) string {
 }
 
 type businessPath struct {
-	destination     NodeRef
-	bytes           BusinessWindow
-	probeConfigured bool
-	probe           ProbeWindow
+	destination        NodeRef
+	bytes              BusinessWindow
+	probeConfigured    bool
+	probe              ProbeWindow
+	businessConfigured bool
 }
 
 // BusinessCollector closes bounded windows for configured logical paths.
@@ -49,7 +50,7 @@ type BusinessCollector struct {
 func NewBusinessCollector(source NodeRef, routes map[Route]NodeRef, start time.Time) *BusinessCollector {
 	paths := make(map[Route]*businessPath, len(routes))
 	for route, destination := range routes {
-		paths[route] = &businessPath{destination: destination}
+		paths[route] = &businessPath{destination: destination, businessConfigured: true}
 	}
 	return &BusinessCollector{source: source, epoch: uuid.NewString(), start: start, paths: paths}
 }
@@ -57,7 +58,7 @@ func NewBusinessCollector(source NodeRef, routes map[Route]NodeRef, start time.T
 // Observer returns a write callback for a configured route.
 func (c *BusinessCollector) Observer(route Route) func(bool, int) {
 	path, ok := c.paths[route]
-	if !ok {
+	if !ok || !path.businessConfigured {
 		return nil
 	}
 	return func(up bool, bytes int) {
@@ -71,9 +72,9 @@ func (c *BusinessCollector) Observer(route Route) func(bool, int) {
 	}
 }
 
-// RunProbe schedules an explicitly configured path. Resolution failures do not
-// generate a settled observation; a dial with no valid reply records a miss.
-func (c *BusinessCollector) RunProbe(ctx context.Context, route Route, probe func(context.Context) (time.Duration, bool)) {
+// RunProbe schedules an explicitly configured path. Only deadlines and valid
+// replies contribute to settled counts.
+func (c *BusinessCollector) RunProbe(ctx context.Context, route Route, probe func(context.Context) (time.Duration, ProbeOutcome)) {
 	path := c.paths[route]
 	timer := time.NewTimer(2*time.Second + rand.N(2*time.Second))
 	defer timer.Stop()
@@ -83,12 +84,14 @@ func (c *BusinessCollector) RunProbe(ctx context.Context, route Route, probe fun
 			return
 		case <-timer.C:
 			start := time.Now()
-			rtt, attempted := probe(ctx)
-			if attempted && ctx.Err() == nil {
+			rtt, outcome := probe(ctx)
+			if ctx.Err() == nil {
 				c.mu.Lock()
-				if rtt > 0 {
+				path.probe.Outcomes = append(path.probe.Outcomes, outcome)
+				switch outcome {
+				case ProbeSucceeded:
 					path.probe.RTTMicroseconds = append(path.probe.RTTMicroseconds, rtt.Microseconds())
-				} else {
+				case ProbeTimedOut:
 					path.probe.TimeoutCount++
 				}
 				c.mu.Unlock()
@@ -102,6 +105,26 @@ func (c *BusinessCollector) ConfigureProbe(route Route) {
 	c.paths[route].probeConfigured = true
 }
 
+// ConfigureProbeOnly disables passive collection for a diagnostic-only route.
+func (c *BusinessCollector) ConfigureProbeOnly(route Route) {
+	c.paths[route].businessConfigured = false
+}
+
+func (c *BusinessCollector) announceRoutes(now time.Time) Batch {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sequence++
+	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
+	for route, path := range c.paths {
+		batch.Windows = append(batch.Windows, Window{
+			Sequence: c.sequence, Destination: path.destination, DestinationNamespace: route.Namespace,
+			RouteID: route.ID, Transport: route.Transport, Start: now.Add(-time.Microsecond), End: now,
+			BusinessConfigured: path.businessConfigured, ProbeConfigured: path.probeConfigured,
+		})
+	}
+	return batch
+}
+
 func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -109,15 +132,19 @@ func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
 	for route, path := range c.paths {
 		if duration := now.Sub(c.start); duration > 0 && duration <= time.Minute {
-			observed := path.bytes
+			var observed *BusinessWindow
+			if path.businessConfigured {
+				sample := path.bytes
+				observed = &sample
+			}
 			var probe *ProbeWindow
-			if path.probe.TimeoutCount > 0 || len(path.probe.RTTMicroseconds) > 0 {
+			if len(path.probe.Outcomes) > 0 {
 				settled := path.probe
 				probe = &settled
 			}
 			batch.Windows = append(batch.Windows, Window{
 				Sequence: c.sequence, Destination: path.destination, DestinationNamespace: route.Namespace, RouteID: route.ID,
-				Transport: route.Transport, Start: c.start.UTC(), End: now.UTC(), Business: &observed,
+				Transport: route.Transport, Start: c.start.UTC(), End: now.UTC(), BusinessConfigured: path.businessConfigured, Business: observed,
 				ProbeConfigured: path.probeConfigured, Probe: probe,
 			})
 		}
@@ -137,6 +164,9 @@ func (c *BusinessCollector) Run(ctx context.Context, send func(context.Context, 
 	retry := time.NewTicker(2 * time.Second)
 	defer retry.Stop()
 	pending := make([]Batch, 0, maxPending)
+	if announcement := c.announceRoutes(time.Now().UTC()); len(announcement.Windows) > 0 {
+		pending = append(pending, announcement)
+	}
 	var retryAt time.Time
 	backoff := 2 * time.Second
 	for {

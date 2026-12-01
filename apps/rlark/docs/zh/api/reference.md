@@ -169,3 +169,5 @@ StorageClass 接口管理控制面声明。Replication 和 Delivery 控制器会
 ## 网络观测预览
 
 管理员可使用 `GET /api/v1/network/overview`、`GET /api/v1/network/paths` 和 `GET /api/v1/network/paths/{id}/samples`，均需管理员 JWT。概览接受 `cluster` 与 `node`（集群名称与 Node UID），返回有效期 30 秒的快照 ID。路径分页沿用同一 ID、筛选范围及游标。趋势查询沿用该 ID，可选 300 或 900 秒。HTTP 409 时重新获取概览。功能关闭时返回 HTTP 404。
+
+概览标明拓扑是否截断到 400 条边，路径列表仍可读取完整快照。业务汇总使用各路径最近的新鲜窗口，趋势按一分钟分桶。

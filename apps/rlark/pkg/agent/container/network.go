@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -286,31 +287,41 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 	return nil, fmt.Errorf("container network dialer for domain %s not implemented", domainID)
 }
 
-// ProbeNetwork uses the same source NodeServer dial as business traffic after
-// verifying that the fixed diagnostic workload still belongs to the selected route.
-func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) (time.Duration, bool) {
+// ProbeNetwork starts at the source Agent and shares the business dial and
+// destination proxy. It verifies the fixed workload still belongs to the route.
+func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) (time.Duration, observability.ProbeOutcome) {
 	domain, target, err := a.resolveNetworkTarget(domainID, pod)
 	if err != nil || target.Node != route.Node || target.GlobalNamespace != route.Namespace ||
 		net.ParseIP(target.IP) == nil || net.ParseIP(target.LocalIP) == nil {
-		return 0, false
+		return 0, observability.ProbeRouteMismatch
 	}
 	transport := observability.SSHRelay
 	if target.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
 		transport = observability.DirectTCP
 	}
 	if transport != route.Transport {
-		return 0, false
+		return 0, observability.ProbeRouteMismatch
 	}
 	dial, err := a.containerDial(ctx, domain, target, domainID)
 	if err != nil {
-		return 0, false
+		return 0, observability.ProbeRouteMismatch
 	}
 	ctx, cancel := context.WithTimeout(ctx, observability.ProbeTimeout)
 	defer cancel()
 	start := time.Now()
+	failed := func(err error) (time.Duration, observability.ProbeOutcome) {
+		if errors.Is(err, observability.ErrProbeBusy) {
+			return 0, observability.ProbeBusy
+		}
+		var networkError net.Error
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || (errors.As(err, &networkError) && networkError.Timeout()) {
+			return 0, observability.ProbeTimedOut
+		}
+		return 0, observability.ProbeFailed
+	}
 	conn, err := dial(ctx)
 	if err != nil {
-		return 0, true
+		return failed(err)
 	}
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -318,12 +329,12 @@ func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, po
 	targetURL := url.URL{Scheme: "tcp", Host: net.JoinHostPort(target.IP, observability.ProbePort)}
 	header := targetURL.String() + "\n"
 	if n, err := conn.Write([]byte(header)); err != nil || n != len(header) {
-		return 0, true
+		return failed(err)
 	}
 	if err := observability.ExchangeProbe(conn); err != nil {
-		return 0, true
+		return failed(err)
 	}
-	return time.Since(start), true
+	return time.Since(start), observability.ProbeSucceeded
 }
 
 // GetContainerNetworkDomainHosts returns the domain hosts for the given container network credentials.

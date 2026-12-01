@@ -27,6 +27,7 @@ type telemetryDestination struct {
 	Node      observability.NodeRef   `json:"node"`
 	Transport observability.Transport `json:"transport"`
 	Probe     *telemetryProbe         `json:"probe,omitempty"`
+	ProbeOnly bool                    `json:"probeOnly,omitempty"`
 }
 
 type telemetryProbe struct {
@@ -58,6 +59,7 @@ func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 	routes := make(map[observability.Route]observability.NodeRef, len(options.Destinations))
 	destinations := make(map[observability.NodeRef]struct{})
 	probes := make(map[observability.Route]telemetryProbe)
+	probeOnly := make([]observability.Route, 0)
 	for _, target := range options.Destinations {
 		if !target.Node.Valid() || target.Node == options.Source || len(validation.IsDNS1123Label(target.Namespace)) != 0 {
 			return nil, fmt.Errorf("invalid telemetry destination")
@@ -80,6 +82,12 @@ func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 		}
 		if _, exists := routes[route]; exists {
 			return nil, fmt.Errorf("duplicate telemetry destination route")
+		}
+		if target.ProbeOnly {
+			if target.Probe == nil {
+				return nil, fmt.Errorf("probe-only telemetry requires a diagnostic workload")
+			}
+			probeOnly = append(probeOnly, route)
 		}
 		routes[route] = target.Node
 		if target.Probe != nil {
@@ -141,6 +149,9 @@ func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 	collector := observability.NewBusinessCollector(options.Source, routes, time.Now())
 	for route := range probes {
 		collector.ConfigureProbe(route)
+	}
+	for _, route := range probeOnly {
+		collector.ConfigureProbeOnly(route)
 	}
 	return &networkTelemetry{collector: collector, send: send, probes: probes}, nil
 }

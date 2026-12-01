@@ -296,7 +296,7 @@ Agent 为已配置路径上报约 10 秒的 TCP 业务字节窗口，完整的�
 
 `agentNamespace` 使用目的 Cluster 的 `spec.agentNamespace`。Server 在接收窗口前核对该映射，Agent 通过组件计数器记录未匹配到配置的转发。
 
-目的端可加 `"probe": {"domain": "diagnostics", "pod": "network-echo"}`，启用从 NodeServer 发出的 TCP 探测。在该工作负载中开启 RLark 网络并运行 `rlark-tools network-probe-echo`。端口固定为 18080。每个 Agent 最多配置四条探测路径，周期约 10 秒。RTT 从源 NodeServer 发起拨号开始，覆盖所选业务路由和目标工作负载回包。
+目的端可加 `"probe": {"domain": "diagnostics", "pod": "network-echo"}`，启用从源 Agent 发出的 TCP 探测。若仅需诊断，在该目的端设置 `"probeOnly": true`。在该工作负载中开启 RLark 网络并运行 `rlark-tools network-probe-echo`。端口固定为 18080。每个 Agent 最多配置四条探测路径，周期约 10 秒。RTT 从源 Agent 发起拨号开始，覆盖所选业务路由和目标工作负载回包。
 
 ## rlark-network-sidecar
 
