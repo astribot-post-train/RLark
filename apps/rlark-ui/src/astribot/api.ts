@@ -584,17 +584,19 @@ export const displayNameApi = {
 };
 
 // Read-only browsing of a configured image registry through the Gateway: its password, repositories and tags; pages continue from `next` as `last`.
+// A repository's name is written with its slashes: the sign-in service refuses an address with %2F anywhere in it.
+const registryQuery = (values: Record<string, string>) => withQuery("", values).replaceAll("%2F", "/");
 export const registryBrowseApi = {
   password(id: string, signal?: AbortSignal) {
     return requestJson<{ password: string }>(`/api/v1/image-registries/${encodeURIComponent(id)}/password`, { signal });
   },
   repositories(id: string, last = "", signal?: AbortSignal) {
-    return requestJson<{ items: string[]; next: string }>(withQuery(`/api/v1/image-registries/${encodeURIComponent(id)}/repositories`, { last }), { signal });
+    return requestJson<{ items: string[]; next: string }>(`/api/v1/image-registries/${encodeURIComponent(id)}/repositories${registryQuery({ last })}`, { signal });
   },
   tags(id: string, repository: string, last = "", signal?: AbortSignal) {
-    return requestJson<{ items: string[]; next: string }>(withQuery(`/api/v1/image-registries/${encodeURIComponent(id)}/tags`, { repository, last }), { signal });
+    return requestJson<{ items: string[]; next: string }>(`/api/v1/image-registries/${encodeURIComponent(id)}/tags${registryQuery({ repository, last })}`, { signal });
   },
   tagDetails(id: string, repository: string, last = "", signal?: AbortSignal) {
-    return requestJson<RegistryTagDetailPage>(withQuery(`/api/v1/image-registries/${encodeURIComponent(id)}/tag-details`, { repository, last }), { signal });
+    return requestJson<RegistryTagDetailPage>(`/api/v1/image-registries/${encodeURIComponent(id)}/tag-details${registryQuery({ repository, last })}`, { signal });
   },
 };

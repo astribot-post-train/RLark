@@ -143,11 +143,11 @@ test("registry browse API encodes parameters and forwards cancellation", async (
   await registryBrowseApi.password("id/a", controller.signal);
   assert.equal(
     calls[1].input,
-    "/api/v1/image-registries/id%2Fa/repositories?last=a%2Fb",
+    "/api/v1/image-registries/id%2Fa/repositories?last=a/b",
   );
   assert.equal(
     calls[2].input,
-    "/api/v1/image-registries/id%2Fa/tags?repository=a%2Fb&last=v1",
+    "/api/v1/image-registries/id%2Fa/tags?repository=a/b&last=v1",
   );
   assert.equal(calls[0].input, "/api/v1/image-registries");
   assert.equal(calls[3].input, "/api/v1/image-registries/id%2Fa/password");

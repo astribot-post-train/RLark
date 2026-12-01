@@ -1055,7 +1055,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               setWallKeys((current) => new Set([...current, ...chosenItems.map(selectionKey)]));
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
-            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={false} />
+            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} />
           </>}
         </div>
         {view === "table" && groups.size > 0 && <div className="stations-table-clusters" role="group" aria-label={zh ? "折叠集群" : "Collapse clusters"}>

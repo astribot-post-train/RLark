@@ -197,14 +197,14 @@ export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh:
       <House size={14} />{confirming ? (zh ? "请求中…" : "Requesting…") : moving ? (zh ? "移动中…松开即停" : "Moving… let go") : releasing ? (zh ? "停止中…" : "Stopping…") : label}
     </button>
     {!ready && robots.length > 0 && <small className="robot-pose-hint">{blockedHint}</small>}
-    {hint && <small className="robot-pose-hint" role="status">{hint}</small>}
+    {hint && <small className="robot-pose-hint" role="status" title={hint}>{hint}</small>}
     {message && <small role="alert" className="robot-controls-error">{message}</small>}
   </>;
 }
 
 // The robot buttons of a page: power on and start the driver, stop the driver and power off, and hold-to-move to
 // the home pose, for the chosen robots of those shown. single is a page of one robot: no count of chosen ones;
-// showCount is off where the page counts them itself.
+// showCount is off where the page's own count says the same.
 export function RobotControls({ robots, chosen, power, zh, single = false, showMessage = true, showCount = true }: {
   robots: ControlledRobot[];
   chosen: ControlledRobot[];
