@@ -197,6 +197,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-01 14:0x：厂商页面改从控制台开（5141 端口）。控制台 `rlark-ui@sha256:0200a801444cfb49a43b1d15d4f162b478250376f55fb9c6a8150285c41a9399`（叠在 d35bdacf 上，含 ba30720）、`astribot-iam` `rlark@sha256:cc3c0c97a0a33cfd8c5997c7d924b2e84fc9b11eb1cfe1355e35fed8188f34bf`（叠在 ab890b7a 上，operator 可开厂商页面），compose 的 rlark-ui 加 `5141:5141`。原文件 `control-plane.env.bak-vendor-page-d35bdacf`、`rlark.compose.yaml.bak-vendor-page`。下一个换控制台的要带上 `rlark-ui.nginx.conf` 的这一段，否则厂商页面入口会没有。
 - 2026-12-01 14:4x：只换控制台，`localhost:5555/rlark-ui@sha256:3e0d49794b9158325227fc2b29f01dff0b7c4f34795810d6cfdb5b95aefcd434`（机器人卡片的状态和控制排成一行；dist 叠在 38ad0eba 上，nginx 配置不变；原环境文件 `control-plane.env.bak-ui-38ad0eba`）。
 - 2026-12-01 14:5x：只换控制台，`localhost:5555/rlark-ui@sha256:3bb7b717fea1100521e1b69481f6fb7466e5a4829bfb52f93bca7f80f18bf869`（场站节点的统计、筛选、选择和分页排成两行；dist 叠在 6fe9e72a 上，nginx 配置不变；原环境文件 `control-plane.env.bak-ui-6fe9e72a`）。
+- 2026-12-01 15:0x：厂商页面的相机。Gateway `localhost:5555/rlark@sha256:77bf215073ddd8cf706e0c4f82f774b1aa7805120574a3ee66a183c5dfa7118d`（8700224 的 gateway 叠在 4cfd627f 上），控制台 `localhost:5555/rlark-ui@sha256:6fe9e72a7457e079dd71ca4377f6db89c483b455156ef589e8a10909badb0f0e`（只换 nginx 配置，叠在 3e0d4979 上）。原环境文件 `control-plane.env.bak-vendor-camera`。
 
 ## 回退
 
