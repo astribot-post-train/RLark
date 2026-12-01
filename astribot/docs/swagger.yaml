@@ -1993,7 +1993,7 @@ components:
         Annotations: rlark.io/power ({desired, used_by_a_run, state, waiting, recovered, errors, restart}),
         rlark.io/power.restart (the last restart asked for, POST nodes/{name}/robot-restart), rlark.io/robot-claim-set,
         rlark.io/station-mark-set, rlark.io/cameras, rlark.io/self-check, rlark.io/clock-report ({offset_ms: the robot
-        ahead of the source, frequency_ppm, source, device, at}; while contested, contested: how many phc2sys, in place of offset_ms). On every node kind, rlark.io/link: the node's own
+        ahead of the source, frequency_ppm, source, device, at}; while contested, contested: how many phc2sys, and surplus: how many copies of the vendor's time chain a repair would end now, in place of offset_ms). On every node kind, rlark.io/link: the node's own
         record of its tunnel (see link of GET /api/v1/site-nodes/{name}), which Station API alone writes. status.addresses: the address of type InternalIP is the one the node reaches its cluster at,
         for a robot its WireGuard tunnel address (10.254.240.x), at which its device layer and vendor page answer.
     SiteNetworkLists:

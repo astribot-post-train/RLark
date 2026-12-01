@@ -1,7 +1,7 @@
 """The robot's clock held to the site's time (user 11-13): a container of the node tuner's Pod (Addon
 s1u-robot), on every S1U robot x86.
 
-The vendor has its own time chain, started by its boot scripts and left exactly as it is: ptp4l makes the x86 the PTP
+The vendor has its own time chain, started by its boot scripts and left as it is (but for copies of it, below): ptp4l makes the x86 the PTP
 master of the robot's internal network, phc2sys makes the x86's system clock follow that NIC's hardware clock, and
 the Orin follows over PTP. The chain's root is the NIC's oscillator, which nothing ties to real time: measured 11-12,
 s1u_01 was 1.0 s and s1u_02 0.3 s behind the site. (chrony on the x86 would be a second servo on the system clock
@@ -23,11 +23,16 @@ nothing.
 
 While more than one phc2sys sets the system clock (the vendor's start script has no lock, so two starts of it leave
 two), it saws by tens of ms and any measurement of it is an alias: the state is contested, nothing is measured or
-stepped, and the hardware clock runs at its own rate. The vendor's processes are left as they are.
+stepped, and the hardware clock runs at its own rate. Where a jump would be allowed (below: the robot idle, its driver
+stopped), the surplus copies get SIGTERM (repair): of the phc2sys that write the system clock from one NIC, and of
+that NIC's ptp4l, all but one each; nothing else of the vendor's is touched, and no more than once per
+REPAIR_SECONDS. Both that stay are of one run of the script: the one whose output the vendor's ptp_monitor holds open,
+else the newest. The next pass measures again.
 
 The state is on the Node: label rlark.io/clock-state (locked | slewing | contested | no_source | unreachable |
 no_hardware_clock) and annotation rlark.io/clock-report (offset_ms, frequency_ppm, source, device, at; contested has
-contested, how many phc2sys there are, in place of offset_ms), and in
+contested, how many phc2sys there are, and surplus, how many copies a repair would end now, in place of offset_ms),
+and in
 /run/rlark/s1u/clock.json on the host, which node_profile.sh status notes.
 
 Standard library only (/usr/bin/python3); privileged for the hardware clock's device, in the host's PID namespace."""
@@ -48,6 +53,9 @@ PERIOD_SECONDS, LONGEST_SECONDS = 16, 900
 LIMIT_PPM = 500.0
 LOCKED_SECONDS = 0.05  # the profile's promise: within 50 ms of the site
 STEP_SECONDS = 0.1
+REPAIR_SECONDS, ENDED_SECONDS = 600, 10  # between two repairs of one boot; a copy ends within this of its SIGTERM
+REPAIRED = "/host/clock-repair.json"  # the last repair, seconds since boot (the host's /run: gone with the boot)
+PROC = "/proc"
 NTP_EPOCH = 2208988800  # seconds from 1900 to 1970
 CLAIM, IN_USE = "/host/claim", "/in-use"  # the Run that holds the robot; each component's mark of its use
 ADJ_FREQUENCY, ADJ_SETOFFSET, ADJ_NANO = 0x0002, 0x0100, 0x2000
@@ -103,12 +111,105 @@ class Servo:
 
 
 def processes():
-    """Each process of the host as its argument list (this Pod is in the host's PID namespace)."""
-    for path in glob.glob("/proc/[0-9]*/cmdline"):
+    """Each process of the host as (pid, argument list): this Pod is in the host's PID namespace."""
+    for path in glob.glob(PROC + "/[0-9]*/cmdline"):
         try:
-            yield open(path).read().split("\0")[:-1]
+            yield int(path.split("/")[-2]), open(path).read().split("\0")[:-1]
         except OSError:  # it ended meanwhile
             pass
+
+
+def idle(driver):
+    """Whether the clock may be jumped or repaired now: the vendor's driver does not run, no Run holds the robot and no
+    component uses it (a robot its vendor holds is in use, by the mark "vendor")."""
+    return (not any(command and os.path.basename(command[0]) == driver for _, command in processes())
+            and not os.path.exists(CLAIM) and not os.listdir(IN_USE))
+
+
+def copy_of(pid):
+    """What a process is: its arguments, start (clock ticks since boot), parent and standard output. OSError once it
+    has ended."""
+    stat = open("%s/%d/stat" % (PROC, pid)).read().rsplit(")", 1)[1].split()
+    return dict(pid=pid, command=open("%s/%d/cmdline" % (PROC, pid)).read().split("\0")[:-1], start=int(stat[19]),
+                parent=int(stat[1]), stdout=os.readlink("%s/%d/fd/1" % (PROC, pid)))
+
+
+def option(command, name):
+    return [value for key, value in zip(command, command[1:]) if key == name]
+
+
+def copies():
+    """The vendor's time chain on this host: every phc2sys that writes the system clock and every ptp4l, as copy_of
+    reads them. argv[0] tells them from the sudo that started each, whose arguments are the same."""
+    found = []
+    for pid, command in processes():
+        name = os.path.basename(command[0]) if command else ""
+        if name == "ptp4l" or name == "phc2sys" and option(command, "-c") == ["CLOCK_REALTIME"]:
+            try:
+                found.append(copy_of(pid))
+            except OSError:  # it ended meanwhile
+                pass
+    return found
+
+
+def writers(chain):
+    return [copy for copy in chain if os.path.basename(copy["command"][0]) == "phc2sys"]
+
+
+def monitored():
+    """The pipes and files the vendor's ptp_monitor, which judges the chain by its output, holds open."""
+    held = set()
+    for pid, command in processes():
+        if command and os.path.basename(command[0]).startswith("python") and any(
+                os.path.basename(argument) == "ptp_monitor.py" for argument in command):
+            for path in glob.glob("%s/%d/fd/*" % (PROC, pid)):
+                try:
+                    held.add(os.readlink(path))
+                except OSError:  # closed meanwhile
+                    pass
+    return {target for target in held if target.startswith(("pipe:", "/")) and not target.startswith("/dev/")}
+
+
+def surplus(chain, held):
+    """The copies of ``chain`` to end: of the phc2sys that follow one NIC's clock, where there are several, and of that
+    NIC's ptp4l, all but one each. The one that stays writes to what is in ``held`` (monitored), if that is so of exactly
+    one of each, so that the two belong together; else the newest of each."""
+    doubled = []
+    for interface in {tuple(option(copy["command"], "-s")) for copy in writers(chain)}:
+        following = [copy for copy in writers(chain) if tuple(option(copy["command"], "-s")) == interface]
+        serving = [copy for copy in chain if os.path.basename(copy["command"][0]) == "ptp4l"
+                   and tuple(option(copy["command"], "-i")) == interface]
+        if len(following) > 1:
+            doubled += [group for group in (following, serving) if len(group) > 1]
+    read = [[copy for copy in group if copy["stdout"] in held] for group in doubled]
+    if not all(len(group) == 1 for group in read):
+        read = [[max(group, key=lambda copy: copy["start"])] for group in doubled]
+    return [copy for group, (kept,) in zip(doubled, read) for copy in group if copy is not kept]
+
+
+def since_boot():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def repair(ending):
+    """SIGTERM to each copy of ``ending`` that is still the process it was, and what became of the chain."""
+    with open(REPAIRED, "w") as target:
+        json.dump(dict(at=since_boot(), ended=ending), target)
+    for copy in copies():
+        print("Time chain before: %s%s" % ("ending " if copy in ending else "", copy), flush=True)
+    for copy in ending:
+        try:
+            if copy_of(copy["pid"]) == copy:
+                os.kill(copy["pid"], signal.SIGTERM)
+                continue
+        except OSError:  # it ended by itself
+            pass
+        print("Pid %d is not that process any more: not signalled" % copy["pid"], flush=True)
+    until = time.monotonic() + ENDED_SECONDS
+    while any(copy in ending for copy in copies()) and time.monotonic() < until:
+        time.sleep(0.5)
+    for copy in copies():
+        print("Time chain after: %s%s" % ("still there " if copy in ending else "", copy), flush=True)
 
 
 def hardware_clock(commands):
@@ -177,15 +278,21 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: (untrim(), os._exit(0)))
     while True:
         report, wait = None, PERIOD_SECONDS
-        commands = list(processes())
-        device = hardware_clock(commands)
-        # argv[0]: the sudo that started a phc2sys carries its arguments too.
-        writers = sum(1 for command in commands if command and os.path.basename(command[0]) == "phc2sys"
-                      and ("-c", "CLOCK_REALTIME") in zip(command, command[1:]))
-        if device and writers > 1:
+        chain = copies()
+        device = hardware_clock([command for _, command in processes()])
+        if device and len(writers(chain)) > 1:
             now, failures, servo = "contested", 0, Servo()
             adjust(device, ppm=0.0)
-            report = dict(contested=writers, frequency_ppm=0.0, source=source, device=device, at=time.time())
+            last = json.load(open(REPAIRED))["at"] if os.path.exists(REPAIRED) else None
+            again = 0 if last is None else max(0, last + REPAIR_SECONDS - since_boot())
+            ending = [] if again else surplus(chain, monitored())
+            if ending and idle(driver):
+                repair(ending)
+                ending = []
+            elif again and label != "contested":
+                print("Clock: contested again after a repair, the next not within %d s" % again, flush=True)
+            report = dict(contested=len(writers(chain)), surplus=len(ending), frequency_ppm=0.0, source=source,
+                          device=device, at=time.time())
         elif not source:
             now = "no_source"
         elif device is None:
@@ -198,8 +305,7 @@ def main():
                 wait = min(PERIOD_SECONDS * 2 ** failures, LONGEST_SECONDS)
             else:
                 failures = 0
-                runs = any(command and os.path.basename(command[0]) == driver for command in commands)
-                if abs(offset) > STEP_SECONDS and not runs and not os.path.exists(CLAIM) and not os.listdir(IN_USE):
+                if abs(offset) > STEP_SECONDS and idle(driver):
                     adjust(device, step=-offset)
                     servo = Servo()
                     print("Stepped %s by %+.3f s (the robot is idle, its driver stopped)" % (device, -offset), flush=True)

@@ -637,39 +637,166 @@ def test_the_clock_servo_closes_a_second_within_its_rate_limit_and_only_while_th
     assert clock.hardware_clock([["bash"], ["sudo", "-S", "phc2sys", "-s", "nonexistent0", "-c", "CLOCK_REALTIME"]]) is None
 
 
-@pytest.mark.parametrize("phc2sys, state", [(1, "locked"), (2, "contested")])
-def test_a_clock_two_phc2sys_set_is_contested_not_locked(tmp_path, monkeypatch, phc2sys, state):
-    """The vendor's start script, run twice, leaves two phc2sys on one system clock: it saws, and its offset is an alias."""
-    (tmp_path / "profile").write_text("S1U_KUBERNETES_CPUS=0\nS1U_VENDOR_DRIVER=astribot_driver\n")
-    for name, value in dict(S1U_NODE_PROFILE=str(tmp_path / "profile"), S1U_SITE_TIME_SOURCE="10.254.240.1",
-                            NODE_NAME="s1u-01-x86", S1U_NODE_WANTED="installed").items():
-        monkeypatch.setenv(name, value)
-    writer = ["/usr/sbin/phc2sys", "-s", "enp2s0", "-c", "CLOCK_REALTIME", "-O", "0"]
-    # A sudo wrapper, and a phc2sys the other way round, do not set the system clock.
-    others = [["sudo", "-S", *writer], ["phc2sys", "-s", "CLOCK_REALTIME", "-c", "enp2s0"], [""], []]
-    adjusted, published = [], []
-    monkeypatch.setattr(clock, "processes", lambda: [writer] * phc2sys + others)
-    monkeypatch.setattr(clock, "hardware_clock", lambda commands: "/dev/ptp0")
-    monkeypatch.setattr(clock, "measure", lambda source: 0.02)
-    monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: adjusted.append((device, ppm, step)))
-    monkeypatch.setattr(clock, "publish", lambda node, label, report=None: published.append((label, report)))
-    monkeypatch.setattr(clock.os, "sched_setaffinity", lambda *_: None)
-    monkeypatch.setattr(clock.os, "replace", lambda *_: None)
-    monkeypatch.setattr(clock.signal, "signal", lambda *_: None)
-    monkeypatch.setattr(clock, "open", lambda path, *rest: open(tmp_path / os.path.basename(path), *rest), raising=False)
+class TimeChain:
+    """A robot's processes as clock.py reads them (/proc), its files and what main does to them, one pass at a time."""
 
-    def stop(seconds):
-        raise KeyboardInterrupt
-    monkeypatch.setattr(clock.time, "sleep", stop)
-    with pytest.raises(KeyboardInterrupt):
-        clock.main()
-    (label, report), = published
-    assert label == state
-    assert json.loads((tmp_path / "clock.json.new").read_text()) == report
-    if state == "contested":
-        assert adjusted == [("/dev/ptp0", 0.0, None)] and report["contested"] == 2 and "offset_ms" not in report
-    else:
-        assert adjusted[0][1] < 0 and report["offset_ms"] == 20.0
+    def __init__(self, tmp_path, monkeypatch):
+        self.proc, self.adjusted, self.published, self.killed, self.up, self.offset = tmp_path / "proc", [], [], [], 5000.0, 0.02
+        (tmp_path / "in-use").mkdir()
+        self.host, self.monkeypatch = tmp_path, monkeypatch
+        (tmp_path / "profile").write_text("S1U_KUBERNETES_CPUS=0\nS1U_VENDOR_DRIVER=astribot_driver\n")
+        for name, value in dict(S1U_NODE_PROFILE=str(tmp_path / "profile"), S1U_SITE_TIME_SOURCE="10.254.240.1",
+                                NODE_NAME="s1u-01-x86", S1U_NODE_WANTED="installed").items():
+            monkeypatch.setenv(name, value)
+        for name, value in dict(PROC=str(self.proc), CLAIM=str(tmp_path / "claim"), IN_USE=str(tmp_path / "in-use"),
+                                REPAIRED=str(tmp_path / "clock-repair.json"), ENDED_SECONDS=0).items():
+            monkeypatch.setattr(clock, name, value)
+        monkeypatch.setattr(clock, "hardware_clock", lambda commands: "/dev/ptp0")
+        monkeypatch.setattr(clock, "measure", lambda source: self.offset)
+        monkeypatch.setattr(clock, "since_boot", lambda: self.up)
+        monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: self.adjusted.append((device, ppm, step)))
+        monkeypatch.setattr(clock, "publish", lambda node, label, report=None: self.published.append((label, report)))
+        monkeypatch.setattr(clock.os, "sched_setaffinity", lambda *_: None)
+        monkeypatch.setattr(clock.os, "kill", self.kill)
+        monkeypatch.setattr(clock.os, "replace", lambda *_: None)
+        monkeypatch.setattr(clock.signal, "signal", lambda *_: None)
+        monkeypatch.setattr(clock, "open", lambda path, *rest: open(
+            tmp_path / os.path.basename(path) if str(path).startswith("/host/") else path, *rest), raising=False)
+
+    def run(self, pid, command, start=0, stdout="/dev/pts/3", parent=1, opened=()):
+        directory = self.proc / str(pid)
+        (directory / "fd").mkdir(parents=True)
+        (directory / "cmdline").write_text("".join(part + "\0" for part in command))
+        (directory / "stat").write_text("%d (a b) S %d %s %d 0" % (pid, parent, " ".join(["0"] * 17), start))
+        for number, target in enumerate((stdout, *opened), 1):
+            (directory / "fd" / str(number)).symlink_to(target)
+
+    def vendor(self, pid, start, interface="enp2s0", stdout="/dev/pts/3"):
+        """One run of the vendor's start script: its ptp4l (pid), its phc2sys four seconds later (pid + 1), their sudos."""
+        ptp4l = ["ptp4l", "-i", interface, "-m", "-H", "-S", "1.0"]
+        phc2sys = ["/usr/sbin/phc2sys", "-s", interface, "-c", "CLOCK_REALTIME", "-w", "-m", "-S", "1.0"]
+        self.run(pid, ptp4l, start, stdout)
+        self.run(pid + 1, phc2sys, start + 400, stdout)
+        self.run(pid + 2, ["sudo", "-S", *ptp4l], start, stdout)
+        self.run(pid + 3, ["sudo", "-S", *phc2sys], start + 400, stdout)
+
+    def end(self, pid):
+        for path in sorted((self.proc / str(pid)).rglob("*"), reverse=True):
+            path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
+        (self.proc / str(pid)).rmdir()
+
+    def kill(self, pid, number):
+        assert number == clock.signal.SIGTERM
+        self.killed.append(pid)
+        self.end(pid)
+
+    def step(self):
+        """One pass of main: (label, report) as published."""
+        def stop(seconds):
+            raise KeyboardInterrupt
+        self.published.clear(), self.adjusted.clear(), self.killed.clear()
+        self.monkeypatch.setattr(clock.time, "sleep", stop)
+        with pytest.raises(KeyboardInterrupt):
+            clock.main()
+        (published,) = self.published
+        assert json.loads((self.host / "clock.json.new").read_text()) == published[1]
+        return published
+
+
+@pytest.fixture
+def time_chain(tmp_path, monkeypatch):
+    return TimeChain(tmp_path, monkeypatch)
+
+
+def test_a_clock_one_phc2sys_sets_is_locked_and_nothing_is_signalled(time_chain):
+    time_chain.vendor(100, 1000)
+    # The other way round (the NIC follows the system clock), and a ptp4l alone on another interface.
+    time_chain.run(300, ["phc2sys", "-s", "CLOCK_REALTIME", "-c", "enp2s0"])
+    time_chain.run(301, ["ptp4l", "-i", "enp5s0"])
+    time_chain.run(302, [])
+    label, report = time_chain.step()
+    assert label == "locked" and report["offset_ms"] == 20.0 and time_chain.adjusted[0][1] < 0 and not time_chain.killed
+
+
+@pytest.mark.parametrize("use", ["driver", "claim", "vendor"])
+def test_a_contested_clock_is_neither_stepped_nor_steered_and_a_robot_in_use_is_not_repaired(time_chain, use):
+    time_chain.vendor(100, 1000)
+    time_chain.vendor(200, 1100)
+    if use == "driver":
+        time_chain.run(300, ["/opt/astribot_driver"])
+    if use == "claim":
+        (time_chain.host / "claim").write_text("{}")
+    if use == "vendor":  # its vendor holds it
+        (time_chain.host / "in-use" / "vendor").write_text("")
+    time_chain.offset = 5.0
+    label, report = time_chain.step()
+    assert label == "contested" and (report["contested"], report["surplus"]) == (2, 2) and "offset_ms" not in report
+    assert time_chain.adjusted == [("/dev/ptp0", 0.0, None)] and not time_chain.killed
+
+
+def test_an_idle_robots_surplus_copies_end_and_the_newest_pair_stays(time_chain, capsys):
+    time_chain.vendor(100, 1000)
+    time_chain.vendor(200, 1100)
+    for pid, start in ((300, 1), (310, 2)):  # another interface's ptp4l, twice: not what sets the system clock
+        time_chain.run(pid, ["ptp4l", "-i", "enp5s0"], start)
+    label, report = time_chain.step()
+    assert label == "contested" and report["surplus"] == 0 and time_chain.killed == [101, 100]
+    said = capsys.readouterr().out
+    assert "ending {'pid': 101" in said and "'start': 1400, 'parent': 1, 'stdout': '/dev/pts/3'" in said
+    assert "Time chain after: {'pid': 201" in said
+    # Measured again, and steered from 0.
+    label, report = time_chain.step()
+    assert label == "locked" and report["frequency_ppm"] == round(clock.Servo().frequency(0.02), 2) and not time_chain.killed
+    # Twice again: not within ten minutes of the repair, and no driver is to be stopped for it.
+    time_chain.vendor(400, 2000)
+    label, report = time_chain.step()
+    assert label == "contested" and report["surplus"] == 0 and not time_chain.killed
+    assert "contested again after a repair" in capsys.readouterr().out
+    time_chain.up += clock.REPAIR_SECONDS
+    time_chain.step()
+    assert time_chain.killed == [201, 200]
+
+
+@pytest.mark.parametrize("held, killed", [
+    (["pipe:[7]"], [201, 200]),  # the older run's output is what ptp_monitor reads
+    (["pipe:[7]", "pipe:[8]"], [101, 100]),  # it cannot be told
+    (["/dev/pts/3"], [101, 100]),
+])
+def test_the_copies_whose_output_the_vendors_monitor_reads_stay(time_chain, held, killed):
+    time_chain.vendor(100, 1000, stdout="pipe:[7]")
+    time_chain.vendor(200, 1100, stdout="pipe:[8]")
+    time_chain.run(300, ["python3", "/home/astribot/core/sdk_server/ptp_monitor.py"], opened=held)
+    time_chain.step()
+    assert time_chain.killed == killed
+
+
+def test_a_pid_that_is_another_process_by_now_is_not_signalled(time_chain, monkeypatch, capsys):
+    time_chain.vendor(100, 1000)
+    time_chain.vendor(200, 1100)
+    read, last = clock.copies, []
+
+    def reused(pid, command):
+        time_chain.end(pid)
+        time_chain.run(pid, command, 9000)
+
+    def copies():
+        found = read()
+        last.append(found)
+        if len(last) == 2:  # between the choice and the signals
+            reused(100, ["bash"])
+            reused(101, ["/usr/sbin/phc2sys", "-s", "enp2s0", "-c", "CLOCK_REALTIME", "-w", "-m", "-S", "1.0"])
+        return found
+    monkeypatch.setattr(clock, "copies", copies)
+    time_chain.step()
+    assert time_chain.killed == []
+    assert "Pid 100 is not that process any more: not signalled" in capsys.readouterr().out
+
+
+def test_two_phc2sys_that_follow_different_nics_are_contested_and_nobodys_surplus(time_chain):
+    time_chain.vendor(100, 1000)
+    time_chain.vendor(200, 1100, interface="enp5s0")
+    label, report = time_chain.step()
+    assert label == "contested" and report["surplus"] == 0 and not time_chain.killed
 
 
 def make_orin(tmp_path, monkeypatch, payloads=(), retired=()):
@@ -1178,10 +1305,21 @@ def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_t
     # Jumped: the lease is given up and the power service brings the driver back.
     follow(3.1)
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
-    # A contested clock has no offset to jump by.
+    # A contested clock has no offset to jump by; nothing to end now, the robot is left alone.
     robot.now += 60.0
-    (tmp_path / "clock.json").write_text(json.dumps(dict(contested=2, at=robot.now - 5)))
+    (tmp_path / "clock.json").write_text(json.dumps(dict(contested=2, surplus=0, at=robot.now - 5)))
     node_tuner.follow("p1", "10.254.240.1")
+    assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
+    # Surplus copies of the vendor's time chain: the driver is stopped for their end, of a robot nobody holds.
+    robot.now += 60.0
+    (tmp_path / "clock.json").write_text(json.dumps(dict(contested=2, surplus=2, at=robot.now - 5)))
+    (tmp_path / "claim").write_text(json.dumps(dict(holder="run_a")))
+    node_tuner.follow("p1", "10.254.240.1")
+    assert robot.maintenance() == ("waiting", "Run run_a holds the robot") and robot.lease()["kind"] == ""
+    (tmp_path / "claim").unlink()
+    node_tuner.follow("p1", "10.254.240.1")
+    assert robot.maintenance() == ("acting", "ending 2 surplus copies of the vendor's time chain") and robot.lease()["held"]
+    follow(3.1)
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     # A jump that does not come is given up, the driver let up again.
     follow(-250.0)

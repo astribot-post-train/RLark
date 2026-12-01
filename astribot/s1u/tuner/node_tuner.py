@@ -11,7 +11,8 @@ the cluster the result, with no shell on the box:
   default) or a person asks for, the restart of kubelet alone (a new kubelet configuration of the profile; the Pods
   keep running), the Orin container's switch of a payload's version, and the jump of a clock that is more than
   STEP_SECONDS off the site's time (the clock container's report, /run/rlark/s1u/clock.json: it jumps only while the
-  driver is stopped, so a robot kept ready would otherwise make the seconds up at 500 ppm for hours), only while no Run
+  driver is stopped, so a robot kept ready would otherwise make the seconds up at 500 ppm for hours) or the end of the
+  surplus copies of the vendor's time chain it reports (it ends them under the same condition), only while no Run
   holds the robot (its claim file), and with S1U_NODE_REBOOT "never" only once somebody else stopped the driver. A robot is in use while a component marks
   it under /run/rlark/in-use: a Station that serves a Run, a session attached to its device layer. Powered motors and
   a running driver are no use: a robot is kept ready all the time (user 11-15), and one that waited for its motors to
@@ -391,8 +392,9 @@ def follow(profile, source):
     elif source and os.path.exists(f"{HOST}/clock.json") and (
             os.environ["S1U_NODE_REBOOT"] == "idle" or labels.get(POWER_STATE) in ("off", "powered")):
         clocked = json.load(open(f"{HOST}/clock.json"))
-        # A contested clock (clock.py) has no offset to jump by.
-        if now - clocked["at"] < 60 and abs(clocked.get("offset_ms", 0.0)) > STEP_SECONDS * 1e3:
+        if now - clocked["at"] < 60 and clocked.get("surplus"):
+            work = dict(kind="clock", of="clock", why="ending %d surplus copies of the vendor's time chain" % clocked["surplus"])
+        elif now - clocked["at"] < 60 and abs(clocked.get("offset_ms", 0.0)) > STEP_SECONDS * 1e3:  # contested has none
             work = dict(kind="clock", of="clock", why="jumping the clock %+.0f ms to the site's time" % -clocked["offset_ms"])
     before, held = json.loads(annotations.get(MAINTENANCE, "{}")), {}
     if os.path.exists(f"{HOST}/maintenance"):
@@ -451,7 +453,7 @@ def follow(profile, source):
                 elif up:
                     where, why = "lowering", up
                 elif work["kind"] == "clock" and now - held["since"] > CLOCK_SECONDS:
-                    where, why, retry = "failed", "the clock was not jumped within %d s of the driver's stop" % CLOCK_SECONDS, now + FAILED_SECONDS
+                    where, why, retry = "failed", "%s: not within %d s of the driver's stop" % (work["why"], CLOCK_SECONDS), now + FAILED_SECONDS
         if where != "acting":
             attempt = None  # the restart is asked for under a held lease, of a robot that is down
     if work and work["kind"] == "host" and where in ("waiting", "queued") and labels.get(POWER_STATE) not in ("powered", "ready"):
