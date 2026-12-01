@@ -520,7 +520,6 @@ html {
 }
 
 /* ---------- forms ---------- */
-#root .search-field input,
 #root .storage-create-form input:not([type="checkbox"]),
 #root .storage-create-form select,
 #root .storage-create-form textarea,
@@ -537,8 +536,17 @@ html {
   box-shadow: none;
 }
 
+/* The frame is the search box; its input is only text on it. */
+#root .search-field {
+  background: var(--panel);
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+
 #root .search-field input {
   height: 38px;
+  color: var(--ink);
+  font-size: 13px;
 }
 
 #root .storage-create-form label,
@@ -550,7 +558,7 @@ html {
 
 #root .storage-create-form input:focus,
 #root .storage-create-form select:focus,
-#root .search-field input:focus,
+#root .search-field:focus-within,
 #root .modal-body input:focus,
 #root .modal-body select:focus {
   border-color: var(--blue);
@@ -688,7 +696,6 @@ html {
   background: color-mix(in srgb, var(--panel-2) 55%, transparent);
 }
 
-#root .theme-dark .search-field input,
 #root .theme-dark .storage-create-form input:not([type="checkbox"]),
 #root .theme-dark .storage-create-form select,
 #root .theme-dark .storage-create-form textarea,
