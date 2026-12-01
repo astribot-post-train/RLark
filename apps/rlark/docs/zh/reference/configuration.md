@@ -293,6 +293,8 @@ Agent 为已配置路径上报约 10 秒的 TCP 业务字节窗口，完整的�
 
 目的节点登记实例变更时，送达回执列出被拒绝的窗口，并确认同批其余窗口已提交。重新登记节点后，请更新 Agent 配置中的目的节点 UID。
 
+`agentNamespace` 使用目的 Cluster 的 `spec.agentNamespace`。Server 在接收窗口前核对该映射，Agent 通过组件计数器记录未匹配到配置的转发。
+
 ## rlark-network-sidecar
 
 网络 Sidecar。与每个 Task Pod 一起运行，通过 TUN 设备和 gVisor netstack 实现跨集群 Pod 到 Pod 网络通信。

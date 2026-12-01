@@ -291,6 +291,8 @@ The Agent reports ten-second TCP business byte windows for these configured path
 
 The sender consumes an acknowledgment listing any windows rejected because a destination node registration changed. Other windows in that batch are committed. Update the destination UID in the Agent configuration after reprovisioning.
 
+Set `agentNamespace` to the destination Cluster’s `spec.agentNamespace`. The Server checks that mapping before accepting a window; the Agent exposes a component counter for relays that match no configured route.
+
 ## rlark-network-sidecar
 
 Network sidecar. Runs alongside each Task Pod to provide cross-cluster Pod-to-Pod networking via TUN device and gVisor netstack.

@@ -78,7 +78,7 @@ func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 		if duration := now.Sub(c.start); duration > 0 && duration <= time.Minute {
 			observed := path.bytes
 			batch.Windows = append(batch.Windows, Window{
-				Sequence: c.sequence, Destination: path.destination, RouteID: route.ID,
+				Sequence: c.sequence, Destination: path.destination, DestinationNamespace: route.Namespace, RouteID: route.ID,
 				Transport: route.Transport, Start: c.start.UTC(), End: now.UTC(), Business: &observed,
 			})
 		}

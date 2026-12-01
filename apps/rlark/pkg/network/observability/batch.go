@@ -13,6 +13,11 @@ import (
 
 const (
 	BatchVersion            = "network-observability/v1alpha1"
+	CertificateRole         = "network-telemetry"
+	CertMetaCluster         = "network-cluster"
+	CertMetaClusterUID      = "network-cluster-uid"
+	CertMetaNode            = "network-node"
+	CertMetaNodeUID         = "network-node-uid"
 	MaxBatchBytes           = 256 << 10
 	MaxWindowsPerBatch      = 128
 	MaxDestinationsPerBatch = 16
@@ -49,14 +54,15 @@ type ProbeWindow struct {
 }
 
 type Window struct {
-	Sequence    int64           `json:"sequence"`
-	Destination NodeRef         `json:"destination"`
-	Transport   Transport       `json:"transport"`
-	RouteID     string          `json:"routeId"`
-	Start       time.Time       `json:"start"`
-	End         time.Time       `json:"end"`
-	Business    *BusinessWindow `json:"business"`
-	Probe       *ProbeWindow    `json:"probe"`
+	Sequence             int64           `json:"sequence"`
+	Destination          NodeRef         `json:"destination"`
+	DestinationNamespace string          `json:"destinationNamespace,omitempty"`
+	Transport            Transport       `json:"transport"`
+	RouteID              string          `json:"routeId"`
+	Start                time.Time       `json:"start"`
+	End                  time.Time       `json:"end"`
+	Business             *BusinessWindow `json:"business"`
+	Probe                *ProbeWindow    `json:"probe"`
 }
 
 type Batch struct {
@@ -133,6 +139,9 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 	if w.Sequence <= 0 || !w.Destination.Valid() || w.Destination == source ||
 		w.RouteID == "" || len(w.RouteID) > 128 {
 		return fmt.Errorf("invalid sequence or path")
+	}
+	if w.DestinationNamespace != "" && len(validation.IsDNS1123Label(w.DestinationNamespace)) != 0 {
+		return fmt.Errorf("invalid destination namespace")
 	}
 	if (w.Transport != DirectTCP && w.Transport != SSHRelay) || (w.Transport == DirectTCP && !sameCluster) {
 		return fmt.Errorf("invalid transport for path")

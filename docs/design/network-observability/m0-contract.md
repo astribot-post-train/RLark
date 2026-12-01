@@ -37,7 +37,7 @@ Server 启用 `--network-observability` 及 PostgreSQL 后在双向 TLS 接口�
 | `POST /api/network-telemetry/v1alpha1/certificates` | 管理员凭证提交 `node` 和 `csrPem`。由节点生成 CSR 和保留私钥，控制面核对登记后返回 `certPem`、`expiresAt`、`serialNumber` 与 `subjectKeyId`。存量证书以管理员显式撤销或到期为止。 |
 | `POST /api/network-telemetry/v1alpha1/batches` | 独立节点凭证提交 `version`、`source`、进程 `epoch` 及闭合的 `windows`。上报用的节点引用为 `clusterId`、Node CR 的 `name` 和 `uid`。每批至多 16 个目的节点、128 个窗口和 256 KiB。同批内不能重复同一路径窗口。每个源节点 UID 全库最多保留 4096 行。写入并发、频率和退避按 HTTP 429 与 `Retry-After` 处理。全部成功返回 204。目的实例失效时返回 200，`rejectedWindows` 列出请求内从 0 开始的窗口下标，原因为 `destination_unregistered`。该应答表示其他窗口已提交。源凭证与登记不匹配时整批拒绝。相同路径、进程和序号的重试保留首次提交。 |
 
-窗口带目的节点引用、传输类型、路由 ID、正整数序号和起止时间。业务源提交有效覆盖期间的双向转发字节增量，诊断源提交已结算的超时次数及成功探针 RTT 微秒值。任一数据源可为空。Server 在接收时校验两端仍属于相应登记集群且 UID 为当前实例。证书绑定集群实例 UID 和节点 UID。角色权限仅允许上报。完成轮换后，用响应返回的十进制 serial 和 hex SKI 调用既有 mTLS 撤销接口撤销旧证书。
+窗口带目的节点引用、传输类型、路由 ID、正整数序号和起止时间。Agent 在窗口中附带用于匹配实际转发路径的 `destinationNamespace`，服务端核对它与目的集群管理登记的 `AgentNamespace` 一致。业务源提交有效覆盖期间的双向转发字节增量，诊断源提交已结算的超时次数及成功探针 RTT 微秒值。任一数据源可为空。Server 在接收时校验两端仍属于相应登记集群且 UID 为当前实例。证书绑定集群实例 UID 和节点 UID。角色权限仅允许上报。完成轮换后，用响应返回的十进制 serial 和 hex SKI 调用既有 mTLS 撤销接口撤销旧证书。
 
 ### 管理页读接口
 

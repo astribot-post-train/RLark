@@ -326,6 +326,8 @@ func (s *NodeServer[C]) handleConnection(ctx context.Context, conn *utils.WrapCo
 			if record := s.observeRelay(routed.Route); record != nil {
 				sidecar = measuredConnection{Conn: conn, record: func(n int) { record(false, n) }}
 				upstream = measuredConnection{Conn: routed.Conn, record: func(n int) { record(true, n) }}
+			} else {
+				metrics.unmatchedTelemetryRoutes.Inc()
 			}
 		}
 	}

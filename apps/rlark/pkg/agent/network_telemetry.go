@@ -17,6 +17,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
+	"github.com/rlinf/rlark/apps/rlark/pkg/auth/cert"
 	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 )
 
@@ -154,6 +156,17 @@ func (c Config) networkTelemetryClient(options networkTelemetryConfig) (*http.Cl
 	certificate, err := tls.LoadX509KeyPair(options.Certificate, options.Key)
 	if err != nil {
 		return nil, fmt.Errorf("load independent network telemetry key pair: %w", err)
+	}
+	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
+	if err != nil {
+		return nil, fmt.Errorf("read network telemetry leaf certificate: %w", err)
+	}
+	meta, _ := cert.GetX509CertMeta(leaf)
+	if meta[apis.MetaCertRole] != observability.CertificateRole ||
+		meta[observability.CertMetaCluster] != options.Source.ClusterID ||
+		meta[observability.CertMetaNode] != options.Source.Name ||
+		meta[observability.CertMetaNodeUID] != options.Source.UID {
+		return nil, fmt.Errorf("network telemetry certificate must match the configured source instance")
 	}
 	tlsConfig := &tls.Config{
 		Certificates: []tls.Certificate{certificate},

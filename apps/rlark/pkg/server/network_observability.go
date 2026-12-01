@@ -30,12 +30,7 @@ import (
 )
 
 const (
-	networkTelemetryRole = "network-telemetry"
-	networkBatchPath     = "/api/network-telemetry/v1alpha1/batches"
-	networkCluster       = "network-cluster"
-	networkClusterUID    = "network-cluster-uid"
-	networkNode          = "network-node"
-	networkNodeUID       = "network-node-uid"
+	networkBatchPath = "/api/network-telemetry/v1alpha1/batches"
 )
 
 type networkAdmission struct {
@@ -200,7 +195,7 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 	now := time.Now().UTC()
 	template := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: networkTelemetryRole},
+		Subject:      pkix.Name{CommonName: observability.CertificateRole},
 		NotBefore:    now.Add(-time.Minute), NotAfter: now.Add(24 * time.Hour),
 		PublicKey:             csr.PublicKey,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
@@ -209,11 +204,11 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 		BasicConstraintsValid: true,
 	}
 	cert.SetX509CertMeta(template, map[string]string{
-		apis.MetaCertRole: networkTelemetryRole,
-		networkCluster:    request.Node.ClusterID,
-		networkClusterUID: registration.uid,
-		networkNode:       request.Node.Name,
-		networkNodeUID:    request.Node.UID,
+		apis.MetaCertRole:                observability.CertificateRole,
+		observability.CertMetaCluster:    request.Node.ClusterID,
+		observability.CertMetaClusterUID: registration.uid,
+		observability.CertMetaNode:       request.Node.Name,
+		observability.CertMetaNodeUID:    request.Node.UID,
 	})
 	certificate, err := s.ca[0].SignX509Certificate(template)
 	if err != nil {
@@ -230,7 +225,7 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 
 func (s *Server) handleNetworkBatch(c *gin.Context) {
 	meta := GetCertMetaFromContext(c)
-	if meta[apis.MetaCertRole] != networkTelemetryRole {
+	if meta[apis.MetaCertRole] != observability.CertificateRole {
 		c.JSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate required"})
 		return
 	}
@@ -244,7 +239,7 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 	if !decodeNetworkRequest(c, &batch, observability.MaxBatchBytes) {
 		return
 	}
-	source := observability.NodeRef{ClusterID: meta[networkCluster], Name: meta[networkNode], UID: meta[networkNodeUID]}
+	source := observability.NodeRef{ClusterID: meta[observability.CertMetaCluster], Name: meta[observability.CertMetaNode], UID: meta[observability.CertMetaNodeUID]}
 	if batch.Source != source {
 		c.JSON(http.StatusForbidden, gin.H{"error": "source does not match certificate"})
 		return
@@ -262,7 +257,7 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 	if registrations == nil {
 		return
 	}
-	if registration, exists := registrations[source]; !exists || registration.uid != meta[networkClusterUID] {
+	if registration, exists := registrations[source]; !exists || registration.uid != meta[observability.CertMetaClusterUID] {
 		c.JSON(http.StatusForbidden, gin.H{"error": "source instance does not match certificate or registration"})
 		return
 	}
@@ -271,7 +266,8 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 	accepted.Windows = make([]observability.Window, 0, len(batch.Windows))
 	receipt := observability.BatchReceipt{}
 	for index, window := range batch.Windows {
-		if _, exists := registrations[window.Destination]; exists {
+		registration, exists := registrations[window.Destination]
+		if exists && (window.DestinationNamespace == "" || registration.namespace == window.DestinationNamespace) {
 			accepted.Windows = append(accepted.Windows, window)
 		} else {
 			receipt.RejectedWindows = append(receipt.RejectedWindows, observability.RejectedWindow{

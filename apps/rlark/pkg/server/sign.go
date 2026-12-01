@@ -13,6 +13,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth"
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth/cert"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 )
 
 // Constants used by the package.
@@ -177,12 +178,12 @@ func (s *Server) handleCertCheck(ctx *gin.Context) {
 	if len(ctx.Request.TLS.PeerCertificates) > 0 {
 		clientCert := ctx.Request.TLS.PeerCertificates[0]
 		meta, _ = cert.GetX509CertMeta(clientCert)
-		if meta[apis.MetaCertRole] == networkTelemetryRole {
+		if meta[apis.MetaCertRole] == observability.CertificateRole {
 			if ctx.FullPath() != networkBatchPath || ctx.Request.Method != http.MethodPost {
 				ctx.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate is scoped to telemetry intake"})
 				return
 			}
-			if !s.networkAdmission.acquire(meta[networkNodeUID]) {
+			if !s.networkAdmission.acquire(meta[observability.CertMetaNodeUID]) {
 				ctx.Header("Retry-After", "1")
 				ctx.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry intake is busy"})
 				return
