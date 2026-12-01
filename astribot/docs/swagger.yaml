@@ -850,6 +850,39 @@ paths:
         '404': {description: Machine not found}
         '409': {description: Machine is not joined, identity/model mismatch, missing admission, or an active Join exists}
         '502': {description: KCP management API lookup failed}
+  /api/v1/station/node-classes/{name}/naming:
+    put:
+      tags: [Station]
+      summary: Set how the machines of a NodeClass are named (administrator only)
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}, description: The NodeClass}
+      description: >-
+        Replaces spec.naming of the NodeClass; its schema validates it. Machines that join from then on are named by
+        it, and a node that has a name keeps it. The call is in the audit log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeName]
+              properties:
+                nodeName: {type: string, description: "The node's name with one decimal verb, as s1u-%03d"}
+                displayName: {type: string, description: "What the console calls the node, as S1U-%03d"}
+                labels: {type: object, additionalProperties: {type: string}, description: Labels that carry the number}
+                bodySerial:
+                  type: object
+                  description: The line of the key in a file on the node that holds the SN whose last three digits are the number
+                  required: [file, key]
+                  properties:
+                    file: {type: string}
+                    key: {type: string}
+      responses:
+        '200': {description: The naming of the class, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        '400': {description: The NodeClass schema refuses it}
+        '404': {description: NodeClass not found}
+        '409': {description: The NodeClass changed meanwhile}
+        '502': {description: Management API request failed}
   /api/v1/station/node-classes/{name}/access:
     get:
       tags: [Station]
