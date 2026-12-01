@@ -239,6 +239,7 @@ def home(tmp_path, monkeypatch):
     pose = power.Pose(service, vendor.server.server_address)
     threading.Thread(target=pose.serve, daemon=True).start()
     until(lambda: not pose.moving)  # nothing to stop at its start
+    vendor.sent.clear()
     monkeypatch.setattr(power, "QUIET_SECONDS", 1.6)
     yield service, pose, vendor
     vendor.server.shutdown()
@@ -335,6 +336,33 @@ def test_a_start_the_vendor_did_not_confirm_is_stopped_and_failed(home, monkeypa
         assert vendor.count("pose_running") == 1 and vendor.count("pose_stop") >= 2
 
 
+def test_a_movement_a_blocked_vendor_runs_late_is_stopped_however_long_its_check_is(home):
+    service, pose, vendor = home
+    vendor.check_seconds, vendor.step = 1.2, 0.01
+    blocked_until = time.monotonic() + 1.8
+
+    def answer():
+        time.sleep(max(0.0, blocked_until - time.monotonic()))
+        return dict(suc=True)
+
+    vendor.answers = dict(pose_running=answer, pose_stop=answer)
+    press(pose)
+    assert ended(pose) == ("failed", "vendor_failed")
+    assert time.monotonic() > blocked_until + power.QUIET_SECONDS
+    time.sleep(0.3)
+    assert vendor.parts == AWAY
+
+
+def test_a_movement_whose_stops_the_vendor_does_not_take_is_not_stopped_until_it_takes_one(home):
+    service, pose, vendor = home
+    vendor.answers = dict(pose_running=dict(suc=False), pose_stop=dict(suc=None))
+    press(pose)
+    until(lambda: pose.report["reason"] == "not_stopped")  # it lies still, for now
+    assert pose.moving and pose.check()[1]["reason"] == "moving"
+    vendor.answers = {}
+    assert ended(pose) == ("failed", "vendor_failed")
+
+
 def test_control_is_taken_from_a_finished_program_and_lost_control_stops(home, monkeypatch):
     service, pose, vendor = home
     vendor.source = "PC"
@@ -392,6 +420,10 @@ def test_a_movement_that_starts_after_the_stop_is_stopped_again_and_one_that_is_
     stops = vendor.count("pose_stop")
     assert pose.stop() and vendor.count("pose_stop") > stops and pose.report["reason"] == "not_stopped"
     until(lambda: vendor.count("pose_stop") >= stops + 3)
+    service.receive("12000000")  # a publication without its driver's codes: its joints are seen moving all the same
+    time.sleep(1.5)
+    assert pose.moving and pose.report["reason"] == "not_stopped"
+    service.receive("12000000,13000000")
     vendor.obeys = True
     assert pose.stop()
     assert ended(pose) == ("stopped", "stop")  # seen to lie still
@@ -494,6 +526,8 @@ def test_the_service_stops_what_moved_before_it_started_and_as_it_ends(home, mon
     began = time.monotonic()
     pose.terminate()  # a vendor that does not answer holds the end up for no longer than that
     assert time.monotonic() - began < power.QUIET_SECONDS + 3.2
+    vendor.answers = {}
+    ended(pose)
 
 
 def test_nothing_starts_after_a_stop_however_they_interleave(monkeypatch):
