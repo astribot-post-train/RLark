@@ -171,7 +171,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 | 自检 | 设备层写 `/run/rlark/s1u/self-check.json`；标签 `rlark.io/self-check-state`，注解 `rlark.io/self-check` |
 | 机器人是谁 | tuner 从标签 `rlark.io/robot-id`、`rlark.io/robot-body` 写 `/run/rlark/s1u/robot.json` |
 | Station 名 | 管理面节点标签 `rlark.io/station`（三位数字，如 `336`；早先的机器人是 `S01`…）：station-controller 准入机器时按节点名里的号给（`s1u-336-x86` 是 `336`），别的机器人占着就给第一个空着的，记在 NodeAdmission 的机器自有标签里；经 Gateway `PUT .../nodes/{name}/station` 改（集群内唯一，准入记录和节点一起改） |
-| 地址 | 节点 `status.addresses` 里 `InternalIP`：机器人的隧道地址（10.254.240.x），设备层 `:33334`、厂商页面 `:5141` 在这个地址上 |
+| 地址 | 节点 `status.addresses` 里 `InternalIP`：机器人的隧道地址（10.254.240.x），设备层 `:33334`、厂商页面 `:5141` 在这个地址上；浏览器从控制台开厂商页面，`http://<控制台地址>:5141/<隧道地址>/`（rlark-ui 的 nginx，operator 和 admin）：厂商脚本写死了 `ws://192.168.0.10:5143/ws`，直接开隧道地址时姿态不动，连接超时后报“网络已断联”。厂商页面的相机画面走 `192.168.0.11:5100`，这样开时没有 |
 | 时钟 | `clock` 容器按 `timeSource`（站点 Hub 的隧道地址；每台节点的 station-gateway 在自己隧道地址的 udp/123 用 SNTP 给出本机时间，Hub 的就是站点时间）微调网卡时钟；差 100 ms 以上时跳，只在驱动没跑、没认领、没在用时；没人认领又空闲的由 tuner 做维护 `clock`（停驱动 → 跳 → 放开）。标签 `rlark.io/clock-state`（`locked` = 50 ms 内），注解 `rlark.io/clock-report`（`offset_ms`…） |
 | 规格和机体 | `/etc/rlark/s1u/node_profile.env`、`bodies.json` |
 | Orin 主机密钥 | 标签 `s1u.rlark.io/orin-state`；密钥变了由人把注解 `s1u.rlark.io/orin-host-key-confirm` 设成新指纹 |

@@ -94,10 +94,11 @@ test("address search includes WG IPv4 and IPv6; keys separate identically named 
   );
 });
 
-test("an S1U links to its vendor page at the node's address, another node does not", () => {
+test("an S1U links to its vendor page through the console's host, another node does not", () => {
+  globalThis.window = { location: { hostname: "console.example" } };
   const s1u = { ...node, metadata: { ...node.metadata, labels: { "rlark.io/robot-model": "s1u" } } };
   const html = renderToStaticMarkup(React.createElement(NodeNetworkAddresses, { node: s1u, network: current, zh: true }));
-  assert.match(html, /href="http:\/\/10\.11\.14\.128:5141\/"/);
+  assert.match(html, /href="http:\/\/console\.example:5141\/10\.11\.14\.128\/"/);
   assert.doesNotMatch(render(current), /5141/);
 });
 

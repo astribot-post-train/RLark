@@ -148,7 +148,7 @@ func allowedWorkload(role Role, method string, parts []string) bool {
 				return method == "PUT"
 			case "robot-pose", "robot-restart":
 				return method == "POST"
-			case "station-logs":
+			case "station-logs", "vendor-page":
 				return method == "GET"
 			}
 		}

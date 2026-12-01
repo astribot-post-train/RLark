@@ -202,7 +202,7 @@ services:
     environment:
       RLARK_GATEWAY_URL: http://rlark-gateway:8080
       ASTRIBOT_IAM_URL: http://astribot-iam:8081
-    ports: ["80:80"]
+    ports: ["80:80", "5141:5141"]
     depends_on: [rlark-gateway, astribot-iam]
 
 networks:

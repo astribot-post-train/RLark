@@ -55,6 +55,7 @@
 | 节点 `x509: certificate signed by unknown authority` 拉镜像 | 节点上 kubelet 用的 containerd 没有仓库 CA | 看节点注解 `rlark.io/registry-trust.state` 和 `certs.d/registry.rlark.internal:5443/` |
 | 拉镜像时解析不到 `registry.rlark.internal` | 节点 `/etc/hosts` 没有这一行 | 看 SiteNetwork 本场站的 `names` 和该节点的网关 |
 | 不带账号访问仓库回 401 | 正常 | 管理机本机 `127.0.0.1:5443` 不要账号 |
+| 厂商页面的模型双手垂着不跟机器人动，约两分钟后报“网络已断联”，刷新又好一会 | 开的是 `http://<隧道地址>:5141/`，厂商脚本连的是只有机器人自己网里才有的 `192.168.0.10:5143` | 从控制台节点页的“厂商页面”开（`http://<控制台地址>:5141/<隧道地址>/`） |
 | 机器人在厂商页面上下电后又自己上电 | 期望还是 `ready` | 在 RLark 上把期望设成 `off` |
 | 机器人不接会话，回 409 `maintenance: …` | tuner 在做维护（重启、换载荷） | 等它做完；原因在注解 `rlark.io/maintenance` |
 | Orin 停下不动，`s1u.rlark.io/orin-state` 说主机密钥变了 | Orin 重装过 | 人核对后把注解 `s1u.rlark.io/orin-host-key-confirm` 设成新指纹 |
