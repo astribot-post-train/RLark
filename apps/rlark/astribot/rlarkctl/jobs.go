@@ -2,7 +2,6 @@ package rlarkctl
 
 import (
 	"encoding/csv"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -30,13 +29,9 @@ func (o *options) jobWait(list operation) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var failed error
-			for _, target := range targets {
-				if err := c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), nil, timeout); err != nil {
-					failed = errors.Join(failed, fmt.Errorf("%s: %w", target.name, err))
-				}
-			}
-			return failed
+			return inTurn(targets, func(target picked) error {
+				return c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), nil, timeout)
+			})
 		},
 	}
 	o.selectFlag(cmd)
@@ -64,10 +59,11 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 			if err := o.confirm(cmd, "Stop and start:"+shown(targets)+"\nTheir workers end."); err != nil {
 				return err
 			}
-			cleanStart := func(name string) error {
+			return inTurn(targets, func(target picked) error {
+				name := target.name
 				stopped, err := c.call(ctx, http.MethodPatch, jobPath(name), decode([]byte(`{"spec":{"suspended":true}}`)))
 				if err != nil {
-					return fmt.Errorf("%s: %w", name, err)
+					return err
 				}
 				err = poll(ctx, timeout, func() (bool, error) {
 					job, err := c.call(ctx, http.MethodGet, jobPath(name), nil)
@@ -80,19 +76,14 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 						number(job, "status.observedGeneration") >= number(stopped, "metadata.generation"), nil
 				})
 				if err != nil {
-					return fmt.Errorf("%s was stopped and is not started: %w", name, err)
+					return fmt.Errorf("stopped and not started: %w", err)
 				}
 				if _, err := c.call(ctx, http.MethodPost, jobPath(name)+"/start", nil); err != nil {
-					return fmt.Errorf("%s was stopped and is not started: %w", name, err)
+					return fmt.Errorf("stopped and not started: %w", err)
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "started", name)
 				return nil
-			}
-			var failed error
-			for _, target := range targets {
-				failed = errors.Join(failed, cleanStart(target.name))
-			}
-			return failed
+			})
 		},
 	}
 	o.selectFlag(cmd)

@@ -352,7 +352,10 @@ func (o *options) nodeRemove(list operation) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			type removal struct{ name, cluster, uid string }
+			type removal struct {
+				picked
+				cluster, uid string
+			}
 			var removals []removal
 			what := "Remove:"
 			pods, err := c.rows(ctx, crds+"pods")
@@ -361,7 +364,7 @@ func (o *options) nodeRemove(list operation) *cobra.Command {
 			}
 			for _, target := range targets {
 				name, namespace := target.name, listed.Get("namespace")
-				r := removal{name: name, cluster: clusterID}
+				r := removal{picked: target, cluster: clusterID}
 				if clusterID == "" {
 					place, err := c.place(ctx, name, target.namespace, "")
 					if err != nil {
@@ -391,25 +394,22 @@ func (o *options) nodeRemove(list operation) *cobra.Command {
 			if err := o.confirm(cmd, what+"\nA robot is powered off first (the arms come down); the machines are reset."); err != nil {
 				return err
 			}
-			var failures []error
-			for _, r := range removals {
+			return inTurn(removals, func(r removal) error {
 				body := map[string]string{"cluster_id": r.cluster, "request_id": "remove-" + uuid.NewString(), "action": "Remove", "node_name": r.name}
 				if r.uid != "" {
 					body["node_uid"] = r.uid
 				}
 				operation, err := c.call(ctx, http.MethodPost, "/api/v1/station/node-operations", body)
-				if err == nil {
-					fmt.Fprintln(cmd.OutOrStdout(), r.name, text(operation, "metadata.name"))
-					if !noWait {
-						path := withQuery("/api/v1/station/node-operations/"+url.PathEscape(text(operation, "metadata.name")), url.Values{"cluster_id": {r.cluster}})
-						err = c.follow(cmd, waitFor{field: "status.phase", done: nodeOpDone, failed: nodeOpBad}, path, nil, timeout)
-					}
-				}
 				if err != nil {
-					failures = append(failures, fmt.Errorf("%s: %w", r.name, err))
+					return err
 				}
-			}
-			return errors.Join(failures...)
+				fmt.Fprintln(cmd.OutOrStdout(), r.name, text(operation, "metadata.name"))
+				if noWait {
+					return nil
+				}
+				path := withQuery("/api/v1/station/node-operations/"+url.PathEscape(text(operation, "metadata.name")), url.Values{"cluster_id": {r.cluster}})
+				return c.follow(cmd, waitFor{field: "status.phase", done: nodeOpDone, failed: nodeOpBad}, path, nil, timeout)
+			})
 		},
 	}
 	o.selectFlag(cmd)
@@ -465,7 +465,7 @@ func (o *options) networkDiscovery() *cobra.Command {
 		Use: "discovery <site>", Short: "Replace a site's discovery settings (--data or --file; of network get), or --off", Args: cobra.ExactArgs(1),
 		Example: `  rlarkctl network discovery <site> -d '{"enabled":true,"ranges":["10.0.0.0/24"],"intervalSeconds":60,"from":{"clusterID":"<cluster>","nodeName":"<hub>"}}'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			settings, err := readBody(data, file, cmd.InOrStdin())
+			settings, err := readBody(cmd, data, file)
 			if err != nil {
 				return err
 			}

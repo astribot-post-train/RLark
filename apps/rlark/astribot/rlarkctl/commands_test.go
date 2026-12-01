@@ -415,6 +415,18 @@ func TestDiscoveryIsTakenAwayByOffOnly(t *testing.T) {
 	want(t, f.sent(), []string{})
 }
 
+func TestAnEmptyBodyIsRefused(t *testing.T) {
+	f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster})
+	for _, command := range []string{"network set-spec", "job create", "node patch s1u-1", "secret update hf", "user update u1 --display-name x --role user"} {
+		for _, flag := range []string{"--data", "--file"} {
+			if _, err := run(append(strings.Fields(command), flag, "", "--yes")...); err == nil || !strings.Contains(err.Error(), "the body is empty") {
+				t.Fatal(command, flag, err)
+			}
+		}
+	}
+	want(t, f.sent(), []string{})
+}
+
 func TestSSHKeyIsFoundAgainAfterTheYes(t *testing.T) {
 	f := console(t, map[string]any{
 		"GET /api/v1/ssh-user-keys": in(

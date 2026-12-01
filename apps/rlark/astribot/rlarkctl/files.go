@@ -27,14 +27,16 @@ func (o *options) storageUpload() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var failed error
+			var files []picked
 			for _, name := range args[1:] {
-				file, err := os.Open(name)
+				files = append(files, picked{name: name})
+			}
+			return inTurn(files, func(target picked) error {
+				file, err := os.Open(target.name)
 				if err != nil {
-					failed = errors.Join(failed, err)
-					continue
+					return err
 				}
-				key := prefix + filepath.Base(name)
+				key := prefix + filepath.Base(target.name)
 				// The file is written into the request as it is sent.
 				body, parts := io.Pipe()
 				form := multipart.NewWriter(parts)
@@ -49,13 +51,12 @@ func (o *options) storageUpload() *cobra.Command {
 				_ = body.Close()
 				_ = file.Close()
 				if err != nil {
-					failed = errors.Join(failed, fmt.Errorf("%s: %w", name, err))
-					continue
+					return err
 				}
 				_ = response.Body.Close()
 				fmt.Fprintln(cmd.OutOrStdout(), "uploaded", key)
-			}
-			return failed
+				return nil
+			})
 		},
 	}
 	cmd.Flags().StringVar(&prefix, "prefix", "", "What goes before the files' names, such as models/")

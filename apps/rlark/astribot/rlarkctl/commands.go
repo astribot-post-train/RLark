@@ -187,6 +187,22 @@ func (c *client) place(ctx context.Context, name, namespace, cluster string) (ma
 // picked is what a command acts on: shown is how it is asked about, namespace the one of the row --select found.
 type picked struct{ name, namespace, shown string }
 
+func (p picked) String() string { return p.name }
+
+// inTurn does one thing for each of several, one after the other: the failures are named, and none keeps the others
+// from being done.
+func inTurn[T fmt.Stringer](targets []T, do func(T) error) error {
+	var failed error
+	for _, target := range targets {
+		err := do(target)
+		if err != nil && len(targets) > 1 {
+			err = fmt.Errorf("%s: %w", target, err)
+		}
+		failed = errors.Join(failed, err)
+	}
+	return failed
+}
+
 // pick takes the arguments, or with --select the rows of list it selects.
 func (o *options) pick(ctx context.Context, c *client, list operation, query url.Values, args []string) ([]picked, error) {
 	var targets []picked
@@ -341,7 +357,7 @@ func (o *options) command(op, list operation) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		body, err := readBody(data, file, cmd.InOrStdin())
+		body, err := readBody(cmd, data, file)
 		if err != nil {
 			return err
 		}
@@ -406,8 +422,7 @@ func (o *options) command(op, list operation) *cobra.Command {
 				return err
 			}
 		}
-		var failed error
-		for _, target := range targets {
+		return inTurn(targets, func(target picked) error {
 			arguments := map[string]string{"now": time.Now().UTC().Format(time.RFC3339), "id": uuid.NewString()}
 			given := args
 			if many {
@@ -416,13 +431,8 @@ func (o *options) command(op, list operation) *cobra.Command {
 			for i, name := range named {
 				arguments[name] = given[i]
 			}
-			err := o.request(in, arguments, target.namespace)
-			if err != nil && len(targets) > 1 {
-				err = fmt.Errorf("%s: %w", target.name, err)
-			}
-			failed = errors.Join(failed, err)
-		}
-		return failed
+			return o.request(in, arguments, target.namespace)
+		})
 	}
 	return cmd
 }
@@ -648,14 +658,17 @@ func fieldValue(kind, value string) (any, error) {
 	return value, nil
 }
 
-func readBody(data, file string, stdin io.Reader) (map[string]any, error) {
+func readBody(cmd *cobra.Command, data, file string) (map[string]any, error) {
 	if data == "" && file == "" {
+		if cmd.Flags().Changed("data") || cmd.Flags().Changed("file") {
+			return nil, errors.New("the body is empty")
+		}
 		return nil, nil
 	}
 	raw := []byte(data)
 	var err error
 	if file == "-" {
-		raw, err = io.ReadAll(stdin)
+		raw, err = io.ReadAll(cmd.InOrStdin())
 	} else if file != "" {
 		raw, err = os.ReadFile(file)
 	}
