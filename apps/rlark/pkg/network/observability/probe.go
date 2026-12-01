@@ -11,8 +11,12 @@ import (
 	"time"
 )
 
-const ProbePort = "18080"
-const ProbeTimeout = 3 * time.Second
+const (
+	ProbePort          = "18080"
+	ProbeSetupTimeout  = 3 * time.Second
+	ProbeTargetTimeout = 2 * time.Second
+	ProbeTimeout       = 3 * time.Second
+)
 
 type ProbeOutcome string
 
@@ -24,6 +28,7 @@ const (
 	ProbeFailed        ProbeOutcome = "exchange_failed"
 	ProbeDialFailed    ProbeOutcome = "dial_failed"
 	ProbeDisconnected  ProbeOutcome = "disconnected"
+	ProbeUnconfirmed   ProbeOutcome = "sidecar_unconfirmed"
 )
 
 type ProbeResult struct {
@@ -32,11 +37,11 @@ type ProbeResult struct {
 	RTT     time.Duration
 }
 
+const ProbeReadyQuery = "rlark-probe-ready"
+
 const (
-	ProbeReadyQuery         = "rlark-probe-ready"
-	ProbeTargetReady   byte = 1
-	ProbeTargetFailed  byte = 0
-	ProbeTargetTimeout byte = 2
+	probeTargetFailed byte = 0
+	probeTargetReady  byte = 1
 )
 
 var (
@@ -45,10 +50,42 @@ var (
 )
 
 var probePrefix = [...]byte{'R', 'L', 'A', 'R', 'K', 1}
+var probeReadyPrefix = [...]byte{'R', 'L', 'A', 'R', 'K', 'R', 1}
 
 const probeSize = len(probePrefix) + 16
 
 var probeBusyFrame = [probeSize]byte{'R', 'L', 'A', 'R', 'K', 0}
+
+func WriteProbeReady(w io.Writer, connected bool) error {
+	frame := [len(probeReadyPrefix) + 1]byte{}
+	copy(frame[:], probeReadyPrefix[:])
+	if connected {
+		frame[len(probeReadyPrefix)] = probeTargetReady
+	}
+	n, err := w.Write(frame[:])
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
+	return err
+}
+
+func ReadProbeReady(r io.Reader) (bool, error) {
+	var frame [len(probeReadyPrefix) + 1]byte
+	if _, err := io.ReadFull(r, frame[:]); err != nil {
+		return false, err
+	}
+	if !bytes.Equal(frame[:len(probeReadyPrefix)], probeReadyPrefix[:]) {
+		return false, ErrInvalidProbeReply
+	}
+	switch frame[len(probeReadyPrefix)] {
+	case probeTargetReady:
+		return true, nil
+	case probeTargetFailed:
+		return false, nil
+	default:
+		return false, ErrInvalidProbeReply
+	}
+}
 
 // ExchangeProbe confirms a response from the workload via an already selected route.
 func ExchangeProbe(conn net.Conn) error {
@@ -57,7 +94,9 @@ func ExchangeProbe(conn net.Conn) error {
 	if _, err := rand.Read(sent[len(probePrefix):]); err != nil {
 		return err
 	}
-	if n, err := conn.Write(sent[:]); err != nil || n != len(sent) {
+	if n, err := conn.Write(sent[:]); err != nil {
+		return err
+	} else if n != len(sent) {
 		return io.ErrShortWrite
 	}
 	if _, err := io.ReadFull(conn, received[:]); err != nil {

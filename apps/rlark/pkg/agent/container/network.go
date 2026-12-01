@@ -312,60 +312,59 @@ func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, po
 }
 
 func exchangeNetworkProbe(ctx context.Context, dial utils.Dial, ip string) observability.ProbeResult {
-	ctx, cancel := context.WithTimeout(ctx, observability.ProbeTimeout)
-	defer cancel()
+	setupCtx, cancelSetup := context.WithTimeout(ctx, observability.ProbeSetupTimeout)
+	defer cancelSetup()
 	start := time.Now()
-	conn, err := dial(ctx)
+	conn, err := dial(setupCtx)
 	if err != nil {
-		return probeError(ctx, err, observability.ProbeDialFailed)
+		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
 	}
 	defer func() { _ = conn.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
+	stopSetup := context.AfterFunc(setupCtx, func() { _ = conn.Close() })
+	defer stopSetup()
 	targetURL := url.URL{
 		Scheme: "tcp", Host: net.JoinHostPort(ip, observability.ProbePort),
 		RawQuery: observability.ProbeReadyQuery + "=1",
 	}
 	header := targetURL.String() + "\n"
 	if n, err := io.WriteString(conn, header); err != nil || n != len(header) {
-		return probeError(ctx, err, observability.ProbeDialFailed)
-	}
-	var ready [1]byte
-	if _, err := io.ReadFull(conn, ready[:]); err != nil {
-		return probeError(ctx, err, observability.ProbeDialFailed)
-	}
-	switch ready[0] {
-	case observability.ProbeTargetFailed:
 		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
-	case observability.ProbeTargetTimeout:
-		return observability.ProbeResult{Outcome: observability.ProbeTimedOut}
-	case observability.ProbeTargetReady:
-	default:
-		return observability.ProbeResult{Outcome: observability.ProbeFailed}
+	}
+	ready, err := observability.ReadProbeReady(conn)
+	if err != nil || !stopSetup() || setupCtx.Err() != nil {
+		// An old sidecar ignores the readiness query. No verified readiness
+		// frame means the application exchange has not started.
+		return observability.ProbeResult{Outcome: observability.ProbeUnconfirmed}
+	}
+	cancelSetup()
+	if !ready {
+		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
 	}
 	connected := time.Now()
+	exchangeCtx, cancelExchange := context.WithTimeout(ctx, observability.ProbeTimeout)
+	defer cancelExchange()
+	stopExchange := context.AfterFunc(exchangeCtx, func() { _ = conn.Close() })
+	defer stopExchange()
 	if err := observability.ExchangeProbe(conn); err != nil {
-		outcome := observability.ProbeFailed
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-			errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
-			outcome = observability.ProbeDisconnected
-		}
-		return probeError(ctx, err, outcome)
+		return observability.ProbeResult{Outcome: probeExchangeOutcome(exchangeCtx, err)}
 	}
 	return observability.ProbeResult{
 		Outcome: observability.ProbeSucceeded, Connect: connected.Sub(start), RTT: time.Since(connected),
 	}
 }
 
-func probeError(ctx context.Context, err error, outcome observability.ProbeOutcome) observability.ProbeResult {
+func probeExchangeOutcome(ctx context.Context, err error) observability.ProbeOutcome {
 	var networkError net.Error
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &networkError) && networkError.Timeout():
-		outcome = observability.ProbeTimedOut
+		return observability.ProbeTimedOut
 	case errors.Is(err, observability.ErrProbeBusy):
-		outcome = observability.ProbeBusy
+		return observability.ProbeBusy
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return observability.ProbeDisconnected
+	default:
+		return observability.ProbeFailed
 	}
-	return observability.ProbeResult{Outcome: outcome}
 }
 
 // GetContainerNetworkDomainHosts returns the domain hosts for the given container network credentials.

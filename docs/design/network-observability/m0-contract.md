@@ -13,7 +13,7 @@
 | `ProbeSample` | `windowStart`、`windowEnd`、`lastUpdatedAt`、`state`、`settledCount`、`timeoutCount`、`disconnectCount`、`successCount`、`rttP50Ms`、`rttP95Ms`、`connectP50Ms`、`connectP95Ms`。`settledCount = timeoutCount + disconnectCount + successCount`，零分母时应答缺失率为空。连接建立和应用回包分别计时。旧探针成功样本仍计成功次数，其混合时延不参与两个分位数；至少五个新版成功样本才提供分位数。 |
 | 数据源状态 | 每类数据分别取 `fresh`、`stale`、`missing`、`unavailable`、`unsupported`。`stale` 可带最后已知读数和时间。`missing`、`unavailable`、`unsupported` 的当前读数为空。单个数据源变旧不改变另一数据源状态。 |
 
-Agent 启动时先上报路径配置，之后按闭合窗口更新业务或探测。只启用探针的路径没有业务速率。探针带按发生顺序排列的结果，有效回包、超时、建连失败和确认断开计入分母。目标忙碌、无效回包和路由不匹配单独返回原因。所有时间用 RFC 3339 UTC。探针结果按已发起且收到有效响应或到期结算的窗口聚合。停调度、采集断开、未到期的探针不产生超时。最新状态在服务端随快照判断，历史查询保留窗口质量等级和缺失点。
+Agent 启动时先上报路径配置，之后按闭合窗口更新业务或探测。只启用探针的路径没有业务速率。探针带按发生顺序排列的结果，有效回包、超时、建连失败和确认断开计入分母。目标忙碌、无效回包、目的侧车未确认和路由不匹配单独返回原因。目标忙碌、无效回包和侧车未确认保留窗口内其余已结算的样本。所有时间用 RFC 3339 UTC。探针结果按已发起且收到有效响应或到期结算的窗口聚合。停调度、采集断开、未到期的探针不产生超时。最新状态在服务端随快照判断，历史查询保留窗口质量等级和缺失点。
 
 ## 页面快照
 
@@ -46,7 +46,7 @@ Server 启用 `--network-observability` 及 PostgreSQL 后在双向 TLS 接口�
 | 请求 | 响应 |
 | --- | --- |
 | `GET /api/v1/network/overview?cluster=&node=` | `version`、`snapshotId`、`serverTime`、`clusters`（`{id,name}`）、`nodes`（`NodeRef[]`）、`paths`（有限的拓扑边，使用下述 `PathSummary`）、`coverage` 及 `topologyTruncated`（超过 400 条时为 true，路径表仍可分页读取完整快照）。 |
-| `GET /api/v1/network/paths?snapshotId=&cluster=&node=&cursor=&limit=&transport=&state=&source=&destination=&sort=&order=` | `snapshotId`、`items`（`PathSummary[]`）、可空 `nextCursor`、`total`。源和目的筛选使用节点 UID。排序值为 `state`、`upBps`、`timeoutRate`、`rttP95Ms`、`updatedAt`，顺序为 `asc` 或 `desc`。页面可透过源、目的及集群范围缩小结果。 |
+| `GET /api/v1/network/paths?snapshotId=&cluster=&node=&cursor=&limit=&transport=&state=&source=&destination=&sort=&order=` | `snapshotId`、`items`（`PathSummary[]`）、可空 `nextCursor`、`total`。源和目的筛选使用节点 UID。排序值为 `state`、`upBps`、`timeoutRate`、`noReplyRate`、`rttP95Ms`、`updatedAt`，顺序为 `asc` 或 `desc`。`timeoutRate` 仅按超时次数计算，`noReplyRate` 同时计入断开和建连失败。页面可透过源、目的及集群范围缩小结果。 |
 | `GET /api/v1/network/paths/:id/samples?snapshotId=&rangeSeconds=` | `snapshotId`、`pathId`、`points`（`{windowStart, windowEnd, business, probe}`）。可选范围 300 或 900 秒。趋势使用一分钟展示桶，每点使用该桶内的数据，缺失窗口保留空点。 |
 
 `PathSummary` 由 `Path` 与 `health: PathHealth`、`business: BusinessSample | null`、`probe: ProbeSample | null` 组成。路径两端均为对象形式的 `NodeRef`。空采集样本与有效零字节独立表示。超时率可由已结算探针计算。覆盖对象含 `registeredNodes`、`configuredProbes`、`freshProbes`、`expectedBusinessPaths`、`freshBusinessPaths`、`anomalies`、`probeUpdatedAt`、`businessUpdatedAt`、`businessRateBps`。读接口统一用 409 表示快照已过期，刷新快照后重试。开关关闭时接口用 404，依赖暂时不可用时用 503，沿用 Gateway 错误结构。

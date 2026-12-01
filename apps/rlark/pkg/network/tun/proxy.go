@@ -1,7 +1,6 @@
 package tun
 
 import (
-	"errors"
 	"net"
 
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -89,24 +88,19 @@ func (p *Proxy) handleTCP(conn *utils.WrapConn, host, port string, ready bool) {
 	logger := log.GetLogger()
 	dialer := net.Dialer{}
 	if ready {
-		dialer.Timeout = observability.ProbeTimeout
+		dialer.Timeout = observability.ProbeTargetTimeout
 	}
 	tunConn, err := dialer.Dial("tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		logger.Error(nil, "Failed to connect to tcp target", "host", host, "port", port, "err", err)
 		if ready {
-			result := observability.ProbeTargetFailed
-			var dialError net.Error
-			if errors.As(err, &dialError) && dialError.Timeout() {
-				result = observability.ProbeTargetTimeout
-			}
-			_, _ = conn.Write([]byte{result})
+			_ = observability.WriteProbeReady(conn, false)
 		}
 		return
 	}
 	defer func() { _ = tunConn.Close() }()
 	if ready {
-		if _, err := conn.Write([]byte{observability.ProbeTargetReady}); err != nil {
+		if err := observability.WriteProbeReady(conn, true); err != nil {
 			return
 		}
 	}

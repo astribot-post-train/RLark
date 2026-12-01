@@ -187,10 +187,11 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 		sample := &networkProbeSample{networkSampleWindow: result.networkSampleWindow}
 		sample.State = "unsupported"
 		return sample, "unsupported", &reason
-	case observability.ProbeBusy, observability.ProbeFailed:
-		sample := &networkProbeSample{networkSampleWindow: result.networkSampleWindow}
-		sample.State = "unavailable"
-		return sample, "unknown", &reason
+	case observability.ProbeBusy, observability.ProbeFailed, observability.ProbeUnconfirmed:
+		if settled == 0 {
+			result.State = "unavailable"
+		}
+		return result, "unknown", &reason
 	}
 	if n := len(outcomes); n >= 3 && outcomes[n-1] == observability.ProbeTimedOut &&
 		outcomes[n-2] == observability.ProbeTimedOut && outcomes[n-3] == observability.ProbeTimedOut {

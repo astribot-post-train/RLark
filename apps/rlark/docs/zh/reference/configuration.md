@@ -298,7 +298,7 @@ Agent 为已配置路径上报约 10 秒的 TCP 业务字节窗口，完整的�
 
 目的端可加 `"probe": {"domain": "diagnostics", "pod": "network-echo"}`，启用从源 Agent 发出的 TCP 探测。若仅需诊断，在该目的端设置 `"probeOnly": true`。在该工作负载中开启 RLark 网络并运行 `rlark-tools network-probe-echo`。端口固定为 18080。每个 Agent 最多配置四条探测路径，周期约 10 秒。
 
-启用新版探测 Agent 前，先更新 Server 和目的端网络侧车。目的端侧车确认已连接回显工作负载后，源 Agent 才开始计时，测量应用探针的往返时延。连接建立耗时单独上报。业务覆盖率只统计配置清单中的目的路径。
+启用新版探测 Agent 前，先更新 Server 和目的端网络侧车。目的端侧车确认已连接回显工作负载后，源 Agent 才开始计时，测量应用探针的往返时延。未取得可验证确认时，路径标为未知，原因为 `sidecar_unconfirmed`。成功探针单独上报连接建立耗时。累计五次新版探针成功后，页面显示 RTT 与建连分位数。业务覆盖率只统计配置清单中的目的路径。
 
 ## rlark-network-sidecar
 
