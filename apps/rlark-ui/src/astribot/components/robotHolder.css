@@ -1,0 +1,62 @@
+/* Who holds a robot: a slider in its row, RLark to the right, the vendor to the left. */
+.robot-holder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.robot-holder-switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--canvas);
+  cursor: pointer;
+}
+
+.robot-holder-switch i {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s;
+}
+
+.robot-holder-switch[aria-checked="true"] {
+  background: var(--purple);
+  border-color: var(--purple);
+}
+
+.robot-holder-switch[aria-checked="true"] i {
+  transform: translateX(16px);
+  background: #fff;
+}
+
+.robot-holder-switch.is-changing {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.robot-holder-switch.is-stopped {
+  border-color: var(--red);
+}
+
+.robot-holder-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.robot-holder-text.is-stopped {
+  color: var(--red);
+}

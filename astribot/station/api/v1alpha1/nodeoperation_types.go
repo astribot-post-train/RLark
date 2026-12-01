@@ -20,13 +20,16 @@ type NodeOperation struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="operation spec is immutable"
-// +kubebuilder:validation:XValidation:rule="self.action != 'Join' || (has(self.ssh) && has(self.nodeClass) && has(self.admission))",message="a join redeems an admission and logs in with the accounts of a node class"
+// +kubebuilder:validation:XValidation:rule="self.action == 'Remove' || (has(self.ssh) && has(self.nodeClass) && has(self.admission))",message="a join and a return log in with the accounts of a node class and redeem an admission"
 // +kubebuilder:validation:XValidation:rule="self.action != 'Remove' || (!has(self.ssh) && !has(self.nodeClass) && !has(self.admission))",message="a removal logs in nowhere: the node is reset from inside its cluster"
 type NodeOperationSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	RequestID string `json:"requestID"`
-	// +kubebuilder:validation:Enum=Join;Remove
+	// Return gives a robot RLark holds back to its vendor: its node leaves the
+	// cluster, what RLark placed on it is taken back, it restarts, and its
+	// tunnel stays.
+	// +kubebuilder:validation:Enum=Join;Remove;Return
 	Action string `json:"action"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128

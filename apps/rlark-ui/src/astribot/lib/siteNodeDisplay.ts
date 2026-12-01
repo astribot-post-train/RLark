@@ -143,6 +143,8 @@ export interface Machine {
   message?: string;
   serial?: string;
   body_serial?: string;
+  // Who is to hold the robot; its Node's label says who does now.
+  holder?: "vendor" | "rlark";
   // When RLark last logged in to its entry device (the Orin) and reached the computer behind it (the x86), whose
   // host key it read.
   inspected_at?: string;

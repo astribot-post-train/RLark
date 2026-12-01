@@ -39,7 +39,7 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 }
 
 // RobotHolderLabel is who drives a robot: its vendor's software or RLark.
-const RobotHolderLabel, RobotHeldVendor = "rlark.io/robot-holder", "vendor"
+const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = "rlark.io/robot-holder", "vendor", "rlark"
 
 // notHeld refuses what drives a robot while its vendor holds it.
 func (r ControlRoutes) notHeld(c *gin.Context) {

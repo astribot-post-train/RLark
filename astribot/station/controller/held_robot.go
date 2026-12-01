@@ -26,6 +26,7 @@ const (
 	// RobotHolderLabel is who drives a robot: "vendor" (its own software; RLark runs nothing on it) or "rlark".
 	RobotHolderLabel = "rlark.io/robot-holder"
 	RobotHeldVendor  = "vendor"
+	RobotHeldRLark   = "rlark"
 
 	nodeCategoryKey = "rlark.io/node-category"
 

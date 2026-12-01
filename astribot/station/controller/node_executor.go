@@ -57,16 +57,24 @@ func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1
 	if op.Spec.Action == "Join" && strings.HasPrefix(op.Spec.RequestID, "rejoin-") && stage == "Preflight" {
 		return e.Installer.Execute(ctx, op, stage)
 	}
-	if op.Spec.Action == "Join" && !strings.HasPrefix(op.Spec.RequestID, "rejoin-") && stage != "VerifyNode" && stage != "VerifyRLark" {
+	if op.Spec.Action == "Join" && !strings.HasPrefix(op.Spec.RequestID, "rejoin-") && stage != "VerifyNode" && stage != "VerifyRLark" && stage != "Schedulable" {
 		return e.Installer.Execute(ctx, op, stage)
+	}
+	if op.Spec.Action == "Return" {
+		switch stage {
+		case "Reach", "Release", "Push", "Install", "Restart":
+			return e.Installer.Execute(ctx, op, stage)
+		}
 	}
 	// A removal of a name its cluster has no Node of (Preflight found none):
 	// nothing in the cluster is powered off, drained or reset. A machine that
 	// joins again under the name is reset by its installer.
-	if op.Spec.Action == "Remove" && op.Spec.NodeUID == "" && (stage == "PowerOff" || stage == "Drain" || stage == "Reset") {
+	if op.Spec.Action != "Join" && op.Spec.NodeUID == "" && (stage == "PowerOff" || stage == "Drain" || stage == "Reset") {
 		return true, "", nil
 	}
 	switch stage {
+	case "Schedulable":
+		return e.schedulable(ctx, op)
 	case "PowerOff":
 		done, err := e.Power.PowerOff(ctx, op)
 		return done, op.Spec.NodeUID, err
@@ -207,4 +215,17 @@ func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1
 	default:
 		return false, "", fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
 	}
+}
+
+// schedulable opens a robot RLark has taken over to its work: held by its
+// vendor it took none.
+func (e *NodeLifecycleExecutor) schedulable(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+	node := &unstructured.Unstructured{}
+	node.SetGroupVersionKind(rlarkNodeGVK)
+	node.SetNamespace(op.Namespace)
+	node.SetName(op.Spec.NodeName)
+	if err := e.Management.Patch(ctx, node, client.RawPatch(types.MergePatchType, []byte(`{"spec":{"unschedulable":false}}`))); err != nil {
+		return false, "", fmt.Errorf("open the node to work: %w", err)
+	}
+	return true, op.Status.NodeUID, nil
 }

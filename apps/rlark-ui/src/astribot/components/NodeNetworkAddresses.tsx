@@ -4,7 +4,8 @@ import { CopyButton } from "./CopyButton.js";
 import { nodeLinkHealth, nodeLinkLine, nodeNeedsPerson, nodeNetworkModel, nodeSelfLine, type NodeNetworkDisplay } from "../lib/nodeNetwork.js";
 import { formatChinaDateTime } from "../../utils/time.js";
 
-export function NodeNetworkAddresses({ node, network, zh }: { node: CRDNode; network?: NodeNetworkDisplay; zh: boolean }) {
+// lan is the address of a robot's entry device (its Orin) on its site's network, where a scan last saw it.
+export function NodeNetworkAddresses({ node, network, lan, zh }: { node: CRDNode; network?: NodeNetworkDisplay; lan?: string; zh: boolean }) {
   const model = nodeNetworkModel(node, network);
   const selfLine = network?.site ? nodeSelfLine(network.site, zh) : "";
   // The S1U's vendor page, at the node's address: a robot's is its tunnel's, so only the tunnel's machines open it.
@@ -39,6 +40,13 @@ export function NodeNetworkAddresses({ node, network, zh }: { node: CRDNode; net
           )}
         </span>
       ))}
+      {lan && (
+        <span className="node-network-line" title={zh ? "Orin 在局域网的地址，最近一次扫描看到的" : "The Orin's address on the site's network, where a scan last saw it"}>
+          <span className="node-network-label">{zh ? "局域网" : "LAN"}</span>
+          <code className="node-row-ip">{lan}</code>
+          <CopyButton value={lan} zh={zh} iconOnly className="node-network-copy" label={`${zh ? "复制 局域网" : "Copy LAN"} ${lan}`} />
+        </span>
+      )}
       {vendorAddress && (
         <span className="node-network-line">
           <span className="node-network-label">{zh ? "厂商" : "Vendor"}</span>

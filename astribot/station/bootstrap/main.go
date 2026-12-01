@@ -141,7 +141,8 @@ func main() {
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
 
 	// A wrong clock fails later in ways that do not name it: certificates
-	// that are "not yet valid", a join token that has "expired".
+	// that are "not yet valid", a join token that has "expired". The cluster
+	// dates its certificates five minutes back.
 	response, err := client.Get(server + "/healthz")
 	if err != nil {
 		log.Fatalf("Station API is not reachable at %s: %v", server, err)
@@ -150,7 +151,7 @@ func main() {
 	if at, err := http.ParseTime(response.Header.Get("Date")); err == nil {
 		// A machine its vendor holds joins no cluster: its clock is set when RLark takes it over.
 		held := os.Getenv("RLARK_HOLDER") == "vendor"
-		if skew := time.Since(at); !held && (skew > time.Minute || skew < -time.Minute) {
+		if skew := time.Since(at); !held && skew.Abs() > 4*time.Minute {
 			log.Fatalf("this machine's clock is %s off the server's; set the clock and run again", skew.Round(time.Second))
 		}
 	}

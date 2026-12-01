@@ -53,9 +53,14 @@ spec:
           spec:
             properties:
               action:
+                description: |-
+                  Return gives a robot RLark holds back to its vendor: its node leaves the
+                  cluster, what RLark placed on it is taken back, it restarts, and its
+                  tunnel stays.
                 enum:
                 - Join
                 - Remove
+                - Return
                 type: string
               admission:
                 description: |-
@@ -172,9 +177,9 @@ spec:
             x-kubernetes-validations:
             - message: operation spec is immutable
               rule: self == oldSelf
-            - message: a join redeems an admission and logs in with the accounts of
-                a node class
-              rule: self.action != 'Join' || (has(self.ssh) && has(self.nodeClass)
+            - message: a join and a return log in with the accounts of a node class
+                and redeem an admission
+              rule: self.action == 'Remove' || (has(self.ssh) && has(self.nodeClass)
                 && has(self.admission))
             - message: 'a removal logs in nowhere: the node is reset from inside its
                 cluster'

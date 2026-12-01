@@ -48,6 +48,8 @@ type Machine struct {
 	RequestedAt string `json:"requested_at,omitempty"`
 	// AdmitClusterID is the cluster an administrator admitted the Machine to.
 	AdmitClusterID string `json:"admit_cluster_id,omitempty"`
+	// Holder is who is to hold the robot, its vendor or RLark: the Node's label says who does now.
+	Holder string `json:"holder,omitempty"`
 	// Join is where the NodeOperation of the administrator's present request
 	// stands: why it stopped, when it did, is the Machine's Message; one that
 	// succeeded while the Machine is Discovered again made a node removed since,
@@ -125,7 +127,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string]*MachineJoi
 		DiscoveryScanID: text("status", "entry", "discoveryScanID"),
 		Port:            nestedInt64(object.Object, "status", "entry", "port"), HostKeyAlgorithm: text("status", "entry", "hostKeyAlgorithm"), Banner: text("status", "entry", "banner"),
 		ClusterID: text("status", "clusterID"), NodeName: text("status", "nodeName"),
-		RequestedBy: text("spec", "admit", "requestedBy"), RequestedAt: text("spec", "admit", "requestedAt"), AdmitClusterID: text("spec", "admit", "clusterID"),
+		RequestedBy: text("spec", "admit", "requestedBy"), RequestedAt: text("spec", "admit", "requestedAt"), AdmitClusterID: text("spec", "admit", "clusterID"), Holder: text("spec", "admit", "holder"),
 		Join: joins[object.GetName()],
 	}
 	view.MachineModel = text("spec", "admit", "model")

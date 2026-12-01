@@ -144,7 +144,7 @@ func allowedWorkload(role Role, method string, parts []string) bool {
 		}
 		if len(parts) == 3 && role == RoleOperator {
 			switch parts[2] {
-			case "robot-power", "station", "station-mark":
+			case "robot-power", "robot-holder", "station", "station-mark":
 				return method == "PUT"
 			case "robot-pose", "robot-restart":
 				return method == "POST"

@@ -101,6 +101,12 @@ test("an S1U links to its vendor page at the node's address, another node does n
   assert.doesNotMatch(render(current), /5141/);
 });
 
+test("a robot shows its entry device's address on the site's network", () => {
+  const html = renderToStaticMarkup(React.createElement(NodeNetworkAddresses, { node, network: current, lan: "192.168.60.30", zh: true }));
+  assert.match(html, /局域网.*192\.168\.60\.30/);
+  assert.doesNotMatch(render(current), /局域网/);
+});
+
 test("empty node and WG address lists do not create copy controls", () => {
   const empty = { metadata: { name: "empty" }, spec: {} };
   const html = renderToStaticMarkup(

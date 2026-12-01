@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -347,6 +348,80 @@ func TestAMachineItsVendorHoldsJoinsWithItsTunnelAlone(t *testing.T) {
 	_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
 	if stored.Status.Phase != stationv1alpha1.MachineJoined || stored.Status.NodeName != "s1u-01-x86" || inspections.calls != calls {
 		t.Fatalf("a joined machine its vendor holds: %+v, %d inspections", stored.Status, inspections.calls-calls)
+	}
+}
+
+func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
+	ctx := context.Background()
+	machine := discoveredMachine(1, true)
+	machine.Spec.Admit.Holder = RobotHeldVendor
+	r, c, inspections := machineFixture(t, machine)
+	inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
+	stored, admission, operation := &stationv1alpha1.Machine{}, &stationv1alpha1.NodeAdmission{}, &stationv1alpha1.NodeOperation{}
+	step := func() {
+		t.Helper()
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+			t.Fatal(err)
+		}
+		operation = &stationv1alpha1.NodeOperation{}
+		if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, admission); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish := func(phase string) {
+		t.Helper()
+		operation.Status.Phase = phase
+		if err := c.Status().Update(ctx, operation); err != nil {
+			t.Fatal(err)
+		}
+		step()
+	}
+	ask := func(holder string) {
+		t.Helper()
+		stored.Spec.Admit.Holder = holder
+		stored.Generation++
+		if err := c.Update(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		step()
+	}
+	step()
+	finish("Succeeded")
+	// Asked to be RLark's, it is joined for it, and stays its vendor's until the vendor's software lets go.
+	ask(RobotHeldRLark)
+	if stages, _ := operationStages(operation); operation.Spec.Action != "Join" || operation.Spec.Holder != RobotHeldRLark || stages[0] != "Idle" || slices.Contains(stages, "RotateEntryHostKey") ||
+		admission.Spec.Labels[RobotHolderLabel] != RobotHeldVendor {
+		t.Fatalf("the takeover: %+v %v", operation.Spec, admission.Spec.Labels)
+	}
+	// Its vendor's software did not let go: asked again, it begins again.
+	finish("Blocked")
+	if stored.Status.Problem != stationv1alpha1.MachineJoinBlocked {
+		t.Fatalf("a takeover that stopped: %+v", stored.Status)
+	}
+	before := operation.Name
+	ask(RobotHeldRLark)
+	if operation.Name == before || operation.Spec.Holder != RobotHeldRLark {
+		t.Fatalf("asked again: %s", operation.Name)
+	}
+	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), RobotHeldRLark); err != nil {
+		t.Fatal(err)
+	}
+	finish("Succeeded")
+	calls := inspections.calls
+	step()
+	if stored.Status.Phase != stationv1alpha1.MachineJoined || operation.Spec.Holder != RobotHeldRLark || inspections.calls != calls {
+		t.Fatalf("a robot RLark holds: %+v", stored.Status)
+	}
+	// Asked to be its vendor's again, it is returned, and is RLark's until that is done.
+	ask(RobotHeldVendor)
+	if operation.Spec.Action != "Return" || operation.Spec.SSH == nil || admission.Spec.Labels[RobotHolderLabel] != RobotHeldRLark {
+		t.Fatalf("the return: %+v %v", operation.Spec, admission.Spec.Labels)
 	}
 }
 

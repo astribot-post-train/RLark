@@ -1,0 +1,66 @@
+package gateway
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+func TestARobotIsAskedToChangeHands(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	machine := func(phase, problem string) *unstructured.Unstructured {
+		m := handlerMachine("lab-01", phase, problem, "")
+		_ = unstructured.SetNestedField(m.Object, "s1u-314", "status", "nodeName")
+		_ = unstructured.SetNestedField(m.Object, "cluster", "status", "clusterID")
+		_ = unstructured.SetNestedField(m.Object, map[string]interface{}{"clusterID": "cluster", "holder": "vendor", "requestedBy": "bob", "requestedAt": "2026-12-01T00:00:00Z"}, "spec", "admit")
+		return m
+	}
+	node := func(claim string) *unstructured.Unstructured {
+		n := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "rlinf.io/v1alpha1", "kind": "Node", "metadata": map[string]interface{}{"name": "s1u-314", "namespace": "agent"}}}
+		if claim != "" {
+			n.SetLabels(map[string]string{"rlark.io/robot-claim": claim})
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		name, body, phase, problem, claim string
+		status                            int
+	}{
+		{"taken over", `{"holder":"rlark"}`, "Joined", "", "", 202},
+		{"asked again after it stopped", `{"holder":"rlark"}`, "Admitted", "JoinBlocked", "", 202},
+		{"is the vendor's already", `{"holder":"vendor"}`, "Joined", "", "", 200},
+		{"changing hands", `{"holder":"rlark"}`, "Admitted", "", "", 409},
+		{"held by a Run", `{"holder":"vendor"}`, "Admitted", "JoinBlocked", "run-1", 409},
+		{"nobody", `{"holder":"me"}`, "Joined", "", "", 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &Gateway{astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster", "agent"), machine(tc.phase, tc.problem), node(tc.claim))}}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest("PUT", "/api/v1/rlinf.io/v1alpha1/nodes/s1u-314/robot-holder?namespace=agent", strings.NewReader(tc.body))
+			c.Params = gin.Params{{Key: "name", Value: "s1u-314"}}
+			c.Set(authRoleKey, "admin")
+			c.Set(authSubjectKey, "alice")
+			g.handleSetRobotHolder(c)
+			if recorder.Code != tc.status {
+				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
+			}
+			stored, err := g.stationClient.Resource(machineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "holder")
+			if (holder == "rlark") != (tc.status == 202) {
+				t.Fatalf("the Machine is to be held by %s", holder)
+			}
+			power, err := g.stationClient.Resource(siteNodeGVR).Namespace("agent").Get(t.Context(), "s1u-314", metav1.GetOptions{})
+			if err != nil || strings.HasPrefix(power.GetLabels()["rlark.io/robot-power"], "off.") != (tc.status == 202) {
+				t.Fatalf("the wanted power of a robot: %v %v", power.GetLabels(), err)
+			}
+		})
+	}
+}

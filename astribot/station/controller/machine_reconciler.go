@@ -401,18 +401,10 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 	case stationv1alpha1.MachineAdmitted:
 		return r.follow(ctx, machine, class, ownKey)
 	case stationv1alpha1.MachineJoined:
-		if admit := machine.Spec.Admit; admit != nil && admit.Holder == RobotHeldVendor && status.Operation != "" {
-			// It has no kubelet that says what node it is, and shows the key it left the factory with.
-			operation := &stationv1alpha1.NodeOperation{}
-			namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
-			if err != nil {
-				return reconcile.Result{}, fmt.Errorf("resolve cluster %s: %w", status.ClusterID, err)
-			}
-			if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.Operation}, operation); err == nil && operation.Spec.Holder == RobotHeldVendor {
-				removed, err := r.nodeRemoved(ctx, status.ClusterID, status.NodeName)
-				if err != nil || !removed {
-					return reconcile.Result{}, err
-				}
+		if admit := machine.Spec.Admit; admit != nil && admit.Holder != "" && status.Operation != "" {
+			done, result, err := r.held(ctx, machine, class)
+			if done || err != nil {
+				return result, err
 			}
 		}
 		removed, err := r.nodeRemoved(ctx, status.ClusterID, status.NodeName)
@@ -674,8 +666,22 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 	if machine.Spec.Admit != nil && !strings.HasPrefix(operationID, "rejoin-") {
 		holder = machine.Spec.Admit.Holder
 	}
-	if err := r.setHolder(ctx, types.NamespacedName{Namespace: namespace, Name: status.NodeName}, holder); err != nil {
-		return err
+	// A robot RLark holds is returned to its vendor; another is joined for the one who is to hold it.
+	action, name := "Join", types.NamespacedName{Namespace: namespace, Name: status.NodeName}
+	if holder != "" {
+		admission := &stationv1alpha1.NodeAdmission{}
+		if err := r.Reader.Get(ctx, name, admission); err != nil {
+			return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
+		}
+		switch {
+		case holder == RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle)
+		case admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark:
+			action = "Return" // it is the vendor's once RLark has let go (Restart)
+		default:
+			if err := setRobotHolder(ctx, r.Reader, r.Client, name, holder); err != nil {
+				return err
+			}
+		}
 	}
 	operationName := "join-" + status.NodeName + "-" + operationID
 	operationGeneration := operationID
@@ -686,7 +692,7 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 	operation := &stationv1alpha1.NodeOperation{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: operationName,
 			Labels: map[string]string{MachineLabel: machine.Name}, Annotations: map[string]string{machineRequestAnnotation: operationGeneration}},
-		Spec: stationv1alpha1.NodeOperationSpec{RequestID: requestID, Action: "Join", ClusterID: status.ClusterID, NodeName: status.NodeName,
+		Spec: stationv1alpha1.NodeOperationSpec{RequestID: requestID, Action: action, ClusterID: status.ClusterID, NodeName: status.NodeName,
 			Admission: status.NodeName, NodeClass: class.Name, RequestedBy: requestedBy, Holder: holder,
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: access.Node.Address, Port: access.Node.Port, User: access.Node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
 				Jump: &stationv1alpha1.NodeSSHHop{Address: status.Entry.Address, Port: access.Entry.Port, User: access.Entry.User, HostKeyFingerprint: status.Entry.HostKeyFingerprint, Via: status.Entry.Via}}},
@@ -714,14 +720,40 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 	return nil
 }
 
-// setHolder writes who is to hold a robot on its NodeAdmission, as one of the
-// machine's own labels.
-func (r *MachineReconciler) setHolder(ctx context.Context, name types.NamespacedName, holder string) error {
-	if holder == "" {
-		return nil
+// held answers for a joined robot that passes between its vendor and RLark.
+// It keeps the key its entry device left the factory with, and held by its
+// vendor it has no kubelet that says what node it is: it is not looked at
+// anew. Asked since to change hands, it begins to.
+func (r *MachineReconciler) held(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) (bool, reconcile.Result, error) {
+	status := &machine.Status
+	namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
+	if err != nil {
+		return true, reconcile.Result{}, fmt.Errorf("resolve cluster %s: %w", status.ClusterID, err)
 	}
+	operation := &stationv1alpha1.NodeOperation{}
+	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.Operation}, operation); apierrors.IsNotFound(err) {
+		return false, reconcile.Result{}, nil
+	} else if err != nil {
+		return true, reconcile.Result{}, fmt.Errorf("read NodeOperation %s: %w", status.Operation, err)
+	}
+	if operation.Spec.Holder == "" {
+		return false, reconcile.Result{}, nil
+	}
+	removed, err := r.nodeRemoved(ctx, status.ClusterID, status.NodeName)
+	if err != nil || removed {
+		return false, reconcile.Result{}, err
+	}
+	if operation.Spec.Holder == machine.Spec.Admit.Holder {
+		return true, reconcile.Result{}, nil
+	}
+	return true, reconcile.Result{}, r.startJoin(ctx, machine, class, namespace, machine.Spec.Admit.RequestedBy)
+}
+
+// setRobotHolder writes who holds a robot on its NodeAdmission, as one of the
+// machine's own labels.
+func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, holder string) error {
 	admission := &stationv1alpha1.NodeAdmission{}
-	if err := r.Reader.Get(ctx, name, admission); err != nil {
+	if err := reader.Get(ctx, name, admission); err != nil {
 		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
 	}
 	if admission.Spec.Labels[RobotHolderLabel] == holder {
@@ -740,7 +772,7 @@ func (r *MachineReconciler) setHolder(ctx context.Context, name types.Namespaced
 	}
 	slices.Sort(own)
 	admission.Annotations[machineLabelsAnnotation] = strings.Join(own, ",")
-	if err := r.Client.Update(ctx, admission); err != nil {
+	if err := writer.Update(ctx, admission); err != nil {
 		return fmt.Errorf("write the holder of %s: %w", name.Name, err)
 	}
 	return nil

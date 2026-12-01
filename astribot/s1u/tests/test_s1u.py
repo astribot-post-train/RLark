@@ -1168,3 +1168,68 @@ def test_the_tuner_declares_itself_the_owner_of_a_robots_restart_and_takes_it_ba
     with pytest.raises(Stop):
         node_tuner.main()
     assert not owner.exists()
+
+
+HANDOVER = CATALOG / "bootstrap/handover"
+
+
+def handover(tmp_path, script, running=(), **environment):
+    """A handover script with the machine's commands answered: those of ``running`` are found by pgrep."""
+    commands = tmp_path / "bin"
+    commands.mkdir(exist_ok=True)
+    found = " ".join(running)
+    for name, body in {"pgrep": 'for p in %s; do case "$2" in *$p*) exit 0;; esac; done; exit 1' % (found or "none-at-all"),
+                       "cset": "exit 0", "udevadm": "exit 0", "systemctl": 'echo "$@" >> %s/systemctl' % tmp_path,
+                       "getent": "echo robot:x:1:1::%s/home:/bin/sh" % tmp_path,
+                       "bash": 'echo "$@" >> %s/bash; exit 0' % tmp_path}.items():
+        (commands / name).write_text("#!/bin/sh\n%s\n" % body)
+        (commands / name).chmod(0o755)
+    text = (HANDOVER / script).read_text().replace("/sys/fs/cgroup", str(tmp_path / "cgroup")).replace(
+        "/etc/", "%s/etc/" % tmp_path).replace("/var/lib/", "%s/var/" % tmp_path).replace("/usr/local/sbin/", "%s/sbin/" % tmp_path)
+    return subprocess.run(["sh", "-s"], input=text, capture_output=True, text=True, check=True,
+                          env={"PATH": "%s:/usr/bin:/bin" % commands, **environment}).stdout
+
+
+def test_a_robot_is_taken_over_only_when_the_vendors_software_lets_go(tmp_path):
+    (tmp_path / "etc/NetworkManager/system-connections").mkdir(parents=True)
+    (tmp_path / "etc/NetworkManager/system-connections/wired").write_text("factory")
+    assert "遥操作在跑" in handover(tmp_path, "idle.sh", ["r_control_main"])
+    assert "驱动在跑" in handover(tmp_path, "idle.sh", ["astribot_driver"])
+    (tmp_path / "cgroup/cpuset/user").mkdir(parents=True)
+    assert "cset shield" in handover(tmp_path, "idle.sh")
+    (tmp_path / "cgroup/cpuset/user").rmdir()
+    assert handover(tmp_path, "idle.sh") == "busy=\n"
+    # The machine's network as it was is kept, and put back when the robot is returned.
+    wired = tmp_path / "etc/NetworkManager/system-connections/wired"
+    wired.write_text("profile's")
+    handover(tmp_path, "idle.sh")
+    handover(tmp_path, "release.sh")
+    assert wired.read_text() == "factory"
+    assert not (tmp_path / "var/rlark/handover/system-connections").exists()
+
+
+def test_a_returned_orin_keeps_nothing_of_the_addons(tmp_path):
+    home = tmp_path / "home"
+    for path in ("rl/quest-bridge.0123456789abcdef", ".ssh", ".android", "Documents"):
+        (home / path).mkdir(parents=True)
+    (home / "rl/quest-bridge").symlink_to("quest-bridge.0123456789abcdef")
+    (home / "rl/quest-bridge/install").write_text("#!/bin/sh\necho $1 > %s/asked\n" % tmp_path)
+    (home / "rl/quest-bridge/install").chmod(0o755)
+    (home / "rl/.rlark-payloads").write_text("quest-bridge\n")
+    (home / ".ssh/authorized_keys").write_text("ssh-ed25519 A vendor\nssh-ed25519 B s1u-robot\n")
+    (home / "Documents/system_setup.sh").write_text("#s1u-stopped# python3 led1.py\n")
+    handover(tmp_path, "release-entry.sh", SUDO_USER="robot")
+    assert (tmp_path / "asked").read_text() == "remove\n"
+    assert list((home / "rl").iterdir()) == []
+    assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 A vendor\n"
+    assert (home / "Documents/system_setup.sh").read_text() == "python3 led1.py\n"
+    # It says what orin.py's own removal does.
+    text = (HANDOVER / "release-entry.sh").read_text()
+    assert orin.CAMERA_RULE in text and PROFILE["S1U_ORIN_STOPPED_LAUNCHER"].split()[0] in text
+
+
+def test_a_returned_robot_restarts_unless_its_driver_runs(tmp_path):
+    assert "驱动在跑" in handover(tmp_path, "restart.sh", ["astribot_driver"])
+    assert not (tmp_path / "bash").exists()
+    assert handover(tmp_path, "restart.sh") == "busy=\n"
+    assert "reboot_command" in (tmp_path / "bash").read_text()

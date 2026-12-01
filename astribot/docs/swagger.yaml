@@ -603,6 +603,7 @@ paths:
                         discovery_scan_id: {type: string, format: uuid, description: ID of the manual scan that observed the entry}
                         cluster_id: {type: string}
                         node_name: {type: string}
+                        holder: {type: string, enum: [vendor, rlark], description: "Who is to hold the robot; the Node label rlark.io/robot-holder says who does now"}
                         admissible: {type: boolean, description: "Whether the machine can be admitted now: one that is not a node, was read (serial, inspected_at, node_host_key_fingerprint) and has no problem, or one whose join stopped or whose request was refused (NumberTaken, BodySerialUnreadable, HostKeyChanged); never one that is joining"}
                         joining: {type: boolean, description: "An administrator's request for the machine is being acted on, from when it is written until the join it starts succeeds or stops, or the request is refused (NumberTaken, HostKeyChanged); it is not admitted again meanwhile"}
                         requested_by: {type: string}
@@ -1564,6 +1565,34 @@ paths:
         '403': {description: Neither administrator nor operator}
         '404': {description: Not Found}
         '409': {description: Another robot of the cluster stands at that Station, the robot has no NodeAdmission, or the admission changed meanwhile}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-holder:
+    put:
+      tags: [Station]
+      summary: Say who is to hold a robot, its vendor's software or RLark (administrator or operator)
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+        - {name: namespace, in: query, required: true, schema: {type: string}}
+      description: >-
+        Written on the robot's Machine (holder in the list of machines), where station-controller acts on it. A takeover
+        stops while the vendor's teleoperation or driver runs (problem JoinBlocked, its reason in the message) and else
+        joins the robot as a full node, powered off. A return powers it off, takes its node out of the cluster, takes
+        back what RLark placed on it, restarts it and keeps its tunnel. A robot whose change stopped is asked again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [holder]
+              properties:
+                holder: {type: string, enum: [vendor, rlark]}
+      responses:
+        '200': {description: The robot is held so already}
+        '202': {description: The robot begins to change hands}
+        '400': {description: holder is neither}
+        '404': {description: No robot joined from the list of machines is this node}
+        '409': {description: "The robot is changing hands, a Run holds it, or it joined before robots had holders"}
+        '502': {description: Management API request failed}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-power:
     put:
       tags: [Node]

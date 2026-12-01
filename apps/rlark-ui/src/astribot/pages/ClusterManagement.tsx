@@ -31,6 +31,7 @@ import {
   useColumnFilter,
 } from "../../components/shared";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
+import { RobotHolderBatch } from "../components/RobotHolderSwitch";
 import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
 import { NodeName } from "../components/NodeName";
 import { RobotControls } from "../components/RobotControls";
@@ -503,6 +504,9 @@ export function ClusterManagementPage({
             .map(controlledRobot)
         : [];
     const chosenRobots = robots.filter((robot) => chosenRobotKeys.has(robot.key));
+    const chosenHolders = selectedCluster.clusterType === "robot"
+      ? visibleDetailNodes.filter((node) => node.metadata.labels?.["rlark.io/robot-holder"] && chosenRobotKeys.has(controlledRobot(node).key))
+      : [];
     const onlineRate = selectedCluster.totalNodes
       ? Math.round(
           (selectedCluster.onlineNodes / selectedCluster.totalNodes) * 100,
@@ -725,6 +729,7 @@ export function ClusterManagementPage({
           {robots.length > 0 && (
             <RobotControls robots={robots} chosen={chosenRobots} power={robotPower} zh={zh} />
           )}
+          {visibleDetailNodes.some((node) => node.metadata.labels?.["rlark.io/robot-holder"]) && <RobotHolderBatch nodes={chosenHolders} zh={zh} />}
           <NodeResourceBrowser
             nodes={visibleDetailNodes}
             clusters={clusters}
@@ -732,7 +737,7 @@ export function ClusterManagementPage({
             onRefresh={handleRefresh}
             refreshing={refreshing}
             onSelectNode={onSelectNode}
-            {...(robots.length > 0 && {
+            {...((robots.length > 0 || visibleDetailNodes.some((node) => node.metadata.labels?.["rlark.io/robot-holder"])) && {
               selectedNodeKeys: chosenRobotKeys,
               onSelectionChange: setChosenRobotKeys,
               onSelectFiltered: (keys: string[]) => setChosenRobotKeys(new Set(keys)),

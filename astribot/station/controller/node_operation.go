@@ -40,6 +40,8 @@ func NewNodeOperationReconciler(writer client.Client, reader client.Reader, regi
 var nodeOperationStages = map[string][]string{
 	"Join":   installerStages,
 	"Remove": {"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode", "VerifyRemoval"},
+	// The node leaves its cluster as a removed one does, and keeps its peer.
+	"Return": {"Reach", "Preflight", "PowerOff", "Drain", "Reset", "DeleteNode", "Release", "Push", "Install", "Restart"},
 }
 
 func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
@@ -48,6 +50,10 @@ func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
 	}
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldVendor {
 		return []string{"Preflight", "Uplink", "Push", "Install"}, true
+	}
+	// The entry device keeps its keys: what the vendor's software trusts of it stays.
+	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldRLark {
+		return []string{"Idle", "Preflight", "Uplink", "Push", "Install", "VerifyNode", "VerifyRLark", "VerifyAddons", "Schedulable"}, true
 	}
 	stages, ok := nodeOperationStages[op.Spec.Action]
 	return stages, ok
@@ -108,7 +114,7 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	// A removal named by the node's name alone is of the Node its Preflight
 	// found, or, when it found none, of what RLark keeps of the name.
 	target := op.DeepCopy()
-	if target.Spec.Action == "Remove" && target.Spec.NodeUID == "" {
+	if target.Spec.Action != "Join" && target.Spec.NodeUID == "" {
 		target.Spec.NodeUID = op.Status.NodeUID
 	}
 	done, uid, err := r.executor.Execute(ctx, target, stages[next])
@@ -189,6 +195,8 @@ func nodeOperationFailureCondition(stage string, err error) (string, string) {
 	switch {
 	case errors.Is(err, ErrRejoinStateUnavailable):
 		return "RejoinStateUnavailable", err.Error()
+	case errors.Is(err, ErrVendorBusy):
+		return "VendorBusy", err.Error()
 	case errors.Is(err, ErrInstallerFailed):
 		return "InstallerFailed", err.Error()
 	case errors.Is(err, ErrNodeIdentityChanged):

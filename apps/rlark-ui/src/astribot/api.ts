@@ -1,3 +1,4 @@
+import type { RobotHolder } from "./lib/robotHolder";
 import type { MigrationConfirmation, MigrationPreview } from "./lib/provisionMigration.js";
 // The console's requests to the Gateway routes this fork adds. backend.ts keeps RLark's own.
 import { ApiError, request, requestJson, withQuery } from "../api.js";
@@ -207,6 +208,10 @@ export const stationsApi = {
   // The desired power of a robot's Node, which its Addon converges on; the Gateway records who set it.
   setRobotPower(node: string, namespace: string, desired: RobotPowerDesired) {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-power`, { namespace }), { method: "PUT", body: { desired } });
+  },
+  // Who is to hold a robot: its vendor's software or RLark.
+  setRobotHolder(node: string, namespace: string, holder: RobotHolder) {
+    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-holder`, { namespace }), { method: "PUT", body: { holder } });
   },
   // A whole-machine restart is a one-shot Node label, not a command: the robot's node tuner runs it once per value,
   // under its node-profile, occupancy and emergency-stop guards, and reports the outcome in

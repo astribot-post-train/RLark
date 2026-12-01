@@ -201,6 +201,8 @@ func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alp
 	// The spec change reconciles the name again, as this Node's.
 	base := enrollment.DeepCopy()
 	enrollment.Spec.NodeUID, enrollment.Spec.SystemUUID, enrollment.Spec.Retired = observation.NodeUID, observation.SystemUUID, false
+	// Who holds a robot is written again by what reports for it (HeldRobotReconciler).
+	delete(enrollment.Labels, RobotHolderLabel)
 	if err := r.client.Patch(ctx, enrollment, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("pass NetworkEnrollment %s to Node UID %s: %w", name, observation.NodeUID, err)
 	}
