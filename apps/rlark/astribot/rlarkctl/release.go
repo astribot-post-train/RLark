@@ -1,4 +1,4 @@
-// Package rlarkctl holds our rlarkctl commands: release and station.
+// Package rlarkctl holds our rlarkctl commands: release, station register, and the console's API as commands.
 package rlarkctl
 
 import (
@@ -25,7 +25,7 @@ import (
 
 // Commands are our rlarkctl commands, added to its root.
 func Commands() []*cobra.Command {
-	return []*cobra.Command{releaseCommand(), stationCommand()}
+	return append(apiCommands(), releaseCommand())
 }
 
 // releaseCommand is what makes a release and brings an environment to it.

@@ -1,0 +1,469 @@
+package rlarkctl
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+)
+
+// each does one thing for several robots at once, six at a time, and says what became of each.
+func each(cmd *cobra.Command, names []string, do func(ctx context.Context, name string, say func(string)) error) error {
+	var group sync.WaitGroup
+	var printing sync.Mutex
+	say := func(name, what string) {
+		printing.Lock()
+		defer printing.Unlock()
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s\n", time.Now().Format(time.TimeOnly), name, what)
+	}
+	places := make(chan struct{}, 6)
+	failures := make([]error, len(names))
+	for i, name := range names {
+		group.Go(func() {
+			places <- struct{}{}
+			defer func() { <-places }()
+			if err := do(cmd.Context(), name, func(what string) { say(name, what) }); err != nil {
+				failures[i] = fmt.Errorf("%s: %w", name, err)
+			}
+		})
+	}
+	group.Wait()
+	return errors.Join(failures...)
+}
+
+const powerStateLabel, powerDesiredLabel = "metadata.labels[rlark.io/power-state]", "metadata.labels[rlark.io/power-desired]"
+
+// desiredPower is what a button of the console wants, of a robot that is wanted desired now (not reported: ready).
+func desiredPower(action, desired string) string {
+	switch {
+	case action == "driver-on":
+		return "ready"
+	case action == "off", desired == "off" && action == "driver-off":
+		return "off"
+	case action == "driver-off", desired == "off":
+		return "powered"
+	case desired == "powered":
+		return "powered"
+	}
+	return "ready"
+}
+
+// robotPower sets the power robots are wanted to have and waits until they report it. The order is the robot's power
+// service's: the driver stops first and the motors go off no sooner than 5 s after it, as with the console's button.
+func (o *options) robotPower(list operation) *cobra.Command {
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use: "power <on|driver-on|driver-off|off> <name...>", Short: "Power robots on or off, start or stop their driver, and wait until they report it",
+		Long: `Power robots on or off, start or stop their driver, and wait until they report it. off stops the driver first, under
+which the arms sink slowly, and takes the power 5 s after it (the robot's power service does both). Nothing moves the
+robot otherwise.`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			action := args[0]
+			what, ok := map[string]string{"on": "Power on", "driver-on": "Power on and start the driver of", "driver-off": "Stop the driver of (the arms come down)", "off": "Stop the driver of (the arms come down), then power off"}[action]
+			if !ok {
+				return fmt.Errorf("%q is not on, driver-on, driver-off or off", action)
+			}
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			names, err := o.names(cmd.Context(), c, list, nil, args[1:])
+			if err != nil {
+				return err
+			}
+			if err := o.confirm(cmd, what+":\n  "+strings.Join(names, "\n  ")); err != nil {
+				return err
+			}
+			return each(cmd, names, func(ctx context.Context, name string, say func(string)) error {
+				path, err := c.nodePath(ctx, name, "")
+				if err != nil {
+					return err
+				}
+				node, err := c.call(ctx, http.MethodGet, path, nil)
+				if err != nil {
+					return err
+				}
+				desired := desiredPower(action, text(node, powerDesiredLabel))
+				say("is " + firstOf(text(node, powerStateLabel), "unreported") + ", wanted " + desired)
+				if _, err := c.call(ctx, http.MethodPut, strings.Replace(path, "?", "/robot-power?", 1), map[string]string{"desired": desired}); err != nil {
+					return err
+				}
+				state, waiting := "", ""
+				err = poll(ctx, timeout, func() (bool, error) {
+					node, err := c.call(ctx, http.MethodGet, path, nil)
+					if err != nil {
+						return false, err
+					}
+					state = text(node, powerStateLabel)
+					var power struct{ Waiting string }
+					_ = json.Unmarshal([]byte(text(node, "metadata.annotations[rlark.io/power]")), &power)
+					if power.Waiting != "" && power.Waiting != waiting {
+						say(power.Waiting)
+					}
+					waiting = power.Waiting
+					return state == desired, nil
+				})
+				if err != nil {
+					return fmt.Errorf("unconfirmed, it reports %s (%s): %w", firstOf(state, "nothing"), firstOf(waiting, "no reason given"), err)
+				}
+				say("is " + state)
+				return nil
+			})
+		},
+	}
+	o.selectFlag(cmd)
+	cmd.Flags().DurationVar(&timeout, "timeout", 90*time.Second, "How long a robot may take")
+	return cmd
+}
+
+// robotHolder takes robots over from their vendor's software, or returns them, and waits until they have changed hands.
+func (o *options) robotHolder(verb, holder string, list operation) *cobra.Command {
+	var timeout time.Duration
+	var noWait bool
+	short, what := "Take robots over from their vendor's software", "It ends the vendor's teleoperation that is open (started again at the return): make sure nobody uses the robots. Motors and driver stay as they are."
+	if holder == "vendor" {
+		short, what = "Return robots to their vendor's software", "RLark's node is stopped on them; a Run that holds one refuses it. Motors and driver stay as they are, and the teleoperation that was open starts again."
+	}
+	cmd := &cobra.Command{
+		Use: verb + " <name...>", Short: short + " and wait until they have changed hands", Long: short + " and wait until they have changed hands.\n" + what,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			names, err := o.names(cmd.Context(), c, list, nil, args)
+			if err != nil {
+				return err
+			}
+			if err := o.confirm(cmd, short+":\n  "+strings.Join(names, "\n  ")+"\n"+what); err != nil {
+				return err
+			}
+			return each(cmd, names, func(ctx context.Context, name string, say func(string)) error {
+				place, err := c.place(ctx, name)
+				if err != nil {
+					return err
+				}
+				path := nodes + "/" + url.PathEscape(name)
+				query := url.Values{"namespace": {place["@namespace"]}}
+				if _, err := c.call(ctx, http.MethodPut, withQuery(path+"/robot-holder", query), map[string]string{"holder": holder}); err != nil {
+					return err
+				}
+				say("asked for")
+				if noWait {
+					return nil
+				}
+				last := ""
+				return poll(ctx, timeout, func() (bool, error) {
+					answer, err := c.call(ctx, http.MethodGet, "/api/v1/station/machines", nil)
+					if err != nil {
+						if retryable(err) {
+							return false, nil
+						}
+						return false, err
+					}
+					rows, _ := items(answer)
+					rows, _ = selected(rows, []string{"node_name=" + name, "cluster_id=" + place["@cluster"]})
+					if len(rows) != 1 {
+						return false, fmt.Errorf("%d machines are this node", len(rows))
+					}
+					machine := rows[0]
+					if text(machine, "phase") == "Admitted" {
+						if text(machine, "problem") != "" {
+							return false, fmt.Errorf("stopped: %s %s (the same command tries again)", text(machine, "problem"), text(machine, "message"))
+						}
+						if stage := firstOf(text(machine, "join.stage"), "started"); stage != last {
+							last = stage
+							say(stage)
+						}
+						return false, nil
+					}
+					node, err := c.call(ctx, http.MethodGet, withQuery(path, query), nil)
+					if err != nil {
+						if retryable(err) {
+							return false, nil
+						}
+						return false, err
+					}
+					if text(node, "metadata.labels[rlark.io/robot-holder]") != holder || text(machine, "holder") != holder {
+						return false, nil
+					}
+					say("held by " + holder)
+					return true, nil
+				})
+			})
+		},
+	}
+	o.selectFlag(cmd)
+	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long a robot may take")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Ask for it only")
+	return cmd
+}
+
+// robotReboot asks for a whole-machine restart as the console does: a one-shot label the robot's node tuner acts on,
+// once and under its own guards, written only if the Node is still the machine of the site's record and has no request.
+func (o *options) robotReboot() *cobra.Command {
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use: "reboot <name>", Short: "Restart a robot's whole machine and wait until it has booted", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, name := cmd.Context(), args[0]
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			place, err := c.place(ctx, name)
+			if err != nil {
+				return err
+			}
+			path := withQuery(nodes+"/"+url.PathEscape(name), url.Values{"namespace": {place["@namespace"]}})
+			record, err := c.call(ctx, http.MethodGet, withQuery("/api/v1/station/stations/"+url.PathEscape(name), url.Values{"cluster_id": {place["@cluster"]}}), nil)
+			if err != nil {
+				return err
+			}
+			node, err := c.call(ctx, http.MethodGet, path, nil)
+			if err != nil {
+				return err
+			}
+			uid := text(record, "spec.nodeUID")
+			if uid == "" || text(node, "status.kubernetesNodeUID") != uid {
+				return errors.New("the Node of that name is not the machine of the site's record: nothing was asked for")
+			}
+			if request := text(node, "metadata.labels[rlark.io/restart-request]"); request != "" {
+				if phase, why := restartPhase(node, request); phase != "done" && phase != "failed" {
+					return fmt.Errorf("restart %s is not over (%s %s)", request, phase, why)
+				}
+			}
+			if err := o.confirm(cmd, "Restart the whole machine "+name+": its driver stops, the arms come down, the power goes off, and it boots again. A Run that holds it makes it wait."); err != nil {
+				return err
+			}
+			request := "ctl-" + uuid.NewString()[:13]
+			// With the version that was checked: another change of the Node meanwhile makes it 409.
+			if _, err := c.call(ctx, http.MethodPatch, path, map[string]any{"metadata": map[string]any{
+				"labels": map[string]string{"rlark.io/restart-request": request}, "resourceVersion": text(node, "metadata.resourceVersion"),
+			}}); err != nil {
+				return err
+			}
+			last := ""
+			return poll(ctx, timeout, func() (bool, error) {
+				node, err := c.call(ctx, http.MethodGet, path, nil)
+				if err != nil {
+					if retryable(err) {
+						return false, nil
+					}
+					return false, err
+				}
+				if text(node, "status.kubernetesNodeUID") != uid {
+					return false, errors.New("the Node of that name is another machine now")
+				}
+				phase, why := restartPhase(node, request)
+				if said := strings.TrimSpace(phase + " " + why); said != last {
+					last = said
+					fmt.Fprintln(cmd.OutOrStdout(), time.Now().Format(time.TimeOnly), request, said)
+				}
+				if phase == "failed" {
+					return false, errors.New("the restart failed")
+				}
+				return phase == "done", nil
+			})
+		},
+	}
+	cmd.Flags().DurationVar(&timeout, "timeout", 8*time.Minute, "How long to watch it")
+	return cmd
+}
+
+// restartPhase is where a restart stands by the Node's records: submitted, waiting, acting, done or failed, and why.
+func restartPhase(node any, request string) (phase, why string) {
+	record := decode([]byte(text(node, "metadata.annotations[rlark.io/restart-request-state]")))
+	maintenance := decode([]byte(text(node, "metadata.annotations[rlark.io/maintenance]")))
+	maintained := text(maintenance, "of") == "request "+request
+	if maintained {
+		why = text(maintenance, "why")
+	}
+	state := text(maintenance, "state")
+	report := text(node, "metadata.annotations[rlark.io/node-profile-report]")
+	switch {
+	case text(record, "profile") == request && text(record, "done") != "":
+		return "done", "booted " + text(record, "done")
+	case maintained && state == "failed":
+		return "failed", why
+	case text(record, "profile") == request, maintained && (state == "lowering" || state == "acting"):
+		return "acting", firstOf(why, text(record, "said"))
+	case maintained && (state == "waiting" || state == "queued"):
+		return "waiting", why
+	case strings.Contains(report, "restart request "+request+" refused"):
+		return "failed", report
+	}
+	return "submitted", ""
+}
+
+// nodeRemove takes nodes out of their clusters, as the console's dialog: what stops is said first, and the instance
+// is the one the site's record verified.
+func (o *options) nodeRemove(list operation) *cobra.Command {
+	var clusterID string
+	var noWait bool
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use: "remove <name...>", Short: "Remove nodes from their clusters and wait: power off (a robot), drain, leave the tunnel, reset, delete",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			names, err := o.names(ctx, c, list, nil, args)
+			if err != nil {
+				return err
+			}
+			type removal struct{ name, cluster, uid string }
+			var removals []removal
+			what := "Remove:"
+			answer, err := c.list(ctx, crds+"pods", nil)
+			if err != nil {
+				return err
+			}
+			pods, _ := items(answer)
+			for _, name := range names {
+				r := removal{name: name, cluster: clusterID}
+				if clusterID == "" {
+					place, err := c.place(ctx, name)
+					if err != nil {
+						return err
+					}
+					r.cluster = place["@cluster"]
+				}
+				answer, err := c.list(ctx, "/api/v1/station/stations", url.Values{"cluster_id": {r.cluster}})
+				if err != nil {
+					return err
+				}
+				records, _ := items(answer)
+				records, _ = selected(records, []string{"metadata.name=" + name, "spec.retired!=true", "status.node.state!=Conflict"})
+				namespace := ""
+				if len(records) == 1 {
+					r.uid, namespace = text(records[0], "spec.nodeUID"), text(records[0], "metadata.namespace")
+				}
+				what += "\n  " + r.name + " of " + r.cluster
+				if r.uid == "" {
+					what += " (by its name: RLark has no verified instance of it)"
+				}
+				running, _ := selected(pods, []string{"status.node=" + name, "metadata.namespace=" + namespace, "status.phase!=Succeeded", "status.phase!=Failed"})
+				for _, pod := range running {
+					what += "\n    stops " + firstOf(text(pod, "spec.taskName"), text(pod, "metadata.name"))
+				}
+				removals = append(removals, r)
+			}
+			if err := o.confirm(cmd, what+"\nA robot is powered off first (the arms come down); the machines are reset."); err != nil {
+				return err
+			}
+			var failures []error
+			for _, r := range removals {
+				body := map[string]string{"cluster_id": r.cluster, "request_id": "remove-" + uuid.NewString(), "action": "Remove", "node_name": r.name}
+				if r.uid != "" {
+					body["node_uid"] = r.uid
+				}
+				operation, err := c.call(ctx, http.MethodPost, "/api/v1/station/node-operations", body)
+				if err == nil {
+					fmt.Fprintln(cmd.OutOrStdout(), r.name, text(operation, "metadata.name"))
+					if !noWait {
+						path := withQuery("/api/v1/station/node-operations/"+url.PathEscape(text(operation, "metadata.name")), url.Values{"cluster_id": {r.cluster}})
+						err = c.follow(cmd, waitFor{field: "status.phase", done: nodeOpDone, failed: nodeOpBad}, path, nil, timeout)
+					}
+				}
+				if err != nil {
+					failures = append(failures, fmt.Errorf("%s: %w", r.name, err))
+				}
+			}
+			return errors.Join(failures...)
+		},
+	}
+	o.selectFlag(cmd)
+	cmd.Flags().StringVar(&clusterID, "cluster-id", "", "The nodes' cluster (default: the Node's; needed for a name RLark has no Node of)")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Ask for it only")
+	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long each may take")
+	return cmd
+}
+
+const siteNetwork = "/api/v1/station/site-network"
+
+// networkRelay turns the relaying of a public hub on or off: the declared nodes are read, changed and written whole,
+// and a change by another meanwhile refuses it.
+func (o *options) networkRelay() *cobra.Command {
+	return &cobra.Command{
+		Use: "relay <cluster> <node> <on|off>", Short: "Turn a public hub's relaying on or off", Args: cobra.ExactArgs(3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if args[2] != "on" && args[2] != "off" {
+				return fmt.Errorf("%q is not on or off", args[2])
+			}
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			spec, err := c.call(cmd.Context(), http.MethodGet, siteNetwork+"/spec", nil)
+			if err != nil {
+				return err
+			}
+			declared, _ := lookup(spec, "nodes").([]any)
+			found, _ := selected(declared, []string{"clusterID=" + args[0], "nodeName=" + args[1]})
+			if len(found) != 1 {
+				return fmt.Errorf("the site network declares %d nodes %s of %s", len(found), args[1], args[0])
+			}
+			endpoints, _ := lookup(found[0], "endpoints").([]any)
+			if public, _ := selected(endpoints, []string{"scope=Public"}); len(public) == 0 {
+				return errors.New("that node has no public endpoint")
+			}
+			if err := o.confirm(cmd, "Turn the relaying of "+args[1]+" of "+args[0]+" "+args[2]+": links through it change."); err != nil {
+				return err
+			}
+			found[0].(map[string]any)["relay"] = args[2] == "on"
+			_, err = c.call(cmd.Context(), http.MethodPut, siteNetwork+"/spec", map[string]any{"resourceVersion": lookup(spec, "resourceVersion"), "nodes": declared})
+			return err
+		},
+	}
+}
+
+// networkDiscovery replaces a site's discovery settings, of the version that was read.
+func (o *options) networkDiscovery() *cobra.Command {
+	var data, file string
+	var off bool
+	cmd := &cobra.Command{
+		Use: "discovery <site>", Short: "Replace a site's discovery settings (--data or --file; of network get), or --off", Args: cobra.ExactArgs(1),
+		Example: `  rlarkctl network discovery <site> -d '{"enabled":true,"ranges":["10.0.0.0/24"],"intervalSeconds":60,"from":{"clusterID":"<cluster>","nodeName":"<hub>"}}'`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			settings, err := readBody(data, file, cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			network, err := c.call(cmd.Context(), http.MethodGet, siteNetwork, nil)
+			if err != nil {
+				return err
+			}
+			if err := o.confirm(cmd, "Replace the discovery settings of "+args[0]+"."); err != nil {
+				return err
+			}
+			body := map[string]any{"resourceVersion": lookup(network, "resourceVersion"), "discovery": nil}
+			if !off {
+				body["discovery"] = settings
+			}
+			_, err = c.call(cmd.Context(), http.MethodPut, siteNetwork+"/sites/"+url.PathEscape(args[0])+"/discovery", body)
+			return err
+		},
+	}
+	cmd.Flags().StringVarP(&data, "data", "d", "", "The settings, JSON or YAML")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "A file with the settings (-: standard input)")
+	cmd.Flags().BoolVar(&off, "off", false, "Take the settings away")
+	cmd.MarkFlagsMutuallyExclusive("data", "file", "off")
+	cmd.MarkFlagsOneRequired("data", "file", "off")
+	return cmd
+}
