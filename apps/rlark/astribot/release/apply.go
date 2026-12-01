@@ -924,11 +924,10 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 		}
 		made.Spec = stated.Spec
 		made.Spec.Selector = has.Spec.Selector
-	} else {
-		for i, container := range made.Spec.Template.Spec.Containers {
-			if image, ours := stationContainers[container.Name]; ours {
-				made.Spec.Template.Spec.Containers[i].Image = image(want)
-			}
+	}
+	for i, container := range made.Spec.Template.Spec.Containers {
+		if image, ours := stationContainers[container.Name]; ours {
+			made.Spec.Template.Spec.Containers[i].Image = image(want)
 		}
 	}
 	// The cluster's account of the site's registry is the one it pulls with, and no other; none stated leaves it.

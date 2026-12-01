@@ -50,6 +50,9 @@ type ClusterState struct {
 	NodeAgent        string `json:"nodeAgent"`
 	StationAgent     string `json:"stationAgent"`
 	StationWireguard string `json:"stationWireguard"`
+	// GatewayProgram is the image of the host's gateway program (station-agent-host), StationWireguard's unless the
+	// environment states the cluster's own.
+	GatewayProgram string `json:"gatewayProgram"`
 	// StationPullSecret is the account every Station DaemonSet of the cluster pulls with (the environment's
 	// station.pullSecret), read as the imagePullSecrets each has while they agree. One not stated is not compared.
 	StationPullSecret string                `json:"stationPullSecret,omitempty"`
@@ -143,6 +146,9 @@ func Changes(stage string, current, desired State) []Change {
 			}
 			if now.StationWireguard != "" {
 				changed(stage, name+" station-wireguard", now.StationWireguard, want.StationWireguard, &out)
+			}
+			if now.GatewayProgram != "" {
+				changed(stage, name+" gateway-program", now.GatewayProgram, want.GatewayProgram, &out)
 			}
 			if want.StationPullSecret != "" {
 				changed(stage, name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &out)

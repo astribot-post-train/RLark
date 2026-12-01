@@ -917,28 +917,37 @@ func TestTheClusterAgentIsFoundByWhatItRuns(t *testing.T) {
 	}
 }
 
-// An image several of Station's containers run (wireguard, gateway-program) is read as one only while they agree,
-// by name.
-func TestStationImagesThatDisagreeAreAChange(t *testing.T) {
+// The host's gateway program runs the release's station-wireguard, by name, unless the environment states the
+// cluster's own: what the cluster runs is then no change, and what the tree makes of the DaemonSet keeps it.
+func TestAGatewayProgramOfTheClustersOwn(t *testing.T) {
 	s := newFakeSite(t)
 	member := s.members["lab"]
-	object, _ := member.Tracker().Get(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, stationNamespace, "station-agent-host")
+	daemonSets := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}
+	object, _ := member.Tracker().Get(daemonSets, stationNamespace, "station-agent-host")
 	host := object.(*appsv1.DaemonSet)
-	host.Spec.Template.Spec.Containers = append(host.Spec.Template.Spec.Containers, corev1.Container{Name: "gateway-program", Image: wg + "-older"})
-	_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, host, stationNamespace)
+	host.Spec.Template.Spec.Containers = append(host.Spec.Template.Spec.Containers, corev1.Container{Name: "gateway-program"})
 	_, environment, release := writeFiles(t)
-	current := mustRead(t, s.site(environment))
-	desired := environment.Desired(release, testClusters)
-	if changes := Changes("station-agents", current, desired); !slices.ContainsFunc(changes, func(change Change) bool { return change.What == "lab station-wireguard" }) {
-		t.Errorf("%v (read %q)", changes, current.Clusters["lab"].StationWireguard)
-	}
+	gatewayChanged := func(change Change) bool { return change.What == "lab gateway-program" }
 	// The same digest by a registry's address (live 11-17: station-agent-host by 10.11.14.128:5443) is a change too: a
 	// node pulls the name, and the address is no registry of the site's.
-	host.Spec.Template.Spec.Containers[len(host.Spec.Template.Spec.Containers)-1].Image = strings.Replace(wg, "registry.rlark.internal:5443", "10.11.14.128:5443", 1)
-	_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, host, stationNamespace)
-	current = mustRead(t, s.site(environment))
-	if changes := Changes("station-agents", current, desired); !slices.ContainsFunc(changes, func(change Change) bool { return change.What == "lab station-wireguard" }) {
-		t.Errorf("one image by two names: %v (read %q)", changes, current.Clusters["lab"].StationWireguard)
+	for _, image := range []string{wg + "-older", strings.Replace(wg, "registry.rlark.internal:5443", "10.11.14.128:5443", 1)} {
+		host.Spec.Template.Spec.Containers[len(host.Spec.Template.Spec.Containers)-1].Image = image
+		_ = member.Tracker().Update(daemonSets, host, stationNamespace)
+		environment.Station.GatewayPrograms = nil
+		if changes := Changes("station-agents", mustRead(t, s.site(environment)), environment.Desired(release, testClusters)); !slices.ContainsFunc(changes, gatewayChanged) {
+			t.Errorf("%s in place of the release's: %v", image, changes)
+		}
+		environment.Station.GatewayPrograms = map[string]string{"lab": image}
+		run := newRun(t, s, environment, environment.Desired(release, testClusters), &bytes.Buffer{})
+		if changes := Changes("station-agents", mustRead(t, s.site(environment)), run.Desired); slices.ContainsFunc(changes, gatewayChanged) {
+			t.Errorf("%s as the environment states: %v", image, changes)
+		}
+		_, made, err := run.stationDaemonSet(context.Background(), "lab", "station-agent-host")
+		if err != nil || !slices.ContainsFunc(made.Spec.Template.Spec.Containers, func(container corev1.Container) bool {
+			return container.Name == "gateway-program" && container.Image == image
+		}) {
+			t.Errorf("the tree's DaemonSet does not run %s: %v", image, err)
+		}
 	}
 }
 
