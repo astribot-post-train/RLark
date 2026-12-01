@@ -37,14 +37,25 @@ the node and decides who may press, and records who did.
 bring_up is from off to ready in one press (the motors, then the driver), shut_down the way back (the driver, then the
 motors).
 
-    POST /pose    {"pose": "home", "action": "hold" | "stop"}: the vendor page's hold-to-move 初始姿势 (Home Pose). The
-                  first hold sends the vendor's web server (S1U_ROS_IP_ADDRESS:5141, POST /msg) pose_running, each
-                  further hold keeps the robot moving, and pose_stop is sent on stop or once no hold came for
-                  HOLD_SECONDS (a dead man's switch: a button let go, a browser or link gone). 200 {pose, moving,
-                  started, vendor}; 409 {reason, state} when refused: estop, fault, not_powered, driver_not_running, restarting, claimed (a Run
-                  holds the robot), in_use, maintenance: <why>, vendor_monitor_down; a hold refused while the robot
-                  moves stops it. 503 when the vendor's web server failed. The vendor checks the robot's state, its
-                  control source and permission itself.
+    POST /pose    the vendor page's 初始姿势 (Home Pose) in one press, and its stop:
+                  {"action": "check"}: whether the robot may move now; 200 {before}, a permit of PERMIT_SECONDS
+                  {"action": "start", "before": <the permit>}: 202 {moving: true}; the movement goes on by itself
+                  {"action": "stop"}: 200 {moving: whether it was moving}; 503 when the vendor did not take the stop
+                  409 {reason, state} when check or start is refused: vendor_monitor_down, desired (not wanted ready),
+                  estop, fault: <codes>, not_powered, driver_not_running, teleoperation, restarting, claimed (a Run
+                  holds the robot), in_use, maintenance: <why>, moving, just_stopped, expired (the permit); check also
+                  control_unknown (the vendor's control process does not answer), control_source: <one that is neither
+                  the vendor's page nor an SDK program> and control_not_ready (it has not built its robot yet)
+
+The movement is the vendor's control process's (S1U_ROS_IP_ADDRESS:5143; its web server on 5141 answers success whatever
+became of a message), watched here in its place of the hand on the vendor's button (Pose): it stops on a stop, on any
+refusal above, when the control source leaves the page, when the joints are not read for half a second and after
+MOVE_SECONDS. A stop wins over every start: for QUIET_SECONDS after it nothing starts (a permit issued before it has
+expired by then), and while the robot moves pose_stop is repeated for that long, because the vendor's own
+collision check runs before its movement and outlasts a single pose_stop. How it stands is "pose" in the annotation
+rlark.io/power: {phase, reason, at}, phase moving | stopping | arrived | stopped (reason: a refusal, stop, control_lost,
+joints_lost, control_not_taken, service_restarted, or the action that lowers or takes the robot) | failed (not_arrived,
+vendor_failed, not_stopped: it still moves, the emergency stop is the only one left).
 
 What the robot should be is its desired state (user 11-15: "RLark keeps a state: whether the user wants the robot
 powered with its driver running or not, also while the robot is in no Run; when the driver is found down and the user
@@ -60,7 +71,7 @@ wants it up, RLark starts it"). It is RLark's, on the robot's Node object:
     label       rlark.io/power-state   what the robot is now: off | powered | ready | estop | fault | unknown
     annotation  rlark.io/power         {"desired", "state", "waiting": why it is not converging now, "recovered": the
                                        last times this service brought the robot back to its desired state,
-                                       "errors": the vendor's codes of level 2 (error) the state is fault for}
+                                       "pose": the last home movement (POST /pose), "errors": the vendor's codes of level 2 (error) the state is fault for}
     label       rlark.io/robot-claim   the Run that holds the robot (the management plane's label, granted, renewed
                                        and ended by the Gateway). Mirrored to the host's /run/rlark/s1u/claim as
                                        {"holder"}, no file while nobody holds the robot, within a moment of its
@@ -112,6 +123,7 @@ import os
 import re
 import select
 import signal
+import socket
 import socketserver
 import ssl
 import sys
@@ -155,9 +167,16 @@ LOOK_SECONDS, SERVICE_SECONDS = 0.2, 5.0  # between looks; after a failure of th
 # The end of the driver: its codes stay in the monitor's publications for 0.8 s after it, and the hardware's code
 # counts as reported after it once it is this much younger (the code's own period is 33 ms).
 GONE_SECONDS, HEALTH_SECONDS = 1.0, 0.1
-POSES = {"home": "home_pose"}  # the vendor page's poses by our name
-HOLD_SECONDS = 0.5  # a moving pose stops this long after the last hold
-VENDOR_WEB_PORT = 5141
+CONTROL_PORT = 5143  # the vendor's control process
+PERMIT_SECONDS, QUIET_SECONDS = 3.0, 5.0  # the permit of a check; after a stop nothing starts (longer than any permit)
+MOVE_SECONDS = 10.0  # the vendor's movement takes at most 5 s, and its collision check
+STOP_PERIOD = 0.25  # between the pose_stops repeated while the movement is being stopped
+TAKEN_BACK_SECONDS = 0.6  # the vendor takes a pose_stop back 0.5 s after it; a movement started before that is lost
+# The home pose (the vendor's move_to_home): the arms and the head; the torso's differs with the motors' version, and it
+# is only looked at for being at rest.
+HOME = [0.159, -0.022, -1.42, 1.66, -0.345, 0.115, 0.125, -0.159, -0.022, 1.42, 1.66, 0.345, 0.115, -0.125, 0.0, 0.0]
+HOME_RADIANS, MOVED_RADIANS, STILL_RADIANS = 0.05, 0.02, 0.01
+UNMOVED_SECONDS = 6.0  # a robot that has not moved by then was at home already
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 ANNOTATION, STATE, WANTED = "rlark.io/power", "rlark.io/power-state", "rlark.io/robot-power"
 IN_FORCE, CLAIM = "rlark.io/power-desired", "rlark.io/robot-claim"
@@ -287,6 +306,7 @@ class Power:
         self.saving = threading.Lock()  # the restart's thread writes its record too
         # Why nothing converges now; the recoveries.
         self.waiting, self.recovered = "", []
+        self.pose = None  # its home movement (Pose), stopped before the robot is lowered or brought up for a Run
         # The Node as last watched: {"labels", "annotations"}, empty until it was read (watch).
         self.node = {}
         self.tried, self.pause, self.retry_at, self.converged = None, 0.0, 0.0, False
@@ -345,7 +365,11 @@ class Power:
     def send(self, action):
         service, value = SERVICES[action]
         name = "/astribot_system_monitor/" + service
+        if action in LOWERS and self.pose:
+            self.pose.halt(action)
         success, message = self.call(name, value)
+        if action in LOWERS and self.pose:
+            self.pose.lowered = True
         if action == "power_off":
             self.powered_off_at = time.monotonic()
         return dict(sent=name, value=value, success=success, message=message)
@@ -357,6 +381,8 @@ class Power:
             return 400, dict(detail="force needs a reason")
         if action in LOWERS and DESIRED.index(self.desired) > DESIRED.index(LOWERS[action]):
             return 409, dict(reason="desired", desired=self.desired, state=self.state())
+        if action == "bring_up" and self.pose:
+            self.pose.halt(action)  # a Run attaches: it marked the robot in use before this, so nothing starts after it
         with self.lock:
             state, lease = self.state(), maintenance()
             if self.restarting():
@@ -597,83 +623,273 @@ class Power:
             self.retry_at, self.pause = now + self.pause, min(self.pause * 2, RETRY_LIMIT)
 
 
-class Pose:
-    """The vendor page's hold-to-move poses: ``post(message)`` sends one message to the vendor's web server and
-    answers its reply. One pose moves at a time; a watch thread stops it once its holds stop coming."""
+def tell_vendor(address, message, timeout):
+    """One message to the vendor's control process; an exception unless it answers that it succeeded."""
+    request = Request("http://%s:%d/msg" % address, data=json.dumps(message).encode(),
+                      headers={"Content-Type": "application/json"})
+    with urlopen(request, timeout=timeout) as response:
+        answer = json.loads(response.read())
+    if answer["suc"] is not True:
+        raise RuntimeError("the vendor refused: %s" % answer.get("reason"))
 
-    def __init__(self, power, post):
-        self.power, self.post = power, post
-        self.lock = threading.Lock()
-        self.moving, self.until = None, 0.0  # the pose moving now, and when it stops without another hold
+
+class Feed:
+    """What the vendor's control process publishes at 20 Hz, read on a thread of its own until it is closed: its
+    ``source`` (None: not heard) and the ``frames`` (at, every joint, the arms' and the head's distance from HOME) of
+    the last second without a gap, none while it does not read the joints."""
+
+    def __init__(self, address):
+        self.address, self.source, self.frames, self.closed = address, None, [], False
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        while not self.closed:
+            try:
+                for text in self.messages():
+                    if self.closed:
+                        return
+                    said = {message["msg_id"]: message["data"] for message in json.loads(text)}
+                    parts = said["joint_position"]["pos"] if "joint_position" in said else []
+                    arms = [part for part in parts if len(part) == 7]
+                    reached = sum(arms + parts[-1:], [])
+                    at, joints = time.monotonic(), sum(parts, [])
+                    if len(reached) != len(HOME) or None in joints:  # no joints, or a joint not measured
+                        self.frames = []
+                    else:
+                        kept = [frame for frame, after in zip(self.frames, self.frames[1:] + [(at,)]) if after[0] > at - 1.0]
+                        self.frames = kept + [(at, joints, max(abs(a - b) for a, b in zip(reached, HOME)))]
+                    self.source = said["control_source"]["source"] if "control_source" in said else None
+            except (OSError, ValueError):  # not there, silent for 0.5 s, or it ended
+                self.source, self.frames = None, []
+                time.sleep(0.1)
+
+    def messages(self):
+        """The texts of its WebSocket: a server's frames are not masked, and these are whole."""
+        with socket.create_connection(self.address, timeout=0.5) as connection:
+            connection.sendall(b"GET /ws HTTP/1.1\r\nHost: control\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                               b"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: cmxhcmstczF1LXBvd2VyIQ==\r\n\r\n")
+            stream = connection.makefile("rb")
+            if b" 101 " not in stream.readline():
+                raise OSError("no WebSocket")
+            while stream.readline().strip():
+                pass
+            while True:
+                kind, length = stream.read(2)  # a connection that ended has no two bytes: ValueError
+                if length > 125:
+                    length = int.from_bytes(stream.read(2 if length == 126 else 8), "big")
+                text = stream.read(length)
+                if kind & 15 == 1:
+                    yield text
+
+    def refusal(self):
+        """Why the robot does not move by what is heard first, or ""."""
+        until = time.monotonic() + 1.0
+        while self.source is None and time.monotonic() < until:
+            time.sleep(0.02)
+        if self.source is None:
+            return "control_unknown"
+        if self.source not in ("WEB", "PC"):  # somebody drags, steers or teleoperates it
+            return "control_source: %s" % self.source
+        return "" if self.frames else "control_not_ready"
+
+    def still(self, seconds):
+        """Whether no joint moved during the last ``seconds``; None while the joints are not read."""
+        frames = self.frames
+        if not frames or time.monotonic() - frames[-1][0] > 0.5:
+            return None
+        since = frames[-1][0] - seconds
+        recent = [joints for at, joints, _ in frames if at >= since]
+        return frames[0][0] <= since and all(max(values) - min(values) < STILL_RADIANS for values in zip(*recent))
+
+
+class Pose:
+    """The home movement: one press starts it (check, start), ``serve`` watches it and stops it. Every time is this
+    machine's monotonic clock."""
+
+    def __init__(self, power, address):
+        self.power, self.address = power, address
+        power.pose = self
+        self.lock = threading.Lock()  # one start at a time
+        # A movement a process before this one started may still run: quiet and being stopped until serve says otherwise.
+        self.moving, self.why, self.quiet_until = True, "service_restarted", time.monotonic() + QUIET_SECONDS
+        self.lowered = False  # the robot is being lowered: its arms sink, which is no movement to stop
+        self.wanted = threading.Event()  # a start for serve
+        self.decided, self.rest = threading.Event(), threading.Event()  # pose_running is behind it; it lies still
+        self.decided.set()
+        self.report = None  # {phase, reason, at}
 
     def refusal(self):
         state, lease = self.power.state(), maintenance()
         if not state["monitor"]:
-            return "vendor_monitor_down", state
+            return "vendor_monitor_down"
+        if self.power.desired != "ready":
+            return "desired"
         if state["emergency_stop"]:
-            return "estop", state
+            return "estop"
         if state["errors"]:
-            return "fault", state
+            return "fault: %s" % ",".join(state["errors"])
         if not state["powered"]:
-            return "not_powered", state
+            return "not_powered"
         if not state["driver"]:
-            return "driver_not_running", state
+            return "driver_not_running"
+        if any(code.startswith("15") and code[3] == "1" for code in self.power.codes):
+            return "teleoperation"
         if self.power.restarting():
-            return "restarting", state
+            return "restarting"
         if CLAIM_FILE.exists():
-            return "claimed", state
+            return "claimed"
         if in_use():
-            return "in_use", state
-        if lease and lease["kind"]:
-            return "maintenance: %s" % lease["why"], state
-        return None, state
+            return "in_use"
+        return "maintenance: %s" % lease["why"] if lease and lease["kind"] else ""
 
-    def act(self, pose, action):
-        """(HTTP status, body) of one hold or stop."""
+    def unwanted(self):
+        """Why the movement under way must not go on, or ""."""
+        return self.why if time.monotonic() < self.quiet_until else self.refusal()
+
+    def busy(self):
+        return "moving" if self.moving else "just_stopped" if time.monotonic() < self.quiet_until else self.refusal()
+
+    def check(self):
+        """(HTTP status, body): a permit to start, for PERMIT_SECONDS."""
+        refused = self.busy()
+        if not refused:
+            feed = Feed(self.address)
+            refused = feed.refusal()
+            feed.closed = True
+        if refused:
+            return 409, dict(reason=refused, state=self.power.state())
+        return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
+
+    def start(self, before):
         with self.lock:
-            if action == "stop":
-                return 200, dict(pose=pose, moving=False, started=False, vendor=self.stop())
-            refused, state = self.refusal()
+            refused = self.busy() or ("" if time.monotonic() < before else "expired")
             if refused:
-                self.stop()
-                return 409, dict(reason=refused, state=state)
-            started = self.moving is None
-            self.moving = pose
-            if not started:
-                self.until = time.monotonic() + HOLD_SECONDS
-                return 200, dict(pose=pose, moving=True, started=False, vendor=None)
-            threading.Thread(target=self.watch, daemon=True).start()
-            try:
-                vendor = self.post(dict(msg_id="pose_running", data=dict(pose=POSES[pose])))
-            except Exception as error:  # it may have reached the robot: the watch sends pose_stop at once
-                self.until = 0.0
-                return 503, dict(detail="vendor web server failed: %s" % error)
-            # Counted from the vendor's reply: holds queued behind a slow start are not late.
-            self.until = time.monotonic() + HOLD_SECONDS
-            return 200, dict(pose=pose, moving=True, started=True, vendor=vendor)
+                return 409, dict(reason=refused, state=self.power.state())
+            self.moving, self.lowered = True, False
+            self.decided.clear()
+            self.rest.clear()
+            self.tell("moving", "")
+            self.wanted.set()
+        return 202, dict(moving=True)
 
-    def stop(self):
-        """pose_stop when a pose moves (the lock held); the vendor's reply, or None. A pose_stop that failed leaves the
-        pose moving: the watch sends it again."""
-        if self.moving is None:
-            return None
-        reply = self.post(dict(msg_id="pose_stop"))
-        self.moving = None
-        return reply
+    def stop(self, why="stop"):
+        """Takes no lock, so that nothing holds it up: whether the vendor took the pose_stop, or none was needed."""
+        self.why, self.quiet_until = why, time.monotonic() + QUIET_SECONDS
+        return not self.moving or self.vendor("pose_stop")
 
-    def watch(self):
+    def halt(self, why):
+        """Stops before something else does with the robot what it does, whatever became of the stop."""
+        with self.lock:  # a start that was accepted is seen here
+            moving = self.moving
+        if moving:
+            self.stop(why)
+            if not (self.decided.wait(2.5) and self.rest.wait(1.0)):
+                print("%s the home movement is not known to have stopped before %s" % (time.strftime("%F %T"), why),
+                      flush=True)
+
+    def terminate(self):
+        """The process ends: pose_stop, and once more after the vendor's 0.5 s in which it takes the first one back."""
+        self.why, self.quiet_until = "service_restarted", time.monotonic() + QUIET_SECONDS
+        self.vendor("pose_stop", timeout=0.4)
+        time.sleep(TAKEN_BACK_SECONDS)
+        self.vendor("pose_stop", timeout=0.4)
+
+    def vendor(self, message, timeout=1.0, **data):
+        try:
+            tell_vendor(self.address, dict(msg_id=message, data=data), timeout)
+            return True
+        except Exception as error:
+            print("%s %s failed: %s" % (time.strftime("%F %T"), message, error), flush=True)
+            return False
+
+    def tell(self, phase, reason):
+        self.report = dict(phase=phase, reason=reason, at=time.time())
+        self.power.changed.set()
+        print("%s home: %s %s" % (time.strftime("%F %T"), phase, reason), flush=True)
+
+    def serve(self):
+        """Whatever moved when this process started is stopped, then one movement after another."""
+        feed = Feed(self.address)
+        self.settle(feed, "stopped", "service_restarted")
+        while True:
+            self.wanted.wait()
+            self.wanted.clear()
+            self.run()
+
+    def run(self):
+        feed = Feed(self.address)
+        refused = self.prepare(feed)
+        if refused:  # nothing was started
+            return self.end(feed, "stopped", refused)
+        phase, reason = self.move(feed)
+        self.decided.set()
+        if phase == "arrived":  # no pose_stop: the vendor restarts its robot after one
+            return self.end(feed, phase, reason)
+        self.settle(feed, phase, reason)
+
+    def end(self, feed, phase, reason):
+        feed.closed = True
+        self.tell(phase, reason)
+        self.decided.set()
+        self.rest.set()
+        self.moving = False  # last: from here on another start clears them
+
+    def prepare(self, feed):
+        """The vendor's page holds the control of the robot, taken from a finished SDK program if need be; why not, or ""."""
+        refused = feed.refusal() or self.unwanted()
+        if refused or feed.source == "WEB":
+            return refused
+        if not self.vendor("set_control_source", source="WEB"):
+            return "vendor_failed"
+        until = time.monotonic() + 1.0
+        while feed.source != "WEB" and time.monotonic() < until:
+            time.sleep(0.02)
+        if feed.source != "WEB" or not feed.frames:
+            return "control_not_taken"
+        return self.unwanted()
+
+    def move(self, feed):
+        """(phase, reason) of the movement, the vendor sent pose_running."""
+        began, first, moved = time.monotonic(), feed.frames, False
+        if not first:
+            return "stopped", "joints_lost"
+        if not self.vendor("pose_running", pose="home_pose"):  # it may have reached the robot all the same
+            return "failed", "vendor_failed"
+        self.decided.set()
         while True:
             time.sleep(0.05)
-            with self.lock:
-                if self.moving is None:
-                    return
-                if time.monotonic() < self.until:
-                    continue
-                print("%s pose_stop: no hold for %.1f s" % (time.strftime("%F %T"), HOLD_SECONDS), flush=True)
-                try:
-                    self.stop()
-                except Exception as error:  # sent again on the next look
-                    print("%s pose_stop failed: %s" % (time.strftime("%F %T"), error), flush=True)
+            refused, frames, still = self.unwanted(), feed.frames, feed.still(1.0)
+            if refused:
+                return "stopped", refused
+            if still is None or not frames:
+                return "stopped", "joints_lost"
+            if feed.source != "WEB":
+                return "stopped", "control_lost"
+            _, joints, away = frames[-1]
+            moved = moved or max(abs(a - b) for a, b in zip(joints, first[-1][1])) > MOVED_RADIANS
+            lasted = time.monotonic() - began
+            if (moved or lasted >= UNMOVED_SECONDS) and away < HOME_RADIANS and still:
+                return "arrived", ""
+            if lasted >= MOVE_SECONDS:
+                return "failed", "not_arrived"
+
+    def settle(self, feed, phase, reason):
+        """pose_stop again and again until QUIET_SECONDS after the last stop, or until the robot is being lowered; then
+        whether it lies still. A movement under another control source than the page's is its Run's or person's."""
+        self.tell("stopping", reason)
+        self.quiet_until = max(self.quiet_until, time.monotonic() + QUIET_SECONDS)
+        while time.monotonic() < self.quiet_until and not self.lowered:
+            self.vendor("pose_stop")
+            if feed.still(0.3):
+                self.rest.set()
+            time.sleep(STOP_PERIOD)
+        if not self.lowered:
+            time.sleep(TAKEN_BACK_SECONDS)
+            still = feed.still(1.0)
+            driver = any(code.startswith("13") for code in self.power.codes)  # as last heard
+            if driver if still is None else not still and feed.source == "WEB":
+                phase, reason = "failed", "not_stopped"
+        self.end(feed, phase, reason)
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -715,17 +931,21 @@ def handler(power, pose):
             self.reply(status, answer)
 
         def do_pose(self, body):
-            if body.get("pose") not in POSES or body.get("action") not in ("hold", "stop"):
-                return self.reply(400, dict(detail="pose must be home and action hold or stop"))
-            try:
-                status, answer = pose.act(body["pose"], body["action"])
-            except Exception as error:  # pose_stop failed: the operator reads why
-                status, answer = 503, dict(detail="vendor web server failed: %s" % error)
-            # A movement's start and end, and every refusal; the holds between are not.
-            if body["action"] == "stop" or status != 200 or answer["started"]:
-                print("%s pose %s %s by %s: %s %s" % (
-                    time.strftime("%F %T"), body["pose"], body["action"], self.headers.get("X-Remote-User", "?"), status,
-                    answer.get("reason") or answer.get("detail") or "sent"), flush=True)
+            action, before = body.get("action"), body.get("before")
+            if action not in ("check", "start", "stop") or action == "start" and not isinstance(before, (int, float)):
+                return self.reply(400, dict(detail="action must be check, start (with the check's before) or stop"))
+            if action == "check":
+                status, answer = pose.check()
+            elif action == "start":
+                status, answer = pose.start(before)
+            else:
+                moving = pose.moving
+                status, answer = (200, dict(moving=moving)) if pose.stop() else (
+                    503, dict(detail="the vendor did not take pose_stop"))
+            if action != "check" or status != 200:
+                print("%s pose %s by %s: %s %s" % (
+                    time.strftime("%F %T"), action, self.headers.get("X-Remote-User", "?"), status,
+                    answer.get("reason") or answer.get("detail") or ""), flush=True)
             self.reply(status, answer)
 
         def address_string(self):
@@ -828,7 +1048,7 @@ def follow(power):
         errors, summary = power.state()["errors"], power.summary()
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
-            recovered=power.recovered, errors=errors, restart=power.restart)))
+            recovered=power.recovered, errors=errors, restart=power.restart, pose=power.pose and power.pose.report)))
         if now != report[0]:
             if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
@@ -917,25 +1137,10 @@ def main():
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
-    vendor = "http://%s:%d/msg" % (profile["S1U_ROS_IP_ADDRESS"], VENDOR_WEB_PORT)
-
-    def post(message):
-        request = Request(vendor, data=json.dumps(message).encode(), headers={"Content-Type": "application/json"})
-        with urlopen(request, timeout=2.0) as response:
-            text = response.read().decode()
-        return json.loads(text) if text.strip().startswith(("{", "[")) else text
-
-    def halt(why):
-        """pose_stop whatever this process knows: a pose started by a process before it is stopped too."""
-        try:
-            post(dict(msg_id="pose_stop"))
-        except Exception as error:
-            print("%s pose_stop at %s failed: %s" % (time.strftime("%F %T"), why, error), flush=True)
-
-    # A pose held under a process that died has no dead man's switch left: it stops now, and with this process.
-    halt("start")
-    signal.signal(signal.SIGTERM, lambda *_: (halt("SIGTERM"), os._exit(0)))
-    server = Server(str(path), handler(power, Pose(power, post)))
+    pose = Pose(power, (profile["S1U_ROS_IP_ADDRESS"], CONTROL_PORT))
+    signal.signal(signal.SIGTERM, lambda *_: (pose.terminate(), os._exit(0)))
+    vital(pose.serve)
+    server = Server(str(path), handler(power, pose))
     os.chmod(path, 0o600)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     rospy.init_node("s1u_power", disable_signals=True)  # waits for the master

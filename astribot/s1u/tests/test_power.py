@@ -4,11 +4,14 @@ import contextlib
 import http.client
 import json
 import queue
+import random
 import socket
 import subprocess
 import sys
 import threading
 import time
+import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -119,7 +122,7 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     service.keep("powered", "powered")
     service.receive("12000000,13000000")
     path = tmp_path / "s1u-power.sock"
-    server = power.Server(str(path), power.handler(service, power.Pose(service, lambda message: "ok")))
+    server = power.Server(str(path), power.handler(service, power.Pose(service, ("127.0.0.1", 9))))
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     class Connection(http.client.HTTPConnection):
@@ -152,25 +155,360 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     server.shutdown()
 
 
-def test_home_pose_moves_while_held_and_stops_when_the_holds_stop(tmp_path, monkeypatch):
-    monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
-    monkeypatch.setattr(power, "MAINTENANCE", tmp_path / "maintenance")
-    monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
-    monkeypatch.setattr(power, "CODES_SECONDS", 60.0)  # the codes are those received here
+AWAY = [[0.0] * 3, [0.1] * 4, [0.5] * 7, [0.0], [-0.5] * 7, [0.0], [0.2] * 2]
+AT_HOME = [[0.0] * 3, [0.29, -0.58, 0.0, 0.0], power.HOME[:7], [0.0], power.HOME[7:14], [0.0], [0.0] * 2]
+
+
+class Vendor:
+    """The vendor's control process as its node_robot_control.py and astribot_client.py are: POST /msg and the WebSocket
+    on one port; a movement starts after its collision check, a stop is taken back after 0.5 s and one that comes
+    during the check is therefore forgotten."""
+
+    def __init__(self):
+        self.source, self.parts, self.sent, self.answers = "WEB", AWAY, [], {}
+        self.target, self.check_seconds, self.step = AT_HOME, 0.0, 0.1
+        self.obeys, self.stopped_until, self.movement, self.silent = True, 0.0, None, False
+        vendor = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                vendor.sent.append(message["msg_id"])
+                answer = vendor.answers.get(message["msg_id"], dict(suc=True))
+                if callable(answer):
+                    answer = answer()
+                if answer["suc"] is True:
+                    vendor.take(message)
+                self.send_response(500 if answer["suc"] is None else 200)
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    self.wfile.write(json.dumps(answer).encode())
+
+            def do_GET(self):
+                self.send_response(101)
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    while not vendor.silent:
+                        said = [dict(msg_id="control_source", data=dict(source=vendor.source))] if vendor.source else []
+                        if vendor.parts:
+                            said.insert(0, dict(msg_id="joint_position", data=dict(pos=vendor.parts)))
+                        text = json.dumps(said).encode()
+                        long = len(text) > 125
+                        self.wfile.write(bytes([0x81, 126 if long else len(text)]) +
+                                         (len(text).to_bytes(2, "big") if long else b"") + text)
+                        time.sleep(0.02)
+                    time.sleep(2.0)
+
+            def log_message(self, *arguments):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def take(self, message):
+        if message["msg_id"] == "set_control_source":
+            self.source = message["data"]["source"]
+        elif message["msg_id"] == "pose_stop" and self.obeys:
+            self.stopped_until = time.monotonic() + 0.5
+        elif message["msg_id"] == "pose_running":
+            assert message["data"] == dict(pose="home_pose")
+            threading.Thread(target=self.move, daemon=True).start()
+
+    def move(self):
+        time.sleep(self.check_seconds)
+        while time.monotonic() > self.stopped_until and self.parts and self.parts != self.target:
+            self.parts = [[a + max(-self.step, min(self.step, b - a)) for a, b in zip(part, goal)]
+                          for part, goal in zip(self.parts, self.target)]
+            time.sleep(0.02)
+
+    def count(self, message):
+        return self.sent.count(message)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """(power service, its Pose served on a thread, the vendor): ready to move, with short times."""
+    for constant, path in dict(IN_USE="in-use", MAINTENANCE="maintenance", CLAIM_FILE="claim").items():
+        monkeypatch.setattr(power, constant, tmp_path / path)
     (tmp_path / "in-use").mkdir()
-    service, sent = power.Power(lambda name, value: (True, "")), []
-    pose = power.Pose(service, lambda message: sent.append(message["msg_id"]) or {"code": 0})
-    service.receive("12000000")
-    assert pose.act("home", "hold") == (409, dict(reason="driver_not_running", state=service.state()))
+    for name, value in dict(CODES_SECONDS=60.0, QUIET_SECONDS=0.0, PERMIT_SECONDS=0.6, MOVE_SECONDS=2.5,
+                            UNMOVED_SECONDS=1.8).items():
+        monkeypatch.setattr(power, name, value)
+    vendor, service = Vendor(), power.Power(lambda name, value: (True, ""))
     service.receive("12000000,13000000")
-    assert pose.act("home", "hold")[1]["started"] and not pose.act("home", "hold")[1]["started"]
-    assert sent == ["pose_running"]
-    time.sleep(power.HOLD_SECONDS + 0.2)  # no hold: the dead man's switch
-    assert sent == ["pose_running", "pose_stop"] and pose.moving is None
-    pose.act("home", "hold")
-    (tmp_path / "claim").write_text('{"holder": "run-1"}')  # a Run takes the robot: the hold is refused and it stops
-    assert pose.act("home", "hold")[1]["reason"] == "claimed"
-    assert sent[-2:] == ["pose_running", "pose_stop"] and pose.act("home", "stop")[1]["vendor"] is None
+    pose = power.Pose(service, vendor.server.server_address)
+    threading.Thread(target=pose.serve, daemon=True).start()
+    until(lambda: not pose.moving)  # nothing to stop at its start
+    monkeypatch.setattr(power, "QUIET_SECONDS", 1.6)
+    yield service, pose, vendor
+    vendor.server.shutdown()
+
+
+def until(check, seconds=8.0):
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def press(pose):
+    status, answer = pose.check()
+    assert status == 200, answer
+    assert pose.start(answer["before"]) == (202, dict(moving=True))
+
+
+def ended(pose):
+    until(lambda: not pose.moving)
+    return pose.report["phase"], pose.report["reason"]
+
+
+def test_one_press_moves_the_robot_home_and_says_nothing_more_to_the_vendor(home):
+    service, pose, vendor = home
+    press(pose)
+    assert pose.report["phase"] == "moving" and pose.start(time.monotonic() + 1)[1]["reason"] == "moving"
+    assert ended(pose) == ("arrived", "") and vendor.sent == ["pose_running"]
+    press(pose)  # at home already
+    assert ended(pose) == ("arrived", "") and vendor.sent == ["pose_running"] * 2
+    assert pose.stop() and len(vendor.sent) == 2  # idle: nothing for the vendor
+    assert pose.check()[1]["reason"] == "just_stopped"
+
+
+def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
+    service, pose, vendor = home
+
+    def refused(reason):
+        assert pose.check() == (409, dict(reason=reason, state=service.state()))
+
+    permit = pose.check()[1]["before"]
+    service.receive("12000000,13000000,15000000")
+    assert pose.check()[0] == 200  # the teleoperation's driver alone moves nothing
+    for codes, reason in (("12000000,12200100", "estop"), ("12000000,13200001", "fault: 13200001"),
+                          ("11000000", "not_powered"), ("12000000", "driver_not_running"),
+                          ("12000000,13000000,15010000", "teleoperation")):
+        service.receive(codes)
+        refused(reason)
+        assert pose.start(permit)[1]["reason"] == reason
+    service.codes_at = time.monotonic() - 100
+    refused("vendor_monitor_down")
+    service.receive("12000000,13000000")
+    service.keep("powered", "powered")
+    refused("desired")
+    service.keep("ready", "ready")
+    service.restart = dict(phase="lowering")
+    refused("restarting")
+    service.restart = None
+    for path, text, reason in (("claim", '{"holder": "run-1"}', "claimed"), ("in-use/fleet", "a Run", "in_use"),
+                               ("maintenance", json.dumps(dict(kind="host", why="reboot", until=time.time() + 60)),
+                                "maintenance: reboot")):
+        (tmp_path / path).write_text(text)
+        refused(reason)
+        assert pose.start(permit)[1]["reason"] == reason
+        (tmp_path / path).unlink()
+    for source in ("DARG", "WEB_DRAG", "JOYSTICK", "VR_CONTROL"):
+        vendor.source = source
+        refused("control_source: " + source)
+    vendor.source = None
+    refused("control_unknown")
+    vendor.source, vendor.parts = "WEB", None
+    refused("control_not_ready")
+    vendor.parts = [[None] * 3] + AWAY[1:]  # a joint that is not measured
+    refused("control_not_ready")
+    vendor.parts = AWAY
+    permit = pose.check()[1]["before"]
+    time.sleep(0.7)
+    assert pose.start(permit)[1]["reason"] == "expired" and vendor.sent == []
+    vendor.source = "JOYSTICK"  # taken between the permit and the start
+    assert pose.start(time.monotonic() + 1)[0] == 202
+    assert ended(pose) == ("stopped", "control_source: JOYSTICK") and vendor.sent == []
+    vendor.silent = True
+    refused("control_unknown")
+
+
+def test_a_start_the_vendor_did_not_confirm_is_stopped_and_failed(home, monkeypatch):
+    service, pose, vendor = home
+    monkeypatch.setattr(power, "QUIET_SECONDS", 0.6)
+    for answer in (dict(suc=False), dict(suc=None), lambda: time.sleep(1.2) or dict(suc=True)):
+        vendor.answers = dict(pose_running=answer)
+        vendor.sent.clear()
+        press(pose)
+        assert ended(pose) == ("failed", "vendor_failed")
+        assert vendor.count("pose_running") == 1 and vendor.count("pose_stop") >= 2
+
+
+def test_control_is_taken_from_a_finished_program_and_lost_control_stops(home, monkeypatch):
+    service, pose, vendor = home
+    vendor.source = "PC"
+    press(pose)
+    assert ended(pose) == ("arrived", "") and vendor.sent == ["set_control_source", "pose_running"]
+    vendor.source, vendor.parts, vendor.step = "PC", AWAY, 0.005
+    vendor.answers = dict(set_control_source=dict(suc=False))
+    press(pose)
+    assert ended(pose) == ("stopped", "vendor_failed") and vendor.count("pose_running") == 1
+    vendor.answers, vendor.source = {}, "WEB"
+    for source, parts, reason in (("DARG", AWAY, "control_lost"), ("WEB", None, "joints_lost")):
+        vendor.source, vendor.parts = "WEB", AWAY
+        press(pose)
+        until(lambda: "pose_running" in vendor.sent[-1:])
+        time.sleep(0.2)
+        vendor.source, vendor.parts = source, parts
+        # Without joints and with the driver running it is not known to have stopped.
+        assert ended(pose) == (("stopped", "control_lost") if parts else ("failed", "not_stopped"))
+        assert vendor.sent[-1] == "pose_stop"
+
+
+def test_a_torso_that_is_still_to_move_is_not_home_and_what_does_not_arrive_is_failed(home):
+    service, pose, vendor = home
+    vendor.parts = [AT_HOME[0], [0.1] * 4] + AT_HOME[2:]
+    vendor.check_seconds = 1.2  # at rest with the arms home for more than a second before it moves
+    press(pose)
+    time.sleep(1.15)
+    assert pose.moving
+    assert ended(pose) == ("arrived", "") and vendor.parts == AT_HOME
+    vendor.parts, vendor.step = AWAY, 0.0
+    press(pose)
+    assert ended(pose) == ("failed", "not_arrived") and "pose_stop" in vendor.sent
+
+
+def test_a_movement_that_starts_after_the_stop_is_stopped_again_and_one_that_is_not_stopped_is_said(home):
+    service, pose, vendor = home
+    vendor.check_seconds, vendor.step = 0.9, 0.01
+    press(pose)
+    until(lambda: vendor.sent)
+    assert pose.stop()
+    assert ended(pose) == ("stopped", "stop")
+    assert vendor.parts == AWAY and vendor.count("pose_running") == 1  # its late movement was stopped too
+    until(lambda: time.monotonic() > pose.quiet_until)
+    vendor.check_seconds, vendor.obeys = 0.0, False
+    vendor.step, vendor.target = 0.004, [[a + 5.0 for a in part] for part in AWAY]
+    press(pose)
+    until(lambda: vendor.parts != AWAY)
+    pose.stop()
+    assert ended(pose) == ("failed", "not_stopped")
+
+
+def test_a_run_that_takes_the_robot_stops_it_and_nothing_starts_after_its_bring_up(home, tmp_path):
+    service, pose, vendor = home
+    vendor.source, vendor.step = "PC", 0.005
+    for delay in (0.0, 0.02, 0.05, 0.3):
+        vendor.source = "PC"
+        press(pose)
+        time.sleep(delay)
+        (tmp_path / "in-use" / "fleet").write_text("a Run")
+        assert service.act("bring_up")[0] == 200
+        started = [message for message in vendor.sent if message != "pose_stop"]
+        ended(pose)
+        assert [message for message in vendor.sent if message != "pose_stop"] == started
+        (tmp_path / "in-use" / "fleet").unlink()
+        until(lambda: time.monotonic() > pose.quiet_until)
+
+
+@pytest.mark.parametrize("answer", [dict(suc=True), dict(suc=None)])
+def test_the_robot_is_lowered_once_its_movement_stopped_and_sinks_in_peace(home, answer):
+    service, pose, vendor = home
+    vendor.step, vendor.answers = 0.005, dict(pose_stop=answer)
+    called = []
+    service.call = lambda name, value: called.append(vendor.count("pose_stop")) or (True, "")
+    began = time.monotonic()
+    service.send("driver_off")  # nothing moves: at once
+    assert time.monotonic() - began < 0.1 and vendor.sent == []
+    press(pose)
+    until(lambda: vendor.parts != AWAY)
+    began = time.monotonic()
+    service.send("driver_off")
+    assert called[1] >= 1 and time.monotonic() - began < 2.5  # it stopped first; a stop that fails holds nothing up
+    time.sleep(0.05)
+    stops = vendor.count("pose_stop")
+    assert ended(pose) == ("stopped", "driver_off")
+    service.send("power_off")
+    assert vendor.count("pose_stop") == stops
+
+
+def test_the_service_stops_what_moved_before_it_started_and_as_it_ends(home, monkeypatch):
+    service, _, vendor = home
+    vendor.step = 0.005
+    vendor.take(dict(msg_id="pose_running", data=dict(pose="home_pose")))  # by a process that was killed
+    pose = power.Pose(service, vendor.server.server_address)
+    assert pose.check()[1]["reason"] == "moving" and pose.start(time.monotonic() + 1)[0] == 409
+    threading.Thread(target=pose.serve, daemon=True).start()
+    assert ended(pose) == ("stopped", "service_restarted") and vendor.parts != AT_HOME
+    vendor.sent.clear()
+    began = time.monotonic()
+    vendor.answers = dict(pose_stop=lambda: time.sleep(2) or dict(suc=True))
+    pose.terminate()
+    assert time.monotonic() - began < 1.5 and vendor.sent == ["pose_stop"] * 2
+
+
+def test_nothing_starts_after_a_stop_however_they_interleave(monkeypatch):
+    """Whenever the movement's thread sends or sleeps, a stop, a start or a start with an old permit comes between; the
+    clock is a fake one, so the thread runs to its end in no time."""
+    clock, dice = [1000.0], random.Random(20261201)
+    stops, permits, started, wrong, accepted, serving = [], [], [], [], [0.0], [False]
+
+    def between():
+        choice = dice.random()
+        if choice < 0.03:
+            stops.append(clock[0])
+            pose.stop()
+        elif choice < 0.35:
+            status, answer = pose.check()
+            if status == 200:
+                permits.append(clock[0])
+        elif choice < 0.7 and permits:
+            issued = dice.choice(permits[-3:])  # also one issued before a stop
+            if pose.start(issued + power.PERMIT_SECONDS)[0] == 202:
+                accepted[0] = issued
+                if not serving[0]:
+                    serve()
+
+    def serve():
+        serving[0] = True
+        pose.run()
+        serving[0] = False
+
+    def sleep(seconds):
+        clock[0] += seconds * dice.random() * 2
+        if serving[0]:
+            between()
+
+    class Feed:
+        closed = False
+
+        def __init__(self, address):
+            self.source = dice.choice(["WEB", "PC"])
+            self.frames = [(0.0, [0.0], 1.0)]
+
+        def refusal(self):
+            if serving[0]:
+                between()
+            return ""
+
+        def still(self, seconds):
+            return dice.random() < 0.8
+
+    def tell(address, message, timeout):
+        if message["msg_id"] != "pose_stop":
+            started.append(clock[0])
+            # A stop since the permit of this start was issued.
+            wrong.extend(at for at in stops[-50:] if accepted[0] <= at <= clock[0])
+            clock[0] += dice.random()
+            between()
+            if message["msg_id"] == "set_control_source":
+                feeds[-1].source = "WEB"
+
+    feeds = []
+    service = power.Power(lambda name, value: (True, ""))
+    monkeypatch.setattr(power, "Feed", lambda address: feeds.append(Feed(address)) or feeds[-1])
+    monkeypatch.setattr(power, "tell_vendor", tell)
+    monkeypatch.setattr(power, "time", types.SimpleNamespace(
+        monotonic=lambda: clock[0], time=time.time, sleep=sleep, strftime=time.strftime))
+    monkeypatch.setattr(power, "print", lambda *_, **__: None, raising=False)
+    pose = power.Pose(service, None)
+    monkeypatch.setattr(pose, "refusal", lambda: "")
+    pose.moving = False
+    while len(stops) < 2000:
+        clock[0] += dice.random() * 3
+        between()
+    assert len(started) > 1000 and not wrong
 
 
 class Robot:
