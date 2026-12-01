@@ -197,8 +197,7 @@ export function NetworkObservabilityPage({
     return () => {
       window.removeEventListener("popstate", handlePopState);
       unsubscribe();
-      controller.dispose();
-      controllerRef.current = null;
+      controller.stop();
     };
   }, [controller]);
 

@@ -178,6 +178,7 @@ export interface NetworkObservabilityController {
     listener: (state: NetworkObservabilityState) => void,
   ) => () => void;
   start: () => void;
+  stop: () => void;
   dispose: () => void;
   refreshNow: () => Promise<void>;
   retryAfterDisabled: () => Promise<void>;
@@ -1187,6 +1188,18 @@ export function createNetworkObservabilityController(
     }
   }
 
+  function stop() {
+    if (!started) return;
+    started = false;
+    requestSeq += 1;
+    clearPollTimer();
+    abortInFlight();
+    visibilityTarget?.removeEventListener(
+      "visibilitychange",
+      handleVisibilityChange,
+    );
+  }
+
   return {
     getState: () => state,
     subscribe: (listener) => {
@@ -1206,15 +1219,11 @@ export function createNetworkObservabilityController(
         void runCycle({ fetchOverview: true });
       }
     },
+    stop,
     dispose: () => {
       if (disposed) return;
+      stop();
       disposed = true;
-      clearPollTimer();
-      abortInFlight();
-      visibilityTarget?.removeEventListener(
-        "visibilitychange",
-        handleVisibilityChange,
-      );
       listeners.clear();
     },
     refreshNow: async () => {
