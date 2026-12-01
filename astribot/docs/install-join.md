@@ -34,7 +34,7 @@
 | SSH 入网 | Gateway 用这次给的账号 | `POST /api/v1/station/node-joins`；阶段 precheck、bundle、declare、tunnel、install、node-ready、station、gpu，可重试、可清除 |
 | 入网码 | 人在机器上粘一行命令 | `POST /api/v1/station/node-admissions`（也可 `astribot/station/hack/admit-node.sh CLUSTER NODE [label=value ...]`）；`/reissue` 重发，`/revoke` 作废 |
 
-- 入网码加 `public: true`（控制台“机器在哪：只能上公网”）：机器不在任何场站的网络里、没有公网 IP，只要能向一个公网枢纽发 UDP 就能入网。发码时生成一把只给这个码用的隧道密钥：公钥存进 NodeAdmission（`spec.joinKey`），私钥只在那一行命令里。station-controller 给它一个自己的隧道地址（`status.joinAddress`），让它作为叶子在各枢纽上有效，到码过期，或用它的机器成为节点为止。命令依次：从 KS3 的限时地址下载安装包并核对 sha256（`--installer-storage`，对象名 `<前缀>/<sha256>.tar`，发布换了安装包要先放上去）、起临时接口 `rlark-join`、经它取 Station API 的 CA 核对摘要、照常兑换；机器的正式密钥在本机生成。命令结束临时接口就删掉。要求 SiteNetwork 里至少一个有公网端点的枢纽 `relay: true`，场站可以用 `relay` 指定。
+- 入网码加 `public: true`（控制台“机器在哪：只能上公网”）：机器不在任何场站的网络里、没有公网 IP，只要能向一个公网枢纽发 UDP 就能入网。发码时生成一把只给这个码用的隧道密钥：公钥存进 NodeAdmission（`spec.joinKey`），私钥只在那一行命令里。station-controller 给它一个自己的隧道地址（`status.joinAddress`），让它作为叶子在各枢纽上有效，到码过期，或用它的机器成为节点为止。命令依次：从 KS3 的限时地址下载安装包并核对 sha256（`--installer-storage`，对象名 `<前缀>/<sha256>.tar`，发布换了安装包要先放上去）、起临时接口 `rlark-join`、经它取 Station API 的 CA 核对摘要、照常兑换；机器的正式密钥在本机生成。命令结束临时接口就删掉。要求 SiteNetwork 里至少一个有公网端点的枢纽 `relay: true`（控制台“扫描设置 → 网络状态与诊断 → 公网枢纽的转发”），场站可以用 `relay` 指定。
 - 经公网枢纽转发的叶子只通枢纽一跳：它和另一个转发枢纽后面的叶子（如机器人）之间没有通路，`FullyConnected` 会列出来。
 - 入网码只回答一次；NodeAdmission 只存它的 SHA-256，记发码人和时间。
 - 命令先下载 Station API 的 CA 并核对摘要，再 `curl https://<Station API>/b/<码> | sudo sh`。机器在自带上联设备后面（NodeClass 的 `uplink.setup`，如机器人的 Orin）时，命令先 SSH 到那台设备放行。

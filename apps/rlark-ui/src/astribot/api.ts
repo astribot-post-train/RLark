@@ -315,7 +315,19 @@ export interface SiteDiscoveryScan {
 
 const discoveryScanPath = (site: string) => `/api/v1/station/site-network/sites/${encodeURIComponent(site)}/scan`;
 
+// What an administrator declares of the site network; a node's other fields are kept as they are.
+export interface SiteNetworkSpec {
+  resourceVersion: string;
+  nodes: { clusterID: string; nodeName: string; relay?: boolean; endpoints?: { address?: string; scope: string }[]; [field: string]: unknown }[];
+}
+
 export const siteNetworkApi = {
+  spec() {
+    return requestJson<SiteNetworkSpec>("/api/v1/station/site-network/spec");
+  },
+  updateSpec(spec: SiteNetworkSpec) {
+    return requestJson<SiteNetworkSpec>("/api/v1/station/site-network/spec", { method: "PUT", body: { resourceVersion: spec.resourceVersion, nodes: spec.nodes } });
+  },
   getScan(site: string, signal?: AbortSignal) {
     return requestJson<SiteDiscoveryScan | null>(discoveryScanPath(site), { signal });
   },

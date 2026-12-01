@@ -4,6 +4,7 @@ import { ApiError } from "../../api";
 import { useAutoRefresh } from "../../hooks";
 import { RefreshOverlay } from "../../components/shared";
 import { DiscoveryScanControl, useDiscoveryScan } from "../components/DiscoveryScan";
+import { PublicRelays } from "../components/PublicRelays";
 import { useAction } from "../components/useAction";
 import { clustersApi } from "../../backend";
 import type { ClusterSummary } from "../../types";
@@ -421,6 +422,7 @@ export function SiteNetworkSettingsPage({ zh, navigate }: { zh: boolean; navigat
           <ChevronDown className="site-network-diagnostics-chevron" size={16} aria-hidden="true" />
         </summary>
         <div className="site-network-diagnostic-body">
+          <PublicRelays zh={zh} disabled={readOnly} />
           <details className="site-network-context" open={contextOpen} onToggle={(event) => setContextOpen(event.currentTarget.open)}>
             <summary><span>{zh ? "站点与机型详情" : "Site and model details"}</span><ChevronDown size={15} aria-hidden="true" /></summary>
             <aside className="site-network-details">
