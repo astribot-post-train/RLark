@@ -149,7 +149,7 @@ func (r *Reconciler) dispatchTasksWithTemplates(
 	logger logr.Logger,
 	legacyNames []string,
 ) (bool, error) {
-	namespaces, err := r.resolveTaskNamespaces(ctx, job.Spec.Tasks)
+	namespaces, err := r.resolveTaskNamespaces(ctx, job)
 	if err != nil {
 		// Draining cordons the target Cluster or Node, so placement resolution
 		// can fail. Honour drain-owned Task stops before surfacing that error;
@@ -326,17 +326,17 @@ func (r *Reconciler) ensureTaskOwnership(ctx context.Context, job *rlarkv1alpha1
 }
 
 func (r *Reconciler) pruneTasks(ctx context.Context, job *rlarkv1alpha1.Job) (bool, error) {
-	namespaces, err := r.resolveTaskNamespaces(ctx, job.Spec.Tasks)
+	namespaces, err := r.resolveTaskNamespaces(ctx, job)
 	if err != nil {
 		return false, err
 	}
 	return r.pruneTasksInNamespaces(ctx, job, namespaces, legacyTaskNames(job))
 }
 
-func (r *Reconciler) resolveTaskNamespaces(ctx context.Context, templates []rlarkv1alpha1.JobTaskTemplate) ([]string, error) {
-	namespaces := make([]string, len(templates))
-	for i := range templates {
-		namespace, err := r.resolveTaskNamespace(ctx, &templates[i])
+func (r *Reconciler) resolveTaskNamespaces(ctx context.Context, job *rlarkv1alpha1.Job) ([]string, error) {
+	namespaces := make([]string, len(job.Spec.Tasks))
+	for i := range job.Spec.Tasks {
+		namespace, err := r.placeTask(ctx, job, &job.Spec.Tasks[i])
 		if err != nil {
 			return nil, err
 		}
