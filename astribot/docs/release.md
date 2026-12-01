@@ -207,6 +207,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-01 16:47：时钟期望分局域网 5 ms、其它 50 ms（e228b79）。`sitenetworks` CRD（`clock.localMaxOffsetMilliseconds`），station-controller `localhost:5555/station-controller@sha256:cf870089376083d84b15c9080043b1f7252902adb9c3a9fbf0b9dd1bada7031f`（6d4ec0b 叠在 1fb64d7d 上）。原环境文件 `control-plane.env.bak-clock-local`。
 - 2026-12-01 16:2x：只换 controller-manager，`localhost:5555/rlark@sha256:554d6a58245025b06b01f8f2cc93f38f461cd83bab783e253b7dda1a8e3d6e67`（7cb9edc 的 controller-manager 叠在 341fdad1 上；原环境文件 `control-plane.env.bak-cm-341fdad1`）：多实例 GPU 的 Job 自动用集群的 RDMA。kcp 里 ClusterRole `rlark-controller-manager` 加 `addons` 只读（e307aa9 的 `components.go`，先用发布身份补的）。`rdma-device-plugin` 在 `rlark-ksyun-gpu`、`rlark-baidu-5090` 上加了取值 `environment`（NCCL 变量），版本仍是 v0.1.0；Gateway 的目录还没有 v0.2.0 的这个参数，下次换 Gateway 时带上。
 - 2026-12-01 16:5x：只换控制台，`localhost:5555/rlark-ui@sha256:126434139ce6bb20930543f3186ffc888f51f3b66c1208f429cfb312c10bc96c`（c6e48c1 的 dist 叠在 299331a7 上；原环境文件 `control-plane.env.bak-confirm`）：接管、归还的确认改成页面内的框。
+- 2026-12-01 17:12：只换 controller-manager，`localhost:5555/rlark@sha256:b768d146a80903b50cfb3e37c83131db1de8d2432edade954d48cb42deb24db6`（b71e036 的 controller-manager 叠在 554d6a58 上；原环境文件 `control-plane.env.bak-cm-554d6a58`）：已有的 Task 留在所在集群，不再按剩余设备重新放置。换的时候现网没有占满 GPU 的 Job，没在真 Job 上看过。
 
 ## 回退
 
