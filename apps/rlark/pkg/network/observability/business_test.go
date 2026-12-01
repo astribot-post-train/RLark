@@ -43,12 +43,12 @@ func TestBusinessCollectorSeparatesRoutesAndContinuesIdleWindows(t *testing.T) {
 		wantDirect := Window{
 			Sequence: sequence, Destination: directTarget, DestinationNamespace: direct.Namespace,
 			Transport: direct.Transport, RouteID: direct.ID, Start: windowStart, End: windowEnd,
-			Business: &BusinessWindow{},
+			BusinessConfigured: true, Business: &BusinessWindow{},
 		}
 		wantRelay := Window{
 			Sequence: sequence, Destination: relayTarget, DestinationNamespace: relay.Namespace,
 			Transport: relay.Transport, RouteID: relay.ID, Start: windowStart, End: windowEnd,
-			Business: &BusinessWindow{},
+			BusinessConfigured: true, Business: &BusinessWindow{},
 		}
 		if sequence == 1 {
 			*wantDirect.Business = BusinessWindow{UpBytes: 14, DownBytes: 5}
