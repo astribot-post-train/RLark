@@ -250,7 +250,7 @@ Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationC
 | Gateway 新建的场站 | 本场站 | 本机 `site-cache` 卷 | `role=cache`，回源 `origin.rlark.internal` |
 
 - 每边只从自己的仓库拉。一个镜像两边都要，就按摘要各放一份（发布的 `images` 阶段和 `rlarkctl release copy` 做）。
-- 拉取凭据：`ir-8be41d25ef634987` 发到机器人集群，`ir-667c8af90d294c2b` 发到金山云；仓库名都是 `registry.rlark.internal:5443`。集群 agent 按镜像前缀给任务和 Addon 的 Pod 注入；Station 的 Pod 用环境文件的 `station.pullSecret`。凭据变了，已就绪的 Pod 不换，要等它的任务或 Addon 下次变更。
+- 拉取凭据：`ir-8be41d25ef634987` 发到机器人集群，`ir-667c8af90d294c2b` 发到金山云；仓库名都是 `registry.rlark.internal:5443`。集群 agent 按镜像前缀给任务和 Addon 的 Pod 注入；Station 的 Pod 用环境文件的 `station.pullSecret`。凭据变了，已就绪的 Pod 不换，要等它的任务或 Addon 下次变更；任务没变、Pod 全部就绪时，集群 agent 换 `--image` 也不换任务的 Pod。有 Pod 没就绪的任务，下次对账用当前的凭据和镜像。
 - 引导镜像：`site-registry`、`site-registry-relay`、`registry-trust`、`registry-trust-kubectl` 在节点能拉镜像之前就要有，写在 `astribot/release/pinned.yaml` 的 `installer`，打进安装包，入网时导入并钉住。`site-registry` 的 `image`、`relayImage` 是各站点自己的取值，发布不写。它的 Deployment 是 `Recreate`，新 Pod 要从刚停掉的仓库拉：要换，先用一次性 RLark Job（钉在仓库节点，`imagePullPolicy: IfNotPresent`）把新镜像拉到那台节点并读回节点上有了，再 PUT Addon。
 - 列表和详情不返回仓库密码；管理员 `GET /api/v1/image-registries/{id}/password` 读，记审计。控制台可浏览仓库（`--registry-browse-allowed-hosts` 放行的地址）。
 
