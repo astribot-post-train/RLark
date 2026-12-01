@@ -49,6 +49,13 @@
   background: var(--canvas);
 }
 
+.node-vendor-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--purple);
+}
+
 .node-network-note.stale,
 .node-network-note.unavailable {
   color: var(--orange);

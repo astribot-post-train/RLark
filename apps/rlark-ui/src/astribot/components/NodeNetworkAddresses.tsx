@@ -1,3 +1,4 @@
+import { ExternalLink } from "lucide-react";
 import type { CRDNode } from "../../types";
 import { CopyButton } from "./CopyButton.js";
 import { nodeLinkHealth, nodeLinkLine, nodeNeedsPerson, nodeNetworkModel, nodeSelfLine, type NodeNetworkDisplay } from "../lib/nodeNetwork.js";
@@ -6,6 +7,8 @@ import { formatChinaDateTime } from "../../utils/time.js";
 export function NodeNetworkAddresses({ node, network, zh }: { node: CRDNode; network?: NodeNetworkDisplay; zh: boolean }) {
   const model = nodeNetworkModel(node, network);
   const selfLine = network?.site ? nodeSelfLine(network.site, zh) : "";
+  // The S1U's vendor page, at the node's address: a robot's is its tunnel's, so only the tunnel's machines open it.
+  const vendorAddress = node.metadata.labels?.["rlark.io/robot-model"] === "s1u" ? model.addresses[0]?.address : undefined;
   const messages = {
     unreported: zh ? "未上报" : "Not reported",
     stale: zh ? "上次上报" : "Last reported",
@@ -36,6 +39,15 @@ export function NodeNetworkAddresses({ node, network, zh }: { node: CRDNode; net
           )}
         </span>
       ))}
+      {vendorAddress && (
+        <span className="node-network-line">
+          <span className="node-network-label">{zh ? "厂商" : "Vendor"}</span>
+          <a className="node-vendor-page" href={`http://${vendorAddress}:5141/`} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>
+            {zh ? "厂商页面" : "Vendor page"}
+            <ExternalLink size={12} aria-hidden="true" />
+          </a>
+        </span>
+      )}
       {model.message && (
         <span className={`node-network-line node-network-note ${model.message}`}>
           <span className="node-network-label">WG</span>
