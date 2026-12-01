@@ -852,6 +852,24 @@ paths:
         '404': {description: Machine not found}
         '409': {description: Machine is not joined, identity/model mismatch, missing admission, or an active Join exists}
         '502': {description: KCP management API lookup failed}
+  /api/v1/vendor-pages/{address}/offer:
+    post:
+      tags: [Station]
+      summary: Pass a vendor page's WebRTC camera offer to the robot's Orin (operator or administrator)
+      description: >-
+        The offer of the vendor page of the robot at this tunnel address, passed on as it is to the robot's Orin at its
+        address on the site's network (port 5100). The media goes between the browser and the Orin directly.
+      parameters:
+        - {name: address, in: path, required: true, schema: {type: string}, description: The robot's tunnel address}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: object}}
+      responses:
+        '200': {description: The Orin's answer}
+        '403': {description: Operator or administrator role required}
+        '404': {description: No robot has this address or its Orin is not known}
+        '502': {description: The Orin or the management API did not answer}
   /api/v1/station/node-classes/{name}/naming:
     put:
       tags: [Station]
