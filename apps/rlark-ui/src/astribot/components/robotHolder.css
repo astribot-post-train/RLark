@@ -68,3 +68,29 @@
   padding: 1px 8px;
   font-size: 11px;
 }
+
+.robot-holder-confirm {
+  width: min(460px, calc(100vw - 32px));
+  padding: 20px 22px;
+  white-space: normal;
+}
+
+.robot-holder-confirm h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.robot-holder-confirm p {
+  margin: 0 0 18px;
+  white-space: pre-line;
+  line-height: 1.6;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.robot-holder-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
