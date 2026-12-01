@@ -211,7 +211,7 @@ func (r *Reconciler) reconcileTaskInNamespace(
 	taskNamespace string,
 	logger logr.Logger,
 ) (*rlarkv1alpha1.Task, error) {
-	t, err := r.resolveTemplateStorage(ctx, t, taskNamespace)
+	t, err := r.resolveTemplate(ctx, job, t, taskNamespace)
 	if err != nil {
 		return nil, err
 	}
