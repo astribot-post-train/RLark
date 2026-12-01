@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
@@ -72,7 +73,7 @@ func robotCameraPath(c *gin.Context) (string, bool) {
 
 // cameras answers GET /api/v1/rlinf.io/v1alpha1/nodes/{name}/cameras[/…]: what the robot's camera
 // service answers (its state, a view's newest JPEG or its stream, the wall), passed on as it comes, a stream part by
-// part. Anyone signed in may look, as anyone may claim a robot.
+// part, or over a WebSocket frame by frame (relayCameraFrames). Anyone signed in may look, as anyone may claim a robot.
 func (r CameraRoutes) cameras(c *gin.Context) {
 	path, ok := robotCameraPath(c)
 	if !ok {
@@ -115,6 +116,10 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 		default:
 			r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf("the robot's cameras: HTTP %d: %s", answer.StatusCode, message))
 		}
+		return
+	}
+	if strings.HasSuffix(c.FullPath(), "/stream") && websocket.IsWebSocketUpgrade(c.Request) {
+		relayCameraFrames(c, answer.Body)
 		return
 	}
 	for _, header := range []string{"Content-Type", "Content-Length", "X-Age-Seconds"} {

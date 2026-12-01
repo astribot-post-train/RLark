@@ -1515,6 +1515,9 @@
 .stations-tabs-row { flex-wrap: wrap; }
 .stations-page .stations-tabs-row .stations-phase-tabs { margin-bottom: 0; }
 .stations-tabs-row > .stations-view-options { margin: 0 0 0 auto; }
+.stations-page .stations-tabs-row :is(.stations-view-options, .stations-pagination) { gap: 6px; }
+.stations-page .stations-tabs-row .stations-pagination .secondary-button { padding-inline: 8px; }
+.stations-page .stations-tabs-row .stations-segments { padding-inline: 0; }
 .stations-tabs-row > .stations-view-options + .stations-view-switch { margin-inline-start: 0; }
 
 .stations-kpis {
@@ -1574,7 +1577,7 @@
 }
 /* Keep native dropdown behavior while overriding the shared light and dark chevrons.
    The transparent gradient also suppresses Chromium's fallback arrow. */
-.stations-page .stations-frame :is(.stations-cluster-filter, .stations-fleet-filters, .stations-view-options, .station-tile-fps) select {
+.stations-page .stations-frame :is(.stations-cluster-filter, .stations-fleet-filters, .stations-view-options) select {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
@@ -1584,7 +1587,7 @@
   background-position: center;
   background-size: 100% 100%;
 }
-.stations-page .stations-frame :is(.stations-cluster-filter, .stations-fleet-filters, .stations-view-options, .station-tile-fps) select::-ms-expand {
+.stations-page .stations-frame :is(.stations-cluster-filter, .stations-fleet-filters, .stations-view-options) select::-ms-expand {
   display: none;
 }
 .stations-page .stations-fleet-filters select:focus-visible {

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera } from "lucide-react";
 import { request } from "../../api";
-import { CAMERA_FPS_OPTIONS, cameraFramePath, cameraStreamPath, isCameraFps, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
-import { readCameraFrames, sameCameraFrame } from "../lib/cameraStream";
+import { cameraFramePath, cameraStreamPath, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
+import { cameraFrames, sameCameraFrame } from "../lib/cameraStream";
 import { cameraDisplayLatency } from "../lib/cameraLatency";
 import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import {
@@ -12,22 +12,18 @@ import {
 import { useCameraClock } from "../components/useCameraClock";
 import "./CameraPreviewDialog.css";
 
-const FPS_OPTIONS = CAMERA_FPS_OPTIONS;
-
-// Open a single stream for the selected camera at the requested preview rate. A card that zooms one of its
-// cameras passes its current rate so the dialog continues at it instead of starting a second rate.
-export function CameraPreviewDialog({ node, namespace, view, cell, zh, initialFps, onDismiss }: {
+// Open a single stream for the selected camera at the page's preview rate.
+export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDismiss }: {
   node: string;
   namespace: string;
   view: CameraView;
   cell?: CameraCell;
   zh: boolean;
-  initialFps?: CameraFps;
+  fps: CameraFps;
   onDismiss: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [frame, setFrame] = useState<{ url: string; capturedAtMs?: number }>();
-  const [fps, setFps] = useState<CameraFps>(initialFps ?? 10);
   const [actualFps, setActualFps] = useState<number | null>(null);
   const [latency, setLatency] = useState<ReturnType<typeof cameraDisplayLatency>>();
   const paint = useRef(0);
@@ -90,30 +86,29 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, initialFp
       let watchdog = 0;
       let lastFrame: Uint8Array | undefined;
       let distinct = 0;
-      let measuredAt = performance.now();
+      let measuredAt = 0;
       const resetWatchdog = () => {
         window.clearTimeout(watchdog);
         watchdog = window.setTimeout(() => controller.abort(), 8000);
       };
       resetWatchdog();
       try {
-        const response = await request(cameraStreamPath(node, namespace, view, fps), { signal: controller.signal });
-        if (connection !== controller) return;
-        measuredAt = performance.now();
         sample = window.setInterval(() => {
+          if (!measuredAt) return;
           const now = performance.now();
           setActualFps(distinct * 1000 / (now - measuredAt));
           setLatency((value) => value && now - value.displayAt < 2000 ? value : undefined);
           distinct = 0;
           measuredAt = now;
         }, 1000);
-        for await (const { jpeg, capturedAtMs } of readCameraFrames(response)) {
+        for await (const { jpeg, capturedAtMs } of cameraFrames(cameraStreamPath(node, namespace, view, fps), controller.signal)) {
           if (connection !== controller || controller.signal.aborted) break;
           resetWatchdog();
           setReconnecting(false);
           if (sameCameraFrame(lastFrame, jpeg)) continue;
           lastFrame = jpeg;
-          distinct++;
+          if (measuredAt) distinct++;
+          else measuredAt = performance.now();
           if (previousUrl) URL.revokeObjectURL(previousUrl);
           previousUrl = url;
           url = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
@@ -257,12 +252,6 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, initialFp
     </div>
     <footer className="station-camera-dialog-foot">
       {cell && cell.present !== false && <span className={`status status-${cell.tone}`}><i />{cell.badge}</span>}
-      {cell?.present !== false && <label className="station-preview-fps">
-        <span>{zh ? "目标帧率" : "Target FPS"}</span>
-        <select value={fps} onChange={(event) => { const rate = Number(event.target.value); if (isCameraFps(rate)) setFps(rate); }}>
-          {FPS_OPTIONS.map((rate) => <option key={rate} value={rate}>{rate} FPS</option>)}
-        </select>
-      </label>}
       {cell?.present !== false && <small className="station-preview-actual-fps">{zh ? "实测" : "Measured"} {actualFps === null ? "—" : `${actualFps.toFixed(1)} FPS`}</small>}
       {cell?.present !== false && <small className="station-preview-latency" title={zh ? "从 ROS 采集时间戳到浏览器绘制机会的估算。± 为浏览器对时误差。" : "Estimate from ROS capture time to the browser paint opportunity. ± is the browser clock uncertainty."}>
         {zh ? "端到端延迟" : "End-to-end latency"} {latency ? `≈ ${Math.round(latency.elapsedMs)} ms (±${Math.ceil(latency.uncertaintyMs)} ms)` : "—"}
