@@ -137,6 +137,7 @@
 | `package-proxy` | 没有公网的站点取软件包的出口：只做 HTTP CONNECT、只放行 `allow` 里的域名，监听在节点的隧道地址上 |
 | `csi-driver-nodepath` | 节点上已挂好的文件系统（如 KPFS）当存储：核对挂载类型后 bind mount 进 Pod，给有它的节点打 `storage.rlark.io/<sc-id>=true` |
 | `nvidia-gpu` | GPU 节点：NVIDIA Container Toolkit 装进运行时并设为默认，加设备插件；节点只需自带驱动 |
+| `rdma-device-plugin` | 有 RoCE 网卡的节点（金山云 8×400G）：向 kubelet 报 `rdma/hca`，按 PCI 设备号选网卡，存储网卡不给。带卡的 Pod 在 requests 和 limits 里要一个 `rdma/hca`、加 `IPC_LOCK`，就得到选中的全部网卡，不用 privileged。入网不自动装，给有 RoCE 的集群单独装 |
 
 官方的 `csi-driver-rclone` 我们加了 `nodeUpdateStrategy`、`nodeImagePullPolicy`、`controllerNodeSelector`、`nodeTpsLimit`；镜像用 `astribot/csi-rclone-ks3` 的 KS3 补丁版（`v0.2.0-ks3.3`）。补丁只对 `ks3-*.ksyuncs.com` 生效：不把 KS3 分块上传的 ETag 当 MD5（KS3 的这个 ETag 不是内容的 MD5，否则 close 报 EIO）、改用长度和 CRC64 校验、HTML 的 429 交给 rclone 重试、改名覆盖时先删目标、每个卷用自己的 remote。
 

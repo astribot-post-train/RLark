@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -321,6 +322,38 @@ func TestFleetEpisodeRelayRenders(t *testing.T) {
 		relay.Env[0].Value != "/var/lib/fleet/site_token" || relay.VolumeMounts[1].MountPath != relay.Env[0].Value || relay.VolumeMounts[1].SubPath != "site_token" ||
 		relay.VolumeMounts[0].MountPath != "/var/lib/fleet/relay" || pod.Volumes[1].HostPath.Path != "/var/lib/rlark/fleet-episode-relay" || pod.Volumes[2].Secret.SecretName != "fleet-site-token" {
 		t.Fatalf("relay %+v", pod)
+	}
+}
+
+// rdma-device-plugin: the NICs of the PCI device ids alone in the plugin's config, and Pods replaced when it changes.
+func TestRDMADevicePluginRendersItsConfig(t *testing.T) {
+	var config, annotation string
+	var pod corev1.PodSpec
+	for _, object := range render(t, "rdma-device-plugin", map[string]string{"devicePluginImage": "registry/mirror/rdma@sha256:1", "deviceIDs": "1021,101d"}) {
+		switch o := object.(type) {
+		case *corev1.ConfigMap:
+			config = o.Data["config.json"]
+		case *appsv1.DaemonSet:
+			annotation, pod = o.Spec.Template.Annotations["rlark.io/config"], o.Spec.Template.Spec
+		}
+	}
+	var parsed struct {
+		ConfigList []struct {
+			ResourcePrefix, ResourceName string
+			RdmaHcaMax                   int
+			Selectors                    struct{ Vendors, DeviceIDs []string }
+		}
+	}
+	if err := json.Unmarshal([]byte(config), &parsed); err != nil {
+		t.Fatalf("%v: %s", err, config)
+	}
+	hca := parsed.ConfigList[0]
+	if hca.ResourcePrefix != "rdma" || hca.ResourceName != "hca" || hca.RdmaHcaMax != 64 ||
+		!slices.Equal(hca.Selectors.Vendors, []string{"15b3"}) || !slices.Equal(hca.Selectors.DeviceIDs, []string{"1021", "101d"}) {
+		t.Fatalf("config %s", config)
+	}
+	if annotation != config || !pod.HostNetwork || pod.NodeSelector["rlark.io/accelerator"] != "nvidia" || pod.Containers[0].SecurityContext != nil {
+		t.Fatalf("annotation %q, pod %+v", annotation, pod)
 	}
 }
 

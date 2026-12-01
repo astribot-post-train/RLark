@@ -18,6 +18,8 @@ images:
   # NVIDIA's container toolkit v1.17.8-ubuntu20.04 and device plugin v0.17.4 (amd64 only).
   nvidia-container-toolkit: registry.rlark.internal:5443/mirror/container-toolkit@sha256:a4d9d439fa05929a2a489f7b6b557a03e035f85e6f31f8ff674fd1cd7579a6fa
   nvidia-device-plugin: registry.rlark.internal:5443/mirror/k8s-device-plugin@sha256:ad155f1089b64673c75b2f39258f0791cbad6d3011419726ec605196981e1c32
+  # nvcr.io/nvidia/cloud-native/k8s-rdma-shared-dev-plugin v1.5.2 (linux/amd64).
+  rdma-device-plugin: registry.rlark.internal:5443/mirror/k8s-rdma-shared-dev-plugin@sha256:c5c4992a49ae17b62770707c320174170a3cd92f484e69bdda26f447f514a625
   # csi-driver-rclone's images as every live cluster runs them (KS3's rclone v0.2.0-ks3.3): a cluster the Gateway makes
   # had none and pulled the catalog's defaults from Docker Hub, which a cloud in China does not reach (Baidu, 11-18).
   csi-rclone: registry.rlark.internal:5443/csi-rclone/csi-driver-rclone@sha256:4909777afbfaa6df954861fe757a929a35f1fc73a477b5f771349b9d2d988d70
@@ -36,6 +38,9 @@ addons:
     values:
       toolkitImage: "{{images.nvidia-container-toolkit}}"
       devicePluginImage: "{{images.nvidia-device-plugin}}"
+  rdma-device-plugin:
+    values:
+      devicePluginImage: "{{images.rdma-device-plugin}}"
   csi-driver-rclone:
     values:
       rcloneImage: "{{images.csi-rclone}}"
