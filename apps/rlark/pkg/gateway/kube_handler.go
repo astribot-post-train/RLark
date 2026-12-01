@@ -1545,6 +1545,9 @@ func (g *Gateway) handleKubeDelete(resource string) gin.HandlerFunc {
 			return
 		}
 
+		if g.deleteArchived(c, a, resource, namespace, name) {
+			return
+		}
 		if !g.authorizeTenantObjectByName(c, resource, namespace, name) {
 			return
 		}
