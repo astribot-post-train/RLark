@@ -20,8 +20,8 @@ func (o *options) apiCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "api <METHOD> <path>", Short: "Make any request of the API", Args: cobra.ExactArgs(2),
 		Long: `Make any request of the API with the login's token. The answer is written as it comes, a stream line by line; JSON is
-indented at the end of it with -o json and converted with -o yaml. A DELETE is asked about first. A robot's movement
-is refused.`,
+indented at the end of it with -o json and converted with -o yaml. Every method but GET is asked
+about first. A robot's movement is refused.`,
 		Example: `  rlarkctl api GET /api/v1/rlinf.io/v1alpha1/jobs -q labelSelector=team=a -o json
   rlarkctl api PATCH /api/v1/rlinf.io/v1alpha1/jobs/<name> -d '{"spec":{"suspended":true}}'
   rlarkctl api GET /api/v1/station/node-events`,
@@ -63,34 +63,34 @@ is refused.`,
 			} else {
 				contentType = ""
 			}
-			if method == "DELETE" {
-				if err := o.confirm(cmd, "DELETE "+address); err != nil {
+			// A path does not say what it costs to call it: only reading is taken to cost nothing.
+			if method != "GET" {
+				if err := o.confirm(cmd, method+" "+address); err != nil {
 					return err
 				}
 			}
-			response, err := c.send(cmd.Context(), method, withQuery(address, parameters), contentType, body)
-			if err != nil {
-				return err
-			}
-			defer response.Body.Close()
-			if o.output == "table" {
-				return writeOut(cmd, out, response.Body)
-			}
-			raw, err := io.ReadAll(response.Body)
-			if err != nil {
-				return err
-			}
-			if o.output == "yaml" {
-				raw, err = yaml.JSONToYAML(raw)
-			} else {
-				var indented bytes.Buffer
-				err = json.Indent(&indented, raw, "", "  ")
-				raw = append(indented.Bytes(), '\n')
-			}
-			if err != nil {
-				return err
-			}
-			return writeOut(cmd, out, bytes.NewReader(raw))
+			return writeOut(cmd, out, func() (io.ReadCloser, error) {
+				response, err := c.send(cmd.Context(), method, withQuery(address, parameters), contentType, body)
+				if err != nil {
+					return nil, err
+				}
+				if o.output == "table" {
+					return response.Body, nil
+				}
+				defer response.Body.Close()
+				raw, err := io.ReadAll(response.Body)
+				if err != nil {
+					return nil, err
+				}
+				if o.output == "yaml" {
+					raw, err = yaml.JSONToYAML(raw)
+				} else {
+					var indented bytes.Buffer
+					err = json.Indent(&indented, raw, "", "  ")
+					raw = append(indented.Bytes(), '\n')
+				}
+				return io.NopCloser(bytes.NewReader(raw)), err
+			})
 		},
 	}
 	o.flags(cmd)

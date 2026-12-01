@@ -35,7 +35,7 @@ rlarkctl join clear <集群>.<节点> --machine-gone true
 ```bash
 rlarkctl admission issue --cluster-id <集群> --node-name <节点> --category Server --out code.json
 rlarkctl admission list --cluster-id <集群>
-rlarkctl admission reissue <节点> --cluster-id <集群> --out code.json
+rlarkctl admission reissue <节点> --cluster-id <集群> --out code-new.json
 rlarkctl admission revoke <节点> --cluster-id <集群>
 rlarkctl admission clear <节点> --cluster-id <集群> --wait     # 没走完的入网清掉重来
 ```

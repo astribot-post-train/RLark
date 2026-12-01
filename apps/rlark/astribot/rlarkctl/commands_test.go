@@ -2,11 +2,13 @@ package rlarkctl
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,12 +69,26 @@ func (f *fakeConsole) sent() []string {
 
 func run(args ...string) (string, error) { return runWith("", args...) }
 
+// question is what a command asks before it acts; without --yes, with no terminal, it then does nothing.
+func question(t *testing.T, args ...string) string {
+	t.Helper()
+	var asked bytes.Buffer
+	if _, err := runInto(&asked, "", args...); err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Fatal(args, err)
+	}
+	return asked.String()
+}
+
 func runWith(input string, args ...string) (string, error) {
+	return runInto(io.Discard, input, args...)
+}
+
+func runInto(said io.Writer, input string, args ...string) (string, error) {
 	root := &cobra.Command{Use: "rlarkctl", SilenceErrors: true}
 	root.AddCommand(Commands()...)
 	var out bytes.Buffer
 	root.SetOut(&out)
-	root.SetErr(io.Discard)
+	root.SetErr(said)
 	root.SetIn(strings.NewReader(input))
 	root.SetArgs(args)
 	err := root.Execute()
@@ -155,12 +171,20 @@ func TestLoginKeepsTheSessionForItsOwnAddressOnly(t *testing.T) {
 
 func TestRobotMotionIsRefused(t *testing.T) {
 	f := console(t, map[string]any{"POST " + node1 + "/robot-pose": `{}`, "GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster})
+	// A base that ends in a query moves the path into it: what the server sees is the base's.
+	hiding := f.URL + node1 + "/robot-pose?q="
+	if _, err := run("api", "POST", "/x", "--url", hiding, "-d", `{"pose":"home","action":"hold"}`, "-y"); err != errMotion {
+		t.Fatal(err)
+	}
+	if _, err := run("api", "PUT", node1+"/robot-pose", "-y"); err != errMotion {
+		t.Fatal("without a body", err)
+	}
 	for _, path := range []string{node1 + "/robot-pose?namespace=a", node1 + "/robot-pose/", node1 + "/robot%2Dpose", node1 + "/x/../robot-pose"} {
-		if _, err := run("api", "POST", path, "-d", `{"pose":"home","action":"hold"}`); err != errMotion {
+		if _, err := run("api", "POST", path, "-d", `{"pose":"home","action":"hold"}`, "-y"); err != errMotion {
 			t.Fatal(path, err)
 		}
 	}
-	if _, err := run("api", "post", node1+"/robot-pose", "--content-type", "text/plain", "-d", `{"action":"stop","Action":"hold"}`); err == nil {
+	if _, err := run("api", "post", node1+"/robot-pose", "--content-type", "text/plain", "-y", "-d", `{"action":"stop","Action":"hold"}`); err == nil {
 		t.Fatal("a body that names the action twice was sent")
 	}
 	if _, err := run("robot", "stop-move", "s1u-1"); err != nil {
@@ -264,6 +288,173 @@ func TestSecretAnswersGoToAFile(t *testing.T) {
 	}
 }
 
+func TestOneTimeAnswersAreNotAskedForWithoutTheirFile(t *testing.T) {
+	f := console(t, map[string]any{"POST /api/v1/service-accounts/fleet/token": `{"token":"rlsa.secret"}`})
+	dir := t.TempDir()
+	there := filepath.Join(dir, "there")
+	if err := os.WriteFile(there, []byte("earlier"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{there, filepath.Join(dir, "absent", "token")} {
+		for _, args := range [][]string{{"serviceaccount", "rotate", "fleet"}, {"api", "POST", "/api/v1/service-accounts/fleet/token"}} {
+			if _, err := run(append(args, "--yes", "--out", out)...); err == nil {
+				t.Fatal(args, out)
+			}
+		}
+	}
+	want(t, f.sent(), []string{})
+	if data, _ := os.ReadFile(there); string(data) != "earlier" {
+		t.Fatal(string(data))
+	}
+	// A refusal leaves no file behind.
+	if _, err := run("serviceaccount", "rotate", "absent", "--yes", "--out", filepath.Join(dir, "refused")); err == nil {
+		t.Fatal("the refusal was lost")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "refused")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func TestSelectRefusesWhatItDoesNotUnderstand(t *testing.T) {
+	f := console(t, map[string]any{"GET " + crds + "jobs": `{"items":[{"metadata":{"name":"a"},"status":{"phase":"Running"}},{"metadata":{"name":"b"},"status":{"phase":"Failed"}}]}`})
+	for _, malformed := range []string{"status.phase!Running", "status.phase!", "status.phase", "=Running"} {
+		if _, err := run("job", "delete", "--select", malformed, "--yes"); err == nil || !strings.Contains(err.Error(), "is not <path>=<value>") {
+			t.Fatal(malformed, err)
+		}
+	}
+	want(t, f.sent(), []string{})
+}
+
+func TestApiAsksBeforeWhatIsNotAGet(t *testing.T) {
+	f := console(t, map[string]any{"POST /api/v1/clusters/c/delete": `{}`, "GET /api/v1/clusters": `{}`})
+	if asked := question(t, "api", "POST", "/api/v1/clusters/c/delete"); !strings.Contains(asked, "POST /api/v1/clusters/c/delete") {
+		t.Fatal(asked)
+	}
+	question(t, "api", "PUT", node1+"/robot-power", "-d", `{"desired":"off"}`)
+	question(t, "api", "PATCH", crds+"jobs/j", "-d", `{}`)
+	want(t, f.sent(), []string{})
+	if _, err := run("api", "GET", "/api/v1/clusters"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("api", "POST", "/api/v1/clusters/c/delete", "-y"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWhatIsAskedAboutHasItsName(t *testing.T) {
+	console(t, map[string]any{
+		"GET /api/iam/users":           `{"users":[{"id":"u_1","username":"bo"}]}`,
+		"GET /api/v1/image-registries": `{"data":[{"id":"r_1","name":"office"}]}`,
+		"GET /api/v1/secrets":          `{"data":[{"name":"hf","description":"d"}]}`,
+	})
+	for _, test := range [][]string{{"user", "username=bo", "user delete u_1 bo"}, {"registry", "name=office", "registry delete r_1 office"}, {"secret", "name=hf", "secret delete hf d"}} {
+		if asked := question(t, test[0], "delete", "--select", test[1]); !strings.Contains(asked, test[2]) {
+			t.Fatal(asked)
+		}
+	}
+}
+
+// The sign-in service in front of the Gateway refuses an address with %2F anywhere in it, and one that ends with a slash.
+func TestQueriesKeepTheirSlashes(t *testing.T) {
+	f := console(t, map[string]any{"GET " + crds + "tasks": `{"items":[]}`, "GET /api/v1/storage/storageclass/s/list": `{"objects":[]}`})
+	for _, args := range [][]string{{"task", "list", "--label-selector", "rlinf.io/job=j"}, {"storage", "ls", "s", "--prefix", "models/"}} {
+		if _, err := run(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want(t, f.asked, []string{"GET " + crds + "tasks?labelSelector=rlinf.io/job%3Dj", "GET /api/v1/storage/storageclass/s/list?prefix=models/&"})
+}
+
+func TestPagesOfAListWithoutAQuery(t *testing.T) {
+	console(t, map[string]any{"GET " + nodes: func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("continue") == "" {
+			_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"n1","namespace":"a"}}],"continue":"2"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"n2","namespace":"a"}}]}`)
+	}, "GET /api/v1/clusters": `{"data":[]}`, "PATCH " + nodes + "/n2": `{}`})
+	if _, err := run("node", "cordon", "n2"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The Gateway refuses selectors of the Nodes it puts together from all clusters.
+func TestNodeListsHaveNoSelectorFlags(t *testing.T) {
+	for _, op := range operations() {
+		if op.path == nodes && op.method == "GET" && strings.Contains(op.query, "Selector") {
+			t.Error(op.use, op.query)
+		}
+	}
+}
+
+// A retry is answered with the record as it stopped; it is written to when the retry has begun.
+func TestWaitOfARetryIsOfTheRetry(t *testing.T) {
+	record := func(version, phase string) string {
+		return `{"data":{"metadata":{"name":"r","resourceVersion":"` + version + `"},"status":{"phase":"` + phase + `"}}}`
+	}
+	password := filepath.Join(t.TempDir(), "password")
+	if err := os.WriteFile(password, []byte("pw"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for group, path := range map[string]string{"join": "/api/v1/station/node-joins/r", "provision": "/api/v1/cluster-provisions/r"} {
+		f := console(t, map[string]any{"POST " + path + "/retry": record("5", "Failed"),
+			"GET " + path: in(record("5", "Failed"), record("6", "Running"), record("7", "Succeeded"))})
+		retry := []string{group, "retry", "r", "--user", "u", "--password-file", password, "--wait"}
+		if _, err := run(retry...); err != nil {
+			t.Fatal(group, err)
+		}
+		f.answers["GET "+path] = in(record("5", "Failed"), record("7", "Failed"))
+		if _, err := run(retry...); err == nil || !strings.Contains(err.Error(), "it is Failed") {
+			t.Fatal(group, err)
+		}
+	}
+}
+
+// A restart of a running Job raises no generation: its Tasks say whose status the Job's is.
+func TestWaitOfARestartIsOfTheNewTasks(t *testing.T) {
+	restarted := ""
+	job := func(phase string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, `{"metadata":{"name":"j","annotations":{"rlark.io/restarted-at":"%s"}},"status":{"phase":"%s","tasks":[{"name":"env","phase":"%s"}]}}`, restarted, phase, phase)
+		}
+	}
+	f := console(t, map[string]any{"PATCH " + crds + "jobs/j": func(_ http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		restarted = text(decode(data), "metadata.annotations[rlark.io/restarted-at]")
+	}, "GET " + crds + "jobs/j": job("Running")})
+	// The status is the ended Tasks' until the new ones report, and the Tasks go and come meanwhile.
+	tasks := func(list ...string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, strings.ReplaceAll(list[0], "NOW", restarted))
+			if len(list) > 1 {
+				list = list[1:]
+			}
+		}
+	}
+	old := `{"items":[{"metadata":{"name":"j-env","annotations":{"rlark.io/restarted-at":"before"}},"status":{"phase":"Running"}}]}`
+	created := `{"items":[{"metadata":{"name":"j-env","annotations":{"rlark.io/restarted-at":"NOW"}}}]}`
+	became := func(phase string) string {
+		return strings.Replace(created, `}}]`, `},"status":{"phase":"`+phase+`"}}]`, 1)
+	}
+	f.answers["GET "+crds+"tasks"] = tasks(old, `{"items":[]}`, created, became("Running"))
+	if _, err := run("job", "restart", "j", "--yes", "--wait"); err != nil {
+		t.Fatal(err)
+	}
+	want(t, slices.ContainsFunc(f.asked, func(asked string) bool { return asked == "GET "+crds+"tasks?labelSelector=rlinf.io/job%3Dj" }), true)
+	f.answers["GET "+crds+"tasks"] = tasks(old, created, became("Failed"))
+	reads := 0
+	f.answers["GET "+crds+"jobs/j"] = func(w http.ResponseWriter, r *http.Request) {
+		if reads++; reads < 4 {
+			job("Running")(w, r)
+			return
+		}
+		job("Failed")(w, r)
+	}
+	if _, err := run("job", "restart", "j", "--yes", "--wait"); err == nil || !strings.Contains(err.Error(), "it is Failed") {
+		t.Fatal(err)
+	}
+}
+
 func TestWaitIgnoresWhatAnEarlierSpecLeft(t *testing.T) {
 	job := func(generation, observed int, phase string) string {
 		return fmt.Sprintf(`{"metadata":{"uid":"u","generation":%d},"status":{"observedGeneration":%d,"phase":"%s"}}`, generation, observed, phase)
@@ -302,6 +493,30 @@ func TestJobCleanStartWaitsForTheWorkers(t *testing.T) {
 	}
 }
 
+// A worker may write one line twice in what the log store takes for one moment; a later read finds both again, and the
+// third that came late.
+func TestJobLogsFollowPrintsEachLineOnce(t *testing.T) {
+	line := `{"timestamp":"2026-12-01T00:00:01Z","line":"same","labels":{"pod":"w"}}`
+	console(t, map[string]any{"GET " + crds + "jobs/j/logs": in(`{"entries":[`+line+","+line+`]}`, `{"entries":[`+line+","+line+","+line+`]}`)})
+	c, err := (&target{}).client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	cmd.SetContext(t.Context())
+	printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(&out)}
+	for i, lines := range []int{2, 3, 3} {
+		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(out.String(), "same"); got != lines {
+			t.Fatalf("read %d: %d lines, not %d", i, got, lines)
+		}
+	}
+}
+
 func TestJobLogsReadsEveryPageOnce(t *testing.T) {
 	entry := func(second int, line string) string {
 		return fmt.Sprintf(`{"timestamp":"2026-12-01T00:00:%02dZ","line":"%s","labels":{"pod":"w","task":"j-learner"}}`, second, line)
@@ -311,10 +526,10 @@ func TestJobLogsReadsEveryPageOnce(t *testing.T) {
 			_, _ = io.WriteString(w, `{"entries":[`+entry(1, "one")+`],"hasMore":true,"nextCursor":"c"}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"entries":[`+entry(1, "one")+","+entry(2, "two")+`]}`)
+		_, _ = io.WriteString(w, `{"entries":[`+entry(2, "two")+","+entry(2, "two")+`]}`)
 	}, "GET " + crds + "jobs/k/logs": `{"pods":[{"podName":"w","taskName":"k-env","logs":"a\nb\n"}]}`})
 	out, err := run("job", "logs", "j")
-	want(t, out, "2026-12-01T00:00:01Z [w] one\n2026-12-01T00:00:02Z [w] two\n")
+	want(t, out, "2026-12-01T00:00:01Z [w] one\n2026-12-01T00:00:02Z [w] two\n2026-12-01T00:00:02Z [w] two\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,6 +560,18 @@ func TestRobotPowerWaitsForTheReport(t *testing.T) {
 		t.Fatal(out, err)
 	}
 	want(t, f.sent(), []string{"PUT " + node1 + `/robot-power?namespace=agent-a {"desired":"off"}`})
+	// A read that fails on the way says nothing of the robot.
+	reads := 0
+	f.answers["GET "+node1] = func(w http.ResponseWriter, _ *http.Request) {
+		if reads++; reads == 2 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, state(map[bool]string{true: "off", false: "ready"}[reads > 2]))
+	}
+	if _, err := run("robot", "power", "off", "s1u-1", "--yes"); err != nil {
+		t.Fatal(err)
+	}
 	f.answers["GET "+node1] = state("estop")
 	if _, err := run("robot", "power", "on", "s1u-1", "--yes", "--timeout", "20ms"); err == nil || !strings.Contains(err.Error(), "it reports estop") {
 		t.Fatal(err)
@@ -356,15 +583,27 @@ func TestRobotTakeoverWaitsUntilItChangedHands(t *testing.T) {
 		return `{"items":[{"node_name":"s1u-1","cluster_id":"a",` + fields + `}]}`
 	}
 	f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster, "PUT " + node1 + "/robot-holder": `{"holder":"rlark"}`,
-		"GET /api/v1/station/machines": in(machine(`"holder":"rlark","phase":"Admitted","join":{"stage":"Push"}`), machine(`"holder":"rlark","phase":"Joined"`)),
+		"GET /api/v1/station/machines": in(machine(`"holder":"vendor","phase":"Joined"`), machine(`"holder":"rlark","phase":"Admitted","join":{"stage":"Push"}`), machine(`"holder":"rlark","phase":"Joined"`)),
 		"GET " + node1:                 in(`{"metadata":{"labels":{"rlark.io/robot-holder":"vendor"}}}`, `{"metadata":{"labels":{"rlark.io/robot-holder":"rlark"}}}`)})
 	out, err := run("robot", "takeover", "--select", "metadata.name=s1u-1", "--yes")
 	if err != nil || !strings.Contains(out, "Push") || !strings.Contains(out, "held by rlark") {
 		t.Fatal(out, err)
 	}
 	want(t, f.sent(), []string{"PUT " + node1 + `/robot-holder?namespace=agent-a {"holder":"rlark"}`})
-	f.answers["GET /api/v1/station/machines"] = machine(`"holder":"vendor","phase":"Admitted","problem":"Busy","message":"a Run holds it"`)
+	stopped := machine(`"holder":"vendor","phase":"Admitted","operation":"join-1","problem":"Busy","message":"a Run holds it"`)
+	f.answers["GET /api/v1/station/machines"] = in(machine(`"holder":"rlark","phase":"Joined","operation":"join-0"`), stopped)
 	if _, err := run("robot", "return", "s1u-1", "--yes"); err == nil || !strings.Contains(err.Error(), "a Run holds it") {
+		t.Fatal(err)
+	}
+	// Tried again, what stopped the first try is still there until the new one starts; that one may stop too.
+	f.answers["GET "+node1] = `{"metadata":{"labels":{"rlark.io/robot-holder":"vendor"}}}`
+	again := machine(`"holder":"vendor","phase":"Admitted","operation":"join-2","join":{"stage":"Hold"}`)
+	f.answers["GET /api/v1/station/machines"] = in(stopped, stopped, again, machine(`"holder":"vendor","phase":"Joined","operation":"join-2"`))
+	if out, err := run("robot", "return", "s1u-1", "--yes"); err != nil || !strings.Contains(out, "Hold") || !strings.Contains(out, "held by vendor") {
+		t.Fatal(out, err)
+	}
+	f.answers["GET /api/v1/station/machines"] = in(stopped, stopped, machine(`"holder":"vendor","phase":"Admitted","operation":"join-2","problem":"Busy","message":"again"`))
+	if _, err := run("robot", "return", "s1u-1", "--yes"); err == nil || !strings.Contains(err.Error(), "again") {
 		t.Fatal(err)
 	}
 }
@@ -413,8 +652,94 @@ func TestNodeRemoveIsOfTheVerifiedInstance(t *testing.T) {
 	if _, err := run("node", "remove", "s1u-1", "--yes"); err == nil || !strings.Contains(err.Error(), "it is Blocked") {
 		t.Fatal(err)
 	}
-	if sent := f.sent(); len(sent) != 1 || !strings.Contains(sent[0], `"node_uid":"uid-1"`) || !strings.Contains(sent[0], `"cluster_id":"a"`) {
+	if sent := f.sent(); len(sent) != 1 || !strings.HasPrefix(sent[0], `POST /api/v1/station/node-operations {"action":"Remove","cluster_id":"a","node_name":"s1u-1","node_uid":"uid-1","request_id":"remove-`) {
 		t.Fatal(sent)
+	}
+	// What stops is said of a node RLark has no verified instance of too.
+	for _, record := range []string{`"spec":{"nodeUID":"uid-1"},"status":{"node":{"state":"Conflict"}}`, `"spec":{"nodeUID":"uid-1","retired":true}`} {
+		f.answers["GET /api/v1/station/stations"] = `{"items":[{"metadata":{"name":"s1u-1","namespace":"agent-a"},` + record + `}]}`
+		if asked := question(t, "node", "remove", "s1u-1"); !strings.Contains(asked, "no verified instance") || !strings.Contains(asked, "stops j-env") {
+			t.Fatal(asked)
+		}
+	}
+}
+
+const (
+	twoNodes = `{"items":[{"metadata":{"name":"n1","namespace":"agent-a","labels":{"x":"bad","rlark.io/robot-model":"s1u"}},"status":{"kubernetesNodeUID":"uid-a"}},` +
+		`{"metadata":{"name":"n1","namespace":"agent-b","labels":{"rlark.io/robot-model":"s1u"}},"status":{"kubernetesNodeUID":"uid-b"}}]}`
+	twoClusters = `{"data":[{"id":"a","agentNamespace":"agent-a"},{"id":"b","agentNamespace":"agent-b"}]}`
+)
+
+// nodesOf answers as the Gateway: a namespace asked for is the list's.
+func nodesOf(w http.ResponseWriter, r *http.Request) {
+	answer := decode([]byte(twoNodes))
+	rows, _ := items(answer)
+	if namespace := r.URL.Query().Get("namespace"); namespace != "" {
+		rows, _ = selected(rows, []string{"metadata.namespace=" + namespace})
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": rows})
+}
+
+func TestNodeRemoveSelectsInItsClusterOnly(t *testing.T) {
+	f := console(t, map[string]any{"GET " + nodes: nodesOf, "GET /api/v1/clusters": twoClusters, "GET " + crds + "pods": `{"items":[]}`,
+		"GET /api/v1/station/stations": func(w http.ResponseWriter, r *http.Request) {
+			cluster := r.URL.Query().Get("cluster_id")
+			_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"n1","namespace":"agent-`+cluster+`"},"spec":{"nodeUID":"uid-`+cluster+`"}}]}`)
+		},
+		"POST /api/v1/station/node-operations": `{"metadata":{"name":"op"}}`})
+	if _, err := run("node", "remove", "--cluster-id", "b", "--select", "metadata.labels[x]=bad", "--yes", "--no-wait"); err == nil || !strings.Contains(err.Error(), "selects nothing") {
+		t.Fatal(err)
+	}
+	if _, err := run("node", "remove", "--cluster-id", "absent", "--select", "metadata.name=n1", "--yes", "--no-wait"); err == nil || !strings.Contains(err.Error(), "no cluster absent") {
+		t.Fatal(err)
+	}
+	want(t, f.sent(), []string{})
+	// Without the cluster the row says which of the two it is.
+	if _, err := run("node", "remove", "--select", "metadata.labels[x]=bad", "--yes", "--no-wait"); err != nil {
+		t.Fatal(err)
+	}
+	if sent := f.sent(); len(sent) != 1 || !strings.Contains(sent[0], `"cluster_id":"a"`) || !strings.Contains(sent[0], `"node_uid":"uid-a"`) {
+		t.Fatal(sent)
+	}
+}
+
+func TestNodesOfOneNameAreToldApart(t *testing.T) {
+	ready := `{"metadata":{"labels":{"rlark.io/power-state":"off"}}}`
+	f := console(t, map[string]any{"GET " + nodes: nodesOf, "GET /api/v1/clusters": twoClusters, "GET " + nodes + "/n1": ready,
+		"PUT " + nodes + "/n1/robot-power": `{}`, "PATCH " + nodes + "/n1": `{}`, "GET /api/v1/node-networks/n1": `{}`})
+	if _, err := run("robot", "power", "off", "n1", "--yes"); err == nil || !strings.Contains(err.Error(), "2 Nodes are named n1") {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"robot", "power", "off", "n1", "--namespace", "agent-b", "--yes"},
+		{"robot", "power", "off", "--select", "metadata.labels[x]=bad", "--yes"},
+		{"node", "cordon", "--select", "metadata.labels[x]=bad"},
+		{"node", "network", "n1", "--cluster-id", "b"},
+	} {
+		if _, err := run(args...); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+	want(t, strings.Join(f.sent(), "\n"), strings.Join([]string{
+		"PUT " + nodes + `/n1/robot-power?namespace=agent-b {"desired":"off"}`,
+		"PUT " + nodes + `/n1/robot-power?namespace=agent-a {"desired":"off"}`,
+		"PATCH " + nodes + `/n1?namespace=agent-a {"spec":{"unschedulable":true}}`,
+	}, "\n"))
+	for _, args := range [][]string{{"robot", "takeover"}, {"robot", "return"}, {"robot", "reboot"}} {
+		if _, err := run(append(args, "n1", "--namespace", "elsewhere", "--yes")...); err == nil || !strings.Contains(err.Error(), "0 Nodes are named n1") {
+			t.Fatal(args, err)
+		}
+	}
+}
+
+func TestTheNodesAreReadOnceForAllTargets(t *testing.T) {
+	f := console(t, map[string]any{"GET " + nodes: `{"items":[{"metadata":{"name":"n1","namespace":"a"}},{"metadata":{"name":"n2","namespace":"a"}},{"metadata":{"name":"n3","namespace":"a"}}]}`,
+		"GET /api/v1/clusters": `{"data":[]}`, "PATCH " + nodes + "/n1": `{}`, "PATCH " + nodes + "/n2": `{}`, "PATCH " + nodes + "/n3": `{}`})
+	if _, err := run("node", "cordon", "n1", "n2", "n3"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.asked) != 5 {
+		t.Fatal(f.asked)
 	}
 }
 
@@ -483,6 +808,11 @@ func TestStorageFiles(t *testing.T) {
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, "got"))
 	want(t, string(data), "content")
+	// The signed address is as good as the file: no error prints it.
+	signed.Close()
+	if _, err := run("storage", "download", "s", "dir/f.txt", filepath.Join(dir, "none")); err == nil || strings.Contains(err.Error(), signed.URL) {
+		t.Fatal(err)
+	}
 }
 
 // terminalPod is a worker's end of the terminal: a shell that says its input back and ends with it, and one file.
@@ -550,6 +880,9 @@ func TestPodTerminalAndFiles(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "down")); !bytes.Equal(got, content) {
 		t.Fatal(len(got))
+	}
+	if info, err := os.Stat(filepath.Join(dir, "down")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatal(info.Mode(), err)
 	}
 	if _, err := run("pod", "download", "p", "/absent", filepath.Join(dir, "none")); err == nil || !strings.Contains(err.Error(), "no such file") {
 		t.Fatal(err)

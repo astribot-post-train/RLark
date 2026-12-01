@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -34,8 +35,8 @@ type operation struct {
 	raw bool
 	// danger is what doing it costs; it is said, and yes is asked for.
 	danger string
-	// columns make the answer a list ("NAME=path …", or * for its plain fields), the first column being what
-	// --select names for the group's other commands; only is a select that always holds.
+	// columns make the answer a list ("NAME=path …", or * for its plain fields). --select of the group's other commands
+	// names by the first column, and the first two are shown when they ask; only is a select that always holds.
 	columns, only string
 	// wait is how --wait follows what the request started.
 	wait *waitFor
@@ -45,9 +46,8 @@ type operation struct {
 type waitFor struct {
 	path, field  string
 	done, failed []string
-	// fresh: the object read is of the answer's UID and its status of the answer's generation, so what an earlier
-	// spec left there does not end the wait.
-	fresh bool
+	// fresh says that the object read is of what the request started: what was there before does not end the wait.
+	fresh func(ctx context.Context, c *client, answer, object any) (bool, error)
 }
 
 const (
@@ -62,12 +62,15 @@ const (
 )
 
 var (
-	jobSettled  = &waitFor{path: crds + "jobs/{name}", field: "status.phase", done: []string{"Running", "Succeeded"}, failed: []string{"Failed", "Stopped"}, fresh: true}
-	jobStopped  = &waitFor{path: crds + "jobs/{name}", field: "status.phase", done: []string{"Stopped", "Succeeded", "Failed"}, fresh: true}
-	nodeOpDone  = []string{"Succeeded"}
-	nodeOpBad   = []string{"Failed", "Blocked"}
-	provisioned = &waitFor{path: "/api/v1/cluster-provisions/{.data.metadata.name}", field: "data.status.phase", done: nodeOpDone, failed: []string{"Failed"}}
-	joined      = &waitFor{path: "/api/v1/station/node-joins/{.data.metadata.name}", field: "data.status.phase", done: nodeOpDone, failed: []string{"Failed"}}
+	jobSettled    = &waitFor{path: crds + "jobs/{name}", field: "status.phase", done: []string{"Running", "Succeeded"}, failed: []string{"Failed", "Stopped"}, fresh: ofGeneration}
+	jobStopped    = &waitFor{path: crds + "jobs/{name}", field: "status.phase", done: []string{"Stopped", "Succeeded", "Failed"}, fresh: ofGeneration}
+	jobRestarted  = &waitFor{path: crds + "jobs/{name}", field: "status.phase", done: jobSettled.done, failed: jobSettled.failed, fresh: ofRestart}
+	nodeOpDone    = []string{"Succeeded"}
+	nodeOpBad     = []string{"Failed", "Blocked"}
+	provisioned   = &waitFor{path: "/api/v1/cluster-provisions/{.data.metadata.name}", field: "data.status.phase", done: nodeOpDone, failed: []string{"Failed"}}
+	reprovisioned = &waitFor{path: provisioned.path, field: provisioned.field, done: nodeOpDone, failed: provisioned.failed, fresh: writtenSince}
+	rejoined      = &waitFor{path: joined.path, field: joined.field, done: nodeOpDone, failed: joined.failed, fresh: writtenSince}
+	joined        = &waitFor{path: "/api/v1/station/node-joins/{.data.metadata.name}", field: "data.status.phase", done: nodeOpDone, failed: []string{"Failed"}}
 )
 
 // groups are the commands' groups, as the console's pages and the resources behind them.
@@ -89,7 +92,7 @@ func operations() []operation {
 		{use: "job tags", method: get, path: crds + "jobs/tags", short: "List the tags Jobs carry", columns: "KEY=key VALUES=values"},
 		{use: "job start <name...>", method: post, path: crds + "jobs/{name}/start", short: "Start a Job, an archived one too", wait: jobSettled},
 		{use: "job stop <name...>", method: patch, path: crds + "jobs/{name}", short: "Stop a Job", body: `{"spec":{"suspended":true}}`, danger: "Its workers end.", wait: jobStopped},
-		{use: "job restart <name...>", method: patch, path: crds + "jobs/{name}", short: "Restart a Job", body: `{"metadata":{"annotations":{"rlark.io/restarted-at":"{now}"}},"spec":{"suspended":false}}`, danger: "Its workers end and start again."},
+		{use: "job restart <name...>", method: patch, path: crds + "jobs/{name}", short: "Restart a Job", body: `{"metadata":{"annotations":{"rlark.io/restarted-at":"{now}"}},"spec":{"suspended":false}}`, danger: "Its workers end and start again.", wait: jobRestarted},
 		{use: "job display-name <name> <displayName>", method: patch, path: crds + "jobs/{name}", short: "Set a Job's display name", body: `{"metadata":{"annotations":{"rlark.io/display-name":"{displayName}"}}}`},
 		{use: "job set-tags <name> [key=value[,value]...]", method: patch, path: crds + "jobs/{name}", short: "Replace a Job's tags", fill: fillTags},
 		{use: "job log-values <name>", method: get, path: crds + "jobs/{name}/logs/label-values", short: "The workers (or another label's values) a Job's stored logs have", query: "label=pod from to task pod", columns: "*"},
@@ -102,7 +105,7 @@ func operations() []operation {
 		{use: "pod patch <name>", method: patch, path: crds + "pods/{name}", short: "Patch a worker (--data)", query: "namespace!", takesBody: true},
 		{use: "pod events <name>", method: get, path: crds + "pods/{name}/events", short: "A worker's events"},
 
-		{use: "node list", method: get, path: nodes, short: "List Nodes", query: "namespace labelSelector fieldSelector limit continue", columns: nodeColumns},
+		{use: "node list", method: get, path: nodes, short: "List Nodes", query: "namespace limit continue", columns: nodeColumns},
 		{use: "node get <name>", method: get, path: nodes + "/{name}", short: "Read a Node", query: "namespace=@namespace"},
 		{use: "node create", method: post, path: nodes, short: "Create a management Node (--file)", query: "namespace!", takesBody: true},
 		{use: "node replace <name>", method: put, path: nodes + "/{name}", short: "Replace a management Node (--file)", query: "namespace=@namespace", takesBody: true},
@@ -127,7 +130,7 @@ func operations() []operation {
 		{use: "node manage <agent_id> <node>", method: post, path: "/api/v1/data-plane-nodes/{agent_id}/nodes/{node}/manage", short: "Manage a Node of a cluster"},
 		{use: "node unmanage <agent_id> <node>", method: post, path: "/api/v1/data-plane-nodes/{agent_id}/nodes/{node}/unmanage", short: "Stop managing a Node of a cluster", danger: "RLark no longer schedules on it."},
 
-		{use: "robot list", method: get, path: nodes, short: "List robots with their holder, power and claim", query: "namespace labelSelector", columns: robotColumns, only: "metadata.labels[rlark.io/robot-model]!="},
+		{use: "robot list", method: get, path: nodes, short: "List robots with their holder, power and claim", query: "namespace", columns: robotColumns, only: "metadata.labels[rlark.io/robot-model]!="},
 		{use: "robot stop-move <name...>", method: post, path: nodes + "/{name}/robot-pose", short: "Stop a hold-to-move; nothing here starts one", query: "namespace=@namespace", body: `{"pose":"home","action":"stop"}`},
 		{use: "robot claim <name>", method: put, path: nodes + "/{name}/robot-claim", short: "Claim a robot for a Run, or renew the claim", query: "namespace=@namespace renew", fields: "holder! job leaseSeconds:number=60"},
 		{use: "robot release <name>", method: remove, path: nodes + "/{name}/robot-claim", short: "Release a robot's claim", query: "namespace=@namespace holder force reason", danger: "The Run that holds it loses the robot."},
@@ -165,7 +168,7 @@ func operations() []operation {
 		{use: "provision create", method: post, path: "/api/v1/cluster-provisions", short: "Make a cluster from a machine RLark logs in to", fields: "type! site! cluster address! port:number=22 user! tunnel_endpoint", secrets: "password", danger: "RLark installs a control plane on the machine.", wait: provisioned},
 		{use: "provision create-by-code", method: post, path: "/api/v1/cluster-provisions", short: "Make a cluster whose first machine joins by a code (provision code)", fields: "type! site! cluster node_name!"},
 		{use: "provision code <name>", method: post, path: "/api/v1/cluster-provisions/{name}/code", short: "A join code for the first machine; an earlier one stops working", fields: "ttl_seconds:number=3600", sealed: true},
-		{use: "provision retry <name>", method: post, path: "/api/v1/cluster-provisions/{name}/retry", short: "Go on from the stage a making stopped at", fields: "user!", secrets: "password", wait: provisioned},
+		{use: "provision retry <name>", method: post, path: "/api/v1/cluster-provisions/{name}/retry", short: "Go on from the stage a making stopped at", fields: "user!", secrets: "password", wait: reprovisioned},
 		{use: "provision clear <name>", method: post, path: "/api/v1/cluster-provisions/{name}/clear", short: "Take away a making that stopped, with what it left", fields: "user machine_gone:bool", secrets: "password?", danger: "What the making put on the machine is removed."},
 		{use: "provision migration-candidates <name>", method: get, path: "/api/v1/cluster-provisions/{name}/migration-candidates", short: "Preview who owns a historical record"},
 		{use: "provision migration-host <name>", method: post, path: "/api/v1/cluster-provisions/{name}/migration-candidates/host", short: "Read the old control plane's UID over SSH", fields: "provision_uid! provision_resource_version!", secrets: "password"},
@@ -185,7 +188,7 @@ func operations() []operation {
 		{use: "join list", method: get, path: "/api/v1/station/node-joins", short: "List a cluster's joins over SSH", query: "cluster_id!", columns: "NAME=metadata.name NODE=spec.nodeName PHASE=status.phase STAGE=status.stage CREATED=metadata.creationTimestamp"},
 		{use: "join get <name>", method: get, path: "/api/v1/station/node-joins/{name}", short: "Read a join (<cluster>.<node>)"},
 		{use: "join create", method: post, path: "/api/v1/station/node-joins", short: "Join a server by logging in to it", fields: "cluster_id! address! port:number user! node_name tunnel_endpoint machine_name machine_type machine_model host_key host_key_algorithm labels:map", secrets: "password sudo_password?", wait: joined},
-		{use: "join retry <name>", method: post, path: "/api/v1/station/node-joins/{name}/retry", short: "Go on from the stage a join stopped at", fields: "user!", secrets: "password sudo_password?", wait: joined},
+		{use: "join retry <name>", method: post, path: "/api/v1/station/node-joins/{name}/retry", short: "Go on from the stage a join stopped at", fields: "user!", secrets: "password sudo_password?", wait: rejoined},
 		{use: "join clear <name>", method: post, path: "/api/v1/station/node-joins/{name}/clear", short: "Take away a join that is not running, with what it left", fields: "user machine_gone:bool", secrets: "password? sudo_password?", danger: "What the join put on the machine is removed."},
 
 		{use: "nodeclass access <name>", method: get, path: "/api/v1/station/node-classes/{name}/access", short: "Which passwords of a class have been entered; never the passwords"},
@@ -246,12 +249,12 @@ func operations() []operation {
 		{use: "sshkey list", method: get, path: "/api/v1/ssh-user-keys", short: "List SSH public keys", query: "user", columns: "USER=user INDEX=index KEY=public_key ADDED=added_at NOTES=notes"},
 		{use: "sshkey add <user>", method: post, path: "/api/v1/ssh-user-keys", short: "Add a public key", body: `{"user":"{user}"}`, fields: "public_key! notes"},
 
-		{use: "secret list", method: get, path: "/api/v1/secrets", short: "List Job secrets; never their values", columns: "*"},
+		{use: "secret list", method: get, path: "/api/v1/secrets", short: "List Job secrets; never their values", columns: "NAME=name DESCRIPTION=description CLUSTERS=clusters KEYS=keys BY=createdBy CREATED=createdAt"},
 		{use: "secret create", method: post, path: "/api/v1/secrets", short: "Create a Job secret (--file: name, description, clusters, data)", takesBody: true},
 		{use: "secret update <name>", method: put, path: "/api/v1/secrets/{name}", short: "Replace a Job secret's clusters, and its values if given (--file: clusters, data)", takesBody: true, danger: "The clusters named are all the clusters it stays in."},
 		{use: "secret delete <name...>", method: remove, path: "/api/v1/secrets/{name}", short: "Delete a Job secret", danger: "It goes from the management plane and its clusters."},
 
-		{use: "serviceaccount list", method: get, path: "/api/v1/service-accounts", short: "List service accounts; never their tokens", columns: "*"},
+		{use: "serviceaccount list", method: get, path: "/api/v1/service-accounts", short: "List service accounts; never their tokens", columns: "NAME=name DESCRIPTION=description ROLE=role TENANTS=tenantIds CLUSTERS=deliverClusters BY=createdBy CREATED=createdAt"},
 		{use: "serviceaccount create", method: post, path: "/api/v1/service-accounts", short: "Create a service account; its token is given once, to --out", fields: "name! description role=user tenant_ids:list deliver:map", sealed: true},
 		{use: "serviceaccount rotate <name>", method: post, path: "/api/v1/service-accounts/{name}/token", short: "Replace a service account's token, to --out", sealed: true, danger: "The earlier token stops working at once."},
 		{use: "serviceaccount delete <name...>", method: remove, path: "/api/v1/service-accounts/{name}", short: "Delete a service account", danger: "Its token stops working and its delivered secret goes."},
@@ -299,7 +302,7 @@ func operations() []operation {
 		if resource.group != "domain" {
 			create := operation{use: resource.group + " create", method: post, path: path, short: "Create a " + resource.group + " (--file)", query: query, takesBody: true}
 			if resource.group == "job" {
-				create.wait = &waitFor{path: crds + "jobs/{.metadata.name}", field: "status.phase", done: jobSettled.done, failed: jobSettled.failed, fresh: true}
+				create.wait = &waitFor{path: crds + "jobs/{.metadata.name}", field: "status.phase", done: jobSettled.done, failed: jobSettled.failed, fresh: ofGeneration}
 			}
 			ops = append(ops, create)
 		}

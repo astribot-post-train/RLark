@@ -146,15 +146,6 @@ func (o *options) podTerminal() *cobra.Command {
 	return cmd
 }
 
-// fileTransfer is a terminal opened for a file: what the shell prints meanwhile is not shown.
-func (o *options) fileTransfer(cmd *cobra.Command, pod string) (*websocket.Conn, error) {
-	c, err := o.client()
-	if err != nil {
-		return nil, err
-	}
-	return c.terminal(cmd, pod, nil)
-}
-
 // nextTransferMessage reads to the next message about a file; content gets the binary frames on the way.
 func nextTransferMessage(connection *websocket.Conn, content io.Writer) (terminalMessage, error) {
 	for {
@@ -194,7 +185,11 @@ func (o *options) podUpload() *cobra.Command {
 			if len(args) == 3 {
 				into = args[2]
 			}
-			connection, err := o.fileTransfer(cmd, args[0])
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			connection, err := c.terminal(cmd, args[0], nil)
 			if err != nil {
 				return err
 			}
@@ -238,7 +233,11 @@ func (o *options) podDownload() *cobra.Command {
 			if len(args) == 3 {
 				out = args[2]
 			}
-			connection, err := o.fileTransfer(cmd, args[0])
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			connection, err := c.terminal(cmd, args[0], nil)
 			if err != nil {
 				return err
 			}
@@ -253,7 +252,7 @@ func (o *options) podDownload() *cobra.Command {
 			if started.Type != "file-download-start" {
 				return fmt.Errorf("the worker answered %s", started.Type)
 			}
-			file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+			file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err != nil {
 				return err
 			}

@@ -82,7 +82,7 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	// An admitted stations.Machine is listed with where its join stands.
 	status, body = nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines?phase=Admitted", "", "")
 	_ = json.Unmarshal(body, &listed)
-	if status != 200 || len(listed.Items) != 1 || listed.Items[0].AdmitClusterID != "cluster-a" || listed.Items[0].Join == nil ||
+	if status != 200 || len(listed.Items) != 1 || listed.Items[0].AdmitClusterID != "cluster-a" || listed.Items[0].Operation != "join-s1u-02-x86-2" || listed.Items[0].Join == nil ||
 		*listed.Items[0].Join != (stations.MachineJoin{Phase: "Blocked", Stage: "Preflight"}) {
 		t.Fatalf("an admitted machine's join %d: %s", status, body)
 	}

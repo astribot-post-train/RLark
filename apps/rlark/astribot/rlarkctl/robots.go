@@ -16,7 +16,7 @@ import (
 )
 
 // each does one thing for several robots at once, six at a time, and says what became of each.
-func each(cmd *cobra.Command, names []string, do func(ctx context.Context, name string, say func(string)) error) error {
+func each(cmd *cobra.Command, targets []picked, do func(ctx context.Context, target picked, say func(string)) error) error {
 	var group sync.WaitGroup
 	var printing sync.Mutex
 	say := func(name, what string) {
@@ -25,13 +25,13 @@ func each(cmd *cobra.Command, names []string, do func(ctx context.Context, name 
 		fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s\n", time.Now().Format(time.TimeOnly), name, what)
 	}
 	places := make(chan struct{}, 6)
-	failures := make([]error, len(names))
-	for i, name := range names {
+	failures := make([]error, len(targets))
+	for i, target := range targets {
 		group.Go(func() {
 			places <- struct{}{}
 			defer func() { <-places }()
-			if err := do(cmd.Context(), name, func(what string) { say(name, what) }); err != nil {
-				failures[i] = fmt.Errorf("%s: %w", name, err)
+			if err := do(cmd.Context(), target, func(what string) { say(target.name, what) }); err != nil {
+				failures[i] = fmt.Errorf("%s: %w", target.name, err)
 			}
 		})
 	}
@@ -56,9 +56,14 @@ func desiredPower(action, desired string) string {
 	return "ready"
 }
 
+func namespaceFlag(cmd *cobra.Command, namespace *string) {
+	cmd.Flags().StringVar(namespace, "namespace", "", "The namespace of the Nodes (default: the Node's; needed for a name two clusters have)")
+}
+
 // robotPower sets the power robots are wanted to have and waits until they report it. The order is the robot's power
 // service's: the driver stops first and the motors go off no sooner than 5 s after it, as with the console's button.
 func (o *options) robotPower(list operation) *cobra.Command {
+	var namespace string
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "power <on|driver-on|driver-off|off> <name...>", Short: "Power robots on or off, start or stop their driver, and wait until they report it",
@@ -76,32 +81,34 @@ robot otherwise.`,
 			if err != nil {
 				return err
 			}
-			names, err := o.names(cmd.Context(), c, list, nil, args[1:])
+			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {namespace}}, args[1:])
 			if err != nil {
 				return err
 			}
-			if err := o.confirm(cmd, what+":\n  "+strings.Join(names, "\n  ")); err != nil {
+			if err := o.confirm(cmd, what+":"+shown(targets)); err != nil {
 				return err
 			}
-			return each(cmd, names, func(ctx context.Context, name string, say func(string)) error {
-				path, err := c.nodePath(ctx, name, "")
+			return each(cmd, targets, func(ctx context.Context, target picked, say func(string)) error {
+				place, err := c.place(ctx, target.name, firstOf(namespace, target.namespace), "")
 				if err != nil {
 					return err
 				}
+				power, query := nodes+"/"+url.PathEscape(target.name)+"/robot-power", url.Values{"namespace": {place["@namespace"]}}
+				path := withQuery(nodes+"/"+url.PathEscape(target.name), query)
 				node, err := c.call(ctx, http.MethodGet, path, nil)
 				if err != nil {
 					return err
 				}
 				desired := desiredPower(action, text(node, powerDesiredLabel))
 				say("is " + firstOf(text(node, powerStateLabel), "unreported") + ", wanted " + desired)
-				if _, err := c.call(ctx, http.MethodPut, strings.Replace(path, "?", "/robot-power?", 1), map[string]string{"desired": desired}); err != nil {
+				if _, err := c.call(ctx, http.MethodPut, withQuery(power, query), map[string]string{"desired": desired}); err != nil {
 					return err
 				}
 				state, waiting := "", ""
 				err = poll(ctx, timeout, func() (bool, error) {
 					node, err := c.call(ctx, http.MethodGet, path, nil)
 					if err != nil {
-						return false, err
+						return false, unlessRetryable(err)
 					}
 					state = text(node, powerStateLabel)
 					var power struct{ Waiting string }
@@ -121,12 +128,14 @@ robot otherwise.`,
 		},
 	}
 	o.selectFlag(cmd)
+	namespaceFlag(cmd, &namespace)
 	cmd.Flags().DurationVar(&timeout, "timeout", 90*time.Second, "How long a robot may take")
 	return cmd
 }
 
 // robotHolder takes robots over from their vendor's software, or returns them, and waits until they have changed hands.
 func (o *options) robotHolder(verb, holder string, list operation) *cobra.Command {
+	var namespace string
 	var timeout time.Duration
 	var noWait bool
 	short, what := "Take robots over from their vendor's software", "It ends the vendor's teleoperation that is open (started again at the return): make sure nobody uses the robots. Motors and driver stay as they are."
@@ -140,20 +149,41 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 			if err != nil {
 				return err
 			}
-			names, err := o.names(cmd.Context(), c, list, nil, args)
+			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {namespace}}, args)
 			if err != nil {
 				return err
 			}
-			if err := o.confirm(cmd, short+":\n  "+strings.Join(names, "\n  ")+"\n"+what); err != nil {
+			if err := o.confirm(cmd, short+":"+shown(targets)+"\n"+what); err != nil {
 				return err
 			}
-			return each(cmd, names, func(ctx context.Context, name string, say func(string)) error {
-				place, err := c.place(ctx, name)
+			return each(cmd, targets, func(ctx context.Context, target picked, say func(string)) error {
+				place, err := c.place(ctx, target.name, firstOf(namespace, target.namespace), "")
 				if err != nil {
 					return err
 				}
-				path := nodes + "/" + url.PathEscape(name)
+				path := nodes + "/" + url.PathEscape(target.name)
 				query := url.Values{"namespace": {place["@namespace"]}}
+				readMachine := func() (any, error) {
+					answer, err := c.call(ctx, http.MethodGet, "/api/v1/station/machines", nil)
+					if err != nil {
+						return nil, err
+					}
+					rows, _ := items(answer)
+					rows, _ = selected(rows, []string{"node_name=" + target.name, "cluster_id=" + place["@cluster"]})
+					if len(rows) != 1 {
+						return nil, fmt.Errorf("%d machines are this node", len(rows))
+					}
+					return rows[0], nil
+				}
+				// A problem of the operation that stopped stays until the station-controller starts the new one.
+				before, err := readMachine()
+				if err != nil {
+					return err
+				}
+				stopped := ""
+				if text(before, "problem") != "" {
+					stopped = text(before, "operation")
+				}
 				if _, err := c.call(ctx, http.MethodPut, withQuery(path+"/robot-holder", query), map[string]string{"holder": holder}); err != nil {
 					return err
 				}
@@ -163,20 +193,14 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 				}
 				last := ""
 				return poll(ctx, timeout, func() (bool, error) {
-					answer, err := c.call(ctx, http.MethodGet, "/api/v1/station/machines", nil)
+					machine, err := readMachine()
 					if err != nil {
-						if retryable(err) {
+						return false, unlessRetryable(err)
+					}
+					if text(machine, "phase") == "Admitted" {
+						if stopped != "" && text(machine, "operation") == stopped {
 							return false, nil
 						}
-						return false, err
-					}
-					rows, _ := items(answer)
-					rows, _ = selected(rows, []string{"node_name=" + name, "cluster_id=" + place["@cluster"]})
-					if len(rows) != 1 {
-						return false, fmt.Errorf("%d machines are this node", len(rows))
-					}
-					machine := rows[0]
-					if text(machine, "phase") == "Admitted" {
 						if text(machine, "problem") != "" {
 							return false, fmt.Errorf("stopped: %s %s (the same command tries again)", text(machine, "problem"), text(machine, "message"))
 						}
@@ -188,10 +212,7 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 					}
 					node, err := c.call(ctx, http.MethodGet, withQuery(path, query), nil)
 					if err != nil {
-						if retryable(err) {
-							return false, nil
-						}
-						return false, err
+						return false, unlessRetryable(err)
 					}
 					if text(node, "metadata.labels[rlark.io/robot-holder]") != holder || text(machine, "holder") != holder {
 						return false, nil
@@ -203,6 +224,7 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 		},
 	}
 	o.selectFlag(cmd)
+	namespaceFlag(cmd, &namespace)
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long a robot may take")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Ask for it only")
 	return cmd
@@ -211,6 +233,7 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 // robotReboot asks for a whole-machine restart as the console does: a one-shot label the robot's node tuner acts on,
 // once and under its own guards, written only if the Node is still the machine of the site's record and has no request.
 func (o *options) robotReboot() *cobra.Command {
+	var namespace string
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "reboot <name>", Short: "Restart a robot's whole machine and wait until it has booted", Args: cobra.ExactArgs(1),
@@ -220,7 +243,7 @@ func (o *options) robotReboot() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			place, err := c.place(ctx, name)
+			place, err := c.place(ctx, name, namespace, "")
 			if err != nil {
 				return err
 			}
@@ -256,10 +279,7 @@ func (o *options) robotReboot() *cobra.Command {
 			return poll(ctx, timeout, func() (bool, error) {
 				node, err := c.call(ctx, http.MethodGet, path, nil)
 				if err != nil {
-					if retryable(err) {
-						return false, nil
-					}
-					return false, err
+					return false, unlessRetryable(err)
 				}
 				if text(node, "status.kubernetesNodeUID") != uid {
 					return false, errors.New("the Node of that name is another machine now")
@@ -276,6 +296,7 @@ func (o *options) robotReboot() *cobra.Command {
 			})
 		},
 	}
+	namespaceFlag(cmd, &namespace)
 	cmd.Flags().DurationVar(&timeout, "timeout", 8*time.Minute, "How long to watch it")
 	return cmd
 }
@@ -319,36 +340,43 @@ func (o *options) nodeRemove(list operation) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			names, err := o.names(ctx, c, list, nil, args)
+			listed := url.Values{}
+			if clusterID != "" {
+				namespace, err := c.clusterNamespace(ctx, clusterID)
+				if err != nil {
+					return err
+				}
+				listed.Set("namespace", namespace)
+			}
+			targets, err := o.pick(ctx, c, list, listed, args)
 			if err != nil {
 				return err
 			}
 			type removal struct{ name, cluster, uid string }
 			var removals []removal
 			what := "Remove:"
-			answer, err := c.list(ctx, crds+"pods", nil)
+			pods, err := c.rows(ctx, crds+"pods")
 			if err != nil {
 				return err
 			}
-			pods, _ := items(answer)
-			for _, name := range names {
+			for _, target := range targets {
+				name, namespace := target.name, listed.Get("namespace")
 				r := removal{name: name, cluster: clusterID}
 				if clusterID == "" {
-					place, err := c.place(ctx, name)
+					place, err := c.place(ctx, name, target.namespace, "")
 					if err != nil {
 						return err
 					}
-					r.cluster = place["@cluster"]
+					r.cluster, namespace = place["@cluster"], place["@namespace"]
 				}
 				answer, err := c.list(ctx, "/api/v1/station/stations", url.Values{"cluster_id": {r.cluster}})
 				if err != nil {
 					return err
 				}
 				records, _ := items(answer)
-				records, _ = selected(records, []string{"metadata.name=" + name, "spec.retired!=true", "status.node.state!=Conflict"})
-				namespace := ""
+				records, _ = selected(records, []string{"metadata.name=" + name, "metadata.namespace=" + namespace, "spec.retired!=true", "status.node.state!=Conflict"})
 				if len(records) == 1 {
-					r.uid, namespace = text(records[0], "spec.nodeUID"), text(records[0], "metadata.namespace")
+					r.uid = text(records[0], "spec.nodeUID")
 				}
 				what += "\n  " + r.name + " of " + r.cluster
 				if r.uid == "" {

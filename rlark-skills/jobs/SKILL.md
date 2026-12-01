@@ -14,7 +14,7 @@ rlarkctl job create -f job.yaml --wait               # 等到 Running/Succeeded�
 rlarkctl job wait <job> --until Succeeded --timeout 4h
 rlarkctl job stop <job>... --wait
 rlarkctl job start <job> --wait                      # 归档的也从这里启动
-rlarkctl job restart <job>                           # 之后用 job wait
+rlarkctl job restart <job> --wait                    # 等到重启后的 Worker；job wait 会把重启前的阶段当结果
 rlarkctl job clean-start <job>                       # 失败的：停、等 Worker 清完、再启动
 rlarkctl job delete --select status.phase=Stopped --select metadata.name~smoke
 rlarkctl job display-name <job> '新名字'

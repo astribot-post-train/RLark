@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/spf13/pflag"
 )
@@ -130,6 +131,25 @@ type client struct {
 	base  *url.URL
 	token string
 	http  *http.Client
+
+	reading sync.Mutex
+	read    map[string][]any
+}
+
+// rows are a list's, read once by a command that looks several of its targets up in it.
+func (c *client) rows(ctx context.Context, path string) ([]any, error) {
+	c.reading.Lock()
+	defer c.reading.Unlock()
+	if rows, ok := c.read[path]; ok {
+		return rows, nil
+	}
+	answer, err := c.list(ctx, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := items(answer)
+	c.read[path] = rows
+	return rows, nil
 }
 
 func newClient(address, token string) (*client, error) {
@@ -138,7 +158,8 @@ func newClient(address, token string) (*client, error) {
 		return nil, fmt.Errorf("%q is not an http or https address", address)
 	}
 	// A redirect is the console's sign-in page, never an answer.
-	return &client{base, token, &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &client{base: base, token: token, read: map[string][]any{},
+		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 // apiError is an answer that refused.
@@ -162,7 +183,15 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 	if !strings.HasPrefix(reference.Path, "/") || reference.Host != "" {
 		return nil, fmt.Errorf("%q is not a path of the API", address)
 	}
-	if method != http.MethodGet && path.Base(path.Clean(reference.Path)) == "robot-pose" {
+	// The whole address is judged, not only its path under the base: a base that ends in a query would hide it.
+	target, err := url.Parse(strings.TrimRight(c.base.String(), "/") + address)
+	if err != nil {
+		return nil, err
+	}
+	if method != http.MethodGet && path.Base(path.Clean(target.Path)) == "robot-pose" {
+		if body == nil {
+			return nil, errMotion
+		}
 		data, err := io.ReadAll(body)
 		if err != nil {
 			return nil, err
@@ -176,7 +205,7 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 		// Only the stop itself is sent on: two members of one name could be read differently by the server.
 		body = strings.NewReader(`{"pose":"home","action":"stop"}`)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.base.String(), "/")+address, body)
+	request, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -247,17 +276,26 @@ func decode(data []byte) any {
 	return value
 }
 
+// withQuery keeps the slashes of the values: the console's sign-in service refuses an address with %2F anywhere in it,
+// and one that ends with a slash.
 func withQuery(address string, values url.Values) string {
-	if encoded := values.Encode(); encoded != "" {
-		return address + "?" + encoded
+	encoded := strings.ReplaceAll(values.Encode(), "%2F", "/")
+	if encoded == "" {
+		return address
 	}
-	return address
+	if strings.HasSuffix(encoded, "/") {
+		encoded += "&"
+	}
+	return address + "?" + encoded
 }
 
 // list reads every page of a list: by the continue token, the registry's next, a storage listing's marker, or the
 // offset where the answer counts a total (what the database keeps). A caller who asks for a page gets that page.
 func (c *client) list(ctx context.Context, address string, query url.Values) (any, error) {
 	query = maps.Clone(query)
+	if query == nil {
+		query = url.Values{}
+	}
 	onePage := query.Has("limit") || query.Has("offset")
 	var first any
 	var rows []any

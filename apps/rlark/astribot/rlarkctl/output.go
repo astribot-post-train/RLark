@@ -113,13 +113,13 @@ func setItems(answer any, rows []any) {
 func matches(row any, selects []string) (bool, error) {
 	for _, s := range selects {
 		i := strings.IndexAny(s, "=!~")
-		if i <= 0 {
+		if i <= 0 || s[i] == '!' && !strings.HasPrefix(s[i:], "!=") {
 			return false, fmt.Errorf("--select %q is not <path>=<value>, <path>!=<value> or <path>~<part>", s)
 		}
 		is := text(row, s[:i])
 		var ok bool
 		switch {
-		case strings.HasPrefix(s[i:], "!="):
+		case s[i] == '!':
 			ok = is != s[i+2:]
 		case s[i] == '=':
 			ok = is == s[i+1:]

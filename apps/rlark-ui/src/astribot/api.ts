@@ -3,6 +3,7 @@ import type { MigrationConfirmation, MigrationPreview } from "./lib/provisionMig
 // The console's requests to the Gateway routes this fork adds. backend.ts keeps RLark's own.
 import { ApiError, request, requestJson, withQuery } from "../api.js";
 import { nodesApi } from "../backend.js";
+import { withSlashes } from "./lib/slashes.js";
 import type { AdmittedMachine, IssuedNodeAdmission, MachineList, NodeAdmission, NodeClassAccess, RobotPowerDesired, SiteNode } from "./lib/siteNodeDisplay.js";
 import type { NodeJoin } from "./lib/nodeJoin.js";
 import type { ClusterProvision, NewClusterForm } from "./lib/clusterProvision.js";
@@ -584,8 +585,7 @@ export const displayNameApi = {
 };
 
 // Read-only browsing of a configured image registry through the Gateway: its password, repositories and tags; pages continue from `next` as `last`.
-// A repository's name is written with its slashes: the sign-in service refuses an address with %2F anywhere in it.
-const registryQuery = (values: Record<string, string>) => withQuery("", values).replaceAll("%2F", "/");
+const registryQuery = (values: Record<string, string>) => withSlashes(withQuery("", values));
 export const registryBrowseApi = {
   password(id: string, signal?: AbortSignal) {
     return requestJson<{ password: string }>(`/api/v1/image-registries/${encodeURIComponent(id)}/password`, { signal });

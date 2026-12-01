@@ -650,6 +650,7 @@ paths:
                         requested_by: {type: string}
                         requested_at: {type: string, format: date-time}
                         admit_cluster_id: {type: string, description: The cluster the machine was admitted to}
+                        operation: {type: string, description: The NodeOperation the phase and the problem are of; a request made anew after it stopped has another}
                         join:
                           type: object
                           description: Where the NodeOperation of the present request stands; why it stopped, when it did, is the message. Succeeded while the machine is Discovered again means its node was removed since and the request is spent
@@ -1679,7 +1680,7 @@ paths:
               type: object
               required: [desired]
               properties:
-                desired: {type: string, enum: [off, powered, ready]}
+                desired: {type: string, enum: ['off', powered, ready]}
       responses:
         '200':
           description: The Node with its new label

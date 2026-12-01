@@ -39,7 +39,7 @@ rlarkctl api GET /api/v1/station/node-events      # 流，一行一个 JSON
 rlarkctl wait <路径> --field status.phase --until Succeeded --fail Failed --timeout 30m
 ```
 
-`api` 到得了每一个接口，DELETE 会先问。能用分组命令就不用它：分组命令补上节点的命名空间、集群，会问、会等。
+`api` 到得了每一个接口，除 GET 外都先问（没有终端要 `--yes`）。能用分组命令就不用它：分组命令补上节点的命名空间、集群，会问、会等。
 
 ## 列表、筛选、输出
 
@@ -52,7 +52,7 @@ rlarkctl robot list -o json
 - 列表默认是表格，`-o json|yaml` 是全部字段；`--select <路径>=值`、`!=`、`~部分`，可重复，全部成立才选中。标签这样写：`metadata.labels[rlark.io/power-state]=ready`。
 - 名字后面带 `<name...>` 的命令可以一次给多个，或用 `--select` 从本组 list 里选。
 - 列表自动翻完所有页；给了 `--limit` 就只取那一页。
-- 节点命令自己按名字找命名空间和集群；重名时给 `--namespace` 或 `--cluster-id`。
+- 节点命令自己按名字找命名空间和集群；重名时给 `--namespace` 或 `--cluster-id`（命令有哪个给哪个）；`--select` 选中的行自带命名空间，`node list`、`robot list` 没有标签选择器，用 `--select`。
 
 ## 请求体和秘密
 

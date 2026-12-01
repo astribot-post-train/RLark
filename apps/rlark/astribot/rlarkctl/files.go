@@ -72,23 +72,30 @@ func (o *options) storageDownload() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			request, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, text(answer, "url"), nil)
-			if err != nil {
-				return err
-			}
-			response, err := http.DefaultClient.Do(request)
-			if err != nil {
-				return err
-			}
-			defer response.Body.Close()
-			if response.StatusCode != http.StatusOK {
-				return fmt.Errorf("the storage answered %s", response.Status)
-			}
 			out := path.Base(args[1])
 			if len(args) == 3 {
 				out = args[2]
 			}
-			return writeOut(cmd, out, response.Body)
+			return writeOut(cmd, out, func() (io.ReadCloser, error) {
+				request, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, text(answer, "url"), nil)
+				var response *http.Response
+				if err == nil {
+					response, err = http.DefaultClient.Do(request)
+				}
+				// The errors name the address, whose signature lets anyone get the file.
+				var named *url.Error
+				if errors.As(err, &named) {
+					return nil, fmt.Errorf("get the file from the storage: %w", named.Err)
+				}
+				if err != nil {
+					return nil, err
+				}
+				if response.StatusCode != http.StatusOK {
+					_ = response.Body.Close()
+					return nil, fmt.Errorf("the storage answered %s", response.Status)
+				}
+				return response.Body, nil
+			})
 		},
 	}
 }

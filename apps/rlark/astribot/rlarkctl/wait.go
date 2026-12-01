@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +45,14 @@ func retryable(err error) bool {
 	return !errors.As(err, &refused) || refused.status == http.StatusNotFound || refused.status >= 500
 }
 
+// unlessRetryable is the error a wait ends with.
+func unlessRetryable(err error) error {
+	if retryable(err) {
+		return nil
+	}
+	return err
+}
+
 // follow reads path until w's field is one of done, or of failed; answer is the answer of what started it, or nil.
 func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answer any, timeout time.Duration) error {
 	last, failures := "", 0
@@ -56,9 +65,10 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answer any, 
 			return false, nil
 		}
 		failures = 0
-		if w.fresh && answer != nil && (text(object, "metadata.uid") != text(answer, "metadata.uid") ||
-			number(object, "status.observedGeneration") < number(answer, "metadata.generation")) {
-			return false, nil
+		if w.fresh != nil {
+			if fresh, err := w.fresh(cmd.Context(), c, answer, object); err != nil || !fresh {
+				return false, unlessRetryable(err)
+			}
 		}
 		is := text(object, w.field)
 		if is != last {
@@ -71,6 +81,37 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answer any, 
 		}
 		return slices.Contains(w.done, is), nil
 	})
+}
+
+// ofGeneration: the object is the answer's, and its status of the answer's generation.
+func ofGeneration(_ context.Context, _ *client, answer, object any) (bool, error) {
+	return text(object, "metadata.uid") == text(answer, "metadata.uid") &&
+		number(object, "status.observedGeneration") >= number(answer, "metadata.generation"), nil
+}
+
+// writtenSince: a retry answers with the record as it stopped, and writes to it when it has begun.
+func writtenSince(_ context.Context, _ *client, answer, object any) (bool, error) {
+	return text(object, "data.metadata.resourceVersion") != text(answer, "data.metadata.resourceVersion"), nil
+}
+
+// ofRestart: every Task of the Job is of its last restart, and the Job's status has the Tasks' phases. A restart of a
+// running Job raises no generation, and the status keeps the ended Tasks' phases until the new ones report.
+func ofRestart(ctx context.Context, c *client, _, job any) (bool, error) {
+	answer, err := c.list(ctx, crds+"tasks", url.Values{"labelSelector": {"rlinf.io/job=" + text(job, "metadata.name")}})
+	if err != nil {
+		return false, err
+	}
+	const restarted = "metadata.annotations[rlark.io/restarted-at]"
+	tasks, _ := items(answer)
+	tasks, _ = selected(tasks, []string{restarted + "=" + text(job, restarted)})
+	roles, _ := lookup(job, "status.tasks").([]any)
+	for _, role := range roles {
+		same, _ := selected(tasks, []string{"metadata.name=" + text(job, "metadata.name") + "-" + text(role, "name"), "status.phase=" + text(role, "phase")})
+		if len(same) != 1 {
+			return false, nil
+		}
+	}
+	return len(roles) > 0, nil
 }
 
 func firstOfAny(values ...any) any {

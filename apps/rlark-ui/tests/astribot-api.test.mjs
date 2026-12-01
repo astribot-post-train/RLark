@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { AUTH_TOKEN_KEY, ApiError, storeAuthSession } from "../dist/test/api.js";
-import { imageRegistriesApi } from "../dist/test/backend.js";
+import { imageRegistriesApi, storageObjectsApi } from "../dist/test/backend.js";
 import { machinesApi, nodeJoinsApi, registryBrowseApi, robotModelsApi, siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
 
 test("Station APIs encode Cluster IDs, names, and pagination parameters", async () => {
@@ -152,6 +152,23 @@ test("registry browse API encodes parameters and forwards cancellation", async (
   assert.equal(calls[0].input, "/api/v1/image-registries");
   assert.equal(calls[3].input, "/api/v1/image-registries/id%2Fa/password");
   assert.ok(calls.every((call) => call.init.signal === controller.signal));
+});
+
+test("a stored file's key keeps its slashes, which the sign-in service refuses encoded", async () => {
+  globalThis.sessionStorage = storage();
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    calls.push(`${init.method ?? "GET"} ${input}`);
+    return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  await storageObjectsApi.download("s", "a b/c?.txt");
+  await storageObjectsApi.remove("s", "a/b.txt");
+  await storageObjectsApi.list("s", "a/b/");
+  assert.deepEqual(calls, [
+    "GET /api/v1/storage/storageclass/s/object/a%20b/c%3F.txt?expire=3600",
+    "DELETE /api/v1/storage/storageclass/s/object/a/b.txt",
+    "GET /api/v1/storage/storageclass/s/list?prefix=a/b/&maxKeys=100",
+  ]);
 });
 
 test("registry browsing propagates authorization and upstream failures and can recover", async () => {

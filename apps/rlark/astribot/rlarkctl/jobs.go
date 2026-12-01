@@ -19,18 +19,19 @@ func (o *options) jobWait(list operation) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "wait <name...>", Short: "Wait until Jobs reach a phase",
+		Long: "Wait until Jobs reach a phase; one they are in already ends it at once. What was just asked of a Job is waited for with\n--wait of job create, start, stop and restart.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := o.client()
 			if err != nil {
 				return err
 			}
-			names, err := o.names(cmd.Context(), c, list, nil, args)
+			targets, err := o.pick(cmd.Context(), c, list, nil, args)
 			if err != nil {
 				return err
 			}
-			for _, name := range names {
-				if err := c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(name), nil, timeout); err != nil {
-					return fmt.Errorf("%s: %w", name, err)
+			for _, target := range targets {
+				if err := c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), nil, timeout); err != nil {
+					return fmt.Errorf("%s: %w", target.name, err)
 				}
 			}
 			return nil
@@ -54,14 +55,15 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			names, err := o.names(ctx, c, list, nil, args)
+			targets, err := o.pick(ctx, c, list, nil, args)
 			if err != nil {
 				return err
 			}
-			if err := o.confirm(cmd, "Stop and start:\n  "+strings.Join(names, "\n  ")+"\nTheir workers end."); err != nil {
+			if err := o.confirm(cmd, "Stop and start:"+shown(targets)+"\nTheir workers end."); err != nil {
 				return err
 			}
-			for _, name := range names {
+			for _, target := range targets {
+				name := target.name
 				stopped, err := c.call(ctx, http.MethodPatch, jobPath(name), decode([]byte(`{"spec":{"suspended":true}}`)))
 				if err != nil {
 					return fmt.Errorf("%s: %w", name, err)
@@ -69,7 +71,7 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 				err = poll(ctx, timeout, func() (bool, error) {
 					job, err := c.call(ctx, http.MethodGet, jobPath(name), nil)
 					if err != nil {
-						return false, err
+						return false, unlessRetryable(err)
 					}
 					tasks, _ := lookup(job, "status.tasks").([]any)
 					running, _ := selected(tasks, []string{"phase=Running"})
@@ -111,7 +113,7 @@ func (o *options) jobLogs() *cobra.Command {
 				}
 			}
 			parameters.Set("from", firstOf(from, time.Now().Add(-since).UTC().Format(time.RFC3339)))
-			printer := &logPrinter{cmd: cmd, told: map[string]bool{}, pods: map[string]string{}, csv: csv.NewWriter(cmd.OutOrStdout()), asCSV: asCSV}
+			printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(cmd.OutOrStdout()), asCSV: asCSV}
 			if asCSV {
 				_ = printer.csv.Write([]string{"timestamp", "worker", "role", "message"})
 			}
@@ -142,10 +144,11 @@ func (o *options) jobLogs() *cobra.Command {
 	return cmd
 }
 
-// logPrinter prints what it has not printed: stored entries by time and text, a Pod's own log from where it ended.
+// logPrinter prints what it has not printed: of the stored entries of one time, worker and text as many as told does not
+// count yet, of a Pod's own log what follows its end.
 type logPrinter struct {
 	cmd   *cobra.Command
-	told  map[string]bool
+	told  map[string]int
 	pods  map[string]string
 	csv   *csv.Writer
 	asCSV bool
@@ -160,11 +163,12 @@ func (p *logPrinter) line(timestamp, worker, role, message string) {
 }
 
 // read prints every page from parameters' from on, and moves from to shortly before the last entry: lines reach the
-// log store late, and told leaves out what comes twice.
+// log store late, and told leaves out what an earlier read printed.
 func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 	defer p.csv.Flush()
 	defer parameters.Del("cursor")
 	var last time.Time
+	found := map[string]int{}
 	for {
 		answer, err := c.call(p.cmd.Context(), http.MethodGet, withQuery(path, parameters), nil)
 		if err != nil {
@@ -192,8 +196,8 @@ func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 		for _, entry := range entries {
 			timestamp, worker := text(entry, "timestamp"), text(entry, "labels.pod")
 			key := timestamp + "\x00" + worker + "\x00" + text(entry, "line")
-			if !p.told[key] {
-				p.told[key] = true
+			if found[key]++; found[key] > p.told[key] {
+				p.told[key] = found[key]
 				p.line(timestamp, worker, text(entry, "labels.task"), text(entry, "line"))
 			}
 			if at, err := time.Parse(time.RFC3339, timestamp); err == nil && at.After(last) {

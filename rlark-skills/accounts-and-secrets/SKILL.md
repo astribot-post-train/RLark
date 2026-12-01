@@ -29,7 +29,7 @@ rlarkctl user audit --actor <名> --limit 50
 ```bash
 rlarkctl serviceaccount list
 rlarkctl serviceaccount create --name <名> --role operator --out token.json
-rlarkctl serviceaccount rotate <名> --out token.json # 旧令牌立刻失效
+rlarkctl serviceaccount rotate <名> --out token-new.json   # 旧令牌立刻失效；--out 的文件不能已存在，建不了就不发请求
 rlarkctl serviceaccount delete <名>
 ```
 

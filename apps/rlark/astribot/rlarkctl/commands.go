@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -133,49 +134,70 @@ func parameters(spec string) []parameter {
 	return list
 }
 
-// place is the Node a command names: the query's @namespace, @cluster and @uid.
-func (c *client) place(ctx context.Context, name string) (map[string]string, error) {
-	answer, err := c.list(ctx, nodes, nil)
+// clusterNamespace is the management namespace of a cluster's Nodes.
+func (c *client) clusterNamespace(ctx context.Context, cluster string) (string, error) {
+	rows, err := c.rows(ctx, "/api/v1/clusters")
+	if err != nil {
+		return "", err
+	}
+	rows, _ = selected(rows, []string{"id=" + cluster})
+	if len(rows) != 1 || text(rows[0], "agentNamespace") == "" {
+		return "", fmt.Errorf("there is no cluster %s with Nodes", cluster)
+	}
+	return text(rows[0], "agentNamespace"), nil
+}
+
+// place is the Node a command names: the query's @namespace, @cluster and @uid. The namespace or the cluster, if one is
+// given, says which Node of several of the name.
+func (c *client) place(ctx context.Context, name, namespace, cluster string) (map[string]string, error) {
+	rows, err := c.rows(ctx, nodes)
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := items(answer)
-	rows, _ = selected(rows, []string{"metadata.name=" + name})
+	if namespace == "" && cluster != "" {
+		if namespace, err = c.clusterNamespace(ctx, cluster); err != nil {
+			return nil, err
+		}
+	}
+	selects := []string{"metadata.name=" + name}
+	if namespace != "" {
+		selects = append(selects, "metadata.namespace="+namespace)
+	}
+	rows, _ = selected(rows, selects)
 	if len(rows) != 1 {
 		var namespaces []string
 		for _, row := range rows {
 			namespaces = append(namespaces, text(row, "metadata.namespace"))
 		}
-		return nil, fmt.Errorf("%d Nodes are named %s %v: give --namespace or --cluster-id", len(rows), name, namespaces)
+		return nil, fmt.Errorf("%d Nodes are named %s %v: give --namespace or --cluster-id, whichever the command has", len(rows), name, namespaces)
 	}
-	namespace := text(rows[0], "metadata.namespace")
-	clusters, err := c.list(ctx, "/api/v1/clusters", nil)
+	namespace = text(rows[0], "metadata.namespace")
+	clusters, err := c.rows(ctx, "/api/v1/clusters")
 	if err != nil {
 		return nil, err
 	}
 	place := map[string]string{"@namespace": namespace, "@uid": text(rows[0], "status.kubernetesNodeUID")}
-	rows, _ = items(clusters)
-	for _, row := range rows {
-		if text(row, "agentNamespace") == namespace {
-			place["@cluster"] = text(row, "id")
-		}
+	clusters, _ = selected(clusters, []string{"agentNamespace=" + namespace})
+	for _, row := range clusters {
+		place["@cluster"] = text(row, "id")
 	}
 	return place, nil
 }
 
-// nodePath is a Node's path, with the namespace it is in.
-func (c *client) nodePath(ctx context.Context, name, below string) (string, error) {
-	place, err := c.place(ctx, name)
-	return withQuery(nodes+"/"+url.PathEscape(name)+below, url.Values{"namespace": {place["@namespace"]}}), err
-}
+// picked is what a command acts on: shown is how it is asked about, namespace the one of the row --select found.
+type picked struct{ name, namespace, shown string }
 
-// names are the arguments, or with --select the first column of the rows of list it selects.
-func (o *options) names(ctx context.Context, c *client, list operation, query url.Values, args []string) ([]string, error) {
+// pick takes the arguments, or with --select the rows of list it selects.
+func (o *options) pick(ctx context.Context, c *client, list operation, query url.Values, args []string) ([]picked, error) {
+	var targets []picked
 	if len(o.selects) == 0 {
 		if len(args) == 0 {
 			return nil, errors.New("name what to act on, or --select it")
 		}
-		return args, nil
+		for _, arg := range args {
+			targets = append(targets, picked{name: arg, shown: arg})
+		}
+		return targets, nil
 	}
 	if len(args) > 0 {
 		return nil, errors.New("names or --select, not both")
@@ -187,12 +209,22 @@ func (o *options) names(ctx context.Context, c *client, list operation, query ur
 	if len(rows) == 0 {
 		return nil, errors.New("--select selects nothing")
 	}
-	_, path, _ := strings.Cut(strings.Fields(list.columns)[0], "=")
-	var names []string
+	columns := strings.Fields(list.columns)
+	_, name, _ := strings.Cut(columns[0], "=")
+	_, label, _ := strings.Cut(columns[1], "=")
 	for _, row := range rows {
-		names = append(names, text(row, path))
+		targets = append(targets, picked{text(row, name), text(row, "metadata.namespace"), strings.TrimSpace(text(row, name) + " " + text(row, label))})
 	}
-	return names, nil
+	return targets, nil
+}
+
+// shown are the targets as they are asked about, a line each.
+func shown(targets []picked) string {
+	lines := ""
+	for _, target := range targets {
+		lines += "\n  " + target.shown
+	}
+	return lines
 }
 
 func (o *options) rows(ctx context.Context, c *client, list operation, query url.Values) ([]any, error) {
@@ -337,8 +369,8 @@ func (o *options) command(op, list operation) *cobra.Command {
 				body = put(body, p.path, value)
 			}
 		}
-		// One set of arguments for each request.
-		var requests [][]string
+		in := invocation{operation: op, cmd: cmd, c: c, query: query, values: values, body: body, out: out, follow: follow, timeout: timeout}
+		targets := []picked{{shown: strings.Join(args, " ")}}
 		if many {
 			// The list is asked for with what the two have in common, such as the cluster.
 			listed := url.Values{}
@@ -347,34 +379,33 @@ func (o *options) command(op, list operation) *cobra.Command {
 					listed.Set(p.path, *value)
 				}
 			}
-			targets, err := o.names(ctx, c, list, listed, args[len(named)-1:])
-			if err != nil {
+			if targets, err = o.pick(ctx, c, list, listed, args[len(named)-1:]); err != nil {
 				return err
 			}
-			for _, target := range targets {
-				requests = append(requests, append(slices.Clone(args[:max(len(named)-1, 0)]), target))
-			}
-		} else {
-			requests = [][]string{args}
+			args = args[:len(named)-1]
 		}
 		if op.danger != "" {
 			what := op.short
-			for _, request := range requests {
-				what += "\n  " + strings.Join(append(words[:2:2], request...), " ")
+			for _, target := range targets {
+				what += "\n  " + strings.Join(append(words[:2:2], append(slices.Clone(args), target.shown)...), " ")
 			}
 			if err := o.confirm(cmd, what+"\n"+op.danger); err != nil {
 				return err
 			}
 		}
 		var failed error
-		for _, request := range requests {
+		for _, target := range targets {
 			arguments := map[string]string{"now": time.Now().UTC().Format(time.RFC3339), "id": uuid.NewString()}
-			for i, name := range named {
-				arguments[name] = request[i]
+			given := args
+			if many {
+				given = append(slices.Clone(args), target.name)
 			}
-			err := o.request(cmd, c, op, arguments, query, values, body, out, follow, timeout)
-			if err != nil && len(requests) > 1 {
-				err = fmt.Errorf("%s: %w", request[len(request)-1], err)
+			for i, name := range named {
+				arguments[name] = given[i]
+			}
+			err := o.request(in, arguments, target.namespace)
+			if err != nil && len(targets) > 1 {
+				err = fmt.Errorf("%s: %w", target.name, err)
 			}
 			failed = errors.Join(failed, err)
 		}
@@ -390,18 +421,40 @@ func secretUsage(required bool) string {
 	return ""
 }
 
-// request does an operation once.
-func (o *options) request(cmd *cobra.Command, c *client, op operation, arguments map[string]string, query []parameter, values map[string]*string, body map[string]any, out string, follow bool, timeout time.Duration) error {
+// invocation is an operation with what its command line says, before its arguments.
+type invocation struct {
+	operation
+	cmd     *cobra.Command
+	c       *client
+	query   []parameter
+	values  map[string]*string
+	body    map[string]any
+	out     string
+	follow  bool
+	timeout time.Duration
+}
+
+// given is a flag's value; "" of a flag the operation does not have.
+func (in invocation) given(flag string) string {
+	if value, ok := in.values[flag]; ok {
+		return *value
+	}
+	return ""
+}
+
+// request does an operation once; namespace is that of the row --select found.
+func (o *options) request(in invocation, arguments map[string]string, namespace string) error {
+	op, cmd, c, body := in.operation, in.cmd, in.c, in.body
 	ctx := cmd.Context()
 	address := fillPath(op.path, func(name string) string { return arguments[name] })
 	parameters := url.Values{}
 	var place map[string]string
-	for _, p := range query {
-		value := *values[p.flag()]
+	for _, p := range in.query {
+		value := in.given(p.flag())
 		if value == "" && strings.HasPrefix(p.value, "@") {
 			if place == nil {
 				var err error
-				if place, err = c.place(ctx, arguments["name"]); err != nil {
+				if place, err = c.place(ctx, arguments["name"], firstOf(in.given("namespace"), namespace), in.given("cluster-id")); err != nil {
 					return err
 				}
 			}
@@ -423,25 +476,29 @@ func (o *options) request(cmd *cobra.Command, c *client, op operation, arguments
 		sent = body
 	}
 	if op.raw {
-		response, err := c.send(ctx, op.method, withQuery(address, parameters), "", nil)
-		if err != nil {
-			return err
-		}
-		defer response.Body.Close()
-		return writeOut(cmd, out, response.Body)
+		return writeOut(cmd, in.out, func() (io.ReadCloser, error) {
+			response, err := c.send(ctx, op.method, withQuery(address, parameters), "", nil)
+			if err != nil {
+				return nil, err
+			}
+			return response.Body, nil
+		})
+	}
+	if op.sealed {
+		return writeOut(cmd, in.out, func() (io.ReadCloser, error) {
+			answer, err := c.call(ctx, op.method, withQuery(address, parameters), sent)
+			if err != nil {
+				return nil, err
+			}
+			data, err := json.MarshalIndent(answer, "", "  ")
+			return io.NopCloser(bytes.NewReader(append(data, '\n'))), err
+		})
 	}
 	answer, err := c.call(ctx, op.method, withQuery(address, parameters), sent)
 	if err != nil {
 		return err
 	}
-	if op.sealed {
-		data, err := json.MarshalIndent(answer, "", "  ")
-		if err != nil {
-			return err
-		}
-		return writeOut(cmd, out, strings.NewReader(string(data)+"\n"))
-	}
-	if err := o.printAnswer(cmd, op, answer); err != nil || !follow {
+	if err := o.printAnswer(cmd, op, answer); err != nil || !in.follow {
 		return err
 	}
 	path := fillPath(op.wait.path, func(name string) string {
@@ -450,7 +507,7 @@ func (o *options) request(cmd *cobra.Command, c *client, op operation, arguments
 		}
 		return firstOf(arguments[name], text(body, name))
 	})
-	return c.follow(cmd, *op.wait, path, answer, timeout)
+	return c.follow(cmd, *op.wait, path, answer, in.timeout)
 }
 
 func (o *options) printList(cmd *cobra.Command, c *client, op operation, address string, query url.Values) error {
@@ -624,16 +681,27 @@ func askSecret(cmd *cobra.Command, name, instead string) (string, error) {
 	return string(typed), err
 }
 
-// writeOut writes to a new file only its owner reads, or with - or nothing to the output.
-func writeOut(cmd *cobra.Command, out string, from io.Reader) error {
+// writeOut writes what get gets to a new file only its owner reads, or with - or nothing to the output. The file is
+// made before the request: what cannot be kept is not asked for, as an answer may hold what is given once.
+func writeOut(cmd *cobra.Command, out string, get func() (io.ReadCloser, error)) error {
 	if out == "" || out == "-" {
-		_, err := io.Copy(cmd.OutOrStdout(), from)
+		from, err := get()
+		if err != nil {
+			return err
+		}
+		defer from.Close()
+		_, err = io.Copy(cmd.OutOrStdout(), from)
 		return err
 	}
 	file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
+	from, err := get()
+	if err != nil {
+		return errors.Join(err, file.Close(), os.Remove(out))
+	}
+	defer from.Close()
 	_, err = io.Copy(file, from)
 	return errors.Join(err, file.Close())
 }

@@ -202,7 +202,7 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 	}
 	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil && user != p.Spec.Machine.User {
 		p.Spec.Machine.User = user
-		if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+		if p, err = g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update(ctx, p, metav1.UpdateOptions{}); err != nil {
 			g.http.RespondKubeError(c, "change the machine's account: "+err.Error(), err)
 			return
 		}
