@@ -43,6 +43,7 @@ import {
 import { LiveTopology } from "../astribot/pages/network-observability/LiveTopology";
 import { RegistryTopologyView } from "../astribot/pages/network-observability/RegistryTopology";
 import { shouldShowRegistryFallback } from "../astribot/pages/network-observability/model";
+import { shouldUseDenseGlobalTopology } from "../astribot/pages/network-observability/denseTopology";
 import { PathDetail } from "./network-observability/PathDetail";
 import { Topology } from "./network-observability/Topology";
 import { formatTransport } from "./network-observability/formatTransport";
@@ -65,6 +66,11 @@ const PROBE_STATE_OPTIONS = [
   { value: "unsupported", zh: "不支持", en: "Unsupported" },
   { value: "unknown", zh: "未知", en: "Unknown" },
 ] satisfies Array<{ value: NetworkProbeState | ""; zh: string; en: string }>;
+
+function formatConnectP95Ms(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) return "—";
+  return `${Number.isInteger(ms) ? ms : Number(ms.toFixed(1))} ms`;
+}
 
 export function NetworkObservabilityPage({
   lang,
@@ -168,6 +174,9 @@ export function NetworkObservabilityPage({
   }, [state.selectedPathId, tableItems, topologyPaths]);
 
   const isGlobalTopology = !state.scope.cluster && !state.scope.node;
+  const denseGlobalTopology =
+    isGlobalTopology &&
+    shouldUseDenseGlobalTopology(nodes.length, topologyPaths.length);
   const anomalousPaths = useMemo(
     () =>
       topologyPaths
@@ -266,10 +275,17 @@ export function NetworkObservabilityPage({
                   <th scope="col">{zh ? "上行 / 下行" : "Up / Down"}</th>
                   <th scope="col">{zh ? "无应答率" : "No Reply Rate"}</th>
                   <th scope="col">RTT P95</th>
+                  <th scope="col">{zh ? "建连 P95" : "Connect P95"}</th>
                   <th scope="col">{zh ? "更新时间" : "Updated"}</th>
                 </tr>
               </thead>
-              <tbody />
+              <tbody>
+                <tr>
+                  <td colSpan={10}>
+                    {zh ? "暂无业务线路" : "No business paths"}
+                  </td>
+                </tr>
+              </tbody>
             </table>
           </div>
           <p className="netobs-empty-state">
@@ -710,6 +726,19 @@ export function NetworkObservabilityPage({
             <p className="netobs-empty-state">
               {zh ? "正在加载拓扑快照…" : "Loading topology snapshot…"}
             </p>
+          ) : overview && isGlobalTopology && denseGlobalTopology ? (
+            <Topology
+              zh={zh}
+              clusters={clusters}
+              nodes={nodes}
+              paths={topologyPaths}
+              scope={state.scope}
+              metric={mapMetric}
+              overlays={state.overlays}
+              selectedPathId={state.selectedPathId}
+              onScope={syncScope}
+              onPath={(pathId) => void controller.selectPath(pathId)}
+            />
           ) : overview && isGlobalTopology ? (
             <LiveTopology
               zh={zh}
@@ -918,6 +947,9 @@ export function NetworkObservabilityPage({
                     <ArrowUpDown size={12} />
                   </button>
                 </th>
+                <th scope="col" className="netobs-mono">
+                  {zh ? "建连 P95" : "Connect P95"}
+                </th>
                 <th scope="col">
                   <button
                     type="button"
@@ -1037,6 +1069,9 @@ export function NetworkObservabilityPage({
                       {state.overlays.diagnostic
                         ? formatRttMs(item.probe?.rttP95Ms)
                         : "—"}
+                    </td>
+                    <td className="netobs-mono">
+                      {formatConnectP95Ms(item.probe?.connectP95Ms)}
                     </td>
                     <td className="netobs-mono">
                       {formatUtcClock(latestUpdated)}
