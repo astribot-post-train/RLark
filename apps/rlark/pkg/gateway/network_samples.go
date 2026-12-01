@@ -15,7 +15,7 @@ import (
 const (
 	networkFreshness   = 30 * time.Second
 	networkProbeWindow = 5 * time.Minute
-	networkTrendBucket = 10 * time.Second
+	networkTrendBucket = time.Minute
 )
 
 type networkClusterRef struct {
