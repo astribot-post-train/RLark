@@ -195,6 +195,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-01 14:2x：接管和归还的滑块（ba30720）。`nodeoperations` CRD（Action `Return`）；Gateway `rlark@edc8a0916006…`、IAM `rlark@ab890b7a6edc…`、station-controller `station-controller@2914190de3a1…`（连同插件目录）、控制台 `rlark-ui@d35bdacf5c3a…`、安装包 `staging-artifact@sha256:606379d19ddeb…`（station-bootstrap 的时钟上限 4 分钟）；`rlark-robot-s1u-01` 的 `s1u-robot` 升到 v1.7.6（只多 `bootstrap/handover/`，镜像不变）。原环境文件 `control-plane.env.bak-holder-58edb7a0`。没有在真机上切换过。
 - 2026-12-01 14:0x：接管时先关驱动、下电（`idle.sh`，`s1u-robot` v1.7.7），批量接管/归还进节点列表和场站节点（87daf95）。Gateway `rlark@4cfd627f3b6f…`、station-controller `station-controller@2d76598cb8b6…`、控制台 `rlark-ui@38ad0ebad9b0…`（含 a2a407e；中间约几分钟是没并入它的 5c879002）。原环境文件 `control-plane.env.bak-batch-edc8a091`。第一次真机接管：S1U-314，14:10–14:25 成功（安装包 1.9 GB 最低优先级传 3.5 min，整机重启 3 min）。
 - 2026-12-01 14:0x：厂商页面改从控制台开（5141 端口）。控制台 `rlark-ui@sha256:0200a801444cfb49a43b1d15d4f162b478250376f55fb9c6a8150285c41a9399`（叠在 d35bdacf 上，含 ba30720）、`astribot-iam` `rlark@sha256:cc3c0c97a0a33cfd8c5997c7d924b2e84fc9b11eb1cfe1355e35fed8188f34bf`（叠在 ab890b7a 上，operator 可开厂商页面），compose 的 rlark-ui 加 `5141:5141`。原文件 `control-plane.env.bak-vendor-page-d35bdacf`、`rlark.compose.yaml.bak-vendor-page`。下一个换控制台的要带上 `rlark-ui.nginx.conf` 的这一段，否则厂商页面入口会没有。
+- 2026-12-01 14:4x：只换控制台，`localhost:5555/rlark-ui@sha256:3e0d49794b9158325227fc2b29f01dff0b7c4f34795810d6cfdb5b95aefcd434`（机器人卡片的状态和控制排成一行；dist 叠在 38ad0eba 上，nginx 配置不变；原环境文件 `control-plane.env.bak-ui-38ad0eba`）。
 
 ## 回退
 

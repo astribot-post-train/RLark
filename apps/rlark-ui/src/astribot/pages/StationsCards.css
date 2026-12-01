@@ -1246,6 +1246,7 @@
 
 /* As wide as its longest label: a label change must not wrap the button away from the pointer holding it. */
 #root .stations-page .station-tile-actions .robot-pose-button {
+  justify-content: center;
   min-width: 138px;
   height: 32px;
   padding: 0 9px;
