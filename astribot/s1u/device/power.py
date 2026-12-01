@@ -51,13 +51,14 @@ The movement is the vendor's control process's (S1U_ROS_IP_ADDRESS:5143; its web
 became of a message), watched here in its place of the hand on the vendor's button (Pose): it stops on a stop, on any
 refusal above, when the control source leaves the page, when the joints are not read for half a second and after
 MOVE_SECONDS. A stop wins over every start: for QUIET_SECONDS after it nothing starts (a permit issued before it has
-expired by then), and while the robot moves pose_stop is repeated for that long, because the vendor's own
-collision check runs before its movement and outlasts a single pose_stop. How it stands is "pose" in the annotation
+expired by then), and while the robot moves pose_stop is repeated until it was for that long since the vendor first
+took one, because the vendor's own collision check runs before its movement and outlasts a single pose_stop, and a
+control process that was blocked begins that check only once it answers again. How it stands is "pose" in the annotation
 rlark.io/power: {phase, reason, at}, phase moving | stopping | arrived | stopped (reason: a refusal, stop, control_lost,
 joints_lost, control_not_taken, service_restarted, or the action that lowers or takes the robot) | failed (not_arrived,
-vendor_failed, not_stopped: it still moves or is not known to lie still, press the emergency stop; a stop is sent to
-the vendor all the same and nothing starts, until it lies still or its driver is gone, which makes it what it was
-stopped for).
+vendor_failed, not_stopped: it still moves, is not known to lie still or the vendor took no stop, press the emergency
+stop; a stop is sent to the vendor all the same and nothing starts, until it took one and lies still or its driver is
+gone, which makes it what it was stopped for).
 
 What the robot should be is its desired state (user 11-15: "RLark keeps a state: whether the user wants the robot
 powered with its driver running or not, also while the robot is in no Run; when the driver is found down and the user
@@ -875,21 +876,23 @@ class Pose:
                 return "failed", "not_arrived"
 
     def settle(self, feed, phase, reason):
-        """pose_stop again and again until QUIET_SECONDS after the last stop; then it has ended once the robot is known
-        to lie still, and until then it is not_stopped, a further stop does the same again and nothing starts. One that
-        is lowered moves no more once its driver or power is gone: its arms only sink. A movement under another control
+        """pose_stop again and again until QUIET_SECONDS after the last stop and after the first one the vendor took (a
+        blocked vendor runs pose_running late, and its check begins then); then it has ended once the robot is known to
+        lie still, and until then it is not_stopped, a further stop does the same again and nothing starts. One that is
+        lowered moves no more once its driver or power is gone: its arms only sink. A movement under another control
         source than the page's is its Run's or person's."""
         self.tell("stopping", reason)
-        self.quiet_until = max(self.quiet_until, time.monotonic() + QUIET_SECONDS)
+        self.quiet_until, taken = max(self.quiet_until, time.monotonic() + QUIET_SECONDS), False
         while True:
             now, state = time.monotonic(), self.power.state()
             if self.lowering and state["monitor"] and not (state["powered"] and state["driver"]):
                 break
-            if now < self.quiet_until:
-                self.vendor("pose_stop")
-            elif now >= self.quiet_until + TAKEN_BACK_SECONDS:
+            if now < self.quiet_until or not taken:
+                if self.vendor("pose_stop") and not taken:
+                    taken, self.quiet_until = True, max(self.quiet_until, time.monotonic() + QUIET_SECONDS)
+            if now >= self.quiet_until + TAKEN_BACK_SECONDS:
                 driver = any(code.startswith("13") for code in self.power.codes)  # as last heard
-                if not driver or feed.source not in (None, "WEB") or feed.still(1.0):
+                if not driver or feed.source not in (None, "WEB") or taken and feed.still(1.0):
                     break
                 if self.report["phase"] != "failed":
                     self.tell("failed", "not_stopped")
