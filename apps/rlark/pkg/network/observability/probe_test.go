@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -80,4 +81,16 @@ func TestExchangeProbeClassifiesBusyAndRejectsInvalidEcho(t *testing.T) {
 		}()
 		require.ErrorContains(t, ExchangeProbe(client), "unexpected network probe response")
 	})
+}
+
+func TestProbeReadyUsesVersionedMagicFrame(t *testing.T) {
+	for _, connected := range []bool{true, false} {
+		var frame bytes.Buffer
+		require.NoError(t, WriteProbeReady(&frame, connected))
+		ready, err := ReadProbeReady(&frame)
+		require.NoError(t, err)
+		require.Equal(t, connected, ready)
+	}
+	_, err := ReadProbeReady(bytes.NewBufferString("OLDMAGIC"))
+	require.ErrorIs(t, err, ErrInvalidProbeReply)
 }

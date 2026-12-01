@@ -57,3 +57,20 @@ func TestBusinessCollectorSeparatesRoutesAndContinuesIdleWindows(t *testing.T) {
 		require.ElementsMatch(t, []Window{wantDirect, wantRelay}, batch.Windows)
 	}
 }
+
+func TestBusinessCollectorRetainsNonSLAFailureOutcomes(t *testing.T) {
+	source := NodeRef{ClusterID: "cluster-a", Name: "source", UID: "source-uid"}
+	destination := NodeRef{ClusterID: "cluster-b", Name: "destination", UID: "destination-uid"}
+	route := Route{Namespace: "agents-b", Node: "node", Transport: SSHRelay, ID: "relay"}
+	start := time.Now().UTC().Add(-time.Second)
+	collector := NewBusinessCollector(source, map[Route]NodeRef{route: destination}, start)
+	collector.ConfigureProbe(route)
+	collector.paths[route].probe.Outcomes = []ProbeOutcome{ProbeBusy, ProbeFailed, ProbeUnconfirmed}
+	batch := collector.closeWindow(time.Now().UTC())
+	require.Len(t, batch.Windows, 1)
+	require.NotNil(t, batch.Windows[0].Probe)
+	require.Equal(t, []ProbeOutcome{ProbeBusy, ProbeFailed, ProbeUnconfirmed}, batch.Windows[0].Probe.Outcomes)
+	require.Zero(t, batch.Windows[0].Probe.TimeoutCount)
+	require.Empty(t, batch.Windows[0].Probe.RTTMicroseconds)
+	require.Empty(t, batch.Windows[0].Probe.ConnectMicroseconds)
+}
