@@ -168,18 +168,10 @@ export type NetworkProbeState =
   | "unknown";
 
 export type NetworkSourceState =
-  | "fresh"
-  | "stale"
-  | "missing"
-  | "unavailable"
-  | "unsupported";
+  "fresh" | "stale" | "missing" | "unavailable" | "unsupported";
 
 export type NetworkPathsSort =
-  | "state"
-  | "upBps"
-  | "timeoutRate"
-  | "rttP95Ms"
-  | "updatedAt";
+  "state" | "upBps" | "timeoutRate" | "rttP95Ms" | "updatedAt";
 
 export type NetworkSortOrder = "asc" | "desc";
 
@@ -337,13 +329,10 @@ export const networkObservabilityApi: NetworkObservabilityClient = {
     ),
   getPathSamples: (pathId, params, options = {}) =>
     requestJson<NetworkPathSamplesResponse>(
-      withQuery(
-        `/api/v1/network/paths/${encodeURIComponent(pathId)}/samples`,
-        {
-          snapshotId: params.snapshotId,
-          rangeSeconds: params.rangeSeconds,
-        },
-      ),
+      withQuery(`/api/v1/network/paths/${encodeURIComponent(pathId)}/samples`, {
+        snapshotId: params.snapshotId,
+        rangeSeconds: params.rangeSeconds,
+      }),
       { signal: options.signal },
     ),
 };
