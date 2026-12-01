@@ -2,6 +2,8 @@ import { storageMountLabel } from "../astribot/lib/storageVolume";
 import { RealName } from "../astribot/components/NodeName";
 import { clusterIDsLabel, clusterLabel, workerNodeLabel } from "../astribot/lib/displayName";
 import { useClusters } from "../astribot/components/useClusters";
+import { JobQuickFilters } from "../astribot/components/JobQuickFilters";
+import { isActiveGPUJob } from "../astribot/lib/jobQuickFilters";
 import type {
   CSSProperties,
   PointerEvent as ReactPointerEvent,
@@ -182,6 +184,7 @@ export function JobsPage({
   const [query, setQuery] = useState("");
   // 表头列多选筛选；空数组 = 全部
   const [phaseFilter, setPhaseFilter] = useState<string[]>([]);
+  const [gpuOnly, setGPUOnly] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string[]>([]);
   const [tagFilter, setTagFilter] = useState<Record<string, string[]>>({});
   const [allJobTags, setAllJobTags] = useState<
@@ -437,7 +440,7 @@ export function JobsPage({
     const phaseHit =
       phaseFilter.length === 0 || phaseFilter.includes(effectiveJobPhase(j));
     const typeHit = typeFilter.length === 0 || typeFilter.includes(j.type);
-    return queryHit && phaseHit && typeHit;
+    return queryHit && phaseHit && typeHit && (!gpuOnly || isActiveGPUJob(j));
   });
   const sortedJobs = useMemo(
     () =>
@@ -463,7 +466,7 @@ export function JobsPage({
 
   useEffect(
     () => setPage(1),
-    [query, phaseFilter, typeFilter, tagFilter, pageSize],
+    [query, phaseFilter, typeFilter, tagFilter, gpuOnly, pageSize],
   );
   useEffect(() => {
     void fetchJobs(false);
@@ -612,7 +615,16 @@ export function JobsPage({
         copy={c}
         onRefresh={handleListRefresh}
         refreshing={listRefreshing}
-      />
+      >
+        <JobQuickFilters
+          jobs={allJobs}
+          phases={phaseFilter}
+          onPhases={setPhaseFilter}
+          gpuOnly={gpuOnly}
+          onGPUOnly={setGPUOnly}
+          zh={zh}
+        />
+      </PageToolbar>
       {error && (
         <div className="cert-error" style={{ marginBottom: 12 }}>
           {error}

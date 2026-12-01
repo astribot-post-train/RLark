@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Bell,
   ChevronLeft,
@@ -560,6 +560,7 @@ export function PageToolbar({
   filterValue,
   onFilterChange,
   filterOptions,
+  children,
 }: {
   placeholder: string;
   value: string;
@@ -571,6 +572,7 @@ export function PageToolbar({
   filterValue?: string;
   onFilterChange?: (value: string) => void;
   filterOptions?: Array<{ value: string; label: string }>;
+  children?: ReactNode;
 }) {
   const [localRefreshing, setLocalRefreshing] = useState(false);
   const isRefreshing = refreshing || localRefreshing;
@@ -594,6 +596,7 @@ export function PageToolbar({
           onChange={(e) => onChange(e.target.value)}
         />
       </div>
+      {children}
       {filterOptions && filterOptions.length > 0 && (
         <label className="toolbar-filter">
           <ListFilter size={16} />

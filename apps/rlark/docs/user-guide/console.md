@@ -123,6 +123,10 @@ The language switch in the header applies to both Chinese and English. Besides s
 
 In the node detail Worker table, long instance names are truncated with an ellipsis, and in the expanded Pod sub-table the network domain is truncated the same way. Hover over a truncated value to see the full text in a tooltip. This keeps the status column visible without horizontal scrolling.
 
+### Quick Job Filters
+
+Two buttons beside the job search show their counts and clear when pressed again. **Running** is the status column filtered to Running. **GPU jobs** keeps unfinished jobs that ask for GPUs (running, queued, or stopping) and combines with every other filter.
+
 ### Filtering Jobs by Tag
 
 The tag filter in the job list combines the selection the same way the Gateway does: different tag keys are ANDed, and several values of the same key are ORed. A job is listed only when it carries every selected key, and for each of those keys at least one of the selected values. Selecting keys that no single job carries together therefore returns an empty list; this is the filter semantics, not a failed request. The popover states the rule above the columns, and the **All / None** shortcut applies to the values of the key currently in focus, never to the key list.
