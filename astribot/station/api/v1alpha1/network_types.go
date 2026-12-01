@@ -63,9 +63,22 @@ type SiteNetworkSpec struct {
 	// +listType=map
 	// +listMapKey=name
 	Names []SiteNetworkName `json:"names,omitempty"`
+	// Clock is what every node's clock is held to.
+	// +kubebuilder:default={}
+	Clock SiteNetworkClock `json:"clock,omitempty"`
 	// Nodes lists only the nodes that need more than the leaf default.
 	// +kubebuilder:validation:MaxItems=256
 	Nodes []SiteNetworkNode `json:"nodes,omitempty"`
+}
+
+// SiteNetworkClock is the expectation of every node's clock against the
+// management plane's, which keeps public time.
+type SiteNetworkClock struct {
+	// MaxOffsetMilliseconds is the most a node's clock may be off.
+	// +kubebuilder:default=50
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	MaxOffsetMilliseconds int32 `json:"maxOffsetMilliseconds,omitempty"`
 }
 
 type SiteNetworkSite struct {
@@ -380,11 +393,41 @@ type NetworkEnrollmentStatus struct {
 	// while every link is Connected.
 	// +kubebuilder:validation:MaxLength=1024
 	LinkSummary string `json:"linkSummary,omitempty"`
+	// Clock is the node's clock against the management plane's, as the clock reporter last measured it through the tunnel.
+	Clock *NodeClock `json:"clock,omitempty"`
 	// Observation is station-api's alone: it patches this block and nothing else of status. A robot its
 	// vendor holds has no agent to report to station-api: its block is station-controller's (HeldRobotReconciler).
 	Observation *NodeObservation `json:"observation,omitempty"`
 	// Node is the node reconciler's alone.
 	Node *NetworkEnrollmentNode `json:"node,omitempty"`
+}
+
+// +kubebuilder:validation:Enum=Aligned;Off;Unknown
+type NodeClockState string
+
+const (
+	NodeClockAligned NodeClockState = "Aligned"
+	// NodeClockOff: the clock is further off than MaxOffsetMilliseconds.
+	NodeClockOff NodeClockState = "Off"
+	// NodeClockUnknown: the node did not answer, or the management plane's own clock has lost public time.
+	NodeClockUnknown NodeClockState = "Unknown"
+)
+
+type NodeClock struct {
+	State NodeClockState `json:"state"`
+	// Since is when State last changed.
+	Since metav1.Time `json:"since"`
+	// Reason says why State is Unknown.
+	// +kubebuilder:validation:MaxLength=256
+	Reason string `json:"reason,omitempty"`
+	// OffsetMicroseconds is how far the node's clock was ahead at MeasuredAt; the measurement is within half of
+	// RoundTripMicroseconds of it.
+	OffsetMicroseconds    int64 `json:"offsetMicroseconds"`
+	RoundTripMicroseconds int64 `json:"roundTripMicroseconds"`
+	// MaxOffsetMilliseconds is the SiteNetwork's expectation State was judged by.
+	MaxOffsetMilliseconds int32 `json:"maxOffsetMilliseconds,omitempty"`
+	// MeasuredAt is absent while the node has not answered yet.
+	MeasuredAt *metav1.Time `json:"measuredAt,omitempty"`
 }
 
 // +kubebuilder:validation:Enum=Connected;Unanswered;Silent;Unknown

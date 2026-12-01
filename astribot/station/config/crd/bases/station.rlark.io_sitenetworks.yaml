@@ -54,6 +54,19 @@ spec:
             type: object
           spec:
             properties:
+              clock:
+                default: {}
+                description: Clock is what every node's clock is held to.
+                properties:
+                  maxOffsetMilliseconds:
+                    default: 50
+                    description: MaxOffsetMilliseconds is the most a node's clock
+                      may be off.
+                    format: int32
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
+                type: object
               interface:
                 default: st-wg0
                 maxLength: 15

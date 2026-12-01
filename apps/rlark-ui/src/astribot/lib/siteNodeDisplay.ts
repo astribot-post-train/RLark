@@ -1,6 +1,6 @@
 // GET /api/v1/site-nodes?cluster_id=: what the console reads of one machine's heartbeat, labels and site-network
 // membership, joined by the Gateway.
-import type { SiteNodeLink } from "./nodeNetwork.js";
+import type { NodeClock, SiteNodeLink } from "./nodeNetwork.js";
 import type { CRDNode } from "../../types.js";
 
 export interface SiteNode {
@@ -18,6 +18,8 @@ export interface SiteNode {
   cameras?: string;
   // The node's own record of its tunnel as its Node's annotation rlark.io/link has it (lib/nodeNetwork.ts nodeSelfLink).
   link?: string;
+  // Its clock against the management plane's (lib/nodeNetwork.ts).
+  clock?: NodeClock;
   network?: { public_key?: string; links?: SiteNodeLink[]; link_summary?: string };
 }
 

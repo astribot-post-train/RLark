@@ -108,6 +108,14 @@ test("a robot shows its entry device's address on the site's network", () => {
   assert.doesNotMatch(render(current), /局域网/);
 });
 
+test("a node shows its clock against what every clock is held to", () => {
+  const clock = { state: "Off", since: "2026-12-01T07:40:00Z", offset_ms: 71937.9, round_trip_ms: 1.6, max_offset_ms: 50 };
+  const render = (clock) => renderToStaticMarkup(React.createElement(NodeNetworkAddresses, { node, network: { ...current, site: { online: true, links: [], summary: "", clock } }, zh: true }));
+  assert.match(render(clock), /node-link down.*时钟.*偏差 \+71\.9 s，超过 50 ms/);
+  assert.match(render({ ...clock, state: "Aligned", offset_ms: -12.4 }), /node-link connected.*−12 ms/);
+  assert.match(render({ ...clock, state: "Unknown", reason: "no answer" }), /no answer.*测不到/);
+});
+
 test("empty node and WG address lists do not create copy controls", () => {
   const empty = { metadata: { name: "empty" }, spec: {} };
   const html = renderToStaticMarkup(

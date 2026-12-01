@@ -113,6 +113,49 @@ spec:
                 description: Address is the one address every other member reaches
                   this node at.
                 type: string
+              clock:
+                description: Clock is the node's clock against the management plane's,
+                  as the clock reporter last measured it through the tunnel.
+                properties:
+                  maxOffsetMilliseconds:
+                    description: MaxOffsetMilliseconds is the SiteNetwork's expectation
+                      State was judged by.
+                    format: int32
+                    type: integer
+                  measuredAt:
+                    description: MeasuredAt is absent while the node has not answered
+                      yet.
+                    format: date-time
+                    type: string
+                  offsetMicroseconds:
+                    description: |-
+                      OffsetMicroseconds is how far the node's clock was ahead at MeasuredAt; the measurement is within half of
+                      RoundTripMicroseconds of it.
+                    format: int64
+                    type: integer
+                  reason:
+                    description: Reason says why State is Unknown.
+                    maxLength: 256
+                    type: string
+                  roundTripMicroseconds:
+                    format: int64
+                    type: integer
+                  since:
+                    description: Since is when State last changed.
+                    format: date-time
+                    type: string
+                  state:
+                    enum:
+                    - Aligned
+                    - "Off"
+                    - Unknown
+                    type: string
+                required:
+                - offsetMicroseconds
+                - roundTripMicroseconds
+                - since
+                - state
+                type: object
               config:
                 description: Config is the document station-gateway reconciles, for
                   PublicKey.

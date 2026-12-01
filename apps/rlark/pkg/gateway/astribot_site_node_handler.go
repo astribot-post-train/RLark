@@ -62,6 +62,21 @@ type siteNode struct {
 	// The node's own record of its tunnel (the annotation rlark.io/link, JSON as in its station-gateway's link.json
 	// without rlark), as it last reported it once Station API answered.
 	Link string `json:"link,omitempty"`
+	// Clock is the node's clock against the management plane's; absent until it was first measured.
+	Clock *siteNodeClock `json:"clock,omitempty"`
+}
+
+// siteNodeClock is how far a node's clock was ahead when it was last measured (through the tunnel, within half of
+// RoundTripMS), against the expectation of every node.
+type siteNodeClock struct {
+	// State is Aligned, Off (more than MaxOffsetMS) or Unknown (Reason says why).
+	State       string  `json:"state"`
+	Since       string  `json:"since"`
+	Reason      string  `json:"reason,omitempty"`
+	OffsetMS    float64 `json:"offset_ms"`
+	RoundTripMS float64 `json:"round_trip_ms"`
+	MaxOffsetMS int64   `json:"max_offset_ms"`
+	MeasuredAt  string  `json:"measured_at,omitempty"`
 }
 
 type siteNodeNetwork struct {
@@ -172,6 +187,12 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 			case "RLarkLinked":
 				result.RLarkNode = map[string]string{"True": "ready", "False": "not-ready", "Unknown": "unknown"}[status]
 			}
+		}
+		if clock, found, _ := unstructured.NestedMap(enrollment.Object, "status", "clock"); found {
+			text := func(key string) string { value, _ := clock[key].(string); return value }
+			micro := func(key string) float64 { value, _ := clock[key].(int64); return float64(value) / 1000 }
+			most, _ := clock["maxOffsetMilliseconds"].(int64)
+			result.Clock = &siteNodeClock{State: text("state"), Since: text("since"), Reason: text("reason"), OffsetMS: micro("offsetMicroseconds"), RoundTripMS: micro("roundTripMicroseconds"), MaxOffsetMS: most, MeasuredAt: text("measuredAt")}
 		}
 		// A node without a key is not in the tunnel network.
 		if key, _, _ := unstructured.NestedString(enrollment.Object, "spec", "publicKey"); key != "" {

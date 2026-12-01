@@ -108,6 +108,7 @@ func main() {
 	must(operations.SetupWithManager(manager), "register node operation reconciler")
 	must((&controller.NodeClassReconciler{Client: writer, Reader: reader}).SetupWithManager(manager), "register NodeClass reconciler")
 	must((&controller.HeldRobotReconciler{Client: writer, Reader: reader, Answers: controller.AnswersSSH, Now: time.Now, Digest: programDigest()}).SetupWithManager(manager), "register held robot reconciler")
+	must(manager.Add(&controller.ClockReporter{Reader: reader, Writer: writer, Network: network, Measure: controller.MeasureSNTP, Synced: controller.ClockSynced, Now: time.Now}), "register clock reporter")
 	networkReconciler := controller.NewNetworkReconciler(writer, reader, network, time.Now)
 	networkReconciler.MemberCredentialNamespaces = memberCredentialNamespaces
 	must(networkReconciler.SetupWithManager(manager), "register SiteNetwork reconciler")

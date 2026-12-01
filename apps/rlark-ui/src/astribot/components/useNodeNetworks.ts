@@ -49,6 +49,7 @@ export function useNodeNetworks(nodes: CRDNode[]) {
             links: item.network?.links ?? [],
             summary: item.network?.link_summary ?? "",
             self: nodeSelfLink(item.link),
+            clock: item.clock,
           };
       };
       await Promise.all([forEachLimited(targets, 6, signal, read), ...[...new Set(targets.map(([namespace]) => namespace))].map(readSites)]);

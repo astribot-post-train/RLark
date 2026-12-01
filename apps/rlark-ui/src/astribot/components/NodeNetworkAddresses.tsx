@@ -1,7 +1,7 @@
 import { ExternalLink } from "lucide-react";
 import type { CRDNode } from "../../types";
 import { CopyButton } from "./CopyButton.js";
-import { nodeLinkHealth, nodeLinkLine, nodeNeedsPerson, nodeNetworkModel, nodeSelfLine, type NodeNetworkDisplay } from "../lib/nodeNetwork.js";
+import { nodeClockLine, nodeLinkHealth, nodeLinkLine, nodeNeedsPerson, nodeNetworkModel, nodeSelfLine, type NodeNetworkDisplay } from "../lib/nodeNetwork.js";
 import { formatChinaDateTime } from "../../utils/time.js";
 
 // lan is the address of a robot's entry device (its Orin) on its site's network, where a scan last saw it.
@@ -70,6 +70,15 @@ export function NodeNetworkAddresses({ node, network, lan, zh }: { node: CRDNode
         <span className={`node-network-line node-link ${nodeLinkHealth(network.site)}`} title={network.site.summary || undefined}>
           <span className="node-network-label">{zh ? "链路" : "Link"}</span>
           <span>{nodeLinkLine(network.site, zh)}</span>
+        </span>
+      )}
+      {network?.site?.clock && (
+        <span
+          className={`node-network-line node-link ${{ Aligned: "connected", Off: "down", Unknown: "unknown" }[network.site.clock.state]}`}
+          title={network.site.clock.reason || (zh ? `测量误差 ±${(network.site.clock.round_trip_ms / 2).toFixed(0)} ms` : `±${(network.site.clock.round_trip_ms / 2).toFixed(0)} ms`)}
+        >
+          <span className="node-network-label">{zh ? "时钟" : "Clock"}</span>
+          <span>{nodeClockLine(network.site.clock, zh)}</span>
         </span>
       )}
       {network?.site?.self && selfLine && (

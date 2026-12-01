@@ -33,6 +33,30 @@ export interface SiteNodeLinks {
   summary: string;
   // The node's own record of its tunnel; absent for a hub and before its first report.
   self?: NodeSelfLink;
+  // The node's clock against the management plane's; absent until it was first measured.
+  clock?: NodeClock;
+}
+
+// site-nodes clock: Off is further off than max_offset_ms, Unknown is not measured now (reason).
+export interface NodeClock {
+  state: "Aligned" | "Off" | "Unknown";
+  since: string;
+  reason?: string;
+  offset_ms: number;
+  round_trip_ms: number;
+  max_offset_ms: number;
+  measured_at?: string;
+}
+
+function clockOffset(ms: number): string {
+  const sign = ms < 0 ? "−" : "+";
+  return Math.abs(ms) >= 1000 ? `${sign}${(Math.abs(ms) / 1000).toFixed(1)} s` : `${sign}${Math.abs(ms).toFixed(0)} ms`;
+}
+
+export function nodeClockLine(clock: NodeClock, zh: boolean): string {
+  if (clock.state === "Unknown") return zh ? "测不到" : "Not measured";
+  const offset = clockOffset(clock.offset_ms);
+  return clock.state === "Off" ? (zh ? `偏差 ${offset}，超过 ${clock.max_offset_ms} ms` : `${offset}, over ${clock.max_offset_ms} ms`) : `${offset}`;
 }
 
 // The node's own record of its tunnel (site-nodes link, the Node annotation rlark.io/link: its station-gateway's

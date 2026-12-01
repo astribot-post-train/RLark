@@ -132,6 +132,17 @@ paths:
                   labels: {type: object, additionalProperties: {type: string}}
                   cameras: {type: string, description: "A robot's cameras as its camera service last wrote them (the Node annotation rlark.io/cameras, the JSON of GET .../nodes/{name}/cameras)"}
                   link: {type: string, description: "The node's own record of its tunnel, as its station-gateway last reported it to Station API once that answered (the Node annotation rlark.io/link, JSON: state up|down, since, rlarkLost, uplink, restartOwner, done, restarts, restart {id, at, why}, actions (the last 10) [{at, step: down|recovered|uplink|wireguard|restart|unowned|rlark, result}]; Unix seconds of the node's clock), sent again every 10 minutes. It arrives only once the node is back: a node whose network links are down and whose restartOwner is empty needs a person to restart it; an unowned action is an outage nothing restarted. Absent for a hub and before the first report"}
+                  clock:
+                    type: object
+                    description: The node's clock against the management plane's, measured through the tunnel; absent until it was first measured
+                    properties:
+                      state: {type: string, enum: [Aligned, Off, Unknown], description: "Off: further off than max_offset_ms (SiteNetwork spec.clock); Unknown: not measured for three periods of 30 s, reason says why"}
+                      since: {type: string, format: date-time}
+                      reason: {type: string}
+                      offset_ms: {type: number, description: How far the clock was ahead, within half of round_trip_ms}
+                      round_trip_ms: {type: number}
+                      max_offset_ms: {type: integer}
+                      measured_at: {type: string, format: date-time}
                   robot_id: {type: string}
                   workstation_id: {type: string}
                   network:

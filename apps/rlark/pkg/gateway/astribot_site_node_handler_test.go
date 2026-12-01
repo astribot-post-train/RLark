@@ -35,6 +35,7 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 		"status": map[string]interface{}{"phase": "Enrolled", "site": "lab", "role": "Leaf", "address": "10.254.240.3", "tunnelAddress": "10.254.240.3", "config": "{}",
 			"linkSummary": "nothing arrives from this node at any hub it dials since 2026-11-12T07:50:00Z", "links": []interface{}{map[string]interface{}{
 				"hub": "dev/cailiang", "state": "Silent", "since": "2026-11-12T07:50:00Z", "latestHandshake": "2026-11-12T07:46:00Z", "receivedBytes": int64(2444), "observedAt": "2026-11-12T07:50:00Z"}},
+			"clock": map[string]interface{}{"state": "Off", "since": "2026-11-12T07:00:00Z", "offsetMicroseconds": int64(-101160), "roundTripMicroseconds": int64(300), "maxOffsetMilliseconds": int64(50), "measuredAt": "2026-11-12T08:00:00Z"},
 			"node": map[string]interface{}{"state": "Bound", "lastSeenTime": "2026-11-12T08:00:00Z", "bootTime": "2026-11-12T03:58:58Z", "reboots": int64(1), "conditions": []interface{}{
 				map[string]interface{}{"type": "NetworkVerified", "status": "False"}, map[string]interface{}{"type": "Observed", "status": "True"}}}},
 	}}
@@ -60,7 +61,8 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 
 	code, got := siteNodeRequest(t, gateway, "s1u-01-x86", "?cluster_id=cluster-a")
 	want := siteNode{ClusterID: "cluster-a", NodeName: "s1u-01-x86", NodeUID: "uid-1", Phase: "Bound", Online: true, DeclaredType: "Robot", DeclaredModel: "s1u", ObservedType: "Robot", ObservedModel: "s1u-v2", IdentityVerified: "False", IdentityReason: "ModelMismatch",
-		LastSeenTime: "2026-11-12T08:00:00Z", RobotID: "s1u-01", Cameras: `{"state":"ok"}`, Link: `{"state":"up","since":1800000000,"restarts":0,"actions":[]}`, Tunnel: "failed", RLarkNode: "unknown", BootTime: "2026-11-12T03:58:58Z", Reboots: 1}
+		LastSeenTime: "2026-11-12T08:00:00Z", RobotID: "s1u-01", Cameras: `{"state":"ok"}`, Link: `{"state":"up","since":1800000000,"restarts":0,"actions":[]}`, Tunnel: "failed", RLarkNode: "unknown", BootTime: "2026-11-12T03:58:58Z", Reboots: 1,
+		Clock: &siteNodeClock{State: "Off", Since: "2026-11-12T07:00:00Z", OffsetMS: -101.16, RoundTripMS: 0.3, MaxOffsetMS: 50, MeasuredAt: "2026-11-12T08:00:00Z"}}
 	if code != 200 || !reflect.DeepEqual(got.Network, &siteNodeNetwork{State: "Enrolled", Site: "lab", Role: "Leaf", Address: "10.254.240.3", TunnelAddress: "10.254.240.3", PublicKey: "key",
 		LinkSummary: "nothing arrives from this node at any hub it dials since 2026-11-12T07:50:00Z",
 		Links:       []siteNodeLink{{Hub: "dev/cailiang", State: "Silent", Since: "2026-11-12T07:50:00Z", LatestHandshake: "2026-11-12T07:46:00Z"}}}) {

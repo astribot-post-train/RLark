@@ -103,6 +103,14 @@
 | 某台的网关 | 内核里的接口和会话还在，不再协调 |
 | 转发枢纽 | 经它的叶子之间不通，叶子到其他枢纽不受影响 |
 
+### 时钟
+
+所有接入的节点（机器人、GPU、开发机，不管机器人归谁）的时钟都对着管理机比，管理机跟公网时间。期望写在 SiteNetwork `spec.clock.maxOffsetMilliseconds`（默认 50）。
+
+- 测：station-controller 每 30 s 经隧道向每台已入网节点的隧道地址 udp/123 测一次（SNTP，节点的 station-gateway 提供，节点上不另装东西），6 次交换取往返最短的一次，写进 NetworkEnrollment `status.clock`：`state`（`Aligned` / `Off` 超过期望 / `Unknown` 连续三次没测到，或管理机自己的时钟失去公网同步，`reason` 写明）、`since`、偏差、往返（误差不超过它的一半）、判定用的期望、测的时刻。状态变了马上写，没变一分钟写一次。
+- 看：`GET /api/v1/site-nodes` 的 `clock`；控制台节点页“时钟”一行，超过期望是红的。
+- 校：机器人归 RLark 时由 `s1u-robot` 的 `clock` 容器校（见下面 S1U 的“时钟”）。归厂商的机器人、GPU 和开发机现在只测不校。
+
 ### 断网自愈
 
 节点自己主动找 RLark，不等 RLark 发现它掉线（断了集群也够不着它）。`station-gateway`（`heal.go`）每 30 s 向 Station API 要一次自己的文档（心跳），每轮看通往 Station API 的那个对端的握手（没有 `station-api.json` 的节点看它拨的全部对端）：3 分钟没有握手就算断网（不在去 RLark 路上的 hub 断了不算）。隧道通着而 Station API 3 分钟没应答，是控制面的事：记一条、不动手，否则控制面一重启全站机器人都会跟着重启。断网时每次断网按级别各做一次：

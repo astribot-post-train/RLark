@@ -623,10 +623,10 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 	for i := range enrollments.Items {
 		enrollment := &enrollments.Items[i]
 		answer := answers[enrollment.Spec.ClusterID+"/"+enrollment.Name]
-		// The report and the node's state are their writers', who write them
+		// The report, the node's state and its clock are their writers', who write them
 		// with every heartbeat: the answer carries them as they are, and the
 		// patch holds the network's fields alone, whatever version the record has.
-		answer.Observation, answer.Node = enrollment.Status.Observation, enrollment.Status.Node
+		answer.Observation, answer.Node, answer.Clock = enrollment.Status.Observation, enrollment.Status.Node, enrollment.Status.Clock
 		if reflect.DeepEqual(*answer, enrollment.Status) {
 			continue
 		}
