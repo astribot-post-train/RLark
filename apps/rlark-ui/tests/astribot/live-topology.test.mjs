@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  DESKTOP_SCENE_WIDTH,
   LIVE_CLUSTER_FONT,
   LIVE_MIN_FONT,
   LIVE_NODE_FONT,
+  MAX_CLUSTER_COLUMNS,
   NODE_LABEL_WIDTH,
   businessMotion,
   findReversePath,
@@ -249,7 +251,136 @@ test("about 50 and about 200 generic nodes stay selectable, separated, and label
     }
     assert.ok(scene.relay);
     assert.ok(scene.width > 0 && scene.height > 0);
+    assert.ok(scene.width <= DESKTOP_SCENE_WIDTH);
   }
+});
+
+test("registry fixture shows five clusters, fourteen nodes, three columns, and a centered hub", () => {
+  const counts = [2, 2, 2, 7, 1];
+  const clusters = counts.map((_, index) => ({
+    id: `cluster-${index + 1}`,
+    name: `cluster-${index + 1}`,
+    agentNamespace: `ns-${index + 1}`,
+  }));
+  const nodes = counts.flatMap((count, index) =>
+    Array.from({ length: count }, (_, nodeIndex) => ({
+      name: `node-${index + 1}-${nodeIndex + 1}`,
+      namespace: `ns-${index + 1}`,
+      agentConnected: "True",
+    })),
+  );
+  const scene = layoutRegistry(inventoryFromRegistry(clusters, nodes));
+  assert.equal(scene.groups.length, 5);
+  assert.deepEqual(
+    scene.groups.map((group) => group.nodes.length),
+    counts,
+  );
+  assert.equal(
+    scene.groups.reduce((sum, group) => sum + group.nodes.length, 0),
+    14,
+  );
+  assert.equal(scene.wires.length, 5);
+  const columns = Math.max(
+    ...scene.groups.map(
+      (group) => scene.groups.filter((other) => other.y === group.y).length,
+    ),
+  );
+  assert.ok(columns <= MAX_CLUSTER_COLUMNS);
+  assert.ok(columns >= 2);
+  assert.ok(scene.width <= DESKTOP_SCENE_WIDTH);
+  assert.ok(
+    Math.abs(scene.hub.x + scene.hub.width / 2 - scene.width / 2) < 1,
+  );
+  for (const wire of scene.wires) {
+    const group = scene.groups.find((item) => item.id === wire.groupId);
+    const points = polyline(wire.d);
+    const end = points[points.length - 1];
+    assert.equal(end.x, Math.round(group.x + group.width / 2));
+    assert.equal(end.y, Math.round(group.y));
+    for (const card of [group, ...group.nodes, scene.hub]) {
+      assert.equal(polylineHitsInterior(points, card), false, wire.groupId);
+    }
+  }
+});
+
+test("ssh forward and reverse use separate tracks and ports on the relay edge", () => {
+  const scene = layoutLiveTopology(
+    {
+      clusters: [
+        { id: "cluster-a", name: "cluster-a" },
+        { id: "cluster-b", name: "cluster-b" },
+      ],
+      nodes: [
+        { uid: "node-1", name: "node-1", clusterId: "cluster-a" },
+        { uid: "node-2", name: "node-2", clusterId: "cluster-a" },
+        { uid: "node-3", name: "node-3", clusterId: "cluster-b" },
+      ],
+      paths: [
+        path(
+          "tcp-forward",
+          "node-1",
+          "node-2",
+          "cluster-a",
+          "cluster-a",
+          "direct_tcp",
+          null,
+        ),
+        path(
+          "tcp-reverse",
+          "node-2",
+          "node-1",
+          "cluster-a",
+          "cluster-a",
+          "direct_tcp",
+          null,
+        ),
+        path(
+          "ssh-forward",
+          "node-1",
+          "node-3",
+          "cluster-a",
+          "cluster-b",
+          "ssh_relay",
+          null,
+        ),
+        path(
+          "ssh-reverse",
+          "node-3",
+          "node-1",
+          "cluster-b",
+          "cluster-a",
+          "ssh_relay",
+          null,
+        ),
+      ],
+    },
+    { showBusiness: false },
+  );
+  const byId = Object.fromEntries(scene.edges.map((edge) => [edge.pathId, edge]));
+  assert.notEqual(byId["ssh-forward"].d, byId["ssh-reverse"].d);
+  assert.notEqual(byId["tcp-forward"].d, byId["tcp-reverse"].d);
+  const relay = scene.relay;
+  const textBox = {
+    x: relay.x + 16,
+    y: relay.y + 10,
+    width: relay.width - 32,
+    height: relay.height - 20,
+  };
+  for (const id of ["ssh-forward", "ssh-reverse"]) {
+    const edge = byId[id];
+    assert.equal(edge.ports.length, 2);
+    for (const port of edge.ports) {
+      assert.equal(port.y, relay.y + relay.height);
+      assert.ok(port.x >= relay.x && port.x <= relay.x + relay.width);
+    }
+    assert.equal(polylineHitsInterior(polyline(edge.d), textBox), false, id);
+    assert.equal(polylineHitsInterior(polyline(edge.d), relay), false, id);
+  }
+  const forwardLane = polyline(byId["ssh-forward"].d)[1].y;
+  const reverseLane = polyline(byId["ssh-reverse"].d)[1].y;
+  assert.notEqual(forwardLane, reverseLane);
+  assert.ok(forwardLane > relay.y + relay.height);
+  assert.ok(reverseLane > relay.y + relay.height);
 });
 
 test("registry inventory joins namespaces without inventing business paths", () => {
@@ -322,6 +453,10 @@ test("page wiring keeps the registry reachable and the motion rules in css", asy
   ]);
   assert.match(page, /LiveTopology/);
   assert.match(page, /RegistryTopologyView/);
+  assert.match(page, /<Topology/);
+  assert.match(page, /mapMetric/);
+  assert.match(css, /max-width:\s*100%/);
+  assert.match(css, /live-topo-port/);
   assert.match(page, /shouldShowRegistryFallback/);
   assert.match(page, /data-collection="none"/);
   assert.match(page, /page-content resource-page network-observability-page/);
@@ -337,6 +472,33 @@ test("page wiring keeps the registry reachable and the motion rules in css", asy
   assert.match(theme, /--red:\s*#ff8d9c/);
   assert.match(theme, /--orange:\s*#f0c27a/);
 });
+
+function polyline(d) {
+  const nums = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const points = [];
+  for (let index = 0; index < nums.length; index += 2) {
+    points.push({ x: nums[index], y: nums[index + 1] });
+  }
+  return points;
+}
+
+function polylineHitsInterior(points, rect) {
+  const left = rect.x + 0.5;
+  const right = rect.x + rect.width - 0.5;
+  const top = rect.y + 0.5;
+  const bottom = rect.y + rect.height - 0.5;
+  for (let index = 1; index < points.length; index += 1) {
+    const start = points[index - 1];
+    const end = points[index];
+    for (let step = 0; step <= 8; step += 1) {
+      const t = step / 8;
+      const x = start.x + (end.x - start.x) * t;
+      const y = start.y + (end.y - start.y) * t;
+      if (x > left && x < right && y > top && y < bottom) return true;
+    }
+  }
+  return false;
+}
 
 function path(
   pathId,

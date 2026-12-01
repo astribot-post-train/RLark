@@ -31,6 +31,7 @@ import {
   formatNoReplyRate,
   formatUtcClock,
   isAnomalousPath,
+  type NetworkMapMetric,
   type NetworkObservabilityState,
   type NetworkTone,
 } from "../utils/networkObservability";
@@ -43,6 +44,7 @@ import { LiveTopology } from "../astribot/pages/network-observability/LiveTopolo
 import { RegistryTopologyView } from "../astribot/pages/network-observability/RegistryTopology";
 import { shouldShowRegistryFallback } from "../astribot/pages/network-observability/model";
 import { PathDetail } from "./network-observability/PathDetail";
+import { Topology } from "./network-observability/Topology";
 import { formatTransport } from "./network-observability/formatTransport";
 
 interface NetworkObservabilityPageProps {
@@ -70,6 +72,7 @@ export function NetworkObservabilityPage({
   onDisabled,
 }: NetworkObservabilityPageProps) {
   const zh = lang === "zh";
+  const [mapMetric, setMapMetric] = useState<NetworkMapMetric>("rtt");
   const [searchText, setSearchText] = useState("");
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
   const anomalyCursorRef = useRef(0);
@@ -650,11 +653,32 @@ export function NetworkObservabilityPage({
                     ? "全部分区"
                     : "All partitions"
                   : zh
-                    ? "当前范围"
-                    : "Current scope"}
+                    ? "节点矩阵"
+                    : "Node matrix"}
               </span>
             </div>
-            <div className="netobs-map-tools">
+            <div
+              className="netobs-map-tools"
+              role="group"
+              aria-label={zh ? "拓扑连线指标" : "Topology edge metric"}
+            >
+              {(
+                [
+                  { id: "rtt", zh: "RTT P95", en: "RTT P95" },
+                  { id: "rate", zh: "业务速率", en: "Business Rate" },
+                  { id: "loss", zh: "无应答率", en: "No Reply Rate" },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={`netobs-seg-btn ${mapMetric === option.id ? "active" : ""}`}
+                  aria-pressed={mapMetric === option.id}
+                  onClick={() => setMapMetric(option.id)}
+                >
+                  {zh ? option.zh : option.en}
+                </button>
+              ))}
               <button
                 type="button"
                 className="netobs-btn"
@@ -686,7 +710,7 @@ export function NetworkObservabilityPage({
             <p className="netobs-empty-state">
               {zh ? "正在加载拓扑快照…" : "Loading topology snapshot…"}
             </p>
-          ) : overview ? (
+          ) : overview && isGlobalTopology ? (
             <LiveTopology
               zh={zh}
               clusters={clusters}
@@ -699,6 +723,19 @@ export function NetworkObservabilityPage({
               selectedPathId={state.selectedPathId}
               onScope={syncScope}
               onSelect={(pathId) => void controller.selectPath(pathId)}
+            />
+          ) : overview ? (
+            <Topology
+              zh={zh}
+              clusters={clusters}
+              nodes={nodes}
+              paths={topologyPaths}
+              scope={state.scope}
+              metric={mapMetric}
+              overlays={state.overlays}
+              selectedPathId={state.selectedPathId}
+              onScope={syncScope}
+              onPath={(pathId) => void controller.selectPath(pathId)}
             />
           ) : (
             <p className="netobs-empty-state">

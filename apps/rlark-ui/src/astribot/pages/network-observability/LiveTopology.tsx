@@ -246,6 +246,16 @@ export function LiveTopology({
                     data-motion="on"
                   />
                 ) : null}
+                {(edge.ports ?? []).map((port, index) => (
+                  <circle
+                    key={`${edge.pathId}-port-${index}`}
+                    className="live-topo-port"
+                    data-port="ssh"
+                    cx={port.x}
+                    cy={port.y}
+                    r={3.5}
+                  />
+                ))}
               </g>
             );
           })}

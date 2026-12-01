@@ -3,22 +3,27 @@
 export const LIVE_NODE_FONT = 12;
 export const LIVE_CLUSTER_FONT = 15;
 export const LIVE_MIN_FONT = 11;
+/** Fits a 1440px desktop after the admin sidebar and page padding. */
+export const DESKTOP_SCENE_WIDTH = 1080;
+export const MAX_CLUSTER_COLUMNS = 3;
 
-const NODE_W = 148;
-const NODE_H = 52;
-const NODE_GAP_X = 16;
-const NODE_GAP_Y = 14;
+const NODE_W = 140;
+const NODE_H = 48;
+const NODE_GAP_X = 12;
+const NODE_GAP_Y = 12;
 const CLUSTER_PAD_X = 18;
-const CLUSTER_PAD_TOP = 52;
-const CLUSTER_PAD_BOTTOM = 18;
-const MAX_NODE_COLS = 6;
-const CLUSTER_GAP = 28;
-const MARGIN = 24;
-const ROW_LIMIT = 1680;
+const CLUSTER_PAD_TOP = 40;
+const CLUSTER_PAD_BOTTOM = 14;
+const MAX_NODE_COLS = 10;
+const CLUSTER_GAP = 20;
+const MARGIN = 16;
 const RELAY_W = 168;
 const RELAY_H = 56;
 const RELAY_Y = 16;
 const LABEL_INSET = 28;
+const SSH_LANE_NEAR = 16;
+const SSH_LANE_FAR = 34;
+const SSH_CLEARANCE = SSH_LANE_FAR + 14;
 
 export const NODE_LABEL_WIDTH = NODE_W - LABEL_INSET;
 
@@ -79,6 +84,8 @@ export interface PlacedEdge {
   sourceUid: string;
   destinationUid: string;
   motion: boolean;
+  /** SSH attachment points on the relay border. Forward and reverse use different ports. */
+  ports?: Array<{ x: number; y: number }>;
 }
 
 export interface LiveScene {
@@ -224,17 +231,18 @@ export function layoutLiveTopology(
     );
   }
 
-  const top = needsRelay ? RELAY_Y + RELAY_H + 20 : MARGIN;
+  const top = needsRelay ? RELAY_Y + RELAY_H + SSH_CLEARANCE : MARGIN;
   let cursorX = MARGIN;
   let cursorY = top;
   let rowHeight = 0;
   let maxRight = MARGIN;
   const placed: PlacedCluster[] = [];
+  const clusterMaxWidth = DESKTOP_SCENE_WIDTH - MARGIN * 2;
 
   for (const id of order) {
     const list = members.get(id) ?? [];
-    const size = clusterSize(list.length);
-    if (cursorX > MARGIN && cursorX + size.width > ROW_LIMIT) {
+    const size = clusterSize(list.length, clusterMaxWidth);
+    if (cursorX > MARGIN && cursorX + size.width > DESKTOP_SCENE_WIDTH - MARGIN) {
       cursorX = MARGIN;
       cursorY += rowHeight + CLUSTER_GAP;
       rowHeight = 0;
@@ -261,14 +269,14 @@ export function layoutLiveTopology(
         name: node.name || node.uid,
         label: fitLabel(
           node.name || node.uid,
-          NODE_LABEL_WIDTH,
+          size.nodeW - LABEL_INSET,
           LIVE_NODE_FONT,
         ),
         clusterId: id,
-        x: cluster.x + CLUSTER_PAD_X + col * (NODE_W + NODE_GAP_X),
-        y: cluster.y + CLUSTER_PAD_TOP + row * (NODE_H + NODE_GAP_Y),
-        width: NODE_W,
-        height: NODE_H,
+        x: cluster.x + CLUSTER_PAD_X + col * (size.nodeW + size.gapX),
+        y: cluster.y + CLUSTER_PAD_TOP + row * (size.nodeH + size.gapY),
+        width: size.nodeW,
+        height: size.nodeH,
       });
     });
     placed.push(cluster);
@@ -300,6 +308,24 @@ export function layoutLiveTopology(
     for (const node of cluster.nodes) placedNodes.set(node.uid, node);
   }
 
+  const sshPaths = input.paths.filter((path) => {
+    const source = placedNodes.get(path.sourceUid);
+    const destination = placedNodes.get(path.destinationUid);
+    return (
+      source &&
+      destination &&
+      linkKind(source.clusterId, destination.clusterId) === "ssh"
+    );
+  });
+  const pairOrder: string[] = [];
+  const pairIndex = new Map<string, number>();
+  for (const path of sshPaths) {
+    const key = [path.sourceUid, path.destinationUid].sort().join("\0");
+    if (pairIndex.has(key)) continue;
+    pairIndex.set(key, pairOrder.length);
+    pairOrder.push(key);
+  }
+
   const edges: PlacedEdge[] = [];
   for (const path of input.paths) {
     const source = placedNodes.get(path.sourceUid);
@@ -307,17 +333,26 @@ export function layoutLiveTopology(
     if (!source || !destination) continue;
     const kind = linkKind(source.clusterId, destination.clusterId);
     const sign = path.sourceUid <= path.destinationUid ? 1 : -1;
-    const d =
+    const pairKey = [path.sourceUid, path.destinationUid].sort().join("\0");
+    const routed =
       kind === "ssh" && relay
-        ? sshPath(source, destination, relay, sign)
-        : tcpPath(source, destination, sign);
+        ? sshPath(
+            source,
+            destination,
+            relay,
+            sign,
+            pairIndex.get(pairKey) ?? 0,
+            pairOrder.length,
+          )
+        : { d: tcpPath(source, destination, sign), ports: undefined };
     edges.push({
       pathId: path.pathId,
       kind,
-      d,
+      d: routed.d,
       sourceUid: path.sourceUid,
       destinationUid: path.destinationUid,
       motion: businessMotion(path.business, options.showBusiness),
+      ports: routed.ports,
     });
   }
 
@@ -436,66 +471,119 @@ export function inventoryFromRegistry(
 }
 
 export function layoutRegistry(inventory: ManagementInventory): RegistryScene {
-  const hub = { x: MARGIN, y: MARGIN, width: RELAY_W, height: 52 };
-  const top = hub.y + hub.height + 36;
-  let cursorX = MARGIN;
-  let cursorY = top;
-  let rowHeight = 0;
-  let maxRight = MARGIN;
-  const groups: RegistryScene["groups"] = [];
-
-  for (const group of inventory.groups) {
-    const size = clusterSize(group.nodes.length);
-    if (cursorX > MARGIN && cursorX + size.width > ROW_LIMIT) {
-      cursorX = MARGIN;
-      cursorY += rowHeight + CLUSTER_GAP;
-      rowHeight = 0;
-    }
-    const placed: RegistryScene["groups"][number] = {
-      id: group.id,
-      name: group.name,
-      label: fitLabel(
-        group.name || group.id,
-        size.width - LABEL_INSET,
-        LIVE_CLUSTER_FONT,
-      ),
-      registered: group.registered,
-      x: cursorX,
-      y: cursorY,
-      width: size.width,
-      height: size.height,
-      nodes: [],
-      agents: [],
-    };
-    group.nodes.forEach((node, index) => {
-      const col = index % size.cols;
-      const row = Math.floor(index / size.cols);
-      placed.nodes.push({
-        uid: node.name,
-        name: node.name,
-        label: fitLabel(node.name, NODE_LABEL_WIDTH, LIVE_NODE_FONT),
-        clusterId: group.id,
-        x: placed.x + CLUSTER_PAD_X + col * (NODE_W + NODE_GAP_X),
-        y: placed.y + CLUSTER_PAD_TOP + row * (NODE_H + NODE_GAP_Y),
-        width: NODE_W,
-        height: NODE_H,
-      });
-      placed.agents.push(node.agent);
-    });
-    groups.push(placed);
-    rowHeight = Math.max(rowHeight, size.height);
-    cursorX += size.width + CLUSTER_GAP;
-    maxRight = Math.max(maxRight, cursorX - CLUSTER_GAP);
-  }
-
-  const width = Math.max(maxRight + MARGIN, hub.width + MARGIN * 2, 320);
-  const height = Math.max(cursorY + rowHeight + MARGIN, 180);
-  hub.x = Math.round((width - hub.width) / 2);
-  const hubBottom = { x: hub.x + hub.width / 2, y: hub.y + hub.height };
-  const wires = groups.map((group) => ({
-    groupId: group.id,
-    d: `M ${Math.round(hubBottom.x)} ${Math.round(hubBottom.y)} L ${Math.round(group.x + group.width / 2)} ${Math.round(group.y)}`,
+  const clusterMaxWidth = DESKTOP_SCENE_WIDTH - MARGIN * 2;
+  const sized = inventory.groups.map((group) => ({
+    group,
+    size: clusterSize(group.nodes.length, clusterMaxWidth),
   }));
+  const rows: Array<typeof sized> = [];
+  let row: typeof sized = [];
+  let rowWidth = 0;
+  for (const item of sized) {
+    const next =
+      row.length === 0 ? item.size.width : rowWidth + CLUSTER_GAP + item.size.width;
+    if (
+      row.length > 0 &&
+      (row.length >= MAX_CLUSTER_COLUMNS ||
+        next + MARGIN * 2 > DESKTOP_SCENE_WIDTH)
+    ) {
+      rows.push(row);
+      row = [item];
+      rowWidth = item.size.width;
+      continue;
+    }
+    row.push(item);
+    rowWidth = next;
+  }
+  if (row.length > 0) rows.push(row);
+
+  const rowWidths = rows.map(
+    (items) =>
+      items.reduce((sum, item) => sum + item.size.width, 0) +
+      CLUSTER_GAP * Math.max(0, items.length - 1),
+  );
+  const packedWidth = rowWidths.reduce(
+    (max, value) => Math.max(max, value + MARGIN * 2),
+    0,
+  );
+  const width = Math.max(packedWidth, RELAY_W + MARGIN * 2, 320);
+  const hub = {
+    x: Math.round((width - RELAY_W) / 2),
+    y: MARGIN,
+    width: RELAY_W,
+    height: 48,
+  };
+  let cursorY = hub.y + hub.height + 40;
+  const groups: RegistryScene["groups"] = [];
+  const rowIndex = new Map<string, number>();
+
+  rows.forEach((items, index) => {
+    let cursorX = Math.round((width - rowWidths[index]) / 2);
+    let rowHeight = 0;
+    for (const item of items) {
+      const placed: RegistryScene["groups"][number] = {
+        id: item.group.id,
+        name: item.group.name,
+        label: fitLabel(
+          item.group.name || item.group.id,
+          item.size.width - LABEL_INSET,
+          LIVE_CLUSTER_FONT,
+        ),
+        registered: item.group.registered,
+        x: cursorX,
+        y: cursorY,
+        width: item.size.width,
+        height: item.size.height,
+        nodes: [],
+        agents: [],
+      };
+      item.group.nodes.forEach((node, nodeIndex) => {
+        const col = nodeIndex % item.size.cols;
+        const nodeRow = Math.floor(nodeIndex / item.size.cols);
+        placed.nodes.push({
+          uid: node.name,
+          name: node.name,
+          label: fitLabel(
+            node.name,
+            item.size.nodeW - LABEL_INSET,
+            LIVE_NODE_FONT,
+          ),
+          clusterId: item.group.id,
+          x: placed.x + CLUSTER_PAD_X + col * (item.size.nodeW + item.size.gapX),
+          y:
+            placed.y +
+            CLUSTER_PAD_TOP +
+            nodeRow * (item.size.nodeH + item.size.gapY),
+          width: item.size.nodeW,
+          height: item.size.nodeH,
+        });
+        placed.agents.push(node.agent);
+      });
+      groups.push(placed);
+      rowIndex.set(placed.id, index);
+      rowHeight = Math.max(rowHeight, item.size.height);
+      cursorX += item.size.width + CLUSTER_GAP;
+    }
+    cursorY += rowHeight + CLUSTER_GAP;
+  });
+
+  const height = Math.max(cursorY - CLUSTER_GAP + MARGIN, 180);
+  const leftChannel = 12;
+  const rightChannel = width - 12;
+  let lowerOrdinal = 0;
+  const wires = groups.map((group) => {
+    const index = rowIndex.get(group.id) ?? 0;
+    const channel =
+      index === 0
+        ? leftChannel
+        : lowerOrdinal++ % 2 === 0
+          ? leftChannel
+          : rightChannel;
+    return {
+      groupId: group.id,
+      d: managementWire(hub, group, index, channel),
+    };
+  });
 
   return {
     width,
@@ -534,26 +622,71 @@ function nonzero(value: number | null | undefined): boolean {
   return typeof value === "number" && Number.isFinite(value) && value !== 0;
 }
 
-function clusterSize(count: number): {
+function nodeMetrics(count: number): {
+  nodeW: number;
+  nodeH: number;
+  gapX: number;
+  gapY: number;
+  preferCols: number;
+} {
+  if (count >= 80) {
+    return { nodeW: 92, nodeH: 30, gapX: 8, gapY: 6, preferCols: 10 };
+  }
+  if (count >= 16) {
+    return { nodeW: 104, nodeH: 32, gapX: 8, gapY: 8, preferCols: 9 };
+  }
+  return {
+    nodeW: NODE_W,
+    nodeH: NODE_H,
+    gapX: NODE_GAP_X,
+    gapY: NODE_GAP_Y,
+    preferCols: 4,
+  };
+}
+
+function clusterSize(count: number, maxWidth: number): {
   cols: number;
   rows: number;
   width: number;
   height: number;
+  nodeW: number;
+  nodeH: number;
+  gapX: number;
+  gapY: number;
 } {
   if (count <= 0) {
-    return { cols: 1, rows: 0, width: 220, height: 84 };
+    return {
+      cols: 1,
+      rows: 0,
+      width: 200,
+      height: 72,
+      nodeW: NODE_W,
+      nodeH: NODE_H,
+      gapX: NODE_GAP_X,
+      gapY: NODE_GAP_Y,
+    };
   }
-  const cols = Math.min(MAX_NODE_COLS, count);
+  const metrics = nodeMetrics(count);
+  let nodeW = metrics.nodeW;
+  let cols = Math.min(metrics.preferCols, MAX_NODE_COLS, count);
+  const widthFor = (columns: number, card: number) =>
+    CLUSTER_PAD_X * 2 + columns * card + (columns - 1) * metrics.gapX;
+  while (cols > 1 && widthFor(cols, nodeW) > maxWidth) cols -= 1;
+  while (widthFor(cols, nodeW) > maxWidth && nodeW > 72) nodeW -= 4;
   const rows = Math.ceil(count / cols);
   return {
     cols,
     rows,
-    width: CLUSTER_PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X,
+    width: widthFor(cols, nodeW),
     height:
       CLUSTER_PAD_TOP +
       CLUSTER_PAD_BOTTOM +
-      rows * NODE_H +
-      (rows - 1) * NODE_GAP_Y,
+      rows * metrics.nodeH +
+      Math.max(0, rows - 1) * metrics.gapY,
+    nodeW,
+    nodeH: metrics.nodeH,
+    gapX: metrics.gapX,
+    gapY: metrics.gapY,
   };
 }
 
@@ -581,15 +714,35 @@ function anchor(from: Rect, toward: Rect): Point {
   };
 }
 
+function edgePort(from: Rect, toward: Rect, sign: number): Point {
+  const point = anchor(from, toward);
+  const shift = sign * 12;
+  const cx = from.x + from.width / 2;
+  const cy = from.y + from.height / 2;
+  const tx = toward.x + toward.width / 2;
+  const ty = toward.y + toward.height / 2;
+  if (Math.abs(tx - cx) >= Math.abs(ty - cy)) {
+    return {
+      x: point.x,
+      y: clamp(point.y + shift, from.y + 8, from.y + from.height - 8),
+    };
+  }
+  return {
+    x: clamp(point.x + shift, from.x + 8, from.x + from.width - 8),
+    y: point.y,
+  };
+}
+
 function tcpPath(source: Rect, destination: Rect, sign: number): string {
   if (sameRect(source, destination)) return loopPath(source);
-  const start = anchor(source, destination);
-  const end = anchor(destination, source);
+  const start = edgePort(source, destination, sign);
+  const end = edgePort(destination, source, sign);
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   const length = Math.hypot(dx, dy) || 1;
-  const ox = Math.round((-dy / length) * 16 * sign);
-  const oy = Math.round((dx / length) * 16 * sign);
+  const track = 36;
+  const ox = Math.round((-dy / length) * track * sign);
+  const oy = Math.round((dx / length) * track * sign);
   const mx = Math.round((start.x + end.x) / 2) + ox;
   const my = Math.round((start.y + end.y) / 2) + oy;
   return `M ${start.x} ${start.y} Q ${mx} ${my} ${end.x} ${end.y}`;
@@ -600,12 +753,71 @@ function sshPath(
   destination: Rect,
   relay: Rect,
   sign: number,
+  slot: number,
+  slotCount: number,
+): { d: string; ports: Array<{ x: number; y: number }> } {
+  const laneY = Math.round(
+    relay.y + relay.height + (sign > 0 ? SSH_LANE_NEAR : SSH_LANE_FAR),
+  );
+  const inset = 18;
+  const usable = Math.max(relay.width - inset * 2, 8);
+  const t = slotCount <= 1 ? 0.5 : (slot + 0.5) / slotCount;
+  const center = relay.x + inset + usable * t;
+  const spread = 12;
+  const portInX = clamp(
+    Math.round(center - sign * spread),
+    relay.x + 8,
+    relay.x + relay.width - 8,
+  );
+  const portOutX = clamp(
+    Math.round(center + sign * spread),
+    relay.x + 8,
+    relay.x + relay.width - 8,
+  );
+  const portY = Math.round(relay.y + relay.height);
+  const start = edgePort(source, { x: portInX, y: laneY, width: 0, height: 0 }, sign);
+  const end = edgePort(
+    destination,
+    { x: portOutX, y: laneY, width: 0, height: 0 },
+    sign,
+  );
+  const ports = [
+    { x: portInX, y: portY },
+    { x: portOutX, y: portY },
+  ];
+  const d = [
+    `M ${start.x} ${start.y}`,
+    `L ${start.x} ${laneY}`,
+    `L ${portInX} ${laneY}`,
+    `L ${portInX} ${portY}`,
+    `L ${portOutX} ${portY}`,
+    `L ${portOutX} ${laneY}`,
+    `L ${end.x} ${laneY}`,
+    `L ${end.x} ${end.y}`,
+  ].join(" ");
+  return { d, ports };
+}
+
+function managementWire(
+  hub: Rect,
+  group: Rect,
+  rowIndex: number,
+  channelX: number,
 ): string {
-  const start = anchor(source, relay);
-  const end = anchor(destination, relay);
-  const rx = Math.round(relay.x + relay.width / 2);
-  const ry = Math.round(relay.y + relay.height / 2 + sign * 8);
-  return `M ${start.x} ${start.y} Q ${start.x} ${ry} ${rx} ${ry} Q ${end.x} ${ry} ${end.x} ${end.y}`;
+  const topX = Math.round(group.x + group.width / 2);
+  const topY = Math.round(group.y);
+  const portY = Math.round(hub.y + hub.height);
+  if (rowIndex === 0) {
+    const portX = clamp(topX, hub.x + 10, hub.x + hub.width - 10);
+    return `M ${portX} ${portY} L ${topX} ${topY}`;
+  }
+  const gapY = Math.round(group.y - CLUSTER_GAP / 2);
+  const portX = channelX < hub.x + hub.width / 2 ? hub.x : hub.x + hub.width;
+  return `M ${portX} ${portY} L ${Math.round(channelX)} ${portY} L ${Math.round(channelX)} ${gapY} L ${topX} ${gapY} L ${topX} ${topY}`;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.round(Math.min(max, Math.max(min, value)));
 }
 
 function loopPath(node: Rect): string {

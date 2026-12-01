@@ -7,6 +7,8 @@
 
 .network-observability-page .live-topo-scroll {
   overflow: auto;
+  max-width: 100%;
+  max-height: min(68vh, 640px);
   border: 1px solid var(--line);
   border-radius: 10px;
   background:
@@ -16,9 +18,15 @@
 
 .network-observability-page .live-topo-svg {
   display: block;
-  width: auto;
+  width: 100%;
   height: auto;
-  max-width: none;
+  max-width: 100%;
+}
+
+.network-observability-page .live-topo-port {
+  fill: var(--panel);
+  stroke: var(--blue);
+  stroke-width: 1.5;
 }
 
 .network-observability-page .live-topo-cluster {
