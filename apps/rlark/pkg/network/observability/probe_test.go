@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -50,4 +51,33 @@ func TestProbeEchoClosesIncompleteRequestAfterDeadline(t *testing.T) {
 	buffer := make([]byte, 1)
 	_, err = conn.Read(buffer)
 	require.Error(t, err, "incomplete probe payload must not be echoed")
+}
+
+func TestExchangeProbeClassifiesBusyAndRejectsInvalidEcho(t *testing.T) {
+	t.Run("busy", func(t *testing.T) {
+		client, server := net.Pipe()
+		defer client.Close()
+		defer server.Close()
+		go func() {
+			var request [probeSize]byte
+			if _, err := io.ReadFull(server, request[:]); err == nil {
+				_, _ = server.Write(probeBusyFrame[:])
+			}
+		}()
+		require.ErrorIs(t, ExchangeProbe(client), ErrProbeBusy)
+	})
+
+	t.Run("invalid echo", func(t *testing.T) {
+		client, server := net.Pipe()
+		defer client.Close()
+		defer server.Close()
+		go func() {
+			var response [probeSize]byte
+			if _, err := io.ReadFull(server, response[:]); err == nil {
+				response[len(response)-1] ^= 0xff
+				_, _ = server.Write(response[:])
+			}
+		}()
+		require.ErrorContains(t, ExchangeProbe(client), "unexpected network probe response")
+	})
 }

@@ -53,7 +53,7 @@ func TestNetworkTelemetryRetriesOriginalBatchAfterMTLSDisconnect(t *testing.T) {
 		err                       error
 	}
 	var requests atomic.Int32
-	attempts := make(chan requestAttempt, 2)
+	attempts := make(chan requestAttempt, 3)
 	endpoint := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempt := requestAttempt{
 			method: r.Method, path: r.URL.Path, contentType: r.Header.Get("Content-Type"),
@@ -61,7 +61,7 @@ func TestNetworkTelemetryRetriesOriginalBatchAfterMTLSDisconnect(t *testing.T) {
 				identity.Cert.Equal(r.TLS.VerifiedChains[0][0]),
 		}
 		attempt.body, attempt.err = io.ReadAll(r.Body)
-		if requests.Add(1) == 1 {
+		if requests.Add(1) == 2 {
 			// Drop the connection after receiving the body, before acknowledging it.
 			conn, _, err := http.NewResponseController(w).Hijack()
 			if err == nil {
@@ -110,8 +110,9 @@ func TestNetworkTelemetryRetriesOriginalBatchAfterMTLSDisconnect(t *testing.T) {
 	config.ClientConfig.ServerNamespace = "agents-a"
 	config.RLarkServerSSHAddress = "relay.example:22"
 
-	collector, send, err := config.buildNetworkTelemetry()
+	telemetry, err := config.buildNetworkTelemetry()
 	require.NoError(t, err)
+	collector, send := telemetry.collector, telemetry.send
 	direct := collector.Observer(observability.Route{Namespace: "agents-a", Node: directTarget.Name, Transport: observability.DirectTCP, ID: "direct"})
 	relay := collector.Observer(observability.Route{Namespace: "agents-b", Node: relayTarget.Name, Transport: observability.SSHRelay, ID: observability.SSHRouteID(config.RLarkServerSSHAddress)})
 	require.NotNil(t, direct)
@@ -124,11 +125,12 @@ func TestNetworkTelemetryRetriesOriginalBatchAfterMTLSDisconnect(t *testing.T) {
 	defer cancel()
 	deliveryErrors := make(chan error, 1)
 	delivered := make(chan struct{})
+	var successfulSends atomic.Int32
 	go func() {
 		defer close(delivered)
 		collector.Run(ctx, func(ctx context.Context, batch observability.Batch) (time.Duration, error) {
 			retryAfter, err := send(ctx, batch)
-			if err == nil {
+			if err == nil && successfulSends.Add(1) == 2 {
 				cancel()
 			}
 			return retryAfter, err
@@ -141,7 +143,7 @@ func TestNetworkTelemetryRetriesOriginalBatchAfterMTLSDisconnect(t *testing.T) {
 	}()
 	<-delivered
 	require.ErrorIs(t, ctx.Err(), context.Canceled, "the original batch must succeed before the deadline")
-	require.EqualValues(t, 2, requests.Load())
+	require.EqualValues(t, 3, requests.Load())
 	select {
 	case err := <-deliveryErrors:
 		require.ErrorIs(t, err, io.EOF, "the first upload was disconnected without a response")
@@ -149,23 +151,33 @@ func TestNetworkTelemetryRetriesOriginalBatchAfterMTLSDisconnect(t *testing.T) {
 		t.Fatal("the collector did not report the disconnect")
 	}
 
-	first, second := <-attempts, <-attempts
-	for _, attempt := range []requestAttempt{first, second} {
+	announcement, failedBusiness, retriedBusiness := <-attempts, <-attempts, <-attempts
+	for _, attempt := range []requestAttempt{announcement, failedBusiness, retriedBusiness} {
 		require.NoError(t, attempt.err)
 		require.True(t, attempt.verifiedIdentity, "expected the dedicated telemetry client certificate")
 		require.Equal(t, http.MethodPost, attempt.method)
 		require.Equal(t, "/api/network-telemetry/v1alpha1/batches", attempt.path)
 		require.Equal(t, "application/json", attempt.contentType)
 	}
-	require.Equal(t, first.body, second.body, "retry must preserve the entire serialized batch")
-	var batch observability.Batch
-	require.NoError(t, json.Unmarshal(first.body, &batch))
+	require.Equal(t, failedBusiness.body, retriedBusiness.body, "retry must preserve every serialized byte")
+	var announcementBatch, batch observability.Batch
+	require.NoError(t, json.Unmarshal(announcement.body, &announcementBatch))
+	require.NoError(t, announcementBatch.Validate(time.Now()))
+	require.Equal(t, source, announcementBatch.Source)
+	require.Len(t, announcementBatch.Windows, 2)
+	for _, window := range announcementBatch.Windows {
+		require.EqualValues(t, 1, window.Sequence)
+		require.True(t, window.BusinessConfigured)
+		require.Nil(t, window.Business, "the first batch declares configured paths without claiming traffic")
+	}
+	require.NoError(t, json.Unmarshal(failedBusiness.body, &batch))
 	require.NoError(t, batch.Validate(time.Now()))
 	require.Equal(t, source, batch.Source)
 	require.Len(t, batch.Windows, 2)
 	observed := make(map[observability.NodeRef]observability.BusinessWindow)
 	for _, window := range batch.Windows {
-		require.EqualValues(t, 1, window.Sequence)
+		require.EqualValues(t, 2, window.Sequence)
+		require.True(t, window.BusinessConfigured)
 		require.NotNil(t, window.Business)
 		observed[window.Destination] = *window.Business
 	}
