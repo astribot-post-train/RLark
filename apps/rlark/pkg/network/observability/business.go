@@ -72,9 +72,8 @@ func (c *BusinessCollector) Observer(route Route) func(bool, int) {
 	}
 }
 
-// RunProbe schedules an explicitly configured path. Only deadlines and valid
-// replies contribute to settled counts.
-func (c *BusinessCollector) RunProbe(ctx context.Context, route Route, probe func(context.Context) (time.Duration, ProbeOutcome)) {
+// RunProbe schedules an explicitly configured path.
+func (c *BusinessCollector) RunProbe(ctx context.Context, route Route, probe func(context.Context) ProbeResult) {
 	path := c.paths[route]
 	timer := time.NewTimer(2*time.Second + rand.N(2*time.Second))
 	defer timer.Stop()
@@ -84,13 +83,14 @@ func (c *BusinessCollector) RunProbe(ctx context.Context, route Route, probe fun
 			return
 		case <-timer.C:
 			start := time.Now()
-			rtt, outcome := probe(ctx)
+			result := probe(ctx)
 			if ctx.Err() == nil {
 				c.mu.Lock()
-				path.probe.Outcomes = append(path.probe.Outcomes, outcome)
-				switch outcome {
+				path.probe.Outcomes = append(path.probe.Outcomes, result.Outcome)
+				switch result.Outcome {
 				case ProbeSucceeded:
-					path.probe.RTTMicroseconds = append(path.probe.RTTMicroseconds, rtt.Microseconds())
+					path.probe.RTTMicroseconds = append(path.probe.RTTMicroseconds, result.RTT.Microseconds())
+					path.probe.ConnectMicroseconds = append(path.probe.ConnectMicroseconds, result.Connect.Microseconds())
 				case ProbeTimedOut:
 					path.probe.TimeoutCount++
 				}

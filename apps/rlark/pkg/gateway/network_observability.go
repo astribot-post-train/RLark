@@ -179,7 +179,7 @@ func summarizeNetworkCoverage(paths []networkPathSummary, inventory networkInven
 				if coverage.ProbeUpdatedAt == nil || updated.After(*coverage.ProbeUpdatedAt) {
 					coverage.ProbeUpdatedAt = &updated
 				}
-				if path.Health.ProbeState == "degraded" || path.Health.ProbeState == "timeout" {
+				if path.Health.ProbeState == "degraded" || path.Health.ProbeState == "timeout" || path.Health.ProbeState == "unreachable" {
 					coverage.Anomalies++
 				}
 			}
@@ -239,7 +239,7 @@ type networkPathQuery struct {
 	Limit       int
 }
 
-var networkProbeStates = []string{"timeout", "degraded", "unknown", "unsupported", "queued", "insufficient_samples", "unconfigured", "healthy"}
+var networkProbeStates = []string{"unreachable", "timeout", "degraded", "unknown", "unsupported", "queued", "insufficient_samples", "unconfigured", "healthy"}
 
 func parseNetworkPathQuery(c *gin.Context) (networkPathQuery, error) {
 	q := networkPathQuery{
@@ -257,7 +257,7 @@ func parseNetworkPathQuery(c *gin.Context) (networkPathQuery, error) {
 		(q.State != "" && !slices.Contains(networkProbeStates, q.State)) ||
 		len(q.Source) > 64 || len(q.Destination) > 64 ||
 		(q.Order != "asc" && q.Order != "desc") ||
-		!slices.Contains([]string{"state", "upBps", "timeoutRate", "rttP95Ms", "updatedAt"}, q.Sort) {
+		!slices.Contains([]string{"state", "upBps", "timeoutRate", "noReplyRate", "rttP95Ms", "updatedAt"}, q.Sort) {
 		return q, fmt.Errorf("invalid network path filters")
 	}
 	return q, nil
@@ -349,6 +349,10 @@ func sortNetworkPaths(paths []networkPathSummary, key string, desc bool) {
 		case "timeoutRate":
 			if path.Probe != nil && path.Probe.Settled > 0 {
 				return float64(path.Probe.Timeout) / float64(path.Probe.Settled), true
+			}
+		case "noReplyRate":
+			if path.Probe != nil && path.Probe.Settled > 0 {
+				return float64(path.Probe.Timeout+path.Probe.Disconnected) / float64(path.Probe.Settled), true
 			}
 		case "rttP95Ms":
 			if path.Probe != nil && path.Probe.P95 != nil {

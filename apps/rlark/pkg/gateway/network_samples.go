@@ -56,11 +56,14 @@ type networkBusinessSample struct {
 
 type networkProbeSample struct {
 	networkSampleWindow
-	Settled int      `json:"settledCount"`
-	Timeout int      `json:"timeoutCount"`
-	Success int      `json:"successCount"`
-	P50     *float64 `json:"rttP50Ms"`
-	P95     *float64 `json:"rttP95Ms"`
+	Settled      int      `json:"settledCount"`
+	Timeout      int      `json:"timeoutCount"`
+	Disconnected int      `json:"disconnectCount"`
+	Success      int      `json:"successCount"`
+	P50          *float64 `json:"rttP50Ms"`
+	P95          *float64 `json:"rttP95Ms"`
+	ConnectP50   *float64 `json:"connectP50Ms"`
+	ConnectP95   *float64 `json:"connectP95Ms"`
 }
 
 type networkPathSummary struct {
@@ -127,8 +130,8 @@ func networkBusiness(row db.NetworkWindow, now time.Time) *networkBusinessSample
 }
 
 func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration) (*networkProbeSample, string, *string) {
-	var timeouts int
-	var rtts []int64
+	var timeouts, successes, disconnects int
+	var rtts, connectTimes []int64
 	var last db.NetworkWindow
 	var outcomes []observability.ProbeOutcome
 	cutoff := now.Add(-history)
@@ -139,9 +142,19 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 		}
 		last = row
 		timeouts += p.TimeoutCount
-		rtts = append(rtts, p.RTTMicroseconds...)
+		successes += len(p.RTTMicroseconds)
+		// Legacy windows timed setup and exchange together.
+		if len(p.ConnectMicroseconds) != 0 {
+			rtts = append(rtts, p.RTTMicroseconds...)
+			connectTimes = append(connectTimes, p.ConnectMicroseconds...)
+		}
 		if len(p.Outcomes) > 0 {
 			outcomes = append(outcomes, p.Outcomes...)
+			for _, outcome := range p.Outcomes {
+				if outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected {
+					disconnects++
+				}
+			}
 		} else {
 			for range p.TimeoutCount {
 				outcomes = append(outcomes, observability.ProbeTimedOut)
@@ -151,28 +164,25 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 			}
 		}
 	}
-	success := len(rtts)
-	settled := timeouts + success
+	settled := timeouts + disconnects + successes
 	if len(outcomes) == 0 {
 		return nil, "queued", nil
 	}
 	sourceState := networkWindowFreshness(now, last.WindowEnd)
 	result := &networkProbeSample{
 		networkSampleWindow: networkSampleWindow{cutoff, now, last.ReceivedAt, sourceState},
-		Settled:             settled, Timeout: timeouts, Success: success,
+		Settled:             settled, Timeout: timeouts, Disconnected: disconnects, Success: successes,
 	}
-	if success >= 5 {
-		slices.Sort(rtts)
-		p50 := float64(rtts[int(math.Ceil(float64(success)*.5))-1]) / 1000
-		p95 := float64(rtts[int(math.Ceil(float64(success)*.95))-1]) / 1000
-		result.P50, result.P95 = &p50, &p95
-	}
+	result.P50, result.P95 = networkProbePercentiles(rtts)
+	result.ConnectP50, result.ConnectP95 = networkProbePercentiles(connectTimes)
 	if sourceState == "stale" {
 		return result, "unknown", nil
 	}
 	latest := outcomes[len(outcomes)-1]
 	reason := string(latest)
 	switch latest {
+	case observability.ProbeDialFailed, observability.ProbeDisconnected:
+		return result, "unreachable", &reason
 	case observability.ProbeRouteMismatch:
 		sample := &networkProbeSample{networkSampleWindow: result.networkSampleWindow}
 		sample.State = "unsupported"
@@ -189,15 +199,27 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 	if settled < 5 {
 		return result, "insufficient_samples", nil
 	}
-	recentFailure := slices.Contains(outcomes[max(0, len(outcomes)-2):], observability.ProbeTimedOut)
-	if (recentFailure && float64(timeouts)/float64(settled) >= .2) || (result.P95 != nil && *result.P95 >= 150) {
+	recentFailure := slices.ContainsFunc(outcomes[max(0, len(outcomes)-2):], func(outcome observability.ProbeOutcome) bool {
+		return outcome == observability.ProbeTimedOut || outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected
+	})
+	if (recentFailure && float64(timeouts+disconnects)/float64(settled) >= .2) || (result.P95 != nil && *result.P95 >= 150) {
 		degraded := "high_rtt"
-		if recentFailure && float64(timeouts)/float64(settled) >= .2 {
-			degraded = "timeout_rate"
+		if recentFailure && float64(timeouts+disconnects)/float64(settled) >= .2 {
+			degraded = "no_reply_rate"
 		}
 		return result, "degraded", &degraded
 	}
 	return result, "healthy", nil
+}
+
+func networkProbePercentiles(samples []int64) (*float64, *float64) {
+	if len(samples) < 5 {
+		return nil, nil
+	}
+	slices.Sort(samples)
+	p50 := float64(samples[int(math.Ceil(float64(len(samples))*.5))-1]) / 1000
+	p95 := float64(samples[int(math.Ceil(float64(len(samples))*.95))-1]) / 1000
+	return &p50, &p95
 }
 
 func networkSummaries(rows []db.NetworkWindow, inventory networkInventory, now time.Time) []networkPathSummary {

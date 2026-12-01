@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -23,9 +22,27 @@ const (
 	ProbeRouteMismatch ProbeOutcome = "route_mismatch"
 	ProbeBusy          ProbeOutcome = "target_busy"
 	ProbeFailed        ProbeOutcome = "exchange_failed"
+	ProbeDialFailed    ProbeOutcome = "dial_failed"
+	ProbeDisconnected  ProbeOutcome = "disconnected"
 )
 
-var ErrProbeBusy = errors.New("network probe target is busy")
+type ProbeResult struct {
+	Outcome ProbeOutcome
+	Connect time.Duration
+	RTT     time.Duration
+}
+
+const (
+	ProbeReadyQuery         = "rlark-probe-ready"
+	ProbeTargetReady   byte = 1
+	ProbeTargetFailed  byte = 0
+	ProbeTargetTimeout byte = 2
+)
+
+var (
+	ErrProbeBusy         = errors.New("network probe target is busy")
+	ErrInvalidProbeReply = errors.New("unexpected network probe response")
+)
 
 var probePrefix = [...]byte{'R', 'L', 'A', 'R', 'K', 1}
 
@@ -50,7 +67,7 @@ func ExchangeProbe(conn net.Conn) error {
 		return ErrProbeBusy
 	}
 	if sent != received {
-		return fmt.Errorf("unexpected network probe response")
+		return ErrInvalidProbeReply
 	}
 	return nil
 }

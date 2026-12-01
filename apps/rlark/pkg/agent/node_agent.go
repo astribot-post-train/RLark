@@ -202,7 +202,7 @@ func (n *nodeAgent) Build(ctx context.Context) error {
 				nodeserver.ObserveBusiness(telemetry.collector.Observer)
 				for route, target := range telemetry.probes {
 					eg.Go(func() error {
-						telemetry.collector.RunProbe(nodeCtx, route, func(probeCtx context.Context) (time.Duration, observability.ProbeOutcome) {
+						telemetry.collector.RunProbe(nodeCtx, route, func(probeCtx context.Context) observability.ProbeResult {
 							return networkAdapter.ProbeNetwork(probeCtx, target.Domain, target.Pod, route)
 						})
 						return nil

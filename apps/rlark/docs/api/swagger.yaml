@@ -102,7 +102,7 @@ paths:
           schema: {type: string, format: uuid}
         - name: sort
           in: query
-          schema: {type: string, enum: [state, upBps, timeoutRate, rttP95Ms, updatedAt]}
+          schema: {type: string, enum: [state, upBps, timeoutRate, noReplyRate, rttP95Ms, updatedAt]}
         - name: order
           in: query
           schema: {type: string, enum: [asc, desc]}

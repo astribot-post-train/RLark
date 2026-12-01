@@ -230,3 +230,5 @@ kubectl -n <agent-namespace> get nodes.rlinf.io -o json \
 ## Network observability
 
 Open **Administration → Cluster management → Network observability**. Select a cluster, node, or path to inspect TCP forwarding, diagnostic round-trip time, and response misses. The overview displays separate coverage for business and probes. Paths are directional, so the reverse direction has its own samples. A missing sample is displayed separately from a zero-traffic window.
+
+Business coverage measures explicitly configured destinations. The probe reports application RTT separately from connection setup. Unreachable paths contribute to response misses and appear as anomalies alongside sustained timeouts and degraded paths.

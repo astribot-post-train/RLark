@@ -294,7 +294,9 @@ The sender consumes an acknowledgment listing any windows rejected because a des
 
 Set `agentNamespace` to the destination Cluster’s `spec.agentNamespace`. The Server checks that mapping before accepting a window; the Agent exposes a component counter for relays that match no configured route.
 
-Add `"probe": {"domain": "diagnostics", "pod": "network-echo"}` to a destination to start a TCP probe from the source Agent. Set `"probeOnly": true` on that destination to omit passive business measurements. Run `rlark-tools network-probe-echo` in that workload, with RLark networking enabled. Port 18080 and the echo protocol are fixed. Up to four explicitly configured paths run per Agent at approximately ten-second intervals. The reported RTT starts at the source Agent and includes the routed connection and target workload response.
+Add `"probe": {"domain": "diagnostics", "pod": "network-echo"}` to a destination to start a TCP probe from the source Agent. Set `"probeOnly": true` on that destination to omit passive business measurements. Run `rlark-tools network-probe-echo` in that workload, with RLark networking enabled. Port 18080 and the echo protocol are fixed. Up to four explicitly configured paths run per Agent at approximately ten-second intervals.
+
+Deploy the updated Server and destination network sidecars before enabling updated probe Agents. The destination sidecar acknowledges the connection to the echo workload before the Agent begins timing the application round trip. Connection setup is reported separately. Business coverage is limited to configured destinations. Other routes are outside the coverage count.
 
 ## rlark-network-sidecar
 

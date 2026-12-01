@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -289,52 +291,81 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 
 // ProbeNetwork starts at the source Agent and shares the business dial and
 // destination proxy. It verifies the fixed workload still belongs to the route.
-func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) (time.Duration, observability.ProbeOutcome) {
+func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) observability.ProbeResult {
 	domain, target, err := a.resolveNetworkTarget(domainID, pod)
 	if err != nil || target.Node != route.Node || target.GlobalNamespace != route.Namespace ||
 		net.ParseIP(target.IP) == nil || net.ParseIP(target.LocalIP) == nil {
-		return 0, observability.ProbeRouteMismatch
+		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
 	transport := observability.SSHRelay
 	if target.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
 		transport = observability.DirectTCP
 	}
 	if transport != route.Transport {
-		return 0, observability.ProbeRouteMismatch
+		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
 	dial, err := a.containerDial(ctx, domain, target, domainID)
 	if err != nil {
-		return 0, observability.ProbeRouteMismatch
+		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
+	return exchangeNetworkProbe(ctx, dial, target.IP)
+}
+
+func exchangeNetworkProbe(ctx context.Context, dial utils.Dial, ip string) observability.ProbeResult {
 	ctx, cancel := context.WithTimeout(ctx, observability.ProbeTimeout)
 	defer cancel()
 	start := time.Now()
-	failed := func(err error) (time.Duration, observability.ProbeOutcome) {
-		if errors.Is(err, observability.ErrProbeBusy) {
-			return 0, observability.ProbeBusy
-		}
-		var networkError net.Error
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) || (errors.As(err, &networkError) && networkError.Timeout()) {
-			return 0, observability.ProbeTimedOut
-		}
-		return 0, observability.ProbeFailed
-	}
 	conn, err := dial(ctx)
 	if err != nil {
-		return failed(err)
+		return probeError(ctx, err, observability.ProbeDialFailed)
 	}
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	targetURL := url.URL{Scheme: "tcp", Host: net.JoinHostPort(target.IP, observability.ProbePort)}
+	targetURL := url.URL{
+		Scheme: "tcp", Host: net.JoinHostPort(ip, observability.ProbePort),
+		RawQuery: observability.ProbeReadyQuery + "=1",
+	}
 	header := targetURL.String() + "\n"
-	if n, err := conn.Write([]byte(header)); err != nil || n != len(header) {
-		return failed(err)
+	if n, err := io.WriteString(conn, header); err != nil || n != len(header) {
+		return probeError(ctx, err, observability.ProbeDialFailed)
 	}
+	var ready [1]byte
+	if _, err := io.ReadFull(conn, ready[:]); err != nil {
+		return probeError(ctx, err, observability.ProbeDialFailed)
+	}
+	switch ready[0] {
+	case observability.ProbeTargetFailed:
+		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
+	case observability.ProbeTargetTimeout:
+		return observability.ProbeResult{Outcome: observability.ProbeTimedOut}
+	case observability.ProbeTargetReady:
+	default:
+		return observability.ProbeResult{Outcome: observability.ProbeFailed}
+	}
+	connected := time.Now()
 	if err := observability.ExchangeProbe(conn); err != nil {
-		return failed(err)
+		outcome := observability.ProbeFailed
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+			errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+			outcome = observability.ProbeDisconnected
+		}
+		return probeError(ctx, err, outcome)
 	}
-	return time.Since(start), observability.ProbeSucceeded
+	return observability.ProbeResult{
+		Outcome: observability.ProbeSucceeded, Connect: connected.Sub(start), RTT: time.Since(connected),
+	}
+}
+
+func probeError(ctx context.Context, err error, outcome observability.ProbeOutcome) observability.ProbeResult {
+	var networkError net.Error
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &networkError) && networkError.Timeout():
+		outcome = observability.ProbeTimedOut
+	case errors.Is(err, observability.ErrProbeBusy):
+		outcome = observability.ProbeBusy
+	}
+	return observability.ProbeResult{Outcome: outcome}
 }
 
 // GetContainerNetworkDomainHosts returns the domain hosts for the given container network credentials.

@@ -8,18 +8,18 @@
 | --- | --- |
 | `NodeRef` | `name` 为登记 Node CR 的 `metadata.name`，`uid` 为当前 Node CR 的实例 UID，`clusterId` 为 Cluster CR 的 `metadata.name`。节点成员关系以 `Cluster.spec.agentNamespace` 为准。 |
 | `Path` | `pathId` 为不透明稳定 ID，另含 `source`、`destination`、`transport`（`direct_tcp` 或 `ssh_relay`）、`probeConfigured`、`businessExpected`。同一方向可有多条路由，反向、实例重建或实际路由变化使用独立 `pathId`。 |
-| `PathHealth` | `sourceOnline`、`destinationOnline` 分别为 `true`、`false` 或 `null`（未知）。`probeState` 取 `unconfigured`、`queued`、`unsupported`、`insufficient_samples`、`healthy`、`degraded`、`timeout` 或 `unknown`，另有可空的有限枚举 `reason`。 |
+| `PathHealth` | `sourceOnline`、`destinationOnline` 分别为 `true`、`false` 或 `null`（未知）。`probeState` 取 `unconfigured`、`queued`、`unsupported`、`insufficient_samples`、`healthy`、`degraded`、`timeout`、`unreachable` 或 `unknown`，另有可空的有限枚举 `reason`。 |
 | `BusinessSample` | `windowStart`、`windowEnd`、`lastUpdatedAt`、`state`、`upBps`、`downBps`。速率为非负数或 `null`。仅在完整覆盖窗口内从源端成功转发的两方向应用字节计算速率。诊断探针和路由控制字节不计入。 |
-| `ProbeSample` | `windowStart`、`windowEnd`、`lastUpdatedAt`、`state`、`settledCount`、`timeoutCount`、`successCount`、`rttP50Ms`、`rttP95Ms`。`settledCount = timeoutCount + successCount`，零分母时超时率为空。分位数随成功样本量不足而为空。 |
+| `ProbeSample` | `windowStart`、`windowEnd`、`lastUpdatedAt`、`state`、`settledCount`、`timeoutCount`、`disconnectCount`、`successCount`、`rttP50Ms`、`rttP95Ms`、`connectP50Ms`、`connectP95Ms`。`settledCount = timeoutCount + disconnectCount + successCount`，零分母时应答缺失率为空。连接建立和应用回包分别计时。旧探针成功样本仍计成功次数，其混合时延不参与两个分位数；至少五个新版成功样本才提供分位数。 |
 | 数据源状态 | 每类数据分别取 `fresh`、`stale`、`missing`、`unavailable`、`unsupported`。`stale` 可带最后已知读数和时间。`missing`、`unavailable`、`unsupported` 的当前读数为空。单个数据源变旧不改变另一数据源状态。 |
 
-Agent 启动时先上报路径配置，之后按闭合窗口更新业务或探测。只启用探针的路径没有业务速率。探针带按发生顺序排列的结果，只有有效回包和超时计入分母。忙碌、交换失败、路由不匹配分别返回原因。所有时间用 RFC 3339 UTC。探针结果按已发起且收到有效响应或到期结算的窗口聚合。停调度、采集断开、未到期的探针不产生超时。最新状态在服务端随快照判断，历史查询保留窗口质量等级和缺失点。
+Agent 启动时先上报路径配置，之后按闭合窗口更新业务或探测。只启用探针的路径没有业务速率。探针带按发生顺序排列的结果，有效回包、超时、建连失败和确认断开计入分母。目标忙碌、无效回包和路由不匹配单独返回原因。所有时间用 RFC 3339 UTC。探针结果按已发起且收到有效响应或到期结算的窗口聚合。停调度、采集断开、未到期的探针不产生超时。最新状态在服务端随快照判断，历史查询保留窗口质量等级和缺失点。
 
 ## 页面快照
 
 - 摘要、拓扑和路径查询共用 `snapshotId` 与登记节点范围。`cluster` 和 `node` 同时使用时，分别在路径任一端匹配，然后取交集。有节点筛选时登记节点数计所选节点，其他节点按路径展示。仅选集群时计该集群登记节点。正式深链的节点参数使用实例 UID，原型使用唯一模拟节点名。
-- 探测覆盖分母取范围内所有 `probeConfigured` 路径，分子取该集合中探测 `fresh` 的路径。业务采集覆盖分母取范围内所有 `businessExpected` 路径，分子取该集合中业务 `fresh` 且读数有效的路径。两个集合允许部分重叠。
-- 业务速率为范围内各路径最近完整且新鲜窗口的有效速率之和，注明聚合覆盖和新鲜度。异常计数来自新鲜探测结果中的 `degraded` / `timeout`。业务数据过期不影响该计数。
+- 探测覆盖分母取范围内所有 `probeConfigured` 路径，分子取该集合中探测 `fresh` 的路径。业务采集覆盖分母取范围内所有 `businessExpected` 路径，分子取该集合中业务 `fresh` 且读数有效的路径。两个集合允许部分重叠。业务覆盖只统计显式配置路由。
+- 业务速率为范围内各路径最近完整且新鲜窗口的有效速率之和，注明聚合覆盖和新鲜度。异常计数来自新鲜探测结果中的 `degraded` / `timeout` / `unreachable`。业务数据过期不影响该计数。
 - 最小联调样例覆盖双向 SSH、集群内直连、只有业务、只有诊断、业务零值与探测过期并存、采集不可用、旧 Agent、节点离线及从未测量。再生成 50 节点、200 条有向诊断路径验证集群聚合、节点筛选和下钻。
 
 ## 实测与身份验收

@@ -49,9 +49,10 @@ type BusinessWindow struct {
 }
 
 type ProbeWindow struct {
-	Outcomes        []ProbeOutcome `json:"outcomes,omitempty"`
-	TimeoutCount    int            `json:"timeoutCount"`
-	RTTMicroseconds []int64        `json:"rttMicroseconds"`
+	Outcomes            []ProbeOutcome `json:"outcomes,omitempty"`
+	TimeoutCount        int            `json:"timeoutCount"`
+	RTTMicroseconds     []int64        `json:"rttMicroseconds"`
+	ConnectMicroseconds []int64        `json:"connectMicroseconds,omitempty"`
 }
 
 type Window struct {
@@ -173,7 +174,7 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 					success++
 				case ProbeTimedOut:
 					timeouts++
-				case ProbeRouteMismatch, ProbeBusy, ProbeFailed:
+				case ProbeRouteMismatch, ProbeBusy, ProbeFailed, ProbeDialFailed, ProbeDisconnected:
 				default:
 					return fmt.Errorf("invalid probe outcome")
 				}
@@ -185,6 +186,14 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 		for _, rtt := range p.RTTMicroseconds {
 			if rtt < 0 || rtt > int64((30*time.Second)/time.Microsecond) {
 				return fmt.Errorf("invalid probe RTT")
+			}
+		}
+		if len(p.ConnectMicroseconds) != 0 && len(p.ConnectMicroseconds) != len(p.RTTMicroseconds) {
+			return fmt.Errorf("probe connect times do not match successes")
+		}
+		for _, elapsed := range p.ConnectMicroseconds {
+			if elapsed < 0 || elapsed > (30*time.Second).Microseconds() {
+				return fmt.Errorf("invalid probe connect time")
 			}
 		}
 	}
