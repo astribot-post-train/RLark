@@ -775,7 +775,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
         <span className="station-inv-icon" aria-hidden="true"><Server size={15} /></span>
         <div className="station-inv-name">
           <h3><NodeName node={nodeOf(item)} /></h3>
-          <small>{identityOff ? <strong className="is-alert">{zh ? "身份不匹配" : "identity mismatch"}</strong> : null}{admission ? <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : <span>{zh ? "未用入网码" : "No code"}</span>} · <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>{labelsOf(item)?.["rlark.io/robot-holder"] === "vendor" && <span className="node-held-pill">{zh ? "已归还厂商" : "Held by vendor"}</span>}</small>
+          <small>{identityOff ? <strong className="is-alert">{zh ? "身份不匹配" : "identity mismatch"}</strong> : null}{admission ? <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : showAdmissions && !admissionsLoading ? <span>{zh ? "未用入网码" : "No code"}</span> : null} <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>{labelsOf(item)?.["rlark.io/robot-holder"] === "vendor" && <span className="node-held-pill">{zh ? "已归还厂商" : "Held by vendor"}</span>}</small>
         </div>
         <span className={`station-inv-status status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
         <dl className="station-inv-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
