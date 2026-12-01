@@ -82,7 +82,8 @@ var (
 // applies whatever a declaration names, which today is Secrets and ConfigMaps.
 var controllerManagerRules = []rbacv1.PolicyRule{
 	{APIGroups: []string{"rlinf.io"}, Resources: []string{"jobs", "workflows", "tasks", "nodes", "clusters", "domains", "domainpeers"}, Verbs: rw},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"pods"}, Verbs: read},
+	// addons: whether a Job's cluster has RDMA cards, and their environment (job/astribot_rdma.go).
+	{APIGroups: []string{"rlinf.io"}, Resources: []string{"pods", "addons"}, Verbs: read},
 	{APIGroups: []string{"rlinf.io"}, Resources: []string{"jobs/status", "workflows/status", "tasks/status", "nodes/status", "clusters/status", "domains/status", "jobs/finalizers", "workflows/finalizers"}, Verbs: []string{"update", "patch"}},
 	{APIGroups: []string{"rlinf.io"}, Resources: []string{"upgradejobs"}, Verbs: []string{"get", "list", "watch", "update"}},
 	{APIGroups: []string{"rlinf.io"}, Resources: []string{"upgradejobs/status", "upgradejobs/finalizers"}, Verbs: []string{"update", "patch"}},
