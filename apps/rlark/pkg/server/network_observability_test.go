@@ -199,7 +199,7 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	require.NoError(t, json.Unmarshal(responseBody, &mixedReceipt))
 	require.Equal(t, []observability.RejectedWindow{{Index: 0, Reason: observability.DestinationUnregistered}}, mixedReceipt.RejectedWindows)
 
-	// An expired source registration rejects both observation types.
+	// A batch claiming a source UID different from the certificate is rejected.
 	invalidSourceBatch := makeTelemetryBatch(nodeA, "c142c607-25b1-4058-9e59-a9c2bfb6341e", []observability.Window{
 		makeBusinessWindow(nodeB, 1, 17),
 		makeProbeWindow(nodeB, 2),
@@ -207,7 +207,7 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	invalidSourceBatch.Source.UID = uuid.NewString()
 	status, _ = request(telemetryIdentity, batchPath, mustJSON(t, invalidSourceBatch))
 	require.Equal(t, http.StatusForbidden, status)
-	invalidSourceRows, err := database.NewSelect().Model((*db.NetworkWindow)(nil)).Where("source_uid = ? AND epoch = ?", nodeA.UID, invalidSourceBatch.Epoch).Count(ctx)
+	invalidSourceRows, err := database.NewSelect().Model((*db.NetworkWindow)(nil)).Where("epoch = ?", invalidSourceBatch.Epoch).Count(ctx)
 	require.NoError(t, err)
 	require.Zero(t, invalidSourceRows)
 
@@ -223,11 +223,15 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 		{Index: 0, Reason: observability.DestinationUnregistered},
 		{Index: 1, Reason: observability.DestinationUnregistered},
 	}, mixedReceipt.RejectedWindows)
+	allInvalidRows, err := database.NewSelect().Model((*db.NetworkWindow)(nil)).Where("epoch = ?", allInvalidBatch.Epoch).Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, allInvalidRows)
 	healthyAfterReject := makeTelemetryBatch(nodeA, "2ee362e6-fb25-42c0-868e-444dbe72c3dd", []observability.Window{makeBusinessWindow(nodeB, 1, 31)})
 	status, _ = request(telemetryIdentity, batchPath, mustJSON(t, healthyAfterReject))
 	require.Equal(t, http.StatusNoContent, status)
 	require.NoError(t, database.NewSelect().Model(&mixedRows).Where("source_uid = ? AND epoch = ?", nodeA.UID, healthyAfterReject.Epoch).Scan(ctx))
 	require.Len(t, mixedRows, 1)
+	require.Equal(t, int64(31), mixedRows[0].Window.Business.UpBytes)
 
 	// A temporary storage failure returns a retryable response and accepts the same batch after recovery.
 	retryBatch := makeTelemetryBatch(nodeA, "c93d73ef-f256-465a-85f1-22ecba98a67f", []observability.Window{makeBusinessWindow(nodeB, 1, 43)})
@@ -252,6 +256,7 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, status)
 	require.NoError(t, database.NewSelect().Model(&mixedRows).Where("source_uid = ? AND epoch = ?", nodeA.UID, retryBatch.Epoch).Scan(ctx))
 	require.Len(t, mixedRows, 1)
+	require.Equal(t, int64(43), mixedRows[0].Window.Business.UpBytes)
 
 	// An oversized request is rejected at the normal HTTPS route boundary.
 	status, _ = request(telemetryIdentity, batchPath, bytes.Repeat([]byte(" "), observability.MaxBatchBytes+1))
@@ -308,8 +313,15 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	replacement.UID = types.UID(uuid.NewString())
 	require.NoError(t, kube.Tracker().Update(v1alpha1.SchemeGroupVersion.WithResource("nodes"), replacement, "agents-a"))
 	time.Sleep(time.Second)
-	status, _ = request(telemetryIdentity, batchPath, mustJSON(t, validBatch))
+	staleSourceBatch := makeTelemetryBatch(nodeA, uuid.NewString(), []observability.Window{
+		makeBusinessWindow(nodeB, 1, 53),
+		makeProbeWindow(nodeB, 2),
+	})
+	status, _ = request(telemetryIdentity, batchPath, mustJSON(t, staleSourceBatch))
 	require.Equal(t, http.StatusForbidden, status)
+	staleSourceRows, err := database.NewSelect().Model((*db.NetworkWindow)(nil)).Where("epoch = ?", staleSourceBatch.Epoch).Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, staleSourceRows, "neither window type persists for a replaced source UID")
 
 	// A fresh node identity is used to exercise per-source quota and cluster UID checks.
 	csr, csrKey, err = newTelemetryCSR()
