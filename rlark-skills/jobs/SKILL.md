@@ -10,7 +10,7 @@ description: 用 rlarkctl 提交、查看、等待、停止、重启、批量清
 ```bash
 rlarkctl job list --tag-selector team=a              # 含归档的
 rlarkctl job get <job> -o yaml
-rlarkctl job create -f job.yaml --wait               # 等到 Running/Succeeded；Failed、Stopped 报错
+rlarkctl job create -f job.yaml --wait               # 先问（会替换同名的归档 Job），等到 Running/Succeeded；Failed、Stopped 报错
 rlarkctl job wait <job> --until Succeeded --timeout 4h
 rlarkctl job stop <job>... --wait
 rlarkctl job start <job> --wait                      # 归档的也从这里启动

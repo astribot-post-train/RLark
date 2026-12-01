@@ -396,7 +396,7 @@ func TestWhatIsAskedAboutIsTheCommand(t *testing.T) {
 
 // unasked are the operations that act without asking, all of them.
 var unasked = []string{
-	"job create", "job start", "workflow create", "workflow start", "robot stop-move", "robot claim", "provision create-by-code",
+	"job start", "workflow start", "robot stop-move", "robot claim", "provision create-by-code",
 	"provision migration-host", "network scan", "storage create", "domain create", "sshkey add", "secret create", "user create",
 }
 

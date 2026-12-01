@@ -310,8 +310,8 @@ func operations() []operation {
 			operation{use: resource.group + " delete <name...>", method: remove, path: one, short: "Delete a " + resource.group, query: query, note: resource.note})
 		if resource.group != "domain" {
 			create := operation{use: resource.group + " create", method: post, path: path, short: "Create a " + resource.group + " (--file)", query: query, takesBody: true}
-			if resource.group != "task" {
-				create.unasked = "it is new: a name that exists is refused"
+			if resource.group == "job" || resource.group == "workflow" {
+				create.note = "An archived " + resource.group + " of the same name is replaced."
 			}
 			if resource.group == "job" {
 				create.wait = &waitFor{path: crds + "jobs/{.metadata.name}", field: "status.phase", done: jobSettled.done, failed: jobSettled.failed, fresh: ofGeneration}
