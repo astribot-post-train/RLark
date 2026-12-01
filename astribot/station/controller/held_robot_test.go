@@ -76,7 +76,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	}
 	seen := record.Status.Observation
 	if record.Spec.PublicKey != "a2V5" || record.Spec.NodeUID != string(node.GetUID()) || seen == nil || seen.NodeUID != record.Spec.NodeUID || !seen.ReportedAt.Time.Equal(now) ||
-		seen.Wireguard == nil || seen.Wireguard.Addresses[0] != "10.254.240.12/32" || seen.Identity.Model != "s1u" {
+		seen.Wireguard == nil || seen.Wireguard.Addresses[0] != "10.254.240.12/32" || seen.Identity.Model != "s1u" || record.Labels[RobotHolderLabel] != RobotHeldVendor {
 		t.Fatalf("the record of a held robot: %+v %+v", record.Spec, seen)
 	}
 	// One that no longer answers goes offline when its lease runs out.
@@ -84,6 +84,14 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	answers, now = false, now.Add(time.Minute)
 	if result := run("s1u-314"); result.RequeueAfter == 0 || !renewed().Equal(first) {
 		t.Fatalf("a robot that does not answer: %+v, renewed %v", result, renewed())
+	}
+	// It runs no agent, so a probe it does not answer is not a fault of the network.
+	record.Status.TunnelAddress, record.Status.Node = "10.254.240.12", &stationv1alpha1.NetworkEnrollmentNode{State: stationv1alpha1.NodeStateBound}
+	if err := c.Status().Update(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := (&NodeReconciler{client: c}).livePeers(ctx, []string{"10.254.240.12"}); err != nil || len(live) != 0 {
+		t.Fatalf("peers that should have answered: %v %v", live, err)
 	}
 	// A machine without its tunnel is no node yet.
 	run("s1u-114")

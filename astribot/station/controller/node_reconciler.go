@@ -247,6 +247,9 @@ func (r *NodeReconciler) livePeers(ctx context.Context, failed []string) ([]stri
 	online := map[string]bool{}
 	for i := range enrollments.Items {
 		enrollment := &enrollments.Items[i]
+		if enrollment.Labels[RobotHolderLabel] == RobotHeldVendor {
+			continue // a robot its vendor holds runs no agent that would answer a probe
+		}
 		if enrollment.Status.TunnelAddress != "" && nodeState(enrollment) == stationv1alpha1.NodeStateBound {
 			online[enrollment.Status.TunnelAddress] = true
 		}

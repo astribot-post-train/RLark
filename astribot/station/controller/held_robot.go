@@ -134,18 +134,22 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 func (r *HeldRobotReconciler) report(ctx context.Context, admission *stationv1alpha1.NodeAdmission, nodeUID string) error {
 	enrollment := &stationv1alpha1.NetworkEnrollment{}
 	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(admission), enrollment); apierrors.IsNotFound(err) {
-		enrollment = &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: admission.Name},
+		enrollment = &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: admission.Name, Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}},
 			Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: admission.Spec.ClusterID, NodeUID: nodeUID, PublicKey: admission.Spec.PublicKey}}
 		if err := r.Client.Create(ctx, enrollment); err != nil {
 			return fmt.Errorf("create the record of held robot %s: %w", admission.Name, err)
 		}
 	} else if err != nil {
 		return fmt.Errorf("read the record of held robot %s: %w", admission.Name, err)
-	} else if enrollment.Spec.PublicKey != admission.Spec.PublicKey {
+	} else if enrollment.Spec.PublicKey != admission.Spec.PublicKey || enrollment.Labels[RobotHolderLabel] != RobotHeldVendor {
 		base := enrollment.DeepCopy()
 		enrollment.Spec.PublicKey = admission.Spec.PublicKey
+		if enrollment.Labels == nil {
+			enrollment.Labels = map[string]string{}
+		}
+		enrollment.Labels[RobotHolderLabel] = RobotHeldVendor
 		if err := r.Client.Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
-			return fmt.Errorf("write the key of held robot %s: %w", admission.Name, err)
+			return fmt.Errorf("write the key and holder of held robot %s: %w", admission.Name, err)
 		}
 	}
 	// The interface is its configuration's, which only the network's answer has.
