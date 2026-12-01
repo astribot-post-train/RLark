@@ -804,6 +804,16 @@ export function NetworkObservabilityPage({
           </span>
         </div>
 
+        {overview?.topologyTruncated ? (
+          <div className="netobs-legend-row">
+            <span className="netobs-help-text netobs-text-warn">
+              {zh
+                ? "拓扑仅绘制最优先的 400 条路径；其余路径可在下方路径列表翻页查看"
+                : "Topology draws only the top 400 prioritized paths; page through the path list below to inspect the rest"}
+            </span>
+          </div>
+        ) : null}
+
         <div className="netobs-graph-wrap">
           {state.loading && !overview ? (
             <div className="netobs-empty-state">

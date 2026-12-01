@@ -256,6 +256,7 @@ export interface NetworkOverviewResponse {
   nodes: NetworkNodeRef[];
   paths: NetworkPathSummary[];
   coverage: NetworkCoverage;
+  topologyTruncated: boolean;
 }
 
 export interface NetworkPathsParams {
