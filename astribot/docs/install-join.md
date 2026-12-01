@@ -17,7 +17,7 @@
 
 - 第一台机器没有能连到的地址（只能上公网）时填 `node_name`，不填地址和口令：`precheck`、`bundle` 由机器上那一行命令自己做（记为 Skipped），`declare` 只声明场站、名字和网段（机器是叶子，由入网许可声明），`control-plane` 等机器：`POST .../{name}/code` 给出入网码（默认 2 小时，最长 7 天，重发则前一个作废），机器用它成为控制面，把 admin.conf、仓库 CA 和显卡型号交给 Station API（Secret `station-control-planes/control-plane-<集群>`），Gateway 在 `station` 阶段做完后删掉它。等的时候 Gateway 重启会接着等；码过期没人用则停在这一步，重试不要口令。这样建的集群不自动给存储（存储带着凭据），由管理员在控制台给。
 - 口令只在请求体和内存里，不写对象、不进日志。1–6 阶段（`precheck` 到 `station`）要口令，从这些阶段重试要再填；只有 `addons`、`accept` 不要。
-- 镜像和 Addon 取值只取发布记录 `rlark-system/rlark-release-current`，没有就拒绝。
+- 镜像和 Addon 取值只取发布记录 `rlark-system/rlark-release-current`，没有就拒绝。Addon 的版本装最新的：Gateway 的目录（内置的和 `RLARK_ADDON_CATALOG_DIR` 里的）比发布记录新就用目录的。
 - 每个阶段都能重做：先看机器和对象已是什么样。`POST .../{name}/retry` 从停下的阶段接着做；Gateway 重启时在跑的记录标为 Failed，重试即可。
 - `POST .../{name}/clear` `{password?, user?, machine_gone?}` 只回收能验证归属的资源。Cluster 删除带原 UID 前置条件，同名实例替换或缺少原 Cluster UID 时返回 409。凭据和 SiteNetwork 声明也必须匹配原身份，场站节点登记和入网许可须另行核实处理。执行宿主机回退前校验操作标记及原生集群身份，无法确认时先由运维单独处理机器。
 - 不是 Gateway 建的集群（如控制面用安装器直接装的机器人集群）用 `rlarkctl station register` 登记成员，`rlarkctl release credential` 给发布建凭据。

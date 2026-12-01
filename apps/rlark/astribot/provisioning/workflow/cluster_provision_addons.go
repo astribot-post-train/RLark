@@ -33,15 +33,15 @@ const (
 	siteRegistrySecret = "site-registry"
 )
 
-// provisionAddon is one Addon of a new cluster: the release's version and values, with the values that are the
-// new site's own.
+// provisionAddon is one Addon of a new cluster: the newest version with the release's values, and the values that are
+// the new site's own.
 type provisionAddon struct {
 	name  string
 	sited map[string]string
 }
 
-// installProvisionAddon installs an Addon at the release's version, or brings an installed one to it, and waits
-// until it is Ready. An installed one that was brought past the release's version keeps its own.
+// installProvisionAddon installs an Addon at the newest version, the catalog's or the release's, or brings an installed
+// one to it, and waits until it is Ready. An installed one that is newer still keeps its own.
 func (g *Service) installProvisionAddon(ctx context.Context, cluster string, release provisionRelease, addon provisionAddon) (string, error) {
 	brought, found := release.Addons[addon.name]
 	if !found {
@@ -52,9 +52,16 @@ func (g *Service) installProvisionAddon(ctx context.Context, cluster string, rel
 		values = map[string]string{}
 	}
 	maps.Copy(values, addon.sited)
-	meta, _, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, brought.Version)
+	// The catalog moves on between releases: a fix of an Addon is in it before a release states it.
+	version := brought.Version
+	for _, offered := range addons.Catalog.List() {
+		if offered.Name == addon.name && addons.VersionLess(version, offered.Version) {
+			version = offered.Version
+		}
+	}
+	meta, _, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version)
 	if err != nil {
-		return "", fmt.Errorf("publish %s %s: %w", addon.name, brought.Version, err)
+		return "", fmt.Errorf("publish %s %s: %w", addon.name, version, err)
 	}
 	if missing := addons.MissingRequired(meta, values); len(missing) > 0 {
 		return "", fmt.Errorf("the release %s states no %s of Addon %s", release.Name, strings.Join(missing, ", "), addon.name)
