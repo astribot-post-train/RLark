@@ -1,4 +1,5 @@
 import {
+  Activity,
   GitBranch,
   Braces,
   Globe2,
@@ -55,6 +56,12 @@ export const adminNavItems: AdminNavItem[] = [
         en: "Cluster List",
       },
       { id: "clusters-nodes", icon: Server, zh: "节点管理", en: "Nodes" },
+      {
+        id: "network-observability",
+        icon: Activity,
+        zh: "网络观测",
+        en: "Network Observability",
+      },
       { id: "addons", icon: Package, zh: "组件市场", en: "Addons" },
       {
         id: "upgrades",

@@ -23,29 +23,17 @@ type DB struct {
 
 // Open connects to PostgreSQL via Bun+pgdriver and returns a DB handle.
 func Open(cfg Config) (*DB, error) {
-	connector := pgdriver.NewConnector(
-		pgdriver.WithDSN(cfg.DSN()),
-		pgdriver.WithTimeout(5*time.Second),
-		pgdriver.WithWriteTimeout(30*time.Second),
-		pgdriver.WithReadTimeout(30*time.Second),
-	)
-
-	sqlDB := sql.OpenDB(connector)
+	sqlDB := sql.OpenDB(newConnector(cfg))
 	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
 	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
 	sqlDB.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	sqlDB.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
-
 	db := bun.NewDB(sqlDB, pgdialect.New())
 
 	if cfg.Debug {
-		db.AddQueryHook(bundebug.NewQueryHook(
-			bundebug.WithVerbose(true),
-			bundebug.FromEnv(""),
-		))
+		db.AddQueryHook(bundebug.NewQueryHook(bundebug.WithVerbose(true), bundebug.FromEnv("")))
 	}
 
-	// Verify connectivity
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
@@ -53,11 +41,16 @@ func Open(cfg Config) (*DB, error) {
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 
-	return &DB{
-		DB:       db,
-		cfg:      cfg,
-		migrator: migrate.NewMigrator(db, Migrations),
-	}, nil
+	return &DB{DB: db, cfg: cfg, migrator: migrate.NewMigrator(db, Migrations, migrate.WithMarkAppliedOnSuccess(true))}, nil
+}
+
+func newConnector(cfg Config) *pgdriver.Connector {
+	return pgdriver.NewConnector(
+		pgdriver.WithDSN(cfg.DSN()),
+		pgdriver.WithTimeout(5*time.Second),
+		pgdriver.WithWriteTimeout(30*time.Second),
+		pgdriver.WithReadTimeout(30*time.Second),
+	)
 }
 
 // OpenFromFileConfig opens the fromFileConfig.
@@ -97,16 +90,24 @@ func (d *DB) Migrator() *migrate.Migrator {
 // Migrate runs all pending migrations. Safe to call repeatedly — only
 // unapplied migrations will execute.
 func (d *DB) Migrate(ctx context.Context) error {
+	// Bun runs its migrations using the main pool. Keep the advisory lock on
+	// a separate transaction so installations with a one-connection pool can
+	// still migrate, and PostgreSQL releases the lock if the process exits.
+	lockDB := sql.OpenDB(newConnector(d.cfg))
+	defer func() { _ = lockDB.Close() }()
+	lock, err := lockDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("start migration lock transaction: %w", err)
+	}
+	defer func() { _ = lock.Rollback() }()
+	if _, err := lock.ExecContext(ctx, "SELECT pg_advisory_xact_lock(1380733778, 1)"); err != nil {
+		return fmt.Errorf("lock PostgreSQL migrations: %w", err)
+	}
 	if err := d.migrator.Init(ctx); err != nil {
 		return fmt.Errorf("init migrations table: %w", err)
 	}
-	group, err := d.migrator.Migrate(ctx)
-	if err != nil {
+	if _, err := d.migrator.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate: %w", err)
-	}
-	if group.ID == 0 {
-		// no pending migrations
-		return nil
 	}
 	return nil
 }

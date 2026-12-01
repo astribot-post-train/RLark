@@ -19,6 +19,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/nodeevents"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/network/nodeserver"
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 )
 
 // node agent
@@ -192,6 +193,31 @@ func (n *nodeAgent) Build(ctx context.Context) error {
 		)
 
 		eg, nodeCtx := n.startAstribot(ctx)
+		if n.a.config.NetworkTelemetryConfig != "" {
+			telemetry, err := n.a.config.buildNetworkTelemetry()
+			if err != nil {
+				logger.Error(err, "Network telemetry is unavailable")
+			} else {
+				networkAdapter.ObserveRoutes()
+				nodeserver.ObserveBusiness(telemetry.collector.Observer)
+				for route, target := range telemetry.probes {
+					eg.Go(func() error {
+						telemetry.collector.RunProbe(nodeCtx, route, func(probeCtx context.Context) observability.ProbeResult {
+							return networkAdapter.ProbeNetwork(probeCtx, target.Domain, target.Pod, route)
+						})
+						return nil
+					})
+				}
+				eg.Go(func() error {
+					telemetry.collector.Run(nodeCtx, telemetry.send, func(err error) {
+						logger.V(1).Info("Network telemetry delivery issue", "error", err)
+					}, func() {
+						logger.Info("Network telemetry buffer full; discarded oldest batch")
+					})
+					return nil
+				})
+			}
+		}
 		eg.Go(func() error {
 			return nodeserver.Run(nodeCtx, n.a)
 		})

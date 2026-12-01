@@ -42,10 +42,11 @@ type Server struct {
 
 	// DB Client and Stores
 	// may be nil if DBConfigPath is not provided, should be checked before use
-	dbClient     *db.DB
-	rcStore      certificateRevocationStore
-	rcCache      *gocache.Cache
-	userKeyStore *db.SSHUserKeyStore
+	dbClient         *db.DB
+	rcStore          certificateRevocationStore
+	rcCache          *gocache.Cache
+	userKeyStore     *db.SSHUserKeyStore
+	networkAdmission *networkAdmission
 
 	// resource informers/listers/cache
 	podInformer cache.SharedIndexInformer
@@ -69,7 +70,8 @@ func NewServer(config Config) *Server {
 	s := &Server{
 		config: config,
 
-		rcCache: gocache.New(5*time.Minute, 10*time.Minute),
+		networkAdmission: newNetworkAdmission(),
+		rcCache:          gocache.New(5*time.Minute, 10*time.Minute),
 
 		ca: make([]cert.Data, 0),
 
@@ -112,6 +114,13 @@ func (s *Server) Run(ctx context.Context) error {
 	eg.Go(func() error {
 		return s.runUnsafeHTTPServer(ctx)
 	})
+
+	if s.dbClient != nil {
+		eg.Go(func() error {
+			s.cleanupNetworkWindows(ctx)
+			return nil
+		})
+	}
 
 	if err := eg.Wait(); err != nil {
 		return fmt.Errorf("server run error: %w", err)

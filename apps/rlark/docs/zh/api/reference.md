@@ -165,3 +165,9 @@ StorageClass 接口管理控制面声明。Replication 和 Delivery 控制器会
 `GET /api/v1/station/stations` 支持 `q`、`phase`、`model`、`zone`、`power_state`、`occupancy`、`alert_only` 和 `sort` 参数。带过滤条件的请求会聚合全部分页后再应用现有 `limit`（1–500）和数字偏移量 `continue`，响应包含 `totalMatched`。`phase` 参数不区分大小写。不带过滤条件时继续使用 Kubernetes 原生 continuation token。
 
 指定的集群缺少唯一的 `spec.agentNamespace` 映射时，两个接口均返回 `409 Conflict`。查询全场站汇总或筛选列表时，如果多个集群共用的命名空间内有入网记录，也会返回 `409 Conflict`。请为各集群分配独立的 agent 命名空间后重试。
+
+## 网络观测预览
+
+管理员可使用 `GET /api/v1/network/overview`、`GET /api/v1/network/paths` 和 `GET /api/v1/network/paths/{id}/samples`，均需管理员 JWT。概览接受 `cluster` 与 `node`（集群名称与 Node UID），返回有效期 30 秒的快照 ID。路径分页沿用同一 ID、筛选范围及游标。趋势查询沿用该 ID，可选 300 或 900 秒。HTTP 409 时重新获取概览。功能关闭时返回 HTTP 404。
+
+概览标明拓扑是否截断到 400 条边，路径列表仍可读取完整快照。业务汇总使用各路径最近的新鲜窗口，趋势按一分钟分桶。

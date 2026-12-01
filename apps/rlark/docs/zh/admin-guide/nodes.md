@@ -225,3 +225,11 @@ kubectl -n <agent-namespace> get nodes.rlinf.io -o json \
 ```
 
 `status.phase` 仅为运维概览。放置工作负载前，必须要求控制器写入的 `Schedulable=True` Condition 和兼容的 `status.capabilities`；Node Controller 依据 `spec.unschedulable`、`AgentConnected`、`Ready` 和 `ResourcePressure` 计算 `Schedulable`，Job Scheduler 与控制台都消费该 Condition。不得仅根据 Phase 或单个 Condition 调度。处于暂停调度状态的 Node 仍可保持连接和就绪。`Degraded=True` 用于提示资源压力或能力异常，供管理员定位；资源压力不会使 Node 失去 `Ready`，但 `ResourcePressure=True` 会使 `Schedulable=False`，该 Node 不参与新任务放置，已有工作负载继续运行。`KubernetesCordoned` 是观测而非决策：它反映 Agent 观测到的本地 Kubernetes Node `spec.unschedulable`，RLark 从不写入该字段。`KubernetesCordoned=True` 表示节点在 RLark 之外被 cordon，Kubernetes 调度器已排除该节点上的所有 Pod；此时 `Schedulable` 仍为 `True`，因为本平台自身的调度意图未变。
+
+## 网络观测
+
+打开「管理后台 → 集群管理 → 网络观测」。选择集群、节点或路径，查看 TCP 转发量、诊断 RTT 和应答缺失。概览分别统计业务与探测覆盖。路径有方向，反向使用独立样本。缺失样本和零流量窗口分别显示。
+
+业务覆盖率的分母是明确配置的目的路径。探针分别上报应用回包 RTT 和连接建立耗时。不可达计入应答缺失，并和持续超时、降级一起列为异常。回显工作负载停止时，路径标为未知，原因为 `target_unavailable`，不计为异常。
+
+集群视图在每对有向集群之间标注异常路径数和总路径数。选择集群或节点后显示「源 × 目的」有向矩阵，所选集群排在最前。路径表分别用「探测」和「业务」两列显示数据新鲜度。

@@ -65,6 +65,88 @@ paths:
         '409':
           description: The requested cluster has no unique agent namespace, or the fleet includes enrollments in a shared cluster namespace.
 
+  /api/v1/network/overview:
+    get:
+      tags: [Observability]
+      summary: Capture network observability overview
+      description: Preview route. Requires a JWT with administrator role and both Server telemetry intake and Gateway query switches enabled.
+      operationId: getNetworkOverview
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cluster
+          in: query
+          schema: {type: string}
+        - name: node
+          in: query
+          schema: {type: string}
+      responses:
+        '200': {description: Overview and newly captured snapshot ID}
+        '400': {description: Invalid or conflicting scope}
+        '401': {description: Missing or invalid JWT}
+        '403': {description: Administrator role required}
+        '503': {description: Database or management API unavailable}
+
+  /api/v1/network/paths:
+    get:
+      tags: [Observability]
+      summary: List paths from a captured snapshot
+      description: Preview route. The snapshot ID and optional cluster and node scopes must match the overview capture.
+      operationId: getNetworkPaths
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: snapshotId
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: sort
+          in: query
+          schema: {type: string, enum: [state, upBps, timeoutRate, noReplyRate, rttP95Ms, updatedAt]}
+        - name: order
+          in: query
+          schema: {type: string, enum: [asc, desc]}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200}
+        - name: cursor
+          in: query
+          schema: {type: string}
+      responses:
+        '200': {description: Snapshot-consistent path page}
+        '400': {description: Invalid scope, filter, or cursor}
+        '401': {description: Missing or invalid JWT}
+        '403': {description: Administrator role required}
+        '409': {description: Snapshot expired}
+
+  /api/v1/network/paths/{id}/samples:
+    get:
+      tags: [Observability]
+      summary: Read samples for a path in a captured snapshot
+      description: Preview route. The path must belong to the supplied snapshot.
+      operationId: getNetworkPathSamples
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: snapshotId
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: rangeSeconds
+          in: query
+          schema: {type: integer, enum: [300, 900]}
+      responses:
+        '200': {description: Snapshot-consistent sample points}
+        '400': {description: Invalid path ID or range}
+        '401': {description: Missing or invalid JWT}
+        '403': {description: Administrator role required}
+        '404': {description: Path absent from the snapshot}
+        '409': {description: Snapshot expired}
+
   /api/v1/station/machines/{name}/rejoin:
     post:
       tags: [Node]
@@ -1214,6 +1296,11 @@ paths:
           description: Forbidden
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
     name:
       name: name
