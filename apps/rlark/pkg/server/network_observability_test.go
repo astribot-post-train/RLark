@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,6 +30,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -66,6 +68,10 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	}
 	kube := fake.NewSimpleClientset(clusterA, clusterB, newNode(nodeA), newNode(nodeB), newNode(nodeOtherCluster))
 	srv := NewServer(Config{NetworkObservability: true})
+	srv.networkAdmission.global = rate.NewLimiter(rate.Limit(100), 100)
+	for i := range srv.networkAdmission.sources {
+		srv.networkAdmission.sources[i] = rate.NewLimiter(rate.Limit(100), 100)
+	}
 	srv.ca = []cert.Data{*ca}
 	srv.dbClient = database
 	srv.rcStore = db.NewRevokedCertificateStore(database.DB)
@@ -159,6 +165,93 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	count, err := database.NewSelect().Model((*db.NetworkWindow)(nil)).Where("source_uid = ?", nodeA.UID).Count(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 2, count, "the two window types each persist once after a retry")
+	var responseBody []byte
+
+	// A stale destination only rejects its own window in a mixed batch.
+	staleDestination := nodeB
+	staleDestination.UID = uuid.NewString()
+	mixedBatch := makeTelemetryBatch(nodeA, "f7f7599d-74ec-47db-a1e1-ac06d21e0abe", []observability.Window{
+		makeBusinessWindow(nodeB, 1, 123),
+		makeProbeWindow(staleDestination, 2),
+	})
+	status, responseBody = request(telemetryIdentity, batchPath, mustJSON(t, mixedBatch))
+	require.Equal(t, http.StatusOK, status)
+	var mixedReceipt observability.BatchReceipt
+	require.NoError(t, json.Unmarshal(responseBody, &mixedReceipt))
+	require.Equal(t, observability.BatchReceipt{RejectedWindows: []observability.RejectedWindow{{Index: 1, Reason: observability.DestinationUnregistered}}}, mixedReceipt)
+	status, responseBody = request(telemetryIdentity, batchPath, mustJSON(t, mixedBatch))
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal(responseBody, &mixedReceipt))
+	require.Equal(t, []observability.RejectedWindow{{Index: 1, Reason: observability.DestinationUnregistered}}, mixedReceipt.RejectedWindows)
+	var mixedRows []db.NetworkWindow
+	require.NoError(t, database.NewSelect().Model(&mixedRows).Where("source_uid = ? AND epoch = ?", nodeA.UID, mixedBatch.Epoch).Scan(ctx))
+	require.Len(t, mixedRows, 1, "retry persists only the accepted window once")
+	require.Equal(t, int64(123), mixedRows[0].Window.Business.UpBytes)
+	require.Equal(t, int64(0), mixedRows[0].Window.Business.DownBytes)
+
+	// A correct destination UID with the wrong owning namespace is rejected.
+	wrongNamespaceBatch := makeTelemetryBatch(nodeA, "d04ca22c-d456-4d2c-8bb0-12402e73ac52", []observability.Window{
+		makeBusinessWindowWithNamespace(nodeB, "agents-b", 1, 7),
+		makeProbeWindow(nodeB, 2),
+	})
+	status, responseBody = request(telemetryIdentity, batchPath, mustJSON(t, wrongNamespaceBatch))
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal(responseBody, &mixedReceipt))
+	require.Equal(t, []observability.RejectedWindow{{Index: 0, Reason: observability.DestinationUnregistered}}, mixedReceipt.RejectedWindows)
+
+	// An expired source registration rejects both observation types.
+	invalidSourceBatch := makeTelemetryBatch(nodeA, "c142c607-25b1-4058-9e59-a9c2bfb6341e", []observability.Window{
+		makeBusinessWindow(nodeB, 1, 17),
+		makeProbeWindow(nodeB, 2),
+	})
+	invalidSourceBatch.Source.UID = uuid.NewString()
+	status, _ = request(telemetryIdentity, batchPath, mustJSON(t, invalidSourceBatch))
+	require.Equal(t, http.StatusForbidden, status)
+	invalidSourceRows, err := database.NewSelect().Model((*db.NetworkWindow)(nil)).Where("source_uid = ? AND epoch = ?", nodeA.UID, invalidSourceBatch.Epoch).Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, invalidSourceRows)
+
+	// Fully rejected destination sets acknowledge promptly and do not block a later healthy batch.
+	allInvalidBatch := makeTelemetryBatch(nodeA, "a7bc03a2-ea04-4db3-89e4-fcf3bb9af72a", []observability.Window{
+		makeBusinessWindow(staleDestination, 1, 19),
+		makeProbeWindow(staleDestination, 2),
+	})
+	status, responseBody = request(telemetryIdentity, batchPath, mustJSON(t, allInvalidBatch))
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal(responseBody, &mixedReceipt))
+	require.Equal(t, []observability.RejectedWindow{
+		{Index: 0, Reason: observability.DestinationUnregistered},
+		{Index: 1, Reason: observability.DestinationUnregistered},
+	}, mixedReceipt.RejectedWindows)
+	healthyAfterReject := makeTelemetryBatch(nodeA, "2ee362e6-fb25-42c0-868e-444dbe72c3dd", []observability.Window{makeBusinessWindow(nodeB, 1, 31)})
+	status, _ = request(telemetryIdentity, batchPath, mustJSON(t, healthyAfterReject))
+	require.Equal(t, http.StatusNoContent, status)
+	require.NoError(t, database.NewSelect().Model(&mixedRows).Where("source_uid = ? AND epoch = ?", nodeA.UID, healthyAfterReject.Epoch).Scan(ctx))
+	require.Len(t, mixedRows, 1)
+
+	// A temporary storage failure returns a retryable response and accepts the same batch after recovery.
+	retryBatch := makeTelemetryBatch(nodeA, "c93d73ef-f256-465a-85f1-22ecba98a67f", []observability.Window{makeBusinessWindow(nodeB, 1, 43)})
+	retryToken := strings.ReplaceAll(uuid.NewString(), "-", "")
+	functionName, triggerName := "network_retry_"+retryToken, "network_retry_"+retryToken
+	_, err = database.ExecContext(ctx, fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $body$
+		BEGIN
+			IF NEW.source_uid = '%s' AND NEW.epoch = '%s' THEN RAISE EXCEPTION 'injected temporary telemetry failure'; END IF;
+			RETURN NEW;
+		END
+		$body$`, functionName, nodeA.UID, retryBatch.Epoch))
+	require.NoError(t, err)
+	_, err = database.ExecContext(ctx, fmt.Sprintf("CREATE TRIGGER %s BEFORE INSERT ON network_windows FOR EACH ROW EXECUTE FUNCTION %s()", triggerName, functionName))
+	require.NoError(t, err)
+	status, _ = request(telemetryIdentity, batchPath, mustJSON(t, retryBatch))
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	_, err = database.ExecContext(ctx, fmt.Sprintf("DROP TRIGGER %s ON network_windows", triggerName))
+	require.NoError(t, err)
+	_, err = database.ExecContext(ctx, fmt.Sprintf("DROP FUNCTION %s()", functionName))
+	require.NoError(t, err)
+	status, _ = request(telemetryIdentity, batchPath, mustJSON(t, retryBatch))
+	require.Equal(t, http.StatusNoContent, status)
+	require.NoError(t, database.NewSelect().Model(&mixedRows).Where("source_uid = ? AND epoch = ?", nodeA.UID, retryBatch.Epoch).Scan(ctx))
+	require.Len(t, mixedRows, 1)
 
 	// An oversized request is rejected at the normal HTTPS route boundary.
 	status, _ = request(telemetryIdentity, batchPath, bytes.Repeat([]byte(" "), observability.MaxBatchBytes+1))
@@ -182,7 +275,7 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	require.NoError(t, err)
 	issueBody, err = json.Marshal(map[string]any{"node": nodeA, "csrPem": csr})
 	require.NoError(t, err)
-	status, responseBody := request(admin, telemetryCertPath, issueBody)
+	status, responseBody = request(admin, telemetryCertPath, issueBody)
 	require.Equal(t, http.StatusCreated, status)
 	require.NoError(t, json.Unmarshal(responseBody, &issued))
 	telemetryIdentity, err = cert.LoadData([]byte(issued.CertPEM), csrKey)
@@ -268,6 +361,32 @@ func makeBatch(source, destination observability.NodeRef, business observability
 		{Sequence: 1, Destination: destination, Transport: observability.DirectTCP, RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second), Business: &business},
 		{Sequence: 2, Destination: destination, Transport: observability.DirectTCP, RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second), Probe: &probe},
 	}}
+}
+
+func makeTelemetryBatch(source observability.NodeRef, epoch string, windows []observability.Window) observability.Batch {
+	return observability.Batch{Version: observability.BatchVersion, Source: source, Epoch: epoch, Windows: windows}
+}
+
+func makeBusinessWindow(destination observability.NodeRef, sequence int64, upBytes int64) observability.Window {
+	return makeBusinessWindowWithNamespace(destination, "", sequence, upBytes)
+}
+
+func makeBusinessWindowWithNamespace(destination observability.NodeRef, namespace string, sequence int64, upBytes int64) observability.Window {
+	now := time.Now().UTC().Truncate(time.Second)
+	return observability.Window{
+		Sequence: sequence, Destination: destination, DestinationNamespace: namespace,
+		Transport: observability.DirectTCP, RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second),
+		Business: &observability.BusinessWindow{UpBytes: upBytes},
+	}
+}
+
+func makeProbeWindow(destination observability.NodeRef, sequence int64) observability.Window {
+	now := time.Now().UTC().Truncate(time.Second)
+	return observability.Window{
+		Sequence: sequence, Destination: destination, Transport: observability.DirectTCP,
+		RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second),
+		Probe: &observability.ProbeWindow{TimeoutCount: 1},
+	}
 }
 
 func makeQuotaBatch(source, destination observability.NodeRef, epoch string, firstSequence int64, count int, routeID string) observability.Batch {
