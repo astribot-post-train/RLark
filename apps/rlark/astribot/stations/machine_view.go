@@ -21,6 +21,8 @@ type Machine struct {
 	Problem string `json:"problem,omitempty"`
 	Message string `json:"message,omitempty"`
 	Serial  string `json:"serial,omitempty"`
+	// BodySerial is the SN of the Machine's body, whose last three digits number it.
+	BodySerial string `json:"body_serial,omitempty"`
 	// InspectedAt is when RLark last logged in to the Machine's entry device
 	// and reached the computer behind it, whose host key is NodeHostKeyFingerprint.
 	InspectedAt            string `json:"inspected_at,omitempty"`
@@ -117,7 +119,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string]*MachineJoi
 	classKind, classModel := machineClassIdentity(classes, nodeClass)
 	view := Machine{
 		Name: object.GetName(), Site: text("spec", "site"), NodeClass: nodeClass, Source: text("spec", "source"),
-		Phase: text("status", "phase"), Problem: text("status", "problem"), Message: text("status", "message"), Serial: text("status", "serial"),
+		Phase: text("status", "phase"), Problem: text("status", "problem"), Message: text("status", "message"), Serial: text("status", "serial"), BodySerial: text("status", "bodySerial"),
 		InspectedAt: text("status", "inspectedAt"), NodeHostKeyFingerprint: text("status", "nodeHostKeyFingerprint"), HostKeyFingerprint: text("status", "entry", "hostKeyFingerprint"),
 		Address: text("status", "entry", "address"), MAC: text("status", "entry", "mac"), LastSeen: text("status", "entry", "lastSeen"),
 		DiscoveryScanID: text("status", "entry", "discoveryScanID"),

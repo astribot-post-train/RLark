@@ -219,19 +219,19 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
             {machines.map((machine) => <div className="join-machines-row" key={machine.name}>
               <span className="mono">{machine.address || machine.name}</span>
               <span className="mono">{machine.mac || "—"}</span>
-              <small title={machine.host_key}>{machine.serial || machine.banner || ""}</small>
+              <small title={machine.host_key}>{machine.body_serial || machine.serial || machine.banner || ""}</small>
               {machineType === "Robot" && (machine.node_name ? <strong>{machine.node_name}</strong> : <input
                 value={numbers[machine.name] ?? ""}
                 inputMode="numeric"
                 maxLength={3}
                 autoComplete="off"
                 disabled={pending}
-                placeholder={zh ? "号（空：第一个空号）" : "Number (empty: first free)"}
+                placeholder={machine.body_serial ? (zh ? `${machine.body_serial.slice(-3)}（本体 SN）` : `${machine.body_serial.slice(-3)} (body SN)`) : zh ? "号（空：第一个空号）" : "Number (empty: first free)"}
                 aria-label={zh ? `${machine.address} 的号：SN 后三位` : `Number of ${machine.address}: last three digits of its SN`}
                 onChange={(event) => { setNumbers((current) => ({ ...current, [machine.name]: event.target.value })); setProblem(""); }}
               />)}
             </div>)}
-            {machineType === "Robot" && <small>{zh ? "号填机器人 SN 的后三位：节点和 Station 按它命名，入网后不变。请按 MAC 核对机器。" : "The number is the last three digits of the robot's SN. Its node and Station are named by it and keep it. Check each machine by its MAC."}</small>}
+            {machineType === "Robot" && <small>{zh ? "读到本体 SN 的机器不用填号，取 SN 后三位。手填的号也是 SN 后三位：节点和 Station 按它命名，入网后不变。请按 MAC 核对机器。" : "A machine whose body SN was read takes the SN's last three digits; one you enter is the same digits. Its node and Station are named by it and keep it. Check each machine by its MAC."}</small>}
           </div>
 
           <label className="join-machines-field"><span>{zh ? "机器类型" : "Machine type"}</span>

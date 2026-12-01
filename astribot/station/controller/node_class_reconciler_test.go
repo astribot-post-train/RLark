@@ -22,7 +22,7 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 	}
 	class := &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: "robot-s1u"}, Spec: stationv1alpha1.NodeClassSpec{
 		Labels: map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot"}, Taints: []string{"rlark.io/node-category=robot:NoSchedule"},
-		Naming: &stationv1alpha1.NodeClassNaming{NodeName: "s1u-%02d-x86"}}}
+		Naming: &stationv1alpha1.NodeClassNaming{NodeName: "s1u-%02d-x86", DisplayName: "S1U-%03d"}}}
 	admission := func(name string, labels map[string]string) *stationv1alpha1.NodeAdmission {
 		return &stationv1alpha1.NodeAdmission{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robot", Name: name},
@@ -80,6 +80,9 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 	if want := map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot", "kubernetes.io/hostname": "s1u-03-x86", stationLabel: "003"}; !reflect.DeepEqual(got.GetLabels(), want) ||
 		got.GetAnnotations()[nodeClassLabelsAnnotation] != "rlark.io/node-category,rlark.io/robot-model,rlark.io/station" {
 		t.Fatalf("management Node of s1u-03: %v %v", got.GetLabels(), got.GetAnnotations())
+	}
+	if name, _, _ := unstructured.NestedString(got.Object, "spec", "displayName"); name != "S1U-003" {
+		t.Fatalf("the console's name of s1u-03: %q", name)
 	}
 	untouched := node("s1u-01-x86", nil, nil)
 	if err := c.Get(ctx, client.ObjectKeyFromObject(untouched), untouched); err != nil || !reflect.DeepEqual(untouched.GetLabels(), map[string]string{"rlark.io/robot-id": "s1u-01"}) {

@@ -266,6 +266,53 @@ func TestAMachineTakesTheNumberItWasAdmittedWithOrSaysThatItIsTaken(t *testing.T
 	}
 }
 
+func TestAMachineIsNumberedByItsBodysSerial(t *testing.T) {
+	ctx := context.Background()
+	first, copied, unread := discoveredMachine(1, true), discoveredMachine(2, true), discoveredMachine(3, true)
+	r, c, inspections := machineFixture(t, first, copied, unread)
+	class := &stationv1alpha1.NodeClass{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "s1u"}, class); err != nil {
+		t.Fatal(err)
+	}
+	class.Spec.Naming.BodySerial = &stationv1alpha1.NodeClassBodySerial{File: "/etc/robot.yaml", Key: "serial_number"}
+	if err := c.Update(ctx, class); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct {
+		machine               *stationv1alpha1.Machine
+		serial, node, problem string
+	}{
+		{first, "XCSU21TGA002000014", "s1u-14-x86", ""},
+		// Another robot whose parameters were copied from the first is not given a name of its own choosing.
+		{copied, "XCSU21TGA002000014", "", stationv1alpha1.MachineNumberTaken},
+		{unread, "", "", stationv1alpha1.MachineBodySerialUnreadable},
+	} {
+		inspections.seen[want.machine.Status.Entry.Address] = MachineInspection{Serial: fmt.Sprintf("17949250306%02d", i), BodySerial: want.serial, NodeHostKey: "SHA256:node"}
+		if _, err := r.Reconcile(ctx, machineRequest(want.machine)); err != nil {
+			t.Fatal(err)
+		}
+		stored := &stationv1alpha1.Machine{}
+		_ = c.Get(ctx, client.ObjectKeyFromObject(want.machine), stored)
+		if stored.Status.NodeName != want.node || stored.Status.Problem != want.problem || stored.Status.BodySerial != want.serial {
+			t.Fatalf("body serial %q: %+v", want.serial, stored.Status)
+		}
+	}
+	// The number an administrator gives goes before the SN that is missing.
+	number, stored := int32(291), &stationv1alpha1.Machine{}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(unread), stored)
+	stored.Spec.Admit.Number, stored.Spec.Admit.RequestedAt = &number, metav1.NewTime(time.Now().Add(time.Minute))
+	if err := c.Update(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, machineRequest(unread)); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Get(ctx, client.ObjectKeyFromObject(unread), stored)
+	if stored.Status.NodeName != "s1u-291-x86" || stored.Status.Problem != "" {
+		t.Fatalf("the machine admitted with a number: %+v", stored.Status)
+	}
+}
+
 func TestAMachineNoClassRecognisesJoinsUnderTheKeyItWasAdmittedWith(t *testing.T) {
 	ctx := context.Background()
 	scanned := "SHA256:" + strings.Repeat("s", 43)

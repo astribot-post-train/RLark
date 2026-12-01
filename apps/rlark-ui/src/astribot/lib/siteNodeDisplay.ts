@@ -142,6 +142,7 @@ export interface Machine {
   problem?: string;
   message?: string;
   serial?: string;
+  body_serial?: string;
   // When RLark last logged in to its entry device (the Orin) and reached the computer behind it (the x86), whose
   // host key it read.
   inspected_at?: string;
@@ -213,6 +214,7 @@ const machineProblems: Record<string, [string, string]> = {
   ClassIncomplete: ["机型声明不全", "Node class incomplete"],
   AccessUnconfigured: ["该机型的口令未配置", "A password of the class has not been entered"],
   NumberTaken: ["号已被占用", "Number is taken"],
+  BodySerialUnreadable: ["读不到本体 SN", "Body SN could not be read"],
   JoinBlocked: ["入网停住了", "Join stopped"],
 };
 

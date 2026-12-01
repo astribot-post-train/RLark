@@ -70,7 +70,8 @@ type MachineAdmit struct {
 	Labels map[string]string `json:"labels,omitempty"`
 	// Number is the number of its class's naming the machine is to have (a
 	// robot's: the last three digits of its SN). Without it the machine takes
-	// the first free one.
+	// that of its body's SN where its class says where to read it, else the
+	// first free one.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=999
 	Number *int32 `json:"number,omitempty"`
@@ -136,6 +137,9 @@ const (
 	// The machine cannot have the number it was admitted with; Status.Message
 	// says why.
 	MachineNumberTaken = "NumberTaken"
+	// The body's SN, which numbers the machines of its class, could not be
+	// read: the machine is admitted again with a number.
+	MachineBodySerialUnreadable = "BodySerialUnreadable"
 	// The machine's join stopped; Status.Message says where.
 	MachineJoinBlocked = "JoinBlocked"
 	// The Server admission exists, but its NodeJoin has not appeared yet.
@@ -153,6 +157,9 @@ type MachineStatus struct {
 	// Serial is the machine's serial, read on its entry device.
 	// +kubebuilder:validation:MaxLength=128
 	Serial string `json:"serial,omitempty"`
+	// BodySerial is the SN of the machine's body, read where its class says.
+	// +kubebuilder:validation:MaxLength=64
+	BodySerial string `json:"bodySerial,omitempty"`
 	// InspectedAt is when RLark last logged in to the machine to read what
 	// it is. Station API clears it when the machine shows up changed.
 	InspectedAt *metav1.Time `json:"inspectedAt,omitempty"`

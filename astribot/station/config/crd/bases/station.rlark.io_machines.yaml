@@ -98,7 +98,8 @@ spec:
                     description: |-
                       Number is the number of its class's naming the machine is to have (a
                       robot's: the last three digits of its SN). Without it the machine takes
-                      the first free one.
+                      that of its body's SN where its class says where to read it, else the
+                      first free one.
                     format: int32
                     maximum: 999
                     minimum: 0
@@ -164,6 +165,11 @@ spec:
             type: object
           status:
             properties:
+              bodySerial:
+                description: BodySerial is the SN of the machine's body, read where
+                  its class says.
+                maxLength: 64
+                type: string
               clusterID:
                 description: ClusterID and NodeName are the node the machine is or
                   is becoming.

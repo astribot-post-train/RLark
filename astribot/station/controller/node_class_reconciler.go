@@ -114,16 +114,33 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 				labels[key] = value
 			}
 		}
-		if len(labels) == 0 && node.GetAnnotations()[nodeClassLabelsAnnotation] == declared {
+		change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
+		displayName, _, _ := unstructured.NestedString(node.Object, "spec", "displayName")
+		number, numbered := namedNumber(&class, admission.Name)
+		if numbered && class.Spec.Naming.DisplayName != "" && displayName == "" {
+			change["spec"] = map[string]any{"displayName": fmt.Sprintf(class.Spec.Naming.DisplayName, number)}
+		} else if len(labels) == 0 && node.GetAnnotations()[nodeClassLabelsAnnotation] == declared {
 			continue
 		}
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}})
+		patch, _ := json.Marshal(change)
 		if err := r.Client.Patch(ctx, node, client.RawPatch(types.MergePatchType, patch)); err != nil {
 			return reconcile.Result{}, fmt.Errorf("label RLark Node %s/%s as NodeClass %s: %w", admission.Spec.ClusterID, admission.Name, class.Name, err)
 		}
 	}
 	// A label changed by hand on a management Node is put back at the next pass.
 	return reconcile.Result{RequeueAfter: 5 * time.Minute}, nil
+}
+
+// namedNumber is the number a node's name carries by its class's naming.
+func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, bool) {
+	if class.Spec.Naming == nil {
+		return 0, false
+	}
+	// fmt.Sscanf reads no more digits than the verb's width: "%02d" of s1u-336-x86 is 33.
+	prefix, rest, _ := strings.Cut(class.Spec.Naming.NodeName, "%")
+	_, suffix, _ := strings.Cut(rest, "d")
+	number, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix))
+	return number, err == nil && fmt.Sprintf(class.Spec.Naming.NodeName, number) == name
 }
 
 // giveStations gives every robot of the class that has none a Station of its
@@ -145,12 +162,8 @@ func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1
 			continue
 		}
 		station := ""
-		if class.Spec.Naming != nil {
-			// fmt.Sscanf reads no more digits than the verb's width: "%02d" of s1u-336-x86 is 33.
-			prefix, rest, _ := strings.Cut(class.Spec.Naming.NodeName, "%")
-			_, suffix, _ := strings.Cut(rest, "d")
-			number, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(admission.Name, prefix), suffix))
-			if candidate := fmt.Sprintf("%03d", number); err == nil && fmt.Sprintf(class.Spec.Naming.NodeName, number) == admission.Name && !taken[admission.Namespace+"/"+candidate] {
+		if number, ok := namedNumber(class, admission.Name); ok {
+			if candidate := fmt.Sprintf("%03d", number); !taken[admission.Namespace+"/"+candidate] {
 				station = candidate
 			}
 		}

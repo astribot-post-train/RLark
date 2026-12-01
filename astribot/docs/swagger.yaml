@@ -590,6 +590,7 @@ paths:
                         problem: {type: string, description: "What is wrong with the machine, as CredentialRejected; absent when nothing is"}
                         message: {type: string}
                         serial: {type: string}
+                        body_serial: {type: string, description: "The SN of the machine's body, read where its class's naming.bodySerial says; its last three digits number the machine"}
                         inspected_at: {type: string, format: date-time, description: "When RLark last logged in to the machine's entry device and reached the computer behind it; absent until it has, and again when the machine shows up changed"}
                         node_host_key_fingerprint: {type: string, description: The host key of the computer behind the entry device, read through it}
                         host_key: {type: string, description: SSH fingerprint of the scanned entry candidate}
@@ -602,7 +603,7 @@ paths:
                         discovery_scan_id: {type: string, format: uuid, description: ID of the manual scan that observed the entry}
                         cluster_id: {type: string}
                         node_name: {type: string}
-                        admissible: {type: boolean, description: "Whether the machine can be admitted now: one that is not a node, was read (serial, inspected_at, node_host_key_fingerprint) and has no problem, or one whose join stopped or whose request was refused (NumberTaken, HostKeyChanged); never one that is joining"}
+                        admissible: {type: boolean, description: "Whether the machine can be admitted now: one that is not a node, was read (serial, inspected_at, node_host_key_fingerprint) and has no problem, or one whose join stopped or whose request was refused (NumberTaken, BodySerialUnreadable, HostKeyChanged); never one that is joining"}
                         joining: {type: boolean, description: "An administrator's request for the machine is being acted on, from when it is written until the join it starts succeeds or stops, or the request is refused (NumberTaken, HostKeyChanged); it is not admitted again meanwhile"}
                         requested_by: {type: string}
                         requested_at: {type: string, format: date-time}
@@ -758,7 +759,7 @@ paths:
         Writes the decision on each Machine with who made it and when. A machine no class recognises needs node_class
         and is joined under the host key it was scanned with; one that shows another key by then is not logged in to
         (problem HostKeyChanged). station-controller gives each machine the name of the number it was admitted with,
-        or the next one of its class (a taken number is the machine's problem NumberTaken), a NodeAdmission and the NodeOperation that joins it over SSH; nobody types
+        that of its body's SN where the class names one (naming.bodySerial; problem BodySerialUnreadable without an SN), or the next one of its class (a taken number is the machine's problem NumberTaken), a NodeAdmission and the NodeOperation that joins it over SSH; nobody types
         anything at the machine. Each machine is answered for by itself; one that is being joined already (joining in
         the list) is refused, with the cluster, who asked and when.
       requestBody:

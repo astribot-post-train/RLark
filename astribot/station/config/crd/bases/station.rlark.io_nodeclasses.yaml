@@ -221,6 +221,30 @@ spec:
                   Naming is how a machine of the class that is admitted from the list of
                   machines gets its node name. Without it such a machine cannot be.
                 properties:
+                  bodySerial:
+                    description: |-
+                      BodySerial is where the machine's body says its SN. The number is the
+                      SN's last three digits; an administrator's own number goes before it.
+                    properties:
+                      file:
+                        maxLength: 255
+                        pattern: ^/[A-Za-z0-9._/-]+$
+                        type: string
+                      key:
+                        maxLength: 63
+                        pattern: ^[A-Za-z0-9_-]+$
+                        type: string
+                    required:
+                    - file
+                    - key
+                    type: object
+                  displayName:
+                    description: |-
+                      DisplayName is what the console calls the node, with the same number, as
+                      "S1U-%03d". One an operator gave the node stays.
+                    maxLength: 63
+                    pattern: ^[A-Za-z0-9 ._-]*%(0[1-9])?d[A-Za-z0-9 ._-]*$
+                    type: string
                   labels:
                     additionalProperties:
                       type: string

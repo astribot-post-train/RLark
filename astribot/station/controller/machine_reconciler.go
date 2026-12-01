@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,10 +45,16 @@ const (
 	machineCandidateTTL = 7 * 24 * time.Hour
 )
 
+// bodySerialPattern is an SN that ends in the three digits that number a machine.
+var bodySerialPattern = regexp.MustCompile(`^[A-Za-z0-9-]{0,61}[0-9]{3}$`)
+
 // MachineInspection is what a login says a machine is.
 type MachineInspection struct {
 	// Serial is read on the entry device.
 	Serial string
+	// BodySerial is the SN of its body, empty where its class names none or
+	// the file does not hold one.
+	BodySerial string
 	// NodeHostKey is the key the computer behind it showed; NodeName the
 	// name it is a node under, empty if it is none.
 	NodeHostKey, NodeName string
@@ -91,6 +98,15 @@ func (i SSHMachineInspector) Inspect(ctx context.Context, name string, at Machin
 		return seen, fmt.Errorf("read whether the machine is a node: %w", err)
 	}
 	seen.NodeHostKey, seen.NodeName = hostKey, parseInstallObservation(output).Node
+	if naming := class.Spec.Naming; naming != nil && naming.BodySerial != nil {
+		line, err := RunNodeSSHStream(ctx, node, "sed -n "+shellQuote("s/^"+naming.BodySerial.Key+": *//p")+" "+shellQuote(naming.BodySerial.File)+" || true", nil)
+		if err != nil {
+			return seen, fmt.Errorf("read the SN of the machine's body: %w", err)
+		}
+		if serial := strings.TrimSpace(string(line)); bodySerialPattern.MatchString(serial) {
+			seen.BodySerial = serial
+		}
+	}
 	return seen, nil
 }
 
@@ -449,7 +465,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		}
 		now := metav1.NewTime(r.now())
 		status.InspectedAt = &now
-		status.NodeHostKeyFingerprint, status.Problem, status.Message = seen.NodeHostKey, "", ""
+		status.NodeHostKeyFingerprint, status.BodySerial, status.Problem, status.Message = seen.NodeHostKey, seen.BodySerial, "", ""
 		if done, result, err := r.settle(ctx, machine, class, seen, factoryKey); done {
 			return result, err
 		}
@@ -538,8 +554,8 @@ func (r *MachineReconciler) settle(ctx context.Context, machine *stationv1alpha1
 
 // admit gives the machine its node name and starts its join. The name bound
 // to the machine's serial is its name again; a new machine takes the number it
-// was admitted with, or the first one of its class no admission of the cluster
-// has. A number it cannot have is said on the Machine. Creating the
+// was admitted with, that of its body's SN where its class names one, or the
+// first one of its class no admission of the cluster has. A number it cannot have is said on the Machine. Creating the
 // NodeAdmission is what takes the number: of two machines that reach for the
 // same one, one is told it exists and takes the next.
 func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) (reconcile.Result, error) {
@@ -562,9 +578,18 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 			name = admissions.Items[i].Name
 		}
 	}
-	number := 1
-	if admit.Number != nil {
+	number, given := 1, admit.Number != nil
+	if given {
 		number = int(*admit.Number)
+	} else if name == "" && class.Spec.Naming.BodySerial != nil {
+		if status.BodySerial == "" {
+			status.Problem, status.Message = stationv1alpha1.MachineBodySerialUnreadable, class.Spec.Naming.BodySerial.File+" holds no SN that ends in three digits; admit the machine again with a number"
+			return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
+		}
+		number, _ = strconv.Atoi(status.BodySerial[len(status.BodySerial)-3:])
+		given = true
+	}
+	if given {
 		asked := fmt.Sprintf(class.Spec.Naming.NodeName, number)
 		problem := ""
 		if name != "" && name != asked {
@@ -613,7 +638,7 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 				Labels: labels, Taints: class.Spec.Taints, NodeClass: class.Name, Serial: status.Serial, IssuedBy: admit.RequestedBy,
 				Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: effectiveModel(class), Body: admit.Labels["rlark.io/robot-body"]}},
 		}
-		if err := r.Client.Create(ctx, admission); apierrors.IsAlreadyExists(err) && admit.Number == nil {
+		if err := r.Client.Create(ctx, admission); apierrors.IsAlreadyExists(err) && !given {
 			continue
 		} else if err != nil {
 			return reconcile.Result{}, fmt.Errorf("admit Machine %s as %s: %w", machine.Name, candidate, err)

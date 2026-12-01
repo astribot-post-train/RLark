@@ -75,6 +75,25 @@ type NodeClassNaming struct {
 	// Labels are labels whose values carry the same number, written the same way.
 	// +kubebuilder:validation:MaxProperties=8
 	Labels map[string]string `json:"labels,omitempty"`
+	// DisplayName is what the console calls the node, with the same number, as
+	// "S1U-%03d". One an operator gave the node stays.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9 ._-]*%(0[1-9])?d[A-Za-z0-9 ._-]*$`
+	DisplayName string `json:"displayName,omitempty"`
+	// BodySerial is where the machine's body says its SN. The number is the
+	// SN's last three digits; an administrator's own number goes before it.
+	BodySerial *NodeClassBodySerial `json:"bodySerial,omitempty"`
+}
+
+// NodeClassBodySerial is a "key: value" line of a file on the computer that
+// becomes the node.
+type NodeClassBodySerial struct {
+	// +kubebuilder:validation:MaxLength=255
+	// +kubebuilder:validation:Pattern=`^/[A-Za-z0-9._/-]+$`
+	File string `json:"file"`
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_-]+$`
+	Key string `json:"key"`
 }
 
 type NodeClassDiscovery struct {
