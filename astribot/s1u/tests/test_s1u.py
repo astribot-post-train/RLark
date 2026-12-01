@@ -1172,12 +1172,17 @@ def test_the_tuner_declares_itself_the_owner_of_a_robots_restart_and_takes_it_ba
 HANDOVER = CATALOG / "bootstrap/handover"
 
 
-def handover(tmp_path, script, running=(), codes="11000000", before="", **environment):
+def handover(tmp_path, script, running=(), codes="11000000", before="", stays=False, **environment):
     """A handover script with the machine's commands answered: those of ``running`` are found by pgrep, and the vendor's
     monitor publishes ``codes`` (None: it does not answer)."""
     commands = tmp_path / "bin"
     commands.mkdir(exist_ok=True)
-    for name, body in {"pgrep": 'for p in %s; do case "$*" in *$p*) echo 18010; exit 0;; esac; done; exit 1' % (" ".join(running) or "none-at-all"),
+    for name, body in {"pgrep": 'for p in %s; do case "$*" in *$p*) [ ! -e %s/ended ] || exit 1; echo 18010; exit 0;; esac; done; exit 1' % (
+                           " ".join(running) or "none-at-all", tmp_path),
+                       "pkill": 'echo "pkill $*" >> %s/asked; [ "$stuck" = yes ] || touch %s/ended' % (tmp_path, tmp_path),
+                       "python3": 'echo "$3 $4" >> %s/asked; case "$4" in false) [ -n "%s" ] || touch %s/ended;; esac' % (
+                           tmp_path, "stays" if stays else "", tmp_path),
+                       "systemd-run": 'echo "systemd-run $*" >> %s/systemctl' % tmp_path,
                        "cset": "exit 0", "udevadm": "exit 0", "systemctl": 'echo "$@" >> %s/systemctl' % tmp_path,
                        "systemd-tmpfiles": "exit 0", "sleep": "exit 0",
                        "getent": "echo robot:x:1:1::%s/home:/bin/sh" % tmp_path,
@@ -1186,16 +1191,36 @@ def handover(tmp_path, script, running=(), codes="11000000", before="", **enviro
         (commands / name).chmod(0o755)
     text = before + (HANDOVER / script).read_text().replace("/sys/fs/cgroup", str(tmp_path / "cgroup")).replace(
         "/etc/", "%s/etc/" % tmp_path).replace("/var/lib/", "%s/var/" % tmp_path).replace("/usr/local/sbin/", "%s/sbin/" % tmp_path).replace(
-        "/run/rlark", "%s/run" % tmp_path)
+        "/run/rlark-teleoperation.sh", "%s/teleoperation.sh" % tmp_path).replace("/run/rlark", "%s/run" % tmp_path)
     return subprocess.run(["sh", "-s"], input=text, capture_output=True, text=True, check=True,
                           env={"PATH": "%s:/usr/bin:/bin" % commands, **environment}).stdout
 
 
-def test_a_robot_is_taken_over_as_it_is_only_when_the_vendors_software_lets_go(tmp_path):
+def test_a_robot_is_taken_over_as_it_is_and_the_vendors_teleoperation_is_ended_and_started_again(tmp_path):
     (tmp_path / "etc/NetworkManager/system-connections").mkdir(parents=True)
     wired = tmp_path / "etc/NetworkManager/system-connections/wired"
     wired.write_text("factory")
-    assert "官方遥操作程序还开着" in handover(tmp_path, "idle.sh", ["r_control_main"])
+    # The vendor's page's own messages end it, what of it ran is kept, and the return starts the same again.
+    kept, asked = tmp_path / "var/rlark/handover/teleoperation", tmp_path / "asked"
+    assert handover(tmp_path, "idle.sh", ["r_control_main"], codes="12000000,13000000,15100002,15210013") == "power=ready\nbusy=\n"
+    assert kept.read_text().split() == ["teleoperation", "vr"]
+    assert asked.read_text().splitlines() == ["vr_start_vr_driver false", "vr_start_teleop_driver false"]
+    (tmp_path / "ended").unlink()
+    asked.unlink()
+    # One that does not go that way is ended by force; one that will not end keeps the robot its vendor's.
+    handover(tmp_path, "idle.sh", ["r_control_main"], codes="12000000,15010000", stays=True)
+    assert "pkill -INT -f [v]r_control_main[.]py" in asked.read_text()
+    (tmp_path / "ended").unlink()
+    assert "结束不了" in handover(tmp_path, "idle.sh", ["r_control_main"], stays=True, stuck="yes")
+    (tmp_path / "run/in-use").mkdir(parents=True)
+    (tmp_path / "etc/tmpfiles.d").mkdir()
+    assert handover(tmp_path, "release.sh") == "busy=\n"
+    assert "systemd-run --quiet --collect --unit rlark-teleoperation /bin/sh %s/teleoperation.sh" % tmp_path in (
+        tmp_path / "systemctl").read_text().splitlines()
+    script = (tmp_path / "teleoperation.sh").read_text()
+    assert script.index("vr_start_vr_driver true") < script.index("vr_start_teleop_driver true") < script.index("rm -f $kept")
+    (tmp_path / "var/rlark/handover/teleoperation").unlink()
+    wired.write_text("factory")
     # Wanted as it is, so that nothing lowers or raises it; what cannot be read is not guessed.
     assert "busy=读不到" in handover(tmp_path, "idle.sh", codes=None)
     for codes, power in (("11000000", "off"), ("", "off"), ("11000000,12000000", "powered"), ("12000000,13000000", "ready"), ("13000000", "ready")):
@@ -1206,8 +1231,6 @@ def test_a_robot_is_taken_over_as_it_is_only_when_the_vendors_software_lets_go(t
     # The machine's network as it was is kept, and put back when the robot is returned.
     wired.write_text("profile's")
     handover(tmp_path, "idle.sh")
-    (tmp_path / "run/in-use").mkdir(parents=True)
-    (tmp_path / "etc/tmpfiles.d").mkdir()
     assert handover(tmp_path, "release.sh") == "busy=\n"
     assert wired.read_text() == "factory" and not (tmp_path / "var/rlark/handover/system-connections").exists()
 
