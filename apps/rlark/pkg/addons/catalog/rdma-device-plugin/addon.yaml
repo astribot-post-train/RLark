@@ -1,7 +1,7 @@
 name: rdma-device-plugin
 displayName: RDMA 设备插件
 category: device-plugin
-version: v0.2.0
+version: v0.3.0
 description: |
   让带 RoCE/InfiniBand 网卡的节点把 RDMA 给非特权的工作负载：Mellanox k8s-rdma-shared-dev-plugin 向 kubelet 报 rdma/<resourceName>，按节点标签（nodeSelector）下发；节点要自带网卡驱动和 ib_uverbs、rdma_ucm（有 /dev/infiniband）。插件只认带 umad 的网卡，它的初始化容器加载内核模块 ib_umad。
   网卡按 PCI 设备号（deviceIDs）选，没列出的不给，例如存储网卡。资源是共享的：要一个的 Pod 得到选中的全部网卡的 uverbs、umad 和 rdma_cm，一个节点上最多 maxPods 个。
@@ -49,3 +49,9 @@ parameters:
     description: 多实例 GPU Job 的容器得到的环境变量，空格分隔的 名字=值；NCCL_NET=IB 让 NCCL 走 RDMA，走不了就报错而不退回 TCP。按集群的网卡写 NCCL_IB_HCA、NCCL_IB_GID_INDEX、NCCL_SOCKET_IFNAME 等；Job 自己写了的变量不覆盖
     type: string
     default: NCCL_NET=IB
+
+  - name: peers
+    displayName: 保活地址
+    description: 各节点 RoCE 网卡的 IP，空格分隔。节点之间的网络只放行已有会话的入站包时（例如云的有状态安全组），空闲后先发 RoCE 的一方会被丢包，多机训练起不来；写了地址，每个节点每 20 秒往它们的 UDP 4791 各发一个小包，会话不过期。节点之间没有这种限制就留空
+    type: string
+    default: ""

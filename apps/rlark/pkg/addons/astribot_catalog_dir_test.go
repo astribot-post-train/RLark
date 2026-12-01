@@ -352,8 +352,17 @@ func TestRDMADevicePluginRendersItsConfig(t *testing.T) {
 		!slices.Equal(hca.Selectors.Vendors, []string{"15b3"}) || !slices.Equal(hca.Selectors.DeviceIDs, []string{"1021", "101d"}) {
 		t.Fatalf("config %s", config)
 	}
-	if annotation != config || !pod.HostNetwork || pod.NodeSelector["rlark.io/accelerator"] != "nvidia" || pod.Containers[0].SecurityContext != nil {
+	if annotation != config || !pod.HostNetwork || pod.NodeSelector["rlark.io/accelerator"] != "nvidia" || pod.Containers[0].SecurityContext != nil || len(pod.Containers) != 1 {
 		t.Fatalf("annotation %q, pod %+v", annotation, pod)
+	}
+	// Nodes whose network forgets idle RoCE sessions keep them up.
+	for _, object := range render(t, "rdma-device-plugin", map[string]string{"devicePluginImage": "registry/mirror/rdma@sha256:1", "peers": "192.168.32.2 192.168.32.3"}) {
+		if o, ok := object.(*appsv1.DaemonSet); ok {
+			pod = o.Spec.Template.Spec
+		}
+	}
+	if len(pod.Containers) != 2 || pod.Containers[1].Env[0].Value != "192.168.32.2 192.168.32.3" || *pod.Containers[1].SecurityContext.RunAsUser != 65534 {
+		t.Fatalf("pod %+v", pod)
 	}
 }
 

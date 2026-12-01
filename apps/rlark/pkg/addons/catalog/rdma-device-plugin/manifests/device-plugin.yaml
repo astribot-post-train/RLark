@@ -70,6 +70,36 @@ spec:
             - name: infiniband
               mountPath: /dev/infiniband
               readOnly: true
+        {{- if .Values.peers }}
+        # A network that lets in only what answers its node's own packets forgets an idle session, and RoCE that the
+        # other side starts is then dropped. A datagram to RoCE's port from every node keeps the session; the peer's
+        # card discards it.
+        - name: keepalive
+          image: {{ .Values.devicePluginImage }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PEERS
+              value: {{ printf "%q" .Values.peers }}
+          command:
+            - sh
+            - -c
+            - |
+              trap 'exit 0' TERM
+              while :; do
+                for peer in $PEERS; do echo | nc -u -w 1 "$peer" 4791; done
+                sleep 20 & wait $!
+              done
+          securityContext:
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+        {{- end }}
       volumes:
         - name: config
           configMap:
