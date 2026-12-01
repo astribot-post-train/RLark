@@ -112,7 +112,7 @@
 - 校：节点的 station-gateway（主机服务）每 16 s 对站点的时间服务（名字 `time.rlark.internal`，站点没有就是管理机 `gateway.rlark.internal`）测一次，一台机器的时钟始终只有一个东西在调：
   - 归厂商的机器人（`/run/rlark/in-use/vendor` 在、厂商的 `phc2sys` 在跑）：只调网卡时钟的快慢，最多 500 ppm（1 s 约 35 分钟），不跳；时间服务连续三次不答而快慢正在极限上时归零。
   - 归 RLark 的机器人：station-gateway 不动，由 `s1u-robot` 的 `clock` 容器校（见下面 S1U 的“时钟”）。
-  - 和时间服务往返不超过 20 ms 的其它机器：把它自己的授时服务指到时间服务（chrony 写 `/etc/chrony/sources.d/rlark.sources`，systemd-timesyncd 写 `/run/systemd/timesyncd.conf.d/rlark.conf`）。
+  - 和时间服务往返不超过 20 ms 的其它机器：把它自己的授时服务指到时间服务（chrony 写 `/etc/chrony/sources.d/rlark.sources`，systemd-timesyncd 写 `/run/systemd/timesyncd.conf.d/rlark.conf`），每 16–32 s 对一次：timesyncd 默认会把间隔拉到半小时，几十毫秒来回摆。
   - 更远的机器（金山云、百度）：不动，它们自己的授时服务比跨公网测的准。
 - 网关在 Pod 里的节点（`station-agent-network`）只测不校。
 

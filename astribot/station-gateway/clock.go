@@ -145,16 +145,17 @@ func setRate(device string, ppm float64) error {
 }
 
 // follow gives the machine's time daemon the server, in a file of its own, and has it read it. A machine that runs
-// neither daemon is left as it is.
+// neither daemon is left as it is. The daemon asks often: left to itself timesyncd takes its interval up to half an
+// hour as soon as it is near, where its loop swings tens of milliseconds either way.
 func follow(server netip.Addr) (string, error) {
 	active := func(unit string) bool { return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil }
 	var path, content string
 	var reload *exec.Cmd
 	switch {
 	case active("chrony") || active("chronyd"):
-		path, content, reload = chronySourceFile, fmt.Sprintf("server %s iburst prefer trust\n", server), exec.Command("chronyc", "reload", "sources")
+		path, content, reload = chronySourceFile, fmt.Sprintf("server %s iburst prefer trust minpoll 4 maxpoll 5\n", server), exec.Command("chronyc", "reload", "sources")
 	case active("systemd-timesyncd"):
-		path, content, reload = timesyncdDropIn, fmt.Sprintf("[Time]\nNTP=%s\n", server), exec.Command("systemctl", "restart", "systemd-timesyncd")
+		path, content, reload = timesyncdDropIn, fmt.Sprintf("[Time]\nNTP=%s\nPollIntervalMinSec=16\nPollIntervalMaxSec=32\n", server), exec.Command("systemctl", "restart", "systemd-timesyncd")
 	default:
 		return "no time daemon runs here", nil
 	}
