@@ -27,6 +27,8 @@ import (
 const (
 	// acceleratorLabel marks a node with NVIDIA GPUs; the nvidia-gpu Addon selects it.
 	acceleratorLabel = "rlark.io/accelerator"
+	// gpuModelAnnotation is the GPU model an administrator may also set in the console's node management.
+	gpuModelAnnotation = "rlark.io/gpu-model"
 	// siteRegistrySecret is RLark's secret object the site registries pull from their upstream with.
 	siteRegistrySecret = "site-registry"
 )
@@ -114,9 +116,8 @@ func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		{name: "csi-driver-rclone"},
 	}
 	if len(facts.GPUs) > 0 {
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": map[string]string{acceleratorLabel: "nvidia"}}})
-		if _, err := r.g.kubeClient.RlinfV1alpha1().Nodes(p.Name).Patch(ctx, facts.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-			return "", fmt.Errorf("label node %s %s=nvidia: %w", facts.NodeName, acceleratorLabel, err)
+		if err := r.g.markGPUNode(ctx, p.Name, facts.NodeName, facts.GPUs); err != nil {
+			return "", err
 		}
 		registry = append(registry, provisionAddon{name: "nvidia-gpu", sited: map[string]string{"nodeSelector": acceleratorLabel + "=nvidia"}})
 	}
@@ -151,6 +152,22 @@ func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	}
 	readback = append(readback, storages)
 	return strings.Join(readback, "; "), nil
+}
+
+// markGPUNode gives the node the label the nvidia-gpu Addon selects and the GPU model the console shows.
+func (g *Service) markGPUNode(ctx context.Context, cluster, name string, gpus []rlarkv1alpha1.ClusterProvisionGPU) error {
+	models := make([]string, 0, len(gpus))
+	for _, gpu := range gpus {
+		models = append(models, gpu.Model)
+	}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
+		"labels":      map[string]string{acceleratorLabel: "nvidia"},
+		"annotations": map[string]string{gpuModelAnnotation: strings.Join(models, " / ")},
+	}})
+	if _, err := g.kubeClient.RlinfV1alpha1().Nodes(cluster).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("mark node %s with its GPUs (%s=nvidia): %w", name, acceleratorLabel, err)
+	}
+	return nil
 }
 
 // nodeGPUs waits until the node offers the GPUs the machine has.

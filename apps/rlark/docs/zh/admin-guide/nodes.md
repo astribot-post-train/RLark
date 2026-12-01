@@ -130,7 +130,7 @@ kubectl -n <agent-namespace> get tasks.rlinf.io <task> \
 |----|--------|------|
 | `rlark.io/node-category-{cloud,edge,robot}` | `true` | 节点类型（Node CR 注解，可同时属于多个分类） |
 | `rlark.io/node-category` | `cloud`, `edge`, `robot`, `other` | 旧版逗号分隔分类值，从 Label 或 Annotation 兼容读取 |
-| `rlark.io/gpu-model` | `A100`, `V100`, `T4` 等 | GPU 型号（云端节点，Node CR 注解） |
+| `rlark.io/gpu-model` | `A100`, `V100`, `T4` 等 | GPU 型号（云端节点，Node CR 注解）；新建集群和 SSH 入网按 `nvidia-smi` 读到的型号自动写上，管理员可以改，重做该阶段会再按机器写一次 |
 | `rlark.io/device-model` | `franka`, `ur5`, `realsense` 等 | 具身设备型号（Node CR 注解） |
 | `rlark.io/city` | 任意 | 物理位置（Node CR 注解） |
 

@@ -12,7 +12,7 @@
 | 4 | `control-plane` | `station-bootstrap control-plane`；空闲盘 ≥300G 时加节点卷 `site-cache` | 节点 Ready；Gateway 经隧道连上 `<隧道地址>:6443` |
 | 5 | `agent` | 签 agent 证书和拉取凭据，装集群 agent，声明节点 agent，给发布建凭据 | Cluster Online |
 | 6 | `station` | Station 成员登记（`apps/rlark/astribot/stationmember`） | station-agent-host 就绪，节点 Enrolled |
-| 7 | `addons` | 有卡时打 `rlark.io/accelerator=nvidia` 并装 `nvidia-gpu`；装 `registry-trust`、`csi-driver-rclone`；有 `site-cache` 卷时装 `site-registry role=cache` 并把本站的 `registry.rlark.internal` 指到本机；所有集群都有的 S3 存储加上新集群 | 每个 Addon Ready |
+| 7 | `addons` | 有卡时打 `rlark.io/accelerator=nvidia`、写卡型 `rlark.io/gpu-model`（SSH 入网的 `gpu` 阶段也写）并装 `nvidia-gpu`；装 `registry-trust`、`csi-driver-rclone`；有 `site-cache` 卷时装 `site-registry role=cache` 并把本站的 `registry.rlark.internal` 指到本机；所有集群都有的 S3 存储加上新集群 | 每个 Addon Ready |
 | 8 | `accept` | 提交一个小 Job（有卡跑 `nvidia-smi -L`，否则 `hostname`） | 日志里读到结果后删 Job |
 
 - 口令只在请求体和内存里，不写对象、不进日志。1–6 阶段（`precheck` 到 `station`）要口令，从这些阶段重试要再填；只有 `addons`、`accept` 不要。

@@ -311,8 +311,8 @@ func TestAMachineThatReachesStationAPIJoinsInStages(t *testing.T) {
 		t.Fatalf("station %q", station)
 	}
 	node, _ := s.g.kubeClient.RlinfV1alpha1().Nodes("cluster-a").Get(context.Background(), "box", metav1.GetOptions{})
-	if node.Labels[acceleratorLabel] != "nvidia" || !strings.Contains(joinStageOf(j, stageGPU).Readback, "2 nvidia.com/gpu 可分配") {
-		t.Fatalf("gpu: labels %v, %+v", node.Labels, joinStageOf(j, stageGPU))
+	if node.Labels[acceleratorLabel] != "nvidia" || node.Annotations[gpuModelAnnotation] != "NVIDIA H20" || !strings.Contains(joinStageOf(j, stageGPU).Readback, "2 nvidia.com/gpu 可分配") {
+		t.Fatalf("gpu: labels %v, annotations %v, %+v", node.Labels, node.Annotations, joinStageOf(j, stageGPU))
 	}
 	line := s.box.scripts("systemd-run --unit=" + sshJoinUnit)
 	if len(line) != 1 || !strings.Contains(line[0], "https://10.11.14.128:18443/b/") {

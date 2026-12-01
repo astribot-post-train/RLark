@@ -590,9 +590,8 @@ func (r *nodeJoinRun) gpu(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (strin
 	} else if err != nil {
 		return "", err
 	}
-	patch := []byte(`{"metadata":{"labels":{"` + acceleratorLabel + `":"nvidia"}}}`)
-	if _, err := r.g.kubeClient.RlinfV1alpha1().Nodes(cluster).Patch(ctx, node, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		return "", fmt.Errorf("给节点 %s 打标签 %s=nvidia：%w", node, acceleratorLabel, err)
+	if err := r.g.markGPUNode(ctx, cluster, node, facts.GPUs); err != nil {
+		return "", err
 	}
 	want := int64(0)
 	for _, gpu := range facts.GPUs {

@@ -130,7 +130,7 @@ When the label-removal entry point is used, the Agent stops reporting the node a
 |-----|--------|-------------|
 | `rlark.io/node-category-{cloud,edge,robot}` | `true` | Node type category (annotation on the Node CR; multiple categories allowed) |
 | `rlark.io/node-category` | `cloud`, `edge`, `robot`, `other` | Legacy comma-separated category value, read as a fallback from labels or annotations |
-| `rlark.io/gpu-model` | `A100`, `V100`, `T4`, etc. | GPU model (cloud nodes, annotation on the Node CR) |
+| `rlark.io/gpu-model` | `A100`, `V100`, `T4`, etc. | GPU model (cloud nodes, annotation on the Node CR). Making a cluster and joining a machine over SSH write the model `nvidia-smi` reports; an administrator may change it, and running that stage again writes the machine's again |
 | `rlark.io/device-model` | `franka`, `ur5`, `realsense`, etc. | Embodied device model (annotation on the Node CR) |
 | `rlark.io/city` | Any | Physical location (annotation on the Node CR) |
 
