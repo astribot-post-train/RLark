@@ -35,7 +35,7 @@ import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
 import { NodeName } from "../components/NodeName";
 import { RobotControls } from "../components/RobotControls";
 import { useRobotPower } from "../components/useRobotPower";
-import { controlledRobot } from "../lib/siteNodeDisplay";
+import { controlledRobot, heldByVendor } from "../lib/siteNodeDisplay";
 import { clustersApi, nodesApi } from "../../backend";
 import { clusterTypeApi, clusterTypes, displayNameApi, type ClusterType, type WithClusterType } from "../api";
 import { displayNameError, displayNameMessage, displayNameRefusal } from "../lib/displayName";
@@ -499,7 +499,7 @@ export function ClusterManagementPage({
     const robots =
       selectedCluster.clusterType === "robot"
         ? visibleDetailNodes
-            .filter((node) => hasNodeCategory(node, "robot"))
+            .filter((node) => hasNodeCategory(node, "robot") && !heldByVendor(node))
             .map(controlledRobot)
         : [];
     const chosenRobots = robots.filter((robot) => chosenRobotKeys.has(robot.key));

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
@@ -24,6 +26,15 @@ import (
 
 // builtInAddonsDirectory is where this program's image holds the built-in addons (apps/rlark/pkg/addons/catalog).
 const builtInAddonsDirectory = "/usr/share/rlark/addons"
+
+// programDigest is the sha256 of this program's file.
+func programDigest() string {
+	path, err := os.Executable()
+	utilruntime.Must(err)
+	data, err := os.ReadFile(path)
+	utilruntime.Must(err)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
 
 func main() {
 	var kubeconfig, credentialsNamespace, nodeOperationCredentialsNamespace, releaseCredentialsNamespace, metricsAddress, probeAddress, networkNamespace, networkName string
@@ -94,7 +105,7 @@ func main() {
 		Clusters: registration, Namespace: networkNamespace}).SetupWithManager(manager), "register Machine reconciler")
 	must(operations.SetupWithManager(manager), "register node operation reconciler")
 	must((&controller.NodeClassReconciler{Client: writer, Reader: reader}).SetupWithManager(manager), "register NodeClass reconciler")
-	must((&controller.HeldRobotReconciler{Client: writer, Reader: reader, Answers: controller.AnswersSSH, Now: time.Now}).SetupWithManager(manager), "register held robot reconciler")
+	must((&controller.HeldRobotReconciler{Client: writer, Reader: reader, Answers: controller.AnswersSSH, Now: time.Now, Digest: programDigest()}).SetupWithManager(manager), "register held robot reconciler")
 	networkReconciler := controller.NewNetworkReconciler(writer, reader, network, time.Now)
 	networkReconciler.MemberCredentialNamespaces = memberCredentialNamespaces
 	must(networkReconciler.SetupWithManager(manager), "register SiteNetwork reconciler")

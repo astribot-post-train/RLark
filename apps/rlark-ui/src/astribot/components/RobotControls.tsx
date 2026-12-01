@@ -4,7 +4,7 @@ import { ApiError } from "../../api";
 import { stationsApi, type RobotPoseRefusal } from "../api";
 import type { CRDNode } from "../../types";
 import { hasNodeCategory } from "../../utils/nodes";
-import { controlledRobot, robotPoseRefusalLabel, robotPowerState, type ControlledRobot, type RobotPowerDesired } from "../lib/siteNodeDisplay";
+import { controlledRobot, heldByVendor, robotPoseRefusalLabel, robotPowerState, type ControlledRobot, type RobotPowerDesired } from "../lib/siteNodeDisplay";
 import { useRobotPower, type RobotPower } from "./useRobotPower";
 import "./robotControls.css";
 
@@ -235,7 +235,7 @@ export function RobotControls({ robots, chosen, power, zh, single = false, showM
 // The controls of one robot's node page; nothing for a node that is not a robot.
 export function RobotNodeControls({ node, zh }: { node: CRDNode; zh: boolean }) {
   const power = useRobotPower(zh);
-  if (!hasNodeCategory(node, "robot")) return null;
+  if (!hasNodeCategory(node, "robot") || heldByVendor(node)) return null;
   const robot = controlledRobot(node);
   return <RobotControls robots={[robot]} chosen={[robot]} power={power} zh={zh} single />;
 }

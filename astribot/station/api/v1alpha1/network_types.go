@@ -380,7 +380,8 @@ type NetworkEnrollmentStatus struct {
 	// while every link is Connected.
 	// +kubebuilder:validation:MaxLength=1024
 	LinkSummary string `json:"linkSummary,omitempty"`
-	// Observation is station-api's alone: it patches this block and nothing else of status.
+	// Observation is station-api's alone: it patches this block and nothing else of status. A robot its
+	// vendor holds has no agent to report to station-api: its block is station-controller's (HeldRobotReconciler).
 	Observation *NodeObservation `json:"observation,omitempty"`
 	// Node is the node reconciler's alone.
 	Node *NetworkEnrollmentNode `json:"node,omitempty"`

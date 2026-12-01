@@ -29,11 +29,23 @@ type ControlRoutes struct {
 
 // Register mounts the station operations with the caller’s shared operator middleware.
 func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
-	nodes.PUT("/:name/robot-power", requireOperator, r.SetPower)
+	nodes.PUT("/:name/robot-power", requireOperator, r.notHeld, r.SetPower)
 	nodes.PUT("/:name/station-mark", requireOperator, r.setMark)
-	nodes.POST("/:name/robot-restart", r.restart)
+	nodes.POST("/:name/robot-restart", r.notHeld, r.restart)
 	nodes.PUT("/:name/station", requireOperator, r.setName)
-	nodes.POST("/:name/robot-pose", requireOperator, r.Pose)
-	nodes.PUT("/:name/robot-claim", r.claim)
+	nodes.POST("/:name/robot-pose", requireOperator, r.notHeld, r.Pose)
+	nodes.PUT("/:name/robot-claim", r.notHeld, r.claim)
 	nodes.DELETE("/:name/robot-claim", r.release)
+}
+
+// RobotHolderLabel is who drives a robot: its vendor's software or RLark.
+const RobotHolderLabel, RobotHeldVendor = "rlark.io/robot-holder", "vendor"
+
+// notHeld refuses what drives a robot while its vendor holds it.
+func (r ControlRoutes) notHeld(c *gin.Context) {
+	node, err := r.GetNode(c.Request.Context(), c.Query("namespace"), c.Param("name"))
+	if err == nil && node.GetLabels()[RobotHolderLabel] == RobotHeldVendor {
+		r.RespondError(c, http.StatusConflict, InvalidRequest, "the robot is held by its vendor: RLark does not drive it")
+		c.Abort()
+	}
 }

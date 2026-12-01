@@ -58,6 +58,11 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 	if err != nil {
 		return NodeNetworkSummary{}, fmt.Errorf("read NetworkEnrollment: %w", err)
 	}
+	return SummaryOf(enrollment, nodeUID, clock(s.Now))
+}
+
+// SummaryOf is the summary of a node's record, of the Node of this UID.
+func SummaryOf(enrollment *unstructured.Unstructured, nodeUID string, now time.Time) (NodeNetworkSummary, error) {
 	observation, _, _ := unstructured.NestedMap(enrollment.Object, "status", "observation")
 	recorded, _, _ := unstructured.NestedString(enrollment.Object, "spec", "nodeUID")
 	retired, _, _ := unstructured.NestedBool(enrollment.Object, "spec", "retired")
@@ -76,7 +81,7 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 	}
 	addresses, _, _ := unstructured.NestedStringSlice(observation, "wireguard", "addresses")
 	state := "current"
-	if clock(s.Now).Sub(reportedAt) > 90*time.Second {
+	if now.Sub(reportedAt) > 90*time.Second {
 		state = "stale"
 	}
 	return NodeNetworkSummary{State: state, Interface: iface, Addresses: addresses, ReportedAt: &reportedAt}, nil

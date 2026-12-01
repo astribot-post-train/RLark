@@ -187,10 +187,11 @@ rules:
 - apiGroups: ["station.rlark.io"]
   resources: ["machines"]
   verbs: ["delete"]
-# A node's record passes to the Node a new admission let in under its name.
+# A node's record passes to the Node a new admission let in under its name; that of a robot its vendor holds is
+# made here (HeldRobotReconciler).
 - apiGroups: ["station.rlark.io"]
   resources: ["networkenrollments"]
-  verbs: ["patch"]
+  verbs: ["create", "patch"]
 # The nodes of a NodeClass follow what the class declares now; an admission
 # says what RLark put right of the machine's earlier node by itself.
 - apiGroups: ["station.rlark.io"]

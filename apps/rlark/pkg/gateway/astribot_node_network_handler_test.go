@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	api "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 type networkClientStub struct {
@@ -64,5 +67,24 @@ func TestNodeNetworkAuthorizationAndFailures(t *testing.T) {
 				t.Fatalf("status=%d calls=%d body=%s", recorder.Code, stub.calls, recorder.Body.String())
 			}
 		})
+	}
+}
+
+func TestTheNetworkOfAHeldRobotIsItsRecords(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cluster := &api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster"}, Spec: api.ClusterSpec{AgentNamespace: "agent"}}
+	client := clientset.NewSimpleClientset(cluster, &api.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", Namespace: "agent", UID: "held", Labels: map[string]string{"rlark.io/robot-holder": "vendor"}}})
+	record := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment", "metadata": map[string]interface{}{"name": "node", "namespace": "agent"},
+		"spec": map[string]interface{}{"nodeUID": "held"}, "status": map[string]interface{}{"observation": map[string]interface{}{"nodeUID": "held", "reportedAt": time.Now().UTC().Format(time.RFC3339),
+			"wireguard": map[string]interface{}{"interface": "st-wg0", "addresses": []interface{}{"10.254.240.12/32"}}}}}}
+	stub := &networkClientStub{}
+	g := &Gateway{kubeClient: client, astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster", "agent"), record), networkSummary: stub}}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest("GET", "/api/v1/node-networks/node?cluster_id=cluster", nil)
+	c.Params = gin.Params{{Key: "name", Value: "node"}}
+	g.handleNodeNetwork(c)
+	if recorder.Code != 200 || stub.calls != 0 || !strings.Contains(recorder.Body.String(), `"state":"current"`) || !strings.Contains(recorder.Body.String(), "10.254.240.12/32") {
+		t.Fatalf("%d %s, %d calls to Station API", recorder.Code, recorder.Body.String(), stub.calls)
 	}
 }

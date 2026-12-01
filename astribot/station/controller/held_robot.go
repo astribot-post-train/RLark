@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -37,14 +38,20 @@ const (
 // HeldRobotReconciler keeps the management Node of a robot that has joined
 // and is held by its vendor: the robot has its tunnel and no kubelet (the
 // vendor's teleoperation shields all its CPUs, which leaves a kubelet none),
-// so no agent on it reports. The Node has the labels its admission gives it
-// and takes no work; it is online while the robot answers through its tunnel.
+// so no agent on it reports. This reports for it, to the same records: the
+// management Node, which has the labels its admission gives it and takes no
+// work; its heartbeat; and the node's NetworkEnrollment, which the pages and
+// APIs of site nodes, links and admissions read. It is seen while it answers
+// through its tunnel. When RLark takes it over, its own agent's reports pass
+// the record to its Kubernetes Node as they do for any machine that joins anew.
 type HeldRobotReconciler struct {
 	Client client.Client
 	Reader client.Reader
 	// Answers says whether the robot answers at its tunnel address.
 	Answers func(ctx context.Context, address string) bool
 	Now     func() time.Time
+	// Digest is the sha256 of this program: it is the agent that reports.
+	Digest string
 }
 
 // AnswersSSH says whether a machine takes a connection on its SSH port.
@@ -72,8 +79,9 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	} else if err != nil {
 		return reconcile.Result{}, fmt.Errorf("read NodeAdmission: %w", err)
 	}
-	// Redeemed: the machine has its tunnel. The configuration is the network's to give and to take.
-	if admission.Spec.Labels[RobotHolderLabel] != RobotHeldVendor || admission.Status.Phase != stationv1alpha1.NodeAdmissionRedeemed || admission.Status.Config == "" {
+	// Redeemed: the machine has its tunnel. Joined: its record says so too.
+	if admission.Spec.Labels[RobotHolderLabel] != RobotHeldVendor || admission.Spec.PublicKey == "" || admission.Status.Address == "" ||
+		admission.Status.Phase != stationv1alpha1.NodeAdmissionRedeemed && admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined {
 		return reconcile.Result{}, nil
 	}
 	namespace, address := admission.Spec.ClusterID, admission.Status.Address
@@ -114,8 +122,51 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		if err := r.beat(ctx, namespace, admission.Name); err != nil {
 			return reconcile.Result{}, err
 		}
+		if err := r.report(ctx, admission, string(node.GetUID())); err != nil {
+			return reconcile.Result{}, err
+		}
 	}
 	return reconcile.Result{RequeueAfter: heldPeriod}, nil
+}
+
+// report writes the node's record as station-api writes one an agent reports.
+// The Node it is of is the management Node: there is no other.
+func (r *HeldRobotReconciler) report(ctx context.Context, admission *stationv1alpha1.NodeAdmission, nodeUID string) error {
+	enrollment := &stationv1alpha1.NetworkEnrollment{}
+	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(admission), enrollment); apierrors.IsNotFound(err) {
+		enrollment = &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: admission.Name},
+			Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: admission.Spec.ClusterID, NodeUID: nodeUID, PublicKey: admission.Spec.PublicKey}}
+		if err := r.Client.Create(ctx, enrollment); err != nil {
+			return fmt.Errorf("create the record of held robot %s: %w", admission.Name, err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("read the record of held robot %s: %w", admission.Name, err)
+	} else if enrollment.Spec.PublicKey != admission.Spec.PublicKey {
+		base := enrollment.DeepCopy()
+		enrollment.Spec.PublicKey = admission.Spec.PublicKey
+		if err := r.Client.Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
+			return fmt.Errorf("write the key of held robot %s: %w", admission.Name, err)
+		}
+	}
+	// The interface is its configuration's, which only the network's answer has.
+	var config struct {
+		Interface string `json:"interface"`
+	}
+	_ = json.Unmarshal([]byte(cmp.Or(enrollment.Status.Config, admission.Status.Config)), &config)
+	now := metav1.NewTime(r.Now())
+	observation := &stationv1alpha1.NodeObservation{ReportedAt: now, NodeUID: nodeUID, Agent: stationv1alpha1.AgentProgram{Digest: r.Digest}}
+	if machine := admission.Spec.Machine; machine != nil {
+		observation.Identity = &stationv1alpha1.NodeIdentityObservation{Category: string(machine.Category), Model: machine.Model, Source: "node-labels", ReportedAt: now}
+	}
+	if config.Interface != "" {
+		observation.Wireguard = &stationv1alpha1.WireguardObservation{Interface: config.Interface, PublicKey: admission.Spec.PublicKey, Addresses: []string{admission.Status.Address + "/32"}}
+	}
+	base := enrollment.DeepCopy()
+	enrollment.Status.Observation = observation
+	if err := r.Client.Status().Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
+		return fmt.Errorf("report held robot %s: %w", admission.Name, err)
+	}
+	return nil
 }
 
 func (r *HeldRobotReconciler) beat(ctx context.Context, namespace, name string) error {

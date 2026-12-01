@@ -30,15 +30,16 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	_ = stationv1alpha1.AddToScheme(scheme)
 	_ = coordinationv1.AddToScheme(scheme)
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-314"},
-		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", nodeCategoryKey: "robot", RobotHolderLabel: RobotHeldVendor}},
-		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed, Config: "{}", Address: "10.254.240.12"}}
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", nodeCategoryKey: "robot", RobotHolderLabel: RobotHeldVendor}, PublicKey: "a2V5",
+			Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"}},
+		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed, Config: `{"interface":"st-wg0"}`, Address: "10.254.240.12"}}
 	pending := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-114"},
 		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
 	status := &unstructured.Unstructured{}
 	status.SetGroupVersionKind(rlarkNodeGVK)
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status).WithObjects(admission, pending).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status, &stationv1alpha1.NetworkEnrollment{}).WithObjects(admission, pending).Build()
 	answers, now := true, time.Now().Truncate(time.Second)
-	r := &HeldRobotReconciler{Client: c, Reader: c, Answers: func(_ context.Context, address string) bool { return answers && address == "10.254.240.12" }, Now: func() time.Time { return now }}
+	r := &HeldRobotReconciler{Client: c, Reader: c, Answers: func(_ context.Context, address string) bool { return answers && address == "10.254.240.12" }, Now: func() time.Time { return now }, Digest: "d"}
 	run := func(name string) reconcile.Result {
 		t.Helper()
 		result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "robots", Name: name}})
@@ -67,6 +68,16 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	}
 	if !renewed().Equal(now) {
 		t.Fatalf("the heartbeat of a robot that answers: %v, not %v", renewed(), now)
+	}
+	// Its record is there as if its own agent reported, of the Node it has.
+	record := &stationv1alpha1.NetworkEnrollment{}
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "robots", Name: "s1u-314"}, record); err != nil {
+		t.Fatal(err)
+	}
+	seen := record.Status.Observation
+	if record.Spec.PublicKey != "a2V5" || record.Spec.NodeUID != string(node.GetUID()) || seen == nil || seen.NodeUID != record.Spec.NodeUID || !seen.ReportedAt.Time.Equal(now) ||
+		seen.Wireguard == nil || seen.Wireguard.Addresses[0] != "10.254.240.12/32" || seen.Identity.Model != "s1u" {
+		t.Fatalf("the record of a held robot: %+v %+v", record.Spec, seen)
 	}
 	// One that no longer answers goes offline when its lease runs out.
 	first := now

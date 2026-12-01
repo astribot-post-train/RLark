@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Camera } from "lucide-react";
 import { request, requestJson } from "../../api.js";
 import { cameraAge, cameraCells, cameraFramePath, camerasPath, publishedCameras, type CamerasReport, type CameraView } from "../lib/cameras";
+import { isRobotNode } from "../lib/siteNodeDisplay";
 import "./NodeCameras.css";
 
 // A robot's cameras, 2 x 2 (head, torso / wrist_left, wrist_right), for a node with a robot model only: each view's
@@ -20,7 +21,7 @@ export function NodeCameras({ node, namespace, labels, published, zh, heading, o
   // dialog pauses its wall while the zoom dialog owns the cameras, and resumes from the newest state on return.
   active?: boolean;
 }) {
-  const robot = Boolean(labels?.["rlark.io/robot-model"]);
+  const robot = isRobotNode(labels);
   const [report, setReport] = useState<CamerasReport>();
   const [failure, setFailure] = useState("");
   // Each view's last frame: its object URL, its age when it came (X-Age-Seconds) and when that was.

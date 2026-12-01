@@ -357,8 +357,9 @@ export function robotPowerDesired(labels?: Record<string, string>): RobotPowerDe
 
 // A node is a robot when it carries a robot model: its desired power can be set whether or not its model Addon
 // reports the power yet (one that has not started).
+// One its vendor holds is not RLark's to command.
 export function isRobotNode(labels?: Record<string, string>): boolean {
-  return !!labels?.["rlark.io/robot-model"];
+  return !!labels?.["rlark.io/robot-model"] && labels["rlark.io/robot-holder"] !== "vendor";
 }
 
 // The nodes a batch acts on: those of the chosen keys that are robots.
