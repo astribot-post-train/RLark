@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -20,6 +21,9 @@ import (
 // own, and stays the only thing that does:
 //   - an S1U its vendor holds (its mark in use, the vendor's phc2sys making the system clock follow a NIC's hardware
 //     clock): the hardware clock's rate, within clockLimitPPM, never a jump, whatever the robot does;
+//   - an S1U on which more than one phc2sys sets the system clock (the vendor's start script has no lock): it saws by tens
+//     of ms and any measurement of it is an alias, so nothing is measured, the hardware clock runs at its own rate where
+//     the vendor holds the robot, and the time served here says it is not synchronised (clockContested);
 //   - an S1U RLark holds: nothing here, its Addon's clock container has the hardware clock;
 //   - any other machine on the time service's own network: its time daemon is given that service as its server;
 //   - a machine further away: nothing, its own daemon is closer to public time than a measurement over that path.
@@ -122,6 +126,21 @@ func hardwareClockOf(commands []string, glob func(string) ([]string, error)) str
 	return ""
 }
 
+// clockWriters is how many phc2sys among these command lines set the system clock. The sudo that started one carries its
+// arguments too; only argv[0] tells them apart.
+func clockWriters(commands []string) int {
+	writers := 0
+	for _, command := range commands {
+		if name, rest, _ := strings.Cut(command, "\x00"); filepath.Base(name) == "phc2sys" && strings.Contains("\x00"+rest, "\x00-c\x00CLOCK_REALTIME\x00") {
+			writers++
+		}
+	}
+	return writers
+}
+
+// clockContested is whether more than one phc2sys sets this machine's clock, as keepClock last saw.
+var clockContested atomic.Bool
+
 func commandLines() []string {
 	var commands []string
 	paths, _ := filepath.Glob("/proc/[0-9]*/cmdline")
@@ -185,6 +204,9 @@ func keepClock(read func() *desired) {
 		}
 	}
 	for ; ; time.Sleep(clockPeriod) {
+		commands := commandLines()
+		writers := clockWriters(commands)
+		clockContested.Store(writers > 1)
 		d := read()
 		if d == nil {
 			continue
@@ -195,12 +217,21 @@ func keepClock(read func() *desired) {
 		}
 		_, err := os.Stat(vendorMark)
 		held := err == nil
-		device := hardwareClockOf(commandLines(), filepath.Glob)
+		device := hardwareClockOf(commands, filepath.Glob)
 		if !held || device == "" {
 			servo = nil
 		}
 		if device != "" && !held {
 			say("the hardware clock is the robot's Addon's")
+			continue
+		}
+		if device != "" && writers > 1 {
+			servo, rate = nil, 0
+			state := fmt.Sprintf("contested: %d phc2sys set the system clock; %s is left at its own rate", writers, device)
+			if err := setRate(device, 0); err != nil {
+				state = fmt.Sprintf("set the rate of %s: %v", device, err)
+			}
+			say(state)
 			continue
 		}
 		offset, roundTrip, err := measureClock(netip.AddrPortFrom(server, ntpPort).String())

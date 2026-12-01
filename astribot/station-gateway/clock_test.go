@@ -56,6 +56,21 @@ func TestTheHardwareClockIsTheOneTheVendorsPhc2sysFollows(t *testing.T) {
 	}
 }
 
+func TestOnlyThePhc2sysThatSetTheSystemClockContestIt(t *testing.T) {
+	vendor := "/usr/sbin/phc2sys\x00-s\x00enp2s0\x00-c\x00CLOCK_REALTIME\x00-O\x000\x00"
+	others := []string{
+		"sudo\x00-S\x00phc2sys\x00-s\x00enp2s0\x00-c\x00CLOCK_REALTIME\x00",
+		"/usr/sbin/ptp4l\x00-i\x00enp2s0\x00",
+		"phc2sys\x00-s\x00CLOCK_REALTIME\x00-c\x00enp2s0\x00", // the other way: the NIC's clock follows
+	}
+	if got := clockWriters(append(others, vendor)); got != 1 {
+		t.Fatal(got)
+	}
+	if got := clockWriters(append(others, vendor, vendor)); got != 2 {
+		t.Fatal(got)
+	}
+}
+
 func TestAClockIsMeasuredAgainstTheTimeService(t *testing.T) {
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {

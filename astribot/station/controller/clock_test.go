@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,6 +85,7 @@ func TestAClockIsReadOverSNTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = server.Close() }()
+	var contested atomic.Bool
 	go func() {
 		buffer := make([]byte, 64)
 		for {
@@ -94,6 +96,9 @@ func TestAClockIsReadOverSNTP(t *testing.T) {
 			at := time.Now().Add(1500 * time.Millisecond)
 			reply := make([]byte, 48)
 			copy(reply[24:32], buffer[40:48])
+			if contested.Load() {
+				reply[0] = 3 << 6
+			}
 			for _, field := range [][]byte{reply[32:40], reply[40:48]} {
 				binary.BigEndian.PutUint64(field, uint64(at.Unix()+ntpUnixEpoch)<<32|uint64(at.Nanosecond())<<32/1e9)
 			}
@@ -103,5 +108,9 @@ func TestAClockIsReadOverSNTP(t *testing.T) {
 	sample, err := measureSNTP(context.Background(), server.LocalAddr().String())
 	if err != nil || (sample.Offset-1500*time.Millisecond).Abs() > 20*time.Millisecond || sample.RoundTrip > 100*time.Millisecond {
 		t.Fatalf("%v %v", sample, err)
+	}
+	contested.Store(true)
+	if _, err := measureSNTP(context.Background(), server.LocalAddr().String()); err == nil || err.Error() != clockContestedReason {
+		t.Fatalf("a contested clock is no measurement: %v", err)
 	}
 }
