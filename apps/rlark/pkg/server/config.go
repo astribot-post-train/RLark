@@ -47,7 +47,8 @@ type Config struct {
 	KubeClientConfig configs.KubernetesClientConfig
 
 	// DBConfigPath is the file path to the database configuration (e.g., YAML or JSON).
-	DBConfigPath string
+	DBConfigPath         string
+	NetworkObservability bool
 
 	// PeerServiceName is the DNS name of the peer service for clustering (optional).
 	PeerServiceName string
@@ -84,6 +85,9 @@ func DefaultConfig() Config {
 
 // SetupFlags defines command-line flags for the server configuration.
 func (c Config) Validate() error {
+	if c.NetworkObservability && c.DBConfigPath == "" {
+		return fmt.Errorf("network observability requires database configuration")
+	}
 	if c.SSHMaxPendingTargets <= 0 {
 		return fmt.Errorf("SSH max pending targets must be positive")
 	}
@@ -110,6 +114,7 @@ func (c *Config) SetupFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.UnsafeHTTPPort, "unsafe-http-port", c.UnsafeHTTPPort, "Unsafe HTTP port to listen on")
 	fs.BoolVar(&c.AutoSignTLSCACert, "auto-sign-tls-ca-cert", c.AutoSignTLSCACert, "Automatically sign a TLS CA certificate if it does not exist in Kubernetes")
 	fs.StringSliceVar(&c.TLSDomains, "tls-domains", c.TLSDomains, "Comma-separated list of domain names to include in the TLS certificate (e.g., \"localhost\")")
+	fs.BoolVar(&c.NetworkObservability, "network-observability", c.NetworkObservability, "Enable preview node network telemetry")
 	fs.StringVar(&c.DBConfigPath, "db-config", c.DBConfigPath, "Path to database configuration file")
 	fs.StringVar(&c.PeerServiceName, "peer-service", c.PeerServiceName, "DNS name of the peer service for clustering")
 	fs.StringSliceVar(&c.Peers, "peers", c.Peers, "Comma-separated list of peer server addresses for clustering")

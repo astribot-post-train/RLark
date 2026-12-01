@@ -49,6 +49,7 @@ debug: false
 | `--auto-sign-tls-ca-cert` | bool | `false` | 若 TLS CA 证书不存在则自动签发 |
 | `--tls-domains` | strings | `["localhost"]` | TLS 证书域名列表 |
 | `--db-config` | string | `""` | 数据库配置文件路径 |
+| `--network-observability` | bool | `false` | 启用节点遥测接收预览。需要配置 `--db-config`。 |
 | `--peer-service` | string | `""` | 集群对等服务 DNS 名称 |
 | `--peers` | strings | `[]` | 集群对等服务器地址列表 |
 | `--kubeconfig` | string | `$KUBECONFIG` | kubeconfig 文件路径 |
@@ -72,6 +73,8 @@ rlark-server \
   --tls-domains=localhost,rlark.example.com \
   --db-config=/etc/rlark/db-config.yaml
 ```
+
+启用后，Server 在双向 TLS 接口接收已闭合的网络遥测窗口。管理员根据节点生成的 CSR 为指定登记节点实例签发短期遥测证书，私钥留在节点上。遥测证书仅可用于上报。Server 每批核验节点归属及 UID，窗口保留 15 分钟。此开关仅启用接收。
 
 ## rlark-gateway
 

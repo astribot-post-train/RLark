@@ -113,6 +113,13 @@ func (s *Server) Run(ctx context.Context) error {
 		return s.runUnsafeHTTPServer(ctx)
 	})
 
+	if s.dbClient != nil {
+		eg.Go(func() error {
+			s.cleanupNetworkWindows(ctx)
+			return nil
+		})
+	}
+
 	if err := eg.Wait(); err != nil {
 		return fmt.Errorf("server run error: %w", err)
 	}

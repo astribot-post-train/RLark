@@ -1,0 +1,115 @@
+// Package observability defines closed telemetry windows shared by the node
+// Agent and control plane.
+package observability
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+const (
+	BatchVersion       = "network-observability/v1alpha1"
+	MaxBatchBytes      = 256 << 10
+	MaxWindowsPerBatch = 128
+	Retention          = 15 * time.Minute
+)
+
+type NodeRef struct {
+	ClusterID string `json:"clusterId"`
+	Name      string `json:"name"`
+	UID       string `json:"uid"`
+}
+
+func (n NodeRef) Valid() bool {
+	return n.UID != "" && len(n.UID) <= 64 &&
+		len(validation.IsDNS1123Subdomain(n.ClusterID)) == 0 &&
+		len(validation.IsDNS1123Subdomain(n.Name)) == 0
+}
+
+type Transport string
+
+const (
+	DirectTCP Transport = "direct_tcp"
+	SSHRelay  Transport = "ssh_relay"
+)
+
+type BusinessWindow struct {
+	UpBytes   int64 `json:"upBytes"`
+	DownBytes int64 `json:"downBytes"`
+}
+
+type ProbeWindow struct {
+	TimeoutCount    int     `json:"timeoutCount"`
+	RTTMicroseconds []int64 `json:"rttMicroseconds"`
+}
+
+type Window struct {
+	Sequence    int64           `json:"sequence"`
+	Destination NodeRef         `json:"destination"`
+	Transport   Transport       `json:"transport"`
+	RouteID     string          `json:"routeId"`
+	Start       time.Time       `json:"start"`
+	End         time.Time       `json:"end"`
+	Business    *BusinessWindow `json:"business"`
+	Probe       *ProbeWindow    `json:"probe"`
+}
+
+type Batch struct {
+	Version string   `json:"version"`
+	Source  NodeRef  `json:"source"`
+	Epoch   string   `json:"epoch"`
+	Windows []Window `json:"windows"`
+}
+
+func (b Batch) Validate(now time.Time) error {
+	epoch, err := uuid.Parse(b.Epoch)
+	if b.Version != BatchVersion || err != nil || b.Epoch != epoch.String() || epoch == uuid.Nil || !b.Source.Valid() {
+		return fmt.Errorf("invalid version, source or process epoch")
+	}
+	if len(b.Windows) == 0 || len(b.Windows) > MaxWindowsPerBatch {
+		return fmt.Errorf("invalid batch size")
+	}
+	for i, window := range b.Windows {
+		if err := window.validate(b.Source, now); err != nil {
+			return fmt.Errorf("window %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (w Window) validate(source NodeRef, now time.Time) error {
+	sameCluster := source.ClusterID == w.Destination.ClusterID
+	if w.Sequence <= 0 || !w.Destination.Valid() || w.Destination == source ||
+		w.RouteID == "" || len(w.RouteID) > 128 {
+		return fmt.Errorf("invalid sequence or path")
+	}
+	if (w.Transport != DirectTCP && w.Transport != SSHRelay) || (w.Transport == DirectTCP && !sameCluster) {
+		return fmt.Errorf("invalid transport for path")
+	}
+	if duration := w.End.Sub(w.Start); duration <= 0 || duration > time.Minute ||
+		w.End.Before(now.Add(-Retention)) || w.End.After(now.Add(5*time.Second)) {
+		return fmt.Errorf("invalid window bounds")
+	}
+	if w.Business == nil && w.Probe == nil {
+		return fmt.Errorf("no observations")
+	}
+	if w.Business != nil && (w.Business.UpBytes < 0 || w.Business.DownBytes < 0) {
+		return fmt.Errorf("invalid byte count")
+	}
+	if w.Probe != nil {
+		p := w.Probe
+		if p.TimeoutCount < 0 || p.TimeoutCount > 128 || len(p.RTTMicroseconds) > 128-p.TimeoutCount ||
+			p.TimeoutCount+len(p.RTTMicroseconds) == 0 {
+			return fmt.Errorf("invalid settled probe count")
+		}
+		for _, rtt := range p.RTTMicroseconds {
+			if rtt < 0 || rtt > int64((30*time.Second)/time.Microsecond) {
+				return fmt.Errorf("invalid probe RTT")
+			}
+		}
+	}
+	return nil
+}

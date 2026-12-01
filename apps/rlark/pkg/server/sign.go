@@ -195,6 +195,11 @@ func (s *Server) handleCertCheck(ctx *gin.Context) {
 		return
 	}
 
+	if meta[apis.MetaCertRole] == networkTelemetryRole && ctx.FullPath() != networkBatchPath {
+		ctx.JSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate is scoped to telemetry intake"})
+		ctx.Abort()
+		return
+	}
 	if meta != nil {
 		ctx.Set(ContextKeyCertMeta, meta)
 	}

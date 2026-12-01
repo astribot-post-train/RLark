@@ -15,6 +15,10 @@ import (
 
 func (s *Server) registerHTTPSHandlers(r *gin.Engine) {
 	api := r.Group("/api", s.handleCertCheck)
+	if s.config.NetworkObservability {
+		api.POST("network-telemetry/v1alpha1/certificates", s.handleIssueNetworkCertificate)
+		api.POST("network-telemetry/v1alpha1/batches", s.handleNetworkBatch)
+	}
 
 	// Peer connection and proxy endpoints
 	api.GET("connect", s.handleProxyConnect)
