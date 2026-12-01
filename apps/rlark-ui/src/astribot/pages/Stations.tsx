@@ -8,7 +8,7 @@ import { clustersApi, nodesApi } from "../../backend";
 import { machinesApi, nodeAdmissionsApi, selfHealApi, siteNodesApi, stationsApi, type NodeOperation, type StationItem, type StationSummary } from "../api";
 import { stationDeletable, stationHasNodeUIDConflict, stationsOfPhase } from "../lib/nodeRemoval";
 import { PageToolbar, RefreshOverlay } from "../../components/shared";
-import { useAutoRefresh } from "../../hooks";
+import { useAutoRefresh, usePersistentState } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { confirmInPage } from "../components/ConfirmDialog";
@@ -25,10 +25,8 @@ import { assessRobotRejoin } from "../lib/robotRejoin";
 import { clearRejoinObservations, isRejoinTerminal, isRobotRejoinOperation, machinesForRejoin, newRejoinRequestID, pickRejoinOperation, publishRejoinObservation, readOperationPages, readRejoinTracks, rejoinBusy, rejoinCoarseKey, rejoinObservation, robotModelForRejoin, writeRejoinTrack, type RobotRejoinCardState, type RobotRejoinTrack } from "../lib/robotRejoinTask";
 import { isControlPlaneLabels } from "../../utils/nodeVisibility";
 import { admissionStateLabel, isRobotNode, machineModel, robotPowerAfter, robotPowerDesired, type IssuedNodeAdmission, type NodeAdmission, type RobotPowerAction, type SiteNode } from "../lib/siteNodeDisplay";
-import { CAMERA_FPS_OPTIONS, cameraCells, isCameraFps, publishedCameras, type CameraCell, type CameraView } from "../lib/cameras";
-import {
-  CAMERA_STREAMS_PER_VIEWER, LIVE_STREAM_CHOICES, liveStreamLimit, saveCameraFps, savedCameraFps, savedLiveStreamChoice, saveLiveStreamChoice,
-} from "../lib/cameraLiveSettings";
+import { CAMERA_FPS_OPTIONS, DEFAULT_CAMERA_FPS, cameraCells, publishedCameras, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
+import { CAMERA_STREAMS_PER_VIEWER, LIVE_STREAM_CHOICES, liveStreamLimit, type LiveStreamChoice } from "../lib/cameraLiveSettings";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { computeFleetSummary, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, selectFleetSummary, type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode } from "../lib/stationFleet";
@@ -118,8 +116,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [cardPage, setCardPage] = useState(1);
   const [cardPageSize, setCardPageSize] = useState(24);
   const [cardLive, setCardLive] = useState(true);
-  const [liveStreams, setLiveStreams] = useState(savedLiveStreamChoice);
-  const [fps, setFps] = useState(savedCameraFps);
+  const [liveStreams, setLiveStreams] = usePersistentState<LiveStreamChoice>("rlark.stations.liveStreams", 3);
+  const [fps, setFps] = usePersistentState<CameraFps>("rlark.stations.cameraFps", DEFAULT_CAMERA_FPS);
   const [wallKeys, setWallKeys] = useState<Set<string>>(new Set());
   const [showAdmissions, setShowAdmissions] = useState(false);
   const [admissionsLoading, setAdmissionsLoading] = useState(false);
@@ -980,28 +978,21 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               {[12, 24, 48].map((size) => <option key={size}>{size}</option>)}
             </select></label>
             <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
-              <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? `实时流（最多 ${liveLimit} 路）` : `Live (≤ ${liveLimit})`}</button>
+              <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流" : "Live"}</button>
               <button type="button" aria-pressed={!cardLive} onClick={() => setCardLive(false)}>{zh ? "省流抽帧" : "Snapshots"}</button>
             </div>
             <select value={liveStreams} aria-label={zh ? "最多几路实时流" : "Maximum live streams"}
               title={zh ? `最多同时几路实时流；“全部”是本页所有机器人，每人最多 ${CAMERA_STREAMS_PER_VIEWER} 路` : `How many robots stream at once; “All” is every robot on this page, at most ${CAMERA_STREAMS_PER_VIEWER} per viewer`}
-              onChange={(event) => {
-                const choice = LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value)!;
-                setLiveStreams(choice);
-                saveLiveStreamChoice(choice);
-              }}>
-              {LIVE_STREAM_CHOICES.map((choice) => <option key={choice} value={choice}>{choice === "all" ? (zh ? "全部" : "All") : (zh ? `${choice} 路` : choice)}</option>)}
+              onChange={(event) => setLiveStreams(LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value)!)}>
+              {LIVE_STREAM_CHOICES.map((choice) => <option key={choice} value={choice}>
+                {choice === "all" ? `${zh ? "全部" : "All"} (≤ ${CAMERA_STREAMS_PER_VIEWER})` : zh ? `${choice} 路` : `${choice} ${choice === 1 ? "stream" : "streams"}`}
+              </option>)}
             </select>
           </>}
-          <select value={fps} aria-label={zh ? "相机帧率" : "Camera frame rate"} title={zh ? "所有画面（卡片、监控墙、放大预览）的实时流帧率" : "Live frame rate of every picture: cards, camera wall and enlarged preview"}
-            onChange={(event) => {
-              const rate = Number(event.target.value);
-              if (!isCameraFps(rate)) return;
-              setFps(rate);
-              saveCameraFps(rate);
-            }}>
+          {view !== "table" && <select value={fps} aria-label={zh ? "相机帧率" : "Camera frame rate"} title={zh ? "所有画面（卡片、监控墙、放大预览）的实时流帧率" : "Live frame rate of every picture: cards, camera wall and enlarged preview"}
+            onChange={(event) => setFps(Number(event.target.value) as CameraFps)}>
             {CAMERA_FPS_OPTIONS.map((rate) => <option key={rate} value={rate}>{rate} FPS</option>)}
-          </select>
+          </select>}
           {view === "cards" && <FleetPagination page={currentCardPage} pageCount={cardPages} zh={zh} onPage={setCardPage} />}
         </div>
         <div className="stations-segments stations-view-switch" role="group" aria-label={zh ? "视图" : "View"}>

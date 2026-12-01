@@ -1902,7 +1902,7 @@
 
 
 .stations-page .station-tile-overlay.is-top { pointer-events: none; }
-.stations-page .station-tile-overlay.is-top :is(button, input, select, a) { pointer-events: auto; }
+.stations-page .station-tile-overlay.is-top :is(button, input, select, a, .station-tile-measured-fps) { pointer-events: auto; }
 .stations-page .stations-frame { gap: 10px; }
 .stations-page .stations-frame > :is(.stations-fleet-filters, .stations-selection, .stations-table-clusters) { margin-block: 0; }
 

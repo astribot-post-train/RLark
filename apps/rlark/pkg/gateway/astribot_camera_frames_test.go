@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +24,6 @@ import (
 // cameraFramesGateway serves one robot whose head camera sends the parts given, one stream per user.
 func cameraFramesGateway(t *testing.T, parts <-chan string) string {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/pods"):
@@ -50,7 +50,13 @@ func cameraFramesGateway(t *testing.T, parts <-chan string) string {
 		}
 	}))
 	t.Cleanup(upstream.Close)
-	g := &Gateway{config: Config{ServerAddress: upstream.URL, CameraMaxLiveStreams: 2, CameraMaxLiveStreamsPerUser: 1}, serverTransport: http.DefaultTransport.(*http.Transport),
+	return cameraFramesGatewayOn(t, upstream.URL)
+}
+
+func cameraFramesGatewayOn(t *testing.T, server string) string {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	g := &Gateway{config: Config{ServerAddress: server, CameraMaxLiveStreams: 2, CameraMaxLiveStreamsPerUser: 1}, serverTransport: http.DefaultTransport.(*http.Transport),
 		accessors: map[string]*resourceAccessor{"nodes": {get: func(_ context.Context, namespace, name string, _ metav1.GetOptions) (any, error) {
 			if name != "s1u-03-x86" {
 				return nil, apierrors.NewNotFound(schema.GroupResource{Group: "rlinf.io", Resource: "nodes"}, name)
@@ -111,7 +117,7 @@ func TestACameraStreamOverAWebSocketIsFramesUnderTheStreamLimits(t *testing.T) {
 		}
 	}
 
-	// What is refused is refused before the upgrade, as HTTP: the stream limits, the node, the robot, another origin.
+	// What the Gateway itself refuses is refused before the upgrade, as HTTP: the stream limits, the node, another origin.
 	for label, refused := range map[string]struct {
 		url, user string
 		header    http.Header
@@ -119,13 +125,24 @@ func TestACameraStreamOverAWebSocketIsFramesUnderTheStreamLimits(t *testing.T) {
 	}{
 		"per-user limit": {head, "alice", nil, http.StatusTooManyRequests},
 		"no such node":   {base + "s1u-09-x86/cameras/head/stream?namespace=rlark-robot", "bob", nil, http.StatusNotFound},
-		"robot refuses":  {base + "s1u-03-x86/cameras/torso/stream?namespace=rlark-robot", "bob", nil, http.StatusServiceUnavailable},
 		"other origin":   {head, "bob", http.Header{"Origin": {"http://elsewhere.example"}}, http.StatusForbidden},
 	} {
 		_, response, err := dialCamera(refused.url, refused.user, refused.header)
 		if err == nil || response == nil || response.StatusCode != refused.want {
 			t.Fatalf("%s: %v %v, want %d", label, response, err, refused.want)
 		}
+	}
+
+	// What the robot refuses is refused by the close of an open WebSocket.
+	torso, _, err := dialCamera(base+"s1u-03-x86/cameras/torso/stream?namespace=rlark-robot", "bob", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = torso.Close() }()
+	_ = torso.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var refusal *websocket.CloseError
+	if _, _, err := torso.ReadMessage(); !errors.As(err, &refusal) || refusal.Code != 4503 || refusal.Text != "no frame yet" {
+		t.Fatalf("robot refuses: %v", err)
 	}
 
 	// The viewer's leaving gives its place back, though the robot sends nothing that would show it.
@@ -146,6 +163,28 @@ func TestACameraStreamOverAWebSocketIsFramesUnderTheStreamLimits(t *testing.T) {
 			t.Fatalf("the place was not given back: %v", err)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestARobotThatDoesNotAnswerDoesNotHoldUpTheHandshake(t *testing.T) {
+	asked, left := make(chan struct{}, 1), make(chan struct{})
+	unreachable := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		<-r.Context().Done()
+		close(left)
+	}))
+	t.Cleanup(unreachable.Close)
+	conn, _, err := dialCamera(cameraFramesGatewayOn(t, unreachable.URL)+"s1u-03-x86/cameras/head/stream?namespace=rlark-robot", "alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	// The viewer's leaving ends the request to the robot's cluster, so its place is not held until that times out.
+	_ = conn.Close()
+	select {
+	case <-left:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the request outlived its viewer")
 	}
 }
 

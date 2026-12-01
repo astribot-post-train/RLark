@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import {
   cameraCells,
@@ -33,8 +34,10 @@ export function FleetPagination({
         className="secondary-button"
         disabled={page <= 1}
         onClick={() => onPage(page - 1)}
+        aria-label={zh ? "上一页" : "Previous page"}
+        title={zh ? "上一页" : "Previous page"}
       >
-        {zh ? "上一页" : "Previous"}
+        <ChevronLeft size={14} aria-hidden="true" />
       </button>
       <span aria-live="polite">
         {page} / {pageCount}
@@ -44,8 +47,10 @@ export function FleetPagination({
         className="secondary-button"
         disabled={page >= pageCount}
         onClick={() => onPage(page + 1)}
+        aria-label={zh ? "下一页" : "Next page"}
+        title={zh ? "下一页" : "Next page"}
       >
-        {zh ? "下一页" : "Next"}
+        <ChevronRight size={14} aria-hidden="true" />
       </button>
     </div>
   );

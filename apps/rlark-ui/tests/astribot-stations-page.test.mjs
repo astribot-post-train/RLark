@@ -287,10 +287,9 @@ test("the card top line carries the main camera name, frame age and fetch time",
 test("one rate and one live-stream maximum are set on the page, not on a picture", () => {
   assert.match(page, /CAMERA_FPS_OPTIONS\.map/);
   assert.match(page, /LIVE_STREAM_CHOICES\.map/);
-  assert.match(page, /useState\(savedCameraFps\)/);
-  assert.match(page, /useState\(savedLiveStreamChoice\)/);
+  assert.match(page, /usePersistentState<CameraFps>/);
+  assert.match(page, /usePersistentState<LiveStreamChoice>/);
   assert.match(page, /cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
-  assert.match(page, /实时流（最多 \$\{liveLimit\} 路）/);
   for (const picture of [card, dialog]) assert.doesNotMatch(picture, /<select/);
   assert.match(page, /<CameraPreviewDialog [^>]*fps=\{fps\}/);
   assert.match(page, /<CameraWallView[\s\S]*?fps=\{fps\}/);
