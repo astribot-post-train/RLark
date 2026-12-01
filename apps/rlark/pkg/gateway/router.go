@@ -19,6 +19,12 @@ func (g *Gateway) RegisterRoutes(r gin.IRouter) {
 	adminAPI := api.Group("", requireAdmin())
 	adminRlinfv1alpha1 := rlinfv1alpha1.Group("", requireAdmin())
 	g.registerAstribotRoutes(api)
+	if g.config.NetworkObservability {
+		network := adminAPI.Group("/network")
+		network.GET("/overview", g.getNetworkOverview)
+		network.GET("/paths", g.getNetworkPaths)
+		network.GET("/paths/:id/samples", g.getNetworkSamples)
+	}
 
 	api.GET("/api-reference", g.handleAPIReference)
 	users := api.Group("/users")

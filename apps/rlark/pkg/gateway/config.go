@@ -17,7 +17,8 @@ type Config struct {
 	KubeClientConfig configs.KubernetesClientConfig
 
 	// DBConfigPath is the file path to the database configuration (e.g., YAML or JSON).
-	DBConfigPath string
+	DBConfigPath         string
+	NetworkObservability bool
 
 	// ServerAddress is the address of the rlark-server for certificate signing.
 	ServerAddress string
@@ -63,6 +64,7 @@ func DefaultConfig() Config {
 // SetupFlags registers command-line flags for the configuration.
 func (c *Config) SetupFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.Address, "addr", c.Address, "The address the API gateway binds to.")
+	fs.BoolVar(&c.NetworkObservability, "network-observability", c.NetworkObservability, "Expose administrator network observability preview")
 	fs.StringVar(&c.DBConfigPath, "db-config", c.DBConfigPath, "The file path to the database configuration (e.g., YAML or JSON).")
 	fs.StringVar(&c.ServerAddress, "server-address", c.ServerAddress, "The address of the rlark-server for certificate signing.")
 	fs.DurationVar(&c.JWTTokenTTL, "jwt-token-ttl", c.JWTTokenTTL, "How long a console login lasts: the access token's exp and its cookie's expiry (for example 8h, 168h).")

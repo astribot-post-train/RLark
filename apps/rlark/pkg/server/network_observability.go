@@ -305,7 +305,8 @@ func (s *Server) cleanupNetworkWindows(ctx context.Context) {
 			return
 		case now := <-timer.C:
 			queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := s.dbClient.DeleteExpiredNetworkWindows(queryCtx, now.Add(-observability.Retention))
+			err := s.dbClient.DeleteExpiredNetworkWindows(queryCtx, now.Add(-observability.Retention-db.NetworkSnapshotLifetime))
+			err = errors.Join(err, s.dbClient.DeleteExpiredNetworkSnapshots(queryCtx, now))
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				logger.Error(err, "Network telemetry retention cleanup failed")
