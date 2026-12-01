@@ -38,3 +38,17 @@ Server 启用 `--network-observability` 及 PostgreSQL 后在双向 TLS 接口�
 | `POST /api/network-telemetry/v1alpha1/batches` | 独立节点凭证提交 `version`、`source`、进程 `epoch` 及闭合的 `windows`。上报用的节点引用为 `clusterId`、Node CR 的 `name` 和 `uid`。每批至多 16 个目的节点、128 个窗口和 256 KiB。同批内不能重复同一路径窗口。每个源节点 UID 全库最多保留 4096 行。写入并发、频率和退避按 HTTP 429 与 `Retry-After` 处理。提交成功返回 204，相同路径、进程和序号的重试保留首次提交。 |
 
 窗口带目的节点引用、传输类型、路由 ID、正整数序号和起止时间。业务源提交有效覆盖期间的双向转发字节增量，诊断源提交已结算的超时次数及成功探针 RTT 微秒值。任一数据源可为空。Server 在接收时校验两端仍属于相应登记集群且 UID 为当前实例。证书绑定集群实例 UID 和节点 UID。角色权限仅允许上报。完成轮换后，用响应返回的十进制 serial 和 hex SKI 调用既有 mTLS 撤销接口撤销旧证书。
+
+### 管理页读接口
+
+以下接口使用 Gateway 的管理员 JWT。集群参数为 Cluster CR 的名称，节点参数为 Node CR 的 UID。端点可空字段以 JSON `null` 表示。所有快照共用一个服务端时间。
+
+| 请求 | 响应 |
+| --- | --- |
+| `GET /api/v1/network/overview?cluster=&node=` | `version`、`snapshotId`、`serverTime`、`clusters`（`{id,name}`）、`nodes`（`NodeRef[]`）、`paths`（有限的拓扑边，使用下述 `PathSummary`）、`coverage`。 |
+| `GET /api/v1/network/paths?snapshotId=&cluster=&node=&cursor=&limit=&transport=&state=&source=&destination=&sort=&order=` | `snapshotId`、`items`（`PathSummary[]`）、可空 `nextCursor`、`total`。源和目的筛选使用节点 UID。排序值为 `state`、`upBps`、`timeoutRate`、`rttP95Ms`、`updatedAt`，顺序为 `asc` 或 `desc`。页面可透过源、目的及集群范围缩小结果。 |
+| `GET /api/v1/network/paths/:id/samples?snapshotId=&rangeSeconds=` | `snapshotId`、`pathId`、`points`（`{windowStart, windowEnd, business, probe}`）。可选范围 300 或 900 秒。缺失窗口保留空点。 |
+
+`PathSummary` 由 `Path` 与 `health: PathHealth`、`business: BusinessSample | null`、`probe: ProbeSample | null` 组成。路径两端均为对象形式的 `NodeRef`。空采集样本与有效零字节独立表示。超时率可由已结算探针计算。覆盖对象含 `registeredNodes`、`configuredProbes`、`freshProbes`、`expectedBusinessPaths`、`freshBusinessPaths`、`anomalies`、`probeUpdatedAt`、`businessUpdatedAt`、`businessRateBps`。读接口统一用 409 表示快照已过期，刷新快照后重试。开关关闭时接口用 404，依赖暂时不可用时用 503，沿用 Gateway 错误结构。
+
+前端联调使用对象形式端点和整数 bit/s。静态原型使用唯一模拟节点名引用样例，加载测试夹具时转换为读接口形状。
