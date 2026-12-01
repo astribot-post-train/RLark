@@ -346,6 +346,17 @@ def test_motors_that_lost_their_power_are_seen_by_the_hardwares_silence_and_a_st
     assert vendor.sent == [("power_command", True)]
 
 
+def test_after_a_boot_the_motors_are_powered_once_the_hardwares_service_is_there(tmp_path, monkeypatch):
+    service, vendor = robot(tmp_path, monkeypatch)
+    there = []
+    service.hardware_serves = lambda: bool(there)
+    service.converge("ready", "", 0.0, NONE)
+    assert vendor.sent == [] and "hardware service" in service.waiting
+    there.append(True)
+    service.converge("ready", "", 0.2, NONE)
+    assert vendor.sent == [("power_command", True)]
+
+
 def test_a_driver_that_hangs_is_stopped_and_started(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
     service.process = 4711

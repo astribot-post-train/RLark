@@ -91,6 +91,7 @@ STREAMS = 16  # open streams at most
 STALE_SECONDS = 5.0  # for the ladder and the wall: a frame this old is none
 SILENT_SECONDS = 0.5  # for what is reported, and for a driver that is gone: 15 frames
 LOOK_SECONDS = 0.1
+SUBSCRIBED_SECONDS = 3.0  # a driver that runs has sent by then
 SLOW_FPS, SLOW_SECONDS, SLOW_RESTART_SECONDS = 10.0, 30.0, 3600.0
 GRACE_SECONDS = 90.0
 SETTLE_SECONDS = 30.0  # cameras down for less are left alone: a driver restart blanks them for about 25 s
@@ -614,6 +615,7 @@ def follow(cameras, recovery, node):
 def revive(cameras, start, event):
     """The camera driver started the moment every camera is silent, once for each time they go."""
     asked = False
+    time.sleep(SUBSCRIBED_SECONDS)
     while True:
         states = cameras.states(cameras.clock(), SILENT_SECONDS)
         if not all(state in ("stale", "absent") for state in states.values()):

@@ -136,6 +136,7 @@ CODES_SECONDS = 0.5  # the vendor's monitor publishes at 30 Hz
 MOTORS_PUBLICATIONS = 9
 TOPIC = "/astribot_error_code/multi_error_code"
 HARDWARE_TOPIC, DRIVER_TOPIC = "/astribot_error_code/device_driver", "/astribot_error_code/control_driver"
+HARDWARE_SERVICE = "/hardware_request_service"
 PIDFD_OPEN = 434  # the system call (Python 3.8 has no os.pidfd_open)
 IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
 MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
@@ -147,7 +148,7 @@ SHUT_DOWN_SECONDS = 30.0
 # RLark's to make, by lowering it).
 DESIRED = ("off", "powered", "ready")
 LOWERS = {"driver_off": "powered", "power_off": "off", "shut_down": "off", "restart": "off"}
-RETRY_SECONDS, RETRY_LIMIT = dict(power_on=30.0, driver_on=10.0), 600.0  # the vendor takes 8 s and 3 s
+RETRY_SECONDS, RETRY_LIMIT = dict(power_on=15.0, driver_on=10.0), 600.0  # the vendor takes 8 s and 3 s
 STEADY_SECONDS = 20.0
 DOWN_RETRY_SECONDS = 5.0  # a step down whose effect the codes do not show yet is asked for again after this
 LOOK_SECONDS, SERVICE_SECONDS = 0.2, 5.0  # between looks; after a failure of the vendor's service
@@ -247,7 +248,9 @@ def refusal(action, state, force=False, busy=""):
 class Power:
     """The vendor's status codes and its three services; ``call(service, value)`` answers (success, message)."""
 
-    def __init__(self, call, record=None, driver_stop_seconds=0.0):
+    def __init__(self, call, record=None, driver_stop_seconds=0.0, hardware_serves=lambda: True):
+        # Whether the hardware's own service is there: the vendor's power_on before it (a boot) is lost without a word.
+        self.hardware_serves = hardware_serves
         self.call = call
         self.codes, self.codes_at, self.powered_off_at = [], -float("inf"), None
         # When the driver was last seen running, and how long after it the motors keep their power.
@@ -578,6 +581,9 @@ class Power:
             if up == "driver_on" and self.hardware_at is not None and self.hardware_at < self.gone_at + HEALTH_SECONDS:
                 self.waiting = "driver_on: the hardware has not reported since the driver's end"
                 return
+            if up == "power_on" and not self.hardware_serves():
+                self.waiting = "power_on: the vendor's hardware service is not there yet"
+                return
             if up != self.tried:  # the step before took: this one is a first attempt
                 self.tried, self.pause, self.retry_at = up, RETRY_SECONDS[up], 0.0
             if now < self.retry_at:
@@ -904,7 +910,9 @@ def main():
 
     record = Path(os.environ["S1U_POWER_STATE"])
     record.parent.mkdir(parents=True, exist_ok=True)
-    power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]))
+    master = ServerProxy(os.environ["ROS_MASTER_URI"])
+    power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]),
+                  lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1)
     # The socket first: with the robot's master down the state says so (monitor false), it is not missing.
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     path.parent.mkdir(parents=True, exist_ok=True)
