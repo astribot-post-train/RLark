@@ -210,6 +210,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-01 17:12：只换 controller-manager，`localhost:5555/rlark@sha256:b768d146a80903b50cfb3e37c83131db1de8d2432edade954d48cb42deb24db6`（b71e036 的 controller-manager 叠在 554d6a58 上；原环境文件 `control-plane.env.bak-cm-554d6a58`）：已有的 Task 留在所在集群，不再按剩余设备重新放置。换的时候现网没有占满 GPU 的 Job，没在真 Job 上看过。
 - 2026-12-01 17:14–17:16：Fleet 96879ca8 的 `fleet/robot@sha256:415256be60b45ce212a003be71513924067be6dcb5207f543fe27f6a53a722ed`（底座 dbee36c0 未变，在管理机上构建，只在站点仓库）换 `rlark-robot-s1u-01/s1u-robot` 的 `deviceImage`（generation 60 起，版本 v1.8.3、`image` 不变）和 `fleet-episode-relay` 的 `image`（从 `efbb1a2c…` 换来，v0.1.0 不变）。用发布身份 `kubectl replace` 只改这一个值：控制台“配置”保存会把版本一起带到目录里的版本（当时 v1.8.4）。换时没有 Run、没有机器人被占用。
 - 2026-12-01 17:3x：`rlark-baidu-5090` 的 `rdma-device-plugin` 升到 v0.3.0，取值 `peers`=`192.168.32.2 192.168.32.3`（节点间 RoCE 会话保活）；Addon 目录 `addons/rdma-device-plugin-v0.3.0` 在管理机上（内容同 c569bf2），没有换 Gateway。`rlark-ksyun-gpu` 仍是 v0.1.0。
+- 2026-12-01 17:5x：只换控制台，`localhost:5555/rlark-ui@sha256:76735d88512e591e6150b55454e4e9f3d974127d3eac60b5617786f7539e2220`（任务列表的“运行中”“GPU 任务”快捷筛选；dist 叠在 12643413 上，nginx 配置不变；原环境文件 `control-plane.env.bak-ui-12643413`）。
 
 ## 回退
 
