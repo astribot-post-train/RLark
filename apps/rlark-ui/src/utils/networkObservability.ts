@@ -253,6 +253,14 @@ export function classifyPathStatus(
       hint: zh ? "目的侧车未确认" : "Destination sidecar unconfirmed",
     };
   }
+  if (path.health.reason === "target_unavailable") {
+    return {
+      key: "unknown",
+      label: zh ? "未知" : "Unknown",
+      tone: "muted",
+      hint: zh ? "回显工作负载不可用" : "Echo workload unavailable",
+    };
+  }
   if (probeState === "unreachable") {
     return {
       key: "unreachable",
@@ -560,12 +568,14 @@ export function buildClusterTopology(
     left.id.localeCompare(right.id),
   );
   const count = list.length;
-  const radiusX = Math.max(226, count * 30);
-  const radiusY = Math.max(68, count * 18);
-  const width = (radiusX + 108) * 2;
-  const height = (radiusY + 128) * 2 - 38;
+  // Keep the ellipse tall enough that badges on opposite directions stay apart.
+  const radiusX = Math.max(260, count * 34);
+  const radiusY = Math.max(150, count * 26);
+  // Margins leave room for self-loops drawn outward from the ellipse.
+  const width = (radiusX + 170) * 2;
+  const height = (radiusY + 140) * 2;
   const centerX = width / 2;
-  const centerY = radiusY + 128;
+  const centerY = radiusY + 140;
 
   const positionedNodes: ClusterTopologyNode[] = list.map((cluster, index) => {
     const angle =
@@ -615,15 +625,20 @@ export function buildClusterTopology(
     let cx: number;
     let cy: number;
     if (isLoop) {
-      cx = srcNode.x + 64;
-      cy = srcNode.y - 68;
+      // Loops point away from the graph center, clear of the inter-cluster edges.
+      const dx = srcNode.x - centerX;
+      const dy = srcNode.y - centerY;
+      const length = Math.hypot(dx, dy);
+      const [ux, uy] = length ? [dx / length, dy / length] : [0, -1];
+      cx = srcNode.x + ux * 100;
+      cy = srcNode.y + uy * 100;
     } else {
       const midX = (srcNode.x + dstNode.x) / 2;
       const midY = (srcNode.y + dstNode.y) / 2;
       const dx = dstNode.x - srcNode.x;
       const dy = dstNode.y - srcNode.y;
       const length = Math.hypot(dx, dy) || 1;
-      const offset = 56;
+      const offset = 96;
       cx = midX - (dy / length) * offset;
       cy = midY + (dx / length) * offset;
     }
@@ -673,9 +688,16 @@ export function buildNodeMatrix(
     nodeById.set(path.destination.uid, path.destination);
   }
 
+  // The scoped cluster and node lead so a drill-down starts at its own rows.
+  const focusCluster =
+    scope.cluster ||
+    inventory.find((node) => node.uid === scope.node)?.clusterId;
   const nodes = [...nodeById.values()].sort(
     (left, right) =>
+      Number(right.clusterId === focusCluster) -
+        Number(left.clusterId === focusCluster) ||
       left.clusterId.localeCompare(right.clusterId) ||
+      Number(right.uid === scope.node) - Number(left.uid === scope.node) ||
       left.name.localeCompare(right.name) ||
       left.uid.localeCompare(right.uid),
   );

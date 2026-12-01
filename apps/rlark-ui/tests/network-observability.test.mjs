@@ -675,6 +675,20 @@ test("business and diagnostic overlays toggle independently and preserve source 
   };
   assert.equal(isAnomalousPath(unconfirmed), false);
   assert.equal(classifyPathStatus(unconfirmed, "en").key, "unknown");
+  const echoDown = {
+    ...unreachable,
+    health: {
+      ...unreachable.health,
+      probeState: "unknown",
+      reason: "target_unavailable",
+    },
+  };
+  assert.equal(isAnomalousPath(echoDown), false);
+  assert.equal(classifyPathStatus(echoDown, "en").key, "unknown");
+  assert.equal(
+    classifyPathStatus(echoDown, "en").hint,
+    "Echo workload unavailable",
+  );
 });
 
 test("topology aggregation, directed node matrix, and trend extraction preserve gaps and stale flags", () => {
@@ -709,6 +723,19 @@ test("topology aggregation, directed node matrix, and trend extraction preserve 
       ["hz-01", "sz-01", 0, 2],
     ],
   );
+  const szFocused = buildNodeMatrix(
+    fixture.overview.nodes,
+    fixture.overview.paths,
+    { cluster: "sz", node: "" },
+  );
+  assert.equal(szFocused.nodes[0].clusterId, "sz");
+  assert.equal(szFocused.groups[0].clusterId, "sz");
+  const nodeFocused = buildNodeMatrix(
+    fixture.overview.nodes,
+    fixture.overview.paths,
+    { cluster: "", node: "uid-node-hz-02-512d" },
+  );
+  assert.equal(nodeFocused.nodes[0].uid, "uid-node-hz-02-512d");
   const forward = fixture.overview.paths[1];
   const reverse = {
     ...forward,

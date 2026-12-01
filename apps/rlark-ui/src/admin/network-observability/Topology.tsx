@@ -32,10 +32,17 @@ interface TopologyProps {
 function clusterEdgeGeometry(edge: ClusterTopologyEdge) {
   const { x1, y1, x2, y2, cx, cy } = edge;
   if (edge.isLoop) {
+    // The builder places the loop control point outward from the graph center.
+    const length = Math.hypot(cx - x1, cy - y1) || 1;
+    const [ux, uy] = [(cx - x1) / length, (cy - y1) / length];
+    const [px, py] = [-uy, ux];
+    const reach = 1 / Math.max(Math.abs(ux) / 68, Math.abs(uy) / 24);
+    const at = (along: number, across: number) =>
+      `${x1 + ux * along + px * across} ${y1 + uy * along + py * across}`;
     return {
-      path: `M ${x1 - 27} ${y1 - 24} C ${x1 - 75} ${y1 - 98}, ${x1 + 75} ${y1 - 98}, ${x1 + 27} ${y1 - 26}`,
-      labelX: x1,
-      labelY: y1 - 103,
+      path: `M ${at(reach, -27)} C ${at(reach + 74, -60)}, ${at(reach + 74, 60)}, ${at(reach, 27)}`,
+      labelX: x1 + ux * (reach + 78),
+      labelY: y1 + uy * (reach + 78),
     };
   }
   // Start and end at the cluster box, with the arrow tip outside its border.
@@ -47,10 +54,14 @@ function clusterEdgeGeometry(edge: ClusterTopologyEdge) {
   }
   const [startX, startY] = boxEdge(x1, y1);
   const [endX, endY] = boxEdge(x2, y2);
+  // Label near the source so opposite directions and inward curves don't stack at the center.
+  const t = 0.3;
+  const point = (start: number, control: number, end: number) =>
+    (1 - t) ** 2 * start + 2 * t * (1 - t) * control + t ** 2 * end;
   return {
     path: `M ${startX} ${startY} Q ${cx} ${cy} ${endX} ${endY}`,
-    labelX: (startX + 2 * cx + endX) / 4,
-    labelY: (startY + 2 * cy + endY) / 4,
+    labelX: point(startX, cx, endX),
+    labelY: point(startY, cy, endY),
   };
 }
 

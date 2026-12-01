@@ -821,15 +821,15 @@ export function NetworkObservabilityPage({
                 </th>
                 <th
                   scope="col"
-                  aria-label={zh ? "诊断新鲜度" : "Diagnostic freshness"}
+                  title={zh ? "诊断新鲜度" : "Diagnostic freshness"}
                 >
-                  ●
+                  {zh ? "探测" : "Probe"}
                 </th>
                 <th
                   scope="col"
-                  aria-label={zh ? "业务新鲜度" : "Business freshness"}
+                  title={zh ? "业务新鲜度" : "Business freshness"}
                 >
-                  ●
+                  {zh ? "业务" : "Business"}
                 </th>
                 <th scope="col">
                   <button

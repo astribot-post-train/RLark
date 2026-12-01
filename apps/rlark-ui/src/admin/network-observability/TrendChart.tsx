@@ -6,7 +6,7 @@ import {
   type NetworkTrendMetric,
 } from "../../utils/networkObservability";
 
-const WIDTH = 820;
+const WIDTH = 440;
 const HEIGHT = 176;
 const X0 = 64;
 const X1 = WIDTH - 16;
@@ -59,7 +59,7 @@ export function TrendChart({
     return result;
   }, [series]);
   const unit = metric === "rtt" ? " ms" : metric === "loss" ? "%" : " Mbps";
-  const tickCount = Math.min(5, series.points.length);
+  const tickCount = Math.min(3, series.points.length);
   return (
     <div className="netobs-trend-wrap">
       {!selectedPath ? (

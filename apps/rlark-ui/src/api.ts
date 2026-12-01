@@ -173,6 +173,7 @@ export type NetworkHealthReason =
   | "dial_failed"
   | "disconnected"
   | "sidecar_unconfirmed"
+  | "target_unavailable"
   | "route_mismatch"
   | "target_busy"
   | "exchange_failed"
