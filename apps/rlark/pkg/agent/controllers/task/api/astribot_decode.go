@@ -33,3 +33,22 @@ func DecodeKubernetesDaemonSetCarrierParameters(parameters apiextensionsv1.JSON)
 	}
 	return result, nil
 }
+
+// DecodeKubernetesJobCompletions strictly decodes the Job carrier's parameters
+// into its number of instances. Absent parameters are valid.
+func DecodeKubernetesJobCompletions(parameters apiextensionsv1.JSON) (int32, error) {
+	if len(bytes.TrimSpace(parameters.Raw)) == 0 {
+		return 1, nil
+	}
+	decoded, err := DecodeParametersStrict[KubernetesJobCarrierParametersV1](parameters)
+	if err != nil {
+		return 0, err
+	}
+	if decoded.Completions == nil {
+		return 1, nil
+	}
+	if *decoded.Completions < 1 {
+		return 0, fmt.Errorf("completions must be a positive integer")
+	}
+	return *decoded.Completions, nil
+}

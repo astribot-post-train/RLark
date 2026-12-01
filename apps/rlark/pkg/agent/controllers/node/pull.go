@@ -249,7 +249,7 @@ func (r *pullNodeReconciler) recordDrainRequests(ctx context.Context, localNode 
 	seen := make(map[types.NamespacedName]struct{})
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if pod.Spec.NodeName != localNode.Name {
+		if pod.Spec.NodeName != localNode.Name || podFinished(pod) {
 			continue
 		}
 		taskNamespace := pod.Annotations[kubernetesobjects.ManagementTaskNamespaceAnnotation]

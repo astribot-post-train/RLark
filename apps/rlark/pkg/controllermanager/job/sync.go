@@ -811,7 +811,7 @@ func (r *Reconciler) evaluateJobEvent(job *rlarkv1alpha1.Job) string {
 		return EventJobStopped
 	}
 
-	if allTasksInPhase(phases, string(rlarkv1alpha1.TaskPhaseRunning)) {
+	if allTasksInPhase(unfinished(phases), string(rlarkv1alpha1.TaskPhaseRunning)) {
 		return EventTasksRunning
 	}
 

@@ -97,9 +97,13 @@ func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.Instan
 // credentials the Agent gives by image name (a credential that comes to match, or is deleted). With those as the
 // workload has them, a template that is otherwise as desired is left as it is. Pods that are replaced anyway,
 // because the Task changed, take the platform's current ones, as every new Pod does; so does a workload with a Pod
-// that is not ready, which may be waiting for the very credential.
+// that is not ready, which may be waiting for the very credential. A run-once Task's Job has no template to update:
+// Kubernetes never changes one, and its Pods run as they were made.
 func keepPlatformAdditions(current, desired client.Object, canonicalGeneration bool) {
 	currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
+	if desiredTemplate == nil {
+		return
+	}
 	asRunning := desiredTemplate.DeepCopy()
 	keepPlatformImages(currentTemplate, asRunning)
 	allReady := false

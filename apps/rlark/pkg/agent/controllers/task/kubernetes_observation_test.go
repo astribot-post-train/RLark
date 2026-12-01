@@ -6,6 +6,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -57,13 +58,13 @@ func TestKubernetesObservationsDrivePushReconcilers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runner.controllers) != 3 {
-		t.Fatalf("push controllers=%d, want 3", len(runner.controllers))
+	if len(runner.controllers) != 4 {
+		t.Fatalf("push controllers=%d, want 4", len(runner.controllers))
 	}
 	if len(controller.AsKubePushReconcilers()) != 0 {
 		t.Fatal("unscoped base path exposed Task push reconcilers")
 	}
-	want := map[string]bool{"Deployment": false, "StatefulSet": false, "DaemonSet": false}
+	want := map[string]bool{"Deployment": false, "StatefulSet": false, "DaemonSet": false, "Job": false}
 	for _, plan := range plans {
 		push, err := newPushRuntimeReconciler(controller, plan.root, scope, controller.LocalKubeClient)
 		if err != nil {
@@ -210,5 +211,6 @@ func observationTestRESTMapper() meta.RESTMapper {
 	mapper.Add(appsv1.SchemeGroupVersion.WithKind("Deployment"), meta.RESTScopeNamespace)
 	mapper.Add(appsv1.SchemeGroupVersion.WithKind("StatefulSet"), meta.RESTScopeNamespace)
 	mapper.Add(appsv1.SchemeGroupVersion.WithKind("DaemonSet"), meta.RESTScopeNamespace)
+	mapper.Add(batchv1.SchemeGroupVersion.WithKind("Job"), meta.RESTScopeNamespace)
 	return mapper
 }

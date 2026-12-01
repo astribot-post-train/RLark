@@ -4,6 +4,7 @@ import rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 
 const (
 	CarrierTypeKubernetesDaemonSet = "rlinf.io/kubernetes-daemonset"
+	CarrierTypeKubernetesJob       = "rlinf.io/kubernetes-job"
 )
 
 // KubernetesDaemonSetCarrierParametersV1 configures the DaemonSet carrier of a
@@ -16,4 +17,11 @@ const (
 // its machine works, such as an agent on a robot.
 type KubernetesDaemonSetCarrierParametersV1 struct {
 	rlarkv1alpha1.RolloutPolicy `json:",inline"`
+}
+
+// KubernetesJobCarrierParametersV1 configures the Job carrier of a run-once
+// Task. Completions is how many instances run, all at the same time; one when
+// absent.
+type KubernetesJobCarrierParametersV1 struct {
+	Completions *int32 `json:"completions,omitempty"`
 }
