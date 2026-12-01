@@ -26,7 +26,7 @@ import {
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { NodeNetworkAddresses } from "../components/NodeNetworkAddresses";
 import { useNodeNetworks } from "../components/useNodeNetworks";
-import { isControlPlaneLabels } from "../../utils/nodeVisibility";
+import { getNodeAllLabels, isControlPlaneLabels } from "../../utils/nodeVisibility";
 import { RemoveNodeDialog } from "../pages/RemoveNodeDialog";
 import { useRemovalProgress } from "./removalProgressContext";
 import { removalOutcome, removalStageLabel, removalStageProgress } from "../lib/nodeRemoval";
@@ -443,7 +443,7 @@ export function NodeResourceBrowser({
               const key = nodeKey(node);
               const checked = selectedNodeKeys?.has(key) ?? false;
               const site = nodeNetworks[nodeNetworkKey(node)]?.site;
-              const controlPlane = isControlPlaneLabels(node.metadata.labels);
+              const controlPlane = isControlPlaneLabels(getNodeAllLabels(node));
               // Its cluster ends with its control plane: that is not a node's removal.
               const removeRefused = zh ? "控制面不能删：删了整个集群就没了" : "A control plane cannot be removed: its cluster would end with it";
               return (

@@ -1,5 +1,5 @@
 import type { CRDNode } from "../../types.js";
-import { isControlPlaneLabels } from "../../utils/nodeVisibility.js";
+import { getNodeAllLabels, isControlPlaneLabels } from "../../utils/nodeVisibility.js";
 
 export interface ControlPlaneNode {
   name: string;
@@ -12,7 +12,7 @@ export interface ControlPlaneNode {
 // (Kingsoft KCE), whose nodes RLark does not see.
 export function controlPlanesOf(nodes: CRDNode[], namespace: string): ControlPlaneNode[] {
   return nodes
-    .filter((node) => node.metadata.namespace === namespace && isControlPlaneLabels(node.metadata.labels))
+    .filter((node) => node.metadata.namespace === namespace && isControlPlaneLabels(getNodeAllLabels(node)))
     .map((node) => {
       const addresses = node.status?.addresses ?? [];
       const address = (addresses.find((item) => item.type === "InternalIP") ?? addresses.find((item) => item.type !== "Hostname"))?.address ?? "";

@@ -281,7 +281,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const node = nodesByKey[keyOf(item)];
     return {
       ...item, clusterName: cluster?.name, clusterID: cluster?.id,
-      labels: { ...admission?.labels, ...site?.labels, ...node?.metadata.labels },
+      labels: { ...admission?.labels, ...site?.labels, ...node?.status?.observedNodeLabels, ...node?.metadata.labels },
       annotations: node?.metadata.annotations, site,
     };
   }), [items, clusters, siteNodes, admissionsByKey, nodesByKey]);
