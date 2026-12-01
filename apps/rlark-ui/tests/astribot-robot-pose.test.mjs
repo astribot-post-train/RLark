@@ -10,8 +10,8 @@ import * as siteNodeDisplay from "../dist/test/astribot/lib/siteNodeDisplay.js";
 const { homeBlocked, poseView, robotPoseView, robotReasonLabel } = robotPose;
 const NOW = 1_000_000;
 const report = (phase, reason = "", at = NOW / 1000 - 1) => ({ phase, reason, at });
-const home = (status, reason = "") => ({ action: "home", status, reason, moving: false });
-const stop = (status, moving) => ({ action: "stop", status, reason: "", moving });
+const home = (status, reason = "") => ({ action: "home", status, reason, moving: false, at: NOW - 1000 });
+const stop = (status, moving) => ({ action: "stop", status, reason: "", moving, at: NOW - 1000 });
 const robot = (name, { state = "ready", labels, ...note } = {}) => ({
   key: `robots/${name}`, node: name, namespace: "robots",
   labels: { "rlark.io/power-state": state, ...labels }, powerNote: JSON.stringify(note),
@@ -71,6 +71,7 @@ test("what was asked is said until the robot reports after it", () => {
   assert.equal(asked(home(202), report("arrived", "", old.at + 1)).text, "At home");
   assert.equal(asked(home(409, "in_use")).text, "Not started: in use");
   assert.equal(asked(home(409, "in_use")).moving, false);
+  assert.equal(asked({ ...home(409, "in_use"), at: NOW - 600_000 }).text, "At home");  // old news
   // A start without an answer may move; a stop without one needs the emergency stop.
   assert.deepEqual(asked(home(504, "unknown: x")), { text: "Unknown whether it started: it may be moving", tone: "emergency", moving: true });
   assert.deepEqual(asked(stop(502, true)), { text: "Stop unconfirmed: press the emergency stop", tone: "emergency", moving: true });
@@ -132,6 +133,16 @@ test("a robot whose home was given up for another one's stop may be moving", asy
   assert.deepEqual(said(pair), ["Stop unconfirmed: press the emergency stop", "Unknown whether it started: it may be moving"]);
 });
 
+test("a report that came while the list was read is none of the start that followed it", async () => {
+  const { askHome, calls, said } = loadAsks();
+  const now = robot("b", { pose: report("stopped", "service_restarted", Date.now() / 1000) });
+  said([now]);  // what the page shows by the time the list is confirmed
+  const asked = askHome([robot("b", { pose: report("arrived", "", Date.now() / 1000 - 5) })]);
+  calls[0].answer(504);
+  await asked;
+  assert.deepEqual(said([now]), ["Unknown whether it started: it may be moving"]);
+});
+
 test("a home the Gateway refuses as a whole started nothing", async () => {
   const { askHome, calls, said } = loadAsks();
   const asked = askHome([robot("a")]);
@@ -146,6 +157,7 @@ function loadControls(answer = true, views = () => undefined) {
   const element = (type, props) => ({ type, props });
   const controls = load("RobotControls.tsx", {
     "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "fragment" },
+    "react-dom": {},
     "lucide-react": { House: "house", OctagonX: "octagon", Power: "power" },
     "../../utils/nodes": {},
     "../lib/robotPose": robotPose,

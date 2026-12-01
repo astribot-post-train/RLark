@@ -196,8 +196,12 @@ func (r ControlRoutes) pose(c *gin.Context) {
 func (r ControlRoutes) home(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) (int, string) {
 	ctx, cancel := context.WithTimeout(ctx, homeTimeout)
 	defer cancel()
-	if _, status, reason := r.drivenRobot(ctx, robot, allows); reason != "" {
+	_, status, reason := r.drivenRobot(ctx, robot, allows)
+	if status == http.StatusNotFound || status == http.StatusConflict {
 		return status, reason
+	}
+	if reason != "" { // not the management API's own status: its 504 would say that the robot may move
+		return http.StatusBadGateway, "not_started: " + reason
 	}
 	check := r.askPose(ctx, robot, actor, map[string]any{"action": "check"})
 	if check.status == http.StatusConflict {

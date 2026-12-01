@@ -150,6 +150,9 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 // awaitPower reads the Nodes until every robot waited for reports the power it is wanted to have.
 func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout time.Duration) error {
 	robots = slices.DeleteFunc(robots, func(robot *poweredRobot) bool { return !robot.waited })
+	if len(robots) == 0 {
+		return nil
+	}
 	ended := poll(cmd.Context(), timeout, func() (bool, error) {
 		answer, err := c.list(cmd.Context(), nodes, nil)
 		if err != nil {
@@ -180,7 +183,7 @@ func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout 
 }
 
 // robotStopMove stops home movements, all in one request. With the names and their namespace given it reads nothing
-// first; a robot that is not found keeps no other from being stopped.
+// first, without the namespace only the Nodes; a robot that is not found keeps no other from being stopped.
 func (o *options) robotStopMove(list operation) *cobra.Command {
 	var namespace string
 	cmd := &cobra.Command{
@@ -195,17 +198,22 @@ func (o *options) robotStopMove(list operation) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			readNodes := sync.OnceValues(func() ([]any, error) { return c.rows(cmd.Context(), nodes) })
 			var robots []robotRef
 			var failed []error
 			for _, target := range targets {
 				in := firstOf(target.namespace, namespace)
 				if in == "" {
-					place, err := c.place(cmd.Context(), target.name, "", "")
+					rows, err := readNodes()
+					if err == nil {
+						var node any
+						node, err = nodeNamed(rows, target.name, "")
+						in = text(node, "metadata.namespace")
+					}
 					if err != nil {
 						failed = append(failed, err)
 						continue
 					}
-					in = place["@namespace"]
 				}
 				robots = append(robots, robotRef{in, target.name})
 			}

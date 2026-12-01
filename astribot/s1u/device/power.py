@@ -55,7 +55,9 @@ expired by then), and while the robot moves pose_stop is repeated for that long,
 collision check runs before its movement and outlasts a single pose_stop. How it stands is "pose" in the annotation
 rlark.io/power: {phase, reason, at}, phase moving | stopping | arrived | stopped (reason: a refusal, stop, control_lost,
 joints_lost, control_not_taken, service_restarted, or the action that lowers or takes the robot) | failed (not_arrived,
-vendor_failed, not_stopped: it still moves, the emergency stop is the only one left).
+vendor_failed, not_stopped: it still moves or is not known to lie still, press the emergency stop; a stop is sent to
+the vendor all the same and nothing starts, until it lies still or its driver is gone, which makes it what it was
+stopped for).
 
 What the robot should be is its desired state (user 11-15: "RLark keeps a state: whether the user wants the robot
 powered with its driver running or not, also while the robot is in no Run; when the driver is found down and the user
@@ -367,9 +369,8 @@ class Power:
         name = "/astribot_system_monitor/" + service
         if action in LOWERS and self.pose:
             self.pose.halt(action)
+            self.pose.lowering = True
         success, message = self.call(name, value)
-        if action in LOWERS and self.pose:
-            self.pose.lowered = True
         if action == "power_off":
             self.powered_off_at = time.monotonic()
         return dict(sent=name, value=value, success=success, message=message)
@@ -712,7 +713,7 @@ class Pose:
         self.lock = threading.Lock()  # one start at a time
         # A movement a process before this one started may still run: quiet and being stopped until serve says otherwise.
         self.moving, self.why, self.quiet_until = True, "service_restarted", time.monotonic() + QUIET_SECONDS
-        self.lowered = False  # the robot is being lowered: its arms sink, which is no movement to stop
+        self.lowering = False  # somebody lowered the robot: once its driver is gone its arms sink, left in peace
         self.wanted = threading.Event()  # a start for serve
         self.decided, self.rest = threading.Event(), threading.Event()  # pose_running is behind it; it lies still
         self.decided.set()
@@ -765,7 +766,7 @@ class Pose:
             refused = self.busy() or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.power.state())
-            self.moving, self.lowered = True, False
+            self.moving, self.lowering = True, False
             self.decided.clear()
             self.rest.clear()
             self.tell("moving", "")
@@ -788,15 +789,15 @@ class Pose:
                       flush=True)
 
     def terminate(self):
-        """The process ends: pose_stop, and once more after the vendor's 0.5 s in which it takes the first one back."""
-        self.why, self.quiet_until = "service_restarted", time.monotonic() + QUIET_SECONDS
-        self.vendor("pose_stop", timeout=0.4)
-        time.sleep(TAKEN_BACK_SECONDS)
-        self.vendor("pose_stop", timeout=0.4)
+        """The process ends: a movement is stopped as by the button (settle), which is waited for."""
+        self.stop("service_restarted")
+        until = time.monotonic() + QUIET_SECONDS + 2.0
+        while self.moving and time.monotonic() < until:
+            time.sleep(0.05)
 
-    def vendor(self, message, timeout=1.0, **data):
+    def vendor(self, message, **data):
         try:
-            tell_vendor(self.address, dict(msg_id=message, data=data), timeout)
+            tell_vendor(self.address, dict(msg_id=message, data=data), 1.0)
             return True
         except Exception as error:
             print("%s %s failed: %s" % (time.strftime("%F %T"), message, error), flush=True)
@@ -874,21 +875,29 @@ class Pose:
                 return "failed", "not_arrived"
 
     def settle(self, feed, phase, reason):
-        """pose_stop again and again until QUIET_SECONDS after the last stop, or until the robot is being lowered; then
-        whether it lies still. A movement under another control source than the page's is its Run's or person's."""
+        """pose_stop again and again until QUIET_SECONDS after the last stop; then it has ended once the robot is known
+        to lie still, and until then it is not_stopped, a further stop does the same again and nothing starts. One that
+        is lowered moves no more once its driver or power is gone: its arms only sink. A movement under another control
+        source than the page's is its Run's or person's."""
         self.tell("stopping", reason)
         self.quiet_until = max(self.quiet_until, time.monotonic() + QUIET_SECONDS)
-        while time.monotonic() < self.quiet_until and not self.lowered:
-            self.vendor("pose_stop")
+        while True:
+            now, state = time.monotonic(), self.power.state()
+            if self.lowering and state["monitor"] and not (state["powered"] and state["driver"]):
+                break
+            if now < self.quiet_until:
+                self.vendor("pose_stop")
+            elif now >= self.quiet_until + TAKEN_BACK_SECONDS:
+                driver = any(code.startswith("13") for code in self.power.codes)  # as last heard
+                if not driver or feed.source not in (None, "WEB") or feed.still(1.0):
+                    break
+                if self.report["phase"] != "failed":
+                    self.tell("failed", "not_stopped")
             if feed.still(0.3):
                 self.rest.set()
+            else:
+                self.rest.clear()
             time.sleep(STOP_PERIOD)
-        if not self.lowered:
-            time.sleep(TAKEN_BACK_SECONDS)
-            still = feed.still(1.0)
-            driver = any(code.startswith("13") for code in self.power.codes)  # as last heard
-            if driver if still is None else not still and feed.source == "WEB":
-                phase, reason = "failed", "not_stopped"
         self.end(feed, phase, reason)
 
 

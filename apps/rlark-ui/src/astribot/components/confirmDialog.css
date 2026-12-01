@@ -31,6 +31,10 @@
   color: var(--muted);
 }
 
+.confirm-dialog-stop:not(:empty) {
+  margin-bottom: 18px;
+}
+
 .confirm-dialog-actions {
   display: flex;
   justify-content: flex-end;

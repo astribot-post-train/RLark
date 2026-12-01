@@ -207,6 +207,11 @@ func TestStopMoveIsOneRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, f.sent(), []string{"POST " + crds + `robots/pose {"action":"stop","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`})
+	// Without the clusters a robot is stopped all the same.
+	delete(f.answers, "GET /api/v1/clusters")
+	if out, err := run("robot", "stop-move", "s1u-1"); err != nil || !strings.Contains(out, "s1u-1: stopped") {
+		t.Fatal(out, err)
+	}
 	// With the namespace nothing is read first.
 	f.asked = nil
 	f.answers["POST "+crds+"robots/pose"] = `[{"namespace":"b","name":"r1","status":200,"reason":""},{"namespace":"b","name":"r2","status":502,"reason":"unconfirmed: HTTP 503"}]`
@@ -885,6 +890,15 @@ func TestRobotPowerWaitsForTheReport(t *testing.T) {
 	if _, err := run("robot", "power", "off", "s1u-1", "--yes"); err != nil {
 		t.Fatal(err)
 	}
+	// What was not accepted is said at once: nothing is waited for.
+	f.answers["GET "+nodes] = in(list("ready"), list("ready"), list("ready"), list("ready"))
+	f.answers["PUT "+crds+"robots/power"] = `[{"namespace":"agent-a","name":"s1u-1","status":502,"reason":"x"}]`
+	f.asked = nil
+	if _, err := run("robot", "power", "off", "s1u-1", "--yes", "--timeout", "200ms"); err == nil || !strings.Contains(err.Error(), "HTTP 502: x") {
+		t.Fatal(err)
+	}
+	want(t, f.asked[len(f.asked)-1], "PUT "+crds+`robots/power {"desired":"off","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`)
+	f.answers["PUT "+crds+"robots/power"] = `[{"namespace":"agent-a","name":"s1u-1","status":200,"reason":""}]`
 	f.answers["GET "+nodes] = list("estop")
 	if _, err := run("robot", "power", "on", "s1u-1", "--yes", "--timeout", "20ms"); err == nil || !strings.Contains(err.Error(), "it reports estop") {
 		t.Fatal(err)

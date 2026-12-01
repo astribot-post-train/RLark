@@ -351,8 +351,10 @@ def test_control_is_taken_from_a_finished_program_and_lost_control_stops(home, m
         until(lambda: "pose_running" in vendor.sent[-1:])
         time.sleep(0.2)
         vendor.source, vendor.parts = source, parts
-        # Without joints and with the driver running it is not known to have stopped.
-        assert ended(pose) == (("stopped", "control_lost") if parts else ("failed", "not_stopped"))
+        if not parts:  # with the driver running it is not known to have stopped
+            until(lambda: pose.report["reason"] == "not_stopped")
+            vendor.parts = AWAY
+        assert ended(pose) == ("stopped", reason)
         assert vendor.sent[-1] == "pose_stop"
 
 
@@ -383,7 +385,33 @@ def test_a_movement_that_starts_after_the_stop_is_stopped_again_and_one_that_is_
     press(pose)
     until(lambda: vendor.parts != AWAY)
     pose.stop()
-    assert ended(pose) == ("failed", "not_stopped")
+    until(lambda: pose.report["reason"] == "not_stopped")
+    until(lambda: time.monotonic() > pose.quiet_until + 0.5)
+    # It is moving for all this service knows: nothing starts, and the stop button does what it says.
+    assert pose.check()[1]["reason"] == "moving"
+    stops = vendor.count("pose_stop")
+    assert pose.stop() and vendor.count("pose_stop") > stops and pose.report["reason"] == "not_stopped"
+    until(lambda: vendor.count("pose_stop") >= stops + 3)
+    vendor.obeys = True
+    assert pose.stop()
+    assert ended(pose) == ("stopped", "stop")  # seen to lie still
+    until(lambda: time.monotonic() > pose.quiet_until)
+    assert pose.check()[0] == 200
+
+
+def test_a_robot_whose_joints_are_not_read_is_not_stopped_until_they_are_or_its_driver_is_gone(home):
+    service, pose, vendor = home
+    for clear in (lambda: setattr(vendor, "parts", AWAY), lambda: service.receive("12000000")):
+        vendor.step, vendor.parts = 0.005, AWAY
+        service.receive("12000000,13000000")
+        press(pose)
+        until(lambda: vendor.parts != AWAY)
+        vendor.parts = None
+        until(lambda: pose.report["reason"] == "not_stopped")
+        assert pose.moving
+        clear()
+        assert ended(pose) == ("stopped", "joints_lost")
+        until(lambda: time.monotonic() > pose.quiet_until)
 
 
 def test_a_run_that_takes_the_robot_stops_it_and_nothing_starts_after_its_bring_up(home, tmp_path):
@@ -407,7 +435,14 @@ def test_the_robot_is_lowered_once_its_movement_stopped_and_sinks_in_peace(home,
     service, pose, vendor = home
     vendor.step, vendor.answers = 0.005, dict(pose_stop=answer)
     called = []
-    service.call = lambda name, value: called.append(vendor.count("pose_stop")) or (True, "")
+
+    def call(name, value):
+        called.append(vendor.count("pose_stop"))
+        if len(called) == 2:  # the vendor answers before the driver is gone
+            threading.Timer(0.4, service.receive, ["12000000"]).start()
+        return True, ""
+
+    service.call = call
     began = time.monotonic()
     service.send("driver_off")  # nothing moves: at once
     assert time.monotonic() - began < 0.1 and vendor.sent == []
@@ -416,11 +451,22 @@ def test_the_robot_is_lowered_once_its_movement_stopped_and_sinks_in_peace(home,
     began = time.monotonic()
     service.send("driver_off")
     assert called[1] >= 1 and time.monotonic() - began < 2.5  # it stopped first; a stop that fails holds nothing up
-    time.sleep(0.05)
+    assert ended(pose) == ("stopped", "driver_off") and not service.state()["driver"]
     stops = vendor.count("pose_stop")
-    assert ended(pose) == ("stopped", "driver_off")
+    assert stops > called[1]  # until the driver was gone
     service.send("power_off")
+    time.sleep(0.5)
     assert vendor.count("pose_stop") == stops
+
+
+def test_a_movement_that_starts_after_a_failed_driver_off_is_stopped_all_the_same(home):
+    service, pose, vendor = home
+    service.call = lambda name, value: (False, "busy")
+    vendor.check_seconds, vendor.step = 1.3, 0.01
+    press(pose)
+    until(lambda: vendor.sent)
+    service.send("driver_off")
+    assert ended(pose) == ("stopped", "driver_off") and vendor.parts == AWAY
 
 
 def test_the_service_stops_what_moved_before_it_started_and_as_it_ends(home, monkeypatch):
@@ -433,9 +479,21 @@ def test_the_service_stops_what_moved_before_it_started_and_as_it_ends(home, mon
     assert ended(pose) == ("stopped", "service_restarted") and vendor.parts != AT_HOME
     vendor.sent.clear()
     began = time.monotonic()
-    vendor.answers = dict(pose_stop=lambda: time.sleep(2) or dict(suc=True))
+    pose.terminate()  # nothing moves
+    assert time.monotonic() - began < 0.1 and vendor.sent == []
+    until(lambda: time.monotonic() > pose.quiet_until)
+    vendor.parts, vendor.check_seconds = AWAY, 1.3  # its collision check outlasts the press by far
+    press(pose)
+    until(lambda: vendor.sent)
     pose.terminate()
-    assert time.monotonic() - began < 1.5 and vendor.sent == ["pose_stop"] * 2
+    assert not pose.moving and vendor.parts == AWAY
+    until(lambda: time.monotonic() > pose.quiet_until)
+    press(pose)
+    until(lambda: vendor.count("pose_running") == 2)
+    vendor.answers = dict(pose_stop=lambda: time.sleep(2) or dict(suc=True))
+    began = time.monotonic()
+    pose.terminate()  # a vendor that does not answer holds the end up for no longer than that
+    assert time.monotonic() - began < power.QUIET_SECONDS + 3.2
 
 
 def test_nothing_starts_after_a_stop_however_they_interleave(monkeypatch):
@@ -497,6 +555,7 @@ def test_nothing_starts_after_a_stop_however_they_interleave(monkeypatch):
 
     feeds = []
     service = power.Power(lambda name, value: (True, ""))
+    service.receive("12000000,13000000")
     monkeypatch.setattr(power, "Feed", lambda address: feeds.append(Feed(address)) or feeds[-1])
     monkeypatch.setattr(power, "tell_vendor", tell)
     monkeypatch.setattr(power, "time", types.SimpleNamespace(

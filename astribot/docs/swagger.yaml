@@ -1722,8 +1722,8 @@ paths:
             no_power_service, held_by_vendor, vendor_monitor_down, desired, estop, "fault: <codes>", not_powered,
             driver_not_running, teleoperation, restarting, claimed, in_use, "maintenance: <why>", moving, just_stopped,
             expired, control_unknown, "control_source: <source>" or control_not_ready; 502 "not_started: <why>" (the
-            service was not reached or did not permit it); 504 "unknown: <why>" (the start was sent and not answered: it
-            may move). The status of the management API's failure when the Node could not be read: nothing was started.
+            Node could not be read, or the service was not reached or did not permit it); 504 "unknown: <why>" (the start
+            was sent and not answered: it may move).
             stop: 200, or 502 "unconfirmed: <why>": press the emergency stop.
           content:
             application/json:

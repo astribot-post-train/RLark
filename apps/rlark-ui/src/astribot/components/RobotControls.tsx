@@ -1,9 +1,10 @@
 import { House, OctagonX, Power } from "lucide-react";
+import { createPortal } from "react-dom";
 import type { CRDNode } from "../../types";
 import { hasNodeCategory } from "../../utils/nodes";
 import { homeBlocked } from "../lib/robotPose";
 import { controlledRobot, heldByVendor, type ControlledRobot, type RobotPowerDesired } from "../lib/siteNodeDisplay";
-import { confirmInPage } from "./ConfirmDialog";
+import { confirmInPage, useConfirmHost } from "./ConfirmDialog";
 import { askHome, askStop, usePoseViews } from "./useRobotPose";
 import { useRobotPower, type RobotPower } from "./useRobotPower";
 import "./robotControls.css";
@@ -68,6 +69,8 @@ export function RobotControls({ robots, chosen, power, zh, single = false, showM
   showStop?: boolean;
 }) {
   const views = usePoseViews(chosen, zh);
+  const confirmHost = useConfirmHost();
+  const stop = showStop && <RobotStopButton robots={robots} zh={zh} all={!single} />;
   const alerts = single ? [] : chosen.flatMap((robot, index) => views[index]?.tone === "alert" ? [`${robot.node}: ${views[index].text}`] : []);
   const press = (desired: RobotPowerDesired, label: string) =>
     void power.set(chosen.map(({ key, node, namespace }) => ({ key, node, namespace })), { desired, action: desired === "off" ? "power_off" : "power_on", label });
@@ -80,7 +83,7 @@ export function RobotControls({ robots, chosen, power, zh, single = false, showM
       <button type="button" className="secondary-button" disabled={chosen.length === 0} onClick={() => press("ready", up)}>{up}</button>
       <button type="button" className="secondary-button" disabled={chosen.length === 0} onClick={() => press("off", down)}>{down}</button>
       <RobotPoseButton robots={chosen} zh={zh} />
-      {showStop && <RobotStopButton robots={robots} zh={zh} all={!single} />}
+      {confirmHost ? createPortal(stop, confirmHost) : stop}
       {single && <RobotPoseStatus robot={robots[0]} zh={zh} />}
       {alerts.length > 0 && <small role="alert" className="robot-controls-error">{alerts.join(zh ? "；" : "; ")}</small>}
       {showMessage && power.message && <small role="status">{power.message}</small>}

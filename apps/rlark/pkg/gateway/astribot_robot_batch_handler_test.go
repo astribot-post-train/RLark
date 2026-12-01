@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,8 @@ type robotFloor struct {
 	// answer is a power service's; beforeGet and beforePatch run before the Node is read or written.
 	answer                 func(w http.ResponseWriter, r *http.Request, robot, action string)
 	beforeGet, beforePatch func(robot string)
+	// unreadable is why no Node can be read.
+	unreadable error
 
 	g       *Gateway
 	address string
@@ -80,10 +83,10 @@ func newRobotFloor(t *testing.T, robots ...string) *robotFloor {
 	node := func(name string) (*rlarkv1alpha1.Node, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if found, ok := f.nodes[name]; ok {
+		if found, ok := f.nodes[name]; ok && f.unreadable == nil {
 			return found.DeepCopy(), nil
 		}
-		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "nodes"}, name)
+		return nil, cmp.Or(f.unreadable, error(apierrors.NewNotFound(schema.GroupResource{Resource: "nodes"}, name)))
 	}
 	f.g = &Gateway{config: Config{ServerAddress: services.URL}, serverTransport: &http.Transport{MaxIdleConnsPerHost: 256},
 		accessors: map[string]*resourceAccessor{"nodes": {
@@ -337,6 +340,14 @@ func TestHomeIsStartedOnTheRobotsPermitOnly(t *testing.T) {
 			t.Fatalf("%+v: %v", test, asked)
 		}
 	}
+	// A Node that cannot be read in time started nothing: its 504 is not the one of a start that is not answered.
+	f.unreadable = apierrors.NewTimeoutError("kcp is slow", 1)
+	answers(200, 202, `{"before":1234.5}`)
+	wantRows(t, f.pose(t.Context(), "home", "r1"), "r1 502 not_started")
+	if asked := f.wasAsked(); len(asked) != 0 {
+		t.Fatal(asked)
+	}
+	f.unreadable = nil
 	// A start that is not answered may have been taken.
 	f.answer = func(w http.ResponseWriter, r *http.Request, _, action string) {
 		if action == "start" {

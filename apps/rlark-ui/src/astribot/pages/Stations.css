@@ -1619,6 +1619,8 @@
 .stations-page .stations-selection small:not([role="alert"]) { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Always at hand, whatever the page is scrolled or filtered to; left of the toasts and the progress panel. */
 .stations-stop-all {
+  /* An open dialog's .station-toast-host, which it moves into, takes no clicks itself. */
+  pointer-events: auto;
   position: fixed;
   z-index: 90;
   right: min(500px, 50vw);
@@ -1629,6 +1631,7 @@
   gap: 6px;
   max-width: 420px;
 }
+.confirm-dialog .stations-stop-all { position: static; max-width: none; }
 .stations-stop-all .robot-stop-button { box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
 .stations-stop-all .robot-controls-error {
   max-height: 40vh;

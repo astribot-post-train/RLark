@@ -159,6 +159,25 @@ func (c *client) place(ctx context.Context, name, namespace, cluster string) (ma
 			return nil, err
 		}
 	}
+	node, err := nodeNamed(rows, name, namespace)
+	if err != nil {
+		return nil, err
+	}
+	namespace = text(node, "metadata.namespace")
+	clusters, err := c.rows(ctx, "/api/v1/clusters")
+	if err != nil {
+		return nil, err
+	}
+	place := map[string]string{"@namespace": namespace, "@uid": text(node, "status.kubernetesNodeUID")}
+	clusters, _ = selected(clusters, []string{"agentNamespace=" + namespace})
+	for _, row := range clusters {
+		place["@cluster"] = text(row, "id")
+	}
+	return place, nil
+}
+
+// nodeNamed is the Node of a name in a list of them, in the namespace given or whichever it is in.
+func nodeNamed(rows []any, name, namespace string) (any, error) {
 	selects := []string{"metadata.name=" + name}
 	if namespace != "" {
 		selects = append(selects, "metadata.namespace="+namespace)
@@ -171,17 +190,7 @@ func (c *client) place(ctx context.Context, name, namespace, cluster string) (ma
 		}
 		return nil, fmt.Errorf("%d Nodes are named %s %v: give --namespace or --cluster-id, whichever the command has", len(rows), name, namespaces)
 	}
-	namespace = text(rows[0], "metadata.namespace")
-	clusters, err := c.rows(ctx, "/api/v1/clusters")
-	if err != nil {
-		return nil, err
-	}
-	place := map[string]string{"@namespace": namespace, "@uid": text(rows[0], "status.kubernetesNodeUID")}
-	clusters, _ = selected(clusters, []string{"agentNamespace=" + namespace})
-	for _, row := range clusters {
-		place["@cluster"] = text(row, "id")
-	}
-	return place, nil
+	return rows[0], nil
 }
 
 // picked is what a command acts on: shown is how it is asked about, namespace the one of the row --select found.

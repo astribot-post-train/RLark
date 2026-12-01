@@ -11,7 +11,7 @@ import { PageToolbar, RefreshOverlay } from "../../components/shared";
 import { useAutoRefresh } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
-import { confirmInPage } from "../components/ConfirmDialog";
+import { confirmInPage, useConfirmHost } from "../components/ConfirmDialog";
 import { RobotControls, RobotStopButton } from "../components/RobotControls";
 import { NodeName } from "../components/NodeName";
 import { useNodeRestart } from "../components/useNodeRestart";
@@ -141,6 +141,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   // The power toast portals into the top-most dialog's host so the fixed page toast is not hidden behind the
   // native top layer; with no dialog open it stays the page's own fixed corner toast.
   const [toastHost, setToastHost] = useState<HTMLElement | null>(null);
+  const confirmHost = useConfirmHost();
+  const stopHost = confirmHost ?? toastHost;
   const activeRequest = useRef<AbortController | null>(null);
 
   const load = async () => {
@@ -395,9 +397,10 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const chosenItems = visibleRobots.filter((item) => chosen.has(selectionKey(item)));
   const robotOf = (item: FleetStation) => ({ key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace, labels: item.labels, powerNote: item.annotations?.["rlark.io/power"] });
   const entries = visibleRobots.map(robotOf);
-  // Every robot RLark holds, whatever the page is filtered to: those on the page, and those of its Nodes that are not.
-  const heldRobots = [...new Map([...Object.values(nodesByKey).map(controlledRobot), ...fleet.map(robotOf)].map((robot) => [robot.key, robot])).values()]
-    .filter((robot) => isRobotNode(robot.labels));
+  // Every robot RLark holds, whatever the page is filtered to: those whose Node there is and that were not removed.
+  const retired = new Set(items.filter((item) => stationPhase(item) === "Retired").map(keyOf));
+  const heldRobots = [...new Map([...Object.values(nodesByKey).map(controlledRobot), ...fleet.filter((item) => nodesByKey[keyOf(item)]).map(robotOf)]
+    .map((robot) => [robot.key, robot])).values()].filter((robot) => isRobotNode(robot.labels) && !retired.has(robot.key));
   const selectedKeys = new Set(chosenItems.map(keyOf));
   const chosenEntries = entries.filter((entry) => selectedKeys.has(entry.key));
   const recordAdmissions = clusterID ? admissions.filter((entry) => entry.cluster_id === clusterID) : admissions;
@@ -1103,7 +1106,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       {detailItem && <StationDetailDialog labelledBy={`${detailsID}-title`} onClose={() => closePanel(detailItem)}>
         {panel(detailItem)}
       </StationDetailDialog>}
-      {heldRobots.length > 0 && (toastHost ? createPortal(stopAll, toastHost) : stopAll)}
+      {heldRobots.length > 0 && (stopHost ? createPortal(stopAll, stopHost) : stopAll)}
       {!detailItem && !zoom && <BatchProgressPanel batch={power.batch} retryFailed={power.retryFailed} dismissBatch={() => { power.dismissBatch(); power.clear(); }} zh={zh} />}
       {(power.pending || power.message) && (!power.batch || detailItem || zoom) && (toastHost
         ? createPortal(<div className={`stations-power-toast stations-power-toast-in-dialog${power.failed ? " is-error" : ""}`} role={power.failed ? "alert" : "status"}>

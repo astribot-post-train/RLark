@@ -278,12 +278,13 @@ func (r *pullNodeReconciler) recordDrainRequests(ctx context.Context, localNode 
 			return fmt.Errorf("record drain request on Task %s: spec.drainRequests cannot exceed %d entries", key, maxTaskDrainRequests)
 		}
 		before := task.DeepCopy()
+		// The patch replaces the whole list: Nodes drained together must not overwrite each other's request.
 		task.Spec.DrainRequests = append(task.Spec.DrainRequests, rlarkv1alpha1.TaskDrainRequest{
 			OperationID: drain.ID,
 			NodeUID:     string(localNode.UID),
 			NodeName:    localNode.Name,
 		})
-		if err := r.c.ManagementClient.Patch(ctx, &task, client.MergeFrom(before)); err != nil {
+		if err := r.c.ManagementClient.Patch(ctx, &task, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			return fmt.Errorf("record drain request on Task %s: %w", key, err)
 		}
 	}

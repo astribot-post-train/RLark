@@ -11,8 +11,14 @@ systemctl disable --quiet --now kubelet 2>/dev/null || true
 # In every hierarchy: a process can be out of one's tree of Pods and in another's.
 containers() { for tree in /sys/fs/cgroup/*/kubepods.slice; do find "$tree" -name cgroup.procs -exec cat {} + 2>/dev/null; done | sort -u; }
 named() { while read -r pid; do echo "$pid $(cat "/proc/$pid/comm" 2>/dev/null) $(awk '/^State/ {print $2}' "/proc/$pid/status" 2>/dev/null) $(grep -E 'cpuset|name=systemd' "/proc/$pid/cgroup" 2>/dev/null | cut -c1-90 | tr '\n' ' ')"; done | tr '\n' ';'; }
-# Two seconds to end by themselves (the power service stops a home movement), then by force.
+# To end by themselves: the power service once it has stopped a home movement (at most 8 s, at once without one), the
+# others within two seconds; then by force.
 kill -TERM $(containers) 2>/dev/null || true
+n=0
+while pgrep -f '[/]s1u/device/power[.]py' >/dev/null && [ $n -lt 90 ]; do
+  n=$((n + 1))
+  sleep 0.1
+done
 n=0
 while pids=$(containers) && [ -n "$pids" ] && [ $n -lt 50 ]; do
   [ $n -lt 20 ] || kill -KILL $pids 2>/dev/null || true

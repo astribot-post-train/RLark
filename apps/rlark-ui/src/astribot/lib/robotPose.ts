@@ -9,6 +9,8 @@ export interface PoseAsk {
   reportedAt?: number;
   // Whether the robot may have been moving when it was asked.
   moving: boolean;
+  // When it was asked.
+  at: number;
 }
 
 // What the page says of a robot's home movement. moving: it moves or may; emergency: somebody must press its stop.
@@ -87,7 +89,8 @@ function reportView(report: RobotPoseReport, zh: boolean): PoseView {
 }
 
 // What the page says of a robot, from what it asked last and the robot's own report; undefined when there is nothing to
-// say. A report that is no movement is news for ten minutes.
+// say. A report that is no movement, and a home that was refused, are news for ten minutes; a robot that does not
+// stop stays one until it reports otherwise (it lies still, or its driver is gone).
 export function poseView(ask: PoseAsk | undefined, report: RobotPoseReport | null | undefined, now: number, zh: boolean): PoseView | undefined {
   const told = report && (inMotion(report) || report.reason === "not_stopped" || now / 1000 - report.at < REPORT_SHOWN_SECONDS) ? reportView(report, zh) : undefined;
   const since = report && report.at !== ask?.reportedAt;
@@ -95,7 +98,7 @@ export function poseView(ask: PoseAsk | undefined, report: RobotPoseReport | nul
     if (ask.status === 0) return { text: zh ? "起动中…" : "Starting…", tone: "moving", moving: true };
     if (ask.status === 202) return { text: zh ? "移动中" : "Moving", tone: "moving", moving: true };
     if (ask.status === 504) return { text: zh ? "起动结果不明，可能在动" : "Unknown whether it started: it may be moving", tone: "emergency", moving: true };
-    if (!told?.moving) return { text: `${zh ? "没有起动：" : "Not started: "}${robotReasonLabel(ask.reason, zh)}`, tone: "alert", moving: false };
+    if (!told?.moving && now - ask.at < REPORT_SHOWN_SECONDS * 1000) return { text: `${zh ? "没有起动：" : "Not started: "}${robotReasonLabel(ask.reason, zh)}`, tone: "alert", moving: false };
   }
   if (ask?.action === "stop" && ask.status !== 200 && !(since && !inMotion(report))) {
     if (ask.status === 0) return { text: zh ? "停止中…" : "Stopping…", tone: "moving", moving: ask.moving };
