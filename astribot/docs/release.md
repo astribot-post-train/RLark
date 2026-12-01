@@ -198,6 +198,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-01 14:4x：只换控制台，`localhost:5555/rlark-ui@sha256:3e0d49794b9158325227fc2b29f01dff0b7c4f34795810d6cfdb5b95aefcd434`（机器人卡片的状态和控制排成一行；dist 叠在 38ad0eba 上，nginx 配置不变；原环境文件 `control-plane.env.bak-ui-38ad0eba`）。
 - 2026-12-01 14:5x：只换控制台，`localhost:5555/rlark-ui@sha256:3bb7b717fea1100521e1b69481f6fb7466e5a4829bfb52f93bca7f80f18bf869`（场站节点的统计、筛选、选择和分页排成两行；dist 叠在 6fe9e72a 上，nginx 配置不变；原环境文件 `control-plane.env.bak-ui-6fe9e72a`）。
 - 2026-12-01 15:0x：厂商页面的相机。Gateway `localhost:5555/rlark@sha256:77bf215073ddd8cf706e0c4f82f774b1aa7805120574a3ee66a183c5dfa7118d`（8700224 的 gateway 叠在 4cfd627f 上），控制台 `localhost:5555/rlark-ui@sha256:6fe9e72a7457e079dd71ca4377f6db89c483b455156ef589e8a10909badb0f0e`（只换 nginx 配置，叠在 3e0d4979 上）。原环境文件 `control-plane.env.bak-vendor-camera`。
+- 2026-12-01 15:0x：接管和归还不重启、不动电源和驱动（a405301）。Gateway `localhost:5555/rlark@sha256:b08b168cdada2cc9239f52f85631bce29047f6bc65d03863ec5e58f020dfc57f`（叠在 77bf2150 上）、station-controller `localhost:5555/station-controller@sha256:8ec29fcac4935159fb27d68438278367268756afb67ae9dd68f534917e88e721`（连同插件目录，叠在 2d76598c 上）、控制台 `localhost:5555/rlark-ui@sha256:590dea52d66340d6bb57b58f54b76a375ca75f41ec48a22b8c97e28c5be47b4b`（叠在 3bb7b717 上）；`rlark-robot-s1u-01` 的 `s1u-robot` v1.8.0，镜像 `rlark/s1u-robot@sha256:c379e2f930cb52c573fa306823bfb25be47947d43f20f606047786831f5bc5a1`（tuner 叠在 c6233909 上），`reboot=never`。原环境文件 `control-plane.env.bak-fast-77bf2150`。真机还没验证。
 
 ## 回退
 
