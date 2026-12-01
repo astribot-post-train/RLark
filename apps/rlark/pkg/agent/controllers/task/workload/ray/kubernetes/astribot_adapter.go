@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -43,5 +44,43 @@ func observeDaemonSet(manifest []byte, instances agentruntime.InstanceSnapshot) 
 		return "", "", err
 	}
 	phase, message := DaemonSetStatusPhase(&object, instances)
+	return phase, message, nil
+}
+
+func carrierGroup(kind string) string {
+	if kind == CarrierJob {
+		return batchv1.GroupName
+	}
+	return appsv1.GroupName
+}
+
+func decodeJobCarrier(parameters apiextensionsv1.JSON) (string, *int32, error) {
+	completions, err := taskapi.DecodeKubernetesJobCompletions(parameters)
+	if err != nil {
+		return "", nil, fault.Wrap(fault.InvalidArgument, "decode Job Kubernetes carrier parameters", err)
+	}
+	return CarrierJob, &completions, nil
+}
+
+// runScriptsOnce makes a run-once Task's prepare and run scripts one script: the launcher ignores the status prepare
+// ends with, and a run-once Task ends with its script's status, whichever of the two it has.
+func runScriptsOnce(kind string, ray *taskapi.RayExecutionParametersV1) {
+	if kind != CarrierJob || ray.Prepare == nil {
+		return
+	}
+	script := ray.Prepare.Inline
+	if ray.Run != nil {
+		script += "\n" + ray.Run.Inline
+	}
+	ray.Prepare, ray.Run = nil, &taskapi.InlineScript{Inline: script}
+}
+
+// observeJob projects a run-once Task's Job.
+func observeJob(object agentruntime.Object, instances agentruntime.InstanceSnapshot) (rlarkv1alpha1.TaskPhase, string, error) {
+	var job batchv1.Job
+	if err := json.Unmarshal(object.Manifest.Object, &job); err != nil {
+		return "", "", err
+	}
+	phase, message := JobStatusPhase(&job, object.Conditions, instances)
 	return phase, message, nil
 }

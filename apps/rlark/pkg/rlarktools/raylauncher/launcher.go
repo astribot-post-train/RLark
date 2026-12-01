@@ -112,7 +112,7 @@ func Run(ctx context.Context, config Config) error {
 }
 
 func waitForNetwork(ctx context.Context, role string) error {
-	host := hostname() + ".rlark-domain"
+	host := os.Getenv("POD_NAME") + ".rlark-domain"
 	if role == RoleWorker {
 		host = os.Getenv("RLARK_HEAD_ADDRESS")
 		if host == "" {
@@ -294,7 +294,7 @@ func setNodeRank() error {
 	if err != nil && startValue != "" {
 		return fmt.Errorf("invalid RLARK_NODE_RANK_START %q: %w", startValue, err)
 	}
-	pod := os.Getenv("POD_NAME")
+	pod := ordinalName()
 	if index := strings.LastIndexByte(pod, '-'); index >= 0 {
 		ordinal, _ := strconv.Atoi(pod[index+1:])
 		rank := strconv.Itoa(start + ordinal)

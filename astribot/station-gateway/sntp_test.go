@@ -12,19 +12,22 @@ func TestTheSiteTimeIsAnsweredToClientsOnly(t *testing.T) {
 	request[0] = 0x23 // version 4, client
 	binary.BigEndian.PutUint64(request[40:48], 0x1122334455667788)
 	received := time.Unix(1795600000, 500_000_000)
-	reply := ntpReply(request, received, received.Add(time.Millisecond), true)
+	reply := ntpReply(request, received, received.Add(time.Millisecond), true, false)
 	if reply[0] != 0x24 || reply[1] != stratumSynced || binary.BigEndian.Uint64(reply[24:32]) != 0x1122334455667788 {
 		t.Fatalf("a server's answer with the client's version and its transmit time: % x", reply[:32])
 	}
 	if seconds := binary.BigEndian.Uint32(reply[32:36]); seconds != 1795600000+ntpEpoch || binary.BigEndian.Uint32(reply[36:40]) != 1<<31 {
 		t.Fatalf("received at %d.%d", seconds, binary.BigEndian.Uint32(reply[36:40]))
 	}
-	if ntpReply(request, received, received, false)[1] != stratumLocal {
+	if ntpReply(request, received, received, false, false)[1] != stratumLocal {
 		t.Fatal("a hub off public time answers as the site's local time")
+	}
+	if got := ntpReply(request, received, received, true, true)[0]; got != 0xE4 {
+		t.Fatalf("a contested clock is served as not synchronised: %x", got)
 	}
 	server := append([]byte{}, request...)
 	server[0] = 0x24
-	if ntpReply(server, received, received, true) != nil || ntpReply(request[:20], received, received, true) != nil {
+	if ntpReply(server, received, received, true, false) != nil || ntpReply(request[:20], received, received, true, false) != nil {
 		t.Fatal("only a client's full request is answered")
 	}
 }

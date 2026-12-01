@@ -54,7 +54,7 @@ var (
 		"station-agent": func(c ClusterState) string { return c.StationAgent },
 		"wireguard":     func(c ClusterState) string { return c.StationWireguard },
 		// The host's gateway program, which the wireguard image carries (station-agent-host).
-		"gateway-program": func(c ClusterState) string { return c.StationWireguard },
+		"gateway-program": func(c ClusterState) string { return c.GatewayProgram },
 	}
 )
 
@@ -206,8 +206,10 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 				switch container.Name {
 				case "station-agent":
 					current.StationAgent = agreeing(current.StationAgent, container.Image)
-				case "wireguard", "gateway-program":
-					current.StationWireguard = agreeing(current.StationWireguard, container.Image)
+				case "wireguard":
+					current.StationWireguard = container.Image
+				case "gateway-program":
+					current.GatewayProgram = container.Image
 				}
 			}
 			var names []string

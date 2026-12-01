@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Activity, Box, Camera, RefreshCw, Trash2 } from "lucide-react";
 import { robotModelsApi, type RobotModelItem } from "../api";
+import { confirmInPage } from "../components/ConfirmDialog";
 import { partLabel } from "../lib/bodyCapabilities";
 import "./RobotModels.css";
 
@@ -38,10 +39,10 @@ export function RobotModelsPage({ zh, navigate }: { zh: boolean; navigate: (id: 
     return () => controller.abort();
   }, []);
 
-  const remove = (model: RobotModelItem) => {
+  const remove = async (model: RobotModelItem) => {
     const r = model.references;
     if (r.nodeClasses + r.nodes + r.machines + r.nodeAdmissions + r.nodeJoins > 0) return;
-    if (!window.confirm(zh ? `删除型号 ${model.name}？该操作不可撤销。` : `Delete model ${model.name}? This cannot be undone.`)) return;
+    if (!await confirmInPage(zh ? `删除型号 ${model.name}？\n\n该操作不可撤销。` : `Delete model ${model.name}?\n\nThis cannot be undone.`, zh ? "删除" : "Delete", zh)) return;
     setBusy(model.name);
     robotModelsApi.delete(model.name).then(() => {
       setModels((current) => current.filter((entry) => entry.name !== model.name));
@@ -68,7 +69,7 @@ export function RobotModelsPage({ zh, navigate }: { zh: boolean; navigate: (id: 
               <small>{model.vendor ? `${model.vendor} · ` : ""}<code>{model.name}</code></small>
             </div>
             <span className="robot-model-references">{referenceSummary(model, zh)}</span>
-            <button type="button" className="robot-model-delete" title={guarded ? (zh ? "有引用的型号不能删除" : "Referenced models cannot be deleted") : (zh ? "删除" : "Delete")} disabled={guarded || busy === model.name} onClick={() => remove(model)}>{busy === model.name ? "…" : <Trash2 size={15} />}</button>
+            <button type="button" className="robot-model-delete" title={guarded ? (zh ? "有引用的型号不能删除" : "Referenced models cannot be deleted") : (zh ? "删除" : "Delete")} disabled={guarded || busy === model.name} onClick={() => void remove(model)}>{busy === model.name ? "…" : <Trash2 size={15} />}</button>
           </header>
           {model.capabilities && <div className="robot-model-capabilities">
             <section>

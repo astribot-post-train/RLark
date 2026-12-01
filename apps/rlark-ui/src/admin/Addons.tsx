@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Package } from "lucide-react";
+import { confirmInPage } from "../astribot/components/ConfirmDialog";
 import type { Lang } from "../i18n";
 
 export function AddonsPage({ lang }: { lang: Lang }) {
@@ -245,14 +246,16 @@ export function AddonsPage({ lang }: { lang: Lang }) {
                         <button
                           type="button"
                           className="table-action-button danger"
-                          onClick={() => {
+                          onClick={async () => {
                             const label = a.spec?.addonName || a.metadata?.name;
                             if (
-                              !window.confirm(
+                              !(await confirmInPage(
                                 zh
                                   ? `确定从集群 ${a.clusterId} 卸载组件“${label}”吗？`
                                   : `Uninstall “${label}” from ${a.clusterId}?`,
-                              )
+                                zh ? "卸载" : "Uninstall",
+                                zh,
+                              ))
                             )
                               return;
                             addonsApi

@@ -591,6 +591,12 @@ test("robots keep their places whoever holds them, in a fixed order, and move ho
   assert.match(page, /pageItems\.filter\(\(item\) => isRobotPlace\(item\)/);
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);
-  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} \/>/);
+  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} showCount=\{entries\.length !== holderItems\.length\} \/>/);
   assert.match(controls, /按住一起回位/);
+});
+
+test("no page asks with window.confirm, which an embedded browser answers unseen", async () => {
+  for (const file of ["astribot/pages/Stations.tsx", "astribot/pages/StationRecords.tsx", "astribot/pages/RobotModels.tsx", "admin/Addons.tsx"]) {
+    assert.doesNotMatch(await readFile(new URL(`../src/${file}`, import.meta.url), "utf8"), /window\.confirm/);
+  }
 });

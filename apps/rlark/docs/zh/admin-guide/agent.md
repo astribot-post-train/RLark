@@ -166,7 +166,7 @@ Task root 和 secondary Pod watch 使用仅覆盖历史 workload namespace `rlar
 
 **Worker flag 升级/回滚：**从部署参数中移除 `--task-deployment-push-controller-workers` 和 `--task-statefulset-push-controller-workers`，改为 `--task-runtime-push-controller-workers`（默认 `8`）。旧名称不是 alias，会被拒绝。若旧值不同，应明确选择共享并发预算；取较大值可保留原来的每个 root 上限，但可能提高总并发。回滚到尚不支持统一 flag 的 Agent 时，恢复其支持的两个旧 flag。不要同时运行新旧 Agent 作为 workload/Task Status writer。
 
-Ray-on-Kubernetes Workload Adapter 支持 Deployment 和 StatefulSet。Astribot 的 `placement.perNode` 任务使用 DaemonSet，由同一观测组件观察工作负载和它控制的 Pod。观测器在 `rlark-system` 同时检查 Pod Event 的 `list/watch` 权限。挂载、挂接或调度失败事件触发重新观测，并按 Pod UID 排除过期事件。`--task-daemonset-push-controller-workers` 大于 0 时只覆盖 DaemonSet 观测的并发，0 时继承通用设置。
+Ray-on-Kubernetes Workload Adapter 支持 Deployment 和 StatefulSet。Astribot 的 `placement.perNode` 任务使用 DaemonSet，跑一次的任务使用 Job，由同一观测组件观察工作负载和它控制的 Pod，所以启动时还检查 `batch/jobs` 的 `get/list/watch` 权限；运行 Job 另需 `create/update/delete`。观测器在 `rlark-system` 同时检查 Pod Event 的 `list/watch` 权限。挂载、挂接或调度失败事件触发重新观测，并按 Pod UID 排除过期事件。`--task-daemonset-push-controller-workers` 大于 0 时只覆盖 DaemonSet 观测的并发，0 时继承通用设置。
 
 完整调谐和定向观测通过同一 Task 状态写入器更新 `status.instances`，按 Task UID 和 generation 丢弃过期观测。任务停止或已无实例时清空实例快照，仅有 Condition 更新时保留快照。节点 Agent 在未指定 containerd socket 时读取自身节点声明的 socket。Astribot 的默认指标端口为 10381，就绪探针使用独立监听地址。
 

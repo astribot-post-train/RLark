@@ -233,7 +233,8 @@ spec:
             # Whether the robot is in use: a stuck camera's driver is restarted only while it is not.
             - {name: in-use, mountPath: /in-use, readOnly: true}
         # The robot's clock held to the site's time (clock/clock.py): it trims the frequency of the NIC hardware clock
-        # at the root of the vendor's own time chain. Privileged for that clock's device (/dev/ptpN).
+        # at the root of the vendor's own time chain. Privileged for that clock's device (/dev/ptpN) and to end the
+        # surplus copies of that chain.
         - name: clock
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent

@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -76,6 +77,7 @@ func (a *Adapter) Info(context.Context) (workload.TypeInfo, error) {
 				{Group: appsv1.SchemeGroupVersion.Group, Version: appsv1.SchemeGroupVersion.Version, Kind: CarrierDeployment, CarrierType: taskapi.CarrierTypeKubernetesDeployment, InstanceProfile: kubernetesruntime.ObservationReplicaSetControllerV1},
 				{Group: appsv1.SchemeGroupVersion.Group, Version: appsv1.SchemeGroupVersion.Version, Kind: CarrierStatefulSet, CarrierType: taskapi.CarrierTypeKubernetesStatefulSet, InstanceProfile: kubernetesruntime.ObservationDirectControllerV1},
 				{Group: appsv1.SchemeGroupVersion.Group, Version: appsv1.SchemeGroupVersion.Version, Kind: CarrierDaemonSet, CarrierType: taskapi.CarrierTypeKubernetesDaemonSet, InstanceProfile: kubernetesruntime.ObservationDirectControllerV1},
+				{Group: batchv1.SchemeGroupVersion.Group, Version: batchv1.SchemeGroupVersion.Version, Kind: CarrierJob, CarrierType: taskapi.CarrierTypeKubernetesJob, InstanceProfile: kubernetesruntime.ObservationDirectControllerV1},
 			},
 		}},
 	}, nil
@@ -105,7 +107,7 @@ func (a *Adapter) Inventory(_ context.Context, request workload.InventoryRequest
 		return workload.Inventory{}, err
 	}
 	primaryKind := agentruntime.ObjectKind{
-		Group:   appsv1.GroupName,
+		Group:   carrierGroup(kind),
 		Version: appsv1.SchemeGroupVersion.Version,
 		Kind:    string(kind),
 	}
@@ -178,6 +180,7 @@ func (a *Adapter) Compile(_ context.Context, request workload.CompileRequest) (e
 	if err != nil {
 		return executionplan.Plan{}, err
 	}
+	runScriptsOnce(kind, &ray)
 	namespace := ""
 	if a.namespace != nil {
 		namespace = a.namespace(request.Task.Identity)
@@ -223,6 +226,8 @@ func (a *Adapter) Compile(_ context.Context, request workload.CompileRequest) (e
 		primary = BuildStatefulSet(task, namespace, spec, replicas)
 	case CarrierDaemonSet:
 		primary = BuildDaemonSet(task, namespace, spec, rollout)
+	case CarrierJob:
+		primary = BuildJob(task, namespace, spec, replicas)
 	default:
 		return executionplan.Plan{}, fault.New(fault.InvalidArgument, "unsupported builtin Kubernetes carrier kind")
 	}
@@ -432,6 +437,8 @@ func kubernetesCarrierKind(carrier coordination.VersionedConfiguration) (string,
 		return CarrierStatefulSet, nil
 	case taskapi.CarrierTypeKubernetesDaemonSet:
 		return CarrierDaemonSet, nil
+	case taskapi.CarrierTypeKubernetesJob:
+		return CarrierJob, nil
 	default:
 		return "", fault.New(fault.InvalidArgument, "unsupported Kubernetes carrier type")
 	}
@@ -452,6 +459,8 @@ func decodeKubernetesCarrier(carrier coordination.VersionedConfiguration) (strin
 		return kind, decoded.Replicas, nil
 	case CarrierDaemonSet:
 		return kind, nil, nil
+	case CarrierJob:
+		return decodeJobCarrier(parameters)
 	default:
 		return "", nil, fault.New(fault.InvalidArgument, "unsupported Kubernetes carrier type")
 	}
@@ -492,6 +501,8 @@ func gvkFor(object runtime.Object) schema.GroupVersionKind {
 		return appsv1.SchemeGroupVersion.WithKind("StatefulSet")
 	case *appsv1.DaemonSet:
 		return appsv1.SchemeGroupVersion.WithKind("DaemonSet")
+	case *batchv1.Job:
+		return batchv1.SchemeGroupVersion.WithKind("Job")
 	case *corev1.ConfigMap:
 		return corev1.SchemeGroupVersion.WithKind("ConfigMap")
 	case *corev1.Service:
@@ -547,6 +558,8 @@ func ObserveObject(kind string, object agentruntime.Object, instances agentrunti
 		phase, message = StatefulSetStatusPhase(&manifest)
 	case CarrierDaemonSet:
 		return observeDaemonSet(object.Manifest.Object, instances)
+	case CarrierJob:
+		return observeJob(object, instances)
 	default:
 		return "", "", fmt.Errorf("unsupported workload kind %q", kind)
 	}

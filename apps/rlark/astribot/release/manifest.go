@@ -1,6 +1,7 @@
 package release
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -78,6 +79,9 @@ type Environment struct {
 		PullSecret   string `json:"pullSecret"`
 		BootstrapDir string `json:"bootstrapDir"`
 		BootstrapURL string `json:"bootstrapURL"`
+		// GatewayPrograms are the images of the host's gateway program in the clusters that run another than the
+		// release's station-wireguard (cluster -> image).
+		GatewayPrograms map[string]string `json:"gatewayPrograms,omitempty"`
 	} `json:"station"`
 	// Installer is what the site's installer is built from (astribot/release/run.sh, Dockerfile.installer): an
 	// installer of the same Kubernetes, containerd, CNI and image archives by digest, and the file (beside the
@@ -224,7 +228,8 @@ func (e Environment) Desired(r Release, clusters map[string][]string) State {
 		desired := ClusterState{
 			Agent: images["cluster-agent"], Tools: images["tools"], NodeAgent: images["node-agent"],
 			StationAgent: images["station-agent"], StationWireguard: images["station-wireguard"], StationPullSecret: e.Station.PullSecret,
-			Addons: map[string]AddonState{},
+			GatewayProgram: cmp.Or(e.Station.GatewayPrograms[name], images["station-wireguard"]),
+			Addons:         map[string]AddonState{},
 		}
 		for _, addon := range append(slices.Collect(maps.Keys(e.Addons[name])), installed...) {
 			if brought, inRelease := r.Addons[addon]; inRelease {

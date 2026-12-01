@@ -3,6 +3,7 @@ package raylauncher
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -38,5 +39,31 @@ func TestNoRoleRunsOnlyScriptsWithoutRay(t *testing.T) {
 	}
 	if len(calls) != 0 {
 		t.Fatalf("unexpected calls after the run script: %#v", <-calls)
+	}
+}
+
+// In a Kubernetes Job's Pod the launcher ends as its script does, and the rank is the Pod's index in the Job: the
+// Pod's name ends in random characters, which may be all digits.
+func TestLauncherEndsWithItsScriptInAKubernetesJob(t *testing.T) {
+	t.Setenv("JOB_COMPLETION_INDEX", "1")
+	t.Setenv("POD_NAME", "task-1-42424")
+	t.Setenv("RLARK_NODE_RANK_START", "2")
+	t.Setenv("RLINF_NODE_RANK", "")
+	for script, want := range map[string]int{"exit 0": 0, "exit 3": 3, "false": 1} {
+		t.Setenv("RLARK_RUN_SCRIPT", script)
+		err := Run(context.Background(), Config{RayBinary: "ray", BashBinary: "/bin/bash", PythonBinary: "python", SelfBinary: "rlark-tools"})
+		code := 0
+		var exit *ExitError
+		if errors.As(err, &exit) {
+			code = exit.Code
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if code != want {
+			t.Fatalf("%q: exit code %d, want %d", script, code, want)
+		}
+	}
+	if rank := os.Getenv("RLINF_NODE_RANK"); rank != "3" {
+		t.Fatalf("rank=%s, want 3", rank)
 	}
 }

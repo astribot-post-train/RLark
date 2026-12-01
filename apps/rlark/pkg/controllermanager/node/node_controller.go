@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 	"github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/controller"
 	sharedreconcile "github.com/rlinf/rlark/apps/rlark/pkg/reconcile"
 )
@@ -251,7 +252,7 @@ func (r *Reconciler) retireCompletedDrains(
 	marked := true
 	for i := range tasks.Items {
 		task := &tasks.Items[i]
-		if !holdsDrainRequestFor(task, completed) {
+		if !holdsDrainRequestFor(task, completed) || taskapi.RunOnceFinished(task) {
 			continue
 		}
 		if task.Annotations[rlarkv1alpha1.NodeDrainStoppedAnnotation] == node.Name && task.Spec.Suspended {

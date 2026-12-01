@@ -37,6 +37,7 @@
 - **节点 agent**：在 Cluster 上声明，`PUT /api/v1/clusters/{id}/node-agents` `{"enabled", "image", "nodeSelector"}`（默认选 `rlark.io/enabled=true`）。集群 agent 建 DaemonSet `rlark-agent-node`。节点 agent 把 `/run/rlark/in-use/` 下的文件名写到节点注解 `rlark.io/in-use`。指标端口 10381，健康 10382。
 - **滚动**：带注解 `rlark.io/rollout` 的 DaemonSet 是 `OnDelete`，集群 agent 先换一台，再每次换就绪节点的十分之一；关机的节点不挡别人；机器人只在空闲时换。
 - **按节点放置的 Task**：Job 的 `placement.perNode: true` 加 `nodeSelector`，每台匹配节点一个实例（carrier `rlinf.io/kubernetes-daemonset`），`whenIdle: true` 只在 `rlark.io/in-use` 为空时替换。没有 head 的 Job 不组 Ray 集群。
+- **跑一次的 Task**：carrier `rlinf.io/kubernetes-job`，版本 `v1`，参数只有 `completions`（同时跑几个实例，默认 1；每个实例的序号是 `JOB_COMPLETION_INDEX`）。集群 agent 建 `batch/v1` Job（`backoffLimit: 0`，Pod `restartPolicy: Never`），prepare 和 run 合成一段脚本，Task 按脚本的退出码结束：0 是 `Succeeded`，别的是 `Failed`（消息里有退出码）；几个实例有一个失败，整个 Job 就失败。拉不下镜像、排不上的实例让 Task 停在 `Pending`，消息是原因，不算失败。RLark Job 随 Task 变成 `Succeeded`（全部成功）或 `Failed`（有一个失败，别的 Task 继续跑完）；这两种结果不归档，删 Job 才清掉 Pod。跑完的 Task 不会再跑（agent 重启、成员集群的 Job 被删、跑完后的节点排空和集群排空都不会），要再跑就重启 Job；排空时还在跑的照常停掉，恢复是重新跑。Pod 建好后模板不再变，改了 Task 也要重启 Job 才生效。暂停会删掉 Job、停掉 Pod，恢复是重新跑。所在的 RLark Job 不能有 head。成员集群要支持原生 sidecar（Kubernetes 1.29 起默认；`KUBERNETES_SUPPORT_SIDECAR_FEATURE=false` 时 TensorBoard 和跨域网络的 sidecar 不退出，Task 不会结束）。
 
 ## Station（场站节点）
 
@@ -105,13 +106,15 @@
 
 ### 时钟
 
-所有接入的节点（机器人、GPU、开发机，不管机器人归谁）的时钟都对着管理机比。管理机经隧道跟百度云两台（它们跟百度云内网的 NTP，公网连不到），发行版自带的公网源留作备用：`astribot/release/management-chrony.sources` 装在管理机 `/etc/chrony/sources.d/baidu.sources`，`chronyc reload sources` 生效。期望写在 SiteNetwork `spec.clock`：测量往返不超过 10 ms 的（局域网）`localMaxOffsetMilliseconds`（默认 5），其它 `maxOffsetMilliseconds`（默认 50）。
+所有接入的节点（机器人、GPU、开发机，不管机器人归谁）的时钟都对着管理机比。管理机经隧道跟百度云两台（它们跟百度云内网的 NTP，公网连不到），发行版自带的公网源留作备用：`astribot/release/management-chrony.sources` 装在管理机 `/etc/chrony/sources.d/baidu.sources`，`chronyc reload sources` 生效；`astribot/release/management-chrony.conf` 装在管理机 `/etc/chrony/conf.d/stratumweight.conf`，重启 chronyd 生效：自己丢了时间的源会报 stratum 10，加重 stratum 的权重让它输给别的源。期望写在 SiteNetwork `spec.clock`：测量往返不超过 10 ms 的（局域网）`localMaxOffsetMilliseconds`（默认 5），其它 `maxOffsetMilliseconds`（默认 50）。
 
 - 测：station-controller 每 30 s 经隧道向每台已入网节点的隧道地址 udp/123 测一次（SNTP，节点的 station-gateway 提供，节点上不另装东西），6 次交换取往返最短的一次，写进 NetworkEnrollment `status.clock`：`state`（`Aligned` / `Off` 超过期望 / `Unknown` 连续三次没测到，或管理机自己的时钟失去公网同步，`reason` 写明）、`since`、偏差、往返（误差不超过它的一半）、判定用的期望、测的时刻。状态变了马上写，没变一分钟写一次。
 - 看：`GET /api/v1/site-nodes` 的 `clock`；控制台节点页“时钟”一行，超过期望是红的。
 - 校：节点的 station-gateway（主机服务）每 16 s 对站点的时间服务（名字 `time.rlark.internal`，站点没有就是管理机 `gateway.rlark.internal`）测一次，一台机器的时钟始终只有一个东西在调：
   - 归厂商的机器人（`/run/rlark/in-use/vendor` 在、厂商的 `phc2sys` 在跑）：只调网卡时钟的快慢，最多 500 ppm（1 s 约 35 分钟），不跳；时间服务连续三次不答而快慢正在极限上时归零。
   - 归 RLark 的机器人：station-gateway 不动，由 `s1u-robot` 的 `clock` 容器校（见下面 S1U 的“时钟”）。
+  - 一台机器上有不止一个 `phc2sys`（按 argv[0] 数，拉起它的 sudo 不算）在写 `CLOCK_REALTIME`，不管机器人归谁：系统时钟来回摆几十毫秒，测到的偏差是混叠的，所以不测、不跳，网卡时钟的快慢归零（归 RLark 的由 `clock` 容器、归厂商的由 station-gateway）。station-gateway 的 SNTP 应答带“未同步”（leap 3），管理机连续三次不采用就是 `Unknown`、`reason` 以 `contested` 开头：控制台“时钟”一行是红的，Fleet 不占用这台机器人。原因是厂商的 `x86_sync.sh` 没有加锁，两次启动相隔不到一秒就留下两套 `ptp4l`、`phc2sys`；要厂商给脚本加锁；整机重启也能恢复。归 RLark 的机器人由 `clock` 容器修（下一条），归厂商的只测出来、不动。
+  - 修（归 RLark 的，用户 12-01 允许）：条件和跳钟一样（驱动没跑、没认领、`/run/rlark/in-use` 空；空闲的由 tuner 做维护 `clock`，先停驱动）。只结束多余的那几份：同一 `-s`、写 `CLOCK_REALTIME` 的 `phc2sys` 和那块网卡的 `ptp4l` 各留一份，别的进程一概不碰；`sudo`、`x86_sync.sh` 不发信号。留的那份：标准输出正被厂商 `ptp_monitor` 打开着的（每种恰好一份时），否则每种都留最新的，保证是同一次启动的一对（`ptp_monitor` 定期读的日志是哪个文件没有查到）。只发 SIGTERM，发之前重读 `/proc` 核对参数、启动时刻、父进程和输出都没变（pid 被别人用了就不发）；前后每份的 pid、参数、启动时刻、父进程、输出写进容器日志，上一次写进 `/run/rlark/s1u/clock-repair.json`。每次开机最多一次，又出现时只报不动，日志写明。下一轮重新测，网卡时钟从 0 ppm 调起。
   - 和时间服务往返不超过 20 ms 的其它机器：把它自己的授时服务指到时间服务（chrony 写 `/etc/chrony/sources.d/rlark.sources`，systemd-timesyncd 写 `/run/systemd/timesyncd.conf.d/rlark.conf`），每 16–32 s 对一次：timesyncd 默认会把间隔拉到半小时，几十毫秒来回摆。
   - 更远的机器（金山云、百度）：不动，它们自己的授时服务比跨公网测的准。
 - 网关在 Pod 里的节点（`station-agent-network`）只测不校。
@@ -185,7 +188,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 | 机器人是谁 | tuner 从标签 `rlark.io/robot-id`、`rlark.io/robot-body` 写 `/run/rlark/s1u/robot.json` |
 | Station 名 | 管理面节点标签 `rlark.io/station`（三位数字，如 `336`；早先的机器人是 `S01`…）：station-controller 准入机器时按节点名里的号给（`s1u-336-x86` 是 `336`），别的机器人占着就给第一个空着的，记在 NodeAdmission 的机器自有标签里；经 Gateway `PUT .../nodes/{name}/station` 改（集群内唯一，准入记录和节点一起改） |
 | 地址 | 节点 `status.addresses` 里 `InternalIP`：机器人的隧道地址（10.254.240.x），设备层 `:33334`、厂商页面 `:5141` 在这个地址上；浏览器从控制台开厂商页面，`http://<控制台地址>:5141/<隧道地址>/`（rlark-ui 的 nginx，operator 和 admin）：厂商脚本写死了 `ws://192.168.0.10:5143/ws`，直接开隧道地址时姿态不动，连接超时后报“网络已断联”。相机的 WebRTC offer（厂商写死 `192.168.0.11:5100`）经 `POST /api/v1/vendor-pages/{隧道地址}/offer` 送到这台机器人的 Orin（Machine 的入口地址），画面由浏览器和 Orin 直连，所以要和 Orin 在一个网里看 |
-| 时钟 | `clock` 容器按 `timeSource`（站点 Hub 的隧道地址；每台节点的 station-gateway 在自己隧道地址的 udp/123 用 SNTP 给出本机时间，Hub 的就是站点时间）微调网卡时钟；差 100 ms 以上时跳，只在驱动没跑、没认领、没在用时；没人认领又空闲的由 tuner 做维护 `clock`（停驱动 → 跳 → 放开）。标签 `rlark.io/clock-state`（`locked` = 50 ms 内），注解 `rlark.io/clock-report`（`offset_ms`…） |
+| 时钟 | `clock` 容器按 `timeSource`（站点 Hub 的隧道地址；每台节点的 station-gateway 在自己隧道地址的 udp/123 用 SNTP 给出本机时间，Hub 的就是站点时间）微调网卡时钟；差 100 ms 以上时跳，只在驱动没跑、没认领、没在用时；没人认领又空闲的由 tuner 做维护 `clock`（停驱动 → 跳 → 放开）。标签 `rlark.io/clock-state`（`locked` = 50 ms 内；`contested` = 不止一个 `phc2sys` 在写系统时钟，节点不符合规格，见上面“时钟”），注解 `rlark.io/clock-report`（`offset_ms`…） |
 | 规格和机体 | `/etc/rlark/s1u/node_profile.env`、`bodies.json` |
 | Orin 主机密钥 | 标签 `s1u.rlark.io/orin-state`；密钥变了由人把注解 `s1u.rlark.io/orin-host-key-confirm` 设成新指纹 |
 | 重启机器人 | 节点标签 `rlark.io/restart-request` 设一个新值（同一个值只做一次），作为一次维护做；结果在注解 `rlark.io/restart-request-state` |
@@ -249,7 +252,7 @@ Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationC
 | Gateway 新建的场站 | 本场站 | 本机 `site-cache` 卷 | `role=cache`，回源 `origin.rlark.internal` |
 
 - 每边只从自己的仓库拉。一个镜像两边都要，就按摘要各放一份（发布的 `images` 阶段和 `rlarkctl release copy` 做）。
-- 拉取凭据：`ir-8be41d25ef634987` 发到机器人集群，`ir-667c8af90d294c2b` 发到金山云；仓库名都是 `registry.rlark.internal:5443`。集群 agent 按镜像前缀给任务和 Addon 的 Pod 注入；Station 的 Pod 用环境文件的 `station.pullSecret`。凭据变了，已就绪的 Pod 不换，要等它的任务或 Addon 下次变更。
+- 拉取凭据：`ir-8be41d25ef634987` 发到机器人集群，`ir-667c8af90d294c2b` 发到金山云；仓库名都是 `registry.rlark.internal:5443`。集群 agent 按镜像前缀给任务和 Addon 的 Pod 注入；Station 的 Pod 用环境文件的 `station.pullSecret`。凭据变了，已就绪的 Pod 不换，要等它的任务或 Addon 下次变更；任务没变、Pod 全部就绪时，集群 agent 换 `--image` 也不换任务的 Pod。有 Pod 没就绪的任务，下次对账用当前的凭据和镜像。
 - 引导镜像：`site-registry`、`site-registry-relay`、`registry-trust`、`registry-trust-kubectl` 在节点能拉镜像之前就要有，写在 `astribot/release/pinned.yaml` 的 `installer`，打进安装包，入网时导入并钉住。`site-registry` 的 `image`、`relayImage` 是各站点自己的取值，发布不写。它的 Deployment 是 `Recreate`，新 Pod 要从刚停掉的仓库拉：要换，先用一次性 RLark Job（钉在仓库节点，`imagePullPolicy: IfNotPresent`）把新镜像拉到那台节点并读回节点上有了，再 PUT Addon。
 - 列表和详情不返回仓库密码；管理员 `GET /api/v1/image-registries/{id}/password` 读，记审计。控制台可浏览仓库（`--registry-browse-allowed-hosts` 放行的地址）。
 

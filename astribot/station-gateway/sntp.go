@@ -27,8 +27,10 @@ func ntpTime(t time.Time) uint64 {
 }
 
 // ntpReply answers one client request (mode 3) received at received, or nil
-// for anything else.
-func ntpReply(request []byte, received, sent time.Time, synced bool) []byte {
+// for anything else. A contested clock is answered with leap indicator 3
+// (RFC 5905: not synchronised), which station-controller does not take for a
+// measurement.
+func ntpReply(request []byte, received, sent time.Time, synced, contested bool) []byte {
 	if len(request) < 48 || request[0]&7 != 3 {
 		return nil
 	}
@@ -39,6 +41,9 @@ func ntpReply(request []byte, received, sent time.Time, synced bool) []byte {
 	}
 	reply[0] = request[0]&0x38 | 4                           // no leap second, the client's version, server mode
 	reply[1], reply[2], reply[3] = stratum, request[2], 0xEC // poll as asked, precision about 60 ns
+	if contested {
+		reply[0] |= 3 << 6
+	}
 	copy(reply[12:16], "SITE")
 	binary.BigEndian.PutUint64(reply[16:24], ntpTime(received))
 	copy(reply[24:32], request[40:48]) // the client's transmit time, as the originate time
@@ -61,7 +66,7 @@ func serveTime(conn *net.UDPConn) {
 			return
 		}
 		received := time.Now()
-		if reply := ntpReply(buffer[:n], received, time.Now(), clockSynced()); reply != nil {
+		if reply := ntpReply(buffer[:n], received, time.Now(), clockSynced(), clockContested.Load()); reply != nil {
 			_, _ = conn.WriteToUDP(reply, client)
 		}
 	}

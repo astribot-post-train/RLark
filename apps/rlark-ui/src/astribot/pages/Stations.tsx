@@ -429,9 +429,9 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const key = keyOf(item);
     const hasNode = `${item.metadata.namespace}/${item.metadata.name}` in nodesByKey;
     const uidConflict = stationHasNodeUIDConflict(item);
-    if (deletePending || !itemCluster || !stationDeletable(item, hasNode) || !window.confirm(uidConflict ? (zh ? `清除 ${item.metadata.name} 的旧场站登记？同名新节点会保留。` : `Clear the old enrollment for ${item.metadata.name}? The replacement Node will be preserved.`) : zh
-      ? `删除场站节点记录 ${item.metadata.name}（节点 UID ${item.spec.nodeUID.slice(0, 8)}）？删除后不能恢复；这个名字的节点如果还在上报，会按新机器重新登记。`
-      : `Delete the site node record ${item.metadata.name} (Node UID ${item.spec.nodeUID.slice(0, 8)})? It cannot be brought back; a node of the name that still reports registers again as a new machine.`)) return;
+    if (deletePending || !itemCluster || !stationDeletable(item, hasNode) || !await confirmInPage(uidConflict ? (zh ? `清除 ${item.metadata.name} 的旧场站登记？\n\n同名新节点会保留。` : `Clear the old enrollment for ${item.metadata.name}?\n\nThe replacement Node will be preserved.`) : zh
+      ? `删除场站节点记录 ${item.metadata.name}（节点 UID ${item.spec.nodeUID.slice(0, 8)}）？\n\n删除后不能恢复；这个名字的节点如果还在上报，会按新机器重新登记。`
+      : `Delete the site node record ${item.metadata.name} (Node UID ${item.spec.nodeUID.slice(0, 8)})?\n\nIt cannot be brought back; a node of the name that still reports registers again as a new machine.`, uidConflict ? (zh ? "清除" : "Clear") : zh ? "删除" : "Delete", zh)) return;
     setDeletePending(key);
     setError("");
     try {
@@ -452,7 +452,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const itemCluster = clusterForStation(clusters, item.metadata.namespace);
     const key = keyOf(item);
     if (!itemCluster || admissionPending || deletePending === key) return;
-    if (kind === "revoke" && !window.confirm(zh ? `作废 ${item.metadata.name} 的入网码？` : `Revoke the join code of ${item.metadata.name}?`)) return;
+    if (kind === "revoke" && !await confirmInPage(zh ? `作废 ${item.metadata.name} 的入网码？` : `Revoke the join code of ${item.metadata.name}?`, zh ? "作废" : "Revoke", zh)) return;
     setAdmissionPending({ key, kind });
     setActionError(undefined);
     try {
@@ -962,6 +962,16 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
             {tab.label}<span>{count(tab.value)}</span>
           </button>)}
         </div>
+        {view === "cards" && <div className="stations-view-options">
+          <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
+            {[12, 24, 48].map((size) => <option key={size}>{size}</option>)}
+          </select></label>
+          <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
+            <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流（最多 3 路）" : "Live (up to 3)"}</button>
+            <button type="button" aria-pressed={!cardLive} onClick={() => setCardLive(false)}>{zh ? "省流抽帧" : "Snapshots"}</button>
+          </div>
+          <FleetPagination page={currentCardPage} pageCount={cardPages} zh={zh} onPage={setCardPage} />
+        </div>}
         <div className="stations-segments stations-view-switch" role="group" aria-label={zh ? "视图" : "View"}>
           {modes.map(([mode, label]) => <button key={mode} type="button" aria-pressed={view === mode} onClick={() => changeView(mode)}>{label}</button>)}
         </div>
@@ -1038,25 +1048,15 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
             onChoose={(keys, on) => holderItems.filter((item) => keys.includes(keyOf(item))).forEach((item) => choose(item, on))} />
           {entries.length > 0 && <button type="button" className="secondary-button" disabled={chosenEntries.length === entries.length} onClick={() => {
             setChosen((current) => new Set([...current, ...visibleRobots.map(selectionKey)]));
-          }}>{zh ? `选中当前筛选全部 ${entries.length} 台` : `Select all ${entries.length} matching robots`}</button>}
-          {entries.length > 0 && <button type="button" className="secondary-button" disabled={!chosen.size} onClick={() => setChosen(new Set())}>{zh ? "清空选择" : "Clear selection"}</button>}
+          }}>{zh ? `选中筛选出的 ${entries.length} 台` : `Select ${entries.length} matching`}</button>}
           {entries.length > 0 && <>
+            <button type="button" className="secondary-button" disabled={!chosen.size} onClick={() => setChosen(new Set())}>{zh ? "清空选择" : "Clear selection"}</button>
             <button type="button" className="secondary-button" disabled={!chosenEntries.length} onClick={() => {
               setWallKeys((current) => new Set([...current, ...chosenItems.map(selectionKey)]));
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
-            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} />
+            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} />
           </>}
-          {view === "cards" && <div className="stations-view-options">
-            <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
-              {[12, 24, 48].map((size) => <option key={size}>{size}</option>)}
-            </select></label>
-            <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
-              <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流（最多 3 路）" : "Live (up to 3)"}</button>
-              <button type="button" aria-pressed={!cardLive} onClick={() => setCardLive(false)}>{zh ? "省流抽帧" : "Snapshots"}</button>
-            </div>
-            <FleetPagination page={currentCardPage} pageCount={cardPages} zh={zh} onPage={setCardPage} />
-          </div>}
         </div>
         {view === "table" && groups.size > 0 && <div className="stations-table-clusters" role="group" aria-label={zh ? "折叠集群" : "Collapse clusters"}>
           {[...groups.values()].map(groupToggle)}
