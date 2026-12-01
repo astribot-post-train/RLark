@@ -621,6 +621,7 @@
 
 /* ---------- visible health bar + flattened diagnostics ---------- */
 .site-network-diagnostics {
+  flex-shrink: 0;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
