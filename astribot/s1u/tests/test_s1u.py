@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -463,8 +464,8 @@ def test_a_host_without_frequency_scaling_gets_the_rest_of_what_apply_sets(tmp_p
     """Staging, 11-16: on a machine without cpufreq apply ended at the governor, every pass, before the default route
     and the scheduler's tunables."""
     script = (TUNER / "node_profile.sh").read_text()
-    governors = script.split("apply() {", 1)[1].split("  sysctl -q -w", 1)[0].replace(
-        "/sys/devices/system/cpu", str(tmp_path)).replace('source "$PROFILE"', "")
+    governors = "  local governor\n  # A host without" + script.split("  # A host without", 1)[1].split("  # The ports the robot's own", 1)[0].replace(
+        "/sys/devices/system/cpu", str(tmp_path))
     run = "set -Eeuo pipefail; S1U_CPU_GOVERNOR=powersave\napply() {\n%s\n}\napply\necho reached" % governors
     assert subprocess.run(["bash", "-c", run], capture_output=True, text=True).stdout == "reached\n"
     (tmp_path / "cpu0/cpufreq").mkdir(parents=True)
@@ -514,7 +515,7 @@ esac
                                % (tmp_path / "library.sh", rules)], capture_output=True, text=True, env=environment).stdout.splitlines()
 
     assert drift("192.168.31.5") == ["default route: ", "the site's registry answers this host (registry.rlark.internal): no"]
-    default = "#" + script.split("  # Everything but the robot's own network leaves through the Orin", 1)[1].split("  local unit weight", 1)[0]
+    default = "#" + script.split("  # Everything but the robot's own network leaves through the Orin", 1)[1].split("  local unit wanted moved", 1)[0]
     for _ in range(2):
         subprocess.run(["bash", "-c", "source %s; source $PROFILE\ndefault() {\n%s\n}\ndefault" % (tmp_path / "library.sh", default)],
                        check=True, env=environment)
@@ -990,7 +991,7 @@ def test_the_facts_need_no_time_source_variable(tmp_path):
     """11-14: Fleet's v0.11.7 tuner still restarted on a robot without a time source: its facts step (set -u) read the
     variable RLark does not render for an empty timeSource, printed nothing, and the tuner's KeyError followed."""
     script = (TUNER / "node_profile.sh").read_text()
-    facts = script[script.index("facts() {"):script.index("\nweights() {")]
+    facts = script[script.index("facts() {"):script.index("\nshares() {")]
     line = next(line for line in facts.splitlines() if "site time source=" in line)
     said = subprocess.run(["bash", "-c", "set -u; %s" % line], capture_output=True, text=True,
                           env={"PATH": "/usr/bin:/bin"})
@@ -1027,56 +1028,31 @@ def test_the_tuner_tells_the_device_layer_which_robot_this_is_and_publishes_its_
         "关节 %d" % joint for joint in range(5)]
 
 
-def test_the_host_boots_cgroup_v2_and_a_v1_host_is_told_to_restart_and_still_reports_the_rest(tmp_path):
-    """11-17: kubelet 1.35 on refuses cgroup v1. Until the restart into v2, status reports every rule (the Pods' memory
-    limit, the CPU weights and the vendor's threads, read from v2's tree, aside), apply leaves the CPU weights alone,
-    and once on v2 kubelet starts without the installer's cgroup v1 allowance."""
-    script = (TUNER / "node_profile.sh").read_text()
-    grub = tmp_path / "grub"
-    grub.write_text('GRUB_CMDLINE_LINUX_DEFAULT="quiet splash isolcpus=4-5 systemd.unified_cgroup_hierarchy=0"\n')
-    line = script.split("  local line current wanted\n", 1)[1].split("  if [[ $current", 1)[0].replace("/etc/default/grub", str(grub))
-    assert subprocess.run(["bash", "-c", "source %s/node_profile.env; isolated=$S1U_VENDOR_REALTIME_CPUS,$S1U_SDK_CPUS\n%secho \"$wanted\""
-                           % (TUNER, line)], check=True, capture_output=True, text=True).stdout == \
-        "quiet splash isolcpus=3-5,8-9 rcu_nocbs=8-9 systemd.unified_cgroup_hierarchy=1\n"
-    script = script.replace("/etc/kubernetes/kubelet.conf.d", str(tmp_path)).replace("/var/lib/kubelet", str(tmp_path)) \
-        .replace("/sys/fs/cgroup", str(tmp_path))
-    library = tmp_path / "library.sh"
-    library.write_text(script.rsplit('case "${1:-}" in', 1)[0])
-    for name, text in {"stat": "#!/bin/sh\ncat $STUB/fs\n", "systemctl": "#!/bin/sh\necho \"systemctl $*\" >> $STUB/calls\n",
-                       "df": "#!/bin/sh\nprintf 'Mounted on Use%%\\n/ 60%%\\n'\n"}.items():
-        (tmp_path / name).write_text(text)
-        (tmp_path / name).chmod(0o755)
-    environment = {"PATH": "%s:/usr/bin:/bin" % tmp_path, "STUB": str(tmp_path)}
-    rule, hierarchy = script.split("  cgroup=$(stat -fc %%T %s)\n" % tmp_path, 1)[1].split('  rule "isolated CPUs', 1)[0].split("  rule \"cgroup")
-    hierarchy = rule + "  rule \"cgroup" + hierarchy
-    weights = "  local unit weight\n" + script.split("  local unit weight\n", 1)[1].split("  # What Fleet left on the host", 1)[0]
-    tree = "  # Read on cgroup v2 only: v1" + script.split("  # Read on cgroup v2 only: v1", 1)[1].split("  for unit in $(kubernetes_units)", 1)[0]
-    memory = "  # Read on cgroup v2 only (v1" + script.split("  # Read on cgroup v2 only (v1", 1)[1].split('  echo "note   CPUs', 1)[0]
+def test_the_hosts_threads_leave_the_device_layers_cpus_and_get_theirs_back(tmp_path):
+    """The robot passes between its vendor and RLark without a restart, so the kernel isolates nothing for the device
+    layer: every thread that may run on its CPUs is moved off them, one its owner pinned elsewhere is left alone, and
+    park gives them back what the kernel gives them. Two processes of this test stand for the host's."""
+    script = (TUNER / "node_profile.sh").read_text().rsplit('case "${1:-}" in', 1)[0].replace(
+        'glob.glob("/proc/[0-9]*/task/[0-9]*/stat")', '["/proc/%s/task/%s/stat" % (pid, pid) for pid in os.environ["PIDS"].split()]')
+    host, pinned, device = sorted(os.sched_getaffinity(0))[:3]
+    (tmp_path / "library.sh").write_text(script)
+    wide, one = (subprocess.Popen(["sleep", "30"]) for _ in range(2))
+    os.sched_setaffinity(wide.pid, {host, pinned, device})
+    os.sched_setaffinity(one.pid, {pinned})
 
-    def run(body):
-        return subprocess.run(["bash", "-c", "set -Eeuo pipefail; source %s; source %s/node_profile.env; drift=0\n"
-                               "check() {\ncgroup=$(stat -fc %%T .)\n%s\n%s\n}\ncheck" % (library, TUNER, rule, body)],
-                              check=True, capture_output=True, text=True, env=environment).stdout.splitlines()
+    def host_cpus(verb):
+        return subprocess.run(["bash", "-c", """set -e; source %s/library.sh
+S1U_HOST_CPUS=%d,%d S1U_VENDOR_REALTIME_CPUS=999 S1U_SDK_CPUS=%d S1U_DEVICE_CPUS=%d S1U_KUBERNETES_CPUS=%d S1U_VENDOR_DRIVER=astribot_driver
+host_cpus %s""" % (tmp_path, host, pinned, device, device, device, verb)], capture_output=True, text=True, check=True,
+                              env={"PATH": "/usr/bin:/bin", "PIDS": "%d %d" % (wide.pid, one.pid)}).stdout.strip()
 
-    (tmp_path / "fs").write_text("tmpfs\n")
-    allowance = tmp_path / "90-rlark-cgroup-v1.conf"
-    allowance.write_text("failCgroupV1: false\n")
-    (tmp_path / "50-rlark-s1u.conf").write_text("cpuManagerPolicy: static\n")
-    assert run(hierarchy) == ["REBOOT  cgroup hierarchy (kernel command line): tmpfs (profile: cgroup2fs)"]
-    assert run(memory) == ["ok     free space on /: 40 %"]
-    assert run(tree) == []
-    assert run(weights) == [] and not (tmp_path / "calls").exists()
-    run("kubelet")
-    assert allowance.exists()
-    (tmp_path / "fs").write_text("cgroup2fs\n")
-    (tmp_path / "kubepods.slice").mkdir()
-    (tmp_path / "kubepods.slice/memory.max").write_text(str(6144 * 1048576))
-    assert run(hierarchy) == ["ok     cgroup hierarchy (kernel command line): cgroup2fs"]
-    run(weights)
-    assert "systemctl set-property --runtime system.slice CPUWeight=313" in (tmp_path / "calls").read_text().splitlines()
-    assert run(memory) == ["ok     Pods' memory limit (MiB): 6144", "ok     free space on /: 40 %"]
-    run("kubelet")
-    assert not allowance.exists()
+    assert host_cpus("check") == "sleep:1" and host_cpus("move") == "sleep:1" and host_cpus("check") == ""
+    assert (os.sched_getaffinity(wide.pid), os.sched_getaffinity(one.pid)) == ({host, pinned}, {pinned})
+    host_cpus("reset")
+    assert device in os.sched_getaffinity(wide.pid) and os.sched_getaffinity(one.pid) == {pinned}
+    for process in (wide, one):
+        process.kill()
+        process.wait()
 
 
 def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_the_jump(tmp_path, monkeypatch):
@@ -1090,6 +1066,11 @@ def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_t
         (tmp_path / "clock.json").write_text(json.dumps(dict(offset_ms=offset_ms, at=robot.now - 5)))
         node_tuner.follow("p1", "10.254.240.1")
 
+    # Where nothing lowers a robot by itself (S1U_NODE_REBOOT "never"), the driver is left running.
+    monkeypatch.setenv("S1U_NODE_REBOOT", "never")
+    follow(6082.6)
+    assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
+    monkeypatch.setenv("S1U_NODE_REBOOT", "idle")
     (tmp_path / "claim").write_text(json.dumps(dict(holder="run_a")))
     follow(6082.6)
     assert robot.maintenance() == ("waiting", "Run run_a holds the robot") and robot.lease()["kind"] == ""
@@ -1173,49 +1154,78 @@ def test_the_tuner_declares_itself_the_owner_of_a_robots_restart_and_takes_it_ba
 HANDOVER = CATALOG / "bootstrap/handover"
 
 
-def handover(tmp_path, script, running=(), powered=False, stuck=False, **environment):
-    """A handover script with the machine's commands answered: those of ``running`` are found by pgrep, until the
-    vendor's service is asked to stop them unless they are ``stuck``."""
-    (tmp_path / "bash").unlink(missing_ok=True)
+def handover(tmp_path, script, running=(), codes="11000000", before="", **environment):
+    """A handover script with the machine's commands answered: those of ``running`` are found by pgrep, and the vendor's
+    monitor publishes ``codes`` (None: it does not answer)."""
     commands = tmp_path / "bin"
     commands.mkdir(exist_ok=True)
-    found = " ".join(running)
-    for name, body in {"pgrep": 'case "$2" in astribot_driver) %s;; esac; for p in %s; do case "$2" in *$p*) exit 0;; esac; done; exit 1' % (
-                           ":" if stuck else "grep -q driver_command %s/bash 2>/dev/null && exit 1" % tmp_path, found or "none-at-all"),
-                       "sleep": 'echo sleep $1 >> %s/bash' % tmp_path,
+    for name, body in {"pgrep": 'for p in %s; do case "$2" in *$p*) exit 0;; esac; done; exit 1' % (" ".join(running) or "none-at-all"),
                        "cset": "exit 0", "udevadm": "exit 0", "systemctl": 'echo "$@" >> %s/systemctl' % tmp_path,
+                       "systemd-tmpfiles": "exit 0", "sleep": "exit 0",
                        "getent": "echo robot:x:1:1::%s/home:/bin/sh" % tmp_path,
-                       "bash": 'echo "$@" >> %s/bash; case "$*" in *multi_error_code*) %s;; esac; exit 0' % (
-                           tmp_path, "grep -q power_command %s/bash || echo 12000000" % tmp_path if powered else ":")}.items():
+                       "bash": "exit 1" if codes is None else "echo 'data: \"%s\"'; echo ---" % codes}.items():
         (commands / name).write_text("#!/bin/sh\n%s\n" % body)
         (commands / name).chmod(0o755)
-    text = (HANDOVER / script).read_text().replace("/sys/fs/cgroup", str(tmp_path / "cgroup")).replace(
-        "/etc/", "%s/etc/" % tmp_path).replace("/var/lib/", "%s/var/" % tmp_path).replace("/usr/local/sbin/", "%s/sbin/" % tmp_path)
+    text = before + (HANDOVER / script).read_text().replace("/sys/fs/cgroup", str(tmp_path / "cgroup")).replace(
+        "/etc/", "%s/etc/" % tmp_path).replace("/var/lib/", "%s/var/" % tmp_path).replace("/usr/local/sbin/", "%s/sbin/" % tmp_path).replace(
+        "/run/rlark", "%s/run" % tmp_path)
     return subprocess.run(["sh", "-s"], input=text, capture_output=True, text=True, check=True,
                           env={"PATH": "%s:/usr/bin:/bin" % commands, **environment}).stdout
 
 
-def test_a_robot_is_taken_over_only_when_the_vendors_software_lets_go(tmp_path):
+def test_a_robot_is_taken_over_as_it_is_only_when_the_vendors_software_lets_go(tmp_path):
     (tmp_path / "etc/NetworkManager/system-connections").mkdir(parents=True)
-    (tmp_path / "etc/NetworkManager/system-connections/wired").write_text("factory")
+    wired = tmp_path / "etc/NetworkManager/system-connections/wired"
+    wired.write_text("factory")
     assert "遥操作在跑" in handover(tmp_path, "idle.sh", ["r_control_main"])
-    assert "bash" not in {path.name for path in tmp_path.iterdir()}, "nothing is asked of a robot somebody drives"
-    # Lowered in the order it always is: the driver, five seconds, the motors.
-    assert handover(tmp_path, "idle.sh", ["astribot_driver"], powered=True) == "busy=\n"
-    asked = (tmp_path / "bash").read_text()
-    assert asked.index("driver_command data: false") < asked.index("sleep 5") < asked.index("power_command data: false")
-    assert "驱动关不掉" in handover(tmp_path, "idle.sh", ["astribot_driver"], stuck=True)
+    # Wanted as it is, so that nothing lowers or raises it; what cannot be read is not guessed.
+    assert "busy=读不到" in handover(tmp_path, "idle.sh", codes=None)
+    for codes, power in (("11000000", "off"), ("", "off"), ("11000000,12000000", "powered"), ("12000000,13000000", "ready"), ("13000000", "ready")):
+        assert handover(tmp_path, "idle.sh", codes=codes) == "power=%s\nbusy=\n" % power
     (tmp_path / "cgroup/cpuset/user").mkdir(parents=True)
     assert "cset shield" in handover(tmp_path, "idle.sh")
     (tmp_path / "cgroup/cpuset/user").rmdir()
-    assert handover(tmp_path, "idle.sh") == "busy=\n" and "command" not in (tmp_path / "bash").read_text()
     # The machine's network as it was is kept, and put back when the robot is returned.
-    wired = tmp_path / "etc/NetworkManager/system-connections/wired"
     wired.write_text("profile's")
     handover(tmp_path, "idle.sh")
-    handover(tmp_path, "release.sh")
-    assert wired.read_text() == "factory"
-    assert not (tmp_path / "var/rlark/handover/system-connections").exists()
+    (tmp_path / "run/in-use").mkdir(parents=True)
+    (tmp_path / "etc/tmpfiles.d").mkdir()
+    assert handover(tmp_path, "release.sh") == "busy=\n"
+    assert wired.read_text() == "factory" and not (tmp_path / "var/rlark/handover/system-connections").exists()
+
+
+def test_a_returned_robot_keeps_its_components_and_a_robot_in_use_is_not_returned(tmp_path):
+    (tmp_path / "run/in-use").mkdir(parents=True)
+    (tmp_path / "run/s1u").mkdir()
+    (tmp_path / "etc/tmpfiles.d").mkdir(parents=True)
+    (tmp_path / "cgroup/cpuset/kubepods.slice/pod1").mkdir(parents=True)
+    (tmp_path / "run/in-use/s1u-device").write_text("a session")
+    assert "机器人在用（s1u-device：a session）" in handover(tmp_path, "release.sh")
+    (tmp_path / "run/in-use/s1u-device").unlink()
+    (tmp_path / "run/s1u/claim").write_text("{}")
+    assert "有任务占用" in handover(tmp_path, "release.sh")
+    assert not (tmp_path / "systemctl").exists(), "nothing is stopped of a robot in use"
+    (tmp_path / "run/s1u/claim").unlink()
+    tree = tmp_path / "cgroup/systemd/kubepods.slice/pod1"
+    tree.mkdir(parents=True)
+    (tree / "cgroup.procs").write_text("")
+    assert handover(tmp_path, "release.sh") == "busy=\n"
+    assert not (tmp_path / "cgroup/cpuset/kubepods.slice").exists(), "the vendor's shield wants every CPU"
+    asked = (tmp_path / "systemctl").read_text().splitlines()
+    assert asked == ["disable --quiet --now kubelet", "disable --quiet --now containerd-fleet"]
+    assert "the vendor holds" in (tmp_path / "etc/tmpfiles.d/rlark-held.conf").read_text()
+    # Taken over again: the components start, and the node registers with the power the robot is wanted at.
+    power = "POWER=ready.1\n"
+    assert handover(tmp_path, "resume.sh", before=power).startswith("gone=/")
+    for path in ("etc/kubernetes/kubelet.conf", "var/kubelet/pki/kubelet-client-current.pem", "sbin/rlark-s1u-profile"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("")
+    flags = tmp_path / "var/kubelet/kubeadm-flags.env"
+    flags.write_text('KUBELET_KUBEADM_ARGS="--node-ip=1.2.3.4 --node-labels=a=b,c=d --pod-x=y"\n')
+    for _ in range(2):
+        assert handover(tmp_path, "resume.sh", before=power) == "gone=\n"
+        assert flags.read_text() == 'KUBELET_KUBEADM_ARGS="--node-ip=1.2.3.4 --node-labels=a=b,c=d,rlark.io/robot-power=ready.1 --pod-x=y"\n'
+    assert not (tmp_path / "etc/tmpfiles.d/rlark-held.conf").exists()
 
 
 def test_a_returned_orin_keeps_nothing_of_the_addons(tmp_path):
@@ -1236,10 +1246,3 @@ def test_a_returned_orin_keeps_nothing_of_the_addons(tmp_path):
     # It says what orin.py's own removal does.
     text = (HANDOVER / "release-entry.sh").read_text()
     assert orin.CAMERA_RULE in text and PROFILE["S1U_ORIN_STOPPED_LAUNCHER"].split()[0] in text
-
-
-def test_a_returned_robot_restarts_unless_its_driver_runs(tmp_path):
-    assert "驱动在跑" in handover(tmp_path, "restart.sh", ["astribot_driver"])
-    assert not (tmp_path / "bash").exists()
-    assert handover(tmp_path, "restart.sh") == "busy=\n"
-    assert "reboot_command" in (tmp_path / "bash").read_text()

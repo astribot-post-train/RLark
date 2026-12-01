@@ -1,11 +1,36 @@
 #!/bin/sh
-# Takes the node profile back on the x86: the host is as the vendor made it from its next boot (restart.sh). Run by
-# RLark, as root, once the node has left its cluster.
+# Gives the x86 back to its vendor: run by RLark, as root. The kubelet, its container runtime and every container stop,
+# the host is as the vendor made it, and the node's components stay on the disk for resume.sh. The robot's motors and
+# driver are not touched: it goes on as it is. While somebody uses the robot it changes nothing and prints busy=<why>.
 set -eu
-[ ! -x /usr/local/sbin/rlark-s1u-profile ] || /usr/local/sbin/rlark-s1u-profile uninstall
+for mark in /run/rlark/in-use/*; do
+  case $mark in */vendor|*'*') ;; *) echo "busy=机器人在用（${mark##*/}：$(head -c 120 "$mark")）"; exit 0 ;; esac
+done
+if [ -e /run/rlark/s1u/claim ]; then echo "busy=有任务占用着机器人"; exit 0; fi
+systemctl disable --quiet --now kubelet 2>/dev/null || true
+tree=/sys/fs/cgroup/systemd
+[ -d $tree ] || tree=/sys/fs/cgroup
+containers() { find $tree -path '*kubepods.slice*' -name cgroup.procs -exec cat {} + 2>/dev/null | sort -u; }
+# Two seconds to end by themselves (the power service stops a pose somebody holds), then by force.
+kill -TERM $(containers) 2>/dev/null || true
+n=0
+while pids=$(containers) && [ -n "$pids" ] && [ $n -lt 50 ]; do
+  [ $n -lt 20 ] || kill -KILL $pids 2>/dev/null || true
+  n=$((n + 1))
+  sleep 0.1
+done
+[ -z "$(containers)" ] || { echo "busy=有容器停不掉"; exit 0; }
+systemctl disable --quiet --now containerd-fleet 2>/dev/null || true
+# The vendor's teleoperation shields all CPUs, which fails while a kubelet's cpusets hold any.
+find /sys/fs/cgroup -depth -type d -path '*/cpuset*/kubepods.slice*' -exec rmdir {} + 2>/dev/null || true
+if [ -d /sys/fs/cgroup/cpuset/kubepods.slice ]; then echo "busy=集群的 CPU 分组还在（kubepods.slice）"; exit 0; fi
+[ ! -x /usr/local/sbin/rlark-s1u-profile ] || /usr/local/sbin/rlark-s1u-profile park
 keep=/var/lib/rlark/handover/system-connections
 if [ -d $keep ]; then
   cp -p $keep/* /etc/NetworkManager/system-connections/ 2>/dev/null || true
   rm -rf $keep
 fi
-rm -f /etc/kubernetes/kubelet.conf.d/90-rlark-cgroup-v1.conf
+rm -f /var/lib/station/wg/restart-owner
+printf 'd /run/rlark/in-use 0755\nf /run/rlark/in-use/vendor 0644 - - - the vendor holds this machine\n' > /etc/tmpfiles.d/rlark-held.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/rlark-held.conf
+echo "busy="

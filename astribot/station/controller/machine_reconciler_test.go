@@ -409,7 +409,7 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	if operation.Name == before || operation.Spec.Holder != RobotHeldRLark {
 		t.Fatalf("asked again: %s", operation.Name)
 	}
-	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), RobotHeldRLark); err != nil {
+	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), RobotHeldRLark, false); err != nil {
 		t.Fatal(err)
 	}
 	finish("Succeeded")
@@ -420,8 +420,18 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	}
 	// Asked to be its vendor's again, it is returned, and is RLark's until that is done.
 	ask(RobotHeldVendor)
-	if operation.Spec.Action != "Return" || operation.Spec.SSH == nil || admission.Spec.Labels[RobotHolderLabel] != RobotHeldRLark {
+	if stages, _ := operationStages(operation); operation.Spec.Action != "Return" || operation.Spec.SSH == nil || admission.Spec.Labels[RobotHolderLabel] != RobotHeldRLark ||
+		slices.Contains(stages, "PowerOff") {
 		t.Fatalf("the return: %+v %v", operation.Spec, admission.Spec.Labels)
+	}
+	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), RobotHeldVendor, true); err != nil {
+		t.Fatal(err)
+	}
+	finish("Succeeded")
+	// It kept its components: taken over again they are only started.
+	ask(RobotHeldRLark)
+	if stages, _ := operationStages(operation); stages[0] != "Resume" || slices.Contains(stages, "Install") {
+		t.Fatalf("a takeover of a robot that kept its components: %v", stages)
 	}
 }
 

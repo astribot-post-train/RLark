@@ -37,11 +37,14 @@ func NewNodeOperationReconciler(writer client.Client, reader client.Reader, regi
 	return &NodeOperationReconciler{client: writer, reader: reader, registrations: registrations, executor: executor, Concurrency: 1}
 }
 
+// handoverPoll is how often a change of hands looks again: people wait for it.
+const handoverPoll = 500 * time.Millisecond
+
 var nodeOperationStages = map[string][]string{
 	"Join":   installerStages,
 	"Remove": {"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode", "VerifyRemoval"},
-	// The node leaves its cluster as a removed one does, and keeps its peer.
-	"Return": {"Reach", "Preflight", "PowerOff", "Drain", "Reset", "DeleteNode", "Release", "Push", "Install", "Restart"},
+	// The node leaves its cluster and keeps its peer and its components (handover.go).
+	"Return": {"Preflight", "Park", "Drain", "DeleteNode", "Hold"},
 }
 
 func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
@@ -52,6 +55,9 @@ func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
 		return []string{"Preflight", "Uplink", "Push", "Install"}, true
 	}
 	// The entry device keeps its keys: what the vendor's software trusts of it stays.
+	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldRLark && op.Annotations[robotKeptOperation] != "" {
+		return []string{"Resume", "VerifyNode", "VerifyRLark", "Schedulable"}, true
+	}
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldRLark {
 		return []string{"Idle", "Preflight", "Uplink", "Push", "Install", "VerifyNode", "VerifyRLark", "VerifyAddons", "Schedulable"}, true
 	}
@@ -131,6 +137,9 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 			return reconcile.Result{}, fmt.Errorf("record node operation failure: %w", patchErr)
 		}
 		return reconcile.Result{}, fmt.Errorf("node operation %s: %w", stages[next], err)
+	}
+	if !done && op.Spec.Holder != "" {
+		return reconcile.Result{RequeueAfter: handoverPoll}, nil
 	}
 	if !done {
 		return reconcile.Result{RequeueAfter: 5 * time.Second}, nil

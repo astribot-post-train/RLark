@@ -37,7 +37,11 @@
 - 命令先下载 Station API 的 CA 并核对摘要，再 `curl https://<Station API>/b/<码> | sudo sh`。机器在自带上联设备后面（NodeClass 的 `uplink.setup`，如机器人的 Orin）时，命令先 SSH 到那台设备放行。
 - 扫到的机器：场站已保存 `discovery` 设置且管理员点击“开始扫描”后，本站已配置的 Hub在声明的 `ranges` 和枢纽自己接着的每个私有 IPv4 网段（如办公网 10.11.12.0/22、Wi-Fi，比 /22 大的只扫自己地址所在的 /22；不含公网、隧道、容器和集群网络）里找认得出的机器，报给 Station API，成为 `Machine`；它的转发口让管理面 SSH 过去（同样只到这些网段）。机器人插上枢纽所在的任何网都能被扫到，不用先把网段写进 `ranges`。在“场站节点 → 扫描设置”保存网段和管理面拨号源（`from`）。可在扫描设置或加入节点页面开始扫描，并查看 Hub 返回结果的进度。任务可在结束或 5 分钟超时后重试。
 - 归谁：勾选入网的机器人默认归厂商（`holder: vendor`，节点标签 `rlark.io/robot-holder=vendor`）：只装上联、隧道和名字，不装 kubelet，不重启，不上电。厂商官方遥操作的 `cset shield` 独占全部 CPU，和 kubelet 不能同时在。控制台里它是一个节点，“已归还厂商”，隧道通就在线（station-controller 连它的 SSH 端口，替它写心跳和场站节点记录 NetworkEnrollment，场站节点、入网记录、WG 和链路都读它），不接任务；电源、重启、回位、占用的请求回 409。`holder: rlark` 装成完整节点（入口设备的主机密钥不换）。
-- 接管和归还：控制台节点行的滑块（集群详情可批量），接口 `PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-holder {"holder": "rlark"|"vendor"}`，写在 Machine 上，由 station-controller 执行。接管（NodeOperation Join，`holder: rlark`）：`Idle`（插件的 `idle.sh`：厂商遥操作在跑就停住并说明原因，什么都不动；否则关驱动、等 5 秒、下电）→ 入网各阶段 → 插件就绪（`s1u-robot` 自己重启一次）→ 可调度；期望电源写成 `off`，不上电。归还（NodeOperation Return）：登录检查 → 关驱动下电 → 排空 → 重置 kubelet → 删节点 → `release-entry.sh`、`release.sh` 撤掉插件放的东西 → 恢复隧道 → `restart.sh` 重启。停住的再点一次就重来，也可以改回另一边。脚本在机型插件的 `bootstrap/handover/`（插件是 NodeClass `uplink.setup.addon`）。
+- 接管和归还：控制台节点行的滑块（集群详情可批量），接口 `PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-holder {"holder": "rlark"|"vendor"}`，写在 Machine 上，由 station-controller 执行。两边都不动电源和驱动，不重启。
+  - 第一次接管（NodeOperation Join，`holder: rlark`）：`Idle`（插件的 `idle.sh`：厂商遥操作在跑、或读不到厂商状态码就停住并说明原因；否则读出机器人现在是 off / powered / ready，写成期望电源，所以电源服务什么都不用动）→ 入网各阶段 → 插件就绪 → 可调度，要几分钟。
+  - 归还（NodeOperation Return）：`Preflight` → `Park`（`release.sh`：在用或被认领就停住；停 kubelet、容器和 containerd，删 kubepods 的 cpuset，`rlark-s1u-profile park` 把调度参数、调频、线程亲和还原；`release-entry.sh` 撤掉 Orin 上的载荷）→ `Drain` → `DeleteNode` → `Hold`（归厂商，NodeAdmission 注解 `station.rlark.io/robot-kept`）。组件、镜像和 kubelet 身份留在机器上。Orin 的灯带脚本要到下次开机才会再跑。
+  - 之后的接管：`Resume`（`idle.sh` 后 `resume.sh`：kubelet 带着期望电源的标签重新注册，启动 containerd 和 kubelet）→ `VerifyNode` → `VerifyRLark` → 可调度。场站节点记录按 NodeAdmission 的归属从归厂商的机器人转给新 Node，不重新兑换。机器上的组件不在了就改回归厂商，再接管一次走完整安装。
+  - 停住的再点一次就重来，也可以改回另一边。脚本在机型插件的 `bootstrap/handover/`（插件是 NodeClass `uplink.setup.addon`）。
 - 入网时机器和 Station API 的时钟差超过 4 分钟拒绝（归厂商的不查）；小于它的由 `s1u-robot` 的时钟容器调。
 - 号：勾选入网时可以给每台机器一个号（0–999，机器人用 SN 的后三位），节点名、`robot-id` 按 NodeClass 的 `naming` 带这个号，Station 名就是这个号的三位数字（如 `336`）；`naming.nodeName` 写 `%03d` 时节点名也是 `336`。NodeClass 声明了 `naming.bodySerial`（S1U：`/etc/astribot_config/robot_param.yaml` 的 `serial_number`）时，扫到并登录后 RLark 自己读本体 SN，不填号就取 SN 后三位；读不到时问题是 `BodySerialUnreadable`，填号重新勾选。没有声明时不填取第一个空号。`naming.displayName`（如 `S1U-%03d`）是节点在控制台的显示名，人改过的不动；`naming` 用 `PUT /api/v1/station/node-classes/{name}/naming` 改。号被占时机器的问题是 `NumberTaken`，重新勾选换一个号；已有节点名的机器保留原来的号。
 - 没有机型认得的机器（扫描设置开了“未分类 SSH 候选”）：勾选时选 NodeClass 就能作为机器人入网，可多选。勾选即认定扫到的主机密钥（`Machine.spec.admit.hostKeyFingerprint`），之后露出别的密钥不登录，问题是 `HostKeyChanged`，重新扫描核对后再勾选。已入网的机器“重新入网”也只认勾选时的密钥（或入网时换上的密钥），不认后来扫到的；密钥确实换了，重新入网会停在 `HostKeyChanged`，扫描、重新勾选（号留空）、再点重新入网。机器拒绝了口令后 RLark 不再登录它，到重新勾选为止（扫描见它换了地址会再试一次）；只有 ED25519 主机密钥的机器能这样入网。
@@ -58,7 +62,7 @@
 
 要注意的点：
 - 普通工作节点安装前，`/var/lib` 所在文件系统在扣除新节点卷所需空间后需至少有 10% 可用。kubelet 和 containerd 都配置独立卷时，宿主文件系统需要能容纳这些卷。控制面安装仍要求 20%，运行时磁盘压力阈值由 kubelet 配置决定。
-- kubelet ≥1.35 默认不在 cgroup v1 上启动。机器还是 v1（机器人在节点规格重启之前）时，安装器写 `90-rlark-cgroup-v1.conf`（`failCgroupV1: false`）并让 kubeadm 跳过 `SystemVerification`；`s1u-robot` 把机器换到 v2 后删掉它。
+- kubelet ≥1.35 默认不在 cgroup v1 上启动。机器是 v1（机器人）时，安装器写 `90-rlark-cgroup-v1.conf`（`failCgroupV1: false`）并让 kubeadm 跳过 `SystemVerification`；原来由 `s1u-robot` 换到 v2 后删，现在机器人一直留在 v1它。
 - kubeadm 预检忽略 `Swap`：机器的 swap 不动。
 - 加入失败的 `kubeadm join` 会当场 `reset`，下次可以直接重来。
 

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # The S1U robot x86 follows its node profile (node_profile.env). It runs as root in the host's namespaces, started
 # by the node tuner (node_tuner.py) of the Addon s1u-robot: nobody logs in.
-#   node_profile.sh install [node_profile.env]  the host's files: the kernel command line (GRUB: the isolated CPUs,
-#       the unified cgroup hierarchy), systemd's default
-#       CPU affinity, the kubelet and container runtime drop-ins, kubelet's CPU manager and reserved memory, the boot
-#       unit. Idempotent; every file it changes is first copied under /var/backups/rlark-s1u/<time>/.
-#       It restarts nothing: what it wrote takes effect at the next boot.
-#   node_profile.sh apply     what needs no restart: the governor, the reserved ports, the units' CPU weights, the
-#       fair scheduler's period, the robot's interface with its own address only and the default route through the Orin
-#       (the boot unit runs this too).
+#   node_profile.sh install [node_profile.env]  the host's files: the kubelet and container runtime drop-ins, kubelet's
+#       CPU manager and reserved memory, the boot unit. Idempotent; every file it changes is first copied under
+#       /var/backups/rlark-s1u/<time>/. It restarts nothing, and nothing of the host's boot is changed: the robot boots
+#       as its vendor made it, so it passes between the vendor and RLark without a restart (park).
+#   node_profile.sh apply     the running host: the CPUs of its threads, the governor, the reserved ports, the units' CPU
+#       shares, the fair scheduler's period, the robot's interface with its own address only and the default route
+#       through the Orin (the boot unit runs this too). What it found there first is kept for park.
+#   node_profile.sh park      the running host as apply found it, and the boot unit off: the robot is its vendor's, the
+#       rest of the host's files stay for when RLark takes it again.
 #   node_profile.sh kubelet   before kubelet starts (its ExecStartPre): a CPU manager state of another policy, or of an
 #       earlier kubelet configuration of the profile, removed.
 #   node_profile.sh status    each rule of the profile against the running host, one line each: ok, DRIFT, or
-#       REBOOT where only a restart of the host makes it hold, KUBELET where a restart of kubelet does; exit 1
-#       unless all are ok.
+#       KUBELET where only a restart of kubelet makes it hold; exit 1 unless all are ok.
 #   node_profile.sh facts     what this host is, for the node's specification (node_spec.py), one value a line.
 #   node_profile.sh marked    who uses the robot now: each component's mark under /run/rlark/in-use (a Station that
 #       serves a Run, a session attached to the device layer), one a line, or nothing. Powered motors and a running
@@ -37,9 +37,7 @@ IN_USE=/run/rlark/in-use  # what each component that uses the robot marks: a fil
 STATE=/run/rlark/s1u
 PORTS=/etc/sysctl.d/90-rlark-s1u.conf
 SCHEDULER=/sys/kernel/debug/sched  # the fair scheduler's tunables (kernel 5.13 on)
-# RLark's installer lets a kubelet of 1.35 on start on cgroup v1 by this drop-in (station bootstrap, lib.sh
-# CGROUP_V1_CONF); on cgroup v2 it does nothing, and kubelet's ExecStartPre (kubelet) removes it there.
-CGROUP_V1_CONF=/etc/kubernetes/kubelet.conf.d/90-rlark-cgroup-v1.conf
+BEFORE=$STATE/before  # the host's values as apply found them this boot
 BACKUP=/var/backups/rlark-s1u/$(date +%Y%m%d-%H%M%S)
 changed=()
 
@@ -74,50 +72,6 @@ install_profile() {
   write "${PROFILE%/*}/bodies.json" 644 < "$(dirname "$source")/bodies.json"
   [[ $(realpath "$0") == "$SELF" ]] || write "$SELF" 755 < "$0"
   source "$PROFILE"
-  local isolated="$S1U_VENDOR_REALTIME_CPUS,$S1U_SDK_CPUS"
-
-  # The kernel command line: both isolated sets, the SDK core's RCU callbacks elsewhere, and the unified cgroup
-  # hierarchy (cgroup v2). Ubuntu 20.04's systemd 245 boots the hybrid one (v1) unless told; kubelet 1.35 on refuses to
-  # start on v1 (failCgroupV1), and every other node of every cluster runs v2 (11-17).
-  local line current wanted
-  line=$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub)
-  current=${line#*=\"}; current=${current%\"}
-  wanted="$(sed -E 's/(^| )(isolcpus|rcu_nocbs|systemd.unified_cgroup_hierarchy|systemd.legacy_systemd_cgroup_controller)=[^ ]*//g' <<<"$current" | xargs) isolcpus=$isolated rcu_nocbs=$S1U_SDK_CPUS systemd.unified_cgroup_hierarchy=1"
-  if [[ $current != "$wanted" ]]; then
-    sed "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$wanted\"|" /etc/default/grub \
-      | write /etc/default/grub 644
-    install -D -m 600 /boot/grub/grub.cfg "$BACKUP/boot/grub/grub.cfg"
-    update-grub
-    changed+=("/etc/default/grub: $wanted")
-  fi
-
-  # Everything the host starts (rc.local and robot_start.service with the vendor's processes, sshd, the desktop).
-  write /etc/systemd/system.conf.d/rlark-s1u.conf 644 <<UNIT
-# scripts/deploy/robot/node_profile.sh: S1U_HOST_CPUS. The vendor driver's realtime threads pin themselves to the
-# isolated CPUs $S1U_VENDOR_REALTIME_CPUS as before.
-[Manager]
-CPUAffinity=$(cpus "$S1U_HOST_CPUS")
-UNIT
-  # Whose turn it is where the vendor's processes share CPUs with the host: the vendor's units and the system's
-  # services ahead of login sessions and the desktop (apply sets the same on the running units).
-  write /etc/systemd/system/user.slice.d/rlark-s1u-cpu.conf 644 <<UNIT
-# scripts/deploy/robot/node_profile.sh: S1U_SESSION_CPU_WEIGHT.
-[Slice]
-CPUWeight=$S1U_SESSION_CPU_WEIGHT
-UNIT
-  write /etc/systemd/system/system.slice.d/rlark-s1u-cpu.conf 644 <<UNIT
-# scripts/deploy/robot/node_profile.sh: S1U_SYSTEM_CPU_WEIGHT.
-[Slice]
-CPUWeight=$S1U_SYSTEM_CPU_WEIGHT
-UNIT
-  local vendor
-  for vendor in $S1U_VENDOR_UNITS; do
-    write /etc/systemd/system/$vendor.service.d/rlark-s1u-cpu.conf 644 <<UNIT
-# scripts/deploy/robot/node_profile.sh: S1U_VENDOR_CPU_WEIGHT.
-[Service]
-CPUWeight=$S1U_VENDOR_CPU_WEIGHT
-UNIT
-  done
   # k8s's daemons (kubelet and its container runtime), whose containers start on their CPUs. kubelet must read
   # /etc/kubernetes/kubelet.conf.d (below): where its unit does not say so (a robot enrolled before RLark's
   # installer did), its start line is repeated here with --config-dir.
@@ -167,11 +121,7 @@ imageGCHighThresholdPercent: $S1U_IMAGE_GC_HIGH_PERCENT
 imageGCLowThresholdPercent: $S1U_IMAGE_GC_LOW_PERCENT
 imageMaximumGCAge: $S1U_IMAGE_GC_MAXIMUM_AGE
 CONFIG
-  # The ports the robot's own services listen on are in the kernel's range for outgoing connections
-  # (32768-60999): one of those holding the port keeps the service from starting (the Orin container on s1u-02-x86,
-  # 11-13: "Address already in use" on :33336 four times in a row).
-  write $PORTS 644 <<<"net.ipv4.ip_local_reserved_ports = $S1U_LOCAL_PORTS"
-  # At boot, before k8s is up: the governor.
+  # At boot, before k8s is up: what apply sets.
   write /etc/systemd/system/rlark-s1u-profile.service 644 <<UNIT
 [Unit]
 Description=s1u-robot: the robot x86 follows its node profile ($PROFILE)
@@ -253,8 +203,6 @@ kubelet() {
     rm -f $state
   fi
   configured > $state.profile
-  # On cgroup v2 kubelet starts without the installer's cgroup v1 allowance.
-  [[ $(stat -fc %T /sys/fs/cgroup) != cgroup2fs ]] || rm -f "$CGROUP_V1_CONF"
 }
 
 configured() {
@@ -343,14 +291,90 @@ facts() {
   echo "record body parameters=$(sha256sum < "$body" | cut -c1-16)"
 }
 
-weights() {  # each unit whose CPU weight the profile sets, with it
-  echo "user.slice $S1U_SESSION_CPU_WEIGHT"
-  echo "system.slice $S1U_SYSTEM_CPU_WEIGHT"
-  local unit; for unit in $S1U_VENDOR_UNITS; do echo "$unit.service $S1U_VENDOR_CPU_WEIGHT"; done
+shares() {  # each unit whose CPU shares the profile sets, with them
+  echo "user.slice $S1U_SESSION_CPU_SHARES"
+  echo "system.slice $S1U_SYSTEM_CPU_SHARES"
+  local unit; for unit in $S1U_VENDOR_UNITS; do echo "$unit.service $S1U_VENDOR_CPU_SHARES"; done
 }
 
-weight_of() {  # the file of a unit's CPU weight (cgroup v2)
-  echo "/sys/fs/cgroup$(systemctl show -p ControlGroup --value "$1")/cpu.weight"
+shares_of() {  # a unit's CPU shares, as systemd has them (its default is no number)
+  systemctl show -p CPUShares --value "$1"
+}
+
+drop_ins() {  # the units install gave their CPUs: kubelet and its container runtime, running or not
+  local path; for path in /etc/systemd/system/*.service.d/rlark-s1u-cpu.conf; do
+    path=${path%.service.d/*}; echo "${path##*/}"
+  done
+}
+
+host_cpus() {  # host_cpus move|check|reset: the CPUs the host's own threads run on
+  # The CPUs S1U_SDK_CPUS and S1U_DEVICE_CPUS are the robot's device layer's. move takes every thread of the host off
+  # them (kernel threads, the Pods' and, of the vendor driver, its realtime threads aside: those belong on
+  # S1U_VENDOR_REALTIME_CPUS, where they pin themselves until a CPU shield of the vendor's teleoperation moved them),
+  # systemd itself among them, whose children inherit it; kubelet and its container runtime go to S1U_KUBERNETES_CPUS.
+  # check prints those move would move. reset gives the host's threads back the CPUs the kernel gives them.
+  python3 - "$1" "$(cpus "$S1U_HOST_CPUS")" "$(cpus "$S1U_VENDOR_REALTIME_CPUS")" "$(cpus "$S1U_SDK_CPUS,$S1U_DEVICE_CPUS")" \
+    "$(cpus "$S1U_KUBERNETES_CPUS")" "$S1U_VENDOR_DRIVER" "$(drop_ins)" <<'PYTHON'
+import glob, os, sys
+verb, driver, units = sys.argv[1], sys.argv[6], ["/%s.service" % unit for unit in sys.argv[7].split()]
+host, realtime, device, kubernetes = ({int(cpu) for cpu in text.split()} for text in sys.argv[2:6])
+isolated = {cpu for part in open("/sys/devices/system/cpu/isolated").read().strip().split(",") if part
+            for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)}
+moved = {}
+for status in glob.glob("/proc/[0-9]*/task/[0-9]*/stat"):
+    process, task = status.split("/")[2], int(status.split("/")[4])
+    try:
+        text = open(status).read()
+        if int(text.rsplit(")", 1)[1].split()[6]) & 0x00200000:  # PF_KTHREAD
+            continue
+        group, name = open("/proc/%s/cgroup" % process).read(), open("/proc/%s/comm" % process).read().strip()
+        now, fifo = os.sched_getaffinity(task), os.sched_getscheduler(task) in (os.SCHED_FIFO, os.SCHED_RR)
+    except OSError:  # it ended meanwhile
+        continue
+    ours = any(line.endswith(unit) for unit in units for line in group.splitlines())
+    if "kubepods" in group:
+        continue
+    if verb == "reset":
+        wanted = set(range(os.cpu_count())) - isolated if now == host or ours and now == kubernetes else now
+    elif ours:
+        wanted = now if now <= kubernetes else kubernetes
+    elif name == driver and fifo:
+        wanted = now if now <= realtime else realtime
+    else:
+        wanted = (now - device - realtime or host) if now & device else now
+    if wanted != now:
+        if verb != "check":
+            try:
+                os.sched_setaffinity(task, wanted)
+            except OSError:
+                continue
+        moved[name] = moved.get(name, 0) + 1
+print(" ".join("%s:%d" % item for item in sorted(moved.items()))[:300])
+PYTHON
+}
+
+before() {  # before NAME VALUE: keeps the first value of NAME this boot
+  mkdir -p "$BEFORE"
+  [[ -e $BEFORE/$1 ]] || echo "$2" > "$BEFORE/$1"
+}
+
+park() {
+  source "$PROFILE"
+  local name unit governor
+  # Through the kernel's own defaults where apply never ran (nothing was kept, nothing is put back).
+  if [[ -d $BEFORE ]]; then
+    for governor in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+      [[ ! -e $governor || ! -e $BEFORE/governor ]] || cat "$BEFORE/governor" > "$governor"
+    done
+    sysctl -q -w net.ipv4.ip_local_reserved_ports="$(cat "$BEFORE/ports")"
+    for name in latency_ns min_granularity_ns wakeup_granularity_ns features; do
+      cat "$BEFORE/$name" > "$SCHEDULER/$name"
+    done
+    while read -r unit _; do systemctl set-property --runtime "$unit" CPUShares=; done < <(shares)
+    host_cpus reset
+    rm -rf "$BEFORE"
+  fi
+  systemctl disable --quiet --now rlark-s1u-profile.service rlark-s1u-boot-report.service 2> /dev/null || true
 }
 
 marked() {  # each mark of a component that uses the robot, "<name>: <its reason>"
@@ -379,12 +403,22 @@ up() {  # up host|kubelet: says why that restart cannot be made yet and returns 
 apply() {
   source "$PROFILE"
   local governor
+  # What the host has first this boot, for park.
+  before governor "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2> /dev/null)"
+  before ports "$(sysctl -n net.ipv4.ip_local_reserved_ports)"
+  before latency_ns "$(cat $SCHEDULER/latency_ns)"
+  before min_granularity_ns "$(cat $SCHEDULER/min_granularity_ns)"
+  before wakeup_granularity_ns "$(cat $SCHEDULER/wakeup_granularity_ns)"
+  before features "$(tr ' ' '\n' < $SCHEDULER/features | grep -x -e HRTICK -e NO_HRTICK)"
   # A host without frequency scaling (switched off in its firmware; a virtual machine) has no governor to set, which
   # status reports: the rest of what apply does is not the governor's to hold up (staging 11-16: apply ended here on
   # every pass, and neither the default route nor the scheduler's tunables were ever set).
   for governor in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
     [[ ! -e $governor ]] || echo "$S1U_CPU_GOVERNOR" > "$governor"
   done
+  # The ports the robot's own services listen on are in the kernel's range for outgoing connections
+  # (32768-60999): one of those holding the port keeps the service from starting (the Orin container on s1u-02-x86,
+  # 11-13: "Address already in use" on :33336 four times in a row).
   sysctl -q -w net.ipv4.ip_local_reserved_ports="$S1U_LOCAL_PORTS"
   # Everything but the robot's own network leaves through the Orin: the default route, in NetworkManager's
   # connection for the next boot and on the running host (s1u_02 11-14: a connection without a gateway, the host
@@ -419,13 +453,12 @@ apply() {
       fi
     done
   fi
-  # The weights are on cgroup v2's scale: on v1 systemd would make them CPU shares (313 -> 3205 of 1024, not 8192).
-  local unit weight
-  if [[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]]; then
-    while read -r unit weight; do
-      [[ $(cat "$(weight_of "$unit")" 2>/dev/null) == "$weight" ]] || systemctl set-property --runtime "$unit" CPUWeight="$weight"
-    done < <(weights)
-  fi
+  local unit wanted moved
+  while read -r unit wanted; do
+    [[ $(shares_of "$unit") == "$wanted" ]] || systemctl set-property --runtime "$unit" CPUShares="$wanted"
+  done < <(shares)
+  moved=$(host_cpus move)
+  [[ -z $moved ]] || echo "moved to their CPUs: $moved"
   # What Fleet left on the host before RLark (S1U_RETIRED_*): taken off once, reported by status while any is left.
   local unit path
   for unit in $S1U_RETIRED_UNITS; do
@@ -474,15 +507,13 @@ retired() {  # what of the profile's retired units, paths and directories is sti
 
 status() {
   source "$PROFILE"
-  local drift=0 unit pid task list cgroup
-  cgroup=$(stat -fc %T /sys/fs/cgroup)
-  rule() {  # rule NAME ACTUAL EXPECTED [REBOOT|KUBELET]: what restart makes it hold, where only one does
+  local drift=0 unit
+  rule() {  # rule NAME ACTUAL EXPECTED [KUBELET]: where only a restart of kubelet makes it hold
     if [[ $2 == "$3" ]]; then echo "ok     $1: ${2:-none}"; else echo "${4:-DRIFT}  $1: ${2:-none} (profile: ${3:-none})"; drift=1; fi
   }
-  rule "cgroup hierarchy (kernel command line)" "$cgroup" cgroup2fs REBOOT
-  rule "isolated CPUs (kernel command line)" "$(cat /sys/devices/system/cpu/isolated)" \
-    "$(ranges "$S1U_VENDOR_REALTIME_CPUS,$S1U_SDK_CPUS")" REBOOT
-  rule "systemd's default affinity (the vendor's processes, the host)" "$(allowed /proc/1)" "$S1U_HOST_CPUS" REBOOT
+  rule "CPUs the vendor isolates (kernel command line)" "$(cat /sys/devices/system/cpu/isolated)" "$(ranges "$S1U_VENDOR_REALTIME_CPUS")"
+  rule "systemd's CPUs (what it starts inherits them)" "$(allowed /proc/1)" "$(ranges "$S1U_HOST_CPUS")"
+  rule "threads of the host not on their CPUs" "$(host_cpus check)" ""
   rule "governor of every CPU" \
     "$(cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort -u | xargs)" "$S1U_CPU_GOVERNOR"
   # The uplink: this host holds its address on the robot's network and no other, everything else leaves through
@@ -518,42 +549,20 @@ status() {
     "$S1U_SCHEDULER_PERIOD_NS $S1U_SCHEDULER_SLICE_NS $S1U_SCHEDULER_WAKEUP_NS HRTICK"
   rule "local ports kept from outgoing connections" "$(sysctl -n net.ipv4.ip_local_reserved_ports)" "$S1U_LOCAL_PORTS"
   rule "what was retired from the host (Fleet's before RLark, this Addon's own)" "$(retired | xargs)" ""
-  # Read on cgroup v2 only: v1 keeps CPU shares, not weights, and the units' processes in another tree (the
-  # hierarchy's rule says REBOOT there).
-  if [[ $cgroup == cgroup2fs ]]; then
-    rule "CPU weights (login sessions, system services, the vendor's units)" \
-      "$(while read -r unit weight; do cat "$(weight_of "$unit")" 2>/dev/null; done < <(weights) | xargs)" \
-      "$(weights | cut -d' ' -f2 | xargs)"
-    # The vendor's units: every thread on the host's CPUs or, pinned there by the driver itself, the isolated ones.
-    for unit in $S1U_VENDOR_UNITS; do
-      # Each thread on all of the host's CPUs, or pinned by the vendor driver within its realtime ones. A process
-      # started before the profile changed keeps the CPUs it was started with (s1u-02-x86 11-13: systemd itself had
-      # the wider set after a re-execution, the vendor's 57 processes still 0-1,6-7), until the host restarts.
-      rule "$unit.service threads not on $S1U_HOST_CPUS or within $S1U_VENDOR_REALTIME_CPUS" "$(
-        for pid in $(cat "/sys/fs/cgroup$(systemctl show -p ControlGroup --value $unit.service)/cgroup.procs"); do
-          for task in /proc/$pid/task/*; do
-            list=$(allowed "$task")
-            [[ -z $list || $list == "$(ranges "$S1U_HOST_CPUS")" ]] || within "$list" "$S1U_VENDOR_REALTIME_CPUS" \
-              || echo "$(<"$task/comm"):$list"
-          done
-        done | sort -u | xargs | cut -c1-300)" "" REBOOT
-    done
-  fi
+  rule "CPU shares (login sessions, system services, the vendor's units)" \
+    "$(while read -r unit _; do shares_of "$unit"; done < <(shares) | xargs)" "$(shares | cut -d' ' -f2 | xargs)"
   for unit in $(kubernetes_units); do
     rule "$unit's affinity" "$(allowed "/proc/$(systemctl show -p MainPID --value $unit)")" "$S1U_KUBERNETES_CPUS" \
-      "$([[ $unit == kubelet ]] && echo KUBELET || echo REBOOT)"
+      "$([[ $unit != kubelet ]] || echo KUBELET)"
   done
   # kubelet reads its configuration when it starts: one written since holds only after a restart.
   rule "kubelet's CPU manager" "$(grep -o '"policyName":"[a-z]*"' /var/lib/kubelet/cpu_manager_state | cut -d'"' -f4), $(
     [[ $(configured) == "$(cat /var/lib/kubelet/cpu_manager_state.profile 2>/dev/null)" ]] \
       && echo "started with its configuration" || echo "started before its configuration")" \
     "static, started with its configuration" KUBELET
-  # Read on cgroup v2 only (v1 has no memory.max; the hierarchy's rule says REBOOT there).
-  if [[ $cgroup == cgroup2fs ]]; then
-    rule "Pods' memory limit (MiB)" \
-      "$(($(cat /sys/fs/cgroup/kubepods.slice/memory.max) / 1048576))" "$S1U_KUBERNETES_MEMORY_MIB" KUBELET
-  fi
-  # The SDK core: the device layer's command thread alone, at SCHED_FIFO. The kernel puts nothing else there (isolcpus), but
+  rule "Pods' memory limit (MiB)" \
+    "$(($(cat /sys/fs/cgroup/memory/kubepods.slice/memory.limit_in_bytes) / 1048576))" "$S1U_KUBERNETES_MEMORY_MIB" KUBELET
+  # The SDK core: the device layer's command thread alone, at SCHED_FIFO. Nothing of the host runs there (host_cpus), but
   # the core is in the Pods' pool, so another Pod's thread is allowed there and could be put there by its own
   # program: said as a note, with who is allowed, not a rule kubelet can be made to hold (device_pod.yaml).
   # Room on the disk, before kubelet removes images and evicts Pods for it: each filesystem of kubelet's state and
@@ -566,7 +575,7 @@ status() {
       echo "DRIFT  free space on $target: $free % (profile: at least $S1U_DISK_FREE_PERCENT %)"; drift=1
     fi
   done < <(df --output=target,pcent /var/lib /var/lib/kubelet | tail -n +2 | sort -u | awk '{print $1, 100 - $2}')
-  echo "note   CPUs $S1U_SDK_CPUS (the SDK core) are in the Pods' pool: kept free by the kernel's isolation and the device layer's own affinity, not by kubelet"
+  echo "note   CPUs $S1U_SDK_CPUS (the SDK core) are in the Pods' pool: kept free by the host's threads' affinity and the device layer's own, not by kubelet"
   # Not a rule (a kubelet before 1.33 cannot hold it): where the Pods without exclusive CPUs may run.
   echo "note   the shared pool of Pods without exclusive CPUs: $(grep -o '"defaultCpuSet":"[^"]*"' \
     /var/lib/kubelet/cpu_manager_state | cut -d'"' -f4) (profile: $S1U_KUBERNETES_CPUS, kubelet $([[ -n $(strict) ]] \
@@ -580,6 +589,7 @@ status() {
 case "${1:-}" in
   install) install_profile "${2:-}" ;;
   apply) apply ;;
+  park) park ;;
   kubelet) kubelet ;;
   status) status ;;
   uninstall) uninstall ;;

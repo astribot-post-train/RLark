@@ -10,6 +10,7 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientscheme "k8s.io/client-go/kubernetes/scheme"
@@ -25,7 +26,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(addons, "s1u-robot", "bootstrap", "handover"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"idle.sh", "release.sh", "release-entry.sh", "restart.sh"} {
+	for _, name := range []string{"idle.sh", "resume.sh", "release.sh", "release-entry.sh"} {
 		if err := os.WriteFile(filepath.Join(addons, "s1u-robot", "bootstrap", "handover", name), []byte("# "+name+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +52,11 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 			Entry: stationv1alpha1.NodeClassEntry{Port: robot.entry.port(), User: "orin", Password: stationv1alpha1.SecretValue{Secret: "s1u-access", Key: "password"}},
 			Node:  stationv1alpha1.NodeClassHost{Address: "192.168.0.10", Port: 22, User: "robot", Password: stationv1alpha1.SecretValue{Secret: "s1u-access", Key: "x86_password"}}}}}
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "s1u-314"}, Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
-	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, admission, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
+	managed := &unstructured.Unstructured{}
+	managed.SetGroupVersionKind(rlarkNodeGVK)
+	managed.SetNamespace(testNamespace)
+	managed.SetName("s1u-314")
+	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, admission, managed, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
 	driver := &InstallerJoinDriver{Reader: management, Writer: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, AddonsDirs: []string{addons}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "return-1", UID: "return-uid"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", NodeClass: "s1u", Admission: "s1u-314", NodeName: "s1u-314",
 		SSH: &stationv1alpha1.NodeSSHConnection{HostKeyFingerprint: robot.node.fingerprint(), Jump: &stationv1alpha1.NodeSSHHop{Address: "127.0.0.1", HostKeyFingerprint: robot.entry.fingerprint()}}}}
@@ -72,40 +77,48 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if done, err := run("Idle"); done || !errors.Is(err, ErrVendorBusy) || !strings.Contains(err.Error(), "厂商遥操作在跑") || holder() != RobotHeldVendor {
 		t.Fatalf("a busy robot: %v %v, held by %s", done, err, holder())
 	}
-	said["# idle.sh"] = "busy=\n"
-	if done, err := run("Idle"); !done || err != nil || holder() != RobotHeldRLark {
-		t.Fatalf("an idle robot: %v %v, held by %s", done, err, holder())
+	said["# idle.sh"] = "power=ready\nbusy=\n"
+	power := func() string {
+		t.Helper()
+		if err := management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-314"}, managed); err != nil {
+			t.Fatal(err)
+		}
+		return managed.GetLabels()[robotPowerLabel]
 	}
-	if done, err := run("Reach"); !done || err != nil {
-		t.Fatalf("reach: %v %v", done, err)
+	if power() != "" {
+		t.Fatalf("the power wanted of a robot that was not taken: %s", power())
 	}
-	if done, err := run("Release"); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") || !strings.Contains(strings.Join(robot.nodeScripts, ""), "# release.sh") || holder() != RobotHeldRLark {
-		t.Fatalf("release: %v %v %q", done, err, robot.entryScripts)
+	// Wanted as it is, so that nothing lowers or raises it.
+	if done, err := run("Idle"); !done || err != nil || holder() != RobotHeldRLark || !strings.HasPrefix(power(), "ready.") {
+		t.Fatalf("an idle robot: %v %v, held by %s, wanted %s", done, err, holder(), power())
 	}
-	// It restarts once, and is done when it has come back under another boot.
-	boot := "restart-return-uid\nboot="
-	said[boot] = "new\n"
-	if done, err := run("Restart"); done || err != nil || holder() != RobotHeldVendor || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# restart.sh") {
-		t.Fatalf("the restart asked: %v %v", done, err)
+	// Somebody uses it: it stays RLark's, and nothing of its entry device is taken back.
+	said["# release.sh"] = "busy=机器人在用\n"
+	if done, err := run("Park"); done || !errors.Is(err, ErrVendorBusy) || len(robot.entryScripts) != 0 {
+		t.Fatalf("a robot in use: %v %v %q", done, err, robot.entryScripts)
 	}
-	asked := len(robot.nodeScripts)
-	said[boot] = "\n"
-	if done, err := run("Restart"); done || err != nil || len(robot.nodeScripts) != asked+1 {
-		t.Fatalf("a restart under way is not asked again: %v %v", done, err)
+	said["# release.sh"] = "busy=\n"
+	if done, err := run("Park"); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") || holder() != RobotHeldRLark {
+		t.Fatalf("park: %v %v %q", done, err, robot.entryScripts)
 	}
-	said[boot] = "late\n"
-	if _, err := run("Restart"); err == nil || !strings.Contains(err.Error(), "has not restarted") {
-		t.Fatalf("a restart that did not happen: %v", err)
+	kept := func() string {
+		t.Helper()
+		stored := &stationv1alpha1.NodeAdmission{}
+		if err := management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-314"}, stored); err != nil {
+			t.Fatal(err)
+		}
+		return stored.Annotations[RobotKeptAnnotation]
 	}
-	said[boot] = "restarted\n"
-	if done, err := run("Restart"); !done || err != nil {
-		t.Fatalf("back: %v %v", done, err)
+	if done, err := run("Hold"); !done || err != nil || holder() != RobotHeldVendor || kept() == "" {
+		t.Fatalf("hold: %v %v, held by %s, kept %q", done, err, holder(), kept())
 	}
-	// A model whose Addon publishes nothing is not taken out of its cluster.
-	if err := os.Remove(filepath.Join(addons, "s1u-robot", "bootstrap", "handover", "restart.sh")); err != nil {
-		t.Fatal(err)
+	said["# resume.sh"] = "gone=\n"
+	if done, err := run("Resume"); !done || err != nil || holder() != RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "POWER="+power()+"\n# resume.sh") {
+		t.Fatalf("resume: %v %v, held by %s", done, err, holder())
 	}
-	if done, err := run("Reach"); done || err == nil {
-		t.Fatalf("reach without its scripts: %v %v", done, err)
+	// Its components are gone: it is its vendor's again, and is joined in full when it is asked for again.
+	said["# resume.sh"] = "gone=/etc/kubernetes/kubelet.conf\n"
+	if done, err := run("Resume"); done || !errors.Is(err, ErrInstallerFailed) || holder() != RobotHeldVendor || kept() != "" {
+		t.Fatalf("a robot without its components: %v %v, held by %s, kept %q", done, err, holder(), kept())
 	}
 }

@@ -14,27 +14,23 @@ export interface RobotHolderState {
 
 // What runs now, by the last stage station-controller completed of a takeover and of a return.
 const takeover: Record<string, [string, string]> = {
-  "": ["检查遥操作，关驱动、下电", "Checking teleoperation, powering off"],
+  "": ["检查遥操作", "Checking teleoperation"],
+  Resume: ["等节点就绪", "Waiting for the node"],
   Idle: ["检查机器", "Checking the machine"],
   Preflight: ["放行上联", "Opening the uplink"],
   Uplink: ["发送安装包", "Sending the installer"],
   Push: ["安装节点组件", "Installing the node"],
   Install: ["等节点就绪", "Waiting for the node"],
   VerifyNode: ["等节点登记", "Waiting for its record"],
-  VerifyRLark: ["等机器人插件就绪（含重启）", "Waiting for the robot's Addon (it restarts)"],
+  VerifyRLark: ["收尾", "Finishing"],
   VerifyAddons: ["收尾", "Finishing"],
 };
 const giveBack: Record<string, [string, string]> = {
-  "": ["登录检查", "Logging in"],
-  Reach: ["检查节点", "Checking the node"],
-  Preflight: ["关驱动、下电", "Powering off"],
-  PowerOff: ["排空任务", "Draining"],
+  "": ["检查节点", "Checking the node"],
+  Preflight: ["停节点组件", "Stopping the node"],
+  Park: ["清理任务", "Draining"],
   Drain: ["退出集群", "Leaving the cluster"],
-  Reset: ["删除节点", "Removing the node"],
-  DeleteNode: ["撤掉 RLark 的组件", "Taking back what RLark placed"],
-  Release: ["准备隧道", "Preparing the tunnel"],
-  Push: ["恢复隧道", "Restoring the tunnel"],
-  Install: ["重启机器人", "Restarting the robot"],
+  DeleteNode: ["收尾", "Finishing"],
 };
 
 export function robotHolderState(node: CRDNode, machine: Machine | undefined, zh: boolean): RobotHolderState | undefined {
@@ -55,10 +51,10 @@ export function robotHolderConfirm(names: string[], holder: RobotHolder, zh: boo
   const list = names.join(zh ? "、" : ", ");
   if (holder === "rlark") {
     return zh
-      ? `RLark 接管 ${list}？\n\n厂商遥操作在跑时会拒绝。\n会先关驱动（手臂慢慢落下）、等 5 秒、下电，再安装节点组件，机器人（Orin 和 x86）自动重启，之后保持下电。\n请确认机器人没人在用，现场有人守着急停。`
-      : `Let RLark take over ${list}?\n\nIt is refused while the vendor's teleoperation runs. The driver is stopped, the arms sink, the motors go off; then the node is installed and the robot (Orin and x86) restarts; it stays powered off. Make sure nobody uses it and somebody is at its emergency stop.`;
+      ? `RLark 接管 ${list}？\n\n厂商遥操作在跑时会拒绝。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`
+      : `Let RLark take over ${list}?\n\nIt is refused while the vendor's teleoperation runs. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`;
   }
   return zh
-    ? `把 ${list} 归还厂商？\n\n会排空上面的任务、关驱动、下电、撤掉 RLark 的组件，然后重启机器人（Orin 和 x86）。\n请确认现场有人守着急停。`
-    : `Return ${list} to the vendor?\n\nIts jobs are drained, the robot is powered off, what RLark placed on it is taken back and it restarts (Orin and x86). Make sure somebody is at its emergency stop.`;
+    ? `把 ${list} 归还厂商？\n\n有任务占用时会拒绝。\n停掉 RLark 的节点组件，不动电源和驱动，不重启。`
+    : `Return ${list} to the vendor?\n\nIt is refused while a Run holds it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts.`;
 }

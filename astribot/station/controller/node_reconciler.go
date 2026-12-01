@@ -167,7 +167,11 @@ func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alp
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("read NodeAdmission %s: %w", name, err)
 	}
-	if err != nil || admission.Spec.RedeemedAt == nil || node.LastSeenTime != nil && !admission.Spec.RedeemedAt.After(node.LastSeenTime.Time) {
+	// A robot RLark took over from its vendor registers with the components it kept, no code redeemed anew: its record
+	// was the held robot's, and who holds it now is on its admission.
+	takenOver := err == nil && enrollment.Labels[RobotHolderLabel] == RobotHeldVendor && admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark &&
+		admission.Spec.PublicKey == enrollment.Spec.PublicKey && admission.Spec.RedeemedAt != nil
+	if err != nil || !takenOver && (admission.Spec.RedeemedAt == nil || node.LastSeenTime != nil && !admission.Spec.RedeemedAt.After(node.LastSeenTime.Time)) {
 		node.State = stationv1alpha1.NodeStateRetired
 		if observation.NodeUID != enrollment.Spec.NodeUID {
 			node.State = stationv1alpha1.NodeStateConflict

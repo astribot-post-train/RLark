@@ -57,10 +57,6 @@ func TestARobotIsAskedToChangeHands(t *testing.T) {
 			if (holder == "rlark") != (tc.status == 202) {
 				t.Fatalf("the Machine is to be held by %s", holder)
 			}
-			power, err := g.stationClient.Resource(siteNodeGVR).Namespace("agent").Get(t.Context(), "s1u-314", metav1.GetOptions{})
-			if err != nil || strings.HasPrefix(power.GetLabels()["rlark.io/robot-power"], "off.") != (tc.status == 202) {
-				t.Fatalf("the wanted power of a robot: %v %v", power.GetLabels(), err)
-			}
 		})
 	}
 }

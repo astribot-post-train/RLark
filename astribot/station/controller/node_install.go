@@ -230,14 +230,14 @@ func (d *InstallerJoinDriver) Execute(ctx context.Context, op *stationv1alpha1.N
 	defer accounts.clear()
 	at := MachineAddress{Entry: op.Spec.SSH.Jump.Address, EntryHostKey: op.Spec.SSH.Jump.HostKeyFingerprint, Via: op.Spec.SSH.Jump.Via, NodeHostKey: op.Spec.SSH.HostKeyFingerprint}
 	switch stage {
-	case "Reach":
-		return d.reach(ctx, class, accounts, at)
 	case "Idle":
 		return d.idle(ctx, op, class, accounts, at)
-	case "Release":
-		return d.release(ctx, class, accounts, at)
-	case "Restart":
-		return d.restart(ctx, op, class, accounts, at)
+	case "Resume":
+		return d.resume(ctx, op, class, accounts, at)
+	case "Park":
+		return d.park(ctx, class, accounts, at)
+	case "Hold":
+		return d.hold(ctx, op)
 	case "Preflight":
 		node, sudo, _, err := dialNode(ctx, class, accounts, at)
 		if err != nil {

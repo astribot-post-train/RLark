@@ -142,9 +142,9 @@ func (r *HeldRobotReconciler) report(ctx context.Context, admission *stationv1al
 		}
 	} else if err != nil {
 		return fmt.Errorf("read the record of held robot %s: %w", admission.Name, err)
-	} else if enrollment.Spec.PublicKey != admission.Spec.PublicKey || enrollment.Labels[RobotHolderLabel] != RobotHeldVendor {
+	} else if enrollment.Spec.PublicKey != admission.Spec.PublicKey || enrollment.Labels[RobotHolderLabel] != RobotHeldVendor || enrollment.Spec.NodeUID != nodeUID {
 		base := enrollment.DeepCopy()
-		enrollment.Spec.PublicKey = admission.Spec.PublicKey
+		enrollment.Spec.PublicKey, enrollment.Spec.NodeUID = admission.Spec.PublicKey, nodeUID
 		if enrollment.Labels == nil {
 			enrollment.Labels = map[string]string{}
 		}

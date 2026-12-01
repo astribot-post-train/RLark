@@ -60,11 +60,8 @@ func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1
 	if op.Spec.Action == "Join" && !strings.HasPrefix(op.Spec.RequestID, "rejoin-") && stage != "VerifyNode" && stage != "VerifyRLark" && stage != "Schedulable" {
 		return e.Installer.Execute(ctx, op, stage)
 	}
-	if op.Spec.Action == "Return" {
-		switch stage {
-		case "Reach", "Release", "Push", "Install", "Restart":
-			return e.Installer.Execute(ctx, op, stage)
-		}
+	if op.Spec.Action == "Return" && (stage == "Park" || stage == "Hold") {
+		return e.Installer.Execute(ctx, op, stage)
 	}
 	// A removal of a name its cluster has no Node of (Preflight found none):
 	// nothing in the cluster is powered off, drained or reset. A machine that
@@ -124,7 +121,7 @@ func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1
 		}
 		// No kubelet confirms an eviction on a node that no longer reports.
 		drain := DrainWorker
-		if !nodeReady(node) {
+		if !nodeReady(node) || op.Spec.Action == "Return" { // its kubelet stopped (Park)
 			drain = ForceDrainWorker
 		}
 		done, err := drain(ctx, member, op.Spec.NodeName, types.UID(op.Spec.NodeUID))
@@ -135,6 +132,10 @@ func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1
 		}
 		if err != nil {
 			return false, "", fmt.Errorf("read joined node: %w", err)
+		}
+		// A robot taken over by its kept components registers by itself: its return deleted the Node it was before.
+		if op.Status.NodeUID == "" && node.DeletionTimestamp == nil {
+			return nodeReady(node), string(node.UID), nil
 		}
 		if string(node.UID) != op.Status.NodeUID || node.DeletionTimestamp != nil {
 			return false, "", ErrNodeIdentityChanged

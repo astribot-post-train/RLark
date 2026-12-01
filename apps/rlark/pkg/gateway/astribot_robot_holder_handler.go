@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -10,7 +8,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -20,9 +17,9 @@ import (
 // who is to hold a robot, its vendor's software or RLark. It is written on the
 // robot's Machine, where station-controller acts on it: a takeover waits for
 // the vendor's software to let go and joins the robot as a full node, a return
-// powers it off, takes the node out of its cluster, takes back what RLark
-// placed on the robot and restarts it. A robot taken over stays powered off
-// until it is told otherwise. The call is in the audit log.
+// takes the node out of its cluster and leaves its components stopped on the
+// robot. Neither touches the robot's motors or restarts it: it is wanted as it
+// is found. The call is in the audit log.
 func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 	var request struct {
 		Holder string `json:"holder"`
@@ -86,18 +83,6 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 		return
 	}
 	now := time.Now().UTC()
-	if request.Holder == stations.RobotHeldRLark && node != nil {
-		// Taking it over powers nothing on.
-		record, _ := json.Marshal(map[string]string{"desired": "off", "by": "takeover (" + actor + ")", "at": now.Format(time.RFC3339)})
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-			"labels":      map[string]string{stations.RobotPowerLabel: fmt.Sprintf("off.%d", now.Unix())},
-			"annotations": map[string]string{stations.RobotPowerSetAnnotation: string(record)},
-		}})
-		if _, err := nodes.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": "Node request failed"})
-			return
-		}
-	}
 	for field, value := range map[string]string{"holder": request.Holder, "requestedBy": actor, "requestedAt": now.Format(time.RFC3339)} {
 		_ = unstructured.SetNestedField(machine.Object, value, "spec", "admit", field)
 	}

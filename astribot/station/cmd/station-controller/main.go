@@ -63,6 +63,8 @@ func main() {
 
 	config, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	must(err, "load management Kubernetes credentials")
+	// The client's own default, 20 a second, holds up a change of hands of several robots at once by seconds.
+	config.QPS, config.Burst = 100, 200
 	scheme := runtime.NewScheme()
 	utilruntime.Must(corev1.AddToScheme(scheme))
 	utilruntime.Must(coordinationv1.AddToScheme(scheme))

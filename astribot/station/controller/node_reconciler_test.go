@@ -193,6 +193,29 @@ func TestAnotherNodeOfTheNameTakesTheRecordOverOnlyByAnAdmission(t *testing.T) {
 	}
 }
 
+func TestARobotTakenOverFromItsVendorTakesTheHeldRobotsRecordOver(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	seen := metav1.NewTime(now.Add(-time.Minute))
+	enrollment := testNode("uid-held", "uid-new", now)
+	enrollment.Labels = map[string]string{RobotHolderLabel: RobotHeldVendor}
+	enrollment.Status.Node = &stationv1alpha1.NetworkEnrollmentNode{State: stationv1alpha1.NodeStateBound, LastSeenTime: &seen}
+	redeemed := metav1.NewTime(now.Add(-time.Hour))
+	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Name: "node-a", Namespace: testNamespace},
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", RedeemedAt: &redeemed, PublicKey: enrollment.Spec.PublicKey, Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
+	reconcileNode, c := newNodeTest(t, &now, enrollment, admission)
+	// Its vendor holds it: no Node of the name is let in.
+	if _, stored := reconcileNode(); stored.Spec.NodeUID != "uid-held" || stored.Status.Node.State != stationv1alpha1.NodeStateConflict {
+		t.Fatalf("a Node of a held robot: %+v %+v", stored.Spec, stored.Status.Node)
+	}
+	admission.Spec.Labels[RobotHolderLabel] = RobotHeldRLark
+	if err := c.Update(context.Background(), admission); err != nil {
+		t.Fatal(err)
+	}
+	if _, stored := reconcileNode(); stored.Spec.NodeUID != "uid-new" || stored.Labels[RobotHolderLabel] != "" {
+		t.Fatalf("the record of a robot taken over: %+v %v", stored.Spec, stored.Labels)
+	}
+}
+
 func TestARemovedNodeStaysRetiredUntilAMachineIsAdmittedAgain(t *testing.T) {
 	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
 	seen := metav1.NewTime(now.Add(-time.Minute))

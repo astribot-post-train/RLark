@@ -12,7 +12,7 @@ the cluster the result, with no shell on the box:
   keep running), the Orin container's switch of a payload's version, and the jump of a clock that is more than
   STEP_SECONDS off the site's time (the clock container's report, /run/rlark/s1u/clock.json: it jumps only while the
   driver is stopped, so a robot kept ready would otherwise make the seconds up at 500 ppm for hours), only while no Run
-  holds the robot (its claim file). A robot is in use while a component marks
+  holds the robot (its claim file), and with S1U_NODE_REBOOT "never" only once somebody else stopped the driver. A robot is in use while a component marks
   it under /run/rlark/in-use: a Station that serves a Run, a session attached to its device layer. Powered motors and
   a running driver are no use: a robot is kept ready all the time (user 11-15), and one that waited for its motors to
   be off never restarted (11-16). While the robot is in use the maintenance waits, as long as that takes;
@@ -383,7 +383,8 @@ def follow(profile, source):
                     record=REQUESTED, key=request)
     elif switching:
         work = dict(kind="payload", of="payload %s" % ", ".join(switching), why="switching the Orin to %s" % ", ".join(switching))
-    elif source and os.path.exists(f"{HOST}/clock.json"):
+    elif source and os.path.exists(f"{HOST}/clock.json") and (
+            os.environ["S1U_NODE_REBOOT"] == "idle" or labels.get(POWER_STATE) != "ready"):
         clocked = json.load(open(f"{HOST}/clock.json"))
         if now - clocked["at"] < 60 and abs(clocked["offset_ms"]) > STEP_SECONDS * 1e3:
             work = dict(kind="clock", of="clock", why="jumping the clock %+.0f ms to the site's time" % -clocked["offset_ms"])

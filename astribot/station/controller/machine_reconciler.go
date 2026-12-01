@@ -667,18 +667,19 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 		holder = machine.Spec.Admit.Holder
 	}
 	// A robot RLark holds is returned to its vendor; another is joined for the one who is to hold it.
-	action, name := "Join", types.NamespacedName{Namespace: namespace, Name: status.NodeName}
+	action, kept, name := "Join", "", types.NamespacedName{Namespace: namespace, Name: status.NodeName}
 	if holder != "" {
 		admission := &stationv1alpha1.NodeAdmission{}
 		if err := r.Reader.Get(ctx, name, admission); err != nil {
 			return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
 		}
 		switch {
-		case holder == RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle)
+		case holder == RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle, Resume)
+			kept = admission.Annotations[RobotKeptAnnotation]
 		case admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark:
-			action = "Return" // it is the vendor's once RLark has let go (Restart)
+			action = "Return" // it is the vendor's once RLark has let go (Hold)
 		default:
-			if err := setRobotHolder(ctx, r.Reader, r.Client, name, holder); err != nil {
+			if err := setRobotHolder(ctx, r.Reader, r.Client, name, holder, false); err != nil {
 				return err
 			}
 		}
@@ -696,6 +697,9 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 			Admission: status.NodeName, NodeClass: class.Name, RequestedBy: requestedBy, Holder: holder,
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: access.Node.Address, Port: access.Node.Port, User: access.Node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
 				Jump: &stationv1alpha1.NodeSSHHop{Address: status.Entry.Address, Port: access.Entry.Port, User: access.Entry.User, HostKeyFingerprint: status.Entry.HostKeyFingerprint, Via: status.Entry.Via}}},
+	}
+	if kept != "" {
+		operation.Annotations[robotKeptOperation] = kept
 	}
 	if err := r.Client.Create(ctx, operation); apierrors.IsAlreadyExists(err) {
 		// This request joined the machine already, as a node removed since:
@@ -750,13 +754,13 @@ func (r *MachineReconciler) held(ctx context.Context, machine *stationv1alpha1.M
 }
 
 // setRobotHolder writes who holds a robot on its NodeAdmission, as one of the
-// machine's own labels.
-func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, holder string) error {
+// machine's own labels, and whether it has its node's components kept.
+func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, holder string, kept bool) error {
 	admission := &stationv1alpha1.NodeAdmission{}
 	if err := reader.Get(ctx, name, admission); err != nil {
 		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
 	}
-	if admission.Spec.Labels[RobotHolderLabel] == holder {
+	if admission.Spec.Labels[RobotHolderLabel] == holder && (holder == RobotHeldRLark || kept == (admission.Annotations[RobotKeptAnnotation] != "")) {
 		return nil
 	}
 	if admission.Spec.Labels == nil {
@@ -766,6 +770,12 @@ func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Wri
 		admission.Annotations = map[string]string{}
 	}
 	admission.Spec.Labels[RobotHolderLabel] = holder
+	// A takeover that stops on its way is asked for again with them: they go only when they are found gone.
+	if kept {
+		admission.Annotations[RobotKeptAnnotation] = "true"
+	} else if holder == RobotHeldVendor {
+		delete(admission.Annotations, RobotKeptAnnotation)
+	}
 	own := strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
 	if !slices.Contains(own, RobotHolderLabel) {
 		own = append(own, RobotHolderLabel)
