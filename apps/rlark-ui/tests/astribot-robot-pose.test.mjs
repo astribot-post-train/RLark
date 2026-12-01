@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+import { ApiError } from "../dist/test/api.js";
+import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
+import * as siteNodeDisplay from "../dist/test/astribot/lib/siteNodeDisplay.js";
+
+const { homeBlocked, poseView, robotPoseView, robotReasonLabel } = robotPose;
+const NOW = 1_000_000;
+const report = (phase, reason = "", at = NOW / 1000 - 1) => ({ phase, reason, at });
+const home = (status, reason = "") => ({ action: "home", status, reason, moving: false });
+const stop = (status, moving) => ({ action: "stop", status, reason: "", moving });
+const robot = (name, { state = "ready", labels, ...note } = {}) => ({
+  key: `robots/${name}`, node: name, namespace: "robots",
+  labels: { "rlark.io/power-state": state, ...labels }, powerNote: JSON.stringify(note),
+});
+
+const load = (file, modules, globals = {}) => {
+  const { outputText } = ts.transpileModule(readFileSync(new URL(`../src/astribot/components/${file}`, import.meta.url), "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  });
+  const exports = {};
+  runInNewContext(outputText, { exports, AbortController, AbortSignal, ...globals, require(name) {
+    if (name.endsWith(".css")) return {};
+    assert.ok(name in modules, `Unexpected module ${name}`);
+    return modules[name];
+  } });
+  return exports;
+};
+
+// The page's asks without React, and the calls they make.
+function loadAsks() {
+  const calls = [];
+  const asks = load("useRobotPose.ts", {
+    react: { useEffect: () => {}, useState: (value) => [value, () => {}], useSyncExternalStore: (_, read) => read() },
+    "../../api": { ApiError },
+    "../api": { stationsApi: { robotPose: (robots, action, signal) => new Promise((resolve, reject) => {
+      const call = { names: robots.map(({ name }) => name), action, signal, reject,
+        answer: (status, reason = "") => resolve(robots.map((ref) => ({ ...ref, status, reason }))) };
+      signal.addEventListener("abort", () => reject(signal.reason));
+      calls.push(call);
+    }) } },
+    "../lib/robotPose": robotPose,
+    "../lib/siteNodeDisplay": siteNodeDisplay,
+  });
+  return { ...asks, calls, said: (robots) => asks.usePoseViews(robots, false).map((view) => view?.text) };
+}
+
+test("what the robot reports is what the page says of it", () => {
+  const said = (value, zh = true) => poseView(undefined, value, NOW, zh)?.text;
+  assert.equal(said(report("moving")), "移动中");
+  assert.equal(said(report("stopping", "stop")), "停止中");
+  assert.equal(said(report("arrived")), "已到位");
+  assert.equal(said(report("stopped", "control_lost")), "已停止（控制权被拿走）");
+  assert.equal(said(report("failed", "not_arrived")), "没到位");
+  assert.equal(said(report("failed", "not_stopped")), "停不下来，按急停");
+  // Old news is not shown, but for a robot that does not stop.
+  assert.equal(said(report("arrived", "", 1)), undefined);
+  assert.equal(said(report("failed", "not_stopped", 1)), "停不下来，按急停");
+  assert.equal(poseView(undefined, report("failed", "not_stopped"), NOW, true).moving, true);
+  assert.equal(said(null), undefined);
+});
+
+test("what was asked is said until the robot reports after it", () => {
+  const old = report("arrived");
+  const asked = (ask, now = old) => poseView({ ...ask, reportedAt: old.at }, now, NOW, false);
+  assert.equal(asked(home(0)).text, "Starting…");
+  assert.equal(asked(home(202)).text, "Moving");
+  assert.equal(asked(home(202), report("arrived", "", old.at + 1)).text, "At home");
+  assert.equal(asked(home(409, "in_use")).text, "Not started: in use");
+  assert.equal(asked(home(409, "in_use")).moving, false);
+  // A start without an answer may move; a stop without one needs the emergency stop.
+  assert.deepEqual(asked(home(504, "unknown: x")), { text: "Unknown whether it started: it may be moving", tone: "emergency", moving: true });
+  assert.deepEqual(asked(stop(502, true)), { text: "Stop unconfirmed: press the emergency stop", tone: "emergency", moving: true });
+  // The start's own report coming after the stop was asked confirms nothing.
+  assert.equal(asked(stop(502, true), report("moving", "", old.at + 1)).tone, "emergency");
+  assert.equal(asked(stop(502, true), report("stopped", "stop", old.at + 1)).text, "Stopped (stop pressed)");
+  assert.equal(asked(stop(200, true)).text, "At home");
+});
+
+test("a movement nothing is heard of for 15 s is of unknown state", () => {
+  const moving = robot("silent", { pose: report("moving") });
+  assert.equal(robotPoseView(moving, undefined, NOW, false).text, "Moving");
+  assert.equal(robotPoseView(moving, undefined, NOW + 15000, false).text, "Moving");
+  assert.deepEqual(robotPoseView(moving, undefined, NOW + 15001, false), { text: "Unknown state: press the emergency stop", tone: "emergency", moving: true });
+  assert.equal(robotPoseView(robot("silent", { pose: report("arrived") }), undefined, NOW + 15002, false).text, "At home");
+});
+
+test("a reason is said in words, a self-collision with what to do about it", () => {
+  assert.equal(robotReasonLabel("maintenance: host: reboot", false), "under maintenance (host: reboot)");
+  assert.equal(robotReasonLabel("something new", false), "something new");
+  assert.equal(robotReasonLabel("fault: 16200000", true), "硬件报错（16200000）：会自碰，先把手臂拖开");
+  assert.equal(homeBlocked(robot("a", { state: "fault", errors: ["16200000"] }), undefined, true), "硬件报错（16200000）：会自碰，先把手臂拖开");
+  assert.equal(homeBlocked(robot("a", { state: "off" }), undefined, false), "Power it on first");
+  assert.equal(homeBlocked(robot("a", { labels: { "rlark.io/robot-claim": "run" } }), undefined, false), "held by a Run");
+  assert.equal(homeBlocked(robot("a"), { text: "Moving", tone: "moving", moving: true }, false), "Moving");
+  assert.equal(homeBlocked(robot("a"), undefined, false), "");
+});
+
+test("a stop gives up the home requests on their way first and is one request of its own for all", async () => {
+  const { askHome, askStop, calls, said } = loadAsks();
+  const robots = Array.from({ length: 128 }, (_, index) => robot(`r${index}`));
+  const others = [robot("other")];
+  const homes = [askHome(robots), askHome(others)];
+  assert.deepEqual(calls.map(({ action, names }) => [action, names.length]), [["home", 128], ["home", 1]]);
+  const stopping = askStop(robots);
+  assert.equal(calls[0].signal.aborted, true);
+  assert.equal(calls[1].signal.aborted, false);
+  assert.equal(calls[2].action, "stop");
+  assert.equal(calls[2].names.length, 128);
+  await homes[0];
+  // The given-up home's end does not stand over the stop.
+  assert.equal(said(robots)[7], "Stopping…");
+  calls[2].answer(200);
+  await stopping;
+  assert.equal(said(robots)[7], undefined);
+  calls[1].answer(202);
+  await homes[1];
+  assert.equal(said(others)[0], "Moving");
+});
+
+test("a robot whose home was given up for another one's stop may be moving", async () => {
+  const { askHome, askStop, calls, said } = loadAsks();
+  const pair = [robot("a"), robot("b")];
+  const asked = askHome(pair);
+  const stopping = askStop([pair[0]]);
+  await asked;
+  calls[1].reject(new TypeError("Failed to fetch"));
+  await stopping;
+  assert.deepEqual(said(pair), ["Stop unconfirmed: press the emergency stop", "Unknown whether it started: it may be moving"]);
+});
+
+test("a home the Gateway refuses as a whole started nothing", async () => {
+  const { askHome, calls, said } = loadAsks();
+  const asked = askHome([robot("a")]);
+  calls[0].reject(new ApiError(403, "not an operator"));
+  await asked;
+  assert.deepEqual(said([robot("a")]), ["Not started: not an operator"]);
+});
+
+// The buttons as element trees.
+function loadControls(answer = true, views = () => undefined) {
+  const sent = [], questions = [];
+  const element = (type, props) => ({ type, props });
+  const controls = load("RobotControls.tsx", {
+    "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "fragment" },
+    "lucide-react": { House: "house", OctagonX: "octagon", Power: "power" },
+    "../../utils/nodes": {},
+    "../lib/robotPose": robotPose,
+    "../lib/siteNodeDisplay": siteNodeDisplay,
+    "./ConfirmDialog": { confirmInPage: async (...question) => { questions.push(question); await undefined; return answer; } },
+    "./useRobotPose": { askHome: async (robots) => sent.push(["home", ...robots.map(({ node }) => node)]), askStop: async (robots) => sent.push(["stop", ...robots.map(({ node }) => node)]),
+      usePoseViews: (robots) => robots.map(views) },
+    "./useRobotPower": {},
+  });
+  return { ...controls, sent, questions };
+}
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+test("home of one robot goes out on the press; several are listed once, frozen, with the focus on cancel", async () => {
+  const one = loadControls();
+  one.RobotPoseButton({ robots: [robot("a")], zh: true }).props.onClick();
+  assert.deepEqual(one.sent, [["home", "a"]]);
+  assert.equal(one.questions.length, 0);
+
+  const several = loadControls();
+  const robots = [robot("a"), robot("b", { state: "off" }), robot("c")];
+  several.RobotPoseButton({ robots, zh: true }).props.onClick();
+  robots[1] = robot("b");
+  robots.push(robot("d"));
+  await turn();
+  assert.deepEqual(several.sent, [["home", "a", "c"]]);
+  const [[text, yes, , focusCancel]] = several.questions;
+  assert.equal(yes, "回位：2 台");
+  assert.match(text, /会动：a、c\n不能动：b（电源未上电，先上电）\n.*关掉页面也会走完.*手放在急停上/);
+  assert.equal(focusCancel, true);
+
+  const cancelled = loadControls(false);
+  cancelled.RobotPoseButton({ robots: [robot("a"), robot("c")], zh: true }).props.onClick();
+  await turn();
+  assert.deepEqual(cancelled.sent, []);
+});
+
+test("stop is for every robot, asks nothing, is red while one may move and names the emergencies", () => {
+  const emergency = { text: "Stop unconfirmed: press the emergency stop", tone: "emergency", moving: true };
+  const { RobotStopButton, sent, questions } = loadControls(true, ({ node }) => node === "b" ? emergency : undefined);
+  const [button, alert] = RobotStopButton({ robots: [robot("a", { state: "off" }), robot("b")], zh: false, all: true }).props.children;
+  button.props.onClick();
+  assert.deepEqual(sent, [["stop", "a", "b"]]);
+  assert.equal(questions.length, 0);
+  assert.match(button.props.className, /is-moving/);
+  assert.equal(alert.props.children, "b: Stop unconfirmed: press the emergency stop");
+});

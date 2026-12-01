@@ -20,7 +20,7 @@ import {
   robotPowerActionWait,
   robotPowerAfter,
   robotPowerStateNote,
-  robotPowerWaiting,
+  robotPowerNote,
   unseenMachineOf,
   robotPowerDesired,
   robotPowerNodes,
@@ -201,9 +201,9 @@ test("a fixed tile action says why the current state blocks it and how long the 
   assert.match(robotPowerStateNote("estop", true), /上电与启动驱动不可用/);
   assert.equal(robotPowerStateNote("ready", true), "");
   // The power service's own waiting text comes from the rlark.io/power annotation.
-  assert.equal(robotPowerWaiting('{"state":"off","waiting":"10 s before power on"}'), "10 s before power on");
-  assert.equal(robotPowerWaiting('{"state":"off"}'), "");
-  assert.equal(robotPowerWaiting("not json"), "");
+  assert.equal(robotPowerNote('{"state":"off","waiting":"10 s before power on"}').waiting, "10 s before power on");
+  assert.equal(robotPowerNote('{"state":"off"}').waiting, undefined);
+  assert.equal(robotPowerNote("not json").waiting, undefined);
 });
 
 test("a robot's ID is its node's name without -x86", () => {

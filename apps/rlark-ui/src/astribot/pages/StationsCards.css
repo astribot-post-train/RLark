@@ -1197,12 +1197,12 @@
 .stations-page .station-tile-action.is-restart:hover:not(:disabled) { background: color-mix(in srgb, var(--orange) 14%, transparent); }
 
 /* A dock wide enough sets the state and the controls on one line, kept to the left so a text that comes or goes
-   never moves a button someone is holding. */
+   never moves a button under the pointer. */
 @container station-dock (min-width: 600px) {
   .stations-page .station-tile-dock-status { flex: 0 1 auto; margin-right: 6px; }
 }
 
-/* The dock's controls: power, driver, home hold and restart, each a capsule that wraps as a unit. The buttons name
+/* The dock's controls: power, driver, home and stop, and restart, each a capsule that wraps as a unit. The buttons name
    themselves; the group's name is for assistive technology. Every action is always present; one the current state
    cannot act on is disabled and explains itself. The wrappers are not boxes, so the texts follow the last button. */
 .stations-page .station-tile-actions,
@@ -1244,10 +1244,8 @@
 .stations-page .station-tile-action:focus-visible { outline: 2px solid color-mix(in srgb, var(--blue) 62%, transparent); outline-offset: 1px; }
 .stations-page .station-tile-action:disabled { opacity: .42; cursor: default; }
 
-/* As wide as its longest label: a label change must not wrap the button away from the pointer holding it. */
-#root .stations-page .station-tile-actions .robot-pose-button {
+#root .stations-page .station-tile-actions :is(.robot-pose-button, .robot-stop-button) {
   justify-content: center;
-  min-width: 138px;
   height: 32px;
   padding: 0 9px;
   border: 1px solid var(--line);
@@ -1261,14 +1259,6 @@
 
 #root .stations-page .station-tile-actions .robot-pose-button:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 12%, transparent); }
 #root .stations-page .station-tile-actions .robot-pose-button:disabled { opacity: .52; }
-#root .stations-page .station-tile-actions .robot-pose-button.is-moving {
-  background: color-mix(in srgb, var(--blue) 24%, var(--panel));
-  color: color-mix(in srgb, var(--blue) 82%, var(--ink));
-}
-#root .stations-page .station-tile-actions .robot-pose-button.is-confirming {
-  background: color-mix(in srgb, var(--blue) 12%, var(--panel));
-  color: color-mix(in srgb, var(--blue) 70%, var(--ink));
-}
 
 /* The request's own progress, on the card it belongs to: sending, accepted, then the robot's report or the reason
    it has not arrived. A short chip, with the long explanation in its tooltip. */
@@ -1296,23 +1286,8 @@
   text-align: left;
 }
 
-/* The hold-to-move hints, the control error and the state note follow the buttons, in the dock and off the picture;
-   one that does not fit beside them takes the next line. */
-.stations-page .station-tile-actions .robot-pose-hint,
-.stations-page .station-tile-actions .robot-controls-error,
+/* The state note follows the buttons; one that does not fit beside them takes the next line. */
 .stations-page .station-tile-action-note { order: 1; }
-
-.stations-page .station-tile-actions .robot-pose-hint,
-.stations-page .station-tile-actions .robot-controls-error {
-  min-width: 0;
-  margin: 0;
-  padding: 0 4px;
-  color: color-mix(in srgb, var(--orange) 72%, var(--ink));
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.stations-page .station-tile-actions .robot-controls-error { color: color-mix(in srgb, var(--red) 72%, var(--ink)); }
 
 .stations-page .station-tile-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 
@@ -1929,5 +1904,3 @@
 /* A tile's picture is dark while there is none yet, as it is under one, and a robot that is away keeps its place. */
 .stations-page .station-tile .station-camera-frame { background: #101418; }
 .stations-page .station-tile-placeholder { color: rgb(255 255 255 / .62); font-size: 14px; font-weight: 600; }
-/* The home button's reason is its tooltip and the state note's line: a line of its own would move the tile's rows. */
-.stations-page .station-tile-dock .robot-pose-hint { display: none; }

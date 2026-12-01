@@ -2,18 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { stationsApi } from "../api";
 import type { CRDNode } from "../../types";
 import { confirmInPage } from "./ConfirmDialog";
-import { robotPowerState, robotPowerWaiting, type RobotPowerAction, type RobotPowerDesired } from "../lib/siteNodeDisplay";
+import { robotReasonLabel } from "../lib/robotPose";
+import { robotPowerNote, robotPowerState, type RobotPowerAction, type RobotPowerDesired } from "../lib/siteNodeDisplay";
 
-// The desired power of robots' Nodes, which the Addon's power service converges on: one request per robot, each
-// recorded by the Gateway with who made it. onChanged reloads what the page shows once they are set. watch, when
-// the page has one, is how the request is followed to the robot's own report: one bounded, slow series of reads,
-// never a full page refresh.
+// The desired power of robots' Nodes, which the Addon's power service converges on: one request for all, recorded by
+// the Gateway with who made it. Of two requests for a robot the later one stands (the Gateway's "superseded"). onChanged
+// reloads what the page shows once they are set. watch, when the page has one, is how the request is followed to the
+// robot's own report: one bounded, slow series of reads, never a full page refresh.
 export type RobotPowerRequestPhase = "sending" | "accepted" | "observed" | "unconfirmed" | "failed";
 
 export interface RobotPowerRequest {
   key: string;
   label: string;
-  action?: RobotPowerAction;
+  action: RobotPowerAction;
   desired: RobotPowerDesired;
   phase: RobotPowerRequestPhase;
   startedAt: number;
@@ -26,15 +27,18 @@ export interface RobotPowerTarget {
   key: string;
   node: string;
   namespace: string;
+}
+
+export interface RobotPowerAsk {
   desired: RobotPowerDesired;
-  action?: RobotPowerAction;
+  action: RobotPowerAction;
+  label: string;
 }
 
 export type RobotPowerNodes = Partial<Record<string, CRDNode>>;
-type RobotPowerObservationTarget = Pick<RobotPowerTarget, "key" | "node" | "namespace">;
 
 export interface RobotPowerWatch {
-  observe: (targets: RobotPowerObservationTarget[]) => Promise<RobotPowerNodes>;
+  observe: (targets: RobotPowerTarget[]) => Promise<RobotPowerNodes>;
 }
 
 // The power service acts on a request and publishes the robot's state the moment either changes, so a few robots are
@@ -50,17 +54,15 @@ const ACTION_WINDOW_MS: Record<RobotPowerAction, number> = {
   power_on: 60000,
   power_off: 75000,
 };
-const DEFAULT_WINDOW_MS = 45000;
 
-const windowFor = (targets: RobotPowerTarget[]) =>
-  Math.max(...targets.map((target) => (target.action ? ACTION_WINDOW_MS[target.action] : DEFAULT_WINDOW_MS)));
+export type RobotPowerBatchItem = RobotPowerTarget & { status: "running" | "succeeded" | "failed"; error?: string };
+export type RobotPowerBatchState = RobotPowerAsk & { total: number; succeeded: number; failed: number; running: number; items: RobotPowerBatchItem[] };
+type RobotPowerOptions = { onCoalescedRefresh?: () => Promise<RobotPowerNodes> };
 
-export type RobotPowerBatchItem = { key: string; node: string; namespace: string; desired: RobotPowerDesired; action?: RobotPowerAction; status: "queued" | "running" | "succeeded" | "failed" | "cancelled"; error?: string };
-export type RobotPowerBatchState = {
-  id: number; action: string; total: number; succeeded: number; failed: number; running: number; queued: number;
-  cancelled: number; items: RobotPowerBatchItem[];
+const batchState = (ask: RobotPowerAsk, items: RobotPowerBatchItem[]): RobotPowerBatchState => {
+  const count = (status: RobotPowerBatchItem["status"]) => items.filter((item) => item.status === status).length;
+  return { ...ask, total: items.length, succeeded: count("succeeded"), failed: count("failed"), running: count("running"), items };
 };
-type RobotPowerOptions = { concurrency?: number; onCoalescedRefresh?: () => Promise<RobotPowerNodes> };
 
 export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: RobotPowerWatch, options: RobotPowerOptions = {}) {
   const [pending, setPending] = useState(false);
@@ -76,8 +78,6 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
   const generations = useRef(new Map<string, number>());
   const sequence = useRef(0);
   const mounted = useRef(true);
-  const batchSequence = useRef(0);
-  const batchItems = useRef<RobotPowerBatchItem[]>([]);
 
   useEffect(() => {
     mounted.current = true;
@@ -114,10 +114,10 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
   // Reads the robot's own report on the page's existing Node source until it matches what was requested, the window
   // closes, or a newer request supersedes this one. The button is not kept disabled meanwhile: a newer request simply
   // replaces the desired state.
-  const observe = (generation: number, targets: RobotPowerTarget[]) => {
+  const observe = (generation: number, ask: RobotPowerAsk, targets: RobotPowerTarget[]) => {
     const observer = watchRef.current?.observe;
     if (!observer || !targets.length) return;
-    const deadline = performance.now() + windowFor(targets);
+    const deadline = performance.now() + ACTION_WINDOW_MS[ask.action];
     const unresolved = new Set(targets.map((target) => target.key));
     const waiting = new Map<string, string>();
     const pace = (robots: number) => robots > OBSERVE_BY_NAME && options.onCoalescedRefresh ? OBSERVE_LIST_INTERVAL_MS : OBSERVE_INTERVAL_MS;
@@ -141,9 +141,9 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
         }
         const node = nodes[target.key];
         if (!node) continue;
-        const waitingReason = robotPowerWaiting(node.metadata.annotations?.["rlark.io/power"]);
+        const waitingReason = robotPowerNote(node.metadata.annotations?.["rlark.io/power"]).waiting;
         if (waitingReason) waiting.set(target.key, waitingReason);
-        if (robotPowerState(node.metadata.labels) === target.desired) {
+        if (robotPowerState(node.metadata.labels) === ask.desired) {
           unresolved.delete(target.key);
           updateRequest(target.key, generation, { phase: "observed", waiting: undefined, error: undefined });
           linger(target.key, generation);
@@ -165,8 +165,9 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     schedule(step, pace(targets.length));
   };
 
-  const set = async (targets: RobotPowerTarget[], label: string) => {
-    if (!targets.length || pending) return;
+  const set = async (targets: RobotPowerTarget[], ask: RobotPowerAsk) => {
+    if (!targets.length) return;
+    const { desired, action, label } = ask;
     const names = targets.map((entry) => entry.node).join(zh ? "、" : ", ");
     if (!await confirmInPage(zh ? `${label}：${names}\n\n请确认这些机器人周围安全、现场有人守着急停。` : `${label}: ${names}\n\nMake sure the robots' surroundings are safe and someone is at their emergency stops.`, label, zh)) return;
     const generation = ++sequence.current;
@@ -174,84 +175,41 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     setActiveLabel(label);
     setMessage("");
     setFailed(false);
-    // Each robot starts as the request that is being sent; a failure below settles its own entry.
     for (const target of targets) generations.current.set(target.key, generation);
-    setRequests((current) => {
-      const next = { ...current };
-      for (const target of targets) {
-        next[target.key] = {
-          key: target.key,
-          label,
-          action: target.action,
-          desired: target.desired,
-          phase: "sending",
-          startedAt: performance.now(),
-        };
-      }
-      return next;
-    });
-    const id = ++batchSequence.current;
-    batchItems.current = targets.map((target) => ({ key: target.key, node: target.node, namespace: target.namespace, desired: target.desired, action: target.action, status: "queued" }));
-    const publishBatch = () => {
-      if (!mounted.current) return;
-      const items = batchItems.current.map((item) => ({ ...item }));
-      setBatch({ id, action: label, total: items.length, succeeded: items.filter((item) => item.status === "succeeded").length,
-        failed: items.filter((item) => item.status === "failed").length, running: items.filter((item) => item.status === "running").length,
-        queued: items.filter((item) => item.status === "queued").length, cancelled: items.filter((item) => item.status === "cancelled").length, items });
-    };
-    const failures: string[] = [];
-    const concurrency = Math.max(1, Math.floor(options.concurrency ?? 6));
-    let next = 0;
-    const worker = async () => {
-      while (next < targets.length) {
-        const index = next++;
-        const target = targets[index];
-        const item = batchItems.current[index];
-        if (item.status !== "queued") continue;
-        item.status = "running";
-        publishBatch();
-        try {
-          await stationsApi.setRobotPower(target.node, target.namespace, target.desired);
-          item.status = "succeeded";
-          updateRequest(target.key, generation, { phase: "accepted" });
-        } catch (reason) {
-          const message = (reason as Error).message;
-          item.status = "failed";
-          item.error = message;
-          failures.push(`${target.node}: ${message}`);
-          updateRequest(target.key, generation, { phase: "failed", error: message });
-        }
-        publishBatch();
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()));
+    const startedAt = performance.now();
+    setRequests((current) => ({
+      ...current,
+      ...Object.fromEntries(targets.map(({ key }): [string, RobotPowerRequest] => [key, { key, label, action, desired, phase: "sending", startedAt }])),
+    }));
+    setBatch(batchState(ask, targets.map((target) => ({ ...target, status: "running" }))));
+    const answers = await stationsApi.setRobotPower(targets.map((target) => ({ namespace: target.namespace, name: target.node })), desired)
+      .catch((error) => targets.map(() => ({ status: 0, reason: (error as Error).message })));
+    const items = targets.map((target, index): RobotPowerBatchItem => answers[index].status === 200
+      ? { ...target, status: "succeeded" }
+      : { ...target, status: "failed", error: robotReasonLabel(answers[index].reason, zh) });
+    for (const item of items) updateRequest(item.key, generation, item.status === "succeeded" ? { phase: "accepted" } : { phase: "failed", error: item.error });
     if (!mounted.current) return;
-    setFailed(failures.length > 0);
-    setMessage(failures.length
-      ? failures.join("; ")
-      : watchRef.current?.observe
-        ? (zh
-          ? `已受理（${label}，${targets.length} 台）。卡片先显示「已受理」，观测到机器人真实状态后变为「已生效」；限时内没跟上的原因见节点注解 rlark.io/power 的 waiting。`
-          : `Accepted (${label}, ${targets.length}). The cards show "Accepted" until the robots' own report confirms the state, then "Applied"; why one does not follow in time is in its Node's annotation rlark.io/power (waiting).`)
-        : (zh
-          ? `期望状态已改（${label}，${targets.length} 台），机器人马上跟上；没跟上的原因见节点注解 rlark.io/power 的 waiting。`
-          : `Desired state set (${label}, ${targets.length}); the robots follow at once. Why one does not is in its Node's annotation rlark.io/power (waiting).`));
-    setPending(false);
-    const accepted = new Set(batchItems.current.filter((item) => item.status === "succeeded").map((item) => item.key));
-    observe(generation, targets.filter((target) => accepted.has(target.key)));
+    observe(generation, ask, items.filter((item) => item.status === "succeeded"));
+    // The page's own message and progress are the latest request's; each robot's is its card's.
+    if (generation === sequence.current) {
+      const failures = items.filter((item) => item.status === "failed").map((item) => `${item.node}: ${item.error}`);
+      setBatch(batchState(ask, items));
+      setFailed(failures.length > 0);
+      setMessage(failures.length
+        ? failures.join("; ")
+        : watchRef.current?.observe
+          ? (zh
+            ? `已受理（${label}，${targets.length} 台）。卡片先显示「已受理」，观测到机器人真实状态后变为「已生效」；限时内没跟上的原因见节点注解 rlark.io/power 的 waiting。`
+            : `Accepted (${label}, ${targets.length}). The cards show "Accepted" until the robots' own report confirms the state, then "Applied"; why one does not follow in time is in its Node's annotation rlark.io/power (waiting).`)
+          : (zh
+            ? `期望状态已改（${label}，${targets.length} 台），机器人马上跟上；没跟上的原因见节点注解 rlark.io/power 的 waiting。`
+            : `Desired state set (${label}, ${targets.length}); the robots follow at once. Why one does not is in its Node's annotation rlark.io/power (waiting).`));
+      setPending(false);
+    }
     await onChanged?.();
   };
-  const cancelBatch = () => {
-    batchItems.current = batchItems.current.map((item) => item.status === "queued" ? { ...item, status: "cancelled" } : item);
-    if (mounted.current) setBatch((current) => current ? { ...current, items: batchItems.current.map((item) => ({ ...item })), queued: 0, cancelled: batchItems.current.filter((item) => item.status === "cancelled").length } : current);
-  };
   const retryFailed = async () => {
-    const failedItems = batchItems.current.filter((item) => item.status === "failed");
-    if (!failedItems.length) return;
-    const targets = failedItems.flatMap((item) => {
-      return [{ key: item.key, node: item.node, namespace: item.namespace, desired: item.desired, action: item.action }];
-    });
-    await set(targets, batch?.action ?? activeLabel);
+    if (batch) await set(batch.items.filter((item) => item.status === "failed").map(({ key, node, namespace }) => ({ key, node, namespace })), batch);
   };
   const dismissBatch = () => setBatch(null);
   const clear = () => {
@@ -259,7 +217,7 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     setFailed(false);
     setActiveLabel("");
   };
-  return { pending, message, activeLabel, failed, requests, set, clear, batch, cancelBatch, retryFailed, dismissBatch };
+  return { pending, message, activeLabel, failed, requests, set, clear, batch, retryFailed, dismissBatch };
 }
 
 export type RobotPower = ReturnType<typeof useRobotPower>;

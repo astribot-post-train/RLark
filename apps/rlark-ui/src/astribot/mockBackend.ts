@@ -1,4 +1,4 @@
-import type { SiteDiscoveryScan } from "./api";
+import type { RobotRef, SiteDiscoveryScan } from "./api";
 // The mock console's answers to the Gateway routes this fork adds or changes. mockBackend.ts asks
 // astribotMockRoute first and adds the fields of our storages to the ones it saves.
 import type { CRDNode } from "../types.js";
@@ -356,8 +356,10 @@ export async function astribotMockRoute(method: string, path: string, request: R
     return json({ node_name: name, cluster_id: cluster, code: "MOCK-JOIN-CODE", expires_at: new Date(Date.now() + 86400_000).toISOString(), public_key: "", tunnel_address: "" });
   }
   if (method === "DELETE" && /^\/api\/v1\/station\/stations\/[^/]+$/.test(path)) return json({});
-  if (method === "PUT" && /\/robot-power$/.test(path)) return json({});
-  if (method === "POST" && /\/robot-pose$/.test(path)) return json({});
+  if (path.endsWith("/robots/power") || path.endsWith("/robots/pose")) {
+    const { robots, action } = await request.json();
+    return json(robots.map((robot: RobotRef) => ({ ...robot, status: action === "home" ? 202 : 200, reason: "" })));
+  }
   if (path.startsWith("/api/v1/station/") || path.startsWith("/api/v1/site-nodes"))
     return json({ error: "Station is unavailable in mock mode" }, 503);
   if (method === "GET" && path === "/api/v1/cluster-provisions")

@@ -4,7 +4,7 @@ import { request } from "../../api";
 import type { StationItem } from "../api";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { NodeName, type NodeRef } from "../components/NodeName";
-import { RobotPoseButton } from "../components/RobotControls";
+import { RobotPoseButton, RobotPoseStatus, RobotStopButton } from "../components/RobotControls";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import type { Machine } from "../lib/siteNodeDisplay";
 import type { RobotPowerRequest } from "../components/useRobotPower";
@@ -565,6 +565,8 @@ interface StationCardProps {
   cameraReport?: string;
   admission?: NodeAdmission;
   labels?: Record<string, string>;
+  // The Node's annotation rlark.io/power.
+  powerNote?: string;
   siteDataState: "loading" | "ready" | "unavailable";
   now: number;
   zh: boolean;
@@ -584,7 +586,7 @@ interface StationCardProps {
 }
 
 export const StationCard = memo(function StationCard({
-  station, cluster, node, siteNode, admission, labels, siteDataState, now, zh, expanded, chosen, power, restart, recheck, rejoin, variant, liveEnabled,
+  station, cluster, node, siteNode, admission, labels, powerNote, siteDataState, now, zh, expanded, chosen, power, restart, recheck, rejoin, variant, liveEnabled,
   onToggle, onChoose, holderMachine, onZoom, cameraReport,
 }: StationCardProps) {
   const subscribeRejoin = useCallback((listener: () => void) => subscribeRejoinObservation(rejoin.liveKey, listener), [rejoin.liveKey]);
@@ -600,7 +602,7 @@ export const StationCard = memo(function StationCard({
   const powerDesired = robotPowerDesired(labels);
   const selfCheck = robotSelfCheckState(labels);
   const maintenance = robotMaintenanceState(labels);
-  // The tile always carries both power actions, both driver actions and the home hold, grouped by function. What the
+  // The tile always carries both power actions, both driver actions, home and its stop, grouped by function. What the
   // current state cannot act on stays visible but disabled, with the reason in its tooltip and on the note line; the
   // robot's power service still has the final say over any command that is sent.
   const actionGroups: { key: "power" | "driver"; label: string; actions: { action: RobotPowerAction; label: string }[] }[] = [
@@ -711,6 +713,7 @@ export const StationCard = memo(function StationCard({
         : powerNow === "powered" ? "powered"
           : powerNow === "off" ? "off"
             : powerNow === "unknown" ? "unknown" : "none";
+    const poseRobot = { key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels: placeholder ? {} : labels, powerNote };
     const dock = <footer className="station-tile-dock">
       <div className="station-tile-dock-status" role="group" aria-label={zh ? "运行状态" : "Run state"}>
         <span className="station-tile-pill is-desired">
@@ -723,6 +726,7 @@ export const StationCard = memo(function StationCard({
             ? <strong className={powerNow === "off" || powerNow === "unknown" ? "is-muted" : ""}>{cardPowerActual(powerNow, zh)}</strong>
             : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
         </span>
+        {!held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
         {rejoinView && <small className={`station-tile-rejoin-status is-${rejoinView.phase}`} role={rejoinView.alert ? "alert" : "status"} title={rejoinView.title}>{rejoinView.text}</small>}
         {restartView && <small className={`station-tile-restart is-${restartPhase}`} role={restartAlert ? "alert" : "status"} title={restartView.title}>{restartView.text}</small>}
         {requestView && <small className={`station-tile-request is-${power.request?.phase}`} role={power.request?.phase === "failed" ? "alert" : "status"} title={requestView.title}>{requestView.text}</small>}
@@ -731,12 +735,13 @@ export const StationCard = memo(function StationCard({
         {actionGroups.map((group) => <div key={group.key} className={`station-tile-action-group is-${group.key}`} role="group" aria-label={group.label}>
           {group.actions.map(({ action, label }) => {
             const blocked = placeholder ?? robotPowerActionBlocked(action, powerNow, zh);
-            return <button key={action} type="button" className="station-tile-action" disabled={power.pending || restart?.pending || restartActive || Boolean(blocked)}
+            return <button key={action} type="button" className="station-tile-action" disabled={restart?.pending || restartActive || Boolean(blocked)}
               title={blocked || robotPowerActionWait(action, zh)} onClick={() => power.press(action, label)}>{label}</button>;
           })}
         </div>)}
         <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
-          <RobotPoseButton robots={[{ key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels: placeholder ? {} : labels }]} zh={zh} />
+          <RobotPoseButton robots={[poseRobot]} zh={zh} />
+          <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />
         </div>
         {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
           <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}

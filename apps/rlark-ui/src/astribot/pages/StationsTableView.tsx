@@ -63,7 +63,6 @@ export function StationsTableView({
   chosen,
   now,
   zh,
-  busy,
   restartBusy,
   recheckKey,
   onChoose,
@@ -80,7 +79,6 @@ export function StationsTableView({
   chosen: ReadonlySet<string>;
   now: number;
   zh: boolean;
-  busy: boolean;
   restartBusy: (item: FleetStation) => boolean;
   recheckKey: string;
   onChoose: (item: FleetStation, checked: boolean) => void;
@@ -318,7 +316,7 @@ export function StationsTableView({
                             key={action}
                             type="button"
                             disabled={
-                              busy || restartBusy(item) || Boolean(blocked)
+                              restartBusy(item) || Boolean(blocked)
                             }
                             title={blocked || label}
                             onClick={() => onPower(item, action, label)}

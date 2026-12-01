@@ -378,10 +378,6 @@ export const robotModelsApi = {
     return request(`/api/v1/station/robot-models/${encodeURIComponent(name)}`, { method: "DELETE" });
   },
 };
-export interface RobotPoseRefusal {
-  reason: "estop" | "fault" | "not_powered" | "driver_not_running" | "claimed" | "in_use" | "vendor_monitor_down" | `maintenance: ${string}`;
-  state: Record<string, unknown>;
-}
 
 export const siteNodesApi = {
   list(clusterID: string, signal?: AbortSignal) {

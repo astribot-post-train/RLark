@@ -12,6 +12,8 @@ const nodeLinks = await readFile(new URL("../src/astribot/components/NodeLinks.t
 const cardsStyles = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");
 const power = await readFile(new URL("../src/astribot/components/useRobotPower.ts", import.meta.url), "utf8");
 const controls = await readFile(new URL("../src/astribot/components/RobotControls.tsx", import.meta.url), "utf8");
+const robotPose = await readFile(new URL("../src/astribot/components/useRobotPose.ts", import.meta.url), "utf8");
+const table = await readFile(new URL("../src/astribot/pages/StationsTableView.tsx", import.meta.url), "utf8");
 const restartHook = await readFile(new URL("../src/astribot/components/useNodeRestart.ts", import.meta.url), "utf8");
 const restartLib = await readFile(new URL("../src/astribot/lib/nodeRestart.ts", import.meta.url), "utf8");
 const stationDisplay = await readFile(new URL("../src/astribot/lib/stationDisplay.ts", import.meta.url), "utf8");
@@ -167,29 +169,21 @@ test("a faulted power state and the Node's power note are visible", () => {
   assert.match(card, /state === "fault"/);
   assert.match(card, /硬件报错/);
   assert.match(controls, /回位不可用/);
-  assert.match(controls, /电源状态为硬件报错/);
   assert.match(panel, /powerNote/);
   assert.match(page, /rlark\.io\/power/);
 });
 
-test("the home-pose control explains hold-to-move, the first hold, and why it is unavailable", () => {
-  assert.match(controls, /按住回位|Hold home/);
-  assert.match(controls, /robot-pose-hint/);
-  assert.match(controls, /按住不放才会移动|Hold the button to move/);
-  assert.match(controls, /已停止|Stopped/);
-  assert.match(controls, /驱动没在跑，先启动驱动|Start the driver first/);
-  // Before the first hold is acknowledged the button says it is requesting, not moving.
-  assert.match(controls, /"confirming"/);
-  assert.match(controls, /setPhase\("confirming"\)/);
-  assert.match(controls, /请求中…|Requesting…/);
-  assert.match(controls, /hold\.confirmed/);
-  assert.match(controls, /is-confirming/);
-  // A late hold receipt cannot restart a released hold: the session identity is checked before any phase change.
-  assert.match(controls, /if \(held\.current !== hold\) return;/);
-  assert.match(controls, /session\.state = "releasing"/);
-  assert.match(controls, /停止中…|Stopping…/);
-  // Inside a tile the hints float below the overlay instead of pushing the picture.
-  assert.match(cardsStyles, /station-tile-actions \.robot-pose-hint/);
+test("home is one press and its stop is always at hand", () => {
+  for (const source of [controls, robotPose, card, panel, page]) assert.doesNotMatch(source, /onPointerDown|setInterval\(tick|releasePoseSessions|按住回位/);
+  // The page's stop is outside the filters, the views and the choice, and moves into an open dialog.
+  assert.match(page, /const heldRobots = \[\.\.\.new Map\(\[\.\.\.Object\.values\(nodesByKey\)\.map\(controlledRobot\), \.\.\.fleet\.map\(robotOf\)\]/);
+  assert.match(page, /heldRobots\.length > 0 && \(toastHost \? createPortal\(stopAll, toastHost\) : stopAll\)/);
+  assert.match(card, /<RobotStopButton robots=\{\[poseRobot\]\}/);
+  assert.match(panel, /<RobotStopButton robots=\{\[poseRobot\]\}/);
+  assert.match(card, /<RobotPoseStatus robot=\{poseRobot\}/);
+  // A power request under way keeps no other one from being sent.
+  for (const source of [controls, panel, table]) assert.doesNotMatch(source, /power\.pending/);
+  assert.match(page, /zh=\{zh\} restartBusy=/);
 });
 
 test("the detail panel uses the full row for identity, network and conditions", () => {
@@ -424,16 +418,12 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   // The entry exists only for a Bound S1U robot: the tuner that acts on the label is the robot Addon's.
   assert.match(page, /machineModel\(labels\)\.toLowerCase\(\) === "s1u"/);
   assert.match(page, /stationPhase\(item\) === "Bound"/);
-  assert.match(page, /const restartPress = \(item: StationItem\)/);
+  assert.match(page, /const restartPress = async \(item: StationItem\)/);
   // The confirmation says someone must be on site and that the tuner's guards still apply.
   assert.match(page, /confirmInPage\(zh/);
   assert.match(page, /现场有人/);
   assert.match(page, /someone is on site/);
   assert.match(page, /急停守卫|emergency-stop guards/);
-  // The hold is released first, and only an explicit "released" proceeds to the confirmation and the write; the
-  // browser never blocks on the dialog while the machine may still be moving.
-  assert.match(page, /releasePoseSessions\(\[\{ key: keyOf\(item\), node: name, namespace: item\.metadata\.namespace, labels: labelsOf\(item\) \}\]\)\s*\.then\(async \(release\) => \{[\s\S]*?release !== "released"[\s\S]*?confirmInPage\(zh/);
-  assert.match(page, /restart\.reject\(name/);
   assert.match(page, /nodeUID: item\.spec\.nodeUID/);
   // Only the standalone label is written through the existing admin Node PATCH; the claim holder's annotation and
   // command paths are not used.
@@ -557,13 +547,13 @@ test("the camera wall centers a real 16:9 frame instead of letterboxing a full-w
   assert.doesNotMatch(cardsStyles, /\.stations-wall-grid \{[^}]*[^-]width:\s*100%/);
 });
 
-test("the batch drawer shows failed robots and forwards cancel, retry and dismiss", async () => {
+test("the batch drawer shows failed robots and forwards retry and dismiss", async () => {
   const batchPanel = await readFile(new URL("../src/astribot/components/BatchProgressPanel.tsx", import.meta.url), "utf8");
   assert.match(page, /onCoalescedRefresh:/);
   assert.match(page, /<BatchProgressPanel batch=\{power\.batch\}/);
   assert.match(batchPanel, /item\.status === "failed"/);
   assert.match(batchPanel, /item\.error/);
-  assert.match(batchPanel, /onClick=\{cancelBatch\}/);
+  assert.doesNotMatch(batchPanel, /cancel|queued/i);
   assert.match(batchPanel, /void retryFailed\(\)/);
   assert.match(batchPanel, /onClick=\{dismissBatch\}/);
 });
@@ -591,8 +581,8 @@ test("robots keep their places whoever holds them, in a fixed order, and move ho
   assert.match(page, /pageItems\.filter\(\(item\) => isRobotPlace\(item\)/);
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);
-  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} showCount=\{entries\.length !== holderItems\.length\} \/>/);
-  assert.match(controls, /按住一起回位/);
+  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} showCount=\{entries\.length !== holderItems\.length\} showStop=\{false\} \/>/);
+  assert.match(controls, /一起回位/);
 });
 
 test("no page asks with window.confirm, which an embedded browser answers unseen", async () => {

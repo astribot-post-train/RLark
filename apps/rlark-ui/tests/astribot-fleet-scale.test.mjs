@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as siteNodeDisplay from "../dist/test/astribot/lib/siteNodeDisplay.js";
 import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, filterAndSortFleetItems, parseStationSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
 
@@ -34,7 +35,8 @@ test("virtual windows clamp bounds and retain fixed row geometry", () => {
   assert.equal(defaultViewModeForCount(13, "wall"), "wall");
 });
 
-test("five power targets use one fleet refresh per round and settle from the returned Node state", async () => {
+// The hook outside React: its state slots, its timers on a clock of their own, and the Gateway's setRobotPower.
+function loadPower(setRobotPower, onCoalescedRefresh) {
   const { outputText } = ts.transpileModule(source, { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
   } });
@@ -49,61 +51,62 @@ test("five power targets use one fleet refresh per round and settle from the ret
     },
   };
   const timers = new Map();
+  const clock = { now: 0 };
   let sequence = 0;
-  let now = 0;
-  let writes = 0;
+  const reads = { individual: 0 };
   const exports = {};
   runInNewContext(outputText, {
-    exports, performance: { now: () => now },
+    exports, performance: { now: () => clock.now },
     window: {
       setTimeout: (callback, delay) => {
         const timerId = ++sequence;
-        timers.set(timerId, { callback, at: now + delay });
+        timers.set(timerId, { callback, at: clock.now + delay });
         return timerId;
       },
       clearTimeout: (timerId) => timers.delete(timerId),
     },
     require(name) {
       if (name === "react") return hooks;
-      if (name === "../api") return { stationsApi: { setRobotPower: async () => { writes++; } } };
+      if (name === "../api") return { stationsApi: { setRobotPower } };
       if (name === "./ConfirmDialog") return { confirmInPage: async () => true };
       if (name === "../lib/siteNodeDisplay") return siteNodeDisplay;
+      if (name === "../lib/robotPose") return robotPose;
       throw new Error(`Unexpected module ${name}`);
     },
   });
-  const targets = Array.from({ length: 5 }, (_, index) => ({
-    key: `robots/robot-${index}`, node: `robot-${index}`, namespace: "robots", desired: "ready", action: "driver_on",
-  }));
-  let refreshes = 0;
-  let individualReads = 0;
   const power = exports.useRobotPower(false, undefined, {
-    observe: async (live) => { individualReads += live.length; return {}; },
-  }, {
-    onCoalescedRefresh: async () => {
-      refreshes++;
-      if (refreshes === 1) throw new Error("temporary Nodes list failure");
-      return Object.fromEntries(targets.slice(0, 4).map(({ key, node, namespace }, index) => [key, {
-        metadata: { name: node, namespace, labels: { "rlark.io/power-state": index === 0 ? "ready" : "powered" },
-          annotations: { "rlark.io/power": JSON.stringify({ waiting: "driver starting" }) } },
-      }]));
-    },
+    observe: async (live) => { reads.individual += live.length; return {}; },
+  }, { onCoalescedRefresh });
+  // The slots of requests and batch, in the order the hook declares its state.
+  return { power, timers, clock, reads, pending: state[0], message: state[1], requests: state[4], batch: state[5] };
+}
+const powerTargets = (count) => Array.from({ length: count }, (_, index) => ({ key: `robots/robot-${index}`, node: `robot-${index}`, namespace: "robots" }));
+const start = { desired: "ready", action: "driver_on", label: "Start drivers" };
+
+test("five power targets use one fleet refresh per round and settle from the returned Node state", async () => {
+  const targets = powerTargets(5);
+  let refreshes = 0;
+  const { power, timers, clock, reads, requests } = loadPower(async (robots) => robots.map((robot) => ({ ...robot, status: 200, reason: "" })), async () => {
+    refreshes++;
+    if (refreshes === 1) throw new Error("temporary Nodes list failure");
+    return Object.fromEntries(targets.slice(0, 4).map(({ key, node, namespace }, index) => [key, {
+      metadata: { name: node, namespace, labels: { "rlark.io/power-state": index === 0 ? "ready" : "powered" },
+        annotations: { "rlark.io/power": JSON.stringify({ waiting: "driver starting" }) } },
+    }]));
   });
-  // Requests are the hook state slot initialized as the hook's exported requests object.
-  const requests = state.find((slot) => slot.value === power.requests);
-  await power.set(targets, "Start drivers");
-  assert.equal(writes, 5);
+  await power.set(targets, start);
   assert.equal(requests.value[targets[0].key].phase, "accepted");
 
   for (let round = 1; round <= 6; round++) {
-    now = round * 5000;
+    clock.now = round * 5000;
     for (const [timerId, { at, callback }] of [...timers]) {
-      if (at <= now) {
+      if (at <= clock.now) {
         timers.delete(timerId);
         await callback();
       }
     }
     assert.equal(refreshes, round);
-    assert.equal(individualReads, 0);
+    assert.equal(reads.individual, 0);
     if (round === 2) {
       assert.equal(requests.value[targets[0].key].phase, "observed");
       assert.equal(requests.value[targets[1].key].phase, "accepted");
@@ -114,6 +117,45 @@ test("five power targets use one fleet refresh per round and settle from the ret
   assert.equal(requests.value[targets[1].key].waiting, "driver starting");
   assert.equal(requests.value[targets[4].key].waiting, undefined);
   assert.equal(timers.size, 0);
+});
+
+test("the power of 128 robots is one request, and a failed row stands alone", async () => {
+  const calls = [];
+  const { power, batch, requests, message } = loadPower(async (robots, desired) => {
+    calls.push({ robots, desired });
+    return robots.map((robot, index) => index === 5 ? { ...robot, status: 409, reason: "superseded" } : { ...robot, status: 200, reason: "" });
+  });
+  await power.set(powerTargets(128), start);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].robots.length, 128);
+  assert.equal(JSON.stringify(calls[0].robots[5]), '{"namespace":"robots","name":"robot-5"}');
+  assert.equal(calls[0].desired, "ready");
+  assert.deepEqual([batch.value.total, batch.value.succeeded, batch.value.failed, batch.value.running], [128, 127, 1, 0]);
+  assert.equal(message.value, "robot-5: a later request is written already");
+  assert.equal(requests.value["robots/robot-5"].phase, "failed");
+  assert.equal(requests.value["robots/robot-6"].phase, "accepted");
+});
+
+test("a power-off goes out while the power-on before it is unanswered, and stands when that is answered late", async () => {
+  const answers = [];
+  const { power, batch, requests, pending } = loadPower((robots) => new Promise((resolve) => answers.push((status, reason = "") =>
+    resolve(robots.map((robot) => ({ ...robot, status, reason }))))));
+  const [target] = powerTargets(1);
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  const on = power.set([target], { desired: "ready", action: "power_on", label: "On" });
+  await turn();
+  const off = power.set([target], { desired: "off", action: "power_off", label: "Off" });
+  await turn();
+  assert.equal(answers.length, 2);
+  answers[1](200);
+  await off;
+  answers[0](409, "superseded");
+  await on;
+  assert.equal(requests.value[target.key].label, "Off");
+  assert.equal(requests.value[target.key].phase, "accepted");
+  assert.equal(batch.value.label, "Off");
+  assert.equal(batch.value.succeeded, 1);
+  assert.equal(pending.value, false);
 });
 
 test("fleet summaries use canonical phases and per-cluster counts", () => {

@@ -7,7 +7,7 @@ import { formatChinaDateTime } from "../../utils/time.js";
 import { isControlPlaneLabels } from "../../utils/nodeVisibility";
 import { NodeCameras } from "../components/NodeCameras";
 import { NodeLinks } from "../components/NodeLinks";
-import { RobotPoseButton } from "../components/RobotControls";
+import { RobotPoseButton, RobotPoseStatus, RobotStopButton } from "../components/RobotControls";
 import { cameraCells, publishedCameras, type CameraView } from "../lib/cameras";
 import { nodeSelfLink } from "../lib/nodeNetwork";
 import { admissionLabels, conditionView, stationDeleteReason } from "../lib/stationDrawer";
@@ -22,7 +22,6 @@ import { StationBodyStatePanel } from "./StationBodyStatePanel";
 import { StationRunningImages } from "./StationRunningImages";
 
 export interface StationPower {
-  pending: boolean;
   press: (action: RobotPowerAction, label: string) => void;
 }
 
@@ -66,6 +65,7 @@ export function StationDetailPanel({
   const admissionFor = admissionLabels(admission, zh);
   const networkState = stationNetworkState(station);
   const powerNow = robotPowerState(labels);
+  const poseRobot = { key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels, powerNote };
   const powerDesired = robotPowerDesired(labels);
   const selfCheck = robotSelfCheckState(labels);
   const maintenance = robotMaintenanceState(labels);
@@ -143,8 +143,10 @@ export function StationDetailPanel({
         </div>
       </div>
       <div className="station-detail-action-row">
-        {([["power_on", zh ? "上电" : "Power on"], ["driver_on", zh ? "启动驱动" : "Start driver"], ["driver_off", zh ? "关闭驱动" : "Stop driver"], ["power_off", zh ? "下电" : "Power off"]] as [RobotPowerAction, string][]).map(([action, label]) => <button key={action} type="button" className="secondary-button" disabled={power.pending} onClick={() => power.press(action, label)}>{label}</button>)}
-        <RobotPoseButton robots={[{ key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels }]} zh={zh} />
+        {([["power_on", zh ? "上电" : "Power on"], ["driver_on", zh ? "启动驱动" : "Start driver"], ["driver_off", zh ? "关闭驱动" : "Stop driver"], ["power_off", zh ? "下电" : "Power off"]] as [RobotPowerAction, string][]).map(([action, label]) => <button key={action} type="button" className="secondary-button" onClick={() => power.press(action, label)}>{label}</button>)}
+        <RobotPoseButton robots={[poseRobot]} zh={zh} />
+        <RobotStopButton robots={[poseRobot]} zh={zh} />
+        <RobotPoseStatus robot={poseRobot} zh={zh} />
       </div>
       {powerNote && <p className="station-detail-power-note"><strong>{zh ? "电源服务：" : "Power service: "}</strong>{powerNote}</p>}
       <details className="station-detail-rules"><summary>{zh ? "电源与维护规则" : "Power and maintenance rules"}</summary><p>{zh ? "期望状态保存在节点上；该上电没电或该运行的驱动停止时会自动恢复。急停或硬件故障时不会重拉。机器人正在使用时，下电会等它空闲。" : "The desired state stays on the Node and is reconciled when power or the driver is unexpectedly lost. It is not restored during an emergency stop or hardware fault. Power-off waits until the robot is idle."}</p></details>

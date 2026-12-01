@@ -12,7 +12,7 @@ import { useAutoRefresh } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { confirmInPage } from "../components/ConfirmDialog";
-import { RobotControls } from "../components/RobotControls";
+import { RobotControls, RobotStopButton } from "../components/RobotControls";
 import { NodeName } from "../components/NodeName";
 import { useNodeRestart } from "../components/useNodeRestart";
 import { useNodeEvents } from "../components/useNodeEvents";
@@ -24,7 +24,7 @@ import { type NodeJoinTarget } from "../lib/nodeJoin";
 import { assessRobotRejoin } from "../lib/robotRejoin";
 import { clearRejoinObservations, isRejoinTerminal, isRobotRejoinOperation, machinesForRejoin, newRejoinRequestID, pickRejoinOperation, publishRejoinObservation, readOperationPages, readRejoinTracks, rejoinBusy, rejoinCoarseKey, rejoinObservation, robotModelForRejoin, writeRejoinTrack, type RobotRejoinCardState, type RobotRejoinTrack } from "../lib/robotRejoinTask";
 import { isControlPlaneLabels } from "../../utils/nodeVisibility";
-import { admissionStateLabel, isRobotNode, machineModel, robotPowerAfter, robotPowerDesired, type IssuedNodeAdmission, type NodeAdmission, type RobotPowerAction, type SiteNode } from "../lib/siteNodeDisplay";
+import { admissionStateLabel, controlledRobot, isRobotNode, machineModel, robotPowerAfter, robotPowerDesired, type IssuedNodeAdmission, type NodeAdmission, type RobotPowerAction, type SiteNode } from "../lib/siteNodeDisplay";
 import { cameraCells, publishedCameras, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { computeFleetSummary, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, selectFleetSummary, type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode } from "../lib/stationFleet";
@@ -34,7 +34,6 @@ import { CameraPreviewDialog } from "./CameraPreviewDialog";
 import { StationCard, type StationCardVariant } from "./StationCard";
 import { StationDetailDialog } from "./StationDetailDialog";
 import { StationDetailPanel } from "./StationDetailPanel";
-import { releasePoseSessions } from "../components/RobotControls";
 import { AdmissionRecords, NodeOperations } from "./StationRecords";
 import { stationFacts } from "../lib/stationDrawer";
 import { shortUID, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
@@ -394,7 +393,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const holderNode = (item: StationItem): CRDNode => ({ ...nodesByKey[keyOf(item)], metadata: { ...nodesByKey[keyOf(item)]?.metadata, name: item.metadata.name, namespace: item.metadata.namespace, labels: labelsOf(item) } } as CRDNode);
   const holderSwitch = (item: StationItem) => isHolderItem(item) ? <RobotHolderSwitch node={holderNode(item)} machine={holderMachines[item.metadata.name]} zh={zh} /> : null;
   const chosenItems = visibleRobots.filter((item) => chosen.has(selectionKey(item)));
-  const entries = visibleRobots.map((item) => ({ key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace, labels: item.labels }));
+  const robotOf = (item: FleetStation) => ({ key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace, labels: item.labels, powerNote: item.annotations?.["rlark.io/power"] });
+  const entries = visibleRobots.map(robotOf);
+  // Every robot RLark holds, whatever the page is filtered to: those on the page, and those of its Nodes that are not.
+  const heldRobots = [...new Map([...Object.values(nodesByKey).map(controlledRobot), ...fleet.map(robotOf)].map((robot) => [robot.key, robot])).values()]
+    .filter((robot) => isRobotNode(robot.labels));
   const selectedKeys = new Set(chosenItems.map(keyOf));
   const chosenEntries = entries.filter((entry) => selectedKeys.has(entry.key));
   const recordAdmissions = clusterID ? admissions.filter((entry) => entry.cluster_id === clusterID) : admissions;
@@ -639,10 +642,9 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     { value: "Retired", label: zh ? "已移除" : "Retired" },
   ];
 
+  const stopAll = <div className="stations-stop-all"><RobotStopButton robots={heldRobots} zh={zh} all /></div>;
   const powerPress = (item: StationItem, action: RobotPowerAction, label: string) => {
-    const entry = { key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace, desired: robotPowerAfter(action, robotPowerDesired(labelsOf(item))), action };
-    // The machine must not be moving while the browser blocks on the confirmation dialog.
-    void releasePoseSessions([{ key: keyOf(item), node: entry.node, namespace: entry.namespace, labels: labelsOf(item) }]).then(() => power.set([entry], label));
+    void power.set([{ key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace }], { desired: robotPowerAfter(action, robotPowerDesired(labelsOf(item))), action, label });
   };
 
   // The recovery entry of a station the plane does not see as Bound: re-read the node, the site network and the
@@ -768,24 +770,13 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
 
   // A whole-machine restart is written as one one-shot Node label, never as a command: the robot's node tuner keeps
   // its own node-profile, occupancy and emergency-stop guards, and the console only follows the records it publishes.
-  const restartPress = (item: StationItem) => {
+  const restartPress = async (item: StationItem) => {
     if (restart.pending) return;
     const name = item.metadata.name;
-    // Stop any live home-pose hold first, then confirm: only a robot confirmed stopped is asked to reboot, and the
-    // confirmation never runs while the machine may still be moving.
-    void releasePoseSessions([{ key: keyOf(item), node: name, namespace: item.metadata.namespace, labels: labelsOf(item) }])
-      .then(async (release) => {
-        if (release !== "released") {
-          restart.reject(name, zh
-            ? `回位会话没有确认停止（${release}），本次不提交整机重启；请先确认机器人已停止。`
-            : `The home-pose session was not confirmed stopped (${release}); the restart is not submitted. Make sure the robot has stopped first.`);
-          return;
-        }
-        if (!await confirmInPage(zh
-          ? `整机重启 ${name}？\n\n这会写入一次性 Node 标签 rlark.io/restart-request：robot tuner 会停驱动、下电并重启整机一次。它的节点配置、占用（Run 或设备会话）与急停守卫仍然生效，可能排队或拒绝。\n\n请确认现场有人、机器人周围安全、急停可及；重启完成前不要下发其他动作。`
-          : `Restart the whole machine ${name}?\n\nThis writes the one-shot Node label rlark.io/restart-request: the robot's tuner stops the driver, powers off and reboots the machine once, under its node-profile, occupancy (a Run or device session) and emergency-stop guards, so it may queue or refuse.\n\nMake sure someone is on site, the robot's surroundings are safe, and its emergency stop is reachable; send no other action until it finishes.`, zh ? "整机重启" : "Restart", zh)) return;
-        restart.start({ key: keyOf(item), node: name, namespace: item.metadata.namespace, nodeUID: item.spec.nodeUID });
-      });
+    if (!await confirmInPage(zh
+      ? `整机重启 ${name}？\n\n这会写入一次性 Node 标签 rlark.io/restart-request：robot tuner 会停驱动、下电并重启整机一次。它的节点配置、占用（Run 或设备会话）与急停守卫仍然生效，可能排队或拒绝。\n\n请确认现场有人、机器人周围安全、急停可及；重启完成前不要下发其他动作。`
+      : `Restart the whole machine ${name}?\n\nThis writes the one-shot Node label rlark.io/restart-request: the robot's tuner stops the driver, powers off and reboots the machine once, under its node-profile, occupancy (a Run or device session) and emergency-stop guards, so it may queue or refuse.\n\nMake sure someone is on site, the robot's surroundings are safe, and its emergency stop is reachable; send no other action until it finishes.`, zh ? "整机重启" : "Restart", zh)) return;
+    restart.start({ key: keyOf(item), node: name, namespace: item.metadata.namespace, nodeUID: item.spec.nodeUID });
   };
 
   // Inventory rows: the quiet-list grammar for non-robot nodes — icon, name, a dot status word, mono facts and a
@@ -824,7 +815,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     };
     return new Map(places.map((item): [string, Actions] => [keyOf(item), {
       press: (action, label) => cardHandlers.current.powerPress(item, action, label),
-      start: () => cardHandlers.current.restartPress(item),
+      start: () => void cardHandlers.current.restartPress(item),
       run: () => void cardHandlers.current.recheck(item),
       onToggle: () => cardHandlers.current.toggleOpen(item),
       onChoose: (checked) => choose(item, checked),
@@ -863,6 +854,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       cameraReport={fleetByKey.get(key)?.annotations?.["rlark.io/cameras"]}
       admission={admissionOf(item)}
       labels={labels}
+      powerNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/power"]}
       siteDataState={siteDataState}
       now={now}
       zh={zh}
@@ -913,7 +905,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       refreshError={actionError?.key === key ? actionError.message : ""}
       now={now}
       zh={zh}
-      power={{ pending: power.pending, press: (action, label) => powerPress(item, action, label) }}
+      power={{ press: (action, label) => powerPress(item, action, label) }}
       deleting={deletePending === key}
       admissionPending={admissionPending?.key === key ? admissionPending.kind : ""}
       onDismiss={() => closePanel(item)}
@@ -1055,7 +1047,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               setWallKeys((current) => new Set([...current, ...chosenItems.map(selectionKey)]));
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
-            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} />
+            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} />
           </>}
         </div>
         {view === "table" && groups.size > 0 && <div className="stations-table-clusters" role="group" aria-label={zh ? "折叠集群" : "Collapse clusters"}>
@@ -1069,7 +1061,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               metaByKey={metaByKey} zh={zh} selected={wallKeys.size > 0} onClear={() => setWallKeys(new Set())} onPreview={openZoom} />
           : visible.length === 0 ? <div className="stations-state muted">{zh ? "没有匹配的场站节点" : "No matching site nodes"}</div>
           : view === "table" ? <StationsTableView items={unfolded} metaByKey={metaByKey} nodesByKey={nodesByKey} chosen={new Set(visible.filter((item) => (isRobotItem(item) || isHolderItem(item)) && chosen.has(selectionKey(item))).map(keyOf))} holder={holderSwitch}
-              now={now} zh={zh} busy={power.pending} restartBusy={(item) => Boolean(outstandingRestart(restartObservationOf(item)) ||
+              now={now} zh={zh} restartBusy={(item) => Boolean(outstandingRestart(restartObservationOf(item)) ||
                 (restart.pending && restart.activeLabel === item.metadata.name))}
               recheckKey={recheckKey} onChoose={choose} onPower={powerPress} onDetails={toggleOpen} onRecheck={(item) => void recheck(item)}
               onRejoin={(item) => submitRobotRejoin(item, keyOf(item))} onPreview={(item, trigger) => {
@@ -1111,7 +1103,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       {detailItem && <StationDetailDialog labelledBy={`${detailsID}-title`} onClose={() => closePanel(detailItem)}>
         {panel(detailItem)}
       </StationDetailDialog>}
-      {!detailItem && !zoom && <BatchProgressPanel batch={power.batch} cancelBatch={power.cancelBatch} retryFailed={power.retryFailed} dismissBatch={() => { power.dismissBatch(); power.clear(); }} zh={zh} />}
+      {heldRobots.length > 0 && (toastHost ? createPortal(stopAll, toastHost) : stopAll)}
+      {!detailItem && !zoom && <BatchProgressPanel batch={power.batch} retryFailed={power.retryFailed} dismissBatch={() => { power.dismissBatch(); power.clear(); }} zh={zh} />}
       {(power.pending || power.message) && (!power.batch || detailItem || zoom) && (toastHost
         ? createPortal(<div className={`stations-power-toast stations-power-toast-in-dialog${power.failed ? " is-error" : ""}`} role={power.failed ? "alert" : "status"}>
           <span className={`stations-power-toast-icon${power.pending ? " is-pending" : ""}`} aria-hidden="true">{power.pending ? <span className="stations-power-spinner" /> : power.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>

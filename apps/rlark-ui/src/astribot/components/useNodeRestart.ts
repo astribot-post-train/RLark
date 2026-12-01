@@ -288,14 +288,6 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     setActiveLabel("");
   };
 
-  // A refusal before the write (the robot could not be confirmed stopped, or the administrator cancelled) is reported
-  // on the page's restart notice; nothing is written.
-  const reject = (label: string, text: string) => {
-    setActiveLabel(label);
-    setFailed(true);
-    setMessage(text);
-  };
-
   return {
     pending,
     message,
@@ -303,7 +295,6 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     failed,
     requests,
     start,
-    reject,
     clear,
   };
 }

@@ -1608,8 +1608,7 @@
 .stations-group-toggle small { font-variant-numeric: tabular-nums; }
 .stations-robot-group > .stations-group-toggle { align-self: flex-start; margin-bottom: 8px; }
 .stations-selection:empty { display: none; }
-/* The bars' buttons share one line: what a bar says goes to the end of it, and only a failure may add a line. Why the
-   home button is off is its tooltip. */
+/* The bars' buttons share one line: what a bar says goes to the end of it, and only a failure may add a line. */
 .stations-page .stations-selection { gap: 6px; }
 .stations-page .stations-selection .secondary-button { padding-inline: 8px; }
 .stations-page .stations-selection > .robot-controls { display: contents; }
@@ -1617,8 +1616,33 @@
 .stations-page .stations-selection > .robot-controls > span { min-width: 102px; }
 .stations-page .stations-selection > .robot-controls > span + button { min-width: 88px; justify-content: center; }
 .stations-page .stations-selection small { order: 1; font-size: 11px; }
-.stations-page .stations-selection .robot-pose-hint:not([role]) { display: none; }
 .stations-page .stations-selection small:not([role="alert"]) { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Always at hand, whatever the page is scrolled or filtered to; left of the toasts and the progress panel. */
+.stations-stop-all {
+  position: fixed;
+  z-index: 90;
+  right: min(500px, 50vw);
+  bottom: 48px;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 420px;
+}
+.stations-stop-all .robot-stop-button { box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+.stations-stop-all .robot-controls-error {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--red);
+  border-radius: 10px;
+  background: var(--panel);
+}
+/* On a phone the toasts and the panel are as wide as the page: the stop stays below them. */
+@media (max-width: 900px) {
+  .stations-stop-all { right: 20px; }
+  #root .stations-page :is(.stations-batch-panel, .stations-power-toast) { bottom: 100px; }
+}
 .stations-batch-panel {
   position: fixed;
   z-index: 30;

@@ -341,7 +341,7 @@ export function machineLabelChoices(machines: Machine[], classes: MachineList["c
 }
 
 // A robot's desired power is kept on its Node: the label rlark.io/robot-power (off | powered | ready, with the time it
-// was set; without it a robot is wanted ready), which this page sets through the Gateway (PUT …/nodes/{name}/robot-power,
+// was set; without it a robot is wanted ready), which this page sets through the Gateway (PUT …/robots/power,
 // which records who did) and the robot's model Addon (s1u-robot) converges on all the time.
 // What the robot is now is the label rlark.io/power-state the Addon reports.
 export type RobotPowerDesired = "off" | "powered" | "ready";
@@ -440,25 +440,21 @@ export function robotPowerStateNote(state: RobotPowerState | "", zh: boolean): s
     : ({ off: "Power is off: start the driver and home need power first", estop: "Emergency stop pressed: power-on and start-driver are unavailable; power-off can still be sent", fault: "Hardware error: power-on and start-driver are unavailable; power-off can still be sent", unknown: "The power state is unreadable: the power service may refuse the command", "": "The power state has not been reported: driver controls wait for it" } as Record<string, string>)[state] ?? "";
 }
 
-// The power service's own explanation, rlark.io/power {waiting}: why the robot is not converging on the desired
-// state now (in use, the 10-second wait after a power-off, a pressed emergency stop, the vendor's service).
-export function robotPowerWaiting(annotation?: string): string {
-  if (!annotation) return "";
-  try {
-    const parsed = JSON.parse(annotation) as { waiting?: unknown };
-    return typeof parsed.waiting === "string" ? parsed.waiting.trim() : "";
-  } catch {
-    return "";
-  }
+// The last home movement as the robot's power service reports it; at is when the phase began, by the robot's clock.
+export interface RobotPoseReport {
+  phase: "moving" | "stopping" | "arrived" | "stopped" | "failed";
+  reason: string;
+  at: number;
 }
 
-// Why the robot's power service refused a hold-to-move pose (409 {reason}): maintenance carries its why.
-export function robotPoseRefusalLabel(reason: string, zh: boolean): string {
-  const [kind, why] = reason.split(/:\s*/, 2);
-  const text = zh
-    ? ({ estop: "急停按下", fault: "硬件报错", not_powered: "未上电", driver_not_running: "驱动没在跑", claimed: "被 Run 占着", in_use: "正在被使用", maintenance: "在做维护", vendor_monitor_down: "厂商监控没有应答" } as Record<string, string>)[kind]
-    : ({ estop: "emergency stop pressed", fault: "hardware error", not_powered: "not powered", driver_not_running: "driver not running", claimed: "held by a Run", in_use: "in use", maintenance: "under maintenance", vendor_monitor_down: "the vendor's monitor does not answer" } as Record<string, string>)[kind];
-  return text ? (why ? (zh ? `${text}（${why}）` : `${text} (${why})`) : text) : reason;
+// The power service's annotation rlark.io/power. waiting: why the robot is not converging on the desired state now (in
+// use, the 10-second wait after a power-off, a pressed emergency stop, the vendor's service). errors: the vendor's codes.
+export function robotPowerNote(annotation?: string): { waiting?: string; errors?: string[]; pose?: RobotPoseReport | null } {
+  try {
+    return JSON.parse(annotation || "{}");
+  } catch {
+    return {};
+  }
 }
 
 // Where the robot is with a maintenance its Addon does by itself while nobody uses it (a restart its node profile
@@ -525,6 +521,8 @@ export interface ControlledRobot {
   node: string;
   namespace: string;
   labels?: Record<string, string>;
+  // Its annotation rlark.io/power.
+  powerNote?: string;
 }
 
 // A robot's RLark Node as the robot controls take it.
@@ -536,4 +534,5 @@ export const controlledRobot = (node: CRDNode): ControlledRobot => ({
   node: node.metadata.name,
   namespace: node.metadata.namespace ?? "",
   labels: node.metadata.labels,
+  powerNote: node.metadata.annotations?.["rlark.io/power"],
 });
