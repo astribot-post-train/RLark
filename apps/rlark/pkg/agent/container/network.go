@@ -226,7 +226,7 @@ func (a *containerNetworkAdapter) GetContainerNetworkDial(ctx context.Context, c
 	if target.Node == "" || target.IP == "" {
 		return func(context.Context) (net.Conn, error) { return nil, fmt.Errorf("server not found") }, nil
 	}
-	return a.containerDial(ctx, domain, target, cred.DomainID)
+	return a.containerDial(ctx, domain, target, cred.DomainID, true)
 }
 
 func (a *containerNetworkAdapter) resolveNetworkTarget(domainID, host string) (*v1alpha1.DomainPeer, v1alpha1.DomainPodInfo, error) {
@@ -242,7 +242,8 @@ func (a *containerNetworkAdapter) resolveNetworkTarget(domainID, host string) (*
 	return domain, v1alpha1.DomainPodInfo{}, nil
 }
 
-func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1alpha1.DomainPeer, targetPod v1alpha1.DomainPodInfo, domainID string) (utils.Dial, error) {
+// Probe dials pass business=false so dial_total keeps describing business traffic.
+func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1alpha1.DomainPeer, targetPod v1alpha1.DomainPodInfo, domainID string, business bool) (utils.Dial, error) {
 	logger := log.FromContext(ctx)
 	// 1. 如果在同一个集群内，可以直接通过节点访问
 	if targetPod.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
@@ -251,11 +252,13 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 			var dialer net.Dialer
 			// 直接通过目标 Pod 的 LocalIP 访问其 5700 端口（proxy 端口）
 			conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(targetPod.LocalIP, "5700"))
-			status := "success"
-			if err != nil {
-				status = "error"
+			if business {
+				status := "success"
+				if err != nil {
+					status = "error"
+				}
+				nodeservermetrics.Metrics().IncDial("direct", status)
 			}
-			nodeservermetrics.Metrics().IncDial("direct", status)
 			return a.routedConnection(conn, targetPod, observability.DirectTCP, "direct"), err
 		}, nil
 	}
@@ -277,11 +280,13 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 				PrivateKey:  dpeer.Spec.Key,
 			})
 			conn, err := dialer.DialContext(ctx, "tcp", target)
-			status := "success"
-			if err != nil {
-				status = "error"
+			if business {
+				status := "success"
+				if err != nil {
+					status = "error"
+				}
+				nodeservermetrics.Metrics().IncDial("ssh", status)
 			}
-			nodeservermetrics.Metrics().IncDial("ssh", status)
 			return a.routedConnection(conn, targetPod, observability.SSHRelay, observability.SSHRouteID(a.sshAddr)), err
 		}, nil
 	}
@@ -304,7 +309,7 @@ func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, po
 	if transport != route.Transport {
 		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
-	dial, err := a.containerDial(ctx, domain, target, domainID)
+	dial, err := a.containerDial(ctx, domain, target, domainID, false)
 	if err != nil {
 		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
@@ -338,7 +343,8 @@ func exchangeNetworkProbe(ctx context.Context, dial utils.Dial, ip string) obser
 	}
 	cancelSetup()
 	if !ready {
-		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
+		// The route reached the destination sidecar; only the echo workload is down.
+		return observability.ProbeResult{Outcome: observability.ProbeTargetUnavailable}
 	}
 	connected := time.Now()
 	exchangeCtx, cancelExchange := context.WithTimeout(ctx, observability.ProbeTimeout)

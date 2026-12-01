@@ -117,7 +117,7 @@ The sidecar exposes Prometheus metrics and pprof on `--sidecar-metrics-listen` (
 | `rlark_sidecar_proxy_connections_active` | — | Currently open inbound proxy connections. |
 | `rlark_sidecar_hosts_sync_total` | `status=success\|error` | Hosts file synchronization attempts. |
 | `rlark_nodeserver_connections_total` / `_active` | — | Connections accepted on the NodeServer Unix socket. |
-| `rlark_nodeserver_dial_total` | `type=direct\|ssh`, `status=success\|error` | Upstream dials, split by same-cluster direct and cross-cluster relay. |
+| `rlark_nodeserver_dial_total` | `type=direct\|ssh`, `status=success\|error` | Upstream business dials, split by same-cluster direct and cross-cluster relay. Network observability probe dials are not counted. |
 | `rlark_nodeserver_ssh_reconnect_total` | `domain` | SSH transport reconnections. Sustained growth means the relay is flapping. |
 
 ### Common failures

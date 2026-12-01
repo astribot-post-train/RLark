@@ -21,14 +21,15 @@ const (
 type ProbeOutcome string
 
 const (
-	ProbeSucceeded     ProbeOutcome = "success"
-	ProbeTimedOut      ProbeOutcome = "timeout"
-	ProbeRouteMismatch ProbeOutcome = "route_mismatch"
-	ProbeBusy          ProbeOutcome = "target_busy"
-	ProbeFailed        ProbeOutcome = "exchange_failed"
-	ProbeDialFailed    ProbeOutcome = "dial_failed"
-	ProbeDisconnected  ProbeOutcome = "disconnected"
-	ProbeUnconfirmed   ProbeOutcome = "sidecar_unconfirmed"
+	ProbeSucceeded         ProbeOutcome = "success"
+	ProbeTimedOut          ProbeOutcome = "timeout"
+	ProbeRouteMismatch     ProbeOutcome = "route_mismatch"
+	ProbeBusy              ProbeOutcome = "target_busy"
+	ProbeFailed            ProbeOutcome = "exchange_failed"
+	ProbeDialFailed        ProbeOutcome = "dial_failed"
+	ProbeDisconnected      ProbeOutcome = "disconnected"
+	ProbeUnconfirmed       ProbeOutcome = "sidecar_unconfirmed"
+	ProbeTargetUnavailable ProbeOutcome = "target_unavailable"
 )
 
 type ProbeResult struct {

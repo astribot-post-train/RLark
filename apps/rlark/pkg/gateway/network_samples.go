@@ -187,7 +187,7 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 		sample := &networkProbeSample{networkSampleWindow: result.networkSampleWindow}
 		sample.State = "unsupported"
 		return sample, "unsupported", &reason
-	case observability.ProbeBusy, observability.ProbeFailed, observability.ProbeUnconfirmed:
+	case observability.ProbeBusy, observability.ProbeFailed, observability.ProbeUnconfirmed, observability.ProbeTargetUnavailable:
 		if settled == 0 {
 			result.State = "unavailable"
 		}

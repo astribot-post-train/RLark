@@ -117,7 +117,7 @@ Sidecar 在 `--sidecar-metrics-listen`（默认 `:5790`）暴露 Prometheus 指�
 | `rlark_sidecar_proxy_connections_active` | — | 当前打开的入向 Proxy 连接数。 |
 | `rlark_sidecar_hosts_sync_total` | `status=success\|error` | hosts 文件同步尝试次数。 |
 | `rlark_nodeserver_connections_total` / `_active` | — | NodeServer Unix socket 上接受的连接数。 |
-| `rlark_nodeserver_dial_total` | `type=direct\|ssh`、`status=success\|error` | 上游拨号次数，区分同集群直连与跨集群中继。 |
+| `rlark_nodeserver_dial_total` | `type=direct\|ssh`、`status=success\|error` | 上游业务拨号次数，区分同集群直连与跨集群中继。不含网络观测探针的拨号。 |
 | `rlark_nodeserver_ssh_reconnect_total` | `domain` | SSH 传输重连次数。持续增长说明中继在抖动。 |
 
 ### 常见故障

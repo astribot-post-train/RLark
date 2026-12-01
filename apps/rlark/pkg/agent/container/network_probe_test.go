@@ -9,8 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/stretchr/testify/require"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	"github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	nodeservermetrics "github.com/rlinf/rlark/apps/rlark/pkg/network/nodeserver"
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 )
 
 func TestExchangeNetworkProbeClassifiesFailures(t *testing.T) {
@@ -23,10 +27,10 @@ func TestExchangeNetworkProbeClassifiesFailures(t *testing.T) {
 		{name: "direct connection refused", dial: func(context.Context) (net.Conn, error) { return nil, errors.New("connection refused") }, want: observability.ProbeDialFailed},
 		{name: "SSH channel open rejected", dial: func(context.Context) (net.Conn, error) { return nil, errors.New("SSH channel open failed") }, want: observability.ProbeDialFailed},
 		{name: "target-side dial timeout", dial: func(context.Context) (net.Conn, error) { return nil, timeoutError{} }, want: observability.ProbeDialFailed},
-		{name: "proxy explicitly rejects target", serve: func(conn net.Conn) {
+		{name: "destination sidecar cannot reach echo workload", serve: func(conn net.Conn) {
 			_, _ = readProbeHeader(conn)
 			_ = observability.WriteProbeReady(conn, false)
-		}, want: observability.ProbeDialFailed},
+		}, want: observability.ProbeTargetUnavailable},
 		{name: "old sidecar response", serve: func(conn net.Conn) { _, _ = readProbeHeader(conn); _, _ = conn.Write([]byte("OLDMAGIC")) }, want: observability.ProbeUnconfirmed},
 		{name: "invalid readiness magic", serve: func(conn net.Conn) { _, _ = readProbeHeader(conn); _, _ = conn.Write([]byte("NOTMAGIC")) }, want: observability.ProbeUnconfirmed},
 		{name: "exchange reset", serve: func(conn net.Conn) {
@@ -125,4 +129,47 @@ func readProbeHeader(conn net.Conn) (string, error) {
 		}
 		header.WriteByte(one[0])
 	}
+}
+
+func directDialErrors(t *testing.T) float64 {
+	t.Helper()
+	families, err := ctrlmetrics.Registry.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if family.GetName() != "rlark_nodeserver_dial_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := map[string]string{}
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			if labels["type"] == "direct" && labels["status"] == "error" {
+				return metric.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
+}
+
+func TestProbeDialsStayOutOfBusinessDialMetrics(t *testing.T) {
+	_ = nodeservermetrics.Metrics()
+	adapter := &containerNetworkAdapter{globalNamespace: "local", enableSameClusterDirect: true}
+	target := v1alpha1.DomainPodInfo{GlobalNamespace: "local", LocalIP: "127.0.0.1"}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	before := directDialErrors(t)
+	probeDial, err := adapter.containerDial(ctx, nil, target, "domain", false)
+	require.NoError(t, err)
+	if conn, err := probeDial(ctx); err == nil {
+		_ = conn.Close()
+		t.Skip("port 5700 accepts connections on this host")
+	}
+	require.Equal(t, before, directDialErrors(t))
+
+	businessDial, err := adapter.containerDial(ctx, nil, target, "domain", true)
+	require.NoError(t, err)
+	_, _ = businessDial(ctx)
+	require.Equal(t, before+1, directDialErrors(t))
 }

@@ -174,7 +174,7 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 					success++
 				case ProbeTimedOut:
 					timeouts++
-				case ProbeRouteMismatch, ProbeBusy, ProbeFailed, ProbeDialFailed, ProbeDisconnected, ProbeUnconfirmed:
+				case ProbeRouteMismatch, ProbeBusy, ProbeFailed, ProbeDialFailed, ProbeDisconnected, ProbeUnconfirmed, ProbeTargetUnavailable:
 				default:
 					return fmt.Errorf("invalid probe outcome")
 				}

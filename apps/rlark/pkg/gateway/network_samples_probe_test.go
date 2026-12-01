@@ -78,3 +78,23 @@ func TestNetworkProbeExcludesUnconfirmedSidecarFromSLACount(t *testing.T) {
 	require.Zero(t, sample.Timeout)
 	require.Zero(t, sample.Disconnected)
 }
+
+func TestNetworkProbeReportsUnavailableEchoWorkloadAsUnknown(t *testing.T) {
+	now := time.Now().UTC()
+	destination := observability.NodeRef{UID: "destination"}
+	end := now.Add(-time.Second)
+	probe := observability.ProbeWindow{
+		Outcomes: []observability.ProbeOutcome{
+			observability.ProbeSucceeded, observability.ProbeSucceeded, observability.ProbeTargetUnavailable,
+		},
+		RTTMicroseconds:     []int64{1000, 1000},
+		ConnectMicroseconds: []int64{100, 100},
+	}
+	rows := []db.NetworkWindow{{SourceUID: "source", DestinationUID: destination.UID, WindowEnd: end, ReceivedAt: end,
+		Window: observability.Window{Destination: destination, Transport: observability.DirectTCP, RouteID: "route", Start: end.Add(-time.Second), End: end, Probe: &probe}}}
+	sample, state, reason := networkProbe(rows, now, time.Minute)
+	require.Equal(t, "unknown", state, "a stopped echo workload is not a network outage")
+	require.Equal(t, string(observability.ProbeTargetUnavailable), *reason)
+	require.Equal(t, 2, sample.Settled)
+	require.Zero(t, sample.Disconnected)
+}
