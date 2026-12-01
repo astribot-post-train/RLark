@@ -72,6 +72,28 @@ spec:
                 maxLength: 64
                 minLength: 64
                 type: string
+              controlPlane:
+                description: |-
+                  ControlPlane makes the machine the control plane of its cluster, which
+                  has none yet, instead of a worker of it.
+                properties:
+                  name:
+                    description: Name is what every node reaches the cluster's API
+                      at; the SiteNetwork gives it the node's tunnel address.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  podSubnet:
+                    maxLength: 18
+                    type: string
+                  serviceSubnet:
+                    maxLength: 18
+                    type: string
+                required:
+                - name
+                - podSubnet
+                - serviceSubnet
+                type: object
               expiresAt:
                 description: ExpiresAt ends the time in which the code can be redeemed.
                 format: date-time
@@ -84,6 +106,15 @@ spec:
                   IssuedBy and IssuedAt are who gave out the current code and when: the
                   authenticated identity at the Gateway, never a value the request names.
                 maxLength: 256
+                type: string
+              joinKey:
+                description: |-
+                  JoinKey is the WireGuard public key of the tunnel a machine opens to
+                  redeem the code: one that reaches Station API no other way, as a machine
+                  on the Internet. It is a member of the network from when the code is
+                  given out until the machine is a node or the code has expired; the
+                  private key is in the line the code was given out in and stored nowhere.
+                maxLength: 44
                 type: string
               labels:
                 additionalProperties:
@@ -181,6 +212,14 @@ spec:
                 maxLength: 262144
                 type: string
               configHash:
+                type: string
+              joinAddress:
+                description: |-
+                  JoinAddress is the tunnel address of spec.joinKey, and JoinConfig the
+                  document of its tunnel, while the code can be redeemed with it.
+                type: string
+              joinConfig:
+                maxLength: 262144
                 type: string
               observedGeneration:
                 format: int64

@@ -87,7 +87,7 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 	case p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded && listed:
 		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "cluster "+p.Name+" is made and listed: delete the cluster first; clearing then takes away what its making declared")
 		return
-	case reached && req.Password == "" && !req.MachineGone:
+	case reached && p.Spec.Machine != nil && req.Password == "" && !req.MachineGone:
 		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more")
 		return
 	case !g.provisions.start(p.Name):
@@ -97,7 +97,7 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 	defer g.provisions.end(p.Name)
 	password := []byte(req.Password)
 	defer clear(password)
-	if user := strings.TrimSpace(req.User); user != "" {
+	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil {
 		p.Spec.Machine.User = user
 	}
 	if p.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning {
@@ -142,8 +142,13 @@ func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 			return steps, err
 		}
 	}
-	if len(password) > 0 && p.UID != "" && p.Status.HostKey != "" {
-		machine, _, err := g.provisionDial(ctx, p.Spec.Machine, password, p.Status.HostKey)
+	if p.Spec.Machine == nil {
+		if err := g.withdrawCode(ctx, p); err != nil {
+			return steps, err
+		}
+		steps = append(steps, "机器 "+p.Spec.NodeName+"：入网码和它交出的凭据已删；它已是控制面的话，在机器上执行 sudo "+provisioning.BootstrapDir+"/station-bootstrap control-plane undo")
+	} else if len(password) > 0 && p.UID != "" && p.Status.HostKey != "" {
+		machine, _, err := g.provisionDial(ctx, *p.Spec.Machine, password, p.Status.HostKey)
 		if err != nil {
 			return steps, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 		}

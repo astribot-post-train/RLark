@@ -68,6 +68,12 @@ type answer struct {
 		Token      string `json:"token"`
 		CACertHash string `json:"ca_cert_hash"`
 	} `json:"join"`
+	// ControlPlane makes the machine its new cluster's control plane instead of a worker.
+	ControlPlane *struct {
+		Name          string `json:"name"`
+		PodSubnet     string `json:"pod_subnet"`
+		ServiceSubnet string `json:"service_subnet"`
+	} `json:"control_plane"`
 	Labels string `json:"labels"`
 	Taints string `json:"taints"`
 	// The node's volumes, "NAME=SIZE:PATH,..." (lib.sh, volumes).
@@ -240,6 +246,21 @@ func main() {
 	}{server, "ca.crt"})
 	if err := os.WriteFile("/etc/rlark/station/station-api.json", append(pointer, '\n'), 0644); err != nil {
 		log.Fatal(err)
+	}
+	if c := granted.ControlPlane; c != nil {
+		// WORKLOADS: the cluster's first machine runs its work too.
+		command := hostCommand(stage + "/control-plane.sh")
+		command.Stdout, command.Stderr = os.Stdout, os.Stderr
+		command.Env = append(os.Environ(), "PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+			"CONTROL_PLANE_NAME="+c.Name, "POD_SUBNET="+c.PodSubnet, "SERVICE_SUBNET="+c.ServiceSubnet, "NODE_NAME="+granted.NodeName, "WORKLOADS=yes")
+		if err := command.Run(); err != nil {
+			log.Fatalf("control plane: %v", err)
+		}
+		if err := handOver(client, server, code, strings.TrimSpace(string(key))); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("handed over to RLark, which installs its part now: the console shows cluster %s when it is online", granted.ClusterID)
+		return
 	}
 	settings := append(os.Environ(),
 		"PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",

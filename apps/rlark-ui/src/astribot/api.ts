@@ -159,14 +159,20 @@ export const clusterProvisionsApi = {
         type: form.clusterType,
         site: form.site.trim(),
         cluster: form.cluster.trim(),
-        address: form.address.trim(),
-        port: Number(form.port),
-        user: form.user.trim(),
-        password: form.password,
-        ...(form.tunnelEndpoint.trim() ? { tunnel_endpoint: form.tunnelEndpoint.trim() } : {}),
+        ...(form.joinBy === "code" ? { node_name: form.nodeName.trim() } : {
+          address: form.address.trim(),
+          port: Number(form.port),
+          user: form.user.trim(),
+          password: form.password,
+          ...(form.tunnelEndpoint.trim() ? { tunnel_endpoint: form.tunnelEndpoint.trim() } : {}),
+        }),
       },
     });
     return response.data;
+  },
+  // A code for the machine that becomes the new cluster's control plane; an earlier one stops working.
+  code(name: string, ttlSeconds: number) {
+    return requestJson<IssuedNodeAdmission>(`/api/v1/cluster-provisions/${encodeURIComponent(name)}/code`, { method: "POST", body: { ttl_seconds: ttlSeconds } });
   },
   async retry(name: string, password: string, user: string, sudoPassword = "") {
     const response = await requestJson<{ data: ClusterProvision }>(
@@ -420,6 +426,7 @@ export const nodeAdmissionsApi = {
     labels?: Record<string, string>;
     taints?: string[];
     ttl_seconds?: number;
+    public?: boolean;
   }) {
     return requestJson<IssuedNodeAdmission>("/api/v1/station/node-admissions", {
       method: "POST",

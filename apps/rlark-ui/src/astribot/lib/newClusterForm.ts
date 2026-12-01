@@ -10,6 +10,10 @@ export function newClusterFieldProblems(form: NewClusterForm, lang: Lang): Parti
   const cluster = form.cluster.trim() || (form.clusterType ? defaultClusterName(site, form.clusterType) : "");
   if (!/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(site)) problems.site = zh ? "场地名只能用小写字母、数字和 -" : "The site is lower-case letters, digits and -";
   if (form.cluster.trim() && (!cluster.startsWith("rlark-") || !/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(cluster))) problems.cluster = zh ? "集群名以 rlark- 开头，只用小写字母、数字和 -" : "The cluster starts with rlark- and is lower-case letters, digits and -";
+  if (form.joinBy === "code") {
+    if (!/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(form.nodeName.trim())) problems.nodeName = zh ? "节点名只能用小写字母、数字和 -" : "The node name is lower-case letters, digits and -";
+    return problems;
+  }
   const address = form.address.trim();
   if (!address || /[\s/@:]/.test(address) && !/^[0-9a-fA-F:]+$/.test(address)) problems.address = zh ? "填机器的 IP 或主机名" : "Give the machine's IP address or host name";
   const port = Number(form.port);
@@ -30,7 +34,7 @@ export function newClusterFieldProblems(form: NewClusterForm, lang: Lang): Parti
 }
 
 export function firstNewClusterProblem(problems: Partial<Record<NewClusterField, string>>): NewClusterField | undefined {
-  return (["clusterType", "site", "cluster", "tunnelEndpoint", "address", "port", "user", "password"] as NewClusterField[]).find((key) => problems[key]);
+  return (["clusterType", "site", "cluster", "tunnelEndpoint", "nodeName", "address", "port", "user", "password"] as NewClusterField[]).find((key) => problems[key]);
 }
 
 export function newClusterSummary(form: NewClusterForm, lang: Lang) {
@@ -39,7 +43,7 @@ export function newClusterSummary(form: NewClusterForm, lang: Lang) {
     clusterType: form.clusterType || (lang === "zh" ? "未选择" : "Not selected"),
     site: form.site.trim() || "—",
     cluster: form.cluster.trim() || (form.clusterType ? defaultClusterName(form.site.trim() || "<site>", form.clusterType) : "—"),
-    machine: form.address.trim() || "—",
+    machine: (form.joinBy === "code" ? form.nodeName : form.address).trim() || "—",
     remaining: Object.keys(problems).length,
   };
 }

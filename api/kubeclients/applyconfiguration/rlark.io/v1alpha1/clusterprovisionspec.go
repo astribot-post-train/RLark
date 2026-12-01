@@ -27,8 +27,12 @@ package v1alpha1
 type ClusterProvisionSpecApplyConfiguration struct {
 	// Site is the new site's name in the SiteNetwork.
 	Site *string `json:"site,omitempty"`
-	// Machine is how the Gateway reaches the first machine over SSH.
+	// Machine is how the Gateway reaches the first machine over SSH; none for
+	// a machine that joins by a code (NodeName).
 	Machine *ClusterProvisionMachineApplyConfiguration `json:"machine,omitempty"`
+	// NodeName is the node the machine becomes that joins by a code: the
+	// NodeAdmission of that name, in the cluster's namespace, opens the code.
+	NodeName *string `json:"nodeName,omitempty"`
 	// RequestedBy is the user who asked for the cluster.
 	RequestedBy *string `json:"requestedBy,omitempty"`
 }
@@ -52,6 +56,14 @@ func (b *ClusterProvisionSpecApplyConfiguration) WithSite(value string) *Cluster
 // If called multiple times, the Machine field is set to the value of the last call.
 func (b *ClusterProvisionSpecApplyConfiguration) WithMachine(value *ClusterProvisionMachineApplyConfiguration) *ClusterProvisionSpecApplyConfiguration {
 	b.Machine = value
+	return b
+}
+
+// WithNodeName sets the NodeName field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the NodeName field is set to the value of the last call.
+func (b *ClusterProvisionSpecApplyConfiguration) WithNodeName(value string) *ClusterProvisionSpecApplyConfiguration {
+	b.NodeName = &value
 	return b
 }
 

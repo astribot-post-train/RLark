@@ -281,6 +281,9 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 			taken = append(taken, admission.Status.Address)
 			holderOf[admission.Status.Address] = holder
 		}
+		if admission.Status.JoinAddress != "" {
+			taken = append(taken, admission.Status.JoinAddress)
+		}
 	}
 	for i := range admissionList.Items {
 		admission := &admissionList.Items[i]
@@ -303,8 +306,14 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 			address = free
 			taken = append(taken, free)
 		}
-		if admission.Status.Address != address {
-			admission.Status.Address = address
+		joinAddress := admission.Status.JoinAddress
+		if r.joins(admission) && joinAddress == "" {
+			if free, err := network.Allocate(spec.Pool, taken); err == nil {
+				joinAddress, taken = free, append(taken, free)
+			}
+		}
+		if admission.Status.Address != address || admission.Status.JoinAddress != joinAddress {
+			admission.Status.Address, admission.Status.JoinAddress = address, joinAddress
 			if err := r.client.Status().Update(ctx, admission); err != nil {
 				return reconcile.Result{}, fmt.Errorf("record the address of NodeAdmission %s/%s: %w", admission.Namespace, admission.Name, err)
 			}
@@ -464,6 +473,19 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 		}
 		members = append(members, member)
 	}
+
+	// The tunnel a machine redeems its code through, when it has no other way
+	// to Station API: a leaf of its site at an address of its own, beside the
+	// node's, which goes on answering while the machine's own key spreads.
+	joining := map[string]*stationv1alpha1.NodeAdmission{}
+	for id, admission := range admissions {
+		site := siteOf(admission.Spec.ClusterID, admission.Name)
+		if !r.joins(admission) || admission.Status.JoinAddress == "" || !siteDeclared[site] {
+			continue
+		}
+		joining[id+joinMember], declaredOnly[id+joinMember] = admission, true
+		members = append(members, network.Member{ID: id + joinMember, Site: site, Role: network.RoleLeaf, PublicKey: admission.Spec.JoinKey, Address: admission.Status.JoinAddress})
+	}
 	sort.Slice(members, func(i, j int) bool { return members[i].ID < members[j].ID })
 
 	status := *siteNetwork.Status.DeepCopy()
@@ -479,7 +501,13 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 		memberOfKey[member.PublicKey] = member.ID
 	}
 	now := r.now()
+	joinConfigs := map[string]string{}
 	result, err := network.Compute(topology, members)
+	// A code's tunnel is to reach Station API, not every member.
+	result.Unreachable = slices.DeleteFunc(result.Unreachable, func(pair string) bool {
+		from, to, _ := strings.Cut(pair, " -> ")
+		return joining[from] != nil || joining[to] != nil
+	})
 	if err != nil {
 		ready = metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "InvalidTopology", Message: err.Error()}
 		for _, member := range members {
@@ -494,6 +522,12 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 		if declaredOnly[member.ID] {
 			// Declared ahead of its enrollment: it is in its peers'
 			// configurations and has no enrollment to answer.
+			if joining[member.ID] != nil {
+				if ok {
+					joinConfigs[member.ID], _ = document(config)
+				}
+				continue
+			}
 			if ok {
 				status.Members++
 			}
@@ -640,6 +674,10 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 	for id, admission := range admissions {
 		answer := admitted[id]
 		answer.ObservedGeneration, answer.Address = admission.Generation, admission.Status.Address
+		answer.JoinConfig = joinConfigs[id+joinMember]
+		if r.joins(admission) {
+			answer.JoinAddress = admission.Status.JoinAddress
+		}
 		key, previous := admission.Spec.PublicKey, admission.Status
 		// A machine that redeems a code as the node it already is, with the
 		// key it is enrolled with, joins again: its cluster has a new control
@@ -714,6 +752,17 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 		}
 	}
 	return reconcile.Result{RequeueAfter: again}, nil
+}
+
+// joinMember ends the member ID of the tunnel a code is redeemed through.
+const joinMember = "/join"
+
+// joins says whether a machine may redeem the admission's code through a tunnel of the code's own (JoinKey): while
+// the code is open, and once a machine has redeemed it until that machine is a node.
+func (r *NetworkReconciler) joins(admission *stationv1alpha1.NodeAdmission) bool {
+	open := admission.Spec.PublicKey != "" || r.now().Before(admission.Spec.ExpiresAt.Time)
+	joined := admission.Spec.PublicKey != "" && admission.Status.Phase == stationv1alpha1.NodeAdmissionJoined && admission.Spec.RedeemedAt.Equal(admission.Status.RedeemedAt)
+	return admission.Spec.JoinKey != "" && open && !joined
 }
 
 // JoinTokenIssuedAnnotation is, on a NodeAdmission, when Station API last gave

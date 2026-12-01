@@ -15,6 +15,36 @@ kind: Namespace
 metadata:
   name: rlark-release-member-credentials
 ---
+# What the machines that became control planes by a code handed over, until the Gateway has installed RLark's part.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: station-control-planes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-api-control-planes
+  namespace: station-control-planes
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-api-control-planes
+  namespace: station-control-planes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: station-api-control-planes
+subjects:
+- kind: ServiceAccount
+  name: station-api
+  namespace: station-system
+---
 # Station controller and Station API read per-site Gateway relay tokens from
 # this management Secrets namespace. Extend resourceNames when adding a site.
 apiVersion: rbac.authorization.k8s.io/v1

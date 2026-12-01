@@ -36,3 +36,11 @@ test("provision progress counts done and skipped stages and exposes failure deta
   ] } });
   assert.deepEqual(result, { completed: 2, total: 8, percent: 25, stageNumber: 4, failedStage: "init failed" });
 });
+
+test("a machine that joins by a code needs a node name and no login", () => {
+  const code = { ...form, joinBy: "code", nodeName: "desk", address: "", user: "", password: "" };
+  assert.deepEqual(newClusterFieldProblems(code, "zh"), {});
+  assert.equal(newClusterProblem(code, "zh"), "");
+  assert.ok(newClusterFieldProblems({ ...code, nodeName: "Desk 1" }, "en").nodeName);
+  assert.match(newClusterProblem({ ...code, nodeName: "" }, "en"), /node name/);
+});

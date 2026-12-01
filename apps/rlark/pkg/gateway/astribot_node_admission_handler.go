@@ -157,6 +157,7 @@ func (g *Gateway) admissionService() stationidentity.AdmissionService {
 		},
 		NodeClasses: g.stationClient.Resource(nodeClassGVR),
 		Bootstrap:   g.stationBootstrap,
+		Installer:   g.publicInstaller,
 	}
 }
 

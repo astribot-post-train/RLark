@@ -30,6 +30,9 @@ type createClusterProvisionRequest struct {
 	Port     int32  `json:"port"`
 	User     string `json:"user"`
 	Password string `json:"password"`
+	// NodeName, instead of an address and a login, is the node of a machine that joins by a code
+	// (POST /cluster-provisions/:name/code): one RLark reaches over no SSH, as one on the Internet.
+	NodeName string `json:"node_name"`
 	// TunnelEndpoint is the ip:port other sites dial for the machine's tunnel; empty, the address at port 51820.
 	TunnelEndpoint string `json:"tunnel_endpoint"`
 }
@@ -72,7 +75,8 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	if req.Port == 0 {
 		req.Port = 22
 	}
-	req.TunnelEndpoint = strings.TrimSpace(req.TunnelEndpoint)
+	req.TunnelEndpoint, req.NodeName = strings.TrimSpace(req.TunnelEndpoint), strings.TrimSpace(req.NodeName)
+	byCode := req.NodeName != ""
 	if req.TunnelEndpoint == "" {
 		req.TunnelEndpoint = net.JoinHostPort(req.Address, strconv.Itoa(provisioning.TunnelPort))
 	}
@@ -86,6 +90,13 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	case !strings.HasPrefix(req.Cluster, apis.RLarkAgentNamespacePrefix) || len(validation.IsDNS1123Label(req.Cluster)) > 0:
 		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "cluster must start with "+apis.RLarkAgentNamespacePrefix+" and be lower-case letters, digits and -")
 		return
+	case byCode && (req.Address != "" || req.User != "" || req.Password != ""):
+		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "give node_name for a machine that joins by a code, or address, user and password for one RLark logs in to")
+		return
+	case byCode && len(validation.IsDNS1123Label(req.NodeName)) > 0:
+		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "node_name must be lower-case letters, digits and -")
+		return
+	case byCode:
 	case req.Address == "" || strings.ContainsAny(req.Address, " /:@") && net.ParseIP(req.Address) == nil:
 		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "address must be the machine's IP address or host name")
 		return
@@ -128,25 +139,40 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 		g.http.RespondError(c, http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error())
 		return
 	}
+	spec := rlarkv1alpha1.ClusterProvisionSpec{Site: req.Site, NodeName: req.NodeName, RequestedBy: g.http.Actor(c)}
+	status, first := newProvisionStatus(), provisionStages[0]
+	if byCode {
+		if taken, err := g.nodeNameTaken(ctx, req.NodeName); err != nil {
+			g.http.RespondKubeError(c, err.Error(), err)
+			return
+		} else if taken != "" {
+			g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "a node named "+req.NodeName+" is already "+taken)
+			return
+		}
+		// The machine checks itself and brings its installer (the code's line).
+		first = stageDeclare
+		for _, stage := range []string{stagePrecheck, stageBundle} {
+			setStage(&status.Stages, &status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageSkipped, "done by the line of the code on the machine", "")
+		}
+		status.Facts.NodeName = req.NodeName
+	} else {
+		spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{Address: req.Address, Port: req.Port, User: req.User, TunnelEndpoint: req.TunnelEndpoint}
+	}
 	client := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
 	p, err := client.Create(ctx, &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: req.Cluster, Labels: map[string]string{provisioning.ClusterTypeLabel: req.Type}, Annotations: map[string]string{provisionOwnershipOrigin: "current"}},
-		Spec: rlarkv1alpha1.ClusterProvisionSpec{
-			Site:        req.Site,
-			Machine:     rlarkv1alpha1.ClusterProvisionMachine{Address: req.Address, Port: req.Port, User: req.User, TunnelEndpoint: req.TunnelEndpoint},
-			RequestedBy: g.http.Actor(c),
-		},
+		Spec:       spec,
 	}, metav1.CreateOptions{})
 	if err != nil {
 		g.http.RespondKubeError(c, "create cluster provision: "+err.Error(), err)
 		return
 	}
-	p.Status = newProvisionStatus()
+	p.Status = status
 	if p, err = client.UpdateStatus(ctx, p, metav1.UpdateOptions{}); err != nil {
 		g.http.RespondKubeError(c, "write the cluster provision's status: "+err.Error(), err)
 		return
 	}
-	g.startProvision(ctx, p.Name, req.Password, provisionStages[0])
+	g.startProvision(ctx, p.Name, req.Password, first)
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": p})
 }
 
@@ -170,11 +196,11 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the recorded cluster provisioning stage is invalid")
 		return
 	}
-	if provisionNeedsMachine(p.Status.Stage) && req.Password == "" {
+	if p.Spec.Machine != nil && provisionNeedsMachine(p.Status.Stage) && req.Password == "" {
 		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "stage "+p.Status.Stage+" logs in to the machine: its SSH password is required")
 		return
 	}
-	if user := strings.TrimSpace(req.User); user != "" && user != p.Spec.Machine.User {
+	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil && user != p.Spec.Machine.User {
 		p.Spec.Machine.User = user
 		if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update(ctx, p, metav1.UpdateOptions{}); err != nil {
 			g.http.RespondKubeError(c, "change the machine's account: "+err.Error(), err)

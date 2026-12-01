@@ -20,6 +20,7 @@ controlPlane:
     R: /home/server/rl/management/runtime
     STATION_API_ADDRESS: https://10.254.240.1:18443
     GATEWAY_TOKEN_TTL: 168h
+    INSTALLER_STORAGE: ks3:ks3-regular/post_train/rlark/installer
   # The control plane's machine pulls from a registry of its own: a release's image there by the same digest. It does
   # not depend on a member cluster, as the site's registry does.
   images:

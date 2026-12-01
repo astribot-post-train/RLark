@@ -20,6 +20,7 @@
 # env 文件（没有任何密钥）是环境文件给的站点取值加上各服务的镜像：
 #   R                          组件身份、证书、数据库配置所在的目录（环境文件 controlPlane.variables）
 #   STATION_API_ADDRESS        网关到 Station API 的地址（同上）
+#   INSTALLER_STORAGE          公网上的机器从哪个 S3 存储下载安装包，“<存储>:<前缀>”（同上）；没有就发不出公网的入网码
 #   GATEWAY_TOKEN_TTL          网关签的登录令牌有效期（同上）
 #   STATION_API_BOOTSTRAP_URL  入网的机器到 Station API 的地址（环境文件 station.bootstrapURL）
 #   STATION_BOOTSTRAP_DIR      Station 的安装包目录（环境文件 station.bootstrapDir）
@@ -95,6 +96,7 @@ services:
       - --station-api-ca-file=/etc/rlark/station-ca.crt
       - --station-gateway-credential-file=/etc/rlark/station-service/token
       - --station-api-bootstrap-url=${STATION_API_BOOTSTRAP_URL:?the environment's station.bootstrapURL}
+      - --installer-storage=${INSTALLER_STORAGE:-}
       - --jwt-token-ttl=${GATEWAY_TOKEN_TTL:?the environment's controlPlane.variables}
       - --disable-native-login
       - --submission-verification-key=/etc/rlark/submission-public.pem

@@ -42,6 +42,18 @@ type IssueAdmissionRequest struct {
 	Labels     map[string]string      `json:"labels,omitempty"`
 	Machine    map[string]interface{} `json:"machine,omitempty"`
 	TTLSeconds int64                  `json:"ttl_seconds,omitempty"`
+	// Public makes a code for a machine that reaches Station API through none of its sites' networks, as one on the
+	// Internet: its command opens the code's own tunnel to a public hub first.
+	Public bool `json:"public,omitempty"`
+	// ControlPlane makes the machine the control plane of its cluster (the Gateway's new clusters, not a request's).
+	ControlPlane *ControlPlane `json:"-"`
+}
+
+// ControlPlane is what the control plane of a new cluster is made with.
+type ControlPlane struct {
+	Name          string `json:"name"`
+	PodSubnet     string `json:"pod_subnet"`
+	ServiceSubnet string `json:"service_subnet"`
 }
 
 // ReissueAdmissionRequest optionally overrides a replacement code’s lifetime.
@@ -72,6 +84,8 @@ type Admission struct {
 	PublicKey string `json:"public_key,omitempty"`
 	// TunnelAddress is the address station-controller gave the machine.
 	TunnelAddress string `json:"tunnel_address,omitempty"`
+	// Public says the code's command opens a tunnel of its own to a public hub.
+	Public bool `json:"public,omitempty"`
 	// SSHLogin and SSHHostKey are there for a machine joined from the console
 	// by SSH: user@host:port, and the host key it showed when it was logged in to.
 	SSHLogin   string `json:"ssh_login,omitempty"`
@@ -111,7 +125,7 @@ func AdmissionView(object *unstructured.Unstructured, now time.Time) Admission {
 		ClusterID: text("spec", "clusterID"), NodeName: object.GetName(), Site: text("spec", "site"),
 		Address: text("spec", "address"), Uplink: text("spec", "uplink", "gateway"), NodeClass: text("spec", "nodeClass"), ExpiresAt: text("spec", "expiresAt"),
 		IssuedBy: text("spec", "issuedBy"), IssuedAt: text("spec", "issuedAt"), RedeemedAt: text("spec", "redeemedAt"), PublicKey: text("spec", "publicKey"),
-		TunnelAddress: text("status", "address"), Reason: reason,
+		TunnelAddress: text("status", "address"), Public: text("spec", "joinKey") != "", Reason: reason,
 	}
 	view.SSHLogin, view.SSHHostKey = object.GetAnnotations()[AdmissionSSHLoginAnnotation], object.GetAnnotations()[AdmissionSSHHostKeyAnnotation]
 	view.SelfHealed, view.JoinTokenAt = object.GetAnnotations()[SelfHealedAnnotation], object.GetAnnotations()[JoinTokenIssuedAnnotation]

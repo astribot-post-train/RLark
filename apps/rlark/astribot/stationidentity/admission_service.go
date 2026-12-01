@@ -2,7 +2,11 @@ package stationidentity
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"time"
@@ -20,7 +24,12 @@ type AdmissionService struct {
 	Admissions  func(string) dynamic.ResourceInterface
 	NodeClasses NodeClassReader
 	Bootstrap   AdmissionBootstrap
+	// Installer is where a machine on the Internet loads the installer from, for at least ttl.
+	Installer func(ctx context.Context, ttl time.Duration) (Installer, error)
 }
+
+// Installer is the installer Station API serves, at a URL anyone who has it can load it from for a while.
+type Installer struct{ URL, SHA256 string }
 
 // AdmissionError carries the admission status and message for HTTP and internal callers.
 type AdmissionError struct {
@@ -95,6 +104,13 @@ func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, 
 	if len(request.Machine) > 0 {
 		spec["machine"] = request.Machine
 	}
+	if c := request.ControlPlane; c != nil {
+		spec["controlPlane"] = map[string]interface{}{"name": c.Name, "podSubnet": c.PodSubnet, "serviceSubnet": c.ServiceSubnet}
+	}
+	join, refused := svc.newJoin(ctx, spec, request.Public, ttl)
+	if refused != nil {
+		return IssuedAdmission{}, 0, refused
+	}
 	resource := svc.Admissions(namespace)
 	existing, err := resource.Get(ctx, request.NodeName, metav1.GetOptions{})
 	var written *unstructured.Unstructured
@@ -119,7 +135,7 @@ func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, 
 	if refused := nodeAdmissionWriteError(ctx, err); refused != nil {
 		return IssuedAdmission{}, 0, refused
 	}
-	issued, refused := svc.issuedNodeAdmission(ctx, network, written, code, caDigest, "issue")
+	issued, refused := svc.issuedNodeAdmission(ctx, network, written, code, caDigest, "issue", join)
 	return issued, status, refused
 }
 
@@ -139,13 +155,17 @@ func (svc AdmissionService) Reissue(ctx context.Context, actor string, admission
 	}
 	spec["codeHash"], spec["expiresAt"] = codeHash, now.Add(ttl).Format(time.RFC3339)
 	spec["issuedBy"], spec["issuedAt"] = actor, now.Format(time.RFC3339)
+	join, refused := svc.newJoin(ctx, spec, spec["joinKey"] != nil, ttl)
+	if refused != nil {
+		return IssuedAdmission{}, refused
+	}
 	admission.Object["spec"] = spec
 	dropJoinMarks(admission, nil)
 	written, err := resource.Update(ctx, admission, metav1.UpdateOptions{})
 	if refused := nodeAdmissionWriteError(ctx, err); refused != nil {
 		return IssuedAdmission{}, refused
 	}
-	return svc.issuedNodeAdmission(ctx, network, written, code, caDigest, "reissue")
+	return svc.issuedNodeAdmission(ctx, network, written, code, caDigest, "reissue", join)
 }
 
 // Revoke expires a pending code while leaving a previously redeemed admission intact.
@@ -219,9 +239,68 @@ func nodeAdmissionWriteError(ctx context.Context, err error) *AdmissionError {
 	}
 }
 
+// publicJoin is what the command of a public code holds besides the code.
+type publicJoin struct {
+	privateKey string
+	installer  Installer
+}
+
+// newJoin gives the admission's spec the key of a public code's tunnel, whose private half only the answer carries.
+func (svc AdmissionService) newJoin(ctx context.Context, spec map[string]interface{}, public bool, ttl time.Duration) (*publicJoin, *AdmissionError) {
+	if !public {
+		return nil, nil
+	}
+	installer, err := svc.Installer(ctx, ttl)
+	if err != nil {
+		return nil, refuseAdmission(http.StatusServiceUnavailable, "a machine on the Internet has nowhere to load the installer from: "+err.Error())
+	}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, refuseAdmission(http.StatusInternalServerError, "cannot make a tunnel key")
+	}
+	spec["joinKey"] = base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
+	return &publicJoin{privateKey: base64.StdEncoding.EncodeToString(key.Bytes()), installer: installer}, nil
+}
+
+// joinDocument waits for the document station-controller computes of the tunnel of a public code just given out.
+func (svc AdmissionService) joinDocument(ctx context.Context, written *unstructured.Unstructured) (string, error) {
+	for deadline := time.Now().Add(joinDocumentWait); ; {
+		admission, err := svc.Admissions(written.GetNamespace()).Get(ctx, written.GetName(), metav1.GetOptions{})
+		if err != nil {
+			return "", err
+		}
+		observed, _, _ := unstructured.NestedInt64(admission.Object, "status", "observedGeneration")
+		config, _, _ := unstructured.NestedString(admission.Object, "status", "joinConfig")
+		if observed >= written.GetGeneration() && config != "" {
+			return config, nil
+		}
+		if !time.Now().Before(deadline) {
+			reason, _, _ := unstructured.NestedString(admission.Object, "status", "reason")
+			return "", fmt.Errorf("station-controller has computed no tunnel for it in %s: %s", joinDocumentWait, reason)
+		}
+		time.Sleep(joinDocumentStep)
+	}
+}
+
+// How long the Gateway waits for station-controller's answer to a public code, and how often it looks.
+var joinDocumentWait, joinDocumentStep = 30 * time.Second, time.Second
+
 // issuedNodeAdmission is the one answer that carries the code and its command.
-func (svc AdmissionService) issuedNodeAdmission(ctx context.Context, network, written *unstructured.Unstructured, code, caDigest, action string) (IssuedAdmission, *AdmissionError) {
+func (svc AdmissionService) issuedNodeAdmission(ctx context.Context, network, written *unstructured.Unstructured, code, caDigest, action string, join *publicJoin) (IssuedAdmission, *AdmissionError) {
 	view := AdmissionView(written, time.Now())
+	if join != nil {
+		document, err := svc.joinDocument(ctx, written)
+		command := ""
+		if err == nil {
+			command, err = PublicJoinCommand(document, join.privateKey, join.installer, svc.Bootstrap.TunnelAddress(), code, caDigest)
+		}
+		if err != nil {
+			return IssuedAdmission{}, refuseAdmission(http.StatusBadGateway, "the admission is written but its command cannot be made ("+err.Error()+"); give out a new code")
+		}
+		log.FromContext(ctx).WithName("audit").Info("node admission", "action", action, "actor", view.IssuedBy,
+			"cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt, "public", true)
+		return IssuedAdmission{Admission: view, Code: code, Command: command}, nil
+	}
 	command, err := JoinCommand(ctx, network, view.ClusterID, view.NodeName, view.Site, view.NodeClass, code, caDigest, svc.Bootstrap, svc.NodeClasses)
 	if err != nil {
 		// The admission is written and its code is lost with this answer:

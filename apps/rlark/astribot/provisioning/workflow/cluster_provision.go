@@ -99,6 +99,11 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 			continue
 		}
 		stage := p.Status.Stage
+		// A machine that joins by a code is waited for, for days if it must be; nothing of it runs in the Gateway.
+		if p.Spec.Machine == nil && stage == stageControlPlane {
+			g.startProvision(ctx, p.Name, "", stage)
+			continue
+		}
 		if err := g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
 			status.Phase = rlarkv1alpha1.ClusterProvisionFailed
 			setStage(&status.Stages, &status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageFailed, "", "the Gateway restarted during this stage; retry goes on from it")
@@ -236,7 +241,7 @@ func (r *provisionRun) needMachine(ctx context.Context, p *rlarkv1alpha1.Cluster
 	if len(r.password) == 0 {
 		return nil, errors.New("this stage logs in to the machine: retry with its SSH password")
 	}
-	machine, hostKey, err := r.g.provisionDial(ctx, p.Spec.Machine, r.password, p.Status.HostKey)
+	machine, hostKey, err := r.g.provisionDial(ctx, *p.Spec.Machine, r.password, p.Status.HostKey)
 	if err != nil {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}

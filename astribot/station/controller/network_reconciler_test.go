@@ -952,3 +952,75 @@ func TestARedeemedAdmissionSaysWhereItsJoinStands(t *testing.T) {
 		t.Fatalf("reported, enrollment rejected: %q", step)
 	}
 }
+
+// A machine on the Internet redeems its code through a tunnel of the code's own: a leaf at an address beside the
+// node's, from when the code is given out until the machine is a node, or the code has expired.
+func TestACodeOpensATunnelUntilItsMachineIsANode(t *testing.T) {
+	at := func(seconds int64) *metav1.Time { return &metav1.Time{Time: time.Unix(1_800_000_000+seconds, 0)} }
+	siteNetwork := testSiteNetwork()
+	siteNetwork.Spec.Nodes[0].Endpoints = []stationv1alpha1.SiteNetworkEndpoint{{Address: "203.0.113.1:51820", Scope: "Public"}}
+	siteNetwork.Spec.Sites = append(siteNetwork.Spec.Sites, stationv1alpha1.SiteNetworkSite{Name: "away", Clusters: []string{"away"}})
+	open := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "ns-away", Name: "desk", Generation: 1},
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "away", CodeHash: strings.Repeat("a", 64), ExpiresAt: *at(3600), JoinKey: "key-join"}}
+	expired := open.DeepCopy()
+	expired.Name, expired.Spec.JoinKey, expired.Spec.ExpiresAt = "late", "key-late", *at(-1)
+	objects := append([]client.Object{siteNetwork, open, expired}, testMember("dev", "cailiang", "key-dev", "10.11.14.128")...)
+	r, c := newNetworkTest(t, objects...)
+	admission := func(name string) *stationv1alpha1.NodeAdmission {
+		t.Helper()
+		var stored stationv1alpha1.NodeAdmission
+		if err := c.Get(context.Background(), types.NamespacedName{Namespace: "ns-away", Name: name}, &stored); err != nil {
+			t.Fatal(err)
+		}
+		return &stored
+	}
+	hubPeers := func() map[string]string {
+		peers := map[string]string{}
+		for _, peer := range configOf(t, enrollmentStatus(t, c, "dev", "cailiang")).Peers {
+			peers[peer.PublicKey] = strings.Join(peer.AllowedIPs, ",")
+		}
+		return peers
+	}
+
+	reconcileNetwork(t, r)
+	got := admission("desk").Status
+	if got.Phase != stationv1alpha1.NodeAdmissionPending || got.JoinAddress == "" || got.JoinAddress == got.Address || got.Config != "" {
+		t.Fatalf("an open code: %+v", got)
+	}
+	var tunnel network.NodeConfig
+	if err := json.Unmarshal([]byte(got.JoinConfig), &tunnel); err != nil || tunnel.Address != got.JoinAddress+"/32" || len(tunnel.Peers) != 1 ||
+		tunnel.Peers[0].Endpoint != "203.0.113.1:51820" || !slices.Contains(tunnel.Peers[0].AllowedIPs, "10.254.240.0/24") {
+		t.Fatalf("the code's tunnel: %s (%v)", got.JoinConfig, err)
+	}
+	if peers := hubPeers(); len(peers) != 1 || peers["key-join"] != got.JoinAddress+"/32" {
+		t.Fatalf("the hub takes the open code's key and not the expired one's: %v", peers)
+	}
+	if late := admission("late").Status; late.Phase != stationv1alpha1.NodeAdmissionExpired || late.JoinAddress != "" || late.JoinConfig != "" {
+		t.Fatalf("an expired code: %+v", late)
+	}
+
+	// Redeemed past its expiry's time: the tunnel it was redeemed through stays beside the machine's own key.
+	redeemed := admission("desk")
+	redeemed.Spec.PublicKey, redeemed.Spec.RedeemedAt, redeemed.Spec.ExpiresAt = "key-desk", at(0), *at(-1)
+	if err := c.Update(context.Background(), redeemed); err != nil {
+		t.Fatal(err)
+	}
+	reconcileNetwork(t, r)
+	if peers := hubPeers(); peers["key-join"] != got.JoinAddress+"/32" || peers["key-desk"] != got.Address+"/32" {
+		t.Fatalf("a redeemed code: %v", peers)
+	}
+
+	for _, object := range testMember("away", "desk", "key-desk") {
+		if err := c.Create(context.Background(), object); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcileNetwork(t, r)
+	reconcileNetwork(t, r)
+	if joined := admission("desk").Status; joined.Phase != stationv1alpha1.NodeAdmissionJoined || joined.JoinAddress != "" || joined.JoinConfig != "" {
+		t.Fatalf("a node: %+v", joined)
+	}
+	if peers := hubPeers(); len(peers) != 1 || peers["key-desk"] == "" {
+		t.Fatalf("the code's key goes once the machine is a node: %v", peers)
+	}
+}

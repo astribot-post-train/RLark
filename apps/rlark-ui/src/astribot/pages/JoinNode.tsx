@@ -56,7 +56,7 @@ import {
 import { JoinMachinesDialog } from "./JoinMachinesDialog";
 import "./JoinNode.css";
 
-const ttlOptions = [
+export const ttlOptions = [
   { seconds: 7200, zh: "2 小时", en: "2 hours" },
   { seconds: 86400, zh: "24 小时", en: "24 hours" },
   { seconds: 604800, zh: "7 天", en: "7 days" },
@@ -91,7 +91,7 @@ function Block({ title, value, zh }: { title: string; value: string; zh: boolean
 }
 
 // The answer that carries the code: shown once, never fetched again.
-function IssuedJoinCode({ issued, zh }: { issued: IssuedNodeAdmission; zh: boolean }) {
+export function IssuedJoinCode({ issued, zh }: { issued: IssuedNodeAdmission; zh: boolean }) {
   return <Result
     title={zh ? `${issued.admission.node_name} 的入网码` : `Join code for ${issued.admission.node_name}`}
     note={zh
@@ -719,7 +719,7 @@ function JoinCode({ zh, clusterID, reissued }: { zh: boolean; clusterID: string;
   const advancedID = useId();
   const advanced = useRef<HTMLDetailsElement>(null);
   const [form, setForm] = useState({
-    nodeName: "", kind: "Robot" as "Robot" | "Server", site: "", ttl: 7200,
+    nodeName: "", kind: "Robot" as "Robot" | "Server", site: "", ttl: 7200, public: false,
     robotID: "", robotModel: "", nodeClass: "", labels: undefined as string | undefined, taints: undefined as string | undefined, address: "", uplink: "",
   });
   const { pending, error, run } = useAction();
@@ -775,6 +775,7 @@ function JoinCode({ zh, clusterID, reissued }: { zh: boolean; clusterID: string;
       ...(Object.keys(labels.labels).length ? { labels: labels.labels } : {}),
       ...(taints.taints.length ? { taints: taints.taints } : {}),
       ttl_seconds: form.ttl,
+      ...(form.public ? { public: true } : {}),
     });
     setIssued(answer);
     await refreshAdmissions();
@@ -826,6 +827,12 @@ function JoinCode({ zh, clusterID, reissued }: { zh: boolean; clusterID: string;
             <label>{zh ? "入网码有效期" : "Code valid for"}
               <select value={form.ttl} onChange={(event) => update({ ttl: Number(event.target.value) })}>
                 {ttlOptions.map((option) => <option key={option.seconds} value={option.seconds}>{zh ? option.zh : option.en}</option>)}
+              </select>
+            </label>
+            <label>{zh ? "机器在哪" : "Where the machine is"}
+              <select value={form.public ? "public" : "site"} onChange={(event) => update({ public: event.target.value === "public" })}>
+                <option value="site">{zh ? "场站的网络里" : "On a site's network"}</option>
+                <option value="public">{zh ? "只能上公网（经公网枢纽入网）" : "On the Internet only (through a public hub)"}</option>
               </select>
             </label>
           </div>

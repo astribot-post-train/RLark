@@ -35,9 +35,10 @@ export interface IClusterProvision {
    */
   "spec": {
     /**
-     * Machine is how the Gateway reaches the first machine over SSH.
+     * Machine is how the Gateway reaches the first machine over SSH; none for
+     * a machine that joins by a code (NodeName).
      */
-    "machine": {
+    "machine"?: {
       /**
        * Address is the machine's address as the management plane reaches it.
        */
@@ -52,6 +53,11 @@ export interface IClusterProvision {
       "tunnelEndpoint": string;
       "user": string;
     };
+    /**
+     * NodeName is the node the machine becomes that joins by a code: the
+     * NodeAdmission of that name, in the cluster's namespace, opens the code.
+     */
+    "nodeName"?: string;
     /**
      * RequestedBy is the user who asked for the cluster.
      */

@@ -170,6 +170,34 @@ paths:
         '409': {description: Invalid cluster namespace mapping}
         '502': {description: Management API request failed}
         '503': {description: Station API unavailable}
+  /api/v1/cluster-provisions/{name}/code:
+    post:
+      tags: [Clusters]
+      summary: Give out a join code for the machine that becomes the new cluster's control plane (administrator only)
+      description: >-
+        For a cluster made with node_name, while it waits at the stage control-plane. The answer carries the code and
+        the one line to run on the machine, once; an earlier code stops working. The line loads the installer from
+        --installer-storage, opens the code's own tunnel to a public hub, redeems the code through it, makes the
+        machine the control plane and hands its administrator's credential over to the Gateway, which deletes it
+        when the cluster is a member of Station.
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ttl_seconds: {type: integer, minimum: 600, maximum: 604800, description: Default 7200}
+      responses:
+        '200': {description: Another code, content: {application/json: {schema: {$ref: '#/components/schemas/IssuedNodeAdmission'}}}}
+        '201': {description: The first code, content: {application/json: {schema: {$ref: '#/components/schemas/IssuedNodeAdmission'}}}}
+        '400': {description: Invalid request}
+        '409': {description: The cluster is not made by a code or does not wait for its machine}
+        '502': {description: station-controller gave the code no tunnel, or no public hub relays to Station API}
+        '503': {description: The installer is not in --installer-storage}
   /api/v1/cluster-provisions/{name}/migrate-ownership:
     post:
       tags: [Clusters]
@@ -286,11 +314,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [type, site, address, user, password]
+              required: [type, site]
               properties:
                 type: {type: string, enum: [gpu, robot], description: "The cluster's type (GPU 集群 / 机器人集群): the ClusterProvision's and then the Cluster's label rlark.io/cluster-type"}
                 site: {type: string, description: The new site's name}
                 cluster: {type: string, description: "The cluster's name, rlark-...; empty, rlark-<site>-<type>"}
+                node_name: {type: string, description: "The node of a machine that joins by a code (POST .../{name}/code) instead of a login: then no address, user and password"}
                 address: {type: string, description: "The machine's address; its WireGuard endpoint is this address, UDP 51820"}
                 port: {type: integer, description: SSH port, default 22}
                 user: {type: string}
@@ -401,6 +430,7 @@ paths:
                 taints: {type: array, maxItems: 8, items: {type: string, description: "key[=value]:Effect"}}
                 labels: {type: object, maxProperties: 32, additionalProperties: {type: string}}
                 ttl_seconds: {type: integer, minimum: 600, maximum: 604800, description: Default 7200}
+                public: {type: boolean, description: "The machine is on the Internet, on no site's network: the line opens the code's own tunnel to a public hub first and loads the installer from --installer-storage"}
       responses:
         '200': {description: A new code for an existing admission, content: {application/json: {schema: {$ref: '#/components/schemas/IssuedNodeAdmission'}}}}
         '201': {description: Admitted, content: {application/json: {schema: {$ref: '#/components/schemas/IssuedNodeAdmission'}}}}

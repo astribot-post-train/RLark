@@ -42,7 +42,7 @@ func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
 	}
 	var out []string
 	for _, admission := range admissions.Items {
-		for _, path := range [][]string{{"spec", "address"}, {"status", "address"}} {
+		for _, path := range [][]string{{"spec", "address"}, {"status", "address"}, {"status", "joinAddress"}} {
 			if address, _, _ := unstructured.NestedString(admission.Object, path...); address != "" {
 				out = append(out, address)
 			}
@@ -265,7 +265,7 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 				"names": []interface{}{map[string]interface{}{"name": registryHost, "address": origin}},
 			})
 		}
-		if provisioning.PrivateEndpoint(p.Spec.Machine.TunnelEndpoint) {
+		if p.Spec.Machine != nil && provisioning.PrivateEndpoint(p.Spec.Machine.TunnelEndpoint) {
 			for _, neighbor := range network.NeighborSites(provisioning.OwnSubnet(facts.PrivateAddress, facts.Routes)) {
 				if neighbor != p.Spec.Site {
 					sites = provisioning.WithReach(sites, p.Spec.Site, neighbor)
@@ -273,7 +273,12 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 			}
 		}
 		nodes, _, _ := unstructured.NestedSlice(object.Object, "spec", "nodes")
-		nodes = provisioning.WithHub(nodes, provisioning.HubEntry(p.Name, facts.NodeName, facts.TunnelAddress, facts.PrivateAddress, facts.PublicKey, p.Spec.Machine.TunnelEndpoint))
+		// A machine that joins by a code is a leaf, declared by its admission.
+		as := "leaf"
+		if p.Spec.Machine != nil {
+			nodes = provisioning.WithHub(nodes, provisioning.HubEntry(p.Name, facts.NodeName, facts.TunnelAddress, facts.PrivateAddress, facts.PublicKey, p.Spec.Machine.TunnelEndpoint))
+			as = "hub, endpoint " + p.Spec.Machine.TunnelEndpoint
+		}
 		for path, value := range map[string][]interface{}{"names": names, "sites": sites, "nodes": nodes} {
 			if err := unstructured.SetNestedSlice(object.Object, value, "spec", path); err != nil {
 				return err
@@ -282,8 +287,8 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 		if _, err := r.g.stationClient.Resource(siteNetworkGVR).Namespace("station-system").Update(ctx, object, metav1.UpdateOptions{}); err != nil {
 			return err
 		}
-		readback = fmt.Sprintf("site %s; %s → %s; node %s hub at %s, endpoint %s; %s → %s; Pod %s, Service %s",
-			p.Spec.Site, facts.ControlPlaneName, facts.TunnelAddress, facts.NodeName, facts.TunnelAddress, p.Spec.Machine.TunnelEndpoint, registryHost, origin, facts.PodSubnet, facts.ServiceSubnet)
+		readback = fmt.Sprintf("site %s; %s → %s; node %s at %s, %s; %s → %s; Pod %s, Service %s",
+			p.Spec.Site, facts.ControlPlaneName, facts.TunnelAddress, facts.NodeName, facts.TunnelAddress, as, registryHost, origin, facts.PodSubnet, facts.ServiceSubnet)
 		return nil
 	})
 	if err != nil {
@@ -291,6 +296,9 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 	}
 	if len(unread) > 0 {
 		readback += "; not read (offline): " + strings.Join(unread, ", ")
+	}
+	if p.Spec.Machine == nil {
+		return readback, nil
 	}
 	if _, err := r.g.declaredDocument(ctx, p.Name, facts.NodeName); err != nil {
 		return readback, err

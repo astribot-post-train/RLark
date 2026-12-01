@@ -15,6 +15,7 @@
 | 7 | `addons` | 有卡时打 `rlark.io/accelerator=nvidia`、写卡型 `rlark.io/gpu-model`（SSH 入网的 `gpu` 阶段也写）并装 `nvidia-gpu`；装 `registry-trust`、`csi-driver-rclone`；有 `site-cache` 卷时装 `site-registry role=cache` 并把本站的 `registry.rlark.internal` 指到本机；所有集群都有的 S3 存储加上新集群 | 每个 Addon Ready |
 | 8 | `accept` | 提交一个小 Job（有卡跑 `nvidia-smi -L`，否则 `hostname`） | 日志里读到结果后删 Job |
 
+- 第一台机器没有能连到的地址（只能上公网）时填 `node_name`，不填地址和口令：`precheck`、`bundle` 由机器上那一行命令自己做（记为 Skipped），`declare` 只声明场站、名字和网段（机器是叶子，由入网许可声明），`control-plane` 等机器：`POST .../{name}/code` 给出入网码（默认 2 小时，最长 7 天，重发则前一个作废），机器用它成为控制面，把 admin.conf、仓库 CA 和显卡型号交给 Station API（Secret `station-control-planes/control-plane-<集群>`），Gateway 在 `station` 阶段做完后删掉它。等的时候 Gateway 重启会接着等；码过期没人用则停在这一步，重试不要口令。这样建的集群不自动给存储（存储带着凭据），由管理员在控制台给。
 - 口令只在请求体和内存里，不写对象、不进日志。1–6 阶段（`precheck` 到 `station`）要口令，从这些阶段重试要再填；只有 `addons`、`accept` 不要。
 - 镜像和 Addon 取值只取发布记录 `rlark-system/rlark-release-current`，没有就拒绝。
 - 每个阶段都能重做：先看机器和对象已是什么样。`POST .../{name}/retry` 从停下的阶段接着做；Gateway 重启时在跑的记录标为 Failed，重试即可。
@@ -33,6 +34,8 @@
 | SSH 入网 | Gateway 用这次给的账号 | `POST /api/v1/station/node-joins`；阶段 precheck、bundle、declare、tunnel、install、node-ready、station、gpu，可重试、可清除 |
 | 入网码 | 人在机器上粘一行命令 | `POST /api/v1/station/node-admissions`（也可 `astribot/station/hack/admit-node.sh CLUSTER NODE [label=value ...]`）；`/reissue` 重发，`/revoke` 作废 |
 
+- 入网码加 `public: true`（控制台“机器在哪：只能上公网”）：机器不在任何场站的网络里、没有公网 IP，只要能向一个公网枢纽发 UDP 就能入网。发码时生成一把只给这个码用的隧道密钥：公钥存进 NodeAdmission（`spec.joinKey`），私钥只在那一行命令里。station-controller 给它一个自己的隧道地址（`status.joinAddress`），让它作为叶子在各枢纽上有效，到码过期，或用它的机器成为节点为止。命令依次：从 KS3 的限时地址下载安装包并核对 sha256（`--installer-storage`，对象名 `<前缀>/<sha256>.tar`，发布换了安装包要先放上去）、起临时接口 `rlark-join`、经它取 Station API 的 CA 核对摘要、照常兑换；机器的正式密钥在本机生成。命令结束临时接口就删掉。要求 SiteNetwork 里至少一个有公网端点的枢纽 `relay: true`，场站可以用 `relay` 指定。
+- 经公网枢纽转发的叶子只通枢纽一跳：它和另一个转发枢纽后面的叶子（如机器人）之间没有通路，`FullyConnected` 会列出来。
 - 入网码只回答一次；NodeAdmission 只存它的 SHA-256，记发码人和时间。
 - 命令先下载 Station API 的 CA 并核对摘要，再 `curl https://<Station API>/b/<码> | sudo sh`。机器在自带上联设备后面（NodeClass 的 `uplink.setup`，如机器人的 Orin）时，命令先 SSH 到那台设备放行。
 - 扫到的机器：场站已保存 `discovery` 设置且管理员点击“开始扫描”后，本站已配置的 Hub在声明的 `ranges` 和枢纽自己接着的每个私有 IPv4 网段（如办公网 10.11.12.0/22、Wi-Fi，比 /22 大的只扫自己地址所在的 /22；不含公网、隧道、容器和集群网络）里找认得出的机器，报给 Station API，成为 `Machine`；它的转发口让管理面 SSH 过去（同样只到这些网段）。机器人插上枢纽所在的任何网都能被扫到，不用先把网段写进 `ranges`。在“场站节点 → 扫描设置”保存网段和管理面拨号源（`from`）。可在扫描设置或加入节点页面开始扫描，并查看 Hub 返回结果的进度。任务可在结束或 5 分钟超时后重试。

@@ -282,7 +282,7 @@ func (r *provisionRun) station(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 			return readback, err
 		}
 		if phase == "Enrolled" && network.Declared(p.Name, facts.NodeName) == "" {
-			return readback + "; " + facts.NodeName + " Enrolled", nil
+			return readback + "; " + facts.NodeName + " Enrolled", r.g.forgetControlPlane(ctx, p.Name)
 		}
 	}
 	return readback, fmt.Errorf("the network enrollment of %s is %q after 5 min (station-agent-host's log says why)", facts.NodeName, phase)

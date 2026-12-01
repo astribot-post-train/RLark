@@ -86,7 +86,7 @@ func (g *Service) HandleClusterProvisionMigrationCandidates(c *gin.Context) {
 	result := migrationCandidates{ProvisionUID: p.UID, ProvisionResourceVersion: p.ResourceVersion, NativeState: migrationBlocked}
 	if p.Annotations[legacyNativeClusterUID] != "" {
 		result.NativeState = migrationRecorded
-	} else if p.Status.HostKey != "" && p.Spec.Machine.Address != "" {
+	} else if p.Status.HostKey != "" && p.Spec.Machine != nil {
 		result.NativeState = migrationReview
 	}
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
@@ -162,12 +162,12 @@ func (g *Service) HandleClusterProvisionMigrationHost(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if p.UID != request.ProvisionUID || p.ResourceVersion != request.ProvisionResourceVersion || p.Status.HostKey == "" || p.Spec.Machine.Address == "" || p.Annotations[legacyNativeClusterUID] != "" {
+	if p.UID != request.ProvisionUID || p.ResourceVersion != request.ProvisionResourceVersion || p.Status.HostKey == "" || p.Spec.Machine == nil || p.Annotations[legacyNativeClusterUID] != "" {
 		c.JSON(http.StatusConflict, gin.H{"error": "the original host or provision changed; review the current candidates"})
 		return
 	}
 	ctx := c.Request.Context()
-	machine, _, err := g.provisionDial(ctx, p.Spec.Machine, password, p.Status.HostKey)
+	machine, _, err := g.provisionDial(ctx, *p.Spec.Machine, password, p.Status.HostKey)
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "could not connect to the recorded SSH host"})
 		return

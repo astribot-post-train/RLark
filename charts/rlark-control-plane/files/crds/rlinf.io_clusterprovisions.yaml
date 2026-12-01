@@ -60,8 +60,9 @@ spec:
               request that starts or retries the making, and lives only while that runs.
             properties:
               machine:
-                description: Machine is how the Gateway reaches the first machine
-                  over SSH.
+                description: |-
+                  Machine is how the Gateway reaches the first machine over SSH; none for
+                  a machine that joins by a code (NodeName).
                 properties:
                   address:
                     description: Address is the machine's address as the management
@@ -89,6 +90,12 @@ spec:
                 - tunnelEndpoint
                 - user
                 type: object
+              nodeName:
+                description: |-
+                  NodeName is the node the machine becomes that joins by a code: the
+                  NodeAdmission of that name, in the cluster's namespace, opens the code.
+                maxLength: 63
+                type: string
               requestedBy:
                 description: RequestedBy is the user who asked for the cluster.
                 type: string
@@ -97,7 +104,6 @@ spec:
                 minLength: 1
                 type: string
             required:
-            - machine
             - site
             type: object
           status:

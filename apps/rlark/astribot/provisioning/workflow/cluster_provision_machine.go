@@ -10,6 +10,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -80,6 +81,9 @@ func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 }
 
 func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+	if p.Spec.Machine == nil {
+		return r.awaitCodeMachine(ctx, p)
+	}
 	machine, err := r.needMachine(ctx, p)
 	if err != nil {
 		return "", err
@@ -118,20 +122,24 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 		return tunnel + "; node " + facts.NodeName + " Ready=" + ready, fmt.Errorf("the control plane is made, but node %s is not Ready", facts.NodeName)
 	}
 	// The management plane reaches the API through the tunnel: the first handshake shows the hub's UDP port is open.
-	address := net.JoinHostPort(facts.TunnelAddress, "6443")
+	readback := fmt.Sprintf("%s; node %s Ready; %s", tunnel, facts.NodeName, provisioning.LastLine(out, "Done"))
+	if err := reachAPI(ctx, facts.TunnelAddress); err != nil {
+		return readback, fmt.Errorf("%w (does UDP %s reach the machine?)", err, p.Spec.Machine.TunnelEndpoint)
+	}
+	return readback + "; the API answers at " + facts.TunnelAddress + ":6443 through the tunnel", nil
+}
+
+// reachAPI waits until the management plane reaches a new control plane's API at its tunnel address.
+var reachAPI = func(ctx context.Context, tunnelAddress string) error {
+	address := net.JoinHostPort(tunnelAddress, "6443")
 	var dialErr error
 	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(3 * time.Second) {
 		var connection net.Conn
 		if connection, dialErr = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address); dialErr == nil {
-			_ = connection.Close()
-			break
+			return connection.Close()
 		}
 	}
-	readback := fmt.Sprintf("%s; node %s Ready; %s", tunnel, facts.NodeName, provisioning.LastLine(out, "Done"))
-	if dialErr != nil {
-		return readback, fmt.Errorf("the management plane does not reach the API at %s through the tunnel (does UDP %s reach the machine?): %v", address, p.Spec.Machine.TunnelEndpoint, dialErr)
-	}
-	return readback + "; the API answers at " + address + " through the tunnel", nil
+	return fmt.Errorf("the management plane does not reach the API at %s through the tunnel: %w", address, dialErr)
 }
 
 // needAdmin reads the cluster's administrator credential from the machine, once in a run, into memory only. The
@@ -140,15 +148,11 @@ func (r *provisionRun) needAdmin(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	if r.admin != nil {
 		return r.admin, nil
 	}
-	machine, err := r.needMachine(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	kubeconfig, err := machine.Run(ctx, "cat /etc/kubernetes/admin.conf", nil, nil)
+	kubeconfig, err := r.adminConf(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("read the cluster's admin.conf: %w", err)
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig([]byte(kubeconfig))
+	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
 	if err != nil {
 		return nil, fmt.Errorf("the cluster's admin.conf: %w", err)
 	}
@@ -156,4 +160,21 @@ func (r *provisionRun) needAdmin(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	config.ServerName = p.Status.Facts.ControlPlaneName
 	r.admin = config
 	return config, nil
+}
+
+// adminConf reads the administrator's kubeconfig from the machine, or from what a machine that joined by a code handed over.
+func (r *provisionRun) adminConf(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) ([]byte, error) {
+	if p.Spec.Machine == nil {
+		secret, err := r.g.handedOver(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		return secret.Data[stationidentity.ControlPlaneKubeconfig], nil
+	}
+	machine, err := r.needMachine(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out, err := machine.Run(ctx, "cat /etc/kubernetes/admin.conf", nil, nil)
+	return []byte(out), err
 }

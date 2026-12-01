@@ -97,6 +97,7 @@ func run(ctx context.Context, kubeConfig configs.KubernetesClientConfig, address
 			return errors.New("node admission needs a readable CA file and the installer bundle")
 		}
 		bootstrap.CA, bootstrap.Management, bootstrap.Member = ca, management, registry.MemberClient
+		bootstrap.ControlPlanes = core.CoreV1().Secrets(stationidentity.ControlPlaneNamespace)
 		api.Bootstrap = bootstrap
 	}
 	if gatewayCredentialFile != "" {

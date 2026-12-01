@@ -94,7 +94,7 @@ func TestMigrationPreviewIncludesOnlyMetadataAndRejectsStaleConfirmation(t *test
 func TestMigrationHostPreviewIsReadOnlyAndUsesPinnedOriginalHost(t *testing.T) {
 	const name = "rlark-baidu-gpu"
 	p := &rlark.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "provision-original", ResourceVersion: "4"},
-		Spec:   rlark.ClusterProvisionSpec{Machine: rlark.ClusterProvisionMachine{Address: "192.0.2.4"}},
+		Spec:   rlark.ClusterProvisionSpec{Machine: &rlark.ClusterProvisionMachine{Address: "192.0.2.4"}},
 		Status: rlark.ClusterProvisionStatus{HostKey: "SHA256:original"},
 	}
 	g := provisionGateway(t, provisionTestNetwork(), p)

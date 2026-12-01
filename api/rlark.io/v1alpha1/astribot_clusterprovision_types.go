@@ -43,8 +43,13 @@ type ClusterProvisionSpec struct {
 	// Site is the new site's name in the SiteNetwork.
 	// +kubebuilder:validation:MinLength=1
 	Site string `json:"site"`
-	// Machine is how the Gateway reaches the first machine over SSH.
-	Machine ClusterProvisionMachine `json:"machine"`
+	// Machine is how the Gateway reaches the first machine over SSH; none for
+	// a machine that joins by a code (NodeName).
+	Machine *ClusterProvisionMachine `json:"machine,omitempty"`
+	// NodeName is the node the machine becomes that joins by a code: the
+	// NodeAdmission of that name, in the cluster's namespace, opens the code.
+	// +kubebuilder:validation:MaxLength=63
+	NodeName string `json:"nodeName,omitempty"`
 	// RequestedBy is the user who asked for the cluster.
 	RequestedBy string `json:"requestedBy,omitempty"`
 }

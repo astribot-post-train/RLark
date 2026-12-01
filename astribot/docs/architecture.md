@@ -50,7 +50,7 @@
 | `NetworkEnrollment` | 场站节点：每台节点一个，在集群的命名空间里按 Node 名命名。spec 是身份（`nodeUID`、`systemUUID`：station-api 验上报的令牌时读到的 Node 的 UID 和 `status.nodeInfo.systemUUID`，不由 agent 自报；建记录时写入，名字转给另一个 Node 时由 controller 改写）、入网登记（公钥、自报地址；没有公钥的节点只有身份、不在隧道网里）和 `retired`（节点已删除）；status 分三块，各有一个写者：算出来的隧道文档（controller 的网络部分）、`observation`（agent 每 30 s 的上报：上报的 Node 的 `nodeUID` 和 `systemUUID`（控制台显示和搜索的 System UUID）、心跳、开机时间、隧道探测、网关版本，station-api 写）、`node`（`state` Bound / Offline / Conflict / Retired、重启次数、各条件，controller 写） |
 | `NodeClass`（集群级） | 一类机器：标签和污点、命名、怎么在网上认出（discovery）、登录账号放哪（access）、上联（uplink，如机器人经 Orin 上网的脚本） |
 | `Machine` | RLark 知道的一台机器：扫到的或自己登记的，管理员从这里勾选入网 |
-| `NodeAdmission` | 一次入网许可：只存入网码的 SHA-256；兑换后留作这台节点的网络声明 |
+| `NodeAdmission` | 一次入网许可：只存入网码的 SHA-256 和到期时间（公网的码还有它临时隧道的公钥，新集群控制面的码还有名字和网段）；兑换后留作这台节点的网络声明 |
 | `NodeOperation` | 一次节点操作：`Join`（用 NodeClass 的账号登录装机）或 `Remove`（删除） |
 
 身份规则：station-api 用 TokenReview 认出上报的 Pod 在哪台 Node 上，得到节点名和 UID。没有这台的记录就建一条；记录的 `spec.nodeUID` 等于这个 UID 就只写 `status.observation`。UID 不同（重装、换机）或记录已 `retired` 时，上报照写，入网登记回 409；这个名字的入网许可（NodeAdmission）兑换得比记录最后一次上报晚，controller 就把记录转给新的 Node（`status.node` 重来，许可上写注解 `station.rlark.io/self-healed`），否则 `status.node.state` 是 `Conflict`、入网被拒，管理员在控制台删除这条记录，节点下一次上报按新机器重新登记。

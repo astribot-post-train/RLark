@@ -146,6 +146,10 @@ func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		}
 		readback = append(readback, done)
 	}
+	// A storage goes to a cluster with its credential: to a machine RLark does not log in to, an administrator gives it.
+	if p.Spec.Machine == nil {
+		return strings.Join(append(readback, "no storage was given to the cluster: its machine joined by a code"), "; "), nil
+	}
 	storages, err := r.g.addClusterToSiteStorage(ctx, p.Name)
 	if err != nil {
 		return strings.Join(readback, "; "), err

@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	typedcore "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -49,6 +50,8 @@ type Bootstrap struct {
 	// Member returns a client of the registered cluster that may create a
 	// bootstrap token in kube-system and read kube-public/cluster-info.
 	Member func(ctx context.Context, clusterID string) (kubernetes.Interface, error)
+	// ControlPlanes holds what the machines that became control planes of new clusters handed over, for the Gateway.
+	ControlPlanes typedcore.SecretInterface
 	// CA is the PEM certificate the machine verifies this API with.
 	CA []byte
 	// BundleFile is the installer as it lies on a machine, a tar
@@ -87,6 +90,7 @@ type BootstrapAnswer struct {
 	TunnelAddress string          `json:"tunnel_address,omitempty"`
 	Config        json.RawMessage `json:"config,omitempty"`
 	Join          *BootstrapJoin  `json:"join,omitempty"`
+	ControlPlane  *ControlPlane   `json:"control_plane,omitempty"`
 	Labels        string          `json:"labels,omitempty"`
 	Taints        string          `json:"taints,omitempty"`
 }
@@ -121,6 +125,8 @@ func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, digest+"\n")
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/bootstrap/redeem":
 		b.redeem(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/bootstrap/control-plane":
+		b.controlPlane(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
@@ -414,8 +420,11 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (Bootstr
 		}
 		// The code is bound to the machine only once its cluster can give the
 		// machine what it joins with: a refusal leaves the code as it was.
-		if _, _, _, err := b.joinable(ctx, text("spec", "clusterID")); err != nil {
-			return BootstrapAnswer{}, 0, err
+		// (A control plane's cluster is there only once the machine is.)
+		if text("spec", "controlPlane", "name") == "" {
+			if _, _, _, err := b.joinable(ctx, text("spec", "clusterID")); err != nil {
+				return BootstrapAnswer{}, 0, err
+			}
 		}
 		cleared, err := b.reclaim(ctx, admission, all, publicKey)
 		if err != nil {
@@ -458,6 +467,12 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (Bootstr
 	}
 
 	clusterID := text("spec", "clusterID")
+	if name := text("spec", "controlPlane", "name"); name != "" {
+		return BootstrapAnswer{
+			State: "ready", ClusterID: clusterID, NodeName: admission.GetName(), TunnelAddress: text("status", "address"), Config: json.RawMessage(config),
+			ControlPlane: &ControlPlane{Name: name, PodSubnet: text("spec", "controlPlane", "podSubnet"), ServiceSubnet: text("spec", "controlPlane", "serviceSubnet")},
+		}, http.StatusOK, nil
+	}
 	// A node of a site whose registry cache is still being filled would pull
 	// through the uplink what the cache is there to spare it: it waits, and
 	// is told what the cache's addon says. A cluster with no cache waits for none.
@@ -533,6 +548,79 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (Bootstr
 		State: "ready", ClusterID: clusterID, NodeName: admission.GetName(), TunnelAddress: text("status", "address"),
 		Config: json.RawMessage(config), Join: &join, Labels: strings.Join(pairs, ","), Taints: strings.Join(taints, ","),
 	}, http.StatusOK, nil
+}
+
+// ControlPlaneNamespace holds those Secrets, apart from the member credentials Station API only reads.
+const ControlPlaneNamespace = "station-control-planes"
+
+// ControlPlaneSecretName is the Secret that holds what the machine that became the control plane of a cluster handed over.
+func ControlPlaneSecretName(clusterID string) string { return "control-plane-" + clusterID }
+
+// The keys of that Secret: the administrator's kubeconfig, the CA of the registry the machine's installer trusts, and
+// the models of its GPUs, a line each.
+const (
+	ControlPlaneKubeconfig = "admin.conf"
+	ControlPlaneRegistryCA = "registry-ca.crt"
+	ControlPlaneGPUs       = "gpus"
+)
+
+type controlPlaneRequest struct {
+	Code       string `json:"code"`
+	PublicKey  string `json:"public_key"`
+	Kubeconfig string `json:"kubeconfig"`
+	RegistryCA string `json:"registry_ca"`
+	GPUs       string `json:"gpus"`
+}
+
+// controlPlane takes the administrator's credential of the cluster a machine has just become the control plane of,
+// from the machine that redeemed the code for it: the Gateway installs RLark's part with it and deletes it.
+func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
+	var req controlPlaneRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if b.throttled(false) {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "too many wrong codes")
+		return
+	}
+	status, err := b.HandOver(r.Context(), req)
+	if err != nil {
+		log.Printf("bootstrap control plane: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "bootstrap storage unavailable")
+		return
+	}
+	if status != http.StatusOK {
+		b.throttled(true)
+		writeError(w, status, "the code is not this machine's for a control plane")
+		return
+	}
+	writeJSON(w, status, map[string]string{"state": "ready"})
+}
+
+// HandOver stores what the machine hands over, if the code is one it redeemed for a control plane and is no node yet.
+func (b *Bootstrap) HandOver(ctx context.Context, req controlPlaneRequest) (int, error) {
+	admission, _, err := b.admission(ctx, req.Code)
+	if err != nil {
+		return 0, err
+	}
+	if admission == nil || req.PublicKey == "" {
+		return http.StatusNotFound, nil
+	}
+	redeemedBy, _, _ := unstructured.NestedString(admission.Object, "spec", "publicKey")
+	name, _, _ := unstructured.NestedString(admission.Object, "spec", "controlPlane", "name")
+	phase, _, _ := unstructured.NestedString(admission.Object, "status", "phase")
+	if redeemedBy != req.PublicKey || name == "" || phase == "Joined" {
+		return http.StatusConflict, nil
+	}
+	clusterID, _, _ := unstructured.NestedString(admission.Object, "spec", "clusterID")
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ControlPlaneSecretName(clusterID)}, Data: map[string][]byte{
+		ControlPlaneKubeconfig: []byte(req.Kubeconfig), ControlPlaneRegistryCA: []byte(req.RegistryCA), ControlPlaneGPUs: []byte(req.GPUs)}}
+	_, err = b.ControlPlanes.Create(ctx, secret, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		_, err = b.ControlPlanes.Update(ctx, secret, metav1.UpdateOptions{})
+	}
+	return http.StatusOK, err
 }
 
 // RedeemRefusal is a redemption the machine's cluster refuses, said as an

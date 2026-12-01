@@ -212,7 +212,7 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	run := &provisionRun{g: g}
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision-uid"},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 8023, User: "root", TunnelEndpoint: "1.2.3.4:8100"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 8023, User: "root", TunnelEndpoint: "1.2.3.4:8100"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{
 			NodeName: "bd-gpu-1", PrivateAddress: "192.168.0.10", PublicKey: "KEY", Routes: []string{"10.200.0.0/16"},
 		}},
@@ -271,7 +271,7 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 	g := provisionGateway(t, fixture)
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-dev-gpu", UID: "provision-uid"},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "dev", Machine: rlarkv1alpha1.ClusterProvisionMachine{Address: "192.168.60.171", Port: 22, User: "ops", TunnelEndpoint: "192.168.60.171:51820"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "dev", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "192.168.60.171", Port: 22, User: "ops", TunnelEndpoint: "192.168.60.171:51820"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{
 			NodeName: "dev-1", PrivateAddress: "192.168.60.171", PublicKey: "KEY", Routes: []string{"172.17.0.0/16", "192.168.60.0/24"},
 		}},
@@ -320,6 +320,7 @@ func provisionCall(t *testing.T, g *Service, method, path, name, body string) (i
 	router.GET("/cluster-provisions/:name", g.HandleGetClusterProvision)
 	router.POST("/cluster-provisions", g.HandleCreateClusterProvision)
 	router.POST("/cluster-provisions/:name/retry", g.HandleRetryClusterProvision)
+	router.POST("/cluster-provisions/:name/code", g.HandleClusterProvisionCode)
 	router.POST("/cluster-provisions/:name/clear", g.HandleClearClusterProvision)
 	router.POST("/cluster-provisions/:name/migrate-ownership", g.HandleMigrateClusterProvision)
 	router.GET("/cluster-provisions/:name/migration-candidates", g.HandleClusterProvisionMigrationCandidates)
@@ -495,7 +496,7 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	spec["nodes"] = append(spec["nodes"].([]interface{}), map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "gpu-1", "role": "Hub", "address": "10.254.240.6", "publicKey": "key"})
 	stopped := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision", Annotations: map[string]string{provisionClusterReceipt: "original-cluster"}},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 22, User: "root"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 22, User: "root"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: stageAgent, HostKey: "SHA256:first",
 			Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6", PublicKey: "key"},
 			Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: stagePrecheck, State: rlarkv1alpha1.ClusterProvisionStageDone}, {Name: stageBundle, State: rlarkv1alpha1.ClusterProvisionStageDone},

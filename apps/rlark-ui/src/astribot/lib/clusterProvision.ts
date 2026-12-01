@@ -8,6 +8,10 @@ export interface NewClusterForm {
   clusterType: ClusterType | "";
   site: string;
   cluster: string;
+  // How the first machine is reached: RLark logs in to it, or it joins by a code (nodeName), which a machine with no
+  // address of its own does.
+  joinBy: "ssh" | "code";
+  nodeName: string;
   address: string;
   port: string;
   user: string;
@@ -62,6 +66,9 @@ export function newClusterProblem(form: NewClusterForm, lang: Lang): string {
   if (!cluster.startsWith("rlark-") || !label.test(cluster)) {
     return zh ? "集群名以 rlark- 开头，只用小写字母、数字和 -" : "The cluster starts with rlark- and is lower-case letters, digits and -";
   }
+  if (form.joinBy === "code") {
+    return label.test(form.nodeName.trim()) ? "" : zh ? "节点名只能用小写字母、数字和 -" : "The node name is lower-case letters, digits and -";
+  }
   if (!address || /[\s/@:]/.test(address) && !/^[0-9a-fA-F:]+$/.test(address)) {
     return zh ? "填机器的 IP 或主机名" : "Give the machine's IP address or host name";
   }
@@ -114,10 +121,12 @@ export function provisionView(p: ClusterProvision, lang: Lang) {
     phase,
     stages,
     canRetry: phase === "Failed",
-    retryNeedsPassword: phase === "Failed" && stageNeedsPassword(p.status?.stage ?? ""),
+    retryNeedsPassword: phase === "Failed" && !!p.spec?.machine && stageNeedsPassword(p.status?.stage ?? ""),
+    // It waits for a machine that joins by a code: one can be given out.
+    givesCode: !!p.spec?.nodeName && phase !== "Succeeded" && p.status?.stage === "control-plane",
     // A making that does not run can be taken away: one that stopped, or what the making of a deleted cluster left.
     canClear: phase !== "Running",
     // It reached the machine (the installer was sent): clearing puts the machine back too, with its password.
-    clearReachesMachine: stages.find((s) => s.name === "bundle")?.state !== "Pending",
+    clearReachesMachine: !!p.spec?.machine && stages.find((s) => s.name === "bundle")?.state !== "Pending",
   };
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
@@ -34,6 +35,8 @@ type Hooks struct {
 	PublishAddonPackage           func(context.Context, string, string, string) (addons.ItemMeta, int, error)
 	FetchPodLogs                  func(context.Context, string, string, string) (string, error)
 	DistributeJobSecret           func(context.Context, string, string) error
+	// Installer is where a machine on the Internet loads the installer from.
+	Installer func(context.Context, time.Duration) (stationidentity.Installer, error)
 }
 
 // HTTP keeps the Gateway's existing API envelopes, actor identity and cluster namespace mapping.

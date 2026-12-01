@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Eye, EyeOff, LoaderCircle, Server, Shield } from "lucide-react";
 import type { Lang } from "../../i18n";
 import { clusterProvisionsApi, clusterTypes, selfHealApi, type ClusterType } from "../api";
+import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
 import { useAction } from "../components/useAction";
@@ -9,9 +10,10 @@ import { defaultClusterName, newClusterProblem, provisionView, type ClusterProvi
 import { firstNewClusterProblem, newClusterFieldProblems, newClusterSummary, provisionProgress, type NewClusterField } from "../lib/newClusterForm";
 import { ProvisionMigrationDialog } from "../components/ProvisionMigrationDialog";
 import { offersHistoricalOwnership } from "../lib/provisionMigration";
+import { IssuedJoinCode, ttlOptions } from "./JoinNode";
 import "../components/provision.css";
 
-const emptyForm: NewClusterForm = { clusterType: "", site: "", cluster: "", address: "", port: "22", user: "root", password: "", tunnelEndpoint: "" };
+const emptyForm: NewClusterForm = { clusterType: "", site: "", cluster: "", joinBy: "ssh", nodeName: "", address: "", port: "22", user: "root", password: "", tunnelEndpoint: "" };
 
 function provisionPhaseLabel(phase: string | undefined, zh: boolean) {
   if (phase === "Succeeded") return zh ? "已建好" : "Made";
@@ -37,6 +39,8 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
   const [migrationNotice, setMigrationNotice] = useState("");
   const [migrationCandidateUID, setMigrationCandidateUID] = useState("");
   const [cleared, setCleared] = useState<string[]>([]);
+  const [codeTTL, setCodeTTL] = useState(86400);
+  const [issued, setIssued] = useState<IssuedNodeAdmission>();
   const { pending: busy, error, setError, run } = useAction();
   const refs = useRef<Partial<Record<NewClusterField, HTMLElement | null>>>({});
   const problem = newClusterProblem(form, lang);
@@ -171,12 +175,21 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
           <div className="new-cluster-fields">
             {input("site", zh ? "场地名" : "Site name", "baidu", { helper: zh ? "小写字母、数字和连字符" : "Lower-case letters, digits and hyphens" })}
             {input("cluster", zh ? "集群名" : "Cluster name", "", { value: form.cluster || (form.clusterType ? defaultClusterName(form.site, form.clusterType) : ""), helper: zh ? `默认：${form.clusterType ? defaultClusterName(form.site || "<site>", form.clusterType) : "选择类型后生成"}` : `Default: ${form.clusterType ? defaultClusterName(form.site || "<site>", form.clusterType) : "generated after type selection"}` })}
-            {input("tunnelEndpoint", zh ? "隧道端点（选填）" : "Tunnel endpoint (optional)", form.address.trim() ? `${form.address.trim()}:51820` : "1.2.3.4:51820", { full: true, helper: zh ? `留空使用机器 IP 和 UDP 51820。建议值仅作提示，不会自动填写。` : `Leave empty to use the machine IP at UDP 51820. The suggestion is not filled in automatically.` })}
+            {form.joinBy === "ssh" && input("tunnelEndpoint", zh ? "隧道端点（选填）" : "Tunnel endpoint (optional)", form.address.trim() ? `${form.address.trim()}:51820` : "1.2.3.4:51820", { full: true, helper: zh ? `留空使用机器 IP 和 UDP 51820。建议值仅作提示，不会自动填写。` : `Leave empty to use the machine IP at UDP 51820. The suggestion is not filled in automatically.` })}
           </div>
         </section>
         <section className="cluster-enrollment-card new-cluster-card">
-          <div className="cluster-enrollment-card-head"><span className="cluster-enrollment-step">02</span><div><strong>{zh ? "第一台机器（SSH）" : "First machine (SSH)"}</strong><small>{zh ? "需要 systemd、tar 和 WireGuard 内核模块，且允许隧道 UDP 入站。" : "Requires systemd, tar, WireGuard kernel module, and inbound tunnel UDP access."}</small></div></div>
+          <div className="cluster-enrollment-card-head"><span className="cluster-enrollment-step">02</span><div><strong>{zh ? "第一台机器" : "First machine"}</strong><small>{zh ? "需要 systemd、tar 和 WireGuard 内核模块，且允许隧道 UDP 入站。" : "Requires systemd, tar, WireGuard kernel module, and inbound tunnel UDP access."}</small></div></div>
           <div className="new-cluster-fields">
+            <label className="new-cluster-field is-full"><span>{zh ? "怎么接入" : "How it joins"}</span>
+              <select value={form.joinBy} onChange={(event) => update("joinBy", event.target.value)}>
+                <option value="ssh">{zh ? "RLark 经 SSH 登录（机器有能连到的地址）" : "RLark logs in over SSH (the machine has an address)"}</option>
+                <option value="code">{zh ? "入网码（机器只能上公网，没有公网 IP）" : "A join code (the machine is on the Internet with no address of its own)"}</option>
+              </select>
+            </label>
+            {form.joinBy === "code" && input("nodeName", zh ? "节点名" : "Node name", "shenzhen-desk", { full: true, helper: zh ? "新建后在右侧“创建进度”里生成入网码，在那台机器上粘一行命令" : "After creating, give out the code under Provisioning and paste its line on the machine" })}
+          </div>
+          {form.joinBy === "ssh" && <div className="new-cluster-fields">
             {input("address", zh ? "机器 IP 或主机名" : "Machine IP or hostname", "1.2.3.4", { full: true })}
             {input("port", zh ? "SSH 端口" : "SSH port", "22")}
             {input("user", zh ? "SSH 账号" : "SSH account", "root")}
@@ -186,7 +199,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
               <small id="new-cluster-password-help" className="new-cluster-helper">{zh ? "口令仅用于本次 SSH 操作，不会保存。" : "Used for this SSH operation only and never saved."}</small>
               {fieldProblems.password && <small className="field-error" id="new-cluster-password-error">{fieldProblems.password}</small>}
             </label>
-          </div>
+          </div>}
           {error && <div className="cert-error" role="alert">{error}</div>}
           {loadError && <div className="cert-error" role="alert"><span>{loadError}</span><button type="button" className="secondary-button" onClick={() => void refresh()}>{zh ? "重试加载" : "Retry loading"}</button></div>}
           {cleared.length > 0 && <ol className="provision-cleared">{cleared.map((step) => <li key={step}>{step}</li>)}</ol>}
@@ -204,6 +217,13 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
         {current && view && <section className="cluster-enrollment-card provision-progress new-cluster-progress" aria-live="polite">
           <div className="cluster-summary-head"><div><small>{zh ? "创建进度" : "Provisioning"}</small><h3>{current.metadata?.name}</h3></div><span className={`status ${provisionPhaseClass(view.phase)}`}><i />{provisionPhaseLabel(view.phase, zh)}</span></div>
           <div className="new-cluster-progress-meta"><strong>{zh ? `阶段 ${progress.stageNumber}/${progress.total}` : `Stage ${progress.stageNumber}/${progress.total}`}</strong><span>{progress.completed}/{progress.total}</span></div><progress className="new-cluster-progress-track" value={progress.percent} max={100} aria-label={zh ? "创建进度" : "Provisioning progress"} />
+          {view.givesCode && <div className="cert-form">
+            <label>{zh ? "入网码有效期" : "Code valid for"}
+              <select value={codeTTL} onChange={(event) => setCodeTTL(Number(event.target.value))}>{ttlOptions.map((option) => <option key={option.seconds} value={option.seconds}>{zh ? option.zh : option.en}</option>)}</select>
+            </label>
+            <button type="button" className="primary-button" disabled={busy} onClick={() => void run(async () => setIssued(await clusterProvisionsApi.code(current.metadata!.name!, codeTTL)))}>{zh ? "生成入网码（之前的作废）" : "Give out a code (an earlier one stops working)"}</button>
+          </div>}
+          {issued?.admission.cluster_id === current.metadata?.name && issued && <IssuedJoinCode key={issued.code} issued={issued} zh={zh} />}
           {view.phase === "Failed" && <p className="new-cluster-failure">{zh ? `失败阶段：${view.stages.find((stage) => stage.name === current.status?.stage)?.label ?? current.status?.stage ?? "—"}` : `Failed stage: ${view.stages.find((stage) => stage.name === current.status?.stage)?.label ?? current.status?.stage ?? "—"}`}{progress.failedStage && ` · ${progress.failedStage}`}</p>}
           <StageList stages={view.stages} zh={zh} />
           {historyName &&
@@ -231,7 +251,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
                 : "Ownership recorded. You can use the existing cleanup action."}
             </p>
           )}
-          <RetryClear zh={zh} view={view} clearReach={zh ? "要登录机器把它恢复原样" : "to put the machine back"} goneWhy={zh ? "（重装或退还）" : " (reinstalled or returned)"} user={current.spec.machine.user} pending={busy} run={run}
+          <RetryClear zh={zh} view={view} clearReach={zh ? "要登录机器把它恢复原样" : "to put the machine back"} goneWhy={zh ? "（重装或退还）" : " (reinstalled or returned)"} user={current.spec.machine?.user ?? ""} pending={busy} run={run}
             retry={async (user, password) => { await clusterProvisionsApi.retry(current.metadata!.name!, password, user); await refresh(); }}
             clear={async (user, password, machineGone) => { setCleared(await selfHealApi.clearClusterProvision(current.metadata!.name!, password, user, machineGone)); setSelected(""); await refresh(); }}
             clearNote={view.phase === "Succeeded" ? zh ? "集群删除以后，这次新建留下的场地、名字和节点声明还占着：清掉后才能用同一个场地或集群名重新建。集群还在时不能清。" : "After the cluster is deleted, the declarations from this creation still hold the site and name. Clear them before reusing either. They cannot be cleared while the cluster is listed." : zh ? "不想从这一步重试：撤销这次新建。RLark 撤掉机器上建到一半的控制面和隧道，删掉未完成的集群与凭据并清理场地声明。" : "To abandon this attempt, clear it. RLark removes the partial control plane and tunnel, the unfinished cluster and credentials, and the site declarations."}
@@ -257,7 +277,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
       <div className="new-cluster-history-list">{[...provisions].sort((a, b) => Date.parse(b.metadata?.creationTimestamp ?? "") - Date.parse(a.metadata?.creationTimestamp ?? "")).map((p) => {
         const selectedRow = p.metadata?.name === current?.metadata?.name;
         return <button type="button" key={p.metadata?.name} className={`new-cluster-history-row${selectedRow ? " is-current" : ""}`} onClick={() => setSelected(p.metadata?.name ?? "")} aria-expanded={selectedRow}>
-          <span className="new-cluster-history-icon"><Server size={16} /></span><span className="new-cluster-history-main"><strong>{p.metadata?.name}</strong><small>{p.spec.site} · {p.spec.machine.address} · {p.spec.machine.user}</small>{selectedRow && <small>{p.status?.stage ?? "—"}</small>}</span><span className={`status ${provisionPhaseClass(p.status?.phase)}`}><i />{provisionPhaseLabel(p.status?.phase, zh)}</span><time>{timestamp(p)}</time>
+          <span className="new-cluster-history-icon"><Server size={16} /></span><span className="new-cluster-history-main"><strong>{p.metadata?.name}</strong><small>{p.spec.site} · {p.spec.machine ? `${p.spec.machine.address} · ${p.spec.machine.user}` : p.spec.nodeName}</small>{selectedRow && <small>{p.status?.stage ?? "—"}</small>}</span><span className={`status ${provisionPhaseClass(p.status?.phase)}`}><i />{provisionPhaseLabel(p.status?.phase, zh)}</span><time>{timestamp(p)}</time>
         </button>;
       })}</div>
     </section>}

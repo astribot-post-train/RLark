@@ -35,5 +35,6 @@ func (g *Service) admissionService() stationidentity.AdmissionService {
 		},
 		NodeClasses: g.stationClient.Resource(nodeClassGVR),
 		Bootstrap:   g.stationBootstrap,
+		Installer:   g.hooks.Installer,
 	}
 }

@@ -588,11 +588,12 @@ Responses:
 - `kind`: `string`, optional - Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoin...
 - `metadata`: `object`, optional
 - `spec`: `object`, required - ClusterProvisionSpec is what the cluster is made of: a new site, and its first machine, which becomes the site's firs...
-  - `machine`: `object`, required - Machine is how the Gateway reaches the first machine over SSH.
+  - `machine`: `object`, optional - Machine is how the Gateway reaches the first machine over SSH; none for a machine that joins by a code (NodeName).
     - `address`: `string`, required - Address is the machine's address as the management plane reaches it.
     - `port`: `integer`, optional
     - `tunnelEndpoint`: `string`, required - TunnelEndpoint is the IPv4 ip:port other sites dial for the machine's tunnel, and the machine listens on its port: Ad...
     - `user`: `string`, required
+  - `nodeName`: `string`, optional - NodeName is the node the machine becomes that joins by a code: the NodeAdmission of that name, in the cluster's names...
   - `requestedBy`: `string`, optional - RequestedBy is the user who asked for the cluster.
   - `site`: `string`, required - Site is the new site's name in the SiteNetwork.
 - `status`: `object`, optional - ClusterProvisionStatus is how the making went, stage by stage.
