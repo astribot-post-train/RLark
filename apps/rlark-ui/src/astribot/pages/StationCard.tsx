@@ -715,26 +715,21 @@ export const StationCard = memo(function StationCard({
         {requestView && <small className={`station-tile-request is-${power.request?.phase}`} role={power.request?.phase === "failed" ? "alert" : "status"} title={requestView.title}>{requestView.text}</small>}
       </div>
       <div className="station-tile-actions">
-        <div className="station-tile-action-groups">
-          {actionGroups.map((group) => <div key={group.key} className={`station-tile-action-group is-${group.key}`} role="group" aria-label={group.label}>
-            <small className="station-tile-action-group-label" aria-hidden="true">{group.label}</small>
-            {group.actions.map(({ action, label }) => {
-              const blocked = robotPowerActionBlocked(action, powerNow, zh);
-              return <button key={action} type="button" className="station-tile-action" disabled={power.pending || restart?.pending || restartActive || Boolean(blocked)}
-                title={blocked || robotPowerActionWait(action, zh)} onClick={() => power.press(action, label)}>{label}</button>;
-            })}
-          </div>)}
-          <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
-            <small className="station-tile-action-group-label" aria-hidden="true">{zh ? "回位" : "Home"}</small>
-            <RobotPoseButton robots={[{ key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels }]} zh={zh} />
-          </div>
-          {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
-            <small className="station-tile-action-group-label" aria-hidden="true">{zh ? "整机" : "Machine"}</small>
-            <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}
-              title={restartBlocked || (zh ? "写入一次性 Node 标签 rlark.io/restart-request：robot tuner 按节点配置、占用与急停条件执行一次，结果写进 rlark.io/restart-request-state" : "Writes the one-shot Node label rlark.io/restart-request: the robot tuner runs it once under its node-profile, occupancy and emergency-stop guards and records the outcome in rlark.io/restart-request-state")}
-              onClick={restart.start}>{restart.pending ? (zh ? "提交中…" : "Requesting…") : (zh ? "整机重启" : "Restart")}</button>
-          </div>}
+        {actionGroups.map((group) => <div key={group.key} className={`station-tile-action-group is-${group.key}`} role="group" aria-label={group.label}>
+          {group.actions.map(({ action, label }) => {
+            const blocked = robotPowerActionBlocked(action, powerNow, zh);
+            return <button key={action} type="button" className="station-tile-action" disabled={power.pending || restart?.pending || restartActive || Boolean(blocked)}
+              title={blocked || robotPowerActionWait(action, zh)} onClick={() => power.press(action, label)}>{label}</button>;
+          })}
+        </div>)}
+        <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
+          <RobotPoseButton robots={[{ key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels }]} zh={zh} />
         </div>
+        {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
+          <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}
+            title={restartBlocked || (zh ? "写入一次性 Node 标签 rlark.io/restart-request：robot tuner 按节点配置、占用与急停条件执行一次，结果写进 rlark.io/restart-request-state" : "Writes the one-shot Node label rlark.io/restart-request: the robot tuner runs it once under its node-profile, occupancy and emergency-stop guards and records the outcome in rlark.io/restart-request-state")}
+            onClick={restart.start}>{restart.pending ? (zh ? "提交中…" : "Requesting…") : (zh ? "整机重启" : "Restart")}</button>
+        </div>}
         {stateNote && <small className="station-tile-action-note">{stateNote}</small>}
       </div>
     </footer>;

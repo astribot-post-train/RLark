@@ -111,14 +111,12 @@ test("power and driver actions are always on the tile, grouped by function", () 
   assert.match(card, /label: zh \? "电源" : "Power"/);
   assert.match(card, /label: zh \? "驱动" : "Driver"/);
   assert.match(card, /station-tile-action-group/);
-  assert.match(card, /station-tile-action-group-label/);
   assert.match(card, /RobotPoseButton/);
   // A disabled action explains the state that blocks it; the note line says it visibly.
   assert.match(card, /robotPowerActionBlocked\(action, powerNow, zh\)/);
   assert.match(card, /power\.press\(action, label\)/);
   assert.match(card, /robotPowerStateNote\(powerNow, zh\)/);
   assert.match(card, /station-tile-action-note/);
-  assert.match(cardsStyles, /station-tile-action-groups/);
   assert.match(cardsStyles, /station-tile-action-group/);
   assert.match(cardsStyles, /station-tile-action-note/);
   // The dock is a surface of the page palette under the picture, never the picture's dark glass.
@@ -126,8 +124,8 @@ test("power and driver actions are always on the tile, grouped by function", () 
   assert.match(cardsStyles, /\.stations-page \.station-tile-dock-status \{/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-pill \{/);
   assert.doesNotMatch(cardsStyles, /station-tile-overlay\.is-bottom/);
-  // A single-column tile sets the state beside the controls instead of stacking them.
-  assert.match(cardsStyles, /\.stations-page \.station-tile-dock \{ flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between;/);
+  // A wide dock sets the state beside the controls instead of stacking them.
+  assert.match(cardsStyles, /@container station-dock \(min-width: 600px\)/);
 })
 
 test("a power request reports sending, acceptance and the robot's own observation on its card", () => {

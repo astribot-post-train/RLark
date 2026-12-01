@@ -195,7 +195,7 @@ export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh:
       onPointerCancel={release}
       onContextMenu={(event) => event.preventDefault()}
     >
-      <House size={14} />{confirming ? (zh ? "请求中…" : "Requesting…") : moving ? (zh ? "移动中…松开即停" : "Moving… let go to stop") : releasing ? (zh ? "停止中…" : "Stopping…") : label}
+      <House size={14} />{confirming ? (zh ? "请求中…" : "Requesting…") : moving ? (zh ? "移动中…松开即停" : "Moving… let go") : releasing ? (zh ? "停止中…" : "Stopping…") : label}
     </button>
     {!ready && <small className="robot-pose-hint">{blockedHint}</small>}
     {hint && <small className="robot-pose-hint" role="status">{hint}</small>}
