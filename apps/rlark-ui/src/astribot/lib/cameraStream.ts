@@ -7,7 +7,8 @@ export interface CameraFrame {
 // A live camera stream over a WebSocket, which takes none of the six HTTP/1.1
 // connections the page's own requests share. Each message is one frame; it is
 // answered once the caller has taken it, so the Gateway never sends a viewer
-// more than it keeps up with. The session's cookie authenticates it.
+// more than it keeps up with. The session's cookie authenticates it. A stream
+// the Gateway refuses or cannot start fails with the reason it closes with.
 export async function* cameraFrames(
   path: string,
   signal: AbortSignal,
@@ -17,6 +18,7 @@ export async function* cameraFrames(
   socket.binaryType = "arraybuffer";
   const messages: ArrayBuffer[] = [];
   let ended = false;
+  let refusal = "";
   let wake = () => {};
   const end = () => {
     ended = true;
@@ -26,7 +28,10 @@ export async function* cameraFrames(
     messages.push(event.data);
     wake();
   };
-  socket.onclose = end;
+  socket.onclose = (event) => {
+    refusal = event.reason;
+    end();
+  };
   signal.addEventListener("abort", end);
   try {
     while (!ended) {
@@ -40,6 +45,7 @@ export async function* cameraFrames(
         });
       }
     }
+    if (refusal) throw new Error(refusal);
   } finally {
     socket.close();
   }

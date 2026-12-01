@@ -188,6 +188,40 @@ func TestARobotThatDoesNotAnswerDoesNotHoldUpTheHandshake(t *testing.T) {
 	}
 }
 
+func TestARobotThatDoesNotAnswerIsTheStreamsCloseCodeAndGivesThePlaceBack(t *testing.T) {
+	unreachable := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Cleanup(unreachable.Close)
+	stream := cameraFramesGatewayOn(t, unreachable.URL) + "s1u-03-x86/cameras/head/stream?namespace=rlark-robot"
+	for range 2 {
+		conn, _, err := dialCamera(stream, "alice", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetReadDeadline(time.Now().Add(8 * time.Second))
+		var refusal *websocket.CloseError
+		if _, _, err := conn.ReadMessage(); !errors.As(err, &refusal) || refusal.Code != 4504 || refusal.Text != "the robot did not answer within 5s" {
+			t.Fatalf("robot does not answer: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond) // the handler returns after its close frame
+	}
+}
+
+func TestACameraStreamSaysWhyItsClusterCannotBeAskedWithoutInternalURLs(t *testing.T) {
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	conn, _, err := dialCamera(cameraFramesGatewayOn(t, closed.URL)+"s1u-03-x86/cameras/head/stream?namespace=rlark-robot", "alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	var refusal *websocket.CloseError
+	if _, _, err := conn.ReadMessage(); !errors.As(err, &refusal) || refusal.Code != 4502 ||
+		!strings.HasPrefix(refusal.Text, "the cluster's Pods: dial tcp") || !strings.HasSuffix(refusal.Text, "connection refused") {
+		t.Fatalf("cluster does not answer: %v", err)
+	}
+}
+
 func TestASlowCameraViewerMissesFramesAndGetsTheNewest(t *testing.T) {
 	parts := make(chan string)
 	conn, _, err := dialCamera(cameraFramesGateway(t, parts)+"s1u-03-x86/cameras/head/stream?namespace=rlark-robot", "alice", nil)

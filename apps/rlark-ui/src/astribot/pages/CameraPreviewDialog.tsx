@@ -46,6 +46,7 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
     return cameraMediaScheduler.acquire(`dialog:${namespace}/${node}/${view}`, "dialog", setLiveGranted);
   }, [node, namespace, view, cell?.present, whepOn, whepPhase]);
   const [reconnecting, setReconnecting] = useState(false);
+  const [refusal, setRefusal] = useState("");
   const [foreground, setForeground] = useState(!document.hidden);
   useEffect(() => {
     if (!whepOn) return;
@@ -87,6 +88,7 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
       let lastFrame: Uint8Array | undefined;
       let distinct = 0;
       let measuredAt = 0;
+      let reason = "";
       const resetWatchdog = () => {
         window.clearTimeout(watchdog);
         watchdog = window.setTimeout(() => controller.abort(), 8000);
@@ -114,8 +116,9 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
           url = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
           setFrame({ url, capturedAtMs });
         }
-      } catch {
+      } catch (error) {
         // A disconnected stream is retried below while the preview is visible.
+        reason = (error as Error).message;
       } finally {
         window.clearTimeout(watchdog);
         controller.abort();
@@ -125,6 +128,7 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
           setActualFps(null);
           setLatency(undefined);
           setReconnecting(true);
+          setRefusal(reason);
           if (!document.hidden) retry = window.setTimeout(() => void connect(), 1500);
         }
       }
@@ -256,7 +260,7 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
       {cell?.present !== false && <small className="station-preview-latency" title={zh ? "从 ROS 采集时间戳到浏览器绘制机会的估算。± 为浏览器对时误差。" : "Estimate from ROS capture time to the browser paint opportunity. ± is the browser clock uncertainty."}>
         {zh ? "端到端延迟" : "End-to-end latency"} {latency ? `≈ ${Math.round(latency.elapsedMs)} ms (±${Math.ceil(latency.uncertaintyMs)} ms)` : "—"}
       </small>}
-      {reconnecting && <small role="status">{zh ? "视频流中断，正在重连" : "Stream interrupted, reconnecting"}</small>}
+      {reconnecting && <small role="status">{zh ? "视频流中断，正在重连" : "Stream interrupted, reconnecting"}{refusal && ` · ${refusal}`}</small>}
       {cell?.note && <small>{cell.note}</small>}
       {cell?.advice && <small>{cell.advice}</small>}
     </footer>

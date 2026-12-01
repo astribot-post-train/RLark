@@ -23,6 +23,9 @@ const (
 	// How many frames a viewer may have been sent and not yet taken: enough for 30 fps at a round trip of 100 ms.
 	cameraFramesInFlight = 3
 	cameraViewerTimeout  = 15 * time.Second
+	// How long the robot's cluster and the robot have to start the stream: less than the console waits for a frame
+	// (8 s), so it learns why there is none.
+	cameraDialTimeout = 5 * time.Second
 )
 
 // The default origin check takes only a page of the Host it is asked at, as for the Pod terminal.
@@ -33,11 +36,12 @@ var cameraUpgrader = websocket.Upgrader{}
 type cameraViewer struct {
 	conn    *websocket.Conn
 	gone    <-chan struct{}
+	dial    *time.Timer
 	credits chan struct{}
 }
 
 // openCameraViewer upgrades the request. The viewer is gone once it closes or has sent nothing for
-// cameraViewerTimeout, and the request's context ends then.
+// cameraViewerTimeout; the request's context ends then, or when the stream has not started within cameraDialTimeout.
 func openCameraViewer(c *gin.Context) (*cameraViewer, bool) {
 	conn, err := cameraUpgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
@@ -45,7 +49,7 @@ func openCameraViewer(c *gin.Context) (*cameraViewer, bool) {
 	}
 	ctx, leave := context.WithCancel(c.Request.Context())
 	c.Request = c.Request.WithContext(ctx)
-	v := &cameraViewer{conn: conn, gone: ctx.Done(), credits: make(chan struct{}, cameraFramesInFlight)}
+	v := &cameraViewer{conn: conn, gone: ctx.Done(), dial: time.AfterFunc(cameraDialTimeout, leave), credits: make(chan struct{}, cameraFramesInFlight)}
 	for range cameraFramesInFlight {
 		v.credits <- struct{}{}
 	}
@@ -71,6 +75,9 @@ func (v *cameraViewer) close() { _ = v.conn.Close() }
 // refuse is CameraRoutes.RespondError of a request that is a WebSocket already: the close code is 4000 and the HTTP
 // status, the reason as much of the message as a control frame holds.
 func (v *cameraViewer) refuse(_ *gin.Context, status int, _ ErrorKind, message string) {
+	if !v.dial.Stop() {
+		status, message = http.StatusGatewayTimeout, fmt.Sprintf("the robot did not answer within %v", cameraDialTimeout)
+	}
 	reason := strings.ToValidUTF8(message[:min(len(message), 123)], "")
 	_ = v.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4000+status, reason), time.Now().Add(cameraViewerTimeout))
 }
@@ -79,6 +86,7 @@ func (v *cameraViewer) refuse(_ *gin.Context, status int, _ ErrorKind, message s
 // the JPEG. The viewer answers each frame it has taken with a message; one that is behind misses frames and then gets
 // the newest one, so none is queued for it.
 func (v *cameraViewer) relay(stream io.Reader) {
+	v.dial.Stop()
 	latest := make(chan []byte, 1)
 	go func() {
 		defer close(latest)

@@ -254,11 +254,13 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     // painted rather than the requested rate. While there is nothing to measure the label says what the picture is.
     let distinct = 0;
     let measuredAt = 0;
+    let refusal = "";
     const showMeasuredFps = (rate: number | null) => {
       if (!measuredFps.current) return;
       measuredFps.current.textContent = rate === null ? (zh ? "抽帧" : "Snapshots") : `${zh ? "实测" : "Measured"} ${rate.toFixed(1)} FPS`;
-      measuredFps.current.title = rate === null
-        ? (zh ? "实时流还没有画面（正在连接，或被 Gateway 的路数上限、网络挡住），先显示抽帧，会自动重试" : "The live stream has no picture yet (connecting, or refused by the Gateway's stream limit or the network); a snapshot stands in and it retries by itself")
+      measuredFps.current.title = rate === null && refusal
+        ? (zh ? `实时流没有开起来：${refusal}；先显示抽帧，会自动重试` : `The live stream did not start: ${refusal}; a snapshot stands in and it retries by itself`)
+        : rate === null ? (zh ? "实时流还没有画面（正在连接，或被 Gateway 的路数上限、网络挡住），先显示抽帧，会自动重试" : "The live stream has no picture yet (connecting, or refused by the Gateway's stream limit or the network); a snapshot stands in and it retries by itself")
         : (zh ? "约一秒内浏览器收到的不同画面" : "Different frames the browser received in about a second");
     };
     const clear = () => {
@@ -295,6 +297,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       let lastFrame: Uint8Array | undefined;
       let firstFrameFetch: number | undefined;
       const started = performance.now();
+      refusal = "";
       const resetWatchdog = () => {
         window.clearTimeout(watchdog);
         watchdog = window.setTimeout(() => controller.abort(), 8000);
@@ -321,8 +324,9 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
           if (!hasFrame) { hasFrame = true; setHasLiveFrame(true); }
           schedulePaint();
         }
-      } catch {
+      } catch (error) {
         // A disconnected stream is retried below while the card is on screen.
+        refusal = (error as Error).message;
       } finally {
         window.clearTimeout(watchdog);
         controller.abort();

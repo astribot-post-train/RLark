@@ -1929,7 +1929,7 @@ paths:
           content:
             multipart/x-mixed-replace:
               schema: {type: string, format: binary}
-        '101': {description: 'WebSocket: the stream as frames. The stream limits and the node check answer before the upgrade, with their status; a refusal from the robot or its cluster closes the WebSocket with code 4000 + the status and the message'}
+        '101': {description: 'WebSocket: the stream as frames. The stream limits and the node check answer before the upgrade, with their status; a refusal from the robot or its cluster, or no answer within 5 s (4504), closes the WebSocket with code 4000 + the status and the message'}
         '400': {description: fps is out of range, or namespace is not a cluster's}
         '403': {description: A WebSocket request from a page of another origin}
         '404': {description: No such Node, no s1u-robot Pod on it, a view the robot's body lacks, or no such camera}

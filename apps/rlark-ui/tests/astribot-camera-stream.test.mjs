@@ -47,8 +47,12 @@ test("a live stream is a WebSocket of frames, and the next is asked for once one
 test("a refused, ended or aborted stream ends and a broken frame fails, so the preview can retry", async () => {
   const refused = cameraFrames("/stream", new AbortController().signal);
   const none = refused.next();
-  FakeSocket.opened.at(-1).onclose();
+  FakeSocket.opened.at(-1).onclose({ code: 1006, reason: "" });
   assert.equal((await none).done, true);
+
+  const unanswered = cameraFrames("/stream", new AbortController().signal).next();
+  FakeSocket.opened.at(-1).onclose({ code: 4504, reason: "the robot did not answer within 5s" });
+  await assert.rejects(unanswered, /the robot did not answer within 5s/);
 
   const controller = new AbortController();
   const waiting = cameraFrames("/stream", controller.signal).next();
