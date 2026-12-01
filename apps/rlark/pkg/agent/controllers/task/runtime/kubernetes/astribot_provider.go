@@ -92,16 +92,15 @@ func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.Instan
 
 // keepPlatformAdditions is the official normalization of the Pod defaults the API server fills in
 // (preserveObservedPodDefaults), with what the platform adds kept as the workload has it. What the platform adds is
-// not a reason to replace running Pods: the image of its containers (the cluster Agent's --image), and, while the
-// Task is the one the workload was written for (canonicalGeneration) and all its Pods are ready, the image registry
-// credentials the Agent gives by image name (a credential that comes to match, or is deleted). With those as the
-// workload has them, a template that is otherwise as desired is left as it is. Pods that are replaced anyway,
-// because the Task changed, take the platform's current ones, as every new Pod does; so does a workload with a Pod
-// that is not ready, which may be waiting for the very credential.
+// not a reason to replace ready Pods: the image of its containers (the cluster Agent's --image) and the image
+// registry credentials the Agent gives by image name (a credential that comes to match, or is deleted). They stay
+// while the Task is the one the workload was written for (canonicalGeneration) and all its Pods are ready; the rest
+// of the template is as desired, so drift is repaired. Whether the template otherwise equals the desired one is not
+// asked: the API server fills in more defaults than the normalization knows, so it never does. A Task that changed
+// takes the platform's current ones, and so does a workload with a Pod that is not ready, which may be waiting for
+// the very credential or image.
 func keepPlatformAdditions(current, desired client.Object, canonicalGeneration bool) {
 	currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
-	asRunning := desiredTemplate.DeepCopy()
-	keepPlatformImages(currentTemplate, asRunning)
 	allReady := false
 	switch existing := current.(type) {
 	case *appsv1.Deployment:
@@ -112,14 +111,10 @@ func keepPlatformAdditions(current, desired client.Object, canonicalGeneration b
 		allReady = existing.Status.ReadyReplicas == existing.Status.Replicas
 	}
 	if canonicalGeneration && allReady {
-		asRunning.Spec.ImagePullSecrets = currentTemplate.Spec.ImagePullSecrets
+		keepPlatformImages(currentTemplate, desiredTemplate)
+		desiredTemplate.Spec.ImagePullSecrets = currentTemplate.Spec.ImagePullSecrets
 	}
-	preserveObservedPodDefaults(currentTemplate, asRunning)
-	if reflect.DeepEqual(currentTemplate, asRunning) {
-		*desiredTemplate = *asRunning
-	} else {
-		preserveObservedPodDefaults(currentTemplate, desiredTemplate)
-	}
+	preserveObservedPodDefaults(currentTemplate, desiredTemplate)
 }
 
 // keepPlatformImages gives desired's platform containers the images they have in current.
