@@ -212,6 +212,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-01 17:3x：`rlark-baidu-5090` 的 `rdma-device-plugin` 升到 v0.3.0，取值 `peers`=`192.168.32.2 192.168.32.3`（节点间 RoCE 会话保活）；Addon 目录 `addons/rdma-device-plugin-v0.3.0` 在管理机上（内容同 c569bf2），没有换 Gateway。`rlark-ksyun-gpu` 仍是 v0.1.0。
 - 2026-12-01 17:5x：只换控制台，`localhost:5555/rlark-ui@sha256:76735d88512e591e6150b55454e4e9f3d974127d3eac60b5617786f7539e2220`（任务列表的“运行中”“GPU 任务”快捷筛选；dist 叠在 12643413 上，nginx 配置不变；原环境文件 `control-plane.env.bak-ui-12643413`）。
 - 2026-12-01 17:36–17:47：电源、驱动、相机、整机重启按事件动手（04b4dbe、5273d7f）。Gateway `localhost:5555/rlark@sha256:a61a0340524b29d6c346254f2dbb2c5a1bd08d8cad645498c0b2253d7168cc0f`（叠在 62ead112 上，多 `station/node-events`）、控制台 `localhost:5555/rlark-ui@sha256:e77b76c5b748a8351b32118472b73037afa80877659fa9bda7a527d382c8ea26`（叠在 76735d88 上）；`rlark-robot-s1u-01` 的 `s1u-robot` v1.8.6，镜像 `rlark/s1u-robot@sha256:f1cf3ec89f2eb7cd9a65709ef471691a2152b36c6dab6ed9e13784042c50b7d2`（叠在 c6233909 上），`deviceImage` 不变。原环境文件 `control-plane.env.bak-ms`，原插件 v1.8.3、镜像 b184381a。S1U-336 实测：下电 17.3 → 7.1 s（含 5 s 落臂），上电启动 19.1 → 10.0 s（厂商上电 7.3 s、启动 2.6 s），驱动退出到发出启动 0.13 s，相机驱动没了到发出启动 0.8 s、8 s 后有画面，整机重启 0.9 s 停驱动、14 s 断线、3 min 27 s 回到就绪（5273d7f 去掉其中开机后白等的 29 s，没有再重启实测）。
+- 2026-12-01 17:5x：场站页机器人位置固定（按名称，离线、归厂商都占位）、画面不再变白、多台一起按住回位、节点推送不含心跳（5268876 起）。Gateway `localhost:5555/rlark@sha256:ab6206ffbce31880fb19d9fe8b2ad6686b5a46c76aee1e922da141e0d4bd0ed3`（叠在 a61a0340 上）；控制台叠在 e77b76c5 上，两次，第二次（每页 24、归还时名字不闪）的摘要见现网环境文件。原环境文件 `control-plane.env.bak-places`。
 
 ## 回退
 

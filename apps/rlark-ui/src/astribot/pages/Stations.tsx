@@ -112,7 +112,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [savedView, setSavedView] = useState<FleetViewMode | null>(savedViewMode);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [cardPage, setCardPage] = useState(1);
-  const [cardPageSize, setCardPageSize] = useState(12);
+  const [cardPageSize, setCardPageSize] = useState(24);
   const [cardLive, setCardLive] = useState(true);
   const [wallKeys, setWallKeys] = useState<Set<string>>(new Set());
   const [showAdmissions, setShowAdmissions] = useState(false);
@@ -277,7 +277,10 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     };
   }, [openKey, zoom]);
 
-  const nodeAt = (namespace: string, name: string) => nodesByKey[`${namespace}/${name}`] ?? { metadata: { name } };
+  // A robot keeps its name while its Node is away (it changes hands).
+  const lastNodes = useRef<Record<string, CRDNode>>({});
+  Object.assign(lastNodes.current, nodesByKey);
+  const nodeAt = (namespace: string, name: string) => lastNodes.current[`${namespace}/${name}`] ?? { metadata: { name } };
   const nodeOf = (item: StationItem) => nodeAt(item.metadata.namespace, item.metadata.name);
   const siteNodeOf = (item: StationItem) => siteNodes[`${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`];
   const admissionsByKey = useMemo(() => new Map(admissions.map((entry) => [`${entry.cluster_id}/${entry.node_name}`, entry])), [admissions]);
