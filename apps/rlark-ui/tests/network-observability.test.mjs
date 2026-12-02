@@ -25,6 +25,10 @@ import {
   isAnomalousPath,
   toggleOverlayLayer,
 } from "../dist/test/utils/networkObservability.js";
+import {
+  inventoryFromRegistry,
+  shouldShowRegistryFallback,
+} from "../dist/test/astribot/pages/network-observability/model.js";
 
 function createStorage() {
   const values = new Map();
@@ -240,6 +244,42 @@ test("admin routing and deep-link helpers preserve cluster and node UID paramete
     buildNetworkObservabilityPath({ cluster: "", node: "" }),
     "/admin/network-observability",
   );
+});
+
+test("404 fallback keeps registry node identity separate from telemetry UID", async () => {
+  assert.equal(
+    shouldShowRegistryFallback({ disabled: true, errorStatus: 404 }),
+    true,
+  );
+  const inventory = inventoryFromRegistry(
+    [{ id: "cluster-a", name: "Cluster A", agentNamespace: "ns-a" }],
+    [
+      {
+        uid: "registry-uid",
+        name: "same-name",
+        namespace: "ns-a",
+        agentConnected: "True",
+      },
+    ],
+  );
+  const node = inventory.groups[0].nodes[0];
+  const telemetryUid = "registry-uid";
+  assert.equal(node.uid, "registry-uid");
+  assert.equal(node.uid, telemetryUid);
+  assert.equal(
+    buildNetworkObservabilityPath({ cluster: "cluster-a", node: telemetryUid }),
+    "/admin/network-observability?cluster=cluster-a&node=registry-uid",
+  );
+
+  const source = await readFile(
+    new URL(
+      "../src/astribot/pages/network-observability/RegistryTopology.tsx",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(source, /uid: node\.metadata\?\.uid/);
+  assert.doesNotMatch(source, /telemetryUid|topologyPaths/);
 });
 
 test("networkObservabilityApi encodes contract query params, forwards AbortSignal, and never falls back to mock data", async () => {

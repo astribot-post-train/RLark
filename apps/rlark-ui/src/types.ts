@@ -206,6 +206,7 @@ export interface CRDNode {
   kind: string;
   metadata: {
     name: string;
+    uid?: string;
     namespace?: string;
     // metadata.labels on the management Node CR only receives RLark system
     // labels written by the Agent; it is not a complete mirror of the
