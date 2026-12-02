@@ -176,6 +176,9 @@ spec:
             # this container writes (/run/rlark/s1u/claim).
             - {name: host, mountPath: /host}
             - {name: state, mountPath: /state}
+            # The lock the video container holds while it stops or starts the camera driver, which a repair step's
+            # restart of that driver holds too.
+            - {name: camera, mountPath: /camera}
         # The robot's cameras (device/cameras.py): the body's cameras from the vendor's ROS topics, read from start to
         # stop, served read-only on the node's address (port 18891: the state, each view's JPEG and stream, the wall),
         # which RLark's Gateway reaches through the API server's proxy of this Pod; cameras without frames brought

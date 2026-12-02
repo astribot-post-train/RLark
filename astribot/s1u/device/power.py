@@ -122,7 +122,9 @@ Powering a robot off for good is done at RLark: with the desired state still rea
 is recovered from. The last desired state seen is kept on the host (S1U_POWER_STATE) for while the API server is away.
 On the socket, a press that lowers the robot below its desired state is refused (409 desired).
 """
+import contextlib
 import ctypes
+import fcntl
 import json
 import os
 import re
@@ -163,6 +165,7 @@ PIDFD_OPEN = 434  # the system call (Python 3.8 has no os.pidfd_open)
 IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
 MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
 CLAIM_FILE = Path("/host/claim")  # the Run that holds the robot, in the host's /run/rlark/s1u
+CAMERA_SWITCH = Path("/camera/driver-switch.lock")  # in the Pod's camera directory, which the video container shares
 RAISES = ("power_on", "driver_on", "bring_up")
 BRING_UP_SECONDS = 60.0
 SHUT_DOWN_SECONDS = 30.0
@@ -253,6 +256,15 @@ def restart_refusal(holder, lease):
     if others:
         return "in use by others: %s" % "; ".join("%s: %s" % mark for mark in others.items())
     return "maintenance: %s" % lease["why"] if lease and lease["kind"] else ""
+
+
+@contextlib.contextmanager
+def camera_switching():
+    """The camera driver's stop and start one at a time across the Pod's containers (the video container's ladder and
+    revival, this one's repair): a restart's stop is not answered with a start before its own."""
+    with open(CAMERA_SWITCH, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def maintenance():
@@ -1266,9 +1278,10 @@ def main():
     power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]),
                   lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1)
     def restart_cameras():
-        call(repair.CAMERA_SERVICE, False)  # a driver that does not run has nothing to stop: only the start must succeed
-        time.sleep(2.0)
-        success, message = call(repair.CAMERA_SERVICE, True)
+        with camera_switching():
+            call(repair.CAMERA_SERVICE, False)  # a driver that does not run has nothing to stop: only the start must succeed
+            time.sleep(2.0)
+            success, message = call(repair.CAMERA_SERVICE, True)
         if not success:
             raise RuntimeError(message)
 

@@ -1167,3 +1167,17 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
     fresh = power.Power(call, tmp_path / "power.json", driver_stop_seconds=5.0)
     fresh.restart_step(dict(run, id="24"))
     assert fresh.restart["phase"] == "failed" and "restarted during it" in fresh.restart["error"] and len(started) == 1
+
+
+def test_the_camera_drivers_stop_and_start_are_one_at_a_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(power, "CAMERA_SWITCH", tmp_path / "driver-switch.lock")
+    entered = threading.Event()
+
+    def other():
+        with power.camera_switching():
+            entered.set()
+
+    with power.camera_switching():
+        threading.Thread(target=other, daemon=True).start()
+        assert not entered.wait(0.2)  # a start waits for the restart under way
+    assert entered.wait(2.0)

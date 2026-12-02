@@ -77,7 +77,7 @@ import numpy
 
 import body_observer
 from camera_rtsp import SourceLease
-from power import again, in_use, vital, watch_master
+from power import again, camera_switching, in_use, vital, watch_master
 
 # Each view by the vendor driver's name of its camera, in the wall's order.
 VENDOR = {"head": "head_rgbd", "torso": "torso_rgbd", "wrist_left": "left_wrist_rgbd", "wrist_right": "right_wrist_rgbd"}
@@ -662,16 +662,14 @@ def main():
         finally:
             caller.shutdown(wait=False)
 
-    switching = threading.Lock()  # a restart's stop is not answered with a start
-
     def start():
-        with switching:
+        with camera_switching():
             reply = call(True)
         if not reply.success:
             raise RuntimeError(reply.message)
 
     def restart():
-        with switching:
+        with camera_switching():
             call(False)  # a driver that does not run (after a boot) has nothing to stop: only the start must succeed
             time.sleep(2.0)
             reply = call(True)
