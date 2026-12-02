@@ -20,32 +20,56 @@ export function useRobotMachines(enabled: boolean, includeLAN = false) {
     const read = () => {
       if (reading || abort.signal.aborted) return;
       reading = true;
-      void machinesApi.list("", abort.signal).then(
-        // A machine that reads as before stays the same object: what shows it is not drawn again.
-        (list) => {
-          if (abort.signal.aborted) return;
-          if (includeLAN) {
-            const next = machineLANAddresses(list.items);
-            setLAN((current) => {
-              const keys = Object.keys(next);
-              return keys.length === Object.keys(current).length && keys.every((key) => next[key] === current[key]) ? current : next;
+      void machinesApi
+        .list("", abort.signal)
+        .then(
+          // A machine that reads as before stays the same object: what shows it is not drawn again.
+          (list) => {
+            if (abort.signal.aborted) return;
+            if (includeLAN) {
+              const next = machineLANAddresses(list.items);
+              setLAN((current) => {
+                const keys = Object.keys(next);
+                return keys.length === Object.keys(current).length &&
+                  keys.every((key) => next[key] === current[key])
+                  ? current
+                  : next;
+              });
+            }
+            setMachines((current) => {
+              const next = Object.fromEntries(
+                list.items
+                  .filter((machine) => machine.node_name && machine.holder)
+                  .map((machine) => {
+                    const before = current[machine.node_name!];
+                    return [
+                      machine.node_name!,
+                      before &&
+                      JSON.stringify(before) === JSON.stringify(machine)
+                        ? before
+                        : machine,
+                    ];
+                  }),
+              );
+              const names = Object.keys(next);
+              return names.length === Object.keys(current).length &&
+                names.every((name) => next[name] === current[name])
+                ? current
+                : next;
             });
-          }
-          setMachines((current) => {
-            const next = Object.fromEntries(list.items.filter((machine) => machine.node_name && machine.holder).map((machine) => {
-              const before = current[machine.node_name!];
-              return [machine.node_name!, before && JSON.stringify(before) === JSON.stringify(machine) ? before : machine];
-            }));
-            const names = Object.keys(next);
-            return names.length === Object.keys(current).length && names.every((name) => next[name] === current[name]) ? current : next;
-          });
-        },
-        () => undefined,
-      ).finally(() => { reading = false; });
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          reading = false;
+        });
     };
     void read();
     const timer = window.setInterval(read, 5000);
-    return () => { abort.abort(); window.clearInterval(timer); };
+    return () => {
+      abort.abort();
+      window.clearInterval(timer);
+    };
   }, [enabled, includeLAN]);
   return { machines, lan };
 }

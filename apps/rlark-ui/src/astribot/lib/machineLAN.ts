@@ -6,14 +6,24 @@ export function machineLANKey(clusterID: string, nodeName: string): string {
 }
 
 // Select the latest unambiguous LAN observation for each associated node.
-export function machineLANAddresses(machines: readonly Machine[]): Record<string, string> {
+export function machineLANAddresses(
+  machines: readonly Machine[],
+): Record<string, string> {
   const latest = new Map<string, { seen: number; address: string }>();
   for (const machine of machines) {
     // Discovery can verify a linked robot before its Machine join status catches up.
-    const linked = machine.phase === "Joined" ||
+    const linked =
+      machine.phase === "Joined" ||
       (machine.phase === "Admitted" && machine.identity_verified === "True");
-    if (!linked || machine.identity_verified === "False" ||
-        !machine.cluster_id || !machine.node_name || !machine.address || !machine.last_seen) continue;
+    if (
+      !linked ||
+      machine.identity_verified === "False" ||
+      !machine.cluster_id ||
+      !machine.node_name ||
+      !machine.address ||
+      !machine.last_seen
+    )
+      continue;
     const seen = Date.parse(machine.last_seen);
     if (!Number.isFinite(seen)) continue;
     const key = machineLANKey(machine.cluster_id, machine.node_name);
@@ -25,6 +35,9 @@ export function machineLANAddresses(machines: readonly Machine[]): Record<string
       latest.set(key, { seen, address: "" });
     }
   }
-  return Object.fromEntries(Array.from(latest).filter(([, value]) => value.address)
-    .map(([key, value]) => [key, value.address]));
+  return Object.fromEntries(
+    Array.from(latest)
+      .filter(([, value]) => value.address)
+      .map(([key, value]) => [key, value.address]),
+  );
 }
