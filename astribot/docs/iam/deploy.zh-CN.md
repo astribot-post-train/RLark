@@ -6,15 +6,16 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 自 2026-11-25 起，控制台的 nginx（`astribot/release/rlark-ui.nginx.conf`）对页面请求询问 IAM 的 `/internal/admit`，对命中 `/api/` location 的请求询问 `/internal/authorize`，人们在 `/login` 登录：
 
-- `/login` 是控制台镜像里的静态页（`astribot/release/login.html`）。桌面端的登录页居中呈现，产品名称和机器人配图位于「登陆」表单左侧。窄屏上，品牌区位于表单上方。点击 **显示** 或 **隐藏** 可以核对密码。登录失败时，页面会显示本地化提示，并恢复 **登录** 按钮。没有会话时访问页面，得到 `302 /login?next=<原地址>`。从首页或直接打开 `/login` 登录时，管理员进入 `/admin`，其他角色进入 `/`。登录后保留具体页面的链接，其中 `/admin` 下的链接仅向管理员开放。`next` 读取的是查询串余下的全部内容，因此它必须是最后一个参数。打开 `/login` 也会清除浏览器里的 IAM 会话 cookie，包括 IAM 登出时未确认撤销的情况；这个页面从不缓存，所以再次访问时同样生效。
-- 控制台的生产构建（`vite build`，连真实后端）一律启用门户守卫（`apps/rlark-ui/src/astribot/iam/portal.ts`），不靠构建变量：曾有一次构建漏了变量，`/` 和 `/admin` 又出现了 RLark 原生登录页。守卫会：
-  - 让每个标签页都以 cookie 的会话为准启动（`GET /api/iam/session`）：新标签页、书签，或还存着旧 token 的标签页，都不用重新输入密码；IAM 够不到时，已经持有 token 的标签页照常渲染；
-  - 接管控制台自己的「退出登录」（每个页面右上角的头像菜单）：撤销会话（`POST /api/iam/logout`），回到 `/login`，同源的其它标签页也一并离开；
-  - 在调用返回 401 时（会话过期，或因改密、重置、停用而失效）把控制台带到 `/login`；浏览器从前进/后退缓存恢复标签页时重新确认会话；
+- `/login` 是控制台镜像里的静态页（`astribot/release/login.html`）。桌面端的登录页居中呈现，产品名称和机器人配图位于「登陆」表单左侧。窄屏上，品牌区位于表单上方。点击 **显示** 或 **隐藏** 可以核对密码。登录失败时，页面会显示本地化提示，并恢复 **登录** 按钮。没有会话时访问页面，得到 `302 /login?next=<原地址>`。从首页（`/` 或 `/overview`）或直接打开 `/login` 登录时，管理员进入 `/admin`，机器人操作员进入 `/admin/stations`，操作员和只读用户进入 `/`。机器人操作员始终进入场站节点。其他角色可保留其有权打开的深链接。`next` 读取的是查询串余下的全部内容，因此它必须是最后一个参数。打开 `/login` 会保留当前会话。登录成功会替换该浏览器的旧会话，页面在跳转前会确认 Cookie 对应刚登录的账号。
+- 由 `astribot/release/rlark-ui.Dockerfile` 构建的控制台镜像设置了 `VITE_IAM_PORTAL=1`，由此启用门户守卫（`apps/rlark-ui/src/astribot/iam/portal.ts`）。守卫会：
+  - 让每个标签页都以 cookie 的会话为准启动（`GET /api/iam/session`）：新标签页、书签，或还存着旧 token 的标签页，都不用重新输入密码；IAM 不可用时显示可重试的提示。
+  - 接管控制台自己的「退出登录」（头像菜单或场站节点页页头）：撤销会话（`POST /api/iam/logout`），回到 `/login`，并通知同源的其他标签页重新校验共享会话。下一次登录进入新账号的默认控制台。如果已经打开的旧版控制台在退出后仍带上原页面地址，登录代理会丢弃该地址。会话过期后重新登录仍会返回原页面；
+  - 接口返回 401、其他标签页登录或退出，以及浏览器从前进/后退缓存恢复时，重新校验 Cookie。没有有效会话时回到 `/login`。有有效会话时，界面按该会话的账号和角色重新渲染；
   - 从不显示 RLark 原生登录页。
-- 只有开发服务器（`npm run dev`）和模拟后端（`VITE_DATA_MODE=mock`）保留原生登录表单。官方的 `apps/rlark-ui/Dockerfile`（官方 `test/e2e` 用它配普通 nginx）构建出来的控制台同样走门户，没有 IAM 就进不去；我们不发布这个镜像。
+- 以其他方式构建的控制台（原生的 `apps/rlark-ui` 镜像）不设置该变量，保留原生登录。
 - 业务调用到达网关时带的是该角色的 service account token，由 nginx 注入；浏览器持有的 token 本身不授权任何操作。
 - `/api/iam/*` 直接转给 IAM。发布版 Nginx 对 `POST /api/v1/auth/login` 返回 HTTP 403 JSON，Gateway 也会在启用 `--disable-native-login` 时独立拒绝该请求。
+- 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。若 HTTPS 入口把 `/admin` 重定向到总览，总览也会显示当前登录账号。
 
 ## 组件与文件
 
@@ -33,7 +34,7 @@ Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `d
 
 ## 首次部署
 
-应用记录任务提交人的发布前，在管理机执行 `sudo env R=/home/server/rl/management/runtime astribot/release/iam-provision.sh --submission-keys-only`。可重复执行，它会复用已有密钥对。将 `${R}/iam/submission-private.pem`（权限 0600）与 IAM 上游凭据一起备份。Gateway 只挂载 `submission-public.pem`。
+应用记录任务提交人的发布前，在管理机执行 `sudo env R=/home/cailiang/.local/share/rlark-runtime astribot/release/iam-provision.sh --submission-keys-only`。可重复执行，它会复用已有密钥对。将 `${R}/iam/submission-private.pem`（权限 0600）与 IAM 上游凭据一起备份。Gateway 只挂载 `submission-public.pem`。
 
 创建任务或工作流时，IAM 用短时签名声明传递用户 ID 和用户名。Gateway 验证签名、有效期、路由和服务账号后，记录 `rlark.io/submitted-by` 和 `rlark.io/submitter-id`，资源编辑时保留这两项注解。混合版本发布期间，共享账号未携带声明时仍能提交任务，该任务缺少个人记录。协调更新 Gateway、Controller Manager、IAM 和控制台后，验证两个不同用户以及工作流生成的任务都显示预期提交人。
 
@@ -41,7 +42,7 @@ Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `d
 2. 在管理机上以 root 供给上游 service account（脚本直接写入管理命名空间里的 Secret 哈希，不使用原生登录；传入 `--rotate-upstream-tokens` 可轮换）：
 
    ```bash
-   sudo env R=/home/server/rl/management/runtime \
+   sudo env R=/home/cailiang/.local/share/rlark-runtime \
      astribot/release/iam-provision.sh
    ```
 
@@ -74,7 +75,9 @@ Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `d
 
 Astribot 定制控制台的侧栏在浅色和深色主题下均展示 Astribot 与 RLark 标志。紧凑侧栏显示 Astribot 图标。
 
-- **用户/角色**：管理员在「身份与访问 → 用户」新建（admin/operator/viewer）、编辑显示名与角色、停用/启用、删除、重置密码。operator 只能读写业务面，viewer 只读；IAM 管理接口仅 admin。
+- **用户/角色**：管理员在「身份与访问 → 用户」管理账号。可选角色为管理员、操作员、机器人操作员和只读用户。机器人操作员可在各成员集群的场站节点上查看相机和本体状态、上下电、启停驱动、执行回位和停止，以及单台重启 S1U 整机。使用批量控制的线上控制台点击「回位」启动动作，点击「停止」结束。使用持续按压协议的版本在松开按钮时停止回位。IAM 管理仅向管理员开放。只读用户可浏览平台资源，界面不会显示写操作和 WebTerminal 入口。
+- 请使用同一兼容发布中的控制台、IAM 和 Gateway。升级期间，用户列表遇到无法识别的账号角色会显示「未知角色」，仍可查看其他账号。
+- 升级时先将 Agent 镜像摘要发布到成员集群实际使用的仓库。滚动更新同步机器人 Node 操作的集群 Agent，确认成员集群在线，再升级 Gateway、IAM 和控制台，完成后才能分配角色。分配机器人操作员前，用原运行目录执行 `iam-provision.sh` 并重启 IAM。数据库迁移保留现有账号，脚本补发专用的 `robot-operator` 凭据并保留仍有效的凭据。IAM 加载新凭据后该角色才能调用业务接口。回退到不支持该角色的版本前，先为相关账号重新分配角色。
 - **新建用户**会在控制台顶栏上方打开侧边面板。点击关闭按钮或「取消」，或按 Esc，可返回用户列表。
 - 使用用户列表上方的「角色」和「状态」下拉框筛选账号。浅色和深色主题下，下拉框右侧都显示向下箭头。
 - **审计**：「审计」页记录登录成败、登出、用户增删改、重置密码、改密、授权拒绝；按操作者/动作/结果/时间过滤。
@@ -94,10 +97,10 @@ Astribot 定制控制台的侧栏在浅色和深色主题下均展示 Astribot �
 ## 已知限制
 
 - 所有人类账号由 IAM 管理，Astribot 发布版无法访问原生登录页。
-- IAM 仅允许管理员访问 `/admin` 和 `/admin/*` 页面。Nginx 将已登录非管理员的页面请求重定向到 `/`，API 拒绝仍返回 JSON 403。
+- 管理员可打开管理后台。机器人操作员只可打开 `/admin/stations`，其他业务页面会跳回场站节点。操作员和只读用户访问后台地址时返回 `/`。代理和 Gateway 独立校验机器人操作员的 API 允许清单。
 - `/internal/authorize` 信任能连接到 IAM 容器网络的调用方。在该网络持有有效会话即可取得对应角色的上游 token，因此 IAM 不能发布宿主端口。
-- 退出时如果 IAM 没有确认撤销会话，浏览器仍会退出并由 `/login` 清除 cookie，但服务端会话会保留到过期。
+- 退出时若 IAM 未确认撤销，浏览器仅停用本次退出的会话。服务端凭据可能仍有效，直至撤销或过期。延迟返回的退出请求和打开 `/login` 都不会影响之后建立的会话。
 - IAM 不可用时，控制台的页面和业务调用由 nginx 应答 5xx；登录页是静态页仍能打开，但 IAM 恢复前登录会失败。
 - IAM 不改变 RLark 的租户/资源归属模型；同角色用户看到的业务资源范围与原生一致。
-- 持有网关 service account token 或能直连 19000 的主体仍可绕过 IAM（机器接口按计划保留给 Fleet）。
+- 授权的服务账号可通过 19000 端口调用 Gateway 机器接口。使用机器人操作员专用凭据直连时，业务权限范围与通过控制台调用时相同。
 - 不接 SSO/OIDC；登录失败按「账号+IP」退避（5 次锁 30 秒）。

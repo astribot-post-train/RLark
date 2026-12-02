@@ -6,15 +6,16 @@ Astribot IAM (`astribot-iam`) is the identity layer of the RLark console: human 
 
 Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) asks IAM's `/internal/admit` for page requests and `/internal/authorize` for requests matched by its `/api/` location. People sign in at `/login`:
 
-- `/login` is a static page in the console image (`astribot/release/login.html`). On desktop, the **Sign in** form sits beside the product name and robot illustration in a centered panel. On narrow screens, the product panel sits above the form. Use **Show** or **Hide** to check the password. A failed attempt shows a localized message and enables **Sign in** again. A page asked for without a session is answered `302 /login?next=<address>`. After signing in from the home page or directly at `/login`, administrators land at `/admin` and other roles land at `/`. Sign-in preserves deep links, with `/admin` links reserved for administrators. `next` is read as the rest of the query, so it has to be the last parameter. Opening `/login` also clears the browser's IAM session cookie, including when IAM did not confirm revocation during sign-out; the page is never cached, so this holds on a revisit.
-- Every production build of the console (`vite build`, against a real backend) turns on the portal guard (`apps/rlark-ui/src/astribot/iam/portal.ts`); no build variable is involved, since a build once left one out and the native RLark sign-in pages came back at `/` and `/admin`. The guard:
-  - starts every tab from the cookie's session (`GET /api/iam/session`): a new tab, a bookmark, or a tab that still holds an older token enters without the password again, and a tab that holds a token renders with it when IAM cannot be reached;
-  - takes the console's own "Sign out" (the avatar menu, on every page): it revokes the session (`POST /api/iam/logout`), returns to `/login`, and the other tabs of the origin leave as well;
-  - takes the console to `/login` when a call answers 401 (the session expired, or was ended by a password change, a reset, or a disable), and checks the session again when the browser restores a tab from its back/forward cache;
+- `/login` is a static page in the console image (`astribot/release/login.html`). On desktop, the **Sign in** form sits beside the product name and robot illustration in a centered panel. On narrow screens, the product panel sits above the form. Use **Show** or **Hide** to check the password. A failed attempt shows a localized message and enables **Sign in** again. A page asked for without a session is answered `302 /login?next=<address>`. After signing in from the home page (`/` or `/overview`) or directly at `/login`, administrators land at `/admin`, robot operators at `/admin/stations`, and operators and viewers at `/`. Robot operators always land on Site nodes. Other roles retain the deep links they can open. `next` is read as the rest of the query, so it has to be the last parameter. Opening `/login` leaves the current session in place. Successful sign-in replaces the previous session in that browser. Before navigating, the page verifies that the cookie resolves to the account that just signed in.
+- The console image built by `astribot/release/rlark-ui.Dockerfile` sets `VITE_IAM_PORTAL=1`, which turns on the portal guard (`apps/rlark-ui/src/astribot/iam/portal.ts`). The guard:
+  - starts every tab from the cookie's session (`GET /api/iam/session`): a new tab, a bookmark, or a tab that still holds an older token enters without the password again, and an unavailable IAM service shows a retry screen;
+  - takes the console's own "Sign out" (the avatar menu or the Site nodes header): it revokes the session (`POST /api/iam/logout`), returns to `/login`, and asks the other tabs on the same origin to recheck the shared session. The next sign-in opens the new account’s default console. The login proxy also drops the old return address when a previously loaded console sends it after signing out. Deep links still resume after a session expires;
+  - rechecks the browser cookie after an API returns 401, on sign-in or sign-out in another tab, and when the browser restores a tab from its back/forward cache. Tabs with no active session go to `/login`; active tabs render the username and role from the refreshed session;
   - never shows the native RLark sign-in page.
-- Only the dev server (`npm run dev`) and the mock backend (`VITE_DATA_MODE=mock`) keep the native sign-in forms. A console built by the official `apps/rlark-ui/Dockerfile` (which official `test/e2e` pairs with plain nginx) is a portal build too and cannot be entered without IAM; we do not ship that image.
+- A console built another way (the stock `apps/rlark-ui` image) does not set the variable and keeps the native sign-in.
 - A business call reaches the gateway with the role's service-account token, which nginx injects; the token the browser holds authorizes nothing by itself.
 - `/api/iam/*` goes to IAM directly. The release Nginx returns HTTP 403 JSON for `POST /api/v1/auth/login`, and the Gateway independently rejects it when `--disable-native-login` is set.
+- The account menu displays the username returned by IAM on both the console and the admin pages. An HTTPS ingress that redirects `/admin` to the overview still displays the signed-in account there.
 
 ## Components and files
 
@@ -33,7 +34,7 @@ Set `RLARK_MANAGEMENT_NAMESPACE` to the namespace used by the Gateway's `--kube-
 
 ## First deployment
 
-Before applying a release that records workload submitters, run `sudo env R=/home/server/rl/management/runtime astribot/release/iam-provision.sh --submission-keys-only` on the management host. This step is safe to repeat and reuses the existing key pair. Back up `${R}/iam/submission-private.pem` (mode 0600) with the IAM upstream credentials. The Gateway mounts only `submission-public.pem`.
+Before applying a release that records workload submitters, run `sudo env R=/home/cailiang/.local/share/rlark-runtime astribot/release/iam-provision.sh --submission-keys-only` on the management host. This step is safe to repeat and reuses the existing key pair. Back up `${R}/iam/submission-private.pem` (mode 0600) with the IAM upstream credentials. The Gateway mounts only `submission-public.pem`.
 
 For Job and Workflow creation, IAM signs a short-lived assertion with the user ID and username. The Gateway verifies its signature, expiry, route, and service account, then records `rlark.io/submitted-by` and `rlark.io/submitter-id`. Gateway writes preserve these annotations on edits. During a mixed-version rollout, a request from a shared account without an assertion can still submit jobs, with no human attribution. Roll Gateway, the controller manager, IAM, and the console together, then verify that two different users and a Workflow-generated job have the expected submitters.
 
@@ -41,7 +42,7 @@ For Job and Workflow creation, IAM signs a short-lived assertion with the user I
 2. Provision the upstream service accounts on the management machine as root (the script writes the token hashes directly to management-namespace Secrets without using native login; rerun with `--rotate-upstream-tokens` to rotate):
 
    ```bash
-   sudo env R=/home/server/rl/management/runtime \
+   sudo env R=/home/cailiang/.local/share/rlark-runtime \
      astribot/release/iam-provision.sh
    ```
 
@@ -74,7 +75,9 @@ Both defaults are weak: change them right after the first sign-in under **My pro
 
 The Astribot console sidebar displays the Astribot and RLark logos in both light and dark themes. The compact sidebar shows the Astribot mark.
 
-- **Users and roles**: administrators create (admin/operator/viewer), edit, disable/enable, delete, and reset users under "Identity & Access → Users". Operators read and write the business plane only, viewers read only; the IAM management endpoints are admin-only.
+- Administrators manage accounts under **Identity & Access → Users**. The available roles are Admin, Operator, Robot operator, and Viewer. Robot operators use Site nodes across member clusters and can view cameras and body state, control power and the driver, send home and stop commands, and restart one S1U machine at a time. The live batch-control console starts home with **Home** and ends it with **Stop**. Builds that use hold-to-move stop the movement when the control is released. IAM management stays with administrators. Viewers can browse platform resources. Write controls and WebTerminal are available according to the signed-in role.
+- Ship the console, IAM and Gateway from the same compatible release. During an upgrade, an unrecognized account role is displayed as **Unknown role** so the user list stays available.
+- When upgrading, publish the Agent image digests to the registries used by the member clusters. Roll the cluster Agents that project robot Node commands, check that the members are online, and upgrade the Gateway, IAM, and console before assigning the role. Run `iam-provision.sh` with the same runtime directory as before and restart IAM before assigning Robot operator. The migration preserves existing users and the script adds the dedicated `robot-operator` credential while reusing valid existing credentials. Requests using that role fail closed until IAM loads the credential. If rolling back to a release without the role, reassign affected users before rolling back.
 - **Create user** opens a side panel above the console header. Use the close button, **Cancel**, or Escape to return to the user list.
 - Use the **Role** and **Status** dropdowns above the user list to filter accounts. Each dropdown has a down arrow on the right in both themes.
 - **Audit**: the "Audit" page records successful and failed sign-ins, sign-outs, user create/edit/delete, password resets and changes, and authorization denials; filter by actor, action, result, and time.
@@ -94,10 +97,10 @@ The control plane PostgreSQL's regular backups already cover the three `astribot
 ## Known limitations
 
 - Every human account is managed by IAM, and the native sign-in page is not reachable in the Astribot release.
-- IAM admits `/admin` and `/admin/*` only for admins. Nginx redirects a signed-in non-admin page request to `/` while API denials remain JSON 403 responses.
+- Administrators can open the admin console. Robot operators can open `/admin/stations` and are redirected there from other business pages. Operators and viewers are redirected to `/` when they request an admin page. The proxy and Gateway enforce the robot operator API allowlist independently.
 - `/internal/authorize` trusts callers that can reach the IAM container network. A caller there with a valid session can obtain that role's upstream token, so IAM must not publish a host port.
-- If IAM does not confirm session revocation during sign-out, the browser still exits and `/login` clears its cookie, while the server-side session remains valid until expiry.
+- If IAM does not confirm session revocation during sign-out, the browser dismisses only that session. Its server-side credential may remain valid until revocation or expiry. A delayed logout or a page visit to `/login` leaves any newer session intact.
 - With IAM down the console's pages and business calls answer 5xx from nginx; the sign-in page is static and still loads, and signing in fails until IAM is back.
 - IAM does not change RLark's tenancy/ownership model; users of the same role see the same business resources as before.
-- A principal holding a gateway service-account token, or one that can reach 19000 directly, still bypasses IAM (the machine API stays for Fleet by plan).
+- The Gateway machine API remains accessible to authorized service accounts on port 19000. The dedicated robot-operator credential has the same restricted business permissions when used directly.
 - No SSO/OIDC yet; failed sign-ins back off per account+IP (5 failures lock for 30 seconds).

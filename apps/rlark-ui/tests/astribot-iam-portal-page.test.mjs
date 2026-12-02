@@ -105,26 +105,26 @@ test("the way back is a path of this origin only", () => {
   }
 });
 
-const landingSource = login.match(/function landingPath\(next, admin\) \{[\s\S]*?\n  \}/)?.[0];
+const landingSource = login.match(/function landingPath\(next, role\) \{[\s\S]*?\n  \}/)?.[0];
 assert.ok(landingSource, "login.html defines landingPath()");
 const landingPath = new Function(`"use strict"; ${landingSource}; return landingPath;`)();
 
 test("the successful sign-in uses the IAM role to choose the default console", () => {
-  assert.match(login, /var admin = o\.role === "admin";[\s\S]*?window\.location\.replace\(landingPath\(readNext\(\), admin\)\);/);
-  for (const search of ["", "?next=/", "?next=%2F", "?next=/?lang=zh"]) {
-    assert.equal(landingPath(readNext(search), true), "/admin", search);
-    assert.equal(landingPath(readNext(search), false), readNext(search), search);
+  assert.match(login, /window\.location\.replace\(landingPath\(readNext\(\), o\.role\)\);/);
+  for (const search of ["", "?next=/", "?next=%2F", "?next=/?lang=zh", "?next=/overview", "?next=/overview?lang=zh"]) {
+    assert.equal(landingPath(readNext(search), "admin"), "/admin", search);
+    assert.equal(landingPath(readNext(search), "operator"), readNext(search), search);
   }
 });
 
 test("sign-in preserves deep links allowed for the role", () => {
   for (const path of ["/admin", "/admin/iam", "/admin/iam?tab=users", "/admin#section"]) {
-    assert.equal(landingPath(path, true), path);
-    assert.equal(landingPath(path, false), "/");
+    assert.equal(landingPath(path, "admin"), path);
+    assert.equal(landingPath(path, "operator"), "/");
   }
   for (const path of ["/administrator", "/jobs/admin", "/terminal?worker=w&job=j"]) {
-    assert.equal(landingPath(path, true), path);
-    assert.equal(landingPath(path, false), path);
+    assert.equal(landingPath(path, "admin"), path);
+    assert.equal(landingPath(path, "operator"), path);
   }
 });
 
