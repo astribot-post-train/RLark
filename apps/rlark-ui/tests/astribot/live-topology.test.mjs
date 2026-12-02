@@ -255,6 +255,76 @@ test("about 50 and about 200 generic nodes stay selectable, separated, and label
   }
 });
 
+test("registry keeps long cluster and common-prefix node names whole", () => {
+  const clusters = [
+    {
+      id: "cluster-a",
+      name: "示例数据标注中心S1U集群",
+      agentNamespace: "ns-a",
+    },
+    {
+      id: "cluster-b",
+      name: "示例数据标注中心本地开发集群",
+      agentNamespace: "ns-b",
+    },
+    { id: "cluster-c", name: "示例公司本地集群", agentNamespace: "ns-c" },
+    { id: "cluster-d", name: "示例云GPU集群", agentNamespace: "ns-d" },
+    {
+      id: "cluster-e",
+      name: "示例云西北宁夏裸金属集群",
+      agentNamespace: "ns-e",
+    },
+  ];
+  const nodeNames = [
+    [
+      "s1u-001",
+      "s1u-002",
+      "s1u-003",
+      "s1u-004",
+      "s1u-005",
+      "s1u-006",
+      "s1u-007",
+    ],
+    ["alexfu", "cailiang"],
+    ["shenzhen-01"],
+    ["instance-i16v5abc", "instance-i16v5def"],
+    ["10-0-2-196", "10-0-2-057"],
+  ];
+  const nodes = nodeNames.flatMap((names, index) =>
+    names.map((name) => ({
+      name,
+      namespace: clusters[index].agentNamespace,
+      agentConnected: "True",
+    })),
+  );
+  const scene = layoutRegistry(inventoryFromRegistry(clusters, nodes));
+
+  assert.equal(scene.groups.length, 5);
+  assert.deepEqual(
+    scene.groups.map((group) => group.nodes.length),
+    [7, 2, 1, 2, 2],
+  );
+  assert.equal(
+    scene.groups.reduce((sum, group) => sum + group.nodes.length, 0),
+    14,
+  );
+  for (const group of scene.groups) {
+    assert.equal(group.label, group.name);
+    for (const node of group.nodes) {
+      assert.equal(node.label, node.name);
+      assert.ok(textWidth(node.label, LIVE_NODE_FONT) <= node.width - 24);
+    }
+  }
+  const columns = Math.max(
+    ...scene.groups.map(
+      (group) => scene.groups.filter((other) => other.y === group.y).length,
+    ),
+  );
+  assert.ok(columns <= MAX_CLUSTER_COLUMNS);
+  assert.ok(columns >= 2);
+  assert.ok(scene.width <= DESKTOP_SCENE_WIDTH);
+});
+
 test("registry fixture shows five clusters, fourteen nodes, three columns, and a centered hub", () => {
   const counts = [2, 2, 2, 7, 1];
   const clusters = counts.map((_, index) => ({

@@ -23,6 +23,27 @@
   max-width: 100%;
 }
 
+/* The registry scene is a fixed-size layout: wide screens center it instead of
+   magnifying it past the pane's height cap, narrow screens scroll sideways
+   rather than shrinking the labels below their readable size. */
+.network-observability-page .live-topo[data-view="registry"] .live-topo-scroll {
+  max-height: min(78vh, 760px);
+  padding: 10px 0;
+}
+
+.network-observability-page .live-topo[data-view="registry"] .live-topo-svg {
+  width: auto;
+  max-width: none;
+  height: auto;
+  margin-inline: auto;
+}
+
+.network-observability-page .registry-topo-scroll-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .network-observability-page .live-topo-port {
   fill: var(--panel);
   stroke: var(--blue);
@@ -244,6 +265,41 @@
 
 .network-observability-page .registry-agent.is-disconnected {
   fill: var(--danger);
+}
+
+.network-observability-page .registry-agent-dot {
+  fill: var(--muted);
+}
+
+.network-observability-page .registry-agent-dot.is-connected {
+  fill: var(--green);
+  animation: registry-agent-breathe 3.2s ease-in-out infinite;
+}
+
+.network-observability-page .registry-agent-dot.is-disconnected {
+  fill: var(--danger);
+}
+
+.network-observability-page .is-reduced .registry-agent-dot.is-connected {
+  animation: none;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .network-observability-page .registry-agent-dot.is-connected {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+@keyframes registry-agent-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 .network-observability-page .registry-collection {

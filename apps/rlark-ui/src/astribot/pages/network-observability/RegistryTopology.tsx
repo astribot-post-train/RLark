@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../../api";
 import { clustersApi, nodesApi } from "../../../backend";
 import type { ClusterSummary, CRDNode } from "../../../types";
@@ -32,6 +32,8 @@ export function RegistryTopologyView({
 }: RegistryTopologyViewProps) {
   const [reload, setReload] = useState(0);
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [scrollsSideways, setScrollsSideways] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,6 +92,18 @@ export function RegistryTopologyView({
     [load],
   );
 
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const measure = () =>
+      setScrollsSideways(element.scrollWidth > element.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [scene]);
+
   return (
     <section
       className="live-topo"
@@ -98,8 +112,8 @@ export function RegistryTopologyView({
     >
       <p className="registry-topo-note">
         {zh
-          ? "这是控制平面与 Agent 之间的管理关系，不是业务线路。没有遥测时不显示 RTT 或流量。"
-          : "These are management relationships between the control plane and Agents, not business paths. RTT and traffic stay hidden without telemetry."}
+          ? "管理关系：仅表示 Agent 登记，不含 RTT 或流量。"
+          : "Management links only: Agent registration, no RTT or traffic."}
       </p>
 
       {load.status === "loading" && (
@@ -144,6 +158,13 @@ export function RegistryTopologyView({
 
       {load.status === "ready" && scene && (
         <>
+          {scrollsSideways && scene.groups.length > 0 && (
+            <p className="registry-topo-scroll-hint" role="note">
+              {zh
+                ? "可横向滚动查看完整拓扑"
+                : "Scroll sideways to see the full topology"}
+            </p>
+          )}
           {scene.groups.length === 0 ? (
             <p className="netobs-empty-state">
               {zh
@@ -151,7 +172,7 @@ export function RegistryTopologyView({
                 : "No clusters or nodes are registered for this account."}
             </p>
           ) : (
-            <div className="live-topo-scroll">
+            <div className="live-topo-scroll" ref={scrollRef}>
               <svg
                 className="live-topo-svg"
                 width={scene.width}
@@ -277,9 +298,16 @@ export function RegistryTopologyView({
                             <title>{node.name}</title>
                             {node.label}
                           </text>
+                          <circle
+                            className={"registry-agent-dot is-" + agent}
+                            cx={node.x + 15}
+                            cy={node.y + (compact ? node.height - 9 : 36)}
+                            r="3.5"
+                            aria-hidden="true"
+                          />
                           <text
                             className={"registry-agent is-" + agent}
-                            x={node.x + 12}
+                            x={node.x + 24}
                             y={node.y + (compact ? node.height - 5 : 40)}
                           >
                             {agentLabel(agent, zh)}
@@ -297,11 +325,6 @@ export function RegistryTopologyView({
               </svg>
             </div>
           )}
-          <p className="live-topo-note">
-            {zh
-              ? "业务读数：暂无读数。管理连线只表示 Agent 登记关系。"
-              : "Business readings: none. Dashed links are Agent registration only."}
-          </p>
         </>
       )}
 

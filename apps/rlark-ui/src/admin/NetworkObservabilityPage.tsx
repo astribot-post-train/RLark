@@ -237,8 +237,8 @@ export function NetworkObservabilityPage({
           <h2>{zh ? "观测接口未启用" : "Observability API is off"}</h2>
           <p className="muted">
             {zh
-              ? "网络观测接口返回 HTTP 404。下面展示当前管理员权限下已经登记的集群、节点和 Agent 管理关系。这不是业务线路，采集状态为暂无采集。"
-              : "The network observability API returned HTTP 404. Registered clusters, nodes, and Agent management relationships are shown under the current administrator permission. These are not business paths, and collection is unavailable."}
+              ? "网络观测接口返回 HTTP 404。以下展示当前权限下已登记的集群、节点和 Agent 管理关系。"
+              : "The observability API returned HTTP 404. Registered clusters, nodes, and Agent management links are shown below."}
           </p>
         </section>
         <RegistryTopologyView
@@ -287,19 +287,6 @@ export function NetworkObservabilityPage({
                 </tr>
               </tbody>
             </table>
-          </div>
-          <p className="netobs-empty-state">
-            {zh
-              ? "采集状态：暂无采集。未列出业务线路。"
-              : "Collection status: none. No business paths are listed."}
-          </p>
-          <div className="netobs-pagination">
-            <button type="button" className="netobs-btn" disabled>
-              {zh ? "上一页" : "Previous"}
-            </button>
-            <button type="button" className="netobs-btn" disabled>
-              {zh ? "下一页" : "Next"}
-            </button>
           </div>
         </section>
       </div>

@@ -496,11 +496,24 @@ export function inventoryFromRegistry(
   return { groups };
 }
 
+/** Widens a registry card so a long, common node name stays whole on screen. */
+function registryNodeWidth(nodes: readonly ManagementNode[]): number {
+  let widest = 0;
+  for (const node of nodes) {
+    widest = Math.max(widest, textWidth(node.name, LIVE_NODE_FONT));
+  }
+  return Math.ceil((widest + LABEL_INSET) / 4) * 4;
+}
+
 export function layoutRegistry(inventory: ManagementInventory): RegistryScene {
   const clusterMaxWidth = DESKTOP_SCENE_WIDTH - MARGIN * 2;
   const sized = inventory.groups.map((group) => ({
     group,
-    size: clusterSize(group.nodes.length, clusterMaxWidth),
+    size: clusterSize(
+      group.nodes.length,
+      clusterMaxWidth,
+      registryNodeWidth(group.nodes),
+    ),
   }));
   const rows: Array<typeof sized> = [];
   let row: typeof sized = [];
@@ -660,6 +673,7 @@ function nodeMetrics(count: number): {
 function clusterSize(
   count: number,
   maxWidth: number,
+  minNodeW = 0,
 ): {
   cols: number;
   rows: number;
@@ -683,11 +697,15 @@ function clusterSize(
     };
   }
   const metrics = nodeMetrics(count);
-  let nodeW = metrics.nodeW;
+  let nodeW = Math.max(
+    metrics.nodeW,
+    Math.min(minNodeW, maxWidth - CLUSTER_PAD_X * 2),
+  );
   let cols = Math.min(metrics.preferCols, MAX_NODE_COLS, count);
   const widthFor = (columns: number, card: number) =>
     CLUSTER_PAD_X * 2 + columns * card + (columns - 1) * metrics.gapX;
   while (cols > 1 && widthFor(cols, nodeW) > maxWidth) cols -= 1;
+  while (widthFor(cols, nodeW) > maxWidth && nodeW > metrics.nodeW) nodeW -= 4;
   while (widthFor(cols, nodeW) > maxWidth && nodeW > 72) nodeW -= 4;
   const rows = Math.ceil(count / cols);
   return {
