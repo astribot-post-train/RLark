@@ -153,12 +153,12 @@ export function StationDetailPanel({
         <RobotPoseStatus robot={poseRobot} zh={zh} />
       </div>
       {repair && repair.steps.length > 0 && <div className="station-detail-diagnostics">
-        <h5>{zh ? "自动修复" : "Automatic repair"} · {repair.phase} · {repair.cause}{repair.waiting ? ` · ${zh ? "等待" : "waiting"}：${repair.waiting}` : ""}</h5>
+        <h5>{zh ? "自动修复" : "Automatic repair"} · {repair.phase} · {repair.cause}{repair.waiting ? ` · ${zh ? "等待：" : "waiting: "}${repair.waiting}` : ""}</h5>
         <ol>{repair.steps.map((step, index) => <li key={index}>
           <strong>{clock(step.at)} {robotRepairStepLabel(step.step, zh)} · {step.result || "…"}{step.verdict ? ` · ${step.verdict}` : ""}</strong>
           {step.evidence && <small><code className="inline-code">{step.evidence}</code></small>}
         </li>)}</ol>
-        {repair.history.length > 1 && <small>{zh ? "近几次：" : "Recent: "}{repair.history.map((item) => `${clock(item.started_at)} ${item.cause} → ${item.steps.map((step) => robotRepairStepLabel(step, zh)).join("→")}（${item.phase}）`).join("；")}</small>}
+        {repair.history.length > 1 && <small>{zh ? "近几次：" : "Recent: "}{repair.history.map((item) => `${clock(item.started_at)} ${item.cause} → ${item.steps.map((step) => robotRepairStepLabel(step, zh)).join("→")}${zh ? `（${item.phase}）` : ` (${item.phase})`}`).join(zh ? "；" : "; ")}</small>}
       </div>}
       {powerNote && <p className="station-detail-power-note"><strong>{zh ? "电源服务：" : "Power service: "}</strong>{powerNote}</p>}
       <details className="station-detail-rules"><summary>{zh ? "电源与维护规则" : "Power and maintenance rules"}</summary><p>{zh ? "期望状态保存在节点上；该上电没电或该运行的驱动停止时会自动恢复。急停或硬件故障时不会重拉。机器人正在使用时，下电会等它空闲。" : "The desired state stays on the Node and is reconciled when power or the driver is unexpectedly lost. It is not restored during an emergency stop or hardware fault. Power-off waits until the robot is idle."}</p></details>

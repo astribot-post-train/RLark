@@ -562,10 +562,11 @@ export function robotRepairStepLabel(step: string, zh: boolean): string {
 export function robotRepairTag(repair: RobotRepair | null, zh: boolean): { text: string; tone: "warning" | "alert"; title: string } | null {
   if (!repair || repair.phase === "idle" || repair.phase === "repaired") return null;
   const step = repair.steps[repair.steps.length - 1]?.step ?? "";
-  const done = repair.steps.map((item) => `${robotRepairStepLabel(item.step, zh)}：${item.verdict || item.result || "…"}`).join("；");
-  const title = [`${zh ? "故障" : "Fault"}：${repair.cause}`, done, repair.waiting && `${zh ? "等待" : "Waiting"}：${repair.waiting}`].filter(Boolean).join("\n");
+  const colon = zh ? "：" : ": ";
+  const done = repair.steps.map((item) => `${robotRepairStepLabel(item.step, zh)}${colon}${item.verdict || item.result || "…"}`).join(zh ? "；" : "; ");
+  const title = [`${zh ? "故障" : "Fault"}${colon}${repair.cause}`, done, repair.waiting && `${zh ? "等待" : "Waiting"}${colon}${repair.waiting}`].filter(Boolean).join("\n");
   if (repair.phase === "called") return { text: zh ? "自动修复失败，已呼叫" : "Repair failed, calling", tone: "alert", title };
   if (repair.phase === "acknowledged") return { text: zh ? "故障，待现场处理" : "Fault, awaiting the site", tone: "alert", title };
   if (repair.phase === "waiting") return { text: zh ? "待修复" : "Repair waits", tone: "warning", title };
-  return { text: `${zh ? (repair.phase === "acting" ? "修复中" : "验证中") : (repair.phase === "acting" ? "Repairing" : "Verifying")}：${robotRepairStepLabel(step, zh)}`, tone: "warning", title };
+  return { text: `${zh ? (repair.phase === "acting" ? "修复中" : "验证中") : (repair.phase === "acting" ? "Repairing" : "Verifying")}${colon}${robotRepairStepLabel(step, zh)}`, tone: "warning", title };
 }
