@@ -26,7 +26,8 @@ import {
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { NodeNetworkAddresses } from "../components/NodeNetworkAddresses";
 import { heldByVendor } from "../lib/siteNodeDisplay";
-import { RobotHolderBar, RobotHolderSwitch, useHolderMachines } from "./RobotHolderSwitch";
+import { RobotHolderBar, RobotHolderSwitch, useRobotMachines } from "./RobotHolderSwitch";
+import { machineLANKey } from "../lib/machineLAN";
 import { useNodeNetworks } from "../components/useNodeNetworks";
 import { getNodeAllLabels, isControlPlaneLabels } from "../../utils/nodeVisibility";
 import { RemoveNodeDialog } from "../pages/RemoveNodeDialog";
@@ -206,7 +207,7 @@ export function NodeResourceBrowser({
     (currentPage - 1) * pageSize,
     currentPage * pageSize,
   );
-  const holderMachines = useHolderMachines(nodes.some((node) => node.metadata.labels?.["rlark.io/robot-holder"]));
+  const { machines: holderMachines, lan } = useRobotMachines(nodes.length > 0, true);
   const onlineCount = filteredNodes.filter(
     (node) => node.status?.phase === "Online",
   ).length;
@@ -560,7 +561,7 @@ export function NodeResourceBrowser({
                   <NodeNetworkAddresses
                     node={node}
                     network={nodeNetworks[nodeNetworkKey(node)]}
-                    lan={holderMachines[node.metadata.name]?.address}
+                    lan={lan[machineLANKey(nodeClusterID, node.metadata.name)]}
                     zh={zh}
                   />
                   <span
