@@ -366,11 +366,6 @@ export function isRobotNode(labels?: Record<string, string>): boolean {
   return !!labels?.["rlark.io/robot-model"] && labels["rlark.io/robot-holder"] !== "vendor";
 }
 
-// The nodes a batch acts on: those of the chosen keys that are robots.
-export function robotPowerNodes<T extends { key: string; labels?: Record<string, string> }>(nodes: T[], chosen: Set<string>): T[] {
-  return nodes.filter((node) => chosen.has(node.key) && isRobotNode(node.labels));
-}
-
 export function robotPowerStateLabel(state: RobotPowerState, zh: boolean): string {
   return zh
     ? ({ off: "未上电", powered: "已上电，驱动未启动", ready: "已上电，驱动在跑", estop: "急停已按下", fault: "硬件报错", unknown: "读不到（厂商监控没有应答）" } as const)[state]

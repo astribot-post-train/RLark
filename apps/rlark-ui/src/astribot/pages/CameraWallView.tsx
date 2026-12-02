@@ -73,22 +73,18 @@ export const WALL_ROWS = 4;
 export const WALL_PAGE_SIZE = WALL_COLUMNS * WALL_ROWS;
 
 // videoWidth = min(widthFit, heightFit * 16/9), with the grid centered on that width.
-export function wallFrameSize(input: {
+function wallFrameSize(input: {
   contentWidth: number;
   contentHeight: number;
   padX: number;
-  headerH: number;
   statusH: number;
   gap: number;
   columns: number;
-  rows?: number;
-}): { videoW: number; gridW: number } {
-  const { contentWidth, contentHeight, padX, headerH, statusH, gap, columns } =
-    input;
-  const rows = input.rows ?? columns;
+  rows: number;
+}): number {
+  const { contentWidth, contentHeight, padX, statusH, gap, columns, rows } = input;
   const widthFit = (contentWidth - padX - (columns - 1) * gap) / columns;
-  const heightFit =
-    (contentHeight - headerH - (rows - 1) * gap) / rows - statusH;
+  const heightFit = (contentHeight - (rows - 1) * gap) / rows - statusH;
   let videoW = Math.floor(
     Math.min(widthFit, (Math.max(1, heightFit) * 16) / 9),
   );
@@ -97,13 +93,10 @@ export function wallFrameSize(input: {
     const pictureH = (width * 9) / 16;
     const gridH = rows * (pictureH + statusH) + (rows - 1) * gap;
     const gridW = columns * width + (columns - 1) * gap;
-    return gridH <= contentHeight - headerH + 0.5 && gridW <= innerW + 0.5;
+    return gridH <= contentHeight + 0.5 && gridW <= innerW + 0.5;
   };
   while (videoW > 1 && !fitsFrame(videoW)) videoW -= 1;
-  return {
-    videoW: Math.max(1, videoW),
-    gridW: columns * Math.max(1, videoW) + (columns - 1) * gap,
-  };
+  return Math.max(1, videoW);
 }
 
 function measureWall(wall: HTMLElement): WallFit | null {
@@ -133,20 +126,19 @@ function measureWall(wall: HTMLElement): WallFit | null {
   const statusH = status?.offsetHeight || 22;
   const gridStyle = getComputedStyle(grid);
   const gap = Number.parseFloat(gridStyle.columnGap || gridStyle.gap) || 10;
-  const frameSize = wallFrameSize({
+  const videoW = wallFrameSize({
     contentWidth,
     contentHeight,
     padX: padLeft + padRight,
-    headerH: 0,
     statusH,
     gap,
     columns: WALL_COLUMNS,
     rows: WALL_ROWS,
   });
   return {
-    videoW: frameSize.videoW,
-    gridW: frameSize.gridW,
-    fits: (frameSize.videoW * 9) / 16 >= 56,
+    videoW,
+    gridW: WALL_COLUMNS * videoW + (WALL_COLUMNS - 1) * gap,
+    fits: (videoW * 9) / 16 >= 56,
   };
 }
 
@@ -222,11 +214,10 @@ export function CameraWallView({
 }) {
   const [fit, setFit] = useState<WallFit>();
   const wallRef = useRef<HTMLElement>(null);
-  const size = WALL_PAGE_SIZE;
-  const pageCount = Math.max(1, Math.ceil(items.length / size));
+  const pageCount = Math.max(1, Math.ceil(items.length / WALL_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   // Every cell streams; the page sets the other views' maximum.
-  useLayoutEffect(() => cameraMediaScheduler.setMaxLiveStreams(size), [size]);
+  useLayoutEffect(() => cameraMediaScheduler.setMaxLiveStreams(WALL_PAGE_SIZE), []);
   useLayoutEffect(() => {
     const wall = wallRef.current;
     if (!wall) return;
@@ -276,7 +267,7 @@ export function CameraWallView({
           style={fit ? { width: fit.gridW } : undefined}
         >
           {items
-            .slice((currentPage - 1) * size, currentPage * size)
+            .slice((currentPage - 1) * WALL_PAGE_SIZE, currentPage * WALL_PAGE_SIZE)
             .map((item) => {
               const key = fleetKey(item);
               return (

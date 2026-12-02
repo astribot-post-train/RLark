@@ -23,7 +23,6 @@ import {
   robotPowerNote,
   unseenMachineOf,
   robotPowerDesired,
-  robotPowerNodes,
   robotPowerState,
   robotPowerStateClass,
   robotPowerStateLabel,
@@ -171,10 +170,7 @@ test("a robot's desired power, its power and its self-check read from its Node's
   assert.equal(robotPowerAfter("power_off", "ready"), "off");
   // The state in force is the Addon's word: ready since a Run used the robot, whatever the label still reads.
   assert.equal(robotPowerDesired({ "rlark.io/robot-power": "off.1794729000", "rlark.io/power-desired": "ready" }), "ready");
-  // A batch acts on the chosen robots only, whether or not their Addon reports the power yet; never on another node.
   const robot = { "rlark.io/robot-model": "s1u" };
-  const nodes = [{ key: "a", labels: { ...robot, ...labels } }, { key: "b", labels: {} }, { key: "c", labels: { ...robot, "rlark.io/power-state": "off" } }, { key: "d", labels: robot }];
-  assert.deepEqual(robotPowerNodes(nodes, new Set(["a", "b", "d"])).map((node) => node.key), ["a", "d"]);
   assert.equal(isRobotNode(robot), true);
   assert.equal(isRobotNode({ "rlark.io/node-category": "gpu" }), false);
 });
