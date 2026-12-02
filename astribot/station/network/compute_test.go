@@ -347,6 +347,52 @@ func TestASiteNamesItsRelay(t *testing.T) {
 	}
 }
 
+func TestLeavesLocalOnlyRelaysThroughSiteHub(t *testing.T) {
+	topology := Topology{
+		Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
+		Sites: []Site{
+			{Name: "lab", Mesh: true, LeavesLocalOnly: true, LeafUplink: &Uplink{Gateway: "192.168.0.11"}},
+			{Name: "cloud", Mesh: true},
+		},
+	}
+	members := []Member{
+		{ID: "lab/hub", Site: "lab", Role: RoleHub, Relay: true, PublicKey: "hub", Address: "10.254.240.1", Endpoints: []Endpoint{{Address: "192.168.60.173:51820", Scope: ScopeSite}}},
+		{ID: "lab/robot", Site: "lab", Role: RoleLeaf, PublicKey: "robot", Address: "10.254.240.53"},
+		{ID: "cloud/gpu", Site: "cloud", Role: RoleHub, PublicKey: "gpu", Address: "10.254.240.2", NodeAddress: "10.0.2.57", Endpoints: []Endpoint{{Address: "36.103.180.169:51820", Scope: ScopePublic}}},
+	}
+	result, err := Compute(topology, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Unreachable) != 0 || len(result.Problems) != 0 {
+		t.Fatalf("expected full reachability, got unreachable=%v problems=%v", result.Unreachable, result.Problems)
+	}
+	robot := result.Configs["lab/robot"]
+	if len(robot.Peers) != 1 || robot.Peers[0].PublicKey != "hub" {
+		t.Fatalf("robot should only dial local hub, got peers=%+v", robot.Peers)
+	}
+	if !slices.Contains(robot.Peers[0].AllowedIPs, "10.254.240.0/24") || !slices.Contains(robot.Peers[0].AllowedIPs, "10.0.2.57/32") {
+		t.Fatalf("robot should route pool and cloud nodeAddress via hub, got allowedIPs=%v", robot.Peers[0].AllowedIPs)
+	}
+	if len(robot.UplinkRoutes) != 1 || robot.UplinkRoutes[0].Destination != "192.168.60.173/32" {
+		t.Fatalf("robot should only have uplink route to local hub, got %+v", robot.UplinkRoutes)
+	}
+	gpu := result.Configs["cloud/gpu"]
+	if len(gpu.Peers) != 1 || gpu.Peers[0].PublicKey != "hub" || !slices.Contains(gpu.Peers[0].AllowedIPs, "10.254.240.53/32") {
+		t.Fatalf("cloud hub should reach robot via lab hub, got peers=%+v", gpu.Peers)
+	}
+	hub := result.Configs["lab/hub"]
+	hasGPU := false
+	for _, p := range hub.Peers {
+		if p.PublicKey == "gpu" && p.Endpoint == "36.103.180.169:51820" {
+			hasGPU = true
+		}
+	}
+	if !hasGPU {
+		t.Fatalf("lab hub should still dial cloud public endpoint, got peers=%+v", hub.Peers)
+	}
+}
+
 // The fields of NodeConfig at each level. A field that is added goes in a new
 // line here, with DocumentLevel raised in the same commit.
 func TestDocumentLevelNamesTheDocument(t *testing.T) {

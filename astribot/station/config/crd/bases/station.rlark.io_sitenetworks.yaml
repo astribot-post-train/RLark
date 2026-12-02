@@ -365,6 +365,12 @@ spec:
                       required:
                       - gateway
                       type: object
+                    leavesLocalOnly:
+                      description: |-
+                        LeavesLocalOnly restricts leaves of this site to Site-scoped endpoints
+                        (their own site and reaches), never Public endpoints: leaves reach remote
+                        sites through the site's relay instead of dialling out over the internet.
+                      type: boolean
                     mesh:
                       description: Mesh links the hubs of this site to each other
                         over the tunnel.

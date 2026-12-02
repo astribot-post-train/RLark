@@ -58,6 +58,9 @@ type Site struct {
 	DNS []string
 	// LeafUplink is the uplink of the site's leaves that have none of their own.
 	LeafUplink *Uplink
+	// LeavesLocalOnly restricts leaves of this site to Site-scoped endpoints;
+	// they reach remote sites through the site's relay instead of dialling Public endpoints.
+	LeavesLocalOnly bool
 	// Discovery has the hubs of the site look for machines that are not nodes
 	// yet; DiscoveryFrom is the ID of the node the management plane's
 	// station-controller dials from, whose tunnel address becomes RelayFrom.
@@ -516,6 +519,9 @@ func dial(from, to *node) (netip.AddrPort, bool) {
 		if endpoint.Scope == ScopePublic && !public.IsValid() {
 			public = parsed
 		}
+	}
+	if from.Role == RoleLeaf && from.site.LeavesLocalOnly {
+		return netip.AddrPort{}, false
 	}
 	return public, public.IsValid()
 }

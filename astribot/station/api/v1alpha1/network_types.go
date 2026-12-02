@@ -115,6 +115,10 @@ type SiteNetworkSite struct {
 	// that has the same address on every one of them (a robot's computer
 	// behind the robot's router), are declared once.
 	LeafUplink *SiteNetworkLeafUplink `json:"leafUplink,omitempty"`
+	// LeavesLocalOnly restricts leaves of this site to Site-scoped endpoints
+	// (their own site and reaches), never Public endpoints: leaves reach remote
+	// sites through the site's relay instead of dialling out over the internet.
+	LeavesLocalOnly bool `json:"leavesLocalOnly,omitempty"`
 	// Discovery finds the machines on this site's network that are not nodes yet.
 	Discovery *SiteNetworkDiscovery `json:"discovery,omitempty"`
 	// DNS are the site's name servers. A node's kubelet gives them to its
