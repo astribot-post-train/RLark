@@ -1569,8 +1569,8 @@ paths:
       tags: [Node]
       summary: Toggle a robot's locate call (red lamp + periodic voice announcement; administrator or operator)
       description: >-
-        Sets or clears annotation rlark.io/robot-call ("true"; "silent" with silent, the red lamp without the voice)
-        on the robot Node. The cluster agent propagates it
+        Sets or clears annotation rlark.io/robot-call ("true") on the robot Node; whether the call has a voice is
+        rlark.io/robot-call-mute. The cluster agent propagates it
         to the member Node where the robot's power service and lamp bridge drive the red lamp and periodic voice call.
       parameters:
         - $ref: '#/components/parameters/namespace'
@@ -1584,7 +1584,6 @@ paths:
               required: [active]
               properties:
                 active: {type: boolean}
-                silent: {type: boolean, description: The red lamp alone, without the voice}
       responses:
         '200':
           description: The updated node

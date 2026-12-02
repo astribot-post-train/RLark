@@ -233,9 +233,9 @@ export const stationsApi = {
   setRobotHolder(node: string, namespace: string, holder: RobotHolder) {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-holder`, { namespace }), { method: "PUT", body: { holder } });
   },
-  // Toggle a robot's locate call: a red lamp with a voice every 10 s, or the lamp alone (silent).
-  setRobotCall(node: string, namespace: string, active: boolean, silent = false) {
-    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call`, { namespace }), { method: "PUT", body: { active, silent } });
+  // Toggle a robot's locate call: a red lamp with a voice every 10 s, or the lamp alone while call-mute is set.
+  setRobotCall(node: string, namespace: string, active: boolean) {
+    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call`, { namespace }), { method: "PUT", body: { active } });
   },
   // Set desired call mute state on a robot Node (rlark.io/robot-call-mute): true = red lamp only, false = lamp + voice.
   setRobotCallMute(node: string, namespace: string, muted: boolean) {

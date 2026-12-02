@@ -10,7 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// RobotCallAnnotation marks a robot as manually called ("true" or legacy "silent").
+// RobotCallAnnotation marks a robot as manually called ("true").
 const RobotCallAnnotation = "rlark.io/robot-call"
 
 // RobotCallMuteLabel is the desired call voice state on a robot Node: "true" means all calls (manual and repair)
@@ -25,7 +25,6 @@ const RobotPoseLabel, RobotPoseSetAnnotation = "rlark.io/robot-pose", "rlark.io/
 func (r ControlRoutes) setCall(c *gin.Context) {
 	var request struct {
 		Active *bool `json:"active"`
-		Silent bool  `json:"silent"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Active == nil {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "active must be true or false")
@@ -37,12 +36,8 @@ func (r ControlRoutes) setCall(c *gin.Context) {
 	}
 	actor := r.Actor(c)
 	want := ""
-	if *request.Active && request.Silent {
-		want = "silent"
-	} else if *request.Active {
+	if *request.Active {
 		want = "true"
-	} else if request.Silent {
-		want = "muted"
 	}
 	for attempt := 0; ; attempt++ {
 		existing, err := r.GetNode(ctx, namespace, name)
@@ -71,7 +66,7 @@ func (r ControlRoutes) setCall(c *gin.Context) {
 			continue
 		}
 		log.FromContext(ctx).WithName("audit").Info("robot call", "actor", actor,
-			"namespace", namespace, "node", name, "active", *request.Active, "silent", request.Silent, "set", err == nil)
+			"namespace", namespace, "node", name, "active", *request.Active, "set", err == nil)
 		if err != nil {
 			r.RespondWriteError(c, err)
 			return
@@ -108,15 +103,7 @@ func (r ControlRoutes) setCallMute(c *gin.Context) {
 			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
 			return
 		}
-		curCall := existing.GetAnnotations()[RobotCallAnnotation]
-		// Normalize legacy "silent"/"muted" annotations so call state and mute state stay orthogonal.
-		annPatch := map[string]any{}
-		if curCall == "silent" {
-			annPatch[RobotCallAnnotation] = "true"
-		} else if curCall == "muted" {
-			annPatch[RobotCallAnnotation] = nil
-		}
-		if existing.GetLabels()[RobotCallMuteLabel] == want && len(annPatch) == 0 {
+		if existing.GetLabels()[RobotCallMuteLabel] == want {
 			c.JSON(http.StatusOK, existing)
 			return
 		}
@@ -124,14 +111,10 @@ func (r ControlRoutes) setCallMute(c *gin.Context) {
 		if want != "" {
 			labelVal = want
 		}
-		meta := map[string]any{
+		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 			"resourceVersion": existing.GetResourceVersion(),
 			"labels":          map[string]any{RobotCallMuteLabel: labelVal},
-		}
-		if len(annPatch) > 0 {
-			meta["annotations"] = annPatch
-		}
-		patch, _ := json.Marshal(map[string]any{"metadata": meta})
+		}})
 		result, err := r.PatchNode(ctx, namespace, name, patch)
 		if apierrors.IsConflict(err) && attempt == 0 {
 			continue
