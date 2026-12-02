@@ -148,7 +148,13 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     assert (body["waiting"], body["station"], body["station_mark"]) == ("emergency stop", "S03", mark)
     service.node.update(labels={}, annotations={})  # the mark cleared, the Station taken off
     body = call("GET", "/power")[1]
-    assert (body["station"], body["station_mark"]) == (None, None)
+    assert (body["station"], body["station_mark"], body["calling"]) == (None, None, False)
+    # A call speaks unless the robot's calls are muted (the label), whatever called.
+    service.node.update(annotations={"rlark.io/robot-call": "true"})
+    assert call("GET", "/power")[1]["call_voice"]
+    service.node.update(labels={"rlark.io/robot-call-mute": "true"})
+    body = call("GET", "/power")[1]
+    assert body["calling"] and not body["call_voice"]
     assert call("POST", "/power", {"action": "fly"})[0] == 400
     status, body = call("POST", "/power", {"action": "driver_off"})
     assert status == 200 and body["success"]
