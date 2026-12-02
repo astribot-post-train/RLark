@@ -1272,8 +1272,10 @@ def main():
         if not success:
             raise RuntimeError(message)
 
-    power.repair = repair.Repair(power, restart_cameras, event, lambda: repair_refusal(power),
-                                 record.with_name("repair.json"), record.with_name("repairs.jsonl"))
+    # Events on threads of their own: the pipeline looks on the convergence's, which a slow API server must not hold.
+    power.repair = repair.Repair(
+        power, restart_cameras, lambda *told: threading.Thread(target=event, args=told, daemon=True).start(),
+        lambda: repair_refusal(power), record.with_name("repair.json"), record.with_name("repairs.jsonl"))
     # The socket first: with the robot's master down the state says so (monitor false), it is not missing.
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     path.parent.mkdir(parents=True, exist_ok=True)
