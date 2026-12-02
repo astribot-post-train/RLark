@@ -336,6 +336,26 @@ func uplinkVia(gateway net.IP) (netlink.Link, net.IP, error) {
 	return nil, nil, fmt.Errorf("no address of this node is in the network of the uplink gateway %s", gateway)
 }
 
+// leavingOnItsOwn is what ownWayOut last said, for its log line.
+var leavingOnItsOwn bool
+
+// ownWayOut says whether a node has a default route of its own through another gateway than its uplink. Such a node
+// is on a network that takes it out by itself (an S1U whose x86 is wired to the site's network, not only to its
+// Orin): the uplink's detour is not needed, and it is wrong when the uplink has no way out itself (an Orin without
+// an address of any network: 12-02, 21 robots dialled the cloud hubs through such Orins and nothing arrived).
+func ownWayOut(routes []netlink.Route, uplink net.IP) bool {
+	for _, r := range routes {
+		ones := 0
+		if r.Dst != nil {
+			ones, _ = r.Dst.Mask.Size()
+		}
+		if (r.Dst == nil || ones == 0) && r.Gw != nil && !r.Gw.Equal(uplink) && r.Protocol != routeProtocol {
+			return true
+		}
+	}
+	return false
+}
+
 // applyUplink keeps the routes through the node's uplink gateway. A route this
 // program installed (its protocol and metric, through a gateway) follows the
 // document: it is replaced in one step when the gateway or the node's address
@@ -343,6 +363,21 @@ func uplinkVia(gateway net.IP) (netlink.Link, net.IP, error) {
 // route of another origin to the same destination at another metric is left
 // alone; while it has the lower metric it is the one the kernel uses.
 func applyUplink(routes []uplinkRoute, prune bool) error {
+	if len(routes) > 0 {
+		defaults, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Table: 254}, netlink.RT_FILTER_TABLE)
+		if err != nil {
+			return fmt.Errorf("inspect default routes: %w", err)
+		}
+		own := ownWayOut(defaults, net.ParseIP(routes[0].Gateway))
+		if own != leavingOnItsOwn {
+			log.Printf("own default route besides the uplink gateway %s: %t (uplink routes %s)", routes[0].Gateway, own,
+				map[bool]string{true: "not used", false: "used"}[own])
+			leavingOnItsOwn = own
+		}
+		if own {
+			routes, prune = nil, true
+		}
+	}
 	wanted := map[string]bool{}
 	for _, r := range routes {
 		_, dst, _ := net.ParseCIDR(r.Destination)

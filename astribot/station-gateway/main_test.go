@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -283,5 +284,27 @@ func TestListenPortZeroLeavesThePortToTheKernel(t *testing.T) {
 	}
 	if cfg, changed := deviceConfig(d, key, &wgtypes.Device{PrivateKey: key, ListenPort: 40123}); changed || cfg.ListenPort != nil {
 		t.Fatalf("the kernel's port was replaced: %+v", cfg)
+	}
+}
+
+func TestANodeWithItsOwnDefaultRouteNeedsNoUplink(t *testing.T) {
+	orin, site := net.ParseIP("192.168.0.11"), net.ParseIP("192.168.60.1")
+	_, all, _ := net.ParseCIDR("0.0.0.0/0")
+	_, lan, _ := net.ParseCIDR("192.168.60.0/24")
+	cases := []struct {
+		name   string
+		routes []netlink.Route
+		own    bool
+	}{
+		{"default through the Orin only", []netlink.Route{{Gw: orin}}, false},
+		{"default through the site's router", []netlink.Route{{Gw: orin, Priority: 200}, {Gw: site, Priority: 100}}, true},
+		{"default written as 0.0.0.0/0", []netlink.Route{{Dst: all, Gw: site}}, true},
+		{"a network route is no way out", []netlink.Route{{Dst: lan}, {Gw: orin}}, false},
+		{"no default route", nil, false},
+	}
+	for _, c := range cases {
+		if got := ownWayOut(c.routes, orin); got != c.own {
+			t.Errorf("%s: own way out %t, want %t", c.name, got, c.own)
+		}
 	}
 }
