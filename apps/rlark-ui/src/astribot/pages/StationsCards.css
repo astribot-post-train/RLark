@@ -124,44 +124,6 @@
   .stations-page .stations-card-grid.is-stock-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-.stations-page .station-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: 100%;
-  max-width: 460px;
-  min-width: 0;
-  align-self: stretch;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-  color: var(--ink);
-  overflow-wrap: anywhere;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
-}
-
-.stations-page .station-card.is-node { max-width: 360px; }
-
-.stations-page .station-card:hover {
-  border-color: color-mix(in srgb, var(--blue) 26%, var(--line));
-}
-
-.stations-page .station-card.is-expanded {
-  border-color: color-mix(in srgb, var(--blue) 58%, var(--line));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 8%, transparent);
-}
-
-.stations-page .station-card.is-selected { border-color: var(--blue); }
-.stations-page .station-card.is-retired { opacity: .62; }
-
-.stations-page .station-card-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-}
-
 .stations-page .station-card-check {
   flex: none;
   width: 17px;
@@ -169,71 +131,6 @@
   margin: 2px 0 0;
   accent-color: var(--blue);
 }
-
-.stations-page .station-card-name {
-  display: grid;
-  flex: 1;
-  gap: 3px;
-  min-width: 0;
-}
-
-.stations-page .station-card-name h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 15px;
-  font-weight: 750;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.stations-page .station-card-name small {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.stations-page .station-card-name small .inline-code {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.stations-page .station-card-head > .status { flex: none; }
-
-.stations-page .station-card-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.stations-page .station-card-meta .status { font-size: 11px; }
-
-.stations-page .station-card-power {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  min-width: 0;
-}
-
-.stations-page .station-card-power small {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.stations-page .station-card-power strong {
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.stations-page .station-card .is-alert { color: color-mix(in srgb, var(--red) 72%, var(--ink)); }
-.stations-page .station-card .is-warning { color: color-mix(in srgb, var(--orange) 70%, var(--ink)); }
 
 .stations-page .station-camera-wall {
   display: grid;
@@ -337,54 +234,12 @@
   font-size: 11px;
 }
 
-.stations-page .station-card-facts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px 10px;
-  margin: 0;
-  padding: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.stations-page .station-card-facts div { min-width: 0; }
-
-.stations-page .station-card-facts dt { color: var(--muted); font-size: 11px; }
-
-.stations-page .station-card-facts dd {
-  margin: 3px 0 0;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.stations-page .station-card-foot {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-}
-
-.stations-page .station-card-quick {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
 .stations-page .station-expand {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.stations-page .station-card-foot .station-expand { margin-left: auto; }
 .stations-page .station-expand svg { transition: transform 150ms ease; }
 .stations-page .station-expand svg.is-open { transform: rotate(180deg); }
 
@@ -754,8 +609,6 @@
 }
 
 @media (max-width: 520px) {
-  .stations-page .station-card-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stations-page .station-card-foot .station-expand { margin-left: 0; }
   .stations-page .station-detail-panel .node-cameras-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
