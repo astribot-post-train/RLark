@@ -1,5 +1,6 @@
 import "../components/nodeNetwork.css";
-import { RobotHolderBar, RobotHolderSwitch, useHolderMachines } from "../components/RobotHolderSwitch";
+import { RobotHolderBar, RobotHolderSwitch } from "../components/RobotHolderSwitch";
+import { useHolderMachines } from "../components/useRobotMachines";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Boxes, Check, ChevronDown, KeyRound, ListFilter, Server } from "lucide-react";

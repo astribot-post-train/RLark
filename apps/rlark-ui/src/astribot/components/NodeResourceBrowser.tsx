@@ -26,7 +26,8 @@ import {
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { NodeNetworkAddresses } from "../components/NodeNetworkAddresses";
 import { heldByVendor } from "../lib/siteNodeDisplay";
-import { RobotHolderBar, RobotHolderSwitch, useRobotMachines } from "./RobotHolderSwitch";
+import { RobotHolderBar, RobotHolderSwitch } from "./RobotHolderSwitch";
+import { useRobotMachines } from "./useRobotMachines";
 import { machineLANKey } from "../lib/machineLAN";
 import { useNodeNetworks } from "../components/useNodeNetworks";
 import { getNodeAllLabels, isControlPlaneLabels } from "../../utils/nodeVisibility";

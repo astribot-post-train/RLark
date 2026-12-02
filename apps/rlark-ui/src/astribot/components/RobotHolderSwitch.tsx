@@ -1,53 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { CRDNode } from "../../types";
-import { machinesApi, stationsApi } from "../api";
+import { stationsApi } from "../api";
 import { nodeLabel } from "../lib/displayName";
-import { machineLANAddresses } from "../lib/machineLAN";
 import { robotHolderConfirm, robotHolderState, type RobotHolder } from "../lib/robotHolder";
 import type { Machine } from "../lib/siteNodeDisplay";
 import { ConfirmDialog } from "./ConfirmDialog";
 import "./robotHolder.css";
-
-// The robots' Machines by node name, read while the page shows robots that pass between their vendor and RLark. Only
-// an administrator may read them: another sees who holds each robot now, from its Node.
-export function useHolderMachines(enabled: boolean): Record<string, Machine> {
-  return useRobotMachines(enabled).machines;
-}
-
-export function useRobotMachines(enabled: boolean, includeLAN = false) {
-  const [machines, setMachines] = useState<Record<string, Machine>>({});
-  const [lan, setLAN] = useState<Record<string, string>>({});
-  useEffect(() => {
-    if (!enabled) return;
-    const abort = new AbortController();
-    const read = () => machinesApi.list("", abort.signal).then(
-      // A machine that reads as before stays the same object: what shows it is not drawn again.
-      (list) => {
-        if (abort.signal.aborted) return;
-        if (includeLAN) {
-          const next = machineLANAddresses(list.items);
-          setLAN((current) => {
-            const keys = Object.keys(next);
-            return keys.length === Object.keys(current).length && keys.every((key) => next[key] === current[key]) ? current : next;
-          });
-        }
-        setMachines((current) => {
-          const next = Object.fromEntries(list.items.filter((machine) => machine.node_name && machine.holder).map((machine) => {
-            const before = current[machine.node_name!];
-            return [machine.node_name!, before && JSON.stringify(before) === JSON.stringify(machine) ? before : machine];
-          }));
-          const names = Object.keys(next);
-          return names.length === Object.keys(current).length && names.every((name) => next[name] === current[name]) ? current : next;
-        });
-      },
-      () => undefined,
-    );
-    void read();
-    const timer = window.setInterval(read, 5000);
-    return () => { abort.abort(); window.clearInterval(timer); };
-  }, [enabled, includeLAN]);
-  return { machines, lan };
-}
 
 async function change(nodes: CRDNode[], holder: RobotHolder, zh: boolean): Promise<string> {
   const results = await Promise.allSettled(nodes.map((node) => stationsApi.setRobotHolder(node.metadata.name, node.metadata.namespace ?? "", holder)));
