@@ -464,3 +464,11 @@ test("the IAM page keeps its credentials form out of the portal build", async ()
   // The observation net watches both native forms.
   assert.match(portal, /const nativeSignIn = "\.admin-login-page, \.iam-login-screen";/);
 });
+
+test("the overview and admin account menus use the authenticated IAM username", async () => {
+  const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const admin = await readFile(new URL("../src/admin/AdminApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /portalState\?\.status === "authenticated"\s*\? portalState\.userName\s*:\s*standaloneUserName/);
+  assert.match(app, /portalUserName=\{/);
+  assert.match(admin, /portalUserName \?\? standaloneUserName/);
+});

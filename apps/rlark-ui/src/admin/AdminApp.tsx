@@ -219,7 +219,7 @@ export function AdminLogin({
   );
 }
 
-export function AdminApp({ portalRole }: { portalRole?: AuthRole } = {}) {
+export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole; portalUserName?: string } = {}) {
   const [lang, setLang] = usePersistentState<Lang>("rlark-language", "zh");
   const [theme, setTheme] = usePersistentState<Theme>("rlark-theme", "light");
   // Behind the portal the server session has already decided the role, and a
@@ -231,9 +231,10 @@ export function AdminApp({ portalRole }: { portalRole?: AuthRole } = {}) {
       : import.meta.env.DEV ||
         (typeof sessionStorage !== "undefined" && hasAuthSession("admin")),
   );
-  const [userName, setUserName] = useState(
+  const [standaloneUserName, setUserName] = useState(
     () => sessionStorage.getItem("rlark-admin-user-name") || "admin",
   );
+  const userName = portalUserName ?? standaloneUserName;
   const { isMockMode } = useBackendMode();
   const [collapsed, setCollapsed] = usePersistentState(
     "rlark-sidebar-collapsed",

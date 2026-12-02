@@ -75,9 +75,10 @@ export default function App({ iamState }: AppProps = {}) {
     import.meta.env.DEV ||
     (typeof sessionStorage !== "undefined" &&
       hasTerminalSession(sessionStorage));
-  const [userName, setUserName] = useState(
+  const [standaloneUserName, setUserName] = useState(
     () => sessionStorage.getItem("rlark-user-name") || "user",
   );
+  const userName = portalState?.status === "authenticated" ? portalState.userName : standaloneUserName;
   const { isMockMode } = useBackendMode();
   const c = copy[lang];
   const pageTitle = useMemo(() => c.nav[page], [c, page]);
@@ -203,6 +204,7 @@ export default function App({ iamState }: AppProps = {}) {
     return (
       <AdminApp
         portalRole={portalView?.kind === "admin" ? "admin" : undefined}
+        portalUserName={portalState?.status === "authenticated" ? portalState.userName : undefined}
       />
     );
   if (!loggedIn && !(isTerminal && terminalLoggedIn)) {

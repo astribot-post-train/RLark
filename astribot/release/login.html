@@ -249,6 +249,7 @@
     bad: zh ? "账号或密码错误" : "Invalid credentials",
     disabled: zh ? "账号已停用" : "Account disabled",
     rate: zh ? "尝试过于频繁，请稍后再试" : "Too many attempts, try again shortly",
+    sessionChanged: zh ? "浏览器未切换到刚登录的账号，请重试。" : "The browser did not switch to the account you just signed in with. Try again.",
     failed: zh ? "暂时无法登录，请稍后重试" : "Sign-in is temporarily unavailable. Try again shortly.",
     show: zh ? "显示" : "Show",
     hide: zh ? "隐藏" : "Hide",
@@ -273,11 +274,14 @@
     if (/^%2f/i.test(value)) {
       try { value = decodeURIComponent(value); } catch (e) { return "/"; }
     }
-    if (value.charAt(0) !== "/" || value.charAt(1) === "/" || value.charAt(1) === "\\") return "/";
+    if (/[\x00-\x1f\x7f]/.test(value) || value.charAt(0) !== "/" || value.charAt(1) === "/" || value.charAt(1) === "\\") return "/";
     return value;
   }
-  function landingPath(next, admin) {
-    if (admin && /^\/([?#]|$)/.test(next)) return "/admin";
+  function landingPath(next, role) {
+    if (role === "robot-operator") return "/admin/stations";
+    if (role === "viewer" && /^\/terminal(?:[\/?#]|$)/.test(next)) return "/";
+    var admin = role === "admin";
+    if (admin && /^\/(?:overview\/?)?(?:[?#]|$)/.test(next)) return "/admin";
     if (!admin && /^\/admin(?:[\/?#]|$)/.test(next)) return "/";
     return next;
   }
@@ -318,19 +322,27 @@
         return;
       }
       var o = await r.json();
-      var admin = o.role === "admin";
+      if (!o || typeof o.token !== "string" || !o.token || ["admin", "operator", "viewer", "robot-operator"].indexOf(o.role) === -1) {
+        fail(t.failed);
+        return;
+      }
+      var verify = await fetch("/api/iam/session", { credentials: "same-origin", cache: "no-store" });
+      var current = verify.ok && await verify.json();
+      if (!current || current.token !== o.token || current.role !== o.role) {
+        fail(t.sessionChanged);
+        return;
+      }
       try {
-        sessionStorage.setItem("rlark-auth-token", o.token);
-        sessionStorage.setItem("rlark-auth-role", admin ? "admin" : "user");
-        if (admin) {
-          sessionStorage.setItem("rlark-admin-auth", "1");
-          sessionStorage.setItem("rlark-admin-user-name", o.user && o.user.username || "");
-        } else {
-          sessionStorage.setItem("rlark-user-auth", "1");
-          sessionStorage.setItem("rlark-user-name", o.user && o.user.username || "");
-        }
+        ["rlark-auth-token", "rlark-auth-role", "rlark-admin-auth", "rlark-admin-user-name", "rlark-user-auth", "rlark-user-name"].forEach(function (key) {
+          sessionStorage.removeItem(key);
+        });
       } catch (e) {}
-      window.location.replace(landingPath(readNext(), admin));
+      try {
+        var channel = new BroadcastChannel("astribot-iam");
+        channel.postMessage("login");
+        channel.close();
+      } catch (e) {}
+      window.location.replace(landingPath(readNext(), o.role));
     } catch (e) {
       fail(t.failed);
     }

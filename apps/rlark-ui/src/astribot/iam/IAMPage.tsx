@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "
 import { Activity, Box, Bot, Check, ChevronDown, CircleUserRound, ClipboardList, Database, Eye, EyeOff, Fingerprint, HardDrive, KeyRound, LockKeyhole, Network, Search, Server, Settings, ShieldCheck, Terminal, UserRound, UserRoundPlus, UsersRound, Workflow, X } from "lucide-react";
 import { isMockMode } from "../../config";
 import { clearAuthSession, storeAuthSession } from "../../api";
-import { iamText, type IAMMessage } from "./i18n";
+import { iamRoleText, iamText, type IAMMessage } from "./i18n";
 import { initialAuditEvents, initialSessions, initialUsers, type AuditEvent, type IAMRole, type IAMSession, type IAMUser } from "./mockData";
 import { IAMApiError, iamApi, type IAMSessionView } from "./api";
 import { addressPath, iamPortalEnabled, returnToPortal, signOutOfConsole } from "./portal";
@@ -40,7 +40,6 @@ const text = (zh: boolean, key: IAMMessage) => iamText(zh, key);
 const cloneUsers = () => initialUsers.map((user) => ({ ...user }));
 const cloneSessions = () => initialSessions.map((session) => ({ ...session }));
 const cloneEvents = () => initialAuditEvents.map((event) => ({ ...event }));
-const roleLabel = (zh: boolean, role: IAMRole) => text(zh, role);
 const dateLabel = (value: string | null, zh: boolean) => value
   && !Number.isNaN(Date.parse(value))
   ? new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
@@ -702,7 +701,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
           : <div className="iam-table-wrap"><table className="iam-table iam-users-table"><thead><tr>{(["userColumn", "role", "status", "lastLogin", "created", "actions"] as const).map((key) => <th key={key} scope="col">{text(zh, key)}</th>)}</tr></thead><tbody>
               {filteredUsers.map((user) => <tr key={user.id} className="iam-clickable-row" tabIndex={0} aria-label={`${text(zh, "userDetails")}: ${user.username}`} onClick={(event) => { drawerTriggerRef.current = event.currentTarget; setActionMenuOpen(false); setSelectedUserId(user.id); }} onKeyDown={(event) => { if (event.key === "Enter") { drawerTriggerRef.current = event.currentTarget; setSelectedUserId(user.id); } }}>
                 <td data-label={text(zh, "userColumn")}><span className={`iam-user-cell ${user.role === "admin" ? "is-admin" : ""}`}><span className="iam-avatar">{initials(user.displayName || user.username)}</span><span><strong>{user.username}</strong><small>{user.displayName}</small></span></span></td>
-                <td data-label={text(zh, "role")}><span className={`iam-pill ${user.role === "admin" ? "is-admin" : ""}`}>{roleLabel(zh, user.role)}</span></td>
+                <td data-label={text(zh, "role")}><span className={`iam-pill ${user.role === "admin" ? "is-admin" : ""}`}>{iamRoleText(zh, user.role)}</span></td>
                 <td data-label={text(zh, "status")}><span className={`iam-status ${user.status}`}><i />{text(zh, user.status)}</span></td>
                 <td data-label={text(zh, "lastLogin")}>{dateLabel(user.lastLoginAt, zh)}</td>
                 <td data-label={text(zh, "created")}>{dateLabel(user.createdAt, zh)}</td>
@@ -729,7 +728,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
       ])}
       <div className="iam-toolbar">
         <label className="iam-search"><Search size={17} /><span className="iam-visually-hidden">{text(zh, "searchUsers")}</span><input value={userQuery} onChange={(event) => setUserQuery(event.target.value)} placeholder={text(zh, "searchUsers")} type="search" /></label>
-        <label className="iam-filter"><span>{text(zh, "role")}</span><select value={userRole} onChange={(event) => setUserRole(event.target.value as "" | IAMRole)}><option value="">{text(zh, "allRoles")}</option>{roleOrder.map((entry) => <option key={entry} value={entry}>{roleLabel(zh, entry)}</option>)}</select></label>
+        <label className="iam-filter"><span>{text(zh, "role")}</span><select value={userRole} onChange={(event) => setUserRole(event.target.value as "" | IAMRole)}><option value="">{text(zh, "allRoles")}</option>{roleOrder.map((entry) => <option key={entry} value={entry}>{iamRoleText(zh, entry)}</option>)}</select></label>
         <label className="iam-filter"><span>{text(zh, "status")}</span><select value={userStatus} onChange={(event) => setUserStatus(event.target.value as "" | IAMUser["status"])}><option value="">{text(zh, "allStatuses")}</option><option value="active">{text(zh, "active")}</option><option value="disabled">{text(zh, "disabled")}</option></select></label>
       </div>
       <section className="iam-panel iam-users-panel" aria-live="polite"><div className="iam-panel-heading"><div><strong>{text(zh, "users")}</strong><small>{text(zh, "rowClickHint")}</small></div><span>{filteredUsers.length} / {users.length}</span></div>{scenarioBody}<div className="iam-table-count">{filteredUsers.length} {text(zh, "count")}</div></section>
@@ -745,13 +744,13 @@ export function IAMPage({ zh }: { zh: boolean }) {
             const Icon = roleIcons[entry];
             const count = platformModules.filter((module) => permissionLevel(entry, module) !== "none").length;
             return <button type="button" key={entry} className={`iam-role-card ${role === entry ? "is-selected" : ""}`} aria-pressed={role === entry} onClick={() => setRole(entry)}>
-              <span className="iam-role-icon"><Icon size={18} /></span><span className="iam-role-copy"><strong>{roleLabel(zh, entry)}</strong><small>{text(zh, roleDescriptions[entry])}</small><em>{count} {text(zh, "permissionCount")}</em></span>
+              <span className="iam-role-icon"><Icon size={18} /></span><span className="iam-role-copy"><strong>{iamRoleText(zh, entry)}</strong><small>{text(zh, roleDescriptions[entry])}</small><em>{count} {text(zh, "permissionCount")}</em></span>
             </button>;
           })}
         </div>
         <section className="iam-panel iam-compare-panel">
-          <div className="iam-panel-heading"><div><strong>{text(zh, "roles")}</strong><small>{text(zh, "fullAccess")} · {text(zh, "readWrite")} · {text(zh, "readOnly")} · {text(zh, "noAccess")}</small></div><span className="iam-active-role"><ShieldCheck size={15} />{roleLabel(zh, role)}</span></div>
-          <div className="iam-matrix-scroll"><table className="iam-compare-table"><thead><tr><th scope="col">{text(zh, "module")}</th>{roleOrder.map((entry) => <th scope="col" key={entry} className={entry === role ? "is-selected" : ""}>{roleLabel(zh, entry)}</th>)}</tr></thead><tbody>
+          <div className="iam-panel-heading"><div><strong>{text(zh, "roles")}</strong><small>{text(zh, "fullAccess")} · {text(zh, "readWrite")} · {text(zh, "readOnly")} · {text(zh, "noAccess")}</small></div><span className="iam-active-role"><ShieldCheck size={15} />{iamRoleText(zh, role)}</span></div>
+          <div className="iam-matrix-scroll"><table className="iam-compare-table"><thead><tr><th scope="col">{text(zh, "module")}</th>{roleOrder.map((entry) => <th scope="col" key={entry} className={entry === role ? "is-selected" : ""}>{iamRoleText(zh, entry)}</th>)}</tr></thead><tbody>
             {([["workloads", workloads], ["infrastructure", infrastructure], ["platform", platform]] as const).map(([group, modules]) => <Fragment key={group}>
               <tr className="iam-group-row"><th colSpan={4}>{text(zh, group)}</th></tr>
               {modules.map((module) => { const Icon = moduleIcons[module] ?? Box; return <tr key={module}>
@@ -807,7 +806,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
     <section className="iam-profile-hero" aria-label={text(zh, "accountInfo")}>
       <div className="iam-profile-hero-main"><span className="iam-profile-hero-avatar" aria-hidden="true">{initials(currentUser.displayName || currentUser.username)}</span><div className="iam-profile-hero-copy">
         <h2>{currentUser.displayName}</h2><span className="iam-profile-username">@{currentUser.username}</span>
-        <div className="iam-profile-badges"><span className={`iam-profile-role ${currentUser.role}`}>{roleLabel(zh, currentUser.role)}</span><span className={`iam-profile-status ${currentUser.status}`}><i />{text(zh, currentUser.status)}</span></div>
+        <div className="iam-profile-badges"><span className={`iam-profile-role ${currentUser.role}`}>{iamRoleText(zh, currentUser.role)}</span><span className={`iam-profile-status ${currentUser.status}`}><i />{text(zh, currentUser.status)}</span></div>
         {currentUser.isDefaultAccount && <div className="iam-hero-password-note"><span><LockKeyhole size={15} />{text(zh, "defaultPassword")}</span><button type="button" onClick={() => { const input = passwordFormRef.current?.querySelector<HTMLInputElement>("input[autocomplete='current-password']"); input?.scrollIntoView({ block: "center" }); input?.focus({ preventScroll: true }); }}>{zh ? "立即修改" : "Change now"}</button></div>}
       </div></div>
       <dl className="iam-profile-hero-facts"><div><dt>{text(zh, "created")}</dt><dd>{dateLabel(currentUser.createdAt, zh)}</dd></div><div><dt>{text(zh, "lastLogin")}</dt><dd>{dateLabel(currentUser.lastLoginAt, zh)}</dd></div><div><dt>{text(zh, "activeSessionCount")}</dt><dd className="iam-profile-fact-number">{activeSessions(currentUser.id)}</dd></div><div><dt>{text(zh, "status")}</dt><dd><span className={`iam-profile-status ${currentUser.status}`}><i />{text(zh, currentUser.status)}</span></dd></div></dl>
@@ -870,7 +869,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
         <div className="iam-drawer-head"><div><span className="iam-eyebrow">{text(zh, drawerUser ? "accountInfo" : "eventDetails")}</span><h2 id="iam-drawer-title">{drawerUser ? text(zh, "userDetails") : text(zh, "eventDetails")}</h2></div><button className="iam-icon-button" type="button" aria-label={text(zh, "close")} onClick={close}><X size={18} /></button></div>
         {drawerUser && <>
           <div className="iam-drawer-person"><span className="iam-avatar is-large">{initials(drawerUser.displayName || drawerUser.username)}</span><div><strong>{drawerUser.displayName}</strong><span>@{drawerUser.username}</span></div><span className={`iam-status ${drawerUser.status}`}><i />{text(zh, drawerUser.status)}</span></div>
-          <section className="iam-drawer-section"><h3>{text(zh, "accountFacts")}</h3><dl className="iam-facts"><div><dt>{text(zh, "role")}</dt><dd><span className={`iam-pill ${drawerUser.role === "admin" ? "is-admin" : ""}`}>{roleLabel(zh, drawerUser.role)}</span></dd></div><div><dt>{text(zh, "status")}</dt><dd>{text(zh, drawerUser.status)}</dd></div><div><dt>{text(zh, "created")}</dt><dd>{dateLabel(drawerUser.createdAt, zh)}</dd></div><div><dt>{text(zh, "lastLogin")}</dt><dd>{dateLabel(drawerUser.lastLoginAt, zh)}</dd></div></dl></section>
+          <section className="iam-drawer-section"><h3>{text(zh, "accountFacts")}</h3><dl className="iam-facts"><div><dt>{text(zh, "role")}</dt><dd><span className={`iam-pill ${drawerUser.role === "admin" ? "is-admin" : ""}`}>{iamRoleText(zh, drawerUser.role)}</span></dd></div><div><dt>{text(zh, "status")}</dt><dd>{text(zh, drawerUser.status)}</dd></div><div><dt>{text(zh, "created")}</dt><dd>{dateLabel(drawerUser.createdAt, zh)}</dd></div><div><dt>{text(zh, "lastLogin")}</dt><dd>{dateLabel(drawerUser.lastLoginAt, zh)}</dd></div></dl></section>
           <section className="iam-drawer-section"><div className="iam-session-heading"><h3>{text(zh, "sessionList")}</h3><span>{activeSessions(drawerUser.id)} {text(zh, "activeSession")}</span></div><div className="iam-session-list">{sessions.filter((session) => session.userId === drawerUser.id).length === 0 ? <p>{text(zh, "noSessions")}</p> : sessions.filter((session) => session.userId === drawerUser.id).map((session) => <div className="iam-session-row" key={session.id}><span className={`iam-session-dot ${session.revokedAt ? "is-revoked" : ""}`} /><span><strong>{session.userAgent || (zh ? "控制台会话" : "Console session")}</strong><small>{dateLabel(session.lastSeenAt ?? session.createdAt, zh)} · {session.ip ?? "—"}</small></span><em>{text(zh, session.revokedAt ? "revokedSession" : "activeSession")}</em></div>)}</div></section>
           <div className="iam-drawer-actions">{drawerUser.id === currentUserId ? <span className="iam-self-pill">{text(zh, "you")}</span> : <>
             <button type="button" onClick={(event) => openDialog("edit", drawerUser, event.currentTarget)}>{text(zh, "edit")}</button>
@@ -905,7 +904,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
         {isForm && <form className="iam-form" onSubmit={saveUser}>
           <label className="iam-field"><span>{text(zh, "username")}</span><input autoComplete="username" value={form.username} readOnly={editing} onChange={(event) => setForm((previous) => ({ ...previous, username: event.target.value }))} /></label>
           <label className="iam-field"><span>{text(zh, "displayName")}</span><input value={form.displayName} onChange={(event) => setForm((previous) => ({ ...previous, displayName: event.target.value }))} /></label>
-          <label className="iam-field"><span>{text(zh, "role")}</span><select value={form.role} onChange={(event) => setForm((previous) => ({ ...previous, role: event.target.value as IAMRole }))}>{roleOrder.map((entry) => <option key={entry} value={entry}>{roleLabel(zh, entry)}</option>)}</select></label>
+          <label className="iam-field"><span>{text(zh, "role")}</span><select value={form.role} onChange={(event) => setForm((previous) => ({ ...previous, role: event.target.value as IAMRole }))}>{roleOrder.map((entry) => <option key={entry} value={entry}>{iamRoleText(zh, entry)}</option>)}</select></label>
           {!editing && <label className="iam-field"><span>{text(zh, "initialPassword")}</span><input type="password" autoComplete="new-password" value={form.password} onChange={(event) => setForm((previous) => ({ ...previous, password: event.target.value }))} /></label>}
           {modalError && <p className="iam-error" role="alert">{modalError}</p>}<div className="iam-modal-actions"><button className="iam-primary" type="submit" disabled={apiLoading}>{text(zh, editing ? "save" : "createUser")}</button><button type="button" onClick={closeDialog}>{text(zh, "cancel")}</button></div>
         </form>}
@@ -927,7 +926,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
       {(isAdmin ? (["users", "roles", "audit", "profile"] as Tab[]) : (["profile"] as Tab[])).map((entry) => <button key={entry} type="button" role="tab" aria-selected={tab === entry} className={tab === entry ? "is-active" : ""} onClick={() => { setTab(entry); setActionMenuOpen(false); }}>{text(zh, entry)}</button>)}
       <span className="iam-tabs-spacer" />
       <span className="iam-console-cobrand"><i aria-hidden="true" />{zh ? "Astribot 定制版" : "Astribot edition"}</span>
-      <span className="iam-current-user">{currentUser.username} · {roleLabel(zh, currentUser.role)}</span>
+      <span className="iam-current-user">{currentUser.username} · {iamRoleText(zh, currentUser.role)}</span>
       <button type="button" className="iam-signout" onClick={signOut}>{text(zh, "signOut")}</button>
     </div>
     {apiLoading && <div className="iam-visually-hidden" role="status">{text(zh, "loading")}</div>}
