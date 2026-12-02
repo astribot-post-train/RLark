@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 
 STEPS = ("driver", "power", "reboot", "call")
+FAULT_PERSIST_SECONDS = 15.0  # hardware/self-check faults must stay this long (ignores <1 s blips like 12260000)
 MIN_VERIFY_SECONDS = 45.0  # a camera driver restart blanks the cameras for about 25 s
 VERIFY_SECONDS = 150.0  # covers the self-check's minute after the cameras are back
 REBOOT_VERIFY_SECONDS = 480.0  # the Orin and the x86 boot, the cameras' first 90 s, the first powered self-check
@@ -80,9 +81,11 @@ class Repair:
     host's file of the pipelines that ended; ``refusal()``: why the robot may not be touched now, or ""."""
 
     def __init__(self, power, restart_cameras, event, refusal, record=None, log=None, wall=time.time,
-                 sleep=time.sleep):
+                 sleep=time.sleep, persist_seconds=FAULT_PERSIST_SECONDS):
         self.power, self.restart_cameras, self.event, self.refusal = power, restart_cameras, event, refusal
         self.record, self.log, self.wall, self.sleep = record, log, wall, sleep
+        self.persist_seconds = persist_seconds
+        self.fault_since = None
         self.now = dict(phase="idle", cause="", steps=[], waiting="", started_at=None, history=[])
         self.last = None  # the step that last repaired the robot and when: (index, at)
         if record is not None and record.exists():
@@ -126,7 +129,18 @@ class Repair:
     def tick(self, labels, annotations):
         """One look; the steps themselves run on a thread of their own. Answers whether the report changed."""
         before = json.dumps(self.now)
-        phase, cause = self.now["phase"], self.fault(labels)
+        raw_cause = self.fault(labels)
+        if not raw_cause:
+            self.fault_since = None
+            cause = ""
+        elif labels.get("rlark.io/camera-state") == "stuck" or self.persist_seconds <= 0:
+            cause = raw_cause
+        else:
+            now = self.wall()
+            if self.fault_since is None:
+                self.fault_since = now
+            cause = raw_cause if now - self.fault_since >= self.persist_seconds else ""
+        phase = self.now["phase"]
         if phase in ("idle", "repaired") and cause:
             first = self.last[0] + 1 if self.last and self.wall() - self.last[1] < REPEAT_SECONDS else 0
             self.begin(cause, min(first, len(STEPS) - 1), labels, annotations)

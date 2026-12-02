@@ -9,8 +9,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// RobotCallAnnotation marks a robot as being called (locate beacon): "true" a red lamp and a voice every 10 s,
-// "silent" the red lamp alone.
+// RobotCallAnnotation marks a robot's call and mute state: "true" a red lamp and a voice every 10 s,
+// "silent" the red lamp alone, "muted" not manually called with global call voice muted (so repair calls stay silent).
 const RobotCallAnnotation = "rlark.io/robot-call"
 
 func (r ControlRoutes) setCall(c *gin.Context) {
@@ -32,6 +32,8 @@ func (r ControlRoutes) setCall(c *gin.Context) {
 		want = "silent"
 	} else if *request.Active {
 		want = "true"
+	} else if request.Silent {
+		want = "muted"
 	}
 	for attempt := 0; ; attempt++ {
 		existing, err := r.GetNode(ctx, namespace, name)

@@ -937,11 +937,13 @@ def handler(power, pose):
                 return self.reply(404, dict(detail="no such path"))
             labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
             mark = annotations.get(STATION_MARK)
+            call_val = annotations.get(CALL)
+            calling = call_val in ("true", "silent") or bool(power.repair and power.repair.calling())
             self.reply(200, dict(power.state(), restart=power.restart, desired=power.desired, waiting=power.waiting,
                                  station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
-                                 # A site's call is "true" (lamp and voice) or "silent" (the lamp alone); a repair's speaks.
-                                 calling=annotations.get(CALL) in ("true", "silent") or bool(power.repair and power.repair.calling()),
-                                 call_voice=annotations.get(CALL) == "true" or bool(power.repair and power.repair.calling()),
+                                 # "true" speaks; "silent" or "muted" keeps both manual and repair calls to the red lamp alone.
+                                 calling=calling,
+                                 call_voice=calling and call_val not in ("silent", "muted"),
                                  call_reason=power.repair.now["cause"] if power.repair and power.repair.calling() else ""))
 
         def do_POST(self):

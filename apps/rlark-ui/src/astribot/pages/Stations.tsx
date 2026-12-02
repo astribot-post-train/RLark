@@ -426,14 +426,31 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     .map((robot) => [robot.key, robot])).values()].filter((robot) => isRobotNode(robot.labels) && !retired.has(robot.key));
   const selectedKeys = new Set(chosenItems.map(keyOf));
   const chosenEntries = entries.filter((entry) => selectedKeys.has(entry.key));
-  // The mute key: the chosen robots called with a voice go to the red lamp alone; with none, the silenced ones speak again.
-  const callOf = (item: StationItem) => nodesByKey[keyOf(item)]?.metadata?.annotations?.["rlark.io/robot-call"] ?? "";
-  const voiced = chosenItems.filter((item) => callOf(item) === "true"), silenced = chosenItems.filter((item) => callOf(item) === "silent");
+  // Global call mute toggle: applies to every held robot without selection. Click once to light up (red lamp only,
+  // no voice for both manual and repair calls); click again to unlight and allow voice again.
+  const [muteOverride, setMuteOverride] = useState<boolean>();
+  const callOfKey = (key: string) => nodesByKey[key]?.metadata?.annotations?.["rlark.io/robot-call"] ?? "";
+  const serverMuted = heldRobots.length > 0 && heldRobots.some((robot) => {
+    const c = callOfKey(robot.key);
+    return c === "muted" || c === "silent";
+  });
+  useEffect(() => {
+    if (muteOverride !== undefined && serverMuted === muteOverride) setMuteOverride(undefined);
+  }, [muteOverride, serverMuted]);
+  const callsMuted = muteOverride ?? serverMuted;
   const muteCalls = async () => {
-    const [targets, silent] = voiced.length ? [voiced, true] : [silenced, false];
+    if (!heldRobots.length) return;
+    const nextMuted = !callsMuted;
     setMuting(true);
+    setMuteOverride(nextMuted);
     try {
-      await Promise.allSettled(targets.map((item) => stationsApi.setRobotCall(item.metadata.name, item.metadata.namespace, true, silent)));
+      await Promise.allSettled(heldRobots.map((robot) => {
+        const cur = callOfKey(robot.key);
+        const active = cur === "true" || cur === "silent";
+        return stationsApi.setRobotCall(robot.node, robot.namespace, active, nextMuted);
+      }));
+    } catch {
+      setMuteOverride(undefined);
     } finally {
       setMuting(false);
     }
@@ -1107,11 +1124,10 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
             <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} />
-            <button type="button" className="secondary-button" disabled={muting || !(voiced.length || silenced.length)}
-              title={zh ? "选中的呼叫中的机器人只亮红灯、不播报；再按恢复播报" : "Chosen robots being called: red lamp only, no voice; press again for the voice"}
+            <button type="button" className={callsMuted ? "primary-button" : "secondary-button"} aria-pressed={callsMuted} disabled={muting || !heldRobots.length}
+              title={zh ? "点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复播报（无需选中）" : "When lit, all robot calls show the red lamp without voice; press again to restore voice (no selection needed)"}
               onClick={() => void muteCalls()}>
-              {voiced.length ? (zh ? `呼叫静音（${voiced.length} 台）` : `Mute calls (${voiced.length})`)
-                : silenced.length ? (zh ? `恢复呼叫播报（${silenced.length} 台）` : `Unmute calls (${silenced.length})`) : (zh ? "呼叫静音" : "Mute calls")}
+              {callsMuted ? (zh ? "呼叫已静音" : "Calls muted") : (zh ? "呼叫静音" : "Mute calls")}
             </button>
           </>}
         </div>
