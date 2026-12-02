@@ -9,12 +9,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// RobotCallAnnotation marks a robot as being called (locate beacon: red lamp + periodic voice).
+// RobotCallAnnotation marks a robot as being called (locate beacon): "true" a red lamp and a voice every 10 s,
+// "silent" the red lamp alone.
 const RobotCallAnnotation = "rlark.io/robot-call"
 
 func (r ControlRoutes) setCall(c *gin.Context) {
 	var request struct {
 		Active *bool `json:"active"`
+		Silent bool  `json:"silent"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Active == nil {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "active must be true or false")
@@ -26,7 +28,9 @@ func (r ControlRoutes) setCall(c *gin.Context) {
 	}
 	actor := r.Actor(c)
 	want := ""
-	if *request.Active {
+	if *request.Active && request.Silent {
+		want = "silent"
+	} else if *request.Active {
 		want = "true"
 	}
 	for attempt := 0; ; attempt++ {
@@ -44,8 +48,8 @@ func (r ControlRoutes) setCall(c *gin.Context) {
 			return
 		}
 		var value any
-		if *request.Active {
-			value = "true"
+		if want != "" {
+			value = want
 		}
 		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 			"resourceVersion": existing.GetResourceVersion(),
@@ -56,7 +60,7 @@ func (r ControlRoutes) setCall(c *gin.Context) {
 			continue
 		}
 		log.FromContext(ctx).WithName("audit").Info("robot call", "actor", actor,
-			"namespace", namespace, "node", name, "active", *request.Active, "set", err == nil)
+			"namespace", namespace, "node", name, "active", *request.Active, "silent", request.Silent, "set", err == nil)
 		if err != nil {
 			r.RespondWriteError(c, err)
 			return

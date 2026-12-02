@@ -934,7 +934,9 @@ def handler(power, pose):
             mark = annotations.get(STATION_MARK)
             self.reply(200, dict(power.state(), restart=power.restart, desired=power.desired, waiting=power.waiting,
                                  station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
-                                 calling=annotations.get(CALL) == "true" or bool(power.repair and power.repair.calling()),
+                                 # A site's call is "true" (lamp and voice) or "silent" (the lamp alone); a repair's speaks.
+                                 calling=annotations.get(CALL) in ("true", "silent") or bool(power.repair and power.repair.calling()),
+                                 call_voice=annotations.get(CALL) == "true" or bool(power.repair and power.repair.calling()),
                                  call_reason=power.repair.now["cause"] if power.repair and power.repair.calling() else ""))
 
         def do_POST(self):

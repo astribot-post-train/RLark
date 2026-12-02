@@ -660,23 +660,25 @@ export const StationCard = memo(function StationCard({
   const restartPhase = restart?.request?.phase ?? restart?.outstanding?.phase ?? "submitted";
   const restartAlert = restart?.request?.phase === "failed";
 
-  const [callingOverride, setCallingOverride] = useState<boolean>();
+  // The call as the Node has it: "" none, "true" lamp and voice, "silent" the lamp alone.
+  const [callOverride, setCallOverride] = useState<string>();
   const [callPending, setCallPending] = useState(false);
-  const nodeCalling = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/robot-call"] === "true";
-  useEffect(() => { setCallingOverride(undefined); }, [nodeCalling]);
-  const calling = callingOverride ?? nodeCalling;
-  const toggleCall = async () => {
-    const next = !calling;
+  const nodeCall = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/robot-call"] ?? "";
+  useEffect(() => { setCallOverride(undefined); }, [nodeCall]);
+  const call = callOverride ?? nodeCall;
+  const calling = call === "true" || call === "silent";
+  const setCall = async (next: string) => {
     setCallPending(true);
-    setCallingOverride(next);
+    setCallOverride(next);
     try {
-      await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, next);
+      await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, next !== "", next === "silent");
     } catch {
-      setCallingOverride(undefined);
+      setCallOverride(undefined);
     } finally {
       setCallPending(false);
     }
   };
+  const toggleCall = () => setCall(calling ? "" : "true");
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || !expanded) return;

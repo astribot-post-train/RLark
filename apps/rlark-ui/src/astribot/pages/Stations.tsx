@@ -99,6 +99,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   // The Nodes by "<namespace>/<name>", for the display names of the site nodes.
   const [nodesByKey, setNodesByKey] = useState<Record<string, CRDNode>>({});
+  const [muting, setMuting] = useState(false);
   const [clusterID, setClusterID] = useState("");
   const [phase, setPhase] = useState("");
   const [search, setSearch] = useState("");
@@ -425,6 +426,18 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     .map((robot) => [robot.key, robot])).values()].filter((robot) => isRobotNode(robot.labels) && !retired.has(robot.key));
   const selectedKeys = new Set(chosenItems.map(keyOf));
   const chosenEntries = entries.filter((entry) => selectedKeys.has(entry.key));
+  // The mute key: the chosen robots called with a voice go to the red lamp alone; with none, the silenced ones speak again.
+  const callOf = (item: StationItem) => nodesByKey[keyOf(item)]?.metadata?.annotations?.["rlark.io/robot-call"] ?? "";
+  const voiced = chosenItems.filter((item) => callOf(item) === "true"), silenced = chosenItems.filter((item) => callOf(item) === "silent");
+  const muteCalls = async () => {
+    const [targets, silent] = voiced.length ? [voiced, true] : [silenced, false];
+    setMuting(true);
+    try {
+      await Promise.allSettled(targets.map((item) => stationsApi.setRobotCall(item.metadata.name, item.metadata.namespace, true, silent)));
+    } finally {
+      setMuting(false);
+    }
+  };
   const recordAdmissions = clusterID ? admissions.filter((entry) => entry.cluster_id === clusterID) : admissions;
 
   const focusExpander = (item: StationItem) => window.requestAnimationFrame(() => document.getElementById(`station-expand-${item.metadata.namespace}-${item.metadata.name}`)?.focus());
@@ -1094,6 +1107,12 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
             <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} />
+            <button type="button" className="secondary-button" disabled={muting || !(voiced.length || silenced.length)}
+              title={zh ? "选中的呼叫中的机器人只亮红灯、不播报；再按恢复播报" : "Chosen robots being called: red lamp only, no voice; press again for the voice"}
+              onClick={() => void muteCalls()}>
+              {voiced.length ? (zh ? `呼叫静音（${voiced.length} 台）` : `Mute calls (${voiced.length})`)
+                : silenced.length ? (zh ? `恢复呼叫播报（${silenced.length} 台）` : `Unmute calls (${silenced.length})`) : (zh ? "呼叫静音" : "Mute calls")}
+            </button>
           </>}
         </div>
         {view === "table" && groups.size > 0 && <div className="stations-table-clusters" role="group" aria-label={zh ? "折叠集群" : "Collapse clusters"}>
