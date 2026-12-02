@@ -140,5 +140,6 @@ func secureMemberRESTConfig(kubeconfig []byte) (*rest.Config, error) {
 		return nil, errors.New("file-path TLS credentials are unsupported; embed data in the management Secret")
 	}
 	config.Timeout = 10 * time.Second
+	config.QPS, config.Burst = 200, 400
 	return config, nil
 }
