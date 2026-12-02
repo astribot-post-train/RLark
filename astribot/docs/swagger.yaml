@@ -1569,8 +1569,8 @@ paths:
       tags: [Node]
       summary: Toggle a robot's locate call (red lamp + periodic voice announcement; administrator or operator)
       description: >-
-        Sets or clears annotation rlark.io/robot-call ("true") on the robot Node; whether the call has a voice is
-        rlark.io/robot-call-mute. The cluster agent propagates it
+        Sets or clears annotation rlark.io/robot-call ("true") on the robot Node, and records desired, actor and time
+        in rlark.io/robot-call-set; whether the call has a voice is rlark.io/robot-call-mute. The cluster agent propagates it
         to the member Node where the robot's power service and lamp bridge drive the red lamp and periodic voice call.
       parameters:
         - $ref: '#/components/parameters/namespace'
@@ -1599,7 +1599,8 @@ paths:
       tags: [Node]
       summary: Mute or unmute the voice of a robot's calls, manual and repair (administrator or operator)
       description: >-
-        Sets or clears label rlark.io/robot-call-mute ("true") on the robot Node. The cluster agent propagates it to
+        Sets or clears label rlark.io/robot-call-mute ("true") on the robot Node, and records desired, actor and time
+        in rlark.io/robot-call-mute-set. The cluster agent propagates it to
         the member Node, where a call lights the red lamp without the voice while it is set.
       parameters:
         - $ref: '#/components/parameters/namespace'
