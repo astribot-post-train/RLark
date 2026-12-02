@@ -3,6 +3,7 @@ package stations
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -18,7 +19,8 @@ const RobotCallMuteLabel = "rlark.io/robot-call-mute"
 
 // RobotPoseLabel is the desired pose on a robot Node: "home" means continuously reconcile the robot to HOME when
 // idle and ready; unset means any pose is allowed. Synced downward by cluster-agent as rlark.io/robot-*.
-const RobotPoseLabel = "rlark.io/robot-pose"
+// RobotPoseSetAnnotation says beside it who set it last, and when.
+const RobotPoseLabel, RobotPoseSetAnnotation = "rlark.io/robot-pose", "rlark.io/robot-pose-set"
 
 func (r ControlRoutes) setCall(c *gin.Context) {
 	var request struct {
@@ -173,13 +175,20 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 			c.JSON(http.StatusOK, existing)
 			return
 		}
+		// A home desire moves the robot later, whenever it is idle: only one RLark drives may carry it.
+		if status, reason := undriven(existing); want != "" && reason != "" {
+			r.RespondError(c, status, InvalidRequest, reason)
+			return
+		}
 		var labelVal any
 		if want != "" {
 			labelVal = want
 		}
+		record, _ := json.Marshal(map[string]string{"desired": want, "by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
 		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 			"resourceVersion": existing.GetResourceVersion(),
 			"labels":          map[string]any{RobotPoseLabel: labelVal},
+			"annotations":     map[string]string{RobotPoseSetAnnotation: string(record)},
 		}})
 		result, err := r.PatchNode(ctx, namespace, name, patch)
 		if apierrors.IsConflict(err) && attempt == 0 {

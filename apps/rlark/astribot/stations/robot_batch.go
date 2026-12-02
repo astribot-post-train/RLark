@@ -85,13 +85,21 @@ func (r ControlRoutes) drivenRobot(ctx context.Context, robot robotRef, allows f
 	if reason != "" {
 		return nil, status, reason
 	}
-	if _, found := node.Labels[RobotPowerStateLabel]; !found {
-		return nil, http.StatusConflict, "no_power_service"
-	}
-	if node.Labels[RobotHolderLabel] == RobotHeldVendor {
-		return nil, http.StatusConflict, "held_by_vendor"
+	if status, reason := undriven(node); reason != "" {
+		return nil, status, reason
 	}
 	return node, http.StatusOK, ""
+}
+
+// undriven says why RLark may not move a robot: it has no power service, or its vendor holds it.
+func undriven(node *rlarkv1alpha1.Node) (int, string) {
+	if _, found := node.Labels[RobotPowerStateLabel]; !found {
+		return http.StatusConflict, "no_power_service"
+	}
+	if node.Labels[RobotHolderLabel] == RobotHeldVendor {
+		return http.StatusConflict, "held_by_vendor"
+	}
+	return http.StatusOK, ""
 }
 
 func kubeFailure(err error) (int, string) {

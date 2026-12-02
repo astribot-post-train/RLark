@@ -1629,9 +1629,10 @@ paths:
       tags: [Node]
       summary: Keep a robot at its home pose while it is idle and ready, or stop keeping it (administrator or operator)
       description: >-
-        Sets (desired "home") or clears (desired "") label rlark.io/robot-pose on the robot Node. The cluster agent
-        propagates it to the member Node, where the robot's power service brings the robot to HOME whenever it is
-        idle and ready.
+        Sets (desired "home") or clears (desired "") label rlark.io/robot-pose on the robot Node, and records desired,
+        actor and time in rlark.io/robot-pose-set. The cluster agent propagates the label to the member Node, where
+        the robot's power service brings the robot to HOME whenever it is idle and ready. Setting it is refused for
+        a robot without a power service or held by its vendor.
       parameters:
         - $ref: '#/components/parameters/namespace'
         - $ref: '#/components/parameters/name'
@@ -1654,6 +1655,7 @@ paths:
         '400': {description: Invalid body or the node is not a robot}
         '403': {description: Operator access is required}
         '404': {description: Node not found}
+        '409': {description: The robot has no power service or is held by its vendor}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart:
     post:
       tags: [Node]
