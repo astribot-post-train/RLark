@@ -183,7 +183,7 @@ UNMOVED_SECONDS = 6.0  # a robot that has not moved by then was at home already
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 ANNOTATION, STATE, WANTED = "rlark.io/power", "rlark.io/power-state", "rlark.io/robot-power"
 IN_FORCE, CLAIM = "rlark.io/power-desired", "rlark.io/robot-claim"
-STATION, STATION_MARK = "rlark.io/station", "rlark.io/station-mark-set"
+STATION, STATION_MARK, CALL = "rlark.io/station", "rlark.io/station-mark-set", "rlark.io/robot-call"
 RESTART, RESTARTED = "rlark.io/robot-restart", "rlark.io/power.restart"
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
 RESTART_HISTORY = 32  # the restarts started on this host, by (id, holder), that are never run again
@@ -925,7 +925,8 @@ def handler(power, pose):
             labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
             mark = annotations.get(STATION_MARK)
             self.reply(200, dict(power.state(), restart=power.restart, desired=power.desired, waiting=power.waiting,
-                                 station=labels.get(STATION), station_mark=json.loads(mark) if mark else None))
+                                 station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
+                                 calling=annotations.get(CALL) == "true"))
 
         def do_POST(self):
             if self.path not in ("/power", "/pose"):

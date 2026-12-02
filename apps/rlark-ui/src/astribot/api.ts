@@ -233,6 +233,10 @@ export const stationsApi = {
   setRobotHolder(node: string, namespace: string, holder: RobotHolder) {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-holder`, { namespace }), { method: "PUT", body: { holder } });
   },
+  // Toggle a robot's locate call (red lamp + periodic voice announcement).
+  setRobotCall(node: string, namespace: string, active: boolean) {
+    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call`, { namespace }), { method: "PUT", body: { active } });
+  },
   // A whole-machine restart is a one-shot Node label, not a command: the robot's node tuner runs it once per value,
   // under its node-profile, occupancy and emergency-stop guards, and reports the outcome in
   // rlark.io/restart-request-state. Only this label is written; the claim holder's rlark.io/robot-restart annotation is

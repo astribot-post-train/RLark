@@ -84,41 +84,35 @@
   min-width: 0;
 }
 
-/* The grid picks its tracks from the page width; the page reads the resolved count so a row's detail can sit under
-   that row. Robot cards are wider than the compact inventory. */
+/* The grid picks its tracks from the page width; 4 cards per row on standard desktop viewports. */
 .stations-page .stations-card-grid {
-  --station-track: clamp(340px, calc((100vw - 400px) / 4), 460px);
+  --station-track: clamp(260px, calc((100vw - 340px) / 4), 400px);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, var(--station-track)));
+  grid-template-columns: repeat(auto-fill, minmax(260px, var(--station-track)));
   justify-content: start;
   align-items: stretch;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .stations-page .stations-card-grid.is-stock-grid {
-  --station-track: clamp(300px, calc((100vw - 400px) / 4), 360px);
-  grid-template-columns: repeat(auto-fill, minmax(300px, var(--station-track)));
+  --station-track: clamp(240px, calc((100vw - 340px) / 4), 340px);
+  grid-template-columns: repeat(auto-fill, minmax(240px, var(--station-track)));
 }
 
-@media (max-width: 1640px) {
-  .stations-page .stations-card-grid.is-robot-grid { --station-track: clamp(340px, calc((100vw - 400px) / 3), 460px); }
-  .stations-page .stations-card-grid.is-stock-grid { --station-track: clamp(300px, calc((100vw - 400px) / 3), 360px); }
+@media (max-width: 1200px) {
+  .stations-page .stations-card-grid.is-robot-grid { --station-track: clamp(260px, calc((100vw - 260px) / 3), 400px); }
+  .stations-page .stations-card-grid.is-stock-grid { --station-track: clamp(240px, calc((100vw - 260px) / 3), 340px); }
 }
 
-@media (max-width: 1300px) {
-  .stations-page .stations-card-grid.is-robot-grid { --station-track: clamp(340px, calc((100vw - 400px) / 2), 460px); }
-  .stations-page .stations-card-grid.is-stock-grid { --station-track: clamp(300px, calc((100vw - 400px) / 2), 360px); }
+@media (max-width: 920px) {
+  .stations-page .stations-card-grid.is-robot-grid { --station-track: clamp(260px, calc((100vw - 160px) / 2), 400px); }
+  .stations-page .stations-card-grid.is-stock-grid { --station-track: clamp(240px, calc((100vw - 160px) / 2), 340px); }
 }
 
-@media (max-width: 1050px) and (min-width: 761px) {
-  .stations-page .stations-card-grid.is-robot-grid { --station-track: min(460px, calc(100vw - 120px)); }
-  .stations-page .stations-card-grid.is-stock-grid { --station-track: min(360px, calc(100vw - 120px)); }
-}
-
-@media (max-width: 760px) {
-  .stations-page .stations-card-grid.is-robot-grid { --station-track: min(460px, calc(100vw - 104px)); grid-template-columns: repeat(auto-fill, minmax(280px, var(--station-track))); }
-  .stations-page .stations-card-grid.is-stock-grid { --station-track: min(360px, calc(100vw - 104px)); grid-template-columns: repeat(auto-fill, minmax(260px, var(--station-track))); }
+@media (max-width: 680px) {
+  .stations-page .stations-card-grid.is-robot-grid { --station-track: min(460px, calc(100vw - 104px)); grid-template-columns: repeat(auto-fill, minmax(240px, var(--station-track))); }
+  .stations-page .stations-card-grid.is-stock-grid { --station-track: min(360px, calc(100vw - 104px)); grid-template-columns: repeat(auto-fill, minmax(220px, var(--station-track))); }
   .stations-page .stations-group-head,
   .stations-page .stations-groups .stations-cluster-head { flex-direction: column; }
   .stations-page .stations-group,
@@ -1884,3 +1878,9 @@
 /* A tile's picture is dark while there is none yet, as it is under one, and a robot that is away keeps its place. */
 .stations-page .station-tile .station-camera-frame { background: #101418; }
 .stations-page .station-tile-placeholder { color: rgb(255 255 255 / .62); font-size: 14px; font-weight: 600; }
+
+.stations-page .station-tile-action.is-call.is-active {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #fff;
+}

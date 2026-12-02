@@ -115,7 +115,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [cardPage, setCardPage] = useState(1);
   const [cardPageSize, setCardPageSize] = useState(24);
   const [cardLive, setCardLive] = useState(true);
-  const [liveStreams, setLiveStreams] = usePersistentState<LiveStreamChoice>("rlark.stations.liveStreams", 3);
+  const [storedLiveStreams, setLiveStreams] = usePersistentState<LiveStreamChoice>("rlark.stations.liveStreams", 4);
+  const liveStreams: LiveStreamChoice = (LIVE_STREAM_CHOICES as readonly (number | "all")[]).includes(storedLiveStreams) ? storedLiveStreams : 4;
   const [fps, setFps] = usePersistentState<CameraFps>("rlark.stations.cameraFps", DEFAULT_CAMERA_FPS);
   const [wallKeys, setWallKeys] = useState<Set<string>>(new Set());
   const [showAdmissions, setShowAdmissions] = useState(false);
@@ -367,8 +368,16 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const models = [...new Set([...metaByKey.values()].map((meta) => meta.model).filter(Boolean))].sort();
   const zones = [...new Set([...metaByKey.values()].map((meta) => meta.zone).filter(Boolean))].sort();
   const groupOf = (item: FleetStation) => item.clusterID ?? item.metadata.namespace;
+  const robotClusterIDs = useMemo(() => new Set(fleet.filter(isRobotPlace).map(groupOf)), [fleet]);
+  const orderedClusters = useMemo(
+    () => [...clusters].sort((a, b) => Number(robotClusterIDs.has(b.id)) - Number(robotClusterIDs.has(a.id)) || a.name.localeCompare(b.name)),
+    [clusters, robotClusterIDs],
+  );
   const groups = new Map<string, FleetGroup>();
-  for (const item of sort === "name" ? [...visible].sort((a, b) => groupOf(a).localeCompare(groupOf(b))) : visible) {
+  const groupedItems = sort === "name"
+    ? [...visible].sort((a, b) => Number(robotClusterIDs.has(groupOf(b))) - Number(robotClusterIDs.has(groupOf(a))) || groupOf(a).localeCompare(groupOf(b)))
+    : [...visible].sort((a, b) => Number(robotClusterIDs.has(groupOf(b))) - Number(robotClusterIDs.has(groupOf(a))));
+  for (const item of groupedItems) {
     const id = groupOf(item);
     const group = groups.get(id) ?? { id, name: item.clusterName ?? item.metadata.namespace, items: [], online: 0, alerts: 0 };
     group.items.push(item);
@@ -376,7 +385,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     if (metaByKey.get(keyOf(item))!.alertSeverity) group.alerts++;
     groups.set(id, group);
   }
-  const unfolded = visible.filter((item) => !collapsed.has(groupOf(item)));
+  const unfolded = groupedItems.filter((item) => !collapsed.has(groupOf(item)));
   const cardPages = Math.max(1, Math.ceil(unfolded.length / cardPageSize));
   const currentCardPage = Math.min(cardPage, cardPages);
   const cardKeys = new Set(unfolded.slice((currentCardPage - 1) * cardPageSize, currentCardPage * cardPageSize).map(keyOf));
@@ -970,7 +979,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
         <div className="stations-view-options">
           {view === "cards" && <>
             <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
-              {[12, 24, 48].map((size) => <option key={size}>{size}</option>)}
+              {[12, 24, 48, 96].map((size) => <option key={size}>{size}</option>)}
             </select></label>
             <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
               <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流" : "Live"}</button>
@@ -1013,7 +1022,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           <ListFilter size={16} />
           <select aria-label={zh ? "成员集群" : "Member cluster"} value={clusterID} onChange={(event) => setClusterID(event.target.value)}>
             <option value="">{zh ? "所有集群" : "All clusters"}</option>
-            {clusters.map((cluster) => <option key={cluster.id} value={cluster.id}>{cluster.name} ({cluster.agentNamespace})</option>)}
+            {orderedClusters.map((cluster) => <option key={cluster.id} value={cluster.id}>{cluster.name} ({cluster.agentNamespace})</option>)}
           </select>
         </label>
         <button type="button" className="secondary-button station-operation-history" onClick={() => setShowNodeOperations((value) => !value)} disabled={!clusterID} aria-expanded={showNodeOperations}>

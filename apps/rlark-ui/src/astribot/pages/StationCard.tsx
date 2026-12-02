@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Camera, ChevronDown } from "lucide-react";
 import { request } from "../../api";
-import type { StationItem } from "../api";
+import { stationsApi, type StationItem } from "../api";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { RobotPoseButton, RobotPoseStatus, RobotStopButton } from "../components/RobotControls";
@@ -659,6 +659,24 @@ export const StationCard = memo(function StationCard({
   const restartPhase = restart?.request?.phase ?? restart?.outstanding?.phase ?? "submitted";
   const restartAlert = restart?.request?.phase === "failed";
 
+  const [callingOverride, setCallingOverride] = useState<boolean>();
+  const [callPending, setCallPending] = useState(false);
+  const nodeCalling = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/robot-call"] === "true";
+  useEffect(() => { setCallingOverride(undefined); }, [nodeCalling]);
+  const calling = callingOverride ?? nodeCalling;
+  const toggleCall = async () => {
+    const next = !calling;
+    setCallPending(true);
+    setCallingOverride(next);
+    try {
+      await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, next);
+    } catch {
+      setCallingOverride(undefined);
+    } finally {
+      setCallPending(false);
+    }
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || !expanded) return;
     event.preventDefault();
@@ -750,6 +768,9 @@ export const StationCard = memo(function StationCard({
         <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
           <RobotPoseButton robots={[poseRobot]} zh={zh} />
           <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />
+          <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
+            title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
+            onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
         </div>
         {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
           <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}

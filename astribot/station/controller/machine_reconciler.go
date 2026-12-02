@@ -584,7 +584,7 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 			name = admissions.Items[i].Name
 		}
 	}
-	number, given := 1, admit.Number != nil
+	number, given, fromBody := 1, admit.Number != nil, false
 	if given {
 		number = int(*admit.Number)
 	} else if name == "" && class.Spec.Naming.BodySerial != nil {
@@ -593,7 +593,7 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 			return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 		}
 		number, _ = strconv.Atoi(status.BodySerial[len(status.BodySerial)-3:])
-		given = true
+		fromBody = true
 	}
 	if given {
 		asked := fmt.Sprintf(class.Spec.Naming.NodeName, number)
@@ -608,9 +608,18 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 			return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 		}
 	}
-	for ; name == ""; number++ {
-		candidate := fmt.Sprintf(class.Spec.Naming.NodeName, number)
+	for dup := 1; name == ""; {
+		candidate, suffix := fmt.Sprintf(class.Spec.Naming.NodeName, number), ""
+		if fromBody && dup > 1 {
+			suffix = fmt.Sprintf("-%d", dup)
+			candidate += suffix
+		}
 		if slices.ContainsFunc(admissions.Items, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == candidate }) {
+			if fromBody {
+				dup++
+			} else {
+				number++
+			}
 			continue
 		}
 		labels, own := map[string]string{}, []string{}
@@ -628,7 +637,7 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 			}
 		}
 		for key, value := range class.Spec.Naming.Labels {
-			labels[key] = fmt.Sprintf(value, number)
+			labels[key] = fmt.Sprintf(value, number) + suffix
 			own = append(own, key)
 		}
 		slices.Sort(own)
@@ -645,6 +654,11 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 				Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: effectiveModel(class), Body: admit.Labels["rlark.io/robot-body"]}},
 		}
 		if err := r.Client.Create(ctx, admission); apierrors.IsAlreadyExists(err) && !given {
+			if fromBody {
+				dup++
+			} else {
+				number++
+			}
 			continue
 		} else if err != nil {
 			return reconcile.Result{}, fmt.Errorf("admit Machine %s as %s: %w", machine.Name, candidate, err)

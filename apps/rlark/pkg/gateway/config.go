@@ -56,8 +56,8 @@ func DefaultConfig() Config {
 		DisableNativeLogin:          false,
 		KubeClientConfig:            configs.DefaultKubernetesClientConfig(),
 		SyncResources:               []string{"jobs", "tasks", "workflows", "nodes"},
-		CameraMaxLiveStreams:        64,
-		CameraMaxLiveStreamsPerUser: 12,
+		CameraMaxLiveStreams:        256,
+		CameraMaxLiveStreamsPerUser: 96,
 	}
 }
 

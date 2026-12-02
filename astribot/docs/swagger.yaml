@@ -1564,6 +1564,35 @@ paths:
         '400': {description: Invalid mark or reason, or the node is not a robot}
         '403': {description: Operator access is required}
         '404': {description: Node not found}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-call:
+    put:
+      tags: [Node]
+      summary: Toggle a robot's locate call (red lamp + periodic voice announcement; administrator or operator)
+      description: >-
+        Sets or clears annotation rlark.io/robot-call ("true") on the robot Node. The cluster agent propagates it
+        to the member Node where the robot's power service and lamp bridge drive the red lamp and periodic voice call.
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active: {type: boolean}
+      responses:
+        '200':
+          description: The updated node
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Node'
+        '400': {description: Invalid body or the node is not a robot}
+        '403': {description: Operator access is required}
+        '404': {description: Node not found}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart:
     post:
       tags: [Node]

@@ -116,9 +116,13 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		}
 		change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
 		displayName, _, _ := unstructured.NestedString(node.Object, "spec", "displayName")
-		number, numbered := namedNumber(&class, admission.Name)
+		number, dup, numbered := namedNumber(&class, admission.Name)
 		if numbered && class.Spec.Naming.DisplayName != "" && displayName == "" {
-			change["spec"] = map[string]any{"displayName": fmt.Sprintf(class.Spec.Naming.DisplayName, number)}
+			shown := fmt.Sprintf(class.Spec.Naming.DisplayName, number)
+			if dup > 1 {
+				shown = fmt.Sprintf("%s/%d", shown, dup)
+			}
+			change["spec"] = map[string]any{"displayName": shown}
 		} else if len(labels) == 0 && node.GetAnnotations()[nodeClassLabelsAnnotation] == declared {
 			continue
 		}
@@ -131,16 +135,24 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	return reconcile.Result{RequeueAfter: 5 * time.Minute}, nil
 }
 
-// namedNumber is the number a node's name carries by its class's naming.
-func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, bool) {
+// namedNumber is the number and duplicate index (1 for plain, 2+ for -2/-3) a node's name carries.
+func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, int, bool) {
 	if class.Spec.Naming == nil {
-		return 0, false
+		return 0, 0, false
 	}
 	// fmt.Sscanf reads no more digits than the verb's width: "%02d" of s1u-336-x86 is 33.
 	prefix, rest, _ := strings.Cut(class.Spec.Naming.NodeName, "%")
 	_, suffix, _ := strings.Cut(rest, "d")
-	number, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix))
-	return number, err == nil && fmt.Sprintf(class.Spec.Naming.NodeName, number) == name
+	base, dup := name, 1
+	if i := strings.LastIndex(name, "-"); i > len(prefix) {
+		if parsed, err := strconv.Atoi(name[i+1:]); err == nil && parsed > 1 {
+			if n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name[:i], prefix), suffix)); err == nil && fmt.Sprintf(class.Spec.Naming.NodeName, n) == name[:i] {
+				return n, parsed, true
+			}
+		}
+	}
+	number, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(base, prefix), suffix))
+	return number, dup, err == nil && fmt.Sprintf(class.Spec.Naming.NodeName, number) == base
 }
 
 // giveStations gives every robot of the class that has none a Station of its
@@ -162,8 +174,12 @@ func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1
 			continue
 		}
 		station := ""
-		if number, ok := namedNumber(class, admission.Name); ok {
-			if candidate := fmt.Sprintf("%03d", number); !taken[admission.Namespace+"/"+candidate] {
+		if number, dup, ok := namedNumber(class, admission.Name); ok {
+			candidate := fmt.Sprintf("%03d", number)
+			if dup > 1 {
+				candidate = fmt.Sprintf("%03d-%d", number, dup)
+			}
+			if !taken[admission.Namespace+"/"+candidate] {
 				station = candidate
 			}
 		}

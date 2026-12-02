@@ -284,8 +284,8 @@ func TestAMachineIsNumberedByItsBodysSerial(t *testing.T) {
 		serial, node, problem string
 	}{
 		{first, "XCSU21TGA002000014", "s1u-14-x86", ""},
-		// Another robot whose parameters were copied from the first is not given a name of its own choosing.
-		{copied, "XCSU21TGA002000014", "", stationv1alpha1.MachineNumberTaken},
+		// Another robot whose body SN shares the last three digits gets a -2 suffix (displayed as /2).
+		{copied, "XCSU21TGA002000014", "s1u-14-x86-2", ""},
 		{unread, "", "", stationv1alpha1.MachineBodySerialUnreadable},
 	} {
 		inspections.seen[want.machine.Status.Entry.Address] = MachineInspection{Serial: fmt.Sprintf("17949250306%02d", i), BodySerial: want.serial, NodeHostKey: "SHA256:node"}
