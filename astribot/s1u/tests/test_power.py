@@ -1133,6 +1133,10 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
     assert restart(dict(run, id="21c")) and service.restart["phase"] == "done", service.restart
     sent.clear()
     (tmp_path / "in-use" / "s1u-device").unlink()
+    # A step of the repair pipeline drives the robot: nothing is sent beside it.
+    service.repairing = "power"
+    assert restart(dict(run, id="21d")) and service.restart["error"] == "repair power under way" and not sent
+    service.repairing = ""
     # The holder's power restart: driver off, 5 s for the arms, motors off, 10 s, then up to ready.
     assert restart(dict(run, id="22"))
     assert service.restart["phase"] == "done" and service.restart["error"] == "", service.restart

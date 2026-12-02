@@ -113,7 +113,7 @@ vendor's codes or the driver's process changes, and every LOOK_SECONDS for what 
   names its Run ("... Run <holder> ...", the holder not followed or preceded by a word character, "." or "-"), the
   device layer has no session that may move the robot (its mark DEVICE_MARK: a session drives the robot until it is
   released, whoever asked; the holder's own observation, OBSERVATION, moves nothing and stays, the arms lowered under
-  it) and no maintenance holds the robot; otherwise it fails with the reason. Nothing else lowers or raises the robot meanwhile
+  it), no maintenance holds the robot and no step of the repair pipeline runs; otherwise it fails with the reason. Nothing else lowers or raises the robot meanwhile
   (the convergence waits, a press is refused "restarting"). Its progress is the annotation rlark.io/power.restart,
   {id, level, holder, phase: lowering | raising | done | failed, error, at}, and "restart" in rlark.io/power.
 - not up before the tuner's first word since the host booted (no lease file yet): a robot whose node profile needs
@@ -510,7 +510,8 @@ class Power:
         state = self.state()
         refused = restart_refusal(restart["holder"], lease) or (
             "the vendor's system monitor does not answer" if not state["monitor"] else
-            "emergency stop" if state["emergency_stop"] else "")
+            "emergency stop" if state["emergency_stop"] else
+            "repair %s under way" % self.repairing if self.repairing else "")
         if refused:
             return phase("failed", refused)
         try:
