@@ -9,6 +9,10 @@ import { askHome, askStop, usePoseViews } from "./useRobotPose";
 import { useRobotPower, type RobotPower } from "./useRobotPower";
 import "./robotControls.css";
 
+export const homeCaution = (zh: boolean) => zh
+  ? "按下后不用按住，关掉页面也会走完；软件不看人和物。现场清场，手放在急停上。"
+  : "No need to hold it: the movement goes on even if this page is closed, and the software sees no people or objects. Clear the area and keep a hand on the emergency stop.";
+
 // 初始姿势 in one press: one robot moves at once; for several the dialog lists which move and which cannot and why, and
 // exactly the listed ones are asked.
 export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh: boolean }) {
@@ -17,9 +21,7 @@ export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh:
   const able = robots.filter((_, index) => !reasons[index]);
   const refused = robots.flatMap((robot, index) => reasons[index] ? [zh ? `${robot.node}（${reasons[index]}）` : `${robot.node} (${reasons[index]})`] : []);
   const several = robots.length > 1;
-  const caution = zh
-    ? "按下后不用按住，关掉页面也会走完；软件不看人和物。现场清场，手放在急停上。"
-    : "No need to hold it: the movement goes on even if this page is closed, and the software sees no people or objects. Clear the area and keep a hand on the emergency stop.";
+  const caution = homeCaution(zh);
   const press = async () => {
     const label = zh ? `回位：${able.length} 台` : `Home: ${able.length} robots`;
     const list = (title: string, names: string[]) => names.length ? `${title}${names.join(zh ? "、" : ", ")}\n` : "";

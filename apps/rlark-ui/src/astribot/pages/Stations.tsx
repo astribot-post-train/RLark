@@ -13,7 +13,7 @@ import { useAutoRefresh, usePersistentState } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { confirmInPage, useConfirmHost } from "../components/ConfirmDialog";
-import { RobotControls, RobotStopButton } from "../components/RobotControls";
+import { homeCaution, RobotControls, RobotStopButton } from "../components/RobotControls";
 import { NodeName } from "../components/NodeName";
 import { useNodeRestart } from "../components/useNodeRestart";
 import { useNodeEvents } from "../components/useNodeEvents";
@@ -438,38 +438,40 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   }, [muteOverride, serverMuted]);
   const callsMuted = muteOverride ?? serverMuted;
   const muteCalls = async () => {
-    if (!heldRobots.length) return;
     const nextMuted = !callsMuted;
     setMuting(true);
     setMuteOverride(nextMuted);
-    try {
-      await Promise.allSettled(heldRobots.map((robot) => stationsApi.setRobotCallMute(robot.node, robot.namespace, nextMuted)));
-      void load();
-    } catch {
+    const results = await Promise.allSettled(heldRobots.map((robot) => stationsApi.setRobotCallMute(robot.node, robot.namespace, nextMuted)));
+    const failed = results.flatMap((result, index) => result.status === "rejected" ? [`${heldRobots[index].node}: ${(result.reason as Error).message}`] : []);
+    setMuting(false);
+    // load() clears the page error first, so the refusals are shown after it starts.
+    void load();
+    if (failed.length) {
       setMuteOverride(undefined);
-    } finally {
-      setMuting(false);
+      setError(failed.join(zh ? "；" : "; "));
     }
   };
-  // Declarative desired pose (rlark.io/robot-pose=home): applies to chosen robots, or all held robots if none chosen.
-  const poseTargets = chosenEntries.length > 0 ? chosenEntries : heldRobots;
-  const serverPoseHome = poseTargets.length > 0 && poseTargets.every((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-pose"] === "home");
+  // Declarative desired pose (rlark.io/robot-pose=home) for the chosen robots: they keep homing by themselves whenever
+  // idle, so turning it on asks first, as a one-shot home of several robots does.
+  const serverPoseHome = chosenEntries.length > 0 && chosenEntries.every((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-pose"] === "home");
   useEffect(() => {
     if (poseDesiredOverride !== undefined && serverPoseHome === poseDesiredOverride) setPoseDesiredOverride(undefined);
   }, [poseDesiredOverride, serverPoseHome]);
   const poseDesiredHome = poseDesiredOverride ?? serverPoseHome;
   const toggleDesiredPose = async () => {
-    if (!poseTargets.length) return;
     const nextHome = !poseDesiredHome;
+    const label = zh ? `期望回位：${chosenEntries.length} 台` : `Want home: ${chosenEntries.length} robots`;
+    if (nextHome && !await confirmInPage(`${label}\n\n${chosenEntries.map((robot) => robot.node).join(zh ? "、" : ", ")}\n${zh ? "它们空闲时会自己回位，直到取消。" : "They home by themselves whenever idle until this is turned off."}${homeCaution(zh)}`, label, zh, true)) return;
     setPoseDesiredPending(true);
     setPoseDesiredOverride(nextHome);
-    try {
-      await Promise.allSettled(poseTargets.map((robot) => stationsApi.setRobotPose(robot.node, robot.namespace, nextHome ? "home" : "")));
-      void load();
-    } catch {
+    const results = await Promise.allSettled(chosenEntries.map((robot) => stationsApi.setRobotPose(robot.node, robot.namespace, nextHome ? "home" : "")));
+    const failed = results.flatMap((result, index) => result.status === "rejected" ? [`${chosenEntries[index].node}: ${(result.reason as Error).message}`] : []);
+    setPoseDesiredPending(false);
+    // load() clears the page error first, so the refusals are shown after it starts.
+    void load();
+    if (failed.length) {
       setPoseDesiredOverride(undefined);
-    } finally {
-      setPoseDesiredPending(false);
+      setError(failed.join(zh ? "；" : "; "));
     }
   };
   const recordAdmissions = clusterID ? admissions.filter((entry) => entry.cluster_id === clusterID) : admissions;
@@ -1141,7 +1143,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
             <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} />
-            <button type="button" className={poseDesiredHome ? "primary-button" : "secondary-button"} aria-pressed={poseDesiredHome} disabled={poseDesiredPending || !poseTargets.length}
+            <button type="button" className={poseDesiredHome ? "primary-button" : "secondary-button"} aria-pressed={poseDesiredHome} disabled={poseDesiredPending || !chosenEntries.length}
               title={zh ? "期望状态：点亮后 RLark 持续检测并在空闲时自动让机器人回到回位姿态；再点一次取消（任意姿势均可）" : "Desired pose: when lit, RLark continuously reconciles idle robots to HOME; press again to allow any pose"}
               onClick={() => void toggleDesiredPose()}>
               {poseDesiredHome ? (zh ? "期望回位中" : "Desired: Home") : (zh ? "期望回位" : "Want home")}
