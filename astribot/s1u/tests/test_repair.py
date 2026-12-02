@@ -151,3 +151,31 @@ def test_a_step_under_way_when_the_service_restarted_is_judged(tmp_path):
     pipeline.save()
     again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json", wall=clock)
     assert again.now["phase"] == "verifying" and again.now["steps"][0]["ended_at"] == clock.now
+
+
+def test_cameras_still_recovering_when_the_time_is_up_are_no_repair(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    pipeline.tick(STUCK, CAMERAS)
+    finish(pipeline)
+    clock.now += repair.VERIFY_SECONDS
+    recovering = {"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}
+    pipeline.tick(recovering, {})
+    finish(pipeline)
+    assert [step["step"] for step in pipeline.now["steps"]] == ["driver", "power"]
+    assert pipeline.now["steps"][0]["verdict"] == "fault remains: cameras still without frames"
+    assert pipeline.last is None  # nothing repaired it: a later fault starts from the first step
+
+
+def test_a_call_ended_at_rlark_is_quiet_and_the_fault_stays_marked(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.desired = "off"
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.calling()
+    pipeline.acknowledge()
+    assert pipeline.now["phase"] == "acknowledged" and not pipeline.calling() and events[-1][0] == "RepairCallAcknowledged"
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.now["phase"] == "acknowledged"  # no new pipeline while the same fault stays
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "repaired"
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.calling()  # a fault after it calls again

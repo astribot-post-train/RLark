@@ -15,7 +15,9 @@ when the fault comes back within REPEAT_SECONDS):
                restarted
     reboot     the driver and motors down, then the vendor's 重启 (the Orin, then this x86): the USB of every camera
                is powered anew
-    call       the robot calls for someone (GET /power "calling", the red lamp and the voice) until the fault is gone
+    call       the robot calls for someone (GET /power "calling", the red lamp and the voice) until the fault is gone or a
+               person ends the call at RLark (its call button pressed on and off): then it is quiet, the fault still
+               marked (acknowledged) until it is gone
 After each step the fault is looked at again once the cameras had MIN_VERIFY_SECONDS to come back and the self-check
 has run since the step, at the latest after VERIFY_SECONDS (REBOOT_VERIFY_SECONDS for a reboot): gone, the robot is
 repaired; still there, the next step.
@@ -26,7 +28,7 @@ wanted ready (powered off at RLark) gets no driver, power or reboot step: it cal
 
 What happened is the Node's annotation rlark.io/repair ({phase, cause, steps: [{step, at, ended_at, result, evidence}],
 waiting, history: the last pipelines in brief}) and label rlark.io/repair-state (idle | acting | verifying | waiting |
-repaired | called), an Event for each step, and every pipeline that ended, in full, a line of S1U_REPAIR_LOG on the
+repaired | called | acknowledged), an Event for each step, and every pipeline that ended, in full, a line of S1U_REPAIR_LOG on the
 host (the last HISTORY_LINES), kept through reboots.
 """
 import json
@@ -133,6 +135,9 @@ class Repair:
         elif phase == "verifying":
             step = self.now["steps"][-1]
             if self.settled(labels, annotations, step):
+                # Cameras still on their own ladder when the time is up have not come back: no repair.
+                if not cause and labels.get("rlark.io/camera-state") == "recovering":
+                    cause = "cameras still without frames"
                 if cause:
                     step["verdict"] = "fault remains: %s" % cause
                     self.event("RepairStepFailed", "%s did not repair it: %s; %s" % (
@@ -141,7 +146,7 @@ class Repair:
                     self.next(labels, annotations)
                 else:
                     self.end("repaired", labels, annotations)
-        elif phase == "called" and not cause:
+        elif phase in ("called", "acknowledged") and not cause:
             self.end("repaired", labels, annotations)
         if json.dumps(self.now) != before:
             self.save()
@@ -239,6 +244,15 @@ class Repair:
 
     def calling(self):
         return self.now["phase"] == "called"
+
+    def acknowledge(self):
+        """A person ended the call at RLark (the call button pressed off): quiet from now on, the fault still marked
+        (acknowledged) until it is gone; a fault after it calls again."""
+        if self.now["phase"] != "called":
+            return
+        self.now["phase"] = "acknowledged"
+        self.event("RepairCallAcknowledged", "the call was ended at RLark; the fault stays marked: %s" % self.now["cause"], "Normal")
+        self.save()
 
     def report(self):
         return {key: value for key, value in self.now.items() if key != "next"}

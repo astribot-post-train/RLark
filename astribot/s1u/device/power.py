@@ -181,6 +181,10 @@ TAKEN_BACK_SECONDS = 0.6  # the vendor takes a pose_stop back 0.5 s after it; a 
 # is only looked at for being at rest.
 HOME = [0.159, -0.022, -1.42, 1.66, -0.345, 0.115, 0.125, -0.159, -0.022, 1.42, 1.66, 0.345, 0.115, -0.125, 0.0, 0.0]
 HOME_RADIANS, MOVED_RADIANS, STILL_RADIANS = 0.05, 0.02, 0.01
+# The head comes to rest further from HOME than the arms (12-02: its pitch 0.06 to 0.09 rad off on robots at home whose
+# arms were within 0.004 rad): it is held to this, the arms to HOME_RADIANS.
+HEAD_RADIANS = 0.15
+TOLERANCE = [HOME_RADIANS] * 14 + [HEAD_RADIANS] * 2
 UNMOVED_SECONDS = 6.0  # a robot that has not moved by then was at home already
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 ANNOTATION, STATE, WANTED = "rlark.io/power", "rlark.io/power-state", "rlark.io/robot-power"
@@ -645,7 +649,8 @@ def tell_vendor(address, message, timeout):
 
 class Feed:
     """What the vendor's control process publishes at 20 Hz, read on a thread of its own until it is closed: its
-    ``source`` (None: not heard) and the ``frames`` (at, every joint, the arms' and the head's distance from HOME) of
+    ``source`` (None: not heard) and the ``frames`` (at, every joint, the arms' and the head's distance from HOME, each
+    joint's in its TOLERANCE: under 1 is at home) of
     the last second without a gap, none while it does not read the joints."""
 
     def __init__(self, address):
@@ -667,7 +672,7 @@ class Feed:
                         self.frames = []
                     else:
                         kept = [frame for frame, after in zip(self.frames, self.frames[1:] + [(at,)]) if after[0] > at - 1.0]
-                        self.frames = kept + [(at, joints, max(abs(a - b) for a, b in zip(reached, HOME)))]
+                        self.frames = kept + [(at, joints, max(abs(a - b) / t for a, b, t in zip(reached, HOME, TOLERANCE)))]
                     self.source = said["control_source"]["source"] if "control_source" in said else None
             except (OSError, ValueError):  # not there, silent for 0.5 s, or it ended
                 self.source, self.frames = None, []
@@ -878,7 +883,7 @@ class Pose:
             _, joints, away = frames[-1]
             moved = moved or max(abs(a - b) for a, b in zip(joints, first[-1][1])) > MOVED_RADIANS
             lasted = time.monotonic() - began
-            if (moved or lasted >= UNMOVED_SECONDS) and away < HOME_RADIANS and still:
+            if (moved or lasted >= UNMOVED_SECONDS) and away < 1 and still:
                 return "arrived", ""
             if lasted >= MOVE_SECONDS:
                 return "failed", "not_arrived"
@@ -1090,6 +1095,7 @@ def follow(power):
     as last watched (the last one seen while the API server is away), one step towards it, and what the robot is, why
     it is not converging and the restart's progress reported when they change (tell)."""
     seen, report, reported = power.node, [None], threading.Event()
+    was_called = False
     vital(watch, seen, power.changed)
     vital(tell, power, report, reported)
     while True:
@@ -1102,6 +1108,11 @@ def follow(power):
         except Exception as error:  # the vendor's service is gone or failed: said, and tried again
             power.waiting, pause = "vendor service failed: %s" % error, SERVICE_SECONDS
         if power.repair and "labels" in seen:
+            # The call button pressed off at RLark ends the pipeline's call too.
+            called = seen["annotations"].get(CALL) in ("true", "silent")
+            if was_called and not called:
+                power.repair.acknowledge()
+            was_called = called
             power.repair.tick(seen["labels"], seen["annotations"])
         errors, summary = power.state()["errors"], power.summary()
         now = (summary, power.desired, json.dumps(dict(

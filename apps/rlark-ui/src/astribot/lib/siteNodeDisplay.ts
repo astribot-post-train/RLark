@@ -541,7 +541,7 @@ export const controlledRobot = (node: CRDNode): ControlledRobot => ({
 // tried in turn while a fault stays (driver, power, reboot, call), each with what the robot showed at it.
 export interface RobotRepairStep { step: string; at: number; ended_at: number | null; result: string; evidence: string; verdict?: string }
 export interface RobotRepair {
-  phase: "idle" | "waiting" | "acting" | "verifying" | "repaired" | "called";
+  phase: "idle" | "waiting" | "acting" | "verifying" | "repaired" | "called" | "acknowledged";
   cause: string;
   steps: RobotRepairStep[];
   waiting: string;
@@ -570,6 +570,7 @@ export function robotRepairTag(repair: RobotRepair | null, zh: boolean): { text:
   const done = repair.steps.map((item) => `${robotRepairStepLabel(item.step, zh)}：${item.verdict || item.result || "…"}`).join("；");
   const title = [`${zh ? "故障" : "Fault"}：${repair.cause}`, done, repair.waiting && `${zh ? "等待" : "Waiting"}：${repair.waiting}`].filter(Boolean).join("\n");
   if (repair.phase === "called") return { text: zh ? "自动修复失败，已呼叫" : "Repair failed, calling", tone: "alert", title };
+  if (repair.phase === "acknowledged") return { text: zh ? "故障，待现场处理" : "Fault, awaiting the site", tone: "alert", title };
   if (repair.phase === "waiting") return { text: zh ? "待修复" : "Repair waits", tone: "warning", title };
   return { text: `${zh ? (repair.phase === "acting" ? "修复中" : "验证中") : (repair.phase === "acting" ? "Repairing" : "Verifying")}：${robotRepairStepLabel(step, zh)}`, tone: "warning", title };
 }

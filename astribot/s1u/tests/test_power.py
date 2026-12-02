@@ -394,6 +394,9 @@ def test_a_torso_that_is_still_to_move_is_not_home_and_what_does_not_arrive_is_f
     time.sleep(1.15)
     assert pose.moving
     assert ended(pose) == ("arrived", "") and vendor.parts == AT_HOME
+    # The head comes to rest a little off HOME (its pitch 0.09 rad at home, 12-02): still arrived; an arm as far off is not.
+    assert max(abs(a - b) / t for a, b, t in zip(power.HOME[:15] + [0.09], power.HOME, power.TOLERANCE)) < 1
+    assert max(abs(a - b) / t for a, b, t in zip([power.HOME[0] + 0.09] + power.HOME[1:], power.HOME, power.TOLERANCE)) > 1
     vendor.parts, vendor.step = AWAY, 0.0
     press(pose)
     assert ended(pose) == ("failed", "not_arrived") and "pose_stop" in vendor.sent

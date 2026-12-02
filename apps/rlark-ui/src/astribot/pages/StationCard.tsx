@@ -618,7 +618,8 @@ export const StationCard = memo(function StationCard({
   const powerDesired = robotPowerDesired(labels);
   const selfCheck = robotSelfCheckState(labels);
   const maintenance = robotMaintenanceState(labels);
-  const repairTag = robotRepairTag(robotRepair((node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/repair"]), zh);
+  const repair = robotRepair((node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/repair"]);
+  const repairTag = robotRepairTag(repair, zh);
   // The tile always carries both power actions, both driver actions, home and its stop, grouped by function. What the
   // current state cannot act on stays visible but disabled, with the reason in its tooltip and on the note line; the
   // robot's power service still has the final say over any command that is sent.
@@ -666,11 +667,15 @@ export const StationCard = memo(function StationCard({
   const nodeCall = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/robot-call"] ?? "";
   useEffect(() => { setCallOverride(undefined); }, [nodeCall]);
   const call = callOverride ?? nodeCall;
-  const calling = call === "true" || call === "silent";
+  // The robot also calls by itself once its repair pipeline gave up; ending the call at RLark (on, then off, which the
+  // power service reads as acknowledged) quiets it.
+  const repairCalling = repair?.phase === "called";
+  const calling = call === "true" || call === "silent" || (callOverride === undefined && repairCalling);
   const setCall = async (next: string) => {
     setCallPending(true);
     setCallOverride(next);
     try {
+      if (next === "" && repairCalling && nodeCall === "") await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, true, false);
       await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, next !== "", next === "silent");
     } catch {
       setCallOverride(undefined);
