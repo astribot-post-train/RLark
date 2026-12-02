@@ -2,7 +2,7 @@
 # (astribot/release). The paths are the management machine's. The clusters are the management plane's, each reached by the release's
 # credential for it there (rlark-release-member-credentials/release-<cluster>).
 name: live
-release: ../releases/ci-d6b8040-96879ca.yaml
+release: ../releases/ci-b414040-c3cba1d.yaml
 management:
   # The command's own identity in kcp (rlarkadm identity issue --station --output-dir /home/server/rl/management/runtime/identity).
   kubeconfig: /home/server/rl/management/runtime/identity/rlark-release/kubeconfig
@@ -39,8 +39,8 @@ station:
   # The host's gateway program where a cluster runs another than the release's station-wireguard. A cluster's line goes
   # when a release brings it a newer one.
   gatewayPrograms:
-    rlark-robot-s1u-01: registry.rlark.internal:5443/rlark/station-wireguard@sha256:7a55093906c456d2d6a9ab7c70d8fbb2d6762dbff73662dabc3804e455d6b126
-    rlark-dongguan-dev: registry.rlark.internal:5443/rlark/station-wireguard@sha256:ddc15b588cb5a5ca165cbad226ea785823fba2840f371e65bcfd83efb3a8f839
+    rlark-robot-s1u-01: registry.rlark.internal:5443/rlark/station-wireguard@sha256:7027bc048fd127e511ec69d8d6bb61dfe584435c2ebfd3c291706f3cce19ecad
+    rlark-dongguan-dev: registry.rlark.internal:5443/rlark/station-wireguard@sha256:2c74f87a85c103753c7927ca0d558b17ad7e55bf1c9e0fad9bf7133dfa4c9c98
 # The installer Station API serves: the release's installer-live, which a release's build makes of the release's tree
 # (astribot/release/run.sh, Dockerfile.installer) over this base, with the site registry's CA, the first trust a machine it
 # installs has. The base gives Kubernetes v1.36.6, containerd, the CNI and the image archives (install-v1.36.6-ff8958a,
