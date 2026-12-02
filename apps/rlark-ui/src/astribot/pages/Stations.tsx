@@ -113,10 +113,10 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [savedView, setSavedView] = useState<FleetViewMode | null>(savedViewMode);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [cardPage, setCardPage] = useState(1);
-  const [cardPageSize, setCardPageSize] = useState(24);
+  const [cardPageSize, setCardPageSize] = useState(48);
   const [cardLive, setCardLive] = useState(true);
-  const [storedLiveStreams, setLiveStreams] = usePersistentState<LiveStreamChoice>("rlark.stations.liveStreams", 4);
-  const liveStreams: LiveStreamChoice = (LIVE_STREAM_CHOICES as readonly (number | "all")[]).includes(storedLiveStreams) ? storedLiveStreams : 4;
+  const [storedLiveStreams, setLiveStreams] = usePersistentState<LiveStreamChoice>("rlark.stations.liveStreams", "all");
+  const liveStreams: LiveStreamChoice = (LIVE_STREAM_CHOICES as readonly (number | "all")[]).includes(storedLiveStreams) ? storedLiveStreams : "all";
   const [fps, setFps] = usePersistentState<CameraFps>("rlark.stations.cameraFps", DEFAULT_CAMERA_FPS);
   const [wallKeys, setWallKeys] = useState<Set<string>>(new Set());
   const [wallPage, setWallPage] = useState(1);
