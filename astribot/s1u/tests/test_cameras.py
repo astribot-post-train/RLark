@@ -132,28 +132,28 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     assert robot.restarts == [90.0]
     head = robot.said()["cameras"]["head"]
     assert head["step"] == 1 and head["attempts"] == 1 and head["last_action"] == "driver_restart" and head["last_result"] == "restarted"
-    assert head["next_attempt_at"] == 1795000000 + 150 and robot.said()["cameras"]["torso"]["step"] == 0
+    assert head["next_attempt_at"] == 1795000000 + 135 and robot.said()["cameras"]["torso"]["step"] == 0
     assert robot.events == [("CameraDriverRestart", "the camera driver restarted for head (no frames)", "Normal")]
-    # 60 s, then 120 s, between the three restarts; 240 s after the third the USB reset is asked for.
-    robot.run(600)
-    assert robot.restarts == [90.0, 150.0, 270.0]
+    # 45 s between the two restarts; 90 s after the second the USB reset is asked for.
+    robot.run(150)
+    assert robot.restarts == [90.0, 135.0]
     request = json.loads((tmp_path / "reset-request").read_text())
     assert request["cameras"] == ["head_rgbd"] and len(request["id"]) == 32  # the vendor's name, as the Orin knows it
     head = robot.said()["cameras"]["head"]
-    assert head["step"] == 2 and head["attempts"] == 3 and head["last_action"] == "usb_reset" and head["last_result"] == "asked"
+    assert head["step"] == 2 and head["attempts"] == 2 and head["last_action"] == "usb_reset" and head["last_result"] == "asked"
     assert robot.said()["state"] == "recovering"
     # A result of another request is not this one's.
     (tmp_path / "reset-result").write_text(json.dumps(dict(id="0" * 32, ok=True, detail="reset ok old")))
     robot.run(10)
-    assert len(robot.restarts) == 3
+    assert len(robot.restarts) == 2
     (tmp_path / "reset-result").write_text(json.dumps(dict(id=request["id"], ok=True, reset=["head_rgbd"], missing=[], detail="reset ok head_rgbd bus 002 dev 008")))
     robot.run(1)
-    assert len(robot.restarts) == 4  # the driver once more after the reset
+    assert len(robot.restarts) == 3  # the driver once more after the reset
     assert robot.events[-2:] == [
         ("CameraUsbReset", "USB reset of head: reset ok head_rgbd bus 002 dev 008", "Normal"),
         ("CameraDriverRestart", "the camera driver restarted for head (after the USB reset)", "Normal")]
     assert robot.said()["cameras"]["head"]["last_result"] == "reset ok head_rgbd bus 002 dev 008; driver restarted"
-    robot.run(59)
+    robot.run(44)
     assert robot.said()["state"] == "recovering"
     robot.run(1)
     said = robot.said()
@@ -178,7 +178,7 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     robot.busy = "station: r-1"
     events = len(robot.events)
     robot.run(7200)
-    assert len(robot.restarts) == 5 and len(robot.events) == events and robot.said()["state"] == "stuck"
+    assert len(robot.restarts) == 4 and len(robot.events) == events and robot.said()["state"] == "stuck"
     # Not in use: its driver once an hour, from an hour after it was given up; it stays stuck meanwhile.
     robot.busy = ""
     robot.run(1)
@@ -194,7 +194,7 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     robot.run(6)
     assert robot.said()["state"] == "stuck"
     robot.run(retried + 3599 - robot.now)
-    assert len(robot.restarts) == 6
+    assert len(robot.restarts) == 5
     robot.run(1)
     assert robot.restarts[-1] == retried + 3600
     events = len(robot.events)
@@ -210,7 +210,7 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     robot.sending.discard("head")
     stopped = robot.now
     robot.run(35)
-    assert len(robot.restarts) == 7
+    assert len(robot.restarts) == 6
     robot.run(1)
     assert robot.restarts[-1] == stopped + 36 and robot.said()["cameras"]["head"]["attempts"] == 1
     # The frames are back for a moment: said ok, and where it is on the ladder stays said (s1u-03 11-21: back 5 to
@@ -221,13 +221,13 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     head = robot.said()["cameras"]["head"]
     assert robot.said()["state"] == "ok" and head["step"] == 1 and head["attempts"] == 1
     assert head["last_action"] == "driver_restart"
-    # Stalled again (the Femto Bolt of 11-13 sent a burst now and then): the ladder goes on where it was, 60 s after
+    # Stalled again (the Femto Bolt of 11-13 sent a burst now and then): the ladder goes on where it was, 45 s after
     # the restart, not from its start.
     robot.sending.discard("head")
-    robot.run(restarted + 59 - robot.now)
+    robot.run(restarted + 44 - robot.now)
     assert robot.restarts[-1] == restarted
     robot.run(1)
-    assert robot.restarts[-1] == restarted + 60 and robot.said()["cameras"]["head"]["attempts"] == 2
+    assert robot.restarts[-1] == restarted + 45 and robot.said()["cameras"]["head"]["attempts"] == 2
 
 
 def test_a_camera_that_stalls_again_soon_after_its_usb_reset_is_stuck_at_once_and_the_others_keep_the_ladder(tmp_path):
@@ -236,11 +236,11 @@ def test_a_camera_that_stalls_again_soon_after_its_usb_reset_is_stuck_at_once_an
     robot = Robot(tmp_path)
     (tmp_path / "usb").write_text(json.dumps({"head_rgbd": dict(path="2-3.3.3", device=11, speed=5000, hubs=["0bda:0420", "0424:5806"])}))
     robot.sending = {"torso", "wrist_left", "wrist_right"}
-    robot.run(510)
+    robot.run(225)
     request = json.loads((tmp_path / "reset-request").read_text())
     (tmp_path / "reset-result").write_text(json.dumps(dict(id=request["id"], ok=True, reset=["head_rgbd"], missing=[], detail="reset ok head_rgbd bus 002 dev 012")))
     robot.run(1)
-    assert len(robot.restarts) == 4
+    assert len(robot.restarts) == 3
     robot.sending.add("head")  # back 1 s after the reset, for 100 s
     robot.run(100)
     robot.sending.discard("head")
@@ -248,7 +248,7 @@ def test_a_camera_that_stalls_again_soon_after_its_usb_reset_is_stuck_at_once_an
     assert robot.said()["state"] == "recovering"
     robot.run(1)
     head = robot.said()["cameras"]["head"]
-    assert robot.said()["state"] == "stuck" and head["step"] == 3 and len(robot.restarts) == 4
+    assert robot.said()["state"] == "stuck" and head["step"] == 3 and len(robot.restarts) == 3
     assert head["last_result"] == "疑似硬件：USB 复位后 100 秒又停，需要断电或现场检查接线"
     assert json.loads((tmp_path / "diagnose-request").read_text())["cameras"] == ["head_rgbd"]
     # Another camera that stalls has the whole ladder; the stuck one is no step of it.
@@ -264,7 +264,7 @@ def test_a_camera_that_stalls_again_soon_after_its_usb_reset_is_stuck_at_once_an
     # A new device number on the same port (re-enumerated: every USB reset does it) is not out of stuck.
     (tmp_path / "usb").write_text(json.dumps({"head_rgbd": dict(path="2-3.3.3", device=12, speed=5000, hubs=["0bda:0420", "0424:5806"])}))
     robot.run(1)
-    assert robot.said()["state"] == "stuck" and len(robot.restarts) == 5
+    assert robot.said()["state"] == "stuck" and len(robot.restarts) == 4
     # The orin container silent: the Event says so after 300 s.
     robot.run(300 - 38)
     assert robot.events[-1] == ("CameraStuck", "head: " + head["last_result"] + "；orin 容器没有回答", "Warning")
@@ -275,7 +275,7 @@ def test_a_camera_that_stalls_again_soon_after_its_usb_reset_is_stuck_at_once_an
     head = robot.said()["cameras"]["head"]
     assert robot.events[-2] == ("CameraBack", "head is no longer stuck: it moved to USB 2-2 (was 2-3.3.3)", "Normal")
     assert robot.events[-1] == ("CameraDriverRestart", "the camera driver restarted for head (no frames)", "Normal")
-    assert robot.said()["state"] == "recovering" and head["step"] == 1 and head["attempts"] == 1 and len(robot.restarts) == 6
+    assert robot.said()["state"] == "recovering" and head["step"] == 1 and head["attempts"] == 1 and len(robot.restarts) == 5
 
 
 def test_a_driver_restart_for_another_camera_does_not_make_a_reset_camera_suspect(tmp_path):
@@ -283,7 +283,7 @@ def test_a_driver_restart_for_another_camera_does_not_make_a_reset_camera_suspec
     reset."""
     robot = Robot(tmp_path)
     robot.sending = {"torso", "wrist_left", "wrist_right"}
-    robot.run(510)
+    robot.run(225)
     request = json.loads((tmp_path / "reset-request").read_text())
     (tmp_path / "reset-result").write_text(json.dumps(dict(id=request["id"], ok=True, reset=["head_rgbd"], missing=[], detail="reset ok head_rgbd bus 002 dev 012")))
     robot.run(1)
@@ -292,7 +292,7 @@ def test_a_driver_restart_for_another_camera_does_not_make_a_reset_camera_suspec
     # The wrist stalls; its restarts blank every camera for 25 s.
     robot.sending.discard("wrist_left")
     robot.run(36)
-    assert len(robot.restarts) == 5
+    assert len(robot.restarts) == 4
     robot.sending.discard("head")
     robot.run(25)
     robot.sending.add("head")
@@ -344,8 +344,8 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     head = robot.said()["cameras"]["head"]
     assert head["state"] == "absent" and head["step"] == 1 and head["attempts"] == 0
     assert head["last_result"] == "vendor service failed: " + robot.fails and not (tmp_path / "reset-request").exists()
-    assert [event[2] for event in robot.events] == ["Warning"] * 16  # every minute from 90 s: no backoff
-    # The monitor is up: the driver starts on the restart's True within a minute, and the cameras send.
+    assert [event[2] for event in robot.events] == ["Warning"] * 21  # every 45 s from 90 s: no backoff
+    # The monitor is up: the driver starts on the restart's True within 45 s, and the cameras send.
     robot.fails = None
     robot.run(60)
     assert len(robot.restarts) == 1
@@ -355,34 +355,34 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     # An orin container that does not answer: after 300 s the reset is asked again after the pause, no driver
     # restart for a reset that did not run, and never stuck for it.
     robot.sending = {"head"}
-    robot.run(6 + 30 + 60 + 120 + 240)
+    robot.run(6 + 30 + 45 + 90)
     torso = robot.said()["cameras"]["torso"]
-    assert torso["step"] == 2 and len(robot.restarts) == 4
+    assert torso["step"] == 2 and len(robot.restarts) == 3
     asked = json.loads((tmp_path / "reset-request").read_text())["id"]
     robot.run(300)
     torso = robot.said()["cameras"]["torso"]
-    assert torso["last_result"] == "the orin container did not answer" and torso["next_attempt_at"] == round(robot.recovery.wall()) + 480
+    assert torso["last_result"] == "the orin container did not answer" and torso["next_attempt_at"] == round(robot.recovery.wall()) + 180
     assert robot.events[-1] == ("CameraUsbReset", "USB reset of torso: the orin container did not answer", "Warning")
-    assert len(robot.restarts) == 4 and not (tmp_path / "reset-request").exists()
-    robot.run(479)
+    assert len(robot.restarts) == 3 and not (tmp_path / "reset-request").exists()
+    robot.run(179)
     assert not (tmp_path / "reset-request").exists()
     robot.run(1)
     assert json.loads((tmp_path / "reset-request").read_text())["id"] != asked and robot.said()["state"] == "recovering"
-    # It did not run on the Orin (ssh away): asked again after 900 s, and the head that works is not blanked.
+    # It did not run on the Orin (ssh away): asked again after 360 s, and the head that works is not blanked.
     request = json.loads((tmp_path / "reset-request").read_text())
     (tmp_path / "reset-result").write_text(json.dumps(dict(id=request["id"], ok=False, detail="ssh: connect timed out")))
     robot.run(1)
     torso = robot.said()["cameras"]["torso"]
-    assert torso["last_result"] == "ssh: connect timed out" and torso["step"] == 2 and len(robot.restarts) == 4
-    assert torso["next_attempt_at"] == round(robot.recovery.wall()) + 900 and robot.said()["state"] == "recovering"
+    assert torso["last_result"] == "ssh: connect timed out" and torso["step"] == 2 and len(robot.restarts) == 3
+    assert torso["next_attempt_at"] == round(robot.recovery.wall()) + 360 and robot.said()["state"] == "recovering"
     # Not on the Orin's USB at all: stuck at once, saying the reset was not done.
-    robot.run(900)
+    robot.run(360)
     request = json.loads((tmp_path / "reset-request").read_text())
     (tmp_path / "reset-result").write_text(json.dumps(dict(id=request["id"], ok=False, reset=[], missing=["torso_rgbd"],
                                                            detail="no USB device of torso_rgbd")))
     robot.run(1)
     torso = robot.said()["cameras"]["torso"]
-    assert robot.said()["state"] == "stuck" and torso["last_result"] == cameras.NO_DEVICE and len(robot.restarts) == 4
+    assert robot.said()["state"] == "stuck" and torso["last_result"] == cameras.NO_DEVICE and len(robot.restarts) == 3
     assert json.loads((tmp_path / "diagnose-request").read_text())["cameras"] == ["torso_rgbd"]
 
 
@@ -391,21 +391,21 @@ def test_the_driver_restart_after_a_usb_reset_counts_for_every_camera_down_with_
     the first's driver start."""
     robot = Robot(tmp_path)
     robot.sending = {"torso", "wrist_left", "wrist_right"}
-    robot.run(475)
+    robot.run(190)
     robot.sending.discard("torso")
     robot.run(35)
     request = json.loads((tmp_path / "reset-request").read_text())
-    assert request["cameras"] == ["head_rgbd"] and len(robot.restarts) == 3
+    assert request["cameras"] == ["head_rgbd"] and len(robot.restarts) == 2
     robot.run(5)  # the torso down for 39 s while the orin container works
     (tmp_path / "reset-result").write_text(json.dumps(dict(id=request["id"], ok=True, reset=["head_rgbd"], missing=[],
                                                            detail="reset ok head_rgbd bus 002 dev 012")))
     robot.run(1)
-    assert robot.restarts[-1] == robot.now and len(robot.restarts) == 4
+    assert robot.restarts[-1] == robot.now and len(robot.restarts) == 3
     assert robot.events[-1] == ("CameraDriverRestart", "the camera driver restarted for head, torso (after the USB reset of head)", "Normal")
     torso = robot.said()["cameras"]["torso"]
-    assert torso["step"] == 1 and torso["attempts"] == 1 and torso["next_attempt_at"] == round(robot.recovery.wall()) + 60
-    robot.run(59)
-    assert len(robot.restarts) == 4
+    assert torso["step"] == 1 and torso["attempts"] == 1 and torso["next_attempt_at"] == round(robot.recovery.wall()) + 45
+    robot.run(44)
+    assert len(robot.restarts) == 3
 
 
 def test_a_slow_camera_gets_the_driver_restart_only_and_once_an_hour(tmp_path):

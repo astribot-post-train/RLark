@@ -927,6 +927,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       hasNode={`${item.metadata.namespace}/${item.metadata.name}` in nodesByKey}
       labels={labelsOf(item)}
       powerNote={nodesByKey[`${item.metadata.namespace}/${item.metadata.name}`]?.metadata.annotations?.["rlark.io/power"]}
+      repairNote={nodesByKey[`${item.metadata.namespace}/${item.metadata.name}`]?.metadata.annotations?.["rlark.io/repair"]}
       siteDataState={siteDataState}
       refreshError={actionError?.key === key ? actionError.message : ""}
       now={now}

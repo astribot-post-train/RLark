@@ -536,3 +536,40 @@ export const controlledRobot = (node: CRDNode): ControlledRobot => ({
   labels: node.metadata.labels,
   powerNote: node.metadata.annotations?.["rlark.io/power"],
 });
+
+// The robot's repair pipeline as its power service reports it (annotation rlark.io/repair, repair.py): the steps
+// tried in turn while a fault stays (driver, power, reboot, call), each with what the robot showed at it.
+export interface RobotRepairStep { step: string; at: number; ended_at: number | null; result: string; evidence: string; verdict?: string }
+export interface RobotRepair {
+  phase: "idle" | "waiting" | "acting" | "verifying" | "repaired" | "called";
+  cause: string;
+  steps: RobotRepairStep[];
+  waiting: string;
+  started_at: number | null;
+  history: { started_at: number | null; cause: string; phase: string; steps: string[] }[];
+}
+
+export function robotRepair(annotation?: string): RobotRepair | null {
+  try {
+    return annotation ? JSON.parse(annotation) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function robotRepairStepLabel(step: string, zh: boolean): string {
+  return zh
+    ? ({ driver: "重启驱动", power: "下电再上电", reboot: "整机重启", call: "呼叫现场" } as Record<string, string>)[step] ?? step
+    : ({ driver: "Driver restart", power: "Power cycle", reboot: "Machine restart", call: "Call the site" } as Record<string, string>)[step] ?? step;
+}
+
+// The card's tag for a pipeline under way or one that ended in a call; none when idle or repaired.
+export function robotRepairTag(repair: RobotRepair | null, zh: boolean): { text: string; tone: "warning" | "alert"; title: string } | null {
+  if (!repair || repair.phase === "idle" || repair.phase === "repaired") return null;
+  const step = repair.steps[repair.steps.length - 1]?.step ?? "";
+  const done = repair.steps.map((item) => `${robotRepairStepLabel(item.step, zh)}：${item.verdict || item.result || "…"}`).join("；");
+  const title = [`${zh ? "故障" : "Fault"}：${repair.cause}`, done, repair.waiting && `${zh ? "等待" : "Waiting"}：${repair.waiting}`].filter(Boolean).join("\n");
+  if (repair.phase === "called") return { text: zh ? "自动修复失败，已呼叫" : "Repair failed, calling", tone: "alert", title };
+  if (repair.phase === "waiting") return { text: zh ? "待修复" : "Repair waits", tone: "warning", title };
+  return { text: `${zh ? (repair.phase === "acting" ? "修复中" : "验证中") : (repair.phase === "acting" ? "Repairing" : "Verifying")}：${robotRepairStepLabel(step, zh)}`, tone: "warning", title };
+}

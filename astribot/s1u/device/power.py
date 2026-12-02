@@ -139,6 +139,8 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from xmlrpc.client import ServerProxy
 
+import repair
+
 SERVICES = {"power_on": ("power_command", True), "power_off": ("power_command", False),
             "driver_on": ("driver_command", True), "driver_off": ("driver_command", False),
             "restart": ("reboot_command", True)}
@@ -310,6 +312,8 @@ class Power:
         # Why nothing converges now; the recoveries.
         self.waiting, self.recovered = "", []
         self.pose = None  # its home movement (Pose), stopped before the robot is lowered or brought up for a Run
+        # The repair pipeline (repair.py; None: none) and the step of it under way, while which nothing else acts.
+        self.repair, self.repairing = None, ""
         # The Node as last watched: {"labels", "annotations"}, empty until it was read (watch).
         self.node = {}
         self.tried, self.pause, self.retry_at, self.converged = None, 0.0, 0.0, False
@@ -387,8 +391,9 @@ class Power:
             self.pose.halt(action)  # a Run attaches: it marked the robot in use before this, so nothing starts after it
         with self.lock:
             state, lease = self.state(), maintenance()
-            if self.restarting():
-                return 409, dict(reason="restarting", state=state)
+            if self.restarting() or self.repairing:
+                return 409, dict(reason="restarting" if self.repairing == "" else "repairing: %s" % self.repairing,
+                                 state=state)
             if action in RAISES and lease and lease["kind"]:
                 return 409, dict(reason="maintenance: %s" % lease["why"], state=state)
             if action in ("bring_up", "shut_down"):
@@ -537,6 +542,9 @@ class Power:
             return
         if self.restarting():
             self.waiting = "restart %s: %s" % (self.restart["id"], self.restart["phase"])
+            return
+        if self.repairing:
+            self.waiting = "repair: %s" % self.repairing
             return
         if label != self.used:
             self.used = None  # set again at RLark since the Run: the label's state is in force
@@ -926,7 +934,8 @@ def handler(power, pose):
             mark = annotations.get(STATION_MARK)
             self.reply(200, dict(power.state(), restart=power.restart, desired=power.desired, waiting=power.waiting,
                                  station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
-                                 calling=annotations.get(CALL) == "true"))
+                                 calling=annotations.get(CALL) == "true" or bool(power.repair and power.repair.calling()),
+                                 call_reason=power.repair.now["cause"] if power.repair and power.repair.calling() else ""))
 
         def do_POST(self):
             if self.path not in ("/power", "/pose"):
@@ -979,6 +988,37 @@ def node(query, patch=None, timeout=10):
         data=None if patch is None else json.dumps(dict(metadata=patch)).encode(), method="PATCH" if patch else "GET",
         headers={"Authorization": "Bearer " + open(ACCOUNT + "/token").read(), "Content-Type": "application/merge-patch+json"})
     return urlopen(request, context=ssl.create_default_context(cafile=ACCOUNT + "/ca.crt"), timeout=timeout)
+
+
+def event(reason, message, kind):
+    """An Event on this robot's Node (the Pod's service account, as the camera service's), and the log line."""
+    name = os.environ["NODE_NAME"]
+    print("%s %s: %s" % (time.strftime("%F %T"), reason, message), flush=True)
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    body = dict(metadata=dict(generateName="s1u-power-"), type=kind, reason=reason, message="%s: %s" % (name, message[:1000]),
+                involvedObject=dict(kind="Node", name=name), source=dict(component="s1u-power"),
+                firstTimestamp=at, lastTimestamp=at, count=1)
+    request = Request("https://%s:%s/api/v1/namespaces/default/events" % (
+        os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"]), data=json.dumps(body).encode(),
+        method="POST", headers={"Authorization": "Bearer " + open(ACCOUNT + "/token").read(),
+                                "Content-Type": "application/json"})
+    try:
+        urlopen(request, context=ssl.create_default_context(cafile=ACCOUNT + "/ca.crt"), timeout=10).close()
+    except OSError as error:
+        print("the Event is not written: %s" % error, flush=True)
+
+
+def repair_refusal(power):
+    """Why the repair pipeline may not touch the robot now, or ""."""
+    state, lease, busy = power.state(), maintenance(), in_use()
+    held = CLAIM_FILE.exists() and json.loads(CLAIM_FILE.read_text())["holder"]
+    return ("the vendor's system monitor does not answer" if not state["monitor"] else
+            "emergency stop" if state["emergency_stop"] else
+            "in use (%s)" % busy if busy else
+            "held by Run %s" % held if held else
+            "the node tuner has not spoken since the boot" if lease is None else
+            "maintenance: %s" % lease["why"] if lease["kind"] else
+            "restart %s under way" % power.restart["id"] if power.restarting() else "")
 
 
 def vital(target, *args):
@@ -1059,10 +1099,13 @@ def follow(power):
             pause = LOOK_SECONDS
         except Exception as error:  # the vendor's service is gone or failed: said, and tried again
             power.waiting, pause = "vendor service failed: %s" % error, SERVICE_SECONDS
+        if power.repair and "labels" in seen:
+            power.repair.tick(seen["labels"], seen["annotations"])
         errors, summary = power.state()["errors"], power.summary()
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
-            recovered=power.recovered, errors=errors, restart=power.restart, pose=power.pose and power.pose.report)))
+            recovered=power.recovered, errors=errors, restart=power.restart, pose=power.pose and power.pose.report)),
+            power.repair and json.dumps(power.repair.report(), ensure_ascii=False))
         if now != report[0]:
             if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
@@ -1086,9 +1129,11 @@ def tell(power, report, reported):
             annotations = {ANNOTATION: now[2]}
             if power.restart:  # never written empty: a restart is not forgotten at the Node either
                 annotations[RESTARTED] = json.dumps(power.restart)
+            labels = {STATE: now[0], IN_FORCE: now[1]}
+            if now[3]:
+                annotations[repair.ANNOTATION], labels[repair.STATE] = now[3], json.loads(now[3])["phase"]
             try:
-                node("/" + os.environ["NODE_NAME"],
-                     dict(labels={STATE: now[0], IN_FORCE: now[1]}, annotations=annotations)).close()
+                node("/" + os.environ["NODE_NAME"], dict(labels=labels, annotations=annotations)).close()
                 published = now
             except OSError as error:
                 print("the Node is not written: %s" % error, flush=True)
@@ -1147,6 +1192,15 @@ def main():
     master = ServerProxy(os.environ["ROS_MASTER_URI"])
     power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]),
                   lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1)
+    def restart_cameras():
+        call(repair.CAMERA_SERVICE, False)  # a driver that does not run has nothing to stop: only the start must succeed
+        time.sleep(2.0)
+        success, message = call(repair.CAMERA_SERVICE, True)
+        if not success:
+            raise RuntimeError(message)
+
+    power.repair = repair.Repair(power, restart_cameras, event, lambda: repair_refusal(power),
+                                 record.with_name("repair.json"), record.with_name("repairs.jsonl"))
     # The socket first: with the robot's master down the state says so (monitor false), it is not missing.
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     path.parent.mkdir(parents=True, exist_ok=True)

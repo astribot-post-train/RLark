@@ -962,7 +962,9 @@
 
 .stations-page .station-tile-name { display: grid; flex: 1 1 170px; gap: 2px; min-width: 0; }
 
-.stations-page .station-tile-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+/* The camera line always has its own line under the name, one line high whether or not it has text: values that
+   change every frame never re-wrap the name or move the lines below. */
+.stations-page .station-tile-title { display: grid; gap: 2px; min-width: 0; }
 
 .stations-page .station-tile-name h3,
 .stations-page .station-tile-name h3 .node-name {
@@ -978,15 +980,15 @@
 
 .stations-page .station-tile-name small { display: flex; flex-wrap: wrap; gap: 2px 6px; color: rgb(255 255 255 / .72); font-size: 11px; }
 .stations-page .station-tile-name .station-tile-camera-metrics {
-  flex: 1 1 auto;
+  display: block;
   min-width: 0;
-  overflow-wrap: anywhere;
+  min-height: 1.4em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: rgb(255 255 255 / .9);
   font-variant-numeric: tabular-nums;
 }
-
-/* An empty metrics line (no stream yet, or a camera the body lacks) takes no room in the top line. */
-.stations-page .station-tile-name .station-tile-camera-metrics:empty { display: none; }
 .stations-page .station-tile-name small .inline-code {
   padding: 0;
   border: 0;
@@ -999,7 +1001,8 @@
    online label. */
 .stations-page .station-tile-measured-fps {
   flex: none;
-  min-width: 2.6em;
+  width: 8.5em;
+  text-align: right;
   color: rgb(255 255 255 / .82);
   font-size: 11px;
   font-weight: 600;

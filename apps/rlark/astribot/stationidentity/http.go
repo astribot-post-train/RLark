@@ -9,10 +9,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -207,6 +209,7 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	if err := validateObservation(req.Observation, clock(a.Now)); err != nil {
+		fmt.Fprintf(os.Stderr, "observation of %s/%s rejected: %v\n", req.ClusterID, e.NodeName, err)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

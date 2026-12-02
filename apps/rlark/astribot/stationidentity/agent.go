@@ -187,12 +187,13 @@ func (a *Agent) Report(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	status, _, err := a.post(ctx, "/v1/observations", body)
+	status, reply, err := a.post(ctx, "/v1/observations", body)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusAccepted {
-		return fmt.Errorf("Station API rejected observation with HTTP %d", status)
+		// The reason is the API's, said in its body: without it a rejection cannot be told from another.
+		return fmt.Errorf("Station API rejected observation with HTTP %d: %.300s", status, reply)
 	}
 	a.mu.Lock()
 	a.lastSuccessfulReport = a.now().UTC()

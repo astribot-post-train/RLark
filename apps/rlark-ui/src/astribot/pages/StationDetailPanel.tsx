@@ -14,7 +14,7 @@ import { admissionLabels, conditionView, stationDeleteReason } from "../lib/stat
 import { stationNetworkState, stationPhase, stationPhaseLabel, stationRecoveryHint, stationStatusClass, shortUID } from "../lib/stationDisplay";
 import {
   admissionStateClass, isRobotNode, robotMaintenanceLabel, robotMaintenanceState,
-  robotPowerDesired, robotPowerState, robotPowerStateClass, robotPowerStateLabel, robotSelfCheckLabel,
+  robotPowerDesired, robotPowerState, robotPowerStateClass, robotPowerStateLabel, robotRepair, robotRepairStepLabel, robotSelfCheckLabel,
   robotSelfCheckState, type NodeAdmission, type RobotPowerAction, type SiteNode,
 } from "../lib/siteNodeDisplay";
 import { CopyValue, DetailField, NetworkBadge } from "./StationFields";
@@ -29,7 +29,7 @@ export interface StationPower {
 // cameras. It is rendered by the page rather than inside the card so it spans the row and never stretches the cards
 // above it. All facts that the card already shows stay on the card; this panel adds the rest.
 export function StationDetailPanel({
-  station, cluster, siteNode, admission, hasNode, labels, powerNote, siteDataState, refreshError, now, zh,
+  station, cluster, siteNode, admission, hasNode, labels, powerNote, repairNote, siteDataState, refreshError, now, zh,
   power, deleting, admissionPending, onDismiss, onDelete, onReissue, onRevoke, onRefresh, onZoom, cameraActive = true,
 }: {
   station: StationItem;
@@ -39,6 +39,8 @@ export function StationDetailPanel({
   hasNode: boolean;
   labels?: Record<string, string>;
   powerNote?: string;
+  // The annotation rlark.io/repair: the robot's repair pipeline (repair.py).
+  repairNote?: string;
   siteDataState: "loading" | "ready" | "unavailable";
   refreshError: string;
   now: number;
@@ -69,6 +71,8 @@ export function StationDetailPanel({
   const powerDesired = robotPowerDesired(labels);
   const selfCheck = robotSelfCheckState(labels);
   const maintenance = robotMaintenanceState(labels);
+  const repair = robotRepair(repairNote);
+  const clock = (seconds: number | null | undefined) => seconds ? new Date(seconds * 1000).toLocaleTimeString(zh ? "zh-CN" : "en-GB", { hour12: false }) : "—";
   const detailsID = `station-details-${station.metadata.namespace}-${station.metadata.name}`;
   const titleID = `${detailsID}-title`;
   const deleteReasonID = `${detailsID}-delete-reason`;
@@ -148,6 +152,14 @@ export function StationDetailPanel({
         <RobotStopButton robots={[poseRobot]} zh={zh} />
         <RobotPoseStatus robot={poseRobot} zh={zh} />
       </div>
+      {repair && repair.steps.length > 0 && <div className="station-detail-diagnostics">
+        <h5>{zh ? "自动修复" : "Automatic repair"} · {repair.phase} · {repair.cause}{repair.waiting ? ` · ${zh ? "等待" : "waiting"}：${repair.waiting}` : ""}</h5>
+        <ol>{repair.steps.map((step, index) => <li key={index}>
+          <strong>{clock(step.at)} {robotRepairStepLabel(step.step, zh)} · {step.result || "…"}{step.verdict ? ` · ${step.verdict}` : ""}</strong>
+          {step.evidence && <small><code className="inline-code">{step.evidence}</code></small>}
+        </li>)}</ol>
+        {repair.history.length > 1 && <small>{zh ? "近几次：" : "Recent: "}{repair.history.map((item) => `${clock(item.started_at)} ${item.cause} → ${item.steps.map((step) => robotRepairStepLabel(step, zh)).join("→")}（${item.phase}）`).join("；")}</small>}
+      </div>}
       {powerNote && <p className="station-detail-power-note"><strong>{zh ? "电源服务：" : "Power service: "}</strong>{powerNote}</p>}
       <details className="station-detail-rules"><summary>{zh ? "电源与维护规则" : "Power and maintenance rules"}</summary><p>{zh ? "期望状态保存在节点上；该上电没电或该运行的驱动停止时会自动恢复。急停或硬件故障时不会重拉。机器人正在使用时，下电会等它空闲。" : "The desired state stays on the Node and is reconciled when power or the driver is unexpectedly lost. It is not restored during an emergency stop or hardware fault. Power-off waits until the robot is idle."}</p></details>
       <NodeCameras node={station.metadata.name} namespace={station.metadata.namespace} labels={labels} published={siteNode?.cameras} zh={zh} heading={zh ? "实时相机" : "Live cameras"} onOpen={onZoom} active={cameraActive} />

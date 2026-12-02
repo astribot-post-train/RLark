@@ -24,7 +24,7 @@ camera driver's codes and is not read. A camera that is stale or absent for 30 s
 restart, anyone's) is brought back by a ladder (Recovery), each camera on its own place of it, each step an Event on
 the Node:
     1. the vendor's camera driver restarted (/astribot_system_monitor/camera_control_command False, 2 s, True: all
-       cameras blank for about 25 s), up to 3 times, 60 s apart doubling to 900 s; one restart counts for every camera
+       cameras blank for about 25 s), up to 2 times, 45 s apart doubling to 900 s; one restart counts for every camera
        down that has restarts to go. It is also how the driver starts after a boot: the vendor's monitor starts it on
        True. A slow camera gets this step only, once an hour.
     2. its USB device reset on the Orin by the orin container, then the driver restarted once more, which counts for
@@ -32,7 +32,8 @@ the Node:
        Orbbec SDK and no driver restart brought it back). A request the frames came back before is withdrawn. A
        reset that did not run (ssh, the Orin or the orin container away) is asked again after the camera's pause,
        nothing restarted; a camera the Orin's USB lacks is stuck at once (NO_DEVICE).
-    3. stuck: 相机需要断电或 USB 复位. A camera that stalls again within 5 minutes of its USB reset is stuck at once:
+    3. stuck: 相机需要断电或 USB 复位, which the power service's repair pipeline (repair.py) takes up at once: the
+       robot's driver, its motors, the whole machine restarted in turn, then the site called. A camera that stalls again within 5 minutes of its USB reset is stuck at once:
        疑似硬件 (s1u-03 11-21: the head camera's colour stream stopped 25 s to 3 min after each reset).
 A camera's ladder starts over once it has sent for 5 minutes: one that comes back for a moment and stalls again goes
 on up it. A stuck camera leaves the ladder until it has sent for 5 minutes again or moved to another USB port
@@ -97,7 +98,7 @@ GRACE_SECONDS = 90.0
 SETTLE_SECONDS = 30.0  # cameras down for less are left alone: a driver restart blanks them for about 25 s
 HEALTHY_SECONDS = 300.0  # a camera's ladder starts over once it has sent this long, and a stuck one leaves stuck
 STUCK_RETRY_SECONDS = 3600.0  # stuck cameras' driver restarted this often while nothing marks the robot in use
-RESTART_SECONDS, RESTARTS = (60.0, 900.0), 3
+RESTART_SECONDS, RESTARTS = (45.0, 900.0), 2
 CALL_SECONDS = 30.0  # the vendor's monitor answers a call within this, or the call failed
 ANSWER_SECONDS = 300.0  # the orin container's answer is waited for this long
 STUCK = "相机需要断电或 USB 复位"
