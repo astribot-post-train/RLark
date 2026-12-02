@@ -665,7 +665,9 @@ export const StationCard = memo(function StationCard({
   const [callOverride, setCallOverride] = useState<string>();
   const [callPending, setCallPending] = useState(false);
   const nodeCall = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/robot-call"] ?? "";
-  useEffect(() => { setCallOverride(undefined); }, [nodeCall]);
+  // Ending a repair call writes "true" and then removes it, so the annotation may look unchanged; the repair phase
+  // moving on also ends the override, or a later repair call would never show.
+  useEffect(() => { setCallOverride(undefined); }, [nodeCall, repair?.phase]);
   const call = callOverride ?? nodeCall;
   // The robot also calls by itself once its repair pipeline gave up; ending the call at RLark (on, then off, which the
   // power service reads as acknowledged) quiets it.
