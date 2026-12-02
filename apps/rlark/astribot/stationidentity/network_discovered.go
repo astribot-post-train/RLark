@@ -2,6 +2,7 @@ package stationidentity
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log"
 	"net"
@@ -257,12 +258,32 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 			unclassifiedCount++
 		}
 	}
-	// A machine behind a router that joined is known by the key its entry device was given, wherever its lease puts it.
-	byOwnKey := map[string]string{}
+	// A machine with a host key of its own (an unclassified SSH host or a joined
+	// robot whose entry key was rotated) is known by its SSH host key fingerprint
+	// across subnets and lease changes. A routed machine showing a shared class
+	// factory key is matched at its current address until station-controller reads
+	// its serial and x86 host key.
+	byHostKey := map[string]string{}
+	byRoutedAddress := map[string]string{}
+	addressOfName := map[string]string{}
 	for i := range existingMachines.Items {
 		candidate := &existingMachines.Items[i]
-		if _, own := knownMachineKeys[text(candidate, "status", "entry", "hostKeyFingerprint")]; own && text(candidate, "status", "entry", "mac") == "" {
-			byOwnKey[text(candidate, "status", "entry", "hostKeyFingerprint")] = candidate.GetName()
+		if text(candidate, "spec", "site") != site || text(candidate, "spec", "source") != "Discovery" {
+			continue
+		}
+		addr := text(candidate, "status", "entry", "address")
+		addressOfName[candidate.GetName()] = addr
+		if text(candidate, "status", "entry", "mac") == "" {
+			if fp := text(candidate, "status", "entry", "hostKeyFingerprint"); fp != "" && classOf[fp] == "" {
+				if existing := byHostKey[fp]; existing == "" || text(candidate, "status", "nodeName") != "" {
+					byHostKey[fp] = candidate.GetName()
+				}
+			}
+			if addr != "" {
+				if existing := byRoutedAddress[addr]; existing == "" || text(candidate, "status", "nodeName") != "" {
+					byRoutedAddress[addr] = candidate.GetName()
+				}
+			}
 		}
 	}
 	for _, host := range hosts {
@@ -274,12 +295,23 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 			!hostKeyPattern.MatchString(host.HostKey) || host.Port < 1 || host.Port > 65535 || len(host.Banner) > 200 || len(host.HostKeyAlgorithm) > 64 {
 			continue
 		}
-		// On the hub's own network a machine is known by its hardware address; behind a router, by its address.
+		// On the hub's own network a machine is known by its hardware address;
+		// behind a router, by its SSH host key fingerprint (or by its address
+		// while its entry device shares a class's factory key).
 		name := site + "-" + strings.ReplaceAll(strings.ToLower(host.MAC), ":", "")
 		if routed {
-			name = fmt.Sprintf("%s-ip%x", site, []byte(ip.To4()))
-			if known := byOwnKey[host.HostKey]; known != "" {
+			if known := byHostKey[host.HostKey]; known != "" {
 				name = known
+			} else if class == "" {
+				name = hostKeyMachineName(site, host.HostKey)
+			} else if existing := byRoutedAddress[host.Address]; existing != "" {
+				name = existing
+			} else {
+				base := fmt.Sprintf("%s-ip%x", site, []byte(ip.To4()))
+				name = base
+				for suffix := 2; addressOfName[name] != "" && addressOfName[name] != host.Address; suffix++ {
+					name = fmt.Sprintf("%s-%d", base, suffix)
+				}
 			}
 		}
 		if reported[name] {
@@ -375,11 +407,20 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 			return 0, fmt.Errorf("write what was seen of Machine %s: %w", name, err)
 		}
 		reported[name] = true
+		addressOfName[name] = host.Address
+		if routed && class == "" {
+			byHostKey[hostKey] = name
+		}
 	}
 	if atCapacity {
 		return http.StatusTooManyRequests, nil
 	}
 	return http.StatusOK, nil
+}
+
+func hostKeyMachineName(site, fingerprint string) string {
+	sum := sha256.Sum256([]byte(fingerprint))
+	return fmt.Sprintf("%s-hk%x", site, sum[:6])
 }
 
 // Keep the API-side checks aligned with the Hub's private IPv4 discovery.

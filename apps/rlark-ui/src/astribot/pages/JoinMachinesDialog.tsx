@@ -218,7 +218,7 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
           <div className="join-machines-selected">
             {machines.map((machine) => <div className="join-machines-row" key={machine.name}>
               <span className="mono">{machine.address || machine.name}</span>
-              <span className="mono">{machine.mac || "—"}</span>
+              <span className="mono" title={machine.host_key}>{machine.mac || machine.host_key || "—"}</span>
               <small title={machine.host_key}>{machine.body_serial || machine.serial || machine.banner || ""}</small>
               {machineType === "Robot" && (machine.node_name ? <strong>{machine.node_name}</strong> : <input
                 value={numbers[machine.name] ?? ""}
@@ -231,7 +231,7 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
                 onChange={(event) => { setNumbers((current) => ({ ...current, [machine.name]: event.target.value })); setProblem(""); }}
               />)}
             </div>)}
-            {machineType === "Robot" && <small>{zh ? "读到本体 SN 的机器不用填号，取 SN 后三位。手填的号也是 SN 后三位：节点和 Station 按它命名，入网后不变。请按 MAC 核对机器。" : "A machine whose body SN was read takes the SN's last three digits; one you enter is the same digits. Its node and Station are named by it and keep it. Check each machine by its MAC."}</small>}
+            {machineType === "Robot" && <small>{zh ? "读到本体 SN 的机器不用填号，取 SN 后三位。手填的号也是 SN 后三位：节点和 Station 按它命名，入网后不变。请按 MAC 或主机指纹核对机器。" : "A machine whose body SN was read takes the SN's last three digits; one you enter is the same digits. Its node and Station are named by it and keep it. Check each machine by its MAC or host key."}</small>}
           </div>
 
           <label className="join-machines-field"><span>{zh ? "机器类型" : "Machine type"}</span>

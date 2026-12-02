@@ -216,30 +216,76 @@ func TestOptedInHubCreatesCredentialFreeUnclassifiedMachine(t *testing.T) {
 	}
 }
 
-func TestAHostBehindARouterIsAMachineKnownByItsAddress(t *testing.T) {
+func TestRoutedHostsAreKnownBySSHHostKeyOrSharedFactoryClass(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	hubNode := newDocumentNode(t)
+	factory := "SHA256:" + strings.Repeat("f", 43)
+	uniqueKey := "SHA256:" + strings.Repeat("e", 43)
 	hub := documentHolder("NetworkEnrollment", "robots", "cp", "Enrolled", hubNode.public(), `{}`)
 	_ = unstructured.SetNestedField(hub.Object, "lab", "status", "site")
 	_ = unstructured.SetNestedField(hub.Object, "Hub", "status", "role")
 	_ = unstructured.SetNestedField(hub.Object, "10.254.240.5", "status", "tunnelAddress")
 	network := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "SiteNetwork",
 		"metadata": map[string]interface{}{"name": "default", "namespace": "station-system"}, "spec": map[string]interface{}{"sites": []interface{}{map[string]interface{}{
-			"name": "lab", "discovery": map[string]interface{}{"enabled": true, "includeUnclassified": true, "ranges": []interface{}{"192.168.61.0/24"}, "intervalSeconds": int64(30)}}}}}}
-	api, client := testNetworkDocuments(t, &now, hub, network)
-	body := `{"public_key":"` + hubNode.public() + `","hosts":[]}`
-	var challenged documentAnswer
-	_ = json.Unmarshal(apiRequest(api, http.MethodPost, "/v1/network/discovered", body, "").Body.Bytes(), &challenged)
-	hosts := `[{"address":"192.168.61.23","port":22,"mac":"","host_key":"SHA256:` + strings.Repeat("e", 43) + `","host_key_algorithm":"ssh-ed25519","ssh_banner":"SSH-2.0-test","unclassified":true}]`
-	body = `{"public_key":"` + hubNode.public() + `","challenge":"` + challenged.Challenge + `","proof":"` + hubNode.prove(challenged) + `","hosts":` + hosts + `}`
-	if code := apiRequest(api, http.MethodPost, "/v1/network/discovered", body, "").Code; code != http.StatusOK {
-		t.Fatalf("report status %d", code)
+			"name": "lab", "discovery": map[string]interface{}{"enabled": true, "includeUnclassified": true, "ranges": []interface{}{"192.168.61.0/24", "192.168.62.0/24"}, "intervalSeconds": int64(30)}}}}}}
+	class := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeClass", "metadata": map[string]interface{}{"name": "s1u"},
+		"spec": map[string]interface{}{"discovery": map[string]interface{}{"hostKeyFingerprints": []interface{}{factory}}},
+	}}
+	api, client := testNetworkDocuments(t, &now, hub, network, class)
+	report := func(hosts string) {
+		t.Helper()
+		var challenged documentAnswer
+		_ = json.Unmarshal(apiRequest(api, http.MethodPost, "/v1/network/discovered", `{"public_key":"`+hubNode.public()+`","hosts":[]}`, "").Body.Bytes(), &challenged)
+		body := `{"public_key":"` + hubNode.public() + `","challenge":"` + challenged.Challenge + `","proof":"` + hubNode.prove(challenged) + `","hosts":` + hosts + `}`
+		if code := apiRequest(api, http.MethodPost, "/v1/network/discovered", body, "").Code; code != http.StatusOK {
+			t.Fatalf("report status %d", code)
+		}
 	}
-	machine, err := client.Resource(machineGVR).Namespace("station-system").Get(context.Background(), "lab-ipc0a83d17", metav1.GetOptions{})
+
+	// Unclassified routed host is named by its SSH host key fingerprint and keeps the same Machine across IP/subnet changes.
+	report(`[{"address":"192.168.61.23","port":22,"mac":"","host_key":"` + uniqueKey + `","host_key_algorithm":"ssh-ed25519","ssh_banner":"SSH-2.0-test","unclassified":true}]`)
+	wantName := hostKeyMachineName("lab", uniqueKey)
+	machines := client.Resource(machineGVR).Namespace("station-system")
+	machine, err := machines.Get(context.Background(), wantName, metav1.GetOptions{})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("get %s: %v", wantName, err)
 	}
 	if entry, _, _ := unstructured.NestedMap(machine.Object, "status", "entry"); entry["address"] != "192.168.61.23" || entry["mac"] != "" {
 		t.Fatalf("entry %v", entry)
+	}
+	now = now.Add(30 * time.Second)
+	report(`[{"address":"192.168.62.40","port":22,"mac":"","host_key":"` + uniqueKey + `","host_key_algorithm":"ssh-ed25519","ssh_banner":"SSH-2.0-test","unclassified":true}]`)
+	machine, err = machines.Get(context.Background(), wantName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry, _, _ := unstructured.NestedMap(machine.Object, "status", "entry"); entry["address"] != "192.168.62.40" {
+		t.Fatalf("moved routed host did not update in place: %v", entry)
+	}
+
+	// Two factory robots behind a router share the class key and still appear as separate Machines; if one moves to .45,
+	// subsequent scans keep updating it at .45 and do not clobber it if a new robot later gets .30.
+	report(`[{"address":"192.168.61.30","port":22,"mac":"","host_key":"` + factory + `"},{"address":"192.168.61.31","port":22,"mac":"","host_key":"` + factory + `"}]`)
+	r1, err := machines.Get(context.Background(), "lab-ipc0a83d1e", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := machines.Get(context.Background(), "lab-ipc0a83d1f", metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = unstructured.SetNestedField(r1.Object, "192.168.61.45", "status", "entry", "address")
+	_ = unstructured.SetNestedField(r1.Object, "s1u-350", "status", "nodeName")
+	if _, err := machines.UpdateStatus(context.Background(), r1, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(30 * time.Second)
+	report(`[{"address":"192.168.61.45","port":22,"mac":"","host_key":"` + factory + `"},{"address":"192.168.61.30","port":22,"mac":"","host_key":"` + factory + `"}]`)
+	r1After, _ := machines.Get(context.Background(), "lab-ipc0a83d1e", metav1.GetOptions{})
+	if addr, _, _ := unstructured.NestedString(r1After.Object, "status", "entry", "address"); addr != "192.168.61.45" {
+		t.Fatalf("moved robot Machine was clobbered: %s", addr)
+	}
+	if _, err := machines.Get(context.Background(), "lab-ipc0a83d1e-2", metav1.GetOptions{}); err != nil {
+		t.Fatalf("new robot at reused IP did not get distinct Machine: %v", err)
 	}
 }

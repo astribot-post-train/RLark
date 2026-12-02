@@ -356,7 +356,7 @@ function UnjoinedMachines({ zh, clusterID, clusterName, site, scanEnabled, ticke
   const choices = machineLabelChoices(chosen, list?.classes ?? {});
   const search = query.trim().toLocaleLowerCase();
   const matches = (values: Array<string | undefined>) => values.some((value) => value?.toLocaleLowerCase().includes(search));
-  const visibleScanned = source === "manual" ? [] : scanned.filter((machine) => (kindFilter === "all" || machine.machine_type === kindFilter) && matches([machine.body_serial, machine.serial, machine.mac, machine.name, machine.node_class, machine.site, machine.address, machine.node_name]));
+  const visibleScanned = source === "manual" ? [] : scanned.filter((machine) => (kindFilter === "all" || machine.machine_type === kindFilter) && matches([machine.body_serial, machine.serial, machine.mac, machine.host_key, machine.name, machine.node_class, machine.site, machine.address, machine.node_name]));
   const visibleManual = source === "scanned" ? [] : manual.filter((item) => matches([item.name, item.address, item.user, item.stage]));
   const visibleAdmissible = visibleScanned.filter((machine) => selectable(machine)).map((machine) => machine.name);
   const visibleCount = visibleScanned.length + visibleManual.length;
@@ -445,7 +445,7 @@ function UnjoinedMachines({ zh, clusterID, clusterName, site, scanEnabled, ticke
               <label className="join-machine-check"><input type="checkbox" aria-label={machine.serial || machine.name} title={why || undefined} checked={checked} disabled={!selectable(machine)} onChange={() => toggle(machine.name)} /></label>
               <div className="join-machine-identity">
                 <strong title={machine.serial || machine.name}>{machine.body_serial || machine.serial || machine.name}</strong>
-                <small>{machine.node_class || (zh ? "无 NodeClass" : "No NodeClass")} · <span className="mono">{machine.mac || "—"}</span><span className="join-source-tag">{zh ? "扫描" : "scanned"}</span></small>
+                <small>{machine.node_class || (zh ? "无 NodeClass" : "No NodeClass")} · <span className="mono" title={machine.host_key}>{machine.mac || machine.host_key || "—"}</span><span className="join-source-tag">{zh ? "扫描" : "scanned"}</span></small>
                 <span className={`join-machine-kind is-${machine.machine_type.toLowerCase()}`} title={machine.identity_reason || (machine.machine_type === "Unknown" ? (zh ? "只发现 SSH 入口，入网时确认设备类型。" : "Only SSH was discovered. Confirm the device type when joining.") : undefined)}>{machineKindLabel(machine.machine_type, zh)}{machine.machine_model ? ` · ${machine.machine_model}` : ""}{machine.identity_verified === "False" ? (zh ? " · 身份不匹配" : " · identity mismatch") : ""}</span>
               </div>
               <div className="join-machine-location">

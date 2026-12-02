@@ -244,7 +244,7 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req reconcile.Request
 	before := machine.DeepCopy()
 	result, err := r.reconcile(ctx, machine)
 	if !reflect.DeepEqual(before.Status, machine.Status) {
-		if patchErr := r.Client.Status().Patch(ctx, machine, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); patchErr != nil {
+		if patchErr := r.Client.Status().Patch(ctx, machine, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); patchErr != nil && !apierrors.IsNotFound(patchErr) {
 			return reconcile.Result{}, fmt.Errorf("write Machine status: %w", patchErr)
 		}
 	}
@@ -507,7 +507,29 @@ func (r *MachineReconciler) settle(ctx context.Context, machine *stationv1alpha1
 		if other.Name == machine.Name || other.Status.Serial != status.Serial {
 			continue
 		}
-		if other.Status.Entry.LastSeen != nil && r.now().Sub(other.Status.Entry.LastSeen.Time) < machinePresent {
+		sameScan := status.Entry.DiscoveryScanID != "" && other.Status.Entry.DiscoveryScanID == status.Entry.DiscoveryScanID
+		recentInterval := status.Entry.DiscoveryScanID == "" && other.Status.Entry.LastSeen != nil && r.now().Sub(other.Status.Entry.LastSeen.Time) < machinePresent
+		if !sameScan && !recentInterval && (other.Spec.Admit != nil || other.Status.NodeName != "") && machine.Spec.Admit == nil && machine.Status.NodeName == "" &&
+			(other.Status.NodeHostKeyFingerprint == "" || other.Status.NodeHostKeyFingerprint == seen.NodeHostKey) {
+			// An admitted or joined machine seen at a new routed address keeps its own
+			// Machine record (and holder/admission) and takes the new entry address.
+			beforeOther := other.DeepCopy()
+			other.Status.Entry = status.Entry
+			other.Status.InspectedAt = status.InspectedAt
+			other.Status.NodeHostKeyFingerprint = seen.NodeHostKey
+			other.Status.BodySerial = seen.BodySerial
+			if other.Status.Problem == stationv1alpha1.MachineEntryUnreachable {
+				other.Status.Problem, other.Status.Message = "", ""
+			}
+			if err := r.Client.Status().Patch(ctx, other, client.MergeFromWithOptions(beforeOther, client.MergeFromWithOptimisticLock{})); err != nil {
+				return true, reconcile.Result{}, fmt.Errorf("move Machine %s to %s: %w", other.Name, status.Entry.Address, err)
+			}
+			if err := r.Client.Delete(ctx, machine); err != nil && !apierrors.IsNotFound(err) {
+				return true, reconcile.Result{}, fmt.Errorf("remove duplicate sighting %s of Machine %s: %w", machine.Name, other.Name, err)
+			}
+			return true, reconcile.Result{}, nil
+		}
+		if sameScan || recentInterval {
 			if other.CreationTimestamp.Before(&machine.CreationTimestamp) || other.CreationTimestamp.Equal(&machine.CreationTimestamp) && other.Name < machine.Name {
 				status.Phase, status.Problem, status.Message = stationv1alpha1.MachineDiscovered, stationv1alpha1.MachineDuplicateSerial, "Machine "+other.Name+" reports the same serial"
 				return true, reconcile.Result{RequeueAfter: machineInspectEvery}, nil
