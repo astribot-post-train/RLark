@@ -83,9 +83,9 @@ func TestScanReportsTheHostsWithAFactoryKeyAndAsksNoHostToAuthenticate(t *testin
 	if robotAttempts.Load() != 0 || otherAttempts.Load() != 0 {
 		t.Fatalf("attempts to authenticate: %d at the robot, %d at the other host", robotAttempts.Load(), otherAttempts.Load())
 	}
-	// A host that is not on the hub's own network has no hardware address to be known by.
-	if found, _ := d.scan(context.Background(), nil, func(string) string { return "" }); len(found) != 0 {
-		t.Fatalf("a host without a hardware address: %+v", found)
+	// A host behind a router has no hardware address: it is reported all the same.
+	if found, _ := d.scan(context.Background(), nil, func(string) string { return "" }); len(found) != 1 || found[0].MAC != "" {
+		t.Fatalf("a host behind a router: %+v", found)
 	}
 
 	for text, count := range map[string]int{"192.168.31.0/24": 254, "192.168.31.4/30": 2, "192.168.31.7/32": 1} {

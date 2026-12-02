@@ -215,3 +215,31 @@ func TestOptedInHubCreatesCredentialFreeUnclassifiedMachine(t *testing.T) {
 		t.Fatalf("candidate acquired credentials: %v", spec)
 	}
 }
+
+func TestAHostBehindARouterIsAMachineKnownByItsAddress(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	hubNode := newDocumentNode(t)
+	hub := documentHolder("NetworkEnrollment", "robots", "cp", "Enrolled", hubNode.public(), `{}`)
+	_ = unstructured.SetNestedField(hub.Object, "lab", "status", "site")
+	_ = unstructured.SetNestedField(hub.Object, "Hub", "status", "role")
+	_ = unstructured.SetNestedField(hub.Object, "10.254.240.5", "status", "tunnelAddress")
+	network := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "SiteNetwork",
+		"metadata": map[string]interface{}{"name": "default", "namespace": "station-system"}, "spec": map[string]interface{}{"sites": []interface{}{map[string]interface{}{
+			"name": "lab", "discovery": map[string]interface{}{"enabled": true, "includeUnclassified": true, "ranges": []interface{}{"192.168.61.0/24"}, "intervalSeconds": int64(30)}}}}}}
+	api, client := testNetworkDocuments(t, &now, hub, network)
+	body := `{"public_key":"` + hubNode.public() + `","hosts":[]}`
+	var challenged documentAnswer
+	_ = json.Unmarshal(apiRequest(api, http.MethodPost, "/v1/network/discovered", body, "").Body.Bytes(), &challenged)
+	hosts := `[{"address":"192.168.61.23","port":22,"mac":"","host_key":"SHA256:` + strings.Repeat("e", 43) + `","host_key_algorithm":"ssh-ed25519","ssh_banner":"SSH-2.0-test","unclassified":true}]`
+	body = `{"public_key":"` + hubNode.public() + `","challenge":"` + challenged.Challenge + `","proof":"` + hubNode.prove(challenged) + `","hosts":` + hosts + `}`
+	if code := apiRequest(api, http.MethodPost, "/v1/network/discovered", body, "").Code; code != http.StatusOK {
+		t.Fatalf("report status %d", code)
+	}
+	machine, err := client.Resource(machineGVR).Namespace("station-system").Get(context.Background(), "lab-ipc0a83d17", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry, _, _ := unstructured.NestedMap(machine.Object, "status", "entry"); entry["address"] != "192.168.61.23" || entry["mac"] != "" {
+		t.Fatalf("entry %v", entry)
+	}
+}

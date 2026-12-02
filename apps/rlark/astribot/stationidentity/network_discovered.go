@@ -257,15 +257,31 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 			unclassifiedCount++
 		}
 	}
+	// A machine behind a router that joined is known by the key its entry device was given, wherever its lease puts it.
+	byOwnKey := map[string]string{}
+	for i := range existingMachines.Items {
+		candidate := &existingMachines.Items[i]
+		if _, own := knownMachineKeys[text(candidate, "status", "entry", "hostKeyFingerprint")]; own && text(candidate, "status", "entry", "mac") == "" {
+			byOwnKey[text(candidate, "status", "entry", "hostKeyFingerprint")] = candidate.GetName()
+		}
+	}
 	for _, host := range hosts {
 		class := classOf[host.HostKey]
 		ip := net.ParseIP(host.Address)
 		mac, macErr := net.ParseMAC(host.MAC)
-		if ip == nil || ip.To4() == nil || macErr != nil || len(mac) != 6 || mac[0]&1 != 0 || !hardwareAddressPattern.MatchString(strings.ToLower(host.MAC)) ||
+		routed := host.MAC == ""
+		if ip == nil || ip.To4() == nil || !routed && (macErr != nil || len(mac) != 6 || mac[0]&1 != 0 || !hardwareAddressPattern.MatchString(strings.ToLower(host.MAC))) ||
 			!hostKeyPattern.MatchString(host.HostKey) || host.Port < 1 || host.Port > 65535 || len(host.Banner) > 200 || len(host.HostKeyAlgorithm) > 64 {
 			continue
 		}
+		// On the hub's own network a machine is known by its hardware address; behind a router, by its address.
 		name := site + "-" + strings.ReplaceAll(strings.ToLower(host.MAC), ":", "")
+		if routed {
+			name = fmt.Sprintf("%s-ip%x", site, []byte(ip.To4()))
+			if known := byOwnKey[host.HostKey]; known != "" {
+				name = known
+			}
+		}
 		if reported[name] {
 			continue
 		}

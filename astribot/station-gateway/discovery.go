@@ -46,6 +46,7 @@ type discoveredHost struct {
 	Address string `json:"address"`
 	Port    int    `json:"port"`
 	// MAC is the host's hardware address: what stays when its lease changes.
+	// Empty for a host behind a router (a declared range the hub is not on).
 	MAC              string `json:"mac"`
 	HostKey          string `json:"host_key"`
 	HostKeyAlgorithm string `json:"host_key_algorithm,omitempty"`
@@ -228,13 +229,11 @@ scanAddresses:
 				if observed.Fingerprint == "" || !known && !d.IncludeUnclassified {
 					return
 				}
-				// Without a hardware address the host is not on this network itself.
-				if mac := hardware(address.String()); mac != "" {
-					mu.Lock()
-					found = append(found, discoveredHost{Address: address.String(), Port: port, MAC: mac, HostKey: observed.Fingerprint,
-						HostKeyAlgorithm: observed.Algorithm, Banner: observed.Banner, Unclassified: !known})
-					mu.Unlock()
-				}
+				// A host behind a router has no hardware address here: it is known by its address.
+				mu.Lock()
+				found = append(found, discoveredHost{Address: address.String(), Port: port, MAC: hardware(address.String()), HostKey: observed.Fingerprint,
+					HostKeyAlgorithm: observed.Algorithm, Banner: observed.Banner, Unclassified: !known})
+				mu.Unlock()
 			}()
 		}
 	}
