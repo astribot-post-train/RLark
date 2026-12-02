@@ -1,9 +1,11 @@
 import type { Machine } from "./siteNodeDisplay";
 
+// Scope a discovered node name by its cluster identity.
 export function machineLANKey(clusterID: string, nodeName: string): string {
   return JSON.stringify([clusterID, nodeName]);
 }
 
+// Select the latest unambiguous LAN observation for each associated node.
 export function machineLANAddresses(machines: readonly Machine[]): Record<string, string> {
   const latest = new Map<string, { seen: number; address: string }>();
   for (const machine of machines) {
