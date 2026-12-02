@@ -661,7 +661,7 @@ export const StationCard = memo(function StationCard({
   const restartPhase = restart?.request?.phase ?? restart?.outstanding?.phase ?? "submitted";
   const restartAlert = restart?.request?.phase === "failed";
 
-  // The call as the Node has it: "" none, "muted" global mute (no manual call), "true" lamp and voice, "silent" lamp alone.
+  // Manual locate call (rlark.io/robot-call) is orthogonal to desired call mute (rlark.io/robot-call-mute).
   const [callOverride, setCallOverride] = useState<string>();
   const [callPending, setCallPending] = useState(false);
   const nodeCall = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/robot-call"] ?? "";
@@ -671,24 +671,41 @@ export const StationCard = memo(function StationCard({
   // power service reads as acknowledged) quiets it.
   const repairCalling = repair?.phase === "called";
   const calling = call === "true" || call === "silent" || (callOverride === undefined && repairCalling);
-  const isMuted = call === "silent" || call === "muted";
-  const setCall = async (next: string) => {
+  const setCall = async (nextActive: boolean) => {
     setCallPending(true);
-    setCallOverride(next);
-    const nextActive = next === "true" || next === "silent";
-    const nextSilent = next === "silent" || next === "muted";
+    setCallOverride(nextActive ? "true" : "");
     try {
       if (!nextActive && repairCalling && nodeCall !== "true" && nodeCall !== "silent") {
-        await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, true, nextSilent);
+        await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, true, false);
       }
-      await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, nextActive, nextSilent);
+      await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, nextActive, false);
     } catch {
       setCallOverride(undefined);
     } finally {
       setCallPending(false);
     }
   };
-  const toggleCall = () => setCall(calling ? (isMuted ? "muted" : "") : (isMuted ? "silent" : "true"));
+  const toggleCall = () => setCall(!calling);
+
+  // Desired pose (rlark.io/robot-pose=home) and actual state (rlark.io/pose-state: home|moving|away).
+  const [poseDesiredOverride, setPoseDesiredOverride] = useState<string>();
+  const [poseDesiredPending, setPoseDesiredPending] = useState(false);
+  const nodePoseDesired = labels?.["rlark.io/robot-pose"] ?? "";
+  useEffect(() => { setPoseDesiredOverride(undefined); }, [nodePoseDesired]);
+  const poseDesired = poseDesiredOverride ?? nodePoseDesired;
+  const poseState = labels?.["rlark.io/pose-state"] ?? "";
+  const toggleDesiredPose = async () => {
+    const next: "" | "home" = poseDesired === "home" ? "" : "home";
+    setPoseDesiredPending(true);
+    setPoseDesiredOverride(next);
+    try {
+      await stationsApi.setRobotPose(station.metadata.name, station.metadata.namespace, next);
+    } catch {
+      setPoseDesiredOverride(undefined);
+    } finally {
+      setPoseDesiredPending(false);
+    }
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || !expanded) return;
@@ -780,6 +797,11 @@ export const StationCard = memo(function StationCard({
           })}
         </div>)}
         <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
+          <button type="button" className={`station-tile-action${poseDesired === "home" ? " is-active" : ""}`} aria-pressed={poseDesired === "home"} disabled={poseDesiredPending || held || !online}
+            title={poseDesired === "home" ? (zh ? "当前期望保持回位姿态，点击取消（允许任意姿势）" : "Desired pose: HOME; click to allow any pose") : (zh ? "点击设为期望回位：RLark 检测到未回位时自动回位" : "Set desired pose to HOME: RLark automatically homes when idle and away")}
+            onClick={() => void toggleDesiredPose()}>
+            {poseDesired === "home" ? (poseState === "home" ? (zh ? "已回位" : "Home") : poseState === "moving" ? (zh ? "回位中" : "Homing") : (zh ? "期望回位" : "Want home")) : (zh ? "期望回位" : "Want home")}
+          </button>
           <RobotPoseButton robots={[poseRobot]} zh={zh} />
           <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />
           <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}

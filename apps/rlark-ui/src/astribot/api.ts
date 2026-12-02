@@ -237,6 +237,14 @@ export const stationsApi = {
   setRobotCall(node: string, namespace: string, active: boolean, silent = false) {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call`, { namespace }), { method: "PUT", body: { active, silent } });
   },
+  // Set desired call mute state on a robot Node (rlark.io/robot-call-mute): true = red lamp only, false = lamp + voice.
+  setRobotCallMute(node: string, namespace: string, muted: boolean) {
+    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call-mute`, { namespace }), { method: "PUT", body: { muted } });
+  },
+  // Set desired pose state on a robot Node (rlark.io/robot-pose): "home" = continuously keep at HOME when idle, "" = any pose.
+  setRobotPose(node: string, namespace: string, desired: "" | "home") {
+    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-pose`, { namespace }), { method: "PUT", body: { desired } });
+  },
   // A whole-machine restart is a one-shot Node label, not a command: the robot's node tuner runs it once per value,
   // under its node-profile, occupancy and emergency-stop guards, and reports the outcome in
   // rlark.io/restart-request-state. Only this label is written; the claim holder's rlark.io/robot-restart annotation is

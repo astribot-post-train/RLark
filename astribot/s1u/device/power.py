@@ -190,6 +190,9 @@ ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 ANNOTATION, STATE, WANTED = "rlark.io/power", "rlark.io/power-state", "rlark.io/robot-power"
 IN_FORCE, CLAIM = "rlark.io/power-desired", "rlark.io/robot-claim"
 STATION, STATION_MARK, CALL = "rlark.io/station", "rlark.io/station-mark-set", "rlark.io/robot-call"
+CALL_MUTE = "rlark.io/robot-call-mute"
+WANTED_POSE, POSE_DESIRED, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-desired", "rlark.io/pose-state"
+POSE_CHECK_SECONDS, POSE_RETRY_SECONDS = 5.0, 30.0
 RESTART, RESTARTED = "rlark.io/robot-restart", "rlark.io/power.restart"
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
 RESTART_HISTORY = 32  # the restarts started on this host, by (id, holder), that are never run again
@@ -732,6 +735,8 @@ class Pose:
         self.decided, self.rest = threading.Event(), threading.Event()  # pose_running is behind it; it lies still
         self.decided.set()
         self.report = None  # {phase, reason, at}
+        self.desired, self.state_name, self.auto = "", "", False
+        self.last_check, self.retry_after = 0.0, 0.0
 
     def refusal(self):
         state, lease = self.power.state(), maintenance()
@@ -845,9 +850,51 @@ class Pose:
     def end(self, feed, phase, reason):
         feed.closed = True
         self.tell(phase, reason)
+        self.auto = False
+        if phase == "arrived":
+            self.state_name = "home"
+        elif self.desired == "home":
+            self.state_name = "away"
+            self.retry_after = time.monotonic() + POSE_RETRY_SECONDS
         self.decided.set()
         self.rest.set()
         self.moving = False  # last: from here on another start clears them
+
+    def reconcile(self, desired):
+        """Continuously converge the robot toward its desired pose ("home") when idle and ready; any pose when unset."""
+        self.desired = "home" if desired == "home" else ""
+        if self.desired != "home":
+            if self.moving and self.auto:
+                self.stop("desired_pose_cleared")
+            self.state_name = ""
+            return
+        if self.moving:
+            self.state_name = "moving"
+            return
+        if self.busy():
+            if self.state_name == "moving":
+                self.state_name = "away"
+            return
+        now = time.monotonic()
+        if now < self.retry_after or now - self.last_check < POSE_CHECK_SECONDS:
+            return
+        self.last_check = now
+        feed = Feed(self.address)
+        refused = feed.refusal()
+        frames = list(feed.frames)
+        feed.closed = True
+        if refused or not frames:
+            return
+        if frames[-1][2] < 1.0:
+            self.state_name = "home"
+            return
+        self.state_name = "moving"
+        self.auto = True
+        status, _ = self.start(time.monotonic() + PERMIT_SECONDS)
+        if status != 202:
+            self.auto = False
+            self.state_name = "away"
+            self.retry_after = time.monotonic() + POSE_RETRY_SECONDS
 
     def prepare(self, feed):
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be; why not, or ""."""
@@ -938,12 +985,13 @@ def handler(power, pose):
             labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
             mark = annotations.get(STATION_MARK)
             call_val = annotations.get(CALL)
+            muted = labels.get(CALL_MUTE) == "true" or call_val in ("silent", "muted")
             calling = call_val in ("true", "silent") or bool(power.repair and power.repair.calling())
             self.reply(200, dict(power.state(), restart=power.restart, desired=power.desired, waiting=power.waiting,
                                  station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
-                                 # "true" speaks; "silent" or "muted" keeps both manual and repair calls to the red lamp alone.
+                                 # Desired label rlark.io/robot-call-mute controls voice for both manual and repair calls.
                                  calling=calling,
-                                 call_voice=calling and call_val not in ("silent", "muted"),
+                                 call_voice=calling and not muted,
                                  call_reason=power.repair.now["cause"] if power.repair and power.repair.calling() else ""))
 
         def do_POST(self):
@@ -1116,11 +1164,16 @@ def follow(power):
                 power.repair.acknowledge()
             was_called = called
             power.repair.tick(seen["labels"], seen["annotations"])
+        if power.pose and "labels" in seen:
+            power.pose.reconcile(seen["labels"].get(WANTED_POSE, ""))
         errors, summary = power.state()["errors"], power.summary()
+        pose_desired = power.pose.desired if power.pose else ""
+        pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
             recovered=power.recovered, errors=errors, restart=power.restart, pose=power.pose and power.pose.report)),
-            power.repair and json.dumps(power.repair.report(), ensure_ascii=False))
+            power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
+            pose_desired, pose_state)
         if now != report[0]:
             if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
@@ -1144,7 +1197,8 @@ def tell(power, report, reported):
             annotations = {ANNOTATION: now[2]}
             if power.restart:  # never written empty: a restart is not forgotten at the Node either
                 annotations[RESTARTED] = json.dumps(power.restart)
-            labels = {STATE: now[0], IN_FORCE: now[1]}
+            labels = {STATE: now[0], IN_FORCE: now[1],
+                      POSE_DESIRED: now[4] or None, POSE_STATE: now[5] or None}
             if now[3]:
                 annotations[repair.ANNOTATION], labels[repair.STATE] = now[3], json.loads(now[3])["phase"]
             try:

@@ -33,6 +33,8 @@ type ControlRoutes struct {
 func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
 	nodes.PUT("/:name/station-mark", requireOperator, r.setMark)
 	nodes.PUT("/:name/robot-call", requireOperator, r.setCall)
+	nodes.PUT("/:name/robot-call-mute", requireOperator, r.setCallMute)
+	nodes.PUT("/:name/robot-pose", requireOperator, r.setPose)
 	nodes.POST("/:name/robot-restart", r.notHeld, r.restart)
 	nodes.PUT("/:name/station", requireOperator, r.setName)
 	nodes.PUT("/:name/robot-claim", r.notHeld, r.claim)

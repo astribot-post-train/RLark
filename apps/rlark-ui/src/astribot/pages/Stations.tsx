@@ -426,14 +426,18 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     .map((robot) => [robot.key, robot])).values()].filter((robot) => isRobotNode(robot.labels) && !retired.has(robot.key));
   const selectedKeys = new Set(chosenItems.map(keyOf));
   const chosenEntries = entries.filter((entry) => selectedKeys.has(entry.key));
-  // Global call mute toggle: applies to every held robot without selection. Click once to light up (red lamp only,
-  // no voice for both manual and repair calls); click again to unlight and allow voice again.
+  // Declarative desired call mute (rlark.io/robot-call-mute): applies to every held robot without selection.
+  // Lit = desired muted (red lamp only, no voice for both manual and repair calls); unlit = desired voiced.
   const [muteOverride, setMuteOverride] = useState<boolean>();
-  const callOfKey = (key: string) => nodesByKey[key]?.metadata?.annotations?.["rlark.io/robot-call"] ?? "";
-  const serverMuted = heldRobots.length > 0 && heldRobots.some((robot) => {
-    const c = callOfKey(robot.key);
-    return c === "muted" || c === "silent";
-  });
+  const [poseDesiredPending, setPoseDesiredPending] = useState(false);
+  const [poseDesiredOverride, setPoseDesiredOverride] = useState<boolean>();
+  const isNodeMuted = (key: string) => {
+    const node = nodesByKey[key];
+    const lbl = node?.metadata?.labels?.["rlark.io/robot-call-mute"];
+    const ann = node?.metadata?.annotations?.["rlark.io/robot-call"];
+    return lbl === "true" || ann === "muted" || ann === "silent";
+  };
+  const serverMuted = heldRobots.length > 0 && heldRobots.some((robot) => isNodeMuted(robot.key));
   useEffect(() => {
     if (muteOverride !== undefined && serverMuted === muteOverride) setMuteOverride(undefined);
   }, [muteOverride, serverMuted]);
@@ -444,15 +448,33 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     setMuting(true);
     setMuteOverride(nextMuted);
     try {
-      await Promise.allSettled(heldRobots.map((robot) => {
-        const cur = callOfKey(robot.key);
-        const active = cur === "true" || cur === "silent";
-        return stationsApi.setRobotCall(robot.node, robot.namespace, active, nextMuted);
-      }));
+      await Promise.allSettled(heldRobots.map((robot) => stationsApi.setRobotCallMute(robot.node, robot.namespace, nextMuted)));
+      void load();
     } catch {
       setMuteOverride(undefined);
     } finally {
       setMuting(false);
+    }
+  };
+  // Declarative desired pose (rlark.io/robot-pose=home): applies to chosen robots, or all held robots if none chosen.
+  const poseTargets = chosenEntries.length > 0 ? chosenEntries : heldRobots;
+  const serverPoseHome = poseTargets.length > 0 && poseTargets.every((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-pose"] === "home");
+  useEffect(() => {
+    if (poseDesiredOverride !== undefined && serverPoseHome === poseDesiredOverride) setPoseDesiredOverride(undefined);
+  }, [poseDesiredOverride, serverPoseHome]);
+  const poseDesiredHome = poseDesiredOverride ?? serverPoseHome;
+  const toggleDesiredPose = async () => {
+    if (!poseTargets.length) return;
+    const nextHome = !poseDesiredHome;
+    setPoseDesiredPending(true);
+    setPoseDesiredOverride(nextHome);
+    try {
+      await Promise.allSettled(poseTargets.map((robot) => stationsApi.setRobotPose(robot.node, robot.namespace, nextHome ? "home" : "")));
+      void load();
+    } catch {
+      setPoseDesiredOverride(undefined);
+    } finally {
+      setPoseDesiredPending(false);
     }
   };
   const recordAdmissions = clusterID ? admissions.filter((entry) => entry.cluster_id === clusterID) : admissions;
@@ -1124,8 +1146,13 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
             <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} />
+            <button type="button" className={poseDesiredHome ? "primary-button" : "secondary-button"} aria-pressed={poseDesiredHome} disabled={poseDesiredPending || !poseTargets.length}
+              title={zh ? "期望状态：点亮后 RLark 持续检测并在空闲时自动让机器人回到回位姿态；再点一次取消（任意姿势均可）" : "Desired pose: when lit, RLark continuously reconciles idle robots to HOME; press again to allow any pose"}
+              onClick={() => void toggleDesiredPose()}>
+              {poseDesiredHome ? (zh ? "期望回位中" : "Desired: Home") : (zh ? "期望回位" : "Want home")}
+            </button>
             <button type="button" className={callsMuted ? "primary-button" : "secondary-button"} aria-pressed={callsMuted} disabled={muting || !heldRobots.length}
-              title={zh ? "点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复播报（无需选中）" : "When lit, all robot calls show the red lamp without voice; press again to restore voice (no selection needed)"}
+              title={zh ? "期望状态：点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复红灯+播报（无需选中）" : "Desired mute: when lit, all robot calls show red lamp without voice; press again to restore voice (no selection needed)"}
               onClick={() => void muteCalls()}>
               {callsMuted ? (zh ? "呼叫已静音" : "Calls muted") : (zh ? "呼叫静音" : "Mute calls")}
             </button>
