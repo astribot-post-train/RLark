@@ -528,7 +528,7 @@ test("only virtual rows mount and live connections use shared view budgets and d
   assert.match(card, /cameraMediaScheduler\.acquire\(leaseID/);
   assert.match(card, /cameraMediaScheduler\.promote\(leaseID, "pinned"\)/);
   assert.match(card, /useCameraClock\(node, namespace, streaming\)/);
-  assert.match(wall, /size = columns \* columns/);
+  assert.match(wall, /WALL_PAGE_SIZE = WALL_COLUMNS \* WALL_ROWS/);
   assert.match(wall, /setMaxLiveStreams\(size\)/);
   assert.match(page, /if \(view !== "wall"\) cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
   assert.match(dialog, /cameraMediaScheduler\.acquire\(.*"dialog", setLiveGranted\)/);

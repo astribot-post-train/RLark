@@ -1563,6 +1563,12 @@
   flex-wrap: wrap;
   margin-block: 8px;
 }
+.stations-wall-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
 .stations-fleet-filters select,
 .stations-view-options select {
   height: 31px;

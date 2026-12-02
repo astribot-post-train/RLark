@@ -68,6 +68,10 @@ function pageScrollport(wall: HTMLElement): HTMLElement {
   return wall.closest<HTMLElement>(".page-content") ?? document.documentElement;
 }
 
+export const WALL_COLUMNS = 5;
+export const WALL_ROWS = 4;
+export const WALL_PAGE_SIZE = WALL_COLUMNS * WALL_ROWS;
+
 // videoWidth = min(widthFit, heightFit * 16/9), with the grid centered on that width.
 export function wallFrameSize(input: {
   contentWidth: number;
@@ -76,11 +80,12 @@ export function wallFrameSize(input: {
   headerH: number;
   statusH: number;
   gap: number;
-  columns: 2 | 3;
+  columns: number;
+  rows?: number;
 }): { videoW: number; gridW: number } {
   const { contentWidth, contentHeight, padX, headerH, statusH, gap, columns } =
     input;
-  const rows = columns;
+  const rows = input.rows ?? columns;
   const widthFit = (contentWidth - padX - (columns - 1) * gap) / columns;
   const heightFit =
     (contentHeight - headerH - (rows - 1) * gap) / rows - statusH;
@@ -101,14 +106,13 @@ export function wallFrameSize(input: {
   };
 }
 
-function measureWall(wall: HTMLElement, columns: 2 | 3): WallFit | null {
+function measureWall(wall: HTMLElement): WallFit | null {
   const grid = wall.querySelector<HTMLElement>(".stations-wall-grid");
   if (!grid) return null;
   const scrollport = pageScrollport(wall);
   const frame = wall.closest<HTMLElement>(".stations-frame");
   const filters = frame?.querySelector<HTMLElement>(".stations-fleet-filters");
   const footer = document.querySelector<HTMLElement>(".platform-footer");
-  const header = wall.querySelector<HTMLElement>(".stations-view-options");
   if (!filters || !footer) return null;
   const portRect = scrollport.getBoundingClientRect();
   const portStyle = getComputedStyle(scrollport);
@@ -125,30 +129,24 @@ function measureWall(wall: HTMLElement, columns: 2 | 3): WallFit | null {
   );
   const contentHeight = Math.max(0, contentBottom - contentTop - padBottom);
   const contentWidth = scrollport.clientWidth;
-  const headerStyle = header ? getComputedStyle(header) : undefined;
-  const headerH = header
-    ? header.offsetHeight +
-      (Number.parseFloat(headerStyle?.marginTop || "") || 0) +
-      (Number.parseFloat(headerStyle?.marginBottom || "") || 0)
-    : 0;
   const status = grid.querySelector<HTMLElement>(".stations-wall-tile footer");
   const statusH = status?.offsetHeight || 22;
   const gridStyle = getComputedStyle(grid);
-  const gap = Number.parseFloat(gridStyle.columnGap || gridStyle.gap) || 14;
+  const gap = Number.parseFloat(gridStyle.columnGap || gridStyle.gap) || 10;
   const frameSize = wallFrameSize({
     contentWidth,
     contentHeight,
     padX: padLeft + padRight,
-    headerH,
+    headerH: 0,
     statusH,
     gap,
-    columns,
+    columns: WALL_COLUMNS,
+    rows: WALL_ROWS,
   });
-  const minPicture = columns === 3 ? 72 : 88;
   return {
     videoW: frameSize.videoW,
     gridW: frameSize.gridW,
-    fits: (frameSize.videoW * 9) / 16 >= minPicture,
+    fits: (frameSize.videoW * 9) / 16 >= 56,
   };
 }
 
@@ -208,27 +206,23 @@ export function CameraWallView({
   metaByKey,
   zh,
   fps,
+  page,
   onPreview,
-  onClear,
-  selected,
 }: {
   items: FleetStation[];
   metaByKey: ReadonlyMap<string, StationFleetMeta>;
   zh: boolean;
   fps: CameraFps;
-  selected: boolean;
-  onClear: () => void;
+  page: number;
   onPreview: (
     item: FleetStation,
     view: CameraView,
     trigger: HTMLElement,
   ) => void;
 }) {
-  const [columns, setColumns] = useState<2 | 3>(2);
-  const [page, setPage] = useState(1);
   const [fit, setFit] = useState<WallFit>();
   const wallRef = useRef<HTMLElement>(null);
-  const size = columns * columns;
+  const size = WALL_PAGE_SIZE;
   const pageCount = Math.max(1, Math.ceil(items.length / size));
   const currentPage = Math.min(page, pageCount);
   // Every cell streams; the page sets the other views' maximum.
@@ -238,7 +232,7 @@ export function CameraWallView({
     if (!wall) return;
     let frame = 0;
     const apply = () => {
-      const next = measureWall(wall, columns);
+      const next = measureWall(wall);
       if (!next) return;
       setFit((current) =>
         current &&
@@ -261,7 +255,7 @@ export function CameraWallView({
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [columns, items.length, currentPage]);
+  }, [items.length, currentPage]);
 
   return (
     <section
@@ -274,48 +268,9 @@ export function CameraWallView({
         fit ? { ["--wall-video" as string]: `${fit.videoW}px` } : undefined
       }
     >
-      <div className="stations-view-options">
-        <div
-          className="stations-segments"
-          role="group"
-          aria-label={zh ? "宫格大小" : "Grid size"}
-        >
-          {([2, 3] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={columns === value}
-              onClick={() => {
-                setColumns(value);
-                setPage(1);
-              }}
-            >
-              {value} × {value}
-            </button>
-          ))}
-        </div>
-        {selected && (
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => {
-              onClear();
-              setPage(1);
-            }}
-          >
-            {zh ? "显示全部机器人" : "Show all robots"}
-          </button>
-        )}
-        <FleetPagination
-          page={currentPage}
-          pageCount={pageCount}
-          zh={zh}
-          onPage={setPage}
-        />
-      </div>
       {items.length ? (
         <div
-          className={`stations-wall-grid is-${columns}`}
+          className="stations-wall-grid"
           data-wall-video-w={fit?.videoW}
           data-wall-grid-w={fit?.gridW}
           style={fit ? { width: fit.gridW } : undefined}

@@ -1766,14 +1766,10 @@
    conflict, empty and error states use the same box. The name and status line match
    the picture width and sit on its bottom edge. */
 .stations-page .stations-wall {
-  --wall-gap: 14px;
+  --wall-gap: 10px;
   width: 100%;
   max-width: none;
   min-width: 0;
-}
-.stations-page .stations-wall .stations-view-options {
-  margin: 0 0 6px;
-  min-height: 0;
 }
 .stations-page .stations-groups:has(.stations-wall) {
   min-width: 0;
@@ -1783,17 +1779,14 @@
 }
 .stations-wall-grid {
   display: grid;
-  grid-template-columns: repeat(2, var(--wall-video, minmax(0, 1fr)));
-  gap: var(--wall-gap, 14px);
+  grid-template-columns: repeat(5, var(--wall-video, minmax(0, 1fr)));
+  gap: var(--wall-gap, 10px);
   align-items: start;
   justify-content: center;
   width: max-content;
   max-width: 100%;
   height: auto;
   margin-inline: auto;
-}
-.stations-wall-grid.is-3 {
-  grid-template-columns: repeat(3, var(--wall-video, minmax(0, 1fr)));
 }
 .stations-wall-tile {
   display: flex;

@@ -30,7 +30,7 @@ import { CAMERA_STREAMS_PER_VIEWER, LIVE_STREAM_CHOICES, liveStreamLimit, type L
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { computeFleetSummary, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, selectFleetSummary, type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode } from "../lib/stationFleet";
-import { CameraWallView, FleetPagination } from "./CameraWallView";
+import { CameraWallView, FleetPagination, WALL_PAGE_SIZE } from "./CameraWallView";
 import { StationsTableView } from "./StationsTableView";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";
 import { StationCard, type StationCardVariant } from "./StationCard";
@@ -119,6 +119,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const liveStreams: LiveStreamChoice = (LIVE_STREAM_CHOICES as readonly (number | "all")[]).includes(storedLiveStreams) ? storedLiveStreams : 4;
   const [fps, setFps] = usePersistentState<CameraFps>("rlark.stations.cameraFps", DEFAULT_CAMERA_FPS);
   const [wallKeys, setWallKeys] = useState<Set<string>>(new Set());
+  const [wallPage, setWallPage] = useState(1);
   const [showAdmissions, setShowAdmissions] = useState(false);
   const [admissionsLoading, setAdmissionsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -394,7 +395,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   useLayoutEffect(() => {
     if (view !== "wall") cameraMediaScheduler.setMaxLiveStreams(liveLimit);
   }, [view, liveLimit]);
-  useEffect(() => setCardPage(1), [phase, search, model, zone, powerFilter, occupancy, alertOnly, sort, clusterID, summaryFilter]);
+  useEffect(() => { setCardPage(1); setWallPage(1); }, [phase, search, model, zone, powerFilter, occupancy, alertOnly, sort, clusterID, summaryFilter]);
 
   const selectionKey = (item: StationItem) => `${keyOf(item)}/${item.spec.nodeUID}`;
   const choose = useCallback((item: StationItem, checked: boolean) => {
@@ -407,6 +408,9 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     });
   }, []);
   const visibleRobots = visible.filter(isRobotItem);
+  const wallItems = wallKeys.size ? fleet.filter((item) => isRobotItem(item) && wallKeys.has(selectionKey(item))) : visibleRobots;
+  const wallPages = Math.max(1, Math.ceil(wallItems.length / WALL_PAGE_SIZE));
+  const currentWallPage = Math.min(wallPage, wallPages);
   // The robots that pass between their vendor and RLark: one its vendor holds is not RLark's to command and is chosen here all the same.
   const isHolderItem = (item: StationItem) => Boolean(labelsOf(item)?.["rlark.io/robot-holder"]) && stationPhase(item) !== "Retired";
   const holderItems = visible.filter(isHolderItem);
@@ -1067,6 +1071,12 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           <option value="name">{zh ? "按名称" : "By name"}</option><option value="alert">{zh ? "异常优先" : "Alerts first"}</option>
           <option value="heartbeat">{zh ? "最近上报" : "Latest report"}</option><option value="restarts">{zh ? "重启次数" : "Reboots"}</option>
         </select>
+        {view === "wall" && <div className="stations-wall-controls">
+          {wallKeys.size > 0 && <button type="button" className="secondary-button" onClick={() => { setWallKeys(new Set()); setWallPage(1); }}>
+            {zh ? "显示全部机器人" : "Show all robots"}
+          </button>}
+          <FleetPagination page={currentWallPage} pageCount={wallPages} zh={zh} onPage={setWallPage} />
+        </div>}
       </div>
 
       {view !== "wall" && <>
@@ -1092,8 +1102,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
 
       <section className={`stations-groups refreshable-region${refreshing ? " is-refreshing" : ""}`} aria-busy={refreshing} aria-label={zh ? "场站节点" : "Site nodes"}>
         {loading && items.length === 0 ? <div className="stations-state muted">{zh ? "正在加载…" : "Loading…"}</div>
-          : view === "wall" ? <CameraWallView items={wallKeys.size ? fleet.filter((item) => isRobotItem(item) && wallKeys.has(selectionKey(item))) : visibleRobots}
-              metaByKey={metaByKey} zh={zh} fps={fps} selected={wallKeys.size > 0} onClear={() => setWallKeys(new Set())} onPreview={openZoom} />
+          : view === "wall" ? <CameraWallView items={wallItems} metaByKey={metaByKey} zh={zh} fps={fps} page={currentWallPage} onPreview={openZoom} />
           : visible.length === 0 ? <div className="stations-state muted">{zh ? "没有匹配的场站节点" : "No matching site nodes"}</div>
           : view === "table" ? <StationsTableView items={unfolded} metaByKey={metaByKey} nodesByKey={nodesByKey} chosen={new Set(visible.filter((item) => (isRobotItem(item) || isHolderItem(item)) && chosen.has(selectionKey(item))).map(keyOf))} holder={holderSwitch}
               now={now} zh={zh} restartBusy={(item) => Boolean(outstandingRestart(restartObservationOf(item)) ||
