@@ -3,6 +3,7 @@
 package stationidentity
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -93,7 +95,8 @@ type observationRequest struct {
 	Observation Observation `json:"observation"`
 }
 
-func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (a *API) ServeHTTP(response http.ResponseWriter, r *http.Request) {
+	w := &rejectionLog{ResponseWriter: response, request: r}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	switch route := r.Method + " " + r.URL.Path; {
@@ -344,6 +347,27 @@ func writeAuthError(w http.ResponseWriter, err error) {
 	}
 	writeError(w, http.StatusUnauthorized, "identity rejected")
 }
+
+// rejectionLog records why a request was refused: the caller sees only the
+// status and its error body, and it may be an agent nobody watches.
+type rejectionLog struct {
+	http.ResponseWriter
+	request *http.Request
+	status  int
+}
+
+func (w *rejectionLog) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *rejectionLog) Write(body []byte) (int, error) {
+	if w.status >= http.StatusBadRequest {
+		log.Printf("%s %s from %s: %d %s", w.request.Method, w.request.URL.Path, w.request.RemoteAddr, w.status, bytes.TrimSpace(body))
+	}
+	return w.ResponseWriter.Write(body)
+}
+
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
