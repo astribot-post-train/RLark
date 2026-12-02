@@ -432,13 +432,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [muteOverride, setMuteOverride] = useState<boolean>();
   const [poseDesiredPending, setPoseDesiredPending] = useState(false);
   const [poseDesiredOverride, setPoseDesiredOverride] = useState<boolean>();
-  const isNodeMuted = (key: string) => {
-    const node = nodesByKey[key];
-    const lbl = node?.metadata?.labels?.["rlark.io/robot-call-mute"];
-    const ann = node?.metadata?.annotations?.["rlark.io/robot-call"];
-    return lbl === "true" || ann === "muted" || ann === "silent";
-  };
-  const serverMuted = heldRobots.length > 0 && heldRobots.some((robot) => isNodeMuted(robot.key));
+  const serverMuted = heldRobots.some((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-call-mute"] === "true");
   useEffect(() => {
     if (muteOverride !== undefined && serverMuted === muteOverride) setMuteOverride(undefined);
   }, [muteOverride, serverMuted]);
@@ -1152,12 +1146,12 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               onClick={() => void toggleDesiredPose()}>
               {poseDesiredHome ? (zh ? "期望回位中" : "Desired: Home") : (zh ? "期望回位" : "Want home")}
             </button>
-            <button type="button" className={callsMuted ? "primary-button" : "secondary-button"} aria-pressed={callsMuted} disabled={muting || !heldRobots.length}
-              title={zh ? "期望状态：点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复红灯+播报（无需选中）" : "Desired mute: when lit, all robot calls show red lamp without voice; press again to restore voice (no selection needed)"}
-              onClick={() => void muteCalls()}>
-              {callsMuted ? (zh ? "呼叫已静音" : "Calls muted") : (zh ? "呼叫静音" : "Mute calls")}
-            </button>
           </>}
+          <button type="button" className={callsMuted ? "primary-button" : "secondary-button"} aria-pressed={callsMuted} disabled={muting || !heldRobots.length}
+            title={zh ? "期望状态：点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复红灯+播报（无需选中）" : "Desired mute: when lit, all robot calls show red lamp without voice; press again to restore voice (no selection needed)"}
+            onClick={() => void muteCalls()}>
+            {callsMuted ? (zh ? "呼叫已静音" : "Calls muted") : (zh ? "呼叫静音" : "Mute calls")}
+          </button>
         </div>
         {view === "table" && groups.size > 0 && <div className="stations-table-clusters" role="group" aria-label={zh ? "折叠集群" : "Collapse clusters"}>
           {[...groups.values()].map(groupToggle)}
