@@ -18,13 +18,14 @@ convergence's. On the Node a robot lowered from ready to off reads powered while
 is in use (a component's mark under /run/rlark/in-use: a session attached to the device layer, a Station with a
 Run), unless forced with a reason. The state is the vendor's: its system
 monitor publishes every component's status codes (/astribot_error_code/multi_error_code, 30 Hz); a code's digits are
-module (12 power and hardware, 13 driver), level (0 normal, 1 warning, 2 error) and part.
+module (12 power and hardware, 13 driver), level (0 normal, 1 warning, 2 error) and part. A code in WARNINGS is of
+level 2 but no error: it is reported as a warning, never a fault.
 
 It speaks ROS itself (rospy, the vendor's noetic) to the robot's master at S1U_ROS_IP_ADDRESS, as a node at that address
 (the container is on the host's network). It listens on a Unix socket only (S1U_SERVICE_SOCKET); RLark reaches it on
 the node and decides who may press, and records who did.
 
-    GET  /power   the state: monitor, powered, driver, emergency_stop, ready, errors, power_level, driver_level, power_wait_s,
+    GET  /power   the state: monitor, powered, driver, emergency_stop, ready, errors, warnings, power_level, driver_level, power_wait_s,
                   driver_stop_wait_s, restart (the last restart asked for at RLark and its phase, or null), desired
                   (off | powered | ready, the desired state in force), waiting (why it is not converging now, "" when
                   nothing waits), station (the Node's label rlark.io/station, "S03", or null) and station_mark (the
@@ -74,7 +75,8 @@ wants it up, RLark starts it"). It is RLark's, on the robot's Node object:
     label       rlark.io/power-state   what the robot is now: off | powered | ready | estop | fault | unknown
     annotation  rlark.io/power         {"desired", "state", "waiting": why it is not converging now, "recovered": the
                                        last times this service brought the robot back to its desired state,
-                                       "pose": the last home movement (POST /pose), "errors": the vendor's codes of level 2 (error) the state is fault for}
+                                       "pose": the last home movement (POST /pose), "errors": the vendor's codes of level 2 (error) the state is fault for,
+                                       "warnings": those of WARNINGS present}
     label       rlark.io/robot-claim   the Run that holds the robot (the management plane's label, granted, renewed
                                        and ended by the Gateway). Mirrored to the host's /run/rlark/s1u/claim as
                                        {"holder"}, no file while nobody holds the robot, within a moment of its
@@ -145,6 +147,9 @@ SERVICES = {"power_on": ("power_command", True), "power_off": ("power_command", 
             "driver_on": ("driver_command", True), "driver_off": ("driver_command", False),
             "restart": ("reboot_command", True)}
 EMERGENCY_STOP, DRIVER_NORMAL = "12200100", "13000000"
+# Of level 2 but not in the vendor's error map, with the robot working under it for hours: the driver's warning, as
+# Fleet's device layer reads it. Counted as an error it repaired and called for robots that were fine.
+WARNINGS = {"12260000"}
 POWER_OFF_SECONDS = 10.0  # the vendor's page: "关节电机下电后需等待10s后方可上电"
 CODES_SECONDS = 0.5  # the vendor's monitor publishes at 30 Hz
 # The hardware reports at 30 Hz while the motors are on, and its code stays in the monitor's publications for 0.8 s after
@@ -207,16 +212,17 @@ def robot_state(codes, powered_off_s=None, driver_stop_wait_s=0.0):
     ``powered_off_s``: seconds since this service powered the motors off; ``driver_stop_wait_s``: seconds until the
     motors may be powered off after the driver that was running."""
     if codes is None:
-        return dict(monitor=False, powered=False, driver=False, emergency_stop=False, ready=False, errors=[],
+        return dict(monitor=False, powered=False, driver=False, emergency_stop=False, ready=False, errors=[], warnings=[],
                     power_level=None, driver_level=None, power_wait_s=0.0, driver_stop_wait_s=0.0)
 
     def level(module):
         return max((int(code[2]) for code in codes if code.startswith(module)), default=None)
 
     wait = 0.0 if powered_off_s is None else max(0.0, POWER_OFF_SECONDS - powered_off_s)
-    errors = sorted(code for code in codes if code[2] == "2")
+    errors = sorted(code for code in codes if code[2] == "2" and code not in WARNINGS)
     return dict(monitor=True, powered=level("12") is not None, driver=level("13") is not None,
                 emergency_stop=EMERGENCY_STOP in codes, ready=DRIVER_NORMAL in codes and not errors, errors=errors,
+                warnings=sorted(WARNINGS.intersection(codes)),
                 power_level=level("12"), driver_level=level("13"), power_wait_s=ceil(wait * 10) / 10,  # never less than what is left
                 driver_stop_wait_s=ceil(driver_stop_wait_s * 10) / 10)
 
@@ -1166,18 +1172,18 @@ def follow(power):
             power.repair.tick(seen["labels"], seen["annotations"])
         if power.pose and "labels" in seen:
             power.pose.reconcile(seen["labels"].get(WANTED_POSE, ""))
-        errors, summary = power.state()["errors"], power.summary()
+        state, summary = power.state(), power.summary()
         pose_desired = power.pose.desired if power.pose else ""
         pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
-            recovered=power.recovered, errors=errors, restart=power.restart, pose=power.pose and power.pose.report)),
+            recovered=power.recovered, errors=state["errors"], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report)),
             power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
             pose_desired, pose_state)
         if now != report[0]:
             if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
-                print("%s state %s%s" % (time.strftime("%F %T"), summary, " (codes %s)" % ",".join(errors) if errors else ""),
+                print("%s state %s%s" % (time.strftime("%F %T"), summary, " (codes %s)" % ",".join(state["errors"]) if state["errors"] else ""),
                       flush=True)
             report[0] = now
             reported.set()

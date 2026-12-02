@@ -6,7 +6,7 @@ A fault is, from the Node as watched (power.watch: a change is seen within a mom
     camera     rlark.io/camera-state stuck: the cameras' ladder (driver restarts, the USB reset) gave up on one
     self-check rlark.io/self-check-state failed, while the cameras' ladder is not still at work (camera-state
                recovering): the device layer's check of joints, grippers, driver, cameras
-    hardware   the vendor's codes of level 2 (power.Power.summary() fault)
+    hardware   the vendor's codes of level 2 other than power.WARNINGS (power.Power.summary() fault)
 The steps, each tried once, in order, from the first (or from the one after the step that last repaired the robot,
 when the fault comes back within REPEAT_SECONDS):
     driver     the robot's driver stopped (the arms sink for S1U_DRIVER_STOP_SECONDS), started, the camera driver
@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 
 STEPS = ("driver", "power", "reboot", "call")
-FAULT_PERSIST_SECONDS = 15.0  # hardware/self-check faults must stay this long (ignores <1 s blips like 12260000)
+FAULT_PERSIST_SECONDS = 15.0  # hardware and self-check faults must stay this long: a blip is none
 MIN_VERIFY_SECONDS = 45.0  # a camera driver restart blanks the cameras for about 25 s
 VERIFY_SECONDS = 150.0  # covers the self-check's minute after the cameras are back
 REBOOT_VERIFY_SECONDS = 480.0  # the Orin and the x86 boot, the cameras' first 90 s, the first powered self-check

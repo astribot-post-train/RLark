@@ -126,19 +126,29 @@ def test_a_self_check_that_has_not_run_again_is_waited_for(tmp_path):
 
 def test_transient_hardware_fault_does_not_start_repair(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
-    service.receive("12000000,13000000,12260000")
+    service.receive("12000000,13000000,12210000")
     pipeline.tick(GOOD, {})
     clock.now += repair.FAULT_PERSIST_SECONDS - 1
     pipeline.tick(GOOD, {})
     assert pipeline.now["phase"] == "idle" and not calls
     service.receive("12000000,13000000")
     pipeline.tick(GOOD, {})
-    service.receive("12000000,13000000,12260000")
+    service.receive("12000000,13000000,12210000")
     pipeline.tick(GOOD, {})
     clock.now += repair.FAULT_PERSIST_SECONDS
     pipeline.tick(GOOD, {})
     finish(pipeline)
     assert pipeline.now["phase"] == "verifying" and pipeline.now["steps"][0]["step"] == "driver"
+
+
+def test_the_drivers_warning_is_no_fault(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.receive("12000000,13000000,12260000")
+    assert service.state()["errors"] == [] and service.state()["warnings"] == ["12260000"] and service.state()["ready"]
+    pipeline.tick(GOOD, {})
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "idle" and service.summary() == "ready" and not calls
 
 
 def test_nothing_while_in_use_and_a_robot_not_wanted_ready_calls_at_once(tmp_path):
