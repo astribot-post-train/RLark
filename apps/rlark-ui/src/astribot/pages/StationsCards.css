@@ -886,10 +886,10 @@
 .stations-page .stations-group-head .stations-group-count b { font-weight: 600; }
 .stations-page .stations-group-head .stations-group-count b.is-warn { color: color-mix(in srgb, var(--orange) 72%, var(--ink)); }
 
-/* Robot tiles: fixed three tracks that fill the row (no orphan track on wide screens). */
+/* Robot tiles: fixed four tracks that fill the row (no orphan track on wide screens). */
 .stations-page .stations-card-grid.is-robot-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .stations-page .station-tile {
