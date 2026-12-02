@@ -428,7 +428,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const selectedKeys = new Set(chosenItems.map(keyOf));
   const chosenEntries = entries.filter((entry) => selectedKeys.has(entry.key));
   // Declarative desired call mute (rlark.io/robot-call-mute): applies to every held robot without selection.
-  // Lit = desired muted (red lamp only, no voice for both manual and repair calls); unlit = desired voiced.
+  // Lit = every held robot muted (red lamp only, no voice for both manual and repair calls). A press sets all of them to
+  // the one state it shows next, so a partly muted fleet is muted, never unmuted, by it.
   const [muteOverride, setMuteOverride] = useState<boolean>();
   const [poseDesiredPending, setPoseDesiredPending] = useState(false);
   const [poseDesiredOverride, setPoseDesiredOverride] = useState<boolean>();
@@ -438,7 +439,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const ann = node?.metadata?.annotations?.["rlark.io/robot-call"];
     return lbl === "true" || ann === "muted" || ann === "silent";
   };
-  const serverMuted = heldRobots.length > 0 && heldRobots.some((robot) => isNodeMuted(robot.key));
+  const serverMuted = heldRobots.length > 0 && heldRobots.every((robot) => isNodeMuted(robot.key));
   useEffect(() => {
     if (muteOverride !== undefined && serverMuted === muteOverride) setMuteOverride(undefined);
   }, [muteOverride, serverMuted]);
