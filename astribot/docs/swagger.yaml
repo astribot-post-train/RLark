@@ -1594,6 +1594,64 @@ paths:
         '400': {description: Invalid body or the node is not a robot}
         '403': {description: Operator access is required}
         '404': {description: Node not found}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-call-mute:
+    put:
+      tags: [Node]
+      summary: Mute or unmute a robot's calls (administrator or operator)
+      description: >-
+        Sets or clears label rlark.io/robot-call-mute ("true") on the robot Node. While it is set every call of the
+        robot, manual or the repair pipeline's, lights the red lamp without the voice.
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [muted]
+              properties:
+                muted: {type: boolean}
+      responses:
+        '200':
+          description: The updated node
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Node'
+        '400': {description: Invalid body or the node is not a robot}
+        '403': {description: Operator access is required}
+        '404': {description: Node not found}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-pose:
+    put:
+      tags: [Node]
+      summary: Keep a robot at its home pose while idle, or let it be (administrator or operator)
+      description: >-
+        Sets (desired "home") or clears (desired "") label rlark.io/robot-pose on the robot Node. The robot's power
+        service moves an idle, ready robot home and reports rlark.io/pose-state (home | moving | away).
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [desired]
+              properties:
+                desired: {type: string, enum: [home, ""]}
+      responses:
+        '200':
+          description: The updated node
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Node'
+        '400': {description: Invalid body or the node is not a robot}
+        '403': {description: Operator access is required}
+        '404': {description: Node not found}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart:
     post:
       tags: [Node]
