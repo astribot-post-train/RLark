@@ -17,6 +17,18 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 - `/api/iam/*` 直接转给 IAM。发布版 Nginx 对 `POST /api/v1/auth/login` 返回 HTTP 403 JSON，Gateway 也会在启用 `--disable-native-login` 时独立拒绝该请求。
 - 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。若 HTTPS 入口把 `/admin` 重定向到总览，总览也会显示当前登录账号。
 
+## 授权策略
+
+Astribot 发布版 IAM 使用 Casbin 执行内嵌的 `apps/rlark/astribot/authorization/policy.csv`，为管理员、操作员和只读用户校验控制台页面和经过 IAM 的业务请求。Gateway 继续执行自己的授权和资源校验。已有账号、会话和角色分配继续存放在 PostgreSQL。
+
+调整 HTTP 方法、路径和角色时评审策略文件。无匹配规则时拒绝，显式拒绝优先。常规构建通过 Go 执行同一份策略。在仓库根目录运行以下命令，验证发布版使用的 Casbin 执行器。
+
+```bash
+repo=$(pwd)
+GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
+  ./astribot/authorization ./astribot/iam
+```
+
 ## 组件与文件
 
 | 组件 | 位置 |

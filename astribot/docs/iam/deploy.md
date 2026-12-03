@@ -17,6 +17,18 @@ Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) as
 - `/api/iam/*` goes to IAM directly. The release Nginx returns HTTP 403 JSON for `POST /api/v1/auth/login`, and the Gateway independently rejects it when `--disable-native-login` is set.
 - The account menu displays the username returned by IAM on both the console and the admin pages. An HTTPS ingress that redirects `/admin` to the overview still displays the signed-in account there.
 
+## Authorization policy
+
+The Astribot IAM release binary uses Casbin to evaluate the embedded `apps/rlark/astribot/authorization/policy.csv` for the administrator, operator and viewer roles. This policy covers console pages and IAM-admitted business requests. The Gateway keeps its own authorization and resource validation. Existing accounts, sessions and role assignments remain in PostgreSQL.
+
+Review changes to HTTP methods, paths and roles in the policy file. Requests with no match are denied and explicit denials take precedence. Standard builds evaluate the same policy in Go. Run the Casbin release evaluator tests from the repository root.
+
+```bash
+repo=$(pwd)
+GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
+  ./astribot/authorization ./astribot/iam
+```
+
 ## Components and files
 
 | Component | Location |
