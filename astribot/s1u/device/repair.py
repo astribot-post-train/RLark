@@ -252,8 +252,10 @@ class Repair:
     def end(self, phase, labels, annotations):
         if self.now["steps"]:
             repaired_by = self.now["steps"][-1]["step"]
-            if repaired_by != "call":
-                self.last = (STEPS.index(repaired_by), self.wall())
+            # A fault gone while the site was called (a fault code that comes and goes, s1u-291 12-03) is no
+            # repair: back within REPEAT_SECONDS it is called again at once, and the driver, the motors and the
+            # robot are not cycled every half hour for a fault none of them repairs.
+            self.last = (STEPS.index(repaired_by) - 1 if repaired_by == "call" else STEPS.index(repaired_by), self.wall())
             self.event("Repaired", "after %s: %s" % (repaired_by, self.now["cause"]), "Normal")
         self.now["phase"] = phase
         self.write_log()

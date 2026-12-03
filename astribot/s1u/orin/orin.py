@@ -495,7 +495,14 @@ class Orin:
             # as the Orbbec SDK that opens it last logged it.
             camera_driver="awk '/PROJECT_NAME: \"astribot_camera_abs\"/ {f = 1} f && /PROJECT_GIT_HASH/ {gsub(/\"/, \"\", $2); "
                           "print $2; exit}' ~/astribot_workspace/VERSION.yaml 2>/dev/null",
-            head_firmware="grep -aoE 'Firmware version: [0-9.]+' ~/Log/OrbbecSDK.log.txt 2>/dev/null | tail -1 | cut -d' ' -f3"))
+            head_firmware="grep -aoE 'Firmware version: [0-9.]+' ~/Log/OrbbecSDK.log.txt 2>/dev/null | tail -1 | cut -d' ' -f3",
+            # Whether the vendor's nodes on the Orin can be on the robot's ROS master (s1u-012 12-03: none of them
+            # was, through two reboots): the master reached, the ROS processes running, the master they are told of.
+            vendor_ros="timeout 3 bash -c 'echo > /dev/tcp/%s/11311' 2>/dev/null && printf 'master reached' || printf "
+                       "'master not reached'; printf '; %%s ROS processes' $(pgrep -c -f 'roslaunch|rosmaster|_node|rosrun'); "
+                       "printf '; ROS_MASTER_URI in the vendor env: '; grep -h ROS_MASTER_URI ~/astribot_workspace/*.sh "
+                       "~/.bashrc 2>/dev/null | head -2 | tr '\\n' ' '" % self.robot_address))
+        result["vendor_ros"] = read.get("vendor_ros", "")
         result["versions"] = dict(camera_driver=read.get("camera_driver", ""), head_firmware=read.get("head_firmware", ""))
         result["time_chain_running"] = read.get("time_chain_running", "")
         result["time_chain_down"] = read.get("time_chain", "")

@@ -243,3 +243,17 @@ def test_a_camera_off_the_orins_usb_is_no_matter_of_the_driver_or_the_motors():
     pipeline.tick(STUCK, gone)
     finish(pipeline)
     assert [step["step"] for step in pipeline.now["steps"]] == ["reboot"]  # neither the driver's step nor the motors'
+
+
+def test_a_fault_that_comes_back_after_a_call_is_called_again_and_nothing_is_cycled(tmp_path):
+    """s1u-291 12-03: a hardware code that came and went made each return start the steps anew, rebooting the robot."""
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    pipeline.now["next"] = repair.STEPS.index("call")
+    pipeline.begin("hardware errors 12230800", repair.STEPS.index("call"), STUCK, CAMERAS)
+    assert pipeline.now["phase"] == "called"
+    pipeline.tick(GOOD, {})  # the code is gone for a moment
+    assert pipeline.now["phase"] == "repaired"
+    clock.now += repair.REPEAT_SECONDS - 60
+    del calls[:]
+    pipeline.tick(STUCK, CAMERAS)  # back: called at once
+    assert pipeline.now["phase"] == "called" and [step["step"] for step in pipeline.now["steps"]] == ["call"] and not calls
