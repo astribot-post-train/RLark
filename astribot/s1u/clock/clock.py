@@ -97,10 +97,14 @@ def measure(source, exchanges=4):
 
 class Servo:
     """A PI servo on the offset (seconds ahead): the hardware clock's frequency in ppm, within LIMIT_PPM. The gains
-    are linuxptp's for this period (0.7 and 0.3 per period)."""
+    are low and critically damped (0.05 and 0.05 ** 2 / 4 per period): the offset is SNTP's through the site's tunnel,
+    a millisecond or two of noise, and this clock is the grandmaster of the robot's PTP. With linuxptp's gains (0.7,
+    0.3) that noise moved its rate by 100 ppm and more from one period to the next (12-03: -162, -57, -12, +14 ppm
+    in eight minutes on a locked robot), while every robot's vendor monitor said PC 时间同步失败 (12260000) every
+    two minutes."""
 
     def __init__(self, period=PERIOD_SECONDS):
-        self.proportional, self.integral, self.sum = 0.7 / period, 0.3 / period, 0.0
+        self.proportional, self.integral, self.sum = 0.05 / period, 0.05 ** 2 / 4 / period, 0.0
 
     def frequency(self, offset):
         ppm = -(self.proportional * offset + self.integral * self.sum) * 1e6
