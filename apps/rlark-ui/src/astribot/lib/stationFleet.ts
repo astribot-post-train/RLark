@@ -11,6 +11,7 @@ import {
   machineModel,
   robotMaintenanceState,
   robotPowerState,
+  robotRepair,
   robotSelfCheckState,
 } from "./siteNodeDisplay.js";
 import { cameraCells, publishedCameras } from "./cameras.js";
@@ -37,6 +38,7 @@ export interface StationFleetMeta {
   zone: string;
   powerBucket: "running" | "powered" | "off" | "alert" | "unknown";
   driverReady: boolean;
+  calling: boolean;
   cameraFault: boolean;
   occupied: boolean;
   alertSeverity: number;
@@ -118,8 +120,9 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
       item.site?.labels?.["rlark.io/robot-model"] ||
       "",
     zone,
+    // Power and driver only: a robot whose self-check failed is still powered.
     powerBucket:
-      severity >= 3
+      state === "fault" || state === "estop"
         ? "alert"
         : state === "ready"
           ? "running"
@@ -129,6 +132,11 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
               ? "off"
               : "unknown",
     driverReady: state === "ready",
+    // Called from RLark, or by the robot itself once its repair gave up.
+    calling:
+      annotations["rlark.io/robot-call"] === "true" ||
+      annotations["rlark.io/robot-call"] === "silent" ||
+      robotRepair(annotations["rlark.io/repair"])?.phase === "called",
     cameraFault,
     occupied:
       labels["rlark.io/occupied"] === "true" ||

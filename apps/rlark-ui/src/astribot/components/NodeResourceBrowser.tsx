@@ -24,7 +24,7 @@ import {
   useColumnFilter,
 } from "../../components/shared";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
-import { NodeNetworkAddresses } from "../components/NodeNetworkAddresses";
+import { NodeLinkState, NodeNetworkAddresses } from "../components/NodeNetworkAddresses";
 import { heldByVendor } from "../lib/siteNodeDisplay";
 import { RobotHolderBar, RobotHolderSwitch } from "./RobotHolderSwitch";
 import { useRobotMachines } from "./useRobotMachines";
@@ -183,7 +183,9 @@ export function NodeResourceBrowser({
           (!normalizedQuery || searchable.includes(normalizedQuery))
         );
       })
+      // Control planes first: each cluster is only as up as its control plane.
       .sort((a, b) =>
+        Number(isControlPlaneLabels(getNodeAllLabels(b))) - Number(isControlPlaneLabels(getNodeAllLabels(a))) ||
         nodeLabel(a).localeCompare(nodeLabel(b), zh ? "zh-CN" : "en", {
           numeric: true,
         }),
@@ -514,6 +516,7 @@ export function NodeResourceBrowser({
                     })}
                   </span>
                   <span className="node-row-status">
+                    <span className="node-row-status-line">
                     <StatusBadge phase={phase} copy={c} />
                     <RobotHolderSwitch node={node} machine={holderMachines[node.metadata.name]} zh={zh} />
                     {removalEntry && (removalActive || removalFailed || removalDone) && (
@@ -552,9 +555,11 @@ export function NodeResourceBrowser({
                         )}
                       </span>
                     )}
+                    </span>
+                    <NodeLinkState network={nodeNetworks[nodeNetworkKey(node)]} zh={zh} />
                   </span>
                   <span className="node-row-meta" title={namespace}>
-                    <ClusterName clusters={clusters} namespace={namespace} />
+                    <ClusterName clusters={clusters} namespace={namespace} stacked />
                   </span>
                   <span className="node-row-location" title={location}>
                     {location}

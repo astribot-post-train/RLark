@@ -7,7 +7,6 @@ import { formatChinaDateTime } from "../../utils/time.js";
 // lan is the address of a robot's entry device (its Orin) on its site's network, where a scan last saw it.
 export function NodeNetworkAddresses({ node, network, lan, zh }: { node: CRDNode; network?: NodeNetworkDisplay; lan?: string; zh: boolean }) {
   const model = nodeNetworkModel(node, network);
-  const selfLine = network?.site ? nodeSelfLine(network.site, zh) : "";
   // The S1U's vendor page, through the console's nginx (port 5141, rlark-ui.nginx.conf): opened at the robot's own
   // tunnel address its script dials 192.168.0.10, which only the robot's own network reaches.
   const vendorAddress = node.metadata.labels?.["rlark.io/robot-model"] === "s1u" ? model.addresses[0]?.address : undefined;
@@ -66,13 +65,22 @@ export function NodeNetworkAddresses({ node, network, lan, zh }: { node: CRDNode
           </span>
         </span>
       )}
-      {network?.site && (
-        <span className={`node-network-line node-link ${nodeLinkHealth(network.site)}`} title={network.site.summary || undefined}>
-          <span className="node-network-label">{zh ? "链路" : "Link"}</span>
-          <span>{nodeLinkLine(network.site, zh)}</span>
-        </span>
-      )}
-      {network?.site?.clock && (
+    </span>
+  );
+}
+
+// A node's site link, clock and self-heal lines: they say whether it can be
+// reached, so the list shows them under its status rather than its addresses.
+export function NodeLinkState({ network, zh }: { network?: NodeNetworkDisplay; zh: boolean }) {
+  if (!network?.site) return null;
+  const selfLine = nodeSelfLine(network.site, zh);
+  return (
+    <span className="node-network-addresses">
+      <span className={`node-network-line node-link ${nodeLinkHealth(network.site)}`} title={network.site.summary || undefined}>
+        <span className="node-network-label">{zh ? "链路" : "Link"}</span>
+        <span>{nodeLinkLine(network.site, zh)}</span>
+      </span>
+      {network.site.clock && (
         <span
           className={`node-network-line node-link ${nodeClockContested(network.site.clock) ? "down" : { Aligned: "connected", Off: "down", Unknown: "unknown" }[network.site.clock.state]}`}
           title={network.site.clock.reason || (zh ? `测量误差 ±${(network.site.clock.round_trip_ms / 2).toFixed(0)} ms` : `±${(network.site.clock.round_trip_ms / 2).toFixed(0)} ms`)}
@@ -81,7 +89,7 @@ export function NodeNetworkAddresses({ node, network, lan, zh }: { node: CRDNode
           <span>{nodeClockLine(network.site.clock, zh)}</span>
         </span>
       )}
-      {network?.site?.self && selfLine && (
+      {network.site.self && selfLine && (
         <span
           className={`node-network-line node-link ${network.site.self.state === "down" || nodeNeedsPerson(network.site) ? "down" : "connected"}`}
           title={network.site.self.actions.at(-1)?.result}

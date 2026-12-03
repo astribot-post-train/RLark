@@ -10,7 +10,7 @@ import {
   nodeSelfLine,
   nodeSelfLink,
 } from "../dist/test/astribot/lib/nodeNetwork.js";
-import { NodeNetworkAddresses } from "../dist/test/astribot/components/NodeNetworkAddresses.js";
+import { NodeLinkState, NodeNetworkAddresses } from "../dist/test/astribot/components/NodeNetworkAddresses.js";
 import { NodeLinks } from "../dist/test/astribot/components/NodeLinks.js";
 
 const node = {
@@ -35,6 +35,7 @@ const render = (network, zh = true) =>
   renderToStaticMarkup(
     React.createElement(NodeNetworkAddresses, { node, network, zh }),
   );
+const renderLink = (network, zh = true) => renderToStaticMarkup(React.createElement(NodeLinkState, { network, zh }));
 
 test("missing WG telemetry retains the node IP without inventing a peer or gateway", () => {
   const model = nodeNetworkModel(node);
@@ -110,7 +111,7 @@ test("a robot shows its entry device's address on the site's network", () => {
 
 test("a node shows its clock against what every clock is held to", () => {
   const clock = { state: "Off", since: "2026-12-01T07:40:00Z", offset_ms: 71937.9, round_trip_ms: 1.6, max_offset_ms: 50 };
-  const render = (clock) => renderToStaticMarkup(React.createElement(NodeNetworkAddresses, { node, network: { ...current, site: { online: true, links: [], summary: "", clock } }, zh: true }));
+  const render = (clock) => renderLink({ ...current, site: { online: true, links: [], summary: "", clock } });
   assert.match(render(clock), /node-link down.*时钟.*偏差 \+71\.9 s，超过 50 ms/);
   assert.match(render({ ...clock, state: "Aligned", offset_ms: -12.4 }), /node-link connected.*−12 ms/);
   assert.match(render({ ...clock, state: "Unknown", reason: "no answer" }), /no answer.*测不到/);
@@ -158,17 +159,17 @@ const unansweredLeaf = {
 
 test("a node whose hubs all hear it is connected and shows no summary", () => {
   assert.equal(nodeLinkHealth(connectedLeaf), "connected");
-  assert.match(render({ site: connectedLeaf }), /node-link connected.*5 个 Hub 都已连通/);
-  assert.match(render({ site: { online: true, tunnel: "verified", role: "Hub", links: [], summary: "" } }), /在线/);
+  assert.match(renderLink({ site: connectedLeaf }), /node-link connected.*5 个 Hub 都已连通/);
+  assert.match(renderLink({ site: { online: true, tunnel: "verified", role: "Hub", links: [], summary: "" } }), /在线/);
 });
 
 test("a silent or unanswered hub marks the node down and names the hub", () => {
   assert.equal(nodeLinkHealth(silentLeaf), "down");
-  assert.match(render({ site: silentLeaf }), /node-link down/);
-  assert.match(render({ site: silentLeaf }), /alexfu 收不到它的包/);
-  assert.match(render({ site: silentLeaf }), /title="nothing arrives from this node at rlark-robot-s1u-01\/alexfu"/);
-  assert.match(render({ site: unansweredLeaf }), /请求到了 cailiang，回包回不来/);
-  assert.match(render({ site: { ...connectedLeaf, online: false } }), /心跳中断/);
+  assert.match(renderLink({ site: silentLeaf }), /node-link down/);
+  assert.match(renderLink({ site: silentLeaf }), /alexfu 收不到它的包/);
+  assert.match(renderLink({ site: silentLeaf }), /title="nothing arrives from this node at rlark-robot-s1u-01\/alexfu"/);
+  assert.match(renderLink({ site: unansweredLeaf }), /请求到了 cailiang，回包回不来/);
+  assert.match(renderLink({ site: { ...connectedLeaf, online: false } }), /心跳中断/);
   assert.equal(nodeLinkHealth({ ...connectedLeaf, links: [hub("c/h", "Unknown")] }), "unknown");
 });
 
@@ -213,7 +214,7 @@ test("the self-heal line says when the node recovered, after how long, and what 
   assert.equal(nodeSelfLine({ ...connectedLeaf, self: robot }, false), "Recovered 11-28 10:12 after 12 min");
   // Nothing done yet and the hubs hear it: nothing to say.
   assert.equal(nodeSelfLine({ ...connectedLeaf, self: { ...gpuOutage, actions: [] } }, false), "");
-  const html = render({ site: { ...connectedLeaf, self: gpuOutage } });
+  const html = renderLink({ site: { ...connectedLeaf, self: gpuOutage } });
   assert.match(html, /自愈.*11-28 10:12 恢复/);
   assert.match(html, /title="the tunnel answers again after 12m0s"/);
   const page = renderToStaticMarkup(React.createElement(NodeLinks, { network: { site: { ...connectedLeaf, self: gpuOutage } }, zh: false }));
@@ -229,7 +230,7 @@ test("a node the hubs hear down and nothing restarts needs a person", () => {
   assert.equal(nodeSelfLine({ ...silentLeaf, self: gpuOutage }, false), "Recovered 11-28 10:12 after 12 min · needs a person to restart");
   assert.equal(nodeSelfLine({ ...silentLeaf, self: { ...fresh, restartOwner: "s1u-robot" } }, true), "");
   assert.equal(nodeSelfLine({ ...silentLeaf }, true), "");
-  const html = render({ site: { ...silentLeaf, self: fresh } }, false);
+  const html = renderLink({ site: { ...silentLeaf, self: fresh } }, false);
   assert.match(html, /node-link down"[^>]*><span class="node-network-label">Self-heal<\/span><span>needs a person to restart/);
 });
 
