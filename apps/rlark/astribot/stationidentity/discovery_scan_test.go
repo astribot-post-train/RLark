@@ -63,8 +63,8 @@ func TestDiscoveryScanReportsRequireTargetProofAndFinalBatch(t *testing.T) {
 	if response := request(other, report, final); response.Code != http.StatusConflict {
 		t.Fatalf("another site cannot complete the scan, got %d", response.Code)
 	}
-	if response := request(first, report, `,"hosts":[]`); response.Code != http.StatusForbidden {
-		t.Fatalf("legacy report cannot replace manual results, got %d", response.Code)
+	if response := request(first, report, `,"hosts":[]`); response.Code != http.StatusBadRequest {
+		t.Fatalf("a report outside a scan, got %d", response.Code)
 	}
 	hosts := `,"hosts":[{"address":"192.168.31.56","port":22,"mac":"48:b0:2d:5c:9a:11","host_key":"` + factory + `"}]`
 	if response := request(first, report, `,"scan_id":"`+id+`"`+hosts); response.Code != http.StatusOK {

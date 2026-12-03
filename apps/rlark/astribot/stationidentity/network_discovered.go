@@ -27,9 +27,6 @@ var siteNetworkGVR = schema.GroupVersionResource{Group: stationGroup, Version: s
 // where a hub relays connections to the hosts it found.
 const discoveryRelayPort = 18022
 
-// discoveryReportedAnnotation records when a Hub last sent a discovery batch.
-const discoveryReportedAnnotation = "station.rlark.io/discovery-reported-at"
-
 // entryHostKeyAnnotation is EntryHostKeyAnnotation of
 // astribot/station/controller: on a NodeAdmission, the host key its machine's
 // entry device was given when it joined.
@@ -76,32 +73,24 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "at most 256 hosts")
 		return
 	}
-	ctx := r.Context()
-	var hub *unstructured.Unstructured
-	if request.ScanID != "" {
-		scan, target, err := d.pendingDiscoveryScan(ctx, request.PublicKey)
-		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "discovery scan storage unavailable")
-			return
-		}
-		if scan.ID != request.ScanID || target == nil {
-			writeError(w, http.StatusConflict, "the discovery scan is no longer pending for this Hub")
-			return
-		}
-		hub = target
-		remaining := scan.StartedAt.Add(DiscoveryScanLifetime).Sub(clock(d.Now))
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, remaining)
-		defer cancel()
-	}
-	if (request.Final || request.Failed) && (hub == nil || request.Failed && (!request.Final || len(request.Hosts) != 0)) {
+	if request.ScanID == "" || request.Failed && (!request.Final || len(request.Hosts) != 0) {
 		writeError(w, http.StatusBadRequest, "invalid discovery scan result")
 		return
 	}
+	scan, hub, err := d.pendingDiscoveryScan(r.Context(), request.PublicKey)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "discovery scan storage unavailable")
+		return
+	}
+	if scan.ID != request.ScanID || hub == nil {
+		writeError(w, http.StatusConflict, "the discovery scan is no longer pending for this Hub")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), scan.StartedAt.Add(DiscoveryScanLifetime).Sub(clock(d.Now)))
+	defer cancel()
 	status := http.StatusOK
-	var err error
 	if !request.Failed {
-		status, err = d.discovered(ctx, request.PublicKey, request.Hosts, hub, request.ScanID)
+		status, err = d.discovered(ctx, request.Hosts, hub, request.ScanID)
 	}
 	if err == nil && request.Final && (status == http.StatusOK || status == http.StatusTooManyRequests) {
 		err = d.finishDiscoveryScan(ctx, hub, request.PublicKey, request.ScanID, request.Failed || status == http.StatusTooManyRequests)
@@ -122,18 +111,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]int{"hosts": len(request.Hosts)})
 }
 
-func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []discoveredHost, scanHub *unstructured.Unstructured, scanID string) (int, error) {
-	enrolled, err := d.Enrolled.Lookup(ctx, key)
-	if err != nil {
-		return 0, err
-	}
-	hub := enrolled[key]
-	if scanHub != nil {
-		hub = scanHub
-	}
-	if hub == nil {
-		return http.StatusForbidden, nil
-	}
+func (d *NetworkDocuments) discovered(ctx context.Context, hosts []discoveredHost, hub *unstructured.Unstructured, scanID string) (int, error) {
 	text := func(object *unstructured.Unstructured, fields ...string) string {
 		value, _, _ := unstructured.NestedString(object.Object, fields...)
 		return value
@@ -143,18 +121,8 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 	if err != nil {
 		return 0, fmt.Errorf("read the SiteNetwork: %w", err)
 	}
-	if scanID == "" {
-		scan, err := DiscoveryScanFor(network, site)
-		if err != nil {
-			return 0, err
-		}
-		if scan.ID != "" {
-			return http.StatusForbidden, nil
-		}
-	}
 	declared := false
 	includeUnclassified := false
-	var interval time.Duration
 	sites, _, _ := unstructured.NestedSlice(network.Object, "spec", "sites")
 	for _, entry := range sites {
 		entry, _ := entry.(map[string]interface{})
@@ -162,8 +130,6 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 		if entry["name"] == site && enabled {
 			declared = true
 			includeUnclassified, _, _ = unstructured.NestedBool(entry, "discovery", "includeUnclassified")
-			seconds, _, _ := unstructured.NestedInt64(entry, "discovery", "intervalSeconds")
-			interval = time.Duration(seconds) * time.Second
 		}
 	}
 	if !declared || text(hub, "status", "role") != "Hub" || tunnel == "" {
@@ -190,28 +156,6 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 		}
 	}
 	now := clock(d.Now)
-	enrollments := d.Client.Resource(networkEnrollmentGVR).Namespace(hub.GetNamespace())
-	current, err := enrollments.Get(ctx, hub.GetName(), metav1.GetOptions{})
-	if err != nil {
-		return 0, fmt.Errorf("read the hub's NetworkEnrollment: %w", err)
-	}
-	if scanHub != nil {
-		currentKey := text(current, "status", "publicKey")
-		if current.GetUID() != scanHub.GetUID() || currentKey != key || DiscoveryScanHubSite(current) != site {
-			return http.StatusForbidden, nil
-		}
-	} else {
-		// Preserve the last periodic report for older controllers during rollout.
-		annotations := current.GetAnnotations()
-		if annotations == nil {
-			annotations = map[string]string{}
-		}
-		annotations[discoveryReportedAnnotation] = now.UTC().Format(time.RFC3339)
-		current.SetAnnotations(annotations)
-		if _, err := enrollments.Update(ctx, current, metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
-			return 0, fmt.Errorf("record the hub's report: %w", err)
-		}
-	}
 	classes, err := d.Client.Resource(nodeClassGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return 0, fmt.Errorf("list NodeClasses: %w", err)
@@ -340,18 +284,10 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 		}
 		via := net.JoinHostPort(tunnel, strconv.Itoa(discoveryRelayPort))
 		// Hubs on one network all see its machines. A machine stays with the
-		// Hub that reported it first in this run, or the legacy time
-		// window for interval-based reports. It is not
-		// handed between them and looked at anew on every report.
-		if err == nil && text(machine, "status", "entry", "via") != via {
-			seen, err := time.Parse(time.RFC3339, text(machine, "status", "entry", "lastSeen"))
-			keep := now.Sub(seen) <= 3*interval
-			if scanID != "" {
-				keep = text(machine, "status", "entry", "discoveryScanID") == scanID
-			}
-			if err == nil && keep {
-				continue
-			}
+		// Hub that reported it first in this scan, so it is not handed between
+		// them and looked at anew on every report.
+		if err == nil && text(machine, "status", "entry", "via") != via && text(machine, "status", "entry", "discoveryScanID") == scanID {
+			continue
 		}
 		created := false
 		if apierrors.IsNotFound(err) {
@@ -390,9 +326,7 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 		entry := map[string]interface{}{"address": host.Address, "mac": strings.ToLower(host.MAC), "hostKeyFingerprint": hostKey,
 			"port": int64(host.Port), "hostKeyAlgorithm": host.HostKeyAlgorithm, "banner": host.Banner,
 			"via": via, "lastSeen": now.UTC().Format(time.RFC3339)}
-		if scanID != "" {
-			entry["discoveryScanID"] = scanID
-		}
+		entry["discoveryScanID"] = scanID
 		// A machine that shows up changed is looked at anew.
 		for _, field := range []string{"address", "port", "hostKeyFingerprint", "hostKeyAlgorithm", "via"} {
 			if previous, _, _ := unstructured.NestedFieldNoCopy(machine.Object, "status", "entry", field); !reflect.DeepEqual(previous, entry[field]) {
@@ -403,7 +337,7 @@ func (d *NetworkDocuments) discovered(ctx context.Context, key string, hosts []d
 		if created && class == "" {
 			unclassifiedCount++
 		}
-		if _, err := machines.UpdateStatus(ctx, machine, metav1.UpdateOptions{}); err != nil && (scanHub != nil || !apierrors.IsConflict(err)) {
+		if _, err := machines.UpdateStatus(ctx, machine, metav1.UpdateOptions{}); err != nil {
 			return 0, fmt.Errorf("write what was seen of Machine %s: %w", name, err)
 		}
 		reported[name] = true
