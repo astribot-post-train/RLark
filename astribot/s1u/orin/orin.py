@@ -106,7 +106,7 @@ USB_RESET = ("import fcntl, glob, json, os, sys\n"
 # and the wrists' of two, some right after their USB reset; no reset reaches a device that is not there, and the
 # vendor's 重启 does not take the hubs' power away) is found again once its port's power came back. A port's power is
 # the USB 2 and the USB 3 hub's together, so one whose camera works keeps it. Prints "repowered <hub>.<port> ...".
-REPOWER_SECONDS = 3
+REPOWER_SECONDS, FOUND_SECONDS = 3, 20
 USB_REPOWER = r"""import fcntl, os, struct, time
 USB = "/sys/bus/usb/devices"
 read = lambda device, key: open(os.path.join(USB, device, key)).read().strip()
@@ -637,8 +637,11 @@ class Orin:
             # Not on the bus: its port's power taken away and given back, which a camera found again was reset by.
             self.upload(known, "~/rl/.s1u-usb-repower.py", USB_REPOWER.encode())
             said = self.sudo(known, "python3 ~%s/rl/.s1u-usb-repower.py" % self.user)
-            found = (self.camera_facts() or {}).get("cameras", {})
-            back = [name for name in missing if name in found]
+            back, until = [], time.monotonic() + FOUND_SECONDS  # a camera takes seconds to be on the bus again
+            while len(back) < len(missing) and time.monotonic() < until:
+                time.sleep(3)
+                found = (self.camera_facts() or {}).get("cameras", {})
+                back = [name for name in missing if name in found]
             repowered = ["%s; back on the bus: %s" % (
                 said.stdout.decode().strip().replace("\n", ", ")[-300:] or "ports not repowered", ", ".join(back) or "none")]
             reset, missing = reset + back, [name for name in missing if name not in back]

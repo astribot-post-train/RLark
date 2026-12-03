@@ -1077,6 +1077,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     assert len(sent) == 1 and again.camera["reset"]["id"] == "a" * 32
     # Two cameras asked for, one of them not on the bus: said, and not ok.
     (tmp_path / "password").write_text("of the test\n")
+    monkeypatch.setattr(orin, "FOUND_SECONDS", 0)
     (tmp_path / "reset-request").write_text(json.dumps({"id": "b" * 32, "cameras": ["head_rgbd", "left_wrist_rgbd"]}))
     robot.camera_pass()
     # The hubs' empty ports get their power anew for it, as root, and it is looked for again.

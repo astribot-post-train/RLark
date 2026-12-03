@@ -425,7 +425,10 @@ class Recovery:
         retry = RESTART_SECONDS[0] if self.unrestarted_since is not None else STUCK_RETRY_SECONDS
         if dark and now - self.retried_at >= retry and not self.busy():
             self.retried_at = now
-            if self.restart_drivers(sorted(dark, key=VIEWS.index), "stuck, the robot not in use")[0]:
+            gone = sorted((view for view in dark if self.records[view]["last_result"] == NO_DEVICE), key=VIEWS.index)
+            if gone:  # not on the bus: their ports' power anew, which found one of s1u-054's three (12-03)
+                self.request = self.ask("reset", gone, now)
+            elif self.restart_drivers(sorted(dark, key=VIEWS.index), "stuck, the robot not in use")[0]:
                 self.unrestarted_since = None
             return
         if not down:
