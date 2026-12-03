@@ -247,6 +247,8 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-03 16:0x：按用户要求把 114、291、313、314、336、347 以外的机器人全部归还厂商，只用 `rlarkctl robot return`，没有手工：34 台里 33 台一次成功。s1u-135 被拒（Machine 仍指着 19 小时前停住的 join-s1u-135-1，读作 Admitted+问题，Gateway 只在 Joined 时看准入记录），修了 Gateway（05d1b5c）后同样一条命令归还成功。Gateway `localhost:5555/rlark@sha256:2d77e2d0a59507d746a061bc154ce33670efa3def3e69891cb34ea5f979d4362`（叠在 87b07f58 上）。同时 `s1u-robot` 的 `image` 换成 `rlark/s1u-robot@sha256:7b5729a462bd1c75f4a61aa190b5283b0c1e23c62df8fa06464084faad373dc6`（9786081：呼叫之后又回来的故障直接再呼叫，不再每半小时关驱动、断电、整机重启；Orin 状态里带厂商节点能否连上 ROS master）。
 - 2026-12-03 16:44：`rlark-robot-s1u-01/s1u-robot` 的 `deviceImage` 换成 Fleet 7395fea6 的 `fleet/robot@sha256:5bf11a128e307ecb505a4d7f05c7882a6ac8a256389ff67d73b5f6eb061bbdaf`（FERT 网络测试的 hold 推理方式和 autopilot；底座 base-59d75d57262f 未变，金山云构建，`release copy --to site` 进站点仓库），经 `rlarkctl addon configure` 只改这一个值，generation 102，v1.8.9、`image`、`orinPayloads` 不变。原值 `61366a75…`（Fleet 3fefda9）也是发布之外换的，这里一并记下。
 
+- 2026-12-03 19:15：控制台补上 Station 网络观测，从生产点名镜像 `localhost:5555/rlark-ui@sha256:53b8f92ed120db12c337f4a8ee837b14b5d82c6f517d79f9f596a50284327403` 增加一层静态资产，发布为 `localhost:5555/rlark-ui@sha256:ace6b24c9eb7bf46b7edf061cc8881c04ca8af74acf70eba211cc5b7a74943d9`。资产校验和内外网登录检查通过，Gateway、Station API、IAM、场站操作员服务和成员集群模板均保持发布前的状态。操作员范围沿用 #24 的限定成员。回退只将控制台改回上述生产点名镜像。
+
 ## 回退
 
 ```bash

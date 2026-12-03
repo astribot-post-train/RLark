@@ -1,0 +1,217 @@
+"""Exercise roll-call sequencing and recovery with a fake S1U hardware adapter."""
+
+from pathlib import Path
+import sys
+import threading
+import time
+from types import SimpleNamespace
+import uuid
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
+import roll_call
+
+
+class FakePose:
+    def __init__(self):
+        self.power = SimpleNamespace(changed=threading.Event(), repair=None, repairing="", node={
+            "uid": "node-a", "labels": {"rlark.io/robot-holder": "rlark", "rlark.io/robot-id": "S1U-336"},
+        })
+        self.moving, self.report, self.starts, self.stops = False, None, 0, 0
+        self.blocked = ""
+
+    def refusal(self):
+        return self.blocked
+
+    def check(self):
+        return 200, {"before": time.monotonic() + 1}
+
+    def start(self, before, roll_call):
+        assert roll_call and before > time.monotonic()
+        self.starts += 1
+        self.moving, self.report = True, {"phase": "moving"}
+        return 202, {}
+
+    def arrive(self, phase="arrived"):
+        self.report = {"phase": phase}
+        self.moving = False
+
+    def stop(self, reason, cancel_roll_call):
+        assert not cancel_roll_call
+        self.stops += 1
+        self.arrive("stopped")
+
+
+class FakeAdapter:
+    def __init__(self):
+        self.calls, self.ready, self.stopped, self.speaking = [], True, True, False
+        self.pending = ""
+        self.lamp_acknowledged = True
+
+    def available(self):
+        return self.ready
+
+    def __call__(self, action, operation, **fields):
+        self.calls.append((action, operation["request_id"], fields))
+        if action == "check":
+            return {"ready": self.ready}
+        if action in ("nod", "wrist"):
+            return {"done": self.pending != action}
+        if action == "status":
+            if fields["step"] == "signal":
+                return {"signaling": self.lamp_acknowledged, "speaking": self.speaking}
+            return {"done": self.pending != fields["step"]}
+        if action == "stop":
+            return {"stopped": self.stopped}
+        return {}
+
+    def actions(self):
+        return [entry[0] for entry in self.calls if entry[0] != "status"]
+
+
+def eventually(check):
+    until = time.monotonic() + 3
+    while time.monotonic() < until:
+        if check():
+            return
+        time.sleep(.002)
+    pytest.fail("operation did not reach the expected state")
+
+
+@pytest.fixture
+def robot(tmp_path, monkeypatch):
+    assert roll_call.SPEAK_INTERVAL == 5
+    monkeypatch.setattr(roll_call, "POLL", .005)
+    monkeypatch.setattr(roll_call, "SPEAK_INTERVAL", .045)
+    pose, adapter = FakePose(), FakeAdapter()
+    operation = roll_call.RollCall(pose, tmp_path / "roll-call.db", adapter)
+    threading.Thread(target=operation.serve, daemon=True).start()
+    return pose, adapter, operation
+
+
+def request(operation, action, id, **fields):
+    return operation.request(dict(action=action, request_id=id, node_uid="node-a", robot_id="S1U-336", **fields))
+
+
+def start(operation, id):
+    status, reply = request(operation, "roll_call_check", id)
+    assert status == 200
+    return request(operation, "roll_call", id, before=reply["before"])
+
+
+def test_home_then_a_single_nod_and_wrist_turn_then_repeated_speech(robot):
+    pose, adapter, operation = robot
+    id = str(uuid.uuid4())
+    assert start(operation, id)[0] == 202
+    assert request(operation, "roll_call_check", id)[1]["phase"] == "homing"
+    assert adapter.actions() == ["check"]
+    pose.arrive()
+    eventually(lambda: adapter.actions().count("speak") == 2)
+    assert adapter.actions() == ["check", "nod", "wrist", "signal", "speak", "speak"]
+    assert all(fields == {"text": "S1U-336，我在"} for action, _, fields in adapter.calls if action == "speak")
+    adapter.speaking = True
+    time.sleep(.11)
+    assert adapter.actions().count("speak") == 2
+    assert request(operation, "roll_call_stop", id)[0] == 202
+    eventually(lambda: operation.current["phase"] == "closed")
+    assert adapter.actions()[-1] == "stop" and pose.starts == 1
+    assert request(operation, "roll_call_check", id)[1]["phase"] == "closed"
+
+
+@pytest.mark.parametrize("stage", ["homing", "nodding", "turning_wrist"])
+def test_close_interrupts_each_motion_stage(robot, stage):
+    pose, adapter, operation = robot
+    id = str(uuid.uuid4())
+    adapter.pending = {"homing": "", "nodding": "nod", "turning_wrist": "wrist"}[stage]
+    assert start(operation, id)[0] == 202
+    if stage != "homing":
+        pose.arrive()
+    eventually(lambda: operation.current["phase"] == stage)
+    assert request(operation, "roll_call_stop", id)[1]["phase"] == "stopping"
+    eventually(lambda: operation.current["phase"] == "closed")
+    assert "speak" not in adapter.actions() and "signal" not in adapter.actions()
+    assert bool(pose.stops) == (stage == "homing")
+
+
+def test_speech_waits_for_the_lamp_bridge_acknowledgment(robot):
+    pose, adapter, operation = robot
+    request_id = str(uuid.uuid4())
+    adapter.lamp_acknowledged = False
+    assert start(operation, request_id)[0] == 202
+    assert adapter.calls[0][2] == {"text": "S1U-336，我在"}
+    pose.arrive()
+    eventually(lambda: any(action == "status" and fields == {"step": "signal"}
+                           for action, _, fields in adapter.calls))
+    assert "speak" not in adapter.actions()
+    adapter.lamp_acknowledged = True
+    eventually(lambda: "speak" in adapter.actions())
+    request(operation, "roll_call_stop", request_id)
+    eventually(lambda: operation.current["phase"] == "closed")
+
+
+def test_accepts_registered_s1u_numbers_with_underscores(robot):
+    pose, adapter, operation = robot
+    pose.power.node["labels"]["rlark.io/robot-id"] = "s1u_083"
+    status, _ = operation.request(dict(action="roll_call_check", request_id=str(uuid.uuid4()),
+                                       node_uid="node-a", robot_id="s1u_083"))
+    assert status == 200
+    assert adapter.calls[0][2] == {"text": "s1u_083，我在"}
+    assert pose.starts == 0
+
+
+def test_unavailable_adapter_and_loss_of_control_block_motion(robot):
+    pose, adapter, operation = robot
+    adapter.ready = False
+    id = str(uuid.uuid4())
+    assert request(operation, "roll_call_check", id)[1]["reason"] == "roll_call_unavailable"
+    assert pose.starts == 0
+    adapter.ready, adapter.pending = True, "nod"
+    assert start(operation, id)[0] == 202
+    pose.arrive()
+    eventually(lambda: "nod" in adapter.actions())
+    pose.blocked = "estop"
+    eventually(lambda: operation.current["phase"] == "failed")
+    assert operation.current["reason"] == "estop" and "wrist" not in adapter.actions()
+
+
+def test_delayed_stop_cannot_cancel_a_new_operation(robot):
+    pose, adapter, operation = robot
+    old, new = str(uuid.uuid4()), str(uuid.uuid4())
+    assert request(operation, "roll_call_stop", old)[1]["phase"] == "closed"
+    assert request(operation, "roll_call_check", old)[1]["phase"] == "closed"
+    assert start(operation, new)[0] == 202
+    assert request(operation, "roll_call_stop", old)[1]["phase"] == "closed"
+    assert operation.current["phase"] == "homing" and pose.starts == 1
+    request(operation, "roll_call_stop", new)
+    eventually(lambda: operation.current["phase"] == "closed")
+
+
+def test_failed_stop_keeps_the_operation_active_until_the_adapter_confirms(robot):
+    pose, adapter, operation = robot
+    id = str(uuid.uuid4())
+    assert start(operation, id)[0] == 202
+    pose.arrive()
+    eventually(lambda: "speak" in adapter.actions())
+    adapter.stopped = False
+    request(operation, "roll_call_stop", id)
+    eventually(lambda: operation.current["phase"] == "stop_unconfirmed")
+    assert request(operation, "roll_call_check", str(uuid.uuid4()))[1]["reason"] == "roll_call_busy"
+    adapter.stopped = True
+    eventually(lambda: operation.current["phase"] == "closed")
+
+
+def test_restart_stops_the_original_operation_and_never_replays_motion(tmp_path):
+    path = tmp_path / "roll-call.db"
+    pose, adapter = FakePose(), FakeAdapter()
+    first = roll_call.RollCall(pose, path, adapter)
+    id, late = str(uuid.uuid4()), str(uuid.uuid4())
+    assert start(first, id)[0] == 202
+    request(first, "roll_call_stop", late)  # a newer tombstone must not hide the active operation on recovery
+    first.db.close()
+    second = roll_call.RollCall(FakePose(), path, adapter)
+    threading.Thread(target=second.serve, daemon=True).start()
+    eventually(lambda: second.current["phase"] == "failed")
+    assert second.current["reason"] == "service_restarted"
+    assert adapter.actions() == ["check", "stop"]
+    assert request(second, "roll_call_check", id)[1]["phase"] == "failed"

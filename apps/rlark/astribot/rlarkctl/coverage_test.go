@@ -154,6 +154,8 @@ var sharedRequests = []struct{ args, sent string }{
 	{`node patch s1u-1 -d {"spec":{"k":1}} -y`, `PATCH ` + node1 + `?namespace=agent-a {"spec":{"k":1}}`},
 	{"node list --namespace agent-a", `GET ` + nodes + `?namespace=agent-a`},
 	{"robot list --namespace agent-a", `GET ` + nodes + `?namespace=agent-a`},
+	{"robot roll-call-status s1u-1 agent-a uid-1", `POST ` + crds + `robots/pose {"action":"roll_call_status","robots":[{"namespace":"agent-a","name":"s1u-1","node_uid":"uid-1"}]}`},
+	{"robot stop-roll-call s1u-1 agent-a uid-1 773576a1-5984-42d7-9db1-bad01837fd25", `POST ` + crds + `robots/pose {"action":"roll_call_stop","robots":[{"namespace":"agent-a","name":"s1u-1","node_uid":"uid-1"}],"request_id":"ID"}`},
 	{"job get j", `GET ` + crds + `jobs/j`},
 	{"job start j", `POST ` + crds + `jobs/j/start`},
 	{"admission clear n --cluster-id a -y", `POST /api/v1/station/node-operations {"action":"Remove","cluster_id":"a","node_name":"n","request_id":"restart-ID"}`},
@@ -175,7 +177,7 @@ func TestOperationsOfOneRequestAreToldApart(t *testing.T) {
 		f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster, "PATCH " + node1: `{}`,
 			"PATCH " + crds + "jobs/j": `{}`, "PATCH " + crds + "workflows/w": `{}`, "POST /api/v1/cluster-provisions": `{}`,
 			"GET " + crds + "jobs/j": `{}`, "POST " + crds + "jobs/j/start": `{}`, "POST /api/v1/station/node-operations": `{}`, "PUT " + siteNetwork + "/spec": `{}`,
-			"GET /api/v1/storage/storageclass/s/object/f": `{}`, "PUT /api/iam/users/u1": `{}`})
+			"GET /api/v1/storage/storageclass/s/object/f": `{}`, "PUT /api/iam/users/u1": `{}`, "POST " + crds + "robots/pose": `[]`})
 		if _, err := run(strings.Fields(strings.ReplaceAll(test.args, "PASSWORD", password))...); err != nil {
 			t.Error(test.args, err)
 		} else if sent := id.ReplaceAllString(now.ReplaceAllString(f.asked[len(f.asked)-1], "NOW"), "ID"); sent != test.sent {

@@ -743,6 +743,13 @@ export function robotPowerNote(annotation?: string): {
   waiting?: string;
   errors?: string[];
   pose?: RobotPoseReport | null;
+  roll_call?: {
+    available?: boolean;
+    request_id?: string;
+    node_uid?: string;
+    phase?: import("../api.js").RobotRollCallPhase;
+    reason?: string;
+  } | null;
 } {
   try {
     return JSON.parse(annotation || "{}");

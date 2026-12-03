@@ -48,10 +48,11 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	evidence.NodeLabels = map[string]string{"station.rlark.io/machine-type": "robot", "station.rlark.io/machine-model": "s1u"}
 	evidence.NodeInfo.Architecture, evidence.NodeInfo.OSImage, evidence.NodeInfo.KernelVersion = "amd64", "Ubuntu", "6.8"
 	evidence.NodePressures = []string{"DiskPressure"}
+	responseTime := int64(240)
 	observation := Observation{
 		BootTime:  &receivedAt,
 		Wireguard: json.RawMessage(`{"interface":"st-wg0","addresses":["10.254.240.10/32"]}`),
-		Probes:    []Probe{{Target: "nas:445", OK: true}},
+		Probes:    []Probe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
 		Gateway:   &GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     AgentProgram{Digest: strings.Repeat("cd", 32)},
 	}
@@ -74,6 +75,10 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	reported := created["status"].(map[string]interface{})["observation"].(map[string]interface{})
 	if reported["reportedAt"] != receivedAt.UTC().Format(time.RFC3339Nano) || reported["nodeUID"] != "n" || reported["wireguard"].(map[string]interface{})["interface"] != "st-wg0" {
 		t.Fatalf("the report: %v", reported)
+	}
+	probes, _ := json.Marshal(reported["probes"])
+	if string(probes) != `[{"ok":true,"responseUs":240,"target":"10.254.240.11"}]` {
+		t.Fatalf("stored Station probe = %s", probes)
 	}
 	identity := reported["identity"].(map[string]interface{})
 	hardware := reported["hardware"].(map[string]interface{})

@@ -149,4 +149,8 @@ type StationProbe struct {
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=600000
 	RTTMillis *int64 `json:"rttMs,omitempty"`
+	// ResponseMicros is the HTTP health response duration on an already connected peer socket.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=3000000
+	ResponseMicros *int64 `json:"responseUs,omitempty"`
 }

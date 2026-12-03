@@ -663,7 +663,7 @@ test("nodes without UID remain visible but cannot become deep-link targets", asy
   );
 });
 
-test("page wiring keeps the registry reachable and the motion rules in css", async () => {
+test("Station is the only page topology and stays reachable when Pod metrics are disabled", async () => {
   const [page, admin, css, theme] = await Promise.all([
     readFile(
       new URL("../../src/admin/NetworkObservabilityPage.tsx", import.meta.url),
@@ -672,7 +672,7 @@ test("page wiring keeps the registry reachable and the motion rules in css", asy
     readFile(new URL("../../src/admin/AdminApp.tsx", import.meta.url), "utf8"),
     readFile(
       new URL(
-        "../../src/astribot/pages/network-observability/live-topology.css",
+        "../../src/astribot/pages/network-observability/station-map.css",
         import.meta.url,
       ),
       "utf8",
@@ -682,14 +682,12 @@ test("page wiring keeps the registry reachable and the motion rules in css", asy
       "utf8",
     ),
   ]);
-  assert.match(page, /LiveTopology/);
-  assert.match(page, /RegistryTopologyView/);
-  assert.match(page, /<Topology/);
-  assert.match(page, /mapMetric/);
-  assert.match(css, /max-width:\s*100%/);
-  assert.match(css, /live-topo-port/);
+  assert.equal((page.match(/<StationTelemetry\b/g) ?? []).length, 2);
+  assert.doesNotMatch(page, /<LiveTopology|<RegistryTopologyView|<Topology|netobs-topology-heading/);
+  assert.match(page, /<PathDetail/);
+  assert.match(page, /retryAfterDisabled/);
+  assert.match(css, /station-map-port/);
   assert.match(page, /shouldShowRegistryFallback/);
-  assert.match(page, /data-collection="none"/);
   assert.match(page, /page-content resource-page network-observability-page/);
   assert.doesNotMatch(page, /mockBackend|NETWORK_OBS_V1ALPHA1/);
   assert.doesNotMatch(admin, /setNetworkObsDisabled|networkObservabilityApi/);
@@ -702,6 +700,17 @@ test("page wiring keeps the registry reachable and the motion rules in css", asy
   assert.match(theme, /#root \.theme-dark \{[\s\S]*--blue-bg:\s*#143840/);
   assert.match(theme, /--red:\s*#ff8d9c/);
   assert.match(theme, /--orange:\s*#f0c27a/);
+});
+
+test("Station link labels paint above the hit areas of crossing wires", async () => {
+  const source = await readFile(
+    new URL("../../src/astribot/pages/network-observability/StationMap.tsx", import.meta.url),
+    "utf8",
+  );
+  const wire = source.lastIndexOf('className="station-map-hit"');
+  const label = source.indexOf('className="station-map-link"');
+  assert.ok(wire >= 0 && label > wire);
+  assert.match(source.slice(label), /role="button"/);
 });
 
 function polyline(d) {

@@ -197,13 +197,19 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 			return nil, err
 		}
 		var pose struct {
-			Action string     `json:"action"`
-			Robots []robotRef `json:"robots"`
+			Action string `json:"action"`
+			Robots []struct {
+				Namespace string `json:"namespace"`
+				Name      string `json:"name"`
+				NodeUID   string `json:"node_uid,omitempty"`
+			} `json:"robots"`
+			RequestID string `json:"request_id,omitempty"`
 		}
-		if json.Unmarshal(data, &pose) != nil || pose.Action != "stop" {
+		if json.Unmarshal(data, &pose) != nil ||
+			pose.Action != "stop" && pose.Action != "roll_call_status" && pose.Action != "roll_call_stop" {
 			return nil, errMotion
 		}
-		// Only the stop itself is sent on: two members of one name could be read differently by the server.
+		// Forward only the parsed read or stop, since duplicate fields might otherwise select another action.
 		data, _ = json.Marshal(pose)
 		body = bytes.NewReader(data)
 	}

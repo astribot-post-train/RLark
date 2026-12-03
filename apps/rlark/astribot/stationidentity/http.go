@@ -63,10 +63,11 @@ type AgentProgram struct {
 var programDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type Probe struct {
-	Target    string `json:"target"`
-	Via       string `json:"via,omitempty"`
-	OK        bool   `json:"ok"`
-	RTTMillis *int64 `json:"rttMs,omitempty"`
+	Target         string `json:"target"`
+	Via            string `json:"via,omitempty"`
+	OK             bool   `json:"ok"`
+	RTTMillis      *int64 `json:"rttMs,omitempty"` // Legacy wire name for TCP setup duration.
+	ResponseMicros *int64 `json:"responseUs,omitempty"`
 }
 
 type ObservationSink interface {
@@ -242,6 +243,9 @@ func validateObservation(o Observation, now time.Time) error {
 	for _, probe := range o.Probes {
 		if probe.Target == "" || len(probe.Target) > 256 || len(probe.Via) > 256 || (probe.RTTMillis != nil && (*probe.RTTMillis < 0 || *probe.RTTMillis > 600000)) {
 			return errors.New("invalid probe")
+		}
+		if probe.ResponseMicros != nil && (!probe.OK || *probe.ResponseMicros < 0 || *probe.ResponseMicros > stationPeerProbeBudget.Microseconds()) {
+			return errors.New("invalid Station peer response duration")
 		}
 	}
 	if len(o.Wireguard) > 0 {

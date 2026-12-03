@@ -37,6 +37,7 @@ const (
 type robotRef struct {
 	Namespace string `json:"namespace" binding:"required"`
 	Name      string `json:"name" binding:"required"`
+	NodeUID   string `json:"node_uid,omitempty"`
 }
 
 // robotResult is what became of one robot: an HTTP status, and why when it was not done.
@@ -174,15 +175,20 @@ func (r ControlRoutes) setRobotPower(ctx context.Context, robot robotRef, allows
 // own Agent. Every robot is in the audit log with the actor.
 func (r ControlRoutes) pose(c *gin.Context) {
 	var request struct {
-		Action string     `json:"action" binding:"oneof=home stop"`
-		Robots []robotRef `json:"robots" binding:"required,dive"`
+		Action    string     `json:"action" binding:"oneof=home stop roll_call roll_call_stop roll_call_status"`
+		Robots    []robotRef `json:"robots" binding:"required,dive"`
+		RequestID string     `json:"request_id"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "action must be home or stop, and robots a list of {namespace, name}")
+		r.RespondError(c, http.StatusBadRequest, InvalidBody, "a supported pose action and a list of robots are required")
 		return
 	}
 	allows, ok := r.TenantScope(c)
 	if !ok {
+		return
+	}
+	if request.Action != "home" && request.Action != "stop" {
+		r.rollCall(c, request.Action, request.RequestID, request.Robots, allows)
 		return
 	}
 	do := r.home
@@ -253,10 +259,12 @@ func (r ControlRoutes) stop(ctx context.Context, robot robotRef, allows func(met
 // poseAnswer is the power service's answer: its HTTP status (0: none came), a check's permit and a refusal's reason;
 // failure is the status and text, or the error, for people.
 type poseAnswer struct {
-	status  int
-	failure string
-	Before  json.RawMessage `json:"before"`
-	Reason  string          `json:"reason"`
+	status    int
+	failure   string
+	Before    json.RawMessage `json:"before"`
+	Reason    string          `json:"reason"`
+	RequestID string          `json:"request_id"`
+	Phase     string          `json:"phase"`
 }
 
 func (r ControlRoutes) askPose(ctx context.Context, robot robotRef, actor string, request map[string]any) (answer poseAnswer) {

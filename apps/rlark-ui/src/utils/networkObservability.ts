@@ -109,6 +109,86 @@ export interface ClusterTopologyEdge {
   y2: number;
 }
 
+export interface TopologyLabelAnchor {
+  id: string;
+  x: number;
+  y: number;
+}
+
+export interface TopologyLabelPosition {
+  x: number;
+  y: number;
+}
+
+export interface TopologyLabelObstacle extends TopologyLabelPosition {
+  width: number;
+  height: number;
+}
+
+/** Place fixed-size edge labels clear of centered obstacles and other labels. */
+export function layoutTopologyLabels(
+  anchors: TopologyLabelAnchor[],
+  width: number,
+  obstacles: readonly TopologyLabelObstacle[] = [],
+  labelWidth = 122,
+  labelHeight = 40,
+  gap = 8,
+): { positions: Map<string, TopologyLabelPosition>; height: number } {
+  const positions = new Map<string, TopologyLabelPosition>();
+  const occupied: TopologyLabelPosition[] = [];
+  const step = labelHeight + gap;
+  const margin = labelWidth / 2 + 8;
+  const obstacleBottom = obstacles.reduce(
+    (bottom, obstacle) => Math.max(bottom, obstacle.y + obstacle.height / 2),
+    0,
+  );
+  let height = 0;
+
+  for (const anchor of anchors) {
+    const maxRing = anchors.length * 2 + 4;
+    let position: TopologyLabelPosition | undefined;
+    for (let ring = 0; ring <= maxRing && !position; ring++) {
+      const candidates =
+        ring === 0
+          ? [{ x: anchor.x, y: anchor.y }]
+          : Array.from({ length: ring * 8 }, (_, index) => {
+              const angle = (index * Math.PI * 2) / (ring * 8);
+              const distance = ring * step;
+              return {
+                x: anchor.x + Math.cos(angle) * distance,
+                y: anchor.y + Math.sin(angle) * distance,
+              };
+            });
+      position = candidates.find(
+        (candidate) =>
+          candidate.x >= margin &&
+          candidate.x <= width - margin &&
+          candidate.y >= labelHeight / 2 + 8 &&
+          obstacles.every(
+            (obstacle) =>
+              Math.abs(candidate.x - obstacle.x) >=
+                (labelWidth + obstacle.width) / 2 ||
+              Math.abs(candidate.y - obstacle.y) >=
+                (labelHeight + obstacle.height) / 2,
+          ) &&
+          occupied.every(
+            (other) =>
+              Math.abs(candidate.x - other.x) >= labelWidth + gap ||
+              Math.abs(candidate.y - other.y) >= labelHeight + gap,
+          ),
+      );
+    }
+    position ??= {
+      x: width / 2,
+      y: Math.max(obstacleBottom + labelHeight / 2 + 8, height + step),
+    };
+    positions.set(anchor.id, position);
+    occupied.push(position);
+    height = Math.max(height, position.y + labelHeight / 2 + 8);
+  }
+  return { positions, height: Math.max(height, labelHeight + 16) };
+}
+
 export interface NodeMatrixEntry {
   sourceIndex: number;
   destinationIndex: number;

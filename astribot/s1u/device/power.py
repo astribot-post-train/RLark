@@ -134,6 +134,7 @@ import select
 import signal
 import socket
 import socketserver
+import sqlite3
 import ssl
 import sys
 import threading
@@ -146,6 +147,7 @@ from urllib.request import Request, urlopen
 from xmlrpc.client import ServerProxy
 
 import repair
+from roll_call import Adapter as RollCallAdapter, RollCall
 
 SERVICES = {"power_on": ("power_command", True), "power_off": ("power_command", False),
             "driver_on": ("driver_command", True), "driver_off": ("driver_command", False),
@@ -433,6 +435,8 @@ class Power:
             return 409, dict(reason="desired", desired=self.desired, state=self.state())
         if action == "bring_up" and self.pose:
             self.pose.halt(action)  # a Run attaches: it marked the robot in use before this, so nothing starts after it
+            if self.pose.roll_call and self.pose.roll_call.active():
+                return 409, dict(reason="roll_call_stop_unconfirmed", state=self.state())
         with self.lock:
             state, lease = self.state(), maintenance()
             if self.restarting() or self.repairing:
@@ -771,6 +775,7 @@ class Pose:
     def __init__(self, power, address):
         self.power, self.address = power, address
         power.pose = self
+        self.roll_call = None
         self.lock = threading.Lock()  # one start at a time
         # A movement a process before this one started may still run: quiet and being stopped until serve says otherwise.
         self.moving, self.why, self.quiet_until = True, "service_restarted", time.monotonic() + QUIET_SECONDS
@@ -818,7 +823,9 @@ class Pose:
             return "operator_hold_expired"
         return self.why if now < self.quiet_until else self.refusal()
 
-    def busy(self):
+    def busy(self, roll_call=False):
+        if not roll_call and self.roll_call and self.roll_call.active():
+            return "roll_call_busy"
         return "moving" if self.moving else "just_stopped" if time.monotonic() < self.quiet_until else self.refusal()
 
     def check(self):
@@ -832,9 +839,9 @@ class Pose:
             return 409, dict(reason=refused, state=self.power.state())
         return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
 
-    def start(self, before, hold_id="", hold_deadline=0.0, hold_revision=0):
+    def start(self, before, hold_id="", hold_deadline=0.0, hold_revision=0, *, roll_call=False):
         with self.lock:
-            refused = self.busy() or ("" if time.monotonic() < before else "expired")
+            refused = self.busy(roll_call) or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.power.state())
             if hold_id and time.monotonic() >= hold_deadline:
@@ -847,13 +854,17 @@ class Pose:
             self.wanted.set()
         return 202, dict(moving=True)
 
-    def stop(self, why="stop"):
+    def stop(self, why="stop", cancel_roll_call=True):
         """Takes no lock, so that nothing holds it up: whether the vendor took the pose_stop, or none was needed."""
+        if cancel_roll_call and self.roll_call:
+            self.roll_call.interrupt(why)
         self.why, self.quiet_until = why, time.monotonic() + QUIET_SECONDS
         return not self.moving or self.vendor("pose_stop")
 
     def halt(self, why):
         """Stops before something else does with the robot what it does, whatever became of the stop."""
+        if self.roll_call:
+            self.roll_call.interrupt(why)
         with self.lock:  # a start that was accepted is seen here
             moving = self.moving
         if moving:
@@ -866,7 +877,7 @@ class Pose:
         """The process ends: a movement is stopped as by the button (settle), which is waited for."""
         self.stop("service_restarted")
         until = time.monotonic() + QUIET_SECONDS + 2.0
-        while self.moving and time.monotonic() < until:
+        while (self.moving or self.roll_call and self.roll_call.active()) and time.monotonic() < until:
             time.sleep(0.05)
 
     def vendor(self, message, **data):
@@ -1105,6 +1116,14 @@ def handler(power, pose, read_station_uid=current_station_node_uid):
 
         def do_pose(self, body):
             action, before = body.get("action"), body.get("before")
+            if action in ("roll_call", "roll_call_check", "roll_call_status", "roll_call_stop"):
+                if not pose.roll_call:
+                    return self.reply(409, dict(reason="roll_call_unavailable"))
+                try:
+                    return self.reply(*pose.roll_call.request(body))
+                except sqlite3.Error as error:
+                    print("roll call could not read or persist its state: %s" % error, flush=True)
+                    return self.reply(503, dict(reason="roll_call_storage_unavailable"))
             if action not in ("check", "start", "stop") or action == "start" and not isinstance(before, (int, float)):
                 return self.reply(400, dict(detail="action must be check, start (with the check's before) or stop"))
             if action == "check":
@@ -1113,8 +1132,12 @@ def handler(power, pose, read_station_uid=current_station_node_uid):
                 status, answer = pose.start(before)
             else:
                 moving = pose.moving
-                status, answer = (200, dict(moving=moving)) if pose.stop() else (
-                    503, dict(detail="the vendor did not take pose_stop"))
+                if not pose.stop():
+                    status, answer = 503, dict(detail="the vendor did not take pose_stop")
+                elif pose.roll_call and pose.roll_call.active():
+                    status, answer = 503, dict(reason="roll_call_stop_unconfirmed")
+                else:
+                    status, answer = 200, dict(moving=moving)
             if action != "check" or status != 200:
                 print("%s pose %s by %s: %s %s" % (
                     time.strftime("%F %T"), action, self.headers.get("X-Remote-User", "?"), status,
@@ -1324,6 +1347,7 @@ def watch(seen, changed):
                     event = json.loads(line)
                     if event["type"] == "DELETED":
                         seen.pop("operator_node", None)
+                        seen.pop("uid", None)
                         changed.set()
                         continue
                     if event["type"] not in ("ADDED", "MODIFIED"):
@@ -1333,8 +1357,10 @@ def watch(seen, changed):
                     seen["annotations"] = metadata.get("annotations", {})
                     if metadata.get("uid") and not metadata.get("deletionTimestamp"):
                         seen["operator_node"] = metadata
+                        seen["uid"] = metadata["uid"]
                     else:
                         seen.pop("operator_node", None)
+                        seen.pop("uid", None)
                     if CLAIM in labels:
                         CLAIM_FILE.with_suffix(".new").write_text(json.dumps(dict(holder=labels[CLAIM])))
                         CLAIM_FILE.with_suffix(".new").replace(CLAIM_FILE)
@@ -1395,7 +1421,8 @@ def follow(power):
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
             recovered=power.recovered, errors=state["errors"] if summary == "fault" else [], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report,
-            pose_waiting=power.pose and power.pose.waiting)),
+            pose_waiting=power.pose and power.pose.waiting,
+            roll_call=power.pose and power.pose.roll_call and power.pose.roll_call.snapshot())),
             power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
             pose_state, operator_uid, power.pose and power.pose.operator_hold_report, power_applied, stop_applied)
         if now != report[0]:
@@ -1511,8 +1538,14 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
     pose = Pose(power, (profile["S1U_ROS_IP_ADDRESS"], CONTROL_PORT))
+    try:
+        pose.roll_call = RollCall(pose, record.with_name("roll-call.db"), RollCallAdapter())
+    except sqlite3.Error as error:
+        print("roll call unavailable: %s" % error, flush=True)
     signal.signal(signal.SIGTERM, lambda *_: (pose.terminate(), os._exit(0)))
     vital(pose.serve)
+    if pose.roll_call:
+        vital(pose.roll_call.serve)
     server = Server(str(path), handler(power, pose))
     os.chmod(path, 0o600)
     threading.Thread(target=server.serve_forever, daemon=True).start()

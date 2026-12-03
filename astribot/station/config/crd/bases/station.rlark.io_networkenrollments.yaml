@@ -412,6 +412,13 @@ spec:
                       properties:
                         ok:
                           type: boolean
+                        responseUs:
+                          description: ResponseMicros is the HTTP health response
+                            duration on an already connected peer socket.
+                          format: int64
+                          maximum: 3000000
+                          minimum: 0
+                          type: integer
                         rttMs:
                           format: int64
                           maximum: 600000

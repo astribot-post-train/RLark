@@ -112,16 +112,20 @@ func TestAgentProbesEveryConfiguredPeerThroughTheTunnel(t *testing.T) {
 	if err := os.WriteFile(target, []byte(config), 0644); err != nil {
 		t.Fatal(err)
 	}
-	agent.dial = func(_ context.Context, address string) error {
+	agent.probe = func(_ context.Context, address string) (time.Duration, *time.Duration, error) {
 		if address == "10.254.240.1:18082" {
-			return nil
+			response := 250 * time.Microsecond
+			return time.Millisecond, &response, nil
 		}
-		return errors.New("no route to host")
+		return 0, nil, errors.New("no route to host")
 	}
 	probes := agent.probePeers(context.Background())
 	if len(probes) != 2 || probes[0].Target != "10.254.240.1" || !probes[0].OK || probes[0].RTTMillis == nil || probes[0].Via != "st-wg0" ||
 		probes[1].Target != "10.254.240.2" || probes[1].OK || probes[1].RTTMillis != nil {
 		t.Fatalf("probes %+v", probes)
+	}
+	if probes[0].ResponseMicros == nil || *probes[0].ResponseMicros != 250 || probes[1].ResponseMicros != nil {
+		t.Fatalf("peer response timing lost: %+v", probes)
 	}
 	if err := validateObservation(Observation{Probes: probes, Agent: AgentProgram{Digest: hex.EncodeToString(make([]byte, 32))}}, time.Now()); err != nil {
 		t.Fatal(err)

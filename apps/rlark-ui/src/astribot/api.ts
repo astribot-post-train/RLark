@@ -32,12 +32,31 @@ export interface StationItem {
   metadata: { name: string; namespace: string; uid?: string };
   spec: {
     nodeUID: string;
+    clusterID?: string;
+    publicKey?: string;
     // The node was removed: the record stays until it is deleted or the node is admitted again.
     retired?: boolean;
   };
   status?: {
+    phase?: "Pending" | "Enrolled" | "Rejected";
+    role?: "Hub" | "Leaf";
+    relay?: string;
+    site?: string;
+    tunnelAddress?: string;
     // The node's last report; nodeUID and systemUUID are the Node's that made it.
-    observation?: { nodeUID: string; systemUUID?: string };
+    observation?: {
+      nodeUID: string;
+      systemUUID?: string;
+      reportedAt?: string;
+      bootTime?: string;
+      identity?: { category?: "Robot" | "Server" };
+      probes?: { target: string; via?: string; ok: boolean; rttMs?: number; responseUs?: number }[];
+      wireguard?: {
+        interface?: string;
+        publicKey?: string;
+        peers?: { name: string; latestHandshake?: string; receivedBytes?: number; sentBytes?: number }[];
+      };
+    };
     node?: {
       state?: "Bound" | "Offline" | "Conflict" | "Retired";
       bootTime?: string;
@@ -276,6 +295,11 @@ export const stationsApi = {
   robotPose(robots: RobotRef[], action: "home" | "stop", signal?: AbortSignal) {
     return requestJson<RobotResult[]>("/api/v1/rlinf.io/v1alpha1/robots/pose", { method: "POST", signal, body: { action, robots } });
   },
+  robotRollCall(robot: RobotRef & { node_uid: string }, action: "roll_call" | "roll_call_stop" | "roll_call_status", requestID: string, signal?: AbortSignal) {
+    return requestJson<RobotRollCallResult[]>("/api/v1/rlinf.io/v1alpha1/robots/pose", {
+      method: "POST", signal, body: { action, request_id: requestID, robots: [robot] },
+    });
+  },
 };
 
 export interface NodeEvent {
@@ -292,6 +316,13 @@ export interface RobotRef {
 export interface RobotResult extends RobotRef {
   status: number;
   reason: string;
+}
+
+export type RobotRollCallPhase = "homing" | "nodding" | "turning_wrist" | "answering" | "stopping" | "stop_unconfirmed" | "closed" | "failed";
+
+export interface RobotRollCallResult extends RobotResult {
+  request_id?: string;
+  phase?: RobotRollCallPhase;
 }
 
 export interface SiteNetworkMember {

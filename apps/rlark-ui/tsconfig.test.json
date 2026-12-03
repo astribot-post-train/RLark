@@ -37,6 +37,7 @@
     "src/astribot/lib",
     "src/astribot/pages/network-observability/model.ts",
     "src/astribot/pages/network-observability/denseTopology.ts",
+    "src/astribot/pages/network-observability/stationMap.ts",
     "src/astribot/components/NodeName.tsx",
     "src/astribot/components/ClusterName.tsx",
     "src/astribot/components/NodeLinks.tsx",

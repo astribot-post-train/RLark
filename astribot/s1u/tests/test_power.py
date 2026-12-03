@@ -1085,7 +1085,7 @@ def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_
     def told(*events):
         """One watch as the API server streams it: each event, then the claim file as that event left it."""
         for kind, labels in events:
-            yield json.dumps(dict(type=kind, object=dict(metadata=dict(labels=labels)))).encode() + b"\n"
+            yield json.dumps(dict(type=kind, object=dict(metadata=dict(labels=labels, uid="member-uid")))).encode() + b"\n"
             files.append(claim())
 
     # A watch that tells the Node, a watch error and a change; the API server away; a watch that tells no claim.
@@ -1104,7 +1104,8 @@ def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_
     with pytest.raises(StopIteration):
         power.watch(seen, changed)
     assert changed.is_set() and files == [dict(holder="run-a"), dict(holder="run-a"), dict(holder="run-b"), dict(holder="run-b"), None]
-    assert asked[0] == ("?watch=true&fieldSelector=metadata.name%3Ds1u-03-x86&timeoutSeconds=30", 35) and seen == dict(labels={}, annotations={})
+    assert asked[0] == ("?watch=true&fieldSelector=metadata.name%3Ds1u-03-x86&timeoutSeconds=30", 35)
+    assert seen == dict(labels={}, annotations={}, uid="member-uid", operator_node=dict(labels={}, uid="member-uid"))
 
 
 def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_its_desired_state_untouched(tmp_path, monkeypatch):

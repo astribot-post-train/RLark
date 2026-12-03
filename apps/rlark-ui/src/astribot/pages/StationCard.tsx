@@ -6,6 +6,7 @@ import type { ClusterSummary, CRDNode } from "../../types";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { RobotPoseButton, RobotPoseStatus, RobotStopButton } from "../components/RobotControls";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
+import { RobotRollCall } from "../components/RobotRollCall";
 import type { Machine } from "../lib/siteNodeDisplay";
 import type { RobotPowerRequest } from "../components/useRobotPower";
 import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
@@ -830,6 +831,9 @@ export const StationCard = memo(function StationCard({
         </button>
         <RobotPoseButton robots={[poseRobot]} zh={zh} />
         <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />
+          <RobotRollCall key={station.spec.nodeUID} node={poseRobot.node} namespace={poseRobot.namespace}
+            uid={station.spec.nodeUID} number={labels?.["rlark.io/robot-id"]} powerNote={powerNote} zh={zh}
+            blocked={placeholder || restartBlocked || (powerNow !== "ready" ? (zh ? "驱动未就绪" : "Driver not ready") : "")} />
       </div>
       {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
         <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}

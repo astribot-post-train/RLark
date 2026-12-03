@@ -19,6 +19,7 @@ import {
   type NetworkProbeState,
   type NetworkTransport,
 } from "../api";
+import { nodesApi } from "../backend";
 import type { Lang } from "../i18n";
 import {
   classifyPathStatus,
@@ -31,7 +32,6 @@ import {
   formatNoReplyRate,
   formatUtcClock,
   isAnomalousPath,
-  type NetworkMapMetric,
   type NetworkObservabilityState,
   type NetworkTone,
 } from "../utils/networkObservability";
@@ -40,12 +40,9 @@ import {
   parseNetworkObservabilityScope,
   type NetworkObservabilityScope,
 } from "../utils/route";
-import { LiveTopology } from "../astribot/pages/network-observability/LiveTopology";
-import { RegistryTopologyView } from "../astribot/pages/network-observability/RegistryTopology";
+import { StationTelemetry } from "../astribot/pages/network-observability/StationTelemetry";
 import { shouldShowRegistryFallback } from "../astribot/pages/network-observability/model";
-import { shouldUseDenseGlobalTopology } from "../astribot/pages/network-observability/denseTopology";
 import { PathDetail } from "./network-observability/PathDetail";
-import { Topology } from "./network-observability/Topology";
 import { formatTransport } from "./network-observability/formatTransport";
 
 interface NetworkObservabilityPageProps {
@@ -78,9 +75,10 @@ export function NetworkObservabilityPage({
   onDisabled,
 }: NetworkObservabilityPageProps) {
   const zh = lang === "zh";
-  const [mapMetric, setMapMetric] = useState<NetworkMapMetric>("rtt");
   const [searchText, setSearchText] = useState("");
+  const [showEmptyPodMetrics, setShowEmptyPodMetrics] = useState(false);
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
+  const [registryNode, setRegistryNode] = useState<{ uid: string; name: string }>();
   const anomalyCursorRef = useRef(0);
   const onDisabledRef = useRef(onDisabled);
   onDisabledRef.current = onDisabled;
@@ -99,6 +97,21 @@ export function NetworkObservabilityPage({
   const [state, setState] = useState<NetworkObservabilityState>(() =>
     controller.getState(),
   );
+  const podPathUnavailable = shouldShowRegistryFallback({
+    disabled: state.disabled,
+    errorStatus: state.error?.status ?? null,
+  });
+
+  useEffect(() => {
+    const uid = state.scope.node;
+    if (!podPathUnavailable || !uid) return;
+    let current = true;
+    void nodesApi.list().then((records) => {
+      const name = records.find((node) => node.metadata?.uid === uid)?.metadata?.name;
+      if (current && name) setRegistryNode({ uid, name });
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [podPathUnavailable, state.scope.node]);
 
   useEffect(() => {
     const unsubscribe = controller.subscribe(setState);
@@ -130,9 +143,11 @@ export function NetworkObservabilityPage({
 
   const overview = state.overview;
   const coverage = overview?.coverage ?? null;
+  const hasPodMetrics = Boolean(coverage?.configuredProbes || coverage?.expectedBusinessPaths || state.paths?.total || state.selectedPathId);
+  const showPodMetrics = hasPodMetrics || showEmptyPodMetrics;
   const clusters = useMemo(() => overview?.clusters ?? [], [overview]);
   const nodes = useMemo(() => overview?.nodes ?? [], [overview]);
-  const topologyPaths = useMemo(() => overview?.paths ?? [], [overview]);
+  const snapshotPaths = useMemo(() => overview?.paths ?? [], [overview]);
   const tableItems = useMemo(() => state.paths?.items ?? [], [state.paths]);
 
   const clusterNameById = useMemo(() => {
@@ -168,21 +183,18 @@ export function NetworkObservabilityPage({
     if (!state.selectedPathId) return null;
     return (
       tableItems.find((item) => item.pathId === state.selectedPathId) ??
-      topologyPaths.find((item) => item.pathId === state.selectedPathId) ??
+      snapshotPaths.find((item) => item.pathId === state.selectedPathId) ??
       null
     );
-  }, [state.selectedPathId, tableItems, topologyPaths]);
+  }, [state.selectedPathId, tableItems, snapshotPaths]);
 
-  const isGlobalTopology = !state.scope.cluster && !state.scope.node;
-  const denseGlobalTopology =
-    isGlobalTopology &&
-    shouldUseDenseGlobalTopology(nodes.length, topologyPaths.length);
+  const isGlobalScope = !state.scope.cluster && !state.scope.node;
   const anomalousPaths = useMemo(
     () =>
-      topologyPaths
+      snapshotPaths
         .filter(isAnomalousPath)
         .sort((left, right) => left.pathId.localeCompare(right.pathId)),
-    [topologyPaths],
+    [snapshotPaths],
   );
 
   const handleLocateAnomaly = () => {
@@ -190,7 +202,7 @@ export function NetworkObservabilityPage({
     const target =
       anomalousPaths[anomalyCursorRef.current % anomalousPaths.length];
     anomalyCursorRef.current += 1;
-    if (isGlobalTopology) {
+    if (isGlobalScope) {
       syncScope({ cluster: target.source.clusterId, node: "" }, target.pathId);
     } else {
       void controller.selectPath(target.pathId);
@@ -220,12 +232,8 @@ export function NetworkObservabilityPage({
     void controller.setTableQuery({ cursor: previousCursor });
   };
 
-  if (
-    shouldShowRegistryFallback({
-      disabled: state.disabled,
-      errorStatus: state.error?.status ?? null,
-    })
-  ) {
+  if (podPathUnavailable) {
+    const node = registryNode?.uid === state.scope.node ? registryNode.name : state.scope.node;
     return (
       <div className="page-content resource-page network-observability-page">
         <header className="netobs-head">
@@ -233,60 +241,18 @@ export function NetworkObservabilityPage({
             <h1>{zh ? "网络观测" : "Network Observability"}</h1>
           </div>
         </header>
-        <section className="netobs-panel" role="status" aria-live="polite">
-          <h2>{zh ? "观测接口未启用" : "Observability API is off"}</h2>
-          <p className="muted">
-            {zh
-              ? "网络观测接口返回 HTTP 404。以下展示当前权限下已登记的集群、节点和 Agent 管理关系。"
-              : "The observability API returned HTTP 404. Registered clusters, nodes, and Agent management links are shown below."}
-          </p>
-        </section>
-        <RegistryTopologyView
-          zh={zh}
-          scope={state.scope}
-          onScope={(next) => syncScope(next)}
-          onRetry={() => void controller.retryAfterDisabled()}
-        />
-        <section
-          className="netobs-panel"
-          aria-labelledby="netobs-paths-heading"
-        >
-          <div className="netobs-panel-head">
-            <div className="netobs-panel-title">
-              <h2 id="netobs-paths-heading">
-                {zh ? "路径指标" : "Path Metrics"}
-              </h2>
-              <span className="netobs-pill" data-collection="none">
-                {zh ? "暂无采集" : "No collection"}
-              </span>
-            </div>
-          </div>
-          <div className="netobs-table-scroll">
-            <table className="netobs-table">
-              <thead>
-                <tr>
-                  <th scope="col">
-                    {zh ? "源 → 目的" : "Source → Destination"}
-                  </th>
-                  <th scope="col">{zh ? "链路" : "Transport"}</th>
-                  <th scope="col">{zh ? "状态" : "State"}</th>
-                  <th scope="col">{zh ? "探测" : "Probe"}</th>
-                  <th scope="col">{zh ? "业务" : "Business"}</th>
-                  <th scope="col">{zh ? "上行 / 下行" : "Up / Down"}</th>
-                  <th scope="col">{zh ? "无应答率" : "No Reply Rate"}</th>
-                  <th scope="col">RTT P95</th>
-                  <th scope="col">{zh ? "建连 P95" : "Connect P95"}</th>
-                  <th scope="col">{zh ? "更新时间" : "Updated"}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td colSpan={10}>
-                    {zh ? "暂无业务线路" : "No business paths"}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+        <StationTelemetry zh={zh} paused={state.hidden} cluster={state.scope.cluster} node={node} />
+        <section className="netobs-scope-bar" aria-label={zh ? "Pod 路径指标" : "Pod Path Metrics"}>
+          <span role="status">{zh ? "Pod 路径指标接口未启用" : "The Pod path metrics API is disabled"}</span>
+          <div className="netobs-scope-controls">
+            {(state.scope.cluster || state.scope.node) && (
+              <button type="button" className="netobs-btn" onClick={() => syncScope({ cluster: "", node: "" })}>
+                {zh ? "返回全局" : "Back to Global"}
+              </button>
+            )}
+            <button type="button" className="netobs-btn" onClick={() => void controller.retryAfterDisabled()}>
+              {zh ? "重试路径指标" : "Retry path metrics"}
+            </button>
           </div>
         </section>
       </div>
@@ -374,6 +340,7 @@ export function NetworkObservabilityPage({
           </button>
         </div>
       </header>
+      <StationTelemetry zh={zh} paused={state.paused || state.hidden} cluster={state.scope.cluster} node={selectedNodeLabel} />
 
       {state.error && (
         <div className="netobs-error-banner" role="alert">
@@ -414,6 +381,15 @@ export function NetworkObservabilityPage({
         </div>
       )}
 
+      {!hasPodMetrics && (
+        <button type="button" className="netobs-panel station-pod-unconfigured" aria-expanded={showPodMetrics}
+          onClick={() => setShowEmptyPodMetrics((open) => !open)}>
+          <strong>{zh ? "Pod 路径指标" : "Pod path metrics"}</strong>
+          <span>{coverage ? (zh ? "尚未配置 Pod 路径探测或业务采集" : "Pod probes and business collection are unconfigured")
+            : (zh ? "暂无 Pod 路径快照" : "No Pod path snapshot")}</span>
+        </button>
+      )}
+      {showPodMetrics && <>
       <section
         className="netobs-scope-bar"
         aria-label={zh ? "观测范围与覆盖层" : "Scope and overlays"}
@@ -506,11 +482,11 @@ export function NetworkObservabilityPage({
       <p className="netobs-scope-caption">
         {state.scope.cluster || state.scope.node
           ? zh
-            ? `当前范围：${[state.scope.cluster ? `集群 ${clusterNameById.get(state.scope.cluster) ?? state.scope.cluster}` : "", selectedNodeLabel ? `节点 ${selectedNodeLabel}` : ""].filter(Boolean).join(" + ")} · 摘要、拓扑与路径表共用同一快照`
-            : `Scope: ${[state.scope.cluster ? `Cluster ${clusterNameById.get(state.scope.cluster) ?? state.scope.cluster}` : "", selectedNodeLabel ? `Node ${selectedNodeLabel}` : ""].filter(Boolean).join(" + ")} · Shared across summary, topology, and table`
+            ? `当前范围：${[state.scope.cluster ? `集群 ${clusterNameById.get(state.scope.cluster) ?? state.scope.cluster}` : "", selectedNodeLabel ? `节点 ${selectedNodeLabel}` : ""].filter(Boolean).join(" + ")} · 摘要与路径表共用同一快照`
+            : `Scope: ${[state.scope.cluster ? `Cluster ${clusterNameById.get(state.scope.cluster) ?? state.scope.cluster}` : "", selectedNodeLabel ? `Node ${selectedNodeLabel}` : ""].filter(Boolean).join(" + ")} · Shared across summary and path table`
           : zh
-            ? "当前范围：全部集群 · 摘要、拓扑与路径表共用同一快照"
-            : "Scope: All clusters · Shared across summary, topology, and table"}
+            ? "当前范围：全部集群 · 摘要与路径表共用同一快照"
+            : "Scope: All clusters · Shared across summary and path table"}
       </p>
 
       <section
@@ -640,147 +616,11 @@ export function NetworkObservabilityPage({
         </div>
       </section>
 
-      <div className="netobs-topology-layout">
-        <section
-          className="netobs-panel"
-          aria-labelledby="netobs-topology-heading"
-        >
-          <div className="netobs-panel-head">
-            <div className="netobs-panel-title">
-              <h2 id="netobs-topology-heading">
-                {zh ? "路径拓扑" : "Path Topology"}
-              </h2>
-              <span className="netobs-pill">
-                {isGlobalTopology
-                  ? zh
-                    ? "全部分区"
-                    : "All partitions"
-                  : zh
-                    ? "节点矩阵"
-                    : "Node matrix"}
-              </span>
-            </div>
-            <div
-              className="netobs-map-tools"
-              role="group"
-              aria-label={zh ? "拓扑连线指标" : "Topology edge metric"}
-            >
-              {(
-                [
-                  { id: "rtt", zh: "RTT P95", en: "RTT P95" },
-                  { id: "rate", zh: "业务速率", en: "Business Rate" },
-                  { id: "loss", zh: "无应答率", en: "No Reply Rate" },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  className={`netobs-seg-btn ${mapMetric === option.id ? "active" : ""}`}
-                  aria-pressed={mapMetric === option.id}
-                  onClick={() => setMapMetric(option.id)}
-                >
-                  {zh ? option.zh : option.en}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="netobs-btn"
-                disabled={anomalousPaths.length === 0}
-                onClick={handleLocateAnomaly}
-              >
-                {zh ? "定位异常" : "Locate Anomaly"}
-              </button>
-            </div>
-          </div>
-
-          <p className="netobs-topology-caption">
-            {zh
-              ? "按集群分区。同一集群内是有向 TCP，跨集群经过逻辑 SSH 中继。选中一条线路时同时给出反向读数。只有新鲜且非零的业务流量会流动，暂停或减少动效时停止。"
-              : "Partitions follow clusters. Same-cluster links are directed TCP, and cross-cluster links use a logical SSH relay. Selecting a path also shows the reverse reading. Motion runs only for fresh, non-zero business traffic, and pauses with the control or reduced motion."}
-          </p>
-
-          {overview?.topologyTruncated ? (
-            <div className="netobs-legend-row">
-              <span className="netobs-help-text netobs-text-warn">
-                {zh
-                  ? "拓扑仅绘制最优先的 400 条路径；其余路径可在下方路径列表翻页查看"
-                  : "Topology draws only the top 400 prioritized paths; page through the path list below to inspect the rest"}
-              </span>
-            </div>
-          ) : null}
-
-          {state.loading && !overview ? (
-            <p className="netobs-empty-state">
-              {zh ? "正在加载拓扑快照…" : "Loading topology snapshot…"}
-            </p>
-          ) : overview && isGlobalTopology && denseGlobalTopology ? (
-            <Topology
-              zh={zh}
-              clusters={clusters}
-              nodes={nodes}
-              paths={topologyPaths}
-              scope={state.scope}
-              metric={mapMetric}
-              overlays={state.overlays}
-              selectedPathId={state.selectedPathId}
-              onScope={syncScope}
-              onPath={(pathId) => void controller.selectPath(pathId)}
-            />
-          ) : overview && isGlobalTopology ? (
-            <LiveTopology
-              zh={zh}
-              clusters={clusters}
-              nodes={nodes}
-              paths={topologyPaths}
-              scope={state.scope}
-              paused={state.paused || state.hidden}
-              showBusiness={state.overlays.business}
-              showDiagnostic={state.overlays.diagnostic}
-              selectedPathId={state.selectedPathId}
-              onScope={syncScope}
-              onSelect={(pathId) => void controller.selectPath(pathId)}
-            />
-          ) : overview ? (
-            <Topology
-              zh={zh}
-              clusters={clusters}
-              nodes={nodes}
-              paths={topologyPaths}
-              scope={state.scope}
-              metric={mapMetric}
-              overlays={state.overlays}
-              selectedPathId={state.selectedPathId}
-              onScope={syncScope}
-              onPath={(pathId) => void controller.selectPath(pathId)}
-            />
-          ) : (
-            <p className="netobs-empty-state">
-              {zh
-                ? "当前范围暂无拓扑路径"
-                : "No topology paths in current scope"}
-            </p>
-          )}
-        </section>
-        <PathDetail
-          lang={lang}
-          selectedPath={selectedPath}
-          samples={
-            state.samples?.pathId === state.selectedPathId
-              ? state.samples
-              : null
-          }
-          overlays={state.overlays}
-          serverTime={overview?.serverTime}
-          rangeSeconds={state.rangeSeconds}
-          onRange={(range) => void controller.setRangeSeconds(range)}
-        />
-      </div>
-
       <section className="netobs-panel" aria-labelledby="netobs-paths-heading">
         <div className="netobs-panel-head">
           <div className="netobs-panel-title">
             <h2 id="netobs-paths-heading">
-              {zh ? "路径指标" : "Path Metrics"}
+              {zh ? "Pod 路径指标" : "Pod Path Metrics"}
             </h2>
             <span className="netobs-pill netobs-mono">
               {state.paths
@@ -1103,6 +943,19 @@ export function NetworkObservabilityPage({
           </div>
         )}
       </section>
+
+      {selectedPath && (
+        <PathDetail
+          lang={lang}
+          selectedPath={selectedPath}
+          samples={state.samples?.pathId === state.selectedPathId ? state.samples : null}
+          overlays={state.overlays}
+          serverTime={overview?.serverTime}
+          rangeSeconds={state.rangeSeconds}
+          onRange={(range) => void controller.setRangeSeconds(range)}
+        />
+      )}
+      </>}
     </div>
   );
 }

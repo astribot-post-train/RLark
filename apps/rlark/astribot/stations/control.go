@@ -26,6 +26,8 @@ type ControlRoutes struct {
 	RespondErrorWithDetails func(*gin.Context, int, ErrorKind, string, map[string]any)
 	RespondKubeError        func(*gin.Context, string, error)
 	RespondWriteError       func(*gin.Context, error)
+	ValidateRobot           func(context.Context, *rlarkv1alpha1.Node, string) error
+	ValidateMemberRobot     func(context.Context, string, string, string) error
 	ForwardPose             func(context.Context, string, string, string, []byte) (*http.Response, error)
 }
 

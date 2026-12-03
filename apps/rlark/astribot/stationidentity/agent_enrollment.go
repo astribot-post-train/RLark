@@ -107,6 +107,8 @@ func (a *Agent) localAddress() string {
 // both directions of the tunnel and the peer's host; a heartbeat alone proves
 // none of them. The targets come from the configuration computed for this
 // node, so a node without one reports no probes.
+const stationPeerProbeBudget = 3 * time.Second
+
 func (a *Agent) probePeers(ctx context.Context) []Probe {
 	data, err := os.ReadFile(a.config.NetworkConfigFile)
 	if err != nil {
@@ -129,17 +131,21 @@ func (a *Agent) probePeers(ctx context.Context) []Probe {
 			probes = append(probes, Probe{Target: strings.TrimSuffix(peer.AllowedIPs[0], "/32"), Via: config.Interface})
 		}
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, min(a.config.RequestLimit, 3*time.Second))
+	probeCtx, cancel := context.WithTimeout(ctx, min(a.config.RequestLimit, stationPeerProbeBudget))
 	defer cancel()
 	var wait sync.WaitGroup
 	for i := range probes {
 		wait.Add(1)
 		go func(probe *Probe) {
 			defer wait.Done()
-			start := a.now()
-			if a.dial(probeCtx, net.JoinHostPort(probe.Target, port)) == nil {
-				rtt := a.now().Sub(start).Milliseconds()
-				probe.OK, probe.RTTMillis = true, &rtt
+			connect, response, err := a.probe(probeCtx, net.JoinHostPort(probe.Target, port))
+			if err == nil {
+				millis := connect.Milliseconds()
+				probe.OK, probe.RTTMillis = true, &millis
+			}
+			if response != nil {
+				micros := response.Microseconds()
+				probe.ResponseMicros = &micros
 			}
 		}(&probes[i])
 	}

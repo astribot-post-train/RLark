@@ -181,6 +181,9 @@ func TestRobotMotionIsRefused(t *testing.T) {
 	if _, err := run("api", "PUT", pose, "-y"); err != errMotion {
 		t.Fatal("without a body", err)
 	}
+	if _, err := run("api", "POST", pose, "-d", `{"action":"roll_call"}`, "-y"); err != errMotion {
+		t.Fatal("roll call motion must be started from the console", err)
+	}
 	for _, path := range []string{pose + "?namespace=a", pose + "/", crds + "robots%2Fpose", crds + "robots/p%6Fse", crds + "robots/x/../pose"} {
 		if _, err := run("api", "POST", path, "-d", home, "-y"); err != errMotion {
 			t.Fatal(path, err)
@@ -423,6 +426,7 @@ func TestWhatIsAskedAboutIsTheCommand(t *testing.T) {
 // unasked are the operations that act without asking, all of them.
 var unasked = []string{
 	"job start", "workflow start", "robot claim", "provision create-by-code",
+	"robot roll-call-status", "robot stop-roll-call",
 	"provision migration-host", "network scan", "storage create", "domain create", "sshkey add", "secret create", "user create",
 }
 

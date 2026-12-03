@@ -84,6 +84,17 @@ const reasons: Record<string, [string, string]> = {
   not_arrived: ["没到位", "did not arrive"],
   not_stopped: ["停不下来，按急停", "does not stop: press the emergency stop"],
   vendor_failed: ["厂商没有应答起动", "the vendor did not answer the start"],
+  roll_call_busy: ["已有点名正在进行", "a roll call is already active"],
+  roll_call_home_failed: ["未确认到达 Home", "Home was not confirmed"],
+  roll_call_home_timeout: ["回位超时", "Home timed out"],
+  roll_call_motion_timeout: ["点名动作超时", "the gesture timed out"],
+  roll_call_adapter_failed: ["点名硬件适配器故障", "the roll call hardware adapter failed"],
+  roll_call_storage_unavailable: ["无法保存点名状态", "roll call state could not be recorded"],
+  roll_call_stop_unconfirmed: ["点名停止未确认", "roll call stop is unconfirmed"],
+  robot_identity_changed: ["机器人身份已变化", "the robot identity changed"],
+  missing_robot_id: ["缺少有效的机器人编号", "a valid robot number is missing"],
+  locate_call_active: ["定位呼叫正在进行", "a locate call is active"],
+  station_unavailable: ["机器人已停用或在维修", "the robot is disabled or under repair"],
 };
 
 // A reason the Gateway or the power service gave, "<kind>" or "<kind>: <why>", in words.

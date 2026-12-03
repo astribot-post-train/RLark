@@ -678,6 +678,10 @@ func fillTexts(value any, arguments map[string]string) any {
 		for key := range value {
 			value[key] = fillTexts(value[key], arguments)
 		}
+	case []any:
+		for i := range value {
+			value[i] = fillTexts(value[i], arguments)
+		}
 	}
 	return value
 }
