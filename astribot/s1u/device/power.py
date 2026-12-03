@@ -755,7 +755,7 @@ class Pose:
         self.decided.set()
         self.report = None  # {phase, reason, at}
         self.desired, self.state_name, self.auto = "", "", False
-        self.last_check, self.retry_after = 0.0, 0.0
+        self.retry_after = 0.0
 
     def refusal(self):
         state, lease = self.power.state(), maintenance()
@@ -775,6 +775,8 @@ class Pose:
             return "teleoperation"
         if self.power.restarting():
             return "restarting"
+        if self.power.repairing:
+            return "repairing"
         if CLAIM_FILE.exists():
             return "claimed"
         if in_use():
@@ -804,7 +806,7 @@ class Pose:
             refused = self.busy() or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.power.state())
-            self.moving, self.lowering = True, False
+            self.moving, self.lowering, self.state_name = True, False, "moving"
             self.decided.clear()
             self.rest.clear()
             self.tell("moving", "")
@@ -847,13 +849,16 @@ class Pose:
         print("%s home: %s %s" % (time.strftime("%F %T"), phase, reason), flush=True)
 
     def serve(self):
-        """Whatever moved when this process started is stopped, then one movement after another."""
+        """Whatever moved when this process started is stopped, then one movement after another, the pose looked at
+        between them (here, not on the convergence's thread: a look waits up to a second for the vendor)."""
         feed = Feed(self.address)
         self.settle(feed, "stopped", "service_restarted")
         while True:
-            self.wanted.wait()
-            self.wanted.clear()
-            self.run()
+            if self.wanted.wait(POSE_CHECK_SECONDS):
+                self.wanted.clear()
+                self.run()
+            else:
+                self.reconcile()
 
     def run(self):
         feed = Feed(self.address)
@@ -879,25 +884,23 @@ class Pose:
         self.rest.set()
         self.moving = False  # last: from here on another start clears them
 
-    def reconcile(self, desired):
-        """Continuously converge the robot toward its desired pose ("home") when idle and ready; any pose when unset."""
+    def want(self, desired):
+        """The desired pose as the Node says: "home", or any. A movement this service started for it stops once it is
+        no longer wanted."""
         self.desired = "home" if desired == "home" else ""
+        if not self.desired and self.moving and self.auto:
+            self.stop("desired_pose_cleared")
+
+    def reconcile(self):
+        """The robot moved home when it is wanted there, idle and ready; what it is, as far as known, otherwise."""
         if self.desired != "home":
-            if self.moving and self.auto:
-                self.stop("desired_pose_cleared")
             self.state_name = ""
             return
-        if self.moving:
-            self.state_name = "moving"
+        if self.busy():  # somebody else may move it: unknown until it is looked at again
+            self.state_name = ""
             return
-        if self.busy():
-            if self.state_name == "moving":
-                self.state_name = "away"
+        if time.monotonic() < self.retry_after:
             return
-        now = time.monotonic()
-        if now < self.retry_after or now - self.last_check < POSE_CHECK_SECONDS:
-            return
-        self.last_check = now
         feed = Feed(self.address)
         refused = feed.refusal()
         frames = list(feed.frames)
@@ -907,7 +910,6 @@ class Pose:
         if frames[-1][2] < 1.0:
             self.state_name = "home"
             return
-        self.state_name = "moving"
         self.auto = True
         status, _ = self.start(time.monotonic() + PERMIT_SECONDS)
         if status != 202:
@@ -1181,7 +1183,7 @@ def follow(power):
             was_called = called
             power.repair.tick(seen["labels"], seen["annotations"])
         if power.pose and "labels" in seen:
-            power.pose.reconcile(seen["labels"].get(WANTED_POSE, ""))
+            power.pose.want(seen["labels"].get(WANTED_POSE, ""))
         state, summary = power.state(), power.summary()
         pose_desired = power.pose.desired if power.pose else ""
         pose_state = power.pose.state_name if power.pose else ""

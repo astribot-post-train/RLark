@@ -304,6 +304,9 @@ def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
     service.restart = dict(phase="lowering")
     refused("restarting")
     service.restart = None
+    service.repairing = "driver"
+    refused("repairing")
+    service.repairing = ""
     for path, text, reason in (("claim", '{"holder": "run-1"}', "claimed"), ("in-use/fleet", "a Run", "in_use"),
                                ("maintenance", json.dumps(dict(kind="host", why="reboot", until=time.time() + 60)),
                                 "maintenance: reboot")):
