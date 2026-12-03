@@ -66,14 +66,15 @@ func TestARobotIsAskedToChangeHands(t *testing.T) {
 func TestARobotJoinedBeforeItCouldChangeHandsIsReturnedAsItsAdmissionSays(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
-		name, admitted string
-		status         int
+		name, admitted, phase, problem string
+		status                         int
 	}{
-		{"held by RLark", "rlark", 202},
-		{"nobody said", "", 409},
+		{"held by RLark", "rlark", "Joined", "", 202},
+		{"nobody said", "", "Joined", "", 409},
+		{"its Machine still naming a join that stopped", "rlark", "Admitted", "JoinBlocked", 202},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			machine := handlerMachine("lab-01", "Joined", "", "")
+			machine := handlerMachine("lab-01", tc.phase, tc.problem, "")
 			_ = unstructured.SetNestedField(machine.Object, "s1u-014", "status", "nodeName")
 			_ = unstructured.SetNestedField(machine.Object, "cluster", "status", "clusterID")
 			labels := map[string]interface{}{"rlark.io/robot-id": "s1u_014"}
