@@ -1021,7 +1021,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     # What is asked, run by a real shell on a machine without any of it: every answer under its own name.
     asked = subprocess.run(["sh", "-c", next(line for line in sent if line.startswith("echo unit="))],
                            capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "found", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running"]
+    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "found", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "vendor_version", "orbbec_firmware"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
@@ -1151,8 +1151,8 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
                        ("2-3", dict(idVendor="0bda", idProduct="0420", bDeviceClass="09")),
                        ("2-3.3", dict(idVendor="0424", idProduct="5806", bDeviceClass="09")),
                        ("2-3.4", dict(idVendor="0424", idProduct="5806", bDeviceClass="09")),
-                       ("2-3.3.3", dict(serial="CL83C530054", devnum="13", speed="5000", idVendor="2bc5")),
-                       ("2-3.4.6", dict(serial="CP0T2630001C", devnum="10", speed="5000", idVendor="2bc5")),
+                       ("2-3.3.3", dict(serial="CL83C530054", devnum="13", speed="5000", idVendor="2bc5", idProduct="0809", bcdDevice="0115")),
+                       ("2-3.4.6", dict(serial="CP0T2630001C", devnum="10", speed="5000", idVendor="2bc5", idProduct="0809", bcdDevice="0114")),
                        ("2-3.4.3", dict(serial="218622270001", idVendor="8086", idProduct="0b64"))):  # a wrist swapped
         (sysfs / name).mkdir(parents=True)
         for key, value in dict(dict(bDeviceClass="ef"), **keys).items():
@@ -1175,8 +1175,10 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
         "/etc/config/camera_info.json", str(tmp_path / "camera_info.json")).replace("~/Log/OrbbecSDK.log.txt", str(tmp_path / "OrbbecSDK.log.txt"))
     facts = json.loads(subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True).stdout)
     assert facts["cameras"] == {
-        "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, vendor="2bc5", hubs=["0bda:0420", "0424:5806"], driver="usbfs"),
-        "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, vendor="2bc5", hubs=["0bda:0420", "0424:5806"], driver="uvcvideo")}
+        "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, vendor="2bc5", product="0809", release="0115",
+                          hubs=["0bda:0420", "0424:5806"], driver="usbfs"),
+        "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, vendor="2bc5", product="0809", release="0114",
+                           hubs=["0bda:0420", "0424:5806"], driver="uvcvideo")}
     assert facts["sdk"]["color"] in (40, 41) and facts["sdk"]["depth"] in (2, 3) and facts["sdk"]["timeouts"] == 2  # after colour's last
     assert facts["process"] is False and facts["others"] == ["2-3.4.3 8086:0b64 "]
     assert facts["hubs"] == ["2-3 0bda:0420", "2-3.3 0424:5806", "2-3.4 0424:5806"] and len(facts["serials"]) == len(info)
@@ -1203,8 +1205,8 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
         "left_wrist_rgbd": "USB 上没有它（camera_info.json 的序列号 %s；USB 上的其它设备：2-3.4.3 8086:0b64 ；"
                            "hub：2-3 0bda:0420、2-3.3 0424:5806、2-3.4 0424:5806）；厂商相机进程在跑" % info["left_wrist_rgbd"]}
     assert json.loads((tmp_path / "usb").read_text()) == {
-        "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, hubs=["0bda:0420", "0424:5806"]),
-        "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, hubs=["0bda:0420", "0424:5806"])}
+        "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, hubs=["0bda:0420", "0424:5806"], product="0809", release="0115"),
+        "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, hubs=["0bda:0420", "0424:5806"], product="0809", release="0114")}
     robot.camera_pass()
     assert len(sent) == 1  # the same request once
     # An Orin without the SDK's log: said so, not taken for both streams stopped.

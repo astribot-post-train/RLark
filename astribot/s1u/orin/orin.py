@@ -150,6 +150,7 @@ for device in sorted(os.listdir(USB)):
         parts, driver = device.split("."), os.path.join(USB, device + ":1.0", "driver")
         cameras[names[read(device, "serial")]] = dict(
             path=device, device=int(read(device, "devnum")), speed=int(read(device, "speed")), vendor=read(device, "idVendor"),
+            product=read(device, "idProduct"), release=read(device, "bcdDevice"),
             hubs=["%s:%s" % (read(hub, "idVendor"), read(hub, "idProduct")) for hub in (".".join(parts[:i]) for i in range(1, len(parts)))],
             driver=os.path.basename(os.readlink(driver)) if os.path.exists(driver) else None)
 sdk, log = None, os.path.expanduser("~/Log/OrbbecSDK.log.txt")
@@ -380,7 +381,8 @@ class Orin:
         (s1u_01 11-14, first pass: the host route's address was read as the Orin's own, the sysctl file as a
         route)."""
         script = "; ".join("echo %s=$(%s)" % item for item in questions.items())
-        return dict(line.split("=", 1) for line in self.ssh(key, script).stdout.decode().splitlines() if "=" in line)
+        # The vendor's files are Chinese, and a line cut to its length may end inside a character.
+        return dict(line.split("=", 1) for line in self.ssh(key, script).stdout.decode(errors="replace").splitlines() if "=" in line)
 
     def reconcile(self):
         """One pass; the state's new fields, ``label`` among them."""
@@ -485,10 +487,16 @@ class Orin:
                            "/etc/hosts | cut -d' ' -f2); do printf ' %s=' $name; python3 -c \"import socket, sys; "
                            "c = socket.socket(2, 2); c.settimeout(3); c.sendto(b'#' + bytes(47), (sys.argv[1], 123)); "
                            "print(len(c.recv(64)), end='')\" $name 2>/dev/null || printf none; done; printf ' |'; "
-                           "ls /usr/sbin/chronyd /usr/sbin/ntpdate /usr/bin/ntpdate 2>&1 | cut -c1-60 | tr '\\n' ' '; printf '|'; "
+                           "ls /usr/sbin/chronyd /usr/sbin/ntpdate /usr/bin/ntpdate 2>/dev/null | tr '\\n' ' '; printf '|'; "
                            "sed -n '135,215p' ~/start_script/orin_sync.sh | grep -v '^ *#' | grep -v '^ *$' | cut -c1-110 | tr '\\n' '|'",
             # How the vendor's time chain runs on an Orin where it does (for one where it does not).
-            time_chain_running="pgrep -a ptp4l | cut -d' ' -f2- | head -1; pgrep -a phc2sys | cut -d' ' -f2- | head -1"))
+            time_chain_running="pgrep -a ptp4l | cut -d' ' -f2- | head -1; pgrep -a phc2sys | cut -d' ' -f2- | head -1",
+            # What the vendor installed on the Orin (its cameras' driver among it), as its own record says.
+            vendor_version="grep -v '^ *#' ~/astribot_workspace/VERSION.yaml 2>/dev/null | grep . | cut -c1-120 | tr '\\n' ';'",
+            orbbec_firmware="grep -ihoE '(firmware|fw) ?version[^,;]{0,40}' ~/Log/OrbbecSDK.log.txt 2>/dev/null | sort -u | tail -4 "
+                            "| tr '\\n' ';'"))
+        result["vendor_version"] = read.get("vendor_version", "")
+        result["orbbec_firmware"] = read.get("orbbec_firmware", "")
         result["time_chain_running"] = read.get("time_chain_running", "")
         result["time_chain_down"] = read.get("time_chain", "")
         result["time_chain_log"] = ("%s; NTP step: %s" % (read.get("time_chain_log", ""), read.get("time_chain_ntp", ""))
@@ -709,7 +717,7 @@ class Orin:
         if done.returncode:
             return None
         facts = json.loads(done.stdout)
-        Path(CAMERAS + "/usb.new").write_text(json.dumps({name: {key: camera[key] for key in ("path", "device", "speed", "hubs")}
+        Path(CAMERAS + "/usb.new").write_text(json.dumps({name: {key: camera[key] for key in ("path", "device", "speed", "hubs", "product", "release")}
                                                           for name, camera in facts["cameras"].items()}) + "\n")
         os.replace(CAMERAS + "/usb.new", CAMERAS + "/usb")
         return facts
