@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { stationsApi, type RobotRollCallPhase, type RobotRollCallResult } from "../api";
+import {
+  stationsApi,
+  type RobotRollCallPhase,
+  type RobotRollCallResult,
+} from "../api";
 import { robotReasonLabel } from "../lib/robotPose";
 import { robotPowerNote } from "../lib/siteNodeDisplay";
 import { confirmInPage } from "./ConfirmDialog";
@@ -15,17 +19,34 @@ const phaseText: Record<RobotRollCallPhase, [string, string]> = {
   failed: ["点名失败", "Roll call failed"],
 };
 
-const active = (phase?: RobotRollCallPhase) => Boolean(phase && phase !== "closed" && phase !== "failed");
+const active = (phase?: RobotRollCallPhase) =>
+  Boolean(phase && phase !== "closed" && phase !== "failed");
 
 function newID() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  const hex = Array.from(bytes, (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
 }
 
-export function RobotRollCall({ node, namespace, uid, number, powerNote, blocked, zh }: {
+export function RobotRollCall({
+  node,
+  namespace,
+  uid,
+  number,
+  powerNote,
+  blocked,
+  zh,
+}: {
   node: string;
   namespace: string;
   uid: string;
@@ -46,18 +67,30 @@ export function RobotRollCall({ node, namespace, uid, number, powerNote, blocked
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
 
   // Watch direct receipts while the local operation is outstanding. Other consoles read the same phase via Node updates.
   useEffect(() => {
-    if (!track || busy || result?.phase === "closed" || result?.phase === "failed") return;
+    if (
+      !track ||
+      busy ||
+      result?.phase === "closed" ||
+      result?.phase === "failed"
+    )
+      return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const [reply] = await stationsApi.robotRollCall({ name: node, namespace, node_uid: uid }, "roll_call_status", track,
-          AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]));
+        const [reply] = await stationsApi.robotRollCall(
+          { name: node, namespace, node_uid: uid },
+          "roll_call_status",
+          track,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        );
         if (controller.signal.aborted) return;
         setUnreachable(!reply.phase);
         if (reply.phase) setResult(reply);
@@ -69,23 +102,49 @@ export function RobotRollCall({ node, namespace, uid, number, powerNote, blocked
       timer = setTimeout(poll, 2500);
     };
     timer = setTimeout(poll, 800);
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [node, namespace, uid, track, busy, result?.phase]);
 
   // A completed local receipt wins over older reports of that operation. A newer active operation remains visible.
-  const showReport = active(report?.phase) && (!track || !active(result?.phase) && report?.request_id !== track);
-  const current = showReport ? report : result ?? report;
-  const currentID = showReport ? report?.request_id : track ?? current?.request_id;
+  const showReport =
+    active(report?.phase) &&
+    (!track || (!active(result?.phase) && report?.request_id !== track));
+  const current = showReport ? report : (result ?? report);
+  const currentID = showReport
+    ? report?.request_id
+    : (track ?? current?.request_id);
   const running = active(current?.phase) || Boolean(track && !result?.phase);
-  const unavailable = zh ? "机器人未报告点名能力" : "The robot has not reported roll call capability";
-  const startBlock = blocked || (!observed?.available || !uid || !number ? unavailable : "");
+  const unavailable = zh
+    ? "机器人未报告点名能力"
+    : "The robot has not reported roll call capability";
+  const startBlock =
+    blocked || (!observed?.available || !uid || !number ? unavailable : "");
   const phase = current?.phase;
   const uncertain = zh ? "关闭未确认" : "Closure unconfirmed";
   let status = phase ? phaseText[phase]?.[zh ? 0 : 1] : "";
-  if (busy) status = busy === "stop" ? (zh ? "正在关闭" : "Closing roll call") : (zh ? "正在开启" : "Starting roll call");
-  else if (running && (unreachable || closing && phase !== "stopping")) status = closing ? uncertain : zh ? "点名状态未确认" : "Roll call state unconfirmed";
+  if (busy)
+    status =
+      busy === "stop"
+        ? zh
+          ? "正在关闭"
+          : "Closing roll call"
+        : zh
+          ? "正在开启"
+          : "Starting roll call";
+  else if (running && (unreachable || (closing && phase !== "stopping")))
+    status = closing
+      ? uncertain
+      : zh
+        ? "点名状态未确认"
+        : "Roll call state unconfirmed";
   else if (current?.reason && current.reason !== "stop") {
-    const reason = current.reason === "roll_call_unavailable" ? unavailable : robotReasonLabel(current.reason, zh);
+    const reason =
+      current.reason === "roll_call_unavailable"
+        ? unavailable
+        : robotReasonLabel(current.reason, zh);
     status = [status, reason].filter(Boolean).join(" · ");
   }
 
@@ -93,12 +152,18 @@ export function RobotRollCall({ node, namespace, uid, number, powerNote, blocked
     if (click.current || (!running && startBlock)) return;
     click.current = true;
     try {
-      if (!running && !await confirmInPage(
-        zh
-          ? `点名 ${number}\n\n机器人会回 Home、点头并转动夹爪。请确认目标机器人周围净空，现场急停可触达。`
-          : `Call ${number}\n\nThe robot will return home, nod, and turn its wrist. Confirm the area is clear and the emergency stop is reachable.`,
-        zh ? "开启点名" : "Start roll call", zh, true,
-      )) return;
+      if (
+        !running &&
+        !(await confirmInPage(
+          zh
+            ? `点名 ${number}\n\n机器人会回 Home、点头并转动夹爪。请确认目标机器人周围净空，现场急停可触达。`
+            : `Call ${number}\n\nThe robot will return home, nod, and turn its wrist. Confirm the area is clear and the emergency stop is reachable.`,
+          zh ? "开启点名" : "Start roll call",
+          zh,
+          true,
+        ))
+      )
+        return;
       if (!mounted.current) return;
       const id = running ? currentID : newID();
       if (!id) return;
@@ -108,8 +173,12 @@ export function RobotRollCall({ node, namespace, uid, number, powerNote, blocked
       setUnreachable(false);
       if (!running) setResult(undefined);
       try {
-        const [reply] = await stationsApi.robotRollCall({ name: node, namespace, node_uid: uid },
-          running ? "roll_call_stop" : "roll_call", id, AbortSignal.timeout(8000));
+        const [reply] = await stationsApi.robotRollCall(
+          { name: node, namespace, node_uid: uid },
+          running ? "roll_call_stop" : "roll_call",
+          id,
+          AbortSignal.timeout(8000),
+        );
         if (!running && !reply.phase && reply.status !== 504) {
           setTrack(undefined);
           setResult(reply);
@@ -128,12 +197,34 @@ export function RobotRollCall({ node, namespace, uid, number, powerNote, blocked
     }
   }
 
-  return <>
-    <button type="button" className={`station-tile-action${running ? " is-call is-active" : ""}`}
-      aria-pressed={running} disabled={Boolean(busy || (!running && startBlock))} title={running ? undefined : startBlock}
-      onClick={() => { void change(); }}>
-      {running ? (zh ? "关闭点名" : "End roll call") : (zh ? "点名" : "Roll call")}
-    </button>
-    {status && <small className="station-tile-action-note" role={unreachable || phase === "failed" ? "alert" : "status"}>{status}</small>}
-  </>;
+  return (
+    <>
+      <button
+        type="button"
+        className={`station-tile-action${running ? " is-call is-active" : ""}`}
+        aria-pressed={running}
+        disabled={Boolean(busy || (!running && startBlock))}
+        title={running ? undefined : startBlock}
+        onClick={() => {
+          void change();
+        }}
+      >
+        {running
+          ? zh
+            ? "关闭点名"
+            : "End roll call"
+          : zh
+            ? "点名"
+            : "Roll call"}
+      </button>
+      {status && (
+        <small
+          className="station-tile-action-note"
+          role={unreachable || phase === "failed" ? "alert" : "status"}
+        >
+          {status}
+        </small>
+      )}
+    </>
+  );
 }

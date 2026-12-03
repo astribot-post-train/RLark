@@ -78,7 +78,10 @@ export function NetworkObservabilityPage({
   const [searchText, setSearchText] = useState("");
   const [showEmptyPodMetrics, setShowEmptyPodMetrics] = useState(false);
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
-  const [registryNode, setRegistryNode] = useState<{ uid: string; name: string }>();
+  const [registryNode, setRegistryNode] = useState<{
+    uid: string;
+    name: string;
+  }>();
   const anomalyCursorRef = useRef(0);
   const onDisabledRef = useRef(onDisabled);
   onDisabledRef.current = onDisabled;
@@ -106,11 +109,17 @@ export function NetworkObservabilityPage({
     const uid = state.scope.node;
     if (!podPathUnavailable || !uid) return;
     let current = true;
-    void nodesApi.list().then((records) => {
-      const name = records.find((node) => node.metadata?.uid === uid)?.metadata?.name;
-      if (current && name) setRegistryNode({ uid, name });
-    }).catch(() => undefined);
-    return () => { current = false; };
+    void nodesApi
+      .list()
+      .then((records) => {
+        const name = records.find((node) => node.metadata?.uid === uid)
+          ?.metadata?.name;
+        if (current && name) setRegistryNode({ uid, name });
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
   }, [podPathUnavailable, state.scope.node]);
 
   useEffect(() => {
@@ -143,7 +152,12 @@ export function NetworkObservabilityPage({
 
   const overview = state.overview;
   const coverage = overview?.coverage ?? null;
-  const hasPodMetrics = Boolean(coverage?.configuredProbes || coverage?.expectedBusinessPaths || state.paths?.total || state.selectedPathId);
+  const hasPodMetrics = Boolean(
+    coverage?.configuredProbes ||
+    coverage?.expectedBusinessPaths ||
+    state.paths?.total ||
+    state.selectedPathId,
+  );
   const showPodMetrics = hasPodMetrics || showEmptyPodMetrics;
   const clusters = useMemo(() => overview?.clusters ?? [], [overview]);
   const nodes = useMemo(() => overview?.nodes ?? [], [overview]);
@@ -233,7 +247,10 @@ export function NetworkObservabilityPage({
   };
 
   if (podPathUnavailable) {
-    const node = registryNode?.uid === state.scope.node ? registryNode.name : state.scope.node;
+    const node =
+      registryNode?.uid === state.scope.node
+        ? registryNode.name
+        : state.scope.node;
     return (
       <div className="page-content resource-page network-observability-page">
         <header className="netobs-head">
@@ -241,16 +258,36 @@ export function NetworkObservabilityPage({
             <h1>{zh ? "网络观测" : "Network Observability"}</h1>
           </div>
         </header>
-        <StationTelemetry zh={zh} paused={state.hidden} cluster={state.scope.cluster} node={node} />
-        <section className="netobs-scope-bar" aria-label={zh ? "Pod 路径指标" : "Pod Path Metrics"}>
-          <span role="status">{zh ? "Pod 路径指标接口未启用" : "The Pod path metrics API is disabled"}</span>
+        <StationTelemetry
+          zh={zh}
+          paused={state.hidden}
+          cluster={state.scope.cluster}
+          node={node}
+        />
+        <section
+          className="netobs-scope-bar"
+          aria-label={zh ? "Pod 路径指标" : "Pod Path Metrics"}
+        >
+          <span role="status">
+            {zh
+              ? "Pod 路径指标接口未启用"
+              : "The Pod path metrics API is disabled"}
+          </span>
           <div className="netobs-scope-controls">
             {(state.scope.cluster || state.scope.node) && (
-              <button type="button" className="netobs-btn" onClick={() => syncScope({ cluster: "", node: "" })}>
+              <button
+                type="button"
+                className="netobs-btn"
+                onClick={() => syncScope({ cluster: "", node: "" })}
+              >
                 {zh ? "返回全局" : "Back to Global"}
               </button>
             )}
-            <button type="button" className="netobs-btn" onClick={() => void controller.retryAfterDisabled()}>
+            <button
+              type="button"
+              className="netobs-btn"
+              onClick={() => void controller.retryAfterDisabled()}
+            >
               {zh ? "重试路径指标" : "Retry path metrics"}
             </button>
           </div>
@@ -340,7 +377,12 @@ export function NetworkObservabilityPage({
           </button>
         </div>
       </header>
-      <StationTelemetry zh={zh} paused={state.paused || state.hidden} cluster={state.scope.cluster} node={selectedNodeLabel} />
+      <StationTelemetry
+        zh={zh}
+        paused={state.paused || state.hidden}
+        cluster={state.scope.cluster}
+        node={selectedNodeLabel}
+      />
 
       {state.error && (
         <div className="netobs-error-banner" role="alert">
@@ -382,580 +424,618 @@ export function NetworkObservabilityPage({
       )}
 
       {!hasPodMetrics && (
-        <button type="button" className="netobs-panel station-pod-unconfigured" aria-expanded={showPodMetrics}
-          onClick={() => setShowEmptyPodMetrics((open) => !open)}>
-          <strong>{zh ? "Pod 路径指标" : "Pod path metrics"}</strong>
-          <span>{coverage ? (zh ? "尚未配置 Pod 路径探测或业务采集" : "Pod probes and business collection are unconfigured")
-            : (zh ? "暂无 Pod 路径快照" : "No Pod path snapshot")}</span>
-        </button>
-      )}
-      {showPodMetrics && <>
-      <section
-        className="netobs-scope-bar"
-        aria-label={zh ? "观测范围与覆盖层" : "Scope and overlays"}
-      >
-        <div className="netobs-scope-controls">
-          <label className="netobs-field">
-            <span>{zh ? "集群范围" : "Cluster"}</span>
-            <select
-              aria-label={zh ? "集群范围" : "Cluster scope"}
-              value={state.scope.cluster}
-              onChange={(event) =>
-                syncScope({
-                  cluster: event.target.value,
-                  node: state.scope.node,
-                })
-              }
-            >
-              <option value="">{zh ? "全部集群" : "All clusters"}</option>
-              {clusters.map((cluster) => (
-                <option key={cluster.id} value={cluster.id}>
-                  {cluster.name || cluster.id}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="netobs-field">
-            <span>{zh ? "节点范围" : "Node"}</span>
-            <select
-              aria-label={zh ? "节点范围" : "Node scope"}
-              value={state.scope.node}
-              disabled={nodes.length === 0}
-              onChange={(event) =>
-                syncScope({
-                  cluster: state.scope.cluster,
-                  node: event.target.value,
-                })
-              }
-            >
-              <option value="">{zh ? "全部节点" : "All nodes"}</option>
-              {nodes.map((node) => (
-                <option key={node.uid} value={node.uid}>
-                  {node.name} ({node.clusterId})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {(state.scope.cluster || state.scope.node) && (
-            <button
-              type="button"
-              className="netobs-btn"
-              onClick={() => syncScope({ cluster: "", node: "" })}
-            >
-              {zh ? "返回全局" : "Back to Global"}
-            </button>
-          )}
-        </div>
-
-        <div
-          className="netobs-overlay-controls"
-          role="group"
-          aria-label={zh ? "独立数据覆盖层" : "Independent data overlays"}
-        >
-          <button
-            type="button"
-            className={`netobs-toggle ${state.overlays.diagnostic ? "active" : ""}`}
-            aria-pressed={state.overlays.diagnostic}
-            onClick={() => controller.toggleOverlay("diagnostic")}
-          >
-            {state.overlays.diagnostic ? (
-              <Eye size={14} />
-            ) : (
-              <EyeOff size={14} />
-            )}
-            <span>{zh ? "诊断覆盖层" : "Diagnostic Overlay"}</span>
-          </button>
-          <button
-            type="button"
-            className={`netobs-toggle ${state.overlays.business ? "active" : ""}`}
-            aria-pressed={state.overlays.business}
-            onClick={() => controller.toggleOverlay("business")}
-          >
-            {state.overlays.business ? <Eye size={14} /> : <EyeOff size={14} />}
-            <span>{zh ? "业务覆盖层" : "Business Overlay"}</span>
-          </button>
-        </div>
-      </section>
-
-      <p className="netobs-scope-caption">
-        {state.scope.cluster || state.scope.node
-          ? zh
-            ? `当前范围：${[state.scope.cluster ? `集群 ${clusterNameById.get(state.scope.cluster) ?? state.scope.cluster}` : "", selectedNodeLabel ? `节点 ${selectedNodeLabel}` : ""].filter(Boolean).join(" + ")} · 摘要与路径表共用同一快照`
-            : `Scope: ${[state.scope.cluster ? `Cluster ${clusterNameById.get(state.scope.cluster) ?? state.scope.cluster}` : "", selectedNodeLabel ? `Node ${selectedNodeLabel}` : ""].filter(Boolean).join(" + ")} · Shared across summary and path table`
-          : zh
-            ? "当前范围：全部集群 · 摘要与路径表共用同一快照"
-            : "Scope: All clusters · Shared across summary and path table"}
-      </p>
-
-      <section
-        className="netobs-kpis"
-        aria-label={zh ? "观测摘要" : "Observability Summary"}
-      >
-        <div className="netobs-tile">
-          <span className="netobs-tile-label">
-            {zh ? "登记节点" : "Registered Nodes"}
-          </span>
-          <strong className="netobs-mono">
-            {coverage ? coverage.registeredNodes : "—"}
-          </strong>
-          <small>
-            {state.scope.cluster
-              ? zh
-                ? "当前所选集群"
-                : "Selected cluster"
-              : zh
-                ? `${clusters.length} 个集群`
-                : `${clusters.length} clusters`}
-          </small>
-        </div>
-
-        <div
-          className={`netobs-tile ${!state.overlays.diagnostic ? "netobs-tile-muted" : ""}`}
-        >
-          <span className="netobs-tile-label">
-            {zh ? "探测覆盖" : "Probe Coverage"}
-          </span>
-          <strong className="netobs-mono">
-            {coverage
-              ? `${coverage.freshProbes} / ${coverage.configuredProbes}`
-              : "—"}
-          </strong>
-          <small>
-            {!state.overlays.diagnostic
-              ? zh
-                ? "诊断覆盖层已隐藏"
-                : "Diagnostic overlay hidden"
-              : coverage?.probeUpdatedAt
-                ? zh
-                  ? `新鲜 / 已配置 · 更新 ${formatUtcClock(coverage.probeUpdatedAt)}`
-                  : `Fresh / configured · ${formatUtcClock(coverage.probeUpdatedAt)}`
-                : zh
-                  ? "暂无新鲜探测"
-                  : "No fresh probe yet"}
-          </small>
-        </div>
-
-        <div
-          className={`netobs-tile ${!state.overlays.business ? "netobs-tile-muted" : ""}`}
-        >
-          <span className="netobs-tile-label">
-            {zh ? "业务采集覆盖" : "Business Coverage"}
-          </span>
-          <strong className="netobs-mono">
-            {coverage
-              ? `${coverage.freshBusinessPaths} / ${coverage.expectedBusinessPaths}`
-              : "—"}
-          </strong>
-          <small>
-            {zh
-              ? "业务覆盖仅包含已配置路径"
-              : "Business coverage includes only configured paths"}
-          </small>
-          <small>
-            {!state.overlays.business
-              ? zh
-                ? "业务覆盖层已隐藏"
-                : "Business overlay hidden"
-              : coverage?.businessUpdatedAt
-                ? zh
-                  ? `有效新鲜 / 预期 · 更新 ${formatUtcClock(coverage.businessUpdatedAt)}`
-                  : `Fresh valid / expected · ${formatUtcClock(coverage.businessUpdatedAt)}`
-                : zh
-                  ? "暂无有效业务读数"
-                  : "No fresh business reading"}
-          </small>
-        </div>
-
         <button
           type="button"
-          className="netobs-tile netobs-tile-button"
-          disabled={!coverage || coverage.anomalies === 0}
-          onClick={handleLocateAnomaly}
+          className="netobs-panel station-pod-unconfigured"
+          aria-expanded={showPodMetrics}
+          onClick={() => setShowEmptyPodMetrics((open) => !open)}
         >
-          <span className="netobs-tile-label">
-            {zh ? "异常路径" : "Anomalous Paths"}
-          </span>
-          <strong
-            className={`netobs-mono ${coverage && coverage.anomalies > 0 ? "netobs-text-warn" : ""}`}
-          >
-            {coverage ? coverage.anomalies : "—"}
-          </strong>
-          <small>
-            {zh
-              ? "新鲜探测降级、超时或不可达 · 点击定位"
-              : "Fresh degraded, timeout or unreachable · Click to locate"}
-          </small>
-        </button>
-
-        <div
-          className={`netobs-tile ${!state.overlays.business ? "netobs-tile-muted" : ""}`}
-        >
-          <span className="netobs-tile-label">
-            {zh ? "业务转发速率" : "Business Forwarding Rate"}
-          </span>
-          <strong className="netobs-mono">
-            {state.overlays.business && coverage
-              ? `${formatRateMbps(coverage.businessRateBps)} Mbps`
-              : "—"}
-          </strong>
-          <small>
-            {!state.overlays.business
+          <strong>{zh ? "Pod 路径指标" : "Pod path metrics"}</strong>
+          <span>
+            {coverage
               ? zh
-                ? "业务覆盖层已隐藏"
-                : "Business overlay hidden"
-              : coverage && coverage.freshBusinessPaths > 0
-                ? zh
-                  ? `${coverage.freshBusinessPaths} 条有效路径 · 完整窗口之和`
-                  : `${coverage.freshBusinessPaths} valid paths · complete window sum`
-                : zh
-                  ? "暂无有效业务窗口"
-                  : "No valid business window"}
-          </small>
-        </div>
-      </section>
+                ? "尚未配置 Pod 路径探测或业务采集"
+                : "Pod probes and business collection are unconfigured"
+              : zh
+                ? "暂无 Pod 路径快照"
+                : "No Pod path snapshot"}
+          </span>
+        </button>
+      )}
+      {showPodMetrics && (
+        <>
+          <section
+            className="netobs-scope-bar"
+            aria-label={zh ? "观测范围与覆盖层" : "Scope and overlays"}
+          >
+            <div className="netobs-scope-controls">
+              <label className="netobs-field">
+                <span>{zh ? "集群范围" : "Cluster"}</span>
+                <select
+                  aria-label={zh ? "集群范围" : "Cluster scope"}
+                  value={state.scope.cluster}
+                  onChange={(event) =>
+                    syncScope({
+                      cluster: event.target.value,
+                      node: state.scope.node,
+                    })
+                  }
+                >
+                  <option value="">{zh ? "全部集群" : "All clusters"}</option>
+                  {clusters.map((cluster) => (
+                    <option key={cluster.id} value={cluster.id}>
+                      {cluster.name || cluster.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-      <section className="netobs-panel" aria-labelledby="netobs-paths-heading">
-        <div className="netobs-panel-head">
-          <div className="netobs-panel-title">
-            <h2 id="netobs-paths-heading">
-              {zh ? "Pod 路径指标" : "Pod Path Metrics"}
-            </h2>
-            <span className="netobs-pill netobs-mono">
-              {state.paths
-                ? `${filteredTableItems.length} / ${state.paths.total}`
-                : "0"}
-            </span>
-          </div>
-          <div className="netobs-table-filters">
-            <div className="netobs-search-box">
-              <Search size={14} />
-              <input
-                type="search"
-                value={searchText}
-                onChange={(event) => setSearchText(event.target.value)}
-                placeholder={
-                  zh ? "过滤节点名 / UID / 集群" : "Filter node / UID / cluster"
-                }
-                aria-label={zh ? "过滤路径" : "Filter paths"}
-              />
+              <label className="netobs-field">
+                <span>{zh ? "节点范围" : "Node"}</span>
+                <select
+                  aria-label={zh ? "节点范围" : "Node scope"}
+                  value={state.scope.node}
+                  disabled={nodes.length === 0}
+                  onChange={(event) =>
+                    syncScope({
+                      cluster: state.scope.cluster,
+                      node: event.target.value,
+                    })
+                  }
+                >
+                  <option value="">{zh ? "全部节点" : "All nodes"}</option>
+                  {nodes.map((node) => (
+                    <option key={node.uid} value={node.uid}>
+                      {node.name} ({node.clusterId})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {(state.scope.cluster || state.scope.node) && (
+                <button
+                  type="button"
+                  className="netobs-btn"
+                  onClick={() => syncScope({ cluster: "", node: "" })}
+                >
+                  {zh ? "返回全局" : "Back to Global"}
+                </button>
+              )}
             </div>
 
-            <select
-              aria-label={zh ? "链路类型" : "Transport"}
-              value={state.tableQuery.transport}
-              onChange={(event) => {
-                setCursorHistory([]);
-                void controller.setTableQuery({
-                  transport: event.target.value as NetworkTransport | "",
-                });
-              }}
+            <div
+              className="netobs-overlay-controls"
+              role="group"
+              aria-label={zh ? "独立数据覆盖层" : "Independent data overlays"}
             >
-              <option value="">{zh ? "全部链路" : "All transports"}</option>
-              <option value="ssh_relay">{zh ? "SSH 中继" : "SSH Relay"}</option>
-              <option value="direct_tcp">
-                {zh ? "TCP 直连" : "Direct TCP"}
-              </option>
-            </select>
+              <button
+                type="button"
+                className={`netobs-toggle ${state.overlays.diagnostic ? "active" : ""}`}
+                aria-pressed={state.overlays.diagnostic}
+                onClick={() => controller.toggleOverlay("diagnostic")}
+              >
+                {state.overlays.diagnostic ? (
+                  <Eye size={14} />
+                ) : (
+                  <EyeOff size={14} />
+                )}
+                <span>{zh ? "诊断覆盖层" : "Diagnostic Overlay"}</span>
+              </button>
+              <button
+                type="button"
+                className={`netobs-toggle ${state.overlays.business ? "active" : ""}`}
+                aria-pressed={state.overlays.business}
+                onClick={() => controller.toggleOverlay("business")}
+              >
+                {state.overlays.business ? (
+                  <Eye size={14} />
+                ) : (
+                  <EyeOff size={14} />
+                )}
+                <span>{zh ? "业务覆盖层" : "Business Overlay"}</span>
+              </button>
+            </div>
+          </section>
 
-            <select
-              aria-label={zh ? "探测状态" : "Probe state"}
-              value={state.tableQuery.state}
-              onChange={(event) => {
-                setCursorHistory([]);
-                const option = PROBE_STATE_OPTIONS.find(
-                  ({ value }) => value === event.target.value,
-                );
-                if (option)
-                  void controller.setTableQuery({ state: option.value });
-              }}
-            >
-              {PROBE_STATE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {zh ? option.zh : option.en}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label={zh ? "源节点" : "Source node"}
-              value={state.tableQuery.source}
-              onChange={(event) => {
-                setCursorHistory([]);
-                void controller.setTableQuery({ source: event.target.value });
-              }}
-            >
-              <option value="">{zh ? "全部源节点" : "All sources"}</option>
-              {nodes.map((node) => (
-                <option key={node.uid} value={node.uid}>
-                  {node.name} ({node.clusterId})
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label={zh ? "目的节点" : "Destination node"}
-              value={state.tableQuery.destination}
-              onChange={(event) => {
-                setCursorHistory([]);
-                void controller.setTableQuery({
-                  destination: event.target.value,
-                });
-              }}
-            >
-              <option value="">
-                {zh ? "全部目的节点" : "All destinations"}
-              </option>
-              {nodes.map((node) => (
-                <option key={node.uid} value={node.uid}>
-                  {node.name} ({node.clusterId})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="netobs-table-scroll">
-          <table className="netobs-table">
-            <thead>
-              <tr>
-                <th scope="col">{zh ? "源 → 目的" : "Source → Destination"}</th>
-                <th scope="col">{zh ? "链路" : "Transport"}</th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="netobs-sort-btn"
-                    onClick={() => handleSort("state")}
-                  >
-                    <span>{zh ? "状态" : "State"}</span>
-                    <ArrowUpDown size={12} />
-                  </button>
-                </th>
-                <th
-                  scope="col"
-                  title={zh ? "诊断新鲜度" : "Diagnostic freshness"}
-                >
-                  {zh ? "探测" : "Probe"}
-                </th>
-                <th
-                  scope="col"
-                  title={zh ? "业务新鲜度" : "Business freshness"}
-                >
-                  {zh ? "业务" : "Business"}
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="netobs-sort-btn"
-                    onClick={() => handleSort("upBps")}
-                  >
-                    <span>{zh ? "上行 / 下行" : "Up / Down"}</span>
-                    <ArrowUpDown size={12} />
-                  </button>
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="netobs-sort-btn"
-                    onClick={() => handleSort("noReplyRate")}
-                  >
-                    <span>{zh ? "无应答率" : "No Reply Rate"}</span>
-                    <ArrowUpDown size={12} />
-                  </button>
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="netobs-sort-btn"
-                    onClick={() => handleSort("rttP95Ms")}
-                  >
-                    <span>RTT P95</span>
-                    <ArrowUpDown size={12} />
-                  </button>
-                </th>
-                <th scope="col" className="netobs-mono">
-                  {zh ? "建连 P95" : "Connect P95"}
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="netobs-sort-btn"
-                    onClick={() => handleSort("updatedAt")}
-                  >
-                    <span>{zh ? "更新时间" : "Updated"}</span>
-                    <ArrowUpDown size={12} />
-                  </button>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredTableItems.map((item) => {
-                const status = classifyPathStatus(item, lang);
-                const probeBadge = describeSourceState(item.probe?.state, lang);
-                const businessBadge = describeSourceState(
-                  item.business?.state,
-                  lang,
-                );
-                const isSelected = item.pathId === state.selectedPathId;
-                const latestUpdated =
-                  item.probe?.lastUpdatedAt ?? item.business?.lastUpdatedAt;
-                return (
-                  <tr
-                    key={item.pathId}
-                    className={isSelected ? "selected" : ""}
-                    onClick={() => void controller.selectPath(item.pathId)}
-                  >
-                    <td>
-                      <div className="netobs-path-cell">
-                        <button
-                          type="button"
-                          className="netobs-path-button netobs-mono"
-                          aria-pressed={isSelected}
-                        >
-                          {item.source.name} → {item.destination.name}
-                        </button>
-                        <small>
-                          {clusterNameById.get(item.source.clusterId) ??
-                            item.source.clusterId}{" "}
-                          →{" "}
-                          {clusterNameById.get(item.destination.clusterId) ??
-                            item.destination.clusterId}
-                        </small>
-                      </div>
-                    </td>
-                    <td>
-                      <span className="netobs-pill">
-                        {formatTransport(item.transport, zh)}
-                      </span>
-                    </td>
-                    <td>
-                      <span
-                        className={`netobs-chip netobs-chip-${status.tone}`}
-                        title={status.hint}
-                      >
-                        {status.label}
-                      </span>
-                    </td>
-                    {(
-                      [
-                        {
-                          key: "diagnostic",
-                          enabled: item.probeConfigured,
-                          sample: item.probe,
-                          badge: probeBadge,
-                          label: zh ? "诊断" : "Diagnostic",
-                        },
-                        {
-                          key: "business",
-                          enabled: item.businessExpected,
-                          sample: item.business,
-                          badge: businessBadge,
-                          label: zh ? "业务" : "Business",
-                        },
-                      ] as const
-                    ).map(({ key, enabled, sample, badge, label }) => {
-                      const freshness = !state.overlays[key]
-                        ? zh
-                          ? "已隐藏"
-                          : "Overlay hidden"
-                        : !enabled
-                          ? zh
-                            ? "未配置"
-                            : "Unconfigured"
-                          : `${badge.label} · ${formatAge(sample?.lastUpdatedAt, overview?.serverTime, lang)}`;
-                      const tone =
-                        state.overlays[key] && enabled ? badge.tone : "muted";
-                      return (
-                        <td key={key}>
-                          <span
-                            className={`netobs-dot netobs-dot-${tone}`}
-                            role="img"
-                            title={`${label} · ${freshness}`}
-                            aria-label={`${label} · ${freshness}`}
-                            data-freshness={
-                              state.overlays[key] && enabled
-                                ? (sample?.state ?? "missing")
-                                : undefined
-                            }
-                          />
-                        </td>
-                      );
-                    })}
-                    <td className="netobs-mono">
-                      {state.overlays.business
-                        ? formatDirectionalRate(item.business)
-                        : "—"}
-                    </td>
-                    <td className="netobs-mono">
-                      {state.overlays.diagnostic
-                        ? formatNoReplyRate(item.probe)
-                        : "—"}
-                    </td>
-                    <td className="netobs-mono">
-                      {state.overlays.diagnostic
-                        ? formatRttMs(item.probe?.rttP95Ms)
-                        : "—"}
-                    </td>
-                    <td className="netobs-mono">
-                      {formatConnectP95Ms(item.probe?.connectP95Ms)}
-                    </td>
-                    <td className="netobs-mono">
-                      {formatUtcClock(latestUpdated)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {filteredTableItems.length === 0 && (
-          <p className="netobs-empty-state">
-            {state.loading
+          <p className="netobs-scope-caption">
+            {state.scope.cluster || state.scope.node
               ? zh
-                ? "正在加载路径列表…"
-                : "Loading paths…"
+                ? `当前范围：${[state.scope.cluster ? `集群 ${clusterNameById.get(state.scope.cluster) ?? state.scope.cluster}` : "", selectedNodeLabel ? `节点 ${selectedNodeLabel}` : ""].filter(Boolean).join(" + ")} · 摘要与路径表共用同一快照`
+                : `Scope: ${[state.scope.cluster ? `Cluster ${clusterNameById.get(state.scope.cluster) ?? state.scope.cluster}` : "", selectedNodeLabel ? `Node ${selectedNodeLabel}` : ""].filter(Boolean).join(" + ")} · Shared across summary and path table`
               : zh
-                ? "当前筛选条件没有匹配路径。"
-                : "No paths match the current filters."}
+                ? "当前范围：全部集群 · 摘要与路径表共用同一快照"
+                : "Scope: All clusters · Shared across summary and path table"}
           </p>
-        )}
 
-        {(cursorHistory.length > 0 || Boolean(state.paths?.nextCursor)) && (
-          <div className="netobs-pagination">
+          <section
+            className="netobs-kpis"
+            aria-label={zh ? "观测摘要" : "Observability Summary"}
+          >
+            <div className="netobs-tile">
+              <span className="netobs-tile-label">
+                {zh ? "登记节点" : "Registered Nodes"}
+              </span>
+              <strong className="netobs-mono">
+                {coverage ? coverage.registeredNodes : "—"}
+              </strong>
+              <small>
+                {state.scope.cluster
+                  ? zh
+                    ? "当前所选集群"
+                    : "Selected cluster"
+                  : zh
+                    ? `${clusters.length} 个集群`
+                    : `${clusters.length} clusters`}
+              </small>
+            </div>
+
+            <div
+              className={`netobs-tile ${!state.overlays.diagnostic ? "netobs-tile-muted" : ""}`}
+            >
+              <span className="netobs-tile-label">
+                {zh ? "探测覆盖" : "Probe Coverage"}
+              </span>
+              <strong className="netobs-mono">
+                {coverage
+                  ? `${coverage.freshProbes} / ${coverage.configuredProbes}`
+                  : "—"}
+              </strong>
+              <small>
+                {!state.overlays.diagnostic
+                  ? zh
+                    ? "诊断覆盖层已隐藏"
+                    : "Diagnostic overlay hidden"
+                  : coverage?.probeUpdatedAt
+                    ? zh
+                      ? `新鲜 / 已配置 · 更新 ${formatUtcClock(coverage.probeUpdatedAt)}`
+                      : `Fresh / configured · ${formatUtcClock(coverage.probeUpdatedAt)}`
+                    : zh
+                      ? "暂无新鲜探测"
+                      : "No fresh probe yet"}
+              </small>
+            </div>
+
+            <div
+              className={`netobs-tile ${!state.overlays.business ? "netobs-tile-muted" : ""}`}
+            >
+              <span className="netobs-tile-label">
+                {zh ? "业务采集覆盖" : "Business Coverage"}
+              </span>
+              <strong className="netobs-mono">
+                {coverage
+                  ? `${coverage.freshBusinessPaths} / ${coverage.expectedBusinessPaths}`
+                  : "—"}
+              </strong>
+              <small>
+                {zh
+                  ? "业务覆盖仅包含已配置路径"
+                  : "Business coverage includes only configured paths"}
+              </small>
+              <small>
+                {!state.overlays.business
+                  ? zh
+                    ? "业务覆盖层已隐藏"
+                    : "Business overlay hidden"
+                  : coverage?.businessUpdatedAt
+                    ? zh
+                      ? `有效新鲜 / 预期 · 更新 ${formatUtcClock(coverage.businessUpdatedAt)}`
+                      : `Fresh valid / expected · ${formatUtcClock(coverage.businessUpdatedAt)}`
+                    : zh
+                      ? "暂无有效业务读数"
+                      : "No fresh business reading"}
+              </small>
+            </div>
+
             <button
               type="button"
-              className="netobs-btn"
-              disabled={cursorHistory.length === 0}
-              onClick={handlePrevPage}
+              className="netobs-tile netobs-tile-button"
+              disabled={!coverage || coverage.anomalies === 0}
+              onClick={handleLocateAnomaly}
             >
-              {zh ? "上一页" : "Previous"}
+              <span className="netobs-tile-label">
+                {zh ? "异常路径" : "Anomalous Paths"}
+              </span>
+              <strong
+                className={`netobs-mono ${coverage && coverage.anomalies > 0 ? "netobs-text-warn" : ""}`}
+              >
+                {coverage ? coverage.anomalies : "—"}
+              </strong>
+              <small>
+                {zh
+                  ? "新鲜探测降级、超时或不可达 · 点击定位"
+                  : "Fresh degraded, timeout or unreachable · Click to locate"}
+              </small>
             </button>
-            <button
-              type="button"
-              className="netobs-btn"
-              disabled={!state.paths?.nextCursor}
-              onClick={handleNextPage}
-            >
-              {zh ? "下一页" : "Next"}
-            </button>
-          </div>
-        )}
-      </section>
 
-      {selectedPath && (
-        <PathDetail
-          lang={lang}
-          selectedPath={selectedPath}
-          samples={state.samples?.pathId === state.selectedPathId ? state.samples : null}
-          overlays={state.overlays}
-          serverTime={overview?.serverTime}
-          rangeSeconds={state.rangeSeconds}
-          onRange={(range) => void controller.setRangeSeconds(range)}
-        />
+            <div
+              className={`netobs-tile ${!state.overlays.business ? "netobs-tile-muted" : ""}`}
+            >
+              <span className="netobs-tile-label">
+                {zh ? "业务转发速率" : "Business Forwarding Rate"}
+              </span>
+              <strong className="netobs-mono">
+                {state.overlays.business && coverage
+                  ? `${formatRateMbps(coverage.businessRateBps)} Mbps`
+                  : "—"}
+              </strong>
+              <small>
+                {!state.overlays.business
+                  ? zh
+                    ? "业务覆盖层已隐藏"
+                    : "Business overlay hidden"
+                  : coverage && coverage.freshBusinessPaths > 0
+                    ? zh
+                      ? `${coverage.freshBusinessPaths} 条有效路径 · 完整窗口之和`
+                      : `${coverage.freshBusinessPaths} valid paths · complete window sum`
+                    : zh
+                      ? "暂无有效业务窗口"
+                      : "No valid business window"}
+              </small>
+            </div>
+          </section>
+
+          <section
+            className="netobs-panel"
+            aria-labelledby="netobs-paths-heading"
+          >
+            <div className="netobs-panel-head">
+              <div className="netobs-panel-title">
+                <h2 id="netobs-paths-heading">
+                  {zh ? "Pod 路径指标" : "Pod Path Metrics"}
+                </h2>
+                <span className="netobs-pill netobs-mono">
+                  {state.paths
+                    ? `${filteredTableItems.length} / ${state.paths.total}`
+                    : "0"}
+                </span>
+              </div>
+              <div className="netobs-table-filters">
+                <div className="netobs-search-box">
+                  <Search size={14} />
+                  <input
+                    type="search"
+                    value={searchText}
+                    onChange={(event) => setSearchText(event.target.value)}
+                    placeholder={
+                      zh
+                        ? "过滤节点名 / UID / 集群"
+                        : "Filter node / UID / cluster"
+                    }
+                    aria-label={zh ? "过滤路径" : "Filter paths"}
+                  />
+                </div>
+
+                <select
+                  aria-label={zh ? "链路类型" : "Transport"}
+                  value={state.tableQuery.transport}
+                  onChange={(event) => {
+                    setCursorHistory([]);
+                    void controller.setTableQuery({
+                      transport: event.target.value as NetworkTransport | "",
+                    });
+                  }}
+                >
+                  <option value="">{zh ? "全部链路" : "All transports"}</option>
+                  <option value="ssh_relay">
+                    {zh ? "SSH 中继" : "SSH Relay"}
+                  </option>
+                  <option value="direct_tcp">
+                    {zh ? "TCP 直连" : "Direct TCP"}
+                  </option>
+                </select>
+
+                <select
+                  aria-label={zh ? "探测状态" : "Probe state"}
+                  value={state.tableQuery.state}
+                  onChange={(event) => {
+                    setCursorHistory([]);
+                    const option = PROBE_STATE_OPTIONS.find(
+                      ({ value }) => value === event.target.value,
+                    );
+                    if (option)
+                      void controller.setTableQuery({ state: option.value });
+                  }}
+                >
+                  {PROBE_STATE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {zh ? option.zh : option.en}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label={zh ? "源节点" : "Source node"}
+                  value={state.tableQuery.source}
+                  onChange={(event) => {
+                    setCursorHistory([]);
+                    void controller.setTableQuery({
+                      source: event.target.value,
+                    });
+                  }}
+                >
+                  <option value="">{zh ? "全部源节点" : "All sources"}</option>
+                  {nodes.map((node) => (
+                    <option key={node.uid} value={node.uid}>
+                      {node.name} ({node.clusterId})
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label={zh ? "目的节点" : "Destination node"}
+                  value={state.tableQuery.destination}
+                  onChange={(event) => {
+                    setCursorHistory([]);
+                    void controller.setTableQuery({
+                      destination: event.target.value,
+                    });
+                  }}
+                >
+                  <option value="">
+                    {zh ? "全部目的节点" : "All destinations"}
+                  </option>
+                  {nodes.map((node) => (
+                    <option key={node.uid} value={node.uid}>
+                      {node.name} ({node.clusterId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="netobs-table-scroll">
+              <table className="netobs-table">
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      {zh ? "源 → 目的" : "Source → Destination"}
+                    </th>
+                    <th scope="col">{zh ? "链路" : "Transport"}</th>
+                    <th scope="col">
+                      <button
+                        type="button"
+                        className="netobs-sort-btn"
+                        onClick={() => handleSort("state")}
+                      >
+                        <span>{zh ? "状态" : "State"}</span>
+                        <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th
+                      scope="col"
+                      title={zh ? "诊断新鲜度" : "Diagnostic freshness"}
+                    >
+                      {zh ? "探测" : "Probe"}
+                    </th>
+                    <th
+                      scope="col"
+                      title={zh ? "业务新鲜度" : "Business freshness"}
+                    >
+                      {zh ? "业务" : "Business"}
+                    </th>
+                    <th scope="col">
+                      <button
+                        type="button"
+                        className="netobs-sort-btn"
+                        onClick={() => handleSort("upBps")}
+                      >
+                        <span>{zh ? "上行 / 下行" : "Up / Down"}</span>
+                        <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th scope="col">
+                      <button
+                        type="button"
+                        className="netobs-sort-btn"
+                        onClick={() => handleSort("noReplyRate")}
+                      >
+                        <span>{zh ? "无应答率" : "No Reply Rate"}</span>
+                        <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th scope="col">
+                      <button
+                        type="button"
+                        className="netobs-sort-btn"
+                        onClick={() => handleSort("rttP95Ms")}
+                      >
+                        <span>RTT P95</span>
+                        <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th scope="col" className="netobs-mono">
+                      {zh ? "建连 P95" : "Connect P95"}
+                    </th>
+                    <th scope="col">
+                      <button
+                        type="button"
+                        className="netobs-sort-btn"
+                        onClick={() => handleSort("updatedAt")}
+                      >
+                        <span>{zh ? "更新时间" : "Updated"}</span>
+                        <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTableItems.map((item) => {
+                    const status = classifyPathStatus(item, lang);
+                    const probeBadge = describeSourceState(
+                      item.probe?.state,
+                      lang,
+                    );
+                    const businessBadge = describeSourceState(
+                      item.business?.state,
+                      lang,
+                    );
+                    const isSelected = item.pathId === state.selectedPathId;
+                    const latestUpdated =
+                      item.probe?.lastUpdatedAt ?? item.business?.lastUpdatedAt;
+                    return (
+                      <tr
+                        key={item.pathId}
+                        className={isSelected ? "selected" : ""}
+                        onClick={() => void controller.selectPath(item.pathId)}
+                      >
+                        <td>
+                          <div className="netobs-path-cell">
+                            <button
+                              type="button"
+                              className="netobs-path-button netobs-mono"
+                              aria-pressed={isSelected}
+                            >
+                              {item.source.name} → {item.destination.name}
+                            </button>
+                            <small>
+                              {clusterNameById.get(item.source.clusterId) ??
+                                item.source.clusterId}{" "}
+                              →{" "}
+                              {clusterNameById.get(
+                                item.destination.clusterId,
+                              ) ?? item.destination.clusterId}
+                            </small>
+                          </div>
+                        </td>
+                        <td>
+                          <span className="netobs-pill">
+                            {formatTransport(item.transport, zh)}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={`netobs-chip netobs-chip-${status.tone}`}
+                            title={status.hint}
+                          >
+                            {status.label}
+                          </span>
+                        </td>
+                        {(
+                          [
+                            {
+                              key: "diagnostic",
+                              enabled: item.probeConfigured,
+                              sample: item.probe,
+                              badge: probeBadge,
+                              label: zh ? "诊断" : "Diagnostic",
+                            },
+                            {
+                              key: "business",
+                              enabled: item.businessExpected,
+                              sample: item.business,
+                              badge: businessBadge,
+                              label: zh ? "业务" : "Business",
+                            },
+                          ] as const
+                        ).map(({ key, enabled, sample, badge, label }) => {
+                          const freshness = !state.overlays[key]
+                            ? zh
+                              ? "已隐藏"
+                              : "Overlay hidden"
+                            : !enabled
+                              ? zh
+                                ? "未配置"
+                                : "Unconfigured"
+                              : `${badge.label} · ${formatAge(sample?.lastUpdatedAt, overview?.serverTime, lang)}`;
+                          const tone =
+                            state.overlays[key] && enabled
+                              ? badge.tone
+                              : "muted";
+                          return (
+                            <td key={key}>
+                              <span
+                                className={`netobs-dot netobs-dot-${tone}`}
+                                role="img"
+                                title={`${label} · ${freshness}`}
+                                aria-label={`${label} · ${freshness}`}
+                                data-freshness={
+                                  state.overlays[key] && enabled
+                                    ? (sample?.state ?? "missing")
+                                    : undefined
+                                }
+                              />
+                            </td>
+                          );
+                        })}
+                        <td className="netobs-mono">
+                          {state.overlays.business
+                            ? formatDirectionalRate(item.business)
+                            : "—"}
+                        </td>
+                        <td className="netobs-mono">
+                          {state.overlays.diagnostic
+                            ? formatNoReplyRate(item.probe)
+                            : "—"}
+                        </td>
+                        <td className="netobs-mono">
+                          {state.overlays.diagnostic
+                            ? formatRttMs(item.probe?.rttP95Ms)
+                            : "—"}
+                        </td>
+                        <td className="netobs-mono">
+                          {formatConnectP95Ms(item.probe?.connectP95Ms)}
+                        </td>
+                        <td className="netobs-mono">
+                          {formatUtcClock(latestUpdated)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {filteredTableItems.length === 0 && (
+              <p className="netobs-empty-state">
+                {state.loading
+                  ? zh
+                    ? "正在加载路径列表…"
+                    : "Loading paths…"
+                  : zh
+                    ? "当前筛选条件没有匹配路径。"
+                    : "No paths match the current filters."}
+              </p>
+            )}
+
+            {(cursorHistory.length > 0 || Boolean(state.paths?.nextCursor)) && (
+              <div className="netobs-pagination">
+                <button
+                  type="button"
+                  className="netobs-btn"
+                  disabled={cursorHistory.length === 0}
+                  onClick={handlePrevPage}
+                >
+                  {zh ? "上一页" : "Previous"}
+                </button>
+                <button
+                  type="button"
+                  className="netobs-btn"
+                  disabled={!state.paths?.nextCursor}
+                  onClick={handleNextPage}
+                >
+                  {zh ? "下一页" : "Next"}
+                </button>
+              </div>
+            )}
+          </section>
+
+          {selectedPath && (
+            <PathDetail
+              lang={lang}
+              selectedPath={selectedPath}
+              samples={
+                state.samples?.pathId === state.selectedPathId
+                  ? state.samples
+                  : null
+              }
+              overlays={state.overlays}
+              serverTime={overview?.serverTime}
+              rangeSeconds={state.rangeSeconds}
+              onRange={(range) => void controller.setRangeSeconds(range)}
+            />
+          )}
+        </>
       )}
-      </>}
     </div>
   );
 }

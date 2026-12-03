@@ -26,16 +26,26 @@ export type StationTelemetryPath = {
 export const stationTelemetryFreshnessMs = 120_000;
 
 export function enrolledStations(stations: StationItem[]) {
-  return stations.filter((station) =>
-    station.spec.clusterID && !station.spec.retired && station.status?.phase === "Enrolled" &&
-    station.status.node?.state !== "Conflict" && station.status.node?.state !== "Retired",
+  return stations.filter(
+    (station) =>
+      station.spec.clusterID &&
+      !station.spec.retired &&
+      station.status?.phase === "Enrolled" &&
+      station.status.node?.state !== "Conflict" &&
+      station.status.node?.state !== "Retired",
   );
 }
 
-export function stationTelemetryPaths(stations: StationItem[], now: number): StationTelemetryPath[] {
+export function stationTelemetryPaths(
+  stations: StationItem[],
+  now: number,
+): StationTelemetryPath[] {
   const current = enrolledStations(stations);
-  const member = (station: StationItem) => `${station.spec.clusterID}/${station.metadata.name}`;
-  const byMember = new Map(current.map((station) => [member(station), station]));
+  const member = (station: StationItem) =>
+    `${station.spec.clusterID}/${station.metadata.name}`;
+  const byMember = new Map(
+    current.map((station) => [member(station), station]),
+  );
   const byAddress = new Map<string, StationItem | null>();
   for (const station of current) {
     const addr = station.status?.tunnelAddress?.split("/")[0];
@@ -47,7 +57,8 @@ export function stationTelemetryPaths(stations: StationItem[], now: number): Sta
     const observedAt = observation?.reportedAt;
     if (!observedAt) return [];
     const age = now - Date.parse(observedAt);
-    const stale = !Number.isFinite(age) || age < 0 || age > stationTelemetryFreshnessMs;
+    const stale =
+      !Number.isFinite(age) || age < 0 || age > stationTelemetryFreshnessMs;
     const rows = new Map<string, StationTelemetryPath>();
     const row = (destination: string) => {
       const existing = rows.get(destination);
@@ -56,12 +67,28 @@ export function stationTelemetryPaths(stations: StationItem[], now: number): Sta
       const peer = byMember.get(destination);
       const toSite = peer?.status?.site;
       const result: StationTelemetryPath = {
-        source: member(station), sourceCluster: station.spec.clusterID!, sourceNode: station.metadata.name,
-        sourceSite: fromSite, destination, destinationSite: toSite,
-        scope: fromSite && toSite ? (fromSite === toSite ? "same" : "cross") : "unknown",
-        observedAt, stale,
-        counterIdentity: JSON.stringify([station.spec.nodeUID, observation?.bootTime, observation?.wireguard?.interface,
-          observation?.wireguard?.publicKey, peer?.spec.nodeUID, peer?.spec.publicKey]),
+        source: member(station),
+        sourceCluster: station.spec.clusterID!,
+        sourceNode: station.metadata.name,
+        sourceSite: fromSite,
+        destination,
+        destinationSite: toSite,
+        scope:
+          fromSite && toSite
+            ? fromSite === toSite
+              ? "same"
+              : "cross"
+            : "unknown",
+        observedAt,
+        stale,
+        counterIdentity: JSON.stringify([
+          station.spec.nodeUID,
+          observation?.bootTime,
+          observation?.wireguard?.interface,
+          observation?.wireguard?.publicKey,
+          peer?.spec.nodeUID,
+          peer?.spec.publicKey,
+        ]),
       };
       rows.set(destination, result);
       return result;
@@ -86,18 +113,44 @@ export function stationTelemetryPaths(stations: StationItem[], now: number): Sta
   });
 }
 
-export function stationTelemetrySample(previous: StationTelemetryPath[], current: StationTelemetryPath[]): StationTelemetryPath[] {
-  const key = (row: StationTelemetryPath) => JSON.stringify([row.source, row.destination, row.counterIdentity]);
+export function stationTelemetrySample(
+  previous: StationTelemetryPath[],
+  current: StationTelemetryPath[],
+): StationTelemetryPath[] {
+  const key = (row: StationTelemetryPath) =>
+    JSON.stringify([row.source, row.destination, row.counterIdentity]);
   const byPath = new Map(previous.map((row) => [key(row), row]));
   return current.map((row) => {
     const last = byPath.get(key(row));
     if (!last) return row;
     const elapsed = Date.parse(row.observedAt) - Date.parse(last.observedAt);
-    if (elapsed === 0) return { ...row, receivedDelta: last.receivedDelta, sentDelta: last.sentDelta, sampleSeconds: last.sampleSeconds };
-    if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > stationTelemetryFreshnessMs) return row;
-    const received = row.receivedBytes == null || last.receivedBytes == null ? undefined : row.receivedBytes - last.receivedBytes;
-    const sent = row.sentBytes == null || last.sentBytes == null ? undefined : row.sentBytes - last.sentBytes;
+    if (elapsed === 0)
+      return {
+        ...row,
+        receivedDelta: last.receivedDelta,
+        sentDelta: last.sentDelta,
+        sampleSeconds: last.sampleSeconds,
+      };
+    if (
+      !Number.isFinite(elapsed) ||
+      elapsed < 0 ||
+      elapsed > stationTelemetryFreshnessMs
+    )
+      return row;
+    const received =
+      row.receivedBytes == null || last.receivedBytes == null
+        ? undefined
+        : row.receivedBytes - last.receivedBytes;
+    const sent =
+      row.sentBytes == null || last.sentBytes == null
+        ? undefined
+        : row.sentBytes - last.sentBytes;
     if ((received ?? 0) < 0 || (sent ?? 0) < 0) return row;
-    return { ...row, receivedDelta: received, sentDelta: sent, sampleSeconds: elapsed / 1000 };
+    return {
+      ...row,
+      receivedDelta: received,
+      sentDelta: sent,
+      sampleSeconds: elapsed / 1000,
+    };
   });
 }

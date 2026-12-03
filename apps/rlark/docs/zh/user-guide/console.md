@@ -60,7 +60,7 @@ Astribot 版控制台的侧栏显示 Astribot 标识，RLark 标识位于页脚�
 
 ### 机器人操作员
 
-启用专用场站控制台后，**机器人操作员**角色从该入口登录。场站网关按配置的成员集群范围限制读写。管理员可以将登录限制在指定灰度账号。范围和启用检查见[场站操作员发布说明](../../../../../astribot/docs/iam/deploy.zh-CN.md)。
+启用专用场站控制台后，**机器人操作员**角色从该入口登录。场站网关按配置的成员集群范围限制读写。管理员可以将登录限制在指定灰度账号。范围和启用检查见[场站操作员发布说明](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/iam/deploy.zh-CN.md)。
 
 ### 场站节点详情
 
