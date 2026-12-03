@@ -15,7 +15,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 - 以其他方式构建的控制台（原生的 `apps/rlark-ui` 镜像）不设置该变量，保留原生登录。
 - 业务调用到达网关时带的是该角色的 service account token，由 nginx 注入；浏览器持有的 token 本身不授权任何操作。
 - `/api/iam/*` 直接转给 IAM。发布版 Nginx 对 `POST /api/v1/auth/login` 返回 HTTP 403 JSON，Gateway 也会在启用 `--disable-native-login` 时独立拒绝该请求。
-- 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。若 HTTPS 入口把 `/admin` 重定向到总览，总览也会显示当前登录账号。
+- 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。门户确认当前 IAM 会话后，将打开 `/` 或 `/overview` 的管理员送到 `/admin`，左侧显示「身份与访问」和「场站节点」等管理入口。其他页面的直达链接沿用原有路由。
 
 ## 授权策略
 
