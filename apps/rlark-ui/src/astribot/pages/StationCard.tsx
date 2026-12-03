@@ -465,7 +465,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
               {whepOn && <video ref={whepVideo} autoPlay playsInline muted hidden={!whepPlaying} style={whepPlaying ? { display: "block", width: "100%", height: "100%", objectFit: "contain" } : undefined} />}
               {whepPhase === "unauthorized"
                 ? <span className="status status-stopped"><i />{zh ? "无权查看" : "Not authorized"}</span>
-                : whepPlaying || (streaming && hasLiveFrame) ? null : !placeholder && frames[big.view] ? <img src={frames[big.view]?.url} alt="" /> : placeholder ? <span className="station-tile-placeholder">{placeholder}</span> : <Camera size={22} aria-hidden="true" />}
+                : whepPlaying || (streaming && hasLiveFrame) ? null : !placeholder && frames[big.view] ? <img src={frames[big.view]?.url} alt="" /> : placeholder ? <span className="station-tile-placeholder">{placeholder}</span> : big.tone === "failed" ? <span className="station-tile-placeholder">{big.name} · {big.badge}</span> : <Camera size={22} aria-hidden="true" />}
               <img ref={bigImage} alt="" hidden={!streaming || !hasLiveFrame} />
             </>}
         </span>

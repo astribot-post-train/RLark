@@ -85,17 +85,28 @@ const viewNames: Record<CameraView, [string, string]> = {
   wrist_right: ["右腕", "Right wrist"],
 };
 
+// A stuck camera's reason (astribot/s1u/device/cameras.py's NO_DEVICE, SUSPECT, NO_SERVICE, ALL_SILENT), said as
+// what the person sent to the robot does about it.
+const stuckBadges: [string, string, string][] = [
+  ["Orin 的 USB 上没有这路相机", "USB 上找不到这路相机，请现场查线和接头", "Not on the USB: check its cable and connector"],
+  ["疑似硬件", "复位后又停，疑似相机坏了，请现场检查", "Stops again after each reset: likely hardware"],
+  ["相机驱动重启不了", "相机驱动连不上机器人，需整机重启", "Its driver cannot reach the robot: restart the robot"],
+  ["相机驱动重启后所有相机仍然没有画面", "驱动重启后所有相机都没画面，需整机重启", "No camera sends after a driver restart: restart the robot"],
+];
+
 // A stuck camera that sends again is as its frames say: it leaves stuck once they have held for 5 minutes.
 export function cameraBadge(
   camera: CameraReport,
   zh: boolean,
 ): { badge: string; tone: CameraTone } {
   if (camera.state === "stale" || camera.state === "absent") {
-    if (camera.step === 3)
+    if (camera.step === 3) {
+      const said = stuckBadges.find(([reason]) => camera.last_result?.startsWith(reason));
       return {
-        badge: zh ? "需要断电或 USB 复位" : "Needs a power cycle or USB reset",
+        badge: said ? said[zh ? 1 : 2] : zh ? "需要断电或 USB 复位" : "Needs a power cycle or USB reset",
         tone: "failed",
       };
+    }
     if (camera.step === 1 || camera.step === 2) {
       return {
         badge: zh

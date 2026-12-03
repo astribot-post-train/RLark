@@ -77,6 +77,7 @@ test("a stuck camera says why and what the Orin showed, and a camera's USB advic
       diagnosis: "在 USB 2-3.3.3（5000M，经 2 级 hub）；厂商相机进程在跑", usb, usb_advice: advice }),
     torso: camera({ usb: { ...usb, path: "2-3.4.6" } }),
   } }, true);
+  assert.equal(head.badge, "复位后又停，疑似相机坏了，请现场检查");
   assert.equal(head.note, "疑似硬件：USB 复位后 52 秒又停，需要断电或现场检查接线；在 USB 2-3.3.3（5000M，经 2 级 hub）；厂商相机进程在跑");
   assert.equal(head.advice, advice);
   assert.equal(torso.note, undefined);
