@@ -45,7 +45,15 @@ func applyStationOperator(ctx context.Context, client dynamic.Interface, tree Tr
 
 // BootstrapStationOperatorMember prepares policy before issuing any writer
 // credential. The existing release credential identifies the expected cluster.
-func BootstrapStationOperatorMember(ctx context.Context, management kubernetes.Interface, cluster string, admin *rest.Config, tree Tree) error {
+func BootstrapStationOperatorMember(ctx context.Context, inventory dynamic.Interface, management kubernetes.Interface, cluster string, admin *rest.Config, tree Tree) error {
+	registeredCluster, err := inventory.Resource(clusterGVR).Get(ctx, cluster, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	delisted, _, err := unstructured.NestedBool(registeredCluster.Object, "spec", "delisted")
+	if err != nil || delisted || registeredCluster.GetDeletionTimestamp() != nil {
+		return errors.New("station operator credentials require an active registered member")
+	}
 	reg, err := management.CoreV1().Secrets(CredentialNamespace).Get(ctx, CredentialName(cluster), metav1.GetOptions{})
 	if err != nil {
 		return err

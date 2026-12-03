@@ -45,7 +45,7 @@ func stationOperatorReleaseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			management, _, err := managementClients(environment)
+			management, inventory, err := managementClients(environment)
 			if err != nil {
 				return err
 			}
@@ -53,7 +53,7 @@ func stationOperatorReleaseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := release.BootstrapStationOperatorMember(cmd.Context(), management, cluster, admin, tree); err != nil {
+			if err := release.BootstrapStationOperatorMember(cmd.Context(), inventory, management, cluster, admin, tree); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: station admission and dedicated credentials verified\n", cluster)
