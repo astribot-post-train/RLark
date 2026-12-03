@@ -38,6 +38,7 @@ type MemberClients interface {
 type KubernetesTargets struct {
 	Management dynamic.Interface
 	Members    MemberClients
+	Scope      coreclient.ConfigMapInterface
 }
 
 func text(obj *unstructured.Unstructured, path ...string) string {
@@ -48,6 +49,10 @@ func text(obj *unstructured.Unstructured, path ...string) string {
 func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, error) {
 	if k.Management == nil || k.Members == nil {
 		return "", errors.New("station target clients unavailable")
+	}
+	scope, err := ReadMemberScope(ctx, k.Scope)
+	if err != nil {
+		return "", err
 	}
 	clusters, err := k.Management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -63,6 +68,9 @@ func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, 
 		return "", ErrTarget
 	}
 	cluster := &clusters.Items[index]
+	if !scope.Allows(cluster.GetName(), string(cluster.GetUID())) {
+		return "", ErrTarget
+	}
 	namespace := text(cluster, "spec", "agentNamespace")
 	delisted, _, err := unstructured.NestedBool(cluster.Object, "spec", "delisted")
 	if err != nil || namespace == "" || delisted || cluster.GetDeletionTimestamp() != nil {

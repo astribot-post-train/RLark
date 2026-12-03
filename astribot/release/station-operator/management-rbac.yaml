@@ -237,3 +237,44 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: station-operator-restart-reservations}
 subjects:
   - {kind: ServiceAccount, name: gateway, namespace: station-operator}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-operator-scope-read
+  namespace: station-operator
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["station-operator-scope"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-operator-scope-read
+  namespace: station-operator
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: station-operator-scope-read}
+subjects:
+  - {kind: ServiceAccount, name: gateway, namespace: station-operator}
+  - {kind: ServiceAccount, name: dispatcher, namespace: station-operator}
+  - {kind: ServiceAccount, name: rlark-release, namespace: rlark-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-operator-scope-create
+  namespace: station-operator
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-operator-scope-create
+  namespace: station-operator
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: station-operator-scope-create}
+subjects:
+  - {kind: ServiceAccount, name: rlark-release, namespace: rlark-system}

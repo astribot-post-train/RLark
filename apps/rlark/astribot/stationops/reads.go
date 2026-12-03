@@ -73,6 +73,10 @@ func (h ReadRoutes) members(ctx context.Context) ([]member, error) {
 	if h.Targets.Management == nil {
 		return nil, errors.New("station management client unavailable")
 	}
+	scope, err := ReadMemberScope(ctx, h.Targets.Scope)
+	if err != nil {
+		return nil, err
+	}
 	clusters, err := h.Targets.Management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -93,6 +97,9 @@ func (h ReadRoutes) members(ctx context.Context) ([]member, error) {
 			continue
 		}
 		id := cluster.GetName()
+		if !scope.Allows(id, string(cluster.GetUID())) {
+			continue
+		}
 		name := text(cluster, "spec", "displayName")
 		if name == "" {
 			name = id
