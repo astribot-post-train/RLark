@@ -61,9 +61,16 @@ func AllowsAPI(role, method, raw string) bool {
 	return evaluate("api", role, method, decoded)
 }
 
-// AllowsPage checks the case-insensitive, canonical console path.
+// AllowsPage checks a console route. Robot operators require the exact path.
 func AllowsPage(role, method, decoded string) bool {
-	clean := strings.ToLower(path.Clean("/" + strings.TrimLeft(decoded, "/")))
+	clean := path.Clean("/" + strings.TrimLeft(decoded, "/"))
+	if role == RobotOperatorRole {
+		if decoded != clean || strings.ContainsAny(decoded, "\\?#") {
+			return false
+		}
+	} else {
+		clean = strings.ToLower(clean)
+	}
 	return evaluate("page", role, method, clean)
 }
 

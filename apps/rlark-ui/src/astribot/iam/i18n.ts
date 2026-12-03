@@ -37,6 +37,10 @@ const messages = {
     "运行工作负载并操作已授权机器人。",
     "Run workloads and operate authorized robots.",
   ],
+  roleCardRobotOperator: [
+    "查看场站节点和相机，执行允许的机器人控制。",
+    "View site nodes and cameras and perform permitted robot operations.",
+  ],
   roleCardViewer: [
     "查看业务资源与审计信息。",
     "Read business resources and audit information.",

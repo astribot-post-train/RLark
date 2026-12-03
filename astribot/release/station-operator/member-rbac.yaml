@@ -1,0 +1,60 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: station-operator
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reader
+  namespace: station-operator
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: writer
+  namespace: station-operator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: station-operator-reader
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: station-operator-member-read
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: station-operator-reader}
+subjects:
+  - {kind: ServiceAccount, name: reader, namespace: station-operator}
+  - {kind: ServiceAccount, name: writer, namespace: station-operator}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-operator-media
+  namespace: rlark-system
+rules:
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    resourceNames: ["s1u-robot"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/proxy"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-operator-media
+  namespace: rlark-system
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: station-operator-media}
+subjects:
+  - {kind: ServiceAccount, name: reader, namespace: station-operator}

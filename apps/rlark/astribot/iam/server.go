@@ -33,6 +33,8 @@ type Server struct {
 	cookieSecure  bool
 	upstream      map[Role]string
 	submissionKey ed25519.PrivateKey
+	stationKey    ed25519.PrivateKey
+	stationCanary string
 	mu            sync.Mutex
 	failures      map[string]failureState
 }
@@ -115,6 +117,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.clearFailure(username, ip)
+	if u.Role == roleRobotOperator && !s.admitsStationOperator(u) {
+		s.audit(r, u.Username, u.ID, "login", username, "denied", map[string]any{"reason": "station operator not enabled for this user"})
+		writeError(w, http.StatusForbidden, "station operator account is not enabled")
+		return
+	}
 	token, err := randomToken()
 	if err != nil {
 		writeError(w, 500, "internal error")
@@ -252,7 +259,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 		for _, u := range users {
 			out = append(out, publicUser(u))
 		}
-		writeJSON(w, 200, map[string]any{"users": out})
+		writeJSON(w, 200, map[string]any{"users": out, "stationOperatorEnabled": s.isStationOperator(roleRobotOperator)})
 		return
 	}
 	var req struct {
@@ -268,7 +275,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	if !validUsername(req.Username) || req.DisplayName == "" || !validRole(req.Role) || !validPassword(req.Password) {
+	if !validUsername(req.Username) || req.DisplayName == "" || !s.assignableRole(req.Role) || !validPassword(req.Password) {
 		writeError(w, 400, "invalid user data")
 		return
 	}
@@ -338,7 +345,7 @@ func (s *Server) handleUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	if req.DisplayName == "" || !validRole(req.Role) {
+	if req.DisplayName == "" || !s.assignableRole(req.Role) {
 		writeError(w, 400, "invalid user data")
 		return
 	}
@@ -454,6 +461,10 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
+	if a.user.Role == roleRobotOperator {
+		s.authorizeStationRequest(w, r, a.user, method, uri)
+		return
+	}
 	if !allowed(a.user.Role, method, uri) {
 		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method})
 		w.WriteHeader(403)
@@ -505,10 +516,21 @@ func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
-		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"reason": "admin page requires admin role"})
+	if a.user.Role == roleRobotOperator && !s.admitsStationOperator(a.user) {
+		w.Header().Set("X-IAM-Page-Redirect", "/login")
 		w.WriteHeader(http.StatusForbidden)
 		return
+	}
+	if !s.assignableRole(a.user.Role) || !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
+		if s.admitsStationOperator(a.user) {
+			w.Header().Set("X-IAM-Page-Redirect", "/admin/stations")
+		}
+		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"reason": "page is outside role policy"})
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if s.admitsStationOperator(a.user) {
+		w.Header().Set("X-IAM-Route", "station-operator")
 	}
 	w.Header().Set("X-IAM-User", a.user.Username)
 	w.WriteHeader(200)

@@ -116,6 +116,12 @@ RESTART = "rlark.io/node-profile-restart"
 # here), the annotation what became of it: {"profile": the request, "was": the boot it was asked in, "at", "attempts",
 # "said", "done": when the host booted after it}.
 REQUEST, REQUESTED = "rlark.io/restart-request", "rlark.io/restart-request-state"
+OPERATOR_REQUEST = "station.rlark.io/operator-command-restart"
+OPERATOR_RESTART = "station.rlark.io/operator-restart"
+OPERATOR_COMPLETED = "station.rlark.io/operator-restart-completed"
+OPERATOR_EXPIRED = "station.rlark.io/operator-restart-expired"
+OPERATOR_RESTART_STATE = "station.rlark.io/operator-restart-state"
+operator_metadata = {}
 # What can take a robot off line is done in waves (gate): the label is the robot's wave, a whole number, and a robot
 # without it is of the last one; the annotation is where the robot is with the image it runs, {"change": the image,
 # "state": done | acting | waiting | paused | failed, "since", "why"}, and the label repeats the state.
@@ -163,31 +169,67 @@ def state(status):
     return ("drift", report) if failed else ("ok", "")
 
 
-def publish(value, report, labels={}, **annotations):
+def publish(value, report, labels={}, *, expected_node=None, **annotations):
     """The state on this Pod's Node, through the API server with the Pod's service account, with how long the
     host's last boot took (boot_report.py: seconds from the power button to each milestone)."""
     boot = json.load(open(f"{HOST}/boot_report.json")) if os.path.exists(f"{HOST}/boot_report.json") else {}
+    metadata = {"labels": dict(labels, **{STATE: value}), "annotations": {
+        REPORT: report[:1000], BOOT: json.dumps(boot.get("seconds_from_power_button", {})), **annotations}}
+    if expected_node is not None:
+        metadata.update(uid=expected_node["uid"], resourceVersion=expected_node["resourceVersion"])
     request = urllib.request.Request(
         "https://%s:%s/api/v1/nodes/%s" % (os.environ["KUBERNETES_SERVICE_HOST"],
                                             os.environ["KUBERNETES_SERVICE_PORT"], os.environ["NODE_NAME"]),
-        data=json.dumps({"metadata": {"labels": dict(labels, **{STATE: value}), "annotations": {
-            REPORT: report[:1000], BOOT: json.dumps(boot.get("seconds_from_power_button", {})), **annotations}}}).encode(),
+        data=json.dumps({"metadata": metadata}).encode(),
         method="PATCH",
         headers={"Authorization": "Bearer " + open(f"{ACCOUNT}/token").read(),
                  "Content-Type": "application/merge-patch+json"})
-    urllib.request.urlopen(request, context=ssl.create_default_context(cafile=f"{ACCOUNT}/ca.crt"), timeout=10)
+    urllib.request.urlopen(request, context=ssl.create_default_context(cafile=f"{ACCOUNT}/ca.crt"), timeout=10).close()
 
 
-def node():
-    """This Node's (labels, annotations)."""
+def node_metadata():
+    """Read this worker's current Node from the local Kubernetes API."""
     request = urllib.request.Request(
         "https://%s:%s/api/v1/nodes/%s" % (os.environ["KUBERNETES_SERVICE_HOST"],
                                             os.environ["KUBERNETES_SERVICE_PORT"], os.environ["NODE_NAME"]),
         headers={"Authorization": "Bearer " + open(f"{ACCOUNT}/token").read()})
     context = ssl.create_default_context(cafile=f"{ACCOUNT}/ca.crt")
     with urllib.request.urlopen(request, context=context, timeout=10) as reply:
-        metadata = json.load(reply)["metadata"]
+        return json.load(reply)["metadata"]
+
+
+def node():
+    """This Node's (labels, annotations)."""
+    global operator_metadata
+    operator_metadata = metadata = node_metadata()
     return metadata.get("labels", {}), metadata.get("annotations", {})
+
+
+def operator_restart(metadata):
+    if not metadata.get("uid") or metadata.get("deletionTimestamp"):
+        return ""
+    labels = metadata.get("labels", {})
+    request = labels.get(OPERATOR_REQUEST, "")
+    if (labels.get(OPERATOR_REQUEST + "-uid") != metadata["uid"] or labels.get("rlark.io/robot-model") != "s1u"
+            or labels.get("rlark.io/robot-holder") == "vendor"):
+        return ""
+    prefix, _, suffix = request.partition("-")
+    if prefix != "operator" or len(suffix) != 20 or any(digit not in "0123456789abcdef" for digit in suffix):
+        return ""
+    return request
+
+
+def operator_restart_live(metadata, now):
+    if not operator_restart(metadata):
+        return False
+    deadline = metadata.get("labels", {}).get(OPERATOR_REQUEST + "-expires", "")
+    return deadline.isdecimal() and len(deadline) <= 11 and now < int(deadline) <= now + 125
+
+
+def verified_operator_restart(metadata, uid, request):
+    return (metadata.get("uid") == uid and operator_restart(metadata) == request
+            and metadata.get("labels", {}).get(POWER_STATE) not in ("estop", "fault")
+            and operator_restart_live(metadata, time.time()))
 
 
 def identify(labels, value):
@@ -368,25 +410,38 @@ def follow(profile, source):
     # Node's label REQUEST, any value of theirs as the request's number; only of a node whose profile holds, because a
     # restart shows what the disk says: 11-14, s1u_02 with its uplink moved on the running system only would have
     # come back on the earlier one), the Orin container's switch of a payload it has placed.
-    records = {RESTART: json.loads(annotations.get(RESTART, "{}")), REQUESTED: json.loads(annotations.get(REQUESTED, "{}"))}
-    request, asked = labels.get(REQUEST), records[REQUESTED]
+    records = {key: json.loads(annotations.get(key, "{}")) for key in (RESTART, REQUESTED, OPERATOR_RESTART_STATE)}
+    request, request_record = labels.get(REQUEST), REQUESTED
+    operator = operator_restart(operator_metadata) if labels.get(OPERATOR_REQUEST) else ""
+    legacy = records[REQUESTED]
+    legacy_done = bool(request and legacy.get("profile") == request and "done" in legacy)
+    if operator and (not request or legacy_done):
+        request, request_record = operator, OPERATOR_RESTART_STATE
+    is_operator = request_record == OPERATOR_RESTART_STATE
+    asked = records[request_record]
     needed = {"reboot-required": "host", "kubelet-restart-required": "kubelet"}.get(value)
     payloads = json.loads(annotations.get(ORIN_ALL, "{}")).get("payloads", {})
     switching = sorted("%s %s" % (payload, versions["wanted"]) for payload, versions in payloads.items()
                        if versions.get("running") not in (None, versions["wanted"]))
-    work = None
+    work, expired_operator = None, ""
     if needed and os.environ["S1U_NODE_REBOOT"] == "idle":
         work = dict(kind=needed, of="%s %s" % (needed, profile), why="restarting %s for its node profile" % (
             "the robot" if needed == "host" else "kubelet"), record=RESTART, key=profile)
     elif request and asked.get("profile") == request and asked["was"] != running("host"):
         if "done" not in asked:
             booted = next(int(line.split()[1]) for line in open("/proc/stat") if line.startswith("btime"))
-            records[REQUESTED] = asked = dict(asked, done=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(booted)))
+            records[request_record] = asked = dict(asked, done=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(booted)))
+    elif is_operator and not operator_restart_live(operator_metadata, now):
+        if asked.get("profile") != request:
+            expired_operator = request
+        report = f"operator restart {request} expired; {report}"
+    elif is_operator and asked.get("profile") == request:
+        report = f"operator restart {request} is awaiting a boot observation; {report}"
     elif request and value != "ok":
         report = f"restart request {request} refused, the node profile does not hold; {report}"
     elif request:
         work = dict(kind="host", of="request %s" % request, why="restarting the robot on request %s" % request,
-                    record=REQUESTED, key=request)
+                    record=request_record, key=request)
     elif switching:
         work = dict(kind="payload", of="payload %s" % ", ".join(switching), why="switching the Orin to %s" % ", ".join(switching))
     elif source and os.path.exists(f"{HOST}/clock.json") and (
@@ -421,7 +476,7 @@ def follow(profile, source):
                 "the robot is in %s" % labels[POWER_STATE] if labels.get(POWER_STATE) in ("estop", "fault") else "") or (
                 "in use (%s)" % marked if marked else "") or (
                 "its motors are on and powering them off is a person's (the Addon's parameter powerOff): power the "
-                "robot off on its node page" if work["of"].startswith("host") and labels.get(POWER_STATE) in ("powered", "ready")
+                "robot off on its node page" if (work["of"].startswith("host") or is_operator) and labels.get(POWER_STATE) in ("powered", "ready")
                 and os.environ["S1U_NODE_POWER_OFF"] == "attended" else "")
             where = "waiting"
             if not why:
@@ -488,14 +543,31 @@ def follow(profile, source):
     conforms = {node_spec.CONFORMANCE: "not-ok" if failing else "ok", ROLLOUT_STATE: stage, SELF_CHECK_STATE: checked,
                 MAINTENANCE_STATE: where}
     identity[ROLLOUT], identity[MAINTENANCE] = json.dumps(rollout), json.dumps(maintenance)
+    if operator_metadata.get("uid") and not operator_metadata.get("deletionTimestamp"):
+        conforms[OPERATOR_RESTART] = operator_metadata["uid"]
+        operator_record = records[OPERATOR_RESTART_STATE]
+        if operator and operator_record.get("profile") == operator and "done" in operator_record:
+            conforms[OPERATOR_COMPLETED] = operator
+        if expired_operator:
+            conforms[OPERATOR_EXPIRED] = expired_operator
+    operator_attempt = attempt and work.get("record") == OPERATOR_RESTART_STATE
+    expected = None
+    if operator_attempt:
+        expected = node_metadata()
+        if not verified_operator_restart(expected, operator_metadata["uid"], operator):
+            attempt, expected = None, None
     if asked:
-        identity[REQUESTED] = json.dumps(asked)
+        identity[request_record] = json.dumps(asked)
     # The attempt is on the Node before it is made: a restart of the host ends this Pod.
-    publish(value, report, conforms, **dict(identity, **({work["record"]: json.dumps(attempt)} if attempt else {})))
+    precondition = {"expected_node": expected} if expected is not None else {}
+    publish(value, report, conforms, **dict(identity, **({work["record"]: json.dumps(attempt)} if attempt else {})), **precondition)
     if attempt:
-        # What the step said stays with the attempt: the reason of one that did not restart anything.
+        if operator_attempt and not verified_operator_restart(node_metadata(), expected["uid"], operator):
+            return again
+        # An operator request is never issued again if its outcome is unknown.
         said = host("reboot" if work["kind"] == "host" else "restart-kubelet")[1]
-        publish(value, report, conforms, **dict(identity, **{work["record"]: json.dumps(dict(attempt, said=said[-300:]))}))
+        if not operator_attempt:
+            publish(value, report, conforms, **dict(identity, **{work["record"]: json.dumps(dict(attempt, said=said[-300:]))}))
     return again
 
 
@@ -512,8 +584,9 @@ def watch(requested):
             context = ssl.create_default_context(cafile=f"{ACCOUNT}/ca.crt")
             with urllib.request.urlopen(request, context=context, timeout=35) as events:
                 for line in events:
-                    value = json.loads(line)["object"].get("metadata", {}).get("labels", {}).get(REQUEST)
-                    if value and value != seen and not first:
+                    metadata = json.loads(line)["object"].get("metadata", {})
+                    value = (metadata.get("labels", {}).get(REQUEST), operator_restart(metadata))
+                    if any(value) and value != seen and not first:
                         requested.set()
                     seen, first = value, False
         except (OSError, ValueError, HTTPException) as error:

@@ -56,6 +56,7 @@ export interface IAMMeResponse {
 
 export interface IAMUsersResponse {
   users: IAMUserDto[];
+  stationOperatorEnabled?: boolean;
 }
 
 export interface IAMSessionsResponse {
@@ -201,9 +202,12 @@ export const iamApi = {
   revokeOtherSessions() {
     return request<void>("/api/iam/sessions/revoke-others", { method: "POST" });
   },
-  async users() {
+  async userDirectory() {
     const response = await request<IAMUsersResponse>("/api/iam/users");
-    return response.users.map(userFromDto);
+    return { users: response.users.map(userFromDto), stationOperatorEnabled: response.stationOperatorEnabled === true };
+  },
+  async users() {
+    return (await this.userDirectory()).users;
   },
   async createUser(input: {
     username: string;

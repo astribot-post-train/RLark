@@ -1,0 +1,65 @@
+# Install and verify this policy and binding before granting writer.patch.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: station-operator-node-intents
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["nodes"]
+  matchConditions:
+    - name: station-operator-writer
+      expression: request.userInfo.username == 'system:serviceaccount:station-operator:writer'
+  variables:
+    - name: oldLabels
+      expression: "has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: newLabels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: intentKeys
+      expression: >-
+        ['station.rlark.io/operator-command-power',
+        'station.rlark.io/operator-command-power-uid',
+        'station.rlark.io/operator-command-pose',
+        'station.rlark.io/operator-command-pose-uid',
+        'station.rlark.io/operator-command-hold',
+        'station.rlark.io/operator-command-hold-uid',
+        'station.rlark.io/operator-command-restart',
+        'station.rlark.io/operator-command-restart-uid',
+        'station.rlark.io/operator-command-restart-expires']
+  validations:
+    - expression: >-
+        'rlark.io/robot-model' in variables.oldLabels &&
+        variables.oldLabels['rlark.io/robot-model'] == 's1u' &&
+        (!('rlark.io/robot-holder' in variables.oldLabels) ||
+        variables.oldLabels['rlark.io/robot-holder'] != 'vendor') &&
+        !has(oldObject.metadata.deletionTimestamp)
+      message: station intent targets must be live S1U robots operated by RLark
+    - expression: >-
+        object.spec == oldObject.spec && object.status == oldObject.status &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers
+      message: the station writer can change only its device intent labels
+    - expression: >-
+        variables.oldLabels.all(key, key in variables.intentKeys ||
+          (key in variables.newLabels && variables.newLabels[key] == variables.oldLabels[key])) &&
+        variables.newLabels.all(key, key in variables.intentKeys ||
+          (key in variables.oldLabels && variables.newLabels[key] == variables.oldLabels[key]))
+      message: protected Node labels cannot be changed by the station writer
+    - expression: >-
+        variables.newLabels.all(key,
+          !(key in variables.intentKeys && key.endsWith('-uid')) ||
+          variables.newLabels[key] == string(object.metadata.uid))
+      message: device intent UID must match the current Node
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: station-operator-node-intents
+spec:
+  policyName: station-operator-node-intents
+  validationActions: [Deny]

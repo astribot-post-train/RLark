@@ -33,7 +33,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOOS=linux go build -o /csi-nodepath       ./astribot/cmd/csi-nodepath && \
     CGO_ENABLED=0 GOOS=linux go build -o /station-api        ./astribot/cmd/station-api && \
     GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go test -tags=astribot_casbin ./astribot/authorization && \
-    GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go build -tags=astribot_casbin -o /astribot-iam ./astribot/cmd/astribot-iam
+    GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go build -tags=astribot_casbin -o /astribot-iam ./astribot/cmd/astribot-iam && \
+    GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go build -tags=astribot_casbin -o /station-operator ./astribot/cmd/station-operator
 
 # -- Runtime stage ---------------------------------------------------------
 FROM ${RUNTIME_BASE_IMAGE}
@@ -53,3 +54,5 @@ COPY --from=builder /rlark-tools        /usr/local/bin/rlark-tools
 COPY --from=builder /csi-nodepath       /usr/local/bin/csi-nodepath
 COPY --from=builder /station-api        /usr/local/bin/station-api
 COPY --from=builder /astribot-iam       /usr/local/bin/astribot-iam
+
+COPY --from=builder /station-operator /usr/local/bin/station-operator

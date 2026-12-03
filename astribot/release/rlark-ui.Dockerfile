@@ -11,13 +11,14 @@ ENV VITE_STATION_WHEP=$VITE_STATION_WHEP VITE_STATION_WHEP_NODES=$VITE_STATION_W
 WORKDIR /src/apps/rlark-ui
 COPY apps/rlark-ui/ ./
 # A context may carry a host's node_modules or dist (the legacy builder ignores rlark-ui.Dockerfile.dockerignore).
-RUN --mount=type=cache,target=/root/.npm rm -rf node_modules dist && npm ci --no-audit --no-fund --registry=${NPM_REGISTRY} && npm run build
+RUN --mount=type=cache,target=/root/.npm rm -rf node_modules dist && npm ci --no-audit --no-fund --registry=${NPM_REGISTRY} && npm run build -- --config src/astribot/station-operator/vite.config.mjs
 
 # -- Runtime stage ---------------------------------------------------------
 FROM ${BASE_IMAGE}
 
 # Where /api/ goes. The default is the in-cluster Service rlarkadm creates; a compose
 # deployment sets it to the gateway container (astribot/release/control-plane/rlark.compose.yaml).
+ENV STATION_OPERATOR_URL=http://127.0.0.1:9
 ENV RLARK_GATEWAY_URL=http://rlark-gateway.rlark-system.svc:8090
 # The image's entrypoint then gives the configuration the machine's name servers (NGINX_LOCAL_RESOLVERS).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1

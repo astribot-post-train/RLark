@@ -65,9 +65,15 @@ func TestPostgresMigrationBootstrapIdempotent(t *testing.T) {
 	if err := store.CreateUser(ctx, User{ID: "duplicate", Username: "admin", DisplayName: "Duplicate", Role: RoleOperator, PasswordHash: "unused"}); err != ErrConflict {
 		t.Fatalf("duplicate username error=%v, want ErrConflict", err)
 	}
-	created := User{ID: "u_integration", Username: "integration", DisplayName: "Integration", Role: RoleViewer, PasswordHash: "bcrypt-hash"}
+	created := User{ID: "u_integration", Username: "integration", DisplayName: "Integration", Role: roleRobotOperator, PasswordHash: "bcrypt-hash"}
 	if err := store.CreateUser(ctx, created); err != nil {
-		t.Fatalf("create user: %v", err)
+		t.Fatalf("create robot operator: %v", err)
+	}
+	if err := store.MigrateAndBootstrap(ctx); err != nil {
+		t.Fatalf("preserve robot operator on repeated migration: %v", err)
+	}
+	if user, err := store.GetUser(ctx, created.ID); err != nil || user.Role != roleRobotOperator {
+		t.Fatalf("robot operator after migration role=%q, error=%v", user.Role, err)
 	}
 	now := time.Now().UTC()
 	if err := store.TouchLogin(ctx, created.ID, now); err != nil {
