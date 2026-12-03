@@ -95,7 +95,13 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 		return
 	}
 	now := time.Now().UTC()
-	for field, value := range map[string]string{"holder": request.Holder, "requestedBy": actor, "requestedAt": now.Format(time.RFC3339)} {
+	// A robot that joined before it could change hands has no admission on its Machine at all: the cluster it is to
+	// change hands in is the one it joined (12-03: the return of 313, 314 and 347 was refused for the missing field).
+	cluster, _, _ := unstructured.NestedString(machine.Object, "spec", "admit", "clusterID")
+	if cluster == "" {
+		cluster, _, _ = unstructured.NestedString(machine.Object, "status", "clusterID")
+	}
+	for field, value := range map[string]string{"clusterID": cluster, "holder": request.Holder, "requestedBy": actor, "requestedAt": now.Format(time.RFC3339)} {
 		_ = unstructured.SetNestedField(machine.Object, value, "spec", "admit", field)
 	}
 	_, err = machines.Update(ctx, machine, metav1.UpdateOptions{})

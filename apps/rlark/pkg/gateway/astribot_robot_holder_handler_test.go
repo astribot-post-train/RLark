@@ -97,6 +97,10 @@ func TestARobotJoinedBeforeItCouldChangeHandsIsReturnedAsItsAdmissionSays(t *tes
 			if holder, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "holder"); (holder == "vendor") != (tc.status == 202) {
 				t.Fatalf("the Machine is to be held by %q", holder)
 			}
+			// Its admission is whole: the API server refuses one without the cluster.
+			if cluster, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "clusterID"); tc.status == 202 && cluster != "cluster" {
+				t.Fatalf("the Machine is admitted to %q", cluster)
+			}
 		})
 	}
 }
