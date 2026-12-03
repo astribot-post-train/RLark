@@ -135,7 +135,6 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
     // Called from RLark, or by the robot itself once its repair gave up.
     calling:
       annotations["rlark.io/robot-call"] === "true" ||
-      annotations["rlark.io/robot-call"] === "silent" ||
       robotRepair(annotations["rlark.io/repair"])?.phase === "called",
     cameraFault,
     occupied:
