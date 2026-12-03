@@ -141,12 +141,8 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
               ? "off"
               : "unknown",
     driverReady: state === "ready",
-    home:
-      robotPoseDesired(labels) === "home" &&
-      labels["rlark.io/pose-state"] === "home",
-    notHome:
-      robotPoseDesired(labels) === "home" &&
-      labels["rlark.io/pose-state"] !== "home",
+    home: robotPoseDesired(labels) === "home" && labels["rlark.io/pose-state"] === "home",
+    notHome: robotPoseDesired(labels) === "home" && labels["rlark.io/pose-state"] !== "home",
     // Called from RLark, or by the robot itself once its repair gave up.
     calling:
       annotations["rlark.io/robot-call"] === "true" ||
@@ -174,9 +170,7 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
       state === "fault"
         ? vendorCodesLabel(robotPowerCodes(annotations["rlark.io/power"]), true)
         : severity === 3 && state !== "estop"
-          ? robotSelfCheckFailures(annotations["rlark.io/self-check"]).join(
-              "、",
-            )
+          ? robotSelfCheckFailures(annotations["rlark.io/self-check"]).join("、")
           : "",
     heartbeatMs: Number.isFinite(lastSeen) ? lastSeen : 0,
     restarts: item.status?.node?.reboots ?? 0,
@@ -240,10 +234,7 @@ export function filterAndSortFleetItems<T extends FleetStation>(
       return mb.heartbeatMs - ma.heartbeatMs;
     if (sort === "restarts" && ma.restarts !== mb.restarts)
       return mb.restarts - ma.restarts;
-    if (sort === "name")
-      return a.metadata.name.localeCompare(b.metadata.name, undefined, {
-        numeric: true,
-      });
+    if (sort === "name") return a.metadata.name.localeCompare(b.metadata.name, undefined, { numeric: true });
     const ca =
       clusterForStation(clusters, a.metadata.namespace)?.name ??
       a.clusterName ??

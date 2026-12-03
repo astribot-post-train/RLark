@@ -18,9 +18,7 @@ export interface NodeJoinTarget {
 }
 
 // user@host:port, as the Gateway records an SSH join's login (net.JoinHostPort brackets IPv6).
-export function parseSSHLogin(
-  login?: string,
-): { address: string; user?: string; port?: string } | undefined {
+export function parseSSHLogin(login?: string): { address: string; user?: string; port?: string } | undefined {
   const value = (login ?? "").trim();
   if (!value) return undefined;
   const at = value.indexOf("@");
@@ -60,9 +58,7 @@ export const joinStages: { name: string; zh: string; en: string }[] = [
 // it at once).
 export function joinStageNeedsPassword(stage: string): boolean {
   const index = joinStages.findIndex((s) => s.name === stage);
-  return (
-    index >= 0 && index <= joinStages.findIndex((s) => s.name === "install")
-  );
+  return index >= 0 && index <= joinStages.findIndex((s) => s.name === "install");
 }
 
 export function joinStageLabel(stage: string, lang: Lang): string {
@@ -72,19 +68,15 @@ export function joinStageLabel(stage: string, lang: Lang): string {
 export function nodeJoinView(j: NodeJoin, lang: Lang) {
   const stages = stagesView(joinStages, j.status?.stages, lang);
   const phase = j.status?.phase ?? "Running";
-  const state = (name: string) =>
-    stages.find((s) => s.name === name)?.state ?? "Pending";
+  const state = (name: string) => stages.find((s) => s.name === name)?.state ?? "Pending";
   return {
     phase,
     stages,
     canRetry: phase === "Failed",
-    retryNeedsPassword:
-      phase === "Failed" && joinStageNeedsPassword(j.status?.stage ?? ""),
+    retryNeedsPassword: phase === "Failed" && joinStageNeedsPassword(j.status?.stage ?? ""),
     // A join that does not run can be cleared.
     canClear: phase !== "Running",
     // It started the machine's own tunnel and its code's line has not run: clearing logs in to take the tunnel away.
-    clearReachesMachine:
-      !["Pending", "Skipped"].includes(state("tunnel")) &&
-      state("install") === "Pending",
+    clearReachesMachine: !["Pending", "Skipped"].includes(state("tunnel")) && state("install") === "Pending",
   };
 }

@@ -9,17 +9,29 @@
    its actions where the page manages nodes, and a checkbox ahead where it
    selects them. */
 .node-resource-table {
-  --node-columns: minmax(170px, 1.35fr) minmax(90px, 0.6fr) minmax(200px, 1.2fr)
-    minmax(160px, 1fr) minmax(70px, 0.45fr) minmax(170px, 0.95fr)
-    minmax(220px, 1.4fr) minmax(110px, 0.75fr);
+  --node-columns:
+    minmax(170px, 1.35fr)
+    minmax(90px, 0.6fr)
+    minmax(200px, 1.2fr)
+    minmax(160px, 1fr)
+    minmax(70px, 0.45fr)
+    minmax(170px, 0.95fr)
+    minmax(220px, 1.4fr)
+    minmax(110px, 0.75fr);
   --node-actions: minmax(200px, 1fr);
 }
 
 @media (max-width: 1300px) {
   .node-resource-table {
-    --node-columns: minmax(130px, 1.25fr) minmax(76px, 0.6fr)
-      minmax(170px, 1.1fr) minmax(120px, 0.9fr) minmax(60px, 0.45fr)
-      minmax(150px, 0.9fr) minmax(170px, 1.25fr) minmax(90px, 0.7fr);
+    --node-columns:
+      minmax(130px, 1.25fr)
+      minmax(76px, 0.6fr)
+      minmax(170px, 1.1fr)
+      minmax(120px, 0.9fr)
+      minmax(60px, 0.45fr)
+      minmax(150px, 0.9fr)
+      minmax(170px, 1.25fr)
+      minmax(90px, 0.7fr);
   }
 }
 
@@ -94,64 +106,16 @@
   font-size: 13px;
 }
 
-.node-removal-banner > span:nth-child(2) {
-  flex: 1;
-}
-.node-resource-table .node-removal-pill {
-  margin-left: 0;
-}
-.node-removal-banner-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--blue);
-}
-.node-removal-pill {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 8px;
-  padding: 3px 7px;
-  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line));
-  border-radius: 999px;
-  color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 8%, var(--panel));
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.node-removal-pill.failed {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
-  background: color-mix(in srgb, var(--danger) 7%, var(--panel));
-}
-.node-removal-pill.succeeded {
-  color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 30%, var(--line));
-  background: color-mix(in srgb, var(--green) 7%, var(--panel));
-}
-.node-removal-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.node-resource-row {
-  position: relative;
-}
-.node-row-removal-progress {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 2px;
-  overflow: hidden;
-  pointer-events: none;
-}
-.node-row-removal-progress i {
-  display: block;
-  height: 100%;
-  background: var(--blue);
-  transition: width 0.2s ease;
-}
+.node-removal-banner > span:nth-child(2) { flex: 1; }
+.node-resource-table .node-removal-pill { margin-left: 0; }
+.node-removal-banner-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.node-removal-pill { display: inline-flex; align-items: center; margin-left: 8px; padding: 3px 7px; border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line)); border-radius: 999px; color: var(--blue); background: color-mix(in srgb, var(--blue) 8%, var(--panel)); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.node-removal-pill.failed { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); background: color-mix(in srgb, var(--danger) 7%, var(--panel)); }
+.node-removal-pill.succeeded { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--line)); background: color-mix(in srgb, var(--green) 7%, var(--panel)); }
+.node-removal-actions { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.node-resource-row { position: relative; }
+.node-row-removal-progress { position: absolute; right: 0; bottom: 0; left: 0; height: 2px; overflow: hidden; pointer-events: none; }
+.node-row-removal-progress i { display: block; height: 100%; background: var(--blue); transition: width .2s ease; }
 
 .node-remove-refused {
   flex-basis: 100%;

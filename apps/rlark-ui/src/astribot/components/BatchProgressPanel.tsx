@@ -7,9 +7,10 @@ export function BatchProgressPanel({
   retryFailed,
   dismissBatch,
   zh,
-}: Pick<RobotPower, "batch" | "retryFailed" | "dismissBatch"> & {
-  zh: boolean;
-}) {
+}: Pick<
+  RobotPower,
+  "batch" | "retryFailed" | "dismissBatch"
+> & { zh: boolean }) {
   const [expanded, setExpanded] = useState(false);
   if (!batch) return null;
   const { succeeded, running, failed, total } = batch;

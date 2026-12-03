@@ -1,10 +1,4 @@
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Camera } from "lucide-react";
 import { NodeName } from "../components/NodeName";
 import type { CRDNode } from "../../types";
@@ -323,7 +317,9 @@ export function StationsTableView({
                           <button
                             key={action}
                             type="button"
-                            disabled={restartBusy(item) || Boolean(blocked)}
+                            disabled={
+                              restartBusy(item) || Boolean(blocked)
+                            }
                             title={blocked || label}
                             onClick={() => onPower(item, action, label)}
                           >
