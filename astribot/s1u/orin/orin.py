@@ -475,9 +475,15 @@ class Orin:
             # Why: the last lines of the log of the vendor's start script on the Orin (orin_sync.sh, which its
             # monitor on the x86 runs again and again).
             time_chain_log="tail -n 4 \"$(ls -t ~/logs/systemd_log/watch_log_ptp_sync_time_orin_*.log 2>/dev/null "
-                           "| head -1)\" 2>/dev/null | cut -c1-160 | tr '\\n' '|'"))
+                           "| head -1)\" 2>/dev/null | cut -c1-160 | tr '\\n' '|'",
+            # The time it waits for first: the commands and servers of its NTP step, and whether the Orin reaches them.
+            time_chain_ntp="grep -noE '(ntpdate|sntp|chronyd|timedatectl|date -s)[^;|&]*' ~/start_script/orin_sync.sh "
+                           "2>/dev/null | head -4 | tr '\\n' '|'; for s in $(grep -oE '[a-z0-9.-]+\\.(com|cn|org|net)' "
+                           "~/start_script/orin_sync.sh 2>/dev/null | grep -iE 'ntp|time' | sort -u | head -4); do "
+                           "printf ' %s=' $s; timeout 4 ntpdate -q $s > /dev/null 2>&1 && printf ok || printf unreachable; done"))
         result["time_chain_down"] = read.get("time_chain", "")
-        result["time_chain_log"] = read.get("time_chain_log", "") if result["time_chain_down"] else ""
+        result["time_chain_log"] = ("%s; NTP step: %s" % (read.get("time_chain_log", ""), read.get("time_chain_ntp", ""))
+                                    if result["time_chain_down"] else "")
         if read.get("host_keys"):
             Path(HOST + "/orin_host_keys").write_text(read["host_keys"].strip(",").replace(",", "\n") + "\n")
         if read["found"] != self.state.get("found"):
