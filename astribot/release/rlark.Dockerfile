@@ -17,6 +17,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 COPY api/ ./api/
 COPY sdks/execution-go/ ./sdks/execution-go/
 COPY apps/rlark/ ./apps/rlark/
+COPY astribot/release/casbin/ ./astribot/release/casbin/
 
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOMODCACHE=/go/pkg/mod GOCACHE=/root/.cache/go-build \
@@ -31,7 +32,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOOS=linux go build -o /rlark-tools        ./cmd/rlark-tools && \
     CGO_ENABLED=0 GOOS=linux go build -o /csi-nodepath       ./astribot/cmd/csi-nodepath && \
     CGO_ENABLED=0 GOOS=linux go build -o /station-api        ./astribot/cmd/station-api && \
-    CGO_ENABLED=0 GOOS=linux go build -o /astribot-iam       ./astribot/cmd/astribot-iam
+    GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go test -tags=astribot_casbin ./astribot/authorization && \
+    GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go build -tags=astribot_casbin -o /astribot-iam ./astribot/cmd/astribot-iam
 
 # -- Runtime stage ---------------------------------------------------------
 FROM ${RUNTIME_BASE_IMAGE}

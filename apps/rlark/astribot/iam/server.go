@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +21,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/authorization"
 	"github.com/rlinf/rlark/apps/rlark/pkg/submission"
 )
 
@@ -464,8 +464,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if method == http.MethodPost && len(s.submissionKey) != 0 {
-		rawPath, _, _ := strings.Cut(uri, "?")
-		p, _ := safeAPIPath(rawPath)
+		p, _ := authorization.APIPath(uri)
 		if p == "/api/v1/rlinf.io/v1alpha1/jobs" || p == "/api/v1/rlinf.io/v1alpha1/workflows" {
 			assertion, err := submission.Sign(s.submissionKey, a.user.ID, a.user.Username, "astribot-iam-"+string(a.user.Role), p, time.Now())
 			if err != nil {
@@ -506,8 +505,7 @@ func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	pagePath = strings.ToLower(path.Clean("/" + strings.TrimLeft(pagePath, "/")))
-	if a.user.Role != RoleAdmin && (pagePath == "/admin" || strings.HasPrefix(pagePath, "/admin/")) {
+	if !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
 		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"reason": "admin page requires admin role"})
 		w.WriteHeader(http.StatusForbidden)
 		return
