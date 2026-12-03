@@ -1525,3 +1525,59 @@ def test_a_returned_orin_keeps_nothing_of_the_addons(tmp_path):
     # It says what orin.py's own removal does.
     text = (HANDOVER / "release-entry.sh").read_text()
     assert orin.CAMERA_RULE in text and PROFILE["S1U_ORIN_STOPPED_LAUNCHER"].split()[0] in text
+
+
+def test_operator_restart_requires_current_uid_and_unexpired_intent():
+    request = "operator-01234567890123456789"
+    labels = {
+        "rlark.io/robot-model": "s1u",
+        node_tuner.OPERATOR_REQUEST: request,
+        node_tuner.OPERATOR_REQUEST + "-uid": "original",
+        node_tuner.OPERATOR_REQUEST + "-expires": "200",
+    }
+    metadata = {"uid": "original", "labels": labels}
+    assert node_tuner.operator_restart(metadata) == request
+    assert node_tuner.operator_restart_live(metadata, 100)
+    assert not node_tuner.operator_restart_live(metadata, 200)
+    assert not node_tuner.operator_restart_live(dict(metadata, uid="replacement"), 100)
+    assert not node_tuner.operator_restart_live(dict(metadata, deletionTimestamp="now"), 100)
+    labels["rlark.io/robot-holder"] = "vendor"
+    assert not node_tuner.operator_restart_live(metadata, 100)
+
+
+def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkeypatch):
+    robot = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
+    command = "operator-01234567890123456789"
+    robot.labels.update({
+        "rlark.io/robot-model": "s1u",
+        node_tuner.POWER_STATE: "estop",
+        node_tuner.OPERATOR_REQUEST: command,
+        node_tuner.OPERATOR_REQUEST + "-uid": "current",
+        node_tuner.OPERATOR_REQUEST + "-expires": str(int(robot.now) + 120),
+    })
+
+    def metadata():
+        return {"uid": "current", "resourceVersion": "7", "labels": dict(robot.labels),
+                "annotations": dict(robot.annotations)}
+
+    def current_node():
+        monkeypatch.setattr(node_tuner, "operator_metadata", metadata())
+        return dict(robot.labels), dict(robot.annotations)
+
+    def publish(value, report, labels, *, expected_node=None, **annotations):
+        if node_tuner.OPERATOR_RESTART_STATE in annotations and node_tuner.OPERATOR_RESTART_STATE not in robot.annotations:
+            assert expected_node["uid"] == "current" and expected_node["resourceVersion"] == "7"
+        robot.publish(value, report, labels, **annotations)
+
+    monkeypatch.setattr(node_tuner, "node", current_node)
+    monkeypatch.setattr(node_tuner, "node_metadata", metadata)
+    monkeypatch.setattr(node_tuner, "publish", publish)
+    robot.follow(seconds=1)
+    assert ("reboot",) not in robot.calls
+    robot.labels[node_tuner.POWER_STATE] = "off"
+    robot.follow(seconds=1)
+    assert robot.calls.count(("reboot",)) == 1
+    robot.follow(seconds=10)
+    assert ("reboot",) not in robot.calls
+    robot.follow(seconds=120)
+    assert ("reboot",) not in robot.calls and node_tuner.OPERATOR_EXPIRED not in robot.labels

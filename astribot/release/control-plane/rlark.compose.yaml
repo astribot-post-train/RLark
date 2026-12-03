@@ -145,6 +145,8 @@ services:
       - --db-config=/etc/rlark/db-config.yaml
       - --upstream-tokens=/etc/rlark/iam/upstream-tokens.json
       - --submission-signing-key=/etc/rlark/iam/submission-private.pem
+      - --station-operator-signing-key=${STATION_OPERATOR_SIGNING_KEY:-}
+      - --station-operator-canary-user-id=${STATION_OPERATOR_CANARY_USER_ID:-}
     volumes:
       - ${R}/db-config.yaml:/etc/rlark/db-config.yaml:ro
       - ${R}/iam:/etc/rlark/iam:ro
@@ -204,6 +206,7 @@ services:
     environment:
       RLARK_GATEWAY_URL: http://rlark-gateway:8080
       ASTRIBOT_IAM_URL: http://astribot-iam:8081
+      STATION_OPERATOR_URL: ${STATION_OPERATOR_URL:-http://127.0.0.1:9}
     ports: ["80:80", "5141:5141"]
     depends_on: [rlark-gateway, astribot-iam]
 

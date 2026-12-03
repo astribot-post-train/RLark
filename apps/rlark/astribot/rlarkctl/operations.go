@@ -143,6 +143,7 @@ func operations() []operation {
 		{use: "robot claim <name>", method: put, path: nodes + "/{name}/robot-claim", short: "Claim a robot for a Run, or renew the claim", query: "namespace=@namespace renew", fields: "holder! job leaseSeconds:number=60", unasked: "a robot that another holds is refused, and programs renew"},
 		{use: "robot release <name>", method: remove, path: nodes + "/{name}/robot-claim", short: "Release a robot's claim", query: "namespace=@namespace holder force reason", note: "The Run that holds it loses the robot."},
 		{use: "robot restart-driver <name>", method: post, path: nodes + "/{name}/robot-restart", short: "Restart the driver (or motors and driver) for the Run that holds the robot", query: "namespace=@namespace", body: `{"request_id":"ctl-{id}"}`, fields: "level=driver holder!", note: "The robot's driver stops; the arms come down."},
+		{use: "robot machine-restart <name>", method: post, path: nodes + "/{name}/machine-restart", short: "Queue a UID-bound restart with the station operator role", query: "namespace!", fields: "cluster_id! node_uid! request_id!", note: "The station records the request before the device evaluates its maintenance checks."},
 		{use: "robot mark <name...>", method: put, path: nodes + "/{name}/station-mark", short: "Mark a robot for repair or disable it; --mark= clears", query: "namespace=@namespace", fields: "mark! reason holder", note: "A mark takes the robot from the Run that holds it, and no Run can claim it until the mark is cleared."},
 		{use: "robot call <name...>", method: put, path: nodes + "/{name}/robot-call", short: "Toggle a robot's locate call (red lamp, with voice unless call-mute)", query: "namespace=@namespace", fields: "active!:bool"},
 		{use: "robot call-mute <name...>", method: put, path: nodes + "/{name}/robot-call-mute", short: "Mute or unmute the voice of a robot's calls, manual and repair", query: "namespace=@namespace", fields: "muted!:bool"},
@@ -150,8 +151,8 @@ func operations() []operation {
 		{use: "robot station <name> <station>", method: put, path: nodes + "/{name}/station", short: "Set the station number a robot stands at", query: "namespace=@namespace", body: `{"station":"{station}"}`},
 		{use: "robot logs <name>", method: get, path: nodes + "/{name}/station-logs", short: "The Station container's latest 200 lines", query: "namespace=@namespace", raw: true},
 		{use: "robot cameras <name>", method: get, path: nodes + "/{name}/cameras", short: "A robot's cameras and their state", query: "namespace=@namespace"},
-		{use: "robot camera <name> <view>", method: get, path: nodes + "/{name}/cameras/{view}.jpg", short: "A camera's newest frame (head, torso, wrist_left, wrist_right, wall) to --out", query: "namespace=@namespace", raw: true},
-		{use: "robot camera-stream <name> <view>", method: get, path: nodes + "/{name}/cameras/{view}/stream", short: "A camera's MJPEG stream to --out until interrupted", query: "namespace=@namespace fps=5", raw: true},
+		{use: "robot camera <name> <view>", method: get, path: nodes + "/{name}/cameras/{view}.jpg", short: "A camera's newest frame (head, torso, wrist_left, wrist_right, wall) to --out", query: "namespace=@namespace cluster_id node_uid", raw: true},
+		{use: "robot camera-stream <name> <view>", method: get, path: nodes + "/{name}/cameras/{view}/stream", short: "A camera's MJPEG stream to --out until interrupted", query: "namespace=@namespace cluster_id node_uid fps=5", raw: true},
 
 		{use: "station list", method: get, path: "/api/v1/station/stations", short: "List site node records", query: "cluster_id q phase model zone power_state occupancy alert_only sort limit continue", columns: "NAME=metadata.name NAMESPACE=metadata.namespace STATE=status.node.state RETIRED=spec.retired SEEN=status.node.lastSeenTime"},
 		{use: "station get <name>", method: get, path: "/api/v1/station/stations/{name}", short: "Read a site node record", query: "cluster_id=@cluster"},
@@ -159,6 +160,7 @@ func operations() []operation {
 		{use: "station delete <name...>", method: remove, path: "/api/v1/station/stations/{name}", short: "Delete the record of a removed or never-reporting node", query: "cluster_id!", note: "The record and its history go."},
 		{use: "station forget-conflict <name>", method: remove, path: "/api/v1/station/stations/{name}/conflict", short: "Clear the stale enrollment of a Node UID conflict", query: "cluster_id! record_uid!", note: "The enrollment with that record UID goes."},
 		{use: "station body-state <name>", method: get, path: "/api/v1/station/stations/{name}/body-state", short: "A robot's latest body state", query: "cluster_id=@cluster node_uid=@uid"},
+		{use: "station operation <name> <id>", method: get, path: "/api/v1/station/stations/{name}/operations/{id}", short: "Read device feedback for an operation you submitted", query: "cluster_id! node_uid!"},
 		{use: "station images <name>", method: get, path: "/api/v1/station/stations/{name}/running-images", short: "The images that run on a node", query: "cluster_id=@cluster node_uid=@uid", columns: "NAMESPACE=namespace POD=pod CONTAINER=container IMAGE=image"},
 
 		{use: "cluster list", method: get, path: "/api/v1/clusters", short: "List clusters", columns: clusterColumns},

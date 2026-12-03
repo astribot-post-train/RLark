@@ -6,7 +6,7 @@ Astribot IAM (`astribot-iam`) is the identity layer of the RLark console: human 
 
 Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) asks IAM's `/internal/admit` for page requests and `/internal/authorize` for requests matched by its `/api/` location. People sign in at `/login`:
 
-- `/login` is a static page in the console image (`astribot/release/login.html`). On desktop, the **Sign in** form sits beside the product name and robot illustration in a centered panel. On narrow screens, the product panel sits above the form. Use **Show** or **Hide** to check the password. A failed attempt shows a localized message and enables **Sign in** again. A page asked for without a session is answered `302 /login?next=<address>`. After signing in from the home page (`/` or `/overview`) or directly at `/login`, administrators land at `/admin`, robot operators at `/admin/stations`, and operators and viewers at `/`. Robot operators always land on Site nodes. Other roles retain the deep links they can open. `next` is read as the rest of the query, so it has to be the last parameter. Opening `/login` leaves the current session in place. Successful sign-in replaces the previous session in that browser. Before navigating, the page verifies that the cookie resolves to the account that just signed in.
+- `/login` is a static page in the console image (`astribot/release/login.html`). On desktop, the **Sign in** form sits beside the product name and robot illustration in a centered panel. On narrow screens, the product panel sits above the form. Use **Show** or **Hide** to check the password. A failed attempt shows a localized message and enables **Sign in** again. A page asked for without a session is answered `302 /login?next=<address>`. After signing in from the home page (`/` or `/overview`) or directly at `/login`, administrators land at `/admin` and operators and viewers at `/`. These roles retain the deep links they can open. `next` is read as the rest of the query, so it has to be the last parameter. Opening `/login` leaves the current session in place. Successful sign-in replaces the previous session in that browser. Before navigating, the page verifies that the cookie resolves to the account that just signed in.
 - The console image built by `astribot/release/rlark-ui.Dockerfile` sets `VITE_IAM_PORTAL=1`, which turns on the portal guard (`apps/rlark-ui/src/astribot/iam/portal.ts`). The guard:
   - starts every tab from the cookie's session (`GET /api/iam/session`): a new tab, a bookmark, or a tab that still holds an older token enters without the password again, and an unavailable IAM service shows a retry screen;
   - takes the console's own "Sign out" (the avatar menu or the Site nodes header): it revokes the session (`POST /api/iam/logout`), returns to `/login`, and asks the other tabs on the same origin to recheck the shared session. The next sign-in opens the new account’s default console. The login proxy also drops the old return address when a previously loaded console sends it after signing out. Deep links still resume after a session expires;
@@ -21,12 +21,35 @@ Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) as
 
 The Astribot IAM release binary uses Casbin to evaluate the embedded `apps/rlark/astribot/authorization/policy.csv` for the administrator, operator and viewer roles. This policy covers console pages and IAM-admitted business requests. The Gateway keeps its own authorization and resource validation. Existing accounts, sessions and role assignments remain in PostgreSQL.
 
+When enabled, the `robot-operator` role opens `/admin/stations` and is redirected there from other console pages. It can read enrolled station nodes in currently registered member clusters, robot body state, and camera snapshots or live video. Its writes are power and driver state, hold-to-home and stop requests, and single-machine restart. IAM and the dedicated station gateway both enforce the same Casbin policy.
+
 Review changes to HTTP methods, paths and roles in the policy file. Requests with no match are denied and explicit denials take precedence. Standard builds evaluate the same policy in Go. Run the Casbin release evaluator tests from the repository root.
 
 ```bash
 repo=$(pwd)
 GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
   ./astribot/authorization ./astribot/iam
+```
+
+### Station operator deployment and verification
+
+The station gateway serves the separate station console. Nginx routes only authorized station-operator requests to the gateway on the internal Compose network. IAM issues a 30-second Ed25519 credential bound to the exact HTTP method and URI. The gateway has the public key, the management inventory credential, and access to member-reader credentials. The dispatcher runs separately and has access to the distinct member-writer credentials. Store each member credential using the existing station member Secret naming scheme, with the cluster ID ownership annotation, a CA-validated kubeconfig, the service account namespace, name and UID, and its token audience. Arrange rotation before expiration. Migration 002 preserves earlier role assignments.
+
+1. Prepare the management workspace with `rlarkctl release station-operator management -e <environment> --tree <candidate-archive>`. Issue both management kubeconfigs with `rlarkadm identity issue --station-operator --kcp-kubeconfig <current-admin-kubeconfig> --kcp-server <component-facing-url> --output-dir <protected-identity-dir>`. Verify each identity can read its intended resources and is forbidden from reading the other credential store or mutating unrelated resources.
+2. For each active member, run `rlarkctl release station-operator member -e <environment> --tree <candidate-archive> --cluster <id> --kubeconfig <member-admin-kubeconfig>`. The command verifies the administrator kubeconfig refers to the registered cluster, applies the [member admission policy](../../release/station-operator/member-writer-policy.yaml), and checks a protected-field dry-run before publishing separate member credentials. The member API must support `admissionregistration.k8s.io/v1` ValidatingAdmissionPolicy. Store the IAM PKCS#8 Ed25519 private key in the protected IAM directory and give the station gateway only its public key. Use a separate key from the workload submission key.
+3. Start the companion Compose services using the release image digest. Deploy the matching S1U power service and node tuner, then verify that each advertises the current Node UID. The console is disabled by default. Set `STATION_OPERATOR_URL` to `http://astribot-station-operator:8094` and `STATION_OPERATOR_SIGNING_KEY` to the mounted key path after the dependencies are ready. Set `STATION_OPERATOR_CANARY_USER_ID` to the stable IAM ID of the designated operator account before canary rollout. The console release stage verifies the reader and writer credentials and the protected-field denial for every active member before enabling IAM. Removing the signing key and rolling IAM disables admission again.
+4. Before promotion, verify both console origins with the designated operator, an administrator, and a viewer. Check the station landing page, logout, role switching in one browser, denial of other business routes, and denial of viewer writes. Use a simulator for replacement, duplicate requests, command delivery and device guard checks.
+
+HTTP 202 acknowledges an immutable command record or a hold renewal. The console shows queued, dispatched, and device-reported outcomes. The actor who submitted a request can poll that request ID. Timeouts indicate that completion could not be observed. Dispatcher success indicates submission to the member API. The power service observes the requested state, pose reports arrival or stopping, and restart completion requires evidence of a subsequent boot. The gateway returns 409 for a different restart request while a reservation for the same Node UID is pending. Retrying the original request ID returns its existing receipt.
+
+Hold-to-home applies to one robot at a time. A press reserves the gesture, and the first successful renewal arms it. Release, cancelled pointer input, a hidden tab, or losing browser focus ends renewal. The member device enforces a three-second monotonic deadline locally even during a disconnect. Only a newer lease revision can renew an unexpired hold. Old observations and wall-clock adjustments cannot renew it. The existing occupation, emergency stop, and maintenance checks continue to apply. Keep the desktop and device clocks synchronized.
+
+The camera wall plays bounded MJPEG connections at three frames per second, up to twelve tiles per page. Each reconnect authenticates and verifies the current Node UID again. Verify a lost network connection stops renewing a hold and that a replaced node sees neither the old motion nor the old video.
+
+```bash
+repo=$(pwd)
+GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
+  ./astribot/authorization ./astribot/iam ./astribot/stationops
 ```
 
 ## Components and files
@@ -87,9 +110,8 @@ Both defaults are weak: change them right after the first sign-in under **My pro
 
 The Astribot console sidebar displays the Astribot and RLark logos in both light and dark themes. The compact sidebar shows the Astribot mark.
 
-- Administrators manage accounts under **Identity & Access → Users**. The available roles are Admin, Operator, Robot operator, and Viewer. Robot operators use Site nodes across member clusters and can view cameras and body state, control power and the driver, send home and stop commands, and restart one S1U machine at a time. The live batch-control console starts home with **Home** and ends it with **Stop**. Builds that use hold-to-move stop the movement when the control is released. IAM management stays with administrators. Viewers can browse platform resources. Write controls and WebTerminal are available according to the signed-in role.
+- Administrators manage accounts under **Identity & Access → Users**. The assignable roles are Admin, Operator, and Viewer. Robot Operator appears when the station signing key is configured. During a canary, only the designated account can sign in with that role. Existing assignments remain in PostgreSQL when the role is disabled.
 - Ship the console, IAM and Gateway from the same compatible release. During an upgrade, an unrecognized account role is displayed as **Unknown role** so the user list stays available.
-- When upgrading, publish the Agent image digests to the registries used by the member clusters. Roll the cluster Agents that project robot Node commands, check that the members are online, and upgrade the Gateway, IAM, and console before assigning the role. Run `iam-provision.sh` with the same runtime directory as before and restart IAM before assigning Robot operator. The migration preserves existing users and the script adds the dedicated `robot-operator` credential while reusing valid existing credentials. Requests using that role fail closed until IAM loads the credential. If rolling back to a release without the role, reassign affected users before rolling back.
 - **Create user** opens a side panel above the console header. Use the close button, **Cancel**, or Escape to return to the user list.
 - Use the **Role** and **Status** dropdowns above the user list to filter accounts. Each dropdown has a down arrow on the right in both themes.
 - **Audit**: the "Audit" page records successful and failed sign-ins, sign-outs, user create/edit/delete, password resets and changes, and authorization denials; filter by actor, action, result, and time.
@@ -111,10 +133,10 @@ The control plane PostgreSQL's regular backups already cover the three `astribot
 ## Known limitations
 
 - Every human account is managed by IAM, and the native sign-in page is not reachable in the Astribot release.
-- Administrators can open the admin console. Robot operators can open `/admin/stations` and are redirected there from other business pages. Operators and viewers are redirected to `/` when they request an admin page. The proxy and Gateway enforce the robot operator API allowlist independently.
+- Administrators can open the admin console. Operators and viewers are redirected to `/` when they request an admin page.
 - `/internal/authorize` trusts callers that can reach the IAM container network. A caller there with a valid session can obtain that role's upstream token, so IAM must not publish a host port.
 - If IAM does not confirm session revocation during sign-out, the browser dismisses only that session. Its server-side credential may remain valid until revocation or expiry. A delayed logout or a page visit to `/login` leaves any newer session intact.
 - With IAM down the console's pages and business calls answer 5xx from nginx; the sign-in page is static and still loads, and signing in fails until IAM is back.
 - IAM does not change RLark's tenancy/ownership model; users of the same role see the same business resources as before.
-- The Gateway machine API remains accessible to authorized service accounts on port 19000. The dedicated robot-operator credential has the same restricted business permissions when used directly.
+- The Gateway machine API remains accessible to authorized service accounts on port 19000.
 - No SSO/OIDC yet; failed sign-ins back off per account+IP (5 failures lock for 30 seconds).

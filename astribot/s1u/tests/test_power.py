@@ -2,6 +2,7 @@
 ROS on the host, the Unix socket."""
 import contextlib
 import http.client
+import io
 import json
 import queue
 import random
@@ -1213,3 +1214,193 @@ def test_the_camera_drivers_stop_and_start_are_one_at_a_time(tmp_path, monkeypat
         threading.Thread(target=other, daemon=True).start()
         assert not entered.wait(0.2)  # a start waits for the restart under way
     assert entered.wait(2.0)
+
+
+def test_station_pose_checks_live_node_uid_before_each_action(tmp_path):
+    class PoseFixture:
+        calls = []
+
+        def check(self):
+            self.calls.append("check")
+            return 200, {"before": 1}
+
+        def start(self, before):
+            self.calls.append(("start", before))
+            return 200, {}
+
+    pose = PoseFixture()
+    current = ["original"]
+
+    def read_uid():
+        if current[0] is None:
+            raise OSError("fixture API unavailable")
+        return current[0]
+
+    path = tmp_path / "station-power.sock"
+    server = power.Server(str(path), power.handler(None, pose, read_station_uid=read_uid))
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+
+    class Connection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX)
+            self.sock.connect(str(path))
+
+    def call(body):
+        connection = Connection("localhost")
+        try:
+            connection.request("POST", "/station/pose", body=json.dumps(body))
+            response = connection.getresponse()
+            response.read()
+            return response.status
+        finally:
+            connection.close()
+
+    try:
+        assert call({"action": "check"}) == 400
+        assert call({"action": "check", "node_uid": "original"}) == 200
+        current[0] = "same-name-replacement"
+        assert call({"action": "start", "before": 1, "node_uid": "original"}) == 409
+        current[0] = None
+        assert call({"action": "start", "before": 1, "node_uid": "original"}) == 503
+        assert pose.calls == ["check"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+
+
+def test_operator_power_only_changes_current_node_and_respects_newer_legacy_intent(monkeypatch):
+    monkeypatch.setattr(power.time, "time", lambda: 20.0)
+    labels = {
+        power.OPERATOR_PREFIX + "power": "off.19000",
+        power.OPERATOR_PREFIX + "power-uid": "original",
+    }
+    assert power.operator_power(labels, "original", "ready.18000") == "off.19000"
+    assert power.operator_power(labels, "replacement", "ready.18000") == "ready.18000"
+    assert power.operator_power(labels, "original", "ready.20000") == "ready.20000"
+
+
+def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
+    monkeypatch.setenv("NODE_NAME", "fixture")
+    monkeypatch.setattr(power.time, "time", lambda: 20.0)
+    labels = {
+        "rlark.io/robot-model": "s1u",
+        power.WANTED: "ready.18000",
+        power.OPERATOR_PREFIX + "power": "off.19000",
+        power.OPERATOR_PREFIX + "power-uid": "original",
+    }
+    live = {"metadata": {"uid": "replacement", "labels": dict(labels)}}
+
+    def node(path, timeout):
+        assert path == "/fixture" and timeout == 3
+        return io.StringIO(json.dumps(live))
+
+    monkeypatch.setattr(power, "node", node)
+    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") is None
+    live["metadata"]["uid"] = "original"
+    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") == "off.19000"
+    live["metadata"]["labels"]["rlark.io/robot-holder"] = "vendor"
+    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") is None
+
+
+def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypatch):
+    import contextlib
+
+    monkeypatch.setenv("NODE_NAME", "fixture")
+    monkeypatch.setattr(power.time, "time", lambda: 20.0)
+    labels = {
+        "rlark.io/robot-model": "s1u",
+        power.OPERATOR_PREFIX + "pose": "stop.19000",
+        power.OPERATOR_PREFIX + "pose-uid": "original",
+    }
+    live = {"metadata": {"uid": "replacement", "resourceVersion": "9", "labels": labels, "annotations": {}}}
+    calls = []
+
+    class Pose:
+        def stop(self):
+            calls.append("stop")
+
+    class Reply:
+        def close(self):
+            pass
+
+    def node(path, patch=None, timeout=None):
+        assert path == "/fixture" and timeout == 3
+        if patch is None:
+            return contextlib.nullcontext(io.StringIO(json.dumps(live)))
+        assert patch["uid"] == live["metadata"]["uid"]
+        assert patch["resourceVersion"] == live["metadata"]["resourceVersion"]
+        live["metadata"]["annotations"].update(patch["annotations"])
+        return Reply()
+
+    monkeypatch.setattr(power, "node", node)
+    seen = {"labels": labels, "annotations": {}}
+    power.operator_pose(Pose(), "original", seen)
+    assert not calls
+    live["metadata"]["uid"] = "original"
+    power.operator_pose(Pose(), "original", seen)
+    power.operator_pose(Pose(), "original", seen)
+    assert calls == ["stop"]
+    assert live["metadata"]["annotations"][power.OPERATOR_POSE_HANDLED] == "stop.19000"
+
+
+def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
+    monkeypatch.setenv("NODE_NAME", "fixture")
+    wall = [1800000000.0]
+    tick = [60.0]
+    monkeypatch.setattr(power.time, "time", lambda: wall[0])
+    monkeypatch.setattr(power.time, "monotonic", lambda: tick[0])
+    labels = {"rlark.io/robot-model": "s1u", power.OPERATOR_PREFIX + "hold-uid": "current"}
+    md = dict(uid="current", labels=labels, resourceVersion="6", annotations={})
+    seen = dict(md, annotations={})
+    calls = []
+
+    class Reply(io.StringIO):
+        pass
+
+    def node(path, patch=None, timeout=None):
+        assert path == "/fixture" and timeout == 1
+        if patch:
+            assert patch["uid"] == "current" and patch["resourceVersion"] == "6"
+            md["annotations"].update(patch["annotations"])
+            return Reply()
+        return Reply(json.dumps({"metadata": md}))
+
+    class Pose:
+        operator_hold_id, operator_hold_deadline, operator_hold_revision = "", 0, 0
+        quiet_until = 0
+
+        def refusal(self):
+            return ""
+
+        def check(self):
+            return 200, {"before": 90}
+
+        def start(self, before, request, deadline, revision):
+            calls.append(request)
+            self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = request, deadline, revision
+            return 202, {}
+
+    monkeypatch.setattr(power, "node", node)
+    pose = Pose()
+    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000003000"
+    power.operator_hold(pose, "current", seen)
+    assert calls == ["gesture"] and power.Pose.unwanted(pose) == ""
+    tick[0] += 1
+    power.operator_hold(pose, "current", seen)
+    assert pose.operator_hold_deadline == 63
+    wall[0] += 1
+    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
+    power.operator_hold(pose, "current", seen)
+    assert pose.operator_hold_deadline == 64
+    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000004000"
+    power.operator_hold(pose, "current", seen)
+    assert pose.operator_hold_deadline == 64
+    tick[0] = 64.1
+    assert power.Pose.unwanted(pose) == "operator_hold_expired"
+    power.operator_hold(pose, "current", seen)
+    assert pose.operator_hold_deadline == 0
+    pose.operator_hold_id = ""
+    power.operator_hold(pose, "current", seen)
+    assert calls == ["gesture"]

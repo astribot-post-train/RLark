@@ -317,6 +317,9 @@ func TestEveryRouteHasACommand(t *testing.T) {
 			routes[route.Method+" "+parameter.ReplaceAllString(route.Path, "{}")] = true
 		}
 	}
+	// The independent station gateway registers this scoped write alongside the native Gateway routes.
+	routes["POST "+nodes+"/{}/machine-restart"] = true
+	routes["GET /api/v1/station/stations/{}/operations/{}"] = true
 	source, err := os.ReadFile("../iam/server.go")
 	if err != nil {
 		t.Fatal(err)
@@ -453,7 +456,7 @@ func consoleCalls(source string) []string {
 				methods = []string{"METHOD(" + strings.TrimSpace(found[1]) + ")"}
 			}
 		}
-		path := source[place[2]:place[3]]
+		path, _, _ := strings.Cut(source[place[2]:place[3]], "?")
 		actions := []string{""}
 		if strings.Contains(path, "${action}") {
 			actions = []string{"cordon", "uncordon", "drain", "undrain", "delist", "restore"}

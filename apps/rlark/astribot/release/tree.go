@@ -52,6 +52,10 @@ const releaseMemberRBAC = "astribot/release/member-rbac.yaml"
 // recordedFiles are the tree's files the record of the release a site runs carries as they are (CurrentRelease), by
 // the key they have there: what a cluster made after the release is given (the Gateway's image has no tree).
 var recordedFiles = map[string]string{
+	"astribot/release/station-operator/management-rbac.yaml":      "station-operator-management",
+	"astribot/release/station-operator/member-rbac.yaml":          "station-operator-member",
+	"astribot/release/station-operator/member-writer-policy.yaml": "station-operator-admission",
+	"astribot/release/station-operator/member-writer-role.yaml":   "station-operator-writer",
 
 	"astribot/station/deploy/member-rbac.yaml":                "member-rbac.yaml",
 	"astribot/station/deploy/node-operation-member-rbac.yaml": "node-operation-member-rbac.yaml",
@@ -64,13 +68,15 @@ var definitionKinds = map[string]struct {
 	resource   schema.GroupVersionResource
 	namespaced bool
 }{
-	"CustomResourceDefinition": {schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}, false},
-	"ClusterRole":              {schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"}, false},
-	"ClusterRoleBinding":       {schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}, false},
-	"Role":                     {schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}, true},
-	"RoleBinding":              {schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"}, true},
-	"ServiceAccount":           {schema.GroupVersionResource{Version: "v1", Resource: "serviceaccounts"}, true},
-	"Namespace":                {schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}, false},
+	"CustomResourceDefinition":         {schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}, false},
+	"ClusterRole":                      {schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"}, false},
+	"ClusterRoleBinding":               {schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}, false},
+	"Role":                             {schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}, true},
+	"RoleBinding":                      {schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"}, true},
+	"ValidatingAdmissionPolicy":        {schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicies"}, false},
+	"ValidatingAdmissionPolicyBinding": {schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"}, false},
+	"ServiceAccount":                   {schema.GroupVersionResource{Version: "v1", Resource: "serviceaccounts"}, true},
+	"Namespace":                        {schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}, false},
 	// A ServiceAccount's token (the release's own in a member cluster).
 	"Secret": {schema.GroupVersionResource{Version: "v1", Resource: "secrets"}, true},
 }

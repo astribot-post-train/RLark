@@ -29,7 +29,7 @@ func Commands() []*cobra.Command {
 // releaseCommand is what makes a release and brings an environment to it.
 func releaseCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "release", Short: "Make a release and bring an environment to it."}
-	cmd.AddCommand(applyCommand(), candidateCommand(), sourceCommand(), credentialCommand(), copyCommand(), archiveCommand(), kubectlCommand())
+	cmd.AddCommand(applyCommand(), candidateCommand(), sourceCommand(), credentialCommand(), stationOperatorReleaseCommand(), copyCommand(), archiveCommand(), kubectlCommand())
 	return cmd
 }
 
