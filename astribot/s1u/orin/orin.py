@@ -52,7 +52,8 @@ Event.
 
 The state is on the Node: label s1u.rlark.io/orin-state, one word: ok | updating | no_access (the secret is not in the
 cluster yet) | unreachable | login_failed | identity_changed | payload_down (a payload's service is not active, or
-restarted itself within the last RESTARTED_SECONDS: the error names it) | failed; with the Addon's profile=removed, removing (the
+restarted itself within the last RESTARTED_SECONDS: the error names it) | time_chain_down (ptp4l or phc2sys does
+not run there) | failed; with the Addon's profile=removed, removing (the
 host is marked in use) | removed (remove: nothing of the Addon's is left there); annotation s1u.rlark.io/orin, the
 whole state as JSON (reachable, identity, trust, fingerprints, serial, payloads, the last camera reset and diagnosis,
 failures). The camera service tells the Node of each reset and diagnosis (Events CameraUsbReset, CameraStuck).
@@ -446,6 +447,9 @@ class Orin:
                 if health and (health["active"] != "active" or health["restarts"] and health["age"] < RESTARTED_SECONDS)]
         if down:
             return dict(result, label="payload_down", error="; ".join(down), waiting=waiting or None)
+        if result.get("time_chain_down"):
+            return dict(result, label="time_chain_down", error="%s does not run on the Orin: its clock does not follow "
+                        "the x86 (the vendor's monitor reports 12260000)" % result["time_chain_down"], waiting=waiting or None)
         return dict(result, label="updating" if waiting else "ok", error=None, waiting=waiting or None)
 
     def root(self, key, result):
@@ -463,7 +467,11 @@ class Orin:
             found="ls ~/orin_gateway.sh /run/orin-fleet-gateway-* 2>/dev/null",
             # The Orin's ssh host keys of every kind, read over the login its trusted key vouches for: what the
             # vendor's own programs on the x86 must know it by (node_profile.sh keeps their record).
-            host_keys="cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub | sort | tr '\\n' ','"))
+            host_keys="cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub | sort | tr '\\n' ','",
+            # The vendor's time chain on the Orin (ptp4l follows the x86, phc2sys the system clock): what its PTP
+            # monitor on the x86 looks for every 30 s and reports as 12260000 when it is gone.
+            time_chain="for name in ptp4l phc2sys; do pgrep -x $name > /dev/null || echo $name; done"))
+        result["time_chain_down"] = read.get("time_chain", "")
         if read.get("host_keys"):
             Path(HOST + "/orin_host_keys").write_text(read["host_keys"].strip(",").replace(",", "\n") + "\n")
         if read["found"] != self.state.get("found"):
@@ -578,7 +586,7 @@ class Orin:
             before = self.state.get("label")
             # A host key that changed waits for a person, not for a retry: its confirmation is read every minute; a
             # payload's service that is down is read again every minute too.
-            good = result["label"] in ("ok", "updating", "payload_down", "removing", "removed", "identity_changed")
+            good = result["label"] in ("ok", "updating", "payload_down", "time_chain_down", "removing", "removed", "identity_changed")
             self.state = dict(self.state, **result, failures=0 if good else self.state["failures"] + 1, since=(
                 self.state.get("since") if before == result["label"] else time.time()), checked_at=time.time(),
                 **{"camera_" + action: done for action, done in self.camera.items()})
