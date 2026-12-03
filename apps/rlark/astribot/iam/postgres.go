@@ -24,12 +24,18 @@ type PostgresStore struct{ db *bun.DB }
 
 func NewPostgresStore(db *bun.DB) *PostgresStore { return &PostgresStore{db: db} }
 
-func (s *PostgresStore) MigrateAndBootstrap(ctx context.Context) error {
+func rollbackIAMTransaction(tx bun.Tx, result *error) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		*result = errors.Join(*result, fmt.Errorf("roll back IAM transaction: %w", err))
+	}
+}
+
+func (s *PostgresStore) MigrateAndBootstrap(ctx context.Context) (result error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin IAM migration transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackIAMTransaction(tx, &result)
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(731942816)`); err != nil {
 		return fmt.Errorf("lock IAM migrations: %w", err)
 	}
@@ -126,12 +132,12 @@ func (s *PostgresStore) CreateUser(ctx context.Context, u User) error {
 	}
 	return err
 }
-func (s *PostgresStore) UpdateUser(ctx context.Context, u User) error {
+func (s *PostgresStore) UpdateUser(ctx context.Context, u User) (result error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackIAMTransaction(tx, &result)
 	res, err := tx.ExecContext(ctx, `UPDATE astribot_iam_users SET display_name=?,role=?,disabled=?,updated_at=now() WHERE id=?`, u.DisplayName, u.Role, u.Disabled, u.ID)
 	if err != nil {
 		return err
@@ -158,12 +164,12 @@ func (s *PostgresStore) DeleteUser(ctx context.Context, id string) error {
 	}
 	return nil
 }
-func (s *PostgresStore) SetPassword(ctx context.Context, id, hash string) error {
+func (s *PostgresStore) SetPassword(ctx context.Context, id, hash string) (result error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackIAMTransaction(tx, &result)
 	res, err := tx.ExecContext(ctx, `UPDATE astribot_iam_users SET password_hash=?,updated_at=now() WHERE id=?`, hash, id)
 	if err != nil {
 		return err

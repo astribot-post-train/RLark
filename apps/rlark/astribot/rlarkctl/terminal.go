@@ -68,7 +68,7 @@ func (o *options) podTerminal() *cobra.Command {
 		Use: "terminal <pod>", Short: "A shell in a worker", Args: cobra.ExactArgs(1),
 		Example: `  rlarkctl pod terminal <pod>
   echo 'nvidia-smi' | rlarkctl pod terminal <pod>`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (result error) {
 			c, err := o.client()
 			if err != nil {
 				return err
@@ -91,7 +91,11 @@ func (o *options) podTerminal() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				defer term.Restore(terminal, before)
+				defer func() {
+					if err := term.Restore(terminal, before); err != nil {
+						result = errors.Join(result, fmt.Errorf("restore terminal: %w", err))
+					}
+				}()
 				resize := func() {
 					if columns, rows, err := term.GetSize(terminal); err == nil {
 						data, _ := json.Marshal(terminalMessage{Type: "resize", Rows: rows, Cols: columns})
