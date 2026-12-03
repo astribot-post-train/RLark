@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -285,7 +287,49 @@ func verifyOperatorReader(ctx context.Context, client kubernetes.Interface) erro
 	return nil
 }
 
+// SetStationOperatorScope creates the scope once. Repeating the same request is safe.
+func SetStationOperatorScope(ctx context.Context, management dynamic.Interface, core kubernetes.Interface, all bool, ids []string) error {
+	if all == (len(ids) != 0) {
+		return errors.New("choose --all or one or more --member flags")
+	}
+	members := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if _, duplicate := members[id]; duplicate {
+			return fmt.Errorf("duplicate station operator member %q", id)
+		}
+		cluster, err := management.Resource(clusterGVR).Get(ctx, id, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("read station operator member %q: %w", id, err)
+		}
+		delisted, _, err := unstructured.NestedBool(cluster.Object, "spec", "delisted")
+		if err != nil || delisted || cluster.GetDeletionTimestamp() != nil || cluster.GetUID() == "" {
+			return fmt.Errorf("station operator member %q must be an active registration", id)
+		}
+		members[id] = string(cluster.GetUID())
+	}
+	record, err := stationops.ScopeRecord(all, members)
+	if err != nil {
+		return err
+	}
+	store := core.CoreV1().ConfigMaps(stationops.ScopeNamespace)
+	if _, err := store.Create(ctx, record, metav1.CreateOptions{}); !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	existing, err := store.Get(ctx, stationops.ScopeName, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if existing.DeletionTimestamp == nil && existing.Immutable != nil && *existing.Immutable && maps.Equal(existing.Data, record.Data) {
+		return nil
+	}
+	return errors.New("station operator scope already differs; disable IAM and stop the companion services before replacing it")
+}
+
 func verifyStationOperatorMembers(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) error {
+	scope, err := stationops.ReadMemberScope(ctx, core.CoreV1().ConfigMaps(stationops.ScopeNamespace))
+	if err != nil {
+		return err
+	}
 	clusters, err := management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return err
@@ -300,9 +344,12 @@ func verifyStationOperatorMembers(ctx context.Context, management dynamic.Interf
 		if err != nil {
 			return err
 		}
-		if !delisted && item.GetDeletionTimestamp() == nil {
+		if !delisted && item.GetDeletionTimestamp() == nil && scope.Allows(item.GetName(), string(item.GetUID())) {
 			active = append(active, item.GetName())
 		}
+	}
+	if count := scope.SelectedCount(); count != 0 && len(active) != count {
+		return errors.New("a selected station operator member is missing, delisted or replaced")
 	}
 	if len(active) == 0 {
 		return errors.New("station operator preflight found no active members")

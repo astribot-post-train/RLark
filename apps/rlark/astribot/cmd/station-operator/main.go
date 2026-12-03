@@ -68,7 +68,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	reader := stationidentity.NewKubernetesClusterRegistry(management, core, *readNamespace, nil)
-	targets := stationops.KubernetesTargets{Management: management, Members: reader}
+	targets := stationops.KubernetesTargets{
+		Management: management, Members: reader, Scope: core.CoreV1().ConfigMaps(stationops.ScopeNamespace),
+	}
 	commands := core.CoreV1().ConfigMaps(*commandNamespace)
 	holds := core.CoreV1().ConfigMaps(*holdNamespace)
 	if *mode == "dispatcher" {

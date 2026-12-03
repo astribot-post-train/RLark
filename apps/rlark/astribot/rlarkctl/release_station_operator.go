@@ -65,5 +65,24 @@ func stationOperatorReleaseCommand() *cobra.Command {
 	_ = member.MarkFlagRequired("cluster")
 	_ = member.MarkFlagRequired("kubeconfig")
 	root.AddCommand(member)
+	var selected []string
+	var all bool
+	scope := &cobra.Command{
+		Use: "scope", Short: "Create the shared station operator member scope", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			environment, _, err := release.LoadEnvironment(environmentPath)
+			if err != nil {
+				return err
+			}
+			core, inventory, err := managementClients(environment)
+			if err != nil {
+				return err
+			}
+			return release.SetStationOperatorScope(cmd.Context(), inventory, core, all, selected)
+		},
+	}
+	scope.Flags().StringArrayVar(&selected, "member", nil, "Active member cluster ID for a canary (repeatable)")
+	scope.Flags().BoolVar(&all, "all", false, "Enable the scope for all active members")
+	root.AddCommand(scope)
 	return root
 }

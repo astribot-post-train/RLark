@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -41,19 +42,34 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 	cluster := func(name, namespace string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster",
-			"metadata": map[string]any{"name": name}, "spec": map[string]any{"agentNamespace": namespace},
+			"metadata": map[string]any{"name": name, "uid": name + "-uid"}, "spec": map[string]any{"agentNamespace": namespace},
 		}}
 	}
 	management := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{clusterGVR: "ClusterList", enrollmentGVR: "NetworkEnrollmentList"},
 		cluster("cluster-a", "member-a"), cluster("cluster-b", "member-b"), record)
+	excluded := record.DeepCopy()
+	excluded.SetNamespace("member-b")
+	if err := unstructured.SetNestedField(excluded.Object, "cluster-b", "spec", "clusterID"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := management.Resource(enrollmentGVR).Namespace("member-b").Create(t.Context(), excluded, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := ScopeRecord(false, map[string]string{"cluster-a": "cluster-a-uid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopeStore := kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(ScopeNamespace)
 	device := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name: "robot", UID: "original", Labels: map[string]string{"rlark.io/robot-model": "s1u", stationRestartReady: "original"},
 	}})
 	journal := kubefake.NewSimpleClientset().CoreV1().ConfigMaps("station-command-fixture")
 	mux := http.NewServeMux()
+	targets := KubernetesTargets{Management: management, Members: membersFixture{"cluster-a": device, "cluster-b": device}, Scope: scopeStore}
+	ReadRoutes{Targets: targets}.Register(mux)
 	CommandRoutes{
-		Targets: KubernetesTargets{Management: management, Members: membersFixture{"cluster-a": device}},
+		Targets: targets,
 		Journal: KubernetesJournal{Commands: journal},
 		Restarts: RestartQueue{Commands: KubernetesJournal{Commands: journal},
 			Reservations: kubefake.NewSimpleClientset().CoreV1().ConfigMaps("restart"), Members: membersFixture{"cluster-a": device}},
@@ -76,6 +92,29 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 		return recorder
 	}
 
+	const clusters = "/api/v1/clusters"
+	list := call("GET", clusters, "", sign("GET", clusters, time.Now()))
+	var inventory struct{ Data []member }
+	if err := json.Unmarshal(list.Body.Bytes(), &inventory); err != nil || list.Code != 200 ||
+		len(inventory.Data) != 1 || inventory.Data[0].ID != "cluster-a" {
+		t.Fatalf("scoped listing: HTTP %d %s", list.Code, list.Body)
+	}
+	const outsideNode = nodesPath + "/robot?cluster_id=cluster-b&namespace=member-b&node_uid=original"
+	if got := call("GET", outsideNode, "", sign("GET", outsideNode, time.Now())).Code; got != http.StatusConflict {
+		t.Fatalf("outside member node: HTTP %d", got)
+	}
+	// A queued command created before a narrower scope was installed still
+	// goes through the same boundary before the dispatcher opens a writer.
+	dispatcher := Dispatcher{Targets: targets, Writers: membersFixture{"cluster-b": device},
+		Results: KubernetesExecutionJournal{Results: kubefake.NewSimpleClientset().CoreV1().ConfigMaps("results")}}
+	outside := Command{Actor: "iam-user-1", Kind: "power", Value: "off", Request: Request{
+		ID: "old-request", Target: Target{ClusterID: "cluster-b", Name: "robot", NodeUID: "original"},
+	}}
+	before := len(device.Actions())
+	if err := dispatcher.deliver(t.Context(), outside, time.Now()); !errors.Is(err, ErrTarget) || len(device.Actions()) != before {
+		t.Fatalf("dispatcher reached an out-of-scope member: %v", err)
+	}
+
 	const restart = "/api/v1/rlinf.io/v1alpha1/nodes/robot/machine-restart?namespace=member-a"
 	const input = `{"cluster_id":"cluster-a","node_uid":"original","request_id":"req-1"}`
 	token := sign("POST", restart, time.Now())
@@ -96,7 +135,8 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 			}
 		})
 	}
-	if got := call("POST", restart, strings.ReplaceAll(input, "cluster-a", "cluster-b"), token).Code; got != 409 {
+	outsideRestart := strings.ReplaceAll(restart, "member-a", "member-b")
+	if got := call("POST", outsideRestart, strings.ReplaceAll(input, "cluster-a", "cluster-b"), sign("POST", outsideRestart, time.Now())).Code; got != 409 {
 		t.Fatalf("wrong cluster: HTTP %d", got)
 	}
 
@@ -146,5 +186,11 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 	}
 	if got := call("POST", restart, strings.ReplaceAll(input, "req-1", "req-2"), token).Code; got != 409 {
 		t.Fatalf("same-name replacement: HTTP %d", got)
+	}
+	if err := scopeStore.Delete(t.Context(), ScopeName, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := call("GET", clusters, "", sign("GET", clusters, time.Now())).Code; got != http.StatusServiceUnavailable {
+		t.Fatalf("missing scope: HTTP %d", got)
 	}
 }
