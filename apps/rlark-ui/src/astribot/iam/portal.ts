@@ -185,7 +185,19 @@ export function createIamPortal(host: PortalHost) {
     if (leaving) return { status: "unauthenticated" };
     const state = await checkSession();
     if (leaving) return state;
-    if (state.status === "unauthenticated") void leave(addressPath(host.location));
+    if (state.status === "unauthenticated") {
+      void leave(addressPath(host.location));
+    } else if (
+      state.status === "authenticated" &&
+      state.role === "admin" &&
+      (host.location.pathname === "/" ||
+        host.location.pathname === "/overview" ||
+        host.location.pathname === "/overview/")
+    ) {
+      beginDeparture(leaveMessage("console"));
+      host.location.replace("/admin");
+      return { status: "loading" };
+    }
     return state;
   }
 

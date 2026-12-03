@@ -15,7 +15,7 @@ Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) as
 - A console built another way (the stock `apps/rlark-ui` image) does not set the variable and keeps the native sign-in.
 - A business call reaches the gateway with the role's service-account token, which nginx injects; the token the browser holds authorizes nothing by itself.
 - `/api/iam/*` goes to IAM directly. The release Nginx returns HTTP 403 JSON for `POST /api/v1/auth/login`, and the Gateway independently rejects it when `--disable-native-login` is set.
-- The account menu displays the username returned by IAM on both the console and the admin pages. An HTTPS ingress that redirects `/admin` to the overview still displays the signed-in account there.
+- The account menu displays the username returned by IAM on both the workspace and the admin pages. After confirming the current IAM session, the portal sends administrators who open `/` or `/overview` to `/admin`, where the sidebar includes Identity & Access and Site Nodes. Direct links to other pages keep their existing routing.
 
 ## Authorization policy
 
