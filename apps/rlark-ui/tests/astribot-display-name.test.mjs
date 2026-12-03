@@ -27,10 +27,9 @@ test("a node shows its display name, else its Kubernetes name", () => {
   assert.equal(nodeLabel({ metadata: { name: "s1u-02-x86" } }), "s1u-02-x86");
 });
 
-test("NodeName adds the Kubernetes name only when it differs from the label", () => {
+test("NodeName shows the display name alone, the Kubernetes name on hover", () => {
   const renamed = renderToStaticMarkup(React.createElement(NodeName, { node: node("instance-gt4l6j5v-1", "百度GPU-1") }));
-  assert.match(renamed, /百度GPU-1/);
-  assert.match(renamed, /<span class="real-name"> · instance-gt4l6j5v-1<\/span>/);
+  assert.equal(renamed, '<span class="node-name" title="instance-gt4l6j5v-1">百度GPU-1</span>');
   const plain = renderToStaticMarkup(React.createElement(NodeName, { node: node("s1u-02-x86") }));
   assert.equal(plain, '<span class="node-name">s1u-02-x86</span>');
   const same = renderToStaticMarkup(React.createElement(NodeName, { node: node("s1u-02-x86", "s1u-02-x86") }));

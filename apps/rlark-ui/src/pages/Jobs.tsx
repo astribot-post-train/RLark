@@ -5428,7 +5428,7 @@ function WorkerNodeLink({
   if (!onSelectNode || !node || node === "—" || node.includes(",")) {
     return (
       <span className="worker-chip" title={node || "—"}>
-        <span className="worker-link-label">{label ? <RealName label={label} name={node} /> : "—"}</span>
+        <span className="worker-link-label">{label || "—"}</span>
       </span>
     );
   }
@@ -5439,7 +5439,7 @@ function WorkerNodeLink({
       onClick={() => onSelectNode(node)}
       title={node}
     >
-      <span className="worker-link-label"><RealName label={label} name={node} /></span>
+      <span className="worker-link-label">{label}</span>
     </button>
   );
 }
