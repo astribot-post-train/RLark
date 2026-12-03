@@ -233,7 +233,7 @@ export const stationsApi = {
   setRobotHolder(node: string, namespace: string, holder: RobotHolder) {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-holder`, { namespace }), { method: "PUT", body: { holder } });
   },
-  // Toggle a robot's locate call: a red lamp with a voice every 10 s, or the lamp alone while call-mute is set.
+  // Toggle a robot's locate call: a red lamp, with a voice every 10 s unless its calls are muted.
   setRobotCall(node: string, namespace: string, active: boolean) {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call`, { namespace }), { method: "PUT", body: { active } });
   },

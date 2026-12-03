@@ -523,7 +523,7 @@ const powerRequestText = (request: RobotPowerRequest, zh: boolean): { text: stri
   return { text: zh ? "失败" : "Failed", title: request.error || (zh ? "命令失败" : "The command failed") };
 };
 
-export type StationCardVariant = "robot" | "node" | "control";
+export type StationCardVariant = "robot" | "control";
 
 // The recovery entry of a station the plane does not see as Bound: the page's normal load re-reads the node and the
 // site network, and says where a browser-side check stops.
@@ -665,7 +665,9 @@ export const StationCard = memo(function StationCard({
   const [callOverride, setCallOverride] = useState<string>();
   const [callPending, setCallPending] = useState(false);
   const nodeCall = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/robot-call"] ?? "";
-  useEffect(() => { setCallOverride(undefined); }, [nodeCall]);
+  // Ending a repair call writes "true" and then removes it, so the annotation may look unchanged; the repair phase
+  // moving on also ends the override, or a later repair call would never show.
+  useEffect(() => { setCallOverride(undefined); }, [nodeCall, repair?.phase]);
   const call = callOverride ?? nodeCall;
   // The robot also calls by itself once its repair pipeline gave up; ending the call at RLark (on, then off, which the
   // power service reads as acknowledged) quiets it.
@@ -729,132 +731,105 @@ export const StationCard = memo(function StationCard({
     </article>;
   }
 
-  if (robot) {
-    // The camera-wall tile: identity and controls live on the picture itself. An alert state (a power fault or
-    // e-stop, a failed self-check, or maintenance) rings the tile so a problem reads from across the room.
-    const tileAlert = powerNow === "fault" || powerNow === "estop" || selfCheck === "failed" || Boolean(maintenance);
-    const overlayTop = (cameraMetrics: RefObject<HTMLSpanElement | null>) => <>
-      <div className="station-tile-overlay is-top">
-        <div className="station-tile-top">
-          <input type="checkbox" className="station-card-check" aria-label={zh ? `选中 ${station.metadata.name}` : `Select ${station.metadata.name}`} checked={chosen} onChange={(event) => onChoose(event.target.checked)} />
-          <div className="station-tile-name">
-            <div className="station-tile-title">
-              <h3 id={nameID}><NodeName node={node} /></h3>
-              <small ref={cameraMetrics} className="station-tile-camera-metrics" title={zh ? "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。" : "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser."} />
-            </div>
-            <small>{machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code></small>
-            <RobotHolderSwitch node={{ ...node, metadata: { ...node.metadata, namespace: station.metadata.namespace, labels } } as CRDNode} machine={holderMachine} zh={zh} />
+  // The camera-wall tile: identity and controls live on the picture itself. An alert state (a power fault or
+  // e-stop, a failed self-check, or maintenance) rings the tile so a problem reads from across the room.
+  const tileAlert = powerNow === "fault" || powerNow === "estop" || selfCheck === "failed" || Boolean(maintenance);
+  const overlayTop = (cameraMetrics: RefObject<HTMLSpanElement | null>) => <>
+    <div className="station-tile-overlay is-top">
+      <div className="station-tile-top">
+        <input type="checkbox" className="station-card-check" aria-label={zh ? `选中 ${station.metadata.name}` : `Select ${station.metadata.name}`} checked={chosen} onChange={(event) => onChoose(event.target.checked)} />
+        <div className="station-tile-name">
+          <div className="station-tile-title">
+            <h3 id={nameID}><NodeName node={node} /></h3>
+            <small ref={cameraMetrics} className="station-tile-camera-metrics" title={zh ? "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。" : "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser."} />
           </div>
-          <small ref={measuredFps} className="station-tile-measured-fps" />
-          <span className={`station-tile-phase status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
-          <button id={expanderID} type="button" className="station-tile-expand" aria-expanded={expanded} aria-haspopup="dialog" aria-controls={detailsID} aria-label={expanded ? (zh ? "收起详情" : "Collapse details") : (zh ? "展开详情" : "Expand details")} title={expanded ? (zh ? "收起详情" : "Collapse details") : (zh ? "展开详情" : "Expand details")} onClick={onToggle}>
-            <span className="station-tile-expand-label">{expanded ? (zh ? "收起" : "Hide") : (zh ? "详情" : "Details")}</span>
-            <ChevronDown size={13} className={expanded ? "is-open" : ""} aria-hidden="true" />
-          </button>
+          <small>{machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code></small>
+          <RobotHolderSwitch node={{ ...node, metadata: { ...node.metadata, namespace: station.metadata.namespace, labels } } as CRDNode} machine={holderMachine} zh={zh} />
         </div>
-        <div className="station-tile-tags">
-          {admission ? <span className={`station-tile-tag is-${admissionStateClass(admission.state)}`} title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : null}
-          {selfCheck && <span className={`station-tile-tag is-${selfCheck === "failed" ? "alert" : selfCheck === "pending" ? "warning" : "good"}`}>{robotSelfCheckLabel(selfCheck, zh)}</span>}
-          {maintenance && <span className="station-tile-tag is-warning" title={robotMaintenanceLabel(maintenance, zh)}>{zh ? "维护中" : "Maintenance"}</span>}
-          {repairTag && <span className={`station-tile-tag is-${repairTag.tone}`} title={repairTag.title}>{repairTag.text}</span>}
-          {siteNode?.identity_verified === "False" && <span className="station-tile-tag is-alert" title={siteNode?.identity_reason}>{zh ? "身份不匹配" : "identity mismatch"}</span>}
-          <NetworkBadge state={stationNetworkState(station)} zh={zh} />
-        </div>
+        <small ref={measuredFps} className="station-tile-measured-fps" />
+        <span className={`station-tile-phase status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
+        <button id={expanderID} type="button" className="station-tile-expand" aria-expanded={expanded} aria-haspopup="dialog" aria-controls={detailsID} aria-label={expanded ? (zh ? "收起详情" : "Collapse details") : (zh ? "展开详情" : "Expand details")} title={expanded ? (zh ? "收起详情" : "Collapse details") : (zh ? "展开详情" : "Expand details")} onClick={onToggle}>
+          <span className="station-tile-expand-label">{expanded ? (zh ? "收起" : "Hide") : (zh ? "详情" : "Details")}</span>
+          <ChevronDown size={13} className={expanded ? "is-open" : ""} aria-hidden="true" />
+        </button>
       </div>
-    </>;
-    // The state and hardware controls sit in a dock under the picture rather than on it, so nothing covers the
-    // camera: a quiet status line (desired, then the robot's own actual state, then the request or restart chip)
-    // above the functional control groups.
-    const powerTone = powerNow === "fault" || powerNow === "estop" ? "alert"
-      : powerNow === "ready" ? "ready"
-        : powerNow === "powered" ? "powered"
-          : powerNow === "off" ? "off"
-            : powerNow === "unknown" ? "unknown" : "none";
-    const poseRobot = { key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels: placeholder ? {} : labels, powerNote };
-    const dock = <footer className="station-tile-dock">
-      <div className="station-tile-dock-status" role="group" aria-label={zh ? "运行状态" : "Run state"}>
-        <span className="station-tile-pill is-desired">
-          <small>{zh ? "期望" : "Desired"}</small>
-          <strong>{cardPowerDesired(powerDesired, zh)}</strong>
-        </span>
-        <span className={`station-tile-pill is-actual is-${powerTone}`}>
-          <small>{zh ? "实际" : "Actual"}</small>
-          {powerNow
-            ? <strong className={powerNow === "off" || powerNow === "unknown" ? "is-muted" : ""}>{cardPowerActual(powerNow, zh)}</strong>
-            : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
-        </span>
-        {!held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
-        {rejoinView && <small className={`station-tile-rejoin-status is-${rejoinView.phase}`} role={rejoinView.alert ? "alert" : "status"} title={rejoinView.title}>{rejoinView.text}</small>}
-        {restartView && <small className={`station-tile-restart is-${restartPhase}`} role={restartAlert ? "alert" : "status"} title={restartView.title}>{restartView.text}</small>}
-        {requestView && <small className={`station-tile-request is-${power.request?.phase}`} role={power.request?.phase === "failed" ? "alert" : "status"} title={requestView.title}>{requestView.text}</small>}
+      <div className="station-tile-tags">
+        {admission ? <span className={`station-tile-tag is-${admissionStateClass(admission.state)}`} title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : null}
+        {selfCheck && <span className={`station-tile-tag is-${selfCheck === "failed" ? "alert" : selfCheck === "pending" ? "warning" : "good"}`}>{robotSelfCheckLabel(selfCheck, zh)}</span>}
+        {maintenance && <span className="station-tile-tag is-warning" title={robotMaintenanceLabel(maintenance, zh)}>{zh ? "维护中" : "Maintenance"}</span>}
+        {repairTag && <span className={`station-tile-tag is-${repairTag.tone}`} title={repairTag.title}>{repairTag.text}</span>}
+        {siteNode?.identity_verified === "False" && <span className="station-tile-tag is-alert" title={siteNode?.identity_reason}>{zh ? "身份不匹配" : "identity mismatch"}</span>}
+        <NetworkBadge state={stationNetworkState(station)} zh={zh} />
       </div>
-      <div className="station-tile-actions">
-        {actionGroups.map((group) => <div key={group.key} className={`station-tile-action-group is-${group.key}`} role="group" aria-label={group.label}>
-          {group.actions.map(({ action, label }) => {
-            const blocked = placeholder ?? robotPowerActionBlocked(action, powerNow, zh);
-            return <button key={action} type="button" className="station-tile-action" disabled={restart?.pending || restartActive || Boolean(blocked)}
-              title={blocked || robotPowerActionWait(action, zh)} onClick={() => power.press(action, label)}>{label}</button>;
-          })}
-        </div>)}
-        <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
-          <button type="button" className={`station-tile-action${poseDesired === "home" ? " is-active" : ""}`} aria-pressed={poseDesired === "home"} disabled={poseDesiredPending || held || !online}
-            title={poseDesired === "home" ? (zh ? "当前期望保持回位姿态，点击取消（允许任意姿势）" : "Desired pose: HOME; click to allow any pose") : (zh ? "点击设为期望回位：RLark 检测到未回位时自动回位" : "Set desired pose to HOME: RLark automatically homes when idle and away")}
-            onClick={() => void toggleDesiredPose()}>
-            {poseDesired === "home" ? (poseState === "home" ? (zh ? "已回位" : "Home") : poseState === "moving" ? (zh ? "回位中" : "Homing") : (zh ? "期望回位" : "Want home")) : (zh ? "期望回位" : "Want home")}
-          </button>
-          <RobotPoseButton robots={[poseRobot]} zh={zh} />
-          <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />
-          <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
-            title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
-            onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
-        </div>
-        {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
-          <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}
-            title={restartBlocked || (zh ? "写入一次性 Node 标签 rlark.io/restart-request：robot tuner 按节点配置、占用与急停条件执行一次，结果写进 rlark.io/restart-request-state" : "Writes the one-shot Node label rlark.io/restart-request: the robot tuner runs it once under its node-profile, occupancy and emergency-stop guards and records the outcome in rlark.io/restart-request-state")}
-            onClick={restart.start}>{restart.pending ? (zh ? "提交中…" : "Requesting…") : (zh ? "整机重启" : "Restart")}</button>
-        </div>}
-        {stateNote && <small className="station-tile-action-note">{stateNote}</small>}
-      </div>
-    </footer>;
-    return <article className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
-      <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} overlayTop={overlayTop} placeholder={placeholder} />
-      {dock}
-      <dl className="station-tile-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
-      {(recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">
-        <small className="station-tile-recovery-note" role={rejoinView?.alert ? "alert" : undefined} aria-live="polite" title={rejoinView?.title}>{rejoinView?.text || rejoin.notice || recoveryHint}</small>
-        {recoveryHint && <div className="station-tile-recovery-actions">
-          <button type="button" className="station-tile-recheck" disabled={recheck.pending} onClick={recheck.run}>{recheck.pending ? (zh ? "检测中…" : "Checking…") : (zh ? "重新检测" : "Re-check")}</button>
-          <button type="button" className="station-tile-recheck station-tile-rejoin" disabled={recheck.pending || rejoin.pending}
-            title={rejoin.reason} onClick={rejoin.press}>{rejoin.pending ? (zh ? "接入中…" : "Rejoining…") : (zh ? "重新接入" : "Rejoin")}</button>
-          {(rejoin.notice || rejoin.task?.alert) && <button type="button" className="station-tile-recheck station-tile-rejoin-manual" onClick={rejoin.manual}>{zh ? "手动重新接入" : "Manual rejoin"}</button>}
-        </div>}
-      </div>}
-    </article>;
-  }
-
-  // Plain inventory nodes keep the compact card; the Stations page renders them as rows, so this branch is a
-  // fallback for embedders that still pass variant "node".
-  return <article className={`station-card is-node${expanded ? " is-expanded" : ""}${retired ? " is-retired" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
-    <header className="station-card-head">
-      <div className="station-card-name">
-        <h3 id={nameID}><NodeName node={node} /></h3>
-        <small>{machineModel(labels) || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code></small>
-      </div>
-      <span className={`status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
-    </header>
-
-    <div className="station-card-meta">
-      {(siteNode?.declared_type || siteNode?.observed_type) && <span className="station-card-kind" title={siteNode?.identity_reason}>{siteNode?.declared_type || siteNode?.observed_type}{(siteNode?.declared_model || siteNode?.observed_model) ? ` · ${siteNode.declared_model || siteNode.observed_model}` : ""}{siteNode?.identity_verified === "False" ? (zh ? " · 身份不匹配" : " · identity mismatch") : ""}</span>}
-      <NetworkBadge state={stationNetworkState(station)} zh={zh} />
-      {admission ? <span className={`status ${admissionStateClass(admission.state)}`} title={admission.reason}><i />{admissionStateLabel(admission.state, zh)}</span> : null}
     </div>
-
-    <dl className="station-card-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
-
-    <footer className="station-card-foot">
-      <div className="station-card-quick"></div>
-      {expander}
-    </footer>
+  </>;
+  // The state and hardware controls sit in a dock under the picture rather than on it, so nothing covers the
+  // camera: a quiet status line (desired, then the robot's own actual state, then the request or restart chip)
+  // above the functional control groups.
+  const powerTone = powerNow === "fault" || powerNow === "estop" ? "alert"
+    : powerNow === "ready" ? "ready"
+      : powerNow === "powered" ? "powered"
+        : powerNow === "off" ? "off"
+          : powerNow === "unknown" ? "unknown" : "none";
+  const poseRobot = { key: `${station.metadata.namespace}/${station.metadata.name}`, node: station.metadata.name, namespace: station.metadata.namespace, labels: placeholder ? {} : labels, powerNote };
+  const dock = <footer className="station-tile-dock">
+    <div className="station-tile-dock-status" role="group" aria-label={zh ? "运行状态" : "Run state"}>
+      <span className="station-tile-pill is-desired">
+        <small>{zh ? "期望" : "Desired"}</small>
+        <strong>{cardPowerDesired(powerDesired, zh)}</strong>
+      </span>
+      <span className={`station-tile-pill is-actual is-${powerTone}`}>
+        <small>{zh ? "实际" : "Actual"}</small>
+        {powerNow
+          ? <strong className={powerNow === "off" || powerNow === "unknown" ? "is-muted" : ""}>{cardPowerActual(powerNow, zh)}</strong>
+          : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
+      </span>
+      {!held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
+      {rejoinView && <small className={`station-tile-rejoin-status is-${rejoinView.phase}`} role={rejoinView.alert ? "alert" : "status"} title={rejoinView.title}>{rejoinView.text}</small>}
+      {restartView && <small className={`station-tile-restart is-${restartPhase}`} role={restartAlert ? "alert" : "status"} title={restartView.title}>{restartView.text}</small>}
+      {requestView && <small className={`station-tile-request is-${power.request?.phase}`} role={power.request?.phase === "failed" ? "alert" : "status"} title={requestView.title}>{requestView.text}</small>}
+    </div>
+    <div className="station-tile-actions">
+      {actionGroups.map((group) => <div key={group.key} className={`station-tile-action-group is-${group.key}`} role="group" aria-label={group.label}>
+        {group.actions.map(({ action, label }) => {
+          const blocked = placeholder ?? robotPowerActionBlocked(action, powerNow, zh);
+          return <button key={action} type="button" className="station-tile-action" disabled={restart?.pending || restartActive || Boolean(blocked)}
+            title={blocked || robotPowerActionWait(action, zh)} onClick={() => power.press(action, label)}>{label}</button>;
+        })}
+      </div>)}
+      <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
+        <button type="button" className={`station-tile-action${poseDesired === "home" ? " is-active" : ""}`} aria-pressed={poseDesired === "home"} disabled={poseDesiredPending || held || !online}
+          title={poseDesired === "home" ? (zh ? "当前期望保持回位姿态，点击取消（允许任意姿势）" : "Desired pose: HOME; click to allow any pose") : (zh ? "点击设为期望回位：RLark 检测到未回位时自动回位" : "Set desired pose to HOME: RLark automatically homes when idle and away")}
+          onClick={() => void toggleDesiredPose()}>
+          {poseDesired === "home" ? (poseState === "home" ? (zh ? "已回位" : "Home") : poseState === "moving" ? (zh ? "回位中" : "Homing") : (zh ? "期望回位" : "Want home")) : (zh ? "期望回位" : "Want home")}
+        </button>
+        <RobotPoseButton robots={[poseRobot]} zh={zh} />
+        <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />
+        <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
+          title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
+          onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
+      </div>
+      {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
+        <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}
+          title={restartBlocked || (zh ? "写入一次性 Node 标签 rlark.io/restart-request：robot tuner 按节点配置、占用与急停条件执行一次，结果写进 rlark.io/restart-request-state" : "Writes the one-shot Node label rlark.io/restart-request: the robot tuner runs it once under its node-profile, occupancy and emergency-stop guards and records the outcome in rlark.io/restart-request-state")}
+          onClick={restart.start}>{restart.pending ? (zh ? "提交中…" : "Requesting…") : (zh ? "整机重启" : "Restart")}</button>
+      </div>}
+      {stateNote && <small className="station-tile-action-note">{stateNote}</small>}
+    </div>
+  </footer>;
+  return <article className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
+    <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} overlayTop={overlayTop} placeholder={placeholder} />
+    {dock}
+    <dl className="station-tile-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
+    {(recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">
+      <small className="station-tile-recovery-note" role={rejoinView?.alert ? "alert" : undefined} aria-live="polite" title={rejoinView?.title}>{rejoinView?.text || rejoin.notice || recoveryHint}</small>
+      {recoveryHint && <div className="station-tile-recovery-actions">
+        <button type="button" className="station-tile-recheck" disabled={recheck.pending} onClick={recheck.run}>{recheck.pending ? (zh ? "检测中…" : "Checking…") : (zh ? "重新检测" : "Re-check")}</button>
+        <button type="button" className="station-tile-recheck station-tile-rejoin" disabled={recheck.pending || rejoin.pending}
+          title={rejoin.reason} onClick={rejoin.press}>{rejoin.pending ? (zh ? "接入中…" : "Rejoining…") : (zh ? "重新接入" : "Rejoin")}</button>
+        {(rejoin.notice || rejoin.task?.alert) && <button type="button" className="station-tile-recheck station-tile-rejoin-manual" onClick={rejoin.manual}>{zh ? "手动重新接入" : "Manual rejoin"}</button>}
+      </div>}
+    </div>}
   </article>;
 }, (previous, next) => {
   const { power: beforePower, restart: beforeRestart, recheck: beforeRecheck, ...beforeCard } = previous;

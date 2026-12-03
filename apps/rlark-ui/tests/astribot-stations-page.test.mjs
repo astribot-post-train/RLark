@@ -529,18 +529,18 @@ test("only virtual rows mount and live connections use shared view budgets and d
   assert.match(card, /cameraMediaScheduler\.promote\(leaseID, "pinned"\)/);
   assert.match(card, /useCameraClock\(node, namespace, streaming\)/);
   assert.match(wall, /WALL_PAGE_SIZE = WALL_COLUMNS \* WALL_ROWS/);
-  assert.match(wall, /setMaxLiveStreams\(size\)/);
+  assert.match(wall, /setMaxLiveStreams\(WALL_PAGE_SIZE\)/);
   assert.match(page, /if \(view !== "wall"\) cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
   assert.match(dialog, /cameraMediaScheduler\.acquire\(.*"dialog", setLiveGranted\)/);
 });
 
 test("the camera wall centers a real 16:9 frame instead of letterboxing a full-width cell", async () => {
   const wall = await readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8");
-  assert.match(wall, /export function wallFrameSize/);
+  assert.match(wall, /function wallFrameSize/);
   assert.match(wall, /const widthFit = \(contentWidth - padX - \(columns - 1\) \* gap\) \/ columns/);
-  assert.match(wall, /const heightFit\s*=\s*\(contentHeight - headerH - \(rows - 1\) \* gap\) \/ rows - statusH/);
+  assert.match(wall, /const heightFit\s*=\s*\(contentHeight - \(rows - 1\) \* gap\) \/ rows - statusH/);
   assert.match(wall, /Math\.min\(widthFit,\s*(?:Math\.max\(1, heightFit\)\s*\*\s*16|\(Math\.max\(1, heightFit\)\s*\*\s*16\))\s*\/\s*9\s*,?\)/);
-  assert.match(wall, /columns \* Math\.max\(1, videoW\) \+ \(columns - 1\) \* gap/);
+  assert.match(wall, /gridW: WALL_COLUMNS \* videoW \+ \(WALL_COLUMNS - 1\) \* gap/);
   assert.match(cardsStyles, /\.stations-page \.stations-wall-tile \.station-tile-main \{[\s\S]*?aspect-ratio: 16 \/ 9;/);
   assert.match(cardsStyles, /\.stations-wall-grid \{[\s\S]*?margin-inline: auto;/);
   assert.match(cardsStyles, /\.stations-page \.stations-wall-tile \.station-camera-frame img \{[\s\S]*?object-fit: contain;/);

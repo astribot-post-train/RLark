@@ -1,6 +1,6 @@
 import "../components/nodeNetwork.css";
 import { RobotHolderBar, RobotHolderSwitch } from "../components/RobotHolderSwitch";
-import { useHolderMachines } from "../components/useRobotMachines";
+import { useRobotMachines } from "../components/useRobotMachines";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Boxes, Check, ChevronDown, KeyRound, ListFilter, Server } from "lucide-react";
@@ -13,7 +13,7 @@ import { useAutoRefresh, usePersistentState } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { confirmInPage, useConfirmHost } from "../components/ConfirmDialog";
-import { RobotControls, RobotStopButton } from "../components/RobotControls";
+import { homeCaution, RobotControls, RobotStopButton } from "../components/RobotControls";
 import { NodeName } from "../components/NodeName";
 import { useNodeRestart } from "../components/useNodeRestart";
 import { useNodeEvents } from "../components/useNodeEvents";
@@ -70,6 +70,10 @@ function indexNodes(nodes: CRDNode[]) {
 
 function keyOf(item: StationItem) {
   return `${item.metadata.namespace}/${item.metadata.name}`;
+}
+
+function selectionKey(item: StationItem) {
+  return `${keyOf(item)}/${item.spec.nodeUID}`;
 }
 
 // How often a non-terminal rejoin is read, and how many misses mean the NodeOperation never appeared.
@@ -295,7 +299,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const admissionsByKey = useMemo(() => new Map(admissions.map((entry) => [`${entry.cluster_id}/${entry.node_name}`, entry])), [admissions]);
   const admissionOf = (item: StationItem) => admissionsByKey.get(`${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`);
   // Prefer the management Node for live power labels. The site view supplies identity and camera metadata.
-  const holderMachines = useHolderMachines(items.length > 0);
+  const holderMachines = useRobotMachines(items.length > 0).machines;
   const robotPlaces = useRef(new Map<string, StationItem>());
   // The records, and the place of a robot whose record is away while it changes hands (its Machine stays).
   const places = useMemo(() => {
@@ -378,9 +382,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     [clusters, robotClusterIDs],
   );
   const groups = new Map<string, FleetGroup>();
-  const groupedItems = sort === "name"
-    ? [...visible].sort((a, b) => Number(robotClusterIDs.has(groupOf(b))) - Number(robotClusterIDs.has(groupOf(a))) || groupOf(a).localeCompare(groupOf(b)))
-    : [...visible].sort((a, b) => Number(robotClusterIDs.has(groupOf(b))) - Number(robotClusterIDs.has(groupOf(a))));
+  const groupedItems = [...visible].sort((a, b) => Number(robotClusterIDs.has(groupOf(b))) - Number(robotClusterIDs.has(groupOf(a)))
+    || (sort === "name" ? groupOf(a).localeCompare(groupOf(b)) : 0));
   for (const item of groupedItems) {
     const id = groupOf(item);
     const group = groups.get(id) ?? { id, name: item.clusterName ?? item.metadata.namespace, items: [], online: 0, alerts: 0 };
@@ -400,13 +403,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   }, [view, liveLimit]);
   useEffect(() => { setCardPage(1); setWallPage(1); }, [phase, search, model, zone, powerFilter, occupancy, alertOnly, sort, clusterID, summaryFilter]);
 
-  const selectionKey = (item: StationItem) => `${keyOf(item)}/${item.spec.nodeUID}`;
   const choose = useCallback((item: StationItem, checked: boolean) => {
     setChosen((current) => {
       const next = new Set(current);
-      const key = `${keyOf(item)}/${item.spec.nodeUID}`;
-      if (checked) next.add(key);
-      else next.delete(key);
+      if (checked) next.add(selectionKey(item));
+      else next.delete(selectionKey(item));
       return next;
     });
   }, []);
@@ -426,53 +427,53 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const retired = new Set(items.filter((item) => stationPhase(item) === "Retired").map(keyOf));
   const heldRobots = [...new Map([...Object.values(nodesByKey).map(controlledRobot), ...fleet.filter((item) => nodesByKey[keyOf(item)]).map(robotOf)]
     .map((robot) => [robot.key, robot])).values()].filter((robot) => isRobotNode(robot.labels) && !retired.has(robot.key));
-  const selectedKeys = new Set(chosenItems.map(keyOf));
-  const chosenEntries = entries.filter((entry) => selectedKeys.has(entry.key));
+  const chosenEntries = chosenItems.map(robotOf);
   // Declarative desired call mute (rlark.io/robot-call-mute): applies to every held robot without selection.
   // Lit = every held robot muted (red lamp only, no voice for both manual and repair calls). A press sets all of them to
   // the one state it shows next, so a partly muted fleet is muted, never unmuted, by it.
   const [muteOverride, setMuteOverride] = useState<boolean>();
   const [poseDesiredPending, setPoseDesiredPending] = useState(false);
   const [poseDesiredOverride, setPoseDesiredOverride] = useState<boolean>();
-  const isNodeMuted = (key: string) => nodesByKey[key]?.metadata?.labels?.["rlark.io/robot-call-mute"] === "true";
-  const serverMuted = heldRobots.length > 0 && heldRobots.every((robot) => isNodeMuted(robot.key));
+  const serverMuted = heldRobots.length > 0 && heldRobots.every((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-call-mute"] === "true");
   useEffect(() => {
     if (muteOverride !== undefined && serverMuted === muteOverride) setMuteOverride(undefined);
   }, [muteOverride, serverMuted]);
   const callsMuted = muteOverride ?? serverMuted;
   const muteCalls = async () => {
-    if (!heldRobots.length) return;
     const nextMuted = !callsMuted;
     setMuting(true);
     setMuteOverride(nextMuted);
-    try {
-      await Promise.allSettled(heldRobots.map((robot) => stationsApi.setRobotCallMute(robot.node, robot.namespace, nextMuted)));
-      void load();
-    } catch {
+    const results = await Promise.allSettled(heldRobots.map((robot) => stationsApi.setRobotCallMute(robot.node, robot.namespace, nextMuted)));
+    const failed = results.flatMap((result, index) => result.status === "rejected" ? [`${heldRobots[index].node}: ${(result.reason as Error).message}`] : []);
+    setMuting(false);
+    // load() clears the page error first, so the refusals are shown after it starts.
+    void load();
+    if (failed.length) {
       setMuteOverride(undefined);
-    } finally {
-      setMuting(false);
+      setError(failed.join(zh ? "；" : "; "));
     }
   };
-  // Declarative desired pose (rlark.io/robot-pose=home): applies to chosen robots, or all held robots if none chosen.
-  const poseTargets = chosenEntries.length > 0 ? chosenEntries : heldRobots;
-  const serverPoseHome = poseTargets.length > 0 && poseTargets.every((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-pose"] === "home");
+  // Declarative desired pose (rlark.io/robot-pose=home) for the chosen robots: they keep homing by themselves whenever
+  // idle, so turning it on asks first, as a one-shot home of several robots does.
+  const serverPoseHome = chosenEntries.length > 0 && chosenEntries.every((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-pose"] === "home");
   useEffect(() => {
     if (poseDesiredOverride !== undefined && serverPoseHome === poseDesiredOverride) setPoseDesiredOverride(undefined);
   }, [poseDesiredOverride, serverPoseHome]);
   const poseDesiredHome = poseDesiredOverride ?? serverPoseHome;
   const toggleDesiredPose = async () => {
-    if (!poseTargets.length) return;
     const nextHome = !poseDesiredHome;
+    const label = zh ? `期望回位：${chosenEntries.length} 台` : `Want home: ${chosenEntries.length} robots`;
+    if (nextHome && !await confirmInPage(`${label}\n\n${chosenEntries.map((robot) => robot.node).join(zh ? "、" : ", ")}\n${zh ? "它们空闲时会自己回位，直到取消。" : "They home by themselves whenever idle until this is turned off."}${homeCaution(zh)}`, label, zh, true)) return;
     setPoseDesiredPending(true);
     setPoseDesiredOverride(nextHome);
-    try {
-      await Promise.allSettled(poseTargets.map((robot) => stationsApi.setRobotPose(robot.node, robot.namespace, nextHome ? "home" : "")));
-      void load();
-    } catch {
+    const results = await Promise.allSettled(chosenEntries.map((robot) => stationsApi.setRobotPose(robot.node, robot.namespace, nextHome ? "home" : "")));
+    const failed = results.flatMap((result, index) => result.status === "rejected" ? [`${chosenEntries[index].node}: ${(result.reason as Error).message}`] : []);
+    setPoseDesiredPending(false);
+    // load() clears the page error first, so the refusals are shown after it starts.
+    void load();
+    if (failed.length) {
       setPoseDesiredOverride(undefined);
-    } finally {
-      setPoseDesiredPending(false);
+      setError(failed.join(zh ? "；" : "; "));
     }
   };
   const recordAdmissions = clusterID ? admissions.filter((entry) => entry.cluster_id === clusterID) : admissions;
@@ -717,6 +718,22 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     { value: "Retired", label: zh ? "已移除" : "Retired" },
   ];
 
+  const powerToast = <div className={`stations-power-toast${toastHost ? " stations-power-toast-in-dialog" : ""}${power.failed ? " is-error" : ""}`} role={power.failed ? "alert" : "status"}>
+    <span className={`stations-power-toast-icon${power.pending ? " is-pending" : ""}`} aria-hidden="true">{power.pending ? <span className="stations-power-spinner" /> : power.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>
+    <div className="stations-power-toast-copy">
+      <strong>{power.pending ? (zh ? `正在下发：${power.activeLabel || "命令"}` : `Sending: ${power.activeLabel || "command"}`) : power.failed ? (zh ? "操作失败" : "Action failed") : (zh ? "操作已下发" : "Action sent")}</strong>
+      <p>{power.pending ? (zh ? "请稍候，命令正在发送…" : "Sending the command…") : power.message}</p>
+    </div>
+    {!power.pending && <button type="button" className="stations-power-toast-close" onClick={power.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
+  </div>;
+  const restartToast = <div className={`stations-power-toast${toastHost ? " stations-power-toast-in-dialog" : ""}${restart.failed ? " is-error" : ""}`} role={restart.failed ? "alert" : "status"}>
+    <span className={`stations-power-toast-icon${restart.pending ? " is-pending" : ""}`} aria-hidden="true">{restart.pending ? <span className="stations-power-spinner" /> : restart.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>
+    <div className="stations-power-toast-copy">
+      <strong>{restart.pending ? (zh ? `正在提交整机重启：${restart.activeLabel || "节点"}` : `Submitting the restart: ${restart.activeLabel || "Node"}`) : restart.failed ? (zh ? "整机重启未提交" : "Restart not submitted") : (zh ? "整机重启已提交" : "Restart submitted")}</strong>
+      <p>{restart.pending ? (zh ? "请稍候，正在确认节点身份并写入重启请求…" : "Confirming the Node's identity and writing the restart request…") : restart.message}</p>
+    </div>
+    {!restart.pending && <button type="button" className="stations-power-toast-close" onClick={restart.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
+  </div>;
   const stopAll = <div className="stations-stop-all"><RobotStopButton robots={heldRobots} zh={zh} all /></div>;
   const powerPress = (item: StationItem, action: RobotPowerAction, label: string) => {
     void power.set([{ key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace }], { desired: robotPowerAfter(action, robotPowerDesired(labelsOf(item))), action, label });
@@ -1145,17 +1162,17 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
             <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} />
-            <button type="button" className={poseDesiredHome ? "primary-button" : "secondary-button"} aria-pressed={poseDesiredHome} disabled={poseDesiredPending || !poseTargets.length}
+            <button type="button" className={poseDesiredHome ? "primary-button" : "secondary-button"} aria-pressed={poseDesiredHome} disabled={poseDesiredPending || !chosenEntries.length}
               title={zh ? "期望状态：点亮后 RLark 持续检测并在空闲时自动让机器人回到回位姿态；再点一次取消（任意姿势均可）" : "Desired pose: when lit, RLark continuously reconciles idle robots to HOME; press again to allow any pose"}
               onClick={() => void toggleDesiredPose()}>
               {poseDesiredHome ? (zh ? "期望回位中" : "Desired: Home") : (zh ? "期望回位" : "Want home")}
             </button>
-            <button type="button" className={callsMuted ? "primary-button" : "secondary-button"} aria-pressed={callsMuted} disabled={muting || !heldRobots.length}
-              title={zh ? "期望状态：点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复红灯+播报（无需选中）" : "Desired mute: when lit, all robot calls show red lamp without voice; press again to restore voice (no selection needed)"}
-              onClick={() => void muteCalls()}>
-              {callsMuted ? (zh ? "呼叫已静音" : "Calls muted") : (zh ? "呼叫静音" : "Mute calls")}
-            </button>
           </>}
+          <button type="button" className={callsMuted ? "primary-button" : "secondary-button"} aria-pressed={callsMuted} disabled={muting || !heldRobots.length}
+            title={zh ? "期望状态：点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复红灯+播报（无需选中）" : "Desired mute: when lit, all robot calls show red lamp without voice; press again to restore voice (no selection needed)"}
+            onClick={() => void muteCalls()}>
+            {callsMuted ? (zh ? "呼叫已静音" : "Calls muted") : (zh ? "呼叫静音" : "Mute calls")}
+          </button>
         </div>
         {view === "table" && groups.size > 0 && <div className="stations-table-clusters" role="group" aria-label={zh ? "折叠集群" : "Collapse clusters"}>
           {[...groups.values()].map(groupToggle)}
@@ -1211,40 +1228,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       </StationDetailDialog>}
       {heldRobots.length > 0 && (stopHost ? createPortal(stopAll, stopHost) : stopAll)}
       {!detailItem && !zoom && <BatchProgressPanel batch={power.batch} retryFailed={power.retryFailed} dismissBatch={() => { power.dismissBatch(); power.clear(); }} zh={zh} />}
-      {(power.pending || power.message) && (!power.batch || detailItem || zoom) && (toastHost
-        ? createPortal(<div className={`stations-power-toast stations-power-toast-in-dialog${power.failed ? " is-error" : ""}`} role={power.failed ? "alert" : "status"}>
-          <span className={`stations-power-toast-icon${power.pending ? " is-pending" : ""}`} aria-hidden="true">{power.pending ? <span className="stations-power-spinner" /> : power.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>
-          <div className="stations-power-toast-copy">
-            <strong>{power.pending ? (zh ? `正在下发：${power.activeLabel || "命令"}` : `Sending: ${power.activeLabel || "command"}`) : power.failed ? (zh ? "操作失败" : "Action failed") : (zh ? "操作已下发" : "Action sent")}</strong>
-            <p>{power.pending ? (zh ? "请稍候，命令正在发送…" : "Sending the command…") : power.message}</p>
-          </div>
-          {!power.pending && <button type="button" className="stations-power-toast-close" onClick={power.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
-        </div>, toastHost)
-        : <div className={`stations-power-toast${power.failed ? " is-error" : ""}`} role={power.failed ? "alert" : "status"}>
-          <span className={`stations-power-toast-icon${power.pending ? " is-pending" : ""}`} aria-hidden="true">{power.pending ? <span className="stations-power-spinner" /> : power.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>
-          <div className="stations-power-toast-copy">
-            <strong>{power.pending ? (zh ? `正在下发：${power.activeLabel || "命令"}` : `Sending: ${power.activeLabel || "command"}`) : power.failed ? (zh ? "操作失败" : "Action failed") : (zh ? "操作已下发" : "Action sent")}</strong>
-            <p>{power.pending ? (zh ? "请稍候，命令正在发送…" : "Sending the command…") : power.message}</p>
-          </div>
-          {!power.pending && <button type="button" className="stations-power-toast-close" onClick={power.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
-        </div>)}
-      {(restart.pending || restart.message) && (toastHost
-        ? createPortal(<div className={`stations-power-toast stations-power-toast-in-dialog${restart.failed ? " is-error" : ""}`} role={restart.failed ? "alert" : "status"}>
-          <span className={`stations-power-toast-icon${restart.pending ? " is-pending" : ""}`} aria-hidden="true">{restart.pending ? <span className="stations-power-spinner" /> : restart.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>
-          <div className="stations-power-toast-copy">
-            <strong>{restart.pending ? (zh ? `正在提交整机重启：${restart.activeLabel || "节点"}` : `Submitting the restart: ${restart.activeLabel || "Node"}`) : restart.failed ? (zh ? "整机重启未提交" : "Restart not submitted") : (zh ? "整机重启已提交" : "Restart submitted")}</strong>
-            <p>{restart.pending ? (zh ? "请稍候，正在确认节点身份并写入重启请求…" : "Confirming the Node's identity and writing the restart request…") : restart.message}</p>
-          </div>
-          {!restart.pending && <button type="button" className="stations-power-toast-close" onClick={restart.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
-        </div>, toastHost)
-        : <div className={`stations-power-toast${restart.failed ? " is-error" : ""}`} role={restart.failed ? "alert" : "status"}>
-          <span className={`stations-power-toast-icon${restart.pending ? " is-pending" : ""}`} aria-hidden="true">{restart.pending ? <span className="stations-power-spinner" /> : restart.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>
-          <div className="stations-power-toast-copy">
-            <strong>{restart.pending ? (zh ? `正在提交整机重启：${restart.activeLabel || "节点"}` : `Submitting the restart: ${restart.activeLabel || "Node"}`) : restart.failed ? (zh ? "整机重启未提交" : "Restart not submitted") : (zh ? "整机重启已提交" : "Restart submitted")}</strong>
-            <p>{restart.pending ? (zh ? "请稍候，正在确认节点身份并写入重启请求…" : "Confirming the Node's identity and writing the restart request…") : restart.message}</p>
-          </div>
-          {!restart.pending && <button type="button" className="stations-power-toast-close" onClick={restart.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
-        </div>)}
+      {(power.pending || power.message) && (!power.batch || detailItem || zoom) && (toastHost ? createPortal(powerToast, toastHost) : powerToast)}
+      {(restart.pending || restart.message) && (toastHost ? createPortal(restartToast, toastHost) : restartToast)}
     </div>
   );
 }

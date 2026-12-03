@@ -3,13 +3,8 @@ import { machinesApi } from "../api";
 import { machineLANAddresses } from "../lib/machineLAN";
 import type { Machine } from "../lib/siteNodeDisplay";
 
-// The robots' Machines by node name, read while the page shows robots that pass between their vendor and RLark. Only
-// an administrator may read them: another sees who holds each robot now, from its Node.
-export function useHolderMachines(enabled: boolean): Record<string, Machine> {
-  return useRobotMachines(enabled).machines;
-}
-
-// Share Machines polling when a screen needs both holder controls and LAN addresses.
+// The robots' Machines by node name (and their LAN addresses when asked), read while the page shows robots that pass
+// between their vendor and RLark. Only an administrator may read them: another sees who holds each robot now, from its Node.
 export function useRobotMachines(enabled: boolean, includeLAN = false) {
   const [machines, setMachines] = useState<Record<string, Machine>>({});
   const [lan, setLAN] = useState<Record<string, string>>({});
