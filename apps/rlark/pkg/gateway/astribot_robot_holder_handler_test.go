@@ -60,3 +60,43 @@ func TestARobotIsAskedToChangeHands(t *testing.T) {
 		})
 	}
 }
+
+// A robot that joined before robots could change hands has no holder on its Machine: its NodeAdmission's says it is
+// RLark's, so it can be returned; with neither, it is refused.
+func TestARobotJoinedBeforeItCouldChangeHandsIsReturnedAsItsAdmissionSays(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, admitted string
+		status         int
+	}{
+		{"held by RLark", "rlark", 202},
+		{"nobody said", "", 409},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			machine := handlerMachine("lab-01", "Joined", "", "")
+			_ = unstructured.SetNestedField(machine.Object, "s1u-014", "status", "nodeName")
+			_ = unstructured.SetNestedField(machine.Object, "cluster", "status", "clusterID")
+			labels := map[string]interface{}{"rlark.io/robot-id": "s1u_014"}
+			if tc.admitted != "" {
+				labels["rlark.io/robot-holder"] = tc.admitted
+			}
+			admission := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
+				"metadata": map[string]interface{}{"name": "s1u-014", "namespace": "agent"}, "spec": map[string]interface{}{"labels": labels}}}
+			g := &Gateway{astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster", "agent"), machine, admission)}}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest("PUT", "/api/v1/rlinf.io/v1alpha1/nodes/s1u-014/robot-holder?namespace=agent", strings.NewReader(`{"holder":"vendor"}`))
+			c.Params = gin.Params{{Key: "name", Value: "s1u-014"}}
+			c.Set(authRoleKey, "admin")
+			c.Set(authSubjectKey, "alice")
+			g.handleSetRobotHolder(c)
+			if recorder.Code != tc.status {
+				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
+			}
+			stored, _ := g.stationClient.Resource(machineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
+			if holder, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "holder"); (holder == "vendor") != (tc.status == 202) {
+				t.Fatalf("the Machine is to be held by %q", holder)
+			}
+		})
+	}
+}

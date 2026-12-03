@@ -950,3 +950,47 @@ func TestAJoinedRoutedRobotSeenAtANewAddressKeepsItsMachineAndHolder(t *testing.
 		t.Fatalf("duplicate sighting was not removed: %v", err)
 	}
 }
+
+// A robot joined before robots could change hands (its join has no holder) is RLark's as its NodeAdmission says:
+// asked to be its vendor's, it is returned.
+func TestARobotJoinedBeforeItCouldChangeHandsIsReturned(t *testing.T) {
+	ctx := context.Background()
+	machine := discoveredMachine(1, true)
+	r, c, inspections := machineFixture(t, machine)
+	inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
+	stored, operation := &stationv1alpha1.Machine{}, &stationv1alpha1.NodeOperation{}
+	step := func() {
+		t.Helper()
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+			t.Fatal(err)
+		}
+		operation = &stationv1alpha1.NodeOperation{}
+		if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step()
+	operation.Status.Phase = "Succeeded"
+	if err := c.Status().Update(ctx, operation); err != nil {
+		t.Fatal(err)
+	}
+	step()
+	if stored.Status.Phase != stationv1alpha1.MachineJoined || operation.Spec.Holder != "" {
+		t.Fatalf("joined without a holder: %+v %+v", stored.Status, operation.Spec)
+	}
+	if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, RobotHeldRLark, false); err != nil {
+		t.Fatal(err)
+	}
+	stored.Spec.Admit.Holder = RobotHeldVendor
+	stored.Generation++
+	if err := c.Update(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	step()
+	if operation.Spec.Action != "Return" || operation.Spec.Holder != RobotHeldVendor {
+		t.Fatalf("the return: %+v", operation.Spec)
+	}
+}

@@ -22,6 +22,7 @@ func stationHandlerClient(objects ...runtime.Object) *dynamicfake.FakeDynamicCli
 		siteNodeGVR:          "NodeList",
 		nodeOperationGVR:     "NodeOperationList",
 		machineGVR:           "MachineList",
+		nodeAdmissionGVR:     "NodeAdmissionList",
 	}, objects...)
 }
 

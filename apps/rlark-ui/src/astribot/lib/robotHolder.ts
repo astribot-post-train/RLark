@@ -59,3 +59,16 @@ export function robotHolderConfirm(names: string[], holder: RobotHolder, zh: boo
     ? `把 ${list} 归还厂商？\n\n有任务占用时会拒绝。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`
     : `Return ${list} to the vendor?\n\nIt is refused while a Run holds it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`;
 }
+
+// The Gateway's refusal of a change of hands (PUT nodes/{name}/robot-holder), in words.
+export function robotHolderRefusal(message: string, zh: boolean): string {
+  if (!zh) return message;
+  const held = message.match(/^Run (\S+) holds the robot: end it first$/);
+  if (held) return `被 ${held[1]} 占用，先结束它（集体回放或 Run）`;
+  return ({
+    "the robot is changing hands already": "正在交接中，等它完成",
+    "the robot did not join held by its vendor or by RLark": "没有归属记录，不能交接",
+    "the robot changed meanwhile; try again": "机器人状态刚变了，再试一次",
+    "no robot joined from the list of machines is this node": "机器列表里没有接入的这台机器人",
+  } as Record<string, string>)[message] ?? message;
+}

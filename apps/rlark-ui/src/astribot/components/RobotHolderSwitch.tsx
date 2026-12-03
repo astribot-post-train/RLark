@@ -2,14 +2,14 @@ import { useState } from "react";
 import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
 import { nodeLabel } from "../lib/displayName";
-import { robotHolderConfirm, robotHolderState, type RobotHolder } from "../lib/robotHolder";
+import { robotHolderConfirm, robotHolderRefusal, robotHolderState, type RobotHolder } from "../lib/robotHolder";
 import type { Machine } from "../lib/siteNodeDisplay";
 import { ConfirmDialog } from "./ConfirmDialog";
 import "./robotHolder.css";
 
 async function change(nodes: CRDNode[], holder: RobotHolder, zh: boolean): Promise<string> {
   const results = await Promise.allSettled(nodes.map((node) => stationsApi.setRobotHolder(node.metadata.name, node.metadata.namespace ?? "", holder)));
-  return results.flatMap((result, i) => result.status === "rejected" ? [`${nodeLabel(nodes[i])}: ${(result.reason as Error).message}`] : []).join(zh ? "；" : "; ");
+  return results.flatMap((result, i) => result.status === "rejected" ? [`${nodeLabel(nodes[i])}: ${robotHolderRefusal((result.reason as Error).message, zh)}`] : []).join(zh ? "；" : "; ");
 }
 
 function HolderConfirm({ nodes, holder, zh, onAnswer }: { nodes: CRDNode[]; holder: RobotHolder; zh: boolean; onAnswer: (yes: boolean) => void }) {

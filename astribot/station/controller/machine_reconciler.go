@@ -770,14 +770,22 @@ func (r *MachineReconciler) held(ctx context.Context, machine *stationv1alpha1.M
 	} else if err != nil {
 		return true, reconcile.Result{}, fmt.Errorf("read NodeOperation %s: %w", status.Operation, err)
 	}
-	if operation.Spec.Holder == "" {
-		return false, reconcile.Result{}, nil
+	holder := operation.Spec.Holder
+	if holder == "" {
+		// Joined before robots could change hands: it is held as its NodeAdmission says (RLark's, a full node).
+		admission := &stationv1alpha1.NodeAdmission{}
+		if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.NodeName}, admission); err != nil {
+			return true, reconcile.Result{}, fmt.Errorf("read NodeAdmission %s: %w", status.NodeName, err)
+		}
+		if holder = admission.Spec.Labels[RobotHolderLabel]; holder == "" {
+			return false, reconcile.Result{}, nil
+		}
 	}
 	removed, err := r.nodeRemoved(ctx, status.ClusterID, status.NodeName)
 	if err != nil || removed {
 		return false, reconcile.Result{}, err
 	}
-	if operation.Spec.Holder == machine.Spec.Admit.Holder {
+	if holder == machine.Spec.Admit.Holder {
 		return true, reconcile.Result{}, nil
 	}
 	return true, reconcile.Result{}, r.startJoin(ctx, machine, class, namespace, machine.Spec.Admit.RequestedBy)

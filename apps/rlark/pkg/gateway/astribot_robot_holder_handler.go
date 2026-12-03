@@ -62,6 +62,18 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 	}
 	view := stations.MachineView(machine, joins, nil)
 	holder, _, _ := unstructured.NestedString(machine.Object, "spec", "admit", "holder")
+	if holder == "" && view.Phase == "Joined" {
+		// A robot that joined before it could change hands has no holder on its Machine: it is held as its
+		// NodeAdmission says (RLark's, joined as a full node), as station-controller reads it too.
+		admission, err := g.stationClient.Resource(nodeAdmissionGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "NodeAdmission request failed"})
+			return
+		}
+		if err == nil {
+			holder, _, _ = unstructured.NestedString(admission.Object, "spec", "labels", stations.RobotHolderLabel)
+		}
+	}
 	nodes := g.stationClient.Resource(siteNodeGVR).Namespace(namespace)
 	node, err := nodes.Get(ctx, name, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
