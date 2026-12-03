@@ -505,7 +505,7 @@ func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
+	if !validRole(a.user.Role) || !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
 		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"reason": "admin page requires admin role"})
 		w.WriteHeader(http.StatusForbidden)
 		return
