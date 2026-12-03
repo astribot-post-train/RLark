@@ -199,7 +199,7 @@ ANNOTATION, STATE, WANTED = "rlark.io/power", "rlark.io/power-state", "rlark.io/
 IN_FORCE, CLAIM = "rlark.io/power-desired", "rlark.io/robot-claim"
 STATION, STATION_MARK, CALL = "rlark.io/station", "rlark.io/station-mark-set", "rlark.io/robot-call"
 CALL_MUTE = "rlark.io/robot-call-mute"
-WANTED_POSE, POSE_DESIRED, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-desired", "rlark.io/pose-state"
+WANTED_POSE, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-state"
 POSE_CHECK_SECONDS, POSE_RETRY_SECONDS = 5.0, 30.0
 RESTART, RESTARTED = "rlark.io/robot-restart", "rlark.io/power.restart"
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
@@ -1185,13 +1185,12 @@ def follow(power):
         if power.pose and "labels" in seen:
             power.pose.want(seen["labels"].get(WANTED_POSE, ""))
         state, summary = power.state(), power.summary()
-        pose_desired = power.pose.desired if power.pose else ""
         pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
             recovered=power.recovered, errors=state["errors"], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report)),
             power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
-            pose_desired, pose_state)
+            pose_state)
         if now != report[0]:
             if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
@@ -1215,8 +1214,7 @@ def tell(power, report, reported):
             annotations = {ANNOTATION: now[2]}
             if power.restart:  # never written empty: a restart is not forgotten at the Node either
                 annotations[RESTARTED] = json.dumps(power.restart)
-            labels = {STATE: now[0], IN_FORCE: now[1],
-                      POSE_DESIRED: now[4] or None, POSE_STATE: now[5] or None}
+            labels = {STATE: now[0], IN_FORCE: now[1], POSE_STATE: now[4] or None}
             if now[3]:
                 annotations[repair.ANNOTATION], labels[repair.STATE] = now[3], json.loads(now[3])["phase"]
             try:
