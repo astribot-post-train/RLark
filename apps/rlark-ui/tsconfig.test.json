@@ -35,6 +35,8 @@
     "src/astribot/iam/portal.ts",
     "src/astribot/mockBackend.ts",
     "src/astribot/lib",
+    "src/astribot/pages/network-observability/model.ts",
+    "src/astribot/pages/network-observability/denseTopology.ts",
     "src/astribot/components/NodeName.tsx",
     "src/astribot/components/ClusterName.tsx",
     "src/astribot/components/NodeLinks.tsx",

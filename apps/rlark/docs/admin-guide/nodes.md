@@ -233,4 +233,4 @@ Open **Administration → Cluster management → Network observability**. Select
 
 Business coverage measures explicitly configured destinations. The probe reports application RTT separately from connection setup. Unreachable paths contribute to response misses and appear as anomalies alongside sustained timeouts and degraded paths. A stopped echo workload shows as unknown with reason `target_unavailable` and is not counted as an anomaly.
 
-The cluster view labels each directed cluster pair with its anomalous and total path counts. Selecting a cluster or node opens a directed source-by-destination matrix with the selected cluster first. The path table shows separate **Probe** and **Business** freshness columns.
+The global topology uses the live node view through 24 nodes and 80 paths. Above either limit it uses the existing cluster aggregation, while selecting a cluster or node continues to open the directed source-by-destination matrix with the selected cluster first. The path table shows separate **Probe** and **Business** freshness columns, RTT P95, and connection setup P95 from probe samples. Missing connection P95 is shown as an em dash.

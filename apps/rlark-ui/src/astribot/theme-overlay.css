@@ -20,6 +20,8 @@
   --canvas: #f7f7f5;
   --sunken: #f2f2f0;
   --app-bg: #f7f7f5;
+  /* :root beats a plain html background, so the light viewport is set here. */
+  background: #f7f7f5;
   --blue: #5b4bc4;
   --blue-2: #7d6dd6;
   --blue-bg: #f1eefb;
@@ -38,54 +40,70 @@
   --info: #4f82b8;
   --info-bg: #e2ecf6;
   --info-ink: #2f5c8a;
-  --shadow: 0 16px 40px rgba(29, 29, 31, 0.12), 0 2px 6px rgba(29, 29, 31, 0.05);
+  --shadow:
+    0 16px 40px rgba(29, 29, 31, 0.12), 0 2px 6px rgba(29, 29, 31, 0.05);
   --shadow-soft: 0 1px 2px rgba(29, 29, 31, 0.05);
 }
 
+/* Dark surfaces are deep blue. Cards stay blue-gray, and the selected accent is teal.
+   Red and amber stay status colors. Light tokens above are unchanged. */
 #root .theme-dark {
-  --ink: #f2f2ef;
-  --ink-2: #c9c9c4;
-  --muted: #9a9a93;
-  --soft: #6e6e68;
-  --line: #34342f;
-  --line-strong: #46463f;
-  --panel: #1c1c1a;
-  --panel-2: #242422;
-  --canvas: #141413;
-  --sunken: #171716;
-  --app-bg: #141413;
-  --blue: #b9a6ff;
-  --blue-2: #c8b9ff;
-  --blue-bg: #2b2540;
-  --hover: #242422;
+  --ink: #e7f0fa;
+  --ink-2: #c9d7e8;
+  --muted: #a9bdd2;
+  --soft: #8aa0b8;
+  --line: #2c4158;
+  --line-strong: #3d5672;
+  --panel: #152233;
+  --panel-2: #1c2c40;
+  --canvas: #0b1320;
+  --sunken: #101a2a;
+  --app-bg: #0b1320;
+  --blue: #7ee8d4;
+  --blue-2: #b7fff1;
+  --blue-bg: #143840;
+  --hover: #1c2c40;
   --green: #6fbf8b;
-  --green-soft: #1d3327;
-  --green-ink: #9bd9b1;
-  --red: #e0796e;
-  --red-ink: #f2a39b;
-  --danger: #f08a80;
-  --danger-strong: #f2a39b;
-  --danger-soft: #3a211f;
-  --orange: #e0b15a;
-  --amber-bg: #332a18;
-  --amber-ink: #f0cc8c;
-  --info: #86addd;
-  --info-bg: #1d2a38;
-  --info-ink: #b7d0ee;
-  --shadow: 0 20px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
-  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --green-soft: #173528;
+  --green-ink: #b7e7c8;
+  --red: #ff8d9c;
+  --red-ink: #ffc1c8;
+  --danger: #ff8d9c;
+  --danger-strong: #ffc1c8;
+  --danger-soft: #3a222c;
+  --orange: #f0c27a;
+  --amber-bg: #3a2e1c;
+  --amber-ink: #ffe0ad;
+  --info: #9ec4ee;
+  --info-bg: #1a2d42;
+  --info-ink: #d5e6f8;
+  --shadow: 0 20px 48px rgba(4, 8, 16, 0.55), 0 2px 8px rgba(4, 8, 16, 0.4);
+  --shadow-soft: 0 1px 2px rgba(4, 8, 16, 0.45);
   color-scheme: dark;
   background: var(--canvas);
 }
 
 #root {
-  font-family: Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family:
+    Inter,
+    "Noto Sans SC",
+    "PingFang SC",
+    "Microsoft YaHei",
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
   font-size: 14px;
   color: var(--ink);
 }
 
 html {
   background: #f7f7f5;
+}
+
+html:has(#root .theme-dark) {
+  background: #0b1320;
 }
 
 /* ---------- shell ---------- */
@@ -686,6 +704,18 @@ html {
 #root .theme-dark .sidebar nav button:hover,
 #root .theme-dark .sidebar-bottom > button:hover {
   background: var(--panel-2);
+}
+
+#root .theme-dark .sidebar nav button.active,
+#root .theme-dark .nav-children button.active,
+#root .theme-dark .segmented-control button.active {
+  background: var(--blue-bg);
+  color: #e7fff8;
+}
+
+#root .theme-dark .sidebar nav button.active::before,
+#root .theme-dark .nav-children button.active::before {
+  background: var(--blue);
 }
 
 #root .theme-dark th {
