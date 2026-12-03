@@ -1082,7 +1082,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     robot.camera_pass()
     # The hubs' empty ports get their power anew for it, as root, and it is looked for again.
     assert sent[-3].endswith("' head_rgbd left_wrist_rgbd") and sent[-2].startswith("umask 022; mkdir -p ~/rl && cat > ~/rl/.s1u-usb-repower.py")
-    assert sent[-1] == "sudo -k -S -p '' python3 ~astribot/rl/.s1u-usb-repower.py"
+    assert sent[-1] == "sudo -k -S -p '' python3 ~astribot/rl/.s1u-usb-repower.py "
     result = json.loads((tmp_path / "reset-result").read_text())
     assert not result["ok"] and result["detail"] == ("reset ok head_rgbd bus 002 dev 008; head_rgbd bus 002 dev 008; "
                                                      "back on the bus: none; no USB device of left_wrist_rgbd")

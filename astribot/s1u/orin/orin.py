@@ -105,14 +105,17 @@ USB_RESET = ("import fcntl, glob, json, os, sys\n"
 # what is there. A camera that fell off the bus under a hub that stayed (12-03: the head's of six robots, the torso's
 # and the wrists' of two, some right after their USB reset; no reset reaches a device that is not there, and the
 # vendor's 重启 does not take the hubs' power away) is found again once its port's power came back. A port's power is
-# the USB 2 and the USB 3 hub's together, so one whose camera works keeps it. Prints "repowered <hub>.<port> ...".
+# the USB 2 and the USB 3 hub's together, so one whose camera works keeps it. The ports given as arguments are those
+# of cameras that are on the bus and take no reset (s1u-147 12-03: its head, No such device), whose power goes the
+# same way. Prints "repowered <hub>.<port> ...".
 REPOWER_SECONDS, FOUND_SECONDS = 3, 20
-USB_REPOWER = r"""import fcntl, os, struct, time
+USB_REPOWER = r"""import fcntl, os, struct, sys, time
 USB = "/sys/bus/usb/devices"
 read = lambda device, key: open(os.path.join(USB, device, key)).read().strip()
 empty = [(hub, port) for hub in sorted(os.listdir(USB)) if ":" not in hub and not hub.startswith("usb")
          and read(hub, "bDeviceClass") == "09" for port in range(1, int(read(hub, "maxchild")) + 1)
          if not os.path.exists(os.path.join(USB, "%s.%d" % (hub, port)))]
+empty += [(path.rsplit(".", 1)[0], int(path.rsplit(".", 1)[1])) for path in sys.argv[1:] if "." in path]
 for request in (1, 3):  # CLEAR_FEATURE, SET_FEATURE
     for hub, port in empty:
         node = os.open("/dev/bus/usb/%03d/%03d" % (int(read(hub, "busnum")), int(read(hub, "devnum"))), os.O_RDWR)
@@ -635,18 +638,24 @@ class Orin:
         devices = [line for line in lines if " failed " not in line]
         reset = [name for name in names if any(line.startswith(name + " ") for line in devices)]
         missing, repowered = [name for name in names if name not in reset and name not in failed], []
-        if missing:
-            # Not on the bus: its port's power taken away and given back, which a camera found again was reset by.
+        if missing or failed:
+            # Not on the bus, or there and taking no reset: its port's power taken away and given back, which a
+            # camera found again (one that was there: as another device) was reset by.
+            before = (self.camera_facts() or {}).get("cameras", {})
+            wedged = {name: before[name] for name in failed if name in before}
             self.upload(known, "~/rl/.s1u-usb-repower.py", USB_REPOWER.encode())
-            said = self.sudo(known, "python3 ~%s/rl/.s1u-usb-repower.py" % self.user)
+            said = self.sudo(known, "python3 ~%s/rl/.s1u-usb-repower.py %s" % (
+                self.user, " ".join(camera["path"] for camera in wedged.values())))
             back, until = [], time.monotonic() + FOUND_SECONDS  # a camera takes seconds to be on the bus again
-            while len(back) < len(missing) and time.monotonic() < until:
+            while len(back) < len(missing) + len(wedged) and time.monotonic() < until:
                 time.sleep(3)
                 found = (self.camera_facts() or {}).get("cameras", {})
-                back = [name for name in missing if name in found]
+                back = [name for name in missing if name in found] + [
+                    name for name, camera in wedged.items() if name in found and found[name]["device"] != camera["device"]]
             repowered = ["%s; back on the bus: %s" % (
                 said.stdout.decode().strip().replace("\n", ", ")[-300:] or "ports not repowered", ", ".join(back) or "none")]
             reset, missing = reset + back, [name for name in missing if name not in back]
+            failed = {name: why for name, why in failed.items() if name not in back}
         return dict(ok=not missing and not failed, reset=reset, missing=missing, failed=failed, detail="; ".join(
             (["reset ok " + ", ".join(devices)] if devices else []) + repowered + (["no USB device of " + ", ".join(missing)] if missing else [])
             + ["%s: %s" % item for item in failed.items()]))
