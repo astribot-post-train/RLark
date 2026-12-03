@@ -1613,3 +1613,24 @@ def test_the_orin_sets_its_clock_by_ntp_from_its_x86(tmp_path, monkeypatch):
     assert reply[24:32] == request[40:48]  # the client's transmit time as the originate time
     offset, round_trip = clock.offset_of(reply, 1795000000.25, 1795000000.5)
     assert abs(offset) < 1e-6 and abs(round_trip) < 1e-6
+
+
+def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp_path, monkeypatch):
+    """s1u-029 12-03: the vendor's script never got past its NTP step, its monitor starting it again every 30 s."""
+    robot = make_orin(tmp_path, monkeypatch)
+    there = dict(unit="x", active="active", forwarding="1", addresses="192.168.31.5", retired="", camera="", found="",
+                 time_chain="ptp4l phc2sys")
+    sent = []
+    monkeypatch.setattr(robot, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
+        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("echo unit=") else b"1000\n"))
+    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    robot.root("KEY", {})
+    started = [line for line in sent if "setsid nohup" in line]
+    assert [line.split("nohup ")[1].split(" ")[0] for line in started] == ["ptp4l", "phc2sys"]
+    assert "-s $(ip route get 192.168.0.10 | grep -o 'dev [^ ]*' | cut -d' ' -f2) -c CLOCK_REALTIME -w -m -S 1.0" in started[1]
+    # A robot in use is left alone: the start may step the Orin's clock.
+    (tmp_path / "in-use").mkdir()
+    (tmp_path / "in-use" / "station").write_text("Run 20261203")
+    del sent[:]
+    robot.root("KEY", {})
+    assert not [line for line in sent if "setsid nohup" in line]

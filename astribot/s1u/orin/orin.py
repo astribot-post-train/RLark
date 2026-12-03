@@ -509,6 +509,16 @@ class Orin:
         Path(HOST + "/orin_addresses").write_text(read["addresses"] + "\n")
         result["uplink_addresses"] = read["addresses"].split()
         steps = []
+        if result["time_chain_down"] and not in_use():
+            # Started as the vendor's script starts them (Steps 2 and 3, after its NTP step, which it may never get
+            # past: its monitor on the x86 starts it again every 30 s), on the interface towards the x86. Only while
+            # nothing uses the robot: phc2sys steps the Orin's clock.
+            device = "$(ip route get %s | grep -o 'dev [^ ]*' | cut -d' ' -f2)" % self.robot_address
+            commands = dict(ptp4l="ptp4l -i %s -s -m -H --tx_timestamp_timeout 100" % device,
+                            phc2sys="phc2sys -s %s -c CLOCK_REALTIME -w -m -S 1.0" % device)
+            for name in result["time_chain_down"].split():
+                steps.append(self.sudo(key, "sh -c \"setsid nohup %s > /tmp/s1u-%s.log 2>&1 < /dev/null &\"" % (commands[name], name)))
+            print("The Orin's time chain started: %s" % result["time_chain_down"], flush=True)
         placed = (read["unit"] == hashlib.sha256((HERE / UPLINK).read_bytes()).hexdigest()
                   and read["active"] == "active" and read["forwarding"] == "1")
         if not placed or read["retired"]:
