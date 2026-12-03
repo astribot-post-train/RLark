@@ -449,7 +449,8 @@ class Orin:
             return dict(result, label="payload_down", error="; ".join(down), waiting=waiting or None)
         if result.get("time_chain_down"):
             return dict(result, label="time_chain_down", error="%s does not run on the Orin: its clock does not follow "
-                        "the x86 (the vendor's monitor reports 12260000)" % result["time_chain_down"], waiting=waiting or None)
+                        "the x86 (the vendor's monitor reports 12260000); its start script's log: %s" % (
+                            result["time_chain_down"], result["time_chain_log"] or "none"), waiting=waiting or None)
         return dict(result, label="updating" if waiting else "ok", error=None, waiting=waiting or None)
 
     def root(self, key, result):
@@ -470,8 +471,13 @@ class Orin:
             host_keys="cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub | sort | tr '\\n' ','",
             # The vendor's time chain on the Orin (ptp4l follows the x86, phc2sys the system clock): what its PTP
             # monitor on the x86 looks for every 30 s and reports as 12260000 when it is gone.
-            time_chain="for name in ptp4l phc2sys; do pgrep -x $name > /dev/null || echo $name; done"))
+            time_chain="for name in ptp4l phc2sys; do pgrep -x $name > /dev/null || echo $name; done",
+            # Why: the last lines of the log of the vendor's start script on the Orin (orin_sync.sh, which its
+            # monitor on the x86 runs again and again).
+            time_chain_log="tail -n 4 \"$(ls -t ~/logs/systemd_log/watch_log_ptp_sync_time_orin_*.log 2>/dev/null "
+                           "| head -1)\" 2>/dev/null | cut -c1-160 | tr '\\n' '|'"))
         result["time_chain_down"] = read.get("time_chain", "")
+        result["time_chain_log"] = read.get("time_chain_log", "") if result["time_chain_down"] else ""
         if read.get("host_keys"):
             Path(HOST + "/orin_host_keys").write_text(read["host_keys"].strip(",").replace(",", "\n") + "\n")
         if read["found"] != self.state.get("found"):
