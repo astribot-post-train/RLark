@@ -276,30 +276,6 @@ paths:
         '200': {description: Cluster cordoned}
         '404': {description: Cluster not found}
 
-  /api/v1/clusters/{cluster_id}/location:
-    put:
-      tags: [Cluster]
-      summary: Set where a cluster is
-      description: Administrator-only. Stores the location on the Cluster (annotation rlark.io/city); its nodes show it unless a node names its own. An empty location removes it.
-      operationId: setClusterLocation
-      parameters:
-        - name: cluster_id
-          in: path
-          required: true
-          schema: {type: string}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                location: {type: string}
-      responses:
-        '200': {description: The cluster with its location}
-        '400': {description: Invalid request body}
-        '404': {description: Cluster not found}
-
   /api/v1/clusters/{cluster_id}/uncordon:
     post:
       tags: [Cluster]

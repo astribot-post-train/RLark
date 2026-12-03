@@ -45,7 +45,7 @@ import "./controlPlaneBadge.css";
 
 type CategoryFilter = "all" | NodeCategory;
 
-const categoryOrder: NodeCategory[] = ["cloud", "edge", "robot", "unknown"];
+const categoryOrder: NodeCategory[] = ["cloud", "edge", "robot", "dev", "unknown"];
 
 export function NodeResourceBrowser({
   nodes,
@@ -134,6 +134,7 @@ export function NodeResourceBrowser({
       cloud: 0,
       edge: 0,
       robot: 0,
+      dev: 0,
       unknown: 0,
     };
     nodes.forEach((node) =>

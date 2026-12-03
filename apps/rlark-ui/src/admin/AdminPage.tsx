@@ -54,6 +54,7 @@ const NODE_MANAGED_ANNOTATION_KEYS = [
   "rlark.io/node-category-cloud",
   "rlark.io/node-category-edge",
   "rlark.io/node-category-robot",
+  "rlark.io/node-category-dev",
 ] as const;
 
 const NODE_MANAGED_KEYS = new Set<string>([
@@ -128,6 +129,7 @@ export function ClustersOverviewAdminPage({ copy: c }: { copy: Copy }) {
       cloud: 0,
       edge: 0,
       robot: 0,
+      dev: 0,
       unknown: 0,
     };
     for (const n of nodes) {
@@ -543,7 +545,7 @@ export function NodeDetailPanel({
               <div className="admin-node-managed-field admin-node-managed-categories">
                 <label>{zh ? "节点分类" : "Node categories"}</label>
                 <div className="admin-node-category-chips">
-                  {(["cloud", "edge", "robot"] as NodeCategory[]).map(
+                  {(["cloud", "edge", "robot", "dev"] as NodeCategory[]).map(
                     (category) => {
                       const key = `rlark.io/node-category-${category}`;
                       const selected = ctx.annotationDraft[key] === "true";
@@ -1085,7 +1087,7 @@ export function AdminPage({
       "";
     for (const rawCategory of legacyCategories.split(",")) {
       const category = rawCategory.trim();
-      if (category === "cloud" || category === "edge" || category === "robot") {
+      if (category === "cloud" || category === "edge" || category === "robot" || category === "dev") {
         annotationValues[`rlark.io/node-category-${category}`] = "true";
       }
     }
@@ -1406,6 +1408,7 @@ export function AdminPage({
               "cloud",
               "edge",
               "robot",
+              "dev",
             ] as NodeCategory[]) {
               annotations[`rlark.io/node-category-${category}`] =
                 categories.has(category) ? "true" : null;
@@ -1860,7 +1863,7 @@ export function AdminPage({
                     role="group"
                     aria-label={zh ? "节点分类" : "Node category"}
                   >
-                    {(["cloud", "edge", "robot"] as NodeCategory[]).map(
+                    {(["cloud", "edge", "robot", "dev"] as NodeCategory[]).map(
                       (category) => (
                         <button
                           type="button"

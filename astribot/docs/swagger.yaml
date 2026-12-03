@@ -1532,6 +1532,44 @@ paths:
         '404': {description: Cluster not found}
         '409': {description: 'Another cluster already uses the name as its display name or ID ("display name already used by <id>")'}
 
+  /api/v1/clusters/{cluster_id}/location:
+    put:
+      tags: [Cluster]
+      summary: Set or clear where a cluster is (administrator only; audited with its actor)
+      description: >-
+        Stores the location, trimmed, as the Cluster's annotation rlark.io/city; an empty one removes it. The
+        cluster's location in ClusterInfo is this one, else the first of its nodes that names one; the console
+        shows it for every node that names none of its own.
+      operationId: setClusterLocation
+      parameters:
+        - name: cluster_id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [location]
+              properties:
+                location: {type: string, description: Empty removes it.}
+            example: {location: 东莞}
+      responses:
+        '200':
+          description: Location stored; the response is the updated cluster
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, success]
+                properties:
+                  data: {$ref: '#/components/schemas/ClusterInfo'}
+                  success: {type: boolean}
+        '400': {description: Invalid request body}
+        '404': {description: Cluster not found}
+
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/station-mark:
     put:
       tags: [Node]

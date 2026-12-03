@@ -184,7 +184,7 @@ export interface AgentCertListItem {
   server_addr: string;
 }
 
-export type NodeCategory = "cloud" | "edge" | "robot" | "unknown";
+export type NodeCategory = "cloud" | "edge" | "robot" | "dev" | "unknown";
 
 // NodeEventEntry 对应后端 api/rlark.io/v1alpha1 NodeEvent（参见
 // node_types.go 中 NodeEvent 结构）：数据面 node-agent 采集的节点级
