@@ -17,9 +17,13 @@ only. An item belongs to exactly one mechanism, which alone holds its expected v
     node-profile    the node tuner makes the host follow node_profile.env (node_profile.sh status)
     orin, clock     the tuner Pod's other containers (their state labels)
     vendor          delivered with the robot; nobody converges it, EXPECTED states the one version in use
-    admission       the labels RLark puts on the Node from the robot's admission record
-    installer, station, registry-trust   RLark's; each says on the Node what it wants and whether it holds
+    admission       the labels RLark puts on the Node from the robot's admission record (LABELS)
+    installer, registry-trust   RLark's; each says on the Node what it wants and whether it holds
                     (REFERENCES), and this file repeats neither its values nor its checks
+
+The site tunnel is not an item: its document is one node's (its address, key and peers), whether it holds changes by
+itself, and this report reaches the Node through it, so a node could never say that it does not. RLark has it on the
+node's management Node (rlark.io/link).
 
 Standard library only."""
 import hashlib
@@ -42,8 +46,6 @@ REFERENCES = [
     # The runtime's layout, kubelet's version and arguments, the name servers kubelet gives its Pods: one pass of
     # RLark's installer, "<its package>.<digest of the site's settings>".
     ("container runtime, kubelet and name servers", "installer", "rlark.io/node-install-spec", "rlark.io/node-install-state"),
-    ("site tunnel", "station", "station.rlark.io/network-spec", "station.rlark.io/network-state"),
-    ("labels of the admission record", "admission", "rlark.io/node-labels-spec", "rlark.io/node-labels-state"),
     ("registry trust", "registry-trust", "rlark.io/registry-trust.spec", "rlark.io/registry-trust.state"),
 ]
 LABELS = ["rlark.io/robot-model", "rlark.io/robot-id", "rlark.io/node-category", "rlark.io/robot-body"]

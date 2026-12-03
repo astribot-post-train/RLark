@@ -125,6 +125,10 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if done, err := run("Resume"); !done || err != nil || holder() != RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "POWER="+power()+"\n# resume.sh") {
 		t.Fatalf("resume: %v %v, held by %s", done, err, holder())
 	}
+	// The Node it registers is a new one: the installer's annotations are written on it again.
+	if done, err := run("Declare"); !done || err != nil || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], `annotate node s1u-314 --overwrite "rlark.io/node-install-spec=$(cat $B/tag).$(cat /etc/rlark/node-install)" rlark.io/node-install-state=ok`) {
+		t.Fatalf("declare: %v %v %q", done, err, robot.nodeScripts[len(robot.nodeScripts)-1])
+	}
 	// Its components are gone: it is its vendor's again, and is joined in full when it is asked for again.
 	said["# resume.sh"] = "gone=/etc/kubernetes/kubelet.conf\n"
 	if done, err := run("Resume"); done || !errors.Is(err, ErrInstallerFailed) || holder() != RobotHeldVendor || kept() != "" {

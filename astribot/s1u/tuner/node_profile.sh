@@ -267,8 +267,8 @@ facts() {
   echo "model container runtime=$(readlink "/proc/$pid/exe") $(tr '\0' ' ' < "/proc/$pid/cmdline" | cut -d' ' -f2- | xargs)"
   echo "model container runtime configuration=$(sha256sum < "$config" | cut -c1-16)"
   echo "model kubelet=$("/proc/$kubelet/exe" --version | awk '{print $2}') $(readlink "/proc/$kubelet/exe")"
-  # Its arguments but the two that name the node.
-  echo "model kubelet arguments=$(tr '\0' '\n' < "/proc/$kubelet/cmdline" | tail -n +2 | grep -v -e '^--node-ip=' -e '^--hostname-override=' | xargs)"
+  # Its arguments but the ones that are this node's: its name, its address, the labels it registers with.
+  echo "model kubelet arguments=$(tr '\0' '\n' < "/proc/$kubelet/cmdline" | tail -n +2 | grep -v -e '^--node-ip=' -e '^--hostname-override=' -e '^--node-labels=' | xargs)"
   echo "model kernel isolation=$(tr ' ' '\n' < /proc/cmdline | grep -E '^(isolcpus|rcu_nocbs|systemd.unified_cgroup_hierarchy)=' | xargs)"
   echo "model node profile=$(cat "$PROFILE" /etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf | sha256sum | cut -c1-16)"
   # A credential is a value: a key of containerd's registry configuration given one (its empty section header

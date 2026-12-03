@@ -126,6 +126,28 @@ func (d *InstallerJoinDriver) resume(ctx context.Context, op *stationv1alpha1.No
 	return true, "", nil
 }
 
+// declareInstallScript writes the installer's pair of annotations (bootstrap/lib.sh, node_install) from what the
+// installer left on the machine, with the kubelet's own credentials.
+const declareInstallScript = `set -eu
+PATH=/opt/rlark/bin:$PATH
+B=` + installerStage + `
+kubectl --kubeconfig /etc/kubernetes/kubelet.conf annotate node %s --overwrite "rlark.io/node-install-spec=$(cat $B/tag).$(cat /etc/rlark/node-install)" rlark.io/node-install-state=ok >/dev/null
+`
+
+// declare says on the Node a resumed robot registered what it was installed from: its return deleted the Node that
+// said so, and nothing was installed since.
+func (d *InstallerJoinDriver) declare(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
+	node, sudo, _, err := dialNode(ctx, class, accounts, at)
+	if err != nil {
+		return false, "", err
+	}
+	defer node.Close()
+	if _, err := RunNodeSudoScript(ctx, node, fmt.Sprintf(declareInstallScript, op.Spec.NodeName), sudo); err != nil {
+		return false, "", fmt.Errorf("declare what the node was installed from: %w", err)
+	}
+	return true, op.Status.NodeUID, nil
+}
+
 // settle is done when the robot's kubelet runs with what its model's Addon made of the machine.
 func (d *InstallerJoinDriver) settle(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
 	node, sudo, _, err := dialNode(ctx, class, accounts, at)

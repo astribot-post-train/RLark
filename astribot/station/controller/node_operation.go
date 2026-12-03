@@ -56,7 +56,7 @@ func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
 	}
 	// The entry device keeps its keys: what the vendor's software trusts of it stays.
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldRLark && op.Annotations[robotKeptOperation] != "" {
-		return []string{"Resume", "VerifyNode", "VerifyRLark", "Schedulable"}, true
+		return []string{"Resume", "VerifyNode", "Declare", "VerifyRLark", "Schedulable"}, true
 	}
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldRLark {
 		return []string{"Idle", "Preflight", "Uplink", "Push", "Install", "VerifyNode", "VerifyRLark", "Settle", "VerifyAddons", "Schedulable"}, true

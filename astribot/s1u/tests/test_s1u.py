@@ -402,12 +402,12 @@ def test_a_node_conforms_when_every_item_of_the_specification_holds_and_like_nod
     failing, marks = node_spec.conformance("s1u-02-x86", node_spec.parse(text % (2, 2)), labels, {}, "ok", "")
     assert failing == ["%s (%s): not declared on the Node" % reference[:2] for reference in node_spec.REFERENCES]
     declared = {"rlark.io/node-install-spec": "v1.33.13-abc.0123456789ab", "rlark.io/node-install-state": "ok",
-                "station.rlark.io/network-spec": "c0ffee", "station.rlark.io/network-state": "no-handshake",
-                "rlark.io/node-labels-spec": "aa", "rlark.io/node-labels-state": "ok",
                 "rlark.io/registry-trust.spec": "ab12", "rlark.io/registry-trust.state": "deferred ab12: config_path"}
     check = lambda: node_spec.conformance("s1u-02-x86", node_spec.parse(text % (2, 2)), labels, declared, "ok", "")
-    assert check()[0] == ["site tunnel (station): no-handshake", "registry trust (registry-trust): deferred ab12: config_path"]
-    declared.update({"station.rlark.io/network-state": "ok", "rlark.io/registry-trust.state": "applied ab12"})
+    assert check()[0] == ["registry trust (registry-trust): deferred ab12: config_path"]
+    # Every item has a mechanism in this repository that declares it: one nobody writes would keep every robot not-ok.
+    assert [owner for _, owner, _, _ in node_spec.REFERENCES] == ["installer", "registry-trust"]
+    declared["rlark.io/registry-trust.state"] = "applied ab12"
     conforming, trusted = check()
     assert conforming == [] and trusted[node_spec.FINGERPRINT + "model"] != marks[node_spec.FINGERPRINT + "model"]
     other = dict(labels, **{"rlark.io/robot-id": "s1u-01", "rlark.io/robot-body": "s1u_observer"})
