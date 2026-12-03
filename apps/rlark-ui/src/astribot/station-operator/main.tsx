@@ -5,24 +5,61 @@ import "./station-operator.css";
 
 type RobotStation = StationItem & {
   spec: StationItem["spec"] & { clusterID: string };
-  status?: { node?: { state?: string; powerState?: string; controlsReady?: boolean; holdReady?: boolean; restartReady?: boolean } };
+  status?: {
+    node?: {
+      state?: string;
+      powerState?: string;
+      controlsReady?: boolean;
+      holdReady?: boolean;
+      restartReady?: boolean;
+    };
+  };
 };
 type Session = { role: string; token: string; user: { username: string } };
 type Action = "ready" | "powered" | "off" | "stop" | "restart";
 type Receipt = { status: number };
-type TargetRequest = { cluster_id: string; name: string; node_uid: string; request_id: string };
-type TrackedOperation = { target: TargetRequest; action: string; state: string };
-const finalStates = new Set(["completed", "stopped", "failed", "refused", "expired", "target-changed", "observation-timeout"]);
+type TargetRequest = {
+  cluster_id: string;
+  name: string;
+  node_uid: string;
+  request_id: string;
+};
+type TrackedOperation = {
+  target: TargetRequest;
+  action: string;
+  state: string;
+};
+const finalStates = new Set([
+  "completed",
+  "stopped",
+  "failed",
+  "refused",
+  "expired",
+  "target-changed",
+  "observation-timeout",
+]);
 const statusText: Record<string, string> = {
-  queued: "已入队", delivered: "已派发，等待设备反馈", moving: "回位中", stopping: "正在停止",
-  completed: "设备已确认完成", stopped: "设备已停止", failed: "设备执行失败", refused: "设备拒绝",
-  expired: "指令已过期", "target-changed": "节点已更换或离线", "observation-timeout": "未收到设备结果",
+  queued: "已入队",
+  delivered: "已派发，等待设备反馈",
+  moving: "回位中",
+  stopping: "正在停止",
+  completed: "设备已确认完成",
+  stopped: "设备已停止",
+  failed: "设备执行失败",
+  refused: "设备拒绝",
+  expired: "指令已过期",
+  "target-changed": "节点已更换或离线",
+  "observation-timeout": "未收到设备结果",
 };
 
 const base = "/api/v1/rlinf.io/v1alpha1";
 const wallView = "head";
 const powerStateText: Record<string, string> = {
-  off: "已下电", powered: "已上电", ready: "驱动运行中", estop: "急停", fault: "故障",
+  off: "已下电",
+  powered: "已上电",
+  ready: "驱动运行中",
+  estop: "急停",
+  fault: "故障",
 };
 
 const labels: Record<Action, string> = {
@@ -84,7 +121,11 @@ async function loadStations(signal: AbortSignal): Promise<RobotStation[]> {
 }
 
 function liveAddress(station: RobotStation, session: number) {
-  const query = new URLSearchParams({ namespace: station.metadata.namespace, node_uid: station.spec.nodeUID, refresh: String(session) });
+  const query = new URLSearchParams({
+    namespace: station.metadata.namespace,
+    node_uid: station.spec.nodeUID,
+    refresh: String(session),
+  });
   return `${base}/nodes/${encodeURIComponent(station.metadata.name)}/cameras/${wallView}/stream?${query}`;
 }
 
@@ -92,20 +133,35 @@ function LiveCamera({ station }: { station: RobotStation }) {
   const [epoch, setEpoch] = useState(Date.now);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const next = window.setTimeout(() => {
-      setFailed(false);
-      setEpoch(Date.now());
-    }, failed ? 3000 : 11000);
+    const next = window.setTimeout(
+      () => {
+        setFailed(false);
+        setEpoch(Date.now());
+      },
+      failed ? 3000 : 11000,
+    );
     return () => window.clearTimeout(next);
   }, [epoch, failed]);
-  return failed ? <span role="status">正在重连摄像头</span> : (
-    <img loading="lazy" alt={`${station.metadata.name} 头部相机`}
-      key={epoch} src={liveAddress(station, epoch)} onError={() => setFailed(true)} />
+  return failed ? (
+    <span role="status">正在重连摄像头</span>
+  ) : (
+    <img
+      loading="lazy"
+      alt={`${station.metadata.name} 头部相机`}
+      key={epoch}
+      src={liveAddress(station, epoch)}
+      onError={() => setFailed(true)}
+    />
   );
 }
 
 function requestTarget(target: RobotStation, id: string): TargetRequest {
-  return { cluster_id: target.spec.clusterID, name: target.metadata.name, node_uid: target.spec.nodeUID, request_id: id };
+  return {
+    cluster_id: target.spec.clusterID,
+    name: target.metadata.name,
+    node_uid: target.spec.nodeUID,
+    request_id: id,
+  };
 }
 
 function StationOperator() {
@@ -183,7 +239,9 @@ function StationOperator() {
 
   useEffect(() => {
     const release = () => releaseHold.current();
-    const hidden = () => { if (document.hidden) release(); };
+    const hidden = () => {
+      if (document.hidden) release();
+    };
     window.addEventListener("blur", release);
     window.addEventListener("pagehide", release);
     window.addEventListener("pointerup", release);
@@ -197,8 +255,12 @@ function StationOperator() {
     };
   }, []);
 
-  const activeOperations = operations.filter((operation) => !finalStates.has(operation.state));
-  const activeOperationKey = JSON.stringify(activeOperations.map(({ target }) => target.request_id));
+  const activeOperations = operations.filter(
+    (operation) => !finalStates.has(operation.state),
+  );
+  const activeOperationKey = JSON.stringify(
+    activeOperations.map(({ target }) => target.request_id),
+  );
   useEffect(() => {
     if (!session || activeOperations.length === 0) return;
     const controller = new AbortController();
@@ -206,35 +268,53 @@ function StationOperator() {
     let next = 0;
     async function observe() {
       const batch = activeOperations.slice(next, next + 8);
-      next = next + batch.length >= activeOperations.length ? 0 : next + batch.length;
-      const updates = await Promise.all(batch.map(async ({ target }) => {
-        const query = new URLSearchParams({ cluster_id: target.cluster_id, node_uid: target.node_uid });
-        try {
-          const status = await readJSON<{state: string}>(
-            `/api/v1/station/stations/${encodeURIComponent(target.name)}/operations/${encodeURIComponent(target.request_id)}?${query}`,
-            { signal: controller.signal },
-          );
-          return [target.request_id, status.state] as const;
-        } catch {
-          return [target.request_id, undefined] as const;
-        }
-      }));
+      next =
+        next + batch.length >= activeOperations.length
+          ? 0
+          : next + batch.length;
+      const updates = await Promise.all(
+        batch.map(async ({ target }) => {
+          const query = new URLSearchParams({
+            cluster_id: target.cluster_id,
+            node_uid: target.node_uid,
+          });
+          try {
+            const status = await readJSON<{ state: string }>(
+              `/api/v1/station/stations/${encodeURIComponent(target.name)}/operations/${encodeURIComponent(target.request_id)}?${query}`,
+              { signal: controller.signal },
+            );
+            return [target.request_id, status.state] as const;
+          } catch {
+            return [target.request_id, undefined] as const;
+          }
+        }),
+      );
       if (controller.signal.aborted) return;
       const states = new Map(updates);
-      setOperations((previous) => previous.map((entry) => ({
-        ...entry, state: states.get(entry.target.request_id) ?? entry.state,
-      })));
+      setOperations((previous) =>
+        previous.map((entry) => ({
+          ...entry,
+          state: states.get(entry.target.request_id) ?? entry.state,
+        })),
+      );
       timer = window.setTimeout(() => void observe(), 2000);
     }
     timer = window.setTimeout(() => void observe(), 900);
-    return () => { controller.abort(); window.clearTimeout(timer); };
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [session, activeOperationKey]);
 
   function track(target: TargetRequest, action: string) {
-    setOperations((previous) => [
-      { target, action, state: "queued" },
-      ...previous.filter((entry) => entry.target.request_id !== target.request_id),
-    ].slice(0, 100));
+    setOperations((previous) =>
+      [
+        { target, action, state: "queued" },
+        ...previous.filter(
+          (entry) => entry.target.request_id !== target.request_id,
+        ),
+      ].slice(0, 100),
+    );
   }
 
   function beginHold(station: RobotStation) {
@@ -243,13 +323,16 @@ function StationOperator() {
     const target = requestTarget(station, commandID());
     let held = true;
     let timer = 0;
-    const send = (action: string, keepalive = false) => readJSON<Receipt>(
-      `${base}/robots/pose`, {
-        method: "POST", keepalive,
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.token}` },
+    const send = (action: string, keepalive = false) =>
+      readJSON<Receipt>(`${base}/robots/pose`, {
+        method: "POST",
+        keepalive,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.token}`,
+        },
         body: JSON.stringify({ action, robots: [target] }),
-      },
-    );
+      });
     const release = () => {
       if (!held) return;
       held = false;
@@ -270,11 +353,16 @@ function StationOperator() {
     };
     releaseHold.current = release;
     setHoldTarget(stationKey(station));
-    void send("hold-begin").then(() => {
-      track(target, "回位");
-      if (held) void renew();
-      else void send("hold-release", true).catch(() => {});
-    }).catch(() => { release(); setMessage("回位请求未确认"); });
+    void send("hold-begin")
+      .then(() => {
+        track(target, "回位");
+        if (held) void renew();
+        else void send("hold-release", true).catch(() => {});
+      })
+      .catch(() => {
+        release();
+        setMessage("回位请求未确认");
+      });
   }
 
   async function logout() {
@@ -338,21 +426,21 @@ function StationOperator() {
           ),
         ];
       } else if (action === "stop") {
-        receipts = await readJSON<Receipt[]>(
-          `${base}/robots/pose`,
-          {
-            ...commandOptions({ action, robots: commands.map((command) => command.data) }),
-            method: "POST",
-          },
-        );
+        receipts = await readJSON<Receipt[]>(`${base}/robots/pose`, {
+          ...commandOptions({
+            action,
+            robots: commands.map((command) => command.data),
+          }),
+          method: "POST",
+        });
       } else {
-        receipts = await readJSON<Receipt[]>(
-          `${base}/robots/power`,
-          {
-            ...commandOptions({ desired: action, robots: commands.map((command) => command.data) }),
-            method: "PUT",
-          },
-        );
+        receipts = await readJSON<Receipt[]>(`${base}/robots/power`, {
+          ...commandOptions({
+            desired: action,
+            robots: commands.map((command) => command.data),
+          }),
+          method: "PUT",
+        });
       }
       if (receipts.length !== commands.length)
         throw new Error("操作回执数量不匹配，请重试");
@@ -380,11 +468,14 @@ function StationOperator() {
   );
   const selectedStations = stations.filter(
     (item) =>
-      item.status?.node?.state === "Bound" && item.status.node.controlsReady &&
+      item.status?.node?.state === "Bound" &&
+      item.status.node.controlsReady &&
       selected.includes(stationKey(item)),
   );
   const actions: Action[] = ["ready", "powered", "off", "stop"];
-  const list = wall ? visible.slice(wallPage * 12, wallPage * 12 + 12) : visible;
+  const list = wall
+    ? visible.slice(wallPage * 12, wallPage * 12 + 12)
+    : visible;
   return (
     <main className="station-operator">
       <header>
@@ -404,7 +495,10 @@ function StationOperator() {
               aria-label="搜索场站"
               placeholder="搜索节点、集群或 UID"
               value={search}
-              onChange={(event) => { setSearch(event.target.value); setWallPage(0); }}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setWallPage(0);
+              }}
             />
             <button onClick={() => setRefresh((key) => key + 1)}>刷新</button>
             <button aria-pressed={wall} onClick={() => setWall(!wall)}>
@@ -414,7 +508,11 @@ function StationOperator() {
               onClick={() =>
                 setSelected(
                   visible
-                    .filter((item) => item.status?.node?.state === "Bound" && item.status.node.controlsReady)
+                    .filter(
+                      (item) =>
+                        item.status?.node?.state === "Bound" &&
+                        item.status.node.controlsReady,
+                    )
                     .map(stationKey),
                 )
               }
@@ -422,10 +520,22 @@ function StationOperator() {
               选择当前在线节点
             </button>
             <button onClick={() => setSelected([])}>清空选择</button>
-            {wall && <>
-              <button disabled={wallPage === 0} onClick={() => setWallPage(wallPage - 1)}>上一页</button>
-              <button disabled={(wallPage + 1) * 12 >= visible.length} onClick={() => setWallPage(wallPage + 1)}>下一页</button>
-            </>}
+            {wall && (
+              <>
+                <button
+                  disabled={wallPage === 0}
+                  onClick={() => setWallPage(wallPage - 1)}
+                >
+                  上一页
+                </button>
+                <button
+                  disabled={(wallPage + 1) * 12 >= visible.length}
+                  onClick={() => setWallPage(wallPage + 1)}
+                >
+                  下一页
+                </button>
+              </>
+            )}
           </section>
           <section className="station-operator-toolbar" aria-label="批量操作">
             {actions.map((action) => (
@@ -438,7 +548,9 @@ function StationOperator() {
               </button>
             ))}
           </section>
-          <p id="hold-instructions">在机器人旁确认周围安全后按住回位，松开即发出停止请求。</p>
+          <p id="hold-instructions">
+            在机器人旁确认周围安全后按住回位，松开即发出停止请求。
+          </p>
           <section
             className={wall ? "station-operator-wall" : "station-operator-list"}
             aria-label="场站列表"
@@ -466,14 +578,19 @@ function StationOperator() {
                     {station.metadata.name}
                   </label>
                   <span>
-                    {station.spec.clusterID} ·{" "}
-                    {node?.state ?? "未知"}
-                    {node?.powerState && ` · ${powerStateText[node.powerState] ?? ""}`}
+                    {station.spec.clusterID} · {node?.state ?? "未知"}
+                    {node?.powerState &&
+                      ` · ${powerStateText[node.powerState] ?? ""}`}
                     {online && !node?.controlsReady && " · 控制服务未就绪"}
                   </span>
                   {wall && online && <LiveCamera station={station} />}
                   <button
-                    disabled={!online || !node?.holdReady || busy || Boolean(holdTarget && holdTarget !== key)}
+                    disabled={
+                      !online ||
+                      !node?.holdReady ||
+                      busy ||
+                      Boolean(holdTarget && holdTarget !== key)
+                    }
                     aria-pressed={holdTarget === key}
                     aria-describedby="hold-instructions"
                     className="station-operator-hold"
@@ -485,13 +602,17 @@ function StationOperator() {
                     onLostPointerCapture={() => releaseHold.current()}
                     onPointerCancel={() => releaseHold.current()}
                     onKeyDown={(event) => {
-                      if ((event.key === " " || event.key === "Enter") && !event.repeat) {
+                      if (
+                        (event.key === " " || event.key === "Enter") &&
+                        !event.repeat
+                      ) {
                         event.preventDefault();
                         beginHold(station);
                       }
                     }}
                     onKeyUp={(event) => {
-                      if (event.key === " " || event.key === "Enter") releaseHold.current();
+                      if (event.key === " " || event.key === "Enter")
+                        releaseHold.current();
                     }}
                     onBlur={() => releaseHold.current()}
                   >
@@ -516,12 +637,18 @@ function StationOperator() {
               );
             })}
           </section>
-          {operations.length > 0 && <section aria-label="设备执行结果">
-            <h2>设备执行结果</h2>
-            <ul>{operations.map(({ target, action, state }) => (
-              <li key={target.request_id}>{target.name} · {action} · {statusText[state] ?? state}</li>
-            ))}</ul>
-          </section>}
+          {operations.length > 0 && (
+            <section aria-label="设备执行结果">
+              <h2>设备执行结果</h2>
+              <ul>
+                {operations.map(({ target, action, state }) => (
+                  <li key={target.request_id}>
+                    {target.name} · {action} · {statusText[state] ?? state}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {detail && (
             <section
               className="station-operator-detail"

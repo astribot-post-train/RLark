@@ -48,13 +48,15 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 		map[schema.GroupVersionResource]string{clusterGVR: "ClusterList", enrollmentGVR: "NetworkEnrollmentList"},
 		cluster("cluster-a", "member-a"), cluster("cluster-b", "member-b"), record)
 	device := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{
-		Name: "robot", UID: "original", Labels: map[string]string{"rlark.io/robot-model": "s1u"},
+		Name: "robot", UID: "original", Labels: map[string]string{"rlark.io/robot-model": "s1u", stationRestartReady: "original"},
 	}})
 	journal := kubefake.NewSimpleClientset().CoreV1().ConfigMaps("station-command-fixture")
 	mux := http.NewServeMux()
 	CommandRoutes{
 		Targets: KubernetesTargets{Management: management, Members: membersFixture{"cluster-a": device}},
 		Journal: KubernetesJournal{Commands: journal},
+		Restarts: RestartQueue{Commands: KubernetesJournal{Commands: journal},
+			Reservations: kubefake.NewSimpleClientset().CoreV1().ConfigMaps("restart"), Members: membersFixture{"cluster-a": device}},
 	}.Register(mux)
 	gateway := NewGateway(key, mux)
 	sign := func(method, uri string, now time.Time) string {
@@ -123,6 +125,10 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 	if err := json.Unmarshal([]byte(entries.Items[0].Data[commandDataKey]), &command); err != nil || command.Actor != "iam-user-1" {
 		t.Fatalf("persisted command has invalid actor: %v", err)
 	}
+	if got := call("POST", restart, strings.ReplaceAll(input, "req-1", "competing"), token).Code; got != http.StatusConflict {
+		t.Fatalf("different restart while first reservation is active: HTTP %d", got)
+	}
+
 	const power = "/api/v1/rlinf.io/v1alpha1/robots/power"
 	result := call("PUT", power, `{"desired":"off","robots":[{"cluster_id":"cluster-a","name":"robot","node_uid":"original","request_id":"req-1"}]}`, sign("PUT", power, time.Now()))
 	var batch []receipt
@@ -134,7 +140,7 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 		t.Fatal(err)
 	}
 	if _, err := device.CoreV1().Nodes().Create(t.Context(), &corev1.Node{ObjectMeta: metav1.ObjectMeta{
-		Name: "robot", UID: "replacement", Labels: map[string]string{"rlark.io/robot-model": "s1u"},
+		Name: "robot", UID: "replacement", Labels: map[string]string{"rlark.io/robot-model": "s1u", stationRestartReady: "original"},
 	}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}

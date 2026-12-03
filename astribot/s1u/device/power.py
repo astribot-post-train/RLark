@@ -779,7 +779,7 @@ class Pose:
         self.decided, self.rest = threading.Event(), threading.Event()  # pose_running is behind it; it lies still
         self.decided.set()
         self.report = None  # {phase, reason, at}
-        self.operator_hold_id, self.operator_hold_deadline = "", 0.0
+        self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = "", 0.0, 0
         self.operator_hold_report = None
         self.desired, self.state_name, self.auto = "", "", False
         self.label, self.released, self.waiting = "", "", ""  # the desired pose's value, what took it over, why not home
@@ -832,14 +832,14 @@ class Pose:
             return 409, dict(reason=refused, state=self.power.state())
         return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
 
-    def start(self, before, hold_id="", hold_deadline=0.0):
+    def start(self, before, hold_id="", hold_deadline=0.0, hold_revision=0):
         with self.lock:
             refused = self.busy() or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.power.state())
             if hold_id and time.monotonic() >= hold_deadline:
                 return 409, dict(reason="operator_hold_expired")
-            self.operator_hold_id, self.operator_hold_deadline = hold_id, hold_deadline
+            self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = hold_id, hold_deadline, hold_revision
             self.moving, self.lowering, self.state_name = True, False, "moving"
             self.decided.clear()
             self.rest.clear()
@@ -918,7 +918,7 @@ class Pose:
             self.retry_after = time.monotonic() + POSE_RETRY_SECONDS
         self.decided.set()
         self.rest.set()
-        self.operator_hold_id, self.operator_hold_deadline = "", 0.0
+        self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = "", 0.0, 0
         self.moving = False  # last: from here on another start clears them
 
     def want(self, label):
@@ -1253,19 +1253,23 @@ def held_pose(labels, uid):
     if (not uid or labels.get(label + "-uid") != uid or not request or len(request) > 32
             or len(revision) != 13 or not revision.isdecimal()
             or not deadline.isdecimal() or len(deadline) not in (1, 13)):
-        return "", 0
-    return request, int(deadline)
+        return "", 0, 0
+    return request, int(revision), int(deadline)
 
 
 def operator_hold(pose, uid, seen):
-    request, until = held_pose(seen.get("labels", {}), uid)
+    request, revision, until = held_pose(seen.get("labels", {}), uid)
+    now = time.monotonic()
     remaining = until / 1000 - time.time()
     if pose.operator_hold_id:
-        if (request == pose.operator_hold_id and 0 < remaining <= 3.1 and operator_target(seen, uid)
-                and time.monotonic() < pose.operator_hold_deadline):
-            pose.operator_hold_deadline = time.monotonic() + remaining
-        else:
+        if not operator_target(seen, uid) or now >= pose.operator_hold_deadline:
             pose.operator_hold_deadline = 0
+        elif revision > pose.operator_hold_revision:
+            # A cached observation or a reordered watch event must never reset
+            # the monotonic deadline, even if the wall clock moves backwards.
+            pose.operator_hold_revision = revision
+            pose.operator_hold_deadline = (now + min(3.0, remaining)
+                                           if request == pose.operator_hold_id and 0 < remaining <= 3.1 else 0)
         return
     if (not request or not 0 < remaining <= 3.1 or not operator_target(seen, uid)
             or seen.get("annotations", {}).get(OPERATOR_HOLD_HANDLED) == "hold-" + request):
@@ -1273,7 +1277,7 @@ def operator_hold(pose, uid, seen):
     path = "/" + os.environ["NODE_NAME"]
     with node(path, timeout=1) as reply:
         metadata = json.load(reply)["metadata"]
-    current, deadline = held_pose(metadata.get("labels", {}), uid)
+    current, revision, deadline = held_pose(metadata.get("labels", {}), uid)
     remaining = deadline / 1000 - time.time()
     if (not operator_target(metadata, uid) or current != request or not 0 < remaining <= 3.1
             or metadata.get("annotations", {}).get(OPERATOR_HOLD_HANDLED) == "hold-" + request):
@@ -1282,7 +1286,8 @@ def operator_hold(pose, uid, seen):
                     annotations={OPERATOR_HOLD_HANDLED: "hold-" + request}), timeout=1).close()
     status, permit = pose.check()
     if status == 200:
-        status, permit = pose.start(permit["before"], request, time.monotonic() + deadline / 1000 - time.time())
+        remaining = min(3.0, deadline / 1000 - time.time())
+        status, permit = pose.start(permit["before"], request, time.monotonic() + remaining, revision)
     if status != 202:
         pose.operator_hold_report = dict(request_id=request, phase="refused", reason=permit.get("reason", "unknown"), at=time.time())
 

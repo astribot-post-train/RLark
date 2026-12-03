@@ -1368,7 +1368,7 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
         return Reply(json.dumps({"metadata": md}))
 
     class Pose:
-        operator_hold_id, operator_hold_deadline = "", 0
+        operator_hold_id, operator_hold_deadline, operator_hold_revision = "", 0, 0
         quiet_until = 0
 
         def refusal(self):
@@ -1377,9 +1377,9 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
         def check(self):
             return 200, {"before": 90}
 
-        def start(self, before, request, deadline):
+        def start(self, before, request, deadline, revision):
             calls.append(request)
-            self.operator_hold_id, self.operator_hold_deadline = request, deadline
+            self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = request, deadline, revision
             return 202, {}
 
     monkeypatch.setattr(power, "node", node)
@@ -1387,9 +1387,14 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
     labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000003000"
     power.operator_hold(pose, "current", seen)
     assert calls == ["gesture"] and power.Pose.unwanted(pose) == ""
-    wall[0] += 1
     tick[0] += 1
+    power.operator_hold(pose, "current", seen)
+    assert pose.operator_hold_deadline == 63
+    wall[0] += 1
     labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
+    power.operator_hold(pose, "current", seen)
+    assert pose.operator_hold_deadline == 64
+    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000004000"
     power.operator_hold(pose, "current", seen)
     assert pose.operator_hold_deadline == 64
     tick[0] = 64.1

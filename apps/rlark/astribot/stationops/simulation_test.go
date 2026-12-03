@@ -69,7 +69,7 @@ func TestStationOperatorThroughIAMGatewayAndSimulatedDevice(t *testing.T) {
 	kube := kubefake.NewSimpleClientset()
 	commands := kube.CoreV1().ConfigMaps("simulated-commands")
 	mux := http.NewServeMux()
-	ops.CommandRoutes{Targets: targetFixture{}, Journal: ops.KubernetesJournal{Commands: commands}}.Register(mux)
+	ops.CommandRoutes{Targets: targetFixture{}, Journal: ops.KubernetesJournal{Commands: commands}, Restarts: ops.KubernetesJournal{Commands: commands}}.Register(mux)
 	gateway := ops.NewGateway(key, mux)
 
 	const action = "/api/v1/rlinf.io/v1alpha1/nodes/robot/machine-restart?namespace=rlark-agent-member"

@@ -35,14 +35,14 @@ GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astri
 
 场站网关服务于独立场站页。Nginx 仅将通过授权的机器人操作员请求转发到内部 Compose 网络上的场站网关。IAM 签发有效期为 30 秒、与准确 HTTP 方法和请求地址绑定的 Ed25519 凭据。场站网关持有公钥、管理面清单读取凭据和成员集群读凭据的访问权。派发器独立运行，只能访问单独的成员集群写凭据。成员凭据沿用场站成员 Secret 的命名规则，包含集群 ID 归属注解、校验 CA 的 kubeconfig、服务账号的命名空间、名称和 UID，以及令牌受众。令牌过期前须轮换。迁移 002 保留原有角色分配。
 
-1. 应用[场站操作员发布目录](../../release/station-operator/management-rbac.yaml)中的管理面权限。在每个成员集群应用读取角色和准入策略，确认策略类型检查通过，拒绝修改受保护字段及携带不同 Node UID 的请求，再应用写角色绑定。成员 API 必须支持 `admissionregistration.k8s.io/v1` 的 ValidatingAdmissionPolicy。管理面使用 kcp 时，在根 workspace 应用管理面权限，逐一验证各身份能读到授权资源，同时禁止其读取另一身份的凭据或修改无关资源。
-2. 通过 `rlarkadm identity issue --station-operator --kcp-kubeconfig <当前管理员配置> --kcp-server <组件访问地址> --output-dir <受保护的身份目录>` 签发两个各自受限的管理面 kubeconfig，将专用成员凭据 Secret 放在对应的读写命名空间中。独立的 IAM PKCS#8 Ed25519 私钥存放在已有的受保护 IAM 目录中，场站网关仅挂载公钥。该密钥与工作负载提交签名密钥分开。
-3. 使用发布镜像摘要启动独立 Compose 服务。部署配套的 S1U 电源服务和节点 tuner，检查它们均报告当前 Node UID。默认关闭角色。在依赖就绪后，将 `STATION_OPERATOR_URL` 设置为 `http://astribot-station-operator:8094`，将 `STATION_OPERATOR_SIGNING_KEY` 设置为已挂载私钥的路径。灰度前，用 `STATION_OPERATOR_CANARY_USER_ID` 限定到指定操作员账号的稳定 IAM ID。移除签名密钥配置并滚动更新 IAM，即可关闭准入。
+1. 用 `rlarkctl release station-operator management -e <环境> --tree <候选源码归档>` 准备管理面。通过 `rlarkadm identity issue --station-operator --kcp-kubeconfig <当前管理员配置> --kcp-server <组件访问地址> --output-dir <受保护的身份目录>` 签发两套 KCP kubeconfig。逐一核验两套身份的允许权限，并验证无法读取另一身份的凭据或修改无关资源。
+2. 对每个活跃成员执行 `rlarkctl release station-operator member -e <环境> --tree <候选源码归档> --cluster <集群 ID> --kubeconfig <成员管理员配置>`。命令核对管理员配置确实对应已注册的集群，安装[成员准入策略](../../release/station-operator/member-writer-policy.yaml)，再以 dry-run 确认受保护字段写入被拒绝，最后分别下发成员读、写凭据。成员 API 必须支持 `admissionregistration.k8s.io/v1` 的 ValidatingAdmissionPolicy。独立的 IAM PKCS#8 Ed25519 私钥存放在受保护 IAM 目录中，场站网关仅挂载公钥。该密钥与工作负载提交签名密钥分开。
+3. 使用发布镜像摘要启动独立 Compose 服务。部署配套的 S1U 电源服务和节点 tuner，检查它们均报告当前 Node UID。默认关闭角色。在依赖就绪后，将 `STATION_OPERATOR_URL` 设置为 `http://astribot-station-operator:8094`，将 `STATION_OPERATOR_SIGNING_KEY` 设置为已挂载私钥的路径。灰度前，用 `STATION_OPERATOR_CANARY_USER_ID` 限定到指定操作员账号的稳定 IAM ID。控制台发布阶段会先逐一核验所有活跃成员的读写凭据与受保护字段拒绝，再启用 IAM。移除签名密钥配置并滚动更新 IAM，即可关闭准入。
 4. 扩大范围前，用指定机器人操作员、管理员和只读账号验收两个控制台入口。检查场站落地页、退出、同一浏览器切换角色、其他业务路由拒绝和只读账号写入拒绝。用模拟设备验证节点替换、重复请求、指令派发和设备安全检查。
 
-HTTP 202 表示已写入不可修改的指令记录或已续期回位。控制台分别显示入队、派发和设备反馈，只有提交者可以按请求 ID 查看反馈。观察超时表示仍未拿到完成确认。派发成功仅代表成员 API 已接收指令。电源控制由设备确认达到期望状态。回位由设备报告到达或停止，重启则要看到设备再次启动的证据。
+HTTP 202 表示已写入不可修改的指令记录或已续期回位。控制台分别显示入队、派发和设备反馈，只有提交者可以按请求 ID 查看反馈。观察超时表示仍未拿到完成确认。派发成功仅代表成员 API 已接收指令。电源控制由设备确认达到期望状态。回位由设备报告到达或停止，重启则要看到设备再次启动的证据。同一个 Node UID 已有待处理重启时，其他请求 ID 返回 409，原请求 ID 重试返回已有回执。
 
-按住回位一次只操作一台。首次按下会登记本次按键，首次续期成功后才允许设备动作。松开、指针取消、标签页隐藏或浏览器失焦会结束续期。即使断网，设备也会在本地校验三秒期限，并继续执行原有的占用、急停和维护检查。控制台服务与设备需要同步时钟。
+按住回位一次只操作一台。首次按下会登记本次按键，首次续期成功后才允许设备动作。松开、指针取消、标签页隐藏或浏览器失焦会结束续期。即使断网，设备也会按本地单调时钟校验三秒期限，并继续执行原有的占用、急停和维护检查。只有更高版本的租约能延长尚未到期的回位，旧观察与墙上时钟修正都不能续期。控制台服务与设备需要同步时钟。
 
 相机墙每页最多十二路，以每秒三帧播放有时长上限的 MJPEG 流。重连会重新核验会话与当前 Node UID。验收应确认断网后不会继续续期，同名替换节点不会收到旧动作或展示旧视频。
 

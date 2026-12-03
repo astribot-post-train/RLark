@@ -576,6 +576,11 @@ func (r *Run) act(ctx context.Context, stage string, current State) error {
 	case "server":
 		return r.setPlane(ctx, current, "rlark-server", "rlark-controller-manager")
 	case "console":
+		if compose := cmp.Or(desired.Compose, current.Compose); compose != nil && compose.Variables["STATION_OPERATOR_SIGNING_KEY"] != "" {
+			if err := verifyStationOperatorMembers(ctx, site.Management, site.Core); err != nil {
+				return fmt.Errorf("station operator authorization preflight: %w", err)
+			}
+		}
 		return r.setPlane(ctx, current, "astribot-iam", "rlark-ui")
 	case "addons":
 		for _, cluster := range slices.Sorted(maps.Keys(desired.Clusters)) {

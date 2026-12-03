@@ -48,9 +48,10 @@ type Journal interface {
 }
 
 type CommandRoutes struct {
-	Targets TargetResolver
-	Journal Journal
-	Holds   Holds
+	Targets  TargetResolver
+	Journal  Journal
+	Restarts Journal
+	Holds    Holds
 }
 
 type receipt struct {
@@ -190,9 +191,16 @@ func (h CommandRoutes) submit(r *http.Request, request Request, kind, value, nam
 	if err != nil {
 		return result
 	}
-	created, err := h.Journal.Submit(r.Context(), Command{Request: request, Kind: kind, Value: value, Actor: actor})
+	journal := h.Journal
+	if kind == "machine-restart" {
+		journal = h.Restarts
+	}
+	if journal == nil {
+		return result
+	}
+	created, err := journal.Submit(r.Context(), Command{Request: request, Kind: kind, Value: value, Actor: actor})
 	switch {
-	case errors.Is(err, ErrConflict):
+	case errors.Is(err, ErrConflict), errors.Is(err, ErrTarget):
 		result.Status, result.Reason = http.StatusConflict, ErrConflict.Error()
 	case err == nil:
 		result.Status, result.Reason, result.Created = http.StatusAccepted, "", created

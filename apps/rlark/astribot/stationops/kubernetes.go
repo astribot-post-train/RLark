@@ -126,6 +126,10 @@ func commandName(request Request) string {
 }
 
 func (j KubernetesJournal) Submit(ctx context.Context, command Command) (bool, error) {
+	return j.submitAt(ctx, command, time.Now().UTC())
+}
+
+func (j KubernetesJournal) submitAt(ctx context.Context, command Command, at time.Time) (bool, error) {
 	if j.Commands == nil {
 		return false, errors.New("station command journal unavailable")
 	}
@@ -140,7 +144,7 @@ func (j KubernetesJournal) Submit(ctx context.Context, command Command) (bool, e
 			Labels: map[string]string{"station.rlark.io/robot-operation": "true"},
 		},
 		Immutable: &immutable,
-		Data:      map[string]string{commandDataKey: string(content), issuedDataKey: time.Now().UTC().Format(time.RFC3339Nano)},
+		Data:      map[string]string{commandDataKey: string(content), issuedDataKey: at.Format(time.RFC3339Nano)},
 	}
 	_, err = j.Commands.Create(ctx, entry, metav1.CreateOptions{})
 	if err == nil {
@@ -149,13 +153,25 @@ func (j KubernetesJournal) Submit(ctx context.Context, command Command) (bool, e
 	if !apierrors.IsAlreadyExists(err) {
 		return false, fmt.Errorf("create robot command: %w", err)
 	}
-	existing, err := j.Commands.Get(ctx, entry.Name, metav1.GetOptions{})
+	found, err := j.recorded(ctx, command)
+	if err == nil && !found {
+		return false, ErrConflict
+	}
+	return false, err
+}
+
+func (j KubernetesJournal) recorded(ctx context.Context, command Command) (bool, error) {
+	existing, err := j.Commands.Get(ctx, commandName(command.Request), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("read existing robot command: %w", err)
 	}
+	var stored Command
 	if existing.Immutable == nil || !*existing.Immutable || existing.Labels["station.rlark.io/robot-operation"] != "true" ||
-		existing.Data[commandDataKey] != string(content) {
+		json.Unmarshal([]byte(existing.Data[commandDataKey]), &stored) != nil || stored != command {
 		return false, ErrConflict
 	}
-	return false, nil
+	return true, nil
 }

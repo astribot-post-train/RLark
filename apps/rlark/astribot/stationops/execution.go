@@ -76,6 +76,9 @@ func (e Executor) Execute(ctx context.Context, command Command) (ExecutionState,
 		return e.complete(ctx, command.Request, ExecutionRefused, ErrTarget)
 	}
 	if err = run(ctx); err != nil {
+		if errors.Is(err, ErrConflict) || errors.Is(err, ErrTarget) {
+			return e.complete(ctx, command.Request, ExecutionRefused, err)
+		}
 		// A failed response may have lost a successful physical action.
 		// Keep the claim instead of retrying an outcome that is unknown.
 		return ExecutionExecuting, err

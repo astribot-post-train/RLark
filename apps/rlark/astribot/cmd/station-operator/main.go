@@ -37,6 +37,7 @@ func run(ctx context.Context) error {
 	writeNamespace := flag.String("write-credentials", "station-operator-writer-credentials", "member kubeconfig intent writer namespace")
 	commandNamespace := flag.String("commands", "station-operator-commands", "immutable station commands namespace")
 	resultNamespace := flag.String("results", "station-operator-results", "device delivery receipt namespace")
+	restartNamespace := flag.String("restarts", "station-operator-restarts", "per-Node restart reservations namespace")
 	holdNamespace := flag.String("holds", "station-operator-holds", "station hold lease namespace")
 	keyPath := flag.String("public-key", "", "station IAM Ed25519 public verification key")
 	flag.Parse()
@@ -44,9 +45,9 @@ func run(ctx context.Context) error {
 		return errors.New("explicit kubeconfig and gateway or dispatcher mode are required")
 	}
 	stores := map[string]struct{}{}
-	for _, namespace := range []string{*readNamespace, *writeNamespace, *commandNamespace, *resultNamespace, *holdNamespace} {
+	for _, namespace := range []string{*readNamespace, *writeNamespace, *commandNamespace, *resultNamespace, *holdNamespace, *restartNamespace} {
 		if _, exists := stores[namespace]; exists || namespace == "" {
-			return errors.New("the command, result, hold, reader and writer stores require distinct namespaces")
+			return errors.New("the command, result, restart, hold, reader and writer stores require distinct namespaces")
 		}
 		stores[namespace] = struct{}{}
 	}
@@ -114,7 +115,11 @@ func run(ctx context.Context) error {
 	reads.Register(routes)
 	stationops.OperationStatus{Reads: reads, Commands: commands,
 		Results: stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)}}.Register(routes)
-	stationops.CommandRoutes{Targets: targets, Journal: stationops.KubernetesJournal{Commands: commands}, Holds: stationops.Holds{Records: holds}}.Register(routes)
+	journal := stationops.KubernetesJournal{Commands: commands}
+	stationops.CommandRoutes{
+		Targets: targets, Journal: journal, Holds: stationops.Holds{Records: holds},
+		Restarts: stationops.RestartQueue{Commands: journal, Reservations: core.CoreV1().ConfigMaps(*restartNamespace), Members: reader},
+	}.Register(routes)
 	server := http.Server{
 		Addr: *address, Handler: stationops.NewGateway(key, routes),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
