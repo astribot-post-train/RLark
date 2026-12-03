@@ -1,3 +1,4 @@
+import { vendorCodesLabel } from "./vendorCodes.js";
 import { robotPowerNote, robotPowerState, type ControlledRobot, type RobotPoseReport } from "./siteNodeDisplay.js";
 
 // What this page asked of a robot last. status is the Gateway's for the robot, 0 while it has not answered; reportedAt is
@@ -70,7 +71,8 @@ export function robotReasonLabel(reason: string, zh: boolean): string {
   const [kind, ...rest] = reason.split(": ");
   const known = reasons[kind];
   if (!known) return reason;
-  const why = rest.join(": ");
+  // A fault's codes in words, but for a self-collision, which says below what to do about it.
+  const why = kind === "fault" && !rest.join(": ").includes(SELF_COLLISION) ? vendorCodesLabel(rest.join(": "), zh) : rest.join(": ");
   const text = known[zh ? 0 : 1] + (why ? (zh ? `（${why}）` : ` (${why})`) : "");
   return why.includes(SELF_COLLISION) ? text + (zh ? "：会自碰，先把手臂拖开" : ": it would collide with itself; drag its arms apart first") : text;
 }

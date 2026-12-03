@@ -91,6 +91,13 @@ export function nodeNetworkKey(node: CRDNode): string {
   return `${node.metadata.namespace ?? ""}/${node.metadata.name}`;
 }
 
+// The S1U's vendor page, through the console's nginx (port 5141, rlark-ui.nginx.conf): opened at the robot's own
+// node address its script dials 192.168.0.10, which only the robot's own network reaches. undefined for other nodes.
+export function vendorPageURL(node: CRDNode): string | undefined {
+  const address = nodeNetworkModel(node).addresses[0]?.address;
+  return node.metadata.labels?.["rlark.io/robot-model"] === "s1u" && address ? `http://${window.location.hostname}:5141/${address}/` : undefined;
+}
+
 export function nodeNetworkModel(node: CRDNode, network?: NodeNetworkDisplay) {
   const primary =
     node.status?.addresses?.find((item) => item.type === "InternalIP")?.address ?? node.status?.addresses?.[0]?.address;

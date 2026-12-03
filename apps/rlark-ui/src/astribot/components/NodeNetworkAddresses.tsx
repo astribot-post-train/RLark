@@ -1,15 +1,13 @@
 import { ExternalLink } from "lucide-react";
 import type { CRDNode } from "../../types";
 import { CopyButton } from "./CopyButton.js";
-import { nodeClockContested, nodeClockLine, nodeLinkHealth, nodeLinkLine, nodeNeedsPerson, nodeNetworkModel, nodeSelfLine, type NodeNetworkDisplay } from "../lib/nodeNetwork.js";
+import { nodeClockContested, nodeClockLine, nodeLinkHealth, nodeLinkLine, nodeNeedsPerson, nodeNetworkModel, nodeSelfLine, vendorPageURL, type NodeNetworkDisplay } from "../lib/nodeNetwork.js";
 import { formatChinaDateTime } from "../../utils/time.js";
 
 // lan is the address of a robot's entry device (its Orin) on its site's network, where a scan last saw it.
 export function NodeNetworkAddresses({ node, network, lan, zh }: { node: CRDNode; network?: NodeNetworkDisplay; lan?: string; zh: boolean }) {
   const model = nodeNetworkModel(node, network);
-  // The S1U's vendor page, through the console's nginx (port 5141, rlark-ui.nginx.conf): opened at the robot's own
-  // tunnel address its script dials 192.168.0.10, which only the robot's own network reaches.
-  const vendorAddress = node.metadata.labels?.["rlark.io/robot-model"] === "s1u" ? model.addresses[0]?.address : undefined;
+  const vendorPage = vendorPageURL(node);
   const messages = {
     unreported: zh ? "未上报" : "Not reported",
     stale: zh ? "上次上报" : "Last reported",
@@ -47,10 +45,10 @@ export function NodeNetworkAddresses({ node, network, lan, zh }: { node: CRDNode
           <CopyButton value={lan} zh={zh} iconOnly className="node-network-copy" label={`${zh ? "复制 局域网" : "Copy LAN"} ${lan}`} />
         </span>
       )}
-      {vendorAddress && (
+      {vendorPage && (
         <span className="node-network-line">
           <span className="node-network-label">{zh ? "厂商" : "Vendor"}</span>
-          <a className="node-vendor-page" href={`http://${window.location.hostname}:5141/${vendorAddress}/`} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>
+          <a className="node-vendor-page" href={vendorPage} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>
             {zh ? "厂商页面" : "Vendor page"}
             <ExternalLink size={12} aria-hidden="true" />
           </a>

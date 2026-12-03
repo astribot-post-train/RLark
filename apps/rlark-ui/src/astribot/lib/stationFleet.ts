@@ -12,10 +12,12 @@ import {
   robotMaintenanceState,
   robotPowerState,
   robotRepair,
+  robotPowerCodes,
   robotSelfCheckFailures,
   robotSelfCheckState,
 } from "./siteNodeDisplay.js";
 import { robotPoseDesired } from "./robotPose.js";
+import { vendorCodesLabel } from "./vendorCodes.js";
 import { cameraCells, publishedCameras } from "./cameras.js";
 
 export type FleetViewMode = "table" | "cards" | "wall";
@@ -146,10 +148,8 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
       annotations["rlark.io/robot-call"] === "true" ||
       robotRepair(annotations["rlark.io/repair"])?.phase === "called",
     cameraFault,
-    occupied:
-      labels["rlark.io/occupied"] === "true" ||
-      labels["rlark.io/occupancy"] === "occupied" ||
-      annotations["rlark.io/occupancy"] === "occupied",
+    // Held by a Run or another program (a batch replay): the claim the Gateway grants, rlark.io/robot-claim.
+    occupied: Boolean(labels["rlark.io/robot-claim"]),
     alertSeverity: severity,
     alertReason: severity
       ? state === "estop"
@@ -167,9 +167,11 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
                   : "Maintenance"
       : "",
     alertDetail:
-      severity === 3 && state !== "estop" && state !== "fault"
-        ? robotSelfCheckFailures(annotations["rlark.io/self-check"]).join("、")
-        : "",
+      state === "fault"
+        ? vendorCodesLabel(robotPowerCodes(annotations["rlark.io/power"]), true)
+        : severity === 3 && state !== "estop"
+          ? robotSelfCheckFailures(annotations["rlark.io/self-check"]).join("、")
+          : "",
     heartbeatMs: Number.isFinite(lastSeen) ? lastSeen : 0,
     restarts: item.status?.node?.reboots ?? 0,
   };

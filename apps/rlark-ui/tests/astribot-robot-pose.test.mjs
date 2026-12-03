@@ -218,3 +218,8 @@ test("a robot wanted home says where it is and why not home; any press value is 
   assert.equal(desiredPoseView(labels("released"), power("control_source: VR"), true).text, "已退出期望回位：控制权在别处（VR）。再点“期望回位”恢复");
   assert.equal(desiredPoseView(labels(""), undefined, true).short, "等待上报");
 });
+
+test("a hardware fault's vendor codes are said in words", () => {
+  assert.equal(robotReasonLabel("fault: 12244050,12230800", true), "硬件报错（12244050 5 号电机欠压、12230800 EtherCAT 3 号板 CAN8 故障）");
+  assert.equal(siteNodeDisplay.robotPowerCodes(JSON.stringify({ errors: [], waiting: "driver_on asked for; again 80 s after it if it does not take; last error codes 12244180" })), "12244180");
+});

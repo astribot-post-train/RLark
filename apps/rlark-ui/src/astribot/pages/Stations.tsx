@@ -46,7 +46,7 @@ import "./StationsCards.css";
 import "../components/controlPlaneBadge.css";
 
 const VIEW_STORAGE_KEY = "rlark.stations.view";
-type SummaryFilter = "" | "alerts" | "driver" | "powered" | "off" | "home" | "notHome" | "calling" | "camera" | "occupied" | "offline";
+type SummaryFilter = "" | "alerts" | "driver" | "powered" | "off" | "home" | "notHome" | "calling" | "camera" | "occupied" | "free" | "offline";
 
 interface FleetGroup {
   id: string;
@@ -373,6 +373,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           case "calling": return meta.calling;
           case "camera": return meta.cameraFault;
           case "occupied": return meta.occupied;
+          case "free": return Boolean(meta.model) && !meta.occupied;
           case "offline": return itemPhase === "Offline";
           default: return true;
         }
@@ -1038,6 +1039,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     { id: "calling", label: zh ? "呼叫中" : "Calling", count: [...metaByKey.values()].filter((meta) => meta.calling).length },
     { id: "camera", label: zh ? "相机异常" : "Camera faults", count: metrics.cameraFault },
     { id: "occupied", label: zh ? "占用中" : "Occupied", count: metrics.occupied },
+    { id: "free", label: zh ? "未占用" : "Free", count: [...metaByKey.values()].filter((meta) => meta.model && !meta.occupied).length },
     { id: "offline", label: zh ? "离线" : "Offline", count: metrics.byPhase.Offline ?? 0 },
   ];
   const modes: [FleetViewMode, string][] = [

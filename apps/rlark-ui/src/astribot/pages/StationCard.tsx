@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Camera, ChevronDown } from "lucide-react";
+import { Camera, ChevronDown, ExternalLink } from "lucide-react";
 import { request } from "../../api";
 import { stationsApi, type StationItem } from "../api";
 import type { ClusterSummary, CRDNode } from "../../types";
@@ -29,10 +29,12 @@ import {
 import {
   admissionStateClass, admissionStateLabel, machineModel, robotMaintenanceLabel, robotMaintenanceState,
   robotPowerActionBlocked, robotPowerActionTiming, robotPowerActionWait, robotPowerDesired, robotPowerState,
-  robotPowerStateNote, robotRepair, robotRepairTag, robotSelfCheckFailures, robotSelfCheckLabel,
+  robotPowerCodes, robotPowerStateNote, robotRepair, robotRepairTag, robotSelfCheckFailures, robotSelfCheckLabel,
   robotSelfCheckState, type NodeAdmission, type RobotPowerAction, type SiteNode,
 } from "../lib/siteNodeDisplay";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
+import { vendorPageURL } from "../lib/nodeNetwork";
+import { vendorCodesLabel } from "../lib/vendorCodes";
 import { NetworkBadge } from "./StationFields";
 
 // A robot's cameras as the tile's media surface: the main view streams at the page's preview rate, and the strip
@@ -623,6 +625,7 @@ export const StationCard = memo(function StationCard({
   const repair = robotRepair(nodeAnnotations?.["rlark.io/repair"]);
   const selfCheckFailures = selfCheck === "failed" ? robotSelfCheckFailures(nodeAnnotations?.["rlark.io/self-check"]).join("、") : "";
   const repairTag = robotRepairTag(repair, zh);
+  const vendorPage = vendorPageURL({ ...node, metadata: { ...node.metadata, labels } } as CRDNode);
   // The tile always carries both power actions, both driver actions, home and its stop, grouped by function. What the
   // current state cannot act on stays visible but disabled, with the reason in its tooltip and on the note line; the
   // robot's power service still has the final say over any command that is sent.
@@ -637,7 +640,11 @@ export const StationCard = memo(function StationCard({
     ] },
   ];
   const held = labels?.["rlark.io/robot-holder"] === "vendor";
-  const stateNote = held ? "" : robotPowerStateNote(powerNow, zh);
+  // Why the robot is not what is wanted, by the vendor's codes: a fault's, or those a driver that falls at once fell on.
+  const powerCodes = held ? "" : robotPowerCodes(nodeAnnotations?.["rlark.io/power"]);
+  const codesNote = powerCodes && (powerNow === "fault" || (powerNow === "powered" && powerDesired === "ready"))
+    ? `${powerNow === "fault" ? "" : zh ? "驱动起不来，" : "The driver does not stay up, "}${zh ? "厂商码" : "vendor codes"} ${vendorCodesLabel(powerCodes, zh)}` : "";
+  const stateNote = [held ? "" : robotPowerStateNote(powerNow, zh), codesNote].filter(Boolean).join(zh ? "；" : "; ");
   const requestView = power.request ? powerRequestText(power.request, zh) : undefined;
   const detailsID = `station-details-${station.metadata.namespace}-${station.metadata.name}`;
   const nameID = `${detailsID}-card-name`;
@@ -763,6 +770,7 @@ export const StationCard = memo(function StationCard({
         {repairTag && <span className={`station-tile-tag is-${repairTag.tone}`} title={repairTag.title}>{repairTag.text}</span>}
         {siteNode?.identity_verified === "False" && <span className="station-tile-tag is-alert" title={siteNode?.identity_reason}>{zh ? "身份不匹配" : "identity mismatch"}</span>}
         <NetworkBadge state={stationNetworkState(station)} zh={zh} />
+        {vendorPage && <a className="station-tile-tag station-tile-vendor" href={vendorPage} target="_blank" rel="noreferrer">{zh ? "厂商页面" : "Vendor page"}<ExternalLink size={11} aria-hidden="true" /></a>}
       </div>
     </div>
   </>;

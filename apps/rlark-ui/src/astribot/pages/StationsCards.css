@@ -1749,3 +1749,7 @@
 
 /* The batch row's count of chosen robots wanted home that are not there; each one's why in its title. */
 .stations-page .stations-not-home { align-self: center; color: color-mix(in srgb, var(--orange) 80%, var(--ink)); font-size: 12px; }
+
+/* The robot's vendor page, a tag that opens it in a new tab. */
+.stations-page a.station-tile-vendor { color: inherit; text-decoration: none; }
+.stations-page a.station-tile-vendor:hover { text-decoration: underline; }

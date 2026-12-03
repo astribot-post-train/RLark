@@ -452,6 +452,13 @@ export function robotPowerNote(annotation?: string): { waiting?: string; errors?
   }
 }
 
+// The vendor codes behind a robot not being what is wanted: the errors of its fault, or the last error codes a driver
+// that falls at once fell on (waiting "…; last error codes 12244050"); "" for none.
+export function robotPowerCodes(annotation?: string): string {
+  const power = robotPowerNote(annotation);
+  return power.errors?.length ? power.errors.join(",") : power.waiting?.match(/last error codes ([\d,]+)/)?.[1] ?? "";
+}
+
 // Where the robot is with a maintenance its Addon does by itself while nobody uses it (a restart its node profile
 // needs or a person asked for, the Orin's switch of a payload): waiting | queued | lowering | acting | failed; ""
 // where there is none. What it is and why it waits is the Node's annotation rlark.io/maintenance.

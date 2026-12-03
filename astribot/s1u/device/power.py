@@ -311,6 +311,7 @@ class Power:
         self.call = call
         self.codes, self.codes_at, self.powered_off_at = [], -float("inf"), None
         self.errors_since = None  # since when the vendor's codes have held an error without a break
+        self.last_errors = []  # the error codes of the last publication that had any: why a driver that fell did
         # When the driver was last seen running, and how long after it the motors keep their power.
         self.driver_at, self.driver_stop_seconds = -float("inf"), driver_stop_seconds
         # When the driver's process was last seen to end, and when the hardware last reported its own code.
@@ -381,6 +382,9 @@ class Power:
             code.startswith("13") and now - self.gone_at < GONE_SECONDS or code.startswith("12") and off)], now
         if any(code.startswith("13") for code in self.codes):
             self.driver_at = self.codes_at
+        errors = [code for code in self.codes if code[2] == "2" and code not in WARNINGS]
+        if errors:
+            self.last_errors = errors
         if sorted(self.codes) != sorted(before):
             self.changed.set()
 
@@ -662,7 +666,9 @@ class Power:
             if up != self.tried:  # the step before took: this one is a first attempt
                 self.tried, self.pause, self.retry_at = up, RETRY_SECONDS[up], 0.0
             if now < self.retry_at:
-                self.waiting = "%s asked for; again %d s after it if it does not take" % (up, self.pause / 2)
+                # A driver that falls at once falls on the hardware's codes (12-03: motor undervoltage), only for a moment.
+                self.waiting = "%s asked for; again %d s after it if it does not take%s" % (
+                    up, self.pause / 2, "; last error codes %s" % ",".join(self.last_errors) if self.last_errors else "")
                 return
             print("%s %s: the desired state is %s and the robot is %s" % (
                 time.strftime("%F %T"), up, desired, self.summary()), flush=True)
