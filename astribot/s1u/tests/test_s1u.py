@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import struct
 import time
 from pathlib import Path
 
@@ -646,7 +647,9 @@ class TimeChain:
         self.proc, self.adjusted, self.published, self.killed, self.offset = tmp_path / "proc", [], [], [], 0.02
         (tmp_path / "in-use").mkdir()
         self.host, self.monkeypatch = tmp_path, monkeypatch
-        (tmp_path / "profile").write_text("S1U_KUBERNETES_CPUS=0\nS1U_VENDOR_DRIVER=astribot_driver\n")
+        (tmp_path / "profile").write_text("S1U_KUBERNETES_CPUS=0\nS1U_VENDOR_DRIVER=astribot_driver\nS1U_ROS_IP_ADDRESS=192.168.0.10\n")
+        self.served = []
+        monkeypatch.setattr(clock, "serve", self.served.append)  # NTP for the Orin, on its own thread
         for name, value in dict(S1U_NODE_PROFILE=str(tmp_path / "profile"), S1U_SITE_TIME_SOURCE="10.254.240.1",
                                 NODE_NAME="s1u-01-x86", S1U_NODE_WANTED="installed").items():
             monkeypatch.setenv(name, value)
@@ -1018,7 +1021,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     # What is asked, run by a real shell on a machine without any of it: every answer under its own name.
     asked = subprocess.run(["sh", "-c", next(line for line in sent if line.startswith("echo unit="))],
                            capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "found", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp"]
+    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "found", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
@@ -1595,3 +1598,16 @@ def test_a_node_the_installer_did_not_declare_is_declared_from_its_record_on_the
     tuned.annotations = {node_tuner.INSTALL_SPEC: "install-v2.x", node_tuner.INSTALL_STATE: "not Ready 3 min after its join"}
     tuned.follow()
     assert tuned.annotations[node_tuner.INSTALL_STATE] == "not Ready 3 min after its join"
+
+
+def test_the_orin_sets_its_clock_by_ntp_from_its_x86(tmp_path, monkeypatch):
+    """s1u-029, s1u-081 12-03: the vendor's Orin script waited for pool.ntp.org, which the site lets no NTP out to, and
+    never started ptp4l and phc2sys. The Orin's NTP names are the x86, which answers with its own clock."""
+    keeper = orin.Orin("192.168.0.11", "astribot", "192.168.0.10", "s1u-02-x86", "x", "y", [], ["pool.ntp.org", "time.google.com"])
+    assert keeper.ntp_hosts == "192.168.0.10 pool.ntp.org # s1u-robot\n192.168.0.10 time.google.com # s1u-robot\n"
+    request = bytes([0x23]) + bytes(39) + struct.pack("!2I", 3999999999, 7)
+    reply = clock.answer(request, 1795000000.25, 1795000000.5)
+    assert len(reply) == 48 and reply[0] == 0x24 and reply[1] == 3  # version 4, server, stratum 3
+    assert reply[24:32] == request[40:48]  # the client's transmit time as the originate time
+    offset, round_trip = clock.offset_of(reply, 1795000000.25, 1795000000.5)
+    assert abs(offset) < 1e-6 and abs(round_trip) < 1e-6

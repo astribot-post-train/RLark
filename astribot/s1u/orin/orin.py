@@ -255,9 +255,11 @@ def in_use():
 
 
 class Orin:
-    def __init__(self, address, user, robot_address, node, stopped, launcher, retired):
+    def __init__(self, address, user, robot_address, node, stopped, launcher, retired, ntp_names=()):
         self.address, self.user, self.node, self.stopped, self.launcher = address, user, node, stopped, launcher
-        self.retired = retired
+        self.retired, self.robot_address = retired, robot_address
+        # The Orin's /etc/hosts lines that send its NTP names to the x86 (node_profile.env S1U_ORIN_NTP_NAMES).
+        self.ntp_hosts = "".join("%s %s # s1u-robot\n" % (robot_address, name) for name in ntp_names)
         environment = dict(S1U_ROS_IP_ADDRESS=robot_address, S1U_ORIN_IP_ADDRESS=address, S1U_ORIN_USER=user)
         self.payloads = {path.name: payload(path, environment)
                          for path in sorted(PAYLOADS.iterdir()) if path.is_dir()} if PAYLOADS.is_dir() else {}
@@ -464,6 +466,7 @@ class Orin:
                       "ip -4 -o addr show dev $device | awk '{print $4}' | cut -d/ -f1; done",
             retired="for unit in %s; do [ ! -e /etc/systemd/system/$unit.service ] || echo $unit; done" % " ".join(self.retired),
             camera="cat %s 2>/dev/null" % CAMERA_RULE,
+            ntp_hosts="grep ' # s1u-robot$' /etc/hosts | tr '\\n' '|'",
             # Not this Addon's and left alone (a colleague's forwarding script of 10-28, root's): said, for a person.
             found="ls ~/orin_gateway.sh /run/orin-fleet-gateway-* 2>/dev/null",
             # The Orin's ssh host keys of every kind, read over the login its trusted key vouches for: what the
@@ -506,6 +509,11 @@ class Orin:
             steps.append(self.sudo(key, "sh -c '%ssh ~%s/rl/.s1u-orin-uplink.sh%s'" % (retire, self.user, again)))
             print("The x86's uplink placed and started on the Orin%s" % (
                 " (retired: %s)" % read["retired"] if read["retired"] else ""), flush=True)
+        if read.get("ntp_hosts", "") != self.ntp_hosts.replace("\n", "|"):
+            # Ours replaced whole, the vendor's lines left as they are.
+            steps.append(self.upload(key, "~/rl/.s1u-ntp-hosts", self.ntp_hosts.encode()))
+            steps.append(self.sudo(key, "sh -c \"sed -i '/ # s1u-robot$/d' /etc/hosts && cat ~%s/rl/.s1u-ntp-hosts >> "
+                                        "/etc/hosts\"" % self.user))
         uid = self.ssh(key, "id -u").stdout.decode().strip()
         rules = ['SUBSYSTEM=="usb", ATTR{idVendor}=="%s", OWNER="%s", MODE="0660"' % (vendor, uid) for vendor in CAMERA_VENDORS]
         if read["camera"] != " ".join(rules):  # as read: the file's lines on one
@@ -578,7 +586,8 @@ class Orin:
             return dict(label="removing", error=None, waiting="the payloads stop when nothing marks the host in use (%s)" % busy)
         declared = self.read(key, dict(declared="cat ~/rl/.rlark-payloads 2>/dev/null | xargs"))["declared"].split()
         steps = [step for name in declared for step in self.drop(key, name)]
-        steps += [self.sudo(key, "sh -c 'rm -f %s && udevadm control --reload-rules'" % CAMERA_RULE), self.ssh(key, (
+        steps += [self.sudo(key, "sh -c \"rm -f %s && udevadm control --reload-rules && sed -i '/ # s1u-robot$/d' "
+                                 "/etc/hosts\"" % CAMERA_RULE), self.ssh(key, (
             "rm -f ~/rl/.rlark-payloads ~/.android/adbkey_rlark; sed -i 's/^#s1u-stopped# //' ~/%s; "
             "sed -i '/ s1u-robot$/d' ~/.ssh/authorized_keys" % self.launcher))]
         failed = next((step for step in steps if step.returncode), None)
@@ -738,7 +747,7 @@ def main():
                              for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)})
     orin = Orin(profile["S1U_ORIN_IP_ADDRESS"], profile["S1U_ORIN_USER"], profile["S1U_ROS_IP_ADDRESS"],
                 os.environ["NODE_NAME"], profile["S1U_ORIN_STOPPED"], profile["S1U_ORIN_STOPPED_LAUNCHER"],
-                os.environ.get("S1U_ORIN_RETIRED_UNITS", "").replace(",", " ").split())
+                os.environ.get("S1U_ORIN_RETIRED_UNITS", "").replace(",", " ").split(), profile["S1U_ORIN_NTP_NAMES"].split())
     print("Orin of %s at %s: payloads %s" % (orin.node, orin.address, ", ".join(
         "%s %s" % (name, version) for name, (version, _) in orin.payloads.items()) or "none"), flush=True)
     threading.Thread(target=orin.watch_cameras, daemon=True).start()

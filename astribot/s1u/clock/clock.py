@@ -44,6 +44,7 @@ import signal
 import socket
 import ssl
 import struct
+import threading
 import time
 import urllib.request
 
@@ -259,6 +260,29 @@ def publish(node, label, report=None):
     urllib.request.urlopen(request, context=ssl.create_default_context(cafile=ACCOUNT + "/ca.crt"), timeout=10)
 
 
+def answer(request, received, now):
+    """An NTP server's reply (version of the request, server mode, stratum 3) to ``request``, received at ``received``
+    and sent at ``now`` (this clock's seconds)."""
+    def stamp(seconds):
+        seconds += NTP_EPOCH
+        return int(seconds), int(seconds % 1 * 2 ** 32)
+    version = request[0] >> 3 & 7
+    return struct.pack("!BBbb3I", version << 3 | 4, 3, 6, -20, 0, 0, 0x52 << 24 | 0x4C << 16 | 0x4B << 8) + struct.pack(
+        "!2I", *stamp(now)) + request[40:48] + struct.pack("!4I", *stamp(received), *stamp(now))
+
+
+def serve(address):
+    """NTP for the robot's own network (its Orin, whose start script sets its clock by NTP before its time chain
+    starts: S1U_ORIN_NTP_NAMES), from this host's clock, which this container holds to the site's."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        server.bind((address, 123))
+        while True:
+            request, client = server.recvfrom(512)
+            received = time.time()
+            if len(request) >= 48:
+                server.sendto(answer(request, received, time.time()), client)
+
+
 def main():
     lines = (line.split("=", 1) for line in open(os.environ["S1U_NODE_PROFILE"]).read().splitlines()
              if "=" in line and line[0] != "#")
@@ -274,6 +298,7 @@ def main():
         publish(node, "removed")
         while True:
             time.sleep(3600)
+    threading.Thread(target=serve, args=(profile["S1U_ROS_IP_ADDRESS"],), daemon=True).start()
     # A robot returned to its vendor has no servo: a trim left behind would carry its clock off for good.
     signal.signal(signal.SIGTERM, lambda *_: (untrim(), os._exit(0)))
     while True:
