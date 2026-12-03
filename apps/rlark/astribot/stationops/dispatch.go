@@ -44,7 +44,7 @@ func (d Dispatcher) Once(ctx context.Context) error {
 			}
 			var command Command
 			if err := json.Unmarshal([]byte(record.Data[commandDataKey]), &command); err != nil ||
-				record.Name != commandName(command.Request) || !command.Request.valid() || command.Actor == "" {
+				record.Name != commandName(command.Request) || !command.Request.valid() || command.Actor == "" || command.Kind == "pose-hold" {
 				continue
 			}
 			step, cancel := context.WithTimeout(ctx, 8*time.Second)

@@ -25,6 +25,8 @@ spec:
         'station.rlark.io/operator-command-power-uid',
         'station.rlark.io/operator-command-pose',
         'station.rlark.io/operator-command-pose-uid',
+        'station.rlark.io/operator-command-hold',
+        'station.rlark.io/operator-command-hold-uid',
         'station.rlark.io/operator-command-restart',
         'station.rlark.io/operator-command-restart-uid',
         'station.rlark.io/operator-command-restart-expires']

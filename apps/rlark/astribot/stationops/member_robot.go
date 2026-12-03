@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	stationHoldReady    = "station.rlark.io/operator-hold"
 	stationControlReady = "station.rlark.io/operator-power-pose"
 	stationRestartReady = "station.rlark.io/operator-restart"
 	stationLabelPrefix  = "station.rlark.io/operator-command-"
@@ -66,8 +67,12 @@ func (r MemberRobot) Pose(ctx context.Context, uid, action string) error {
 }
 
 func (r MemberRobot) Restart(ctx context.Context, uid, requestID string) error {
+	return r.write(ctx, uid, "restart", restartToken(uid, requestID), stationRestartReady)
+}
+
+func restartToken(uid, requestID string) string {
 	digest := sha256.Sum256([]byte(uid + "\x00" + requestID))
-	return r.write(ctx, uid, "restart", "operator-"+hex.EncodeToString(digest[:10]), stationRestartReady)
+	return "operator-" + hex.EncodeToString(digest[:10])
 }
 
 type patchOperation struct {
@@ -91,6 +96,9 @@ func (r MemberRobot) write(ctx context.Context, uid, kind, value, capability str
 		return errors.New("current device has not advertised the operator protocol")
 	}
 	label := stationLabelPrefix + kind
+	if kind == "hold" && node.Labels[label] == value && node.Labels[label+"-uid"] == uid {
+		return nil
+	}
 	if kind == "restart" {
 		existing := node.Labels[label]
 		if existing != "" && node.Labels[label+"-uid"] == uid {
@@ -103,9 +111,18 @@ func (r MemberRobot) write(ctx context.Context, uid, kind, value, capability str
 				return ErrConflict
 			}
 		}
-	} else if existing := node.Labels[label]; existing != "" {
-		_, at, ok := strings.Cut(existing, ".")
-		if ms, err := strconv.ParseInt(at, 10, 64); ok && err == nil && existing != value {
+	} else if existing := node.Labels[label]; existing != "" && existing != value {
+		_, at, _ := strings.Cut(existing, ".")
+		if kind == "hold" {
+			_, requested, _ := strings.Cut(value, ".")
+			oldRevision, _, _ := strings.Cut(at, ".")
+			newRevision, _, _ := strings.Cut(requested, ".")
+			old, oldErr := strconv.ParseInt(oldRevision, 10, 64)
+			next, nextErr := strconv.ParseInt(newRevision, 10, 64)
+			if nextErr != nil || oldErr == nil && next <= old {
+				return ErrConflict
+			}
+		} else if ms, err := strconv.ParseInt(at, 10, 64); err == nil {
 			if ms > r.IssuedAt.UnixMilli() || ms == r.IssuedAt.UnixMilli() && !strings.HasPrefix(value, "stop.") {
 				return ErrConflict
 			}

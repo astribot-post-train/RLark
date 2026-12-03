@@ -66,3 +66,8 @@
 .station-operator-detail pre {
   overflow: auto;
 }
+
+.station-operator-hold {
+  touch-action: none;
+  user-select: none;
+}

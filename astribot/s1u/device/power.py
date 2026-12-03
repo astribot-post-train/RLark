@@ -179,6 +179,9 @@ SHUT_DOWN_SECONDS = 30.0
 DESIRED = ("off", "powered", "ready")
 OPERATOR_PREFIX = "station.rlark.io/operator-command-"
 OPERATOR_READY = "station.rlark.io/operator-power-pose"
+OPERATOR_HOLD_READY = "station.rlark.io/operator-hold"
+OPERATOR_HOLD_HANDLED = "station.rlark.io/operator-hold-handled"
+OPERATOR_HOLD_REPORT = "station.rlark.io/operator-hold-report"
 OPERATOR_POSE_HANDLED = "station.rlark.io/operator-pose-handled"
 LOWERS = {"driver_off": "powered", "power_off": "off", "shut_down": "off", "restart": "off"}
 RETRY_SECONDS, RETRY_LIMIT = dict(power_on=15.0, driver_on=10.0), 600.0  # the vendor takes 8 s and 3 s
@@ -776,6 +779,8 @@ class Pose:
         self.decided, self.rest = threading.Event(), threading.Event()  # pose_running is behind it; it lies still
         self.decided.set()
         self.report = None  # {phase, reason, at}
+        self.operator_hold_id, self.operator_hold_deadline = "", 0.0
+        self.operator_hold_report = None
         self.desired, self.state_name, self.auto = "", "", False
         self.label, self.released, self.waiting = "", "", ""  # the desired pose's value, what took it over, why not home
         self.retry_after = 0.0
@@ -808,7 +813,10 @@ class Pose:
 
     def unwanted(self):
         """Why the movement under way must not go on, or ""."""
-        return self.why if time.monotonic() < self.quiet_until else self.refusal()
+        now = time.monotonic()
+        if self.operator_hold_id and now >= self.operator_hold_deadline:
+            return "operator_hold_expired"
+        return self.why if now < self.quiet_until else self.refusal()
 
     def busy(self):
         return "moving" if self.moving else "just_stopped" if time.monotonic() < self.quiet_until else self.refusal()
@@ -824,11 +832,14 @@ class Pose:
             return 409, dict(reason=refused, state=self.power.state())
         return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
 
-    def start(self, before):
+    def start(self, before, hold_id="", hold_deadline=0.0):
         with self.lock:
             refused = self.busy() or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.power.state())
+            if hold_id and time.monotonic() >= hold_deadline:
+                return 409, dict(reason="operator_hold_expired")
+            self.operator_hold_id, self.operator_hold_deadline = hold_id, hold_deadline
             self.moving, self.lowering, self.state_name = True, False, "moving"
             self.decided.clear()
             self.rest.clear()
@@ -868,6 +879,8 @@ class Pose:
 
     def tell(self, phase, reason):
         self.report = dict(phase=phase, reason=reason, at=time.time())
+        if self.operator_hold_id:
+            self.operator_hold_report = dict(self.report, request_id=self.operator_hold_id)
         self.power.changed.set()
         print("%s home: %s %s" % (time.strftime("%F %T"), phase, reason), flush=True)
 
@@ -905,6 +918,7 @@ class Pose:
             self.retry_after = time.monotonic() + POSE_RETRY_SECONDS
         self.decided.set()
         self.rest.set()
+        self.operator_hold_id, self.operator_hold_deadline = "", 0.0
         self.moving = False  # last: from here on another start clears them
 
     def want(self, label):
@@ -969,6 +983,9 @@ class Pose:
         began, first, moved = time.monotonic(), feed.frames, False
         if not first:
             return "stopped", "joints_lost"
+        refused = self.unwanted()
+        if refused:
+            return "stopped", refused
         if not self.vendor("pose_running", pose="home_pose"):  # it may have reached the robot all the same
             return "failed", "vendor_failed"
         self.decided.set()
@@ -1229,27 +1246,63 @@ def check_operator_power(seen, uid, legacy):
     return desired if current == desired else None
 
 
+def held_pose(labels, uid):
+    label = OPERATOR_PREFIX + "hold"
+    request, _, times = labels.get(label, "").partition(".")
+    revision, _, deadline = times.partition(".")
+    if (not uid or labels.get(label + "-uid") != uid or not request or len(request) > 32
+            or len(revision) != 13 or not revision.isdecimal()
+            or not deadline.isdecimal() or len(deadline) not in (1, 13)):
+        return "", 0
+    return request, int(deadline)
+
+
+def operator_hold(pose, uid, seen):
+    request, until = held_pose(seen.get("labels", {}), uid)
+    remaining = until / 1000 - time.time()
+    if pose.operator_hold_id:
+        if (request == pose.operator_hold_id and 0 < remaining <= 3.1 and operator_target(seen, uid)
+                and time.monotonic() < pose.operator_hold_deadline):
+            pose.operator_hold_deadline = time.monotonic() + remaining
+        else:
+            pose.operator_hold_deadline = 0
+        return
+    if (not request or not 0 < remaining <= 3.1 or not operator_target(seen, uid)
+            or seen.get("annotations", {}).get(OPERATOR_HOLD_HANDLED) == "hold-" + request):
+        return
+    path = "/" + os.environ["NODE_NAME"]
+    with node(path, timeout=1) as reply:
+        metadata = json.load(reply)["metadata"]
+    current, deadline = held_pose(metadata.get("labels", {}), uid)
+    remaining = deadline / 1000 - time.time()
+    if (not operator_target(metadata, uid) or current != request or not 0 < remaining <= 3.1
+            or metadata.get("annotations", {}).get(OPERATOR_HOLD_HANDLED) == "hold-" + request):
+        return
+    node(path, dict(uid=uid, resourceVersion=metadata["resourceVersion"],
+                    annotations={OPERATOR_HOLD_HANDLED: "hold-" + request}), timeout=1).close()
+    status, permit = pose.check()
+    if status == 200:
+        status, permit = pose.start(permit["before"], request, time.monotonic() + deadline / 1000 - time.time())
+    if status != 202:
+        pose.operator_hold_report = dict(request_id=request, phase="refused", reason=permit.get("reason", "unknown"), at=time.time())
+
+
 def operator_pose(pose, uid, seen):
-    value, at = operator_value(seen.get("labels", {}), uid, "pose", ("home", "stop"))
+    value, at = operator_value(seen.get("labels", {}), uid, "pose", ("stop",))
     if not value or time.time() * 1000 - at > 45000 or seen.get("annotations", {}).get(OPERATOR_POSE_HANDLED) == value:
         return
     path = "/" + os.environ["NODE_NAME"]
     with node(path, timeout=3) as reply:
         metadata = json.load(reply)["metadata"]
     annotations = metadata.get("annotations", {})
-    current, _ = operator_value(metadata.get("labels", {}), metadata.get("uid"), "pose", ("home", "stop"))
+    current, _ = operator_value(metadata.get("labels", {}), metadata.get("uid"), "pose", ("stop",))
     if not operator_target(metadata, uid) or current != value or annotations.get(OPERATOR_POSE_HANDLED) == value:
         return
     # A conditional marker is recorded before the one-shot begins. A lost
     # reply must not start an untracked movement or replay a previous one.
     node(path, dict(resourceVersion=metadata["resourceVersion"], uid=uid,
                     annotations={OPERATOR_POSE_HANDLED: value}), timeout=3).close()
-    if value.startswith("stop."):
-        pose.stop()
-    else:
-        status, result = pose.check()
-        if status == 200:
-            pose.start(result["before"])
+    pose.stop()
 
 
 def watch(seen, changed):
@@ -1324,16 +1377,22 @@ def follow(power):
             power.pose.want(seen["labels"].get(WANTED_POSE, ""))
             try:
                 operator_pose(power.pose, operator_uid, operator_node)
+                operator_hold(power.pose, operator_uid, operator_node)
             except (OSError, ValueError, KeyError, HTTPException) as error:
                 print("cannot verify operator pose: %s" % error, flush=True)
         state, summary = power.state(), power.summary()
+        operator_labels = operator_node.get("labels", {})
+        active, _ = operator_value(operator_labels, operator_uid, "power", DESIRED)
+        power_applied = active if active and label == active and summary == active.partition(".")[0] else ""
+        stop_seen = operator_node.get("annotations", {}).get(OPERATOR_POSE_HANDLED, "")
+        stop_applied = stop_seen if power.pose and not power.pose.moving and stop_seen.startswith("stop.") else ""
         pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
             recovered=power.recovered, errors=state["errors"] if summary == "fault" else [], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report,
             pose_waiting=power.pose and power.pose.waiting)),
             power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
-            pose_state, operator_uid)
+            pose_state, operator_uid, power.pose and power.pose.operator_hold_report, power_applied, stop_applied)
         if now != report[0]:
             if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
@@ -1360,6 +1419,14 @@ def tell(power, report, reported):
             labels = {STATE: now[0], IN_FORCE: now[1], POSE_STATE: now[4] or None}
             if len(now) > 5 and now[5]:
                 labels[OPERATOR_READY] = now[5]
+                labels[OPERATOR_HOLD_READY] = now[5]
+            if len(now) > 6 and now[6]:
+                annotations[OPERATOR_HOLD_REPORT] = json.dumps(now[6])
+            if len(now) > 8:
+                if now[7]:
+                    annotations["station.rlark.io/operator-power-applied"] = now[7]
+                if now[8]:
+                    annotations["station.rlark.io/operator-stop-applied"] = now[8]
             if now[3]:
                 annotations[repair.ANNOTATION], labels[repair.STATE] = now[3], json.loads(now[3])["phase"]
             try:

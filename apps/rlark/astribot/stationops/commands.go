@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -49,6 +50,7 @@ type Journal interface {
 type CommandRoutes struct {
 	Targets TargetResolver
 	Journal Journal
+	Holds   Holds
 }
 
 type receipt struct {
@@ -82,11 +84,51 @@ func (h CommandRoutes) pose(w http.ResponseWriter, r *http.Request) {
 		Action string     `json:"action"`
 		Robots []*Request `json:"robots"`
 	}
-	if !decode(w, r, &input) || input.Action != "home" && input.Action != "stop" {
+	if !decode(w, r, &input) {
 		http.Error(w, "invalid pose request", http.StatusBadRequest)
 		return
 	}
-	h.batch(w, r, "pose", input.Action, input.Robots)
+	switch input.Action {
+	case "stop":
+		h.batch(w, r, "pose", input.Action, input.Robots)
+	case "hold-begin", "hold-renew", "hold-release":
+		h.hold(w, r, input.Action, input.Robots)
+	default:
+		http.Error(w, "home requires a live hold", http.StatusBadRequest)
+	}
+}
+
+func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action string, robots []*Request) {
+	if len(robots) != 1 || robots[0] == nil || !robots[0].valid() || len(robots[0].ID) > 32 {
+		http.Error(w, "one valid robot and hold ID required", http.StatusBadRequest)
+		return
+	}
+	request := *robots[0]
+	actor, _ := r.Context().Value(actorKey{}).(string)
+	now := time.Now()
+	result := receipt{Request: request, Status: http.StatusServiceUnavailable}
+	if actor == "" || h.Targets == nil || h.Journal == nil {
+		writeJSON(w, result.Status, result)
+		return
+	}
+	_, err := h.Targets.Resolve(r.Context(), request.Target)
+	if err == nil && action == "hold-begin" {
+		var created bool
+		created, err = h.Journal.Submit(r.Context(), Command{Request: request, Kind: "pose-hold", Actor: actor})
+		if err == nil && !created {
+			err = ErrConflict
+		}
+	}
+	if err == nil {
+		err = h.Holds.Update(r.Context(), request, actor, action, now)
+	}
+	switch {
+	case errors.Is(err, ErrTarget), errors.Is(err, ErrConflict):
+		result.Status, result.Reason = http.StatusConflict, err.Error()
+	case err == nil:
+		result.Status, result.Created = http.StatusAccepted, action == "hold-begin"
+	}
+	writeJSON(w, result.Status, result)
 }
 
 func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind, value string, requests []*Request) {

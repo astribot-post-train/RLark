@@ -25,6 +25,7 @@ The credentials go where the components read them:
   --output-dir DIR          <DIR>/<component>/{kubeconfig,token}, for components started by docker compose
   --cluster-kubeconfig F    Secrets rlark-<component>-kcp in --namespace of that cluster (rlarkadm's Kubernetes mode)
   --station                 Station's credentials too, into --output-dir (Station's API and controller run by docker)
+  --station-operator        Issue only the two companion credentials after station operator RBAC is applied
 
 A component reads its token from the file beside its kubeconfig and reads it again within a minute when it
 changes, so a rotation needs no restart.`,
@@ -105,6 +106,7 @@ type identityOptions struct {
 	clusterKubeconfig string
 	namespace         string
 	station           bool
+	stationOperator   bool
 	only              []string
 }
 
@@ -115,6 +117,7 @@ func (o *identityOptions) flags(cmd *cobra.Command) {
 	f.StringVar(&o.outputDir, "output-dir", "", "Write the RLark components' credentials under this directory")
 	f.StringVar(&o.clusterKubeconfig, "cluster-kubeconfig", "", "Write the RLark components' credentials as Secrets into this cluster")
 	f.StringVar(&o.namespace, "namespace", "rlark-system", "Namespace of the Secrets written with --cluster-kubeconfig")
+	f.BoolVar(&o.stationOperator, "station-operator", false, "Issue only the dedicated station operator KCP accounts into --output-dir")
 	f.BoolVar(&o.station, "station", false, "Also write Station's credentials into --output-dir")
 	f.StringSliceVar(&o.only, "component", nil, "Only these components (default: all that have somewhere to go)")
 }
@@ -128,8 +131,11 @@ func (o *identityOptions) run(ctx context.Context, act identityAction) error {
 	if (o.outputDir == "") == (o.clusterKubeconfig == "") {
 		return fmt.Errorf("give one of --output-dir and --cluster-kubeconfig")
 	}
-	if o.station && o.outputDir == "" {
-		return fmt.Errorf("--station writes into --output-dir")
+	if (o.station || o.stationOperator) && o.outputDir == "" {
+		return fmt.Errorf("station identities write into --output-dir")
+	}
+	if o.station && o.stationOperator {
+		return fmt.Errorf("choose one station identity set")
 	}
 	admin, err := clientcmd.LoadFromFile(o.kcpKubeconfig)
 	if err != nil {
@@ -159,6 +165,9 @@ func (o *identityOptions) run(ctx context.Context, act identityAction) error {
 		components := RLark()
 		if o.station {
 			components = append(components, Station()...)
+		}
+		if o.stationOperator {
+			components = StationOperator()
 		}
 		targets = append(targets, target{components, Dir(o.outputDir)})
 	case o.clusterKubeconfig != "":

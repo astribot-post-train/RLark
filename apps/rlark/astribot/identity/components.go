@@ -73,6 +73,14 @@ func Station() []Component {
 	}
 }
 
+// StationOperator accounts receive only the bindings from the companion release manifest.
+func StationOperator() []Component {
+	return []Component{
+		{Name: "station-operator-gateway", Namespace: "station-operator", ServiceAccount: "gateway"},
+		{Name: "station-operator-dispatcher", Namespace: "station-operator", ServiceAccount: "dispatcher"},
+	}
+}
+
 var (
 	read = []string{"get", "list", "watch"}
 	rw   = []string{"get", "list", "watch", "create", "update", "patch", "delete"}

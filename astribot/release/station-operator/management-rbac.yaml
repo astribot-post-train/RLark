@@ -151,3 +151,65 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: station-operator-results}
 subjects:
   - {kind: ServiceAccount, name: dispatcher, namespace: station-operator}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: station-operator-holds
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-operator-holds-gateway
+  namespace: station-operator-holds
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-operator-holds-gateway
+  namespace: station-operator-holds
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: station-operator-holds-gateway}
+subjects:
+  - {kind: ServiceAccount, name: gateway, namespace: station-operator}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-operator-holds-dispatcher
+  namespace: station-operator-holds
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-operator-holds-dispatcher
+  namespace: station-operator-holds
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: station-operator-holds-dispatcher}
+subjects:
+  - {kind: ServiceAccount, name: dispatcher, namespace: station-operator}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-operator-observe-results
+  namespace: station-operator-results
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-operator-observe-results
+  namespace: station-operator-results
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: station-operator-observe-results}
+subjects:
+  - {kind: ServiceAccount, name: gateway, namespace: station-operator}

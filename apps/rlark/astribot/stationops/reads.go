@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +44,7 @@ type stationView struct {
 			State         string `json:"state"`
 			PowerState    string `json:"powerState,omitempty"`
 			ControlsReady bool   `json:"controlsReady"`
+			HoldReady     bool   `json:"holdReady"`
 			RestartReady  bool   `json:"restartReady"`
 		} `json:"node"`
 	} `json:"status"`
@@ -161,6 +164,7 @@ func (h ReadRoutes) inventory(ctx context.Context, filter string) ([]stationView
 						}):
 						view.Status.Node.State = "Bound"
 						view.Status.Node.ControlsReady = node.Labels[stationControlReady] == view.Spec.NodeUID
+						view.Status.Node.HoldReady = node.Labels[stationHoldReady] == view.Spec.NodeUID
 						view.Status.Node.RestartReady = node.Labels[stationRestartReady] == view.Spec.NodeUID
 						switch state := node.Labels[stations.RobotPowerStateLabel]; state {
 						case "off", "powered", "ready", "estop", "fault":
@@ -370,12 +374,13 @@ func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		path += "/" + view
+		if streaming {
+			path += "/stream"
+		}
 		contentType = "image/jpeg"
 	}
 	if streaming {
-		// Use the bounded JPEG path in the operator console. MJPEG framing
-		// and cancellation need their own verified streaming adapter.
-		http.Error(w, "streaming unavailable", http.StatusNotImplemented)
+		h.cameraStream(w, r, path)
 		return
 	}
 	_, stream, err := h.media(r, path)
@@ -398,8 +403,73 @@ func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 
+// Relay only validated JPEG parts from the S1U camera protocol. Bounded
+// connections require a fresh session and Node identity check on reconnect.
+func (h ReadRoutes) cameraStream(w http.ResponseWriter, r *http.Request, path string) {
+	_, stream, err := h.media(r, path)
+	if err != nil {
+		respondLookup(w, err)
+		return
+	}
+	defer stream.Close()
+	if err := relayCameraFrames(w, stream); err != nil {
+		http.Error(w, "camera did not provide a JPEG stream", http.StatusBadGateway)
+	}
+}
+
+func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
+	const frameLimit = 2 << 20
+	reader := multipart.NewReader(io.LimitReader(stream, 64<<20), "s1ucamera")
+	writer := multipart.NewWriter(w)
+	sent := false
+	defer func() {
+		if sent {
+			_ = writer.Close()
+		}
+	}()
+	for {
+		part, err := reader.NextPart()
+		if err == nil {
+			var frame []byte
+			frame, err = io.ReadAll(io.LimitReader(part, frameLimit+1))
+			if err == nil && (part.Header.Get("Content-Type") != "image/jpeg" ||
+				len(frame) < 3 || len(frame) > frameLimit || frame[0] != 0xff || frame[1] != 0xd8 || frame[2] != 0xff) {
+				err = errors.New("invalid camera JPEG frame")
+			}
+			if err == nil {
+				if !sent {
+					w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+writer.Boundary())
+					w.Header().Set("Cache-Control", "no-store")
+					w.Header().Set("X-Accel-Buffering", "no")
+					sent = true
+				}
+				headers := textproto.MIMEHeader{"Content-Type": {"image/jpeg"}, "Content-Length": {strconv.Itoa(len(frame))}}
+				output, err := writer.CreatePart(headers)
+				if err != nil {
+					return nil
+				}
+				if _, err := output.Write(frame); err != nil {
+					return nil
+				}
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					return nil
+				}
+				continue
+			}
+		}
+		if sent {
+			return nil
+		}
+		return err
+	}
+}
+
 func (h ReadRoutes) media(r *http.Request, path string) (Target, io.ReadCloser, error) {
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	timeout := 5 * time.Second
+	if strings.HasSuffix(path, "/stream") {
+		timeout = 12 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	target, client, err := h.lookup(r.WithContext(ctx))
 	if err != nil {
 		cancel()
@@ -417,8 +487,12 @@ func (h ReadRoutes) media(r *http.Request, path string) (Target, io.ReadCloser, 
 		cancel()
 		return Target{}, nil, errors.New("member proxy transport unavailable")
 	}
-	body, err := proxy.Get().AbsPath("/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods/" + pod + ":" +
-		stations.RobotCameraPort + "/proxy" + path).Stream(ctx)
+	request := proxy.Get().AbsPath("/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods/" + pod + ":" +
+		stations.RobotCameraPort + "/proxy" + path)
+	if strings.HasSuffix(path, "/stream") {
+		request.Param("fps", "3")
+	}
+	body, err := request.Stream(ctx)
 	if err != nil {
 		cancel()
 		return Target{}, nil, err

@@ -152,7 +152,7 @@ func operations() []operation {
 		{use: "robot logs <name>", method: get, path: nodes + "/{name}/station-logs", short: "The Station container's latest 200 lines", query: "namespace=@namespace", raw: true},
 		{use: "robot cameras <name>", method: get, path: nodes + "/{name}/cameras", short: "A robot's cameras and their state", query: "namespace=@namespace"},
 		{use: "robot camera <name> <view>", method: get, path: nodes + "/{name}/cameras/{view}.jpg", short: "A camera's newest frame (head, torso, wrist_left, wrist_right, wall) to --out", query: "namespace=@namespace cluster_id node_uid", raw: true},
-		{use: "robot camera-stream <name> <view>", method: get, path: nodes + "/{name}/cameras/{view}/stream", short: "A camera's MJPEG stream to --out until interrupted", query: "namespace=@namespace fps=5", raw: true},
+		{use: "robot camera-stream <name> <view>", method: get, path: nodes + "/{name}/cameras/{view}/stream", short: "A camera's MJPEG stream to --out until interrupted", query: "namespace=@namespace cluster_id node_uid fps=5", raw: true},
 
 		{use: "station list", method: get, path: "/api/v1/station/stations", short: "List site node records", query: "cluster_id q phase model zone power_state occupancy alert_only sort limit continue", columns: "NAME=metadata.name NAMESPACE=metadata.namespace STATE=status.node.state RETIRED=spec.retired SEEN=status.node.lastSeenTime"},
 		{use: "station get <name>", method: get, path: "/api/v1/station/stations/{name}", short: "Read a site node record", query: "cluster_id=@cluster"},
@@ -160,6 +160,7 @@ func operations() []operation {
 		{use: "station delete <name...>", method: remove, path: "/api/v1/station/stations/{name}", short: "Delete the record of a removed or never-reporting node", query: "cluster_id!", note: "The record and its history go."},
 		{use: "station forget-conflict <name>", method: remove, path: "/api/v1/station/stations/{name}/conflict", short: "Clear the stale enrollment of a Node UID conflict", query: "cluster_id! record_uid!", note: "The enrollment with that record UID goes."},
 		{use: "station body-state <name>", method: get, path: "/api/v1/station/stations/{name}/body-state", short: "A robot's latest body state", query: "cluster_id=@cluster node_uid=@uid"},
+		{use: "station operation <name> <id>", method: get, path: "/api/v1/station/stations/{name}/operations/{id}", short: "Read device feedback for an operation you submitted", query: "cluster_id! node_uid!"},
 		{use: "station images <name>", method: get, path: "/api/v1/station/stations/{name}/running-images", short: "The images that run on a node", query: "cluster_id=@cluster node_uid=@uid", columns: "NAMESPACE=namespace POD=pod CONTAINER=container IMAGE=image"},
 
 		{use: "cluster list", method: get, path: "/api/v1/clusters", short: "List clusters", columns: clusterColumns},

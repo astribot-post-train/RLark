@@ -37,19 +37,27 @@ func run(ctx context.Context) error {
 	writeNamespace := flag.String("write-credentials", "station-operator-writer-credentials", "member kubeconfig intent writer namespace")
 	commandNamespace := flag.String("commands", "station-operator-commands", "immutable station commands namespace")
 	resultNamespace := flag.String("results", "station-operator-results", "device delivery receipt namespace")
+	holdNamespace := flag.String("holds", "station-operator-holds", "station hold lease namespace")
 	keyPath := flag.String("public-key", "", "station IAM Ed25519 public verification key")
 	flag.Parse()
 	if *kubeconfig == "" || (*mode != "gateway" && *mode != "dispatcher") {
 		return errors.New("explicit kubeconfig and gateway or dispatcher mode are required")
 	}
-	if *readNamespace == *writeNamespace || *commandNamespace == *resultNamespace {
-		return errors.New("the command, result, reader and writer stores must be separated")
+	stores := map[string]struct{}{}
+	for _, namespace := range []string{*readNamespace, *writeNamespace, *commandNamespace, *resultNamespace, *holdNamespace} {
+		if _, exists := stores[namespace]; exists || namespace == "" {
+			return errors.New("the command, result, hold, reader and writer stores require distinct namespaces")
+		}
+		stores[namespace] = struct{}{}
 	}
 	config, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
 	if err != nil {
 		return fmt.Errorf("load station management identity: %w", err)
 	}
 	config.Timeout = 8 * time.Second
+	// The dispatcher shares the management client with command delivery.
+	// Reserve enough capacity for two credential reads per hold renewal.
+	config.QPS, config.Burst = 35, 50
 	management, err := dynamic.NewForConfig(config)
 	if err != nil {
 		return err
@@ -61,11 +69,29 @@ func run(ctx context.Context) error {
 	reader := stationidentity.NewKubernetesClusterRegistry(management, core, *readNamespace, nil)
 	targets := stationops.KubernetesTargets{Management: management, Members: reader}
 	commands := core.CoreV1().ConfigMaps(*commandNamespace)
+	holds := core.CoreV1().ConfigMaps(*holdNamespace)
 	if *mode == "dispatcher" {
 		dispatcher := stationops.Dispatcher{
 			Commands: commands, Results: stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)},
 			Targets: targets, Writers: stationidentity.NewKubernetesClusterRegistry(management, core, *writeNamespace, nil),
 		}
+		go func() {
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				cycle, done := context.WithTimeout(ctx, time.Second)
+				err := dispatcher.DeliverHolds(cycle, holds)
+				done()
+				if err != nil && ctx.Err() == nil {
+					slog.Warn("station hold store not reconciled", "error", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -84,8 +110,11 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("load dedicated station public key: %w", err)
 	}
 	routes := http.NewServeMux()
-	stationops.ReadRoutes{Targets: targets}.Register(routes)
-	stationops.CommandRoutes{Targets: targets, Journal: stationops.KubernetesJournal{Commands: commands}}.Register(routes)
+	reads := stationops.ReadRoutes{Targets: targets}
+	reads.Register(routes)
+	stationops.OperationStatus{Reads: reads, Commands: commands,
+		Results: stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)}}.Register(routes)
+	stationops.CommandRoutes{Targets: targets, Journal: stationops.KubernetesJournal{Commands: commands}, Holds: stationops.Holds{Records: holds}}.Register(routes)
 	server := http.Server{
 		Addr: *address, Handler: stationops.NewGateway(key, routes),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,

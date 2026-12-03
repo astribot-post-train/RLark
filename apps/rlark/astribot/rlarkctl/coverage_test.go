@@ -319,6 +319,7 @@ func TestEveryRouteHasACommand(t *testing.T) {
 	}
 	// The independent station gateway registers this scoped write alongside the native Gateway routes.
 	routes["POST "+nodes+"/{}/machine-restart"] = true
+	routes["GET /api/v1/station/stations/{}/operations/{}"] = true
 	source, err := os.ReadFile("../iam/server.go")
 	if err != nil {
 		t.Fatal(err)

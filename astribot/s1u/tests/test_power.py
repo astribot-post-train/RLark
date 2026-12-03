@@ -1311,19 +1311,15 @@ def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypa
     monkeypatch.setattr(power.time, "time", lambda: 20.0)
     labels = {
         "rlark.io/robot-model": "s1u",
-        power.OPERATOR_PREFIX + "pose": "home.19000",
+        power.OPERATOR_PREFIX + "pose": "stop.19000",
         power.OPERATOR_PREFIX + "pose-uid": "original",
     }
     live = {"metadata": {"uid": "replacement", "resourceVersion": "9", "labels": labels, "annotations": {}}}
     calls = []
 
     class Pose:
-        def check(self):
-            calls.append("check")
-            return 200, {"before": 1}
-
-        def start(self, before):
-            calls.append(("start", before))
+        def stop(self):
+            calls.append("stop")
 
     class Reply:
         def close(self):
@@ -1345,5 +1341,61 @@ def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypa
     live["metadata"]["uid"] = "original"
     power.operator_pose(Pose(), "original", seen)
     power.operator_pose(Pose(), "original", seen)
-    assert calls == ["check", ("start", 1)]
-    assert live["metadata"]["annotations"][power.OPERATOR_POSE_HANDLED] == "home.19000"
+    assert calls == ["stop"]
+    assert live["metadata"]["annotations"][power.OPERATOR_POSE_HANDLED] == "stop.19000"
+
+
+def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
+    monkeypatch.setenv("NODE_NAME", "fixture")
+    wall = [1800000000.0]
+    tick = [60.0]
+    monkeypatch.setattr(power.time, "time", lambda: wall[0])
+    monkeypatch.setattr(power.time, "monotonic", lambda: tick[0])
+    labels = {"rlark.io/robot-model": "s1u", power.OPERATOR_PREFIX + "hold-uid": "current"}
+    md = dict(uid="current", labels=labels, resourceVersion="6", annotations={})
+    seen = dict(md, annotations={})
+    calls = []
+
+    class Reply(io.StringIO):
+        pass
+
+    def node(path, patch=None, timeout=None):
+        assert path == "/fixture" and timeout == 1
+        if patch:
+            assert patch["uid"] == "current" and patch["resourceVersion"] == "6"
+            md["annotations"].update(patch["annotations"])
+            return Reply()
+        return Reply(json.dumps({"metadata": md}))
+
+    class Pose:
+        operator_hold_id, operator_hold_deadline = "", 0
+        quiet_until = 0
+
+        def refusal(self):
+            return ""
+
+        def check(self):
+            return 200, {"before": 90}
+
+        def start(self, before, request, deadline):
+            calls.append(request)
+            self.operator_hold_id, self.operator_hold_deadline = request, deadline
+            return 202, {}
+
+    monkeypatch.setattr(power, "node", node)
+    pose = Pose()
+    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000003000"
+    power.operator_hold(pose, "current", seen)
+    assert calls == ["gesture"] and power.Pose.unwanted(pose) == ""
+    wall[0] += 1
+    tick[0] += 1
+    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
+    power.operator_hold(pose, "current", seen)
+    assert pose.operator_hold_deadline == 64
+    tick[0] = 64.1
+    assert power.Pose.unwanted(pose) == "operator_hold_expired"
+    power.operator_hold(pose, "current", seen)
+    assert pose.operator_hold_deadline == 0
+    pose.operator_hold_id = ""
+    power.operator_hold(pose, "current", seen)
+    assert calls == ["gesture"]

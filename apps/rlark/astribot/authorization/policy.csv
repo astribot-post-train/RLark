@@ -61,6 +61,7 @@ api,robot-operator,GET HEAD,/api/v1/clusters,allow
 api,robot-operator,GET HEAD,/api/v1/site-nodes,allow
 api,robot-operator,GET HEAD,/api/v1/station/stations,allow
 api,robot-operator,GET HEAD,/api/v1/station/stations/:name/body-state,allow
+api,robot-operator,GET HEAD,/api/v1/station/stations/:name/operations/:id,allow
 api,robot-operator,GET HEAD,/api/v1/station/summary,allow
 api,robot-operator,POST,/api/v1/rlinf.io/v1alpha1/nodes/:name/machine-restart,allow
 page,admin operator viewer,GET HEAD,/**,allow
