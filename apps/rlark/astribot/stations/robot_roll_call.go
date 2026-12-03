@@ -21,7 +21,8 @@ type rollCallResult struct {
 func (r ControlRoutes) rollCall(c *gin.Context, action, id string, robots []robotRef, allows func(metav1.Object) bool) {
 	parsed, err := uuid.Parse(id)
 	validID := err == nil && parsed.Version() == 4 && parsed.Variant() == uuid.RFC4122 && parsed.String() == id
-	if len(robots) != 1 || robots[0].NodeUID == "" || (!validID && !(action == "roll_call_status" && id == "")) {
+	validRequest := validID || action == "roll_call_status" && id == ""
+	if len(robots) != 1 || robots[0].NodeUID == "" || !validRequest {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)")
 		return
 	}

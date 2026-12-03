@@ -19,7 +19,7 @@ func stationPeerProbe(ctx context.Context, address string) (time.Duration, *time
 		return 0, nil, err
 	}
 	connect := time.Since(started)
-	defer connection.Close()
+	defer func() { _ = connection.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
 	defer stop()
 	if deadline, ok := ctx.Deadline(); ok {
