@@ -15,6 +15,7 @@ import {
   robotSelfCheckFailures,
   robotSelfCheckState,
 } from "./siteNodeDisplay.js";
+import { robotPoseDesired } from "./robotPose.js";
 import { cameraCells, publishedCameras } from "./cameras.js";
 
 export type FleetViewMode = "table" | "cards" | "wall";
@@ -39,6 +40,9 @@ export interface StationFleetMeta {
   zone: string;
   powerBucket: "running" | "powered" | "off" | "alert" | "unknown";
   driverReady: boolean;
+  // Wanted home (rlark.io/robot-pose) and there, or wanted home and not there (moving, waiting, away, left it).
+  home: boolean;
+  notHome: boolean;
   calling: boolean;
   cameraFault: boolean;
   occupied: boolean;
@@ -135,6 +139,8 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
               ? "off"
               : "unknown",
     driverReady: state === "ready",
+    home: robotPoseDesired(labels) === "home" && labels["rlark.io/pose-state"] === "home",
+    notHome: robotPoseDesired(labels) === "home" && labels["rlark.io/pose-state"] !== "home",
     // Called from RLark, or by the robot itself once its repair gave up.
     calling:
       annotations["rlark.io/robot-call"] === "true" ||

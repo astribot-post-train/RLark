@@ -46,7 +46,7 @@ import "./StationsCards.css";
 import "../components/controlPlaneBadge.css";
 
 const VIEW_STORAGE_KEY = "rlark.stations.view";
-type SummaryFilter = "" | "alerts" | "driver" | "powered" | "off" | "calling" | "camera" | "occupied" | "offline";
+type SummaryFilter = "" | "alerts" | "driver" | "powered" | "off" | "home" | "notHome" | "calling" | "camera" | "occupied" | "offline";
 
 interface FleetGroup {
   id: string;
@@ -368,6 +368,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           case "driver": return meta.driverReady;
           case "powered": return meta.powerBucket === "powered";
           case "off": return meta.powerBucket === "off";
+          case "home": return meta.home;
+          case "notHome": return meta.notHome;
           case "calling": return meta.calling;
           case "camera": return meta.cameraFault;
           case "occupied": return meta.occupied;
@@ -1031,6 +1033,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     { id: "driver", label: zh ? "驱动就绪" : "Drivers ready", count: metrics.driverReady },
     { id: "powered", label: zh ? "未启动驱动" : "Driver stopped", count: [...metaByKey.values()].filter((meta) => meta.powerBucket === "powered").length },
     { id: "off", label: zh ? "未上电" : "Off", count: [...metaByKey.values()].filter((meta) => meta.powerBucket === "off").length },
+    { id: "home", label: zh ? "已回位" : "Home", count: [...metaByKey.values()].filter((meta) => meta.home).length },
+    { id: "notHome", label: zh ? "未回位" : "Not home", count: [...metaByKey.values()].filter((meta) => meta.notHome).length },
     { id: "calling", label: zh ? "呼叫中" : "Calling", count: [...metaByKey.values()].filter((meta) => meta.calling).length },
     { id: "camera", label: zh ? "相机异常" : "Camera faults", count: metrics.cameraFault },
     { id: "occupied", label: zh ? "占用中" : "Occupied", count: metrics.occupied },
