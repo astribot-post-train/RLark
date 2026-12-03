@@ -1170,7 +1170,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
         "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, vendor="2bc5", hubs=["0bda:0420", "0424:5806"], driver="usbfs"),
         "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, vendor="2bc5", hubs=["0bda:0420", "0424:5806"], driver="uvcvideo")}
     assert facts["sdk"]["color"] in (40, 41) and facts["sdk"]["depth"] in (2, 3) and facts["sdk"]["timeouts"] == 2  # after colour's last
-    assert facts["process"] is False and facts["others"] == ["2-3.4.3 8086:0b64 218622270001"]
+    assert facts["process"] is False and facts["others"] == ["2-3.4.3 8086:0b64 "]
     assert facts["hubs"] == ["2-3 0bda:0420", "2-3.3 0424:5806", "2-3.4 0424:5806"] and len(facts["serials"]) == len(info)
     # Asked by the camera service: the facts once, a line for each camera, and where each one is for its report.
     robot = make_orin(tmp_path, monkeypatch)
@@ -1192,7 +1192,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     assert result["cameras"] == {
         "head_rgbd": "在 USB 2-3.3.3（5000M，经 2 级 hub）；厂商相机进程在跑；Orbbec SDK：彩色停了（40 秒前），深度仍在，之后等帧超时 2 次",
         "torso_rgbd": "在 USB 2-3.4.6（5000M，经 2 级 hub）；厂商相机进程在跑",  # uvcvideo's, not the SDK's
-        "left_wrist_rgbd": "USB 上没有它（camera_info.json 的序列号 %s；USB 上不在名单里的相机：2-3.4.3 8086:0b64 218622270001；"
+        "left_wrist_rgbd": "USB 上没有它（camera_info.json 的序列号 %s；USB 上的其它设备：2-3.4.3 8086:0b64 ；"
                            "hub：2-3 0bda:0420、2-3.3 0424:5806、2-3.4 0424:5806）；厂商相机进程在跑" % info["left_wrist_rgbd"]}
     assert json.loads((tmp_path / "usb").read_text()) == {
         "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, hubs=["0bda:0420", "0424:5806"]),

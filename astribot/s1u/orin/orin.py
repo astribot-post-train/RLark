@@ -128,19 +128,21 @@ print("repowered " + " ".join("%s.%d" % place for place in empty))
 # /etc/config/camera_info.json on the USB by its serial (its sysfs entry: path, device number, speed, vendor, the hubs
 # from the root port down, its first interface's driver), whether the vendor's camera process runs, and in the Orbbec
 # SDK's log (None without one) the seconds since its last COLOR and DEPTH stream lines and the frame timeouts after the
-# last COLOR one; the cameras' vendors' devices whose serial the vendor's record lacks (a camera swapped, its record
-# not), the hubs there and the record's serials: what a camera not found is told by; one line of JSON. The log's lines begin "[MM/DD HH:MM:SS.ffffff]", without the year.
+# last COLOR one; every other device on the bus (a camera swapped without its record, one that came up as something else), the hubs there and the record's serials: what a camera not found is told by; one line of JSON. The log's lines begin "[MM/DD HH:MM:SS.ffffff]", without the year.
 CAMERA_FACTS = r"""import json, os, re, subprocess, time
 USB = "/sys/bus/usb/devices"
 names = {serial: name for name, serial in json.load(open("/etc/config/camera_info.json")).items()}
 read = lambda device, key: open(os.path.join(USB, device, key)).read().strip()
 cameras, others = {}, []
-for device in os.listdir(USB):
-    if not os.path.exists(os.path.join(USB, device, "serial")):
+for device in sorted(os.listdir(USB)):
+    known = os.path.exists(os.path.join(USB, device, "serial")) and read(device, "serial") in names
+    if ":" not in device and not device.startswith("usb") and read(device, "bDeviceClass") != "09" and not known:
+        product = os.path.join(USB, device, "product")
+        others.append("%s %s:%s %s" % (device, read(device, "idVendor"), read(device, "idProduct"),
+                                       read(device, "product") if os.path.exists(product) else ""))
+    if not known:
         continue
-    if read(device, "idVendor") in VENDORS and read(device, "serial") not in names:
-        others.append("%s %s:%s %s" % (device, read(device, "idVendor"), read(device, "idProduct"), read(device, "serial")))
-    if read(device, "serial") in names:
+    if known:
         parts, driver = device.split("."), os.path.join(USB, device + ":1.0", "driver")
         cameras[names[read(device, "serial")]] = dict(
             path=device, device=int(read(device, "devnum")), speed=int(read(device, "speed")), vendor=read(device, "idVendor"),
@@ -168,7 +170,7 @@ hubs = sorted("%s %s:%s" % (device, read(device, "idVendor"), read(device, "idPr
               if ":" not in device and not device.startswith("usb") and read(device, "bDeviceClass") == "09")
 print(json.dumps(dict(cameras=cameras, process=process, sdk=sdk, others=others, hubs=hubs,
                       serials={name: serial for serial, name in names.items()})))
-""".replace("VENDORS", repr(CAMERA_VENDORS))
+"""
 CAMERA_RULE = '/etc/udev/rules.d/70-s1u-camera.rules'
 HOST = "/host"  # the host's /run/rlark/s1u, the node profile's state
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -672,7 +674,7 @@ class Orin:
         for name in names:
             camera, sdk = facts["cameras"].get(name), facts["sdk"]
             lines = ["在 USB %s（%dM，经 %d 级 hub）" % (camera["path"], camera["speed"], len(camera["hubs"])) if camera
-                     else "USB 上没有它（camera_info.json 的序列号 %s；USB 上不在名单里的相机：%s；hub：%s）" % (
+                     else "USB 上没有它（camera_info.json 的序列号 %s；USB 上的其它设备：%s；hub：%s）" % (
                          facts["serials"].get(name, "没有这一项"), "、".join(facts["others"]) or "无", "、".join(facts["hubs"]) or "无"),
                      "厂商相机进程%s" % ("在跑" if facts["process"] else "不在")]
             # The SDK's own log: a stream line every 5 s while it streams.
