@@ -460,7 +460,12 @@ class Orin:
             retired="for unit in %s; do [ ! -e /etc/systemd/system/$unit.service ] || echo $unit; done" % " ".join(self.retired),
             camera="cat %s 2>/dev/null" % CAMERA_RULE,
             # Not this Addon's and left alone (a colleague's forwarding script of 10-28, root's): said, for a person.
-            found="ls ~/orin_gateway.sh /run/orin-fleet-gateway-* 2>/dev/null"))
+            found="ls ~/orin_gateway.sh /run/orin-fleet-gateway-* 2>/dev/null",
+            # The Orin's ssh host keys of every kind, read over the login its trusted key vouches for: what the
+            # vendor's own programs on the x86 must know it by (node_profile.sh keeps their record).
+            host_keys="cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub | sort | tr '\\n' ','"))
+        if read.get("host_keys"):
+            Path(HOST + "/orin_host_keys").write_text(read["host_keys"].strip(",").replace(",", "\n") + "\n")
         if read["found"] != self.state.get("found"):
             print("On the Orin, not this Addon's and left alone: %s" % (read["found"] or "nothing"), flush=True)
         result["found"] = read["found"]

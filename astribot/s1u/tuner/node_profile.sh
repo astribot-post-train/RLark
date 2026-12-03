@@ -358,6 +358,21 @@ before() {  # before NAME VALUE: keeps the first value of NAME this boot
   [[ -e $BEFORE/$1 ]] || echo "$2" > "$BEFORE/$1"
 }
 
+orin_keys() {  # orin_keys check|place: the vendor account's known_hosts against the Orin's host keys (orin.py reads them)
+  local known wanted have
+  [[ -s $STATE/orin_host_keys ]] || return 0
+  known=$(getent passwd "$S1U_VENDOR_ACCOUNT" | cut -d: -f6)/.ssh/known_hosts
+  wanted=$(sort "$STATE/orin_host_keys")
+  have=$(ssh-keygen -F "$S1U_ORIN_IP_ADDRESS" -f "$known" 2> /dev/null | grep -v '^#' | awk '{print $2, $3}' | sort)
+  [[ $have != "$wanted" ]] || return 0
+  if [[ $1 == check ]]; then echo "not the Orin's keys"; return; fi
+  install -d -m 700 -o "$S1U_VENDOR_ACCOUNT" -g "$S1U_VENDOR_ACCOUNT" "${known%/*}"
+  [[ ! -f $known ]] || ssh-keygen -q -R "$S1U_ORIN_IP_ADDRESS" -f "$known" > /dev/null 2>&1
+  sed "s/^/$S1U_ORIN_IP_ADDRESS /" <<< "$wanted" >> "$known"
+  chown "$S1U_VENDOR_ACCOUNT:$S1U_VENDOR_ACCOUNT" "$known"
+  echo "the Orin's ssh host keys in $known"
+}
+
 park() {
   source "$PROFILE"
   local name unit governor
@@ -484,6 +499,7 @@ apply() {
       echo "removed $path"
     fi
   done
+  orin_keys place
   echo "$S1U_SCHEDULER_PERIOD_NS" > $SCHEDULER/latency_ns
   echo "$S1U_SCHEDULER_SLICE_NS" > $SCHEDULER/min_granularity_ns
   echo "$S1U_SCHEDULER_WAKEUP_NS" > $SCHEDULER/wakeup_granularity_ns
@@ -544,6 +560,7 @@ status() {
   else
     echo "note   addresses of the Orin's uplink: not read yet (the Orin's container)"
   fi
+  rule "the Orin's ssh host keys as the vendor's account knows them" "$(orin_keys check)" ""
   rule "fair scheduler: period, slice, wakeup lead (ns), precise slices" \
     "$(cat $SCHEDULER/latency_ns) $(cat $SCHEDULER/min_granularity_ns) $(cat $SCHEDULER/wakeup_granularity_ns) $(tr ' ' '\n' < $SCHEDULER/features | grep -x -e HRTICK -e NO_HRTICK)" \
     "$S1U_SCHEDULER_PERIOD_NS $S1U_SCHEDULER_SLICE_NS $S1U_SCHEDULER_WAKEUP_NS HRTICK"

@@ -978,7 +978,8 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     # On the Orin: placed where it is not, and a unit retired by the Addon is stopped and the uplink started again.
     robot = make_orin(tmp_path, monkeypatch, retired=["fleet-orin-uplink"])
     there = dict(unit=hashlib.sha256(unit.encode()).hexdigest(), active="active", forwarding="1",
-                 addresses="192.168.31.5", retired="fleet-orin-uplink", camera="", found="")
+                 addresses="192.168.31.5", retired="fleet-orin-uplink", camera="", found="",
+                 host_keys="ecdsa-sha2-nistp256 AAAAE2Vj=,ssh-ed25519 AAAAC3Nz,")
     sent = []
 
     def ssh(key, remote, data=b"", password=False):
@@ -993,6 +994,8 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     assert "sudo sh -c 'systemctl disable --now --quiet fleet-orin-uplink.service; rm -f /etc/systemd/system/fleet-orin-uplink.service; " \
            "sh ~astribot/rl/.s1u-orin-uplink.sh && systemctl restart s1u-orin-uplink.service'" in sent
     assert (tmp_path / "orin_addresses").read_text() == "192.168.31.5\n"
+    # The Orin's host keys of every kind, for the vendor account's known_hosts on the x86 (node_profile.sh).
+    assert (tmp_path / "orin_host_keys").read_text() == "ecdsa-sha2-nistp256 AAAAE2Vj=\nssh-ed25519 AAAAC3Nz\n"
     camera = next(line for line in sent if line.startswith("sudo sh -c 'install -m 644 ~astribot/rl/.s1u-camera.rules"))
     assert camera.endswith("|| { rm -f /etc/udev/rules.d/70-s1u-camera.rules; exit 1; }'")  # retried while udev did not take it
     # The cameras of both vendors are the account's: Orbbec's (head, torso) and the wrists' RealSense.
@@ -1013,7 +1016,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     # What is asked, run by a real shell on a machine without any of it: every answer under its own name.
     asked = subprocess.run(["sh", "-c", next(line for line in sent if line.startswith("echo unit="))],
                            capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "found"]
+    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "found", "host_keys"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
