@@ -510,18 +510,17 @@ func Compute(topology Topology, members []Member) (Result, error) {
 // dial returns the endpoint from uses to open the tunnel to to.
 func dial(from, to *node) (netip.AddrPort, bool) {
 	local := from.Site == to.Site || slices.Contains(from.site.Reaches, to.Site)
+	// A leaf of a site whose leaves stay local reaches the outside through its hub.
+	usesPublic := from.Role != RoleLeaf || !from.site.LeavesLocalOnly
 	var public netip.AddrPort
 	for _, endpoint := range to.Endpoints {
 		parsed := netip.MustParseAddrPort(endpoint.Address)
 		if endpoint.Scope == ScopeSite && local {
 			return parsed, true
 		}
-		if endpoint.Scope == ScopePublic && !public.IsValid() {
+		if endpoint.Scope == ScopePublic && usesPublic && !public.IsValid() {
 			public = parsed
 		}
-	}
-	if from.Role == RoleLeaf && from.site.LeavesLocalOnly {
-		return netip.AddrPort{}, false
 	}
 	return public, public.IsValid()
 }
