@@ -27,9 +27,11 @@ test("a node shows its display name, else its Kubernetes name", () => {
   assert.equal(nodeLabel({ metadata: { name: "s1u-02-x86" } }), "s1u-02-x86");
 });
 
-test("NodeName shows the display name alone, the Kubernetes name on hover", () => {
+test("NodeName shows the display name and a robot body serial, the Kubernetes name on hover", () => {
   const renamed = renderToStaticMarkup(React.createElement(NodeName, { node: node("instance-gt4l6j5v-1", "百度GPU-1") }));
   assert.equal(renamed, '<span class="node-name" title="instance-gt4l6j5v-1">百度GPU-1</span>');
+  const robot = renderToStaticMarkup(React.createElement(NodeName, { node: { metadata: { name: "s1u-012", annotations: { "rlark.io/body-serial": "XCSU21TAA002000012" } }, spec: { displayName: "S1U-012" } } }));
+  assert.equal(robot, '<span class="node-name" title="s1u-012">S1U-012<span class="real-name"> · XCSU21TAA002000012</span></span>');
   const plain = renderToStaticMarkup(React.createElement(NodeName, { node: node("s1u-02-x86") }));
   assert.equal(plain, '<span class="node-name">s1u-02-x86</span>');
   const same = renderToStaticMarkup(React.createElement(NodeName, { node: node("s1u-02-x86", "s1u-02-x86") }));
