@@ -994,3 +994,72 @@ func TestARobotJoinedBeforeItCouldChangeHandsIsReturned(t *testing.T) {
 		t.Fatalf("the return: %+v", operation.Spec)
 	}
 }
+
+// The returns of 12-03: a robot whose Machine was made anew meets an earlier operation under the name of its return,
+// or its last operation is gone; either way it changes hands, with no record touched by hand.
+func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, c client.Client, stored *stationv1alpha1.Machine, joined *stationv1alpha1.NodeOperation)
+	}{
+		{"its name taken by an earlier Machine's operation", func(t *testing.T, c client.Client, stored *stationv1alpha1.Machine, _ *stationv1alpha1.NodeOperation) {
+			earlier := &stationv1alpha1.NodeOperation{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: fmt.Sprintf("join-s1u-01-x86-%d", stored.Generation+1)},
+				Spec:       stationv1alpha1.NodeOperationSpec{RequestID: "lab-earlier-2", Action: "Return", NodeName: "s1u-01-x86", Holder: RobotHeldVendor},
+			}
+			if err := c.Create(context.Background(), earlier); err != nil {
+				t.Fatal(err)
+			}
+			earlier.Status.Phase = "Succeeded"
+			if err := c.Status().Update(context.Background(), earlier); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"its last operation gone", func(t *testing.T, c client.Client, _ *stationv1alpha1.Machine, joined *stationv1alpha1.NodeOperation) {
+			if err := c.Delete(context.Background(), joined); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			machine := discoveredMachine(1, true)
+			r, c, inspections := machineFixture(t, machine)
+			inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
+			stored := &stationv1alpha1.Machine{}
+			reconcile := func() *stationv1alpha1.NodeOperation {
+				t.Helper()
+				if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+					t.Fatal(err)
+				}
+				operation := &stationv1alpha1.NodeOperation{}
+				if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil && !apierrors.IsNotFound(err) {
+					t.Fatal(err)
+				}
+				return operation
+			}
+			joined := reconcile()
+			joined.Status.Phase = "Succeeded"
+			if err := c.Status().Update(ctx, joined); err != nil {
+				t.Fatal(err)
+			}
+			reconcile()
+			if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, RobotHeldRLark, false); err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(t, c, stored, joined)
+			stored.Spec.Admit.Holder = RobotHeldVendor
+			stored.Generation++
+			if err := c.Update(ctx, stored); err != nil {
+				t.Fatal(err)
+			}
+			returned := reconcile()
+			if returned.Spec.Action != "Return" || returned.Spec.Holder != RobotHeldVendor || returned.Status.Phase != "" {
+				t.Fatalf("no return of its own began: %s %+v %+v", stored.Status.Operation, returned.Spec, returned.Status)
+			}
+		})
+	}
+}
