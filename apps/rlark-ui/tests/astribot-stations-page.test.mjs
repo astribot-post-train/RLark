@@ -578,13 +578,13 @@ test("the offline recovery line explains the robot boundary and keeps an explici
   assert.match(rejoinLib, /SSH 入网只支持 Server/);
 });
 
-test("robots keep their places whoever holds them, in a fixed order, and move home together", () => {
+test("robots keep their places whoever holds them, in a fixed order, and are wanted home together", () => {
   assert.match(page, /useState<FleetSortKey>\("name"\)/);
   assert.match(page, /pageItems\.filter\(\(item\) => isRobotPlace\(item\)/);
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);
-  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} showCount=\{entries\.length !== holderItems\.length\} showStop=\{false\} \/>/);
-  assert.match(controls, /一起回位/);
+  assert.match(page, /<RobotControls robots=\{entries\} chosen=\{chosenEntries\} power=\{power\} zh=\{zh\} showMessage=\{false\} showCount=\{entries\.length !== holderItems\.length\} showStop=\{false\} showHome=\{false\} \/>/);
+  assert.match(page, /期望回位（\$\{chosenEntries\.length\} 台）/);
 });
 
 test("no page asks with window.confirm, which an embedded browser answers unseen", async () => {

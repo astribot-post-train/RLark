@@ -4,7 +4,7 @@ import { RobotHolderBar, RobotHolderSwitch } from "../components/RobotHolderSwit
 import { useRobotMachines } from "../components/useRobotMachines";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Boxes, Check, ChevronDown, KeyRound, ListFilter, Server } from "lucide-react";
+import { AlertTriangle, Boxes, Check, ChevronDown, House, KeyRound, ListFilter, Server } from "lucide-react";
 import { ApiError } from "../../api";
 import { clustersApi, nodesApi } from "../../backend";
 import { machinesApi, nodeAdmissionsApi, selfHealApi, siteNodesApi, stationsApi, type NodeOperation, type StationItem, type StationSummary } from "../api";
@@ -456,7 +456,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   };
   // Declarative desired pose (rlark.io/robot-pose=home.<when>) for the chosen robots: they keep homing by themselves whenever
   // idle, so turning it on asks first, as a one-shot home of several robots does.
-  const serverPoseHome = chosenEntries.length > 0 && chosenEntries.every((robot) => robotPoseDesired(nodesByKey[robot.key]?.metadata?.labels) === "home");
+  // Lit only while every chosen robot is wanted home and none left it (taken over): otherwise a press asks home of all.
+  const serverPoseHome = chosenEntries.length > 0 && chosenEntries.every((robot) => {
+    const labels = nodesByKey[robot.key]?.metadata?.labels;
+    return robotPoseDesired(labels) === "home" && labels?.["rlark.io/pose-state"] !== "released";
+  });
   // The chosen robots wanted home that are not there, each with why.
   const notHome = chosenEntries.flatMap((robot) => {
     const metadata = nodesByKey[robot.key]?.metadata;
@@ -1168,11 +1172,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               setWallKeys((current) => new Set([...current, ...chosenItems.map(selectionKey)]));
               changeView("wall");
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
-            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} />
+            <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} showHome={false} />
             <button type="button" className={poseDesiredHome ? "primary-button" : "secondary-button"} aria-pressed={poseDesiredHome} disabled={poseDesiredPending || !chosenEntries.length}
-              title={zh ? "期望状态：点亮后 RLark 持续检测并在空闲时自动让机器人回到回位姿态；再点一次取消（任意姿势均可）" : "Desired pose: when lit, RLark continuously reconciles idle robots to HOME; press again to allow any pose"}
+              title={zh ? `把选中的机器人设为期望回位：空闲且驱动在跑时自动回位，没到位会重试；外部控制或 Run 接手后退出，再按一次恢复。点亮时再点取消。${homeCaution(zh)}` : `Want the chosen robots home: each homes by itself whenever idle and ready, and tries again until there; external control or a Run takes it out, a press takes it back. Press again while lit to allow any pose. ${homeCaution(zh)}`}
               onClick={() => void toggleDesiredPose()}>
-              {poseDesiredHome ? (zh ? "期望回位中" : "Desired: Home") : (zh ? "期望回位" : "Want home")}
+              <House size={14} />{poseDesiredHome ? (zh ? `期望回位中（${chosenEntries.length} 台）` : `Wanted home (${chosenEntries.length})`) : (zh ? `期望回位（${chosenEntries.length} 台）` : `Want home (${chosenEntries.length})`)}
             </button>
             {notHome.length > 0 && <small className="stations-not-home" role="status" title={notHome.join("\n")}>{zh ? `未回位 ${notHome.length} 台` : `${notHome.length} not home`}</small>}
           </>}

@@ -59,8 +59,9 @@ export function RobotPoseStatus({ robot, zh }: { robot: ControlledRobot; zh: boo
 
 // The robot buttons of a page: power on and start the driver, stop the driver and power off, and home, for the chosen
 // robots of those shown; stop is for all of them. single is a page of one robot: no count of chosen ones; showCount is
-// off where the page's own count says the same, showStop where the page has its own stop.
-export function RobotControls({ robots, chosen, power, zh, single = false, showMessage = true, showCount = true, showStop = true }: {
+// off where the page's own count says the same, showStop where the page has its own stop, showHome where the page homes
+// its robots by their desired pose instead.
+export function RobotControls({ robots, chosen, power, zh, single = false, showMessage = true, showCount = true, showStop = true, showHome = true }: {
   robots: ControlledRobot[];
   chosen: ControlledRobot[];
   power: RobotPower;
@@ -69,6 +70,7 @@ export function RobotControls({ robots, chosen, power, zh, single = false, showM
   showMessage?: boolean;
   showCount?: boolean;
   showStop?: boolean;
+  showHome?: boolean;
 }) {
   const views = usePoseViews(chosen, zh);
   const confirmHost = useConfirmHost();
@@ -84,7 +86,7 @@ export function RobotControls({ robots, chosen, power, zh, single = false, showM
       {showCount && <span>{single ? (zh ? "机器人" : "Robot") : (zh ? `机器人：已选 ${chosen.length} / ${robots.length} 台` : `Robots: ${chosen.length} of ${robots.length} chosen`)}</span>}
       <button type="button" className="secondary-button" disabled={chosen.length === 0} onClick={() => press("ready", up)}>{up}</button>
       <button type="button" className="secondary-button" disabled={chosen.length === 0} onClick={() => press("off", down)}>{down}</button>
-      <RobotPoseButton robots={chosen} zh={zh} />
+      {showHome && <RobotPoseButton robots={chosen} zh={zh} />}
       {confirmHost ? createPortal(stop, confirmHost) : stop}
       {single && <RobotPoseStatus robot={robots[0]} zh={zh} />}
       {alerts.length > 0 && <small role="alert" className="robot-controls-error">{alerts.join(zh ? "；" : "; ")}</small>}
