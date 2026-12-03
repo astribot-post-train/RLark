@@ -1542,6 +1542,7 @@
 .stations-kpis [data-metric="camera"] strong,
 .stations-kpis [data-metric="calling"] strong { color: var(--red); }
 .stations-kpis [data-metric="driver"] strong { color: var(--green); }
+.stations-kpis [data-metric="powered"] strong { color: var(--orange); }
 .stations-kpis button[aria-pressed="true"],
 .stations-fleet-filters button[aria-pressed="true"],
 .stations-segments button[aria-pressed="true"] {
