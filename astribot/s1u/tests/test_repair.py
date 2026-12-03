@@ -88,12 +88,13 @@ def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):
     clock.now += repair.REBOOT_VERIFY_SECONDS
     pipeline.tick(STUCK, CAMERAS)
     assert pipeline.now["phase"] == "called" and pipeline.calling() and events[-1][0] == "RepairCalled"
-    logged = json.loads((tmp_path / "repairs.jsonl").read_text().splitlines()[-1])
-    assert [step["step"] for step in logged["steps"]] == ["driver", "power", "reboot", "call"]
-    # Someone at the robot mended it: the call ends.
+    assert not (tmp_path / "repairs.jsonl").exists()  # not ended yet
+    # Someone at the robot mended it: the call ends, the pipeline logged once.
     pipeline.tick(GOOD, {})
     assert pipeline.now["phase"] == "repaired" and not pipeline.calling()
-    assert pipeline.now["history"][-1]["phase"] == "repaired"
+    logged = [json.loads(line) for line in (tmp_path / "repairs.jsonl").read_text().splitlines()]
+    assert len(logged) == 1 and [step["step"] for step in logged[0]["steps"]] == ["driver", "power", "reboot", "call"]
+    assert [brief["phase"] for brief in pipeline.now["history"]] == ["repaired"]
 
 
 def test_repaired_by_a_step_and_a_fault_soon_after_goes_on_from_the_next(tmp_path):

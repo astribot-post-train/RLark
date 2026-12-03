@@ -30,8 +30,8 @@ calls at once.
 
 What happened is the Node's annotation rlark.io/repair ({phase, cause, steps: [{step, at, ended_at, result, evidence}],
 waiting, history: the last pipelines in brief}) and label rlark.io/repair-state (idle | acting | verifying | waiting |
-repaired | called | acknowledged), an Event for each step, and every pipeline that ended, in full, a line of S1U_REPAIR_LOG on the
-host (the last HISTORY_LINES), kept through reboots.
+repaired | called | acknowledged), an Event for each step, and every pipeline that ended (its fault gone, a call's
+too), in full, a line of S1U_REPAIR_LOG on the host (the last HISTORY_LINES), kept through reboots.
 """
 import json
 import os
@@ -197,7 +197,6 @@ class Repair:
             step.update(ended_at=self.wall(), result="called")
             self.now["phase"] = "called"
             self.event("RepairCalled", "no step repaired it (%s): someone is called to the robot" % self.now["cause"], "Warning")
-            self.write_log()
             return
         self.now["phase"] = "acting"
         self.event("RepairStep", "%s for %s" % (step["step"], self.now["cause"]), "Normal")
