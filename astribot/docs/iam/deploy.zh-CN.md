@@ -98,6 +98,8 @@ Astribot 定制控制台的侧栏在浅色和深色主题下均展示 Astribot �
 - **上游 token 轮换**：执行 `iam-provision.sh --rotate-upstream-tokens`，脚本会先更新 service account Secret 中的 SHA-256 哈希，再原子替换 token 文件。重启 `astribot-iam` 使其读取新凭据。IAM 只存哈希不存明文的只有它自己的会话；上游 token 文件是唯一明文落盘点，备份与权限按 0600 管理。
 - **主机重启后恢复控制台**：如果首页返回 500 且 `/api/iam/session` 返回 502，先确认 IAM 和网关已运行，再执行 `docker restart rlark-ui`，让 nginx 重新解析当前容器地址。无会话 cookie 时，首页应跳转到 `/login`，会话接口应返回 401。
 
+- **数据库回滚错误**。如果 IAM 启动时报 `roll back IAM transaction`，启动输出会同时保留迁移失败和 PostgreSQL 回滚失败的原因。
+
 ## 备份与恢复
 
 控制面 PostgreSQL 的常规备份自动覆盖 `astribot_iam_*` 三张表；恢复数据库即恢复全部账号与会话（会话按 `expires_at` 自然过期）。`${R}/iam/upstream-tokens.json` 不在数据库里，需要单独纳入备份或按上文轮换。

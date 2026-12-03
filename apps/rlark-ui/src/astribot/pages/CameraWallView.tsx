@@ -82,7 +82,8 @@ function wallFrameSize(input: {
   columns: number;
   rows: number;
 }): number {
-  const { contentWidth, contentHeight, padX, statusH, gap, columns, rows } = input;
+  const { contentWidth, contentHeight, padX, statusH, gap, columns, rows } =
+    input;
   const widthFit = (contentWidth - padX - (columns - 1) * gap) / columns;
   const heightFit = (contentHeight - (rows - 1) * gap) / rows - statusH;
   let videoW = Math.floor(
@@ -175,7 +176,10 @@ function WallTile({
         node={item.metadata.name}
         namespace={item.metadata.namespace}
         zh={zh}
-        online={phase === "Bound" || cells.some((cell) => cell.frames || cell.present !== false)}
+        online={
+          phase === "Bound" ||
+          cells.some((cell) => cell.frames || cell.present !== false)
+        }
         fps={fps}
         measuredFps={measuredFps}
         onZoom={(view, trigger) => onPreview(item, view, trigger)}
@@ -217,7 +221,10 @@ export function CameraWallView({
   const pageCount = Math.max(1, Math.ceil(items.length / WALL_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   // Every cell streams; the page sets the other views' maximum.
-  useLayoutEffect(() => cameraMediaScheduler.setMaxLiveStreams(WALL_PAGE_SIZE), []);
+  useLayoutEffect(
+    () => cameraMediaScheduler.setMaxLiveStreams(WALL_PAGE_SIZE),
+    [],
+  );
   useLayoutEffect(() => {
     const wall = wallRef.current;
     if (!wall) return;
@@ -267,7 +274,10 @@ export function CameraWallView({
           style={fit ? { width: fit.gridW } : undefined}
         >
           {items
-            .slice((currentPage - 1) * WALL_PAGE_SIZE, currentPage * WALL_PAGE_SIZE)
+            .slice(
+              (currentPage - 1) * WALL_PAGE_SIZE,
+              currentPage * WALL_PAGE_SIZE,
+            )
             .map((item) => {
               const key = fleetKey(item);
               return (

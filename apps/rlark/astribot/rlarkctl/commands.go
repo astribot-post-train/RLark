@@ -67,9 +67,7 @@ func apiCommands() []*cobra.Command {
 	byGroup["storage"].AddCommand(o.storageUpload(), o.storageDownload())
 	byGroup["sshkey"].AddCommand(o.sshKeyDelete())
 	byGroup["user"].AddCommand(o.userDisabled("disable", true), o.userDisabled("enable", false))
-	for _, cmd := range []*cobra.Command{loginCommand(&o.target), logoutCommand(), o.apiCommand(), o.waitCommand()} {
-		commands = append(commands, cmd)
-	}
+	commands = append(commands, loginCommand(&o.target), logoutCommand(), o.apiCommand(), o.waitCommand())
 	for _, cmd := range commands {
 		quiet(cmd)
 	}
