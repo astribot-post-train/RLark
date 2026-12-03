@@ -14,7 +14,8 @@ when the fault comes back within REPEAT_SECONDS):
     power      the driver stopped, the motors off for POWER_OFF_SECONDS, on, the driver started, the camera driver
                restarted
     reboot     the driver and motors down, then the vendor's 重启 (the Orin, then this x86): the USB of every camera
-               is powered anew
+               is powered anew. The first step when every camera given up is off the Orin's USB or cannot be
+               restarted for the Orin's vendor service (BEYOND_DRIVER) and nothing else is wrong
     call       the robot calls for someone (GET /power "calling", the red lamp and the voice) until the fault is gone or a
                person ends the call at RLark (its call button pressed on and off): then it is quiet, the fault still
                marked (acknowledged) until it is gone
@@ -49,6 +50,19 @@ HISTORY_LINES, HISTORY_BRIEF = 200, 5
 EVIDENCE_CHARACTERS = 1200
 CAMERA_SERVICE = "/astribot_system_monitor/camera_control_command"
 STATE, ANNOTATION = "rlark.io/repair-state", "rlark.io/repair"
+# How the cameras' ladder begins its reason for a camera off the Orin's USB and for the Orin's vendor service away
+# (cameras.NO_DEVICE, NO_SERVICE): neither the robot's driver nor its motors bring such a camera back.
+BEYOND_DRIVER = ("Orin 的 USB 上没有这路相机", "相机驱动重启不了")
+
+
+def beyond_driver(annotations):
+    """Whether every camera the ladder gave up is BEYOND_DRIVER."""
+    try:
+        cameras = json.loads(annotations.get("rlark.io/cameras", "{}")).get("cameras", {}).values()
+    except ValueError:
+        return False
+    stuck = [camera for camera in cameras if camera.get("step") == 3 and camera.get("state") != "ok"]
+    return bool(stuck) and all((camera.get("last_result") or "").startswith(BEYOND_DRIVER) for camera in stuck)
 
 
 def evidence(power, annotations):
@@ -147,6 +161,10 @@ class Repair:
         phase = self.now["phase"]
         if phase in ("idle", "repaired") and cause:
             first = self.last[0] + 1 if self.last and self.wall() - self.last[1] < REPEAT_SECONDS else 0
+            # Stopping the driver and the motors takes the cameras that work away and brings no such camera back
+            # (12-03: ten robots, the working cameras of some reset and called faulty for it): the reboot at once.
+            if "hardware errors" not in cause and beyond_driver(annotations):
+                first = max(first, STEPS.index("reboot"))
             self.begin(cause, min(first, len(STEPS) - 1), labels, annotations)
         elif phase == "waiting":
             self.next(labels, annotations) if cause else self.end("repaired", labels, annotations)

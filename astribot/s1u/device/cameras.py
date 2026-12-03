@@ -104,6 +104,10 @@ CALL_SECONDS = 30.0  # the vendor's monitor answers a call within this, or the c
 ANSWER_SECONDS = 300.0  # the orin container's answer is waited for this long
 STUCK = "相机需要断电或 USB 复位"
 SUSPECT = "疑似硬件：USB 复位后 %d 秒又停，需要断电或现场检查接线"
+# Cameras that fall silent within this of each other lost their driver (the robot's driver or motors switched, a
+# repair's step, anyone's restart), not themselves: the driver is started again, and no camera's USB device is reset.
+TOGETHER_SECONDS = 3.0
+ALL_SILENT = "相机驱动重启后所有相机仍然没有画面"
 NO_SERVICE_SECONDS = 300.0  # the driver not restartable for this long: the cameras' ladder gives them up
 NO_SERVICE = "相机驱动重启不了（%s）：Orin 上的厂商程序没有连上机器人，需要整机重启"
 NO_DEVICE = "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），hub 端口断电重上也没回来，需要现场查线或断电"
@@ -239,6 +243,7 @@ class Recovery:
         # Each camera's place on the ladder, from its first step until it has sent for HEALTHY_SECONDS.
         self.ladder = defaultdict(lambda: dict(step=0, attempts=0, pause=RESTART_SECONDS[0], next_at=0.0, reset=False))
         self.stuck = set()  # the cameras the ladder gave up on
+        self.restarted_at = -float("inf")  # when the ladder last restarted the driver: its blank is not revive's
         self.unrestarted_since = None  # since when no restart of the driver could be made
         self.retried_at = None  # when the stuck cameras' driver was last restarted, or a camera given up
         self.reset_at = {}  # when each camera's USB device was last reset
@@ -346,6 +351,7 @@ class Recovery:
 
     def restart_drivers(self, views, why):
         """(restarted, what came of it); an Event either way."""
+        self.restarted_at = self.cameras.clock()
         try:
             self.restart()
         except Exception as error:  # the vendor's monitor is away or refused: said, and tried again
@@ -388,6 +394,11 @@ class Recovery:
         # Down for 30 s, each camera by its own stall: a driver restart's blank of another's is no step.
         active = [view for view in down if now - self.since[view][1] >= SETTLE_SECONDS]
         restart = [view for view in active if self.ladder[view]["attempts"] < RESTARTS]
+        live = [view for view in self.cameras.views if view not in self.stuck]
+        gone = [self.since[view][1] for view in live if self.since[view][0]]
+        together = len(live) > 1 and len(gone) == len(live) and max(gone) - min(gone) <= TOGETHER_SECONDS
+        if together:
+            restart = active
         if self.request:
             result = self.answer("reset", self.request, now)
             if result is None:
@@ -432,6 +443,8 @@ class Recovery:
                 self.unrestarted_since = None
             return
         if not down:
+            if live:  # some camera sends: the driver was restarted
+                self.unrestarted_since = None
             slow = [view for view, state in states.items() if state == "slow" and view not in self.stuck]
             if slow and (self.slow_at is None or now - self.slow_at >= SLOW_RESTART_SECONDS):
                 self.slow_at = now
@@ -453,12 +466,16 @@ class Recovery:
             # One restart is every camera's that still has restarts to go. A driver that cannot be restarted for
             # NO_SERVICE_SECONDS (s1u-012 12-03: after a reboot the Orin's vendor nodes never reached the robot's
             # master, and its cameras were "recovering" for 14 h) is no step the ladder has: stuck, the robot's repair.
-            restarted, said = self.restart_drivers(restart, "no frames")
-            self.unrestarted_since = None if restarted else self.unrestarted_since or now
-            if not restarted and now - self.unrestarted_since >= NO_SERVICE_SECONDS:
-                self.give_up(dict.fromkeys(restart, NO_SERVICE % said), now)
+            # Cameras that went silent together (s1u-135 12-03: the repair's steps for its head, off the bus, took
+            # the driver of the three that worked away twice, which were then reset and one called faulty) are no
+            # camera's stall: the restart counts for none of them, and after the same time they are stuck as well.
+            restarted, said = self.restart_drivers(restart, "all silent together" if together else "no frames")
+            counted = restarted and not together
+            self.unrestarted_since = None if counted else self.unrestarted_since or now
+            if not counted and now - self.unrestarted_since >= NO_SERVICE_SECONDS:
+                self.give_up(dict.fromkeys(restart, ALL_SILENT if restarted else NO_SERVICE % said), now)
             else:
-                self.book(restart, restarted, said, now)
+                self.book(restart, counted, said if counted or not restarted else "restarted, all silent together", now)
         elif unreset:
             for view in unreset:
                 self.ladder[view]["step"] = 2
@@ -636,14 +653,18 @@ def follow(cameras, recovery, node):
         time.sleep(LOOK_SECONDS)
 
 
-def revive(cameras, start, event):
-    """The camera driver started the moment every camera is silent, once for each time they go."""
+def revive(cameras, start, event, restarted_at=lambda: -float("inf")):
+    """The camera driver started the moment every camera is silent, once for each time they go. Not in the blank of
+    the ladder's own restart (``restarted_at``): a start sent into a driver that is starting kept it from sending
+    (s1u-135 12-03: no frames after the restart until the next one, 35 s later)."""
     asked = False
     time.sleep(SUBSCRIBED_SECONDS)
     while True:
         states = cameras.states(cameras.clock(), SILENT_SECONDS)
         if not all(state in ("stale", "absent") for state in states.values()):
             asked = False
+        elif cameras.clock() - restarted_at() < SETTLE_SECONDS:
+            asked = True
         elif not asked:
             try:
                 start()
@@ -737,7 +758,7 @@ def main():
     for view in cameras.views:
         rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg, lambda message, view=view: cameras.receive(view, message._buff),
                          queue_size=1, buff_size=16 * 1024 * 1024)
-    vital(revive, cameras, start, event)
+    vital(revive, cameras, start, event, lambda: recovery.restarted_at)
     try:
         capabilities = json.loads(Path("/s1u/device/capabilities.json").read_text())
         observer, body_subscriptions = body_observer.subscribe(rospy, capabilities, body, metadata["uid"])

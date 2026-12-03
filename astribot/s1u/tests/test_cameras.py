@@ -764,3 +764,31 @@ def test_a_camera_driver_that_is_gone_is_started_at_once_and_once_for_each_time(
     with pytest.raises(SystemExit):
         cameras.revive(robot.cameras, start, lambda *event: told.append(event[0]))
     assert started == [0.7, 0.8, 6.5] and told == ["CameraDriverStart"] * 2
+
+
+def test_cameras_that_go_silent_together_lost_their_driver_and_none_is_reset(tmp_path):
+    """s1u-135 12-03: its head off the bus and given up, the repair's steps stopped the robot's driver and its motors,
+    and the three cameras that worked went with them, twice: no stall of theirs."""
+    robot = Robot(tmp_path)
+    robot.sending = {"torso", "wrist_left", "wrist_right"}
+    robot.recovery.stuck.add("head")
+    robot.recovery.retried_at, robot.busy = 0.0, "a Run"  # given up, its hourly retry held
+    robot.run(200)
+    robot.sending, robot.fails = set(), None
+    robot.run(200)  # the driver restarted every 45 s, which counts for no camera
+    said = robot.said()["cameras"]
+    assert len(robot.restarts) == 4 and not (tmp_path / "reset-request").exists()
+    assert all(said[view]["attempts"] == 0 and said[view]["step"] == 1 for view in ("torso", "wrist_left", "wrist_right"))
+    robot.sending = {"torso", "wrist_left", "wrist_right"}
+    robot.run(10)
+    assert robot.recovery.unrestarted_since is None
+    # One that stalls by itself goes up its ladder as before.
+    robot.sending = {"torso", "wrist_left"}
+    robot.run(200)
+    assert json.loads((tmp_path / "reset-request").read_text())["cameras"] == ["right_wrist_rgbd"]
+    # Silent together for 5 minutes, the driver restarted in vain: stuck, the robot's repair.
+    (tmp_path / "reset-request").unlink()
+    again = Robot(tmp_path)
+    again.sending = set()
+    again.run(90 + 300 + 50)
+    assert again.said()["state"] == "stuck" and again.said()["cameras"]["torso"]["last_result"] == cameras.ALL_SILENT

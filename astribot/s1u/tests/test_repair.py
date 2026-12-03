@@ -229,3 +229,17 @@ def test_a_call_ended_at_rlark_is_quiet_and_the_fault_stays_marked(tmp_path):
     assert pipeline.now["phase"] == "repaired"
     pipeline.tick(STUCK, CAMERAS)
     assert pipeline.calling()  # a fault after it calls again
+
+
+def test_a_camera_off_the_orins_usb_is_no_matter_of_the_driver_or_the_motors():
+    gone = {"rlark.io/cameras": json.dumps({"cameras": {
+        "head": {"state": "absent", "step": 3, "last_result": "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），hub 端口断电重上也没回来"},
+        "torso": {"state": "ok", "step": 0, "last_result": None}}})}
+    assert repair.beyond_driver(gone) and not repair.beyond_driver(CAMERAS)
+    stalled = json.loads(gone["rlark.io/cameras"])
+    stalled["cameras"]["torso"] = {"state": "stale", "step": 3, "last_result": "相机需要断电或 USB 复位"}
+    assert not repair.beyond_driver({"rlark.io/cameras": json.dumps(stalled)})
+    service, pipeline, clock, calls, events = robot(tmp_path := __import__("pathlib").Path(__import__("tempfile").mkdtemp()))
+    pipeline.tick(STUCK, gone)
+    finish(pipeline)
+    assert [step["step"] for step in pipeline.now["steps"]] == ["reboot"]  # neither the driver's step nor the motors'
