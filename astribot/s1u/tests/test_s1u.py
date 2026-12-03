@@ -1021,7 +1021,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     # What is asked, run by a real shell on a machine without any of it: every answer under its own name.
     asked = subprocess.run(["sh", "-c", next(line for line in sent if line.startswith("echo unit="))],
                            capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "found", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp"]
+    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "found", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):

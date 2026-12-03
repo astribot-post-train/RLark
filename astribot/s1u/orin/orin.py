@@ -485,7 +485,11 @@ class Orin:
                            "/etc/hosts | cut -d' ' -f2); do printf ' %s=' $name; python3 -c \"import socket, sys; "
                            "c = socket.socket(2, 2); c.settimeout(3); c.sendto(b'#' + bytes(47), (sys.argv[1], 123)); "
                            "print(len(c.recv(64)), end='')\" $name 2>/dev/null || printf none; done; printf ' |'; "
-                           "sed -n '105,135p' ~/start_script/orin_sync.sh | grep -v '^ *#' | cut -c1-90 | tr '\\n' '|'"))
+                           "ls /usr/sbin/chronyd /usr/sbin/ntpdate /usr/bin/ntpdate 2>&1 | cut -c1-60 | tr '\\n' ' '; printf '|'; "
+                           "sed -n '135,215p' ~/start_script/orin_sync.sh | grep -v '^ *#' | grep -v '^ *$' | cut -c1-110 | tr '\\n' '|'",
+            # How the vendor's time chain runs on an Orin where it does (for one where it does not).
+            time_chain_running="pgrep -a ptp4l | cut -d' ' -f2- | head -1; pgrep -a phc2sys | cut -d' ' -f2- | head -1"))
+        result["time_chain_running"] = read.get("time_chain_running", "")
         result["time_chain_down"] = read.get("time_chain", "")
         result["time_chain_log"] = ("%s; NTP step: %s" % (read.get("time_chain_log", ""), read.get("time_chain_ntp", ""))
                                     if result["time_chain_down"] else "")
