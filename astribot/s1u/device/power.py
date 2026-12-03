@@ -18,13 +18,14 @@ convergence's. On the Node a robot lowered from ready to off reads powered while
 is in use (a component's mark under /run/rlark/in-use: a session attached to the device layer, a Station with a
 Run), unless forced with a reason. The state is the vendor's: its system
 monitor publishes every component's status codes (/astribot_error_code/multi_error_code, 30 Hz); a code's digits are
-module (12 power and hardware, 13 driver), level (0 normal, 1 warning, 2 error) and part.
+module (12 power and hardware, 13 driver), level (0 normal, 1 warning, 2 error) and part. A code in WARNINGS is of
+level 2 but no error: it is reported as a warning, never a fault.
 
 It speaks ROS itself (rospy, the vendor's noetic) to the robot's master at S1U_ROS_IP_ADDRESS, as a node at that address
 (the container is on the host's network). It listens on a Unix socket only (S1U_SERVICE_SOCKET); RLark reaches it on
 the node and decides who may press, and records who did.
 
-    GET  /power   the state: monitor, powered, driver, emergency_stop, ready, errors, power_level, driver_level, power_wait_s,
+    GET  /power   the state: monitor, powered, driver, emergency_stop, ready, errors, warnings, power_level, driver_level, power_wait_s,
                   driver_stop_wait_s, restart (the last restart asked for at RLark and its phase, or null), desired
                   (off | powered | ready, the desired state in force), waiting (why it is not converging now, "" when
                   nothing waits), station (the Node's label rlark.io/station, "S03", or null) and station_mark (the
@@ -34,8 +35,8 @@ the node and decides who may press, and records who did.
                    "force": false, "reason": "..."}: 200 {sent, value, success, message, state}; 409 {reason, state}
                    when refused; 400 when force comes without a reason; 503 when the vendor's service failed; 504 when
                    bring_up did not end ready or shut_down did not end off
-bring_up is from off to ready in one press (the motors, then the driver), shut_down the way back (the driver, then the
-motors).
+bring_up is from off to ready in one press (the motors, once their POWER_OFF_SECONDS off are over, then the driver),
+shut_down the way back (the driver, then the motors).
 
     POST /pose    the vendor page's 初始姿势 (Home Pose) in one press, and its stop:
                   {"action": "check"}: whether the robot may move now; 200 {before}, a permit of PERMIT_SECONDS
@@ -74,7 +75,8 @@ wants it up, RLark starts it"). It is RLark's, on the robot's Node object:
     label       rlark.io/power-state   what the robot is now: off | powered | ready | estop | fault | unknown
     annotation  rlark.io/power         {"desired", "state", "waiting": why it is not converging now, "recovered": the
                                        last times this service brought the robot back to its desired state,
-                                       "pose": the last home movement (POST /pose), "errors": the vendor's codes of level 2 (error) the state is fault for}
+                                       "pose": the last home movement (POST /pose), "errors": the vendor's codes of level 2 (error) the state is fault for,
+                                       "warnings": those of WARNINGS present}
     label       rlark.io/robot-claim   the Run that holds the robot (the management plane's label, granted, renewed
                                        and ended by the Gateway). Mirrored to the host's /run/rlark/s1u/claim as
                                        {"holder"}, no file while nobody holds the robot, within a moment of its
@@ -111,7 +113,7 @@ vendor's codes or the driver's process changes, and every LOOK_SECONDS for what 
   names its Run ("... Run <holder> ...", the holder not followed or preceded by a word character, "." or "-"), the
   device layer has no session that may move the robot (its mark DEVICE_MARK: a session drives the robot until it is
   released, whoever asked; the holder's own observation, OBSERVATION, moves nothing and stays, the arms lowered under
-  it) and no maintenance holds the robot; otherwise it fails with the reason. Nothing else lowers or raises the robot meanwhile
+  it), no maintenance holds the robot and no step of the repair pipeline runs; otherwise it fails with the reason. Nothing else lowers or raises the robot meanwhile
   (the convergence waits, a press is refused "restarting"). Its progress is the annotation rlark.io/power.restart,
   {id, level, holder, phase: lowering | raising | done | failed, error, at}, and "restart" in rlark.io/power.
 - not up before the tuner's first word since the host booted (no lease file yet): a robot whose node profile needs
@@ -120,7 +122,9 @@ Powering a robot off for good is done at RLark: with the desired state still rea
 is recovered from. The last desired state seen is kept on the host (S1U_POWER_STATE) for while the API server is away.
 On the socket, a press that lowers the robot below its desired state is refused (409 desired).
 """
+import contextlib
 import ctypes
+import fcntl
 import json
 import os
 import re
@@ -145,6 +149,9 @@ SERVICES = {"power_on": ("power_command", True), "power_off": ("power_command", 
             "driver_on": ("driver_command", True), "driver_off": ("driver_command", False),
             "restart": ("reboot_command", True)}
 EMERGENCY_STOP, DRIVER_NORMAL = "12200100", "13000000"
+# Of level 2 but not in the vendor's error map, with the robot working under it for hours: the driver's warning, as
+# Fleet's device layer reads it. Counted as an error it repaired and called for robots that were fine.
+WARNINGS = {"12260000"}
 POWER_OFF_SECONDS = 10.0  # the vendor's page: "关节电机下电后需等待10s后方可上电"
 CODES_SECONDS = 0.5  # the vendor's monitor publishes at 30 Hz
 # The hardware reports at 30 Hz while the motors are on, and its code stays in the monitor's publications for 0.8 s after
@@ -158,6 +165,7 @@ PIDFD_OPEN = 434  # the system call (Python 3.8 has no os.pidfd_open)
 IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
 MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
 CLAIM_FILE = Path("/host/claim")  # the Run that holds the robot, in the host's /run/rlark/s1u
+CAMERA_SWITCH = Path("/camera/driver-switch.lock")  # in the Pod's camera directory, which the video container shares
 RAISES = ("power_on", "driver_on", "bring_up")
 BRING_UP_SECONDS = 60.0
 SHUT_DOWN_SECONDS = 30.0
@@ -191,7 +199,7 @@ ANNOTATION, STATE, WANTED = "rlark.io/power", "rlark.io/power-state", "rlark.io/
 IN_FORCE, CLAIM = "rlark.io/power-desired", "rlark.io/robot-claim"
 STATION, STATION_MARK, CALL = "rlark.io/station", "rlark.io/station-mark-set", "rlark.io/robot-call"
 CALL_MUTE = "rlark.io/robot-call-mute"
-WANTED_POSE, POSE_DESIRED, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-desired", "rlark.io/pose-state"
+WANTED_POSE, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-state"
 POSE_CHECK_SECONDS, POSE_RETRY_SECONDS = 5.0, 30.0
 RESTART, RESTARTED = "rlark.io/robot-restart", "rlark.io/power.restart"
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
@@ -207,16 +215,17 @@ def robot_state(codes, powered_off_s=None, driver_stop_wait_s=0.0):
     ``powered_off_s``: seconds since this service powered the motors off; ``driver_stop_wait_s``: seconds until the
     motors may be powered off after the driver that was running."""
     if codes is None:
-        return dict(monitor=False, powered=False, driver=False, emergency_stop=False, ready=False, errors=[],
+        return dict(monitor=False, powered=False, driver=False, emergency_stop=False, ready=False, errors=[], warnings=[],
                     power_level=None, driver_level=None, power_wait_s=0.0, driver_stop_wait_s=0.0)
 
     def level(module):
         return max((int(code[2]) for code in codes if code.startswith(module)), default=None)
 
     wait = 0.0 if powered_off_s is None else max(0.0, POWER_OFF_SECONDS - powered_off_s)
-    errors = sorted(code for code in codes if code[2] == "2")
+    errors = sorted(code for code in codes if code[2] == "2" and code not in WARNINGS)
     return dict(monitor=True, powered=level("12") is not None, driver=level("13") is not None,
                 emergency_stop=EMERGENCY_STOP in codes, ready=DRIVER_NORMAL in codes and not errors, errors=errors,
+                warnings=sorted(WARNINGS.intersection(codes)),
                 power_level=level("12"), driver_level=level("13"), power_wait_s=ceil(wait * 10) / 10,  # never less than what is left
                 driver_stop_wait_s=ceil(driver_stop_wait_s * 10) / 10)
 
@@ -247,6 +256,15 @@ def restart_refusal(holder, lease):
     if others:
         return "in use by others: %s" % "; ".join("%s: %s" % mark for mark in others.items())
     return "maintenance: %s" % lease["why"] if lease and lease["kind"] else ""
+
+
+@contextlib.contextmanager
+def camera_switching():
+    """The camera driver's stop and start one at a time across the Pod's containers (the video container's ladder and
+    revival, this one's repair): a restart's stop is not answered with a start before its own."""
+    with open(CAMERA_SWITCH, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def maintenance():
@@ -430,32 +448,40 @@ class Power:
             sleep(0.1)
         return check(self.state())
 
+    def lower(self, power_off, sleep):
+        """The driver stopped and the arms let sink, then, when ``power_off``, the motors off; each step waited for up
+        to SHUT_DOWN_SECONDS. What did not take, or "" (the vendor's service failing raises)."""
+        if self.state()["driver"]:
+            self.send("driver_off")
+            if not self.wait(lambda s: not s["driver"], SHUT_DOWN_SECONDS, sleep):
+                return "the driver still runs %d s after driver_off" % SHUT_DOWN_SECONDS
+        if not self.wait(lambda s: s["driver_stop_wait_s"] == 0, SHUT_DOWN_SECONDS, sleep):
+            return "the driver's stop has not settled"
+        if power_off and self.state()["powered"]:
+            self.send("power_off")
+            if not self.wait(lambda s: not s["powered"], SHUT_DOWN_SECONDS, sleep):
+                return "still powered %d s after power_off" % SHUT_DOWN_SECONDS
+        return ""
+
     def shut_down(self, sleep, force=False):
-        """The driver stopped and the motors off: the driver first, the motors once the arms have had their time to
-        sink, each step waited for up to SHUT_DOWN_SECONDS. Not while the robot is in use, unless forced."""
+        """The driver stopped and the motors off (lower). Not while the robot is in use, unless forced."""
         state, busy = self.state(), in_use()
         if not state["monitor"]:
             return 409, dict(reason="vendor_monitor_down", state=state)
         if busy and not force:
             return 409, dict(reason="in_use", state=state, in_use=busy)
-        if state["driver"]:
-            self.send("driver_off")
-            if not self.wait(lambda s: not s["driver"], SHUT_DOWN_SECONDS, sleep):
-                return 504, dict(detail="driver still running after %d s" % SHUT_DOWN_SECONDS, state=self.state())
-        if self.state()["powered"]:
-            if not self.wait(lambda s: s["driver_stop_wait_s"] == 0 or not s["monitor"], SHUT_DOWN_SECONDS, sleep):
-                return 504, dict(detail="the driver's stop has not settled", state=self.state())
-            self.send("power_off")
-            if not self.wait(lambda s: not s["powered"], SHUT_DOWN_SECONDS, sleep):
-                return 504, dict(detail="still powered after %d s" % SHUT_DOWN_SECONDS, state=self.state())
+        failed = self.lower(True, sleep)
+        if failed:
+            return 504, dict(detail=failed, state=self.state())
         return 200, dict(sent="shut_down", value=False, success=True, message="off", state=self.state())
 
     def bring_up(self, sleep):
-        """Powered and the driver ready: power on unless powered, the driver once the motors are on, each step waited
-        for up to BRING_UP_SECONDS."""
+        """Powered and the driver ready: power on unless powered (once the POWER_OFF_SECONDS since the motors went off
+        are over), the driver once the motors are on, each step waited for up to BRING_UP_SECONDS."""
         def wait(check, seconds):
             return self.wait(check, seconds, sleep)
 
+        wait(lambda s: s["power_wait_s"] == 0, POWER_OFF_SECONDS + 1.0)
         state = self.state()
         refused = None if state["powered"] else refusal("power_on", state)
         if refused:
@@ -492,7 +518,7 @@ class Power:
 
     def restart_run(self, lease, sleep):
         """The restart in self.restart: the driver stopped and the arms let sink, for level power the motors off for
-        POWER_OFF_SECONDS, then up to ready. Each step waited for up to SHUT_DOWN_SECONDS (up: bring_up's)."""
+        POWER_OFF_SECONDS (lower), then up to ready (bring_up)."""
         restart = self.restart
 
         def phase(name, error=""):
@@ -504,21 +530,14 @@ class Power:
         state = self.state()
         refused = restart_refusal(restart["holder"], lease) or (
             "the vendor's system monitor does not answer" if not state["monitor"] else
-            "emergency stop" if state["emergency_stop"] else "")
+            "emergency stop" if state["emergency_stop"] else
+            "repair %s under way" % self.repairing if self.repairing else "")
         if refused:
             return phase("failed", refused)
         try:
-            if state["driver"]:
-                self.send("driver_off")
-                if not self.wait(lambda s: not s["driver"], SHUT_DOWN_SECONDS, sleep):
-                    return phase("failed", "the driver still runs %d s after driver_off" % SHUT_DOWN_SECONDS)
-            if not self.wait(lambda s: s["driver_stop_wait_s"] == 0, SHUT_DOWN_SECONDS, sleep):
-                return phase("failed", "the driver's stop has not settled")
-            if restart["level"] == "power" and self.state()["powered"]:
-                self.send("power_off")
-                if not self.wait(lambda s: not s["powered"], SHUT_DOWN_SECONDS, sleep):
-                    return phase("failed", "still powered %d s after power_off" % SHUT_DOWN_SECONDS)
-                self.wait(lambda s: s["power_wait_s"] == 0, POWER_OFF_SECONDS + 1.0, sleep)
+            failed = self.lower(restart["level"] == "power", sleep)
+            if failed:
+                return phase("failed", failed)
             phase("raising")
             status, answer = self.bring_up(sleep)
         except Exception as error:  # the vendor's service is gone or failed
@@ -736,7 +755,7 @@ class Pose:
         self.decided.set()
         self.report = None  # {phase, reason, at}
         self.desired, self.state_name, self.auto = "", "", False
-        self.last_check, self.retry_after = 0.0, 0.0
+        self.retry_after = 0.0
 
     def refusal(self):
         state, lease = self.power.state(), maintenance()
@@ -756,6 +775,8 @@ class Pose:
             return "teleoperation"
         if self.power.restarting():
             return "restarting"
+        if self.power.repairing:
+            return "repairing"
         if CLAIM_FILE.exists():
             return "claimed"
         if in_use():
@@ -785,7 +806,7 @@ class Pose:
             refused = self.busy() or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.power.state())
-            self.moving, self.lowering = True, False
+            self.moving, self.lowering, self.state_name = True, False, "moving"
             self.decided.clear()
             self.rest.clear()
             self.tell("moving", "")
@@ -828,13 +849,16 @@ class Pose:
         print("%s home: %s %s" % (time.strftime("%F %T"), phase, reason), flush=True)
 
     def serve(self):
-        """Whatever moved when this process started is stopped, then one movement after another."""
+        """Whatever moved when this process started is stopped, then one movement after another, the pose looked at
+        between them (here, not on the convergence's thread: a look waits up to a second for the vendor)."""
         feed = Feed(self.address)
         self.settle(feed, "stopped", "service_restarted")
         while True:
-            self.wanted.wait()
-            self.wanted.clear()
-            self.run()
+            if self.wanted.wait(POSE_CHECK_SECONDS):
+                self.wanted.clear()
+                self.run()
+            else:
+                self.reconcile()
 
     def run(self):
         feed = Feed(self.address)
@@ -860,25 +884,23 @@ class Pose:
         self.rest.set()
         self.moving = False  # last: from here on another start clears them
 
-    def reconcile(self, desired):
-        """Continuously converge the robot toward its desired pose ("home") when idle and ready; any pose when unset."""
+    def want(self, desired):
+        """The desired pose as the Node says: "home", or any. A movement this service started for it stops once it is
+        no longer wanted."""
         self.desired = "home" if desired == "home" else ""
+        if not self.desired and self.moving and self.auto:
+            self.stop("desired_pose_cleared")
+
+    def reconcile(self):
+        """The robot moved home when it is wanted there, idle and ready; what it is, as far as known, otherwise."""
         if self.desired != "home":
-            if self.moving and self.auto:
-                self.stop("desired_pose_cleared")
             self.state_name = ""
             return
-        if self.moving:
-            self.state_name = "moving"
+        if self.busy():  # somebody else may move it: unknown until it is looked at again
+            self.state_name = ""
             return
-        if self.busy():
-            if self.state_name == "moving":
-                self.state_name = "away"
+        if time.monotonic() < self.retry_after:
             return
-        now = time.monotonic()
-        if now < self.retry_after or now - self.last_check < POSE_CHECK_SECONDS:
-            return
-        self.last_check = now
         feed = Feed(self.address)
         refused = feed.refusal()
         frames = list(feed.frames)
@@ -888,7 +910,6 @@ class Pose:
         if frames[-1][2] < 1.0:
             self.state_name = "home"
             return
-        self.state_name = "moving"
         self.auto = True
         status, _ = self.start(time.monotonic() + PERMIT_SECONDS)
         if status != 202:
@@ -984,13 +1005,11 @@ def handler(power, pose):
                 return self.reply(404, dict(detail="no such path"))
             labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
             mark = annotations.get(STATION_MARK)
-            muted = labels.get(CALL_MUTE) == "true"
             calling = annotations.get(CALL) == "true" or bool(power.repair and power.repair.calling())
             self.reply(200, dict(power.state(), restart=power.restart, desired=power.desired, waiting=power.waiting,
                                  station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
-                                 # Desired label rlark.io/robot-call-mute controls voice for both manual and repair calls.
-                                 calling=calling,
-                                 call_voice=calling and not muted,
+                                 # The label CALL_MUTE silences every call, manual and the repair's: the red lamp alone.
+                                 calling=calling, call_voice=calling and labels.get(CALL_MUTE) != "true",
                                  call_reason=power.repair.now["cause"] if power.repair and power.repair.calling() else ""))
 
         def do_POST(self):
@@ -1164,19 +1183,18 @@ def follow(power):
             was_called = called
             power.repair.tick(seen["labels"], seen["annotations"])
         if power.pose and "labels" in seen:
-            power.pose.reconcile(seen["labels"].get(WANTED_POSE, ""))
-        errors, summary = power.state()["errors"], power.summary()
-        pose_desired = power.pose.desired if power.pose else ""
+            power.pose.want(seen["labels"].get(WANTED_POSE, ""))
+        state, summary = power.state(), power.summary()
         pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
-            recovered=power.recovered, errors=errors, restart=power.restart, pose=power.pose and power.pose.report)),
+            recovered=power.recovered, errors=state["errors"], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report)),
             power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
-            pose_desired, pose_state)
+            pose_state)
         if now != report[0]:
             if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
-                print("%s state %s%s" % (time.strftime("%F %T"), summary, " (codes %s)" % ",".join(errors) if errors else ""),
+                print("%s state %s%s" % (time.strftime("%F %T"), summary, " (codes %s)" % ",".join(state["errors"]) if state["errors"] else ""),
                       flush=True)
             report[0] = now
             reported.set()
@@ -1196,8 +1214,7 @@ def tell(power, report, reported):
             annotations = {ANNOTATION: now[2]}
             if power.restart:  # never written empty: a restart is not forgotten at the Node either
                 annotations[RESTARTED] = json.dumps(power.restart)
-            labels = {STATE: now[0], IN_FORCE: now[1],
-                      POSE_DESIRED: now[4] or None, POSE_STATE: now[5] or None}
+            labels = {STATE: now[0], IN_FORCE: now[1], POSE_STATE: now[4] or None}
             if now[3]:
                 annotations[repair.ANNOTATION], labels[repair.STATE] = now[3], json.loads(now[3])["phase"]
             try:
@@ -1261,14 +1278,17 @@ def main():
     power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]),
                   lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1)
     def restart_cameras():
-        call(repair.CAMERA_SERVICE, False)  # a driver that does not run has nothing to stop: only the start must succeed
-        time.sleep(2.0)
-        success, message = call(repair.CAMERA_SERVICE, True)
+        with camera_switching():
+            call(repair.CAMERA_SERVICE, False)  # a driver that does not run has nothing to stop: only the start must succeed
+            time.sleep(2.0)
+            success, message = call(repair.CAMERA_SERVICE, True)
         if not success:
             raise RuntimeError(message)
 
-    power.repair = repair.Repair(power, restart_cameras, event, lambda: repair_refusal(power),
-                                 record.with_name("repair.json"), record.with_name("repairs.jsonl"))
+    # Events on threads of their own: the pipeline looks on the convergence's, which a slow API server must not hold.
+    power.repair = repair.Repair(
+        power, restart_cameras, lambda *told: threading.Thread(target=event, args=told, daemon=True).start(),
+        lambda: repair_refusal(power), record.with_name("repair.json"), record.with_name("repairs.jsonl"))
     # The socket first: with the robot's master down the state says so (monitor false), it is not missing.
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     path.parent.mkdir(parents=True, exist_ok=True)

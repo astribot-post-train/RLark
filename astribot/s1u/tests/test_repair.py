@@ -88,12 +88,13 @@ def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):
     clock.now += repair.REBOOT_VERIFY_SECONDS
     pipeline.tick(STUCK, CAMERAS)
     assert pipeline.now["phase"] == "called" and pipeline.calling() and events[-1][0] == "RepairCalled"
-    logged = json.loads((tmp_path / "repairs.jsonl").read_text().splitlines()[-1])
-    assert [step["step"] for step in logged["steps"]] == ["driver", "power", "reboot", "call"]
-    # Someone at the robot mended it: the call ends.
+    assert not (tmp_path / "repairs.jsonl").exists()  # not ended yet
+    # Someone at the robot mended it: the call ends, the pipeline logged once.
     pipeline.tick(GOOD, {})
     assert pipeline.now["phase"] == "repaired" and not pipeline.calling()
-    assert pipeline.now["history"][-1]["phase"] == "repaired"
+    logged = [json.loads(line) for line in (tmp_path / "repairs.jsonl").read_text().splitlines()]
+    assert len(logged) == 1 and [step["step"] for step in logged[0]["steps"]] == ["driver", "power", "reboot", "call"]
+    assert [brief["phase"] for brief in pipeline.now["history"]] == ["repaired"]
 
 
 def test_repaired_by_a_step_and_a_fault_soon_after_goes_on_from_the_next(tmp_path):
@@ -124,21 +125,50 @@ def test_a_self_check_that_has_not_run_again_is_waited_for(tmp_path):
     assert pipeline.now["phase"] == "repaired"
 
 
+def test_a_self_check_failed_while_the_robot_was_refused_runs_again_before_a_step(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    refused = ["emergency stop"]
+    pipeline.refusal = lambda: refused[0]
+    failed = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "failed"}
+    stale = {"rlark.io/self-check": json.dumps({"checked_at": clock.now - 30})}
+    pipeline.tick(failed, stale)
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(failed, stale)
+    assert pipeline.now["waiting"] == "emergency stop"
+    refused[0] = ""
+    clock.now += 1
+    pipeline.tick(failed, stale)
+    assert pipeline.now["waiting"].startswith("the self-check runs again") and not calls
+    pipeline.tick(failed, {"rlark.io/self-check": json.dumps({"checked_at": clock.now})})
+    finish(pipeline)
+    assert pipeline.now["steps"][0]["step"] == "driver"
+
+
 def test_transient_hardware_fault_does_not_start_repair(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
-    service.receive("12000000,13000000,12260000")
+    service.receive("12000000,13000000,12210000")
     pipeline.tick(GOOD, {})
     clock.now += repair.FAULT_PERSIST_SECONDS - 1
     pipeline.tick(GOOD, {})
     assert pipeline.now["phase"] == "idle" and not calls
     service.receive("12000000,13000000")
     pipeline.tick(GOOD, {})
-    service.receive("12000000,13000000,12260000")
+    service.receive("12000000,13000000,12210000")
     pipeline.tick(GOOD, {})
     clock.now += repair.FAULT_PERSIST_SECONDS
     pipeline.tick(GOOD, {})
     finish(pipeline)
     assert pipeline.now["phase"] == "verifying" and pipeline.now["steps"][0]["step"] == "driver"
+
+
+def test_the_drivers_warning_is_no_fault(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.receive("12000000,13000000,12260000")
+    assert service.state()["errors"] == [] and service.state()["warnings"] == ["12260000"] and service.state()["ready"]
+    pipeline.tick(GOOD, {})
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "idle" and service.summary() == "ready" and not calls
 
 
 def test_nothing_while_in_use_and_a_robot_not_wanted_ready_calls_at_once(tmp_path):

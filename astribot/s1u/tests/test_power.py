@@ -148,7 +148,13 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     assert (body["waiting"], body["station"], body["station_mark"]) == ("emergency stop", "S03", mark)
     service.node.update(labels={}, annotations={})  # the mark cleared, the Station taken off
     body = call("GET", "/power")[1]
-    assert (body["station"], body["station_mark"]) == (None, None)
+    assert (body["station"], body["station_mark"], body["calling"]) == (None, None, False)
+    # A call speaks unless the robot's calls are muted (the label), whatever called.
+    service.node.update(annotations={"rlark.io/robot-call": "true"})
+    assert call("GET", "/power")[1]["call_voice"]
+    service.node.update(labels={"rlark.io/robot-call-mute": "true"})
+    body = call("GET", "/power")[1]
+    assert body["calling"] and not body["call_voice"]
     assert call("POST", "/power", {"action": "fly"})[0] == 400
     status, body = call("POST", "/power", {"action": "driver_off"})
     assert status == 200 and body["success"]
@@ -298,6 +304,9 @@ def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
     service.restart = dict(phase="lowering")
     refused("restarting")
     service.restart = None
+    service.repairing = "driver"
+    refused("repairing")
+    service.repairing = ""
     for path, text, reason in (("claim", '{"holder": "run-1"}', "claimed"), ("in-use/fleet", "a Run", "in_use"),
                                ("maintenance", json.dumps(dict(kind="host", why="reboot", until=time.time() + 60)),
                                 "maintenance: reboot")):
@@ -1127,6 +1136,10 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
     assert restart(dict(run, id="21c")) and service.restart["phase"] == "done", service.restart
     sent.clear()
     (tmp_path / "in-use" / "s1u-device").unlink()
+    # A step of the repair pipeline drives the robot: nothing is sent beside it.
+    service.repairing = "power"
+    assert restart(dict(run, id="21d")) and service.restart["error"] == "repair power under way" and not sent
+    service.repairing = ""
     # The holder's power restart: driver off, 5 s for the arms, motors off, 10 s, then up to ready.
     assert restart(dict(run, id="22"))
     assert service.restart["phase"] == "done" and service.restart["error"] == "", service.restart
@@ -1157,3 +1170,17 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
     fresh = power.Power(call, tmp_path / "power.json", driver_stop_seconds=5.0)
     fresh.restart_step(dict(run, id="24"))
     assert fresh.restart["phase"] == "failed" and "restarted during it" in fresh.restart["error"] and len(started) == 1
+
+
+def test_the_camera_drivers_stop_and_start_are_one_at_a_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(power, "CAMERA_SWITCH", tmp_path / "driver-switch.lock")
+    entered = threading.Event()
+
+    def other():
+        with power.camera_switching():
+            entered.set()
+
+    with power.camera_switching():
+        threading.Thread(target=other, daemon=True).start()
+        assert not entered.wait(0.2)  # a start waits for the restart under way
+    assert entered.wait(2.0)
