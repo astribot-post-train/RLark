@@ -2,6 +2,7 @@ package release
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -88,10 +89,28 @@ func BootstrapStationOperatorMember(ctx context.Context, management kubernetes.I
 	if err != nil {
 		return err
 	}
-	for _, file := range []string{"station-operator-member", "station-operator-admission", "station-operator-writer"} {
+	for _, file := range []string{"station-operator-member", "station-operator-admission"} {
 		if err := applyStationOperator(ctx, definitions, tree, file, cluster); err != nil {
 			return err
 		}
+	}
+	if err := wait.PollUntilContextTimeout(ctx, 400*time.Millisecond, 15*time.Second, true, func(ctx context.Context) (bool, error) {
+		policy, err := member.AdmissionregistrationV1().ValidatingAdmissionPolicies().Get(ctx, operatorPolicyName, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		if policy.Status.TypeChecking == nil || policy.Status.ObservedGeneration != policy.Generation {
+			return false, nil
+		}
+		if len(policy.Status.TypeChecking.ExpressionWarnings) != 0 {
+			return false, fmt.Errorf("station writer policy type checking reported warnings: %v", policy.Status.TypeChecking.ExpressionWarnings)
+		}
+		return true, nil
+	}); err != nil {
+		return fmt.Errorf("cluster %s: station writer grant requires a type-checked policy: %w", cluster, err)
+	}
+	if err := applyStationOperator(ctx, definitions, tree, "station-operator-writer", cluster); err != nil {
+		return err
 	}
 	writer := rest.CopyConfig(admin)
 	writer.Impersonate = rest.ImpersonationConfig{
@@ -120,19 +139,45 @@ func BootstrapStationOperatorMember(ctx context.Context, management kubernetes.I
 
 func verifyOperatorWriter(ctx context.Context, client kubernetes.Interface) error {
 	nodes := client.CoreV1().Nodes()
-	list, err := nodes.List(ctx, metav1.ListOptions{Limit: 1})
+	robots, err := nodes.List(ctx, metav1.ListOptions{
+		Limit: 1, LabelSelector: "rlark.io/robot-model=s1u,rlark.io/robot-holder!=vendor",
+	})
 	if err != nil {
 		return err
 	}
-	if len(list.Items) != 1 {
-		return errors.New("no Node is available for the admission check")
+	var target *corev1.Node
+	if len(robots.Items) == 1 && robots.Items[0].DeletionTimestamp == nil {
+		target = &robots.Items[0]
+	} else {
+		list, err := nodes.List(ctx, metav1.ListOptions{Limit: 1})
+		if err != nil {
+			return err
+		}
+		if len(list.Items) != 1 {
+			return errors.New("no Node is available for the admission check")
+		}
+		target = &list.Items[0]
 	}
-	// A deliberately forbidden metadata change exercises the actual API
-	// authorization and admission path with no persistent mutation.
+	dryRun := metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}}
+	// A deliberately forbidden metadata change exercises actual admission.
 	patch := []byte(`{"metadata":{"annotations":{"station.rlark.io/release-admission-probe":"deny"}}}`)
-	_, err = nodes.Patch(ctx, list.Items[0].Name, types.MergePatchType, patch, metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}})
+	_, err = nodes.Patch(ctx, target.Name, types.MergePatchType, patch, dryRun)
 	if err == nil || (!apierrors.IsInvalid(err) && !apierrors.IsForbidden(err)) || !strings.Contains(err.Error(), operatorPolicyName) {
 		return errors.New("the station writer policy did not reject the dry-run protected-field update")
+	}
+	if target.Labels["rlark.io/robot-model"] == "s1u" && target.Labels["rlark.io/robot-holder"] != "vendor" && target.DeletionTimestamp == nil {
+		// A revocation-only label exercises the permitted field and UID checks.
+		// The API server must leave the real Node unchanged even on success.
+		fields := map[string]any{"metadata": map[string]any{"uid": target.UID,
+			"labels": map[string]string{"station.rlark.io/operator-command-hold": "release-probe.1000000000000.0",
+				"station.rlark.io/operator-command-hold-uid": string(target.UID)}}}
+		value, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		if _, err := nodes.Patch(ctx, target.Name, types.MergePatchType, value, dryRun); err != nil {
+			return fmt.Errorf("the station writer policy rejected a dry-run UID-bound intent: %w", err)
+		}
 	}
 	return nil
 }
