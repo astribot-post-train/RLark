@@ -26,7 +26,8 @@ the Node:
     1. the vendor's camera driver restarted (/astribot_system_monitor/camera_control_command False, 2 s, True: all
        cameras blank for about 25 s), up to 2 times, 45 s apart doubling to 900 s; one restart counts for every camera
        down that has restarts to go. It is also how the driver starts after a boot: the vendor's monitor starts it on
-       True. A slow camera gets this step only, once an hour.
+       True. A slow camera gets this step only, once an hour. While the vendor's service (the Orin's) does not
+       answer, it is asked again every 45 s; after 5 minutes of that the cameras are stuck: 相机驱动重启不了.
     2. its USB device reset on the Orin by the orin container, then the driver restarted once more, which counts for
        every other camera down that has restarts to go (s1u_01 11-13 22:40: the head camera stalled inside the
        Orbbec SDK and no driver restart brought it back). A request the frames came back before is withdrawn. A
@@ -103,6 +104,8 @@ CALL_SECONDS = 30.0  # the vendor's monitor answers a call within this, or the c
 ANSWER_SECONDS = 300.0  # the orin container's answer is waited for this long
 STUCK = "相机需要断电或 USB 复位"
 SUSPECT = "疑似硬件：USB 复位后 %d 秒又停，需要断电或现场检查接线"
+NO_SERVICE_SECONDS = 300.0  # the driver not restartable for this long: the cameras' ladder gives them up
+NO_SERVICE = "相机驱动重启不了（%s）：Orin 上的厂商程序没有连上机器人，需要整机重启"
 NO_DEVICE = "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），USB 复位没做"
 RESET_FAILED = "USB 复位失败（%s），需要断电"
 
@@ -236,6 +239,7 @@ class Recovery:
         # Each camera's place on the ladder, from its first step until it has sent for HEALTHY_SECONDS.
         self.ladder = defaultdict(lambda: dict(step=0, attempts=0, pause=RESTART_SECONDS[0], next_at=0.0, reset=False))
         self.stuck = set()  # the cameras the ladder gave up on
+        self.unrestarted_since = None  # since when no restart of the driver could be made
         self.retried_at = None  # when the stuck cameras' driver was last restarted, or a camera given up
         self.reset_at = {}  # when each camera's USB device was last reset
         self.request = None  # the USB reset asked for and not answered yet: (id, when, views)
@@ -413,9 +417,12 @@ class Recovery:
             return
         # Stuck and still without frames: the driver once an hour, only while nobody uses the robot.
         dark = [view for view in self.stuck if states[view] in ("stale", "absent")]
-        if dark and now - self.retried_at >= STUCK_RETRY_SECONDS and not self.busy():
+        # A driver that could not be restarted is asked as often as before: once its service answers, it starts.
+        retry = RESTART_SECONDS[0] if self.unrestarted_since is not None else STUCK_RETRY_SECONDS
+        if dark and now - self.retried_at >= retry and not self.busy():
             self.retried_at = now
-            self.restart_drivers(sorted(dark, key=VIEWS.index), "stuck, the robot not in use")
+            if self.restart_drivers(sorted(dark, key=VIEWS.index), "stuck, the robot not in use")[0]:
+                self.unrestarted_since = None
             return
         if not down:
             slow = [view for view, state in states.items() if state == "slow" and view not in self.stuck]
@@ -436,8 +443,15 @@ class Recovery:
         due = [view for view in active if now >= self.ladder[view]["next_at"]]
         unreset = [view for view in due if not self.ladder[view]["reset"]]
         if set(due) & set(restart):
-            # One restart is every camera's that still has restarts to go.
-            self.book(restart, *self.restart_drivers(restart, "no frames"), now)
+            # One restart is every camera's that still has restarts to go. A driver that cannot be restarted for
+            # NO_SERVICE_SECONDS (s1u-012 12-03: after a reboot the Orin's vendor nodes never reached the robot's
+            # master, and its cameras were "recovering" for 14 h) is no step the ladder has: stuck, the robot's repair.
+            restarted, said = self.restart_drivers(restart, "no frames")
+            self.unrestarted_since = None if restarted else self.unrestarted_since or now
+            if not restarted and now - self.unrestarted_since >= NO_SERVICE_SECONDS:
+                self.give_up(dict.fromkeys(restart, NO_SERVICE % said), now)
+            else:
+                self.book(restart, restarted, said, now)
         elif unreset:
             for view in unreset:
                 self.ladder[view]["step"] = 2

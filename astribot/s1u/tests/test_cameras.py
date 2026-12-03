@@ -342,9 +342,12 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     robot.fails = "service [/astribot_system_monitor/camera_control_command] unavailable"
     robot.run(1000)
     head = robot.said()["cameras"]["head"]
-    assert head["state"] == "absent" and head["step"] == 1 and head["attempts"] == 0
-    assert head["last_result"] == "vendor service failed: " + robot.fails and not (tmp_path / "reset-request").exists()
-    assert [event[2] for event in robot.events] == ["Warning"] * 21  # every 45 s from 90 s: no backoff
+    # Asked every 45 s from 90 s, no backoff and no USB reset; after 5 minutes of it the cameras are stuck, which
+    # the robot's repair takes up, and the driver is asked on.
+    assert head["state"] == "absent" and head["step"] == 3 and head["attempts"] == 0 and robot.said()["state"] == "stuck"
+    assert head["last_result"] == cameras.NO_SERVICE % ("vendor service failed: " + robot.fails)
+    assert not (tmp_path / "reset-request").exists()
+    assert len([event for event in robot.events if event[0] == "CameraDriverRestart"]) == 21
     # The monitor is up: the driver starts on the restart's True within 45 s, and the cameras send.
     robot.fails = None
     robot.run(60)
