@@ -1,4 +1,5 @@
 import "../components/nodeNetwork.css";
+import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import { RobotHolderBar, RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { useRobotMachines } from "../components/useRobotMachines";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -453,9 +454,15 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       setError(failed.join(zh ? "；" : "; "));
     }
   };
-  // Declarative desired pose (rlark.io/robot-pose=home) for the chosen robots: they keep homing by themselves whenever
+  // Declarative desired pose (rlark.io/robot-pose=home.<when>) for the chosen robots: they keep homing by themselves whenever
   // idle, so turning it on asks first, as a one-shot home of several robots does.
-  const serverPoseHome = chosenEntries.length > 0 && chosenEntries.every((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-pose"] === "home");
+  const serverPoseHome = chosenEntries.length > 0 && chosenEntries.every((robot) => robotPoseDesired(nodesByKey[robot.key]?.metadata?.labels) === "home");
+  // The chosen robots wanted home that are not there, each with why.
+  const notHome = chosenEntries.flatMap((robot) => {
+    const metadata = nodesByKey[robot.key]?.metadata;
+    const view = desiredPoseView(metadata?.labels, metadata?.annotations?.["rlark.io/power"], zh);
+    return view && !view.home ? [`${robot.node}：${view.text}`] : [];
+  });
   useEffect(() => {
     if (poseDesiredOverride !== undefined && serverPoseHome === poseDesiredOverride) setPoseDesiredOverride(undefined);
   }, [poseDesiredOverride, serverPoseHome]);
@@ -1167,6 +1174,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
               onClick={() => void toggleDesiredPose()}>
               {poseDesiredHome ? (zh ? "期望回位中" : "Desired: Home") : (zh ? "期望回位" : "Want home")}
             </button>
+            {notHome.length > 0 && <small className="stations-not-home" role="status" title={notHome.join("\n")}>{zh ? `未回位 ${notHome.length} 台` : `${notHome.length} not home`}</small>}
           </>}
           <button type="button" className={callsMuted ? "primary-button" : "secondary-button"} aria-pressed={callsMuted} disabled={muting || !heldRobots.length}
             title={zh ? "期望状态：点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复红灯+播报（无需选中）" : "Desired mute: when lit, all robot calls show red lamp without voice; press again to restore voice (no selection needed)"}

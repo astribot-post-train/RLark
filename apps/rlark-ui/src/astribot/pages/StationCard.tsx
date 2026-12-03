@@ -32,6 +32,7 @@ import {
   robotPowerStateNote, robotRepair, robotRepairTag, robotSelfCheckFailures, robotSelfCheckLabel,
   robotSelfCheckState, type NodeAdmission, type RobotPowerAction, type SiteNode,
 } from "../lib/siteNodeDisplay";
+import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import { NetworkBadge } from "./StationFields";
 
 // A robot's cameras as the tile's media surface: the main view streams at the page's preview rate, and the strip
@@ -691,13 +692,13 @@ export const StationCard = memo(function StationCard({
   };
   const toggleCall = () => setCall(!calling);
 
-  // Desired pose (rlark.io/robot-pose=home) and actual state (rlark.io/pose-state: home|moving|away).
+  // Desired pose (rlark.io/robot-pose=home.<when>) and where the robot is (rlark.io/pose-state, and why not home).
   const [poseDesiredOverride, setPoseDesiredOverride] = useState<string>();
   const [poseDesiredPending, setPoseDesiredPending] = useState(false);
-  const nodePoseDesired = labels?.["rlark.io/robot-pose"] ?? "";
+  const nodePoseDesired = robotPoseDesired(labels);
+  const desiredPose = desiredPoseView(labels, nodeAnnotations?.["rlark.io/power"], zh);
   useEffect(() => { setPoseDesiredOverride(undefined); }, [nodePoseDesired]);
   const poseDesired = poseDesiredOverride ?? nodePoseDesired;
-  const poseState = labels?.["rlark.io/pose-state"] ?? "";
   const toggleDesiredPose = async () => {
     const next: "" | "home" = poseDesired === "home" ? "" : "home";
     setPoseDesiredPending(true);
@@ -787,6 +788,7 @@ export const StationCard = memo(function StationCard({
           : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
       </span>
       {!held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
+      {desiredPose && !desiredPose.home && <small className="station-tile-desired-pose" role="status" title={desiredPose.text}>{desiredPose.text}</small>}
       <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
         title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
         onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
@@ -804,9 +806,9 @@ export const StationCard = memo(function StationCard({
       </div>)}
       <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
         <button type="button" className={`station-tile-action${poseDesired === "home" ? " is-active" : ""}`} aria-pressed={poseDesired === "home"} disabled={poseDesiredPending || held || !online}
-          title={poseDesired === "home" ? (zh ? "当前期望保持回位姿态，点击取消（允许任意姿势）" : "Desired pose: HOME; click to allow any pose") : (zh ? "点击设为期望回位：RLark 检测到未回位时自动回位" : "Set desired pose to HOME: RLark automatically homes when idle and away")}
+          title={poseDesired === "home" ? `${desiredPose?.text ?? ""}${zh ? "。点击取消期望回位（允许任意姿势）" : ". Click to allow any pose"}` : (zh ? "点击设为期望回位：RLark 检测到未回位时自动回位" : "Set desired pose to HOME: RLark automatically homes when idle and away")}
           onClick={() => void toggleDesiredPose()}>
-          {poseDesired === "home" ? (poseState === "home" ? (zh ? "已回位" : "Home") : poseState === "moving" ? (zh ? "回位中" : "Homing") : (zh ? "期望回位" : "Want home")) : (zh ? "期望回位" : "Want home")}
+          {poseDesired === "home" ? (desiredPose?.short ?? (zh ? "期望回位" : "Want home")) : (zh ? "期望回位" : "Want home")}
         </button>
         <RobotPoseButton robots={[poseRobot]} zh={zh} />
         <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />

@@ -39,6 +39,8 @@ const reasons: Record<string, [string, string]> = {
   driver_not_running: ["驱动没在跑", "driver not running"],
   teleoperation: ["在遥操作", "being teleoperated"],
   restarting: ["整机重启中", "restarting"],
+  repairing: ["正在自动修复", "being repaired"],
+  joints_not_read: ["读不到关节", "the joints are not read"],
   claimed: ["被 Run 占着", "held by a Run"],
   in_use: ["正在被使用", "in use"],
   maintenance: ["在做维护", "under maintenance"],
@@ -133,5 +135,31 @@ export function homeBlocked(robot: ControlledRobot, view: PoseView | undefined, 
     case "fault": return robotReasonLabel(`fault: ${robotPowerNote(robot.powerNote).errors?.join(",") ?? ""}`, zh);
     case "unknown": return zh ? "读不到电源状态，厂商监控没有应答" : "The power state is unreadable; the vendor's monitor does not answer";
     default: return zh ? "电源状态未上报" : "The power state has not been reported";
+  }
+}
+
+// The desired pose on a robot Node: "home" for rlark.io/robot-pose "home.<when>" (each press a new value), "" for any.
+export function robotPoseDesired(labels?: Record<string, string>): "" | "home" {
+  return labels?.["rlark.io/robot-pose"]?.split(".")[0] === "home" ? "home" : "";
+}
+
+export interface DesiredPoseView { short: string; text: string; home: boolean }
+
+// Where a robot wanted home is (rlark.io/pose-state) and why it is not there (rlark.io/power's pose_waiting); undefined
+// when it is not wanted home. short is the button's word, text the whole line.
+export function desiredPoseView(labels: Record<string, string> | undefined, power: string | undefined, zh: boolean): DesiredPoseView | undefined {
+  if (!robotPoseDesired(labels)) return undefined;
+  let waiting = "";
+  try {
+    waiting = (JSON.parse(power ?? "{}") as { pose_waiting?: string | null }).pose_waiting ?? "";
+  } catch { /* not reported yet */ }
+  const why = robotReasonLabel(waiting, zh);
+  switch (labels?.["rlark.io/pose-state"]) {
+    case "home": return { short: zh ? "已回位" : "Home", text: zh ? "已回位" : "At home", home: true };
+    case "moving": return { short: zh ? "回位中" : "Homing", text: zh ? "正在回位" : "Moving home", home: false };
+    case "waiting": return { short: zh ? "未回位" : "Not home", text: zh ? `未回位：${why}；条件满足后自动回位` : `Not home: ${why}; it homes once it may`, home: false };
+    case "away": return { short: zh ? "未回位" : "Not home", text: zh ? `回位没到位：${why}；30 秒后自动重试` : `Did not get home: ${why}; tried again in 30 s`, home: false };
+    case "released": return { short: zh ? "已退出期望" : "Left", text: zh ? `已退出期望回位：${why}。再点“期望回位”恢复` : `Left its desired home: ${why}. Press Want home again to resume`, home: false };
+    default: return { short: zh ? "等待上报" : "No report", text: zh ? "期望回位，机器人还没上报回位状态" : "Wanted home; the robot has not reported its pose yet", home: false };
   }
 }

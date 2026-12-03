@@ -1092,6 +1092,16 @@
 
 /* The request's own progress, on the card it belongs to: sending, accepted, then the robot's report or the reason
    it has not arrived. A short chip, with the long explanation in its tooltip. */
+/* A robot wanted home that is not there: why, in the status line. */
+.stations-page .station-tile-desired-pose {
+  max-width: 100%;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--orange) 80%, var(--ink));
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .stations-page .station-tile-request {
   max-width: 100%;
   overflow: hidden;
@@ -1736,3 +1746,6 @@
   border-color: #b91c1c;
   color: #fff;
 }
+
+/* The batch row's count of chosen robots wanted home that are not there; each one's why in its title. */
+.stations-page .stations-not-home { align-self: center; color: color-mix(in srgb, var(--orange) 80%, var(--ink)); font-size: 12px; }

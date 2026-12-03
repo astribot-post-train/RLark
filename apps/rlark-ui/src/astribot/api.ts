@@ -253,7 +253,7 @@ export const stationsApi = {
   setRobotCallMute(node: string, namespace: string, muted: boolean) {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call-mute`, { namespace }), { method: "PUT", body: { muted } });
   },
-  // Set desired pose state on a robot Node (rlark.io/robot-pose): "home" = continuously keep at HOME when idle, "" = any pose.
+  // Set desired pose state on a robot Node (rlark.io/robot-pose, the Gateway writes "home.<when>"): "home" = keep at HOME when idle, "" = any pose.
   setRobotPose(node: string, namespace: string, desired: "" | "home") {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-pose`, { namespace }), { method: "PUT", body: { desired } });
   },

@@ -2,6 +2,7 @@ package stations
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -18,8 +19,10 @@ const RobotCallAnnotation = "rlark.io/robot-call"
 // light the red lamp without voice; unset means calls play voice. Synced downward by cluster-agent as rlark.io/robot-*.
 const RobotCallMuteLabel = "rlark.io/robot-call-mute"
 
-// RobotPoseLabel is the desired pose on a robot Node: "home" means continuously reconcile the robot to HOME when
-// idle and ready; unset means any pose is allowed. Synced downward by cluster-agent as rlark.io/robot-*.
+// RobotPoseLabel is the desired pose on a robot Node: "home.<unix seconds>" means continuously reconcile the robot to
+// HOME when idle and ready; unset means any pose is allowed. Each press is a new value: a robot that left its desired
+// home (taken over by external control or a Run) takes it up again only for a value set after. Synced downward by
+// cluster-agent as rlark.io/robot-*.
 const RobotPoseLabel = "rlark.io/robot-pose"
 
 func (r ControlRoutes) setCall(c *gin.Context) {
@@ -65,7 +68,11 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	if *request.Desired != "" {
 		judge = undriven
 	}
-	r.setRobotNode(c, "robot pose", RobotPoseLabel, true, *request.Desired, judge)
+	want := *request.Desired
+	if want != "" {
+		want = fmt.Sprintf("home.%d", time.Now().Unix())
+	}
+	r.setRobotNode(c, "robot pose", RobotPoseLabel, true, want, judge)
 }
 
 // setRobotNode sets a robot Node's label or annotation key to want (removed for ""), with who set it and when in

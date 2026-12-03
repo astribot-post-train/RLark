@@ -205,3 +205,16 @@ test("stop is for every robot, asks nothing, is red while one may move and names
   assert.match(button.props.className, /is-moving/);
   assert.equal(alert.props.children, "b: Stop unconfirmed: press the emergency stop");
 });
+
+test("a robot wanted home says where it is and why not home; any press value is home", () => {
+  const { desiredPoseView, robotPoseDesired } = robotPose;
+  const labels = (state) => ({ "rlark.io/robot-pose": "home.1796300000", "rlark.io/pose-state": state });
+  assert.equal(robotPoseDesired({ "rlark.io/robot-pose": "home.1796300000" }), "home");
+  assert.equal(robotPoseDesired({ "rlark.io/robot-pose": "home" }), "home");
+  assert.equal(desiredPoseView({}, undefined, true), undefined);
+  assert.equal(desiredPoseView(labels("home"), undefined, true).home, true);
+  const power = (why) => JSON.stringify({ pose_waiting: why });
+  assert.equal(desiredPoseView(labels("waiting"), power("driver_not_running"), true).text, "未回位：驱动没在跑；条件满足后自动回位");
+  assert.equal(desiredPoseView(labels("released"), power("control_source: VR"), true).text, "已退出期望回位：控制权在别处（VR）。再点“期望回位”恢复");
+  assert.equal(desiredPoseView(labels(""), undefined, true).short, "等待上报");
+});

@@ -75,7 +75,9 @@ wants it up, RLark starts it"). It is RLark's, on the robot's Node object:
     label       rlark.io/power-state   what the robot is now: off | powered | ready | estop | fault | unknown
     annotation  rlark.io/power         {"desired", "state", "waiting": why it is not converging now, "recovered": the
                                        last times this service brought the robot back to its desired state,
-                                       "pose": the last home movement (POST /pose), "errors": the vendor's codes of level 2 (error) the state is fault for,
+                                       "pose": the last home movement (POST /pose), "pose_waiting": why a robot wanted
+                                       home is not there (pose-state waiting, away or released), "errors": the vendor's
+                                       codes of level 2 (error) the state is fault for,
                                        "warnings": those of WARNINGS present}
     label       rlark.io/robot-claim   the Run that holds the robot (the management plane's label, granted, renewed
                                        and ended by the Gateway). Mirrored to the host's /run/rlark/s1u/claim as
@@ -204,6 +206,9 @@ STATION, STATION_MARK, CALL = "rlark.io/station", "rlark.io/station-mark-set", "
 CALL_MUTE = "rlark.io/robot-call-mute"
 WANTED_POSE, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-state"
 POSE_CHECK_SECONDS, POSE_RETRY_SECONDS = 5.0, 30.0
+# What takes a robot over while its home is wanted (user 12-03: external control, a Run, a batch test): the robot leaves
+# its desired home (pose-state released) until a later press, rlark.io/robot-pose "home.<when>" set anew.
+RELEASES = ("control_source", "teleoperation", "claimed", "in_use")
 RESTART, RESTARTED = "rlark.io/robot-restart", "rlark.io/power.restart"
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
 RESTART_HISTORY = 32  # the restarts started on this host, by (id, holder), that are never run again
@@ -763,6 +768,7 @@ class Pose:
         self.decided.set()
         self.report = None  # {phase, reason, at}
         self.desired, self.state_name, self.auto = "", "", False
+        self.label, self.released, self.waiting = "", "", ""  # the desired pose's value, what took it over, why not home
         self.retry_after = 0.0
 
     def refusal(self):
@@ -884,46 +890,56 @@ class Pose:
         self.tell(phase, reason)
         self.auto = False
         if phase == "arrived":
-            self.state_name = "home"
+            self.state_name, self.waiting = "home", ""
         elif self.desired == "home":
-            self.state_name = "away"
+            self.state_name, self.waiting = "away", reason or phase
             self.retry_after = time.monotonic() + POSE_RETRY_SECONDS
         self.decided.set()
         self.rest.set()
         self.moving = False  # last: from here on another start clears them
 
-    def want(self, desired):
-        """The desired pose as the Node says: "home", or any. A movement this service started for it stops once it is
-        no longer wanted."""
-        self.desired = "home" if desired == "home" else ""
+    def want(self, label):
+        """The desired pose as the Node says: "home.<when>" (each press a new value), or any. A movement this service
+        started for it stops once it is no longer wanted; a new value takes a released robot up again."""
+        if label != self.label:
+            self.label, self.released = label, ""
+        self.desired = "home" if label.split(".")[0] == "home" else ""
         if not self.desired and self.moving and self.auto:
             self.stop("desired_pose_cleared")
 
     def reconcile(self):
-        """The robot moved home when it is wanted there, idle and ready; what it is, as far as known, otherwise."""
+        """The robot moved home when it is wanted there, idle and ready; otherwise pose-state says where it is and
+        ``waiting`` why: waiting (it may not be moved now), away (a movement did not get it there; tried again after
+        POSE_RETRY_SECONDS) or released (taken over: RELEASES)."""
         if self.desired != "home":
-            self.state_name = ""
+            self.state_name = self.waiting = ""
             return
-        if self.busy():  # somebody else may move it: unknown until it is looked at again
-            self.state_name = ""
+        if self.released:
             return
-        if time.monotonic() < self.retry_after:
+        refused = self.busy()
+        if refused in ("moving", "just_stopped") or (not refused and time.monotonic() < self.retry_after):
             return
-        feed = Feed(self.address)
-        refused = feed.refusal()
-        frames = list(feed.frames)
-        feed.closed = True
-        if refused or not frames:
-            return
-        if frames[-1][2] < 1.0:
-            self.state_name = "home"
-            return
-        self.auto = True
-        status, _ = self.start(time.monotonic() + PERMIT_SECONDS)
-        if status != 202:
-            self.auto = False
-            self.state_name = "away"
-            self.retry_after = time.monotonic() + POSE_RETRY_SECONDS
+        if not refused:
+            feed = Feed(self.address)
+            refused = feed.refusal()
+            frames = list(feed.frames)
+            feed.closed = True
+            if not refused and not frames:
+                refused = "joints_not_read"
+        if refused.split(":")[0] in RELEASES:
+            self.released, self.state_name, self.waiting = refused, "released", refused
+            print("%s home: released, %s" % (time.strftime("%F %T"), refused), flush=True)
+        elif refused:
+            self.state_name, self.waiting = "waiting", refused
+        elif frames[-1][2] < 1.0:
+            self.state_name, self.waiting = "home", ""
+        else:
+            self.auto = True
+            status, answer = self.start(time.monotonic() + PERMIT_SECONDS)
+            if status != 202:
+                self.auto = False
+                self.state_name, self.waiting = "away", answer["reason"]
+                self.retry_after = time.monotonic() + POSE_RETRY_SECONDS
 
     def prepare(self, feed):
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be; why not, or ""."""
@@ -1196,7 +1212,8 @@ def follow(power):
         pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
-            recovered=power.recovered, errors=state["errors"] if summary == "fault" else [], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report)),
+            recovered=power.recovered, errors=state["errors"] if summary == "fault" else [], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report,
+            pose_waiting=power.pose and power.pose.waiting)),
             power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
             pose_state)
         if now != report[0]:

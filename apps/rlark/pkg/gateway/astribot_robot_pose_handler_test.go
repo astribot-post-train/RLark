@@ -63,11 +63,11 @@ func TestAHomePoseIsDeclaredOnlyOnARobotRLarkDrives(t *testing.T) {
 		t.Fatalf("a vendor-held robot took a home pose: %d %+v", code, node.Labels)
 	}
 	node.Labels[stations.RobotHolderLabel] = stations.RobotHeldRLark
-	if code := pose("home"); code != http.StatusOK || node.Labels[stations.RobotPoseLabel] != "home" {
+	if code := pose("home"); code != http.StatusOK || !strings.HasPrefix(node.Labels[stations.RobotPoseLabel], "home.") {
 		t.Fatalf("set home: %d %+v", code, node.Labels)
 	}
 	var record struct{ Desired, By, At string }
-	if err := json.Unmarshal([]byte(node.Annotations[stations.RobotPoseLabel+"-set"]), &record); err != nil || record.Desired != "home" || record.By != "operator" || record.At == "" {
+	if err := json.Unmarshal([]byte(node.Annotations[stations.RobotPoseLabel+"-set"]), &record); err != nil || !strings.HasPrefix(record.Desired, "home.") || record.By != "operator" || record.At == "" {
 		t.Fatalf("who set the pose: %q %v", node.Annotations[stations.RobotPoseLabel+"-set"], err)
 	}
 	node.Labels[stations.RobotHolderLabel] = stations.RobotHeldVendor

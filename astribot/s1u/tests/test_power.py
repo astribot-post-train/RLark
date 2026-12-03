@@ -280,6 +280,32 @@ def test_one_press_moves_the_robot_home_and_says_nothing_more_to_the_vendor(home
     assert pose.check()[1]["reason"] == "just_stopped"
 
 
+def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_takes_the_robot(home, tmp_path, monkeypatch):
+    service, pose, vendor = home
+    monkeypatch.setattr(power, "POSE_CHECK_SECONDS", 1000.0)  # looked at here, not on the serving thread
+    pose.want("home.1796300000")
+    service.receive("12000000")  # the driver is down: it may not move, and says so
+    pose.reconcile()
+    assert (pose.state_name, pose.waiting) == ("waiting", "driver_not_running")
+    service.receive("12000000,13000000")
+    pose.reconcile()
+    assert ended(pose) == ("arrived", "") and (pose.state_name, pose.waiting) == ("home", "")
+    # Taken over by external control (the user 12-03: so is a Run or a batch test): left until a later press.
+    vendor.source = "VR"
+    until(lambda: pose.reconcile() or pose.state_name == "released")
+    assert pose.waiting == "control_source: VR"
+    vendor.source, vendor.parts = "WEB", AWAY
+    pose.want("home.1796300000")
+    pose.reconcile()
+    assert pose.state_name == "released" and not pose.moving
+    pose.want("home.1796300100")  # pressed again
+    pose.reconcile()
+    assert ended(pose) == ("arrived", "") and pose.state_name == "home"
+    (tmp_path / "claim").write_text("{}")
+    pose.reconcile()
+    assert (pose.state_name, pose.waiting) == ("released", "claimed")
+
+
 def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
     service, pose, vendor = home
 
