@@ -747,6 +747,15 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 			status.Problem, status.Message = "", "its node was removed; admit it again to join"
 			return nil
 		}
+		if joined.Spec.RequestID != requestID {
+			// Another request's record under this name: the Machine was made anew since (its generations begin
+			// again) and its earlier operations stayed. Following it would take that request's end for this
+			// one's (12-03: the return of 313, 347, 147 and 352 never began). This request gets a name of its own.
+			operation.Name += "-" + strconv.FormatInt(time.Now().Unix(), 36)
+			if err := r.Client.Create(ctx, operation); err != nil {
+				return fmt.Errorf("start the join of Machine %s: %w", machine.Name, err)
+			}
+		}
 	} else if err != nil {
 		return fmt.Errorf("start the join of Machine %s: %w", machine.Name, err)
 	}
@@ -764,10 +773,9 @@ func (r *MachineReconciler) held(ctx context.Context, machine *stationv1alpha1.M
 	if err != nil {
 		return true, reconcile.Result{}, fmt.Errorf("resolve cluster %s: %w", status.ClusterID, err)
 	}
+	// An operation that is gone (its record cleaned up) says nothing of who holds the robot: its NodeAdmission does.
 	operation := &stationv1alpha1.NodeOperation{}
-	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.Operation}, operation); apierrors.IsNotFound(err) {
-		return false, reconcile.Result{}, nil
-	} else if err != nil {
+	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.Operation}, operation); err != nil && !apierrors.IsNotFound(err) {
 		return true, reconcile.Result{}, fmt.Errorf("read NodeOperation %s: %w", status.Operation, err)
 	}
 	holder := operation.Spec.Holder
