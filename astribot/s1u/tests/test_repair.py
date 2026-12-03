@@ -124,6 +124,25 @@ def test_a_self_check_that_has_not_run_again_is_waited_for(tmp_path):
     assert pipeline.now["phase"] == "repaired"
 
 
+def test_a_self_check_failed_while_the_robot_was_refused_runs_again_before_a_step(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    refused = ["emergency stop"]
+    pipeline.refusal = lambda: refused[0]
+    failed = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "failed"}
+    stale = {"rlark.io/self-check": json.dumps({"checked_at": clock.now - 30})}
+    pipeline.tick(failed, stale)
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(failed, stale)
+    assert pipeline.now["waiting"] == "emergency stop"
+    refused[0] = ""
+    clock.now += 1
+    pipeline.tick(failed, stale)
+    assert pipeline.now["waiting"].startswith("the self-check runs again") and not calls
+    pipeline.tick(failed, {"rlark.io/self-check": json.dumps({"checked_at": clock.now})})
+    finish(pipeline)
+    assert pipeline.now["steps"][0]["step"] == "driver"
+
+
 def test_transient_hardware_fault_does_not_start_repair(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     service.receive("12000000,13000000,12210000")

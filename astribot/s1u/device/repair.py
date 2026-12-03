@@ -23,8 +23,10 @@ has run since the step, at the latest after VERIFY_SECONDS (REBOOT_VERIFY_SECOND
 repaired; still there, the next step.
 
 The robot is only touched while nothing marks it in use (a Run, a session of the device layer), no Run holds it, no
-maintenance holds it and its emergency stop is not pressed: otherwise the pipeline waits and says why. A robot not
-wanted ready (powered off at RLark) gets no driver, power or reboot step: it calls at once.
+maintenance holds it and its emergency stop is not pressed: otherwise the pipeline waits and says why. A self-check
+that failed while the robot could not be touched (an emergency stop fails its powered items) must run again before a
+step is taken for it alone. A robot not wanted ready (powered off at RLark) gets no driver, power or reboot step: it
+calls at once.
 
 What happened is the Node's annotation rlark.io/repair ({phase, cause, steps: [{step, at, ended_at, result, evidence}],
 waiting, history: the last pipelines in brief}) and label rlark.io/repair-state (idle | acting | verifying | waiting |
@@ -86,6 +88,7 @@ class Repair:
         self.record, self.log, self.wall, self.sleep = record, log, wall, sleep
         self.persist_seconds = persist_seconds
         self.fault_since = None
+        self.refused_at = 0.0  # when the robot was last found under a fault and not to be touched
         self.now = dict(phase="idle", cause="", steps=[], waiting="", started_at=None, history=[])
         self.last = None  # the step that last repaired the robot and when: (index, at)
         if record is not None and record.exists():
@@ -130,6 +133,8 @@ class Repair:
         """One look; the steps themselves run on a thread of their own. Answers whether the report changed."""
         before = json.dumps(self.now)
         raw_cause = self.fault(labels)
+        if raw_cause and self.refusal():
+            self.refused_at = self.wall()
         if not raw_cause:
             self.fault_since = None
             cause = ""
@@ -181,7 +186,9 @@ class Repair:
                                               result="skipped: wanted %s" % self.power.desired, evidence=""))
                 self.now["next"] = STEPS.index("call")
                 return self.next(labels, annotations)
-            refused = self.refusal()
+            refused = self.refusal() or (
+                "the self-check runs again: it failed while the robot was not to be touched"
+                if self.now["cause"] == "self-check failed" and 0 < self_checked_at(annotations) <= self.refused_at else "")
             if refused:
                 self.now.update(phase="waiting", waiting=refused)
                 return
