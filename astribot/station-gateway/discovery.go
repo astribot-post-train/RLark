@@ -100,6 +100,21 @@ func attached() []netip.Prefix {
 	return attachedOf(interfaces)
 }
 
+// ownAddresses are the IPv4 addresses of the host's own interfaces, which are
+// never another machine on the site's network.
+func ownAddresses() []netip.Addr {
+	var own []netip.Addr
+	entries, _ := net.InterfaceAddrs()
+	for _, entry := range entries {
+		if network, ok := entry.(*net.IPNet); ok {
+			if address, ok := netip.AddrFromSlice(network.IP); ok && address.Unmap().Is4() {
+				own = append(own, address.Unmap())
+			}
+		}
+	}
+	return own
+}
+
 // networks are where the hub looks and what its relay reaches: the declared
 // ranges and the networks it is attached to.
 func (d *discovery) networks(attached []netip.Prefix) ([]netip.Prefix, error) {
@@ -191,7 +206,7 @@ func hostKey(ctx context.Context, address string, algorithms []string) sshObserv
 // address where nothing answers takes a slot for the dial's second: 128
 // slots look at three empty /22 in at most about 25 s, and keep the
 // kernel's unresolved neighbours under its table's default 1024.
-func (d *discovery) scan(ctx context.Context, attached []netip.Prefix, hardware func(string) string) ([]discoveredHost, error) {
+func (d *discovery) scan(ctx context.Context, attached []netip.Prefix, hardware func(string) string, own ...netip.Addr) ([]discoveredHost, error) {
 	networks, err := d.networks(attached)
 	if err != nil {
 		return nil, err
@@ -215,6 +230,9 @@ func (d *discovery) scan(ctx context.Context, attached []netip.Prefix, hardware 
 	algorithms := []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
 scanAddresses:
 	for _, address := range addresses(networks) {
+		if slices.Contains(own, address) {
+			continue
+		}
 		for _, port := range ports {
 			select {
 			case <-ctx.Done():
@@ -229,9 +247,14 @@ scanAddresses:
 				if observed.Fingerprint == "" || !known && !d.IncludeUnclassified {
 					return
 				}
-				// A host behind a router has no hardware address here: it is known by its address.
+				mac := hardware(address.String())
+				// On a network the hub is directly attached to, any other machine has a
+				// hardware address in the neighbour table; behind a router, it has none.
+				if mac == "" && slices.ContainsFunc(attached, func(prefix netip.Prefix) bool { return prefix.Contains(address) }) {
+					return
+				}
 				mu.Lock()
-				found = append(found, discoveredHost{Address: address.String(), Port: port, MAC: hardware(address.String()), HostKey: observed.Fingerprint,
+				found = append(found, discoveredHost{Address: address.String(), Port: port, MAC: mac, HostKey: observed.Fingerprint,
 					HostKeyAlgorithm: observed.Algorithm, Banner: observed.Banner, Unclassified: !known})
 				mu.Unlock()
 			}()
@@ -433,7 +456,7 @@ func (attempt *discoveryAttempt) poll(declared *discovery, directory string, key
 	return attempt.run(func(path string, request map[string]any) (int, []byte, error) {
 		return askStationAPI(url, ca, key, path, request)
 	}, func(ctx context.Context) ([]discoveredHost, error) {
-		return declared.scan(ctx, attached(), neighbour)
+		return declared.scan(ctx, attached(), neighbour, ownAddresses()...)
 	})
 }
 

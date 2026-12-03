@@ -356,9 +356,9 @@ func TestLeavesLocalOnlyRelaysThroughSiteHub(t *testing.T) {
 		},
 	}
 	members := []Member{
-		{ID: "lab/hub", Site: "lab", Role: RoleHub, Relay: true, PublicKey: "hub", Address: "10.254.240.1", Endpoints: []Endpoint{{Address: "192.168.60.173:51820", Scope: ScopeSite}}},
+		{ID: "lab/hub", Site: "lab", Role: RoleHub, Relay: true, PublicKey: "hub", Address: "10.254.240.1", Endpoints: []Endpoint{{Address: "192.0.2.10:51820", Scope: ScopeSite}}},
 		{ID: "lab/robot", Site: "lab", Role: RoleLeaf, PublicKey: "robot", Address: "10.254.240.53"},
-		{ID: "cloud/gpu", Site: "cloud", Role: RoleHub, PublicKey: "gpu", Address: "10.254.240.2", NodeAddress: "10.0.2.57", Endpoints: []Endpoint{{Address: "36.103.180.169:51820", Scope: ScopePublic}}},
+		{ID: "cloud/gpu", Site: "cloud", Role: RoleHub, PublicKey: "gpu", Address: "10.254.240.2", NodeAddress: "10.0.2.57", Endpoints: []Endpoint{{Address: "203.0.113.20:51820", Scope: ScopePublic}}},
 	}
 	result, err := Compute(topology, members)
 	if err != nil {
@@ -374,7 +374,7 @@ func TestLeavesLocalOnlyRelaysThroughSiteHub(t *testing.T) {
 	if !slices.Contains(robot.Peers[0].AllowedIPs, "10.254.240.0/24") || !slices.Contains(robot.Peers[0].AllowedIPs, "10.0.2.57/32") {
 		t.Fatalf("robot should route pool and cloud nodeAddress via hub, got allowedIPs=%v", robot.Peers[0].AllowedIPs)
 	}
-	if len(robot.UplinkRoutes) != 1 || robot.UplinkRoutes[0].Destination != "192.168.60.173/32" {
+	if len(robot.UplinkRoutes) != 1 || robot.UplinkRoutes[0].Destination != "192.0.2.10/32" {
 		t.Fatalf("robot should only have uplink route to local hub, got %+v", robot.UplinkRoutes)
 	}
 	gpu := result.Configs["cloud/gpu"]
@@ -384,7 +384,7 @@ func TestLeavesLocalOnlyRelaysThroughSiteHub(t *testing.T) {
 	hub := result.Configs["lab/hub"]
 	hasGPU := false
 	for _, p := range hub.Peers {
-		if p.PublicKey == "gpu" && p.Endpoint == "36.103.180.169:51820" {
+		if p.PublicKey == "gpu" && p.Endpoint == "203.0.113.20:51820" {
 			hasGPU = true
 		}
 	}

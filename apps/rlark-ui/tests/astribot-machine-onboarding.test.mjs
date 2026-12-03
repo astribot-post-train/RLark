@@ -21,7 +21,7 @@ test("machines of a multi-select take one class and a number each", async () => 
   assert.match(dialog, /machineType === "Robot" && \(unclassified \|\| machines\.length === 1\)/);
   assert.match(dialog, /number: Number\(numbers\[name\]\)/);
   assert.match(dialog, /\.\.\.\(nodeClass \? \{ node_class: nodeClass \} : \{\}\)/);
-  assert.match(dialog, /\{machine\.mac \|\| "—"\}/);
+  assert.match(dialog, /\{machine\.mac \|\| machine\.host_key \|\| "—"\}/);
 });
 
 test("join-code robot model choices are loaded from the RobotModel API", async () => {

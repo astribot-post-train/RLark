@@ -433,12 +433,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [muteOverride, setMuteOverride] = useState<boolean>();
   const [poseDesiredPending, setPoseDesiredPending] = useState(false);
   const [poseDesiredOverride, setPoseDesiredOverride] = useState<boolean>();
-  const isNodeMuted = (key: string) => {
-    const node = nodesByKey[key];
-    const lbl = node?.metadata?.labels?.["rlark.io/robot-call-mute"];
-    const ann = node?.metadata?.annotations?.["rlark.io/robot-call"];
-    return lbl === "true" || ann === "muted" || ann === "silent";
-  };
+  const isNodeMuted = (key: string) => nodesByKey[key]?.metadata?.labels?.["rlark.io/robot-call-mute"] === "true";
   const serverMuted = heldRobots.length > 0 && heldRobots.some((robot) => isNodeMuted(robot.key));
   useEffect(() => {
     if (muteOverride !== undefined && serverMuted === muteOverride) setMuteOverride(undefined);

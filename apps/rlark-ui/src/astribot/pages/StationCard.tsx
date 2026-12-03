@@ -670,15 +670,15 @@ export const StationCard = memo(function StationCard({
   // The robot also calls by itself once its repair pipeline gave up; ending the call at RLark (on, then off, which the
   // power service reads as acknowledged) quiets it.
   const repairCalling = repair?.phase === "called";
-  const calling = call === "true" || call === "silent" || (callOverride === undefined && repairCalling);
+  const calling = call === "true" || (callOverride === undefined && repairCalling);
   const setCall = async (nextActive: boolean) => {
     setCallPending(true);
     setCallOverride(nextActive ? "true" : "");
     try {
-      if (!nextActive && repairCalling && nodeCall !== "true" && nodeCall !== "silent") {
-        await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, true, false);
+      if (!nextActive && repairCalling && nodeCall !== "true") {
+        await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, true);
       }
-      await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, nextActive, false);
+      await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, nextActive);
     } catch {
       setCallOverride(undefined);
     } finally {

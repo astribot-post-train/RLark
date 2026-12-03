@@ -11,6 +11,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -901,5 +902,51 @@ func TestAMachineWhoseClassLacksAPasswordIsNotLoggedInToUntilItIsEntered(t *test
 	}
 	if _, err := reconciler.Reconcile(ctx, machineRequest(machine)); err == nil || !strings.Contains(err.Error(), "connect SSH") {
 		t.Fatalf("the machine was not looked at once the password was entered: %v", err)
+	}
+}
+
+func TestAJoinedRoutedRobotSeenAtANewAddressKeepsItsMachineAndHolder(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)
+	seen1 := metav1.NewTime(now.Add(-time.Minute))
+	seen2 := metav1.NewTime(now)
+
+	joined := discoveredMachine(1, true)
+	joined.Name = "lab-ipc0a83d1e"
+	joined.Spec.Admit.Holder = RobotHeldVendor
+	joined.Status.Phase = stationv1alpha1.MachineJoined
+	joined.Status.ClusterID = "robots"
+	joined.Status.NodeName = "s1u-350"
+	joined.Status.Serial = "1794925030610"
+	joined.Status.NodeHostKeyFingerprint = "SHA256:x86-350"
+	joined.Status.Entry = stationv1alpha1.MachineEntry{
+		Address: "192.168.61.30", Port: 22, HostKeyFingerprint: factoryKey,
+		Via: "10.254.240.1:18022", LastSeen: &seen1, DiscoveryScanID: "scan-1",
+	}
+
+	moved := discoveredMachine(2, false)
+	moved.Name = "lab-ipc0a83d2d"
+	moved.Status.Entry = stationv1alpha1.MachineEntry{
+		Address: "192.168.61.45", Port: 22, HostKeyFingerprint: factoryKey,
+		Via: "10.254.240.1:18022", LastSeen: &seen2, DiscoveryScanID: "scan-2",
+	}
+
+	reconciler, c, inspections := machineFixture(t, joined, moved)
+	reconciler.Now = func() time.Time { return now }
+	inspections.seen["192.168.61.45"] = MachineInspection{Serial: "1794925030610", NodeHostKey: "SHA256:x86-350", BodySerial: "S1U-350"}
+
+	if _, err := reconciler.Reconcile(ctx, machineRequest(moved)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(joined), joined); err != nil {
+		t.Fatalf("joined Machine missing: %v", err)
+	}
+	if joined.Status.Phase != stationv1alpha1.MachineJoined || joined.Status.NodeName != "s1u-350" ||
+		joined.Spec.Admit.Holder != RobotHeldVendor || joined.Status.Entry.Address != "192.168.61.45" ||
+		joined.Status.Entry.DiscoveryScanID != "scan-2" {
+		t.Fatalf("joined Machine did not keep identity at new address: spec=%+v status=%+v", joined.Spec, joined.Status)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(moved), moved); !apierrors.IsNotFound(err) {
+		t.Fatalf("duplicate sighting was not removed: %v", err)
 	}
 }

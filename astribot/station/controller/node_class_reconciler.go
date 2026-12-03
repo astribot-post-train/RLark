@@ -146,9 +146,7 @@ func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, int, bool)
 	base, dup := name, 1
 	if i := strings.LastIndex(name, "-"); i > len(prefix) {
 		if parsed, err := strconv.Atoi(name[i+1:]); err == nil && parsed > 1 {
-			if n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name[:i], prefix), suffix)); err == nil && fmt.Sprintf(class.Spec.Naming.NodeName, n) == name[:i] {
-				return n, parsed, true
-			}
+			base, dup = name[:i], parsed
 		}
 	}
 	number, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(base, prefix), suffix))

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -93,7 +94,8 @@ type observationRequest struct {
 	Observation Observation `json:"observation"`
 }
 
-func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (a *API) ServeHTTP(response http.ResponseWriter, r *http.Request) {
+	w := refusal{ResponseWriter: response, request: r}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	switch route := r.Method + " " + r.URL.Path; {
@@ -344,7 +346,23 @@ func writeAuthError(w http.ResponseWriter, err error) {
 	}
 	writeError(w, http.StatusUnauthorized, "identity rejected")
 }
+
+// refusal carries the request to writeError, which logs why it was refused:
+// the caller sees only the status and its error body, and it may be an agent
+// nobody watches. The proof challenge, a 401 of every handshake, is not logged.
+type refusal struct {
+	http.ResponseWriter
+	request *http.Request
+}
+
+// Unwrap lets http.ResponseController reach the server's writer (the
+// installer bundle's long write deadline).
+func (w refusal) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func writeError(w http.ResponseWriter, status int, message string) {
+	if refused, ok := w.(refusal); ok {
+		log.Printf("%s %s from %s: %d %s", refused.request.Method, refused.request.URL.Path, refused.request.RemoteAddr, status, message)
+	}
 	writeJSON(w, status, map[string]string{"error": message})
 }
 func writeJSON(w http.ResponseWriter, status int, value any) {

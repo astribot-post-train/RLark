@@ -26,10 +26,11 @@ const (
 	nodeStationLabel = "rlark.io/station"
 )
 
-// downwardNodeAnnotations are the management Node's annotations the node itself acts on: the restart its claim
-// holder asked for (the Gateway's POST nodes/{name}/robot-restart), which the robot's power service runs, and its
-// Station's mark with its reason (the Gateway's station mark), which the robot's power service serves to its device
-// layer for its lamp. Both are the management plane's (isSiteOwnedNodeAnnotation), so neither goes back up.
+// downwardNodeAnnotations are the management Node's annotations the node itself acts on: the manual locate call
+// (the Gateway's PUT nodes/{name}/robot-call), the restart its claim holder asked for (POST nodes/{name}/robot-restart),
+// which the robot's power service runs, and its Station's mark with its reason, which that service serves to its
+// device layer for its lamp. All three are the management plane's (isSiteOwnedNodeAnnotation), so none goes back up.
+// The robot-* labels (call-mute, pose) come down by isSiteOwnedNodeLabel's prefix instead.
 var downwardNodeAnnotations = []string{"rlark.io/robot-call", "rlark.io/robot-restart", "rlark.io/station-mark-set"}
 
 // pullManagementAnnotations puts downwardNodeAnnotations of the management Node on the local Node, and answers

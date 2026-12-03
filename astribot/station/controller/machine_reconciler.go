@@ -244,7 +244,7 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req reconcile.Request
 	before := machine.DeepCopy()
 	result, err := r.reconcile(ctx, machine)
 	if !reflect.DeepEqual(before.Status, machine.Status) {
-		if patchErr := r.Client.Status().Patch(ctx, machine, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); patchErr != nil {
+		if patchErr := r.Client.Status().Patch(ctx, machine, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); patchErr != nil && !apierrors.IsNotFound(patchErr) {
 			return reconcile.Result{}, fmt.Errorf("write Machine status: %w", patchErr)
 		}
 	}
@@ -507,7 +507,29 @@ func (r *MachineReconciler) settle(ctx context.Context, machine *stationv1alpha1
 		if other.Name == machine.Name || other.Status.Serial != status.Serial {
 			continue
 		}
-		if other.Status.Entry.LastSeen != nil && r.now().Sub(other.Status.Entry.LastSeen.Time) < machinePresent {
+		sameScan := status.Entry.DiscoveryScanID != "" && other.Status.Entry.DiscoveryScanID == status.Entry.DiscoveryScanID
+		recentInterval := status.Entry.DiscoveryScanID == "" && other.Status.Entry.LastSeen != nil && r.now().Sub(other.Status.Entry.LastSeen.Time) < machinePresent
+		if !sameScan && !recentInterval && (other.Spec.Admit != nil || other.Status.NodeName != "") && machine.Spec.Admit == nil && machine.Status.NodeName == "" &&
+			(other.Status.NodeHostKeyFingerprint == "" || other.Status.NodeHostKeyFingerprint == seen.NodeHostKey) {
+			// An admitted or joined machine seen at a new routed address keeps its own
+			// Machine record (and holder/admission) and takes the new entry address.
+			beforeOther := other.DeepCopy()
+			other.Status.Entry = status.Entry
+			other.Status.InspectedAt = status.InspectedAt
+			other.Status.NodeHostKeyFingerprint = seen.NodeHostKey
+			other.Status.BodySerial = seen.BodySerial
+			if other.Status.Problem == stationv1alpha1.MachineEntryUnreachable {
+				other.Status.Problem, other.Status.Message = "", ""
+			}
+			if err := r.Client.Status().Patch(ctx, other, client.MergeFromWithOptions(beforeOther, client.MergeFromWithOptimisticLock{})); err != nil {
+				return true, reconcile.Result{}, fmt.Errorf("move Machine %s to %s: %w", other.Name, status.Entry.Address, err)
+			}
+			if err := r.Client.Delete(ctx, machine); err != nil && !apierrors.IsNotFound(err) {
+				return true, reconcile.Result{}, fmt.Errorf("remove duplicate sighting %s of Machine %s: %w", machine.Name, other.Name, err)
+			}
+			return true, reconcile.Result{}, nil
+		}
+		if sameScan || recentInterval {
 			if other.CreationTimestamp.Before(&machine.CreationTimestamp) || other.CreationTimestamp.Equal(&machine.CreationTimestamp) && other.Name < machine.Name {
 				status.Phase, status.Problem, status.Message = stationv1alpha1.MachineDiscovered, stationv1alpha1.MachineDuplicateSerial, "Machine "+other.Name+" reports the same serial"
 				return true, reconcile.Result{RequeueAfter: machineInspectEvery}, nil
@@ -563,7 +585,8 @@ func (r *MachineReconciler) settle(ctx context.Context, machine *stationv1alpha1
 // was admitted with, that of its body's SN where its class names one, or the
 // first one of its class no admission of the cluster has. A number it cannot have is said on the Machine. Creating the
 // NodeAdmission is what takes the number: of two machines that reach for the
-// same one, one is told it exists and takes the next.
+// same one, one is told it exists and takes the next, or, numbered by its body's
+// SN, the same number with -2, -3.
 func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) (reconcile.Result, error) {
 	status, admit := &machine.Status, machine.Spec.Admit
 	if class.Spec.Naming == nil {
@@ -608,18 +631,16 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 			return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 		}
 	}
-	for dup := 1; name == ""; {
-		candidate, suffix := fmt.Sprintf(class.Spec.Naming.NodeName, number), ""
-		if fromBody && dup > 1 {
-			suffix = fmt.Sprintf("-%d", dup)
-			candidate += suffix
-		}
-		if slices.ContainsFunc(admissions.Items, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == candidate }) {
-			if fromBody {
-				dup++
-			} else {
-				number++
+	for attempt := 0; name == ""; attempt++ {
+		taking, suffix := number+attempt, ""
+		if fromBody {
+			taking = number
+			if attempt > 0 {
+				suffix = fmt.Sprintf("-%d", attempt+1)
 			}
+		}
+		candidate := fmt.Sprintf(class.Spec.Naming.NodeName, taking) + suffix
+		if slices.ContainsFunc(admissions.Items, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == candidate }) {
 			continue
 		}
 		labels, own := map[string]string{}, []string{}
@@ -637,7 +658,7 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 			}
 		}
 		for key, value := range class.Spec.Naming.Labels {
-			labels[key] = fmt.Sprintf(value, number) + suffix
+			labels[key] = fmt.Sprintf(value, taking) + suffix
 			own = append(own, key)
 		}
 		slices.Sort(own)
@@ -654,11 +675,6 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 				Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: effectiveModel(class), Body: admit.Labels["rlark.io/robot-body"]}},
 		}
 		if err := r.Client.Create(ctx, admission); apierrors.IsAlreadyExists(err) && !given {
-			if fromBody {
-				dup++
-			} else {
-				number++
-			}
 			continue
 		} else if err != nil {
 			return reconcile.Result{}, fmt.Errorf("admit Machine %s as %s: %w", machine.Name, candidate, err)

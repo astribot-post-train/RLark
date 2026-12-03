@@ -3,13 +3,15 @@ package stations
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// RobotCallAnnotation marks a robot as manually called ("true" or legacy "silent").
+// RobotCallAnnotation marks a robot as manually called ("true").
 const RobotCallAnnotation = "rlark.io/robot-call"
 
 // RobotCallMuteLabel is the desired call voice state on a robot Node: "true" means all calls (manual and repair)
@@ -23,60 +25,16 @@ const RobotPoseLabel = "rlark.io/robot-pose"
 func (r ControlRoutes) setCall(c *gin.Context) {
 	var request struct {
 		Active *bool `json:"active"`
-		Silent bool  `json:"silent"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Active == nil {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "active must be true or false")
 		return
 	}
-	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
-	if !r.AuthorizeNode(c, namespace, name) {
-		return
-	}
-	actor := r.Actor(c)
 	want := ""
-	if *request.Active && request.Silent {
-		want = "silent"
-	} else if *request.Active {
+	if *request.Active {
 		want = "true"
-	} else if request.Silent {
-		want = "muted"
 	}
-	for attempt := 0; ; attempt++ {
-		existing, err := r.GetNode(ctx, namespace, name)
-		if err != nil {
-			r.RespondKubeError(c, err.Error(), err)
-			return
-		}
-		if existing.GetLabels()["rlark.io/robot-id"] == "" {
-			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
-			return
-		}
-		if existing.GetAnnotations()[RobotCallAnnotation] == want {
-			c.JSON(http.StatusOK, existing)
-			return
-		}
-		var value any
-		if want != "" {
-			value = want
-		}
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-			"resourceVersion": existing.GetResourceVersion(),
-			"annotations":     map[string]any{RobotCallAnnotation: value},
-		}})
-		result, err := r.PatchNode(ctx, namespace, name, patch)
-		if apierrors.IsConflict(err) && attempt == 0 {
-			continue
-		}
-		log.FromContext(ctx).WithName("audit").Info("robot call", "actor", actor,
-			"namespace", namespace, "node", name, "active", *request.Active, "silent", request.Silent, "set", err == nil)
-		if err != nil {
-			r.RespondWriteError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, result)
-		return
-	}
+	r.setRobotNode(c, "robot call", RobotCallAnnotation, false, want, nil)
 }
 
 func (r ControlRoutes) setCallMute(c *gin.Context) {
@@ -87,62 +45,11 @@ func (r ControlRoutes) setCallMute(c *gin.Context) {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "muted must be true or false")
 		return
 	}
-	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
-	if !r.AuthorizeNode(c, namespace, name) {
-		return
-	}
-	actor := r.Actor(c)
 	want := ""
 	if *request.Muted {
 		want = "true"
 	}
-	for attempt := 0; ; attempt++ {
-		existing, err := r.GetNode(ctx, namespace, name)
-		if err != nil {
-			r.RespondKubeError(c, err.Error(), err)
-			return
-		}
-		if existing.GetLabels()["rlark.io/robot-id"] == "" {
-			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
-			return
-		}
-		curCall := existing.GetAnnotations()[RobotCallAnnotation]
-		// Normalize legacy "silent"/"muted" annotations so call state and mute state stay orthogonal.
-		annPatch := map[string]any{}
-		if curCall == "silent" {
-			annPatch[RobotCallAnnotation] = "true"
-		} else if curCall == "muted" {
-			annPatch[RobotCallAnnotation] = nil
-		}
-		if existing.GetLabels()[RobotCallMuteLabel] == want && len(annPatch) == 0 {
-			c.JSON(http.StatusOK, existing)
-			return
-		}
-		var labelVal any
-		if want != "" {
-			labelVal = want
-		}
-		meta := map[string]any{
-			"resourceVersion": existing.GetResourceVersion(),
-			"labels":          map[string]any{RobotCallMuteLabel: labelVal},
-		}
-		if len(annPatch) > 0 {
-			meta["annotations"] = annPatch
-		}
-		patch, _ := json.Marshal(map[string]any{"metadata": meta})
-		result, err := r.PatchNode(ctx, namespace, name, patch)
-		if apierrors.IsConflict(err) && attempt == 0 {
-			continue
-		}
-		log.FromContext(ctx).WithName("audit").Info("robot call mute", "actor", actor,
-			"namespace", namespace, "node", name, "muted", *request.Muted, "set", err == nil)
-		if err != nil {
-			r.RespondWriteError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, result)
-		return
-	}
+	r.setRobotNode(c, "robot call mute", RobotCallMuteLabel, true, want, nil)
 }
 
 func (r ControlRoutes) setPose(c *gin.Context) {
@@ -153,40 +60,65 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "desired must be \"home\" or \"\"")
 		return
 	}
+	// A home desire moves the robot later, whenever it is idle: only a robot RLark drives may carry it.
+	var judge func(*rlarkv1alpha1.Node) (int, string)
+	if *request.Desired != "" {
+		judge = undriven
+	}
+	r.setRobotNode(c, "robot pose", RobotPoseLabel, true, *request.Desired, judge)
+}
+
+// setRobotNode sets a robot Node's label or annotation key to want (removed for ""), with who set it and when in
+// the annotation <key>-set. It judges and writes the same version of the Node, once more on a conflict; judge, when
+// set, may refuse the write. The request goes in the audit log as what, with its actor.
+func (r ControlRoutes) setRobotNode(c *gin.Context, what, key string, label bool, want string, judge func(*rlarkv1alpha1.Node) (int, string)) {
 	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
 	if !r.AuthorizeNode(c, namespace, name) {
 		return
 	}
 	actor := r.Actor(c)
-	want := *request.Desired
 	for attempt := 0; ; attempt++ {
 		existing, err := r.GetNode(ctx, namespace, name)
 		if err != nil {
 			r.RespondKubeError(c, err.Error(), err)
 			return
 		}
-		if existing.GetLabels()["rlark.io/robot-id"] == "" {
+		if existing.Labels["rlark.io/robot-id"] == "" {
 			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
 			return
 		}
-		if existing.GetLabels()[RobotPoseLabel] == want {
+		current := existing.Annotations[key]
+		if label {
+			current = existing.Labels[key]
+		}
+		if current == want {
 			c.JSON(http.StatusOK, existing)
 			return
 		}
-		var labelVal any
-		if want != "" {
-			labelVal = want
+		if judge != nil {
+			if status, reason := judge(existing); reason != "" {
+				r.RespondError(c, status, InvalidRequest, reason)
+				return
+			}
 		}
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-			"resourceVersion": existing.GetResourceVersion(),
-			"labels":          map[string]any{RobotPoseLabel: labelVal},
-		}})
+		var value any
+		if want != "" {
+			value = want
+		}
+		record, _ := json.Marshal(map[string]string{"desired": want, "by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
+		annotations := map[string]any{key + "-set": string(record)}
+		metadata := map[string]any{"resourceVersion": existing.ResourceVersion, "annotations": annotations}
+		if label {
+			metadata["labels"] = map[string]any{key: value}
+		} else {
+			annotations[key] = value
+		}
+		patch, _ := json.Marshal(map[string]any{"metadata": metadata})
 		result, err := r.PatchNode(ctx, namespace, name, patch)
 		if apierrors.IsConflict(err) && attempt == 0 {
 			continue
 		}
-		log.FromContext(ctx).WithName("audit").Info("robot pose", "actor", actor,
-			"namespace", namespace, "node", name, "desired", want, "set", err == nil)
+		log.FromContext(ctx).WithName("audit").Info(what, "actor", actor, "namespace", namespace, "node", name, "desired", want, "set", err == nil)
 		if err != nil {
 			r.RespondWriteError(c, err)
 			return

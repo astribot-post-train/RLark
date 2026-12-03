@@ -984,9 +984,8 @@ def handler(power, pose):
                 return self.reply(404, dict(detail="no such path"))
             labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
             mark = annotations.get(STATION_MARK)
-            call_val = annotations.get(CALL)
-            muted = labels.get(CALL_MUTE) == "true" or call_val in ("silent", "muted")
-            calling = call_val in ("true", "silent") or bool(power.repair and power.repair.calling())
+            muted = labels.get(CALL_MUTE) == "true"
+            calling = annotations.get(CALL) == "true" or bool(power.repair and power.repair.calling())
             self.reply(200, dict(power.state(), restart=power.restart, desired=power.desired, waiting=power.waiting,
                                  station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
                                  # Desired label rlark.io/robot-call-mute controls voice for both manual and repair calls.
@@ -1159,7 +1158,7 @@ def follow(power):
             power.waiting, pause = "vendor service failed: %s" % error, SERVICE_SECONDS
         if power.repair and "labels" in seen:
             # The call button pressed off at RLark ends the pipeline's call too.
-            called = seen["annotations"].get(CALL) in ("true", "silent")
+            called = seen["annotations"].get(CALL) == "true"
             if was_called and not called:
                 power.repair.acknowledge()
             was_called = called
