@@ -1130,16 +1130,18 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
 def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp_path, monkeypatch):
     """s1u-03 11-21: the head's Femto Bolt behind two hubs on the root port of the other cameras, its colour stream
     stopped while depth went on, the vendor's process running, no USB error. The facts are read as the Orin's account."""
-    (tmp_path / "camera_info.json").write_text(json.dumps({"head_rgbd": "CL83C530054", "torso_rgbd": "CP0T2630001C",
-                                                           "left_wrist_rgbd": "261123074156"}))
+    info = {"head_rgbd": "CL83C530054", "torso_rgbd": "CP0T2630001C", "left_wrist_rgbd": "261123074156"}
+    (tmp_path / "camera_info.json").write_text(json.dumps(info))
     sysfs = tmp_path / "sys"
     for name, keys in (("usb2", dict(serial="3610000.xhci", idVendor="1d6b", idProduct="0003")),
-                       ("2-3", dict(idVendor="0bda", idProduct="0420")), ("2-3.3", dict(idVendor="0424", idProduct="5806")),
-                       ("2-3.4", dict(idVendor="0424", idProduct="5806")),
+                       ("2-3", dict(idVendor="0bda", idProduct="0420", bDeviceClass="09")),
+                       ("2-3.3", dict(idVendor="0424", idProduct="5806", bDeviceClass="09")),
+                       ("2-3.4", dict(idVendor="0424", idProduct="5806", bDeviceClass="09")),
                        ("2-3.3.3", dict(serial="CL83C530054", devnum="13", speed="5000", idVendor="2bc5")),
-                       ("2-3.4.6", dict(serial="CP0T2630001C", devnum="10", speed="5000", idVendor="2bc5"))):
+                       ("2-3.4.6", dict(serial="CP0T2630001C", devnum="10", speed="5000", idVendor="2bc5")),
+                       ("2-3.4.3", dict(serial="218622270001", idVendor="8086", idProduct="0b64"))):  # a wrist swapped
         (sysfs / name).mkdir(parents=True)
-        for key, value in keys.items():
+        for key, value in dict(dict(bDeviceClass="ef"), **keys).items():
             (sysfs / name / key).write_text(value + "\n")
     for name, driver in (("2-3.3.3:1.0", "usbfs"), ("2-3.4.6:1.0", "uvcvideo")):
         (sysfs / name).mkdir()
@@ -1162,7 +1164,8 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
         "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, vendor="2bc5", hubs=["0bda:0420", "0424:5806"], driver="usbfs"),
         "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, vendor="2bc5", hubs=["0bda:0420", "0424:5806"], driver="uvcvideo")}
     assert facts["sdk"]["color"] in (40, 41) and facts["sdk"]["depth"] in (2, 3) and facts["sdk"]["timeouts"] == 2  # after colour's last
-    assert facts["process"] is False
+    assert facts["process"] is False and facts["others"] == ["2-3.4.3 8086:0b64 218622270001"]
+    assert facts["hubs"] == ["2-3 0bda:0420", "2-3.3 0424:5806", "2-3.4 0424:5806"] and len(facts["serials"]) == len(info)
     # Asked by the camera service: the facts once, a line for each camera, and where each one is for its report.
     robot = make_orin(tmp_path, monkeypatch)
     sent = []
@@ -1183,7 +1186,8 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     assert result["cameras"] == {
         "head_rgbd": "在 USB 2-3.3.3（5000M，经 2 级 hub）；厂商相机进程在跑；Orbbec SDK：彩色停了（40 秒前），深度仍在，之后等帧超时 2 次",
         "torso_rgbd": "在 USB 2-3.4.6（5000M，经 2 级 hub）；厂商相机进程在跑",  # uvcvideo's, not the SDK's
-        "left_wrist_rgbd": "USB 上没有它（camera_info.json 的序列号）；厂商相机进程在跑"}
+        "left_wrist_rgbd": "USB 上没有它（camera_info.json 的序列号 %s；USB 上不在名单里的相机：2-3.4.3 8086:0b64 218622270001；"
+                           "hub：2-3 0bda:0420、2-3.3 0424:5806、2-3.4 0424:5806）；厂商相机进程在跑" % info["left_wrist_rgbd"]}
     assert json.loads((tmp_path / "usb").read_text()) == {
         "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, hubs=["0bda:0420", "0424:5806"]),
         "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, hubs=["0bda:0420", "0424:5806"])}
