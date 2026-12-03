@@ -29,7 +29,7 @@ import {
 import {
   admissionStateClass, admissionStateLabel, machineModel, robotMaintenanceLabel, robotMaintenanceState,
   robotPowerActionBlocked, robotPowerActionTiming, robotPowerActionWait, robotPowerDesired, robotPowerState,
-  robotPowerStateNote, robotRepair, robotRepairTag, robotSelfCheckLabel,
+  robotPowerStateNote, robotRepair, robotRepairTag, robotSelfCheckFailures, robotSelfCheckLabel,
   robotSelfCheckState, type NodeAdmission, type RobotPowerAction, type SiteNode,
 } from "../lib/siteNodeDisplay";
 import { NetworkBadge } from "./StationFields";
@@ -618,7 +618,9 @@ export const StationCard = memo(function StationCard({
   const powerDesired = robotPowerDesired(labels);
   const selfCheck = robotSelfCheckState(labels);
   const maintenance = robotMaintenanceState(labels);
-  const repair = robotRepair((node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/repair"]);
+  const nodeAnnotations = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations;
+  const repair = robotRepair(nodeAnnotations?.["rlark.io/repair"]);
+  const selfCheckFailures = selfCheck === "failed" ? robotSelfCheckFailures(nodeAnnotations?.["rlark.io/self-check"]).join("、") : "";
   const repairTag = robotRepairTag(repair, zh);
   // The tile always carries both power actions, both driver actions, home and its stop, grouped by function. What the
   // current state cannot act on stays visible but disabled, with the reason in its tooltip and on the note line; the
@@ -755,7 +757,7 @@ export const StationCard = memo(function StationCard({
       </div>
       <div className="station-tile-tags">
         {admission ? <span className={`station-tile-tag is-${admissionStateClass(admission.state)}`} title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : null}
-        {selfCheck && <span className={`station-tile-tag is-${selfCheck === "failed" ? "alert" : selfCheck === "pending" ? "warning" : "good"}`}>{robotSelfCheckLabel(selfCheck, zh)}</span>}
+        {selfCheck && <span className={`station-tile-tag is-${selfCheck === "failed" ? "alert" : selfCheck === "pending" ? "warning" : "good"}`} title={selfCheckFailures || undefined}>{zh ? "自检" : "Self-check "}{robotSelfCheckLabel(selfCheck, zh)}{selfCheckFailures && `${zh ? "：" : ": "}${selfCheckFailures}`}</span>}
         {maintenance && <span className="station-tile-tag is-warning" title={robotMaintenanceLabel(maintenance, zh)}>{zh ? "维护中" : "Maintenance"}</span>}
         {repairTag && <span className={`station-tile-tag is-${repairTag.tone}`} title={repairTag.title}>{repairTag.text}</span>}
         {siteNode?.identity_verified === "False" && <span className="station-tile-tag is-alert" title={siteNode?.identity_reason}>{zh ? "身份不匹配" : "identity mismatch"}</span>}
@@ -785,6 +787,9 @@ export const StationCard = memo(function StationCard({
           : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
       </span>
       {!held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
+      <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
+        title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
+        onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
       {rejoinView && <small className={`station-tile-rejoin-status is-${rejoinView.phase}`} role={rejoinView.alert ? "alert" : "status"} title={rejoinView.title}>{rejoinView.text}</small>}
       {restartView && <small className={`station-tile-restart is-${restartPhase}`} role={restartAlert ? "alert" : "status"} title={restartView.title}>{restartView.text}</small>}
       {requestView && <small className={`station-tile-request is-${power.request?.phase}`} role={power.request?.phase === "failed" ? "alert" : "status"} title={requestView.title}>{requestView.text}</small>}
@@ -805,9 +810,6 @@ export const StationCard = memo(function StationCard({
         </button>
         <RobotPoseButton robots={[poseRobot]} zh={zh} />
         <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />
-        <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
-          title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
-          onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
       </div>
       {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
         <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}

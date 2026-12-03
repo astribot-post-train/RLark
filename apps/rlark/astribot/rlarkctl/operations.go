@@ -166,6 +166,7 @@ func operations() []operation {
 		{use: "cluster cordon <id...>", method: post, path: "/api/v1/clusters/{id}/cordon", short: "Stop new work in a cluster"},
 		{use: "cluster uncordon <id...>", method: post, path: "/api/v1/clusters/{id}/uncordon", short: "Let work in a cluster again"},
 		{use: "cluster drain <id...>", method: post, path: "/api/v1/clusters/{id}/drain", short: "Stop a cluster's work", note: "Every Job in it stops."},
+		{use: "cluster location <id>", method: put, path: "/api/v1/clusters/{id}/location", short: "Set where a cluster is (its nodes show it); empty takes it away", fields: "location!"},
 		{use: "cluster undrain <id...>", method: post, path: "/api/v1/clusters/{id}/undrain", short: "End a cluster's drain"},
 		{use: "cluster delist <id...>", method: post, path: "/api/v1/clusters/{id}/delist", short: "Take a cluster off the list", note: "Users no longer see it."},
 		{use: "cluster restore <id...>", method: post, path: "/api/v1/clusters/{id}/restore", short: "Put a delisted cluster back"},
@@ -214,6 +215,9 @@ func operations() []operation {
 		{use: "network scan <site>", method: post, path: "/api/v1/station/site-network/sites/{site}/scan", short: "Scan a site for machines now", body: `{"id":"{id}"}`, fields: "id", unasked: "it only looks",
 			wait: &waitFor{path: "/api/v1/station/site-network/sites/{site}/scan", field: "phase", done: nodeOpDone, failed: []string{"Failed", "TimedOut"}}},
 		{use: "network scan-status <site>", method: get, path: "/api/v1/station/site-network/sites/{site}/scan", short: "A site's latest scan"},
+		{use: "network overview", method: get, path: "/api/v1/network/overview", short: "The nodes' network as observability measured it (the Gateway's --network-observability)", query: "cluster node"},
+		{use: "network paths", method: get, path: "/api/v1/network/paths", short: "The measured paths between nodes", query: "snapshotId cluster node cursor limit transport state source destination sort order", columns: "*"},
+		{use: "network path-samples <id>", method: get, path: "/api/v1/network/paths/{id}/samples", short: "A path's samples over time", query: "snapshotId rangeSeconds", columns: "*"},
 
 		{use: "addon catalog", method: get, path: "/api/v1/addons", short: "The add-ons there are", columns: "NAME=name VERSION=version DESCRIPTION=description"},
 		{use: "addon show <name>", method: get, path: "/api/v1/addons/{name}", short: "One add-on of the catalog, with its parameters"},

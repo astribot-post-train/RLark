@@ -153,6 +153,9 @@ EMERGENCY_STOP, DRIVER_NORMAL = "12200100", "13000000"
 # Fleet's device layer reads it. Counted as an error it repaired and called for robots that were fine.
 WARNINGS = {"12260000"}
 POWER_OFF_SECONDS = 10.0  # the vendor's page: "关节电机下电后需等待10s后方可上电"
+# A fault is an error code held this long: the driver's 12260000, which its vendor's error map does not name, comes
+# for under a second every 30 s on a robot that works.
+FAULT_SECONDS = 3.0
 CODES_SECONDS = 0.5  # the vendor's monitor publishes at 30 Hz
 # The hardware reports at 30 Hz while the motors are on, and its code stays in the monitor's publications for 0.8 s after
 # it: without a report during this many of them (0.3 s; counted, not timed: a stall of this process is no loss of power)
@@ -302,6 +305,7 @@ class Power:
         self.hardware_serves = hardware_serves
         self.call = call
         self.codes, self.codes_at, self.powered_off_at = [], -float("inf"), None
+        self.errors_since = None  # since when the vendor's codes have held an error without a break
         # When the driver was last seen running, and how long after it the motors keep their power.
         self.driver_at, self.driver_stop_seconds = -float("inf"), driver_stop_seconds
         # When the driver's process was last seen to end, and when the hardware last reported its own code.
@@ -553,7 +557,11 @@ class Power:
             return "unknown"
         if state["emergency_stop"]:
             return "estop"
-        if state["errors"]:
+        if not state["errors"]:
+            self.errors_since = None
+        elif self.errors_since is None:
+            self.errors_since = time.monotonic()
+        if self.errors_since is not None and time.monotonic() - self.errors_since >= FAULT_SECONDS:
             return "fault"
         return "ready" if state["driver"] else "powered" if state["powered"] else "off"
 
@@ -1188,7 +1196,7 @@ def follow(power):
         pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
-            recovered=power.recovered, errors=state["errors"], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report)),
+            recovered=power.recovered, errors=state["errors"] if summary == "fault" else [], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report)),
             power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
             pose_state)
         if now != report[0]:

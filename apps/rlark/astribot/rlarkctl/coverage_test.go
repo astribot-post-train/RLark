@@ -309,7 +309,7 @@ func covered(t *testing.T) map[string]bool {
 func TestEveryRouteHasACommand(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	(&gateway.Gateway{}).RegisterRoutes(router)
+	gateway.NewGateway(gateway.Config{NetworkObservability: true}).RegisterRoutes(router)
 	routes := map[string]bool{}
 	parameter := regexp.MustCompile(`[:*][^/]+`)
 	for _, route := range router.Routes() {

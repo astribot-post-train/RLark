@@ -26,16 +26,18 @@ export const fleetKey = (item: FleetStation) =>
   `${item.metadata.namespace}/${item.metadata.name}`;
 
 export function fleetAlertLabel(meta: StationFleetMeta, zh: boolean) {
-  if (!zh) return meta.alertReason;
+  const detail = meta.alertDetail && `${zh ? "：" : ": "}${meta.alertDetail}`;
+  if (!zh) return meta.alertReason + detail;
   const labels: Record<string, string> = {
     "Emergency stop": "急停",
-    "Power or self-check fault": "电源或自检故障",
+    "Hardware error": "硬件报错",
+    "Self-check failed": "自检没过",
     Conflict: "冲突",
     Offline: "离线",
     "Camera fault": "相机异常",
     Maintenance: "维护中",
   };
-  return labels[meta.alertReason] ?? meta.alertReason;
+  return (labels[meta.alertReason] ?? meta.alertReason) + detail;
 }
 
 const powerActionLabels: [RobotPowerAction, string, string][] = [

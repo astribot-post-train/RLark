@@ -32,7 +32,7 @@ function nodeCategoryValue(node: CRDNode, key: string): string | undefined {
 }
 
 export function getNodeCategories(node: CRDNode): NodeCategory[] {
-  const explicit = (["cloud", "edge", "robot"] as const).filter(
+  const explicit = (["cloud", "edge", "robot", "dev"] as const).filter(
     (category) =>
       nodeCategoryValue(node, `${NODE_CATEGORY_PREFIX}${category}`) === "true",
   );
@@ -41,7 +41,7 @@ export function getNodeCategories(node: CRDNode): NodeCategory[] {
     .map((value) => value.trim())
     .filter(
       (value): value is Exclude<NodeCategory, "unknown"> =>
-        value === "cloud" || value === "edge" || value === "robot",
+        value === "cloud" || value === "edge" || value === "robot" || value === "dev",
     );
   if (explicit.length > 0 || values.length > 0) {
     return Array.from(new Set([...explicit, ...values]));

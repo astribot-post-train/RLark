@@ -192,3 +192,12 @@ func TestDrainDoesNotStopTasksWhosePodsFinished(t *testing.T) {
 		t.Fatalf("drain requests=%#v, %v", task.Spec.DrainRequests, err)
 	}
 }
+
+// Every category tag an administrator sets stays on the management Node, a tag added after this agent too.
+func TestCategoryTagsStayTheManagementPlanes(t *testing.T) {
+	tags := map[string]string{"rlark.io/node-category-edge": "true", "rlark.io/node-category-dev": "true"}
+	merged := mergeManagementAnnotations(tags, map[string]string{"rlark.io/node-category-dev": "false"})
+	if merged["rlark.io/node-category-edge"] != "true" || merged["rlark.io/node-category-dev"] != "true" {
+		t.Fatalf("annotations = %v", merged)
+	}
+}

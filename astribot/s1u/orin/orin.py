@@ -14,7 +14,7 @@ declares:
   which: name -> serial). Every minute, where each camera is on the USB (usb: {name: {path, device, speed, hubs}}).
   On request ({"id", "cameras": the vendor's names}), each id done once, also across a restart of this container, the
   result beside it: reset-request, when it restarted the vendor's camera driver and still had no frames, the cameras'
-  USB devices reset (reset-result {"id", "ok", "detail", "reset", "missing", "finished_at"}: the names reset and
+  USB devices reset (reset-result {"id", "ok", "detail", "reset", "missing", "failed", "finished_at"}: the names reset and
   those without a USB device, both left out when the reset did not run); diagnose-request, when it gave a camera up,
   what the Orin shows of each (diagnose-result {"id", "cameras": {name: diagnosis}, "finished_at"}): on the USB or
   not and where, whether the vendor's camera process runs, and for an Orbbec camera the SDK opens (usbfs) whether its
@@ -93,8 +93,12 @@ USB_RESET = ("import fcntl, glob, json, os, sys\n"
              "        s = os.path.join(d, \"serial\")\n"
              "        if os.path.exists(s) and open(s).read().strip() == info.get(name):\n"
              "            r = lambda n: int(open(os.path.join(d, n)).read())\n"
-             "            with open(\"/dev/bus/usb/%03d/%03d\" % (r(\"busnum\"), r(\"devnum\")), \"wb\") as f:\n"
-             "                fcntl.ioctl(f, 0x5514)\n"
+             "            try:\n"
+             "                with open(\"/dev/bus/usb/%03d/%03d\" % (r(\"busnum\"), r(\"devnum\")), \"wb\") as f:\n"
+             "                    fcntl.ioctl(f, 0x5514)\n"
+             "            except OSError as e:\n"
+             "                print(\"%s failed %s\" % (name, e.strerror))\n"
+             "                continue\n"
              "            print(\"%s bus %03d dev %03d\" % (name, r(\"busnum\"), r(\"devnum\")))\n")
 # Run on the Orin as its account (python3 -, the script on standard input): each camera of the vendor's
 # /etc/config/camera_info.json on the USB by its serial (its sysfs entry: path, device number, speed, vendor, the hubs
@@ -581,7 +585,8 @@ class Orin:
             print("Camera %s on the Orin (%s): %s" % (action, ", ".join(request["cameras"]), done.get("detail") or done["cameras"]), flush=True)
 
     def reset_cameras(self, names):
-        """{ok: every one done, detail: one line, reset: the names reset, missing: the names without a USB device}:
+        """{ok: every one done, detail: one line, reset: the names reset, missing: the names without a USB device,
+        failed: {name: why} of those whose reset the kernel refused (s1u-014 12-03: No such device, for 8 h)}:
         the USB devices of the cameras ``names`` reset through usbfs as the Orin's account, whose they are by the
         cameras' USB rule; no sudo. Without reset and missing when the reset did not run."""
         known, _ = self.known()
@@ -590,11 +595,14 @@ class Orin:
         done = self.ssh(known, "python3 -c '%s' %s" % (USB_RESET, " ".join(names)))
         if done.returncode:
             return dict(ok=False, detail=done.stderr.decode(errors="replace").strip().splitlines()[-1][-200:])
-        devices = done.stdout.decode().splitlines()
+        lines = done.stdout.decode().splitlines()
+        failed = {line.split(" ")[0]: line.split(" failed ", 1)[1] for line in lines if " failed " in line}
+        devices = [line for line in lines if " failed " not in line]
         reset = [name for name in names if any(line.startswith(name + " ") for line in devices)]
-        missing = [name for name in names if name not in reset]
-        return dict(ok=not missing, reset=reset, missing=missing, detail="; ".join(
-            (["reset ok " + ", ".join(devices)] if devices else []) + (["no USB device of " + ", ".join(missing)] if missing else [])))
+        missing = [name for name in names if name not in reset and name not in failed]
+        return dict(ok=not missing and not failed, reset=reset, missing=missing, failed=failed, detail="; ".join(
+            (["reset ok " + ", ".join(devices)] if devices else []) + (["no USB device of " + ", ".join(missing)] if missing else [])
+            + ["%s: %s" % item for item in failed.items()]))
 
     def camera_facts(self):
         """The cameras' facts on the Orin (CAMERA_FACTS), each one's place on the USB written for the camera service;

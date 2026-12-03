@@ -45,7 +45,7 @@ import "./controlPlaneBadge.css";
 
 type CategoryFilter = "all" | NodeCategory;
 
-const categoryOrder: NodeCategory[] = ["cloud", "edge", "robot", "unknown"];
+const categoryOrder: NodeCategory[] = ["cloud", "edge", "robot", "dev", "unknown"];
 
 export function NodeResourceBrowser({
   nodes,
@@ -134,6 +134,7 @@ export function NodeResourceBrowser({
       cloud: 0,
       edge: 0,
       robot: 0,
+      dev: 0,
       unknown: 0,
     };
     nodes.forEach((node) =>
@@ -148,6 +149,12 @@ export function NodeResourceBrowser({
     node.metadata.labels?.["rlark.io/cluster-id"] ??
     "";
 
+  // A node's own place, else its cluster's.
+  const locationOf = (node: CRDNode) =>
+    getNodeLocation(node) ||
+    clusters.find((cluster) => cluster.agentNamespace === node.metadata.namespace)?.location ||
+    "";
+
   const filteredNodes = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return nodes
@@ -159,7 +166,7 @@ export function NodeResourceBrowser({
         const taskName = (nodeWorkloads[node.metadata.name]?.jobs ?? []).join(
           " ",
         );
-        const location = getNodeLocation(node);
+        const location = locationOf(node);
         const searchable =
           `${nodeSearchNames(node, clusterLabel(clusters, clusterOf(node)))} ${node.spec.agentType ?? ""} ${address} ${taskName} ${location}`.toLowerCase();
         const phase = (node.status?.phase ?? "Offline") as Phase;
@@ -267,11 +274,11 @@ export function NodeResourceBrowser({
   }, [clusters, nodes, zh]);
   const locationOptions = useMemo(() => {
     const set = new Set<string>();
-    nodes.forEach((n) => set.add(getNodeLocation(n) || "—"));
+    nodes.forEach((n) => set.add(locationOf(n) || "—"));
     return [...set]
       .sort((a, b) => a.localeCompare(b, zh ? "zh-CN" : "en"))
       .map((v) => ({ value: v, label: v }));
-  }, [nodes, zh]);
+  }, [clusters, nodes, zh]);
 
   const tabs: Array<{
     value: CategoryFilter;
@@ -452,7 +459,7 @@ export function NodeResourceBrowser({
                 : zh
                   ? "无"
                   : "None";
-              const location = getNodeLocation(node) || "—";
+              const location = locationOf(node) || "—";
               const resource = getNodeResourceSummary(node, zh);
               const key = nodeKey(node);
               const checked = selectedNodeKeys?.has(key) ?? false;

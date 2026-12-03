@@ -12,6 +12,7 @@ import {
   robotMaintenanceState,
   robotPowerState,
   robotRepair,
+  robotSelfCheckFailures,
   robotSelfCheckState,
 } from "./siteNodeDisplay.js";
 import { cameraCells, publishedCameras } from "./cameras.js";
@@ -43,6 +44,8 @@ export interface StationFleetMeta {
   occupied: boolean;
   alertSeverity: number;
   alertReason: string;
+  // What the reason is about: the self-check's failed items.
+  alertDetail: string;
   heartbeatMs: number;
   restarts: number;
 }
@@ -145,16 +148,22 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
     alertReason: severity
       ? state === "estop"
         ? "Emergency stop"
-        : state === "fault" || selfCheckFailed
-          ? "Power or self-check fault"
-          : phase === "Conflict"
-            ? "Conflict"
-            : phase === "Offline"
-              ? "Offline"
-              : cameraFault
-                ? "Camera fault"
-                : "Maintenance"
+        : state === "fault"
+          ? "Hardware error"
+          : selfCheckFailed
+            ? "Self-check failed"
+            : phase === "Conflict"
+              ? "Conflict"
+              : phase === "Offline"
+                ? "Offline"
+                : cameraFault
+                  ? "Camera fault"
+                  : "Maintenance"
       : "",
+    alertDetail:
+      severity === 3 && state !== "estop" && state !== "fault"
+        ? robotSelfCheckFailures(annotations["rlark.io/self-check"]).join("、")
+        : "",
     heartbeatMs: Number.isFinite(lastSeen) ? lastSeen : 0,
     restarts: item.status?.node?.reboots ?? 0,
   };

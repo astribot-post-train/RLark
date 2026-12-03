@@ -471,6 +471,11 @@ export function robotSelfCheckState(labels?: Record<string, string>): string {
   return labels?.["rlark.io/self-check-state"] ?? "";
 }
 
+// What the robot's last self-check failed on, "相机 head 没有帧" each (the annotation rlark.io/self-check).
+export function robotSelfCheckFailures(annotation?: string): string[] {
+  return annotation ? (JSON.parse(annotation) as { failed: { name: string; detail: string }[] }).failed.map((item) => `${item.name} ${item.detail}`) : [];
+}
+
 export function robotSelfCheckLabel(state: string, zh: boolean): string {
   if (!zh) return state;
   return ({ ok: "通过", failed: "没过", pending: "还没有结果" } as Record<string, string>)[state] ?? state;

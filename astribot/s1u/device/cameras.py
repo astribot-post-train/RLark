@@ -31,7 +31,7 @@ the Node:
        every other camera down that has restarts to go (s1u_01 11-13 22:40: the head camera stalled inside the
        Orbbec SDK and no driver restart brought it back). A request the frames came back before is withdrawn. A
        reset that did not run (ssh, the Orin or the orin container away) is asked again after the camera's pause,
-       nothing restarted; a camera the Orin's USB lacks is stuck at once (NO_DEVICE).
+       nothing restarted; a camera the Orin's USB lacks, or whose reset the kernel refused, is stuck at once.
     3. stuck: 相机需要断电或 USB 复位, which the power service's repair pipeline (repair.py) takes up at once: the
        robot's driver, its motors, the whole machine restarted in turn, then the site called. A camera that stalls again within 5 minutes of its USB reset is stuck at once:
        疑似硬件 (s1u-03 11-21: the head camera's colour stream stopped 25 s to 3 min after each reset).
@@ -104,6 +104,7 @@ ANSWER_SECONDS = 300.0  # the orin container's answer is waited for this long
 STUCK = "相机需要断电或 USB 复位"
 SUSPECT = "疑似硬件：USB 复位后 %d 秒又停，需要断电或现场检查接线"
 NO_DEVICE = "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），USB 复位没做"
+RESET_FAILED = "USB 复位失败（%s），需要断电"
 
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 STATE, ANNOTATION = "rlark.io/camera-state", "rlark.io/cameras"
@@ -387,16 +388,17 @@ class Recovery:
             detail = result.get("detail", "the orin container did not answer")
             reset = [view for view in views if VENDOR[view] in result.get("reset", ())]
             missing = [view for view in views if VENDOR[view] in result.get("missing", ())]
+            failed = {view: RESET_FAILED % result["failed"][VENDOR[view]] for view in views if VENDOR[view] in result.get("failed", {})}
             self.event("CameraUsbReset", "USB reset of %s: %s" % (", ".join(views), detail), "Normal" if result.get("ok") else "Warning")
             # Not run (ssh, the Orin or the orin container away): asked again after its pause, nothing blanked.
-            unrun = [view for view in views if view not in reset + missing]
+            unrun = [view for view in views if view not in reset + missing and view not in failed]
             for view in unrun:
                 place = self.ladder[view]
                 place["next_at"] = now + place["pause"]
                 place["pause"] = min(place["pause"] * 2, RESTART_SECONDS[1])
             self.mark(unrun, now, last_action="usb_reset", last_result=detail)
-            if missing:
-                self.give_up(dict.fromkeys(missing, NO_DEVICE), now)
+            if missing or failed:
+                self.give_up(dict(dict.fromkeys(missing, NO_DEVICE), **failed), now)
             if reset:
                 # The driver once more, which counts for every other camera down that has restarts to go.
                 others = [view for view in restart if view not in views]
