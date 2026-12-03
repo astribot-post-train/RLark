@@ -480,10 +480,12 @@ class Orin:
             time_chain_log="tail -n 4 \"$(ls -t ~/logs/systemd_log/watch_log_ptp_sync_time_orin_*.log 2>/dev/null "
                            "| head -1)\" 2>/dev/null | cut -c1-160 | tr '\\n' '|'",
             # The time it waits for first: the commands and servers of its NTP step, and whether the Orin reaches them.
-            time_chain_ntp="grep -noE '(ntpdate|sntp|chronyd|timedatectl|date -s)[^;|&]*' ~/start_script/orin_sync.sh "
-                           "2>/dev/null | head -4 | tr '\\n' '|'; for s in $(grep -oE '[a-z0-9.-]+\\.(com|cn|org|net)' "
-                           "~/start_script/orin_sync.sh 2>/dev/null | grep -iE 'ntp|time' | sort -u | head -4); do "
-                           "printf ' %s=' $s; timeout 4 ntpdate -q $s > /dev/null 2>&1 && printf ok || printf unreachable; done"))
+            time_chain_ntp="grep -c ' # s1u-robot$' /etc/hosts | sed 's/^/hosts=/'; for tool in ntpdate chronyd; do "
+                           "command -v $tool > /dev/null && printf ' %s' $tool; done; for name in $(grep ' # s1u-robot$' "
+                           "/etc/hosts | cut -d' ' -f2); do printf ' %s=' $name; python3 -c \"import socket, sys; "
+                           "c = socket.socket(2, 2); c.settimeout(3); c.sendto(b'#' + bytes(47), (sys.argv[1], 123)); "
+                           "print(len(c.recv(64)), end='')\" $name 2>/dev/null || printf none; done; printf ' |'; "
+                           "sed -n '105,135p' ~/start_script/orin_sync.sh | grep -v '^ *#' | cut -c1-90 | tr '\\n' '|'"))
         result["time_chain_down"] = read.get("time_chain", "")
         result["time_chain_log"] = ("%s; NTP step: %s" % (read.get("time_chain_log", ""), read.get("time_chain_ntp", ""))
                                     if result["time_chain_down"] else "")
