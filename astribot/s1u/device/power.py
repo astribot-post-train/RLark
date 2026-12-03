@@ -35,8 +35,8 @@ the node and decides who may press, and records who did.
                    "force": false, "reason": "..."}: 200 {sent, value, success, message, state}; 409 {reason, state}
                    when refused; 400 when force comes without a reason; 503 when the vendor's service failed; 504 when
                    bring_up did not end ready or shut_down did not end off
-bring_up is from off to ready in one press (the motors, then the driver), shut_down the way back (the driver, then the
-motors).
+bring_up is from off to ready in one press (the motors, once their POWER_OFF_SECONDS off are over, then the driver),
+shut_down the way back (the driver, then the motors).
 
     POST /pose    the vendor page's 初始姿势 (Home Pose) in one press, and its stop:
                   {"action": "check"}: whether the robot may move now; 200 {before}, a permit of PERMIT_SECONDS
@@ -448,32 +448,40 @@ class Power:
             sleep(0.1)
         return check(self.state())
 
+    def lower(self, power_off, sleep):
+        """The driver stopped and the arms let sink, then, when ``power_off``, the motors off; each step waited for up
+        to SHUT_DOWN_SECONDS. What did not take, or "" (the vendor's service failing raises)."""
+        if self.state()["driver"]:
+            self.send("driver_off")
+            if not self.wait(lambda s: not s["driver"], SHUT_DOWN_SECONDS, sleep):
+                return "the driver still runs %d s after driver_off" % SHUT_DOWN_SECONDS
+        if not self.wait(lambda s: s["driver_stop_wait_s"] == 0, SHUT_DOWN_SECONDS, sleep):
+            return "the driver's stop has not settled"
+        if power_off and self.state()["powered"]:
+            self.send("power_off")
+            if not self.wait(lambda s: not s["powered"], SHUT_DOWN_SECONDS, sleep):
+                return "still powered %d s after power_off" % SHUT_DOWN_SECONDS
+        return ""
+
     def shut_down(self, sleep, force=False):
-        """The driver stopped and the motors off: the driver first, the motors once the arms have had their time to
-        sink, each step waited for up to SHUT_DOWN_SECONDS. Not while the robot is in use, unless forced."""
+        """The driver stopped and the motors off (lower). Not while the robot is in use, unless forced."""
         state, busy = self.state(), in_use()
         if not state["monitor"]:
             return 409, dict(reason="vendor_monitor_down", state=state)
         if busy and not force:
             return 409, dict(reason="in_use", state=state, in_use=busy)
-        if state["driver"]:
-            self.send("driver_off")
-            if not self.wait(lambda s: not s["driver"], SHUT_DOWN_SECONDS, sleep):
-                return 504, dict(detail="driver still running after %d s" % SHUT_DOWN_SECONDS, state=self.state())
-        if self.state()["powered"]:
-            if not self.wait(lambda s: s["driver_stop_wait_s"] == 0 or not s["monitor"], SHUT_DOWN_SECONDS, sleep):
-                return 504, dict(detail="the driver's stop has not settled", state=self.state())
-            self.send("power_off")
-            if not self.wait(lambda s: not s["powered"], SHUT_DOWN_SECONDS, sleep):
-                return 504, dict(detail="still powered after %d s" % SHUT_DOWN_SECONDS, state=self.state())
+        failed = self.lower(True, sleep)
+        if failed:
+            return 504, dict(detail=failed, state=self.state())
         return 200, dict(sent="shut_down", value=False, success=True, message="off", state=self.state())
 
     def bring_up(self, sleep):
-        """Powered and the driver ready: power on unless powered, the driver once the motors are on, each step waited
-        for up to BRING_UP_SECONDS."""
+        """Powered and the driver ready: power on unless powered (once the POWER_OFF_SECONDS since the motors went off
+        are over), the driver once the motors are on, each step waited for up to BRING_UP_SECONDS."""
         def wait(check, seconds):
             return self.wait(check, seconds, sleep)
 
+        wait(lambda s: s["power_wait_s"] == 0, POWER_OFF_SECONDS + 1.0)
         state = self.state()
         refused = None if state["powered"] else refusal("power_on", state)
         if refused:
@@ -510,7 +518,7 @@ class Power:
 
     def restart_run(self, lease, sleep):
         """The restart in self.restart: the driver stopped and the arms let sink, for level power the motors off for
-        POWER_OFF_SECONDS, then up to ready. Each step waited for up to SHUT_DOWN_SECONDS (up: bring_up's)."""
+        POWER_OFF_SECONDS (lower), then up to ready (bring_up)."""
         restart = self.restart
 
         def phase(name, error=""):
@@ -527,17 +535,9 @@ class Power:
         if refused:
             return phase("failed", refused)
         try:
-            if state["driver"]:
-                self.send("driver_off")
-                if not self.wait(lambda s: not s["driver"], SHUT_DOWN_SECONDS, sleep):
-                    return phase("failed", "the driver still runs %d s after driver_off" % SHUT_DOWN_SECONDS)
-            if not self.wait(lambda s: s["driver_stop_wait_s"] == 0, SHUT_DOWN_SECONDS, sleep):
-                return phase("failed", "the driver's stop has not settled")
-            if restart["level"] == "power" and self.state()["powered"]:
-                self.send("power_off")
-                if not self.wait(lambda s: not s["powered"], SHUT_DOWN_SECONDS, sleep):
-                    return phase("failed", "still powered %d s after power_off" % SHUT_DOWN_SECONDS)
-                self.wait(lambda s: s["power_wait_s"] == 0, POWER_OFF_SECONDS + 1.0, sleep)
+            failed = self.lower(restart["level"] == "power", sleep)
+            if failed:
+                return phase("failed", failed)
             phase("raising")
             status, answer = self.bring_up(sleep)
         except Exception as error:  # the vendor's service is gone or failed

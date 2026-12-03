@@ -210,17 +210,9 @@ class Repair:
             pass
         result = "done"
         try:
-            if power.state()["driver"]:
-                power.send("driver_off")
-                if not power.wait(lambda s: not s["driver"], 30.0, self.sleep):
-                    raise RuntimeError("the driver still runs 30 s after driver_off")
-            if not power.wait(lambda s: s["driver_stop_wait_s"] == 0, 30.0, self.sleep):
-                raise RuntimeError("the driver's stop has not settled")
-            if step["step"] in ("power", "reboot") and power.state()["powered"]:
-                power.send("power_off")
-                if not power.wait(lambda s: not s["powered"], 30.0, self.sleep):
-                    raise RuntimeError("still powered 30 s after power_off")
-                power.wait(lambda s: s["power_wait_s"] == 0, 11.0, self.sleep)
+            failed = power.lower(step["step"] in ("power", "reboot"), self.sleep)
+            if failed:
+                raise RuntimeError(failed)
             if step["step"] == "reboot":
                 # The x86 goes down with this service; the next one verifies, and the convergence brings it up.
                 power.send("restart")
