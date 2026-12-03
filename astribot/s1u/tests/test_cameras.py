@@ -386,6 +386,20 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     assert json.loads((tmp_path / "diagnose-request").read_text())["cameras"] == ["torso_rgbd"]
 
 
+def test_a_usb_reset_the_kernel_refused_is_stuck_at_once(tmp_path):
+    """Not asked again for hours while the camera stays dark (s1u-014 12-03)."""
+    robot = Robot(tmp_path)
+    robot.sending = {"head", "wrist_left", "wrist_right"}
+    robot.run(240)
+    request = json.loads((tmp_path / "reset-request").read_text())
+    assert request["cameras"] == ["torso_rgbd"]
+    (tmp_path / "reset-result").write_text(json.dumps(dict(id=request["id"], ok=False, reset=[], missing=[],
+                                                           failed={"torso_rgbd": "No such device"}, detail="torso_rgbd: No such device")))
+    robot.run(1)
+    torso = robot.said()["cameras"]["torso"]
+    assert robot.said()["state"] == "stuck" and torso["last_result"] == cameras.RESET_FAILED % "No such device"
+
+
 def test_the_driver_restart_after_a_usb_reset_counts_for_every_camera_down_with_restarts_to_go(tmp_path):
     """Not one for the reset camera and another for a camera that stalled meanwhile a second later, in the middle of
     the first's driver start."""

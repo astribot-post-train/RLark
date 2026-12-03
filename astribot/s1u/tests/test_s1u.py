@@ -1065,7 +1065,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     robot.camera_pass()
     assert sent[0].startswith("python3 -c '") and sent[0].endswith("' head_rgbd") and "sudo" not in sent[0]
     result = json.loads((tmp_path / "reset-result").read_text())
-    assert set(result) == {"id", "ok", "detail", "reset", "missing", "finished_at"}  # the contract with the camera service
+    assert set(result) == {"id", "ok", "detail", "reset", "missing", "failed", "finished_at"}  # the contract with the camera service
     assert result["id"] == "a" * 32 and result["ok"] and result["detail"] == "reset ok head_rgbd bus 002 dev 008"
     assert result["reset"] == ["head_rgbd"] and result["missing"] == []
     robot.camera_pass()
@@ -1119,6 +1119,11 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     assert said == "head_rgbd bus 002 dev 008\nleft_wrist_rgbd bus 002 dev 010\n"
     assert (tmp_path / "dev/002-008").read_bytes() == b"reset" and (tmp_path / "dev/002-010").read_bytes() == b"reset"
     assert not (tmp_path / "dev/002-009").exists() and not (tmp_path / "dev/001-003").exists()
+    # One the kernel refuses (a device gone from under its sysfs entry) is said, and the others are still reset.
+    (tmp_path / "dev/002-008").unlink()
+    (tmp_path / "dev/002-008").mkdir()
+    said = subprocess.run([sys.executable, "-c", script, "head_rgbd", "left_wrist_rgbd"], capture_output=True, text=True, check=True).stdout
+    assert said == "head_rgbd failed Is a directory\nleft_wrist_rgbd bus 002 dev 010\n"
     assert "'" not in orin.USB_RESET  # it is sent inside single quotes
 
 

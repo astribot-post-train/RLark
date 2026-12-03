@@ -842,7 +842,10 @@ def test_an_emergency_stop_or_a_hardware_error_is_a_named_state_and_nothing_is_p
     assert vendor.sent == [] and service.summary() == "estop" and service.waiting == "emergency stop"
     service.receive("12200201")
     service.converge("ready", "", 65.0, NONE)
-    assert vendor.sent == [] and service.summary() == "fault" and service.waiting == "errors 12200201"
+    # An error code is a fault once it has held for FAULT_SECONDS: a flash of one is not.
+    assert vendor.sent == [] and service.summary() == "powered" and service.waiting == "errors 12200201"
+    service.errors_since -= power.FAULT_SECONDS
+    assert service.summary() == "fault"
     # Cleared, it converges.
     service.receive("12000000")
     service.converge("ready", "", 70.0, NONE)

@@ -29,7 +29,7 @@ import {
 import {
   admissionStateClass, admissionStateLabel, machineModel, robotMaintenanceLabel, robotMaintenanceState,
   robotPowerActionBlocked, robotPowerActionTiming, robotPowerActionWait, robotPowerDesired, robotPowerState,
-  robotPowerStateNote, robotRepair, robotRepairTag, robotSelfCheckLabel,
+  robotPowerStateNote, robotRepair, robotRepairTag, robotSelfCheckFailures, robotSelfCheckLabel,
   robotSelfCheckState, type NodeAdmission, type RobotPowerAction, type SiteNode,
 } from "../lib/siteNodeDisplay";
 import { NetworkBadge } from "./StationFields";
@@ -618,7 +618,9 @@ export const StationCard = memo(function StationCard({
   const powerDesired = robotPowerDesired(labels);
   const selfCheck = robotSelfCheckState(labels);
   const maintenance = robotMaintenanceState(labels);
-  const repair = robotRepair((node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/repair"]);
+  const nodeAnnotations = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations;
+  const repair = robotRepair(nodeAnnotations?.["rlark.io/repair"]);
+  const selfCheckFailures = selfCheck === "failed" ? robotSelfCheckFailures(nodeAnnotations?.["rlark.io/self-check"]).join("、") : "";
   const repairTag = robotRepairTag(repair, zh);
   // The tile always carries both power actions, both driver actions, home and its stop, grouped by function. What the
   // current state cannot act on stays visible but disabled, with the reason in its tooltip and on the note line; the
@@ -754,7 +756,7 @@ export const StationCard = memo(function StationCard({
         </div>
         <div className="station-tile-tags">
           {admission ? <span className={`station-tile-tag is-${admissionStateClass(admission.state)}`} title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : null}
-          {selfCheck && <span className={`station-tile-tag is-${selfCheck === "failed" ? "alert" : selfCheck === "pending" ? "warning" : "good"}`}>{robotSelfCheckLabel(selfCheck, zh)}</span>}
+          {selfCheck && <span className={`station-tile-tag is-${selfCheck === "failed" ? "alert" : selfCheck === "pending" ? "warning" : "good"}`} title={selfCheckFailures || undefined}>{zh ? "自检" : "Self-check "}{robotSelfCheckLabel(selfCheck, zh)}{selfCheckFailures && `${zh ? "：" : ": "}${selfCheckFailures}`}</span>}
           {maintenance && <span className="station-tile-tag is-warning" title={robotMaintenanceLabel(maintenance, zh)}>{zh ? "维护中" : "Maintenance"}</span>}
           {repairTag && <span className={`station-tile-tag is-${repairTag.tone}`} title={repairTag.title}>{repairTag.text}</span>}
           {siteNode?.identity_verified === "False" && <span className="station-tile-tag is-alert" title={siteNode?.identity_reason}>{zh ? "身份不匹配" : "identity mismatch"}</span>}

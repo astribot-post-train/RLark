@@ -146,6 +146,9 @@ SERVICES = {"power_on": ("power_command", True), "power_off": ("power_command", 
             "restart": ("reboot_command", True)}
 EMERGENCY_STOP, DRIVER_NORMAL = "12200100", "13000000"
 POWER_OFF_SECONDS = 10.0  # the vendor's page: "关节电机下电后需等待10s后方可上电"
+# A fault is an error code held this long: the driver's 12260000, which its vendor's error map does not name, comes
+# for under a second every 30 s on a robot that works.
+FAULT_SECONDS = 3.0
 CODES_SECONDS = 0.5  # the vendor's monitor publishes at 30 Hz
 # The hardware reports at 30 Hz while the motors are on, and its code stays in the monitor's publications for 0.8 s after
 # it: without a report during this many of them (0.3 s; counted, not timed: a stall of this process is no loss of power)
@@ -284,6 +287,7 @@ class Power:
         self.hardware_serves = hardware_serves
         self.call = call
         self.codes, self.codes_at, self.powered_off_at = [], -float("inf"), None
+        self.errors_since = None  # since when the vendor's codes have held an error without a break
         # When the driver was last seen running, and how long after it the motors keep their power.
         self.driver_at, self.driver_stop_seconds = -float("inf"), driver_stop_seconds
         # When the driver's process was last seen to end, and when the hardware last reported its own code.
@@ -534,7 +538,11 @@ class Power:
             return "unknown"
         if state["emergency_stop"]:
             return "estop"
-        if state["errors"]:
+        if not state["errors"]:
+            self.errors_since = None
+        elif self.errors_since is None:
+            self.errors_since = time.monotonic()
+        if self.errors_since is not None and time.monotonic() - self.errors_since >= FAULT_SECONDS:
             return "fault"
         return "ready" if state["driver"] else "powered" if state["powered"] else "off"
 
@@ -1166,7 +1174,8 @@ def follow(power):
             power.repair.tick(seen["labels"], seen["annotations"])
         if power.pose and "labels" in seen:
             power.pose.reconcile(seen["labels"].get(WANTED_POSE, ""))
-        errors, summary = power.state()["errors"], power.summary()
+        summary = power.summary()
+        errors = power.state()["errors"] if summary == "fault" else []
         pose_desired = power.pose.desired if power.pose else ""
         pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(

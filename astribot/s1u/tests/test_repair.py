@@ -124,7 +124,8 @@ def test_a_self_check_that_has_not_run_again_is_waited_for(tmp_path):
     assert pipeline.now["phase"] == "repaired"
 
 
-def test_transient_hardware_fault_does_not_start_repair(tmp_path):
+def test_transient_hardware_fault_does_not_start_repair(tmp_path, monkeypatch):
+    monkeypatch.setattr(power, "FAULT_SECONDS", 0.0)  # the repair's own persistence, on its clock
     service, pipeline, clock, calls, events = robot(tmp_path)
     service.receive("12000000,13000000,12260000")
     pipeline.tick(GOOD, {})
