@@ -112,3 +112,38 @@ func TestStationOperatorCredentialReachesOnlyDedicatedGateway(t *testing.T) {
 		}
 	}
 }
+
+func TestStationOperatorCanaryRejectsOtherExistingSessions(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newMemoryStore()
+	server := NewServer(store, time.Hour, false, nil)
+	if err := server.ConfigureStationOperator(private); err != nil {
+		t.Fatal(err)
+	}
+	server.RestrictStationOperator("canary")
+	handler := server.Handler()
+	for _, check := range []struct {
+		id   string
+		want int
+	}{{"canary", http.StatusOK}, {"other-operator", http.StatusForbidden}} {
+		store.users[check.id] = User{ID: check.id, Username: check.id, Role: roleRobotOperator}
+		token := "session-" + check.id
+		if err := store.CreateSession(t.Context(), Session{
+			ID: tokenHash(token), UserID: check.id, ExpiresAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/internal/authorize", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-Original-Method", http.MethodGet)
+		r.Header.Set("X-Original-URI", "/api/v1/station/summary")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != check.want || (w.Header().Get("X-IAM-Upstream") != "") != (check.want == http.StatusOK) {
+			t.Errorf("station admission for %s returned %d, want %d", check.id, w.Code, check.want)
+		}
+	}
+}

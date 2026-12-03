@@ -2,6 +2,7 @@
 ROS on the host, the Unix socket."""
 import contextlib
 import http.client
+import io
 import json
 import queue
 import random
@@ -1267,3 +1268,82 @@ def test_station_pose_checks_live_node_uid_before_each_action(tmp_path):
         server.shutdown()
         server.server_close()
         worker.join()
+
+
+def test_operator_power_only_changes_current_node_and_respects_newer_legacy_intent(monkeypatch):
+    monkeypatch.setattr(power.time, "time", lambda: 20.0)
+    labels = {
+        power.OPERATOR_PREFIX + "power": "off.19000",
+        power.OPERATOR_PREFIX + "power-uid": "original",
+    }
+    assert power.operator_power(labels, "original", "ready.18000") == "off.19000"
+    assert power.operator_power(labels, "replacement", "ready.18000") == "ready.18000"
+    assert power.operator_power(labels, "original", "ready.20000") == "ready.20000"
+
+
+def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
+    monkeypatch.setenv("NODE_NAME", "fixture")
+    monkeypatch.setattr(power.time, "time", lambda: 20.0)
+    labels = {
+        "rlark.io/robot-model": "s1u",
+        power.WANTED: "ready.18000",
+        power.OPERATOR_PREFIX + "power": "off.19000",
+        power.OPERATOR_PREFIX + "power-uid": "original",
+    }
+    live = {"metadata": {"uid": "replacement", "labels": dict(labels)}}
+
+    def node(path, timeout):
+        assert path == "/fixture" and timeout == 3
+        return io.StringIO(json.dumps(live))
+
+    monkeypatch.setattr(power, "node", node)
+    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") is None
+    live["metadata"]["uid"] = "original"
+    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") == "off.19000"
+    live["metadata"]["labels"]["rlark.io/robot-holder"] = "vendor"
+    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") is None
+
+
+def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypatch):
+    import contextlib
+
+    monkeypatch.setenv("NODE_NAME", "fixture")
+    monkeypatch.setattr(power.time, "time", lambda: 20.0)
+    labels = {
+        "rlark.io/robot-model": "s1u",
+        power.OPERATOR_PREFIX + "pose": "home.19000",
+        power.OPERATOR_PREFIX + "pose-uid": "original",
+    }
+    live = {"metadata": {"uid": "replacement", "resourceVersion": "9", "labels": labels, "annotations": {}}}
+    calls = []
+
+    class Pose:
+        def check(self):
+            calls.append("check")
+            return 200, {"before": 1}
+
+        def start(self, before):
+            calls.append(("start", before))
+
+    class Reply:
+        def close(self):
+            pass
+
+    def node(path, patch=None, timeout=None):
+        assert path == "/fixture" and timeout == 3
+        if patch is None:
+            return contextlib.nullcontext(io.StringIO(json.dumps(live)))
+        assert patch["uid"] == live["metadata"]["uid"]
+        assert patch["resourceVersion"] == live["metadata"]["resourceVersion"]
+        live["metadata"]["annotations"].update(patch["annotations"])
+        return Reply()
+
+    monkeypatch.setattr(power, "node", node)
+    seen = {"labels": labels, "annotations": {}}
+    power.operator_pose(Pose(), "original", seen)
+    assert not calls
+    live["metadata"]["uid"] = "original"
+    power.operator_pose(Pose(), "original", seen)
+    power.operator_pose(Pose(), "original", seen)
+    assert calls == ["check", ("start", 1)]
+    assert live["metadata"]["annotations"][power.OPERATOR_POSE_HANDLED] == "home.19000"

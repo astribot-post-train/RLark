@@ -29,12 +29,22 @@ func (s *Server) isStationOperator(role Role) bool {
 	return role == roleRobotOperator && len(s.stationKey) == ed25519.PrivateKeySize
 }
 
+// RestrictStationOperator limits an enabled deployment to one IAM user ID.
+// Configure it before the server accepts HTTP requests.
+func (s *Server) RestrictStationOperator(userID string) {
+	s.stationCanary = userID
+}
+
+func (s *Server) admitsStationOperator(user User) bool {
+	return s.isStationOperator(user.Role) && (s.stationCanary == "" || user.ID == s.stationCanary)
+}
+
 func (s *Server) assignableRole(role Role) bool {
 	return validRole(role) || s.isStationOperator(role)
 }
 
 func (s *Server) authorizeStationRequest(w http.ResponseWriter, r *http.Request, user User, method, uri string) {
-	if !s.isStationOperator(user.Role) || !authorization.AllowsAPI(string(user.Role), method, uri) {
+	if !s.admitsStationOperator(user) || !authorization.AllowsAPI(string(user.Role), method, uri) {
 		s.audit(r, user.Username, user.ID, "authorization", uri, "denied", map[string]any{"method": method})
 		w.WriteHeader(http.StatusForbidden)
 		return

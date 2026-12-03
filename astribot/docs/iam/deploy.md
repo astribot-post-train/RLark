@@ -21,7 +21,7 @@ Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) as
 
 The Astribot IAM release binary uses Casbin to evaluate the embedded `apps/rlark/astribot/authorization/policy.csv` for the administrator, operator and viewer roles. This policy covers console pages and IAM-admitted business requests. The Gateway keeps its own authorization and resource validation. Existing accounts, sessions and role assignments remain in PostgreSQL.
 
-The staged `robot-operator` policy allows only `/admin/stations` and its static assets. It lists the intended reads for member clusters, site nodes, station summary, robot body state and cameras. The only listed writes are batch power and driver control, home and stop, and the dedicated single-machine restart. IAM still rejects this role, even when a legacy credential is present. Activation requires the dedicated console view, Gateway enforcement with its own service-account credential, and live-node UID and member-cluster checks on the device control path.
+When enabled, the `robot-operator` role opens `/admin/stations` and is redirected there from other console pages. It can read enrolled station nodes in currently registered member clusters, robot body state, and camera snapshots. Its writes are power and driver state, home and stop requests, and single-machine restart. IAM and the dedicated station gateway both enforce the same Casbin policy.
 
 Review changes to HTTP methods, paths and roles in the policy file. Requests with no match are denied and explicit denials take precedence. Standard builds evaluate the same policy in Go. Run the Casbin release evaluator tests from the repository root.
 
@@ -31,11 +31,22 @@ GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astri
   ./astribot/authorization ./astribot/iam
 ```
 
-### Station operator integration tests
+### Station operator deployment and verification
 
-The draft station gateway validates a 30-second Ed25519 credential for the exact method and request URI. It reapplies the Casbin policy, verifies the enrollment and the current member Node, and stores an immutable operation receipt in a dedicated ConfigMap namespace. HTTP 202 acknowledges recording the command. Execution status requires a device consumer. A dedicated PKCS#8 Ed25519 key can enable signing with `--station-operator-signing-key`. The release manifests leave this flag unset. Migration 002 restores the role to the database constraint and preserves existing rows.
+The station gateway serves the separate station console. Nginx routes only authorized station-operator requests to the gateway on the internal Compose network. IAM issues a 30-second Ed25519 credential bound to the exact HTTP method and URI. The gateway has the public key, the management inventory credential, and access to member-reader credentials. The dispatcher runs separately and has access to the distinct member-writer credentials. Store each member credential using the existing station member Secret naming scheme, with the cluster ID ownership annotation, a CA-validated kubeconfig, the service account namespace, name and UID, and its token audience. Arrange rotation before expiration. Migration 002 preserves earlier role assignments.
 
-The Astribot station operator entry can be built independently with `vite build --config src/astribot/station-operator/vite.config.mjs`. Its UI can be exercised with simulated station responses. The S1U socket's `/station/pose` route checks the current local Node UID on each request before entering the existing pose handler. These components still need the scene read adapters, the operation consumer for power, pose and restart, and production routing, key and RBAC configuration. Keep the role disabled until those paths pass end-to-end tests with a device worker and then the canary check through both console origins.
+1. Apply the management roles in [the station operator release directory](../../release/station-operator/management-rbac.yaml). On each member, apply the read roles and the validating admission policy. Verify that the policy type checks and rejects changes to protected fields and requests containing a different Node UID before applying the writer binding. The member API must support `admissionregistration.k8s.io/v1` ValidatingAdmissionPolicy. When the management API is kcp, verify the equivalent role bindings and resource access in the production workspace for each issued identity.
+2. Provision the two management kubeconfigs with the corresponding scoped identities and put the dedicated member Secrets in their respective reader and writer namespaces. Store the IAM PKCS#8 Ed25519 private key in the existing protected IAM directory and provide only its public key to the station gateway. Use a separate key from the workload submission key.
+3. Start the companion Compose services using the release image digest. Deploy the matching S1U power service and node tuner, then verify that each advertises the current Node UID. The console is disabled by default. Set `STATION_OPERATOR_URL` to `http://astribot-station-operator:8094` and `STATION_OPERATOR_SIGNING_KEY` to the mounted key path after the dependencies are ready. Set `STATION_OPERATOR_CANARY_USER_ID` to the stable IAM ID of the designated operator account before canary rollout. Removing the signing key and rolling IAM disables admission again.
+4. Before promotion, verify both console origins with the designated operator, an administrator, and a viewer. Check the station landing page, logout, role switching in one browser, denial of other business routes, and denial of viewer writes. Use a simulator for replacement, duplicate requests, command delivery and device guard checks.
+
+HTTP 202 records an immutable command. A successful dispatch means the member API accepted a UID and resource-version-checked intent. Device services apply their existing power, pose, occupation, emergency stop, and maintenance checks. The console reports receipt counts. Camera display uses bounded JPEG snapshots. Live streaming, hold-to-home, and device completion feedback require separate end-to-end acceptance before enabling the role for production use.
+
+```bash
+repo=$(pwd)
+GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
+  ./astribot/authorization ./astribot/iam ./astribot/stationops
+```
 
 ## Components and files
 
@@ -95,7 +106,7 @@ Both defaults are weak: change them right after the first sign-in under **My pro
 
 The Astribot console sidebar displays the Astribot and RLark logos in both light and dark themes. The compact sidebar shows the Astribot mark.
 
-- Administrators manage accounts under **Identity & Access → Users**. The assignable roles are Admin, Operator, and Viewer. Robot operator assignments from earlier deployments remain in PostgreSQL. IAM denies their console and business API requests.
+- Administrators manage accounts under **Identity & Access → Users**. The assignable roles are Admin, Operator, and Viewer. Robot Operator appears when the station signing key is configured. During a canary, only the designated account can sign in with that role. Existing assignments remain in PostgreSQL when the role is disabled.
 - Ship the console, IAM and Gateway from the same compatible release. During an upgrade, an unrecognized account role is displayed as **Unknown role** so the user list stays available.
 - **Create user** opens a side panel above the console header. Use the close button, **Cancel**, or Escape to return to the user list.
 - Use the **Role** and **Status** dropdowns above the user list to filter accounts. Each dropdown has a down arrow on the right in both themes.

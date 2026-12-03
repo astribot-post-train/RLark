@@ -24,6 +24,7 @@ func main() {
 	upstreamPath := flag.String("upstream-tokens", "/etc/rlark/iam/upstream-tokens.json", "IAM upstream service-account tokens file")
 	submissionKeyPath := flag.String("submission-signing-key", "", "Optional Ed25519 private key PEM for signing workload submissions")
 	stationKeyPath := flag.String("station-operator-signing-key", "", "Opt-in Ed25519 private key PEM for the dedicated station gateway")
+	stationCanary := flag.String("station-operator-canary-user-id", "", "Limit the enabled station role to this stable IAM user ID")
 	ttl := flag.Duration("session-ttl", 168*time.Hour, "IAM session lifetime")
 	cookieSecure := flag.Bool("cookie-secure", false, "Set Secure on the IAM session cookie")
 	flag.Parse()
@@ -65,7 +66,10 @@ func main() {
 		if err := iamServer.ConfigureStationOperator(key); err != nil {
 			log.Fatalf("configure station gateway signing key: %v", err)
 		}
+	} else if *stationCanary != "" {
+		log.Fatal("station operator canary requires the dedicated signing key")
 	}
+	iamServer.RestrictStationOperator(*stationCanary)
 	httpServer := &http.Server{Addr: *addr, Handler: iamServer.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		ticker := time.NewTicker(15 * time.Minute)

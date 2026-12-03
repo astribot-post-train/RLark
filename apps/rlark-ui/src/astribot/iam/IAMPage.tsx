@@ -16,15 +16,15 @@ type DialogKind = "create" | "edit" | "reset" | "disable" | "enable" | "delete";
 type DialogState = { kind: DialogKind; userId?: string } | null;
 type UserForm = { username: string; displayName: string; role: IAMRole; password: string };
 
-const roleOrder: IAMRole[] = ["admin", "operator", "viewer"];
+const standardRoles: IAMRole[] = ["admin", "operator", "viewer"];
 const platformModules: IAMMessage[] = ["jobs", "workflows", "tasks", "pods", "nodes", "clusters", "storage", "images", "robots", "iamUsers", "iamAudit", "settings"];
 const iamModules: IAMMessage[] = ["iamUsers", "iamAudit", "settings"];
 const userWriteModules = new Set<IAMMessage>(["jobs", "workflows", "tasks", "pods", "storage"]);
-const roleDescriptions: Record<IAMRole, IAMMessage> = { admin: "roleCardAdmin", operator: "roleCardOperator", viewer: "roleCardViewer" };
+const roleDescriptions: Record<IAMRole, IAMMessage> = { admin: "roleCardAdmin", operator: "roleCardOperator", viewer: "roleCardViewer", "robot-operator": "roleCardRobotOperator" };
 const workloads: IAMMessage[] = ["jobs", "workflows", "tasks", "pods"];
 const infrastructure: IAMMessage[] = ["nodes", "clusters", "storage", "images", "robots"];
 const platform: IAMMessage[] = ["iamUsers", "iamAudit", "settings"];
-const roleIcons = { admin: ShieldCheck, operator: Bot, viewer: Eye };
+const roleIcons = { admin: ShieldCheck, operator: Bot, viewer: Eye, "robot-operator": Bot };
 const moduleIcons: Partial<Record<IAMMessage, typeof Server>> = { jobs: ClipboardList, workflows: Workflow, tasks: Activity, pods: Box, nodes: Server, clusters: Network, storage: HardDrive, images: Database, robots: Bot, iamUsers: UsersRound, iamAudit: Fingerprint, settings: Settings };
 const labels: Record<string, IAMMessage> = {
   login: "login", create: "createUser", edit: "edit", reset: "reset", disable: "disable", enable: "enable", delete: "delete", password: "changePassword",
@@ -49,6 +49,10 @@ const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((par
 
 function permissionLevel(role: IAMRole, module: IAMMessage): "full" | "write" | "read" | "none" {
   if (role === "admin") return "full";
+  if (role === "robot-operator") {
+    if (module === "robots") return "write";
+    return module === "nodes" || module === "clusters" ? "read" : "none";
+  }
   if (iamModules.includes(module)) return "none";
   if (role === "viewer") return "read";
   if (userWriteModules.has(module) || module === "robots") return "write";
@@ -56,6 +60,8 @@ function permissionLevel(role: IAMRole, module: IAMMessage): "full" | "write" | 
 }
 
 export function IAMPage({ zh }: { zh: boolean }) {
+  const [stationOperatorEnabled, setStationOperatorEnabled] = useState(false);
+  const roleOrder = stationOperatorEnabled ? [...standardRoles, "robot-operator" as const] : standardRoles;
   const [users, setUsers] = useState<IAMUser[]>(cloneUsers);
   const [sessions, setSessions] = useState<IAMSessionView[]>(cloneSessions);
   const [events, setEvents] = useState<AuditEvent[]>(cloneEvents);
@@ -139,14 +145,16 @@ export function IAMPage({ zh }: { zh: boolean }) {
         setUsers([user]);
         setCurrentUserId(user.id);
         const requests: Promise<unknown>[] = [iamApi.sessions(user.id)];
-        if (user.role === "admin") requests.push(iamApi.users(), iamApi.audit());
+        if (user.role === "admin") requests.push(iamApi.userDirectory(), iamApi.audit());
         const [loadedSessions, loadedUsers, loadedEvents] = await Promise.all(requests);
         if (cancelled) return;
         const userSessions = loadedSessions as IAMSessionView[];
         setSessions(userSessions);
         setCurrentSessionId(userSessions.find((session) => session.current)?.id ?? null);
         if (user.role === "admin") {
-          setUsers(loadedUsers as IAMUser[]);
+          const directory = loadedUsers as Awaited<ReturnType<typeof iamApi.userDirectory>>;
+          setUsers(directory.users);
+          setStationOperatorEnabled(directory.stationOperatorEnabled);
           setEvents(loadedEvents as AuditEvent[]);
         }
       } catch (error) {
@@ -291,13 +299,15 @@ export function IAMPage({ zh }: { zh: boolean }) {
       }
       try {
         const dataRequests: Promise<unknown>[] = [iamApi.sessions(user.id)];
-        if (user.role === "admin") dataRequests.push(iamApi.users(), iamApi.audit());
+        if (user.role === "admin") dataRequests.push(iamApi.userDirectory(), iamApi.audit());
         const [loadedSessions, loadedUsers, loadedEvents] = await Promise.all(dataRequests);
         const userSessions = loadedSessions as IAMSessionView[];
         setSessions(userSessions);
         setCurrentSessionId(userSessions.find((session) => session.current)?.id ?? null);
         if (user.role === "admin") {
-          setUsers(loadedUsers as IAMUser[]);
+          const directory = loadedUsers as Awaited<ReturnType<typeof iamApi.userDirectory>>;
+          setUsers(directory.users);
+          setStationOperatorEnabled(directory.stationOperatorEnabled);
           setEvents(loadedEvents as AuditEvent[]);
         }
       } catch (error) {
@@ -904,7 +914,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
         {isForm && <form className="iam-form" onSubmit={saveUser}>
           <label className="iam-field"><span>{text(zh, "username")}</span><input autoComplete="username" value={form.username} readOnly={editing} onChange={(event) => setForm((previous) => ({ ...previous, username: event.target.value }))} /></label>
           <label className="iam-field"><span>{text(zh, "displayName")}</span><input value={form.displayName} onChange={(event) => setForm((previous) => ({ ...previous, displayName: event.target.value }))} /></label>
-          <label className="iam-field"><span>{text(zh, "role")}</span><select value={form.role} onChange={(event) => setForm((previous) => ({ ...previous, role: event.target.value as IAMRole }))}>{roleOrder.map((entry) => <option key={entry} value={entry}>{iamRoleText(zh, entry)}</option>)}</select></label>
+          <label className="iam-field"><span>{text(zh, "role")}</span><select value={form.role} onChange={(event) => setForm((previous) => ({ ...previous, role: event.target.value as IAMRole }))}>{form.role === "robot-operator" && !stationOperatorEnabled && <option value="robot-operator">{iamRoleText(zh, form.role)}</option>}{roleOrder.map((entry) => <option key={entry} value={entry}>{iamRoleText(zh, entry)}</option>)}</select></label>
           {!editing && <label className="iam-field"><span>{text(zh, "initialPassword")}</span><input type="password" autoComplete="new-password" value={form.password} onChange={(event) => setForm((previous) => ({ ...previous, password: event.target.value }))} /></label>}
           {modalError && <p className="iam-error" role="alert">{modalError}</p>}<div className="iam-modal-actions"><button className="iam-primary" type="submit" disabled={apiLoading}>{text(zh, editing ? "save" : "createUser")}</button><button type="button" onClick={closeDialog}>{text(zh, "cancel")}</button></div>
         </form>}

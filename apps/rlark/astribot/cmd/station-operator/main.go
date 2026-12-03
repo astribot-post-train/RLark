@@ -1,0 +1,104 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
+	"github.com/rlinf/rlark/apps/rlark/pkg/submission"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx); err != nil {
+		slog.Error("station operator stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) error {
+	mode := flag.String("mode", "", "gateway or dispatcher")
+	address := flag.String("addr", ":8094", "private station gateway listen address")
+	kubeconfig := flag.String("kubeconfig", "", "dedicated management Kubernetes credential")
+	readNamespace := flag.String("read-credentials", "station-operator-reader-credentials", "member kubeconfig reader namespace")
+	writeNamespace := flag.String("write-credentials", "station-operator-writer-credentials", "member kubeconfig intent writer namespace")
+	commandNamespace := flag.String("commands", "station-operator-commands", "immutable station commands namespace")
+	resultNamespace := flag.String("results", "station-operator-results", "device delivery receipt namespace")
+	keyPath := flag.String("public-key", "", "station IAM Ed25519 public verification key")
+	flag.Parse()
+	if *kubeconfig == "" || (*mode != "gateway" && *mode != "dispatcher") {
+		return errors.New("explicit kubeconfig and gateway or dispatcher mode are required")
+	}
+	if *readNamespace == *writeNamespace || *commandNamespace == *resultNamespace {
+		return errors.New("the command, result, reader and writer stores must be separated")
+	}
+	config, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
+	if err != nil {
+		return fmt.Errorf("load station management identity: %w", err)
+	}
+	config.Timeout = 8 * time.Second
+	management, err := dynamic.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	core, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	reader := stationidentity.NewKubernetesClusterRegistry(management, core, *readNamespace, nil)
+	targets := stationops.KubernetesTargets{Management: management, Members: reader}
+	commands := core.CoreV1().ConfigMaps(*commandNamespace)
+	if *mode == "dispatcher" {
+		dispatcher := stationops.Dispatcher{
+			Commands: commands, Results: stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)},
+			Targets: targets, Writers: stationidentity.NewKubernetesClusterRegistry(management, core, *writeNamespace, nil),
+		}
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			if err := dispatcher.Once(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("station dispatcher could not reconcile command journal")
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+			}
+		}
+	}
+	key, err := submission.LoadPublicKey(*keyPath)
+	if err != nil {
+		return fmt.Errorf("load dedicated station public key: %w", err)
+	}
+	routes := http.NewServeMux()
+	stationops.ReadRoutes{Targets: targets}.Register(routes)
+	stationops.CommandRoutes{Targets: targets, Journal: stationops.KubernetesJournal{Commands: commands}}.Register(routes)
+	server := http.Server{
+		Addr: *address, Handler: stationops.NewGateway(key, routes),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdown, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		_ = server.Shutdown(shutdown)
+	}()
+	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

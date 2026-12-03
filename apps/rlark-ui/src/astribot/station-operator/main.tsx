@@ -5,11 +5,16 @@ import "./station-operator.css";
 
 type RobotStation = StationItem & {
   spec: StationItem["spec"] & { clusterID: string };
+  status?: { node?: { state?: string; powerState?: string; controlsReady?: boolean; restartReady?: boolean } };
 };
 type Session = { role: string; token: string; user: { username: string } };
 type Action = "ready" | "powered" | "off" | "home" | "stop" | "restart";
 type Receipt = { status: number };
 const base = "/api/v1/rlinf.io/v1alpha1";
+const wallView = "head";
+const powerStateText: Record<string, string> = {
+  off: "已下电", powered: "已上电", ready: "驱动运行中", estop: "急停", fault: "故障",
+};
 
 const labels: Record<Action, string> = {
   ready: "上电并启动驱动",
@@ -181,8 +186,7 @@ function StationOperator() {
     inFlight.current = true;
     setBusy(true);
     try {
-      const update = (body: unknown, method: string): RequestInit => ({
-        method,
+      const commandOptions = (body: unknown): RequestInit => ({
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${session.token}`,
@@ -199,27 +203,24 @@ function StationOperator() {
         receipts = [
           await readJSON<Receipt>(
             `${base}/nodes/${encodeURIComponent(name)}/machine-restart?${query}`,
-            update(body, "POST"),
+            { ...commandOptions(body), method: "POST" },
           ),
         ];
       } else if (action === "home" || action === "stop") {
         receipts = await readJSON<Receipt[]>(
           `${base}/robots/pose`,
-          update(
-            { action, robots: commands.map((command) => command.data) },
-            "POST",
-          ),
+          {
+            ...commandOptions({ action, robots: commands.map((command) => command.data) }),
+            method: "POST",
+          },
         );
       } else {
         receipts = await readJSON<Receipt[]>(
           `${base}/robots/power`,
-          update(
-            {
-              desired: action,
-              robots: commands.map((command) => command.data),
-            },
-            "PUT",
-          ),
+          {
+            ...commandOptions({ desired: action, robots: commands.map((command) => command.data) }),
+            method: "PUT",
+          },
         );
       }
       if (receipts.length !== commands.length)
@@ -247,7 +248,7 @@ function StationOperator() {
   );
   const selectedStations = stations.filter(
     (item) =>
-      item.status?.node?.state === "Bound" &&
+      item.status?.node?.state === "Bound" && item.status.node.controlsReady &&
       selected.includes(stationKey(item)),
   );
   const actions: Action[] = ["ready", "powered", "off", "home", "stop"];
@@ -280,7 +281,7 @@ function StationOperator() {
               onClick={() =>
                 setSelected(
                   visible
-                    .filter((item) => item.status?.node?.state === "Bound")
+                    .filter((item) => item.status?.node?.state === "Bound" && item.status.node.controlsReady)
                     .map(stationKey),
                 )
               }
@@ -306,7 +307,8 @@ function StationOperator() {
           >
             {visible.map((station) => {
               const key = stationKey(station);
-              const online = station.status?.node?.state === "Bound";
+              const node = station.status?.node;
+              const online = node?.state === "Bound";
               const query = new URLSearchParams({
                 namespace: station.metadata.namespace,
                 node_uid: station.spec.nodeUID,
@@ -317,7 +319,7 @@ function StationOperator() {
                     <input
                       type="checkbox"
                       checked={selected.includes(key)}
-                      disabled={!online}
+                      disabled={!online || !node?.controlsReady}
                       onChange={(event) => {
                         const checked = event.target.checked;
                         setSelected((keys) =>
@@ -331,13 +333,15 @@ function StationOperator() {
                   </label>
                   <span>
                     {station.spec.clusterID} ·{" "}
-                    {station.status?.node?.state ?? "未知"}
+                    {node?.state ?? "未知"}
+                    {node?.powerState && ` · ${powerStateText[node.powerState] ?? ""}`}
+                    {online && !node?.controlsReady && " · 控制服务未就绪"}
                   </span>
                   {wall && online && (
                     <img
                       loading="lazy"
                       alt={`${station.metadata.name} 头部相机`}
-                      src={`${base}/nodes/${encodeURIComponent(station.metadata.name)}/cameras/head.jpg?${query}`}
+                      src={`${base}/nodes/${encodeURIComponent(station.metadata.name)}/cameras/${wallView}.jpg?${query}`}
                     />
                   )}
                   <button
@@ -350,7 +354,7 @@ function StationOperator() {
                     详情
                   </button>
                   <button
-                    disabled={!online || busy}
+                    disabled={!online || !node?.restartReady || busy}
                     onClick={() => void operate("restart", [station])}
                   >
                     {labels.restart}

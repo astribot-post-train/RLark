@@ -34,6 +34,7 @@ type Server struct {
 	upstream      map[Role]string
 	submissionKey ed25519.PrivateKey
 	stationKey    ed25519.PrivateKey
+	stationCanary string
 	mu            sync.Mutex
 	failures      map[string]failureState
 }
@@ -116,6 +117,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.clearFailure(username, ip)
+	if u.Role == roleRobotOperator && !s.admitsStationOperator(u) {
+		s.audit(r, u.Username, u.ID, "login", username, "denied", map[string]any{"reason": "station operator not enabled for this user"})
+		writeError(w, http.StatusForbidden, "station operator account is not enabled")
+		return
+	}
 	token, err := randomToken()
 	if err != nil {
 		writeError(w, 500, "internal error")
@@ -253,7 +259,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 		for _, u := range users {
 			out = append(out, publicUser(u))
 		}
-		writeJSON(w, 200, map[string]any{"users": out})
+		writeJSON(w, 200, map[string]any{"users": out, "stationOperatorEnabled": s.isStationOperator(roleRobotOperator)})
 		return
 	}
 	var req struct {
@@ -510,15 +516,20 @@ func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	if a.user.Role == roleRobotOperator && !s.admitsStationOperator(a.user) {
+		w.Header().Set("X-IAM-Page-Redirect", "/login")
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if !s.assignableRole(a.user.Role) || !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
-		if s.isStationOperator(a.user.Role) {
+		if s.admitsStationOperator(a.user) {
 			w.Header().Set("X-IAM-Page-Redirect", "/admin/stations")
 		}
 		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"reason": "page is outside role policy"})
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if s.isStationOperator(a.user.Role) {
+	if s.admitsStationOperator(a.user) {
 		w.Header().Set("X-IAM-Route", "station-operator")
 	}
 	w.Header().Set("X-IAM-User", a.user.Username)

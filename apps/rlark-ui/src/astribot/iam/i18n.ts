@@ -9,6 +9,7 @@ const messages = {
   todayEvents: ["今日事件", "Events today"], failedEvents: ["失败事件", "Failed"], activeActors: ["活跃操作者", "Active actors"], retentionDays: ["保留天数", "Retention"],
   userColumn: ["用户", "User"], roleCardAdmin: ["拥有所有平台和身份管理权限。", "Full platform and identity-management access."],
   roleCardOperator: ["运行工作负载并操作已授权机器人。", "Run workloads and operate authorized robots."],
+  roleCardRobotOperator: ["查看场站节点和相机，执行允许的机器人控制。", "View site nodes and cameras and perform permitted robot operations."],
   roleCardViewer: ["查看业务资源与审计信息。", "Read business resources and audit information."],
   permissionCount: ["项权限", "permissions"], fullAccess: ["完全", "Full"], readWrite: ["读写", "Write"], readOnly: ["只读", "Read"], noAccess: ["—", "—"],
   workloads: ["工作负载", "Workloads"], infrastructure: ["基础设施", "Infrastructure"], platform: ["平台", "Platform"],

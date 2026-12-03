@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -117,6 +118,7 @@ type KubernetesJournal struct {
 }
 
 const commandDataKey = "command.json"
+const issuedDataKey = "issued-at"
 
 func commandName(request Request) string {
 	sum := sha256.Sum256([]byte(request.ClusterID + "\x00" + request.NodeUID + "\x00" + request.ID))
@@ -138,7 +140,7 @@ func (j KubernetesJournal) Submit(ctx context.Context, command Command) (bool, e
 			Labels: map[string]string{"station.rlark.io/robot-operation": "true"},
 		},
 		Immutable: &immutable,
-		Data:      map[string]string{commandDataKey: string(content)},
+		Data:      map[string]string{commandDataKey: string(content), issuedDataKey: time.Now().UTC().Format(time.RFC3339Nano)},
 	}
 	_, err = j.Commands.Create(ctx, entry, metav1.CreateOptions{})
 	if err == nil {

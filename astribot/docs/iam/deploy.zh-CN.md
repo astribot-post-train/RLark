@@ -21,7 +21,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 Astribot 发布版 IAM 使用 Casbin 执行内嵌的 `apps/rlark/astribot/authorization/policy.csv`，为管理员、操作员和只读用户校验控制台页面和经过 IAM 的业务请求。Gateway 继续执行自己的授权和资源校验。已有账号、会话和角色分配继续存放在 PostgreSQL。
 
-已准备的 `robot-operator` 策略只允许打开 `/admin/stations` 及其静态资源。读取范围包括成员集群、场站节点、场站汇总、机器人本体状态和相机。写操作限于批量电源和驱动控制、回位和停止，以及单台整机重启专用接口。即使仍有旧凭据，IAM 也会拒绝该角色。启用前需要接入专用控制台视图和 Gateway 服务账号，并在设备控制链路核验当前 Node UID 和成员集群归属。
+启用后，`robot-operator` 只可打开 `/admin/stations`，访问其他控制台页面会跳回场站页。它可以读取当前已注册成员集群中已入网的场站节点、机器人本体状态和相机快照。写操作限于电源与驱动状态、回位与停止请求，以及单台整机重启。IAM 和独立场站网关均执行同一份 Casbin 策略。
 
 调整 HTTP 方法、路径和角色时评审策略文件。无匹配规则时拒绝，显式拒绝优先。常规构建通过 Go 执行同一份策略。在仓库根目录运行以下命令，验证发布版使用的 Casbin 执行器。
 
@@ -31,11 +31,22 @@ GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astri
   ./astribot/authorization ./astribot/iam
 ```
 
-### 机器人操作员联调验证
+### 机器人操作员部署与验收
 
-草稿中的独立场站网关校验有效期为 30 秒、绑定 HTTP 方法和请求地址的 Ed25519 凭据，再执行 Casbin 策略、核对场站记录与成员集群当前 Node，并在专用 ConfigMap 命名空间写入不可修改的操作记录。HTTP 202 表示指令已记录，执行状态由设备执行端确认。IAM 仅在通过 `--station-operator-signing-key` 配置独立 PKCS#8 Ed25519 密钥后签发该凭据。当前发布清单未设置此参数。迁移 002 恢复数据库层的角色枚举并保留现有记录。
+场站网关服务于独立场站页。Nginx 仅将通过授权的机器人操作员请求转发到内部 Compose 网络上的场站网关。IAM 签发有效期为 30 秒、与准确 HTTP 方法和请求地址绑定的 Ed25519 凭据。场站网关持有公钥、管理面清单读取凭据和成员集群读凭据的访问权。派发器独立运行，只能访问单独的成员集群写凭据。成员凭据沿用场站成员 Secret 的命名规则，包含集群 ID 归属注解、校验 CA 的 kubeconfig、服务账号的命名空间、名称和 UID，以及令牌受众。令牌过期前须轮换。迁移 002 保留原有角色分配。
 
-可以用 `vite build --config src/astribot/station-operator/vite.config.mjs` 独立构建 Astribot 受限场站页，使用模拟场站数据验证界面。S1U 本机 socket 的 `/station/pose` 在进入原回位处理器前逐次核对当前 Node UID。上线仍需接通场站读取、上下电与驱动及回位和重启的设备执行端，以及生产路由、密钥和 RBAC 配置。设备执行链路通过端到端测试，并用真实账号完成内外网验收后再启用角色。
+1. 应用[场站操作员发布目录](../../release/station-operator/management-rbac.yaml)中的管理面权限。在每个成员集群应用读取角色和准入策略，确认策略类型检查通过，拒绝修改受保护字段及携带不同 Node UID 的请求，再应用写角色绑定。成员 API 必须支持 `admissionregistration.k8s.io/v1` 的 ValidatingAdmissionPolicy。管理面使用 kcp 时，在生产 workspace 中逐一核验等效角色绑定及各身份的资源访问权限。
+2. 签发两个各自受限的管理面 kubeconfig，将专用成员凭据 Secret 放在对应的读写命名空间中。独立的 IAM PKCS#8 Ed25519 私钥存放在已有的受保护 IAM 目录中，场站网关仅挂载公钥。该密钥与工作负载提交签名密钥分开。
+3. 使用发布镜像摘要启动独立 Compose 服务。部署配套的 S1U 电源服务和节点 tuner，检查它们均报告当前 Node UID。默认关闭角色。在依赖就绪后，将 `STATION_OPERATOR_URL` 设置为 `http://astribot-station-operator:8094`，将 `STATION_OPERATOR_SIGNING_KEY` 设置为已挂载私钥的路径。灰度前，用 `STATION_OPERATOR_CANARY_USER_ID` 限定到指定操作员账号的稳定 IAM ID。移除签名密钥配置并滚动更新 IAM，即可关闭准入。
+4. 扩大范围前，用指定机器人操作员、管理员和只读账号验收两个控制台入口。检查场站落地页、退出、同一浏览器切换角色、其他业务路由拒绝和只读账号写入拒绝。用模拟设备验证节点替换、重复请求、指令派发和设备安全检查。
+
+HTTP 202 表示指令已写入不可修改的记录。派发成功表示成员 API 已接受核对 UID 和资源版本后的设备指令。设备服务继续执行现有电源、回位、占用、急停和维护检查。控制台显示指令回执数量，相机使用有大小限制的 JPEG 快照。视频直播、按住回位和设备完成反馈仍需单独通过端到端验收后才能在生产启用角色。
+
+```bash
+repo=$(pwd)
+GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
+  ./astribot/authorization ./astribot/iam ./astribot/stationops
+```
 
 ## 组件与文件
 
@@ -95,7 +106,7 @@ Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `d
 
 Astribot 定制控制台的侧栏在浅色和深色主题下均展示 Astribot 与 RLark 标志。紧凑侧栏显示 Astribot 图标。
 
-- **用户/角色**：管理员在「身份与访问 → 用户」管理账号。目前可分配管理员、操作员和只读用户。此前分配的机器人操作员账号记录保留在 PostgreSQL 中，IAM 拒绝该角色访问控制台和业务 API。
+- **用户/角色**：管理员在「身份与访问 → 用户」管理账号。默认可分配管理员、操作员和只读用户。配置场站签名密钥后可分配机器人操作员。灰度期间，只有指定账号能以该角色登录。关闭角色时，已有分配仍保存在 PostgreSQL 中。
 - 请使用同一兼容发布中的控制台、IAM 和 Gateway。升级期间，用户列表遇到无法识别的账号角色会显示「未知角色」，仍可查看其他账号。
 - **新建用户**会在控制台顶栏上方打开侧边面板。点击关闭按钮或「取消」，或按 Esc，可返回用户列表。
 - 使用用户列表上方的「角色」和「状态」下拉框筛选账号。浅色和深色主题下，下拉框右侧都显示向下箭头。

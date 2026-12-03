@@ -177,6 +177,9 @@ SHUT_DOWN_SECONDS = 30.0
 # The desired states, and what each button needs the robot to be wanted at most (a press below the desired state is
 # RLark's to make, by lowering it).
 DESIRED = ("off", "powered", "ready")
+OPERATOR_PREFIX = "station.rlark.io/operator-command-"
+OPERATOR_READY = "station.rlark.io/operator-power-pose"
+OPERATOR_POSE_HANDLED = "station.rlark.io/operator-pose-handled"
 LOWERS = {"driver_off": "powered", "power_off": "off", "shut_down": "off", "restart": "off"}
 RETRY_SECONDS, RETRY_LIMIT = dict(power_on=15.0, driver_on=10.0), 600.0  # the vendor takes 8 s and 3 s
 STEADY_SECONDS = 20.0
@@ -1186,6 +1189,69 @@ def watch_master(uri, caller):
         time.sleep(LOOK_SECONDS)
 
 
+def operator_value(labels, uid, kind, allowed):
+    key = OPERATOR_PREFIX + kind
+    if not uid or labels.get(key + "-uid") != uid:
+        return "", 0
+    value = labels.get(key, "")
+    action, _, at = value.partition(".")
+    if action not in allowed or not at.isdecimal() or len(at) > 14:
+        return "", 0
+    timestamp = int(at)
+    if timestamp > (time.time() + 5) * 1000:
+        return "", 0
+    return value, timestamp
+
+
+def operator_power(labels, uid, legacy):
+    value, timestamp = operator_value(labels, uid, "power", DESIRED)
+    _, _, old_timestamp = legacy.partition(".")
+    old = int(old_timestamp) if old_timestamp.isdecimal() and len(old_timestamp) <= 14 else 0
+    return value if timestamp > old else legacy
+
+
+def operator_target(metadata, uid):
+    labels = metadata.get("labels", {})
+    return (uid and metadata.get("uid") == uid and not metadata.get("deletionTimestamp")
+            and labels.get("rlark.io/robot-model") == "s1u" and labels.get("rlark.io/robot-holder") != "vendor")
+
+
+def check_operator_power(seen, uid, legacy):
+    desired = operator_power(seen.get("labels", {}), uid, legacy)
+    if desired == legacy:
+        return legacy
+    with node("/" + os.environ["NODE_NAME"], timeout=3) as reply:
+        metadata = json.load(reply)["metadata"]
+    if not operator_target(metadata, uid):
+        return None
+    labels = metadata["labels"]
+    current = operator_power(labels, uid, labels.get(WANTED, ""))
+    return desired if current == desired else None
+
+
+def operator_pose(pose, uid, seen):
+    value, at = operator_value(seen.get("labels", {}), uid, "pose", ("home", "stop"))
+    if not value or time.time() * 1000 - at > 45000 or seen.get("annotations", {}).get(OPERATOR_POSE_HANDLED) == value:
+        return
+    path = "/" + os.environ["NODE_NAME"]
+    with node(path, timeout=3) as reply:
+        metadata = json.load(reply)["metadata"]
+    annotations = metadata.get("annotations", {})
+    current, _ = operator_value(metadata.get("labels", {}), metadata.get("uid"), "pose", ("home", "stop"))
+    if not operator_target(metadata, uid) or current != value or annotations.get(OPERATOR_POSE_HANDLED) == value:
+        return
+    # A conditional marker is recorded before the one-shot begins. A lost
+    # reply must not start an untracked movement or replay a previous one.
+    node(path, dict(resourceVersion=metadata["resourceVersion"], uid=uid,
+                    annotations={OPERATOR_POSE_HANDLED: value}), timeout=3).close()
+    if value.startswith("stop."):
+        pose.stop()
+    else:
+        status, result = pose.check()
+        if status == 200:
+            pose.start(result["before"])
+
+
 def watch(seen, changed):
     """This robot's Node as the API server tells each change of it (a watch of this one Node, as kubelet's own): its
     labels into ``seen``, and the Run that holds the robot (the label CLAIM) into CLAIM_FILE for whatever drives the
@@ -1198,10 +1264,19 @@ def watch(seen, changed):
                       timeout=35) as events:
                 for line in events:
                     event = json.loads(line)
+                    if event["type"] == "DELETED":
+                        seen.pop("operator_node", None)
+                        changed.set()
+                        continue
                     if event["type"] not in ("ADDED", "MODIFIED"):
                         continue
-                    seen["labels"] = labels = event["object"]["metadata"].get("labels", {})
-                    seen["annotations"] = event["object"]["metadata"].get("annotations", {})
+                    metadata = event["object"]["metadata"]
+                    seen["labels"] = labels = metadata.get("labels", {})
+                    seen["annotations"] = metadata.get("annotations", {})
+                    if metadata.get("uid") and not metadata.get("deletionTimestamp"):
+                        seen["operator_node"] = metadata
+                    else:
+                        seen.pop("operator_node", None)
                     if CLAIM in labels:
                         CLAIM_FILE.with_suffix(".new").write_text(json.dumps(dict(holder=labels[CLAIM])))
                         CLAIM_FILE.with_suffix(".new").replace(CLAIM_FILE)
@@ -1223,10 +1298,18 @@ def follow(power):
     vital(tell, power, report, reported)
     while True:
         label = seen["labels"].get(WANTED, "") if "labels" in seen else power.label
+        operator_node = seen.get("operator_node", {})
+        operator_uid = operator_node.get("uid")
+        try:
+            label = check_operator_power(operator_node, operator_uid, label)
+        except (OSError, ValueError, KeyError, HTTPException) as error:
+            print("cannot verify operator power: %s" % error, flush=True)
+            label = None
         if "annotations" in seen and RESTART in seen["annotations"]:
             power.restart_step(json.loads(seen["annotations"][RESTART]))
         try:
-            power.converge(label, in_use(), time.monotonic(), maintenance())
+            if label is not None:
+                power.converge(label, in_use(), time.monotonic(), maintenance())
             pause = LOOK_SECONDS
         except Exception as error:  # the vendor's service is gone or failed: said, and tried again
             power.waiting, pause = "vendor service failed: %s" % error, SERVICE_SECONDS
@@ -1239,6 +1322,10 @@ def follow(power):
             power.repair.tick(seen["labels"], seen["annotations"])
         if power.pose and "labels" in seen:
             power.pose.want(seen["labels"].get(WANTED_POSE, ""))
+            try:
+                operator_pose(power.pose, operator_uid, operator_node)
+            except (OSError, ValueError, KeyError, HTTPException) as error:
+                print("cannot verify operator pose: %s" % error, flush=True)
         state, summary = power.state(), power.summary()
         pose_state = power.pose.state_name if power.pose else ""
         now = (summary, power.desired, json.dumps(dict(
@@ -1246,7 +1333,7 @@ def follow(power):
             recovered=power.recovered, errors=state["errors"] if summary == "fault" else [], warnings=state["warnings"], restart=power.restart, pose=power.pose and power.pose.report,
             pose_waiting=power.pose and power.pose.waiting)),
             power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
-            pose_state)
+            pose_state, operator_uid)
         if now != report[0]:
             if report[0] is None or summary != report[0][0]:
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
@@ -1271,6 +1358,8 @@ def tell(power, report, reported):
             if power.restart:  # never written empty: a restart is not forgotten at the Node either
                 annotations[RESTARTED] = json.dumps(power.restart)
             labels = {STATE: now[0], IN_FORCE: now[1], POSE_STATE: now[4] or None}
+            if len(now) > 5 and now[5]:
+                labels[OPERATOR_READY] = now[5]
             if now[3]:
                 annotations[repair.ANNOTATION], labels[repair.STATE] = now[3], json.loads(now[3])["phase"]
             try:

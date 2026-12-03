@@ -1,4 +1,4 @@
-export type IAMRole = "admin" | "operator" | "viewer";
+export type IAMRole = "admin" | "operator" | "viewer" | "robot-operator";
 export type IAMStatus = "active" | "disabled";
 export type AuditResult = "success" | "failure";
 
