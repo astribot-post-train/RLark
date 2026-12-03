@@ -286,6 +286,8 @@ facts() {
   echo "site time source=${S1U_SITE_TIME_SOURCE:-}"  # none declared: no variable at all (set -u)
   echo "body grippers=$(sed -n '/^gripper_version:/,/^[^ ]/ s/^  *\(left\|right\): */\1 /p' "$body" | xargs)"
   echo "body motors=$(sed -n 's/^motor_version: *\([^ ]*\).*/\1/p' "$body")"
+  # What RLark's installer installed this node from (bootstrap/lib.sh node_install), as it left it on the host.
+  echo "record installed from=$(cat /var/lib/rlark/bootstrap/tag 2>/dev/null).$(cat /etc/rlark/node-install 2>/dev/null)"
   echo "record firmware=$(cat /sys/class/dmi/id/bios_version)"
   echo "record body serial=$(sed -n 's/^serial_number: *//p' "$body")"
   echo "record body parameters=$(sha256sum < "$body" | cut -c1-16)"

@@ -104,6 +104,7 @@ from http.client import HTTPException
 import node_spec
 
 HOST = "/host"  # the host's /run/rlark/s1u
+INSTALL_SPEC, INSTALL_STATE = "rlark.io/node-install-spec", "rlark.io/node-install-state"
 READER = ThreadPoolExecutor(1)
 SOURCE = os.path.dirname(os.path.abspath(__file__))
 ON_HOST = "/run/rlark/s1u"
@@ -528,7 +529,8 @@ def follow(profile, source):
         **(dict(retry=retry) if retry else {})) if work else {}
     # Where this robot is with the image, for the later waves and for people.
     rolled = json.loads(annotations.get(ROLLOUT, "{}"))
-    stage = ("done" if value == "ok" and labels.get(node_spec.ORIN) == "ok" and where == "none" else
+    # The Orin's own time chain stopped is the vendor's to start (its monitor tries): no part of this image.
+    stage = ("done" if value == "ok" and labels.get(node_spec.ORIN) in ("ok", "time_chain_down") and where == "none" else
              "failed" if where == "failed" else "paused" if mode == "paused" else "waiting" if wave else "acting")
     rollout = dict(change=change, state=stage, why="" if stage == "done" else why if stage == "failed" else wave, since=(
         rolled["since"] if (rolled.get("change"), rolled.get("state")) == (change, stage) else now))
@@ -537,6 +539,11 @@ def follow(profile, source):
     failing, marks = node_spec.conformance(name, facts, labels, annotations, value, source)
     identity = dict(marks, **{
         SERIAL: facts["record"]["body serial"], PARAMETERS: facts["record"]["body parameters"],
+        # The installer's declaration, from its own record on the host, where the Node lacks it: a robot taken over
+        # by its kept components registered a new Node, which nothing declared it on (114, 291, 336 12-03).
+        **({INSTALL_SPEC: facts["record"]["installed from"], INSTALL_STATE: "ok"}
+           if INSTALL_SPEC not in annotations and not facts["record"]["installed from"].startswith(".")
+           and not facts["record"]["installed from"].endswith(".") else {}),
         node_spec.SPEC: profile, node_spec.FACTS: json.dumps(facts, sort_keys=True),
         node_spec.REPORT: "; ".join(failing)[:2000]})
     checked, identity[SELF_CHECK] = self_check()

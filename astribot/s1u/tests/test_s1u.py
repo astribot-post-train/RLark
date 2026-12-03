@@ -86,7 +86,8 @@ class Tuned:
     def __init__(self, monkeypatch, tmp_path, mode="all", status="REBOOT isolated CPUs (kernel command line): none\n"):
         self.calls, self.others, self.now, self.boot, self.directory = [], [], 10_000.0, "boot-a", tmp_path
         self.labels, self.annotations = {"rlark.io/node-category": "robot", node_tuner.POWER_STATE: "ready"}, {}
-        self.said = {("status",): status, ("facts",): "record body serial=XCSU21\nrecord body parameters=0f0f\n",
+        self.said = {("status",): status, ("facts",): "record body serial=XCSU21\nrecord body parameters=0f0f\n"
+                                                    "record installed from=install-v1.36.6-1f76a58.ed2b6c05a7df\n",
                      ("reboot",): "restarting the robot for its node profile\n"}
         for name, value in (("NODE_NAME", "s1u-03-x86"), ("S1U_NODE_REBOOT", "idle"), ("S1U_NODE_ROLLOUT", mode),
                             ("S1U_NODE_ROLLOUT_SECONDS", "600"), ("S1U_NODE_ROLLOUT_PARALLEL", "1"),
@@ -396,7 +397,8 @@ def test_who_uses_the_robot_is_what_the_components_mark_and_powered_motors_are_n
 def test_a_node_conforms_when_every_item_of_the_specification_holds_and_like_nodes_have_one_fingerprint():
     text = ("model os=ubuntu 20.04\nmodel kernel=5.15.0-139-generic\nmodel container runtime version=1.7.24\n"
             "model registry credentials on the node=none\nmodel kubelet arguments=--config=/var/lib/kubelet/config.yaml\n"
-            "site name servers=192.168.31.1\nbody grippers=left v1 right v1\nrecord body serial=XC%s\nrecord firmware=B%s\n")
+            "site name servers=192.168.31.1\nbody grippers=left v1 right v1\nrecord body serial=XC%s\nrecord firmware=B%s\n"
+            "record installed from=install-v1.36.6-1f76a58.ed2b6c05a7df\n")
     labels = {"rlark.io/robot-model": "s1u", "rlark.io/robot-id": "s1u-02", "rlark.io/node-category": "robot",
               "rlark.io/robot-body": "s1u", node_spec.ORIN: "ok", node_spec.CLOCK: "no_source"}
     failing, marks = node_spec.conformance("s1u-02-x86", node_spec.parse(text % (2, 2)), labels, {}, "ok", "")
@@ -1581,3 +1583,15 @@ def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkey
     assert ("reboot",) not in robot.calls
     robot.follow(seconds=120)
     assert ("reboot",) not in robot.calls and node_tuner.OPERATOR_EXPIRED not in robot.labels
+
+
+def test_a_node_the_installer_did_not_declare_is_declared_from_its_record_on_the_host(monkeypatch, tmp_path):
+    """114, 291, 336 12-03: taken over by their kept components, they registered Nodes nothing declared the install on."""
+    tuned = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
+    tuned.follow()
+    assert tuned.annotations[node_tuner.INSTALL_SPEC] == "install-v1.36.6-1f76a58.ed2b6c05a7df"
+    assert tuned.annotations[node_tuner.INSTALL_STATE] == "ok"
+    # Declared already (the installer's own, or a state it reported): left as it is.
+    tuned.annotations = {node_tuner.INSTALL_SPEC: "install-v2.x", node_tuner.INSTALL_STATE: "not Ready 3 min after its join"}
+    tuned.follow()
+    assert tuned.annotations[node_tuner.INSTALL_STATE] == "not Ready 3 min after its join"
