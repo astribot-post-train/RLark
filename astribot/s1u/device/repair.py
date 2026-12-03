@@ -51,7 +51,7 @@ CAMERA_SERVICE = "/astribot_system_monitor/camera_control_command"
 STATE, ANNOTATION = "rlark.io/repair-state", "rlark.io/repair"
 
 
-def evidence(power, labels, annotations):
+def evidence(power, annotations):
     """What the robot shows now, for the record of a step: the cameras that are not ok, the self-check's failures,
     the vendor's error codes."""
     found = {}
@@ -83,10 +83,9 @@ class Repair:
     host's file of the pipelines that ended; ``refusal()``: why the robot may not be touched now, or ""."""
 
     def __init__(self, power, restart_cameras, event, refusal, record=None, log=None, wall=time.time,
-                 sleep=time.sleep, persist_seconds=FAULT_PERSIST_SECONDS):
+                 sleep=time.sleep):
         self.power, self.restart_cameras, self.event, self.refusal = power, restart_cameras, event, refusal
         self.record, self.log, self.wall, self.sleep = record, log, wall, sleep
-        self.persist_seconds = persist_seconds
         self.fault_since = None
         self.refused_at = 0.0  # when the robot was last found under a fault and not to be touched
         self.now = dict(phase="idle", cause="", steps=[], waiting="", started_at=None, history=[])
@@ -130,7 +129,7 @@ class Repair:
         return labels.get("rlark.io/self-check-state") != "failed" or self_checked_at(annotations) > step["ended_at"]
 
     def tick(self, labels, annotations):
-        """One look; the steps themselves run on a thread of their own. Answers whether the report changed."""
+        """One look; the steps themselves run on a thread of their own."""
         before = json.dumps(self.now)
         raw_cause = self.fault(labels)
         if raw_cause and self.refusal():
@@ -138,13 +137,13 @@ class Repair:
         if not raw_cause:
             self.fault_since = None
             cause = ""
-        elif labels.get("rlark.io/camera-state") == "stuck" or self.persist_seconds <= 0:
+        elif labels.get("rlark.io/camera-state") == "stuck":
             cause = raw_cause
         else:
             now = self.wall()
             if self.fault_since is None:
                 self.fault_since = now
-            cause = raw_cause if now - self.fault_since >= self.persist_seconds else ""
+            cause = raw_cause if now - self.fault_since >= FAULT_PERSIST_SECONDS else ""
         phase = self.now["phase"]
         if phase in ("idle", "repaired") and cause:
             first = self.last[0] + 1 if self.last and self.wall() - self.last[1] < REPEAT_SECONDS else 0
@@ -160,7 +159,7 @@ class Repair:
                 if cause:
                     step["verdict"] = "fault remains: %s" % cause
                     self.event("RepairStepFailed", "%s did not repair it: %s; %s" % (
-                        step["step"], cause, evidence(self.power, labels, annotations)), "Warning")
+                        step["step"], cause, evidence(self.power, annotations)), "Warning")
                     self.now["next"] = STEPS.index(step["step"]) + 1
                     self.next(labels, annotations)
                 else:
@@ -169,12 +168,10 @@ class Repair:
             self.end("repaired", labels, annotations)
         if json.dumps(self.now) != before:
             self.save()
-            return True
-        return False
 
     def begin(self, cause, first, labels, annotations):
         self.now.update(phase="waiting", cause=cause, steps=[], waiting="", started_at=self.wall(), next=first)
-        self.event("RepairStarted", "%s: %s" % (cause, evidence(self.power, labels, annotations)), "Warning")
+        self.event("RepairStarted", "%s: %s" % (cause, evidence(self.power, annotations)), "Warning")
         self.next(labels, annotations)
 
     def next(self, labels, annotations):
@@ -193,7 +190,7 @@ class Repair:
                 self.now.update(phase="waiting", waiting=refused)
                 return
         step = dict(step=STEPS[index], at=self.wall(), ended_at=None, result="",
-                    evidence=evidence(self.power, labels, annotations))
+                    evidence=evidence(self.power, annotations))
         self.now["steps"].append(step)
         self.now.update(waiting="")
         if step["step"] == "call":
