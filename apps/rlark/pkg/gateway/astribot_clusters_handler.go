@@ -112,6 +112,34 @@ func (g *Gateway) setClusterType(c *gin.Context) {
 		"cluster", c.Param("cluster_id"), "was", was, "now", request.ClusterType, "set", c.Writer.Status() == http.StatusOK)
 }
 
+// clusterCityAnnotation is where a cluster is, on the Cluster: the key a Node's own place uses, so its nodes show the
+// cluster's place unless one says otherwise.
+const clusterCityAnnotation = "rlark.io/city"
+
+// setClusterLocation sets or, with an empty one, clears where the cluster is.
+func (g *Gateway) setClusterLocation(c *gin.Context) {
+	var request struct {
+		Location string `json:"location"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+		return
+	}
+	location := strings.TrimSpace(request.Location)
+	var was string
+	g.updateCluster(c, func(cluster *rlarkv1alpha1.Cluster) error {
+		was = cluster.Annotations[clusterCityAnnotation]
+		if location == "" {
+			delete(cluster.Annotations, clusterCityAnnotation)
+		} else {
+			metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, clusterCityAnnotation, location)
+		}
+		return nil
+	})
+	log.FromContext(c.Request.Context()).WithName("audit").Info("cluster location", "action", "set", "actor", c.GetString(authSubjectKey),
+		"cluster", c.Param("cluster_id"), "was", was, "now", location, "set", c.Writer.Status() == http.StatusOK)
+}
+
 // AstribotClusterInfo is what the site adds to ClusterInfo.
 type AstribotClusterInfo struct {
 	// DisplayName is spec.displayName as the administrator set it; absent when unset. The official Name is what the
@@ -126,6 +154,9 @@ type AstribotClusterInfo struct {
 func setAstribotClusterInfo(info *ClusterInfo, cluster rlarkv1alpha1.Cluster) {
 	info.NodeAgents = cluster.Spec.NodeAgents
 	info.ClusterType = cluster.Labels[provisioning.ClusterTypeLabel]
+	if location := cluster.Annotations[clusterCityAnnotation]; location != "" {
+		info.Location = location
+	}
 	if displayName := strings.TrimSpace(cluster.Spec.DisplayName); displayName != "" {
 		info.Name = displayName
 		info.DisplayName = displayName

@@ -1875,6 +1875,9 @@
 .stations-page .station-tile .station-camera-frame { background: #101418; }
 .stations-page .station-tile-placeholder { color: rgb(255 255 255 / .62); font-size: 14px; font-weight: 600; }
 
+/* The call sits on the state line, at its end, where a calling robot is seen first. */
+.stations-page .station-tile-dock-status .station-tile-action.is-call { margin-left: auto; border: 1px solid var(--line); }
+
 .stations-page .station-tile-action.is-call.is-active {
   background: #dc2626;
   border-color: #b91c1c;

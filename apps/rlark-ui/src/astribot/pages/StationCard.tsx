@@ -784,6 +784,9 @@ export const StationCard = memo(function StationCard({
             : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
         </span>
         {!held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
+        <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
+          title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
+          onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
         {rejoinView && <small className={`station-tile-rejoin-status is-${rejoinView.phase}`} role={rejoinView.alert ? "alert" : "status"} title={rejoinView.title}>{rejoinView.text}</small>}
         {restartView && <small className={`station-tile-restart is-${restartPhase}`} role={restartAlert ? "alert" : "status"} title={restartView.title}>{restartView.text}</small>}
         {requestView && <small className={`station-tile-request is-${power.request?.phase}`} role={power.request?.phase === "failed" ? "alert" : "status"} title={requestView.title}>{requestView.text}</small>}
@@ -804,9 +807,6 @@ export const StationCard = memo(function StationCard({
           </button>
           <RobotPoseButton robots={[poseRobot]} zh={zh} />
           <RobotStopButton robots={[poseRobot]} zh={zh} disabled={held} />
-          <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
-            title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
-            onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
         </div>
         {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
           <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}

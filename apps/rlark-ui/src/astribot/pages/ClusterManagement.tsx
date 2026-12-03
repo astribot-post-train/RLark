@@ -37,7 +37,7 @@ import { RobotControls } from "../components/RobotControls";
 import { useRobotPower } from "../components/useRobotPower";
 import { controlledRobot, heldByVendor } from "../lib/siteNodeDisplay";
 import { clustersApi, nodesApi } from "../../backend";
-import { clusterTypeApi, clusterTypes, displayNameApi, type ClusterType, type WithClusterType } from "../api";
+import { clusterLocationApi, clusterTypeApi, clusterTypes, displayNameApi, type ClusterType, type WithClusterType } from "../api";
 import { displayNameError, displayNameMessage, displayNameRefusal } from "../lib/displayName";
 import "./ClusterManagement.css";
 
@@ -292,6 +292,7 @@ export function ClusterManagementPage({
   const [error, setError] = useState("");
   // The rename dialog's draft; undefined while it is closed.
   const [renameDraft, setRenameDraft] = useState<string>();
+  const [locationDraft, setLocationDraft] = useState("");
   const [renameError, setRenameError] = useState("");
   const [renamePending, setRenamePending] = useState(false);
   const { openKey, anchorRect, openFor, close } = useColumnFilter();
@@ -473,7 +474,8 @@ export function ClusterManagementPage({
       setRenamePending(true);
       setRenameError("");
       try {
-        await displayNameApi.cluster(selectedCluster.id, draft.trim());
+        if (draft.trim() !== (selectedCluster.displayName ?? "")) await displayNameApi.cluster(selectedCluster.id, draft.trim());
+        if (locationDraft.trim() !== (selectedCluster.location ?? "")) await clusterLocationApi.set(selectedCluster.id, locationDraft.trim());
         await fetchClusters(false);
         setRenameDraft(undefined);
       } catch (e) {
@@ -571,11 +573,12 @@ export function ClusterManagementPage({
                 className="secondary-button"
                 onClick={() => {
                   setRenameDraft(selectedCluster.displayName ?? "");
+                  setLocationDraft(selectedCluster.location ?? "");
                   setRenameError("");
                 }}
               >
                 <Pencil size={14} />
-                {zh ? "重命名" : "Rename"}
+                {zh ? "名称与位置" : "Name and place"}
               </button>
             )}
             <ClusterStatus phase={selectedCluster.phase} zh={zh} />
@@ -599,10 +602,10 @@ export function ClusterManagementPage({
               <div className="modal-head">
                 <div>
                   <span className="eyebrow">
-                    {zh ? "集群显示名" : "Cluster display name"}
+                    {zh ? "集群显示名与物理位置" : "Cluster display name and place"}
                   </span>
                   <h2 id="cluster-rename-title">
-                    {zh ? "重命名集群" : "Rename cluster"}
+                    {zh ? "名称与位置" : "Name and place"}
                   </h2>
                 </div>
                 <button
@@ -640,6 +643,24 @@ export function ClusterManagementPage({
                     {zh
                       ? "留空则显示 ID。最多 64 个字符，支持中英文、数字以及-_."
                       : "Leave empty to show the ID. At most 64 Chinese/English letters, digits, -, _ and ."}
+                  </small>
+                </div>
+                <div className="form-section">
+                  <div className="form-section-head">
+                    <small>{zh ? "物理位置" : "Location"}</small>
+                  </div>
+                  <input
+                    value={locationDraft}
+                    maxLength={64}
+                    disabled={renamePending}
+                    placeholder={zh ? "例如 东莞" : "e.g. Dongguan"}
+                    onChange={(e) => setLocationDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void saveClusterName(renameDraft);
+                    }}
+                  />
+                  <small className="muted" style={{ display: "block", marginTop: 4 }}>
+                    {zh ? "集群里的节点都显示这个位置，单个节点设置了自己的位置时以节点为准。" : "Every node of the cluster shows it, unless a node names its own."}
                   </small>
                 </div>
                 {renameError && (

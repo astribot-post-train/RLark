@@ -116,6 +116,18 @@ export const clusterTypeApi = {
   },
 };
 
+// Where a cluster is: the Cluster's annotation rlark.io/city, which its nodes show unless one names its own place.
+// The answer is the cluster as GET /api/v1/clusters/{id} gives it; an empty location takes it away.
+export const clusterLocationApi = {
+  async set<T = unknown>(id: string, location: string) {
+    const response = await requestJson<{ data?: T }>(`/api/v1/clusters/${encodeURIComponent(id)}/location`, {
+      method: "PUT",
+      body: { location },
+    });
+    return response.data;
+  },
+};
+
 export const clusterProvisionsApi = {
   async list() {
     const response = await requestJson<{ data?: ClusterProvision[] }>("/api/v1/cluster-provisions");

@@ -198,3 +198,35 @@ func TestSetClusterDisplayName(t *testing.T) {
 		})
 	}
 }
+
+// A cluster's place is on the Cluster and wins over the one its first node names; empty takes it away.
+func TestSetClusterLocation(t *testing.T) {
+	client := clientset.NewSimpleClientset(&rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a"}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "rlark-cluster-a"}})
+	gateway := &Gateway{kubeClient: client}
+	router := gin.New()
+	router.PUT("/clusters/:cluster_id/location", gateway.setClusterLocation)
+	put := func(body string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/clusters/cluster-a/location", strings.NewReader(body)))
+		return recorder
+	}
+	recorder := put(`{"location":" 东莞 "}`)
+	var response struct {
+		Data ClusterInfo `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || recorder.Code != http.StatusOK || response.Data.Location != "东莞" {
+		t.Fatalf("set: %d %s", recorder.Code, recorder.Body.String())
+	}
+	node := rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"rlark.io/city": "北京"}}}
+	stored, _ := client.RlinfV1alpha1().Clusters().Get(t.Context(), "cluster-a", metav1.GetOptions{})
+	if info := buildClusterInfo(*stored, []rlarkv1alpha1.Node{node}, 0); info.Location != "东莞" {
+		t.Fatalf("the cluster's place wins over its node's: %q", info.Location)
+	}
+	if recorder := put(`{"location":""}`); recorder.Code != http.StatusOK {
+		t.Fatalf("clear: %d", recorder.Code)
+	}
+	stored, _ = client.RlinfV1alpha1().Clusters().Get(t.Context(), "cluster-a", metav1.GetOptions{})
+	if _, ok := stored.Annotations[clusterCityAnnotation]; ok {
+		t.Fatalf("cleared: %v", stored.Annotations)
+	}
+}
