@@ -71,6 +71,14 @@ func Serve(ctx context.Context, ln net.Listener, idle time.Duration, allow []str
 	}
 }
 
+// A rejection closes the connection. If the peer has already disconnected,
+// the write failure is useful at debug level but needs no retry.
+func rejectTunnel(client net.Conn, status string) {
+	if _, err := io.WriteString(client, "HTTP/1.1 "+status+"\r\nConnection: close\r\n\r\n"); err != nil {
+		rlarklog.GetLogger().V(1).Info("could not send tunnel rejection", "status", status, "error", err)
+	}
+}
+
 func relay(ctx context.Context, client net.Conn, idle time.Duration, allow []string) {
 	defer client.Close()
 	reader := bufio.NewReader(client)
@@ -79,17 +87,17 @@ func relay(ctx context.Context, client net.Conn, idle time.Duration, allow []str
 		return
 	}
 	if request.Method != http.MethodConnect {
-		io.WriteString(client, "HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n")
+		rejectTunnel(client, "405 Method Not Allowed")
 		return
 	}
 	if !Allowed(allow, request.Host) {
 		rlarklog.GetLogger().Info("refusing a target that is not allowed", "target", request.Host)
-		io.WriteString(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+		rejectTunnel(client, "403 Forbidden")
 		return
 	}
 	upstream, err := (&net.Dialer{Timeout: idle}).DialContext(ctx, "tcp", request.Host)
 	if err != nil {
-		io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+		rejectTunnel(client, "502 Bad Gateway")
 		return
 	}
 	defer upstream.Close()

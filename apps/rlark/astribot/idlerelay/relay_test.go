@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+func serveTestRelay(t *testing.T, listener net.Listener, allow []string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, listener, time.Second, allow) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Errorf("serve relay: %v", err)
+		}
+	})
+}
+
 // A target that sends a little and then stays silent with the connection open (the KS3 read and the frozen
 // upstream stream of 11-14): the relay closes the tunnel after the idle time; a target that keeps talking is
 // relayed in full.
@@ -26,17 +39,25 @@ func TestRelayClosesASilentTunnelAndPassesALiveOne(t *testing.T) {
 				return
 			}
 			go func() {
-				line, _ := bufio.NewReader(conn).ReadString('\n')
+				defer conn.Close()
+				line, err := bufio.NewReader(conn).ReadString('\n')
+				if err != nil {
+					return
+				}
 				if line == "silent\n" {
-					conn.Write([]byte("partial"))
-					time.Sleep(time.Minute)
+					if _, err := io.WriteString(conn, "partial"); err != nil {
+						return
+					}
+					// Remain silent until the relay closes its side of the tunnel.
+					_, _ = io.Copy(io.Discard, conn)
 					return
 				}
 				for i := 0; i < 5; i++ {
-					conn.Write([]byte("chunk"))
+					if _, err := io.WriteString(conn, "chunk"); err != nil {
+						return
+					}
 					time.Sleep(300 * time.Millisecond)
 				}
-				conn.Close()
 			}()
 		}
 	}()
@@ -45,9 +66,7 @@ func TestRelayClosesASilentTunnelAndPassesALiveOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go Serve(ctx, proxy, 1*time.Second, nil)
+	serveTestRelay(t, proxy, nil)
 
 	through := func(first string) (string, time.Duration) {
 		conn, err := net.Dial("tcp", proxy.Addr().String())
@@ -55,15 +74,22 @@ func TestRelayClosesASilentTunnelAndPassesALiveOne(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		conn.Write([]byte("CONNECT " + target.Addr().String() + " HTTP/1.1\r\nHost: " + target.Addr().String() + "\r\n\r\n"))
+		if _, err := io.WriteString(conn, "CONNECT "+target.Addr().String()+" HTTP/1.1\r\nHost: "+target.Addr().String()+"\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
 		reader := bufio.NewReader(conn)
 		response, err := http.ReadResponse(reader, nil)
 		if err != nil || response.StatusCode != http.StatusOK {
 			t.Fatalf("CONNECT: %v %v", response, err)
 		}
 		start := time.Now()
-		conn.Write([]byte(first))
-		body, _ := io.ReadAll(reader)
+		if _, err := io.WriteString(conn, first); err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
 		return string(body), time.Since(start)
 	}
 
@@ -100,16 +126,16 @@ func TestRelayRefusesATargetThatIsNotAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go Serve(ctx, proxy, time.Second, allow)
+	serveTestRelay(t, proxy, allow)
 	status := func(host string) int {
 		conn, err := net.Dial("tcp", proxy.Addr().String())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		conn.Write([]byte("CONNECT " + host + " HTTP/1.1\r\nHost: " + host + "\r\n\r\n"))
+		if _, err := io.WriteString(conn, "CONNECT "+host+" HTTP/1.1\r\nHost: "+host+"\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
 		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
 		if err != nil {
 			t.Fatal(err)

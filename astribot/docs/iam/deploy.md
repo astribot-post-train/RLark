@@ -98,6 +98,8 @@ The Astribot console sidebar displays the Astribot and RLark logos in both light
 - **Upstream token rotation**: run `iam-provision.sh --rotate-upstream-tokens`; it atomically replaces the token file after applying new SHA-256 hashes to the service-account Secrets. Restart `astribot-iam` so it reads the new credentials. IAM stores only hashes of its own sessions; the upstream token file is the only plaintext on disk — keep it at 0600 and include it in backups or rotate per above.
 - **Recovering the console after a host reboot** — If the home page responds with 500 and `/api/iam/session` with 502, check that IAM and Gateway are running. Restart `rlark-ui` with `docker restart rlark-ui` so nginx resolves their current container addresses. Without a cookie, the home page should redirect to `/login` and the session endpoint should respond with 401.
 
+- **Database rollback errors**. If IAM startup reports `roll back IAM transaction`, the startup output includes both the migration failure and the PostgreSQL rollback failure.
+
 ## Backup and recovery
 
 The control plane PostgreSQL's regular backups already cover the three `astribot_iam_*` tables; restoring the database restores every account and session (sessions expire naturally by `expires_at`). `${R}/iam/upstream-tokens.json` is not in the database — back it up separately or rotate as above.
