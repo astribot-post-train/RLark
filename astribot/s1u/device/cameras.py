@@ -106,7 +106,7 @@ STUCK = "相机需要断电或 USB 复位"
 SUSPECT = "疑似硬件：USB 复位后 %d 秒又停，需要断电或现场检查接线"
 NO_SERVICE_SECONDS = 300.0  # the driver not restartable for this long: the cameras' ladder gives them up
 NO_SERVICE = "相机驱动重启不了（%s）：Orin 上的厂商程序没有连上机器人，需要整机重启"
-NO_DEVICE = "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），USB 复位没做"
+NO_DEVICE = "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），hub 端口断电重上也没回来，需要现场查线或断电"
 RESET_FAILED = "USB 复位失败（%s），需要断电"
 
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -297,6 +297,10 @@ class Recovery:
             if view in self.stuck and path and self.paths.get(view, path) != path:
                 self.start_over(view)
                 self.event("CameraBack", "%s is no longer stuck: it moved to USB %s (was %s)" % (view, path, self.paths[view]), "Normal")
+            # Back on the bus after it was given up for not being there (replugged, the Orin powered anew).
+            if path and view in self.stuck and self.records[view]["last_result"] == NO_DEVICE:
+                self.start_over(view)
+                self.event("CameraBack", "%s is no longer stuck: it is on USB %s again" % (view, path), "Normal")
             if path:
                 self.paths[view] = path
         paths = {view: usb[VENDOR[view]]["path"] for view in self.cameras.views if VENDOR[view] in usb}

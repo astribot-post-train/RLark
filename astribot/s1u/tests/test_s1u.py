@@ -1076,12 +1076,17 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     again.camera_pass()
     assert len(sent) == 1 and again.camera["reset"]["id"] == "a" * 32
     # Two cameras asked for, one of them not on the bus: said, and not ok.
+    (tmp_path / "password").write_text("of the test\n")
     (tmp_path / "reset-request").write_text(json.dumps({"id": "b" * 32, "cameras": ["head_rgbd", "left_wrist_rgbd"]}))
     robot.camera_pass()
-    assert sent[-1].endswith("' head_rgbd left_wrist_rgbd")
+    # The hubs' empty ports get their power anew for it, as root, and it is looked for again.
+    assert sent[-3].endswith("' head_rgbd left_wrist_rgbd") and sent[-2].startswith("umask 022; mkdir -p ~/rl && cat > ~/rl/.s1u-usb-repower.py")
+    assert sent[-1] == "sudo -k -S -p '' python3 ~astribot/rl/.s1u-usb-repower.py"
     result = json.loads((tmp_path / "reset-result").read_text())
-    assert not result["ok"] and result["detail"] == "reset ok head_rgbd bus 002 dev 008; no USB device of left_wrist_rgbd"
+    assert not result["ok"] and result["detail"] == ("reset ok head_rgbd bus 002 dev 008; head_rgbd bus 002 dev 008; "
+                                                     "back on the bus: none; no USB device of left_wrist_rgbd")
     assert result["reset"] == ["head_rgbd"] and result["missing"] == ["left_wrist_rgbd"]
+    assert "'" not in orin.USB_REPOWER and compile(orin.USB_REPOWER, "repower", "exec")
     # A reset that did not run says neither: the camera service asks again later.
     (tmp_path / "reset-request").write_text(json.dumps({"id": "c" * 32, "cameras": ["head_rgbd"]}))
     answer[:] = ["", 1]

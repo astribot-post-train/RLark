@@ -100,6 +100,30 @@ USB_RESET = ("import fcntl, glob, json, os, sys\n"
              "                print(\"%s failed %s\" % (name, e.strerror))\n"
              "                continue\n"
              "            print(\"%s bus %03d dev %03d\" % (name, r(\"busnum\"), r(\"devnum\")))\n")
+# Run on the Orin as root (a hub is not the account's): the power of every hub port without a device taken away
+# (ClearPortFeature PORT_POWER through usbfs), given back after REPOWER_SECONDS and the bus left that long to find
+# what is there. A camera that fell off the bus under a hub that stayed (12-03: the head's of six robots, the torso's
+# and the wrists' of two, some right after their USB reset; no reset reaches a device that is not there, and the
+# vendor's 重启 does not take the hubs' power away) is found again once its port's power came back. A port's power is
+# the USB 2 and the USB 3 hub's together, so one whose camera works keeps it. Prints "repowered <hub>.<port> ...".
+REPOWER_SECONDS = 3
+USB_REPOWER = r"""import fcntl, os, struct, time
+USB = "/sys/bus/usb/devices"
+read = lambda device, key: open(os.path.join(USB, device, key)).read().strip()
+empty = [(hub, port) for hub in sorted(os.listdir(USB)) if ":" not in hub and not hub.startswith("usb")
+         and read(hub, "bDeviceClass") == "09" for port in range(1, int(read(hub, "maxchild")) + 1)
+         if not os.path.exists(os.path.join(USB, "%s.%d" % (hub, port)))]
+for request in (1, 3):  # CLEAR_FEATURE, SET_FEATURE
+    for hub, port in empty:
+        node = os.open("/dev/bus/usb/%03d/%03d" % (int(read(hub, "busnum")), int(read(hub, "devnum"))), os.O_RDWR)
+        try:
+            fcntl.ioctl(node, 0xC0185500, struct.pack("@BBHHHIP", 0x23, request, 8, port, 0, 1000, 0))
+        except OSError as error:
+            print("%s.%d %s" % (hub, port, error.strerror))
+        os.close(node)
+    time.sleep(SECONDS)
+print("repowered " + " ".join("%s.%d" % place for place in empty))
+""".replace("SECONDS", str(REPOWER_SECONDS))
 # Run on the Orin as its account (python3 -, the script on standard input): each camera of the vendor's
 # /etc/config/camera_info.json on the USB by its serial (its sysfs entry: path, device number, speed, vendor, the hubs
 # from the root port down, its first interface's driver), whether the vendor's camera process runs, and in the Orbbec
@@ -596,7 +620,8 @@ class Orin:
         """{ok: every one done, detail: one line, reset: the names reset, missing: the names without a USB device,
         failed: {name: why} of those whose reset the kernel refused (s1u-014 12-03: No such device, for 8 h)}:
         the USB devices of the cameras ``names`` reset through usbfs as the Orin's account, whose they are by the
-        cameras' USB rule; no sudo. Without reset and missing when the reset did not run."""
+        cameras' USB rule; no sudo. For one that is not on the bus, the hubs' empty ports get their power anew
+        (USB_REPOWER, as root), and a camera found after that counts as reset. Without reset and missing when the reset did not run."""
         known, _ = self.known()
         if known is None:
             return dict(ok=False, detail="the Orin's host key is not trusted yet")
@@ -607,9 +632,18 @@ class Orin:
         failed = {line.split(" ")[0]: line.split(" failed ", 1)[1] for line in lines if " failed " in line}
         devices = [line for line in lines if " failed " not in line]
         reset = [name for name in names if any(line.startswith(name + " ") for line in devices)]
-        missing = [name for name in names if name not in reset and name not in failed]
+        missing, repowered = [name for name in names if name not in reset and name not in failed], []
+        if missing:
+            # Not on the bus: its port's power taken away and given back, which a camera found again was reset by.
+            self.upload(known, "~/rl/.s1u-usb-repower.py", USB_REPOWER.encode())
+            said = self.sudo(known, "python3 ~%s/rl/.s1u-usb-repower.py" % self.user)
+            found = (self.camera_facts() or {}).get("cameras", {})
+            back = [name for name in missing if name in found]
+            repowered = ["%s; back on the bus: %s" % (
+                said.stdout.decode().strip().replace("\n", ", ")[-300:] or "ports not repowered", ", ".join(back) or "none")]
+            reset, missing = reset + back, [name for name in missing if name not in back]
         return dict(ok=not missing and not failed, reset=reset, missing=missing, failed=failed, detail="; ".join(
-            (["reset ok " + ", ".join(devices)] if devices else []) + (["no USB device of " + ", ".join(missing)] if missing else [])
+            (["reset ok " + ", ".join(devices)] if devices else []) + repowered + (["no USB device of " + ", ".join(missing)] if missing else [])
             + ["%s: %s" % item for item in failed.items()]))
 
     def camera_facts(self):
