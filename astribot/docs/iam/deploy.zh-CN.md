@@ -31,6 +31,12 @@ GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astri
   ./astribot/authorization ./astribot/iam
 ```
 
+### 机器人操作员联调验证
+
+草稿中的独立场站网关校验有效期为 30 秒、绑定 HTTP 方法和请求地址的 Ed25519 凭据，再执行 Casbin 策略、核对场站记录与成员集群当前 Node，并在专用 ConfigMap 命名空间写入不可修改的操作记录。HTTP 202 表示指令已记录，执行状态由设备执行端确认。IAM 仅在通过 `--station-operator-signing-key` 配置独立 PKCS#8 Ed25519 密钥后签发该凭据。当前发布清单未设置此参数。迁移 002 恢复数据库层的角色枚举并保留现有记录。
+
+可以用 `vite build --config src/astribot/station-operator/vite.config.mjs` 独立构建 Astribot 受限场站页，使用模拟场站数据验证界面。S1U 本机 socket 的 `/station/pose` 在进入原回位处理器前逐次核对当前 Node UID。上线仍需接通场站读取、上下电与驱动及回位和重启的设备执行端，以及生产路由、密钥和 RBAC 配置。设备执行链路通过端到端测试，并用真实账号完成内外网验收后再启用角色。
+
 ## 组件与文件
 
 | 组件 | 位置 |

@@ -33,6 +33,7 @@ type Server struct {
 	cookieSecure  bool
 	upstream      map[Role]string
 	submissionKey ed25519.PrivateKey
+	stationKey    ed25519.PrivateKey
 	mu            sync.Mutex
 	failures      map[string]failureState
 }
@@ -268,7 +269,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	if !validUsername(req.Username) || req.DisplayName == "" || !validRole(req.Role) || !validPassword(req.Password) {
+	if !validUsername(req.Username) || req.DisplayName == "" || !s.assignableRole(req.Role) || !validPassword(req.Password) {
 		writeError(w, 400, "invalid user data")
 		return
 	}
@@ -338,7 +339,7 @@ func (s *Server) handleUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	if req.DisplayName == "" || !validRole(req.Role) {
+	if req.DisplayName == "" || !s.assignableRole(req.Role) {
 		writeError(w, 400, "invalid user data")
 		return
 	}
@@ -454,6 +455,10 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
+	if a.user.Role == roleRobotOperator {
+		s.authorizeStationRequest(w, r, a.user, method, uri)
+		return
+	}
 	if !allowed(a.user.Role, method, uri) {
 		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method})
 		w.WriteHeader(403)
@@ -505,10 +510,16 @@ func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if !validRole(a.user.Role) || !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
-		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"reason": "admin page requires admin role"})
+	if !s.assignableRole(a.user.Role) || !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
+		if s.isStationOperator(a.user.Role) {
+			w.Header().Set("X-IAM-Page-Redirect", "/admin/stations")
+		}
+		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"reason": "page is outside role policy"})
 		w.WriteHeader(http.StatusForbidden)
 		return
+	}
+	if s.isStationOperator(a.user.Role) {
+		w.Header().Set("X-IAM-Route", "station-operator")
 	}
 	w.Header().Set("X-IAM-User", a.user.Username)
 	w.WriteHeader(200)

@@ -1213,3 +1213,57 @@ def test_the_camera_drivers_stop_and_start_are_one_at_a_time(tmp_path, monkeypat
         threading.Thread(target=other, daemon=True).start()
         assert not entered.wait(0.2)  # a start waits for the restart under way
     assert entered.wait(2.0)
+
+
+def test_station_pose_checks_live_node_uid_before_each_action(tmp_path):
+    class PoseFixture:
+        calls = []
+
+        def check(self):
+            self.calls.append("check")
+            return 200, {"before": 1}
+
+        def start(self, before):
+            self.calls.append(("start", before))
+            return 200, {}
+
+    pose = PoseFixture()
+    current = ["original"]
+
+    def read_uid():
+        if current[0] is None:
+            raise OSError("fixture API unavailable")
+        return current[0]
+
+    path = tmp_path / "station-power.sock"
+    server = power.Server(str(path), power.handler(None, pose, read_station_uid=read_uid))
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+
+    class Connection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX)
+            self.sock.connect(str(path))
+
+    def call(body):
+        connection = Connection("localhost")
+        try:
+            connection.request("POST", "/station/pose", body=json.dumps(body))
+            response = connection.getresponse()
+            response.read()
+            return response.status
+        finally:
+            connection.close()
+
+    try:
+        assert call({"action": "check"}) == 400
+        assert call({"action": "check", "node_uid": "original"}) == 200
+        current[0] = "same-name-replacement"
+        assert call({"action": "start", "before": 1, "node_uid": "original"}) == 409
+        current[0] = None
+        assert call({"action": "start", "before": 1, "node_uid": "original"}) == 503
+        assert pose.calls == ["check"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()

@@ -31,6 +31,12 @@ GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astri
   ./astribot/authorization ./astribot/iam
 ```
 
+### Station operator integration tests
+
+The draft station gateway validates a 30-second Ed25519 credential for the exact method and request URI. It reapplies the Casbin policy, verifies the enrollment and the current member Node, and stores an immutable operation receipt in a dedicated ConfigMap namespace. HTTP 202 acknowledges recording the command. Execution status requires a device consumer. A dedicated PKCS#8 Ed25519 key can enable signing with `--station-operator-signing-key`. The release manifests leave this flag unset. Migration 002 restores the role to the database constraint and preserves existing rows.
+
+The Astribot station operator entry can be built independently with `vite build --config src/astribot/station-operator/vite.config.mjs`. Its UI can be exercised with simulated station responses. The S1U socket's `/station/pose` route checks the current local Node UID on each request before entering the existing pose handler. These components still need the scene read adapters, the operation consumer for power, pose and restart, and production routing, key and RBAC configuration. Keep the role disabled until those paths pass end-to-end tests with a device worker and then the canary check through both console origins.
+
 ## Components and files
 
 | Component | Location |

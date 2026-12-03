@@ -1020,7 +1020,15 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
 
-def handler(power, pose):
+def current_station_node_uid():
+    with node("/" + os.environ["NODE_NAME"], timeout=3) as reply:
+        metadata = json.load(reply)["metadata"]
+    if metadata.get("deletionTimestamp"):
+        return None
+    return metadata["uid"]
+
+
+def handler(power, pose, read_station_uid=current_station_node_uid):
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body):
             data = json.dumps(body).encode()
@@ -1043,8 +1051,25 @@ def handler(power, pose):
                                  call_reason=power.repair.now["cause"] if power.repair and power.repair.calling() else ""))
 
         def do_POST(self):
-            if self.path not in ("/power", "/pose"):
+            if self.path not in ("/power", "/pose", "/station/pose"):
                 return self.reply(404, dict(detail="no such path"))
+            if self.path == "/station/pose":
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 4096:
+                        return self.reply(400, dict(detail="invalid request body size"))
+                    body = json.loads(self.rfile.read(size))
+                except (ValueError, OSError):
+                    return self.reply(400, dict(detail="invalid JSON body"))
+                if not isinstance(body, dict) or not isinstance(body.get("node_uid"), str) or not body["node_uid"]:
+                    return self.reply(400, dict(detail="node_uid required"))
+                try:
+                    live_uid = read_station_uid()
+                except (OSError, ValueError, KeyError, TypeError, HTTPException):
+                    return self.reply(503, dict(detail="current node identity unavailable"))
+                if live_uid != body["node_uid"]:
+                    return self.reply(409, dict(detail="node instance changed"))
+                return self.do_pose(body)
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if self.path == "/pose":
                 return self.do_pose(body)
