@@ -14,6 +14,7 @@ import {
   cameraCells, cameraFramePath, cameraStreamPath, formatCameraMilliseconds, publishedCameras, readCameraAge,
   type CameraCell, type CameraFps, type CameraView,
 } from "../lib/cameras";
+import { robotVersions } from "../lib/robotVersions";
 import {
   cameraTransportPlan, phaseAfterWhepFailure, startScheduledStationWhepPreview, stationWhepEnabled, whepRetryBlocked,
   type WhepUiPhase,
@@ -48,8 +49,10 @@ const lastShots = new Map<string, Snapshot>();
 // The newest streamed frame: its capture time, the camera's reported age and the time the response arrived.
 type LiveFrame = { capturedAtMs?: number; ageSeconds?: number; fetchMs?: number; receivedAt: number };
 
-export function CameraWall({ cells, node, namespace, zh, online, expanded = false, fps, measuredFps, onZoom, overlayTop, liveEnabled = true, monitor = false, placeholder }: {
+export function CameraWall({ cells, node, namespace, zh, online, expanded = false, fps, measuredFps, onZoom, overlayTop, liveEnabled = true, monitor = false, placeholder, versions = {} }: {
   cells: CameraCell[];
+  // Each camera's version (firmware or USB device release), shown with its frame age and fetch time.
+  versions?: Partial<Record<CameraView, string>>;
   node: string;
   namespace: string;
   zh: boolean;
@@ -250,6 +253,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       target.textContent = [
         big ? `${big.name} · ${zh ? "帧龄" : "Frame age"} ${formatCameraMilliseconds(age)}` : "",
         `${zh ? "取图" : "Fetch"} ${formatCameraMilliseconds(shot.fetchMs)}`,
+        big && versions[big.view],
         stale && (zh ? "画面已过期" : "Stale frame"),
       ].filter(Boolean).join(" · ");
     };
@@ -446,6 +450,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       `${zh ? "帧龄" : "Frame age"} ${age}`,
       `${zh ? "取图" : "Fetch"} ${formatCameraMilliseconds(shot?.fetchMs)}`,
       stale && (zh ? "画面已过期" : "Stale frame"),
+      versions[cell.view],
     ].filter(Boolean).join(" · ");
   };
   return <div ref={wall} className="station-tile-media" role="group" aria-label={zh ? "相机" : "Cameras"}>
@@ -479,6 +484,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
         onClick={(event) => onZoom(cell.view, event.currentTarget)} aria-haspopup="dialog"
         aria-label={`${cell.name} · ${cell.badge}`} title={[cell.badge, metricsFor(cell), cell.note, cell.advice].filter(Boolean).join(" · ")}>
         <span className={`station-camera-frame is-${cell.tone}`}>{!placeholder && frames[cell.view] ? <img src={frames[cell.view]?.url} alt="" /> : cell.present === false ? <span aria-hidden="true">—</span> : <Camera size={16} aria-hidden="true" />}</span>
+        {cell.present !== false && !placeholder && <small className="station-camera-metrics">{metricsFor(cell)}</small>}
         <span className="station-camera-caption"><strong>{cell.name}</strong><span className={`station-camera-state is-${cell.tone}`}><i />{cell.badge}</span></span>
       </button>)}
     </div>}
@@ -650,6 +656,7 @@ export const StationCard = memo(function StationCard({
   const nameID = `${detailsID}-card-name`;
   const expanderID = `station-expand-${station.metadata.namespace}-${station.metadata.name}`;
   const cameraList = robot ? cameraCells(publishedCameras(siteNode?.cameras ?? cameraReport), zh, siteDataState !== "unavailable") : [];
+  const versions = robotVersions(nodeAnnotations, publishedCameras(siteNode?.cameras ?? cameraReport), zh);
   // The measured rate is painted straight into this node by the stream effect, like the frame-age line.
   const measuredFps = useRef<HTMLSpanElement>(null);
   const online = phase === "Bound" && !held;
@@ -770,6 +777,9 @@ export const StationCard = memo(function StationCard({
         {repairTag && <span className={`station-tile-tag is-${repairTag.tone}`} title={repairTag.title}>{repairTag.text}</span>}
         {siteNode?.identity_verified === "False" && <span className="station-tile-tag is-alert" title={siteNode?.identity_reason}>{zh ? "身份不匹配" : "identity mismatch"}</span>}
         <NetworkBadge state={stationNetworkState(station)} zh={zh} />
+        {(versions.driver || versions.cameraDriver) && <span className="station-tile-tag" title={zh ? "厂商在机器人上的记录：x86 的整机驱动（发布标签和提交）、Orin 的相机驱动（提交）" : "The vendor's records on the robot: the robot's driver on the x86 (release tag and commit), the cameras' driver on the Orin (commit)"}>
+          {[versions.driver && `${zh ? "整机驱动" : "Driver"} ${versions.driver}`, versions.cameraDriver && `${zh ? "相机驱动" : "Camera driver"} ${versions.cameraDriver}`].filter(Boolean).join(" · ")}
+        </span>}
         {vendorPage && <a className="station-tile-tag station-tile-vendor" href={vendorPage} target="_blank" rel="noreferrer">{zh ? "厂商页面" : "Vendor page"}<ExternalLink size={11} aria-hidden="true" /></a>}
       </div>
     </div>
@@ -830,7 +840,7 @@ export const StationCard = memo(function StationCard({
     </div>
   </footer>;
   return <article className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
-    <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} overlayTop={overlayTop} placeholder={placeholder} />
+    <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} versions={versions.cameras} overlayTop={overlayTop} placeholder={placeholder} />
     {dock}
     <dl className="station-tile-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
     {(recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">

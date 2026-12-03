@@ -288,8 +288,9 @@ facts() {
   echo "body motors=$(sed -n 's/^motor_version: *\([^ ]*\).*/\1/p' "$body")"
   # What RLark's installer installed this node from (bootstrap/lib.sh node_install), as it left it on the host.
   echo "record installed from=$(cat /var/lib/rlark/bootstrap/tag 2>/dev/null).$(cat /etc/rlark/node-install 2>/dev/null)"
-  # What the vendor installed on this host (the robot's driver among it), as its own record says.
-  echo "record vendor version=$(grep -v '^ *#' "$S1U_VENDOR_VERSION" | grep . | cut -c1-120 | tr '\n' ';')"
+  # The robot's driver as the vendor's record on this host says: its release tag and commit.
+  echo "record driver version=$(awk '/PROJECT_NAME: "astribot_driver_install"/ {f = 1} f && /PROJECT_LATEST_TAG/ {gsub(/"/, "", $2); t = $2}
+    f && /PROJECT_GIT_HASH/ {gsub(/"/, "", $2); print t " (" $2 ")"; exit}' "$S1U_VENDOR_VERSION")"
   echo "record firmware=$(cat /sys/class/dmi/id/bios_version)"
   echo "record body serial=$(sed -n 's/^serial_number: *//p' "$body")"
   echo "record body parameters=$(sha256sum < "$body" | cut -c1-16)"

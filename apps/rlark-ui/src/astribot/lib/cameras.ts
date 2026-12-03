@@ -39,6 +39,9 @@ export interface CameraUsb {
   speed: number;
   // vendor:product of each hub from the root port down.
   hubs: string[];
+  // Its USB product id and device release (bcdDevice), which moves with its firmware.
+  product?: string;
+  release?: string;
 }
 
 export interface CamerasReport {

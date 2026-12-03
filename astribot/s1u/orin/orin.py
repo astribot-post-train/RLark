@@ -491,12 +491,12 @@ class Orin:
                            "sed -n '135,215p' ~/start_script/orin_sync.sh | grep -v '^ *#' | grep -v '^ *$' | cut -c1-110 | tr '\\n' '|'",
             # How the vendor's time chain runs on an Orin where it does (for one where it does not).
             time_chain_running="pgrep -a ptp4l | cut -d' ' -f2- | head -1; pgrep -a phc2sys | cut -d' ' -f2- | head -1",
-            # What the vendor installed on the Orin (its cameras' driver among it), as its own record says.
-            vendor_version="grep -v '^ *#' ~/astribot_workspace/VERSION.yaml 2>/dev/null | grep . | cut -c1-120 | tr '\\n' ';'",
-            orbbec_firmware="grep -ihoE '(firmware|fw) ?version[^,;]{0,40}' ~/Log/OrbbecSDK.log.txt 2>/dev/null | sort -u | tail -4 "
-                            "| tr '\\n' ';'"))
-        result["vendor_version"] = read.get("vendor_version", "")
-        result["orbbec_firmware"] = read.get("orbbec_firmware", "")
+            # The cameras' driver as the vendor's record on the Orin says (its commit), and the head camera's firmware
+            # as the Orbbec SDK that opens it last logged it.
+            camera_driver="awk '/PROJECT_NAME: \"astribot_camera_abs\"/ {f = 1} f && /PROJECT_GIT_HASH/ {gsub(/\"/, \"\", $2); "
+                          "print $2; exit}' ~/astribot_workspace/VERSION.yaml 2>/dev/null",
+            head_firmware="grep -aoE 'Firmware version: [0-9.]+' ~/Log/OrbbecSDK.log.txt 2>/dev/null | tail -1 | cut -d' ' -f3"))
+        result["versions"] = dict(camera_driver=read.get("camera_driver", ""), head_firmware=read.get("head_firmware", ""))
         result["time_chain_running"] = read.get("time_chain_running", "")
         result["time_chain_down"] = read.get("time_chain", "")
         result["time_chain_log"] = ("%s; NTP step: %s" % (read.get("time_chain_log", ""), read.get("time_chain_ntp", ""))
