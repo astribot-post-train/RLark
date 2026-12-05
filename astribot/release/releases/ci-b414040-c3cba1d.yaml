@@ -1,0 +1,70 @@
+addons:
+  csi-driver-rclone:
+    values:
+      csiProvisionerImage: '{{images.csi-provisioner}}'
+      livenessProbeImage: '{{images.csi-livenessprobe}}'
+      nodeDriverRegistrarImage: '{{images.csi-node-driver-registrar}}'
+      rcloneImage: '{{images.csi-rclone}}'
+    version: v0.2.1
+  fleet-episode-relay:
+    values:
+      image: '{{images.fleet-episode-relay}}'
+    version: v0.1.0
+  nvidia-gpu:
+    values:
+      devicePluginImage: '{{images.nvidia-device-plugin}}'
+      toolkitImage: '{{images.nvidia-container-toolkit}}'
+    version: v0.1.2
+  registry-trust:
+    values:
+      image: '{{images.registry-trust}}'
+      kubectlImage: '{{images.registry-trust-kubectl}}'
+    version: v0.2.3
+  s1u-robot:
+    after:
+    - site-registry
+    values:
+      deviceImage: '{{images.fleet-robot}}'
+      image: '{{images.s1u-robot}}'
+      orinPayloads: quest-bridge={{images.quest-bridge}},lamp-bridge={{images.lamp-bridge}}
+      stationControlURL: http://fleet-dashboard.rlark.internal:33334
+      timeSource: time.rlark.internal
+    version: v1.8.8
+  site-registry:
+    values:
+      prewarm: '{{images.s1u-robot}},{{images.fleet-robot}},{{images.quest-bridge}},{{images.lamp-bridge}}'
+    version: v0.3.0
+images:
+  astribot-iam: localhost:5555/rlark@sha256:faf92ff7be4b78effa8ccd3f1cb787d27face6bec4f9508b17e73f1bbbd1e246
+  cluster-agent: registry.rlark.internal:5443/rlark/agent@sha256:c3c12e39551017f7e90fb29e1f3b16b1b490ecf4fd00e7024e92bdec7d8e66c4
+  cluster-check: registry.rlark.internal:5443/mirror/ubuntu@sha256:45e9ddc6895604674618a409ca9f73d301da8fdb75fe330e8e9a27b3b219e4ad
+  csi-livenessprobe: registry.rlark.internal:5443/csi-rclone/livenessprobe@sha256:7fe80915b3cb9fb1d09dbd300a0682cafa8ab93947cd3ddc3e15a8250621bf24
+  csi-node-driver-registrar: registry.rlark.internal:5443/csi-rclone/csi-node-driver-registrar@sha256:aeecba5b171b50558bab359fdb8e28b9da185f666cef35cd87ac9784e51956c5
+  csi-provisioner: registry.rlark.internal:5443/csi-rclone/csi-provisioner@sha256:da2f5c41881009b963c121d3605c68ad9127490f2c209a849b4eb26074b0038b
+  csi-rclone: registry.rlark.internal:5443/csi-rclone/csi-driver-rclone@sha256:4909777afbfaa6df954861fe757a929a35f1fc73a477b5f771349b9d2d988d70
+  fleet-episode-relay: registry.rlark.internal:5443/fleet/robot@sha256:b04e1e2e1f8fd0cb736ee578e8eb8fe20b2387f339cc6346e9cbb64a15a102a6
+  fleet-robot: registry.rlark.internal:5443/fleet/robot@sha256:4aea17710c79916f7aab5878453e9f02cf08715dec2942e01b6ebd97832f593f
+  installer-live: registry.rlark.internal:5443/rlark/staging-artifact@sha256:0734b02589be7f273d8630e22d18699b5aed5162e7be92ef8e43a16ee44d6792
+  lamp-bridge: registry.rlark.internal:5443/fleet/lamp-bridge@sha256:5e30885477d71ed147c5073b1a63535c98cf04d9f2a32ff4341806fcedb25054
+  node-agent: registry.rlark.internal:5443/rlark/agent@sha256:4c55bde6e8d6b993c5b6df6acba1cb6c20b1524464bee9a9d97f9d321bfe362c
+  nvidia-container-toolkit: registry.rlark.internal:5443/mirror/container-toolkit@sha256:a4d9d439fa05929a2a489f7b6b557a03e035f85e6f31f8ff674fd1cd7579a6fa
+  nvidia-device-plugin: registry.rlark.internal:5443/mirror/k8s-device-plugin@sha256:ad155f1089b64673c75b2f39258f0791cbad6d3011419726ec605196981e1c32
+  quest-bridge: registry.rlark.internal:5443/fleet/quest-bridge@sha256:0dfa033d37f7a308b49b7839c879bccb4ace28c12b9fbb484ba0c86dd58a837e
+  registry-trust: registry.rlark.internal:5443/rlark/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+  registry-trust-kubectl: registry.rlark.internal:5443/rlark/kubectl@sha256:a179e6c6f0b87263426fe2a793412c422999d55ffb06d7bc069635468aba3324
+  rlark-controller-manager: localhost:5555/rlark@sha256:e7586a53c7c2e6b57660f10d46e9d2783e84781e06898558f906332d373adafa
+  rlark-gateway: localhost:5555/rlark@sha256:2a14217fa043cfcadbb235edb4d2dab91d7bb659401e5bdecbbd2fb3899f6d7a
+  rlark-server: localhost:5555/rlark@sha256:cf58b4b51b379a68f1bef7a98beb8a66796bba2c48142b7964cff1780c67f5c6
+  rlark-ui: localhost:5555/rlark-ui@sha256:822ff6a20a35012574a7d00bd8605dfb4852626c67fa9dc167fac7abfc51d862
+  s1u-robot: registry.rlark.internal:5443/rlark/s1u-robot@sha256:32156aea41186aa01add0061f63b26859567705189cbbdc2c9fc8e86458a2717
+  site-registry: registry.rlark.internal:5443/rlark/registry@sha256:e681a91fae320795d41e98897eff8f61c01359cfc1dde1ddd716d7d0be22b18e
+  site-registry-relay: registry.rlark.internal:5443/rlark/agent@sha256:073476a2f62ac55df00d76d8bb8fd4dc10df6ef1229b905f2a65dbacd079b71f
+  station-agent: registry.rlark.internal:5443/rlark/station-agent@sha256:cdc9eb9400b0f0081960fe83c57636092863dd9469d53ef2602efe17b7f6f55f
+  station-api: localhost:5555/rlark@sha256:cccc1a99e4af915fe1f171c482341e708906432be6c3db7f71cc052e84bb6dc6
+  station-controller: localhost:5555/station-controller@sha256:464d41887201604e3a94727bff44b3956d0851399922c40a2978b939d9e5818d
+  station-wireguard: registry.rlark.internal:5443/rlark/station-wireguard@sha256:2c74f87a85c103753c7927ca0d558b17ad7e55bf1c9e0fad9bf7133dfa4c9c98
+  tools: registry.rlark.internal:5443/rlark/agent@sha256:18794643fc1884fc58890eaca06cd65803d88210f6eb47d1afab912d07659b75
+name: ci-b414040-c3cba1d
+source:
+  fleet: c3cba1dca61fe5d5679f495b864fa36ab8d01281
+  rlark: b4140408112c77cb8eeaac41f9048490bd7b6c51

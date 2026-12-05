@@ -117,7 +117,7 @@ Sidecar 在 `--sidecar-metrics-listen`（默认 `:5790`）暴露 Prometheus 指�
 | `rlark_sidecar_proxy_connections_active` | — | 当前打开的入向 Proxy 连接数。 |
 | `rlark_sidecar_hosts_sync_total` | `status=success\|error` | hosts 文件同步尝试次数。 |
 | `rlark_nodeserver_connections_total` / `_active` | — | NodeServer Unix socket 上接受的连接数。 |
-| `rlark_nodeserver_dial_total` | `type=direct\|ssh`、`status=success\|error` | 上游拨号次数，区分同集群直连与跨集群中继。 |
+| `rlark_nodeserver_dial_total` | `type=direct\|ssh`、`status=success\|error` | 上游业务拨号次数，区分同集群直连与跨集群中继。不含网络观测探针的拨号。 |
 | `rlark_nodeserver_ssh_reconnect_total` | `domain` | SSH 传输重连次数。持续增长说明中继在抖动。 |
 
 ### 常见故障
@@ -162,3 +162,7 @@ kubectl exec <pod> -c <app> -- wget -qO- http://127.0.0.1:5790/metrics
 - 检查 DomainPeer 资源是否有意外的跨集群连接
 - Worker 访问的 SSH 密钥应通过平台管理，不直接在节点上操作
 - 控制面证书自动生成，但应监控过期时间
+
+## 网络诊断工作负载
+
+使用独立的 RLark 诊断 Domain。每个源 Agent 只配置获准的目的节点与诊断 Pod。探针解析该 Pod，核对所在节点和路由，再沿用业务拨号及目标侧代理。目标未解析或与配置不符时不生成已结算样本。

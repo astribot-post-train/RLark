@@ -29,6 +29,9 @@ spec:
             - /usr/local/bin/gateway
           args:
             - --addr=:8090
+            {{- if .Values.gateway.networkObservability }}
+            - --network-observability
+            {{- end }}
             {{- if .Values.db }}
             - --db-config=/etc/rlark/db.yaml
             {{- end }}

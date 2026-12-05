@@ -65,7 +65,15 @@ postgresql:
   replicas: 1
   storage: {}
 
-server: {}
-gateway: {}
+server:
+  # Network telemetry intake is a preview and remains disabled by default.
+  networkObservability: false
+gateway:
+  # Administrator network query routes are a preview and remain disabled by default.
+  networkObservability: false
+
+# Preview configuration example
+# Set server.networkObservability and gateway.networkObservability to true
+# together only when enabling network telemetry for an acceptance environment.
 controllerManager: {}
 ui: {}

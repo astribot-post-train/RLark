@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"reflect"
 
@@ -14,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 	"github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/controller"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	sharedreconcile "github.com/rlinf/rlark/apps/rlark/pkg/reconcile"
@@ -148,7 +150,7 @@ func (r *Reconciler) dispatchTasksWithTemplates(
 	logger logr.Logger,
 	legacyNames []string,
 ) (bool, error) {
-	namespaces, err := r.resolveTaskNamespaces(ctx, job.Spec.Tasks)
+	namespaces, err := r.resolveTaskNamespaces(ctx, job)
 	if err != nil {
 		// Draining cordons the target Cluster or Node, so placement resolution
 		// can fail. Honour drain-owned Task stops before surfacing that error;
@@ -170,11 +172,15 @@ func (r *Reconciler) dispatchTasksWithTemplates(
 	}
 	statusMap := buildTaskStatusMap(job)
 	changed := false
+	var storage storageWait
 
 	for i, t := range job.Spec.Tasks {
 		ts := statusMap[t.Name]
 
 		task, err := r.reconcileTaskInNamespace(ctx, job, t, namespaces[i], logger)
+		if storage.waits(err, t.Name, logger) {
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
@@ -183,7 +189,7 @@ func (r *Reconciler) dispatchTasksWithTemplates(
 		}
 	}
 
-	return changed, nil
+	return storage.result(job, changed)
 }
 
 func (r *Reconciler) reconcileTask(
@@ -206,9 +212,13 @@ func (r *Reconciler) reconcileTaskInNamespace(
 	taskNamespace string,
 	logger logr.Logger,
 ) (*rlarkv1alpha1.Task, error) {
+	t, err := r.resolveTemplate(ctx, job, t, taskNamespace)
+	if err != nil {
+		return nil, err
+	}
 	taskName := utils.ChildName(job.Name, t.Name)
 	var task rlarkv1alpha1.Task
-	err := r.Get(ctx, types.NamespacedName{Name: taskName, Namespace: taskNamespace}, &task)
+	err = r.Get(ctx, types.NamespacedName{Name: taskName, Namespace: taskNamespace}, &task)
 	if err == nil {
 		if err := r.ensureTaskOwnership(ctx, job, t.Name, &task); err != nil {
 			return nil, err
@@ -317,17 +327,17 @@ func (r *Reconciler) ensureTaskOwnership(ctx context.Context, job *rlarkv1alpha1
 }
 
 func (r *Reconciler) pruneTasks(ctx context.Context, job *rlarkv1alpha1.Job) (bool, error) {
-	namespaces, err := r.resolveTaskNamespaces(ctx, job.Spec.Tasks)
+	namespaces, err := r.resolveTaskNamespaces(ctx, job)
 	if err != nil {
 		return false, err
 	}
 	return r.pruneTasksInNamespaces(ctx, job, namespaces, legacyTaskNames(job))
 }
 
-func (r *Reconciler) resolveTaskNamespaces(ctx context.Context, templates []rlarkv1alpha1.JobTaskTemplate) ([]string, error) {
-	namespaces := make([]string, len(templates))
-	for i := range templates {
-		namespace, err := r.resolveTaskNamespace(ctx, &templates[i])
+func (r *Reconciler) resolveTaskNamespaces(ctx context.Context, job *rlarkv1alpha1.Job) ([]string, error) {
+	namespaces := make([]string, len(job.Spec.Tasks))
+	for i := range job.Spec.Tasks {
+		namespace, err := r.placeTask(ctx, job, &job.Spec.Tasks[i])
 		if err != nil {
 			return nil, err
 		}
@@ -348,7 +358,7 @@ func (r *Reconciler) honourDrainStops(ctx context.Context, job *rlarkv1alpha1.Jo
 	}
 	honouring := false
 	for _, task := range tasksByTemplate {
-		if !taskStoppedByDrain(task) {
+		if !taskStoppedByDrain(task) || taskapi.RunOnceFinished(task) {
 			continue
 		}
 		honouring = true
@@ -501,6 +511,9 @@ func (r *Reconciler) reconcileWithStateMachine(
 		changed = true
 	}
 	dispatchChanged, err := r.dispatchTasks(ctx, job, logger)
+	if stderrors.Is(err, controller.ErrRequeueWaiting) {
+		return changed || dispatchChanged, err
+	}
 	if err != nil {
 		return false, err
 	}
@@ -799,7 +812,7 @@ func (r *Reconciler) evaluateJobEvent(job *rlarkv1alpha1.Job) string {
 		return EventJobStopped
 	}
 
-	if allTasksInPhase(phases, string(rlarkv1alpha1.TaskPhaseRunning)) {
+	if allTasksInPhase(unfinished(phases), string(rlarkv1alpha1.TaskPhaseRunning)) {
 		return EventTasksRunning
 	}
 

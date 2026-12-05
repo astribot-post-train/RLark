@@ -1,0 +1,29 @@
+/* The robot buttons (RobotControls.tsx): power, home and its stop. */
+.robot-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+#root .robot-stop-button.robot-stop-button.is-moving:not(:disabled) {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+
+.robot-pose-status {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.robot-pose-status.is-moving {
+  color: var(--orange);
+}
+
+.robot-controls-error,
+.robot-pose-status:is(.is-alert, .is-emergency) {
+  color: var(--red);
+}

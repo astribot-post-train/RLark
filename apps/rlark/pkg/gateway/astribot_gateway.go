@@ -1,0 +1,246 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/spf13/pflag"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+	"k8s.io/utils/lru"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+)
+
+// astribotState is what our part of the Gateway holds; Gateway embeds it.
+type astribotState struct {
+	stationClient    dynamic.Interface
+	networkSummary   nodeNetworkSummaryClient
+	stationBootstrap workflow.Bootstrap
+
+	// registryHTTPClient overrides the registry browsing client (tests).
+	registryHTTPClient *http.Client
+
+	// registryImages caches image metadata (registryImageInfo) by registry, repository and manifest digest: a
+	// digest is a content address, so an entry never goes stale; tags are resolved every time.
+	registryImages *lru.Cache
+
+	provisioningWorkflow *workflow.Service
+	cameraStreams        cameraStreamLimiter
+	cameraMedia          *cameraWHEP
+}
+
+// AstribotConfig is our part of the Gateway's configuration; Config embeds it. Every field is required.
+type AstribotConfig struct {
+	// RegistryBrowseAllowedHosts limits the registry origins the Gateway may query.
+	RegistryBrowseAllowedHosts   []string
+	StationAPIAddress            string
+	StationAPICAFile             string
+	StationGatewayCredentialFile string
+	// StationAPIBootstrapURL is the HTTPS origin of Station API as a machine
+	// that joins reaches it (the api-url station-agent has), for join codes.
+	// StationAPIAddress is where the Gateway itself reaches Station API, which
+	// may be another address.
+	StationAPIBootstrapURL string
+	// InstallerStorage is "<storage>:<prefix>", where machines on the Internet load the installer from.
+	InstallerStorage string
+}
+
+func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
+	fs.StringSliceVar(&c.RegistryBrowseAllowedHosts, "registry-browse-allowed-hosts", nil, "Exact host[:port] values or IP CIDRs permitted for read-only HTTPS registry browsing")
+	fs.StringVar(&c.StationAPIAddress, "station-api-address", "", "Station API HTTPS origin, as the Gateway reaches it")
+	fs.StringVar(&c.StationAPICAFile, "station-api-ca-file", "", "Station API CA bundle")
+	fs.StringVar(&c.StationGatewayCredentialFile, "station-gateway-credential-file", "", "Dedicated Station API network summary credential file")
+	fs.StringVar(&c.StationAPIBootstrapURL, "station-api-bootstrap-url", "", "Station API HTTPS origin as machines that join reach it")
+	fs.StringVar(&c.InstallerStorage, "installer-storage", "", "<storage>:<prefix> of an S3 storage reached from the Internet that holds the installer as <prefix>/<sha256>.tar, for join codes of machines there")
+}
+
+// setupAstribot is NewGateway's part for our state.
+func (g *Gateway) setupAstribot() {
+	g.registryImages = lru.New(registryImageCacheEntries)
+	g.cameraStreams = cameraStreamLimiter{perUser: make(map[string]int)}
+}
+
+// initAstribot is init's part for our clients, right after the Kubernetes clients.
+func (g *Gateway) initAstribot(ctx context.Context, restConfig *rest.Config) error {
+	var err error
+	g.cameraMedia, err = newCameraWHEP()
+	if err != nil {
+		log.FromContext(ctx).Error(err, "Camera WHEP disabled because its configuration is invalid")
+	}
+	g.stationClient, err = dynamic.NewForConfig(restConfig)
+	if err != nil {
+		return fmt.Errorf("create dynamic Kubernetes client: %w", err)
+	}
+	if len(g.config.RegistryBrowseAllowedHosts) == 0 {
+		return errors.New("--registry-browse-allowed-hosts is required")
+	}
+	g.networkSummary, err = stationidentity.NewNetworkClient(g.config.StationAPIAddress, g.config.StationAPICAFile, g.config.StationGatewayCredentialFile)
+	if err != nil {
+		return fmt.Errorf("configure Station network summaries: %w", err)
+	}
+	g.stationBootstrap, err = stationidentity.NewBootstrapClient(g.config.StationAPIBootstrapURL, g.config.StationAPIAddress, g.config.StationAPICAFile)
+	if err != nil {
+		return fmt.Errorf("configure join codes: %w", err)
+	}
+	g.setupProvisioningWorkflow()
+	return nil
+}
+
+func (g *Gateway) setupProvisioningWorkflow() {
+	g.provisioningWorkflow = workflow.New(workflow.Config{
+		ManagementNamespace: g.managementNamespace(),
+		ServerAddress:       g.config.ServerAddress,
+		StationCAFile:       g.config.StationAPICAFile,
+	}, g.kubeClient, g.rawClient, g.stationClient, g.stationBootstrap, workflow.Hooks{
+		GetKCPAdminCerts:              g.getKCPAdminCerts,
+		SignCertViaServer:             g.signCertViaServer,
+		StoreProvisionAgentCertSecret: g.storeProvisionAgentCertSecret,
+		ImagePullSecretsOf:            g.imagePullSecretsOf,
+		ProxyKubeRequest:              g.proxyKubeRequest,
+		PublishAddonPackage:           g.publishAddonPackage,
+		FetchPodLogs:                  g.fetchPodLogs,
+		DistributeJobSecret:           g.distributeJobSecret,
+		Installer:                     g.publicInstaller,
+	}, workflow.HTTP{
+		RespondError:              respondError,
+		RespondKubeError:          respondKubeError,
+		DecodeOneJSON:             decodeOneJSON,
+		Actor:                     func(c *gin.Context) string { return c.GetString(authSubjectKey) },
+		StationNamespace:          g.stationNamespace,
+		CodeInvalidRequestBody:    CodeInvalidRequestBody,
+		CodeInvalidRequest:        CodeInvalidRequest,
+		CodeResourceConflict:      CodeResourceConflict,
+		CodeResourceAlreadyExists: CodeResourceAlreadyExists,
+		CodeNotConfigured:         CodeNotConfigured,
+	})
+}
+
+// startAstribot is Run's part once init is done, before the HTTP server starts.
+func (g *Gateway) startAstribot(ctx context.Context) error {
+	storageconfig.RerenderClasses(ctx, g.rawClient, g.managementNamespace())
+	if err := g.provisioningWorkflow.InterruptProvisions(ctx); err != nil {
+		return err
+	}
+	if err := g.provisioningWorkflow.InterruptNodeJoins(ctx); err != nil {
+		return err
+	}
+	go g.robotControlRoutes().SweepClaims(ctx)
+	if g.cameraMedia != nil {
+		go g.cameraMedia.reconcileStartup(ctx)
+	}
+	return nil
+}
+
+// registerAstribotRoutes registers our routes under api (/api/v1, behind requireJWT), in groups with the
+// middleware RegisterRoutes gives the official groups of the same paths.
+func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
+	adminAPI := api.Group("", requireAdmin())
+	rlinfv1alpha1 := api.Group("/rlinf.io/v1alpha1")
+	adminRlinfv1alpha1 := rlinfv1alpha1.Group("", requireAdmin())
+	jobSecrets := adminAPI.Group("/secrets")
+	{
+		jobSecrets.GET("", g.listJobSecrets)
+		jobSecrets.POST("", g.createJobSecret)
+		jobSecrets.PUT("/:name", g.updateJobSecret)
+		jobSecrets.DELETE("/:name", g.deleteJobSecret)
+	}
+	serviceAccounts := adminAPI.Group("/service-accounts")
+	{
+		serviceAccounts.GET("", g.listServiceAccounts)
+		serviceAccounts.POST("", g.createServiceAccount)
+		serviceAccounts.POST("/:name/token", g.rotateServiceAccountToken)
+		serviceAccounts.DELETE("/:name", g.deleteServiceAccount)
+	}
+	station := adminAPI.Group("/station/stations")
+	{
+		station.GET("", g.handleListStations)
+		station.GET("/:name", g.handleGetStation)
+		g.registerStationObservation(station)
+		station.GET("/:name/body-state", g.handleStationBodyState)
+		station.DELETE("/:name", g.handleDeleteStation)
+		station.DELETE("/:name/conflict", g.handleForgetConflictingStation)
+	}
+	adminAPI.GET("/station/summary", g.handleStationSummary)
+	adminAPI.GET("/station/node-events", g.handleNodeEvents)
+	stationNodeOperations := adminAPI.Group("/station/node-operations")
+	{
+		stationNodeOperations.POST("", g.handleCreateNodeOperation)
+		stationNodeOperations.GET("", g.handleListNodeOperations)
+		stationNodeOperations.GET("/:name", g.handleGetNodeOperation)
+	}
+	adminAPI.GET("/station/site-network", g.handleGetSiteNetwork)
+	adminAPI.GET("/station/site-network/spec", g.handleGetSiteNetworkSpec)
+	adminAPI.PUT("/station/site-network/spec", g.handleUpdateSiteNetworkSpec)
+	adminAPI.PUT("/station/site-network/sites/:site/discovery", g.handleUpdateSiteDiscovery)
+	adminAPI.GET("/station/site-network/sites/:site/scan", g.handleDiscoveryScan)
+	adminAPI.POST("/station/site-network/sites/:site/scan", g.handleDiscoveryScan)
+	g.registerRobotModelRoutes(adminAPI)
+	nodeAdmissions := adminAPI.Group("/station/node-admissions")
+	{
+		nodeAdmissions.GET("", g.handleListNodeAdmissions)
+		nodeAdmissions.POST("", g.handleIssueNodeAdmission)
+		nodeAdmissions.POST("/:name/reissue", g.handleReissueNodeAdmission)
+		nodeAdmissions.POST("/:name/revoke", g.handleRevokeNodeAdmission)
+	}
+	nodeJoins := adminAPI.Group("/station/node-joins")
+	{
+		nodeJoins.GET("", g.provisioningWorkflow.HandleListNodeJoins)
+		nodeJoins.POST("", g.provisioningWorkflow.HandleCreateNodeJoin)
+		nodeJoins.GET("/:name", g.provisioningWorkflow.HandleGetNodeJoin)
+		nodeJoins.POST("/:name/retry", g.provisioningWorkflow.HandleRetryNodeJoin)
+		nodeJoins.POST("/:name/clear", g.provisioningWorkflow.HandleClearNodeJoin)
+	}
+	clusterProvisions := adminAPI.Group("/cluster-provisions")
+	{
+		clusterProvisions.GET("", g.provisioningWorkflow.HandleListClusterProvisions)
+		clusterProvisions.POST("", g.provisioningWorkflow.HandleCreateClusterProvision)
+		clusterProvisions.GET("/:name", g.provisioningWorkflow.HandleGetClusterProvision)
+		clusterProvisions.POST("/:name/retry", g.provisioningWorkflow.HandleRetryClusterProvision)
+		clusterProvisions.POST("/:name/code", g.provisioningWorkflow.HandleClusterProvisionCode)
+		clusterProvisions.POST("/:name/clear", g.provisioningWorkflow.HandleClearClusterProvision)
+		clusterProvisions.POST("/:name/migrate-ownership", g.provisioningWorkflow.HandleMigrateClusterProvision)
+		clusterProvisions.GET("/:name/migration-candidates", g.provisioningWorkflow.HandleClusterProvisionMigrationCandidates)
+		clusterProvisions.POST("/:name/migration-candidates/host", g.provisioningWorkflow.HandleClusterProvisionMigrationHost)
+	}
+	adminAPI.GET("/station/machines", g.handleListMachines)
+	adminAPI.POST("/station/machines/:name/rejoin", g.handleRejoinMachine)
+	adminAPI.POST("/station/machines/admit", g.handleAdmitMachines)
+	adminAPI.GET("/station/node-classes/:name/access", g.handleGetNodeClassAccess)
+	adminAPI.PUT("/station/node-classes/:name/access", g.handleSetNodeClassAccess)
+	adminAPI.PUT("/station/node-classes/:name/naming", g.handleSetNodeClassNaming)
+	api.GET("/node-networks/:name", g.handleNodeNetwork)
+	api.POST("/vendor-pages/:address/offer", requireOperator(), g.handleVendorCameraOffer)
+	api.GET("/site-nodes", g.handleListSiteNodes)
+	api.GET("/site-nodes/:name", g.handleGetSiteNode)
+
+	adminClusters := adminAPI.Group("/clusters")
+	{
+		adminClusters.PUT("/:cluster_id/node-agents", g.setClusterNodeAgents)
+		adminClusters.PUT("/:cluster_id/display-name", g.setClusterDisplayName)
+		adminClusters.PUT("/:cluster_id/cluster-type", g.setClusterType)
+		adminClusters.PUT("/:cluster_id/location", g.setClusterLocation)
+	}
+
+	g.registerRobotRoutes(rlinfv1alpha1.Group("/nodes"))
+	g.robotControlRoutes().RegisterRobots(rlinfv1alpha1.Group("/robots"), requireOperator())
+	adminNodes := adminRlinfv1alpha1.Group("/nodes")
+	{
+		adminNodes.PUT("/:name/display-name", g.handleSetNodeDisplayName)
+	}
+
+	imageRegistries := adminAPI.Group("/image-registries")
+	{
+		imageRegistries.GET("/:id/repositories", g.handleRegistryRepositories)
+		imageRegistries.GET("/:id/tags", g.handleRegistryTags)
+		imageRegistries.GET("/:id/tag-details", g.handleRegistryTagDetails)
+		imageRegistries.GET("/:id/manifest", g.handleRegistryManifest)
+	}
+	api.GET("/image-registries/:id/password", g.auditRegistryPasswordAccess(), requireAdmin(), g.handleGetImageRegistryPassword)
+}

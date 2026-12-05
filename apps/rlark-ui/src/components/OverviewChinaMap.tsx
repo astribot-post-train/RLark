@@ -160,8 +160,10 @@ function parseNodeLocations(nodes: CRDNode[]): {
   const totalByCat = { cloud: 0, edge: 0, robot: 0 };
 
   for (const node of nodes) {
+    // The map counts where nodes are by kind; a dev machine is a tag beside one.
     const categories = getNodeCategories(node).filter(
-      (category) => category !== "unknown",
+      (category): category is "cloud" | "edge" | "robot" =>
+        category !== "unknown" && category !== "dev",
     );
     categories.forEach((category) => totalByCat[category]++);
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Bell,
   ChevronLeft,
@@ -21,12 +21,23 @@ import {
 import type { Copy, Lang, Theme } from "../i18n";
 import type { JobDisplayPhase } from "../utils/jobPhase";
 import type { ResourceRow } from "../types";
+import { consoleBrand } from "../astribot/consoleBrand";
 
-export function PlatformFooter() {
+export function PlatformFooter({ lang }: { lang: Lang }) {
+  const locale = lang === "zh" ? "zh" : "en";
+  const edition = consoleBrand();
   return (
-    <footer className="platform-footer">
+    <footer className={edition ? `platform-footer ${edition.footerClass}` : "platform-footer"}>
       <div className="platform-footer-links">
-        <strong>RLark Open Source</strong>
+        <strong className={edition ? "platform-footer-brand" : undefined}>
+          {edition && (
+            <>
+              <img src={`/rlark-logo-${locale}-light.png`} alt="" className="platform-footer-logo brand-logo-light" />
+              <img src={`/rlark-logo-${locale}-dark.svg`} alt="" className="platform-footer-logo brand-logo-dark" />
+            </>
+          )}
+          RLark Open Source
+        </strong>
         <span aria-hidden="true">·</span>
         <a
           href="https://github.com/RLinf/RLark"
@@ -164,16 +175,18 @@ export function useColumnFilter() {
 
 export function Logo({ lang }: { lang: Lang }) {
   const locale = lang === "zh" ? "zh" : "en";
+  const edition = consoleBrand();
+  const brand = edition?.name ?? "RLark";
   return (
-    <div className="brand">
+    <div className={edition ? `brand ${edition.sidebarClass}` : "brand"}>
       <img
-        src={`/rlark-logo-${locale}-light.png`}
-        alt="RLark"
+        src={edition?.lightLogo ?? `/rlark-logo-${locale}-light.png`}
+        alt={brand}
         className="brand-logo brand-logo-light"
       />
       <img
-        src={`/rlark-logo-${locale}-dark.svg`}
-        alt="RLark"
+        src={edition?.darkLogo ?? `/rlark-logo-${locale}-dark.svg`}
+        alt={brand}
         className="brand-logo brand-logo-dark"
       />
     </div>
@@ -547,6 +560,7 @@ export function PageToolbar({
   filterValue,
   onFilterChange,
   filterOptions,
+  children,
 }: {
   placeholder: string;
   value: string;
@@ -558,6 +572,7 @@ export function PageToolbar({
   filterValue?: string;
   onFilterChange?: (value: string) => void;
   filterOptions?: Array<{ value: string; label: string }>;
+  children?: ReactNode;
 }) {
   const [localRefreshing, setLocalRefreshing] = useState(false);
   const isRefreshing = refreshing || localRefreshing;
@@ -581,6 +596,7 @@ export function PageToolbar({
           onChange={(e) => onChange(e.target.value)}
         />
       </div>
+      {children}
       {filterOptions && filterOptions.length > 0 && (
         <label className="toolbar-filter">
           <ListFilter size={16} />

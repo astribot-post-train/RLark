@@ -51,6 +51,8 @@ Cluster Controller 还会通过集群心跳 Lease 单独记录 Cluster Agent 的
 
 使用节点页面的**刷新**按钮可原位更新当前筛选条件下的全部节点。请求处理中会保留当前行并显示半透明局部遮罩和居中的旋转加载指示，页面其余部分的位置不会变化。
 
+在 **节点管理** 和 **集群管理 → 集群详情 → 节点资源** 中，机器人节点的 **局域网** 一行显示站点最近一次扫描到、并已关联到该集群节点的地址。集群总览的 **控制面** 一列显示控制面节点地址。已关联节点的机器记录仍处于接纳阶段时，通过身份校验后也可显示该地址。跨网段扫描即使未取得 MAC 地址，也可以显示扫描到的 IP。没有可用的扫描记录，或同一最新时刻的记录给出不同地址时，页面省略这一行。站点取得更新且已关联的记录后，页面才会更新这个地址。
+
 ![节点详情](../../images/ui/first-login-node-detail.png)
 
 !!! note "节点分类"
@@ -84,6 +86,8 @@ Node Controller 写入 Kubernetes 风格的 `status.conditions`：`AgentConnecte
 自动化逻辑必须使用 Condition 的 type、status 和 reason，不能解析 `message`。主要 Reason 包括 `LeaseValid`、`LeaseExpired`、`HeartbeatNeverReceived`、`KubernetesNodeReady`、`KubernetesNodeNotReady`、`KubernetesNodeReadyUnobserved`、`RuntimeUnavailable`、`NetworkUnavailable`、`StorageUnavailable`、`DeviceUnavailable`、`ResourcePressureDetected`、`DrainRequested`、`DrainBlocked`、`Schedulable`、`Unschedulable`、`NotSchedulable`、`KubernetesCordoned`、`KubernetesNotCordoned` 和 `KubernetesCordonUnobserved`。控制台据此区分 Agent 已失联、节点未就绪、运行时或依赖不可用、资源压力和排空状态，而不是根据 `Offline` Phase 推测故障类型。
 
 控制台会本地化条件类型、状态、原因，以及控制器为每种条件固定写入的说明文本。`lastTransitionTime` 以相对时间展示，悬停可查看绝对时间；机器可读的条件类型保留在悬停提示中。
+
+管理员可以在管理后台删除节点。删除是服务端负责、阶段可观测的节点操作：关闭确认抽屉后仍会继续，可从节点行或右下角任务卡重新打开进度。见[删除节点](../admin-guide/nodes.md#删除节点)。
 
 ## 完成结果
 

@@ -1,0 +1,245 @@
+"""The repair pipeline (astribot/s1u/device/repair.py): driver, power, reboot, call, one after another while the
+fault stays, each recorded; nothing while the robot is in use; kept through a restart of the service."""
+import json
+import sys
+import time
+
+import pytest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
+import power  # noqa: E402
+import repair  # noqa: E402
+
+STUCK = {"rlark.io/camera-state": "stuck", "rlark.io/self-check-state": "failed"}
+GOOD = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "ok"}
+CAMERAS = {"rlark.io/cameras": json.dumps({"cameras": {"head": {"state": "absent", "last_result": "no USB device",
+                                                                 "diagnosis": "not on the USB"}}})}
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1795000000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture(autouse=True)
+def no_power_off_wait(monkeypatch):
+    monkeypatch.setattr(power, "POWER_OFF_SECONDS", 0.0)
+
+
+def robot(tmp_path, refused=""):
+    """A robot ready, its vendor's services answering by changing its codes at once."""
+    calls = []
+    service = power.Power(None)
+
+    def call(name, value):
+        calls.append((name.rsplit("/", 1)[1], value))
+        codes = {"power_command": "12000000" if value else "", "driver_command": "12000000,13000000" if value else "12000000"}
+        if name.endswith(("power_command", "driver_command")):
+            service.receive(codes[name.rsplit("/", 1)[1]])
+        return True, "ok"
+
+    service.call = call
+    service.receive("12000000,13000000")
+    clock, events = Clock(), []
+    pipeline = repair.Repair(service, lambda: calls.append(("cameras", True)), lambda *event: events.append(event),
+                             lambda: refused, tmp_path / "repair.json", tmp_path / "repairs.jsonl", wall=clock,
+                             sleep=lambda seconds: None)
+    service.repair = pipeline
+    return service, pipeline, clock, calls, events
+
+
+def finish(pipeline):
+    """The step's thread done."""
+    for _ in range(500):
+        if pipeline.now["phase"] != "acting":
+            return
+        time.sleep(0.01)
+    raise AssertionError("the step did not end")
+
+
+def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    pipeline.tick(STUCK, CAMERAS)
+    finish(pipeline)
+    assert calls == [("driver_command", False), ("driver_command", True), ("cameras", True)]
+    step = pipeline.now["steps"][0]
+    assert pipeline.now["phase"] == "verifying" and step["step"] == "driver" and step["result"] == "done"
+    assert "not on the USB" in step["evidence"] and events[0][0] == "RepairStarted"
+    clock.now += repair.MIN_VERIFY_SECONDS - 1
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.now["phase"] == "verifying"  # the cameras have not had their time
+    clock.now += repair.VERIFY_SECONDS
+    del calls[:]
+    pipeline.tick(STUCK, CAMERAS)
+    finish(pipeline)
+    assert calls == [("driver_command", False), ("power_command", False), ("power_command", True),
+                     ("driver_command", True), ("cameras", True)]
+    assert [step["step"] for step in pipeline.now["steps"]] == ["driver", "power"]
+    assert pipeline.now["steps"][0]["verdict"].startswith("fault remains")
+    clock.now += repair.VERIFY_SECONDS
+    del calls[:]
+    pipeline.tick(STUCK, CAMERAS)
+    finish(pipeline)
+    assert calls[-1] == ("reboot_command", True) and pipeline.now["steps"][-1]["result"] == "reboot asked"
+    clock.now += repair.REBOOT_VERIFY_SECONDS
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.now["phase"] == "called" and pipeline.calling() and events[-1][0] == "RepairCalled"
+    assert not (tmp_path / "repairs.jsonl").exists()  # not ended yet
+    # Someone at the robot mended it: the call ends, the pipeline logged once.
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "repaired" and not pipeline.calling()
+    logged = [json.loads(line) for line in (tmp_path / "repairs.jsonl").read_text().splitlines()]
+    assert len(logged) == 1 and [step["step"] for step in logged[0]["steps"]] == ["driver", "power", "reboot", "call"]
+    assert [brief["phase"] for brief in pipeline.now["history"]] == ["repaired"]
+
+
+def test_repaired_by_a_step_and_a_fault_soon_after_goes_on_from_the_next(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    pipeline.tick(STUCK, CAMERAS)
+    finish(pipeline)
+    clock.now += repair.MIN_VERIFY_SECONDS
+    checked = {"rlark.io/self-check": json.dumps({"checked_at": clock.now, "failed": []})}
+    pipeline.tick(GOOD, checked)
+    assert pipeline.now["phase"] == "repaired" and events[-1][0] == "Repaired"
+    clock.now += 60
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.now["steps"][0]["step"] == "power"
+    finish(pipeline)
+
+
+def test_a_self_check_that_has_not_run_again_is_waited_for(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    failed = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "failed"}
+    pipeline.tick(failed, {})
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(failed, {})
+    finish(pipeline)
+    clock.now += repair.MIN_VERIFY_SECONDS + 1
+    pipeline.tick(failed, {"rlark.io/self-check": json.dumps({"checked_at": clock.now - 100})})
+    assert pipeline.now["phase"] == "verifying"
+    pipeline.tick(GOOD, {"rlark.io/self-check": json.dumps({"checked_at": clock.now})})
+    assert pipeline.now["phase"] == "repaired"
+
+
+def test_a_self_check_failed_while_the_robot_was_refused_runs_again_before_a_step(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    refused = ["emergency stop"]
+    pipeline.refusal = lambda: refused[0]
+    failed = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "failed"}
+    stale = {"rlark.io/self-check": json.dumps({"checked_at": clock.now - 30})}
+    pipeline.tick(failed, stale)
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(failed, stale)
+    assert pipeline.now["waiting"] == "emergency stop"
+    refused[0] = ""
+    clock.now += 1
+    pipeline.tick(failed, stale)
+    assert pipeline.now["waiting"].startswith("the self-check runs again") and not calls
+    pipeline.tick(failed, {"rlark.io/self-check": json.dumps({"checked_at": clock.now})})
+    finish(pipeline)
+    assert pipeline.now["steps"][0]["step"] == "driver"
+
+
+def test_transient_hardware_fault_does_not_start_repair(tmp_path, monkeypatch):
+    monkeypatch.setattr(power, "FAULT_SECONDS", 0.0)  # the repair's own persistence, on its clock
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.receive("12000000,13000000,12210000")
+    pipeline.tick(GOOD, {})
+    clock.now += repair.FAULT_PERSIST_SECONDS - 1
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "idle" and not calls
+    service.receive("12000000,13000000")
+    pipeline.tick(GOOD, {})
+    service.receive("12000000,13000000,12210000")
+    pipeline.tick(GOOD, {})
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(GOOD, {})
+    finish(pipeline)
+    assert pipeline.now["phase"] == "verifying" and pipeline.now["steps"][0]["step"] == "driver"
+
+
+def test_the_drivers_warning_is_no_fault(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.receive("12000000,13000000,12260000")
+    assert service.state()["errors"] == [] and service.state()["warnings"] == ["12260000"] and service.state()["ready"]
+    pipeline.tick(GOOD, {})
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "idle" and service.summary() == "ready" and not calls
+
+
+def test_nothing_while_in_use_and_a_robot_not_wanted_ready_calls_at_once(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path, refused="in use (fleet-station: Run r1)")
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.now["phase"] == "waiting" and pipeline.now["waiting"].startswith("in use") and not calls
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "repaired"
+    service.desired = "off"
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.now["phase"] == "called" and not calls
+    assert [(step["step"], step["result"]) for step in pipeline.now["steps"]] == [
+        ("driver", "skipped: wanted off"), ("call", "called")]
+
+
+def test_a_camera_still_on_its_own_ladder_is_no_fault_and_a_press_waits_for_a_step(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    assert pipeline.fault({"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}) == ""
+    service.repairing = "driver"
+    status, body = service.act("driver_on")
+    assert status == 409 and body["reason"] == "repairing: driver"
+    service.converge("ready", "", 0.0, dict(kind=""))
+    assert service.waiting == "repair: driver"
+
+
+def test_a_step_under_way_when_the_service_restarted_is_judged(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    pipeline.now.update(phase="acting", steps=[dict(step="reboot", at=clock.now, ended_at=None, result="", evidence="")])
+    pipeline.save()
+    again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json", wall=clock)
+    assert again.now["phase"] == "verifying" and again.now["steps"][0]["ended_at"] == clock.now
+
+
+def test_cameras_still_recovering_when_the_time_is_up_are_no_repair(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    pipeline.tick(STUCK, CAMERAS)
+    finish(pipeline)
+    clock.now += repair.VERIFY_SECONDS
+    recovering = {"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}
+    pipeline.tick(recovering, {})
+    finish(pipeline)
+    assert [step["step"] for step in pipeline.now["steps"]] == ["driver", "power"]
+    assert pipeline.now["steps"][0]["verdict"] == "fault remains: cameras still without frames"
+    assert pipeline.last is None  # nothing repaired it: a later fault starts from the first step
+
+
+def test_a_call_ended_at_rlark_is_quiet_and_the_fault_stays_marked(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.desired = "off"
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.calling()
+    pipeline.acknowledge()
+    assert pipeline.now["phase"] == "acknowledged" and not pipeline.calling() and events[-1][0] == "RepairCallAcknowledged"
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.now["phase"] == "acknowledged"  # no new pipeline while the same fault stays
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "repaired"
+    pipeline.tick(STUCK, CAMERAS)
+    assert pipeline.calling()  # a fault after it calls again
+
+
+def test_a_camera_off_the_orins_usb_is_no_matter_of_the_driver_or_the_motors():
+    gone = {"rlark.io/cameras": json.dumps({"cameras": {
+        "head": {"state": "absent", "step": 3, "last_result": "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），hub 端口断电重上也没回来"},
+        "torso": {"state": "ok", "step": 0, "last_result": None}}})}
+    assert repair.beyond_driver(gone) and not repair.beyond_driver(CAMERAS)
+    stalled = json.loads(gone["rlark.io/cameras"])
+    stalled["cameras"]["torso"] = {"state": "stale", "step": 3, "last_result": "相机需要断电或 USB 复位"}
+    assert not repair.beyond_driver({"rlark.io/cameras": json.dumps(stalled)})
+    service, pipeline, clock, calls, events = robot(tmp_path := __import__("pathlib").Path(__import__("tempfile").mkdtemp()))
+    pipeline.tick(STUCK, gone)
+    finish(pipeline)
+    assert [step["step"] for step in pipeline.now["steps"]] == ["reboot"]  # neither the driver's step nor the motors'

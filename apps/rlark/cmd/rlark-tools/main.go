@@ -2,11 +2,14 @@ package main
 
 import (
 	"errors"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/idlerelay"
 	rlarklog "github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarktools/raylauncher"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarktools/sshd"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarktools/supervisor"
@@ -24,6 +27,22 @@ func main() {
 	cmd.AddCommand(newSupervisorCommand())
 	cmd.AddCommand(newRayLauncherCommand())
 	cmd.AddCommand(newIdleCommand())
+	cmd.AddCommand(&cobra.Command{
+		Use:   "network-probe-echo",
+		Short: "Respond to fixed RLark diagnostic probes",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+			defer cancel()
+			listener, err := net.Listen("tcp", ":"+observability.ProbePort)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = listener.Close() }()
+			return observability.ServeProbeEcho(ctx, listener)
+		},
+	})
+	cmd.AddCommand(idlerelay.Command())
 
 	if err := cmd.Execute(); err != nil {
 		var exitErr *raylauncher.ExitError
@@ -89,7 +108,7 @@ func newRayLauncherCommand() *cobra.Command {
 		}
 		return err
 	}}
-	cmd.Flags().StringVar(&role, "role", "", "Ray role: head or worker")
+	cmd.Flags().StringVar(&role, "role", "", "Ray role: head or worker; empty for a Task that joins no Ray cluster")
 	cmd.Flags().StringVar(&ray, "ray-binary", "ray", "Ray CLI executable")
 	cmd.Flags().StringVar(&bash, "bash-binary", "/bin/bash", "Shell used only for compatibility user scripts")
 	cmd.Flags().StringVar(&python, "python-binary", "python", "Python executable used for Ray cluster readiness")

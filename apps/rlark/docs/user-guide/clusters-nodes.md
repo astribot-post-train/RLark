@@ -51,6 +51,8 @@ When creating a Job, the console offers **Online** and **Downgraded** clusters. 
 
 Use **Refresh** on the Nodes page to update the full filtered node list in place. During the request, the current rows remain visible under a dimmed loading mask with a centered spinner, while the surrounding page keeps its position.
 
+In both **Nodes** and **Cluster Management → cluster details → Node resources**, the **LAN** line shows the latest site-scan address linked to a robot node in its cluster. The cluster overview’s **Control plane** column reports the control-plane node address. A linked Machine still in admission can supply this address once its identity is verified. The console can show a routed address even when the scan did not learn a MAC address. If there is no usable observation or the newest observations disagree, the line is omitted. The LAN line is a scan observation and updates when a newer linked observation is available.
+
 ![Node detail](../images/ui/first-login-node-detail.png)
 
 !!! note "Node categories"
@@ -84,6 +86,8 @@ The Node Controller writes Kubernetes-style `status.conditions`: `AgentConnected
 Use condition type, status, and reason for automation; do not parse `message`. Key reasons include `LeaseValid`, `LeaseExpired`, `HeartbeatNeverReceived`, `KubernetesNodeReady`, `KubernetesNodeNotReady`, `KubernetesNodeReadyUnobserved`, `RuntimeUnavailable`, `NetworkUnavailable`, `StorageUnavailable`, `DeviceUnavailable`, `ResourcePressureDetected`, `DrainRequested`, `DrainBlocked`, `Schedulable`, `Unschedulable`, `NotSchedulable`, `KubernetesCordoned`, `KubernetesNotCordoned`, and `KubernetesCordonUnobserved`. The console uses these values to distinguish a disconnected Agent, an unready node, unavailable runtime or dependencies, resource pressure, and draining work instead of inferring a cause from the `Offline` phase.
 
 The console localizes the condition type, status, reason, and the fixed explanation the controller writes for each condition type. It shows `lastTransitionTime` as a relative duration with the absolute timestamp on hover, and keeps the machine-readable condition type in the tooltip.
+
+Administrators can remove a node from the admin console. Removal is a server-owned node operation with observable stages; it continues when the confirmation drawer is closed and can be reopened from the node row or the task card. See [Removing a Node](../admin-guide/nodes.md#removing-a-node).
 
 ## Result
 

@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
+	"github.com/rlinf/rlark/apps/rlark/pkg/submission"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx); err != nil {
+		slog.Error("station operator stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) error {
+	mode := flag.String("mode", "", "gateway or dispatcher")
+	address := flag.String("addr", ":8094", "private station gateway listen address")
+	kubeconfig := flag.String("kubeconfig", "", "dedicated management Kubernetes credential")
+	readNamespace := flag.String("read-credentials", "station-operator-reader-credentials", "member kubeconfig reader namespace")
+	writeNamespace := flag.String("write-credentials", "station-operator-writer-credentials", "member kubeconfig intent writer namespace")
+	commandNamespace := flag.String("commands", "station-operator-commands", "immutable station commands namespace")
+	resultNamespace := flag.String("results", "station-operator-results", "device delivery receipt namespace")
+	restartNamespace := flag.String("restarts", "station-operator-restarts", "per-Node restart reservations namespace")
+	holdNamespace := flag.String("holds", "station-operator-holds", "station hold lease namespace")
+	keyPath := flag.String("public-key", "", "station IAM Ed25519 public verification key")
+	flag.Parse()
+	if *kubeconfig == "" || (*mode != "gateway" && *mode != "dispatcher") {
+		return errors.New("explicit kubeconfig and gateway or dispatcher mode are required")
+	}
+	stores := map[string]struct{}{}
+	for _, namespace := range []string{*readNamespace, *writeNamespace, *commandNamespace, *resultNamespace, *holdNamespace, *restartNamespace} {
+		if _, exists := stores[namespace]; exists || namespace == "" {
+			return errors.New("the command, result, restart, hold, reader and writer stores require distinct namespaces")
+		}
+		stores[namespace] = struct{}{}
+	}
+	config, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
+	if err != nil {
+		return fmt.Errorf("load station management identity: %w", err)
+	}
+	config.Timeout = 8 * time.Second
+	// The dispatcher shares the management client with command delivery.
+	// Reserve enough capacity for two credential reads per hold renewal.
+	config.QPS, config.Burst = 35, 50
+	management, err := dynamic.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	core, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	reader := stationidentity.NewKubernetesClusterRegistry(management, core, *readNamespace, nil)
+	targets := stationops.KubernetesTargets{Management: management, Members: reader}
+	commands := core.CoreV1().ConfigMaps(*commandNamespace)
+	holds := core.CoreV1().ConfigMaps(*holdNamespace)
+	if *mode == "dispatcher" {
+		dispatcher := stationops.Dispatcher{
+			Commands: commands, Results: stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)},
+			Targets: targets, Writers: stationidentity.NewKubernetesClusterRegistry(management, core, *writeNamespace, nil),
+		}
+		go func() {
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				cycle, done := context.WithTimeout(ctx, time.Second)
+				err := dispatcher.DeliverHolds(cycle, holds)
+				done()
+				if err != nil && ctx.Err() == nil {
+					slog.Warn("station hold store not reconciled", "error", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			if err := dispatcher.Once(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("station dispatcher could not reconcile command journal")
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+			}
+		}
+	}
+	key, err := submission.LoadPublicKey(*keyPath)
+	if err != nil {
+		return fmt.Errorf("load dedicated station public key: %w", err)
+	}
+	routes := http.NewServeMux()
+	reads := stationops.ReadRoutes{Targets: targets}
+	reads.Register(routes)
+	stationops.OperationStatus{Reads: reads, Commands: commands,
+		Results: stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)}}.Register(routes)
+	journal := stationops.KubernetesJournal{Commands: commands}
+	stationops.CommandRoutes{
+		Targets: targets, Journal: journal, Holds: stationops.Holds{Records: holds},
+		Restarts: stationops.RestartQueue{Commands: journal, Reservations: core.CoreV1().ConfigMaps(*restartNamespace), Members: reader},
+	}.Register(routes)
+	server := http.Server{
+		Addr: *address, Handler: stationops.NewGateway(key, routes),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdown, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		_ = server.Shutdown(shutdown)
+	}()
+	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

@@ -34,6 +34,9 @@ spec:
             - --ssh-port=2222
             - --auto-sign-tls-ca-cert
             - --tls-domains=localhost,rlark-server,rlark-server.{{ .Release.Namespace }},rlark-server.{{ .Release.Namespace }}.svc
+            {{- if .Values.server.networkObservability }}
+            - --network-observability
+            {{- end }}
             {{- if .Values.db }}
             - --db-config=/etc/rlark/db.yaml
             {{- end }}

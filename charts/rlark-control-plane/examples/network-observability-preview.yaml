@@ -1,0 +1,6 @@
+# Preview acceptance only. Configure db separately with an isolated PostgreSQL
+# database before enabling these switches.
+server:
+  networkObservability: true
+gateway:
+  networkObservability: true

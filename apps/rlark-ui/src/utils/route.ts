@@ -8,6 +8,7 @@ const adminPages = new Set([
   "clusters-list",
   "create-cluster",
   "clusters-nodes",
+  "network-observability",
   "addons",
   "jobs",
   "domains",
@@ -16,8 +17,10 @@ const adminPages = new Set([
   "storageClass",
   "files",
   "image-registries",
+  "stations",
   "ssh-keys",
   "upgrades",
+  "iam",
 ]);
 
 export function isAdminPath(pathname: string) {
@@ -42,6 +45,33 @@ export function parseAdminRoute(
     page,
     sub: subParts.length > 0 ? decodeURIComponent(subParts.join("/")) : "",
   };
+}
+
+export interface NetworkObservabilityScope {
+  cluster: string;
+  node: string;
+}
+
+export function parseNetworkObservabilityScope(
+  search = typeof window !== "undefined" ? window.location.search : "",
+): NetworkObservabilityScope {
+  const params = new URLSearchParams(search);
+  return {
+    cluster: (params.get("cluster") ?? "").trim(),
+    node: (params.get("node") ?? "").trim(),
+  };
+}
+
+export function buildNetworkObservabilityPath(
+  scope: Partial<NetworkObservabilityScope>,
+): string {
+  const params = new URLSearchParams();
+  if (scope.cluster) params.set("cluster", scope.cluster);
+  if (scope.node) params.set("node", scope.node);
+  const query = params.toString();
+  return query
+    ? `/admin/network-observability?${query}`
+    : "/admin/network-observability";
 }
 
 export function filesPath(storageClass: string, admin = false) {

@@ -117,7 +117,7 @@ The sidecar exposes Prometheus metrics and pprof on `--sidecar-metrics-listen` (
 | `rlark_sidecar_proxy_connections_active` | — | Currently open inbound proxy connections. |
 | `rlark_sidecar_hosts_sync_total` | `status=success\|error` | Hosts file synchronization attempts. |
 | `rlark_nodeserver_connections_total` / `_active` | — | Connections accepted on the NodeServer Unix socket. |
-| `rlark_nodeserver_dial_total` | `type=direct\|ssh`, `status=success\|error` | Upstream dials, split by same-cluster direct and cross-cluster relay. |
+| `rlark_nodeserver_dial_total` | `type=direct\|ssh`, `status=success\|error` | Upstream business dials, split by same-cluster direct and cross-cluster relay. Network observability probe dials are not counted. |
 | `rlark_nodeserver_ssh_reconnect_total` | `domain` | SSH transport reconnections. Sustained growth means the relay is flapping. |
 
 ### Common failures
@@ -162,3 +162,7 @@ kubectl exec <pod> -c <app> -- wget -qO- http://127.0.0.1:5790/metrics
 - Review DomainPeer resources for unexpected cross-cluster connections
 - SSH keys for Worker access should be managed through the platform, not directly on nodes
 - Control-plane certificates are auto-generated but should be monitored for expiration
+
+## Network diagnostic workloads
+
+Use a dedicated RLark diagnostics Domain and configure each source Agent with only the approved destination nodes and diagnostic Pods. The probe resolves that Pod on the selected node, verifies the selected transport, and uses the same dial and target-side proxy as business traffic. An unresolved or mismatched target creates no settled observation.
