@@ -1,0 +1,297 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"golang.org/x/crypto/ssh"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+)
+
+// A robot passes between its vendor and RLark by what its model's Addon
+// publishes for it, beside the uplink setup of its class: idle.sh, settle.sh,
+// resume.sh, release.sh and restore.sh run on its computer, release-entry.sh on its entry device.
+// Each is run as root and knows its model; RLark does not. Neither way
+// restarts the robot or touches its motors: a returned robot keeps its node's
+// components, stopped, and its node leaves the cluster; taken over again it
+// starts them and registers anew.
+const (
+	handoverDirectory = "bootstrap/handover/"
+
+	// RobotKeptAnnotation is, on the NodeAdmission of a robot its vendor holds, that it kept its node's components.
+	RobotKeptAnnotation = "station.rlark.io/robot-kept"
+	// robotKeptOperation is, on a takeover, that the robot's components are only started.
+	robotKeptOperation = "station.rlark.io/robot-kept"
+	// installSpecOperation is, on a takeover, what the robot's node was installed from, as its resume.sh said.
+	installSpecOperation = "station.rlark.io/node-install-spec"
+)
+
+// ErrVendorBusy stops a handover the vendor's software, or a user of the robot, does not let go for.
+var ErrVendorBusy = errors.New("the vendor's software has the robot")
+
+func (d *InstallerJoinDriver) handover(class *stationv1alpha1.NodeClass, name string) (string, error) {
+	if class.Spec.Uplink == nil {
+		return "", fmt.Errorf("%w: NodeClass %s names no Addon that hands its robots over", ErrNodeStageUnavailable, class.Name)
+	}
+	script, err := d.published(class.Spec.Uplink.Setup.Addon, handoverDirectory+name)
+	if err != nil {
+		return "", fmt.Errorf("read %s of addon %s: %w", handoverDirectory+name, class.Spec.Uplink.Setup.Addon, err)
+	}
+	return string(script), nil
+}
+
+// runHandover runs a handover script and answers the values it prints. A script that says what is in the way is an error.
+func (d *InstallerJoinDriver) runHandover(ctx context.Context, class *stationv1alpha1.NodeClass, machine *ssh.Client, sudo []byte, name, before string) (map[string]string, error) {
+	script, err := d.handover(class, name)
+	if err != nil {
+		return nil, err
+	}
+	output, err := RunNodeSudoScript(ctx, machine, before+script, sudo)
+	if err != nil {
+		return nil, fmt.Errorf("run %s on the machine: %w", name, err)
+	}
+	said := map[string]string{}
+	for _, line := range strings.Split(string(output), "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			said[key] = value
+		}
+	}
+	if said["busy"] != "" {
+		return nil, fmt.Errorf("%w: %s", ErrVendorBusy, said["busy"])
+	}
+	return said, nil
+}
+
+// idle is done when the vendor's software lets go of the robot, which is
+// RLark's from here on and wanted as it is: nothing is lowered or raised.
+func (d *InstallerJoinDriver) idle(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
+	node, sudo, _, err := d.dialRobot(ctx, op, class, accounts, at)
+	if err != nil {
+		return false, "", err
+	}
+	defer node.Close()
+	_, err = d.take(ctx, op, class, node, sudo)
+	if apierrors.IsConflict(err) {
+		return false, "", nil
+	}
+	return err == nil, "", err
+}
+
+// take lets the vendor's software go and makes the robot RLark's. A write of
+// its holder that lost to another writer of the NodeAdmission is a conflict
+// its caller looks at again at handoverPoll, as hold does.
+func (d *InstallerJoinDriver) take(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, node *ssh.Client, sudo []byte) (power string, err error) {
+	said, err := d.runHandover(ctx, class, node, sudo, "idle.sh", "")
+	if err != nil {
+		return "", err
+	}
+	log.FromContext(ctx).Info("the vendor's software let go", "robot", op.Spec.NodeName, "took", said["took"])
+	now := d.now().UTC()
+	power = fmt.Sprintf("%s.%d", said["power"], now.Unix())
+	record, _ := json.Marshal(map[string]string{"desired": said["power"], "by": "takeover (" + op.Spec.RequestedBy + ")", "at": now.Format(time.RFC3339)})
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
+		"labels":      map[string]string{robotPowerLabel: power},
+		"annotations": map[string]string{robotPowerSetAnnotation: string(record)}}})
+	managed := &unstructured.Unstructured{}
+	managed.SetGroupVersionKind(rlarkNodeGVK)
+	managed.SetNamespace(op.Namespace)
+	managed.SetName(op.Spec.NodeName)
+	if err := d.Writer.Patch(ctx, managed, client.RawPatch(types.MergePatchType, patch)); err != nil {
+		return "", fmt.Errorf("write the power the robot is wanted at: %w", err)
+	}
+	return power, setRobotHolder(ctx, d.Reader, d.Writer, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, RobotHeldRLark, false)
+}
+
+// resume takes over a robot that kept its components. One that has them no
+// longer is joined in full the next time it is asked for.
+func (d *InstallerJoinDriver) resume(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
+	node, sudo, _, err := d.dialRobot(ctx, op, class, accounts, at)
+	if err != nil {
+		return false, "", err
+	}
+	defer node.Close()
+	power, err := d.take(ctx, op, class, node, sudo)
+	if apierrors.IsConflict(err) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	said, err := d.runHandover(ctx, class, node, sudo, "resume.sh", "POWER="+power+"\n")
+	if err != nil {
+		return false, "", err
+	}
+	if said["gone"] != "" {
+		if err := setRobotHolder(ctx, d.Reader, d.Writer, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, RobotHeldVendor, false); err != nil {
+			return false, "", err
+		}
+		return false, "", fmt.Errorf("%w: the robot no longer has its node's components (%s); take it over again and it is installed anew", ErrInstallerFailed, said["gone"])
+	}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{installSpecOperation: said["install-spec"]}}})
+	if err := d.Writer.Patch(ctx, op, client.RawPatch(types.MergePatchType, patch)); err != nil {
+		return false, "", fmt.Errorf("record what the robot was installed from: %w", err)
+	}
+	return true, "", nil
+}
+
+// declare says on the Node a resumed robot registered what it was installed from (resume.sh), as the installer does
+// (bootstrap/lib.sh, node_install): its return deleted the Node that said so, and nothing was installed since. The uid
+// makes the patch conditional: it lands on the Node VerifyNode found, or fails.
+func (d *InstallerJoinDriver) declare(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+	member, err := d.Members.Client(ctx, op.Spec.ClusterID)
+	if err != nil {
+		return false, "", fmt.Errorf("connect member cluster: %w", err)
+	}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"uid": op.Status.NodeUID, "annotations": map[string]string{
+		"rlark.io/node-install-spec": op.Annotations[installSpecOperation], "rlark.io/node-install-state": "ok"}}})
+	if _, err := member.CoreV1().Nodes().Patch(ctx, op.Spec.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return false, "", fmt.Errorf("declare what the node was installed from: %w", err)
+	}
+	return true, op.Status.NodeUID, nil
+}
+
+// settle is done when the robot's kubelet runs with what its model's Addon made of the machine.
+func (d *InstallerJoinDriver) settle(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
+	node, sudo, _, err := d.dialRobot(ctx, op, class, accounts, at)
+	if err != nil {
+		return false, "", err
+	}
+	defer node.Close()
+	said, err := d.runHandover(ctx, class, node, sudo, "settle.sh", "")
+	return err == nil && said["wait"] == "", op.Status.NodeUID, err
+}
+
+// park gives both of the robot's computers back to its vendor.
+func (d *InstallerJoinDriver) park(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
+	node, sudo, entryConfig, err := d.dialRobot(ctx, op, class, accounts, at)
+	if err != nil {
+		return false, "", err
+	}
+	defer node.Close()
+	entry, err := DialNodeSSH(ctx, entryConfig)
+	if err != nil {
+		return false, "", err
+	}
+	defer entry.Close()
+	entrySudo := sudoPassword(ctx, entry, accounts.entry)
+	// What uses the robot keeps it, and the entry device's part with it: the computer first.
+	if _, err := d.runHandover(ctx, class, node, sudo, "release.sh", ""); err != nil {
+		return false, "", err
+	}
+	if _, err := d.runHandover(ctx, class, entry, entrySudo, "release-entry.sh", ""); err != nil {
+		return false, "", err
+	}
+	if _, err := d.runHandover(ctx, class, node, sudo, "restore.sh", ""); err != nil {
+		return false, "", err
+	}
+	return true, "", nil
+}
+
+// dialRobot logs in to a robot's computer for a change of hands, and says how its entry device is reached. A robot
+// whose entry device no longer answers on the site's network (it took another address there) is reached through its
+// tunnel, which it keeps in either hands, and the entry device through the computer, whose default route it is.
+func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (*ssh.Client, []byte, NodeSSHConfig, error) {
+	type dialed struct {
+		node  *ssh.Client
+		sudo  []byte
+		entry NodeSSHConfig
+		err   error
+	}
+	results := make(chan dialed, 2)
+	go func() {
+		node, sudo, _, err := dialNode(ctx, class, accounts, at)
+		results <- dialed{node, sudo, entryConfig(class, accounts, at), err}
+	}()
+	// An entry device that answers does so well within entryHeadStart; one that left its address takes the relay's
+	// whole timeout to say so, so the tunnel is tried beside it from then on, and the first login is used.
+	pending, tunnel := 1, false
+	viaTunnel := func() {
+		if !tunnel {
+			tunnel, pending = true, pending+1
+			go func() {
+				entry := entryConfig(class, accounts, at)
+				node, sudo, err := d.dialNodeTunnel(ctx, op, class, accounts, at, &entry)
+				results <- dialed{node, sudo, entry, err}
+			}()
+		}
+	}
+	headStart := time.NewTimer(entryHeadStart)
+	defer headStart.Stop()
+	var failed error
+	for pending > 0 {
+		select {
+		case <-headStart.C:
+			viaTunnel()
+		case got := <-results:
+			pending--
+			if got.err == nil {
+				go func(late int) { // a login that comes after is not used
+					for ; late > 0; late-- {
+						if other := <-results; other.err == nil {
+							other.node.Close()
+						}
+					}
+				}(pending)
+				return got.node, got.sudo, got.entry, nil
+			}
+			if failed == nil || !errors.Is(got.err, ErrSSHJumpUnreachable) {
+				failed = got.err // the entry device's own refusal says more than a dead route
+			}
+			if !errors.Is(got.err, ErrSSHJumpUnreachable) && !tunnel {
+				return nil, nil, NodeSSHConfig{}, got.err
+			}
+			viaTunnel()
+		}
+	}
+	return nil, nil, NodeSSHConfig{}, failed
+}
+
+// entryHeadStart is how long the login through the entry device is waited for before its tunnel is tried beside it.
+const entryHeadStart = 1500 * time.Millisecond
+
+// dialNodeTunnel logs in to the computer at its tunnel address and points entry at the entry device behind it.
+func (d *InstallerJoinDriver) dialNodeTunnel(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress, entry *NodeSSHConfig) (*ssh.Client, []byte, error) {
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := d.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, admission); err != nil {
+		return nil, nil, fmt.Errorf("read NodeAdmission %s: %w", op.Spec.Admission, err)
+	}
+	if admission.Status.Address == "" {
+		return nil, nil, fmt.Errorf("%w: and the robot has no tunnel address", ErrSSHJumpUnreachable)
+	}
+	host := class.Spec.Access.Node
+	tunnel := NodeSSHConfig{Address: net.JoinHostPort(admission.Status.Address, strconv.Itoa(int(host.Port))), User: host.User,
+		HostKeyFingerprint: at.NodeHostKey, Password: accounts.node, HostKeyAlgorithms: classHostKeyAlgorithms}
+	node, err := DialNodeSSH(ctx, tunnel)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the entry device does not answer and neither does the tunnel: %w", err)
+	}
+	route, err := RunNodeSSHStream(ctx, node, "ip -4 route show default", nil)
+	fields := strings.Fields(string(route))
+	if err != nil || len(fields) < 3 || fields[1] != "via" {
+		node.Close()
+		return nil, nil, fmt.Errorf("read the computer's default route to its entry device: %q %v", route, err)
+	}
+	entry.Address, entry.Via, entry.Jump = net.JoinHostPort(fields[2], strconv.Itoa(int(class.Spec.Access.Entry.Port))), "", &tunnel
+	return node, sudoPassword(ctx, node, accounts.sudo), nil
+}
+
+// hold makes the returned robot its vendor's, whose reports are HeldRobotReconciler's from here on.
+func (d *InstallerJoinDriver) hold(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+	err := setRobotHolder(ctx, d.Reader, d.Writer, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, RobotHeldVendor, true)
+	if apierrors.IsConflict(err) {
+		return false, "", nil
+	}
+	return err == nil, "", err
+}
