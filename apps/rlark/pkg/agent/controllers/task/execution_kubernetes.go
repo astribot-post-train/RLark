@@ -143,12 +143,13 @@ func NewKubernetesHost(controller *Controller, execution *coordinator.Coordinato
 	}
 	selector := coordination.RuntimeSelector{ID: kubernetesruntime.DefaultID, Kind: kubernetesruntime.Kind}
 	bundle := host.Bundle{
-		RuntimeSelector: selector,
-		Decoder:         host.TaskDecoderFunc(compatibility.DecodeTask),
-		Executor:        host.CoordinatorExecutor{Coordinator: execution, Selector: selector},
-		Implementations: implementations,
-		Lifecycle:       kubernetesLifecycle{controller: controller},
-		AfterExecution:  controller.recordVerifiedExecution,
+		RuntimeSelector:     selector,
+		Decoder:             host.TaskDecoderFunc(compatibility.DecodeTask),
+		Executor:            host.CoordinatorExecutor{Coordinator: execution, Selector: selector},
+		Implementations:     implementations,
+		Lifecycle:           kubernetesLifecycle{controller: controller},
+		AfterExecution:      controller.recordVerifiedExecution,
+		StatusFromReconcile: statusFromReconcile,
 		Admit: func(ctx context.Context, input host.LifecycleInput) error {
 			return execution.AdmitTask(ctx, input.Snapshot)
 		},

@@ -6,6 +6,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
@@ -49,7 +50,7 @@ func (p *Proxy) handleConnection(conn *utils.WrapConn) {
 	logger := log.GetLogger()
 	defer func() { _ = conn.Close() }()
 
-	network, host, port, _, err := utils.ReadTargetFromConn(conn)
+	network, host, port, query, err := utils.ReadTargetFromConn(conn)
 	if err != nil {
 		logger.Error(nil, "Failed to read target from connection", "err", err)
 		return
@@ -60,7 +61,8 @@ func (p *Proxy) handleConnection(conn *utils.WrapConn) {
 		tunMetrics.IncProxyConnections("tcp")
 		tunMetrics.IncProxyActive()
 		defer tunMetrics.DecProxyActive()
-		p.handleTCP(conn, host, port)
+		ready := port == observability.ProbePort && query.Get(observability.ProbeReadyQuery) == "1"
+		p.handleTCP(conn, host, port, ready)
 	case "udp", "udp4", "udp6":
 		logger.V(1).Info("Handling UDP proxy connection", "host", host, "port", port)
 		tunMetrics.IncProxyConnections("udp")
@@ -82,14 +84,26 @@ func (p *Proxy) handleConnection(conn *utils.WrapConn) {
 //
 // 两个方向并发转发；任一方向结束后，为两端设置读取截止时间，等待另一方向
 // 完成。两个方向均结束后返回，并由 defer 关闭目标连接。
-func (p *Proxy) handleTCP(conn *utils.WrapConn, host, port string) {
+func (p *Proxy) handleTCP(conn *utils.WrapConn, host, port string, ready bool) {
 	logger := log.GetLogger()
-	tunConn, err := net.Dial("tcp", net.JoinHostPort(host, port))
+	dialer := net.Dialer{}
+	if ready {
+		dialer.Timeout = observability.ProbeTargetTimeout
+	}
+	tunConn, err := dialer.Dial("tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		logger.Error(nil, "Failed to connect to tcp target", "host", host, "port", port, "err", err)
+		if ready {
+			_ = observability.WriteProbeReady(conn, false)
+		}
 		return
 	}
 	defer func() { _ = tunConn.Close() }()
+	if ready {
+		if err := observability.WriteProbeReady(conn, true); err != nil {
+			return
+		}
+	}
 
 	_, _ = utils.RelayConnections(tunConn, conn, "target", "client")
 }

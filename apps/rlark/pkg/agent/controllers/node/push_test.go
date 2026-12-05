@@ -75,6 +75,8 @@ func TestPullReconcileSyncsUnschedulableLabel(t *testing.T) {
 			r := &pullNodeReconciler{c: &Controller{Controller: base.Controller{
 				LocalKubeClient:  local,
 				ManagementClient: management,
+
+				ManagementCachedClient: management,
 			}}}
 
 			if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "node-a", Namespace: "cluster-a"}}); err != nil {
@@ -425,6 +427,8 @@ func TestPullReconcileRecordsDrainRequestsForTasksScheduledToLocalNode(t *testin
 		LocalKubeCachedClient: local,
 		ManagementClient:      management,
 		ManagementNamespace:   "cluster-a",
+
+		ManagementCachedClient: management,
 	}}}
 
 	for i := 0; i < 2; i++ {
@@ -498,6 +502,8 @@ func TestRecordDrainRequestsEnforcesLimitWithoutBreakingRetries(t *testing.T) {
 		LocalKubeClient:       local,
 		LocalKubeCachedClient: local,
 		ManagementClient:      management,
+
+		ManagementCachedClient: management,
 	}}}
 	localNode := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a", UID: types.UID("local-node-uid")}}
 
@@ -571,6 +577,8 @@ func TestPullReconcileSkipsCompletedDrainOperation(t *testing.T) {
 		LocalKubeCachedClient: local,
 		ManagementClient:      management,
 		ManagementNamespace:   "cluster-a",
+
+		ManagementCachedClient: management,
 	}}}
 
 	result, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "node-a", Namespace: "cluster-a"}})
@@ -623,6 +631,8 @@ func TestPullReconcileRemovesDrainRequestsAfterUndrain(t *testing.T) {
 		LocalKubeCachedClient: local,
 		ManagementClient:      management,
 		ManagementNamespace:   "cluster-a",
+
+		ManagementCachedClient: management,
 	}}}
 
 	result, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "node-a", Namespace: "cluster-a"}})
@@ -684,6 +694,8 @@ func TestPullReconcileKeepsDrainRequestWhileOperationRemains(t *testing.T) {
 		LocalKubeCachedClient: local,
 		ManagementClient:      management,
 		ManagementNamespace:   "cluster-a",
+
+		ManagementCachedClient: management,
 	}}}
 
 	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "node-a", Namespace: "cluster-a"}}); err != nil {
@@ -736,6 +748,8 @@ func TestPullReconcileReleasesDrainRequestsWhenNodeIsTerminating(t *testing.T) {
 		LocalKubeCachedClient: local,
 		ManagementClient:      management,
 		ManagementNamespace:   "cluster-a",
+
+		ManagementCachedClient: management,
 	}}}
 
 	result, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "node-a", Namespace: "cluster-a"}})
