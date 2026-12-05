@@ -82,7 +82,7 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 
 - `s1u-robot` v1.7.5 使用新的不可变 Addon 包发布相机 RTSP 参数，默认关闭。现网站点的 `fleet-episode-relay` 保持经核对的现有镜像摘要，独立于机器人 `deviceImage`。
 
-- `s1u-robot` v1.9.2（三处修复，不依赖 Fleet）：电源容器读在用标记时，列出后、读之前被删掉的标记文件跳过（以前 FileNotFoundError 让容器崩溃重启）；时钟差 100 ms 以上的跳一次不再受 `reboot` 管，`never` 的站点里没人认领、没在用的机器人也停驱动、跳、再按期望拉回（只降到上电）；相机恢复里卡住相机的每小时重启只在厂商服务失败时才缩到 45 秒，不再因为“全部一起断”的重启而缩短，两者不再互相触发。要重建 `rlark/s1u-robot` 镜像（`astribot/s1u` 的 `power.py`、`node_tuner.py`、`cameras.py`），Addon 版本 v1.9.2 编在 `rlarkctl` 和 agent 镜像里：快速上线 `--image s1u-robot=…`，`rlarkctl` 按这个提交编译；`addons` 阶段所有机器人一起换。
+- `s1u-robot` v1.9.2（三处修复，不依赖 Fleet）：电源容器读在用标记时，列出后、读之前被删掉的标记文件跳过（以前 FileNotFoundError 让容器崩溃重启）；时钟差 100 ms 以上的跳一次不再受 `reboot` 管，`never` 的站点里没人认领、没在用的机器人也停驱动、跳、再按期望拉回（只降到上电），跳之前有 Run 认领或在用标记出现就立刻放开租约、等 Run 结束再跳（不等 120 s 超时，机器人在 Run 开始时就能确认）；相机恢复里卡住相机的每小时重启只在厂商服务失败时才缩到 45 秒，不再因为“全部一起断”的重启而缩短，两者不再互相触发。要重建 `rlark/s1u-robot` 镜像（`astribot/s1u` 的 `power.py`、`node_tuner.py`、`cameras.py`），Addon 版本 v1.9.2 编在 `rlarkctl` 和 agent 镜像里：快速上线 `--image s1u-robot=…`，`rlarkctl` 按这个提交编译；`addons` 阶段所有机器人一起换。
 
 ## Station 的两个服务
 

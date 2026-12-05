@@ -13,7 +13,8 @@ the cluster the result, with no shell on the box:
   STEP_SECONDS off the site's time (the clock container's report, /run/rlark/s1u/clock.json: it jumps only while the
   driver is stopped, so a robot kept ready would otherwise make the seconds up at 500 ppm for hours) or the end of the
   surplus copies of the vendor's time chain it reports (it ends them under the same condition), only while no Run
-  holds the robot (its claim file), whatever S1U_NODE_REBOOT says (it only takes the robot to powered). A robot is in use while a component marks
+  holds the robot (its claim file), whatever S1U_NODE_REBOOT says (it only takes the robot to powered); a claim
+  or a mark that comes while it is held gives its lease up at once. A robot is in use while a component marks
   it under /run/rlark/in-use: a Station that serves a Run, a session attached to its device layer. Powered motors and
   a running driver are no use: a robot is kept ready all the time (user 11-15), and one that waited for its motors to
   be off never restarted (11-16). While the robot is in use the maintenance waits, as long as that takes;
@@ -485,11 +486,15 @@ def follow(profile, source):
                 where, why = "failed", said
         if where != "failed" and mine.get("state") == "failed" and now < mine.get("retry", 0):
             where, why, retry = "failed", mine["why"], mine["retry"]
+        claim = json.load(open(f"{HOST}/claim"))["holder"] if os.path.exists(f"{HOST}/claim") else ""
+        if where != "failed" and holds and work["kind"] == "clock" and (claim or host("marked", quiet=True)[1].strip()):
+            # A Run that claims the robot meanwhile ends the jump's lease at once: the jump can wait, a robot kept
+            # lowered for CLOCK_SECONDS would not be confirmable when the Run starts.
+            holds = False
         if where != "failed" and not holds:
             # Not begun: its wave (a person's request has none), the emergency stop or an error, somebody using the
             # robot, motors nobody is there to see go off, its place among the site's robots.
             marked = "; ".join(host("marked", quiet=True)[1].splitlines())
-            claim = json.load(open(f"{HOST}/claim"))["holder"] if os.path.exists(f"{HOST}/claim") else ""
             why = ("" if work["of"].startswith("request") or work["kind"] == "clock" else wave) or (
                 "Run %s holds the robot" % claim if work["kind"] == "clock" and claim else "") or (
                 "the robot is in %s" % labels[POWER_STATE] if labels.get(POWER_STATE) in ("estop", "fault") else "") or (

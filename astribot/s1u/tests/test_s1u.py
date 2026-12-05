@@ -1352,6 +1352,13 @@ def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_t
     robot.said[("up", "clock")] = ""
     follow(6082.6)
     assert robot.maintenance()[0] == "acting" and robot.lease()["held"]
+    # A Run claims the robot before the jump: the lease is given up at once, the jump waits for the Run's end.
+    (tmp_path / "claim").write_text(json.dumps(dict(holder="run_b")))
+    follow(6082.6, seconds=5.0)
+    assert robot.maintenance() == ("waiting", "Run run_b holds the robot") and robot.lease()["kind"] == ""
+    (tmp_path / "claim").unlink()
+    follow(6082.6)
+    assert robot.maintenance()[0] == "acting" and robot.lease()["held"]
     # Jumped: the lease is given up and the power service brings the driver back.
     follow(3.1)
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
