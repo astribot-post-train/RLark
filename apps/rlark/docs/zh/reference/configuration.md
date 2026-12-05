@@ -49,6 +49,7 @@ debug: false
 | `--auto-sign-tls-ca-cert` | bool | `false` | 若 TLS CA 证书不存在则自动签发 |
 | `--tls-domains` | strings | `["localhost"]` | TLS 证书域名列表 |
 | `--db-config` | string | `""` | 数据库配置文件路径 |
+| `--network-observability` | bool | `false` | 启用节点遥测接收预览。需要配置 `--db-config`。 |
 | `--peer-service` | string | `""` | 集群对等服务 DNS 名称 |
 | `--peers` | strings | `[]` | 集群对等服务器地址列表 |
 | `--kubeconfig` | string | `$KUBECONFIG` | kubeconfig 文件路径 |
@@ -73,6 +74,8 @@ rlark-server \
   --db-config=/etc/rlark/db-config.yaml
 ```
 
+启用后，Server 在双向 TLS 接口接收已闭合的网络遥测窗口。管理员根据节点生成的 CSR 为指定登记节点实例签发短期遥测证书，私钥留在节点上。遥测证书有效期为 24 小时，仅可用于上报。轮换后确认新证书可用，再用签发响应的序列号和主题密钥标识撤销旧证书。Server 每批核验节点归属及 UID，窗口保留 15 分钟。此开关仅启用接收。
+
 ## rlark-gateway
 
 API 网关。处理所有 REST API 请求，包括集群管理、任务管理和存储操作。
@@ -81,6 +84,7 @@ API 网关。处理所有 REST API 请求，包括集群管理、任务管理和
 | ------ | ------ | -------- | ------ |
 | `--addr` | string | `:8080` | API 网关绑定地址；`rlarkadm` 会覆盖为 `:8090` |
 | `--db-config` | string | `""` | 数据库配置文件路径 |
+| `--network-observability` | bool | `false` | 启用管理员网络观测 API。需要 PostgreSQL。 |
 | `--server-address` | string | `https://rlark-server.rlark-system.svc:8443` | 证书签名的 RLark Server 地址 |
 | `--kubeconfig` | string | `$KUBECONFIG` | kubeconfig 文件路径 |
 | `--master` | string | `""` | Kubernetes API Server 地址 |
@@ -89,6 +93,7 @@ API 网关。处理所有 REST API 请求，包括集群管理、任务管理和
 | `--kube-qps` | float32 | `5000` | Kubernetes 客户端 QPS |
 | `--kube-burst` | int | `8000` | Kubernetes 客户端 Burst |
 | `--kube-timeout` | duration | `0` | Kubernetes 客户端请求超时 |
+| `--submission-verification-key` | string | empty | 用于验证 Astribot IAM 任务与工作流提交人声明的 Ed25519 公钥 PEM。留空时关闭验证。 |
 
 **示例：**
 
@@ -178,7 +183,7 @@ rlark-controller-manager \
 | `--task-runtime-resync-period` | duration | `15m` | cluster 模式共享 Task Runtime 修复扫描的基础周期；实际间隔使用 80%–120% 抖动，`0` 表示禁用，负值无效；node-only 模式接受这个共享 flag，但不会运行扫描器 |
 | `--addon-pull-controller-workers` | int | `8` | Addon pull 控制器最大并发调和数 |
 | `--task-runtime-push-controller-workers` | int | `8` | 每个已注册 workload root 的 root/instance hint 调谐并发上限；RBAC preflight 与 flag 迁移见 [Agent 指南](../admin-guide/agent.md) |
-| `--node-push-controller-workers` | int | `8` | Node push 控制器最大并发调和数 |
+| `--node-push-controller-workers` | int | `128` | Node push 和 pull 控制器最大并发调和数 |
 | `--pod-push-controller-workers` | int | `8` | Pod push 控制器最大并发调和数 |
 | `--pod-orphan-sweep-interval` | duration | `5m` | 管理 Pod 孤儿扫描间隔，包含本地 Pod 已不存在的旧版（legacy）Pod CR |
 | `--pod-orphan-sweep-page-size` | int | `200` | 每页扫描的管理 Pod 数量 |
@@ -195,6 +200,7 @@ rlark-controller-manager \
 | `--containerd-namespace` | string | `k8s.io` | Containerd 命名空间 |
 | `--node-name` | string | `$NODE_NAME` | 本地节点名称 |
 | `--nodeserver-unix-socket` | string | `/var/run/rlark/nodeserver.sock` | NodeServer Unix Socket 地址 |
+| `--network-telemetry-config` | string | `""` | 可选的节点网络遥测 JSON 配置路径。为空时关闭采集。 |
 | `--kubeconfig` | string | `$KUBECONFIG` | kubeconfig 文件路径 |
 | `--master` | string | `""` | Kubernetes API Server 地址 |
 | `--in-cluster` | bool | `false` | 使用 in-cluster 配置 |
@@ -264,6 +270,35 @@ node 模式拒绝显式新 cluster 专属选项，包括 `node-startup: external
 本地诊断不证明凭据有效、授权、backend 身份或 API 可达。正常启动仍构建客户端，在 manager 启动前执行现有有期限的 Task 装配权限/metadata preflight。管理范围来自证书 namespace；节点名不是身份或授权证明。小写启动类型显式映射现有 `Kubernetes` API/Provider/claimant Kind，持久 selector 不变。
 
 正常启动先检查本地依赖，再启动受监督的 bootstrap tunnel。成功握手确认 Server 已注册，之后才执行管理 API preflight；权限传播在期限内重试，绝不跳过。本地检查、注册等待、管理检查和节点 informer 初次同步各有 30 秒 deadline。业务 worker 启动前必须构建全部选定角色。失败时关闭/join bootstrap tunnel，不回滚注册对象；修正访问/配置并重启，见 [Agent 指南](../admin-guide/agent.md)。本地诊断子命令不连接、不注册，也不执行这些 API 检查。
+
+### 节点网络遥测预览
+
+Node Agent 或嵌入节点服务可通过 `--network-telemetry-config` 指定登记的源、目的实例及路由类型（`direct_tcp` 或 `ssh_relay`）。端点使用当前 RLark Node UID。证书和私钥路径可相对 JSON 文件。使用 Server 签发的独立遥测证书，更换证书或更新目的端映射后重启 Agent。上报请求通过配置的 CA 或系统信任根验证 Server。
+
+```json
+{
+  "source": {"clusterId": "cluster-a", "name": "node-a", "uid": "replace-with-source-node-uid"},
+  "certificate": "telemetry.crt",
+  "key": "telemetry.key",
+  "destinations": [
+    {
+      "agentNamespace": "rlark-cluster-b",
+      "node": {"clusterId": "cluster-b", "name": "node-b", "uid": "replace-with-destination-node-uid"},
+      "transport": "ssh_relay"
+    }
+  ]
+}
+```
+
+Agent 为已配置路径上报约 10 秒的 TCP 业务字节窗口，完整的零字节窗口也会上报。采集和交付独立于业务转发。上报端最多保存六个待发窗口，并以有界退避重试。
+
+目的节点登记实例变更时，送达回执列出被拒绝的窗口，并确认同批其余窗口已提交。重新登记节点后，请更新 Agent 配置中的目的节点 UID。
+
+`agentNamespace` 使用目的 Cluster 的 `spec.agentNamespace`。Server 在接收窗口前核对该映射，Agent 通过组件计数器记录未匹配到配置的转发。
+
+目的端可加 `"probe": {"domain": "diagnostics", "pod": "network-echo"}`，启用从源 Agent 发出的 TCP 探测。若仅需诊断，在该目的端设置 `"probeOnly": true`。在该工作负载中开启 RLark 网络并运行 `rlark-tools network-probe-echo`。端口固定为 18080。每个 Agent 最多配置四条探测路径，周期约 10 秒。
+
+启用新版探测 Agent 前，先更新 Server 和目的端网络侧车。目的端侧车确认已连接回显工作负载后，源 Agent 才开始计时，测量应用探针的往返时延。未取得可验证确认时，路径标为未知，原因为 `sidecar_unconfirmed`。目的端侧车报告无法连接回显工作负载时，路径标为未知，原因为 `target_unavailable`。这表示诊断工作负载故障，不代表网络不可达，也不计入应答缺失。成功探针单独上报连接建立耗时。累计五次新版探针成功后，页面显示 RTT 与建连分位数。业务覆盖率只统计配置清单中的目的路径。
 
 ## rlark-network-sidecar
 

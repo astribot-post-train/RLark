@@ -1,0 +1,1084 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLark · 网络观测原型</title>
+<!--
+  本地原型 · network-observability/v1alpha1
+  样例数据来自同目录 network-observability.v1alpha1.samples.js（模拟数据）。
+  默认 M0 样例；?dataset=stress 打开 50 节点 / 200 有向路径压测样例。
+  深链：?cluster=<集群ID>、?node=<节点ID>，两者可同时使用。
+  直接以 file:// 打开即可，不依赖网络服务。
+-->
+<style>
+:root{color-scheme:light dark;--ink:var(--foreground,#14243b);--quiet:var(--muted-foreground,#54667f);--panel:var(--card,#f6f8fc);--edge:var(--border,#d9e1ec);--blue:var(--chart-1,#416bf2);--green:var(--success,#087b60);--orange:var(--warning,#a7550a);--red:var(--destructive,#c1374a);--r:var(--radius,13px)}
+@media(prefers-color-scheme:dark){:root{--ink:var(--foreground,#edf4fd);--quiet:var(--muted-foreground,#a9b9d0);--panel:var(--card,#162136);--edge:var(--border,#33435a);--blue:var(--chart-1,#89a6ff);--green:var(--success,#65dbc4);--orange:var(--warning,#ffbf74);--red:var(--destructive,#ff8b99)}}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:13px/1.5 var(--font-sans,system-ui,sans-serif)}main{max-width:1360px;margin:0 auto}button,select,input{font:inherit;color:inherit}button,select,input{border:1px solid var(--edge);border-radius:8px;padding:6px 9px;background:var(--panel)}button{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:var(--blue)}button:disabled{cursor:not-allowed;opacity:.55}:focus-visible{outline:2px solid var(--blue);outline-offset:2px}h1,h2,p,h3{margin:0}h1{font-size:26px;line-height:1.2;letter-spacing:-.035em}h2{font-size:15px}h3{font-size:12px;font-weight:550;color:var(--quiet)}.muted{color:var(--quiet)}.mono{font-variant-numeric:tabular-nums}.head,.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.head{margin:3px 0 14px}.status{display:flex;align-items:center;gap:7px;color:var(--quiet);flex-wrap:wrap}.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}.good{color:var(--green)}.warn{color:var(--orange)}.bad{color:var(--red)}.muted.dot{color:var(--quiet)}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:6px;font-size:11px;font-weight:650;line-height:1.6;border:1px solid color-mix(in srgb,currentColor 45%,transparent);white-space:nowrap}
+.chip.good{color:var(--green);background:color-mix(in srgb,var(--green) 10%,transparent)}
+.chip.warn{color:var(--orange);background:color-mix(in srgb,var(--orange) 10%,transparent)}
+.chip.bad{color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent)}
+.chip.muted{color:var(--quiet);background:color-mix(in srgb,var(--quiet) 10%,transparent)}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:9px}.tile,.panel{background:var(--panel);border:1px solid var(--edge);border-radius:var(--r);padding:13px}.tile strong{display:block;font-size:21px;font-weight:650;letter-spacing:-.035em}.tile small{display:block;color:var(--quiet);font-size:11px}.tileButton{text-align:left;cursor:pointer}.tileButton:hover{border-color:var(--orange)}.tileButton:disabled:hover{border-color:var(--edge)}.panel{margin-bottom:9px}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px}.legend span{white-space:nowrap}.graph{position:relative;isolation:isolate;height:272px;margin:10px 0 7px;background-image:radial-gradient(var(--edge) 1px,transparent 1px);background-size:13px 13px;border:1px solid var(--edge);border-radius:10px;overflow:hidden}.graph canvas{position:absolute;inset:0;width:100%;height:100%}.graphOverlay{position:absolute;inset:0;pointer-events:none}.graphOverlay>*{pointer-events:auto}.mapNode,.relay,.clusterNode{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;text-align:center}.mapNode,.relay{padding:4px 7px;max-width:31%;overflow:hidden;text-overflow:ellipsis;font-size:11px;box-shadow:0 2px 4px #0001}.mapNode[aria-pressed=true]{color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 25%,transparent)}.mapNode[data-tone=warn]{border-color:var(--orange)}.mapNode[data-tone=bad]{border-color:var(--red)}.mapNode[data-dim=true]{opacity:.58}.relay{border:1px solid var(--edge);border-radius:8px;background:var(--panel);color:var(--quiet);font-size:10px}.clusterNode{display:grid;gap:1px;min-width:84px;padding:7px 10px;border-radius:11px;background:var(--panel);box-shadow:0 3px 10px #0001}.clusterNode b{font-size:13px;line-height:1.25}.clusterNode small{font-size:10px;color:var(--quiet);line-height:1.35}.clusterNode[data-tone=warn]{border-color:var(--orange)}.clusterNode[data-tone=bad]{border-color:var(--red)}.edgeBadge{position:absolute;transform:translate(-50%,-50%);min-width:55px;white-space:nowrap;padding:3px 6px;border-color:color-mix(in srgb,currentColor 30%,var(--edge));font-size:11px;line-height:1.2;font-weight:650;box-shadow:0 2px 6px #0002}.edgeBadge[aria-pressed=true]{border-color:currentColor;background:color-mix(in srgb,currentColor 10%,var(--panel))}.edgeBadge:hover{border-color:currentColor}.graphHelp{font-size:11px;color:var(--quiet)}.mapReadout{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:8px 10px;margin-bottom:7px;border:1px solid var(--edge);border-radius:9px}.mapReadout .mapPath{font-size:12px;font-weight:650}.mapReadout small{display:block;color:var(--quiet);font-size:10px}.mapReadout dl{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0}.mapReadout dt{font-size:10px;color:var(--quiet)}.mapReadout dd{margin:0;font-weight:650;font-size:12px}
+.controls{display:flex;gap:6px;flex-wrap:wrap}.controls input{width:136px}.scroll{overflow-x:auto;margin-top:9px}.paths{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left;font-size:12px}.paths th,.paths td{border-bottom:1px solid var(--edge);padding:7px 6px}.paths tbody tr:last-child td{border-bottom:0}.paths th{font-weight:550;color:var(--quiet)}.paths th button{border:0;padding:0;background:none;text-align:left}.paths tr.selected{background:color-mix(in srgb,var(--blue) 9%,transparent)}.pathButton{border:0;padding:0;background:none;text-align:left;color:var(--ink);font-weight:600}.pathButton[aria-pressed=true]{color:var(--blue)}.paths tbody tr{cursor:pointer}.ageCell{color:var(--quiet)}.detail{margin-top:9px}.detail .row{align-items:flex-start}.trend{width:100%;height:122px;display:block;margin-top:7px}.detailGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:9px}.sourceBlock{border:1px solid var(--edge);border-radius:9px;padding:10px}.sourceHead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:5px}.kv{display:flex;justify-content:space-between;gap:12px;padding:2px 0;font-size:12px}.kv span{color:var(--quiet);flex:0 0 auto}.kv b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}.empty{padding:12px 0;color:var(--quiet)}.pill{font-size:11px;color:var(--quiet)}.pillBadge{border:1px solid var(--edge);padding:1px 6px;border-radius:6px}.foot{font-size:11px;color:var(--quiet);margin-top:7px}[hidden]{display:none!important}
+@media(max-width:900px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.tileRate{grid-column:span 1}}
+@media(max-width:620px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.tileRate{grid-column:span 2}.detailGrid{grid-template-columns:1fr}.tile{padding:10px}.tile strong{font-size:19px}.controls input{width:112px}.clusterNode{min-width:0;padding:5px 7px}.clusterNode b{font-size:11px}.clusterNode small{font-size:9px}.edgeBadge{font-size:10px;min-width:44px}.panel{padding:10px}.paths th,.paths td{padding:6px 5px}}
+.topologyHeader{margin-bottom:8px}.mapTools{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.mapTools button{font-size:11px;padding:4px 8px}.mapTools button[aria-pressed=true]{color:var(--blue);background:color-mix(in srgb,var(--blue) 10%,var(--panel))}
+.console{display:grid;grid-template-columns:clamp(135px,20%,220px) minmax(0,1fr);gap:12px;max-width:1360px;margin-inline:auto}.consoleNav{align-self:start;background:var(--panel);border:1px solid var(--edge);border-radius:var(--r);padding:11px}.consoleBrand{display:flex;gap:8px;align-items:center;padding:1px 4px 11px;border-bottom:1px solid var(--edge)}.consoleBrand b{font-size:18px;line-height:1.1;letter-spacing:-.04em}.consoleBrand small{display:block;color:var(--quiet);font-size:10px}.brandInitial{display:grid;place-items:center;width:25px;height:25px;border-radius:7px;background:var(--primary,#7042dc);color:var(--primary-foreground,#fff);font-size:13px;font-weight:750}.consoleNav ul{list-style:none;margin:7px 0 0;padding:0}.consoleNav li{color:var(--quiet)}.consoleNav li>span,.consoleNav a{display:block;padding:5px;font-size:11px}.consoleNav li>.navGroup{margin-top:4px;font-weight:650;color:var(--ink)}.consoleNav li>ul{margin:0 0 3px 6px;padding-left:5px;border-left:1px solid var(--edge)}.consoleNav a{color:var(--primary,var(--blue));background:color-mix(in srgb,var(--primary,var(--blue)) 12%,transparent);border-radius:5px;font-weight:650;text-decoration:none}.console main{min-width:0;width:100%}.scopeTools{margin:0 0 9px}.scopeCaption{color:var(--quiet);font-size:11px}.scopeControl{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.scopeControl label{color:var(--quiet)}.scopeControl select{min-width:104px}.rateUnit{font-size:12px;letter-spacing:0}
+@media(min-width:619px) and (max-width:760px){.console .tile{padding:10px}.console .tile strong{font-size:19px}}
+@media(max-width:618px){.console{grid-template-columns:minmax(0,1fr);gap:8px}.consoleNav{padding:7px 9px}.consoleBrand{padding:0;border-bottom:0}.consoleBrand small{display:inline;margin-left:6px}.consoleNav nav{display:none}main{padding:0 8px 18px}}
+</style>
+<div class="console">
+<aside class="consoleNav">
+  <div class="consoleBrand"><span class="brandInitial" aria-hidden="true">R</span><div><b>RLark</b><small>管理后台</small></div></div>
+  <nav aria-label="管理后台导航">
+    <ul>
+      <li><span>管理工作台</span></li>
+      <li><span>身份与访问</span></li>
+      <li><span class="navGroup">集群管理</span>
+        <ul>
+          <li><span>集群列表</span></li>
+          <li><span>节点管理</span></li>
+          <li><a href="#network-observability" aria-current="page">网络观测</a></li>
+          <li><span>组件市场</span></li>
+          <li><span>集群升级</span></li>
+        </ul>
+      </li>
+      <li><span>任务管理</span></li>
+      <li><span>网络域</span></li>
+      <li><span>存储管理</span></li>
+    </ul>
+  </nav>
+</aside>
+<main id="network-observability">
+  <header class="head">
+    <div><div class="muted">集群管理</div><h1>网络观测</h1></div>
+    <div class="status">
+      <span class="dot good" id="liveDot"></span>
+      <span id="liveStatus">模拟数据 · 每 5 秒刷新</span>
+      <span class="pill pillBadge" id="datasetBadge">M0 联调样例</span>
+      <button id="pause" type="button">暂停</button>
+    </div>
+  </header>
+  <div class="row scopeTools">
+    <div class="scopeControl">
+      <label for="clusterScope">集群范围</label>
+      <select id="clusterScope"><option value="">全部集群</option></select>
+      <label for="nodeScope">节点范围</label>
+      <select id="nodeScope"><option value="">全部节点</option></select>
+      <select id="datasetSelect" aria-label="数据集">
+        <option value="m0">M0 联调样例</option>
+        <option value="stress">压测样例 · 50×200</option>
+      </select>
+      <button id="clearScope" type="button">清除范围</button>
+      <button id="backToGlobal" type="button" hidden>返回全局</button>
+    </div>
+    <span class="scopeCaption" id="scopeCaption"></span>
+  </div>
+  <section class="kpis" aria-label="观测摘要">
+    <div class="tile"><span class="muted">登记节点</span><strong id="nodeCount">–</strong><small id="clusterCount"></small></div>
+    <div class="tile"><span class="muted">探测覆盖</span><strong class="mono" id="probeCoverage">–</strong><small>新鲜 / 已配置 · <span id="probeUpdated">–</span></small></div>
+    <div class="tile"><span class="muted">业务采集覆盖</span><strong class="mono" id="bizCoverage">–</strong><small>有效新鲜 / 预期 · <span id="bizUpdated">–</span></small></div>
+    <button class="tile tileButton" id="issueTile" type="button"><span class="muted">异常路径</span><strong class="warn mono" id="issues">–</strong><small>新鲜探测降级或超时 · 点击定位</small></button>
+    <div class="tile tileRate"><span class="muted">业务转发速率</span><strong class="mono"><span id="totalRate">–</span> <span class="rateUnit">Mbps</span></strong><small id="rateCoverage">–</small></div>
+  </section>
+  <section class="panel" aria-labelledby="topology">
+    <div class="row topologyHeader">
+      <div class="row" style="gap:8px"><h2 id="topology">路径拓扑</h2><span class="pill" id="mapMode"></span></div>
+      <div class="mapTools" role="group" aria-label="拓扑连线指标">
+        <button type="button" data-map-metric="rtt" aria-pressed="true">RTT P95</button>
+        <button type="button" data-map-metric="rate" aria-pressed="false">业务速率</button>
+        <button type="button" data-map-metric="loss" aria-pressed="false">应答缺失</button>
+        <button type="button" id="locateMap">定位异常</button>
+      </div>
+    </div>
+    <div class="row">
+      <div class="legend"><span class="good">● 正常</span><span class="warn">● 降级</span><span class="bad">● 超时</span><span class="muted">╍ 过期 / 未测 / 离线 / 不支持</span></div>
+      <span class="graphHelp" id="mapUnit">近 5 分钟 · 往返时延</span>
+    </div>
+    <div class="graph" id="graph">
+      <canvas id="network" aria-hidden="true"></canvas>
+      <div class="graphOverlay" id="overlay"></div>
+      <div class="graphOverlay" id="edgeBadges"></div>
+    </div>
+    <div class="mapReadout mono" id="mapReadout" hidden>
+      <div><div class="mapPath" id="mapPath"></div><small id="mapMethod"></small></div>
+      <dl>
+        <div><dt>上行 / 下行</dt><dd id="mapRate"></dd></div>
+        <div><dt>RTT P95</dt><dd id="mapRTT"></dd></div>
+        <div><dt>应答缺失</dt><dd id="mapLoss"></dd></div>
+      </dl>
+    </div>
+    <div class="row graphHelp"><span id="graphHint">全局默认按集群聚合；点击集群、异常路径或节点下钻。连线与标签可用键盘选择。</span><span class="mono" id="timestamp"></span></div>
+  </section>
+  <section class="panel" aria-labelledby="path-list">
+    <div class="row">
+      <h2 id="path-list">路径指标 <span class="pill" id="count"></span></h2>
+      <div class="controls">
+        <input id="search" placeholder="搜索节点或集群" aria-label="搜索节点或集群">
+        <select id="transport" aria-label="链路类型"><option value="">全部链路</option><option value="ssh_relay">SSH 中继</option><option value="direct_tcp">TCP 直连</option></select>
+        <select id="filterStatus" aria-label="路径状态"><option value="">全部状态</option></select>
+      </div>
+    </div>
+    <div class="scroll">
+      <table class="paths mono">
+        <thead><tr>
+          <th scope="col">源 → 目的</th>
+          <th scope="col">链路</th>
+          <th scope="col"><button data-sort="state" type="button">状态 ↕</button></th>
+          <th scope="col"><button data-sort="probeAge" type="button">探测 ↕</button></th>
+          <th scope="col"><button data-sort="bizAge" type="button">业务采集 ↕</button></th>
+          <th scope="col"><button data-sort="up" type="button">上行 / 下行 ↕</button></th>
+          <th scope="col"><button data-sort="loss" type="button">应答缺失 ↕</button></th>
+          <th scope="col"><button data-sort="rtt" type="button">RTT P95 ↕</button></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="noPaths" class="empty" hidden>当前筛选没有匹配路径。</p>
+  </section>
+  <section id="detail" class="panel detail" aria-labelledby="detailTitle">
+    <div class="row">
+      <div><h2 id="detailTitle">选择一条路径</h2><p id="detailMeta" class="muted"></p></div>
+      <div class="controls">
+        <select id="trendMetric" aria-label="趋势指标"><option value="rtt">RTT P95</option><option value="loss">应答缺失率</option><option value="up">业务上行</option></select>
+        <select id="range" aria-label="趋势时间范围"><option value="5">近 5 分钟</option><option value="15">近 15 分钟</option></select>
+      </div>
+    </div>
+    <div class="detailGrid">
+      <div class="sourceBlock"><div class="sourceHead"><h3>探测</h3><span id="probeChip"></span></div><div id="probeBody"></div></div>
+      <div class="sourceBlock"><div class="sourceHead"><h3>业务采集</h3><span id="bizChip"></span></div><div id="bizBody"></div></div>
+    </div>
+    <canvas class="trend" id="trend" role="img" aria-label="所选路径趋势"></canvas>
+    <p class="foot" id="method"></p>
+  </section>
+  <p class="foot">所有读数为模拟数据（network-observability/v1alpha1 样例），仅用于原型与联调；真实读数以 Agent 上报为准。</p>
+</main>
+</div>
+<script src="./network-observability.v1alpha1.samples.js"></script>
+<script>
+'use strict'
+const q = id => document.getElementById(id)
+const SAMPLES = window.NETWORK_OBS_V1ALPHA1
+if (!SAMPLES) {
+  q('liveStatus').textContent = '缺少 network-observability.v1alpha1.samples.js，无法加载模拟样例'
+  q('liveDot').className = 'dot bad'
+  throw new Error('samples file missing')
+}
+const params = new URLSearchParams(window.location.search)
+const probeStateText = {fresh:'新鲜',stale:'过期',missing:'缺失',unavailable:'不可用',unsupported:'不支持'}
+const bizStateText = {fresh:'新鲜',stale:'过期',missing:'缺失',unavailable:'不可用',unsupported:'不支持'}
+const healthText = {unconfigured:'未配置',queued:'排队',unsupported:'不支持',insufficient_samples:'样本不足',healthy:'正常',degraded:'降级',timeout:'超时',unknown:'未知'}
+const stateTone = {fresh:'good',stale:'muted',missing:'muted',unavailable:'warn',unsupported:'muted'}
+const severity = {'超时':0,'降级':1,'采集不可用':2,'样本不足':3,'离线':4,'对端离线':5,'旧 Agent':6,'排队':7,'探测过期':8,'业务过期':9,'未测':10,'未配置':11,'未知':12,'正常':13}
+const reasonText = {old_agent:'旧 Agent 不支持该探测能力',collector_unavailable:'采集端不可用',node_heartbeat_missing:'节点心跳过期',insufficient_samples:'成功样本不足，分位数为空'}
+const metricMeta = {
+  rtt: {label:'RTT P95', window:'近 5 分钟 · 往返时延'},
+  rate:{label:'业务速率', window:'近 10 秒 · ↑ 上行 / ↓ 下行'},
+  loss:{label:'应答缺失', window:'近 5 分钟 · 探测应答'}
+}
+
+let datasetKey = params.get('dataset') === 'stress' ? 'stress' : 'm0'
+let builtAt = Date.now()
+let demoNow = builtAt
+let data = buildDataset(datasetKey, builtAt)
+let nodesById = new Map()
+let baselines = new Map()
+let cluster = params.get('cluster') || ''
+let node = params.get('node') || ''
+let selected = null
+let paused = false
+let counter = 0
+let sortKey = 'state'
+let sortDirection = 1
+let mapMetric = 'rtt'
+let anomalyCursor = 0
+let currentLayout = {mode:'clusters',positions:[],edges:[]}
+let hitAreas = []
+
+function buildDataset(key, now) {
+  return key === 'stress' ? SAMPLES.stress(now) : SAMPLES.m0(now)
+}
+function resetDerived() {
+  nodesById = new Map(data.nodes.map(n => [n.name, n]))
+  baselines = new Map(data.paths.map(p => [p.pathId, {
+    up: p.business.upBps, down: p.business.downBps, rtt: p.probe.rttP95Ms
+  }]))
+  if (cluster && !data.clusters.some(c => c.id === cluster)) cluster = ''
+  if (node && !data.nodes.some(n => n.name === node)) node = ''
+  if (!data.paths.some(p => p.pathId === selected)) selected = null
+}
+resetDerived()
+refreshScopeSelects()
+
+function nodeCluster(id) {
+  const n = nodesById.get(id)
+  return n ? n.clusterId : String(id).split('-')[0]
+}
+function clusterLabel(id) {
+  const c = data.clusters.find(c => c.id === id)
+  return c ? c.label : id
+}
+function number(v, unit = '') {
+  return v == null ? '—' : Number(Number(v).toFixed(1)).toLocaleString('zh-CN') + unit
+}
+function timeOf(ms) {
+  return ms == null ? '—' : new Date(ms).toLocaleTimeString('zh-CN', { hour12: false })
+}
+function updatedMs(src) {
+  return src && src.lastUpdatedAt ? Date.parse(src.lastUpdatedAt) : null
+}
+function ageOf(src) {
+  const t = updatedMs(src)
+  return t == null ? null : Math.max(0, Math.round((demoNow - t) / 1000))
+}
+function windowText(src) {
+  if (!src || !src.windowStart || !src.windowEnd) return '—'
+  return timeOf(Date.parse(src.windowStart)) + '–' + timeOf(Date.parse(src.windowEnd))
+}
+function updateText(src) {
+  const t = updatedMs(src)
+  if (t == null) return '—'
+  const age = ageOf(src)
+  return timeOf(t) + ' · ' + age + ' 秒前'
+}
+function rateText(p) {
+  if (p.business.upBps == null || p.business.downBps == null) return '—'
+  return number(p.business.upBps / 1e6) + ' / ' + number(p.business.downBps / 1e6)
+}
+function lossOf(probe) {
+  if (!probe || !probe.settledCount) return null
+  return probe.timeoutCount / probe.settledCount
+}
+function lossText(probe, withCount) {
+  const value = lossOf(probe)
+  if (value == null) return '—'
+  const base = number(value * 100, '%')
+  return withCount ? base + '（' + probe.timeoutCount + '/' + probe.settledCount + '）' : base
+}
+function statusOf(p) {
+  const h = p.health, probe = p.probe, biz = p.business
+  if (h.sourceOnline === false) return {label:'离线', tone:'muted', hint:'源端节点心跳过期'}
+  if (h.destinationOnline === false) return {label:'对端离线', tone:'muted', hint:'目的端节点心跳过期'}
+  if (h.probeState === 'unsupported' || probe.state === 'unsupported') return {label:'旧 Agent', tone:'muted', hint:'旧 Agent 不支持节点级遥测'}
+  if (!p.probeConfigured) return {label:'未配置', tone:'muted', hint:'仅业务观测，未配置诊断探测'}
+  if (h.probeState === 'queued') return {label:'排队', tone:'muted', hint:'已配置，等待调度'}
+  if (probe.state === 'fresh') {
+    if (h.probeState === 'timeout') return {label:'超时', tone:'bad', hint:'新鲜探测窗口内到期未收到有效回包'}
+    if (h.probeState === 'degraded') return {label:'降级', tone:'warn', hint:'连续异常超过阈值'}
+    if (h.probeState === 'insufficient_samples') return {label:'样本不足', tone:'warn', hint:'成功样本不足，分位数为空'}
+    if (p.businessExpected && biz.state === 'unavailable') return {label:'采集不可用', tone:'warn', hint:'业务采集端不可用'}
+    return {label:'正常', tone:'good', hint:'新鲜探测正常'}
+  }
+  if (p.businessExpected && biz.state === 'unavailable') return {label:'采集不可用', tone:'warn', hint:'业务采集端不可用'}
+  if (probe.state === 'stale') return {label:'探测过期', tone:'muted', hint:'保留最后已知探测读数'}
+  if (p.businessExpected && biz.state === 'stale') return {label:'业务过期', tone:'muted', hint:'业务采集最后已知读数'}
+  if (probe.state === 'missing' || probe.state === 'unsupported') return {label:'未测', tone:'muted', hint:'尚无可用探测窗口'}
+  return {label:'未知', tone:'muted', hint:'状态未知'}
+}
+function aggregateTone(list) {
+  if (list.some(p => statusOf(p).tone === 'bad')) return 'bad'
+  if (list.some(p => statusOf(p).tone === 'warn')) return 'warn'
+  if (list.some(p => p.health.sourceOnline === false || p.health.destinationOnline === false)) return 'muted'
+  return 'good'
+}
+
+function scopedPaths() {
+  return data.paths.filter(p =>
+    (!cluster || nodeCluster(p.source) === cluster || nodeCluster(p.destination) === cluster) &&
+    (!node || p.source === node || p.destination === node)
+  )
+}
+function visiblePaths() {
+  const query = q('search').value.trim().toLowerCase()
+  const transport = q('transport').value
+  const status = q('filterStatus').value
+  return scopedPaths().filter(p => {
+    const text = (p.source + ' ' + p.destination + ' ' + clusterLabel(nodeCluster(p.source)) + ' ' + clusterLabel(nodeCluster(p.destination))).toLowerCase()
+    return (!query || text.includes(query)) &&
+      (!transport || p.transport === transport) &&
+      (!status || statusOf(p).label === status)
+  }).sort(comparePaths)
+}
+function sortValue(p, key) {
+  if (key === 'state') return severity[statusOf(p).label] ?? 99
+  if (key === 'probeAge') return ageOf(p.probe)
+  if (key === 'bizAge') return ageOf(p.business)
+  if (key === 'up') return p.business.upBps == null ? null : p.business.upBps + (p.business.downBps ?? 0)
+  if (key === 'loss') return lossOf(p.probe)
+  if (key === 'rtt') return p.probe.rttP95Ms
+  return null
+}
+function comparePaths(a, b) {
+  const av = sortValue(a, sortKey), bv = sortValue(b, sortKey)
+  if (av == null && bv == null) return a.pathId.localeCompare(b.pathId)
+  if (av == null) return 1
+  if (bv == null) return -1
+  if (av === bv) return a.pathId.localeCompare(b.pathId)
+  return (av < bv ? -1 : 1) * sortDirection
+}
+function summarize(list) {
+  const configured = list.filter(p => p.probeConfigured)
+  const probeFresh = configured.filter(p => p.probe.state === 'fresh')
+  const expected = list.filter(p => p.businessExpected)
+  const bizValid = expected.filter(p => p.business.state === 'fresh' && p.business.upBps != null && p.business.downBps != null)
+  const anomalies = list.filter(p => p.probe.state === 'fresh' && (p.health.probeState === 'degraded' || p.health.probeState === 'timeout'))
+  const probeLast = probeFresh.reduce((t, p) => Math.max(t, updatedMs(p.probe) ?? 0), 0) || null
+  const bizLast = bizValid.reduce((t, p) => Math.max(t, updatedMs(p.business) ?? 0), 0) || null
+  const rateTotal = bizValid.reduce((sum, p) => sum + p.business.upBps + p.business.downBps, 0)
+  return {configured:configured.length, probeFresh:probeFresh.length, expected:expected.length, bizValid:bizValid.length, anomalies:anomalies.length, probeLast, bizLast, rateTotal}
+}
+
+function refreshScopeSelects() {
+  const clusterOptions = ['<option value="">全部集群</option>'].concat(
+    data.clusters.map(c => '<option value="' + c.id + '">' + c.label + '</option>')
+  ).join('')
+  q('clusterScope').innerHTML = clusterOptions
+  q('clusterScope').value = cluster
+  const nodesInScope = data.nodes
+  const nodeOptions = ['<option value="">全部节点</option>'].concat(
+    nodesInScope.map(n => '<option value="' + n.name + '">' + n.name + '</option>')
+  ).join('')
+  q('nodeScope').innerHTML = nodeOptions
+  q('nodeScope').value = node
+  q('nodeScope').disabled = nodesInScope.length === 0
+  q('datasetSelect').value = datasetKey
+  q('datasetBadge').textContent = datasetKey === 'stress' ? '50 节点 / 200 有向路径 · 模拟数据' : 'M0 联调样例 · network-observability/v1alpha1'
+}
+function setScope(next, push) {
+  if (Object.prototype.hasOwnProperty.call(next, 'cluster')) cluster = next.cluster || ''
+  if (Object.prototype.hasOwnProperty.call(next, 'node')) node = next.node || ''
+  if (cluster && !data.clusters.some(c => c.id === cluster)) cluster = ''
+  if (node && !nodesById.has(node)) node = ''
+  refreshScopeSelects()
+  syncURL(push !== false)
+  render()
+}
+function syncURL(push) {
+  const search = new URLSearchParams()
+  if (cluster) search.set('cluster', cluster)
+  if (node) search.set('node', node)
+  if (datasetKey === 'stress') search.set('dataset', 'stress')
+  const url = window.location.pathname + (search.toString() ? '?' + search.toString() : '')
+  try {
+    history[push ? 'pushState' : 'replaceState'](null, '', url)
+  } catch (error) {
+    // file:// 上个别浏览器限制历史 API，保留当前地址即可；深链仍可通过重新打开生效。
+  }
+}
+</script>
+<script>
+'use strict'
+function quadPoint(a, b, c, t) {
+  const u = 1 - t
+  return {
+    x: u * u * a.x + 2 * u * t * c.x + t * t * b.x,
+    y: u * u * a.y + 2 * u * t * c.y + t * t * b.y
+  }
+}
+function quadPoints(a, b, c, steps) {
+  const points = []
+  for (let i = 0; i <= steps; i++) points.push(quadPoint(a, b, c, i / steps))
+  return points
+}
+function canvasFrame(id) {
+  const canvas = q(id)
+  const width = canvas.clientWidth, height = canvas.clientHeight
+  const scale = window.devicePixelRatio || 1
+  canvas.width = Math.round(width * scale)
+  canvas.height = Math.round(height * scale)
+  const ctx = canvas.getContext('2d')
+  ctx.scale(scale, scale)
+  return {ctx, width, height}
+}
+function color(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+}
+function palette() {
+  return {good:color('--green'), warn:color('--orange'), bad:color('--red'), muted:color('--quiet')}
+}
+function viewNodeIds(list) {
+  const ids = new Set()
+  list.forEach(p => { ids.add(p.source); ids.add(p.destination) })
+  if (cluster && !node) {
+    data.nodes.filter(n => n.clusterId === cluster).forEach(n => ids.add(n.name))
+  }
+  return Array.from(ids).sort((a, b) => nodeCluster(a).localeCompare(nodeCluster(b)) || a.localeCompare(b))
+}
+function layoutNodes(list, width, height) {
+  const ids = viewNodeIds(list)
+  const cols = Math.min(6, Math.max(2, Math.ceil(Math.sqrt(ids.length))))
+  const rows = Math.max(1, Math.ceil(ids.length / cols))
+  const topPad = 46, bottomPad = 26
+  const positions = new Map()
+  ids.forEach((id, i) => {
+    const row = Math.floor(i / cols), col = i % cols
+    positions.set(id, {
+      x: ((col + 0.5) / cols) * width,
+      y: topPad + ((row + 0.5) / rows) * Math.max(60, height - topPad - bottomPad)
+    })
+  })
+  const edges = []
+  list.forEach((p, index) => {
+    const s = positions.get(p.source), t = positions.get(p.destination)
+    if (!s || !t) return
+    let control
+    if (p.transport === 'ssh_relay') {
+      control = {x: width / 2 + ((index % 7) - 3) * 10, y: 30}
+    } else {
+      const dx = t.x - s.x, dy = t.y - s.y
+      const len = Math.hypot(dx, dy) || 1
+      const bend = (p.source < p.destination ? -1 : 1) * 12
+      control = {x:(s.x + t.x) / 2 + (-dy / len) * bend, y:(s.y + t.y) / 2 + (dx / len) * bend}
+    }
+    edges.push({type:'path', pathId:p.pathId, path:p, points:quadPoints(s, t, control, 14)})
+  })
+  return {
+    mode:'nodes', positions, edges,
+    relay: list.some(p => p.transport === 'ssh_relay') ? {x:width / 2, y:22} : null
+  }
+}
+function layoutClusters(list, width, height) {
+  const positions = data.clusters.map((c, i) => ({id:c.id, x:((i + 0.5) / data.clusters.length) * width, y:height * 0.5}))
+  const groups = new Map()
+  list.forEach(p => {
+    const a = nodeCluster(p.source), b = nodeCluster(p.destination)
+    const key = a + '>' + b
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(p)
+  })
+  const edges = []
+  groups.forEach((group, key) => {
+    const [a, b] = key.split('>')
+    if (a === b) return
+    const pa = positions.find(p => p.id === a), pb = positions.find(p => p.id === b)
+    if (!pa || !pb) return
+    const ia = data.clusters.findIndex(c => c.id === a)
+    const ib = data.clusters.findIndex(c => c.id === b)
+    const lift = height * 0.2
+    // 同一对集群的两个方向分别向上下展开，避免标签重叠。
+    const control = {x:(pa.x + pb.x) / 2, y:(pa.y + pb.y) / 2 + (ia < ib ? -1 : 1) * lift}
+    const worst = group.slice().sort((x, y) => severity[statusOf(x).label] - severity[statusOf(y).label])[0]
+    edges.push({
+      type:'aggregate', key, from:a, to:b, group, worst,
+      points:quadPoints(pa, pb, control, 16),
+      labelPoint:quadPoint(pa, pb, control, 0.5),
+      tone:aggregateTone(group)
+    })
+  })
+  return {mode:'clusters', positions, edges}
+}
+function drawEdge(ctx, edge, stroke, width = 1.6) {
+  const points = edge.points
+  ctx.beginPath()
+  points.forEach((point, i) => i === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y))
+  ctx.strokeStyle = stroke
+  ctx.lineWidth = width
+  ctx.setLineDash(edge.dashed ? [4, 4] : [])
+  ctx.stroke()
+  ctx.setLineDash([])
+  const end = points[points.length - 1], prev = points[points.length - 2]
+  const angle = Math.atan2(end.y - prev.y, end.x - prev.x)
+  ctx.beginPath()
+  ctx.moveTo(end.x - 7 * Math.cos(angle - .48), end.y - 7 * Math.sin(angle - .48))
+  ctx.lineTo(end.x, end.y)
+  ctx.lineTo(end.x - 7 * Math.cos(angle + .48), end.y - 7 * Math.sin(angle + .48))
+  ctx.stroke()
+}
+function drawGraph(layout, list) {
+  const {ctx, width, height} = canvasFrame('network')
+  const colors = palette()
+  hitAreas.length = 0
+  const drawOrder = layout.mode === 'nodes'
+    ? layout.edges.filter(e => e.pathId !== selected).concat(layout.edges.filter(e => e.pathId === selected))
+    : layout.edges
+  drawOrder.forEach(edge => {
+    const tone = layout.mode === 'nodes' ? statusOf(edge.path).tone : edge.tone
+    const active = layout.mode === 'nodes' && edge.pathId === selected
+    edge.dashed = tone === 'muted'
+    ctx.globalAlpha = active ? 1 : (layout.mode === 'nodes' ? 0.66 : 1)
+    drawEdge(ctx, edge, colors[tone], active ? 3 : 1.6)
+    ctx.globalAlpha = 1
+    hitAreas.push(edge)
+  })
+  if (layout.relay) {
+    // 中继标签由 overlay 渲染，画布保留空白。
+  }
+}
+function renderOverlay(layout, list) {
+  const overlay = q('overlay')
+  const focusedNode = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.node : null
+  const focusedCluster = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.cluster : null
+  overlay.replaceChildren()
+  if (layout.mode === 'clusters') {
+    data.clusters.forEach(c => {
+      const inCluster = list.filter(p => nodeCluster(p.source) === c.id || nodeCluster(p.destination) === c.id)
+      const anomalies = inCluster.filter(p => p.probe.state === 'fresh' && (p.health.probeState === 'degraded' || p.health.probeState === 'timeout')).length
+      const nodeTotal = data.nodes.filter(n => n.clusterId === c.id).length
+      const position = layout.positions.find(p => p.id === c.id)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'clusterNode'
+      button.dataset.cluster = c.id
+      button.dataset.tone = aggregateTone(inCluster)
+      button.style.left = position.x + 'px'
+      button.style.top = position.y + 'px'
+      button.innerHTML = '<b>' + c.label.split(' · ').pop() + '</b><small>' + nodeTotal + ' 节点 · 关联异常 ' + anomalies + '</small>'
+      button.title = c.label + '：点击下钻到该集群'
+      button.setAttribute('aria-label', button.title)
+      button.onclick = () => setScope({cluster:c.id, node:''})
+      overlay.append(button)
+    })
+    if (list.some(p => nodeCluster(p.source) !== nodeCluster(p.destination))) {
+      const relay = document.createElement('div')
+      relay.className = 'relay'
+      relay.style.left = '50%'
+      relay.style.top = '11%'
+      relay.textContent = 'SSH 中继 · 跨集群'
+      overlay.append(relay)
+    }
+  } else {
+    const toneByNode = new Map()
+    list.forEach(p => {
+      [p.source, p.destination].forEach(id => {
+        const tone = statusOf(p).tone
+        const rank = {bad:0, warn:1, muted:2, good:3}
+        const current = toneByNode.get(id)
+        if (!current || rank[tone] < rank[current]) toneByNode.set(id, tone)
+      })
+    })
+    layout.positions.forEach((position, id) => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'mapNode'
+      button.id = id
+      button.dataset.node = id
+      button.dataset.tone = toneByNode.get(id) || 'good'
+      button.dataset.dim = (node && node !== id) ? 'true' : 'false'
+      button.style.left = position.x + 'px'
+      button.style.top = position.y + 'px'
+      button.textContent = id
+      button.setAttribute('aria-label', '筛选节点 ' + id)
+      button.setAttribute('aria-pressed', String(node === id))
+      button.onclick = () => setScope({node:node === id ? '' : id})
+      overlay.append(button)
+    })
+    if (layout.relay) {
+      const relay = document.createElement('div')
+      relay.className = 'relay'
+      relay.style.left = layout.relay.x + 'px'
+      relay.style.top = layout.relay.y + 'px'
+      relay.textContent = 'SSH 中继 · 控制面'
+      overlay.append(relay)
+    }
+  }
+  if (focusedNode) overlay.querySelector('[data-node="' + focusedNode + '"]')?.focus({preventScroll:true})
+  if (focusedCluster) overlay.querySelector('[data-cluster="' + focusedCluster + '"]')?.focus({preventScroll:true})
+}
+function aggregateValue(group, metric) {
+  if (metric === 'rtt') {
+    const values = group.filter(p => p.probe.state === 'fresh' && p.probe.rttP95Ms != null).map(p => p.probe.rttP95Ms)
+    return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null
+  }
+  if (metric === 'rate') {
+    const valid = group.filter(p => p.business.state === 'fresh' && p.business.upBps != null && p.business.downBps != null)
+    if (!valid.length) return null
+    return valid.reduce((sum, p) => ({up:sum.up + p.business.upBps, down:sum.down + p.business.downBps}), {up:0, down:0})
+  }
+  if (metric === 'loss') {
+    const settled = group.reduce((sum, p) => sum + (p.probe.state === 'fresh' ? p.probe.settledCount : 0), 0)
+    const timeout = group.reduce((sum, p) => sum + (p.probe.state === 'fresh' ? p.probe.timeoutCount : 0), 0)
+    return settled ? timeout / settled : null
+  }
+  return null
+}
+function metricValue(p) {
+  if (mapMetric === 'rtt') return p.probe.rttP95Ms == null ? null : number(p.probe.rttP95Ms, ' ms')
+  if (mapMetric === 'rate') return p.business.upBps == null ? null : '↑' + number(p.business.upBps / 1e6) + ' ↓' + number(p.business.downBps / 1e6)
+  return lossOf(p.probe) == null ? null : number(lossOf(p.probe) * 100, '%')
+}
+function badgeText(p) {
+  const value = metricValue(p)
+  return value == null ? (statusOf(p).label === '正常' ? '—' : statusOf(p).label) : value
+}
+function aggregateBadgeText(group, metric) {
+  const value = aggregateValue(group, metric)
+  if (metric === 'rate') return value == null ? '—' : '↑' + number(value.up / 1e6) + ' ↓' + number(value.down / 1e6)
+  if (metric === 'loss') return value == null ? '—' : number(value * 100, '%')
+  return value == null ? '—' : number(value, ' ms')
+}
+function renderBadges(layout, list) {
+  const layer = q('edgeBadges')
+  const graphRect = q('graph').getBoundingClientRect()
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.badge : null
+  layer.replaceChildren()
+  const blockers = Array.from(q('overlay').querySelectorAll('.mapNode,.clusterNode,.relay')).map(element => {
+    const r = element.getBoundingClientRect()
+    return {left:r.left - graphRect.left, right:r.right - graphRect.left, top:r.top - graphRect.top, bottom:r.bottom - graphRect.top}
+  })
+  const width = q('graph').clientWidth, height = q('graph').clientHeight
+  const budget = width < 460 ? 3 : 5
+
+  if (layout.mode === 'clusters') {
+    const edges = layout.edges.slice().sort((a, b) => {
+      if (a.worst && a.worst.pathId === selected) return -1
+      if (b.worst && b.worst.pathId === selected) return 1
+      return severity[statusOf(a.worst).label] - severity[statusOf(b.worst).label]
+    })
+    let placed = 0
+    edges.forEach(edge => {
+      if (placed >= budget) return
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'edgeBadge mono ' + edge.tone
+      button.dataset.badge = edge.worst ? edge.worst.pathId : edge.key
+      button.dataset.edge = 'aggregate'
+      button.dataset.key = edge.key
+      button.textContent = aggregateBadgeText(edge.group, mapMetric) + ' · ' + edge.group.length + ' 条'
+      button.title = edge.from + ' → ' + edge.to + ' · SSH 中继 · ' + metricMeta[mapMetric].label + ' · ' + edge.group.length + ' 条路径'
+      button.setAttribute('aria-label', button.title)
+      button.setAttribute('aria-pressed', String(Boolean(edge.worst && edge.worst.pathId === selected)))
+      button.onclick = () => drillPair(edge)
+      layer.append(button)
+      const anchors = [
+        [edge.labelPoint.x, edge.labelPoint.y],
+        [edge.labelPoint.x, edge.labelPoint.y - 16],
+        [edge.labelPoint.x, edge.labelPoint.y + 16],
+        [edge.labelPoint.x - 22, edge.labelPoint.y],
+        [edge.labelPoint.x + 22, edge.labelPoint.y]
+      ]
+      const halfWidth = button.offsetWidth / 2, halfHeight = button.offsetHeight / 2
+      const anchor = anchors.find(([x, y]) => {
+        const box = {left:x - halfWidth - 3, right:x + halfWidth + 3, top:y - halfHeight - 3, bottom:y + halfHeight + 3}
+        if (box.left < 3 || box.right > width - 3 || box.top < 3 || box.bottom > height - 3) return false
+        if (blockers.some(r => box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top)) return false
+        blockers.push(box)
+        return true
+      })
+      if (!anchor) { button.remove(); return }
+      button.style.left = anchor[0] + 'px'
+      button.style.top = anchor[1] + 'px'
+      placed++
+    })
+  } else {
+    const candidates = layout.edges.filter(edge => edge.pathId === selected || statusOf(edge.path).tone !== 'muted')
+      .sort((a, b) => {
+        if (a.pathId === selected) return -1
+        if (b.pathId === selected) return 1
+        return severity[statusOf(a.path).label] - severity[statusOf(b.path).label]
+      })
+    let placed = 0
+    for (const edge of candidates) {
+      if (placed >= budget) break
+      const button = document.createElement('button')
+      const status = statusOf(edge.path)
+      button.type = 'button'
+      button.className = 'edgeBadge mono ' + status.tone
+      button.dataset.badge = edge.pathId
+      button.textContent = badgeText(edge.path)
+      button.title = edge.path.source + ' → ' + edge.path.destination + ' · ' + (edge.path.transport === 'ssh_relay' ? 'SSH 中继' : 'TCP 直连') + ' · ' + metricMeta[mapMetric].label + ' · ' + badgeText(edge.path)
+      button.setAttribute('aria-label', button.title)
+      button.setAttribute('aria-pressed', String(edge.pathId === selected))
+      button.onclick = () => selectPath(edge.pathId)
+      layer.append(button)
+      const halfWidth = button.offsetWidth / 2, halfHeight = button.offsetHeight / 2
+      const anchors = []
+      for (let t = .1; t <= .901; t += .05) anchors.push(quadPointAt(edge.points, t))
+      const anchor = anchors.find(([x, y]) => {
+        const box = {left:x - halfWidth - 2, right:x + halfWidth + 2, top:y - halfHeight - 2, bottom:y + halfHeight + 2}
+        if (box.left < 3 || box.right > width - 3 || box.top < 3 || box.bottom > height - 3) return false
+        if (blockers.some(r => box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top)) return false
+        blockers.push(box)
+        return true
+      })
+      if (!anchor) {
+        const fallback = anchors.find(([x, y]) => x > halfWidth + 3 && x < width - halfWidth - 3 && y > halfHeight + 3 && y < height - halfHeight - 3)
+        if (edge.pathId === selected && fallback) {
+          button.style.left = fallback[0] + 'px'
+          button.style.top = fallback[1] + 'px'
+          button.style.zIndex = '3'
+          placed++
+          continue
+        }
+        button.remove()
+        continue
+      }
+      button.style.left = anchor[0] + 'px'
+      button.style.top = anchor[1] + 'px'
+      placed++
+    }
+  }
+  if (focused != null) {
+    const current = layer.querySelector('[data-badge="' + focused + '"]')
+    if (current) current.focus({preventScroll:true})
+    else q('rows').querySelector('[data-path="' + focused + '"]')?.focus({preventScroll:true})
+  }
+}
+function quadPointAt(points, t) {
+  const index = Math.max(0, Math.min(points.length - 1, Math.round((points.length - 1) * t)))
+  return [points[index].x, points[index].y]
+}
+function distance(x, y, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y
+  const length = dx * dx + dy * dy
+  const t = length ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / length)) : 0
+  return Math.hypot(x - a.x - t * dx, y - a.y - t * dy)
+}
+function hitTest(clientX, clientY) {
+  const box = q('network').getBoundingClientRect()
+  const x = clientX - box.left, y = clientY - box.top
+  let best = null, bestDistance = 10
+  hitAreas.forEach(edge => {
+    const d = Math.min(...edge.points.slice(1).map((point, i) => distance(x, y, edge.points[i], point)))
+    if (d < bestDistance) { bestDistance = d; best = edge }
+  })
+  return best
+}
+function renderGraph(list) {
+  const mode = (cluster || node) ? 'nodes' : 'clusters'
+  const graph = q('graph')
+  if (mode === 'nodes') {
+    const ids = viewNodeIds(list)
+    const cols = Math.min(6, Math.max(2, Math.ceil(Math.sqrt(ids.length))))
+    const rows = Math.max(1, Math.ceil(ids.length / cols))
+    graph.style.height = Math.max(250, Math.min(460, rows * 56 + 72)) + 'px'
+  } else {
+    graph.style.height = '272px'
+  }
+  const width = graph.clientWidth, height = graph.clientHeight
+  const layout = mode === 'clusters' ? layoutClusters(list, width, height) : layoutNodes(list, width, height)
+  currentLayout = layout
+  drawGraph(layout, list)
+  renderOverlay(layout, list)
+  renderBadges(layout, list)
+  q('mapMode').textContent = mode === 'clusters'
+    ? '集群聚合 · 点击下钻'
+    : node
+      ? (cluster ? '集群 ' + cluster + ' + 节点 ' + node : '节点 ' + node + ' · 任一端匹配')
+      : '集群 ' + cluster
+  q('graphHint').textContent = mode === 'clusters'
+    ? '全局默认按集群聚合；点击集群、异常路径或节点下钻。连线与标签可用键盘选择。'
+    : '已展开相关节点边；点击节点切换节点范围，连线或标签打开详情。'
+}
+
+function renderKPIs(scope) {
+  const summary = summarize(scope)
+  q('nodeCount').textContent = node ? '1' : String(cluster ? data.nodes.filter(n => n.clusterId === cluster).length : data.nodes.length)
+  q('clusterCount').textContent = cluster ? '1 个 Kubernetes 集群' : data.clusters.length + ' 个 Kubernetes 集群'
+  q('probeCoverage').textContent = summary.probeFresh + ' / ' + summary.configured
+  q('probeUpdated').textContent = summary.probeLast ? '更新 ' + timeOf(summary.probeLast) : '暂无新鲜探测'
+  q('bizCoverage').textContent = summary.bizValid + ' / ' + summary.expected
+  q('bizUpdated').textContent = summary.bizLast ? '更新 ' + timeOf(summary.bizLast) : '暂无有效业务读数'
+  q('issues').textContent = String(summary.anomalies)
+  q('issueTile').disabled = summary.anomalies === 0
+  q('locateMap').disabled = summary.anomalies === 0
+  q('totalRate').textContent = summary.bizValid ? number(summary.rateTotal / 1e6) : '—'
+  q('rateCoverage').textContent = summary.bizValid ? summary.bizValid + ' 条覆盖 · 近 10 秒完整窗口' : '暂无有效业务窗口'
+  q('timestamp').textContent = '快照 ' + timeOf(demoNow)
+}
+function renderTable(list) {
+  const focusedPath = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.path : null
+  q('rows').innerHTML = list.map(p => {
+    const status = statusOf(p)
+    const probe = p.probe, biz = p.business
+    const probeCell = p.probeConfigured
+      ? '<span class="muted">' + probeStateText[probe.state] + '</span> <span class="ageCell">' + number(ageOf(probe), ' 秒') + '</span>'
+      : '<span class="muted">未配置</span>'
+    const bizCell = p.businessExpected
+      ? '<span class="muted">' + bizStateText[biz.state] + '</span> <span class="ageCell">' + number(ageOf(biz), ' 秒') + '</span>'
+      : '<span class="muted">仅诊断</span>'
+    return '<tr class="' + (p.pathId === selected ? 'selected' : '') + '" data-row="' + p.pathId + '">' +
+      '<td><button type="button" class="pathButton" aria-pressed="' + String(p.pathId === selected) + '" data-path="' + p.pathId + '">' + p.source + ' → ' + p.destination + '</button></td>' +
+      '<td>' + (p.transport === 'ssh_relay' ? 'SSH 中继' : 'TCP 直连') + '</td>' +
+      '<td><span class="chip ' + status.tone + '">● ' + status.label + '</span></td>' +
+      '<td>' + probeCell + '</td>' +
+      '<td>' + bizCell + '</td>' +
+      '<td>' + rateText(p) + (p.business.upBps == null ? '' : ' Mbps') + '</td>' +
+      '<td>' + lossText(probe, false) + '</td>' +
+      '<td>' + number(probe.rttP95Ms, ' ms') + '</td>' +
+      '</tr>'
+  }).join('')
+  if (focusedPath != null) q('rows').querySelector('[data-path="' + focusedPath + '"]')?.focus({preventScroll:true})
+  q('noPaths').hidden = list.length > 0
+  document.querySelectorAll('th button[data-sort]').forEach(button => {
+    button.parentElement.setAttribute('aria-sort', button.dataset.sort === sortKey ? (sortDirection === 1 ? 'ascending' : 'descending') : 'none')
+  })
+}
+function renderReadout(p) {
+  q('mapReadout').hidden = !p
+  if (!p) return
+  const status = statusOf(p)
+  q('mapPath').textContent = p.source + ' → ' + p.destination + ' · ' + status.label
+  const method = (p.transport === 'ssh_relay' ? 'SSH 中继 · SSH/TCP 端到端' : 'TCP 直连 · 集群内')
+  q('mapMethod').textContent = method + ' · ' + (p.probeConfigured ? '已配置探测 · 探测数据' + probeStateText[p.probe.state] : '未配置探测')
+  q('mapRate').textContent = p.business.upBps == null ? '—' : number(p.business.upBps / 1e6) + ' / ' + number(p.business.downBps / 1e6) + ' Mbps'
+  q('mapRTT').textContent = number(p.probe.rttP95Ms, ' ms')
+  q('mapLoss').textContent = lossText(p.probe, true)
+}
+function chip(text, tone) {
+  return '<span class="chip ' + tone + '">● ' + text + '</span>'
+}
+function renderDetail(p) {
+  q('detail').hidden = !p
+  if (!p) return
+  const status = statusOf(p), probe = p.probe, biz = p.business
+  q('detailTitle').textContent = p.source + ' → ' + p.destination
+  q('detailMeta').innerHTML = chip(status.label, status.tone) +
+    ' <span class="pill pillBadge">' + (p.transport === 'ssh_relay' ? 'SSH 中继' : 'TCP 直连') + '</span>' +
+    ' <span class="pill pillBadge">' + (p.probeConfigured ? '已配置探测' : '未配置探测') + '</span>' +
+    ' <span class="pill pillBadge">' + (p.businessExpected ? '预期业务采集' : '仅诊断') + '</span>'
+
+  let probeRows
+  if (!p.probeConfigured) {
+    probeRows = [['数据状态', chip('未配置', 'muted')], ['说明', '仅业务观测，未配置诊断探测。']]
+  } else if (probe.state === 'unsupported') {
+    probeRows = [['数据状态', chip(probeStateText[probe.state], stateTone[probe.state])], ['说明', reasonText.old_agent]]
+  } else {
+    probeRows = [
+      ['数据状态', chip(probeStateText[probe.state], stateTone[probe.state])],
+      ['探测结果', healthText[p.health.probeState] + (p.health.reason ? ' · ' + (reasonText[p.health.reason] || p.health.reason) : '')],
+      ['已结算样本', '结算 ' + probe.settledCount + ' · 成功 ' + probe.successCount + ' · 超时 ' + probe.timeoutCount],
+      ['应答缺失', lossText(probe, true)],
+      ['RTT P50 / P95', number(probe.rttP50Ms, ' ms') + ' / ' + number(probe.rttP95Ms, ' ms') + (probe.successCount < 5 ? ' · 成功样本不足' : '')],
+      ['窗口', windowText(probe)],
+      ['更新', updateText(probe)]
+    ]
+  }
+  q('probeChip').innerHTML = !p.probeConfigured
+    ? chip('未配置', 'muted')
+    : chip(probeStateText[probe.state] || '未知', stateTone[probe.state] || 'muted')
+  q('probeBody').innerHTML = probeRows.map(([label, value]) => '<div class="kv"><span>' + label + '</span><b>' + value + '</b></div>').join('')
+
+  let bizRows
+  if (!p.businessExpected) {
+    bizRows = [['数据状态', chip('仅诊断', 'muted')], ['说明', '未预期业务采集，业务读数为空。']]
+  } else {
+    bizRows = [
+      ['数据状态', chip(bizStateText[biz.state], stateTone[biz.state])],
+      ['上行 / 下行', biz.upBps == null ? '—（当前读数为空）' : number(biz.upBps / 1e6) + ' / ' + number(biz.downBps / 1e6) + ' Mbps' + (biz.upBps === 0 && biz.downBps === 0 ? '（完整窗口零值）' : '')],
+      ['窗口', windowText(biz)],
+      ['更新', updateText(biz)],
+      ['口径', '源侧 NodeServer 转发应用字节；诊断与控制流量不计入。']
+    ]
+    if (biz.state === 'unavailable') bizRows.push(['说明', '采集端不可用，当前读数为空；探测数据独立判断。'])
+  }
+  q('bizChip').innerHTML = chip(p.businessExpected ? (bizStateText[biz.state] || '未知') : '仅诊断', p.businessExpected ? (stateTone[biz.state] || 'muted') : 'muted')
+  q('bizBody').innerHTML = bizRows.map(([label, value]) => '<div class="kv"><span>' + label + '</span><b>' + value + '</b></div>').join('')
+
+  const probeProto = p.transport === 'ssh_relay' ? 'SSH/TCP 端到端探测' : '直连 TCP 探测'
+  q('method').textContent = probeProto + '；业务速率为源侧转发字节（近 10 秒完整窗口）；新鲜度阈值 30 秒；趋势为模拟历史。'
+}
+function trendValue(p, metric) {
+  if (metric === 'rtt') return p.probe.rttP95Ms
+  if (metric === 'loss') return lossOf(p.probe)
+  if (metric === 'up') return p.business.upBps == null ? null : p.business.upBps / 1e6
+  return null
+}
+function drawTrend(p) {
+  const metric = q('trendMetric').value
+  const raw = trendValue(p, metric)
+  const value = metric === 'loss' && raw != null ? raw * 100 : raw
+  const unit = {rtt:' ms', loss:'%', up:' Mbps'}[metric]
+  const {ctx, width, height} = canvasFrame('trend')
+  if (width === 0) return
+  const count = Number(q('range').value) === 5 ? 21 : 41
+  const x0 = Math.min(68, width * .28), x1 = width - 12, y0 = 13, y1 = height - 24
+  const max = value == null ? 1 : metric === 'loss' ? Math.min(100, Math.max(1, value * 1.35)) : metric === 'up' && value === 0 ? 1 : Math.max(2, value * 1.35)
+  ctx.font = '10px system-ui'
+  ctx.fillStyle = color('--quiet')
+  ctx.strokeStyle = color('--edge')
+  ctx.lineWidth = 1
+  for (let i = 0; i <= 3; i++) {
+    const y = y0 + (y1 - y0) * i / 3
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke()
+    if (value != null) ctx.fillText(number(max * (1 - i / 3), unit), 0, y + 3)
+  }
+  ctx.fillText(q('range').value + ' 分钟前', x0, y1 + 15)
+  ctx.textAlign = 'right'; ctx.fillText('现在', x1, y1 + 15); ctx.textAlign = 'left'
+  q('trend').setAttribute('aria-label', p.source + ' 到 ' + p.destination + '，' + q('trendMetric').selectedOptions[0].textContent + '，' + (value == null ? '暂无样本' : number(value, unit)))
+  if (value == null) {
+    ctx.fillText('当前没有可用样本', x0 + 8, (y0 + y1) / 2)
+    return
+  }
+  const source = metric === 'up' ? p.business.state : p.probe.state
+  ctx.beginPath()
+  let continuous = false
+  for (let i = 0; i < count; i++) {
+    const v = i === count - 1 ? value : Math.min(max, Math.max(0, value * (.90 + .12 * Math.sin((i - count + counter) * .69) + .07 * Math.cos(i * 1.9))))
+    const x = x0 + (x1 - x0) * i / (count - 1)
+    const y = y1 - (y1 - y0) * v / max
+    if (continuous) ctx.lineTo(x, y); else ctx.moveTo(x, y)
+    continuous = true
+  }
+  ctx.strokeStyle = color('--blue')
+  ctx.lineWidth = 2
+  ctx.setLineDash(source === 'stale' ? [5, 3] : [])
+  ctx.stroke()
+  ctx.setLineDash([])
+}
+function render() {
+  const scope = scopedPaths()
+  const list = visiblePaths()
+  if (!list.some(p => p.pathId === selected)) selected = list.length ? list[0].pathId : null
+  renderKPIs(scope)
+  renderTable(list)
+  renderGraph(list)
+  const path = data.paths.find(p => p.pathId === selected) || null
+  renderReadout(path)
+  renderDetail(path)
+  drawTrend(path || {probe:{}, business:{}, source:'', destination:''})
+  const parts = []
+  if (cluster) parts.push('集群 ' + cluster)
+  if (node) parts.push('节点 ' + node)
+  q('scopeCaption').textContent = parts.length
+    ? '范围：' + parts.join(' + ') + ' · 摘要、拓扑与表格共用'
+    : '范围：全部集群 · 摘要、拓扑与表格共用'
+  q('count').textContent = list.length + ' 条'
+  q('backToGlobal').hidden = !(cluster || node)
+  q('backToGlobal').textContent = '返回全局'
+  const filterStatus = q('filterStatus').value
+  q('filterStatus').value = Array.from(q('filterStatus').options).some(o => o.value === filterStatus) ? filterStatus : ''
+}
+function selectPath(pathId) {
+  selected = pathId
+  render()
+}
+function drillPair(edge) {
+  q('search').value = ''
+  q('transport').value = ''
+  q('filterStatus').value = ''
+  selected = edge.worst.pathId
+  setScope({cluster:nodeCluster(edge.worst.source), node:''})
+}
+function locateAnomaly() {
+  const scope = scopedPaths()
+  const anomalies = scope.filter(p => p.probe.state === 'fresh' && (p.health.probeState === 'degraded' || p.health.probeState === 'timeout'))
+    .sort((a, b) => severity[statusOf(a).label] - severity[statusOf(b).label] || a.pathId.localeCompare(b.pathId))
+  if (!anomalies.length) return
+  const target = anomalies[anomalyCursor++ % anomalies.length]
+  q('search').value = ''
+  q('transport').value = ''
+  q('filterStatus').value = ''
+  selected = target.pathId
+  setScope({cluster:nodeCluster(target.source), node:''})
+}
+function bindEvents() {
+  const statusLabels = ['超时', '降级', '采集不可用', '样本不足', '离线', '对端离线', '旧 Agent', '排队', '探测过期', '业务过期', '未测', '未配置', '正常']
+  q('filterStatus').innerHTML = '<option value="">全部状态</option>' + statusLabels.map(label => '<option value="' + label + '">' + label + '</option>').join('')
+  q('network').onclick = event => {
+    const edge = hitTest(event.clientX, event.clientY)
+    if (!edge) return
+    if (edge.type === 'aggregate') drillPair(edge)
+    else selectPath(edge.pathId)
+  }
+  q('rows').onclick = event => {
+    const row = event.target.closest('[data-row]')
+    if (row) selectPath(row.dataset.row)
+  }
+  document.querySelectorAll('[data-sort]').forEach(button => {
+    button.onclick = () => {
+      const key = button.dataset.sort
+      sortDirection = key === sortKey ? -sortDirection : (key === 'state' || key === 'probeAge' || key === 'bizAge' ? 1 : -1)
+      sortKey = key
+      render()
+    }
+  })
+  q('search').oninput = render
+  q('transport').onchange = render
+  q('filterStatus').onchange = render
+  q('clusterScope').onchange = () => setScope({cluster:q('clusterScope').value})
+  q('nodeScope').onchange = () => setScope({node:q('nodeScope').value})
+  q('clearScope').onclick = () => { q('search').value = ''; q('transport').value = ''; q('filterStatus').value = ''; setScope({cluster:'', node:''}) }
+  q('backToGlobal').onclick = () => setScope({cluster:'', node:''})
+  q('datasetSelect').onchange = () => {
+    datasetKey = q('datasetSelect').value === 'stress' ? 'stress' : 'm0'
+    builtAt = Date.now()
+    demoNow = builtAt
+    data = buildDataset(datasetKey, builtAt)
+    cluster = ''
+    node = ''
+    selected = null
+    counter = 0
+    q('filterStatus').value = ''
+    q('search').value = ''
+    q('transport').value = ''
+    resetDerived()
+    refreshScopeSelects()
+    syncURL(true)
+    render()
+  }
+  document.querySelectorAll('[data-map-metric]').forEach(button => {
+    button.onclick = () => {
+      mapMetric = button.dataset.mapMetric
+      document.querySelectorAll('[data-map-metric]').forEach(option => option.setAttribute('aria-pressed', String(option === button)))
+      q('mapUnit').textContent = metricMeta[mapMetric].window
+      renderGraph(visiblePaths())
+    }
+  })
+  q('locateMap').onclick = locateAnomaly
+  q('issueTile').onclick = locateAnomaly
+  q('range').onchange = () => drawTrend(data.paths.find(p => p.pathId === selected) || {probe:{}, business:{}, source:'', destination:''})
+  q('trendMetric').onchange = q('range').onchange
+  q('pause').onclick = () => {
+    paused = !paused
+    q('pause').textContent = paused ? '恢复' : '暂停'
+    q('liveStatus').textContent = paused ? '模拟数据 · 已暂停' : '模拟数据 · 每 5 秒刷新'
+    q('liveDot').className = 'dot ' + (paused ? 'muted' : 'good')
+    if (!paused) tick()
+  }
+  window.addEventListener('popstate', () => {
+    const link = new URLSearchParams(window.location.search)
+    datasetKey = link.get('dataset') === 'stress' ? 'stress' : 'm0'
+    if (data.dataset !== datasetKey) {
+      builtAt = Date.now(); demoNow = builtAt
+      data = buildDataset(datasetKey, builtAt)
+      counter = 0
+      resetDerived()
+    }
+    cluster = link.get('cluster') || ''
+    node = link.get('node') || ''
+    resetDerived()
+    refreshScopeSelects()
+    render()
+  })
+}
+function tick() {
+  if (paused || document.hidden) return
+  counter++
+  demoNow = Date.now()
+  data.paths.forEach(p => {
+    const base = baselines.get(p.pathId)
+    if (p.probe.state === 'fresh') {
+      p.probe.lastUpdatedAt = new Date(demoNow).toISOString()
+      p.probe.windowEnd = p.probe.lastUpdatedAt
+      p.probe.windowStart = new Date(demoNow - 300 * 1000).toISOString()
+      if (base && base.rtt != null && p.health.probeState !== 'timeout') {
+        p.probe.rttP95Ms = Number((base.rtt * (1 + .07 * Math.sin(counter * .55 + p.pathId.length))).toFixed(1))
+        if (p.probe.rttP50Ms != null) p.probe.rttP50Ms = Number((p.probe.rttP95Ms * .75).toFixed(1))
+      }
+    }
+    if (p.business.state === 'fresh') {
+      p.business.lastUpdatedAt = new Date(demoNow).toISOString()
+      p.business.windowEnd = p.business.lastUpdatedAt
+      p.business.windowStart = new Date(demoNow - 10 * 1000).toISOString()
+      if (base && base.up != null && base.up > 0) {
+        p.business.upBps = Math.max(0, Math.round(base.up * (1 + .10 * Math.sin(counter * .76 + p.pathId.length))))
+      }
+      if (base && base.down != null && base.down > 0) {
+        p.business.downBps = Math.max(0, Math.round(base.down * (1 + .08 * Math.cos(counter * .65 + p.pathId.length))))
+      }
+    }
+  })
+  render()
+}
+bindEvents()
+new ResizeObserver(() => {
+  renderGraph(visiblePaths())
+  const path = data.paths.find(p => p.pathId === selected)
+  if (path) drawTrend(path)
+}).observe(q('graph'))
+setInterval(tick, 5000)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick() })
+render()
+</script>
+</html>
