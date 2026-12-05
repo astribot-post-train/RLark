@@ -1,0 +1,73 @@
+:root {
+  color-scheme: dark;
+  background: #0e1623;
+  color: #e4ebf6;
+  font:
+    15px system-ui,
+    sans-serif;
+}
+
+.station-operator {
+  margin: auto;
+  max-width: 1440px;
+  padding: 1rem;
+}
+
+.station-operator header,
+.station-operator-toolbar,
+.station-operator-list article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.station-operator header {
+  justify-content: space-between;
+}
+
+.station-operator-toolbar,
+.station-operator article {
+  padding: 0.75rem;
+  margin-block: 0.5rem;
+  border: 1px solid #314459;
+  border-radius: 0.5rem;
+  background: #152232;
+}
+
+.station-operator button,
+.station-operator input {
+  font: inherit;
+  border: 1px solid #456079;
+  border-radius: 0.35rem;
+  padding: 0.45rem;
+  background: #152232;
+  color: inherit;
+}
+
+.station-operator button:disabled {
+  opacity: 0.55;
+}
+
+.station-operator-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 0.75rem;
+}
+
+.station-operator-wall img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-block: 0.5rem;
+  object-fit: cover;
+}
+
+.station-operator-detail pre {
+  overflow: auto;
+}
+
+.station-operator-hold {
+  touch-action: none;
+  user-select: none;
+}

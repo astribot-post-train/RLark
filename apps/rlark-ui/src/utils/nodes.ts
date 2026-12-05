@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, CircleDot, CloudCog, Server } from "lucide-react";
+import { Bot, CircleDot, CloudCog, Laptop, Server } from "lucide-react";
 import { nodes as mockNodes, type NodeKind } from "../data";
 import type { CRDNode, CRDNodeLite, NodeCategory } from "../types";
 import {
@@ -90,6 +90,7 @@ export const categoryLabels: Record<
   cloud: { zh: "云算力", en: "Cloud", icon: CloudCog },
   edge: { zh: "端算力", en: "Edge", icon: Server },
   robot: { zh: "端真机", en: "Robot", icon: Bot },
+  dev: { zh: "开发机", en: "Dev machine", icon: Laptop },
   unknown: { zh: "其他", en: "Other", icon: CircleDot },
 };
 
