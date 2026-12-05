@@ -1,0 +1,44 @@
+# Apply the station operator identities and member admission policy before running.
+# IAM stays disabled until the operator signing key is explicitly supplied.
+name: astribot-station-operator
+services:
+  gateway:
+    image: ${STATION_OPERATOR_IMAGE:?use a digest-pinned Astribot control-plane image}
+    command:
+      - /usr/local/bin/station-operator
+      - --mode=gateway
+      - --kubeconfig=/identity/kubeconfig
+      - --public-key=/identity/station-public.pem
+    volumes:
+      - type: bind
+        source: ${STATION_OPERATOR_GATEWAY_IDENTITY:?set gateway identity directory}
+        target: /identity
+        read_only: true
+        bind: {create_host_path: false}
+    networks:
+      rlark: {aliases: [astribot-station-operator]}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+  dispatcher:
+    image: ${STATION_OPERATOR_IMAGE:?use a digest-pinned Astribot control-plane image}
+    command:
+      - /usr/local/bin/station-operator
+      - --mode=dispatcher
+      - --kubeconfig=/identity/kubeconfig
+    volumes:
+      - type: bind
+        source: ${STATION_OPERATOR_DISPATCHER_IDENTITY:?set dispatcher identity directory}
+        target: /identity
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [rlark]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+networks:
+  rlark:
+    external: true
+    name: fleet-rlark-env_rlark-network

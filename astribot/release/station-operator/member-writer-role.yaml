@@ -1,0 +1,17 @@
+# Grant only after member-writer-policy.yaml is active on this member.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: station-operator-writer
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: station-operator-member-write
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: station-operator-writer}
+subjects:
+  - {kind: ServiceAccount, name: writer, namespace: station-operator}

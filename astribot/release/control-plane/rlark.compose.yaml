@@ -1,0 +1,216 @@
+# RLark 自己的控制面服务（server、controller-manager、gateway）、IAM、控制台 rlark-ui，和 Station 的 API 与 controller，从合并树同一个提交构建出的镜像起。
+# kcp、数据库和仓库不在这里，发布不动它们。
+#
+# 每个组件用自己在 kcp 里的身份（kcp 每次启动都换管理员令牌，组件不能拿它的拷贝）：
+#   ${R}/identity/<组件>/{kubeconfig,token}，由 rlarkadm 写出，管理员凭据只在这一刻读一次：
+#     rlarkadm identity issue --kcp-kubeconfig <kcp 本次启动写的 admin.kubeconfig> --kcp-server https://<组件到 kcp 的地址>:6443 \
+#       --output-dir ${R}/identity --station
+#   再执行一次只会补齐缺的，不换已发的令牌。轮换：rlarkadm identity rotate …（组件一分钟内读到新令牌，不用重启）。
+#
+# Station（station-api、station-controller）只靠 kcp 和下面的文件，不在任何成员集群里，所以集群没了也能用它重建。
+# 两个都用宿主机网络：Station API 要在隧道地址和局域网地址上都能访问，controller 经 Hub 的发现中继登录机器，
+# 中继只认 Hub 的隧道地址。它们用的文件：
+#   ${R}/identity/station-api、${R}/identity/station-controller   kcp 里的身份（上面的 --station）
+#   ${R}/station-api-tls/{tls.crt,tls.key}                        Station API 的服务证书，SAN 含隧道地址和 station.bootstrapURL 的地址
+#   ${R}/station-service-credential/token                         网关读网络概况的凭据（网关用的同一份）
+#   ${STATION_BOOTSTRAP_DIR}/ca.crt                               签发这张证书的 CA（发给入网的机器）
+#   ${STATION_BOOTSTRAP_DIR}/${STATION_INSTALLER}                 安装包，发布从仓库取来放好
+#
+# 这个文件和 env 文件都由发布写（`rlarkctl release apply`），机器上不手改：文件就是发布所出自的树里的这一份，
+# env 文件（没有任何密钥）是环境文件给的站点取值加上各服务的镜像：
+#   R                          组件身份、证书、数据库配置所在的目录（环境文件 controlPlane.variables）
+#   STATION_API_ADDRESS        网关到 Station API 的地址（同上）
+#   INSTALLER_STORAGE          公网上的机器从哪个 S3 存储下载安装包，“<存储>:<前缀>”（同上）；没有就发不出公网的入网码
+#   GATEWAY_TOKEN_TTL          网关签的登录令牌有效期（同上）
+#   STATION_API_BOOTSTRAP_URL  入网的机器到 Station API 的地址（环境文件 station.bootstrapURL）
+#   STATION_BOOTSTRAP_DIR      Station 的安装包目录（环境文件 station.bootstrapDir）
+#   STATION_INSTALLER          在用的安装包：发布的 installer-<环境> 的镜像引用，也是它在目录里的路径
+#   ADDONS                     运行时加载的 Addon 目录（环境文件 addonCatalog；每个 Addon 一个子目录：addon.yaml 和它的清单，放进去 5 秒内生效）
+#   RLARK_SERVER_IMAGE、RLARK_CONTROLLER_MANAGER_IMAGE、RLARK_GATEWAY_IMAGE、RLARK_UI_IMAGE、ASTRIBOT_IAM_IMAGE、STATION_API_IMAGE、STATION_CONTROLLER_IMAGE  各服务在跑的镜像
+#   camera-media 是默认关闭的 profile；媒体配置和 Gateway 凭据从独立的受保护文件只读挂载，不放进发布 env。
+# 发布前先渲染 MediaMTX 配置；各服务在自己那一步（gateway、Station 先于各集群 agent，server 在它们之后，console 最后）
+# 镜像或 Compose 定义（`docker compose config --hash`）变了才 `up -d --no-deps <服务>`；受保护文件内容变更后，按运维文档显式重建对应服务。
+
+name: rlark
+
+x-rlark: &rlark
+  restart: unless-stopped
+  networks: [rlark]
+
+services:
+  rlark-server:
+    <<: *rlark
+    image: ${RLARK_SERVER_IMAGE:?the release's rlark-server}
+    container_name: rlark-server
+    command:
+      - /usr/local/bin/server
+      - --kubeconfig=/etc/rlark/kcp/kubeconfig
+      - --https-port=8443
+      - --ssh-port=2222
+      - --auto-sign-tls-ca-cert
+      - --tls-domains=localhost,rlark-server
+      - --db-config=/etc/rlark/db-config.yaml
+    ports: ["2222:2222", "8443:8443"]
+    volumes:
+      - ${R}/identity/rlark-server:/etc/rlark/kcp:ro
+      - ${R}/db-config.yaml:/etc/rlark/db-config.yaml:ro
+
+  rlark-controller-manager:
+    <<: *rlark
+    image: ${RLARK_CONTROLLER_MANAGER_IMAGE:?the release's rlark-controller-manager}
+    container_name: rlark-controller-manager
+    command:
+      - /usr/local/bin/controller-manager
+      - --kubeconfig=/etc/rlark/kcp/kubeconfig
+      - --server-address=https://rlark-server:8443
+      - --leader-election=false
+      - --metrics-bind-address=:0
+      - --health-probe-bind-address=:0
+      - --db-config=/etc/rlark/db-config.yaml
+    volumes:
+      - ${R}/identity/rlark-controller-manager:/etc/rlark/kcp:ro
+      - ${R}/db-config.yaml:/etc/rlark/db-config.yaml:ro
+    depends_on: [rlark-server]
+
+  rlark-gateway:
+    <<: *rlark
+    image: ${RLARK_GATEWAY_IMAGE:?the release's rlark-gateway}
+    container_name: rlark-gateway
+    user: "0"
+    environment:
+      SSL_CERT_FILE: /etc/rlark/registry-ca.crt
+      RLARK_ADDON_CATALOG_DIR: /etc/rlark/addons
+      RLARK_CAMERA_WHEP_ORIGIN: ${RLARK_CAMERA_WHEP_ORIGIN:-}
+      RLARK_CAMERA_WHEP_CONTROL_ORIGIN: ${RLARK_CAMERA_WHEP_CONTROL_ORIGIN:-}
+      RLARK_CAMERA_WHEP_NODES: ${RLARK_CAMERA_WHEP_NODES:-}
+      RLARK_CAMERA_CREDENTIAL_FILE: /etc/rlark/kcp/camera-credentials.json
+    networks: [rlark, camera-media]
+    command:
+      - /usr/local/bin/gateway
+      - --kubeconfig=/etc/rlark/kcp/kubeconfig
+      - --addr=:8080
+      - --server-address=https://rlark-server:8443
+      - --db-config=/etc/rlark/db-config.yaml
+      - --registry-browse-allowed-hosts=10.0.0.0/8,192.168.0.0/16,registry.rlark.internal:5443
+      - --station-api-address=${STATION_API_ADDRESS:?the environment's controlPlane.variables}
+      - --station-api-ca-file=/etc/rlark/station-ca.crt
+      - --station-gateway-credential-file=/etc/rlark/station-service/token
+      - --station-api-bootstrap-url=${STATION_API_BOOTSTRAP_URL:?the environment's station.bootstrapURL}
+      - --installer-storage=${INSTALLER_STORAGE:-}
+      - --jwt-token-ttl=${GATEWAY_TOKEN_TTL:?the environment's controlPlane.variables}
+      - --disable-native-login
+      - --submission-verification-key=/etc/rlark/submission-public.pem
+    ports: ["19000:8080"]
+    volumes:
+      - ${R}/registry-ca.crt:/etc/rlark/registry-ca.crt:ro
+      - ${R}/station-network-summary/station-ca.crt:/etc/rlark/station-ca.crt:ro
+      - ${R}/station-service-credential:/etc/rlark/station-service:ro
+      - ${R}/identity/rlark-gateway:/etc/rlark/kcp:ro
+      - ${R}/db-config.yaml:/etc/rlark/db-config.yaml:ro
+      - type: bind
+        source: ${R}/iam/submission-public.pem
+        target: /etc/rlark/submission-public.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - ${ADDONS:?the environment's addonCatalog}:/etc/rlark/addons:ro
+    depends_on: [rlark-server]
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.4@sha256:c730bccdbc8739f8f0c13cefe9bea8b61926f599b88fa4d0d229baa91846c7bc
+    container_name: rlark-mediamtx
+    profiles: [camera-media]
+    restart: unless-stopped
+    cpus: 4.0
+    mem_limit: 8g
+    volumes:
+      - type: bind
+        source: ${MEDIAMTX_CONFIG_FILE:-/etc/rlark/mediamtx.yml}
+        target: /mediamtx.yml
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - "${MEDIAMTX_RTSP_BIND_ADDRESS:-127.0.0.1}:8554:8554/tcp"
+      - "${MEDIAMTX_ICE_BIND_ADDRESS:-127.0.0.1}:8189:8189/udp"
+      - "${MEDIAMTX_ICE_BIND_ADDRESS:-127.0.0.1}:8189:8189/tcp"
+    networks: [camera-media]
+
+  astribot-iam:
+    <<: *rlark
+    # The release stages service images after writing the compose file; use a valid image until IAM is staged.
+    image: ${ASTRIBOT_IAM_IMAGE:-${RLARK_SERVER_IMAGE}}
+    container_name: astribot-iam
+    command:
+      - /usr/local/bin/astribot-iam
+      - --addr=:8081
+      - --db-config=/etc/rlark/db-config.yaml
+      - --upstream-tokens=/etc/rlark/iam/upstream-tokens.json
+      - --submission-signing-key=/etc/rlark/iam/submission-private.pem
+      - --station-operator-signing-key=${STATION_OPERATOR_SIGNING_KEY:-}
+      - --station-operator-canary-user-id=${STATION_OPERATOR_CANARY_USER_ID:-}
+    volumes:
+      - ${R}/db-config.yaml:/etc/rlark/db-config.yaml:ro
+      - ${R}/iam:/etc/rlark/iam:ro
+    depends_on: [rlark-server]
+
+  station-api:
+    # Until the release stages Station (after the compose file is written), a valid image, as for IAM.
+    image: ${STATION_API_IMAGE:-${RLARK_SERVER_IMAGE}}
+    container_name: station-api
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - /usr/local/bin/station-api
+      - --addr=:18443
+      - --kubeconfig=/etc/rlark/kcp/kubeconfig
+      - --member-credentials-namespace=station-member-credentials
+      - --tls-cert-file=/etc/rlark/station-api-tls/tls.crt
+      - --tls-key-file=/etc/rlark/station-api-tls/tls.key
+      - --gateway-credential-file=/etc/rlark/station-service/token
+      - --bootstrap-ca-file=/var/run/station-bootstrap/ca.crt
+      - --bootstrap-bundle-file=/var/run/station-bootstrap/${STATION_INSTALLER:?the release's installer for the environment}
+    volumes:
+      - ${R}/identity/station-api:/etc/rlark/kcp:ro
+      - ${R}/station-api-tls:/etc/rlark/station-api-tls:ro
+      - ${R}/station-service-credential:/etc/rlark/station-service:ro
+      - ${STATION_BOOTSTRAP_DIR:?the environment's station.bootstrapDir}:/var/run/station-bootstrap:ro
+      - ${ADDONS}:/var/lib/rlark/addons:ro
+
+  station-controller:
+    image: ${STATION_CONTROLLER_IMAGE:-${RLARK_SERVER_IMAGE}}
+    container_name: station-controller
+    restart: unless-stopped
+    network_mode: host
+    # The image's own user cannot read the identity rlarkadm writes for root.
+    user: "0"
+    command:
+      - --management-kubeconfig=/etc/rlark/kcp/kubeconfig
+      - --member-credentials-namespace=station-member-credentials
+      - --metrics-bind-address=127.0.0.1:18080
+      # A release asks this port whether the controller is ready (apps/rlark/astribot/release/installer.go).
+      - --health-probe-bind-address=127.0.0.1:18081
+      - --installer-bundle=/var/run/station-bootstrap/${STATION_INSTALLER}
+      - --station-api-bootstrap-url=${STATION_API_BOOTSTRAP_URL}
+      - --station-api-ca-file=/var/run/station-bootstrap/ca.crt
+    volumes:
+      - ${R}/identity/station-controller:/etc/rlark/kcp:ro
+      - ${STATION_BOOTSTRAP_DIR}:/var/run/station-bootstrap:ro
+      - ${ADDONS}:/var/lib/rlark/addons:ro
+
+  # 控制台：/api/ 转给网关，/api/iam/ 转给同一发布的 IAM 服务。
+  # 用户打开 http://<控制面地址>/；IAM 管理会话是浏览器入口，Gateway 原生账密登录在发布版禁用。
+  rlark-ui:
+    image: ${RLARK_UI_IMAGE:?the release's rlark-ui}
+    container_name: rlark-ui
+    restart: unless-stopped
+    networks: [rlark]
+    environment:
+      RLARK_GATEWAY_URL: http://rlark-gateway:8080
+      ASTRIBOT_IAM_URL: http://astribot-iam:8081
+      STATION_OPERATOR_URL: ${STATION_OPERATOR_URL:-http://127.0.0.1:9}
+    ports: ["80:80", "5141:5141"]
+    depends_on: [rlark-gateway, astribot-iam]
+
+networks:
+  rlark: {external: true, name: fleet-rlark-env_rlark-network}
+  camera-media:
+    internal: true
