@@ -79,7 +79,8 @@ type KubernetesEnv struct {
 	// node-agent for image pre-pull progress monitoring. Defaults to
 	// /run/containerd/containerd.sock when empty. Set this for non-standard
 	// runtimes such as k3s (/run/k3s/containerd/containerd.sock).
-	ContainerdSocket string `json:"containerdSocket,omitempty" yaml:"containerd-socket,omitempty"`
+	ContainerdSocket      string `json:"-" yaml:"-"`
+	AstribotKubernetesEnv `json:",inline" yaml:",inline"`
 }
 
 // ComponentConfig holds configuration options.
@@ -197,6 +198,11 @@ func LoadDeployConfig(path string) (*DeployConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read deploy config: %w", err)
 	}
+	return ParseDeployConfig(data)
+}
+
+// ParseDeployConfig uses the same strict YAML contract as the installer.
+func ParseDeployConfig(data []byte) (*DeployConfig, error) {
 	var cfg DeployConfig
 	if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal deploy config: %w", err)

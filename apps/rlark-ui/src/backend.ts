@@ -7,6 +7,7 @@ import type {
   SignAgentCertResponse,
 } from "./types.js";
 import type { CRDJob, CRDTask, CRDWorkflow } from "./crdModels.js";
+import { withSlashes } from "./astribot/lib/slashes.js";
 
 type ItemList<T> = { items?: T[] };
 type DataResponse<T> = { data?: T };
@@ -334,8 +335,8 @@ export const imagesApi = {
 };
 
 export const imageRegistriesApi = {
-  list() {
-    return requestJson<ImageRegistryItem[]>("/api/v1/image-registries");
+  list(signal?: AbortSignal) {
+    return requestJson<ImageRegistryItem[]>("/api/v1/image-registries", { signal });
   },
   create(body: object) {
     return request("/api/v1/image-registries", { method: "POST", body });
@@ -390,10 +391,10 @@ const storageObjectPath = (storageClass: string) =>
 export const storageObjectsApi = {
   list<T>(storageClass: string, prefix: string) {
     return requestJson<T>(
-      withQuery(`${storageObjectPath(storageClass)}/list`, {
+      withSlashes(withQuery(`${storageObjectPath(storageClass)}/list`, {
         prefix,
         maxKeys: 100,
-      }),
+      })),
     );
   },
   upload(storageClass: string, formData: FormData) {
@@ -405,14 +406,14 @@ export const storageObjectsApi = {
   download<T>(storageClass: string, key: string) {
     return requestJson<T>(
       withQuery(
-        `${storageObjectPath(storageClass)}/object/${encodeURIComponent(key)}`,
+        `${storageObjectPath(storageClass)}/object/${withSlashes(encodeURIComponent(key))}`,
         { expire: 3600 },
       ),
     );
   },
   remove(storageClass: string, key: string) {
     return request(
-      `${storageObjectPath(storageClass)}/object/${encodeURIComponent(key)}`,
+      `${storageObjectPath(storageClass)}/object/${withSlashes(encodeURIComponent(key))}`,
       { method: "DELETE" },
     );
   },

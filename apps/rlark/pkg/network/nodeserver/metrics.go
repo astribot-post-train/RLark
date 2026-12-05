@@ -2,6 +2,7 @@ package nodeserver
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	rlarkmetrics "github.com/rlinf/rlark/apps/rlark/pkg/metrics"
 )
@@ -11,10 +12,11 @@ const subsystem = "nodeserver"
 var metrics = newNodeServerMetrics()
 
 type nodeServerMetrics struct {
-	connectionsTotal  prometheus.Counter
-	connectionsActive prometheus.Gauge
-	dialTotal         *prometheus.CounterVec
-	sshReconnectTotal *prometheus.CounterVec
+	connectionsTotal         prometheus.Counter
+	connectionsActive        prometheus.Gauge
+	dialTotal                *prometheus.CounterVec
+	sshReconnectTotal        *prometheus.CounterVec
+	unmatchedTelemetryRoutes prometheus.Counter
 }
 
 func newNodeServerMetrics() *nodeServerMetrics {
@@ -53,12 +55,21 @@ func newNodeServerMetrics() *nodeServerMetrics {
 		[]string{"domain"},
 	)
 
-	prometheus.MustRegister(connectionsTotal, connectionsActive, dialTotal, sshReconnectTotal)
+	unmatchedTelemetryRoutes := prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: rlarkmetrics.Namespace,
+		Subsystem: subsystem,
+		Name:      "unmatched_telemetry_routes_total",
+		Help:      "Total TCP relays omitted from network telemetry because no configured route matched.",
+	})
+
+	// The node server runs in the agent, whose metrics are those of its controllers' registry.
+	ctrlmetrics.Registry.MustRegister(connectionsTotal, connectionsActive, dialTotal, sshReconnectTotal, unmatchedTelemetryRoutes)
 	return &nodeServerMetrics{
-		connectionsTotal:  connectionsTotal,
-		connectionsActive: connectionsActive,
-		dialTotal:         dialTotal,
-		sshReconnectTotal: sshReconnectTotal,
+		connectionsTotal:         connectionsTotal,
+		connectionsActive:        connectionsActive,
+		dialTotal:                dialTotal,
+		sshReconnectTotal:        sshReconnectTotal,
+		unmatchedTelemetryRoutes: unmatchedTelemetryRoutes,
 	}
 }
 

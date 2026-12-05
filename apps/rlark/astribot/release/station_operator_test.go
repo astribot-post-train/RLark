@@ -1,0 +1,61 @@
+package release
+
+import (
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+)
+
+func TestStationOperatorBootstrapRejectsDelistedMemberBeforeReadingCredentials(t *testing.T) {
+	member := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "rlinf.io/v1alpha1",
+		"kind":       "Cluster",
+		"metadata":   map[string]any{"name": "delisted-member"},
+		"spec":       map[string]any{"delisted": true},
+	}}
+	inventory := fake.NewSimpleDynamicClient(runtime.NewScheme(), member)
+	err := BootstrapStationOperatorMember(t.Context(), inventory, nil, "delisted-member", nil, Tree{})
+	if err == nil || !strings.Contains(err.Error(), "active registered member") {
+		t.Fatalf("expected rejection before reading credentials, got %v", err)
+	}
+}
+
+func TestStationOperatorPreflightChecksOnlySelectedRegistrations(t *testing.T) {
+	cluster := func(name, uid string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "rlinf.io/v1alpha1",
+			"kind":       "Cluster",
+			"metadata":   map[string]any{"name": name, "uid": uid},
+		}}
+	}
+	inventory := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{clusterGVR: "ClusterList"},
+		cluster("selected", "uid-1"), cluster("excluded", "uid-2"))
+	core := kubefake.NewSimpleClientset()
+	check := func(wanted string) {
+		t.Helper()
+		if err := verifyStationOperatorMembers(t.Context(), inventory, core); err == nil || !strings.Contains(err.Error(), wanted) {
+			t.Fatalf("expected %q, got %v", wanted, err)
+		}
+	}
+	check("read station operator scope")
+	for range 2 {
+		if err := SetStationOperatorScope(t.Context(), inventory, core, false, []string{"selected"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SetStationOperatorScope(t.Context(), inventory, core, false, []string{"excluded"}); err == nil {
+		t.Fatal("an existing immutable scope cannot be overwritten")
+	}
+	check("cluster selected reader:")
+	if _, err := inventory.Resource(clusterGVR).Update(t.Context(), cluster("selected", "uid-replacement"), metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check("missing, delisted or replaced")
+}

@@ -21,7 +21,11 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/server"
 )
 
-const defaultControllerMaxConcurrentReconciles = 8
+const (
+	defaultControllerMaxConcurrentReconciles = 8
+	// Nodes are changed together (a site's robots powered on at once), so each gets its own worker.
+	defaultNodeMaxConcurrentReconciles = 128
+)
 
 // ControllerConcurrencyConfig configures worker concurrency for Agent controllers.
 type ControllerConcurrencyConfig struct {
@@ -37,7 +41,7 @@ func defaultControllerConcurrencyConfig() ControllerConcurrencyConfig {
 		TaskPull:        defaultControllerMaxConcurrentReconciles,
 		AddonPull:       defaultControllerMaxConcurrentReconciles,
 		TaskRuntimePush: defaultControllerMaxConcurrentReconciles,
-		NodePush:        defaultControllerMaxConcurrentReconciles,
+		NodePush:        defaultNodeMaxConcurrentReconciles,
 		PodPush:         defaultControllerMaxConcurrentReconciles,
 	}
 }
@@ -46,7 +50,7 @@ func (c *ControllerConcurrencyConfig) SetupFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.TaskPull, "task-pull-controller-workers", c.TaskPull, "Maximum concurrent Task pull reconciles")
 	fs.IntVar(&c.AddonPull, "addon-pull-controller-workers", c.AddonPull, "Maximum concurrent Addon pull reconciles")
 	fs.IntVar(&c.TaskRuntimePush, "task-runtime-push-controller-workers", c.TaskRuntimePush, "Maximum concurrent Task Runtime push reconciles per registered workload root")
-	fs.IntVar(&c.NodePush, "node-push-controller-workers", c.NodePush, "Maximum concurrent Node push reconciles")
+	fs.IntVar(&c.NodePush, "node-push-controller-workers", c.NodePush, "Maximum concurrent Node push and pull reconciles")
 	fs.IntVar(&c.PodPush, "pod-push-controller-workers", c.PodPush, "Maximum concurrent Pod push reconciles")
 }
 
@@ -88,6 +92,7 @@ type Config struct {
 	TaskRuntimeResyncPeriod time.Duration
 
 	NodeServerConfig           nodeserver.Config
+	NetworkTelemetryConfig     string
 	Image                      string
 	RLarkServerSSHAddress      string
 	RLarkServerSSHHostKey      string
@@ -102,6 +107,8 @@ type Config struct {
 	ContainerdSocket    string
 	ContainerdNamespace string
 	NodeName            string
+
+	AstribotConfig
 }
 
 // DefaultConfig returns the default config.
@@ -120,7 +127,7 @@ func DefaultConfig() Config {
 			config.Identity = common.Hostname("node")
 			return config
 		}(),
-		MetricsBindAddress:      ":8081",
+		MetricsBindAddress:      astribotMetricsBindAddress,
 		ControllerConcurrency:   defaultControllerConcurrencyConfig(),
 		PodOrphanSweepInterval:  5 * time.Minute,
 		PodOrphanSweepPageSize:  200,
@@ -134,9 +141,11 @@ func DefaultConfig() Config {
 		KubeletDir:                 "",
 
 		ImagePullEnabled:    true,
-		ContainerdSocket:    "/run/containerd/containerd.sock",
+		ContainerdSocket:    "",
 		ContainerdNamespace: "k8s.io",
 		NodeName:            os.Getenv("NODE_NAME"),
+
+		AstribotConfig: defaultAstribotConfig(),
 	}
 }
 
@@ -145,6 +154,7 @@ func (c *Config) SetupFlags(fs *pflag.FlagSet) {
 	c.ClientConfig.SetupFlags(fs)
 	c.KubeClientConfig.SetupFlags(fs)
 	c.NodeServerConfig.SetupFlags(fs)
+	fs.StringVar(&c.NetworkTelemetryConfig, "network-telemetry-config", c.NetworkTelemetryConfig, "Path to independent node network telemetry JSON configuration")
 
 	fs.StringVar(&c.AgentType, "agent-type", c.AgentType, "Agent runtime: kubernetes/docker/raw (Docker/Raw execution unsupported)")
 	fs.StringVar(&c.Mode, "mode", c.Mode, "Agent role: cluster/node")
@@ -174,6 +184,7 @@ func (c *Config) SetupFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.ContainerdSocket, "containerd-socket", c.ContainerdSocket, "containerd socket address used by ctr for image pulling (Kubernetes agent type)")
 	fs.StringVar(&c.ContainerdNamespace, "containerd-namespace", c.ContainerdNamespace, "containerd namespace used by ctr for image pulling (Kubernetes agent type, default k8s.io)")
 	fs.StringVar(&c.NodeName, "node-name", c.NodeName, "Name of the local node, used for Kubernetes node-selector matching (defaults to $NODE_NAME)")
+	c.AstribotConfig.setupFlags(fs)
 }
 
 // RuntimeKind preserves the existing API/Provider/claimant identity independently
@@ -199,6 +210,9 @@ func (c Config) HasNode() bool {
 // Validate performs local checks only, before clients, listeners or workers.
 // Explicit option applicability is checked by the startup input loader.
 func (c Config) Validate() error {
+	if c.NetworkTelemetryConfig != "" && !c.HasNode() {
+		return fmt.Errorf("network telemetry requires node services")
+	}
 	if c.Mode != "cluster" && c.Mode != "node" {
 		return fmt.Errorf("mode must be cluster or node; legacy combined role is not supported")
 	}
@@ -268,8 +282,8 @@ func (c Config) Validate() error {
 		if c.SSHMaxConnectionsPerDomain <= 0 {
 			return fmt.Errorf("SSH connections per domain must be positive")
 		}
-		if c.ImagePullEnabled && (c.ContainerdSocket == "" || c.ContainerdNamespace == "") {
-			return fmt.Errorf("image pre-pull requires containerd socket and namespace")
+		if c.ImagePullEnabled && c.ContainerdNamespace == "" {
+			return fmt.Errorf("image pre-pull requires containerd namespace")
 		}
 	}
 	addresses := []string{c.MetricsBindAddress}

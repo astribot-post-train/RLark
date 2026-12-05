@@ -121,7 +121,8 @@ export interface RoleResource {
     objectStorage: string;
     mountPath: string;
     hostPath: string;
-    pvcSizeGb: number | "";
+    profile: string;
+    readOnly: boolean;
     rawVolume?: CRDVolume;
   }>;
   advanced?: {
@@ -149,6 +150,7 @@ export interface CRDNodeLite {
     annotations?: Record<string, string>;
   };
   spec?: {
+    displayName?: string;
     unschedulable?: boolean;
   };
   status?: {
@@ -182,7 +184,7 @@ export interface AgentCertListItem {
   server_addr: string;
 }
 
-export type NodeCategory = "cloud" | "edge" | "robot" | "unknown";
+export type NodeCategory = "cloud" | "edge" | "robot" | "dev" | "unknown";
 
 // NodeEventEntry 对应后端 api/rlark.io/v1alpha1 NodeEvent（参见
 // node_types.go 中 NodeEvent 结构）：数据面 node-agent 采集的节点级
@@ -204,6 +206,7 @@ export interface CRDNode {
   kind: string;
   metadata: {
     name: string;
+    uid?: string;
     namespace?: string;
     // metadata.labels on the management Node CR only receives RLark system
     // labels written by the Agent; it is not a complete mirror of the
@@ -213,9 +216,14 @@ export interface CRDNode {
     annotations?: Record<string, string>;
     creationTimestamp?: string;
     generation?: number;
+    // The stored object's version: a merge patch that carries it is applied only if the object has not changed
+    // meanwhile, so two administrators cannot silently overwrite each other's restart request.
+    resourceVersion?: string;
   };
   spec: {
     agentType?: string;
+    // The operator's name; metadata.name stays the Kubernetes Node name.
+    displayName?: string;
     unschedulable?: boolean;
     operations?: Array<{
       id: string;
@@ -224,6 +232,9 @@ export interface CRDNode {
   };
   status?: {
     phase?: string;
+    // The UID of the data-plane Kubernetes Node the Agent observes: the identity a station record is bound to
+    // (spec.nodeUID). A same-named Node reporting another UID is a replacement machine.
+    kubernetesNodeUID?: string;
     conditions?: Array<{
       type: string;
       status: "True" | "False" | "Unknown";

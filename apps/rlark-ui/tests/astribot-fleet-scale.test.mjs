@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
+import * as siteNodeDisplay from "../dist/test/astribot/lib/siteNodeDisplay.js";
+import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, filterAndSortFleetItems, parseStationSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
+
+const station = (name, state) => ({
+  metadata: { name, namespace: "robots" }, spec: { nodeUID: name },
+  labels: { "rlark.io/robot-model": "s1u", ...(state ? { "rlark.io/power-state": state } : {}) },
+  status: { node: { state: "Bound", conditions: [] } },
+});
+
+const source = readFileSync(new URL("../src/astribot/components/useRobotPower.ts", import.meta.url), "utf8");
+
+test("robot power mount effect re-enables state updates after StrictMode cleanup", () => {
+  assert.match(source, /useEffect\(\(\) => \{\s*mounted\.current = true;\s*return \(\) => \{\s*mounted\.current = false;/);
+});
+
+test("fleet sorting puts severe alerts first with stable name ordering", () => {
+  const result = filterAndSortFleetItems([station("z", "ready"), station("b", "estop"), station("a", "fault")]);
+  assert.deepEqual(result.map((item) => item.metadata.name), ["a", "b", "z"]);
+});
+
+test("virtual windows clamp bounds and retain fixed row geometry", () => {
+  assert.deepEqual(computeVirtualWindow({ totalCount: 1000, scrollTop: 1000, viewportHeight: 400, rowHeight: 40, overscan: 2 }), {
+    startIndex: 23, endIndex: 37, offsetTop: 920, totalHeight: 40000,
+  });
+  assert.deepEqual(computeVirtualWindow({ totalCount: 2, scrollTop: 900, viewportHeight: 300, rowHeight: 50 }), {
+    startIndex: 2, endIndex: 2, offsetTop: 100, totalHeight: 100,
+  });
+  assert.equal(defaultViewModeForCount(13, null), "table");
+  assert.equal(defaultViewModeForCount(13, "wall"), "wall");
+});
+
+// The hook outside React: its state slots, its timers on a clock of their own, and the Gateway's setRobotPower.
+function loadPower(setRobotPower, onCoalescedRefresh) {
+  const { outputText } = ts.transpileModule(source, { compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+  } });
+  const state = [];
+  const hooks = {
+    useEffect: (effect) => effect(),
+    useRef: (current) => ({ current }),
+    useState: (initial) => {
+      const slot = { value: initial };
+      state.push(slot);
+      return [initial, (next) => { slot.value = typeof next === "function" ? next(slot.value) : next; }];
+    },
+  };
+  const timers = new Map();
+  const clock = { now: 0 };
+  let sequence = 0;
+  const reads = { individual: 0 };
+  const exports = {};
+  runInNewContext(outputText, {
+    exports, performance: { now: () => clock.now },
+    window: {
+      setTimeout: (callback, delay) => {
+        const timerId = ++sequence;
+        timers.set(timerId, { callback, at: clock.now + delay });
+        return timerId;
+      },
+      clearTimeout: (timerId) => timers.delete(timerId),
+    },
+    require(name) {
+      if (name === "react") return hooks;
+      if (name === "../api") return { stationsApi: { setRobotPower } };
+      if (name === "./ConfirmDialog") return { confirmInPage: async () => true };
+      if (name === "../lib/siteNodeDisplay") return siteNodeDisplay;
+      if (name === "../lib/robotPose") return robotPose;
+      throw new Error(`Unexpected module ${name}`);
+    },
+  });
+  const power = exports.useRobotPower(false, undefined, {
+    observe: async (live) => { reads.individual += live.length; return {}; },
+  }, { onCoalescedRefresh });
+  // The slots of requests and batch, in the order the hook declares its state.
+  return { power, timers, clock, reads, pending: state[0], message: state[1], requests: state[4], batch: state[5] };
+}
+const powerTargets = (count) => Array.from({ length: count }, (_, index) => ({ key: `robots/robot-${index}`, node: `robot-${index}`, namespace: "robots" }));
+const start = { desired: "ready", action: "driver_on", label: "Start drivers" };
+
+test("five power targets use one fleet refresh per round and settle from the returned Node state", async () => {
+  const targets = powerTargets(5);
+  let refreshes = 0;
+  const { power, timers, clock, reads, requests } = loadPower(async (robots) => robots.map((robot) => ({ ...robot, status: 200, reason: "" })), async () => {
+    refreshes++;
+    if (refreshes === 1) throw new Error("temporary Nodes list failure");
+    return Object.fromEntries(targets.slice(0, 4).map(({ key, node, namespace }, index) => [key, {
+      metadata: { name: node, namespace, labels: { "rlark.io/power-state": index === 0 ? "ready" : "powered" },
+        annotations: { "rlark.io/power": JSON.stringify({ waiting: "driver starting" }) } },
+    }]));
+  });
+  await power.set(targets, start);
+  assert.equal(requests.value[targets[0].key].phase, "accepted");
+
+  for (let round = 1; round <= 6; round++) {
+    clock.now = round * 5000;
+    for (const [timerId, { at, callback }] of [...timers]) {
+      if (at <= clock.now) {
+        timers.delete(timerId);
+        await callback();
+      }
+    }
+    assert.equal(refreshes, round);
+    assert.equal(reads.individual, 0);
+    if (round === 2) {
+      assert.equal(requests.value[targets[0].key].phase, "observed");
+      assert.equal(requests.value[targets[1].key].phase, "accepted");
+      assert.equal(requests.value[targets[1].key].waiting, "driver starting");
+    }
+  }
+  for (const { key } of targets.slice(1)) assert.equal(requests.value[key].phase, "unconfirmed");
+  assert.equal(requests.value[targets[1].key].waiting, "driver starting");
+  assert.equal(requests.value[targets[4].key].waiting, undefined);
+  assert.equal(timers.size, 0);
+});
+
+test("the power of 128 robots is one request, and a failed row stands alone", async () => {
+  const calls = [];
+  const { power, batch, requests, message } = loadPower(async (robots, desired) => {
+    calls.push({ robots, desired });
+    return robots.map((robot, index) => index === 5 ? { ...robot, status: 409, reason: "superseded" } : { ...robot, status: 200, reason: "" });
+  });
+  await power.set(powerTargets(128), start);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].robots.length, 128);
+  assert.equal(JSON.stringify(calls[0].robots[5]), '{"namespace":"robots","name":"robot-5"}');
+  assert.equal(calls[0].desired, "ready");
+  assert.deepEqual([batch.value.total, batch.value.succeeded, batch.value.failed, batch.value.running], [128, 127, 1, 0]);
+  assert.equal(message.value, "robot-5: a later request is written already");
+  assert.equal(requests.value["robots/robot-5"].phase, "failed");
+  assert.equal(requests.value["robots/robot-6"].phase, "accepted");
+});
+
+test("a power-off goes out while the power-on before it is unanswered, and stands when that is answered late", async () => {
+  const answers = [];
+  const { power, batch, requests, pending } = loadPower((robots) => new Promise((resolve) => answers.push((status, reason = "") =>
+    resolve(robots.map((robot) => ({ ...robot, status, reason }))))));
+  const [target] = powerTargets(1);
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  const on = power.set([target], { desired: "ready", action: "power_on", label: "On" });
+  await turn();
+  const off = power.set([target], { desired: "off", action: "power_off", label: "Off" });
+  await turn();
+  assert.equal(answers.length, 2);
+  answers[1](200);
+  await off;
+  answers[0](409, "superseded");
+  await on;
+  assert.equal(requests.value[target.key].label, "Off");
+  assert.equal(requests.value[target.key].phase, "accepted");
+  assert.equal(batch.value.label, "Off");
+  assert.equal(batch.value.succeeded, 1);
+  assert.equal(pending.value, false);
+});
+
+test("fleet summaries use canonical phases and per-cluster counts", () => {
+  const ready = { ...station("robot", "ready"), clusterID: "second" };
+  const offline = { ...station("offline", "off"), clusterID: "second",
+    status: { node: { state: "offline" } } };
+  const retired = { ...station("removed"), clusterID: "first", labels: {}, spec: { nodeUID: "removed", retired: true } };
+  const summary = computeFleetSummary([ready, offline, retired]);
+  assert.deepEqual(summary.byPhase, { Bound: 1, Offline: 1, Conflict: 0, Retired: 1, Unknown: 0 });
+  assert.equal(summary.robots, 2);
+  assert.deepEqual(summary.clusters.map(({ clusterId, namespace, total, robots, bound, offline }) =>
+    ({ clusterId, namespace, total, robots, bound, offline })), [
+    { clusterId: "first", namespace: "robots", total: 1, robots: 0, bound: 0, offline: 0 },
+    { clusterId: "second", namespace: "robots", total: 2, robots: 2, bound: 1, offline: 1 },
+  ]);
+  const legacy = { ...summary, byPhase: { bound: 1, offline: 1, conflict: 0, retired: 1 } };
+  assert.deepEqual(parseStationSummary(legacy), summary);
+  const pendingReport = computeFleetSummary([{ ...station("pending"), status: undefined }]);
+  assert.equal(pendingReport.byPhase.Unknown, 1);
+  assert.deepEqual(parseStationSummary(pendingReport), pendingReport);
+  assert.equal(parseStationSummary({ ...legacy, clusters: 2 }), undefined);
+  assert.equal(parseStationSummary({ ...legacy, clusters: [] }), undefined);
+  assert.equal(parseStationSummary({ ...legacy, robots: undefined }), undefined);
+  assert.equal(parseStationSummary({ ...legacy, clusters: [{ clusterId: "first" }] }), undefined);
+});
+
+test("the default view uses locally detected robots when enrollment counts miss them", () => {
+  const local = computeFleetSummary(Array.from({ length: 13 }, (_, index) => station(`robot-${index}`, "ready")));
+  const server = parseStationSummary({
+    ...local, robots: 0, otherNodes: 13, clusters: local.clusters.map((cluster) => ({ ...cluster, robots: 0 })),
+  });
+  assert.equal(server.robots, 0);
+  assert.equal(defaultViewModeForCount(selectFleetSummary(server, local).robots, null), "table");
+  assert.equal(selectFleetSummary(undefined, local), local);
+  assert.equal(selectFleetSummary(server, computeFleetSummary([])), server);
+});

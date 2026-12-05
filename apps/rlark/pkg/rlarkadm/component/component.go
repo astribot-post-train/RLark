@@ -954,11 +954,15 @@ func rlarkImage(cfg *types.DeployConfig) string {
 
 // ComponentsForPlane returns the components for the given plane.
 func ComponentsForPlane(cfg *types.DeployConfig) []types.Component {
+	return componentsForPlane(cfg, components)
+}
+
+func componentsForPlane(cfg *types.DeployConfig, available []types.Component) []types.Component {
 	logger := log.GetLogger()
 	var result []types.Component
 	var topos []utils.Topo
-	for i := range components {
-		c := &components[i]
+	for i := range available {
+		c := &available[i]
 		if c.Plane != cfg.Plane {
 			continue
 		}
@@ -995,7 +999,7 @@ func imagePullSecrets(cfg *types.DeployConfig) []corev1.LocalObjectReference {
 	for _, name := range cfg.Kubernetes.ImagePullSecrets {
 		secrets = append(secrets, corev1.LocalObjectReference{Name: name})
 	}
-	return secrets
+	return append(secrets, credentialPullSecrets(cfg)...)
 }
 
 func Deployment(cfg *types.DeployConfig, c *types.Component) *appsv1.Deployment {
@@ -1086,6 +1090,7 @@ func Deployment(cfg *types.DeployConfig, c *types.Component) *appsv1.Deployment 
 	}
 
 	dep.Spec.Template.Spec.NodeSelector = resolveComponentNodeSelector(cfg, c.Name)
+	placeClusterAgent(dep, c)
 
 	return dep
 }

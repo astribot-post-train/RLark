@@ -30,6 +30,8 @@ type Controller struct {
 	ManagementNamespace string
 	AgentType           string // Kubernetes/Docker/Raw
 
+	ManagementCachedClient client.Client // set for the Node controller
+
 	LocalKubeClient       client.Client
 	LocalKubeCachedClient client.Client
 	LocalKubeHTTP         *http.Client

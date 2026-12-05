@@ -1,0 +1,116 @@
+{{- define "config" -}}
+{"periodicUpdateInterval":60,"configList":[{"resourcePrefix":"rdma","resourceName":{{ printf "%q" .Values.resourceName }},"rdmaHcaMax":{{ .Values.maxPods }},"selectors":{"vendors":["15b3"],"deviceIDs":[{{ range $i, $id := splitList "," .Values.deviceIDs }}{{ if $i }},{{ end }}{{ printf "%q" $id }}{{ end }}]}}]}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rdma-device-plugin
+  namespace: rlark-system
+data:
+  config.json: |
+    {{ template "config" . }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: rdma-device-plugin
+  namespace: rlark-system
+  labels:
+    app: rdma-device-plugin
+spec:
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 100%
+  selector:
+    matchLabels:
+      app: rdma-device-plugin
+  template:
+    metadata:
+      labels:
+        app: rdma-device-plugin
+      annotations:
+        # The plugin reads its config only when it starts: a changed one replaces the Pods.
+        rlark.io/config: |
+          {{ template "config" . }}
+    spec:
+      # The plugin looks each NIC's interface up by name, in the host's network.
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      nodeSelector:
+        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      tolerations:
+        - operator: Exists
+      initContainers:
+        # The plugin passes over a NIC that has no umad device, and a RoCE host does not load ib_umad by itself.
+        - name: ib-umad
+          image: {{ .Values.devicePluginImage }}
+          imagePullPolicy: IfNotPresent
+          command: [modprobe, ib_umad]
+          securityContext:
+            capabilities:
+              add: [SYS_MODULE]
+          volumeMounts:
+            - name: modules
+              mountPath: /lib/modules
+              readOnly: true
+      containers:
+        # Unprivileged: it reads the host's /sys and /dev/infiniband and opens no RDMA device itself.
+        - name: device-plugin
+          image: {{ .Values.devicePluginImage }}
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          volumeMounts:
+            - name: config
+              mountPath: /k8s-rdma-shared-dev-plugin
+            - name: plugins-registry
+              mountPath: /var/lib/kubelet/plugins_registry
+            - name: infiniband
+              mountPath: /dev/infiniband
+              readOnly: true
+        {{- if .Values.peers }}
+        # A network that lets in only what answers its node's own packets forgets an idle session, and RoCE that the
+        # other side starts is then dropped. A datagram to RoCE's port from every node keeps the session; the peer's
+        # card discards it.
+        - name: keepalive
+          image: {{ .Values.devicePluginImage }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PEERS
+              value: {{ printf "%q" .Values.peers }}
+          command:
+            - sh
+            - -c
+            - |
+              trap 'exit 0' TERM
+              while :; do
+                for peer in $PEERS; do echo | nc -u -w 1 "$peer" 4791; done
+                sleep 20 & wait $!
+              done
+          securityContext:
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+        {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: rdma-device-plugin
+        - name: plugins-registry
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+        - name: infiniband
+          hostPath:
+            path: /dev/infiniband
+            type: Directory
+        - name: modules
+          hostPath:
+            path: /lib/modules

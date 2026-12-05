@@ -1,0 +1,14 @@
+#root .job-quick-filter strong {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#root .job-quick-filter[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--blue-bg);
+  color: var(--blue);
+}
+
+#root .job-quick-filter[aria-pressed="true"] strong {
+  color: inherit;
+}
