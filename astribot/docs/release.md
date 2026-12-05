@@ -82,6 +82,8 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 
 - `s1u-robot` v1.7.5 使用新的不可变 Addon 包发布相机 RTSP 参数，默认关闭。现网站点的 `fleet-episode-relay` 保持经核对的现有镜像摘要，独立于机器人 `deviceImage`。
 
+- `s1u-robot` v1.9.2（三处修复，不依赖 Fleet）：电源容器读在用标记时，列出后、读之前被删掉的标记文件跳过（以前 FileNotFoundError 让容器崩溃重启）；时钟差 100 ms 以上的跳一次不再受 `reboot` 管，`never` 的站点里没人认领、没在用的机器人也停驱动、跳、再按期望拉回（只降到上电）；相机恢复里卡住相机的每小时重启只在厂商服务失败时才缩到 45 秒，不再因为“全部一起断”的重启而缩短，两者不再互相触发。要重建 `rlark/s1u-robot` 镜像（`astribot/s1u` 的 `power.py`、`node_tuner.py`、`cameras.py`），Addon 版本 v1.9.2 编在 `rlarkctl` 和 agent 镜像里：快速上线 `--image s1u-robot=…`，`rlarkctl` 按这个提交编译；`addons` 阶段所有机器人一起换。
+
 ## Station 的两个服务
 
 `station-api`、`station-controller` 是控制面 compose 里的两个宿主机网络容器，和 gateway 一样由发布换镜像和定义。它们在成员集群之前就要有，所以第一次不靠 `apply`（`apply` 要读每个成员集群），在管理机上备好下面的文件后直接起：
@@ -108,6 +110,7 @@ addons:
 发布里有这个 Addon（`releases/<名字>.yaml` 的 `addons`，带版本和随发布走的取值，比如镜像）时，`addons` 阶段在这个集群里装上它（计划里一行 `<集群>/<Addon>: install <版本>`），之后每次运行把这里写的取值和发布的取值对到现网。控制台里装的 Addon 不用写在这里。
 
 - `fleet-episode-relay`（场站 episode 中继，Fleet 的 `fleet.workers.relay_service`）：镜像是发布的 `fleet-robot`；站点的取值是所在节点（`nodeSelector`）、卷大小（`volumeSize`，建好后不能改）、拉镜像的账号。现在在机器人集群的管理机节点上（机器人经 `10.254.240.1:8030` 访问）；搬到场地缓存机时改 `nodeSelector`（和那台机器所在的集群），原节点上的卷和里面没转走的 episode 留在原地。
+- `node-ingress-shaping`（节点入向整形，v0.1.0）：镜像随发布（`pinned.yaml` 的 `registry-trust` busybox，每个节点从安装包就有），不用构建。站点的取值是要整形的节点（`nodeSelector`）、入向速率（`ingressRate`，略低于云给的下行带宽）、可选的出向速率、网卡和不整形的网段（`exempt`，同一网卡上的云内网）。给百度推理节点装时写在这里的 `rlark-baidu-5090` 下（例如 `nodeSelector: kubernetes.io/os=linux`、`ingressRate: 184mbit`，`exempt` 写百度 VPC 的网段），下一次 `apply` 的 `addons` 阶段装上；等不及发布时经 Gateway `PUT /api/v1/clusters/rlark-baidu-5090/addons/node-ingress-shaping` 用同样的取值装，之后补进这里。要 Gateway 和 `rlarkctl` 的 Addon 目录有 v0.1.0（按这个提交的 Gateway，或把 `catalog/node-ingress-shaping` 放进管理机的 `addons/node-ingress-shaping-v0.1.0`）。装上后看 Pod 日志：一行 `ingress at … through ifb-ingress`；`cake was refused` 说明节点内核没有 `sch_cake`、用的是 htb 加 fq_codel。
 
 ## 提高文档级别的改动（分两次 apply）
 

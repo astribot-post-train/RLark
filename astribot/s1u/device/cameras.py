@@ -244,7 +244,8 @@ class Recovery:
         self.ladder = defaultdict(lambda: dict(step=0, attempts=0, pause=RESTART_SECONDS[0], next_at=0.0, reset=False))
         self.stuck = set()  # the cameras the ladder gave up on
         self.restarted_at = -float("inf")  # when the ladder last restarted the driver: its blank is not revive's
-        self.unrestarted_since = None  # since when no restart of the driver could be made
+        self.unrestarted_since = None  # since when no restart of the driver could be made, or brought frames back
+        self.unanswered = False  # the vendor's service failed the last restart
         self.retried_at = None  # when the stuck cameras' driver was last restarted, or a camera given up
         self.reset_at = {}  # when each camera's USB device was last reset
         self.request = None  # the USB reset asked for and not answered yet: (id, when, views)
@@ -355,8 +356,10 @@ class Recovery:
         try:
             self.restart()
         except Exception as error:  # the vendor's monitor is away or refused: said, and tried again
+            self.unanswered = True
             self.event("CameraDriverRestart", "the camera driver was not restarted for %s (%s): %s" % (", ".join(views), why, error), "Warning")
             return False, "vendor service failed: %s" % error
+        self.unanswered = False
         self.event("CameraDriverRestart", "the camera driver restarted for %s (%s)" % (", ".join(views), why), "Normal")
         return True, "restarted"
 
@@ -432,8 +435,10 @@ class Recovery:
             return
         # Stuck and still without frames: the driver once an hour, only while nobody uses the robot.
         dark = [view for view in self.stuck if states[view] in ("stale", "absent")]
-        # A driver that could not be restarted is asked as often as before: once its service answers, it starts.
-        retry = RESTART_SECONDS[0] if self.unrestarted_since is not None else STUCK_RETRY_SECONDS
+        # A driver whose service failed is asked as often as before: once its service answers, it starts. Not after a
+        # restart for cameras silent together, which this restart's own blank causes (s1u-147 12-05: the two
+        # retriggered each other, 6 driver restarts in 2 minutes).
+        retry = RESTART_SECONDS[0] if self.unanswered else STUCK_RETRY_SECONDS
         if dark and now - self.retried_at >= retry and not self.busy():
             self.retried_at = now
             gone = sorted((view for view in dark if self.records[view]["last_result"] == NO_DEVICE), key=VIEWS.index)

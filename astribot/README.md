@@ -15,7 +15,7 @@
 | `apps/rlark/astribot/` | 要和官方程序链接在一起的 Go 包：`release`、`rlarkctl`（控制台全部操作的命令、`release`、`station register`）、`identity`、`idlerelay`、`inuse`、`nodeagent`、`nodepath`、`nodessh`、`resident`、`rollout`、`stationidentity`、`stationmember`、`storageref`；程序 `cmd/station-api`、`cmd/station-agent`、`cmd/csi-nodepath` |
 | [`rlark-skills/`](../rlark-skills/rlarkctl-basics/SKILL.md) | 用命令行操作 RLark 的 skill，一个主题一个目录；从 `rlarkctl-basics` 读起 |
 | `apps/rlark-ui/src/astribot/` | 控制台我们的页面；测试 `apps/rlark-ui/tests/astribot-*.test.mjs` |
-| `apps/rlark/pkg/addons/catalog/` | 我们加的 Addon：`csi-driver-nodepath`、`nvidia-gpu`、`package-proxy`、`rdma-device-plugin`、`registry-trust`、`s1u-robot`、`site-registry` |
+| `apps/rlark/pkg/addons/catalog/` | 我们加的 Addon：`csi-driver-nodepath`、`node-ingress-shaping`、`nvidia-gpu`、`package-proxy`、`rdma-device-plugin`、`registry-trust`、`s1u-robot`、`site-registry` |
 
 官方 Go 包里我们加的文件都叫 `astribot_<名字>.go`，所以 `git ls-files '*astribot*'` 列出我们的代码。例外只有生成的代码和上面的 Addon 目录。改了哪些官方文件、为什么，见 [upstream.md](docs/upstream.md)。
 

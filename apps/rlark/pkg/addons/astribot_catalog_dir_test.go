@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -389,5 +390,34 @@ func TestSiteRegistryRendersTheSitesRoles(t *testing.T) {
 		if len(deployments) != test.deployments || len(deployments[len(deployments)-1].Spec.Template.Spec.Containers) != test.containers {
 			t.Fatalf("%v: %d Deployments", test.values, len(deployments))
 		}
+	}
+}
+
+// node-ingress-shaping: one Pod on each chosen node, in the node's network and PIDs, with the rates the site gave, and
+// a script the shell accepts.
+func TestNodeIngressShapingRenders(t *testing.T) {
+	item, _ := Catalog.Get("node-ingress-shaping")
+	if missing := MissingRequired(item.Meta(), map[string]string{"image": "registry/rlark/busybox@sha256:1"}); !slices.Equal(missing, []string{"ingressRate"}) {
+		t.Fatalf("shaping without a rate: missing %v", missing)
+	}
+	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "ingressRate": "184mbit",
+		"nodeSelector": "kubernetes.io/hostname=gpu-1", "exempt": "192.168.0.0/16"}
+	var daemonSet *appsv1.DaemonSet
+	for _, object := range render(t, "node-ingress-shaping", values) {
+		daemonSet = object.(*appsv1.DaemonSet)
+	}
+	pod := daemonSet.Spec.Template.Spec
+	shape := pod.Containers[0]
+	env := map[string]string{}
+	for _, variable := range shape.Env {
+		env[variable.Name] = variable.Value
+	}
+	if !pod.HostNetwork || !pod.HostPID || pod.NodeSelector["kubernetes.io/hostname"] != "gpu-1" || !*shape.SecurityContext.Privileged ||
+		!maps.Equal(env, map[string]string{"INGRESS_RATE": "184mbit", "EGRESS_RATE": "", "INTERFACE": "", "ISOLATION": "triple-isolate", "EXEMPT": "192.168.0.0/16"}) ||
+		!slices.Equal(shape.ReadinessProbe.Exec.Command, []string{"test", "-f", "/tmp/shaped"}) {
+		t.Fatalf("shaping %+v", pod)
+	}
+	if out, err := exec.Command("sh", "-n", "-c", shape.Args[0]).CombinedOutput(); err != nil {
+		t.Fatalf("the script: %v %s", err, out)
 	}
 }

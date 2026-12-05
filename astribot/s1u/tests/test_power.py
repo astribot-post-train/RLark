@@ -74,6 +74,15 @@ def test_force_needs_a_reason_and_in_use_refuses_power_off(tmp_path, monkeypatch
     assert service.act("power_on")[1]["reason"] == "power_off_wait"
 
 
+def test_a_mark_removed_while_it_is_read_is_gone(tmp_path, monkeypatch):
+    (tmp_path / "fleet-station").write_text("run 20261114\n")
+    listed = sorted(tmp_path.glob("*")) + [tmp_path / "fleet-session"]  # removed after the listing
+    monkeypatch.setattr(power, "IN_USE", types.SimpleNamespace(glob=lambda pattern: listed))
+    assert power.marks() == {"fleet-station": "run 20261114"}
+    monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")  # no directory: nothing in use
+    assert power.marks() == {}
+
+
 def test_the_power_on_wait_counts_from_when_the_motors_are_seen_off(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(power.time, "monotonic", lambda: clock[0])

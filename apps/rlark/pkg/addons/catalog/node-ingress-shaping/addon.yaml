@@ -1,0 +1,62 @@
+name: node-ingress-shaping
+displayName: 节点入向整形
+category: network
+version: v0.1.0
+description: |
+  在所选节点的网卡入向上用 CAKE 整形，让云上推理节点的小流量（机器人的推理请求经隧道进来）不排在大下载（从 KS3 拷检查点）后面：云厂商在链路前面有很深的缓冲，大下载一突发，小请求就要在那里排几百毫秒。整形把速率压到略低于云给的带宽（ingressRate），队列就从厂商的缓冲移到本机，由 CAKE 按流公平调度（besteffort，isolation 默认 triple-isolate：先按源/目的主机公平，再按流），小流几乎不排队。
+  一个 DaemonSet（宿主机网络，钉在带 nodeSelector 标签的节点上）：建一个 IFB 设备（ifb-ingress），把所选网卡（interface，空 = 默认路由那块，默认路由换网卡时跟着换）的全部入向重定向过去（ingress qdisc 上 pref 49 的 matchall 过滤器），在 IFB 上挂 cake bandwidth <ingressRate> besteffort <isolation> ingress；给了 egressRate 时同一块网卡的出向根上也挂 cake（handle e0:）。exempt 里的 IPv4 网段（如云内网）不重定向、不限速（pref 48 的过滤器）。节点内核没有 sch_cake 时改用 htb 加 fq_codel 同样限到这个速率，日志写明。
+  每 10 秒核对一次：被删掉、IFB 被关掉或网卡换了，就重新挂上并记一行日志；Pod 就绪 = 整形挂着。Pod 终止时（卸载 Addon、换参数）删掉自己挂的全部东西（过滤器、自己建的 ingress qdisc、IFB、出向的 cake），网卡回到内核默认。
+  tc、ip、modprobe 用的是节点自己的（容器经 nsenter 进宿主机的挂载和网络命名空间执行），qdisc 本来就在节点内核里，用节点自带的 iproute2 和内核模块最一致；所以镜像只需要 busybox（nsenter、sh），默认用发布的 registry-trust 镜像（rlark/busybox，每个节点从安装包就有，不用拉）。节点要有 iproute2（Ubuntu 自带）；容器是 privileged（进宿主机命名空间、加载 ifb 和 sch_cake 模块）。
+  注意：入向整形限的是这块网卡上的全部入向，同一网卡上的云内网流量（节点之间、存储）要写进 exempt；速率要低于云给的带宽，否则队列仍在厂商那边。
+icon: network
+
+parameters:
+  - name: image
+    displayName: 镜像
+    description: 带 busybox（nsenter、sh）的镜像，按 digest 引用，例如发布的 registry-trust 镜像 registry.rlark.internal:5443/rlark/busybox@sha256:…
+    type: string
+    default: ""
+    required: true
+
+  - name: nodeSelector
+    displayName: 节点选择
+    description: 要整形的节点的标签 label=value，例如云上推理节点
+    type: string
+    default: rlark.io/ingress-shaping=true
+    required: true
+
+  - name: ingressRate
+    displayName: 入向速率
+    description: 入向整形的速率（tc 的写法），略低于云给这台机器的下行带宽，例如 184mbit（每秒 23 MB）
+    type: string
+    default: ""
+    required: true
+
+  - name: egressRate
+    displayName: 出向速率
+    description: 可选，出向也整形时的速率（tc 的写法）；空 = 出向不动
+    type: string
+    default: ""
+    required: false
+
+  - name: interface
+    displayName: 网卡
+    description: 要整形的网卡名；空 = 默认路由所在的网卡
+    type: string
+    default: ""
+    required: false
+
+  - name: isolation
+    displayName: 公平方式
+    description: CAKE 的流隔离方式：triple-isolate（默认，先按主机公平再按流）、flows（只按流）、dual-srchost、dual-dsthost、hosts
+    type: enum
+    default: triple-isolate
+    options: [triple-isolate, flows, dual-srchost, dual-dsthost, hosts]
+    required: true
+
+  - name: exempt
+    displayName: 不整形的网段
+    description: 可选，不重定向、不限速的入向源 IPv4 网段，多个用英文逗号分隔，例如云内网 192.168.0.0/16
+    type: string
+    default: ""
+    required: false

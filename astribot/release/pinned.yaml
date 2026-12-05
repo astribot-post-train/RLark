@@ -41,6 +41,10 @@ addons:
   rdma-device-plugin:
     values:
       devicePluginImage: "{{images.rdma-device-plugin}}"
+  # The busybox every node has from its installer: node-ingress-shaping runs the node's own tc through its nsenter.
+  node-ingress-shaping:
+    values:
+      image: "{{images.registry-trust}}"
   csi-driver-rclone:
     values:
       rcloneImage: "{{images.csi-rclone}}"

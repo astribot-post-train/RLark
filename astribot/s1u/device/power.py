@@ -252,7 +252,12 @@ def robot_state(codes, powered_off_s=None, driver_stop_wait_s=0.0):
 
 def marks():
     """Each component's mark under /run/rlark/in-use: {name: why}."""
-    return {path.name: path.read_text().strip()[:200] for path in sorted(IN_USE.glob("*"))} if IN_USE.is_dir() else {}
+    found = {}
+    for path in sorted(IN_USE.glob("*")):
+        # A component removes its mark whenever it is done, also between the listing and the read: it is gone.
+        with contextlib.suppress(FileNotFoundError):
+            found[path.name] = path.read_text().strip()[:200]
+    return found
 
 
 def in_use():

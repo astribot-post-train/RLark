@@ -1336,13 +1336,10 @@ def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_t
         (tmp_path / "clock.json").write_text(json.dumps(dict(offset_ms=offset_ms, at=robot.now - 5)))
         node_tuner.follow("p1", "10.254.240.1")
 
-    # Where nothing lowers a robot by itself (S1U_NODE_REBOOT "never"), the driver is left running.
+    # Also where nothing restarts a robot by itself (S1U_NODE_REBOOT "never"): a ready robot's clock 618 s off
+    # would otherwise slew for two weeks.
     monkeypatch.setenv("S1U_NODE_REBOOT", "never")
-    for power in (None, "unknown", "ready"):  # a Node that just registered says nothing yet
-        robot.labels.update({node_tuner.POWER_STATE: power})
-        follow(6082.6)
-        assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
-    monkeypatch.setenv("S1U_NODE_REBOOT", "idle")
+    robot.labels.update({node_tuner.POWER_STATE: "ready"})
     (tmp_path / "claim").write_text(json.dumps(dict(holder="run_a")))
     follow(6082.6)
     assert robot.maintenance() == ("waiting", "Run run_a holds the robot") and robot.lease()["kind"] == ""

@@ -792,3 +792,30 @@ def test_cameras_that_go_silent_together_lost_their_driver_and_none_is_reset(tmp
     again.sending = set()
     again.run(90 + 300 + 50)
     assert again.said()["state"] == "stuck" and again.said()["cameras"]["torso"]["last_result"] == cameras.ALL_SILENT
+
+
+def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not_feed_each_other(tmp_path):
+    """s1u-147: the hourly restart for its stuck head blanked the three cameras that work for longer than the settle
+    time, their restart for silence shortened the hourly one to 45 s, and the two restarted the driver 6 times in
+    2 minutes."""
+    robot = Robot(tmp_path)
+    robot.recovery.stuck.add("head")
+    robot.sending.discard("head")
+    robot.recovery.retried_at, robot.busy = 0.0, "a Run"
+    robot.run(200)
+    robot.busy = ""
+    blank_until = [0.0]
+
+    def restart():  # each restart blanks every camera for 40 s
+        robot.restarts.append(robot.now)
+        blank_until[0] = robot.now + 40
+
+    robot.recovery.restart = restart
+    robot.recovery.retried_at = robot.now - cameras.STUCK_RETRY_SECONDS
+    retried = robot.now + 1
+    for _ in range(600):
+        robot.sending = {"torso", "wrist_left", "wrist_right"} if robot.now >= blank_until[0] else set()
+        robot.run(1)
+    # The hourly one, and once its blank outlasted the settle time one for the silence: then frames, and nothing more.
+    assert robot.restarts == [retried, retried + 36] and robot.said()["state"] == "stuck"
+    assert robot.recovery.retried_at == retried
