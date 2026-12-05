@@ -152,6 +152,22 @@ Node details include:
 - Disk warnings when usage reaches 90% or kubelet reports `DiskPressure=True`
 - Associated jobs running on the node
 
+## Site Nodes
+
+[Astribot site node guide](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/site-nodes.md#site-nodes)
+
+## Removing a Node
+
+[Astribot site node guide](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/site-nodes.md#removing-a-node)
+
+## Joining a Node
+
+[Astribot site node guide](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/site-nodes.md#joining-a-node)
+
+## Site Discovery Settings
+
+[Astribot site node guide](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/site-nodes.md#site-discovery-settings)
+
 ## Using the UI
 
 Administrator Console → Nodes → Select a node → Toggle scheduling or edit labels.

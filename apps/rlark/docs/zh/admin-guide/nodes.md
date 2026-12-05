@@ -152,6 +152,22 @@ kubectl -n <agent-namespace> get tasks.rlinf.io <task> \
 - 磁盘使用率达到 90% 或 kubelet 上报 `DiskPressure=True` 时显示告警
 - 节点上运行中的关联任务
 
+## 场站节点
+
+[Astribot 场站节点说明](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/site-nodes.zh.md#场站节点)
+
+## 删除节点
+
+[Astribot 场站节点说明](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/site-nodes.zh.md#删除节点)
+
+## 加入节点
+
+[Astribot 场站节点说明](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/site-nodes.zh.md#加入节点)
+
+## 站点扫描设置
+
+[Astribot 场站节点说明](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/site-nodes.zh.md#站点扫描设置)
+
 ## 通过 UI 操作
 
 管理后台 → 节点 → 选择节点 → 切换调度状态或编辑标签。

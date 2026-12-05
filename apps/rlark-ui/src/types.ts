@@ -121,7 +121,8 @@ export interface RoleResource {
     objectStorage: string;
     mountPath: string;
     hostPath: string;
-    pvcSizeGb: number | "";
+    profile: string;
+    readOnly: boolean;
     rawVolume?: CRDVolume;
   }>;
   advanced?: {
@@ -149,6 +150,7 @@ export interface CRDNodeLite {
     annotations?: Record<string, string>;
   };
   spec?: {
+    displayName?: string;
     unschedulable?: boolean;
   };
   status?: {
@@ -216,6 +218,8 @@ export interface CRDNode {
   };
   spec: {
     agentType?: string;
+    // The operator's name; metadata.name stays the Kubernetes Node name.
+    displayName?: string;
     unschedulable?: boolean;
     operations?: Array<{
       id: string;

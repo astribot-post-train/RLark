@@ -59,13 +59,7 @@ func (g *Gateway) handleSignAgentCert(c *gin.Context) {
 		return
 	}
 
-	if err := g.storeAgentCertSecret(c.Request.Context(), req.ClusterID, caCertPEM, []byte(agentCertPEM), []byte(agentKeyPEM)); err != nil {
-		logger.Error(err, "failed to store agent cert secret")
-	} else {
-		logger.Info("agent cert stored as secret", "cluster_id", req.ClusterID)
-	}
-
-	c.JSON(http.StatusOK, signAgentCertResponse{
+	g.respondAgentCertStored(c, signAgentCertResponse{
 		ClusterID:  req.ClusterID,
 		CACert:     string(caCertPEM),
 		AgentCert:  agentCertPEM,
@@ -74,6 +68,7 @@ func (g *Gateway) handleSignAgentCert(c *gin.Context) {
 	})
 }
 
+//nolint:unused // Astribot uses the Server-backed path; keep the upstream handler for updates.
 func (g *Gateway) storeAgentCertSecret(ctx context.Context, clusterID string, caCert, agentCert, agentKey []byte) error {
 	if g.rawClient == nil {
 		return fmt.Errorf("raw kubernetes client not initialized")
@@ -232,6 +227,7 @@ func (g *Gateway) signCertViaServer(clusterID string) (certPEM, keyPEM string, e
 	return signResp.CertPEM, signResp.KeyPEM, nil
 }
 
+//nolint:unused // Astribot uses the Server-backed path; keep the upstream handler for updates.
 func (g *Gateway) handleRevokeCertificate(c *gin.Context) {
 	if g.dbClient == nil {
 		respondError(c, http.StatusInternalServerError, CodeNotConfigured, "revocation not supported: database not configured")

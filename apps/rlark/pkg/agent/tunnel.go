@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"github.com/rlinf/rlark/apps/rlark/astribot/agentconfig"
 	"math/rand"
 	"net"
 	"net/http"
@@ -34,6 +35,7 @@ func (a *Agent) runRegistrationTunnel(ctx context.Context, role string, register
 	}
 	connect := func() error {
 		startedAt := time.Now()
+		ready, changed := a.ready.Announce(header)
 		ws, _, err := a.serverClient.DialWebsocket(ctx, header)
 		if err != nil {
 			return err
@@ -60,13 +62,15 @@ func (a *Agent) runRegistrationTunnel(ctx context.Context, role string, register
 
 		session := remotedialer.NewClientSessionWithDialer(auth, ws, netDialer)
 		defer session.Close()
+		go agentconfig.CloseWhenChanged(session, changed, sessCtx)
 
 		_, err = session.Serve(sessCtx)
 		stage, duration := session.Diagnostics()
-		logger.Info("tunnel session ended", "role", role, "duration", duration, "stage", stage)
+		logger.Info("tunnel session ended", "role", role, "ready", ready, "duration", duration, "stage", stage)
 		_ = startedAt
-		return err
+		return agentconfig.ChangedOr(changed, err)
 	}
+	connect = agentconfig.ReconnectOnChange(ctx, connect)
 
 	for {
 		if err := connect(); err != nil {

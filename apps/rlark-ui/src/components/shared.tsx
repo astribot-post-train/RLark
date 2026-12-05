@@ -21,12 +21,35 @@ import {
 import type { Copy, Lang, Theme } from "../i18n";
 import type { JobDisplayPhase } from "../utils/jobPhase";
 import type { ResourceRow } from "../types";
+import { consoleBrand } from "../astribot/consoleBrand";
 
-export function PlatformFooter() {
+export function PlatformFooter({ lang }: { lang: Lang }) {
+  const locale = lang === "zh" ? "zh" : "en";
+  const edition = consoleBrand();
   return (
-    <footer className="platform-footer">
+    <footer
+      className={
+        edition ? `platform-footer ${edition.footerClass}` : "platform-footer"
+      }
+    >
       <div className="platform-footer-links">
-        <strong>RLark Open Source</strong>
+        <strong className={edition ? "platform-footer-brand" : undefined}>
+          {edition && (
+            <>
+              <img
+                src={`/rlark-logo-${locale}-light.png`}
+                alt=""
+                className="platform-footer-logo brand-logo-light"
+              />
+              <img
+                src={`/rlark-logo-${locale}-dark.svg`}
+                alt=""
+                className="platform-footer-logo brand-logo-dark"
+              />
+            </>
+          )}
+          RLark Open Source
+        </strong>
         <span aria-hidden="true">·</span>
         <a
           href="https://github.com/RLinf/RLark"
@@ -164,16 +187,18 @@ export function useColumnFilter() {
 
 export function Logo({ lang }: { lang: Lang }) {
   const locale = lang === "zh" ? "zh" : "en";
+  const edition = consoleBrand();
+  const brand = edition?.name ?? "RLark";
   return (
-    <div className="brand">
+    <div className={edition ? `brand ${edition.sidebarClass}` : "brand"}>
       <img
-        src={`/rlark-logo-${locale}-light.png`}
-        alt="RLark"
+        src={edition?.lightLogo ?? `/rlark-logo-${locale}-light.png`}
+        alt={brand}
         className="brand-logo brand-logo-light"
       />
       <img
-        src={`/rlark-logo-${locale}-dark.svg`}
-        alt="RLark"
+        src={edition?.darkLogo ?? `/rlark-logo-${locale}-dark.svg`}
+        alt={brand}
         className="brand-logo brand-logo-dark"
       />
     </div>
@@ -221,6 +246,7 @@ export function Header({
   showMockEnvironment = false,
   notificationSummary,
   userName,
+  accountRole = "user",
 }: {
   title: string;
   lang: Lang;
@@ -234,8 +260,17 @@ export function Header({
   showMockEnvironment?: boolean;
   notificationSummary?: { runningJobs: number; attentionNodes: number };
   userName?: string;
+  accountRole?: "admin" | "user";
 }) {
   const zh = lang === "zh";
+  const accountRoleLabel =
+    accountRole === "admin"
+      ? zh
+        ? "管理员"
+        : "Administrator"
+      : zh
+        ? "平台用户"
+        : "Platform user";
   const displayUserName = userName?.trim() || (zh ? "用户" : "User");
   const avatarText = Array.from(displayUserName.replace(/\s+/g, ""))
     .slice(0, 2)
@@ -384,7 +419,7 @@ export function Header({
           {accountOpen && (
             <div className="topbar-popover account-popover">
               <strong>{displayUserName}</strong>
-              <span>{zh ? "平台用户" : "Platform user"}</span>
+              <span>{accountRoleLabel}</span>
               {onLogout && (
                 <button
                   type="button"

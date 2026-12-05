@@ -2,6 +2,8 @@
 
 RLark supports batch upgrades of data-plane clusters. By creating an upgrade job, you specify the target image and configuration, and the system automatically performs the upgrade on selected clusters with automatic rollback on failure.
 
+[Astribot upgrade guide](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/upstream-upgrade.md)
+
 ## Create an Upgrade Job
 
 Navigate to **Admin Console → Cluster Upgrades** and click **Create Upgrade Job**.

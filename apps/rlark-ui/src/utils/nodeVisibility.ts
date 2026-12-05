@@ -1,3 +1,4 @@
+import { isLegacyBusinessWorkerNode } from "../astribot/lib/legacyWorkerVisibility.js";
 import type { CRDNode, NodeCategory } from "../types";
 
 export const NODE_CATEGORY_LABEL = "rlark.io/node-category";
@@ -71,5 +72,11 @@ export function hasNodeCategory(node: CRDNode, category: NodeCategory) {
 // visibility.
 export function isBusinessWorkerNode(node: CRDNode): boolean {
   const labels = getNodeAllLabels(node);
-  return labels[NODE_ENABLED_LABEL] === "true";
+  return node.status?.observedNodeLabels !== undefined
+    ? (labels[NODE_ENABLED_LABEL] ??
+        node.metadata.labels?.[NODE_ENABLED_LABEL]) === "true"
+    : isLegacyBusinessWorkerNode(
+        node,
+        getNodeCategories(node).some((category) => category !== "unknown"),
+      );
 }

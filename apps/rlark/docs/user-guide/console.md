@@ -21,6 +21,8 @@ RLark has two login entry points:
 
 ## Console Navigation
 
+In the Astribot edition, the sidebar shows the Astribot logo, and the RLark logo appears by **RLark Open Source** in the footer.
+
 ### Platform Console Pages
 
 | Page     | Purpose                                                        |
@@ -39,6 +41,26 @@ The **Image Registries** page stores private-registry credentials and selects th
 > **Screenshot note:** Screenshots are from an example environment. Resource names and data are illustrative; your environment will differ.
 
 ![Console overview](../images/ui/console-overview.png)
+
+### Node Removal Progress
+
+[Astribot console](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.md#node-removal-progress)
+
+### Site Node Details
+
+[Astribot console](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.md#site-node-details)
+
+### Joining Nodes
+
+[Astribot console](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.md#joining-nodes)
+
+### Discovery Settings
+
+[Astribot console](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.md#discovery-settings)
+
+### Creating a Cluster
+
+[Astribot console](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.md#creating-a-cluster)
 
 ### Finding the Right Page
 

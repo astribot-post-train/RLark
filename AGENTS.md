@@ -28,6 +28,10 @@ Apply this checklist to every change:
 
 When local code conflicts with these principles, preserve required compatibility but move new code toward the documented target. Do not copy an older pattern without first establishing why it is still required.
 
+## Astribot extensions and upstream upgrades
+
+Follow the [Astribot extension and upstream maintenance conventions](astribot/docs/upstream.md).
+
 ---
 
 ## Documentation synchronization

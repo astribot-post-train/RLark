@@ -2,6 +2,8 @@
 
 RLark 支持对数据面集群进行批量升级。通过创建升级任务，可以指定目标镜像和配置，系统会自动在选定的集群上执行升级，并在失败时自动回滚。
 
+[Astribot 升级说明](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/upstream-upgrade.zh.md)
+
 ## 创建升级任务
 
 进入 **管理后台 → 集群升级**，点击 **创建升级任务**。

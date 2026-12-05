@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
+	astribotctl "github.com/rlinf/rlark/apps/rlark/astribot/rlarkctl"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkctl"
 	"github.com/rlinf/rlark/apps/rlark/pkg/version"
 )
@@ -19,9 +23,13 @@ func main() {
 	cmd.AddCommand(rlarkctl.SignCommand())
 	cmd.AddCommand(rlarkctl.RevokeCommand())
 	cmd.AddCommand(rlarkctl.ProxyCurlCommand())
+	cmd.AddCommand(astribotctl.Commands()...)
 	rlarkctl.SetupPersistentFlags(cmd.PersistentFlags())
 
-	if err := cmd.Execute(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := cmd.ExecuteContext(ctx)
+	stop()
+	if err != nil {
 		os.Exit(1)
 	}
 }

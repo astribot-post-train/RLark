@@ -28,6 +28,7 @@ import {
   StatusBadge,
 } from "../components/shared";
 import { OverviewChinaMap } from "../components/OverviewChinaMap";
+import { NodeName } from "../astribot/components/NodeName";
 
 export function Overview({
   navigate,
@@ -277,7 +278,9 @@ export function Overview({
                       <Bot size={17} />
                     </span>
                     <div>
-                      <strong>{n.metadata.name}</strong>
+                      <strong>
+                        <NodeName node={n} />
+                      </strong>
                       <small>{model}</small>
                     </div>
                     <StatusBadge phase={phase} copy={c} />

@@ -21,6 +21,8 @@ RLark 有两个登录入口：
 
 ## 控制台导航
 
+Astribot 版控制台的侧栏显示 Astribot 标识，RLark 标识位于页脚的 **RLark Open Source** 旁。
+
 ### 业务平台页面
 
 | 页面     | 用途                                       |
@@ -51,6 +53,26 @@ RLark 有两个登录入口：
 | 如何查看资源使用情况？         | 节点页面 → 节点详情             |
 | 如何在容器中打开终端？         | 任务详情 → Worker → WebTerminal |
 | 如何配置私有镜像凭证？         | 管理后台 → 镜像管理             |
+
+### 节点删除进度
+
+[Astribot 控制台](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.zh.md#节点删除进度)
+
+### 场站节点详情
+
+[Astribot 控制台](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.zh.md#场站节点详情)
+
+### 加入节点
+
+[Astribot 控制台](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.zh.md#加入节点)
+
+### 站点扫描设置
+
+[Astribot 控制台](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.zh.md#站点扫描设置)
+
+### 新建集群
+
+[Astribot 控制台](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/console.zh.md#新建集群)
 
 ### 刷新控制台数据
 
