@@ -1,0 +1,70 @@
+api,admin,*,/api/v1/**,allow
+api,operator viewer,GET HEAD,/api/v1/clusters,allow
+api,operator viewer,GET HEAD,/api/v1/clusters/:id,allow
+api,operator viewer,GET HEAD,/api/v1/node-networks,allow
+api,operator viewer,GET HEAD,/api/v1/node-networks/:id,allow
+api,operator viewer,GET HEAD,/api/v1/site-nodes,allow
+api,operator viewer,GET HEAD,/api/v1/site-nodes/:id,allow
+api,operator viewer,GET HEAD,/api/v1/images,allow
+api,operator viewer,GET HEAD,/api/v1/ssh-user-keys/**,allow
+api,operator,POST DELETE,/api/v1/ssh-user-keys/**,allow
+api,operator viewer,GET,/api/v1/storage/storageclass,allow
+api,operator viewer,GET,/api/v1/storage/storageclass/provider,allow
+api,operator viewer,GET,/api/v1/storage/storageclass/:name/list,allow
+api,operator viewer,GET,/api/v1/storage/storageclass/:name/object/:key/**,allow
+api,operator,POST,/api/v1/storage/storageclass,allow
+api,operator,PUT DELETE,/api/v1/storage/storageclass/:name,allow
+api,operator,POST,/api/v1/storage/storageclass/:name/upload,allow
+api,operator,DELETE,/api/v1/storage/storageclass/:name/object/:key/**,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/workflows,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/workflows/:name,allow
+api,operator,POST,/api/v1/rlinf.io/v1alpha1/workflows,allow
+api,operator,POST PUT PATCH DELETE,/api/v1/rlinf.io/v1alpha1/workflows/:name,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/jobs,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/jobs/:name,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/jobs/:name/logs,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/jobs/:name/logs/label-values,allow
+api,operator,POST,/api/v1/rlinf.io/v1alpha1/jobs,allow
+api,operator,POST PUT PATCH DELETE,/api/v1/rlinf.io/v1alpha1/jobs/:name,allow
+api,operator,POST PUT PATCH DELETE,/api/v1/rlinf.io/v1alpha1/jobs/tags,deny
+api,operator,POST,/api/v1/rlinf.io/v1alpha1/jobs/:name/start,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/tasks,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/tasks/:name,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/tasks/:name/tensorboard/:asset/**,allow
+api,operator,POST,/api/v1/rlinf.io/v1alpha1/tasks,allow
+api,operator,POST PUT PATCH DELETE,/api/v1/rlinf.io/v1alpha1/tasks/:name,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/pods,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/pods/:name,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/pods/:name/events,allow
+api,operator,PATCH,/api/v1/rlinf.io/v1alpha1/pods/:name,allow
+api,operator,GET,/api/v1/rlinf.io/v1alpha1/pods/:name/terminal,allow
+api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes,allow
+api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name,allow
+api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras,allow
+api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras/:view,allow
+api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras/:view/stream,allow
+api,operator,PUT DELETE,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-claim,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-call,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-call-mute,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-pose,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-holder,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/station,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/station-mark,allow
+api,operator,POST,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-restart,allow
+api,operator,GET,/api/v1/rlinf.io/v1alpha1/nodes/:name/station-logs,allow
+api,operator,GET,/api/v1/rlinf.io/v1alpha1/nodes/:name/vendor-page,allow
+api,operator robot-operator,PUT,/api/v1/rlinf.io/v1alpha1/robots/power,allow
+api,operator robot-operator,POST,/api/v1/rlinf.io/v1alpha1/robots/pose,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/domains,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/domains/:name,allow
+api,robot-operator,GET HEAD,/api/v1/clusters,allow
+api,robot-operator,GET HEAD,/api/v1/site-nodes,allow
+api,robot-operator,GET HEAD,/api/v1/station/stations,allow
+api,robot-operator,GET HEAD,/api/v1/station/stations/:name/body-state,allow
+api,robot-operator,GET HEAD,/api/v1/station/stations/:name/operations/:id,allow
+api,robot-operator,GET HEAD,/api/v1/station/summary,allow
+api,robot-operator,POST,/api/v1/rlinf.io/v1alpha1/nodes/:name/machine-restart,allow
+page,admin operator viewer,GET HEAD,/**,allow
+page,operator viewer,GET HEAD,/admin/**,deny
+page,robot-operator,GET HEAD,/admin/stations,allow
+page,robot-operator,GET HEAD,/assets/:asset,allow
