@@ -4,7 +4,9 @@ import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import {
   cameraCells,
   publishedCameras,
+  type CameraCell,
   type CameraFps,
+  type CameraMediaClient,
   type CameraView,
 } from "../lib/cameras";
 import type { FleetStation, StationFleetMeta } from "../lib/stationFleet";
@@ -143,13 +145,24 @@ function measureWall(wall: HTMLElement): WallFit | null {
   };
 }
 
+// What another page (the guest operator page) changes about the wall: no WHEP, its own way to fetch frames, and
+// which cameras each tile shows.
+type WallMedia = {
+  allowWhep?: boolean;
+  mediaClient?: CameraMediaClient;
+  cellsFor?: (item: FleetStation) => CameraCell[];
+};
+
 function WallTile({
   item,
   meta,
   zh,
   fps,
   onPreview,
-}: {
+  allowWhep,
+  mediaClient,
+  cellsFor,
+}: WallMedia & {
   item: FleetStation;
   meta: StationFleetMeta;
   zh: boolean;
@@ -162,12 +175,14 @@ function WallTile({
 }) {
   const measuredFps = useRef<HTMLSpanElement>(null);
   const phase = stationPhase(item);
-  const cells = cameraCells(
-    publishedCameras(
-      item.site?.cameras ?? item.annotations?.["rlark.io/cameras"],
-    ),
-    zh,
-  );
+  const cells =
+    cellsFor?.(item) ??
+    cameraCells(
+      publishedCameras(
+        item.site?.cameras ?? item.annotations?.["rlark.io/cameras"],
+      ),
+      zh,
+    );
   const alert = fleetAlertLabel(meta, zh);
   return (
     <article className="stations-wall-tile" data-severity={meta.alertSeverity}>
@@ -184,6 +199,9 @@ function WallTile({
         measuredFps={measuredFps}
         onZoom={(view, trigger) => onPreview(item, view, trigger)}
         monitor
+        allowWhep={allowWhep}
+        mediaClient={mediaClient}
+        nodeUID={mediaClient ? item.spec.nodeUID : undefined}
       />
       <footer>
         <strong title={item.metadata.name}>{item.metadata.name}</strong>
@@ -204,7 +222,10 @@ export function CameraWallView({
   fps,
   page,
   onPreview,
-}: {
+  allowWhep,
+  mediaClient,
+  cellsFor,
+}: WallMedia & {
   items: FleetStation[];
   metaByKey: ReadonlyMap<string, StationFleetMeta>;
   zh: boolean;
@@ -288,6 +309,9 @@ export function CameraWallView({
                   zh={zh}
                   fps={fps}
                   onPreview={onPreview}
+                  allowWhep={allowWhep}
+                  mediaClient={mediaClient}
+                  cellsFor={cellsFor}
                 />
               );
             })}

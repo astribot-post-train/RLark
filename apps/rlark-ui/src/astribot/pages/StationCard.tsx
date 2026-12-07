@@ -12,8 +12,8 @@ import type { RobotPowerRequest } from "../components/useRobotPower";
 import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import { useCameraClock } from "../components/useCameraClock";
 import {
-  cameraCells, cameraFramePath, cameraStreamPath, formatCameraMilliseconds, publishedCameras, readCameraAge,
-  type CameraCell, type CameraFps, type CameraView,
+  cameraCells, cameraFramePath, camerasPath, cameraStreamPath, formatCameraMilliseconds, publishedCameras, readCameraAge,
+  type CameraCell, type CameraFps, type CameraMediaClient, type CameraView,
 } from "../lib/cameras";
 import { robotVersions } from "../lib/robotVersions";
 import {
@@ -50,7 +50,8 @@ const lastShots = new Map<string, Snapshot>();
 // The newest streamed frame: its capture time, the camera's reported age and the time the response arrived.
 type LiveFrame = { capturedAtMs?: number; ageSeconds?: number; fetchMs?: number; receivedAt: number };
 
-export function CameraWall({ cells, node, namespace, zh, online, expanded = false, fps, measuredFps, onZoom, overlayTop, liveEnabled = true, monitor = false, placeholder, versions = {} }: {
+export function CameraWall({ cells, node, namespace, zh, online, expanded = false, fps, measuredFps, onZoom, overlayTop, liveEnabled = true, monitor = false, placeholder, versions = {},
+  allowWhep = true, mediaClient, nodeUID, mediaActive = true }: {
   cells: CameraCell[];
   // Each camera's version (firmware or USB device release), shown with its frame age and fetch time.
   versions?: Partial<Record<CameraView, string>>;
@@ -67,7 +68,14 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
   measuredFps: RefObject<HTMLSpanElement | null>;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
   overlayTop?: (metrics: RefObject<HTMLSpanElement | null>) => ReactNode;
+  allowWhep?: boolean;
+  // Another page's way to fetch frames (the guest operator page); nodeUID pins those requests to the listed node.
+  mediaClient?: CameraMediaClient;
+  nodeUID?: string;
+  // False keeps the tile from fetching any picture.
+  mediaActive?: boolean;
 }) {
+  const load = mediaClient?.request ?? request;
   const wall = useRef<HTMLDivElement>(null);
   const bigImage = useRef<HTMLImageElement>(null);
   const metrics = useRef<HTMLSpanElement>(null);
@@ -88,14 +96,14 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
   const streamView = big?.frames && big.present !== false ? big.view : undefined;
   const [foreground, setForeground] = useState(!document.hidden);
   const [liveGranted, setLiveGranted] = useState(false);
-  const whepOn = stationWhepEnabled(node);
+  const whepOn = allowWhep && stationWhepEnabled(node);
   const [whepGranted, setWhepGranted] = useState(false);
   const [whepPhase, setWhepPhase] = useState<WhepUiPhase>("off");
   const whepVideo = useRef<HTMLVideoElement>(null);
   const whepBlock = useRef<WhepUiPhase>("off");
   const leaseID = `${monitor ? "wall" : "card"}:${namespace}/${node}`;
   const previewActive = visible && foreground && !expanded && online;
-  const wantsLive = previewActive && liveEnabled && streamView !== undefined;
+  const wantsLive = mediaActive && previewActive && liveEnabled && streamView !== undefined;
   // JPEG/MJPEG stays as it is when the flag is off. With WHEP on, MJPEG starts
   // only after a technical failure and only when this scheduler grants a slot.
   const whepQueued = whepOn && previewActive && streamView !== undefined && !whepGranted
@@ -106,9 +114,14 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     : undefined;
   const mjpegWanted = whepOn ? Boolean(wantsLive && whepTransport?.requestMjpeg) : wantsLive;
   const streaming = mjpegWanted && liveGranted;
-  const cameraClock = useCameraClock(node, namespace, streaming);
-  const stripKey = monitor ? "" : small.filter((cell) => cell.frames).map((cell) => cell.view).join(",");
-  const snapshotMain = whepOn ? (whepTransport?.requestSnapshot ? streamView : undefined) : (!streaming && streamView);
+  const cameraClock = useCameraClock(node, namespace, mediaActive && streaming, {
+    requestJson: mediaClient?.requestJson,
+    path: camerasPath(node, namespace, nodeUID),
+    cacheKey: nodeUID ? `${namespace}/${node}/${nodeUID}` : undefined,
+  });
+  const stripKey = !mediaActive || monitor ? "" : small.filter((cell) => cell.frames).map((cell) => cell.view).join(",");
+  const snapshotMain = !mediaActive ? undefined
+    : whepOn ? (whepTransport?.requestSnapshot ? streamView : undefined) : (!streaming && streamView);
   const snapshotKey = [snapshotMain, stripKey].filter(Boolean).join(",");
 
   useEffect(() => {
@@ -146,7 +159,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     setWhepPhase("connecting");
     const preview = startScheduledStationWhepPreview({
       enabled: true,
-      streamPath: cameraStreamPath(node, namespace, streamView, fps),
+      streamPath: cameraStreamPath(node, namespace, streamView, fps, nodeUID),
       namespace,
       origin: window.location.origin,
       request,
@@ -161,7 +174,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     return () => {
       void preview.stop();
     };
-  }, [whepOn, wantsLive, whepGranted, node, namespace, streamView, fps]);
+  }, [whepOn, wantsLive, whepGranted, node, namespace, streamView, fps, nodeUID]);
 
   const pin = () => {
     for (const activeID of cameraMediaScheduler.getStats().activeIds) {
@@ -203,7 +216,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
           const started = performance.now();
           try {
             const signal = AbortSignal.any([batch.signal, AbortSignal.timeout(4000)]);
-            const response = await request(cameraFramePath(node, namespace, view), { signal });
+            const response = await load(cameraFramePath(node, namespace, view, nodeUID), { signal });
             const blob = await response.blob();
             if (batch.signal.aborted) return;
             const receivedAt = performance.now();
@@ -230,7 +243,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewActive, node, namespace, snapshotKey]);
+  }, [previewActive, node, namespace, snapshotKey, nodeUID, load]);
 
   // The main camera streams at the card's rate. Frames are painted straight onto the <img> and the frame-age /
   // fetch-time / measured-rate lines straight onto their DOM nodes, throttled by requestAnimationFrame for the
@@ -312,7 +325,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       };
       resetWatchdog();
       try {
-        for await (const { jpeg, capturedAtMs, ageSeconds } of cameraFrames(cameraStreamPath(node, namespace, streamView, fps), controller.signal)) {
+        for await (const { jpeg, capturedAtMs, ageSeconds } of cameraFrames(cameraStreamPath(node, namespace, streamView, fps, nodeUID), controller.signal)) {
           if (connection !== controller || controller.signal.aborted) break;
           resetWatchdog();
           if (sameCameraFrame(lastFrame, jpeg)) continue;
@@ -360,7 +373,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       still = controller;
       const started = performance.now();
       try {
-        const response = await request(cameraFramePath(node, namespace, streamView), { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
+        const response = await load(cameraFramePath(node, namespace, streamView, nodeUID), { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
         const blob = await response.blob();
         if (controller.signal.aborted) return;
         const receivedAt = performance.now();
@@ -427,18 +440,18 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     };
     // The stream follows the card, the machine and the page's rate; changing any of them aborts the old stream.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [streaming, node, namespace, streamView, fps, zh]);
+  }, [streaming, node, namespace, streamView, fps, zh, nodeUID, load]);
 
   // A card that does not stream says so, and why, where a streaming one shows its rate.
   useEffect(() => {
     const label = measuredFps.current;
     if (streaming || !label) return;
-    const snapshots = online && streamView && !whepPlaying;
+    const snapshots = mediaActive && online && streamView && !whepPlaying;
     label.textContent = snapshots ? (zh ? "抽帧" : "Snapshots") : "";
     label.title = !snapshots ? ""
       : !liveEnabled ? (zh ? "页面选了省流抽帧，每几秒一帧" : "The page is set to snapshots: a frame every few seconds")
         : (zh ? "实时流已到页面设置的最大路数，每几秒一帧；点画面右下角可让它开流" : "The page's live-stream maximum is in use: a frame every few seconds; click the picture's lower right corner to stream it");
-  }, [streaming, node, namespace, online, streamView, whepPlaying, liveEnabled, fps, zh, measuredFps]);
+  }, [streaming, node, namespace, online, streamView, whepPlaying, liveEnabled, mediaActive, fps, zh, measuredFps]);
 
   const bigTitle = big ? [big.badge, big.note, big.advice].filter(Boolean).join(" · ") : undefined;
   const metricsFor = (cell: CameraCell) => {
@@ -478,7 +491,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
         {zh ? "抽帧预览 · 点击开流" : "Snapshots · Click for live"}
       </button>}
       {whepOn && (whepQueued || whepPhase === "rate-limited") && previewActive && liveEnabled && <span className="station-camera-pin">{zh ? "抽帧预览" : "Snapshots"}</span>}
-      {!liveEnabled && previewActive && <span className="station-camera-pin">{zh ? "抽帧预览" : "Snapshots"}</span>}
+      {!liveEnabled && mediaActive && previewActive && <span className="station-camera-pin">{zh ? "抽帧预览" : "Snapshots"}</span>}
     </div>
     {!monitor && small.length > 0 && <div className="station-tile-strip" role="group" aria-label={zh ? "其余相机" : "Other cameras"}>
       {small.map((cell) => <button key={cell.view} type="button" className={`station-camera${cell.present === false ? " is-missing" : ""}`}
@@ -609,12 +622,20 @@ interface StationCardProps {
   // The Machine of a robot that passes between its vendor and RLark.
   holderMachine?: Machine;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
+  // "guest" is the robot operator's page: power and driver only, plus the page's own guestActions; none of the
+  // administrator's controls (holder, vendor page, call, desired pose, restart, rejoin) and no pictures on the card.
+  surface?: "admin" | "guest";
+  guestActions?: ReactNode;
+  chooseDisabled?: boolean;
+  mediaClient?: CameraMediaClient;
+  nodeUID?: string;
 }
 
 export const StationCard = memo(function StationCard({
   station, cluster, node, siteNode, admission, labels, powerNote, siteDataState, now, zh, expanded, chosen, power, restart, recheck, rejoin, variant, liveEnabled, fps,
-  onToggle, onChoose, holderMachine, onZoom, cameraReport,
+  onToggle, onChoose, holderMachine, onZoom, cameraReport, surface = "admin", guestActions, chooseDisabled = false, mediaClient, nodeUID,
 }: StationCardProps) {
+  const admin = surface === "admin";
   const subscribeRejoin = useCallback((listener: () => void) => subscribeRejoinObservation(rejoin.liveKey, listener), [rejoin.liveKey]);
   const readRejoin = useCallback(() => readRejoinObservation(rejoin.liveKey), [rejoin.liveKey]);
   const observedRejoin = useSyncExternalStore(subscribeRejoin, readRejoin, readEmptyRejoin);
@@ -755,14 +776,14 @@ export const StationCard = memo(function StationCard({
   const overlayTop = (cameraMetrics: RefObject<HTMLSpanElement | null>) => <>
     <div className="station-tile-overlay is-top">
       <div className="station-tile-top">
-        <input type="checkbox" className="station-card-check" aria-label={zh ? `选中 ${station.metadata.name}` : `Select ${station.metadata.name}`} checked={chosen} onChange={(event) => onChoose(event.target.checked)} />
+        <input type="checkbox" className="station-card-check" aria-label={zh ? `选中 ${station.metadata.name}` : `Select ${station.metadata.name}`} checked={chosen} disabled={chooseDisabled} onChange={(event) => onChoose(event.target.checked)} />
         <div className="station-tile-name">
           <div className="station-tile-title">
             <h3 id={nameID}><NodeName node={node} /></h3>
             <small ref={cameraMetrics} className="station-tile-camera-metrics" title={zh ? "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。" : "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser."} />
           </div>
           <small>{machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code></small>
-          <RobotHolderSwitch node={{ ...node, metadata: { ...node.metadata, namespace: station.metadata.namespace, labels } } as CRDNode} machine={holderMachine} zh={zh} />
+          {admin && <RobotHolderSwitch node={{ ...node, metadata: { ...node.metadata, namespace: station.metadata.namespace, labels } } as CRDNode} machine={holderMachine} zh={zh} />}
         </div>
         <small ref={measuredFps} className="station-tile-measured-fps" />
         <span className={`station-tile-phase status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
@@ -781,7 +802,7 @@ export const StationCard = memo(function StationCard({
         {(versions.driver || versions.cameraDriver) && <span className="station-tile-tag" title={zh ? "厂商在机器人上的记录：x86 的整机驱动（发布标签和提交）、Orin 的相机驱动（提交）" : "The vendor's records on the robot: the robot's driver on the x86 (release tag and commit), the cameras' driver on the Orin (commit)"}>
           {[versions.driver && `${zh ? "整机驱动" : "Driver"} ${versions.driver}`, versions.cameraDriver && `${zh ? "相机驱动" : "Camera driver"} ${versions.cameraDriver}`].filter(Boolean).join(" · ")}
         </span>}
-        {vendorPage && <a className="station-tile-tag station-tile-vendor" href={vendorPage} target="_blank" rel="noreferrer">{zh ? "厂商页面" : "Vendor page"}<ExternalLink size={11} aria-hidden="true" /></a>}
+        {admin && vendorPage && <a className="station-tile-tag station-tile-vendor" href={vendorPage} target="_blank" rel="noreferrer">{zh ? "厂商页面" : "Vendor page"}<ExternalLink size={11} aria-hidden="true" /></a>}
       </div>
     </div>
   </>;
@@ -806,11 +827,11 @@ export const StationCard = memo(function StationCard({
           ? <strong className={powerNow === "off" || powerNow === "unknown" ? "is-muted" : ""}>{cardPowerActual(powerNow, zh)}</strong>
           : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
       </span>
-      {!held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
+      {admin && !held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
       {desiredPose && !desiredPose.home && <small className="station-tile-desired-pose" role="status" title={desiredPose.text}>{desiredPose.text}</small>}
-      <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
+      {admin && <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}
         title={calling ? (zh ? "停止呼叫定位，恢复正常灯色" : "Stop locate call") : (zh ? "呼叫机器人：亮红灯并每 10 秒播报本机编号" : "Locate robot: red lamp and voice alert every 10 s")}
-        onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>
+        onClick={toggleCall}>{calling ? (zh ? "呼叫中" : "Calling") : (zh ? "呼叫" : "Call")}</button>}
       {rejoinView && <small className={`station-tile-rejoin-status is-${rejoinView.phase}`} role={rejoinView.alert ? "alert" : "status"} title={rejoinView.title}>{rejoinView.text}</small>}
       {restartView && <small className={`station-tile-restart is-${restartPhase}`} role={restartAlert ? "alert" : "status"} title={restartView.title}>{restartView.text}</small>}
       {requestView && <small className={`station-tile-request is-${power.request?.phase}`} role={power.request?.phase === "failed" ? "alert" : "status"} title={requestView.title}>{requestView.text}</small>}
@@ -823,7 +844,7 @@ export const StationCard = memo(function StationCard({
             title={blocked || robotPowerActionWait(action, zh)} onClick={() => power.press(action, label)}>{label}</button>;
         })}
       </div>)}
-      <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
+      {admin && <div className="station-tile-action-group is-pose" role="group" aria-label={zh ? "回位" : "Home"}>
         <button type="button" className={`station-tile-action${poseDesired === "home" ? " is-active" : ""}`} aria-pressed={poseDesired === "home"} disabled={poseDesiredPending || held || !online}
           title={poseDesired === "home" ? `${desiredPose?.text ?? ""}${zh ? "。点击取消期望回位（允许任意姿势）" : ". Click to allow any pose"}` : (zh ? "点击设为期望回位：RLark 检测到未回位时自动回位" : "Set desired pose to HOME: RLark automatically homes when idle and away")}
           onClick={() => void toggleDesiredPose()}>
@@ -834,8 +855,9 @@ export const StationCard = memo(function StationCard({
           <RobotRollCall key={station.spec.nodeUID} node={poseRobot.node} namespace={poseRobot.namespace}
             uid={station.spec.nodeUID} number={labels?.["rlark.io/robot-id"]} powerNote={powerNote} zh={zh}
             blocked={placeholder || restartBlocked || (powerNow !== "ready" ? (zh ? "驱动未就绪" : "Driver not ready") : "")} />
-      </div>
-      {restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
+      </div>}
+      {guestActions}
+      {admin && restart?.available && <div className={`station-tile-action-group is-restart${restartBlocked ? " is-blocked" : ""}`} role="group" aria-label={zh ? "整机" : "Machine"}>
         <button type="button" className="station-tile-action is-restart" disabled={power.pending || restart.pending || Boolean(restartBlocked)}
           title={restartBlocked || (zh ? "写入一次性 Node 标签 rlark.io/restart-request：robot tuner 按节点配置、占用与急停条件执行一次，结果写进 rlark.io/restart-request-state" : "Writes the one-shot Node label rlark.io/restart-request: the robot tuner runs it once under its node-profile, occupancy and emergency-stop guards and records the outcome in rlark.io/restart-request-state")}
           onClick={restart.start}>{restart.pending ? (zh ? "提交中…" : "Requesting…") : (zh ? "整机重启" : "Restart")}</button>
@@ -844,10 +866,11 @@ export const StationCard = memo(function StationCard({
     </div>
   </footer>;
   return <article className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
-    <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} versions={versions.cameras} overlayTop={overlayTop} placeholder={placeholder} />
+    <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} versions={versions.cameras}
+      allowWhep={admin} mediaClient={mediaClient} nodeUID={nodeUID} mediaActive={admin} overlayTop={overlayTop} placeholder={placeholder} />
     {dock}
     <dl className="station-tile-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
-    {(recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">
+    {admin && (recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">
       <small className="station-tile-recovery-note" role={rejoinView?.alert ? "alert" : undefined} aria-live="polite" title={rejoinView?.title}>{rejoinView?.text || rejoin.notice || recoveryHint}</small>
       {recoveryHint && <div className="station-tile-recovery-actions">
         <button type="button" className="station-tile-recheck" disabled={recheck.pending} onClick={recheck.run}>{recheck.pending ? (zh ? "检测中…" : "Checking…") : (zh ? "重新检测" : "Re-check")}</button>

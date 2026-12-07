@@ -890,10 +890,10 @@ test("the card and dialog gate WHEP on the flag and keep the JPEG stream path", 
   assert.match(dialog, /stationWhepEnabled\(node\)/);
   assert.match(card, /if \(!whepOn \|\| !wantsLive \|\| !whepGranted \|\| !streamView\) return/);
   assert.match(dialog, /phaseAfterWhepFailure/);
-  assert.match(card, /cameraStreamPath\(node, namespace, streamView, fps\)/);
-  assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps\)/);
-  assert.match(dialog, /cameraFramePath\(node, namespace, view\)/);
-  assert.match(card, /cameraFramePath\(node, namespace, streamView\)/);
+  assert.match(card, /cameraStreamPath\(node, namespace, streamView, fps, nodeUID\)/);
+  assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps, nodeUID\)/);
+  assert.match(dialog, /cameraFramePath\(node, namespace, view, nodeUID\)/);
+  assert.match(card, /cameraFramePath\(node, namespace, streamView, nodeUID\)/);
   const english = await readFile(new URL("../../../apps/rlark/docs/user-guide/console.md", import.meta.url), "utf8");
   const chinese = await readFile(new URL("../../../apps/rlark/docs/zh/user-guide/console.md", import.meta.url), "utf8");
   assert.match(english, /VITE_STATION_WHEP_NODES/);

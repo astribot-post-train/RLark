@@ -2,14 +2,14 @@ import "../components/nodeNetwork.css";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import { RobotHolderBar, RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { useRobotMachines } from "../components/useRobotMachines";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Boxes, Check, ChevronDown, House, KeyRound, ListFilter, Server } from "lucide-react";
 import { ApiError } from "../../api";
 import { clustersApi, nodesApi } from "../../backend";
 import { machinesApi, nodeAdmissionsApi, selfHealApi, siteNodesApi, stationsApi, type NodeOperation, type StationItem, type StationSummary } from "../api";
 import { stationDeletable, stationHasNodeUIDConflict, stationsOfPhase } from "../lib/nodeRemoval";
-import { PageToolbar, RefreshOverlay } from "../../components/shared";
+import { RefreshOverlay } from "../../components/shared";
 import { useAutoRefresh, usePersistentState } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
@@ -27,8 +27,8 @@ import { assessRobotRejoin } from "../lib/robotRejoin";
 import { clearRejoinObservations, isRejoinTerminal, isRobotRejoinOperation, machinesForRejoin, newRejoinRequestID, pickRejoinOperation, publishRejoinObservation, readOperationPages, readRejoinTracks, rejoinBusy, rejoinCoarseKey, rejoinObservation, robotModelForRejoin, writeRejoinTrack, type RobotRejoinCardState, type RobotRejoinTrack } from "../lib/robotRejoinTask";
 import { isControlPlaneLabels } from "../../utils/nodeVisibility";
 import { admissionStateLabel, controlledRobot, isRobotNode, machineModel, robotPowerAfter, robotPowerDesired, type IssuedNodeAdmission, type NodeAdmission, type RobotPowerAction, type SiteNode } from "../lib/siteNodeDisplay";
-import { CAMERA_FPS_OPTIONS, DEFAULT_CAMERA_FPS, cameraCells, publishedCameras, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
-import { CAMERA_STREAMS_PER_VIEWER, LIVE_STREAM_CHOICES, liveStreamLimit, type LiveStreamChoice } from "../lib/cameraLiveSettings";
+import { DEFAULT_CAMERA_FPS, cameraCells, publishedCameras, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
+import { LIVE_STREAM_CHOICES, liveStreamLimit, type LiveStreamChoice } from "../lib/cameraLiveSettings";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { computeFleetSummary, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, selectFleetSummary, type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode } from "../lib/stationFleet";
@@ -38,6 +38,7 @@ import { CameraPreviewDialog } from "./CameraPreviewDialog";
 import { StationCard, type StationCardVariant } from "./StationCard";
 import { StationDetailDialog } from "./StationDetailDialog";
 import { StationDetailPanel } from "./StationDetailPanel";
+import { CardGrid, StationGroup, StationGroupToggle, StationsSharedView, type SummaryFilter } from "./StationsSharedView";
 import { AdmissionRecords, NodeOperations } from "./StationRecords";
 import { stationFacts } from "../lib/stationDrawer";
 import { shortUID, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
@@ -46,7 +47,6 @@ import "./StationsCards.css";
 import "../components/controlPlaneBadge.css";
 
 const VIEW_STORAGE_KEY = "rlark.stations.view";
-type SummaryFilter = "" | "alerts" | "driver" | "powered" | "off" | "home" | "notHome" | "calling" | "camera" | "occupied" | "free" | "offline";
 
 interface FleetGroup {
   id: string;
@@ -85,18 +85,6 @@ function rejoinApiCode(reason: unknown): string {
   if (!(reason instanceof ApiError) || !reason.body || typeof reason.body !== "object" || !("code" in reason.body)) return "";
   const code = reason.body.code;
   return typeof code === "string" ? code : "";
-}
-
-// A plain grid of tiles or rows: the open detail is a dialog, so nothing is inserted between the grid children
-// and no measured row grouping is needed any more.
-function CardGrid({ items, className, renderCard }: {
-  items: StationItem[];
-  className: string;
-  renderCard: (item: StationItem) => ReactNode;
-}) {
-  return <div className={`stations-card-grid ${className}`}>
-    {items.map((item) => <Fragment key={keyOf(item)}>{renderCard(item)}</Fragment>)}
-  </div>;
 }
 
 export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin: (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void; onModels?: () => void }) {
@@ -1045,80 +1033,48 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const modes: [FleetViewMode, string][] = [
     ["table", zh ? "列表" : "List"], ["cards", zh ? "卡片" : "Cards"], ["wall", zh ? "监控墙" : "Camera wall"],
   ];
-  const groupToggle = (group: FleetGroup) => <button type="button"
-    className="stations-group-toggle" key={group.id} aria-expanded={!collapsed.has(group.id)} onClick={() => {
-      setCollapsed((current) => {
-        const next = new Set(current);
-        if (next.has(group.id)) next.delete(group.id);
-        else next.add(group.id);
-        return next;
-      });
-      setCardPage(1);
-    }}>
-    <ChevronDown size={14} aria-hidden="true" />
-    <strong>{group.name}</strong>
-    <small>{zh ? "在线" : "Online"} {group.online}/{group.items.length}</small>
-    {group.alerts > 0 && <small className="stations-table-alert">{zh ? "异常" : "Alerts"} {group.alerts}</small>}
-  </button>;
+  const toggleGroup = (id: string) => {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setCardPage(1);
+  };
+  const groupProps = (group: FleetGroup) => ({
+    name: group.name, online: group.online, total: group.items.length, alerts: group.alerts,
+    collapsed: collapsed.has(group.id), onToggle: () => toggleGroup(group.id), zh,
+  });
+
+  const overlays = <>
+    {zoom && <CameraPreviewDialog node={zoom.item.metadata.name} namespace={zoom.item.metadata.namespace} view={zoom.view} cell={zoom.cell} zh={zh} fps={fps} onDismiss={closeZoom} />}
+    {detailItem && <StationDetailDialog labelledBy={`${detailsID}-title`} onClose={() => closePanel(detailItem)}>
+      {panel(detailItem)}
+    </StationDetailDialog>}
+    {heldRobots.length > 0 && (stopHost ? createPortal(stopAll, stopHost) : stopAll)}
+    {!detailItem && !zoom && <BatchProgressPanel batch={power.batch} retryFailed={power.retryFailed} dismissBatch={() => { power.dismissBatch(); power.clear(); }} zh={zh} />}
+    {(power.pending || power.message) && (!power.batch || detailItem || zoom) && (toastHost ? createPortal(powerToast, toastHost) : powerToast)}
+    {(restart.pending || restart.message) && (toastHost ? createPortal(restartToast, toastHost) : restartToast)}
+  </>;
 
   return (
-    <div className="page-content resource-page stations-page">
-      <div className="stations-frame">
-      <div className="stations-tabs-row">
-        <div className="stations-phase-tabs" role="group" aria-label={zh ? "按状态筛选" : "Filter by status"}>
-          {phaseTabs.map((tab) => <button key={tab.value} type="button" aria-pressed={phase === tab.value} className={phase === tab.value ? "is-active" : ""} onClick={() => setPhase(tab.value)}>
-            {tab.label}<span>{count(tab.value)}</span>
-          </button>)}
-        </div>
-        <div className="stations-view-options">
-          {view === "cards" && <>
-            <label>{zh ? "每页" : "Per page"} <select value={cardPageSize} onChange={(event) => { setCardPageSize(Number(event.target.value)); setCardPage(1); }}>
-              {[12, 24, 48, 96].map((size) => <option key={size}>{size}</option>)}
-            </select></label>
-            <div className="stations-segments" role="group" aria-label={zh ? "卡片预览模式" : "Card preview mode"}>
-              <button type="button" aria-pressed={cardLive} onClick={() => setCardLive(true)}>{zh ? "实时流" : "Live"}</button>
-              <button type="button" aria-pressed={!cardLive} onClick={() => setCardLive(false)}>{zh ? "省流抽帧" : "Snapshots"}</button>
-            </div>
-            <select value={liveStreams} aria-label={zh ? "最多几路实时流" : "Maximum live streams"}
-              title={zh ? `最多同时几路实时流；“全部”是本页所有机器人，每人最多 ${CAMERA_STREAMS_PER_VIEWER} 路` : `How many robots stream at once; “All” is every robot on this page, at most ${CAMERA_STREAMS_PER_VIEWER} per viewer`}
-              onChange={(event) => setLiveStreams(LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value)!)}>
-              {LIVE_STREAM_CHOICES.map((choice) => <option key={choice} value={choice}>
-                {choice === "all" ? `${zh ? "全部" : "All"} (≤ ${CAMERA_STREAMS_PER_VIEWER})` : zh ? `${choice} 路` : `${choice} ${choice === 1 ? "stream" : "streams"}`}
-              </option>)}
-            </select>
-          </>}
-          {view !== "table" && <select value={fps} aria-label={zh ? "相机帧率" : "Camera frame rate"} title={zh ? "所有画面（卡片、监控墙、放大预览）的实时流帧率" : "Live frame rate of every picture: cards, camera wall and enlarged preview"}
-            onChange={(event) => setFps(Number(event.target.value) as CameraFps)}>
-            {CAMERA_FPS_OPTIONS.map((rate) => <option key={rate} value={rate}>{rate} FPS</option>)}
-          </select>}
-          {view === "cards" && <FleetPagination page={currentCardPage} pageCount={cardPages} zh={zh} onPage={setCardPage} />}
-        </div>
-        <div className="stations-segments stations-view-switch" role="group" aria-label={zh ? "视图" : "View"}>
-          {modes.map(([mode, label]) => <button key={mode} type="button" aria-pressed={view === mode} onClick={() => changeView(mode)}>{label}</button>)}
-        </div>
-      </div>
-
-      <div className="stations-toolbar">
-        <PageToolbar
-          placeholder={zh ? "搜索节点名或 UID" : "Search Node or UID"}
-          value={search}
-          onChange={setSearch}
-          count={visible.length}
-          copy={c}
-          onRefresh={async () => {
-            if (refreshing) return;
-            setRefreshing(true);
-            await load();
-          }}
-          refreshing={refreshing}
-        />
-        <label className="toolbar-filter stations-cluster-filter">
-          <ListFilter size={16} />
-          <select aria-label={zh ? "成员集群" : "Member cluster"} value={clusterID} onChange={(event) => setClusterID(event.target.value)}>
-            <option value="">{zh ? "所有集群" : "All clusters"}</option>
-            {orderedClusters.map((cluster) => <option key={cluster.id} value={cluster.id}>{cluster.name} ({cluster.agentNamespace})</option>)}
-          </select>
-        </label>
+    <StationsSharedView
+      role="admin" overlays={overlays} zh={zh} copy={c}
+      phase={phase} phaseTabs={phaseTabs} phaseCount={count} onPhase={setPhase}
+      view={view} onView={changeView} modes={modes}
+      cardPageSize={cardPageSize} onCardPageSize={(size) => { setCardPageSize(size); setCardPage(1); }}
+      cardLive={cardLive} onCardLive={setCardLive} liveStreams={liveStreams} onLiveStreams={setLiveStreams} fps={fps} onFps={setFps}
+      cardPage={currentCardPage} cardPages={cardPages} onCardPage={setCardPage}
+      search={search} onSearch={setSearch} searchCount={visible.length}
+      onRefresh={async () => {
+        if (refreshing) return;
+        setRefreshing(true);
+        await load();
+      }}
+      refreshing={refreshing}
+      clusters={orderedClusters} clusterID={clusterID} onCluster={setClusterID}
+      toolbarExtras={<>
         <button type="button" className="secondary-button station-operation-history" onClick={() => setShowNodeOperations((value) => !value)} disabled={!clusterID} aria-expanded={showNodeOperations}>
           <ListFilter size={15} />{zh ? "节点操作" : "Node operations"}
         </button>
@@ -1126,50 +1082,20 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
         <button type="button" className="primary-button station-join-code" onClick={() => onJoin()} disabled={!clusters.length}>
           <KeyRound size={15} />{zh ? "加入节点" : "Add node"}
         </button>
-      </div>
-
-      {showNodeOperations && clusterID && <NodeOperations key={clusterID} clusterID={clusterID} zh={zh} nodeAt={nodeAt} />}
-
-      {error && <div className="cert-error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
-
-      <div className="stations-fleet-filters">
-        <div className="stations-kpis" role="group" aria-label={zh ? "机群态势" : "Fleet summary"}>
-          {kpis.map(({ id, label, count: value }) => <button type="button" key={id} data-metric={id} aria-pressed={summaryFilter === id}
-            onClick={() => setSummaryFilter(id === summaryFilter ? "" : id)}>
-            <span>{label}</span><strong>{value}</strong>
-          </button>)}
-        </div>
-        <button type="button" className="secondary-button" aria-pressed={alertOnly} onClick={() => setAlertOnly(!alertOnly)}>
-          <AlertTriangle size={14} />{zh ? "仅看异常" : "Alerts only"}
-        </button>
-        <select aria-label={zh ? "型号" : "Model"} value={model} onChange={(event) => setModel(event.target.value)}>
-          <option value="">{zh ? "所有型号" : "All models"}</option>{models.map((value) => <option key={value}>{value}</option>)}
-        </select>
-        <select aria-label={zh ? "区域" : "Zone"} value={zone} onChange={(event) => setZone(event.target.value)}>
-          <option value="">{zh ? "所有区域" : "All zones"}</option>{zones.map((value) => <option key={value}>{value}</option>)}
-        </select>
-        <select aria-label={zh ? "电源与驱动" : "Power and driver"} value={powerFilter} onChange={(event) => setPowerFilter(event.target.value as FleetPowerFilter)}>
-          <option value="all">{zh ? "所有电源与驱动态" : "All power and driver states"}</option>
-          <option value="running">{zh ? "驱动就绪" : "Driver ready"}</option><option value="powered">{zh ? "已上电" : "Powered"}</option>
-          <option value="off">{zh ? "未上电" : "Off"}</option><option value="alert">{zh ? "电源或驱动异常" : "Power or driver alert"}</option>
-        </select>
-        <select aria-label={zh ? "占用态" : "Occupancy"} value={occupancy} onChange={(event) => setOccupancy(event.target.value as FleetOccupancyFilter)}>
-          <option value="all">{zh ? "所有占用态" : "All occupancy states"}</option>
-          <option value="idle">{zh ? "空闲" : "Idle"}</option><option value="occupied">{zh ? "占用中" : "Occupied"}</option>
-        </select>
-        <select aria-label={zh ? "排序" : "Sort"} value={sort} onChange={(event) => setSort(event.target.value as FleetSortKey)}>
-          <option value="name">{zh ? "按名称" : "By name"}</option><option value="alert">{zh ? "异常优先" : "Alerts first"}</option>
-          <option value="heartbeat">{zh ? "最近上报" : "Latest report"}</option><option value="restarts">{zh ? "重启次数" : "Reboots"}</option>
-        </select>
-        {view === "wall" && <div className="stations-wall-controls">
-          {wallKeys.size > 0 && <button type="button" className="secondary-button" onClick={() => { setWallKeys(new Set()); setWallPage(1); }}>
-            {zh ? "显示全部机器人" : "Show all robots"}
-          </button>}
-          <FleetPagination page={currentWallPage} pageCount={wallPages} zh={zh} onPage={setWallPage} />
-        </div>}
-      </div>
-
-      {view !== "wall" && <>
+      </>}
+      belowToolbar={showNodeOperations && clusterID && <NodeOperations key={clusterID} clusterID={clusterID} zh={zh} nodeAt={nodeAt} />}
+      error={error}
+      kpis={kpis} summaryFilter={summaryFilter} onSummaryFilter={(id) => setSummaryFilter(id === summaryFilter ? "" : id)}
+      alertOnly={alertOnly} onAlertOnly={setAlertOnly}
+      models={models} model={model} onModel={setModel} zones={zones} zone={zone} onZone={setZone}
+      powerFilter={powerFilter} onPowerFilter={setPowerFilter} occupancy={occupancy} onOccupancy={setOccupancy} sort={sort} onSort={setSort}
+      wallControls={view === "wall" && <div className="stations-wall-controls">
+        {wallKeys.size > 0 && <button type="button" className="secondary-button" onClick={() => { setWallKeys(new Set()); setWallPage(1); }}>
+          {zh ? "显示全部机器人" : "Show all robots"}
+        </button>}
+        <FleetPagination page={currentWallPage} pageCount={wallPages} zh={zh} onPage={setWallPage} />
+      </div>}
+      selection={view !== "wall" && <>
         <div className="stations-selection">
           <RobotHolderBar nodes={holderItems.map(holderNode)} chosen={new Set(holderItems.filter((item) => chosen.has(selectionKey(item))).map(keyOf))} zh={zh}
             onChoose={(keys, on) => holderItems.filter((item) => keys.includes(keyOf(item))).forEach((item) => choose(item, on))} />
@@ -1197,10 +1123,10 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           </button>
         </div>
         {view === "table" && groups.size > 0 && <div className="stations-table-clusters" role="group" aria-label={zh ? "折叠集群" : "Collapse clusters"}>
-          {[...groups.values()].map(groupToggle)}
+          {[...groups.values()].map((group) => <StationGroupToggle key={group.id} {...groupProps(group)} />)}
         </div>}
       </>}
-
+    >
       <section className={`stations-groups refreshable-region${refreshing ? " is-refreshing" : ""}`} aria-busy={refreshing} aria-label={zh ? "场站节点" : "Site nodes"}>
         {loading && items.length === 0 ? <div className="stations-state muted">{zh ? "正在加载…" : "Loading…"}</div>
           : view === "wall" ? <CameraWallView items={wallItems} metaByKey={metaByKey} zh={zh} fps={fps} page={currentWallPage} onPreview={openZoom} />
@@ -1221,14 +1147,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
             const controls = pageItems.filter((item) => isControlPlaneLabels(labelsOf(item)));
             const robots = pageItems.filter((item) => isRobotPlace(item) && !isControlPlaneLabels(labelsOf(item)));
             const others = pageItems.filter((item) => !isControlPlaneLabels(labelsOf(item)) && !isRobotPlace(item));
-            return <section className="stations-group stations-robot-group" key={group.id} aria-label={group.name}>
-              {groupToggle(group)}
-              {!isCollapsed && <>
-                {controls.map((item) => card(item, "control"))}
-                {robots.length > 0 && <CardGrid items={robots} className="is-robot-grid" renderCard={(item) => card(item, "robot")} />}
-                {others.length > 0 && <div className="stations-inv-list">{others.map(row)}</div>}
-              </>}
-            </section>;
+            return <StationGroup key={group.id} {...groupProps(group)}>
+              {controls.map((item) => card(item, "control"))}
+              {robots.length > 0 && <CardGrid items={robots} className="is-robot-grid" renderCard={(item) => card(item, "robot")} />}
+              {others.length > 0 && <div className="stations-inv-list">{others.map(row)}</div>}
+            </StationGroup>;
           })}
         <RefreshOverlay visible={refreshing} label={zh ? "刷新中" : "Refreshing"} />
       </section>
@@ -1243,15 +1166,6 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
         {showAdmissions && (admissionsLoading ? <div className="stations-state muted">{zh ? "正在加载入网记录…" : "Loading admission records…"}</div>
           : <AdmissionRecords admissions={recordAdmissions} clusters={clusters} loadError={admissionError} zh={zh} onJoin={onJoin} onChanged={() => load()} />)}
       </section>
-      </div>
-      {zoom && <CameraPreviewDialog node={zoom.item.metadata.name} namespace={zoom.item.metadata.namespace} view={zoom.view} cell={zoom.cell} zh={zh} fps={fps} onDismiss={closeZoom} />}
-      {detailItem && <StationDetailDialog labelledBy={`${detailsID}-title`} onClose={() => closePanel(detailItem)}>
-        {panel(detailItem)}
-      </StationDetailDialog>}
-      {heldRobots.length > 0 && (stopHost ? createPortal(stopAll, stopHost) : stopAll)}
-      {!detailItem && !zoom && <BatchProgressPanel batch={power.batch} retryFailed={power.retryFailed} dismissBatch={() => { power.dismissBatch(); power.clear(); }} zh={zh} />}
-      {(power.pending || power.message) && (!power.batch || detailItem || zoom) && (toastHost ? createPortal(powerToast, toastHost) : powerToast)}
-      {(restart.pending || restart.message) && (toastHost ? createPortal(restartToast, toastHost) : restartToast)}
-    </div>
+    </StationsSharedView>
   );
 }

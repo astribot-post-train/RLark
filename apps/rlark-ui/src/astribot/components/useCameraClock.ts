@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { requestJson } from "../../api";
-import { camerasPath, type CamerasReport } from "../lib/cameras";
+import { camerasPath, type CameraMediaClient, type CamerasReport } from "../lib/cameras";
 import { cameraClockSample, type CameraClock } from "../lib/cameraLatency";
 
 const clockCache = new Map<
@@ -12,10 +12,12 @@ export function useCameraClock(
   node: string,
   namespace: string,
   enabled = true,
-  options: { cacheKey?: string } = {},
+  options: { cacheKey?: string; path?: string; requestJson?: CameraMediaClient["requestJson"] } = {},
 ) {
   const sample = useRef<CameraClock | undefined>(undefined);
   const cacheKey = options.cacheKey ?? `${namespace}/${node}`;
+  const path = options.path ?? camerasPath(node, namespace);
+  const loadJson = options.requestJson ?? requestJson;
   useEffect(() => {
     if (!enabled) return;
     const cached = clockCache.get(cacheKey);
@@ -37,10 +39,7 @@ export function useCameraClock(
             controller.signal,
             AbortSignal.timeout(2500),
           ]);
-          const report = await requestJson<CamerasReport>(
-            camerasPath(node, namespace),
-            { signal },
-          );
+          const report = await loadJson<CamerasReport>(path, { signal });
           if (!report.clock) break;
           const candidate = cameraClockSample(
             sent,
@@ -85,6 +84,6 @@ export function useCameraClock(
       document.removeEventListener("visibilitychange", visibility);
       stop();
     };
-  }, [node, namespace, enabled, cacheKey]);
+  }, [node, namespace, enabled, cacheKey, path, loadJson]);
   return sample;
 }

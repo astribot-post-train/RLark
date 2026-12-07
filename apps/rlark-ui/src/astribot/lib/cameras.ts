@@ -187,10 +187,18 @@ export function cameraCells(
   });
 }
 
-export function camerasPath(node: string, namespace: string): string {
+// How a page fetches camera frames and reports. The console uses its own session; the guest operator page passes
+// a client that only lets through the requests its role is allowed.
+export type CameraMediaClient = {
+  request: (path: string, init?: RequestInit) => Promise<Response>;
+  requestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
+};
+
+// nodeUID pins a request to the node the page listed, so a node replaced under the same name is not shown instead.
+export function camerasPath(node: string, namespace: string, nodeUID?: string): string {
   return withQuery(
     `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras`,
-    { namespace },
+    { namespace, node_uid: nodeUID },
   );
 }
 
@@ -199,10 +207,11 @@ export function cameraFramePath(
   node: string,
   namespace: string,
   view: CameraView,
+  nodeUID?: string,
 ): string {
   return withQuery(
     `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras/${view}.jpg`,
-    { namespace },
+    { namespace, node_uid: nodeUID },
   );
 }
 
@@ -217,10 +226,11 @@ export function cameraStreamPath(
   namespace: string,
   view: CameraView,
   fps: number,
+  nodeUID?: string,
 ): string {
   return withQuery(
     `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras/${view}/stream`,
-    { namespace, fps },
+    { namespace, fps, node_uid: nodeUID },
   );
 }
 

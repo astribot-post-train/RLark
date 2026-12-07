@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const page = await readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8");
+// The frame the administrator's page shares with the robot operator's page.
+const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
 const panel = await readFile(new URL("../src/astribot/pages/StationDetailPanel.tsx", import.meta.url), "utf8");
 const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
@@ -22,11 +24,13 @@ const stationsApi = await readFile(new URL("../src/astribot/api.ts", import.meta
 const rejoinLib = await readFile(new URL("../src/astribot/lib/robotRejoin.ts", import.meta.url), "utf8");
 
 test("the site-node page keeps the toolbar and groups robot clusters apart in a bounded column", () => {
-  assert.match(page, /className="page-content resource-page stations-page"/);
-  assert.match(page, /className="stations-frame"/);
-  assert.match(page, /className="stations-phase-tabs"/);
-  assert.match(page, /className="stations-toolbar"/);
-  assert.match(page, /className="stations-group stations-robot-group"/);
+  assert.match(page, /<StationsSharedView/);
+  assert.match(shared, /className="page-content resource-page stations-page"/);
+  assert.match(shared, /className="stations-frame"/);
+  assert.match(shared, /className="stations-phase-tabs"/);
+  assert.match(shared, /className="stations-toolbar"/);
+  assert.match(shared, /className="stations-group stations-robot-group"/);
+  assert.match(page, /<StationGroup key=\{group\.id\}/);
   assert.match(page, /className="stations-table-clusters"/);
   assert.match(page, /<CardGrid/);
   assert.match(page, /<StationDetailPanel/);
@@ -240,7 +244,7 @@ test("Hub links show a collapsed summary below the station detail columns", () =
 test("the camera dialog streams at the page's rate and returns focus to its button", () => {
   assert.match(dialog, /showModal\(\)/);
   assert.match(dialog, /addEventListener\("close"/);
-  assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps\)/);
+  assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps, nodeUID\)/);
   assert.match(dialog, /sameCameraFrame\(lastFrame, jpeg\)/);
   assert.match(dialog, /active\?\.abort\(\)/);
   assert.match(card, /setTimeout\(\(\) => void ask\(\), cameraMediaScheduler\.nextSnapshotDelayMs\(\)\)/);
@@ -283,8 +287,8 @@ test("the card top line carries the main camera name, frame age and fetch time",
 });
 
 test("one rate and one live-stream maximum are set on the page, not on a picture", () => {
-  assert.match(page, /CAMERA_FPS_OPTIONS\.map/);
-  assert.match(page, /LIVE_STREAM_CHOICES\.map/);
+  assert.match(shared, /CAMERA_FPS_OPTIONS\.map/);
+  assert.match(shared, /LIVE_STREAM_CHOICES\.map/);
   assert.match(page, /usePersistentState<CameraFps>/);
   assert.match(page, /usePersistentState<LiveStreamChoice>/);
   assert.match(page, /cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
@@ -296,13 +300,13 @@ test("one rate and one live-stream maximum are set on the page, not on a picture
 
 test("changing the rate restarts the card's single stream at the new fps", () => {
   // The main camera streams through the existing camera stream path, so the rate is a real request parameter.
-  assert.match(card, /cameraStreamPath\(node, namespace, streamView, fps\)/);
+  assert.match(card, /cameraStreamPath\(node, namespace, streamView, fps, nodeUID\)/);
   assert.match(card, /sameCameraFrame\(lastFrame, jpeg\)/);
   assert.match(card, /URL\.createObjectURL\(new Blob\(\[jpeg\], \{ type: "image\/jpeg" \}\)\)/);
   // Fetch time is measured to the first complete JPEG.
   assert.match(card, /firstFrameFetch \?\?= receivedAt - started/);
   // Only one subscription exists: the render for a new rate aborts the old one first.
-  assert.match(card, /\[streaming, node, namespace, streamView, fps, zh\]/);
+  assert.match(card, /\[streaming, node, namespace, streamView, fps, zh, nodeUID, load\]/);
   assert.match(card, /const active = connection;\s*connection = undefined;\s*active\?\.abort\(\)/);
 });
 
@@ -339,7 +343,7 @@ test("the card stream pauses in a hidden tab, falls back to a still and cleans u
   assert.match(card, /document\.removeEventListener\("visibilitychange", visibility\)/);
   assert.match(card, /disconnect\(\);[\s\S]*?live\.current = undefined;[\s\S]*?paint\(\);/);
   // A gateway without a stream still shows its still-frame endpoint on the card.
-  assert.match(card, /cameraFramePath\(node, namespace, streamView\)/);
+  assert.match(card, /cameraFramePath\(node, namespace, streamView, nodeUID\)/);
   // Unmount and rate changes release timers, subscriptions, animation frames and object URLs.
   assert.match(card, /window\.clearInterval\(tick\)/);
   assert.match(card, /window\.cancelAnimationFrame\(painting\)/);
@@ -527,7 +531,7 @@ test("only virtual rows mount and live connections use shared view budgets and d
   assert.match(card, /memo\(function StationCard/);
   assert.match(card, /cameraMediaScheduler\.acquire\(leaseID/);
   assert.match(card, /cameraMediaScheduler\.promote\(leaseID, "pinned"\)/);
-  assert.match(card, /useCameraClock\(node, namespace, streaming\)/);
+  assert.match(card, /useCameraClock\(node, namespace, mediaActive && streaming,/);
   assert.match(wall, /WALL_PAGE_SIZE = WALL_COLUMNS \* WALL_ROWS/);
   assert.match(wall, /setMaxLiveStreams\(WALL_PAGE_SIZE\)/);
   assert.match(page, /if \(view !== "wall"\) cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
