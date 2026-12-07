@@ -1767,7 +1767,7 @@
 .stations-page a.station-tile-vendor { color: inherit; text-decoration: none; }
 .stations-page a.station-tile-vendor:hover { text-decoration: underline; }
 
-/* A small camera's frame age, fetch time and version, over the top of its picture. */
+/* A small camera's frame age and fetch time, and its version on a line of its own, over the top of its picture. */
 .stations-page .station-camera-metrics {
   position: absolute;
   inset: 0 0 auto;
@@ -1778,6 +1778,9 @@
   font-size: 10.5px;
   line-height: 1.3;
   text-align: left;
+}
+.stations-page .station-camera-metrics > span {
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -53,7 +53,7 @@ type LiveFrame = { capturedAtMs?: number; ageSeconds?: number; fetchMs?: number;
 export function CameraWall({ cells, node, namespace, zh, online, expanded = false, fps, measuredFps, onZoom, overlayTop, liveEnabled = true, monitor = false, placeholder, versions = {},
   allowWhep = true, mediaClient, nodeUID, mediaActive = true }: {
   cells: CameraCell[];
-  // Each camera's version (firmware or USB device release), shown with its frame age and fetch time.
+  // Each camera's version (firmware or USB device release), on its own line under its frame age and fetch time.
   versions?: Partial<Record<CameraView, string>>;
   node: string;
   namespace: string;
@@ -67,7 +67,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
   fps: CameraFps;
   measuredFps: RefObject<HTMLSpanElement | null>;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
-  overlayTop?: (metrics: RefObject<HTMLSpanElement | null>) => ReactNode;
+  overlayTop?: (metrics: RefObject<HTMLSpanElement | null>, version?: string) => ReactNode;
   allowWhep?: boolean;
   // Another page's way to fetch frames (the guest operator page); nodeUID pins those requests to the listed node.
   mediaClient?: CameraMediaClient;
@@ -267,7 +267,6 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       target.textContent = [
         big ? `${big.name} · ${zh ? "帧龄" : "Frame age"} ${formatCameraMilliseconds(age)}` : "",
         `${zh ? "取图" : "Fetch"} ${formatCameraMilliseconds(shot.fetchMs)}`,
-        big && versions[big.view],
         stale && (zh ? "画面已过期" : "Stale frame"),
       ].filter(Boolean).join(" · ");
     };
@@ -464,7 +463,6 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       `${zh ? "帧龄" : "Frame age"} ${age}`,
       `${zh ? "取图" : "Fetch"} ${formatCameraMilliseconds(shot?.fetchMs)}`,
       stale && (zh ? "画面已过期" : "Stale frame"),
-      versions[cell.view],
     ].filter(Boolean).join(" · ");
   };
   return <div ref={wall} className="station-tile-media" role="group" aria-label={zh ? "相机" : "Cameras"}>
@@ -486,7 +484,7 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       </button> : <div className="station-camera is-big is-empty" aria-hidden="true">
         <span className="station-camera-frame"><Camera size={22} aria-hidden="true" /></span>
       </div>}
-      {overlayTop?.(metrics)}
+      {overlayTop?.(metrics, big && versions[big.view])}
       {(!whepOn || whepPhase === "mjpeg") && wantsLive && !liveGranted && <button type="button" className="station-camera-pin" onClick={pin}>
         {zh ? "抽帧预览 · 点击开流" : "Snapshots · Click for live"}
       </button>}
@@ -496,9 +494,12 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     {!monitor && small.length > 0 && <div className="station-tile-strip" role="group" aria-label={zh ? "其余相机" : "Other cameras"}>
       {small.map((cell) => <button key={cell.view} type="button" className={`station-camera${cell.present === false ? " is-missing" : ""}`}
         onClick={(event) => onZoom(cell.view, event.currentTarget)} aria-haspopup="dialog"
-        aria-label={`${cell.name} · ${cell.badge}`} title={[cell.badge, metricsFor(cell), cell.note, cell.advice].filter(Boolean).join(" · ")}>
+        aria-label={`${cell.name} · ${cell.badge}`} title={[cell.badge, metricsFor(cell), versions[cell.view], cell.note, cell.advice].filter(Boolean).join(" · ")}>
         <span className={`station-camera-frame is-${cell.tone}`}>{!placeholder && frames[cell.view] ? <img src={frames[cell.view]?.url} alt="" /> : cell.present === false ? <span aria-hidden="true">—</span> : <Camera size={16} aria-hidden="true" />}</span>
-        {cell.present !== false && !placeholder && <small className="station-camera-metrics">{metricsFor(cell)}</small>}
+        {cell.present !== false && !placeholder && <small className="station-camera-metrics">
+          <span>{metricsFor(cell)}</span>
+          {versions[cell.view] && <span>{versions[cell.view]}</span>}
+        </small>}
         <span className="station-camera-caption"><strong>{cell.name}</strong><span className={`station-camera-state is-${cell.tone}`}><i />{cell.badge}</span></span>
       </button>)}
     </div>}
@@ -773,7 +774,7 @@ export const StationCard = memo(function StationCard({
   // The camera-wall tile: identity and controls live on the picture itself. An alert state (a power fault or
   // e-stop, a failed self-check, or maintenance) rings the tile so a problem reads from across the room.
   const tileAlert = powerNow === "fault" || powerNow === "estop" || selfCheck === "failed" || Boolean(maintenance);
-  const overlayTop = (cameraMetrics: RefObject<HTMLSpanElement | null>) => <>
+  const overlayTop = (cameraMetrics: RefObject<HTMLSpanElement | null>, cameraVersion?: string) => <>
     <div className="station-tile-overlay is-top">
       <div className="station-tile-top">
         <input type="checkbox" className="station-card-check" aria-label={zh ? `选中 ${station.metadata.name}` : `Select ${station.metadata.name}`} checked={chosen} disabled={chooseDisabled} onChange={(event) => onChoose(event.target.checked)} />
@@ -781,6 +782,7 @@ export const StationCard = memo(function StationCard({
           <div className="station-tile-title">
             <h3 id={nameID}><NodeName node={node} /></h3>
             <small ref={cameraMetrics} className="station-tile-camera-metrics" title={zh ? "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。" : "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser."} />
+            {cameraVersion && <small className="station-tile-camera-metrics">{cameraVersion}</small>}
           </div>
           <small>{machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code></small>
           {admin && <RobotHolderSwitch node={{ ...node, metadata: { ...node.metadata, namespace: station.metadata.namespace, labels } } as CRDNode} machine={holderMachine} zh={zh} />}
