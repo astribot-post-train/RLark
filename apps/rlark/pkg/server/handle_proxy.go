@@ -101,6 +101,9 @@ func (s *Server) getAgentDialer(ctx context.Context, agentID, nodeName string) r
 			if err != nil {
 				continue
 			}
+			if clientKey != agentID && nodeName == "" {
+				log.FromContext(ctx).Info("Cluster agent has no session; dialing a node agent", "agentID", agentID, "clientKey", clientKey)
+			}
 			conn, err := d(ctx, network, addr)
 			if err != nil {
 				return nil, err
@@ -214,7 +217,10 @@ func (s *Server) handleProxyConnect(ctx *gin.Context) {
 		}
 	}
 
+	// ServeHTTP blocks for the whole session, so these two lines bracket it.
+	logger.Info("Agent tunnel session started", "clientID", clientID, "role", ctx.Request.Header.Get(apis.RemoteDialerRoleHeader), "ready", ctx.Request.Header.Get(apis.RemoteDialerReadyHeader))
 	s.dialerFactory.ServeHTTP(ctx.Writer, ctx.Request)
+	logger.Info("Agent tunnel session ended", "clientID", clientID, "role", ctx.Request.Header.Get(apis.RemoteDialerRoleHeader))
 }
 
 // 由于 remotedialer 默认的 Peer-to-Peer 连接无法进行任何证书配置，所以这里在 http server 实现了一个代理
@@ -254,6 +260,17 @@ func (s *Server) handleProxy(ctx *gin.Context) {
 	}
 
 	path := ctx.Param("path")
+
+	// Cluster-wide Kubernetes reads need the cluster agent: a node agent's narrower RBAC would
+	// answer 403 (Pods, logs) in the seconds the cluster agent's tunnel is down after a restart.
+	if strings.HasPrefix(path, "/api/kubernetes/") {
+		if _, err := s.dialerFactory.GetDialer(ctx.Request.Context(), target); err != nil {
+			log.FromContext(ctx).Info("Cluster agent tunnel is not connected", "agentID", target, "path", path)
+			ctx.Header("Retry-After", "5")
+			ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": fmt.Sprintf("cluster agent %s has no active tunnel session", target)})
+			return
+		}
+	}
 
 	ctx.Request.URL.Path = path
 	url := &url.URL{
