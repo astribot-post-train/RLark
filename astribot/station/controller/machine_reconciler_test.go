@@ -508,7 +508,8 @@ func TestRejoinOfAMachineNoClassRecognisesUsesTheKeyItWasAdmittedWith(t *testing
 		admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86", Annotations: map[string]string{EntryHostKeyAnnotation: test.own}}, Spec: stationv1alpha1.NodeAdmissionSpec{
 			ClusterID: "robots", Serial: machine.Status.Serial, NodeClass: "s1u", Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"},
 		}}
-		r, c, inspections := machineFixture(t, machine, admission)
+		enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86"}, Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "robots", NodeUID: "node-uid"}}
+		r, c, inspections := machineFixture(t, machine, admission, enrollment)
 		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
 			t.Fatal(err)
 		}
@@ -561,7 +562,8 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86", Annotations: map[string]string{EntryHostKeyAnnotation: "SHA256:entry-own"}}, Spec: stationv1alpha1.NodeAdmissionSpec{
 		ClusterID: "robots", Serial: machine.Status.Serial, NodeClass: "s1u", Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"},
 	}}
-	r, c, _ := machineFixture(t, machine, admission)
+	enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86"}, Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "robots", NodeUID: "node-uid"}}
+	r, c, _ := machineFixture(t, machine, admission, enrollment)
 	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +578,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
 		t.Fatal(err)
 	}
-	if operation.Spec.Action != "Join" || operation.Spec.NodeName != admission.Name || operation.Spec.Admission != admission.Name || operation.Spec.SSH == nil || operation.Spec.SSH.User != "robot" || operation.Spec.SSH.Jump.Address != entry.Address || operation.Annotations[machineRequestAnnotation] != "1" {
+	if operation.Spec.Action != "Join" || operation.Spec.NodeName != admission.Name || operation.Spec.NodeUID != "node-uid" || operation.Spec.Admission != admission.Name || operation.Spec.SSH == nil || operation.Spec.SSH.User != "robot" || operation.Spec.SSH.Jump.Address != entry.Address || operation.Annotations[machineRequestAnnotation] != "1" {
 		t.Fatalf("rejoin operation did not use the existing node and class credentials: %+v", operation.Spec)
 	}
 	after := &stationv1alpha1.NodeAdmission{}

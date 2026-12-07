@@ -369,6 +369,16 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 			status.Problem, status.Message = stationv1alpha1.MachineJoinBlocked, "the existing NodeAdmission identity does not match this Robot Machine"
 			return reconcile.Result{}, nil
 		}
+		// The rejoin is of the Node instance the robot's record names: the install check refuses a member Node of
+		// another UID, so an operation without it could never pass (12-07: s1u-291 stuck at "UID does not match").
+		enrollment := &stationv1alpha1.NetworkEnrollment{}
+		if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.NodeName}, enrollment); err != nil && !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, fmt.Errorf("read NetworkEnrollment %s: %w", status.NodeName, err)
+		}
+		if enrollment.Spec.NodeUID == "" {
+			status.Problem, status.Message = stationv1alpha1.MachineJoinBlocked, "the existing node's record names no Node UID"
+			return reconcile.Result{}, nil
+		}
 		requestedBy := machine.Spec.RejoinRequestedBy
 		if requestedBy == "" {
 			requestedBy = "station-controller"
@@ -376,7 +386,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		digest := sha256.Sum256([]byte(status.NodeName + "\x00" + requestID))
 		operationID := "rejoin-" + hex.EncodeToString(digest[:8])
 		status.Entry.HostKeyFingerprint = entryLoginKey(machine, ownKey)
-		if err := r.startJoinRequest(ctx, machine, class, namespace, requestedBy, "rejoin-"+requestID, operationID); err != nil {
+		if err := r.startJoinRequest(ctx, machine, class, namespace, requestedBy, "rejoin-"+requestID, operationID, enrollment.Spec.NodeUID); err != nil {
 			return reconcile.Result{}, err
 		}
 		status.RejoinRequestID = requestID
@@ -688,10 +698,10 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 
 func (r *MachineReconciler) startJoin(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace, requestedBy string) error {
 	generation := strconv.FormatInt(machine.Generation, 10)
-	return r.startJoinRequest(ctx, machine, class, namespace, requestedBy, machine.Name+"-"+generation, generation)
+	return r.startJoinRequest(ctx, machine, class, namespace, requestedBy, machine.Name+"-"+generation, generation, "")
 }
 
-func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace, requestedBy, requestID, operationID string) error {
+func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace, requestedBy, requestID, operationID, nodeUID string) error {
 	status, access := &machine.Status, class.Spec.Access
 	holder := ""
 	if machine.Spec.Admit != nil && !strings.HasPrefix(operationID, "rejoin-") {
@@ -724,7 +734,7 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 	operation := &stationv1alpha1.NodeOperation{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: operationName,
 			Labels: map[string]string{MachineLabel: machine.Name}, Annotations: map[string]string{machineRequestAnnotation: operationGeneration}},
-		Spec: stationv1alpha1.NodeOperationSpec{RequestID: requestID, Action: action, ClusterID: status.ClusterID, NodeName: status.NodeName,
+		Spec: stationv1alpha1.NodeOperationSpec{RequestID: requestID, Action: action, ClusterID: status.ClusterID, NodeName: status.NodeName, NodeUID: nodeUID,
 			Admission: status.NodeName, NodeClass: class.Name, RequestedBy: requestedBy, Holder: holder,
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: access.Node.Address, Port: access.Node.Port, User: access.Node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
 				Jump: &stationv1alpha1.NodeSSHHop{Address: status.Entry.Address, Port: access.Entry.Port, User: access.Entry.User, HostKeyFingerprint: status.Entry.HostKeyFingerprint, Via: status.Entry.Via}}},
