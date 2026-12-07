@@ -1556,6 +1556,10 @@ def main():
     lines = (line.split("=", 1) for line in open(os.environ["S1U_NODE_PROFILE"]).read().splitlines()
              if "=" in line and line[0] != "#")
     profile = {key: value.strip('"') for key, value in lines}
+    # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too (device_pod.yaml): the
+    # device layer's VR and recording threads keep them to themselves.
+    os.sched_setaffinity(0, {cpu for part in profile["S1U_KUBERNETES_CPUS"].split(",")
+                             for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)})
     os.environ.update(ROS_MASTER_URI="http://%s:11311" % profile["S1U_ROS_IP_ADDRESS"], ROS_IP=profile["S1U_ROS_IP_ADDRESS"])
     import rospy
     from std_msgs.msg import Int32MultiArray, String
