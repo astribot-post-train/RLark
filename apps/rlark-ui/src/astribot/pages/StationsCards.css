@@ -1346,7 +1346,20 @@
 @container stations-frame (max-width: 720px) {
   .stations-page .stations-card-grid.is-robot-grid { grid-template-columns: minmax(0, 1fr); }
   .stations-page .stations-frame { gap: 14px; }
-  .stations-page .station-tile-overlay.is-top { padding: 8px 10px 26px; }
+  /* A phone card is too narrow for a gradient that leaves the picture readable: the identity and controls get
+     their own dark band above the picture instead, and the frame keeps its own brightness. Desktop keeps the
+     overlay over the picture. */
+  .stations-page .station-tile > .station-tile-media > .station-tile-main {
+    display: flex;
+    flex-direction: column;
+  }
+  .stations-page .station-tile-overlay.is-top {
+    position: static;
+    order: -1;
+    padding: 10px 12px 12px;
+    background: #0b1016;
+  }
+  .stations-page .station-tile > .station-tile-media > .station-tile-main > .station-camera { order: 0; }
 }
 
 /* ===== Detail panel in the quiet language =====
