@@ -139,7 +139,7 @@ test("a request without a session is redirected to the portal, carrying its addr
 test("the console shell is always confirmed with the server", () => {
   assert.match(
     nginx,
-    /location = \/index\.html \{\s+auth_request \/_iam_page;\s+error_page 401 = @iam_login;\s+error_page 403 = @iam_home;\s+add_header Cache-Control "no-cache";/,
+    /location = \/index\.html \{\s+auth_request \/_iam_page;\s+error_page 401 = @iam_login;\s+error_page 403 = @iam_home;\s+(?:#[^\n]*\n\s+)?add_header Cache-Control "private, no-store" always;/,
   );
 });
 
