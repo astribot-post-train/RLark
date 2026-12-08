@@ -239,7 +239,7 @@ function GuestStationsPage({
   const currentWallPage = Math.min(wallPage, wallPages);
   const selectedStations = stations.filter((station) => guestSelectable(station) && selected.includes(guestStationKey(station)));
   const kpis: { id: SummaryFilter; label: string; count: number }[] = [
-    { id: "", label: "总数", count: metrics.total },
+    { id: "", label: "机器人总数", count: metrics.robots },
     { id: "allClear", label: "完全正常", count: [...metaByKey.values()].filter((meta) => meta.allClear).length },
     { id: "alerts", label: "需关注异常", count: metrics.alerts },
     { id: "driver", label: "驱动就绪", count: metrics.driverReady },

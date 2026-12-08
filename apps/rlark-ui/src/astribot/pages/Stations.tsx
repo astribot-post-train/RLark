@@ -352,6 +352,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
         if (phase && itemPhase !== phase) return false;
         const meta = metaByKey.get(keyOf(item))!;
         switch (summaryFilter) {
+          case "robots": return isRobotItem(item);
           case "allClear": return meta.allClear;
           case "alerts": return meta.alertSeverity > 0;
           case "driver": return meta.driverReady;
@@ -1019,7 +1020,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   };
 
   const kpis: { id: SummaryFilter; label: string; count: number }[] = [
-    { id: "", label: zh ? "总数" : "Total", count: metrics.total },
+    { id: "robots", label: zh ? "机器人总数" : "Robots", count: robotCount },
     { id: "allClear", label: zh ? "完全正常" : "All clear", count: [...metaByKey.values()].filter((meta) => meta.allClear).length },
     { id: "alerts", label: zh ? "需关注异常" : "Needs attention", count: metrics.alerts },
     { id: "driver", label: zh ? "驱动就绪" : "Drivers ready", count: metrics.driverReady },
