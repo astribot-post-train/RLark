@@ -706,6 +706,8 @@ export const StationCard = memo(function StationCard({
   // Manual locate call (rlark.io/robot-call) is orthogonal to desired call mute (rlark.io/robot-call-mute).
   const [callOverride, setCallOverride] = useState<string>();
   const [callPending, setCallPending] = useState(false);
+  const [commandReceipt, setCommandReceipt] = useState("");
+  const [commandFailed, setCommandFailed] = useState(false);
   const nodeCall = (node?.metadata as { annotations?: Record<string, string> } | undefined)?.annotations?.["rlark.io/robot-call"] ?? "";
   // Ending a repair call writes "true" and then removes it, so the annotation may look unchanged; the repair phase
   // moving on also ends the override, or a later repair call would never show.
@@ -717,14 +719,19 @@ export const StationCard = memo(function StationCard({
   const calling = call === "true" || (callOverride === undefined && repairCalling);
   const setCall = async (nextActive: boolean) => {
     setCallPending(true);
-    setCallOverride(nextActive ? "true" : "");
+    setCommandReceipt("");
+    setCommandFailed(false);
     try {
       if (!nextActive && repairCalling && nodeCall !== "true") {
         await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, true);
       }
       await stationsApi.setRobotCall(station.metadata.name, station.metadata.namespace, nextActive);
-    } catch {
+      setCallOverride(nextActive ? "true" : "");
+      setCommandReceipt(nextActive ? (zh ? "呼叫已发出" : "Locate call sent") : (zh ? "呼叫已停止" : "Locate call stopped"));
+    } catch (reason) {
       setCallOverride(undefined);
+      setCommandFailed(true);
+      setCommandReceipt((reason as Error).message || (zh ? "呼叫失败" : "Locate call failed"));
     } finally {
       setCallPending(false);
     }
@@ -741,11 +748,16 @@ export const StationCard = memo(function StationCard({
   const toggleDesiredPose = async () => {
     const next: "" | "home" = poseDesired === "home" ? "" : "home";
     setPoseDesiredPending(true);
-    setPoseDesiredOverride(next);
+    setCommandReceipt("");
+    setCommandFailed(false);
     try {
       await stationsApi.setRobotPose(station.metadata.name, station.metadata.namespace, next);
-    } catch {
+      setPoseDesiredOverride(next);
+      setCommandReceipt(next === "home" ? (zh ? "期望回位已保存" : "Desired home saved") : (zh ? "已取消期望回位" : "Desired home cleared"));
+    } catch (reason) {
       setPoseDesiredOverride(undefined);
+      setCommandFailed(true);
+      setCommandReceipt((reason as Error).message || (zh ? "期望姿态保存失败" : "Desired pose was not saved"));
     } finally {
       setPoseDesiredPending(false);
     }
@@ -839,6 +851,7 @@ export const StationCard = memo(function StationCard({
       {rejoinView && <small className={`station-tile-rejoin-status is-${rejoinView.phase}`} role={rejoinView.alert ? "alert" : "status"} title={rejoinView.title}>{rejoinView.text}</small>}
       {restartView && <small className={`station-tile-restart is-${restartPhase}`} role={restartAlert ? "alert" : "status"} title={restartView.title}>{restartView.text}</small>}
       {requestView && <small className={`station-tile-request is-${power.request?.phase}`} role={power.request?.phase === "failed" ? "alert" : "status"} title={requestView.title}>{requestView.text}</small>}
+      {commandReceipt && <small className={`station-tile-request${commandFailed ? " is-failed" : ""}`} role={commandFailed ? "alert" : "status"}>{commandReceipt}</small>}
     </div>
     <div className="station-tile-actions">
       {actionGroups.map((group) => <div key={group.key} className={`station-tile-action-group is-${group.key}`} role="group" aria-label={group.label}>

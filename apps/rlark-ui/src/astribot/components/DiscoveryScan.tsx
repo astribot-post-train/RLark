@@ -87,10 +87,11 @@ export function useDiscoveryScan(site: string, zh: boolean) {
             : "No Hub is ready to scan. Check the site settings and retry after they apply.",
         );
       } else {
+        const detail = reason instanceof Error ? reason.message : "";
         setStartError(
-          zh
-            ? "发起扫描失败，请重试。"
-            : "Could not start the scan. Try again.",
+          detail
+            ? (zh ? `发起扫描失败：${detail}` : `Could not start the scan: ${detail}`)
+            : (zh ? "发起扫描失败，请重试。" : "Could not start the scan. Try again."),
         );
       }
     } finally {
