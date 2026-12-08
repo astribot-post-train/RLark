@@ -75,6 +75,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/iam/audit", s.handleAudit)
 	mux.HandleFunc("GET /internal/authorize", s.handleAuthorize)
 	mux.HandleFunc("GET /internal/admit", s.handleAdmit)
+	mux.HandleFunc("GET /internal/admin/authorize", s.handleAuthorize)
+	mux.HandleFunc("GET /internal/admin/admit", s.handleAdmit)
 	return securityHeaders(mux)
 }
 
@@ -456,6 +458,11 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		return
 	}
+	if r.Pattern == "GET /internal/admin/authorize" && a.user.Role != RoleAdmin {
+		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method, "reason": "public administrator access required"})
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if method != "GET" && method != "HEAD" && r.Header.Get("Authorization") == "" {
 		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method, "reason": "bearer required"})
 		w.WriteHeader(401)
@@ -504,6 +511,11 @@ func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request) {
 	a, code := s.authenticate(r, false)
 	if code != 0 {
 		w.WriteHeader(code)
+		return
+	}
+	if r.Pattern == "GET /internal/admin/admit" && a.user.Role != RoleAdmin {
+		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method, "reason": "public administrator access required"})
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	if method != "GET" && method != "HEAD" {

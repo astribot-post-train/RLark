@@ -21,6 +21,8 @@
 - `GET /internal/admit` 为已认证会话放行控制台页面的 GET 或 HEAD 请求。页面访问不记审计。
 - `GET /internal/authorize` 回答 nginx 的 `/api/` location 匹配到的请求。所有地址都按接口调用进行方法和路径判定；不是有效接口路径的地址一律拒绝。GET/HEAD 可以只带 cookie，其余方法必须带 Bearer。未知路由 fail closed，授权成功时只通过 `X-IAM-Upstream` 返回所选上游 token。
 
+公网网关通过 GET /internal/admin/admit 和 GET /internal/admin/authorize 检查仅管理员可用的页面和接口。两者都先核对已认证账号的角色，再执行原有页面或接口策略。写入仍需要 Bearer 会话。
+
 所有 IAM 写接口都要求 Bearer 会话 token。授权接口允许 GET/HEAD 使用会话 Cookie，以支持浏览器终端握手。登录和 IAM 管理接口不会返回上游 token。
 
 ## 验证范围

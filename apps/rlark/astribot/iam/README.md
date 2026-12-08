@@ -21,6 +21,8 @@ Set `--submission-signing-key` to a PKCS#8 Ed25519 private key PEM with mode 060
 - `GET /internal/admit` admits console page requests for an authenticated session with GET or HEAD. Page views are not audited.
 - `GET /internal/authorize` answers requests matched by nginx's `/api/` location. Every address is judged as an API call by method and path; addresses that are not valid API paths are rejected. GET and HEAD may come with the cookie alone, anything else needs the Bearer. Unknown routes fail closed, and the selected upstream token is emitted only in `X-IAM-Upstream` on success.
 
+The public gateway uses GET /internal/admin/admit and GET /internal/admin/authorize for administrator-only pages and calls. Both check the authenticated account role before applying the regular page and API policies. Writes still require a Bearer session.
+
 All IAM write endpoints require a Bearer session token. The authorization endpoint accepts the session cookie for GET/HEAD requests, supporting browser terminal handshakes. Upstream tokens are never returned by login or IAM management endpoints.
 
 ## Verification limits
