@@ -37,6 +37,7 @@ https://36.103.180.169:51820 {
 }
 
 (rlark_session) {
+	header_up -Authorization
 	header_up Cookie "astribot_session={http.request.cookie.__Host-astribot_session}; rlark_account_switch={http.request.cookie.rlark_account_switch}"
 	header_down -Access-Control-Allow-Origin
 	header_down -Access-Control-Allow-Credentials
@@ -104,7 +105,6 @@ https://36.103.180.169:51821 {
 		handle @fleet {
 			reverse_proxy http://10.254.240.1:33334 {
 				import rlark_session
-				header_up -Authorization
 				header_up -X-Fleet-Run-Identifier
 				header_up -X-Fleet-Run-Secret
 				header_up -X-Fleet-Public-Proxy
