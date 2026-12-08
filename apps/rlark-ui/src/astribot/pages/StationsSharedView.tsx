@@ -8,7 +8,7 @@ import { CAMERA_STREAMS_PER_VIEWER, LIVE_STREAM_CHOICES, type LiveStreamChoice }
 import type { FleetOccupancyFilter, FleetPowerFilter, FleetSortKey, FleetViewMode } from "../lib/stationFleet";
 import { FleetPagination } from "./CameraWallView";
 
-export type SummaryFilter = "" | "allClear" | "alerts" | "driver" | "powered" | "off" | "home" | "notHome" | "calling" | "camera" | "occupied" | "free" | "offline";
+export type SummaryFilter = "" | "allClear" | "alerts" | "vendor" | "driver" | "powered" | "off" | "home" | "notHome" | "calling" | "camera" | "occupied" | "free" | "offline";
 
 // A plain grid of tiles or rows: the open detail is a dialog, so nothing is inserted between the grid children
 // and no measured row grouping is needed any more.

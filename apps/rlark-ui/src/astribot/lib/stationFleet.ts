@@ -52,6 +52,8 @@ export interface StationFleetMeta {
   alertReason: string;
   // Nothing about it needs anyone: no alert of any severity, its driver ready, not calling, home where wanted.
   allClear: boolean;
+  // Returned to its vendor's software (rlark.io/robot-holder): RLark runs nothing on it.
+  vendorHeld: boolean;
   // What the reason is about: the self-check's failed items.
   alertDetail: string;
   heartbeatMs: number;
@@ -156,6 +158,7 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
     occupied: Boolean(labels["rlark.io/robot-claim"]),
     alertSeverity: severity,
     allClear: severity === 0 && state === "ready" && !calling && !notHome,
+    vendorHeld: labels["rlark.io/robot-holder"] === "vendor",
     alertReason: severity
       ? state === "estop"
         ? "Emergency stop"

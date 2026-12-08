@@ -364,6 +364,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
           case "occupied": return meta.occupied;
           case "free": return Boolean(meta.model) && !meta.occupied;
           case "offline": return itemPhase === "Offline";
+          case "vendor": return meta.vendorHeld;
           default: return true;
         }
       });
@@ -1031,6 +1032,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     { id: "occupied", label: zh ? "占用中" : "Occupied", count: metrics.occupied },
     { id: "free", label: zh ? "未占用" : "Free", count: [...metaByKey.values()].filter((meta) => meta.model && !meta.occupied).length },
     { id: "offline", label: zh ? "离线" : "Offline", count: metrics.byPhase.Offline ?? 0 },
+    { id: "vendor", label: zh ? "归还厂商" : "With vendor", count: [...metaByKey.values()].filter((meta) => meta.vendorHeld).length },
   ];
   const modes: [FleetViewMode, string][] = [
     ["table", zh ? "列表" : "List"], ["cards", zh ? "卡片" : "Cards"], ["wall", zh ? "监控墙" : "Camera wall"],

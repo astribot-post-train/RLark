@@ -36,6 +36,13 @@ test("all clear is a ready robot with nothing to see to: no alert, no call, home
   assert.equal(extractStationMeta(away).allClear, false);
 });
 
+test("a robot returned to its vendor counts as with the vendor", () => {
+  const returned = station("returned");
+  returned.labels = { ...returned.labels, "rlark.io/robot-holder": "vendor" };
+  assert.equal(extractStationMeta(returned).vendorHeld, true);
+  assert.equal(extractStationMeta(station("ours", "ready")).vendorHeld, false);
+});
+
 test("virtual windows clamp bounds and retain fixed row geometry", () => {
   assert.deepEqual(computeVirtualWindow({ totalCount: 1000, scrollTop: 1000, viewportHeight: 400, rowHeight: 40, overscan: 2 }), {
     startIndex: 23, endIndex: 37, offsetTop: 920, totalHeight: 40000,
