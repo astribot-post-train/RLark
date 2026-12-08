@@ -514,7 +514,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   };
 
   const openZoom = (item: StationItem, view: CameraView, trigger: HTMLElement) => {
-    const cells = cameraCells(publishedCameras(siteNodeOf(item)?.cameras ?? fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"]), zh, siteDataState !== "unavailable");
+    const cells = cameraCells(publishedCameras(siteNodeOf(item)?.cameras ?? fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"]), zh, publicInventory || siteDataState !== "unavailable");
     setZoom({ item, view, cell: cells.find((cell) => cell.view === view), trigger });
   };
   const closeZoom = () => {
@@ -967,7 +967,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       admission={admissionOf(item)}
       labels={labels}
       powerNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/power"]}
-      siteDataState={siteDataState}
+      siteDataState={publicInventory && fleetByKey.get(key)?.annotations?.["rlark.io/cameras"] ? "ready" : siteDataState}
       now={now}
       zh={zh}
       expanded={openKey === key}
