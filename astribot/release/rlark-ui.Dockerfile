@@ -7,10 +7,7 @@ FROM ${NODE_IMAGE} AS build
 ARG NPM_REGISTRY=https://registry.npmjs.org/
 ARG VITE_STATION_WHEP=0
 ARG VITE_STATION_WHEP_NODES=
-ARG RLARK_WEB_BASE=
 ENV VITE_STATION_WHEP=$VITE_STATION_WHEP VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES
-ENV RLARK_WEB_BASE=$RLARK_WEB_BASE
-ENV VITE_BASE=$RLARK_WEB_BASE
 WORKDIR /src/apps/rlark-ui
 COPY apps/rlark-ui/ ./
 # A context may carry a host's node_modules or dist (the legacy builder ignores rlark-ui.Dockerfile.dockerignore).
@@ -26,8 +23,7 @@ ENV RLARK_GATEWAY_URL=http://rlark-gateway.rlark-system.svc:8090
 # The image's entrypoint then gives the configuration the machine's name servers (NGINX_LOCAL_RESOLVERS).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 # Empty keeps the internal console at /. /rlark selects the public template.
-ARG RLARK_WEB_BASE=
-ENV RLARK_WEB_BASE=$RLARK_WEB_BASE
+ENV RLARK_WEB_BASE=""
 COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.template
 COPY astribot/release/rlark-ui.web-base.nginx.conf /etc/nginx/rlark-web-base.conf.template
 COPY astribot/release/rlark-ui-entrypoint.sh /rlark-ui-entrypoint.sh

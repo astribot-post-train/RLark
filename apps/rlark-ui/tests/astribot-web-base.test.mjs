@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { normalizeWebBase, stripWebBase, withWebBase } from "../dist/test/webBase.js";
+import { stripWebBase, webBase, withWebBase } from "../dist/test/webBase.js";
 
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const prefixNginx = await readFile(new URL("../../../astribot/release/rlark-ui.web-base.nginx.conf", import.meta.url), "utf8");
@@ -11,12 +11,17 @@ const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Do
 const draft = await readFile(new URL("../../../astribot/release/rlark-public-prefix.nginx.conf.draft", import.meta.url), "utf8");
 const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
 
-test("RLARK_WEB_BASE is empty or /rlark, and only /rlark prefixes a browser path", () => {
-  assert.equal(normalizeWebBase(""), "");
-  assert.equal(normalizeWebBase("/"), "");
-  assert.equal(normalizeWebBase("/rlark"), "/rlark");
-  assert.equal(normalizeWebBase("/rlark/"), "/rlark");
-  assert.throws(() => normalizeWebBase("/other"), /RLARK_WEB_BASE must be empty or \/rlark/);
+test("only the server-rendered public entry prefixes a browser path", (t) => {
+  assert.equal(webBase(), "");
+  const meta = { content: "/" };
+  globalThis.document = { querySelector: () => meta };
+  t.after(() => delete globalThis.document);
+  assert.equal(webBase(), "");
+  meta.content = "/rlark";
+  assert.equal(withWebBase("/api/iam/session"), "/rlark/api/iam/session");
+  assert.equal(stripWebBase("/rlark/admin/stations"), "/admin/stations");
+  meta.content = "/other";
+  assert.equal(webBase(), "");
 
   assert.equal(withWebBase("/login?next=%2F", ""), "/login?next=%2F");
   assert.equal(withWebBase("/", ""), "/");
@@ -72,17 +77,20 @@ test("the outer prefix draft lists public locations and is not applied", () => {
   }
 });
 
-test("RLARK_WEB_BASE defaults to the root image and /rlark selects the other template", () => {
+test("the same image defaults to the root proxy and /rlark selects the public proxy", () => {
   assert.match(entrypoint, /"" \| "\/"\)/);
   assert.match(entrypoint, /\/rlark \| \/rlark\/\)/);
   assert.match(entrypoint, /cp \/etc\/nginx\/rlark-web-base\.conf\.template \/etc\/nginx\/templates\/default\.conf\.template/);
   assert.match(entrypoint, /RLARK_WEB_BASE must be empty or \/rlark/);
-  assert.match(dockerfile, /ARG RLARK_WEB_BASE=/);
-  assert.match(dockerfile, /ENV VITE_BASE=\$RLARK_WEB_BASE/);
+  assert.match(dockerfile, /ENV RLARK_WEB_BASE=""/);
+  assert.doesNotMatch(dockerfile, /ARG RLARK_WEB_BASE|VITE_BASE/);
   assert.match(dockerfile, /\/etc\/nginx\/rlark-web-base\.conf\.template/);
   assert.doesNotMatch(dockerfile, /\/etc\/nginx\/templates\/rlark-web-base/);
   assert.match(dockerfile, /ENTRYPOINT \["\/rlark-ui-entrypoint\.sh"\]/);
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
+  assert.match(prefixNginx, /sub_filter 'name="rlark-web-base" content="\/"' 'name="rlark-web-base" content="\/rlark"'/);
+  assert.match(prefixNginx, /sub_filter '="\/assets\/' '="\/rlark\/assets\/'/);
+  assert.doesNotMatch(rootNginx, /sub_filter/);
 });
 
 test("a prefix login keeps Location targets and next under /rlark, and root login does not", () => {

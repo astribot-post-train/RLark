@@ -7,6 +7,13 @@ export default defineConfig(async (options) => {
     ? consoleConfig(options)
     : consoleConfig);
   return mergeConfig(base, {
+    base: "./",
+    experimental: {
+      // HTML is served at virtual routes. JS and CSS resolve their
+      // dependencies relative to the hashed asset that loaded them.
+      renderBuiltUrl: (filename, { hostType }) =>
+        hostType === "html" ? `/${filename}` : { relative: true },
+    },
     build: {
       rollupOptions: {
         input: {

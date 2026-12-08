@@ -19,11 +19,11 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 ## 公网前缀
 
-`RLARK_WEB_BASE` 是控制台在浏览器里的前缀。默认空，与 `/` 相同：内网控制台仍在主机根路径，`astribot/release/rlark-ui.nginx.conf` 不改。只有单独的公网构建才设置 `RLARK_WEB_BASE=/rlark`。镜像入口此时改用 `astribot/release/rlark-ui.web-base.nginx.conf`。同一值以 `VITE_BASE` 传给 Vite，因此静态资源、路由、API、WebSocket、登录 `Location` 与 `next`、会话 Cookie 的 `Path` 都留在 `/rlark/` 下。
+两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网容器将 `RLARK_WEB_BASE` 留空，在 `/` 加载 `astribot/release/rlark-ui.nginx.conf`。公网容器通过环境设置 `RLARK_WEB_BASE=/rlark`，以加载 `astribot/release/rlark-ui.web-base.nginx.conf`。两个容器共用一次 Vite 构建的产物。公网代理为授权后返回的 HTML 资源引用加上前缀，并设置浏览器路径前缀。懒加载的模块和 CSS 相对于已加载的资源解析其依赖。浏览器路由、API、WebSocket、登录重定向和会话 Cookie 都保留在 `/rlark/` 下。上线后对比两个运行容器的镜像 ID，并保留各入口之前的镜像和启动配置用于回滚。
 
 这个公网服务只挂登录页（`/rlark/login` 及其图片）、访客场站页 `/rlark/admin/stations`、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读，以及相机快照或视频流的读。视频流是 WebSocket。IAM 仍按去掉 `/rlark` 的路径授权，因为策略里写的是那条路径。浏览器和外层代理保留前缀。会话 Cookie 的 `Path` 是 `/rlark/`。
 
-只有 IAM 返回可信的 `station-operator` 路由时，场站 API 才会转发到私有 Compose 网络中的 `STATION_OPERATOR_URL`。公网模板的默认路由保持指向拒绝用的 `127.0.0.1:9`，这样缺失或未知路由不会到达控制面 Gateway。`RLARK_GATEWAY_URL` 仍是单独白名单相机读取的目标。
+在私有 Compose 网络中的公网容器设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。公网代理默认指向拒绝用的 `127.0.0.1:9`，入站请求头无法选择上游。
 
 `/rlark/` 下的其他地址都是 404。这包括管理控制台、IAM 用户管理、原生 `/api/v1/auth/login`、升级任务、系统配置、证书、机器人电源、姿态和整机重启、`GET /api/v1/robot-ssh`、Pod 终端，以及 5141 端口上的厂商页面。51821 端口和内网站点注册保持原样。`astribot/release/rlark-public-prefix.nginx.conf.draft` 是给外层代理的未应用 location 清单。不要把该代理指到 Fleet，也不要在那里去掉 `/rlark`。
 
