@@ -1,4 +1,11 @@
-import { useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   ArrowLeft,
   Crosshair,
@@ -38,6 +45,14 @@ const status = {
   unknown: ["仅计数", "Counters only"],
 } as const;
 
+// A small node map would otherwise be magnified to the full panel width,
+// inflating cards, labels and type along with it.
+const maxMapScale = 1.2;
+const maxTextScale = 1.2;
+// Below this automatic fit, cards and captions get too small to read; the
+// canvas scrolls instead, as it already did before the fit was capped.
+const minFitScale = 0.85;
+
 function toneLabel(tone: StationMapTone, zh: boolean) {
   return status[tone][zh ? 0 : 1];
 }
@@ -70,6 +85,8 @@ export function StationMap({
 }) {
   const id = useId();
   const mapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(0);
   const [filter, setFilter] = useState<StationMapFilter>("all");
   const [focus, setFocus] = useState("");
   const [site, setSite] = useState("");
@@ -141,10 +158,28 @@ export function StationMap({
       void document.exitFullscreen().catch(() => {});
     else void mapRef.current?.requestFullscreen?.().catch(() => {});
   };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const measure = () => setCanvasWidth(canvas.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
+  const fitScale = canvasWidth
+    ? Math.min(maxMapScale, Math.max(minFitScale, canvasWidth / scene.width))
+    : 1;
+  const renderScale = fitScale * (zoom / 100);
+  // Past the ceiling, keep type at its screen size instead of magnifying it
+  // with the canvas; zoomed-out views shrink type with the canvas.
+  const textScale = Math.min(1, maxTextScale / renderScale);
   return (
     <div
       className="station-map"
       ref={mapRef}
+      style={{ "--station-map-ui-scale": textScale } as CSSProperties}
       data-view={activeFocus ? "node" : "sites"}
       data-paused={paused}
     >
@@ -240,6 +275,7 @@ export function StationMap({
       <div className="station-map-body">
         <div
           className="station-map-canvas"
+          ref={canvasRef}
           tabIndex={0}
           aria-label={
             zh
@@ -249,7 +285,7 @@ export function StationMap({
         >
           <svg
             style={{
-              width: `max(${zoom}%, ${(scene.width * zoom) / 100}px)`,
+              width: `${(scene.width * renderScale).toFixed(1)}px`,
               aspectRatio: `${scene.width} / ${scene.height}`,
             }}
             viewBox={`0 0 ${scene.width} ${scene.height}`}
@@ -329,7 +365,7 @@ export function StationMap({
                 >
                   <title>{title}</title>
                   <g
-                    transform={`translate(${edge.label.x} ${edge.label.y})`}
+                    transform={`translate(${edge.label.x} ${edge.label.y}) scale(${textScale})`}
                     role="button"
                     tabIndex={0}
                     aria-pressed={active}

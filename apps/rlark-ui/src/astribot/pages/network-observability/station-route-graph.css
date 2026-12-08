@@ -74,6 +74,7 @@
   display: block;
   min-width: 960px;
   width: 100%;
+  margin-inline: auto;
 }
 .station-graph-dot {
   fill: var(--muted);
