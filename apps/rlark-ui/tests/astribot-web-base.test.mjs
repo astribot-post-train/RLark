@@ -46,6 +46,7 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(prefixNginx, /location = \/rlark\/api\/iam\/logout/);
   assert.match(prefixNginx, /location = \/rlark\/api\/iam\/session/);
   assert.match(prefixNginx, /location = \/rlark\/api\/v1\/station\/stations/);
+  assert.match(prefixNginx, /map \$iam_business_route \$console_gateway \{\s+default http:\/\/127\.0\.0\.1:9;\s+station-operator \$\{STATION_OPERATOR_URL\};/);
   assert.match(prefixNginx, /body-state\|operations/);
   assert.match(prefixNginx, /cameras\(\/\[\^\/\]\+\(\/stream\)\?\)\?/);
   assert.match(prefixNginx, /proxy_set_header Upgrade \$http_upgrade;/);

@@ -23,6 +23,8 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 这个公网服务只挂登录页（`/rlark/login` 及其图片）、访客场站页 `/rlark/admin/stations`、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读，以及相机快照或视频流的读。视频流是 WebSocket。IAM 仍按去掉 `/rlark` 的路径授权，因为策略里写的是那条路径。浏览器和外层代理保留前缀。会话 Cookie 的 `Path` 是 `/rlark/`。
 
+只有 IAM 返回可信的 `station-operator` 路由时，场站 API 才会转发到私有 Compose 网络中的 `STATION_OPERATOR_URL`。公网模板的默认路由保持指向拒绝用的 `127.0.0.1:9`，这样缺失或未知路由不会到达控制面 Gateway。`RLARK_GATEWAY_URL` 仍是单独白名单相机读取的目标。
+
 `/rlark/` 下的其他地址都是 404。这包括管理控制台、IAM 用户管理、原生 `/api/v1/auth/login`、升级任务、系统配置、证书、机器人电源、姿态和整机重启、`GET /api/v1/robot-ssh`、Pod 终端，以及 5141 端口上的厂商页面。51821 端口和内网站点注册保持原样。`astribot/release/rlark-public-prefix.nginx.conf.draft` 是给外层代理的未应用 location 清单。不要把该代理指到 Fleet，也不要在那里去掉 `/rlark`。
 
 ## 授权策略

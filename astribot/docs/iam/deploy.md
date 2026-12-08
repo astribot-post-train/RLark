@@ -23,6 +23,8 @@ Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) as
 
 That public server mounts sign-in (`/rlark/login` and its images), the guest station page `/rlark/admin/stations`, scripts under `/rlark/assets/`, and only these calls: `POST /rlark/api/iam/login`, `POST /rlark/api/iam/logout`, `GET /rlark/api/iam/session`, `GET /rlark/api/v1/station/stations`, station `body-state` and `operations` reads, and camera snapshot or stream reads. The stream is a WebSocket. IAM still authorizes the path without `/rlark`, because that is the path in the policy. The browser and the outer proxy keep the prefix. The session cookie's `Path` is `/rlark/`.
 
+The station API is routed only when IAM returns the trusted `station-operator` route, to `STATION_OPERATOR_URL` on the private Compose network. Keep the public template's default route at its closed `127.0.0.1:9` destination so an absent or unknown route cannot reach the control-plane Gateway. `RLARK_GATEWAY_URL` remains the target for the separately allowlisted camera reads.
+
 Anything else under `/rlark/` is 404. That includes the management console, IAM user administration, native `/api/v1/auth/login`, upgrade jobs, system configuration, certificates, robot power, pose, and machine restart, `GET /api/v1/robot-ssh`, pod terminals, and the vendor page on port 5141. Port 51821 and the internal station registration stay as they are. `astribot/release/rlark-public-prefix.nginx.conf.draft` is an unapplied location list for an outer proxy. Do not point that proxy at Fleet and do not strip `/rlark` there.
 
 ## Authorization policy
