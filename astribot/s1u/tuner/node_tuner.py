@@ -479,7 +479,8 @@ def follow(profile, source):
         clocked = json.load(open(f"{HOST}/clock.json"))
         if now - clocked["at"] < 60 and clocked.get("surplus"):
             work = dict(kind="clock", of="clock", why="ending %d surplus copies of the vendor's time chain" % clocked["surplus"])
-        elif now - clocked["at"] < 60 and abs(clocked.get("offset_ms", 0.0)) > STEP_SECONDS * 1e3:  # contested has none
+        # Past half the round trip: an exchange queued on a busy link proves no offset (contested has none).
+        elif now - clocked["at"] < 60 and abs(clocked.get("offset_ms", 0.0)) - clocked.get("round_trip_ms", 0.0) / 2 > STEP_SECONDS * 1e3:
             work = dict(kind="clock", of="clock", why="jumping the clock %+.0f ms to the site's time" % -clocked["offset_ms"])
     before, held = json.loads(annotations.get(MAINTENANCE, "{}")), {}
     if os.path.exists(f"{HOST}/maintenance"):

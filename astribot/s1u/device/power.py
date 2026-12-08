@@ -173,6 +173,10 @@ PIDFD_OPEN = 434  # the system call (Python 3.8 has no os.pidfd_open)
 IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
 MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
 CLAIM_FILE = Path("/host/claim")  # the Run that holds the robot, in the host's /run/rlark/s1u
+CLOCK_FILE = Path("/host/clock.json")  # the clock container's last measurement (clock/clock.py)
+# A clock about to lock: the driver waits for it (at most CLOCK_WAIT_SECONDS), since once it runs the clock only slews.
+CLOCK_SETTLING = (None, "slewing", "unreachable", "no_hardware_clock")
+CLOCK_WAIT_SECONDS = 30.0
 CAMERA_SWITCH = Path("/camera/driver-switch.lock")  # in the Pod's camera directory, which the video container shares
 RAISES = ("power_on", "driver_on", "bring_up")
 BRING_UP_SECONDS = 60.0
@@ -369,6 +373,7 @@ class Power:
         # The Node as last watched: {"labels", "annotations"}, empty until it was read (watch).
         self.node = {}
         self.tried, self.pause, self.retry_at, self.converged = None, 0.0, 0.0, False
+        self.clock_wait_at = None  # since when driver_on waits for the clock
         self.steady_at, self.down = None, (None, 0.0)  # up since; the last step down, and when it may be sent again
 
     def keep(self, desired, applied):
@@ -658,7 +663,7 @@ class Power:
                 self.waiting = "maintenance: %s" % lease["why"]
                 return
             if up is None:
-                self.converged = True
+                self.converged, self.clock_wait_at = True, None
                 self.steady_at = now if self.steady_at is None else self.steady_at
                 if now - self.steady_at >= STEADY_SECONDS:
                     self.tried = None
@@ -687,6 +692,14 @@ class Power:
             if up == "power_on" and not self.hardware_serves():
                 self.waiting = "power_on: the vendor's hardware service is not there yet"
                 return
+            # After a power cut nothing holds the robot and its clock may still be jumped: within a millisecond of the
+            # site's before the driver starts, rather than slewing for minutes under it.
+            if up == "driver_on" and not busy and not CLAIM_FILE.exists():
+                clocked = json.loads(CLOCK_FILE.read_text()).get("state") if CLOCK_FILE.exists() else None
+                self.clock_wait_at = now if self.clock_wait_at is None else self.clock_wait_at
+                if clocked in CLOCK_SETTLING and now - self.clock_wait_at < CLOCK_WAIT_SECONDS:
+                    self.waiting = "driver_on waits for the clock to lock to the site's (%s)" % (clocked or "not measured")
+                    return
             if up != self.tried:  # the step before took: this one is a first attempt
                 self.tried, self.pause, self.retry_at = up, RETRY_SECONDS[up], 0.0
             if now < self.retry_at:

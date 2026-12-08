@@ -729,6 +729,8 @@ class Robot:
 def robot(tmp_path, monkeypatch, codes=""):
     monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
     (tmp_path / "in-use").mkdir(exist_ok=True)
+    monkeypatch.setattr(power, "CLOCK_FILE", tmp_path / "clock.json")
+    (tmp_path / "clock.json").write_text(json.dumps(dict(state="locked")))
     vendor = Robot()
     vendor.service = service = power.Power(vendor, tmp_path / "power.json")
     service.receive(codes)
@@ -761,6 +763,32 @@ def test_a_robot_wanted_ready_is_brought_up_and_brought_back_when_its_driver_die
     service.receive("12000000")
     service.converge("ready", "", 111.0, NONE)
     assert len(vendor.sent) == 6
+
+
+def test_after_a_power_cut_the_driver_waits_for_the_clock_to_lock_at_most_30_s(tmp_path, monkeypatch):
+    service, vendor = robot(tmp_path, monkeypatch, "12000000")
+    monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
+    (tmp_path / "clock.json").unlink()  # the host's /run after a boot: not measured yet
+    service.converge("", "", 0.0, NONE)
+    assert vendor.sent == [] and "not measured" in service.waiting
+    (tmp_path / "clock.json").write_text(json.dumps(dict(state="slewing")))
+    service.converge("", "", 5.0, NONE)
+    assert vendor.sent == [] and "slewing" in service.waiting
+    (tmp_path / "clock.json").write_text(json.dumps(dict(state="locked")))  # jumped, its driver stopped
+    service.converge("", "", 6.0, NONE)
+    assert vendor.sent == [("driver_command", True)]
+    # A site that does not answer holds the driver no longer than CLOCK_WAIT_SECONDS.
+    service, vendor = robot(tmp_path, monkeypatch, "12000000")
+    (tmp_path / "clock.json").write_text(json.dumps(dict(state="unreachable")))
+    service.converge("", "", 0.0, NONE)
+    service.converge("", "", power.CLOCK_WAIT_SECONDS, NONE)
+    assert vendor.sent == [("driver_command", True)]
+    # A Run holds the robot: its clock is not jumped, so the driver does not wait for it.
+    service, vendor = robot(tmp_path, monkeypatch, "12000000")
+    (tmp_path / "clock.json").write_text(json.dumps(dict(state="slewing")))
+    (tmp_path / "claim").write_text("{}")
+    service.converge("", "", 0.0, NONE)
+    assert vendor.sent == [("driver_command", True)]
 
 
 def test_the_end_of_the_drivers_process_is_seen_at_once_and_the_driver_started_once_the_hardware_reported(tmp_path, monkeypatch):
@@ -1001,6 +1029,8 @@ def test_a_robot_whose_desired_state_was_never_read_is_left_as_it_is(tmp_path, m
 
 def test_a_maintenance_lowers_the_robot_keeps_sessions_off_and_ends_at_the_desired_state(tmp_path, monkeypatch):
     monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
+    monkeypatch.setattr(power, "CLOCK_FILE", tmp_path / "clock.json")
+    (tmp_path / "clock.json").write_text(json.dumps(dict(state="locked")))
     monkeypatch.setattr(power, "MAINTENANCE", tmp_path / "maintenance")
     sent = []
 

@@ -640,8 +640,8 @@ def test_the_clock_servo_closes_a_second_within_its_rate_limit_and_only_while_th
         assert abs(ppm) <= clock.LIMIT_PPM
         offset += ppm * 1e-6 * clock.PERIOD_SECONDS
         history.append(offset)
-    locked = next(index for index, value in enumerate(history) if abs(value) <= clock.LOCKED_SECONDS)
-    assert 25 * 60 < locked * clock.PERIOD_SECONDS < 40 * 60 and max(history) < clock.LOCKED_SECONDS
+    within = next(index for index, value in enumerate(history) if abs(value) <= 0.05)
+    assert 25 * 60 < within * clock.PERIOD_SECONDS < 40 * 60 and max(history) < 0.05
     assert abs(history[-1]) < 1e-4
     assert clock.hardware_clock([["bash"], ["sudo", "-S", "phc2sys", "-s", "nonexistent0", "-c", "CLOCK_REALTIME"]]) is None
 
@@ -650,7 +650,8 @@ class TimeChain:
     """A robot's processes as clock.py reads them (/proc), its files and what main does to them, one pass at a time."""
 
     def __init__(self, tmp_path, monkeypatch):
-        self.proc, self.adjusted, self.published, self.killed, self.offset = tmp_path / "proc", [], [], [], 0.02
+        self.proc, self.adjusted, self.published, self.killed, self.offset = tmp_path / "proc", [], [], [], 0.0005
+        self.round_trip = 0.0004
         (tmp_path / "in-use").mkdir()
         self.host, self.monkeypatch = tmp_path, monkeypatch
         (tmp_path / "profile").write_text("S1U_KUBERNETES_CPUS=0\nS1U_VENDOR_DRIVER=astribot_driver\nS1U_ROS_IP_ADDRESS=192.168.0.10\n")
@@ -660,15 +661,17 @@ class TimeChain:
                                 NODE_NAME="s1u-01-x86", S1U_NODE_WANTED="installed").items():
             monkeypatch.setenv(name, value)
         for name, value in dict(PROC=str(self.proc), CLAIM=str(tmp_path / "claim"), IN_USE=str(tmp_path / "in-use"),
-                                REPAIRED=str(tmp_path / "clock-repair.json"), ENDED_SECONDS=0).items():
+                                REPAIRED=str(tmp_path / "clock-repair.json"), ENDED_SECONDS=0,
+                                SERVO=str(tmp_path / "clock-servo.json")).items():
             monkeypatch.setattr(clock, name, value)
         monkeypatch.setattr(clock, "hardware_clock", lambda commands: "/dev/ptp0")
-        monkeypatch.setattr(clock, "measure", lambda source: self.offset)
+        monkeypatch.setattr(clock, "measure", lambda source: (self.offset, self.round_trip))
         monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: self.adjusted.append((device, ppm, step)))
         monkeypatch.setattr(clock, "publish", lambda node, label, report=None: self.published.append((label, report)))
         monkeypatch.setattr(clock.os, "sched_setaffinity", lambda *_: None)
         monkeypatch.setattr(clock.os, "kill", self.kill)
-        monkeypatch.setattr(clock.os, "replace", lambda *_: None)
+        replace = os.replace  # the learned rate is kept for real, the host's report only as written
+        monkeypatch.setattr(clock.os, "replace", lambda new, path: None if path.startswith("/host/") else replace(new, path))
         monkeypatch.setattr(clock.signal, "signal", lambda *_: None)
         monkeypatch.setattr(clock, "open", lambda path, *rest: open(
             tmp_path / os.path.basename(path) if str(path).startswith("/host/") else path, *rest), raising=False)
@@ -725,7 +728,7 @@ def test_a_clock_one_phc2sys_sets_is_locked_and_nothing_is_signalled(time_chain)
     time_chain.run(301, ["ptp4l", "-i", "enp5s0"])
     time_chain.run(302, [])
     label, report = time_chain.step()
-    assert label == "locked" and report["offset_ms"] == 20.0 and time_chain.adjusted[0][1] < 0 and not time_chain.killed
+    assert label == "locked" and report["offset_ms"] == 0.5 and time_chain.adjusted[0][1] < 0 and not time_chain.killed
 
 
 @pytest.mark.parametrize("use", ["driver", "claim", "vendor"])
@@ -756,7 +759,7 @@ def test_an_idle_robots_surplus_copies_end_and_the_newest_pair_stays(time_chain,
     assert "Time chain after: {'pid': 201" in said
     # Measured again, and steered from 0.
     label, report = time_chain.step()
-    assert label == "locked" and report["frequency_ppm"] == round(clock.Servo().frequency(0.02), 2) and not time_chain.killed
+    assert label == "locked" and report["frequency_ppm"] == round(clock.Servo().frequency(time_chain.offset), 2) and not time_chain.killed
     # Twice again: one repair a boot, and no driver is to be stopped for it.
     time_chain.vendor(400, 2000)
     label, report = time_chain.step()
@@ -800,6 +803,82 @@ def test_a_pid_that_is_another_process_by_now_is_not_signalled(time_chain, monke
     time_chain.step()
     assert time_chain.killed == []
     assert "Pid 100 is not that process any more: not signalled" in capsys.readouterr().out
+
+
+def test_a_clock_back_after_a_power_cut_is_jumped_within_a_millisecond_and_keeps_its_learned_rate(time_chain):
+    time_chain.vendor(100, 1000)
+    for _ in range(3):  # learned: the oscillator runs fast
+        time_chain.offset = 0.0008
+        time_chain.step()
+    learned = clock.Servo(total=json.load(open(clock.SERVO))["sum"]).held()
+    assert learned < 0
+    # Idle after the boot, 3 ms off: jumped, at the learned rate.
+    time_chain.offset = 0.003
+    label, report = time_chain.step()
+    assert label == "slewing" and time_chain.adjusted == [("/dev/ptp0", None, -0.003), ("/dev/ptp0", learned, None)]
+    # The driver runs: never jumped, steered.
+    time_chain.run(300, ["/opt/astribot_driver"])
+    label, report = time_chain.step()
+    assert label == "slewing" and [step for _, _, step in time_chain.adjusted] == [None]
+
+
+def test_an_exchange_queued_on_a_busy_link_steers_nothing_and_a_silent_site_keeps_the_learned_rate(time_chain, monkeypatch):
+    time_chain.vendor(100, 1000)
+    time_chain.offset = 0.0008
+    time_chain.step()
+    learned = clock.Servo(total=json.load(open(clock.SERVO))["sum"]).held()
+    # 300 ms "off" over a 900 ms round trip: no jump, though the robot is idle, and the rate held.
+    time_chain.offset, time_chain.round_trip = -0.3, 0.9
+    label, report = time_chain.step()
+    assert label == "imprecise" and report["round_trip_ms"] == 900.0 and time_chain.adjusted == [("/dev/ptp0", learned, None)]
+    monkeypatch.setattr(clock, "measure", lambda source: (_ for _ in ()).throw(OSError("no answer")))
+    time_chain.published.clear(), time_chain.adjusted.clear()
+    waits = []
+
+    def stop(seconds):
+        waits.append(seconds)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(clock.time, "sleep", stop)
+    with pytest.raises(KeyboardInterrupt):
+        clock.main()
+    assert time_chain.published[0][0] == "unreachable" and time_chain.adjusted == [("/dev/ptp0", learned, None)]
+    assert waits == [clock.RETRY_SECONDS]
+
+
+def test_a_lost_or_late_exchange_is_skipped(monkeypatch):
+    import struct
+
+    class Connection:
+        def __init__(self, *_):
+            self.sent, self.replies = [], [None, "late", "own"]  # the first is lost, the second's reply is late
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def settimeout(self, _):
+            pass
+
+        def sendto(self, request, _):
+            self.sent.append(request)
+
+        def recv(self, _):
+            kind = self.replies.pop(0) if self.replies else "own"
+            if kind is None:
+                raise clock.socket.timeout
+            request = self.sent[-2 if kind == "late" else -1]
+            server = struct.unpack("!2I", self.sent[-1][40:48])
+            if kind == "late":
+                self.replies.insert(0, "own")
+            return bytes(24) + request[40:48] + struct.pack("!4I", *server, *server)
+    monkeypatch.setattr(clock.socket, "socket", Connection)
+    offset, round_trip = clock.measure("hub", exchanges=2)
+    assert abs(offset) < 0.01 and round_trip < 0.01
+    monkeypatch.setattr(Connection, "recv", lambda self, _: (_ for _ in ()).throw(clock.socket.timeout))
+    with pytest.raises(OSError):
+        clock.measure("hub")
 
 
 def test_two_phc2sys_that_follow_different_nics_are_contested_and_nobodys_surplus(time_chain):

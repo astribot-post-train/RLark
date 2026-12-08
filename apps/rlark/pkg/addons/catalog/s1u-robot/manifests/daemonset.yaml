@@ -258,6 +258,8 @@ spec:
             - {name: host, mountPath: /host}
             # Whether the robot is in use: the clock jumps only while it is not.
             - {name: in-use, mountPath: /in-use, readOnly: true}
+            # The oscillator's learned rate, which must outlast a power cut.
+            - {name: state, mountPath: /state}
             # The machine's own hosts file, not kubelet's copy of it from when the Pod started: the time source is a
             # name the station-gateway keeps there (the site's names, written in place), so a site whose hub moves is
             # followed at the next measurement without the Pod started again.
