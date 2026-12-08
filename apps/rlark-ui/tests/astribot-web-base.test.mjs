@@ -63,6 +63,10 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   for (const absent of ["upgrade-jobs", "system-config", "iam/users", "/terminal", "robot-ssh"]) {
     assert.equal(prefixNginx.includes(absent), false, absent);
   }
+  assert.match(prefixNginx, /GET:\/rlark\/api\/v1\/station\/site-network/);
+  assert.match(prefixNginx, /POST:\/rlark\/api\/v1\/station\/site-network\/sites/);
+  assert.match(prefixNginx, /PUT:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/robots\/power/);
+  assert.match(prefixNginx, /auth_request \/_iam_admin_api;/);
 });
 
 test("the outer prefix draft lists public locations and is not applied", () => {
