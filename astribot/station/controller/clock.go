@@ -123,7 +123,9 @@ func clockOf(before *stationv1alpha1.NodeClock, sample ClockSample, failure erro
 		most = expected.LocalMaxOffsetMilliseconds
 	}
 	clock := &stationv1alpha1.NodeClock{State: stationv1alpha1.NodeClockAligned, Since: now, OffsetMicroseconds: sample.Offset.Microseconds(), RoundTripMicroseconds: sample.RoundTrip.Microseconds(), MaxOffsetMilliseconds: most, MeasuredAt: &now}
-	if sample.Offset.Abs() > time.Duration(most)*time.Millisecond {
+	// An SNTP offset is known only to within half its round trip: a node whose own upload queues its link for a second
+	// reads hundreds of ms off on a clock that is fine, so it is Off only when past the limit by more than that.
+	if sample.Offset.Abs()-sample.RoundTrip/2 > time.Duration(most)*time.Millisecond {
 		clock.State = stationv1alpha1.NodeClockOff
 	}
 	if failure != nil {

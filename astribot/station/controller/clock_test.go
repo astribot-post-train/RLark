@@ -56,6 +56,18 @@ func TestANodesClockIsMeasuredAgainstTheExpectation(t *testing.T) {
 	if clock := pass(); clock.State != stationv1alpha1.NodeClockAligned || clock.MaxOffsetMilliseconds != 50 || !clock.Since.Time.Equal(now) {
 		t.Fatalf("a node far away, 40 ms off: %+v", clock)
 	}
+	offset, trip, now = -243*time.Millisecond, 896*time.Millisecond, now.Add(time.Second)
+	if clock := pass(); clock.State != stationv1alpha1.NodeClockAligned {
+		t.Fatalf("a node whose upload queues its link, 243 ms off within a 896 ms round trip: %+v", clock)
+	}
+	offset = -700 * time.Millisecond
+	if clock := pass(); clock.State != stationv1alpha1.NodeClockOff {
+		t.Fatalf("700 ms off within a 896 ms round trip: %+v", clock)
+	}
+	offset, trip, now = -40*time.Millisecond, 80*time.Millisecond, now.Add(2*time.Minute)
+	if clock := pass(); clock.State != stationv1alpha1.NodeClockAligned {
+		t.Fatalf("a node far away, 40 ms off again: %+v", clock)
+	}
 	// One lost answer says nothing; three in a row do, and the last measurement stays.
 	failure = errors.New("no answer")
 	for range clockMisses - 1 {
