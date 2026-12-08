@@ -27,6 +27,9 @@ const cardHeight = 48;
 const rowHeight = 64;
 const labelWidth = 166;
 const width = 1012;
+// Keep node cards and labels from being magnified past their design size on
+// wide panels; the graph then centers instead of stretching.
+const maxScale = 1.15;
 
 export function StationRouteGraph({
   source,
@@ -238,7 +241,10 @@ export function StationRouteGraph({
       >
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          style={{ aspectRatio: `${width} / ${height}` }}
+          style={{
+            aspectRatio: `${width} / ${height}`,
+            maxWidth: `${width * maxScale}px`,
+          }}
           role="group"
           aria-label={
             zh ? "来源、网关和目标节点" : "Source, gateways, and destinations"

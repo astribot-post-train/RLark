@@ -139,12 +139,12 @@
 }
 .station-map-device-name {
   fill: var(--station-map-text);
-  font-size: 14px;
+  font-size: calc(14px * var(--station-map-ui-scale, 1));
   font-weight: 650;
 }
 .station-map-device-meta {
   fill: var(--station-map-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--station-map-ui-scale, 1));
 }
 .station-map-port {
   fill: var(--station-map-accent);
@@ -219,6 +219,8 @@
 }
 .station-map-link text {
   fill: var(--station-map-text);
+  /* The label group already carries the on-screen cap via scale(); keep this
+     at its design size so type is not compensated twice. */
   font-size: 11px;
   font-weight: 550;
 }
