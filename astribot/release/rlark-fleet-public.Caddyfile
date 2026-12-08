@@ -30,7 +30,6 @@ https://36.103.180.169:51820 {
 		respond @foreign_origin 403
 		reverse_proxy http://10.254.240.4:30800 {
 			header_up Cookie "access_token={http.request.cookie.access_token}"
-			header_up -Authorization
 			header_down Set-Cookie "^(?i:__Host-astribot_session)=.*$" ""
 			header_down Set-Cookie "^(.+)$" "$1; Secure"
 		}
@@ -71,6 +70,10 @@ https://36.103.180.169:51821 {
 		method GET HEAD
 		path / /overview /admin /admin/ /login
 	}
+	@rlark_entry {
+		method GET HEAD
+		path /rlark /rlark/ /rlark/overview /rlark/admin /rlark/admin/
+	}
 	@fleet_login {
 		method GET HEAD
 		path /fleet/login
@@ -84,7 +87,7 @@ https://36.103.180.169:51821 {
 	}
 	@rlark {
 		method GET HEAD
-		path /rlark /rlark/ /rlark/overview /rlark/admin /rlark/admin/ /rlark/admin/stations /rlark/login /rlark/login-hero.jpg /rlark/astribot-logo-light.png /rlark/rlark-logo-zh-light.png /rlark/rlark-logo-en-light.png /rlark/favicon.png /rlark/assets/* /rlark/api/iam/session /rlark/api/v1/station/stations
+		path /rlark/admin/stations /rlark/login /rlark/login-hero.jpg /rlark/astribot-logo-light.png /rlark/rlark-logo-zh-light.png /rlark/rlark-logo-en-light.png /rlark/favicon.png /rlark/assets/* /rlark/api/iam/session /rlark/api/v1/station/stations
 	}
 	@station_read {
 		method GET HEAD
@@ -96,6 +99,7 @@ https://36.103.180.169:51821 {
 		respond @foreign_websocket 403
 		respond @api_write 403
 		redir @legacy_document /rlark/ 302
+		redir @rlark_entry /rlark/admin/stations 302
 		redir @fleet_login /rlark/login?{query} 302
 		handle @fleet {
 			reverse_proxy http://10.254.240.1:33334 {
