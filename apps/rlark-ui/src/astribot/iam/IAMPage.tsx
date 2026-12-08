@@ -649,7 +649,9 @@ export function IAMPage({ zh }: { zh: boolean }) {
     <div className="iam-state iam-portal-state" role="alert">
       <p>{zh ? "无法确认当前登录状态，请重试或前往统一登录页。" : "Your session could not be confirmed. Retry, or open the unified sign-in page."}</p>
       <button type="button" onClick={retrySession}>{text(zh, "retry")}</button>
-      <a href={withWebBase("/login")}>{zh ? "前往统一登录" : "Open unified sign-in"}</a>
+      <a href={withWebBase("/login")}>
+        {zh ? "前往统一登录" : "Open unified sign-in"}
+      </a>
     </div>
   );
 
