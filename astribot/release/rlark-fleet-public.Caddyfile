@@ -36,14 +36,15 @@ https://36.103.180.169:51820 {
 		respond @foreign_origin 403
 		reverse_proxy http://10.254.240.4:30800 {
 			header_up Cookie "access_token={http.request.cookie.access_token}"
-			header_down Set-Cookie "^(?i:__Host-astribot_session)=.*$" ""
+			header_down Set-Cookie "^(?i:__Host-Http-astribot_session|astribot_session)=.*$" ""
 			header_down Set-Cookie "^(.+)$" "$1; Secure"
 		}
 	}
 }
 
 (rlark_session) {
-	header_up Cookie "astribot_session={http.request.cookie.__Host-astribot_session}; rlark_account_switch={http.request.cookie.rlark_account_switch}"
+	header_up -Authorization
+	header_up Cookie "astribot_session={http.request.cookie.__Host-Http-astribot_session}; rlark_account_switch={http.request.cookie.rlark_account_switch}"
 	header_down -Access-Control-Allow-Origin
 	header_down -Access-Control-Allow-Credentials
 }
@@ -120,7 +121,8 @@ https://36.103.180.169:51821 {
 		handle @iam_authentication {
 			reverse_proxy http://10.254.240.1:18081 {
 				import rlark_session
-				header_down Set-Cookie "(?i)^astribot_session=(.*); Path=/rlark/(.*)$" "__Host-astribot_session=$1; Path=/$2; Secure"
+				header_up Authorization "Bearer {http.request.cookie.__Host-Http-astribot_session}"
+				header_down Set-Cookie "(?i)^astribot_session=(.*); Path=/rlark/(.*)$" "__Host-Http-astribot_session=$1; Path=/$2; Secure"
 			}
 		}
 		handle @rlark {
