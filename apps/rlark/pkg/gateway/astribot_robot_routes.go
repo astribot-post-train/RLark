@@ -44,6 +44,7 @@ func requireOperator() gin.HandlerFunc {
 
 func (g *Gateway) registerRobotRoutes(nodes gin.IRouter) {
 	g.robotControlRoutes().Register(nodes, requireOperator())
+	nodes.POST("/:name/machine-restart", requireAdmin(), g.handleMachineRestart)
 	nodes.PUT("/:name/robot-holder", requireOperator(), g.handleSetRobotHolder)
 	g.registerStationCameraRoutes(nodes)
 }

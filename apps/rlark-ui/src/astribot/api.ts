@@ -2,6 +2,7 @@ import type { RobotHolder } from "./lib/robotHolder";
 import type { MigrationConfirmation, MigrationPreview } from "./lib/provisionMigration.js";
 // The console's requests to the Gateway routes this fork adds. backend.ts keeps RLark's own.
 import { ApiError, request, requestJson, withQuery } from "../api.js";
+import { webBase } from "../webBase.js";
 import { nodesApi } from "../backend.js";
 import { withSlashes } from "./lib/slashes.js";
 import type { AdmittedMachine, IssuedNodeAdmission, MachineList, NodeAdmission, NodeClassAccess, RobotPowerDesired, SiteNode } from "./lib/siteNodeDisplay.js";
@@ -282,7 +283,12 @@ export const stationsApi = {
   // rlark.io/restart-request-state. Only this label is written; the claim holder's rlark.io/robot-restart annotation is
   // never touched, and no Wake-on-LAN or shell path is involved. The resourceVersion of the read that passed the
   // outstanding-request check makes the write conditional: a 409 means another request changed the Node first.
-  requestRestart(node: string, namespace: string, requestID: string, resourceVersion?: string) {
+  requestRestart(node: string, namespace: string, requestID: string, nodeUID: string, resourceVersion?: string) {
+    if (webBase() === "/rlark") {
+      return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/machine-restart`, { namespace }), {
+        method: "POST", body: { request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion },
+      });
+    }
     return nodesApi.patch(node, {
       metadata: {
         labels: { [RESTART_REQUEST_LABEL]: requestID },
