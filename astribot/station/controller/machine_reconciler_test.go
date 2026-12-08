@@ -619,6 +619,30 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: failedOperation}, operation); err != nil || operation.Status.Phase != "Failed" {
 		t.Fatalf("the previous failed NodeOperation was not preserved: operation=%+v err=%v", operation.Status, err)
 	}
+	// That rejoin stops too; a change of hands asked after it is an operation of its own (12-08: 291's return).
+	retried := stored.Status.Operation
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: retried}, operation); err != nil {
+		t.Fatal(err)
+	}
+	operation.Status.Phase = "Failed"
+	if err := c.Status().Update(ctx, operation); err != nil {
+		t.Fatal(err)
+	}
+	stored.Spec.Admit.Holder, stored.Spec.Admit.Offline = RobotHeldVendor, true
+	stored.Generation++
+	if err := c.Update(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil ||
+		stored.Status.Operation == retried || strings.HasPrefix(operation.Spec.RequestID, "rejoin-") || operation.Spec.Holder != RobotHeldVendor {
+		t.Fatalf("a change of hands after a stopped rejoin: %+v %+v %v", stored.Status, operation.Spec, err)
+	}
 }
 
 func TestAMachineWhoseNodeWasRemovedCanBeAdmittedAgain(t *testing.T) {

@@ -890,7 +890,9 @@ func (r *MachineReconciler) follow(ctx context.Context, machine *stationv1alpha1
 		status.Phase, status.Problem, status.Message = stationv1alpha1.MachineJoined, "", ""
 	case "Blocked", "Failed":
 		// Asked for again since: the stopped join gives way to a new one.
-		if machine.Spec.Admit != nil && !strings.HasPrefix(operation.Spec.RequestID, "rejoin-") && operation.Annotations[machineRequestAnnotation] != strconv.FormatInt(machine.Generation, 10) {
+		// A rejoin's operation is of the generation it was asked at too: a return asked after it stopped replaces it
+		// (12-08: 291's rejoin, stopped at a robot that did not answer, kept its return from starting).
+		if machine.Spec.Admit != nil && operation.Annotations[machineRequestAnnotation] != strconv.FormatInt(machine.Generation, 10) {
 			if err := r.Client.Delete(ctx, operation); err != nil && !apierrors.IsNotFound(err) {
 				return reconcile.Result{}, fmt.Errorf("remove the stopped NodeOperation %s: %w", operation.Name, err)
 			}
