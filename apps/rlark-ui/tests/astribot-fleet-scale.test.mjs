@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as siteNodeDisplay from "../dist/test/astribot/lib/siteNodeDisplay.js";
-import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, filterAndSortFleetItems, parseStationSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
+import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, parseStationSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
 
 const station = (name, state) => ({
   metadata: { name, namespace: "robots" }, spec: { nodeUID: name },
@@ -22,6 +22,18 @@ test("robot power mount effect re-enables state updates after StrictMode cleanup
 test("fleet sorting puts severe alerts first with stable name ordering", () => {
   const result = filterAndSortFleetItems([station("z", "ready"), station("b", "estop"), station("a", "fault")]);
   assert.deepEqual(result.map((item) => item.metadata.name), ["a", "b", "z"]);
+});
+
+test("all clear is a ready robot with nothing to see to: no alert, no call, home where wanted", () => {
+  assert.equal(extractStationMeta(station("ok", "ready")).allClear, true);
+  assert.equal(extractStationMeta(station("stopped", "powered")).allClear, false);
+  assert.equal(extractStationMeta(station("fault", "fault")).allClear, false);
+  const calling = station("calling", "ready");
+  calling.annotations = { "rlark.io/robot-call": "true" };
+  assert.equal(extractStationMeta(calling).allClear, false);
+  const away = station("away", "ready");
+  away.labels = { ...away.labels, "rlark.io/robot-pose": "home", "rlark.io/pose-state": "away" };
+  assert.equal(extractStationMeta(away).allClear, false);
 });
 
 test("virtual windows clamp bounds and retain fixed row geometry", () => {

@@ -101,6 +101,7 @@ const guestRestartReady = (station: RobotStation) => bound(station) && station.s
 
 function matchesSummaryFilter(meta: StationFleetMeta, phase: string, filter: SummaryFilter): boolean {
   switch (filter) {
+    case "allClear": return meta.allClear;
     case "alerts": return meta.alertSeverity > 0;
     case "driver": return meta.driverReady;
     case "powered": return meta.powerBucket === "powered";
@@ -239,6 +240,7 @@ function GuestStationsPage({
   const selectedStations = stations.filter((station) => guestSelectable(station) && selected.includes(guestStationKey(station)));
   const kpis: { id: SummaryFilter; label: string; count: number }[] = [
     { id: "", label: "总数", count: metrics.total },
+    { id: "allClear", label: "完全正常", count: [...metaByKey.values()].filter((meta) => meta.allClear).length },
     { id: "alerts", label: "需关注异常", count: metrics.alerts },
     { id: "driver", label: "驱动就绪", count: metrics.driverReady },
     { id: "powered", label: "未启动驱动", count: metas.filter((item) => item.powerBucket === "powered").length },

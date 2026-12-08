@@ -50,6 +50,8 @@ export interface StationFleetMeta {
   occupied: boolean;
   alertSeverity: number;
   alertReason: string;
+  // Nothing about it needs anyone: no alert of any severity, its driver ready, not calling, home where wanted.
+  allClear: boolean;
   // What the reason is about: the self-check's failed items.
   alertDetail: string;
   heartbeatMs: number;
@@ -111,6 +113,9 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
         : cameraFault || Boolean(maintenance)
           ? 1
           : 0;
+  const notHome = robotPoseDesired(labels) === "home" && labels["rlark.io/pose-state"] !== "home";
+  // Called from RLark, or by the robot itself once its repair gave up.
+  const calling = annotations["rlark.io/robot-call"] === "true" || robotRepair(annotations["rlark.io/repair"])?.phase === "called";
   const lastSeen = Date.parse(item.status?.node?.lastSeenTime ?? "");
   const zone =
     item.site?.zone ||
@@ -144,17 +149,13 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
     home:
       robotPoseDesired(labels) === "home" &&
       labels["rlark.io/pose-state"] === "home",
-    notHome:
-      robotPoseDesired(labels) === "home" &&
-      labels["rlark.io/pose-state"] !== "home",
-    // Called from RLark, or by the robot itself once its repair gave up.
-    calling:
-      annotations["rlark.io/robot-call"] === "true" ||
-      robotRepair(annotations["rlark.io/repair"])?.phase === "called",
+    notHome,
+    calling,
     cameraFault,
     // Held by a Run or another program (a batch replay): the claim the Gateway grants, rlark.io/robot-claim.
     occupied: Boolean(labels["rlark.io/robot-claim"]),
     alertSeverity: severity,
+    allClear: severity === 0 && state === "ready" && !calling && !notHome,
     alertReason: severity
       ? state === "estop"
         ? "Emergency stop"
