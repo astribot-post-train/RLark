@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AlertCircle, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { storeAuthSession } from "../api";
+import { withWebBase } from "../webBase";
 import { authApi } from "../backend";
 import type { Lang } from "../i18n";
 import { iamPortalEnabled } from "../astribot/iam/portal";
@@ -154,7 +155,7 @@ export function UserLogin({
               </span>
               {!loading && <ArrowRight size={16} />}
             </button>
-            <a className="admin-login-back" href="/admin">
+            <a className="admin-login-back" href={withWebBase("/admin")}>
               <ArrowRight size={13} />
               {zh ? "管理后台" : "Admin console"}
             </a>

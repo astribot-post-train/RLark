@@ -454,7 +454,7 @@ test("the IAM page keeps its credentials form out of the portal build", async ()
   // The failed-session screen offers a retry and the portal entrance.
   assert.match(page, /const renderPortalSession = \(\) => \(\s+<div className="iam-state iam-portal-state" role="alert">/);
   assert.match(page, /<button type="button" onClick=\{retrySession\}>\{text\(zh, "retry"\)\}<\/button>/);
-  assert.match(page, /<a href="\/login">/);
+  assert.match(page, /<a href=\{withWebBase\("\/login"\)\}>/);
   // A signed-out visit is rendered by the gate alone.
   assert.match(page, /const renderSessionGate = \(\) => \(iamPortalEnabled\(\) \? renderPortalSession\(\) : renderLogin\(\)\);/);
   assert.match(page, /: renderSessionGate\(\)\}/);

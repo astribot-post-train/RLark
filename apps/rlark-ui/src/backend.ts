@@ -1,4 +1,5 @@
 import { request, requestJson, withQuery, type LoginResponse } from "./api.js";
+import { withWebBase } from "./webBase.js";
 import type {
   AgentCertListItem,
   CRDDomain,
@@ -535,7 +536,7 @@ export const terminalApi = {
   createSocket(podName: string) {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     return new WebSocket(
-      `${protocol}//${location.host}${resourcePath("pods", podName)}/terminal`,
+      `${protocol}//${location.host}${withWebBase(`${resourcePath("pods", podName)}/terminal`)}`,
     );
   },
 };

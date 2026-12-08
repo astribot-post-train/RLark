@@ -3,6 +3,7 @@ import {
   storeAuthSession,
   UNAUTHORIZED_EVENT,
 } from "../../api.js";
+import { stripWebBase, withWebBase } from "../../webBase.js";
 
 const tokenKey = "rlark-auth-token";
 const sessionPath = "/api/iam/session";
@@ -68,11 +69,12 @@ export function addressPath(location: {
 }
 
 export function portalPath(path: string): string {
-  return `/login?next=${encodeURIComponent(path)}`;
+  return withWebBase(`/login?next=${encodeURIComponent(path)}`);
 }
 
 function isAdminPathname(pathname: string): boolean {
-  return pathname === "/admin" || pathname.startsWith("/admin/");
+  const path = stripWebBase(pathname);
+  return path === "/admin" || path.startsWith("/admin/");
 }
 
 export function resolvePortalView(
@@ -86,7 +88,7 @@ export function resolvePortalView(
 }
 
 export function portalHomeRedirect(view: PortalView): string | undefined {
-  return view.kind === "home" ? "/" : undefined;
+  return view.kind === "home" ? withWebBase("/") : undefined;
 }
 
 function isSignOutButton(target: unknown): boolean {
@@ -150,7 +152,7 @@ export function createIamPortal(host: PortalHost) {
     const timeout = requestSignal();
     let response: Response;
     try {
-      response = await host.fetch(sessionPath, {
+      response = await host.fetch(withWebBase(sessionPath), {
         credentials: "same-origin",
         cache: "no-store",
         headers: { Accept: "application/json" },
@@ -195,17 +197,16 @@ export function createIamPortal(host: PortalHost) {
     if (leaving) return { status: "unauthenticated" };
     const state = await checkSession();
     if (leaving) return state;
+    const here = stripWebBase(host.location.pathname);
     if (state.status === "unauthenticated") {
       void leave(addressPath(host.location));
     } else if (
       state.status === "authenticated" &&
       state.role === "admin" &&
-      (host.location.pathname === "/" ||
-        host.location.pathname === "/overview" ||
-        host.location.pathname === "/overview/")
+      (here === "/" || here === "/overview" || here === "/overview/")
     ) {
       beginDeparture(leaveMessage("console"));
-      host.location.replace("/admin");
+      host.location.replace(withWebBase("/admin"));
       return { status: "loading" };
     }
     return state;
@@ -216,7 +217,7 @@ export function createIamPortal(host: PortalHost) {
     const token = sessionStorage.getItem(tokenKey);
     const timeout = requestSignal();
     try {
-      await host.fetch(logoutPath, {
+      await host.fetch(withWebBase(logoutPath), {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
@@ -248,7 +249,7 @@ export function createIamPortal(host: PortalHost) {
     host.onNativeSignIn(() => {
       if (sessionStorage.getItem(tokenKey)) {
         if (!beginDeparture(leaveMessage("console"))) return;
-        host.location.replace("/");
+        host.location.replace(withWebBase("/"));
         return;
       }
       void leave(addressPath(host.location));

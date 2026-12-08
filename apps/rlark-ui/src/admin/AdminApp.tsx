@@ -31,6 +31,7 @@ import { AstribotAdminPages } from "../astribot/AdminPages";
 import { SystemConfigPage } from "../pages/SystemConfig";
 import { JobsPage } from "../pages/Jobs";
 import { parseAdminRoute } from "../utils/route";
+import { withWebBase } from "../webBase";
 import {
   clearAuthSession,
   hasAuthSession,
@@ -206,7 +207,7 @@ export function AdminLogin({
               </span>
               {!loading && <ArrowRight size={16} />}
             </button>
-            <a className="admin-login-back" href="/">
+            <a className="admin-login-back" href={withWebBase("/")}>
               <ArrowRight size={13} />
               {zh ? "返回前台" : "Back to Console"}
             </a>
@@ -257,7 +258,7 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
     setAdminSub(sub ?? "");
     let path = id === "dashboard" && !sub ? "/admin" : `/admin/${id}`;
     if (sub) path += "/" + encodeURIComponent(sub);
-    window.history.pushState({}, "", path);
+    window.history.pushState({}, "", withWebBase(path));
   };
 
   useEffect(() => {

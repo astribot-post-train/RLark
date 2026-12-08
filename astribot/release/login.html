@@ -45,7 +45,7 @@
     overflow: hidden;
     padding: clamp(28px, 4vw, 52px);
     border-radius: 20px;
-    background: #e8e2f5 url("/login-hero.jpg") right center / cover no-repeat;
+    background: #e8e2f5 url("login-hero.jpg") right center / cover no-repeat;
   }
   .hero::before {
     position: absolute;
@@ -210,9 +210,9 @@
     <section class="pane" aria-labelledby="t">
       <div class="card">
         <div class="brand">
-          <img src="/astribot-logo-light.png" alt="Astribot" />
+          <img src="astribot-logo-light.png" alt="Astribot" />
           <span class="brand-divider" aria-hidden="true"></span>
-          <img src="/rlark-logo-zh-light.png" alt="RLark" id="rlark-logo" />
+          <img src="rlark-logo-zh-light.png" alt="RLark" id="rlark-logo" />
         </div>
         <h1 id="t">登陆</h1>
         <form id="form" method="post" autocomplete="on">
@@ -259,7 +259,7 @@
   if (!zh) {
     document.documentElement.lang = "en";
     document.title = "Astribot Post-Training RL Platform";
-    document.getElementById("rlark-logo").src = "/rlark-logo-en-light.png";
+    document.getElementById("rlark-logo").src = "rlark-logo-en-light.png";
     document.getElementById("t").textContent = t.title;
     document.getElementById("lu").textContent = t.user;
     document.getElementById("lp").textContent = t.pass;
@@ -268,22 +268,64 @@
   // Where to return to after signing in. A redirect carries the address as the browser wrote it (nginx: next=$request_uri;
   // the console: encodeURIComponent), always as the last parameter of the query. Only a path of this origin.
   function readNext() {
+    function prefixed(path) {
+      var name = "";
+      try { name = window.location.pathname || ""; } catch (e) { name = ""; }
+      if (name !== "/rlark" && name.indexOf("/rlark/") !== 0) return path;
+      if (path === "/rlark" || path.indexOf("/rlark/") === 0) return path;
+      var cut = path.search(/[?#]/);
+      var pathname = cut < 0 ? path : path.slice(0, cut);
+      var suffix = cut < 0 ? "" : path.slice(cut);
+      if (pathname === "/") return "/rlark/" + suffix;
+      return "/rlark" + pathname + suffix;
+    }
     var search = window.location.search, at = search.indexOf("next="), value;
-    if (at < 0 || (at > 1 && search.charAt(at - 1) !== "&")) return "/";
+    if (at < 0 || (at > 1 && search.charAt(at - 1) !== "&")) return prefixed("/");
     value = search.slice(at + 5);
     if (/^%2f/i.test(value)) {
-      try { value = decodeURIComponent(value); } catch (e) { return "/"; }
+      try { value = decodeURIComponent(value); } catch (e) { return prefixed("/"); }
     }
-    if (/[\x00-\x1f\x7f]/.test(value) || value.charAt(0) !== "/" || value.charAt(1) === "/" || value.charAt(1) === "\\") return "/";
-    return value;
+    if (/[\x00-\x1f\x7f]/.test(value) || value.charAt(0) !== "/" || value.charAt(1) === "/" || value.charAt(1) === "\\") return prefixed("/");
+    return prefixed(value);
   }
   function landingPath(next, role) {
-    if (role === "robot-operator") return "/admin/stations";
-    if (role === "viewer" && /^\/terminal(?:[\/?#]|$)/.test(next)) return "/";
+    function base() {
+      var name = "";
+      try { name = window.location.pathname || ""; } catch (e) { name = ""; }
+      if (name === "/rlark" || name.indexOf("/rlark/") === 0) return "/rlark";
+      return "";
+    }
+    function strip(path) {
+      var root = base();
+      if (!root) return path;
+      if (path === root) return "/";
+      if (path.indexOf(root + "/") === 0) return path.slice(root.length) || "/";
+      return path;
+    }
+    function join(path) {
+      var root = base();
+      if (!root || path.charAt(0) !== "/") return path;
+      if (path === root || path.indexOf(root + "/") === 0) return path;
+      var cut = path.search(/[?#]/);
+      var pathname = cut < 0 ? path : path.slice(0, cut);
+      var suffix = cut < 0 ? "" : path.slice(cut);
+      if (pathname === "/") return root + "/" + suffix;
+      return root + pathname + suffix;
+    }
+    var bare = strip(next);
+    if (role === "robot-operator") return join("/admin/stations");
+    if (role === "viewer" && /^\/terminal(?:[\/?#]|$)/.test(bare)) return join("/");
     var admin = role === "admin";
-    if (admin && /^\/(?:overview\/?)?(?:[?#]|$)/.test(next)) return "/admin";
-    if (!admin && /^\/admin(?:[\/?#]|$)/.test(next)) return "/";
-    return next;
+    if (admin && /^\/(?:overview\/?)?(?:[?#]|$)/.test(bare)) return join("/admin");
+    if (!admin && /^\/admin(?:[\/?#]|$)/.test(bare)) return join("/");
+    return join(bare);
+  }
+  function pagePath(path) {
+    var name = "";
+    try { name = window.location.pathname || ""; } catch (e) { name = ""; }
+    if (name !== "/rlark" && name.indexOf("/rlark/") !== 0) return path;
+    if (path === "/rlark" || path.indexOf("/rlark/") === 0) return path;
+    return "/rlark" + path;
   }
   var show = document.getElementById("show"), pwd = document.getElementById("password");
   function updatePasswordToggle() {
@@ -310,7 +352,7 @@
     go.disabled = true;
     submitLabel.textContent = t.busy;
     try {
-      var r = await fetch("/api/iam/login", {
+      var r = await fetch(pagePath("/api/iam/login"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -326,7 +368,7 @@
         fail(t.failed);
         return;
       }
-      var verify = await fetch("/api/iam/session", { credentials: "same-origin", cache: "no-store" });
+      var verify = await fetch(pagePath("/api/iam/session"), { credentials: "same-origin", cache: "no-store" });
       var current = verify.ok && await verify.json();
       if (!current || current.token !== o.token || current.role !== o.role) {
         fail(t.sessionChanged);

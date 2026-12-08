@@ -14,6 +14,7 @@ import type { Copy } from "../i18n";
 import type { CRDNode, Page } from "../types";
 import type { Cluster, Job } from "../data";
 import { getNodeCategories, getNodeLocation } from "../utils/nodes";
+import { withWebBase } from "../webBase";
 
 type Position = [number, number];
 type Geometry = {
@@ -342,7 +343,7 @@ export function OverviewChinaMap({
 
   useEffect(() => {
     let alive = true;
-    fetch("/china-provinces.geojson")
+    fetch(withWebBase("/china-provinces.geojson"))
       .then((response) => response.json())
       .then((data: FeatureCollection) => {
         if (alive) {

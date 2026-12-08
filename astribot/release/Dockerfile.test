@@ -25,7 +25,14 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --registry=
 COPY apps/rlark-ui/ ./
 COPY astribot/release/login.html /src/astribot/release/login.html
 COPY astribot/release/rlark-ui.nginx.conf /src/astribot/release/rlark-ui.nginx.conf
+COPY astribot/release/rlark-ui.web-base.nginx.conf /src/astribot/release/rlark-ui.web-base.nginx.conf
+COPY astribot/release/rlark-ui-entrypoint.sh /src/astribot/release/rlark-ui-entrypoint.sh
+COPY astribot/release/rlark-public-prefix.nginx.conf.draft /src/astribot/release/rlark-public-prefix.nginx.conf.draft
 COPY astribot/release/rlark-ui.Dockerfile /src/astribot/release/rlark-ui.Dockerfile
+COPY astribot/station-gateway/main_test.go /src/astribot/station-gateway/main_test.go
+COPY astribot/station-gateway/testdata/computed-s1u-01-x86.json /src/astribot/station-gateway/testdata/computed-s1u-01-x86.json
+COPY astribot/station/hack/e2e/e2e.sh /src/astribot/station/hack/e2e/e2e.sh
+COPY astribot/station/controller/testdata/site-network.live-20261112.yaml /src/astribot/station/controller/testdata/site-network.live-20261112.yaml
 COPY apps/rlark/docs/user-guide/console.md /src/apps/rlark/docs/user-guide/console.md
 COPY apps/rlark/docs/zh/user-guide/console.md /src/apps/rlark/docs/zh/user-guide/console.md
 RUN npm test > /console-tests.log 2>&1 || { cat /console-tests.log; exit 1; }

@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import { normalizeWebBase, stripWebBase, withWebBase } from "../dist/test/webBase.js";
+
+const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
+const prefixNginx = await readFile(new URL("../../../astribot/release/rlark-ui.web-base.nginx.conf", import.meta.url), "utf8");
+const entrypoint = await readFile(new URL("../../../astribot/release/rlark-ui-entrypoint.sh", import.meta.url), "utf8");
+const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
+const draft = await readFile(new URL("../../../astribot/release/rlark-public-prefix.nginx.conf.draft", import.meta.url), "utf8");
+const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
+
+test("RLARK_WEB_BASE is empty or /rlark, and only /rlark prefixes a browser path", () => {
+  assert.equal(normalizeWebBase(""), "");
+  assert.equal(normalizeWebBase("/"), "");
+  assert.equal(normalizeWebBase("/rlark"), "/rlark");
+  assert.equal(normalizeWebBase("/rlark/"), "/rlark");
+  assert.throws(() => normalizeWebBase("/other"), /RLARK_WEB_BASE must be empty or \/rlark/);
+
+  assert.equal(withWebBase("/login?next=%2F", ""), "/login?next=%2F");
+  assert.equal(withWebBase("/", ""), "/");
+  assert.equal(withWebBase("/login?next=%2F", "/rlark"), "/rlark/login?next=%2F");
+  assert.equal(withWebBase("/", "/rlark"), "/rlark/");
+  assert.equal(withWebBase("/rlark/admin/stations", "/rlark"), "/rlark/admin/stations");
+  assert.equal(withWebBase("/api/v1/station/stations?limit=100", "/rlark"), "/rlark/api/v1/station/stations?limit=100");
+  assert.equal(stripWebBase("/rlark/admin/stations", "/rlark"), "/admin/stations");
+  assert.equal(stripWebBase("/rlark", "/rlark"), "/");
+  assert.equal(stripWebBase("/admin/stations", ""), "/admin/stations");
+});
+
+test("the root console template is not rewritten onto /rlark", () => {
+  assert.doesNotMatch(rootNginx, /\/rlark/);
+  assert.match(rootNginx, /return 302 \/login\?next=\$request_uri;/);
+  assert.match(rootNginx, /Path=\/; Max-Age=0; HttpOnly; SameSite=Lax/);
+  assert.match(rootNginx, /listen 5141;/);
+});
+
+test("the public prefix keeps assets, API, WebSocket, login and the cookie under /rlark", () => {
+  assert.match(prefixNginx, /absolute_redirect off;/);
+  assert.match(prefixNginx, /return 302 \/rlark\/login\?next=\$request_uri;/);
+  assert.match(prefixNginx, /Path=\/rlark\//);
+  assert.match(prefixNginx, /proxy_cookie_path \/ \/rlark\//);
+  assert.match(prefixNginx, /location \^~ \/rlark\/assets\//);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/login/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/logout/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/session/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/v1\/station\/stations/);
+  assert.match(prefixNginx, /body-state\|operations/);
+  assert.match(prefixNginx, /cameras\(\/\[\^\/\]\+\(\/stream\)\?\)\?/);
+  assert.match(prefixNginx, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(prefixNginx, /location = \/rlark\/admin\/stations/);
+  assert.match(prefixNginx, /proxy_set_header X-Original-URI \$rlark_upstream;/);
+  assert.match(prefixNginx, /location \/rlark\/api\/ \{\s+return 404;/);
+  assert.doesNotMatch(prefixNginx, /location \/api\/ \{/);
+  assert.doesNotMatch(prefixNginx, /listen 5141/);
+  for (const absent of ["upgrade-jobs", "system-config", "machine-restart", "robots/power", "robots/pose", "iam/users", "/terminal", "robot-ssh"]) {
+    assert.equal(prefixNginx.includes(absent), false, absent);
+  }
+});
+
+test("the outer prefix draft lists public locations and is not applied", () => {
+  assert.match(draft, /UNAPPLIED/);
+  assert.match(draft, /RLARK_WEB_BASE defaults to empty/);
+  assert.doesNotMatch(draft, /^location \/rlark\/ \{/m);
+  assert.doesNotMatch(draft, /10\.254\.240\.1:33334/);
+  assert.match(draft, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(draft, /location = \/rlark\/admin\/stations/);
+  for (const absent of ["upgrade-jobs", "iam/users", "machine-restart", "robots/power", "robots/pose", "listen 5141", "robot-ssh"]) {
+    assert.equal(draft.includes(absent), false, absent);
+  }
+});
+
+test("RLARK_WEB_BASE defaults to the root image and /rlark selects the other template", () => {
+  assert.match(entrypoint, /"" \| "\/"\)/);
+  assert.match(entrypoint, /\/rlark \| \/rlark\/\)/);
+  assert.match(entrypoint, /cp \/etc\/nginx\/rlark-web-base\.conf\.template \/etc\/nginx\/templates\/default\.conf\.template/);
+  assert.match(entrypoint, /RLARK_WEB_BASE must be empty or \/rlark/);
+  assert.match(dockerfile, /ARG RLARK_WEB_BASE=/);
+  assert.match(dockerfile, /ENV VITE_BASE=\$RLARK_WEB_BASE/);
+  assert.match(dockerfile, /\/etc\/nginx\/rlark-web-base\.conf\.template/);
+  assert.doesNotMatch(dockerfile, /\/etc\/nginx\/templates\/rlark-web-base/);
+  assert.match(dockerfile, /ENTRYPOINT \["\/rlark-ui-entrypoint\.sh"\]/);
+  assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
+});
+
+test("a prefix login keeps Location targets and next under /rlark, and root login does not", () => {
+  const readNextSource = login.match(/function readNext\(\) \{[\s\S]*?\n  \}/)?.[0];
+  const landingSource = login.match(/function landingPath\(next, role\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(readNextSource);
+  assert.ok(landingSource);
+  const readNext = (search, pathname) =>
+    new Function("window", `"use strict"; ${readNextSource}; return readNext();`)({
+      location: { search, pathname },
+    });
+  const landingPath = new Function(`"use strict"; ${landingSource}; return landingPath;`)();
+
+  assert.equal(readNext("?next=/admin/stations", "/login"), "/admin/stations");
+  assert.equal(readNext("", "/login"), "/");
+  assert.equal(landingPath("/admin/stations", "robot-operator"), "/admin/stations");
+  assert.equal(landingPath("/", "admin"), "/admin");
+
+  assert.equal(readNext("?next=/rlark/", "/rlark/login"), "/rlark/");
+  assert.equal(readNext("?next=/admin/stations", "/rlark/login"), "/rlark/admin/stations");
+  assert.equal(readNext("", "/rlark/login"), "/rlark/");
+  globalThis.window = { location: { pathname: "/rlark/login", search: "" } };
+  try {
+    assert.equal(landingPath("/admin/stations", "robot-operator"), "/rlark/admin/stations");
+    assert.equal(landingPath("/", "admin"), "/rlark/admin");
+    assert.equal(landingPath("/admin/iam", "operator"), "/rlark/");
+  } finally {
+    delete globalThis.window;
+  }
+  assert.match(login, /pagePath\("\/api\/iam\/login"\)/);
+  assert.match(login, /pagePath\("\/api\/iam\/session"\)/);
+  assert.match(login, /url\("login-hero\.jpg"\)/);
+});
+
+test("51821 and the internal station registration are not rewritten", async () => {
+  const files = [
+    ["../../../astribot/station-gateway/main_test.go", /d\.ListenPort = 51821/],
+    ["../../../astribot/station/hack/e2e/e2e.sh", /listenPort: 51821/],
+    ["../../../astribot/station/controller/testdata/site-network.live-20261112.yaml", /listenPort: 51821/],
+    ["../../../astribot/station-gateway/testdata/computed-s1u-01-x86.json", /36\.103\.180\.169:51821/],
+  ];
+  for (const [path, marker] of files) {
+    const text = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.match(text, marker, path);
+    assert.equal(text.includes("/rlark/"), false, path);
+  }
+  const live = await readFile(
+    new URL("../../../astribot/station/controller/testdata/site-network.live-20261112.yaml", import.meta.url),
+    "utf8",
+  );
+  assert.match(live, /36\.103\.180\.169:51821/);
+});

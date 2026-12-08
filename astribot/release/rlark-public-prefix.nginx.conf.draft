@@ -1,0 +1,101 @@
+# UNAPPLIED. Do not install this file on 192.168.60.173 or 10.254.240.2.
+# RLARK_WEB_BASE defaults to empty: the internal console stays at /.
+# This draft is only the public server's locations. The upstream must be an
+# rlark-ui process started with RLARK_WEB_BASE=/rlark. Do not point it at
+# Fleet, and do not strip /rlark. A blanket location /rlark/ would also
+# forward the management API, so each public path is listed on its own.
+# Paths that are not listed here stay off the public server, including the
+# management console, IAM user administration, native /api/v1/auth/login,
+# upgrade jobs, system configuration, certificates, robot power, pose,
+# machine restart, robot SSH keys, pod terminals, and port 5141.
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+upstream rlark_public_ui {
+    server rlark-ui-public:80; # placeholder, not a live address
+}
+
+server {
+    listen 443 ssl;
+    server_name _;
+    absolute_redirect off;
+
+    location = /rlark/login {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location ~ ^/rlark/(login-hero\.jpg|astribot-logo-light\.png|rlark-logo-(zh|en)-light\.(png|svg)|favicon[^/]*)$ {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location ^~ /rlark/assets/ {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/ {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/admin/stations {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/api/iam/login {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/api/iam/logout {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/api/iam/session {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/api/v1/station/stations {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location ~ ^/rlark/api/v1/station/stations/[^/]+/(body-state|operations/[^/]+)$ {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location ~ ^/rlark/api/v1/rlinf\.io/v1alpha1/nodes/[^/]+/cameras(/[^/]+(/stream)?)?$ {
+        proxy_pass http://rlark_public_ui;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 86400s;
+    }
+}

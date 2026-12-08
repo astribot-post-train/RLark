@@ -40,6 +40,7 @@ import {
   parseNetworkObservabilityScope,
   type NetworkObservabilityScope,
 } from "../utils/route";
+import { withWebBase } from "../webBase";
 import { StationTelemetry } from "../astribot/pages/network-observability/StationTelemetry";
 import { shouldShowRegistryFallback } from "../astribot/pages/network-observability/model";
 import { PathDetail } from "./network-observability/PathDetail";
@@ -142,7 +143,7 @@ export function NetworkObservabilityPage({
   }, [controller]);
 
   const syncScope = (nextScope: NetworkObservabilityScope, pathId?: string) => {
-    const nextPath = buildNetworkObservabilityPath(nextScope);
+    const nextPath = withWebBase(buildNetworkObservabilityPath(nextScope));
     if (window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState({}, "", nextPath);
     }

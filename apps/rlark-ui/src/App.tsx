@@ -11,6 +11,7 @@ import { copy, type Lang, type Theme } from "./i18n";
 import { navItems } from "./constants";
 import type { Page } from "./types";
 import { hasTerminalSession, parseRoute, useIsAdminPath } from "./utils/route";
+import { withWebBase } from "./webBase";
 import { Logo, Header, PlatformFooter } from "./components/shared";
 import { TerminalPage } from "./components/terminal";
 import { Overview } from "./pages/Overview";
@@ -116,7 +117,7 @@ export default function App({ iamState }: AppProps = {}) {
           : "RLark Cloud-Native Embodied Intelligence Platform";
     const favicon = document.querySelector<HTMLLinkElement>("#app-favicon");
     if (favicon) {
-      favicon.href = "/favicon.png";
+      favicon.href = withWebBase("/favicon.png");
     }
   }, [isAdmin, isTerminal, lang]);
 
@@ -146,7 +147,7 @@ export default function App({ iamState }: AppProps = {}) {
     window.history[options.replace ? "replaceState" : "pushState"](
       {},
       "",
-      path,
+      withWebBase(path),
     );
   };
 
@@ -561,7 +562,9 @@ function PortalError({
         <button type="button" className="primary-button" onClick={onRetry}>
           {zh ? "重试" : "Retry"}
         </button>
-        <a href="/login">{zh ? "前往统一登录" : "Open unified sign-in"}</a>
+        <a href={withWebBase("/login")}>
+          {zh ? "前往统一登录" : "Open unified sign-in"}
+        </a>
       </div>
     </div>
   );
