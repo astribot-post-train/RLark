@@ -253,10 +253,20 @@ def verified_operator_restart(metadata, uid, request):
 
 
 def identify(labels, value):
-    """Which robot this x86 is, for its device layer (the host's /run/rlark/s1u/robot.json), from the Node's
-    ``labels``; not while the node profile's state ``value`` says the host's CPUs do not follow the profile yet."""
+    """Which robot this x86 is, for its device layer (the host's /run/rlark/s1u/robot.json, and roll-call.json), from the
+    Node's ``labels``; not while the node profile's state ``value`` says the host's CPUs do not follow the profile yet."""
     if value in ("reboot-required", "kubelet-restart-required") or ROBOT not in labels or BODY not in labels:
         return
+    # The roll call's commissioned gestures (the Addon's rollCall), before robot.json starts the device layer, which
+    # reads them at its start; without them the robot has no roll call.
+    roll_call = os.environ["S1U_ROLL_CALL"]
+    if not roll_call:
+        if os.path.exists(f"{HOST}/roll-call.json"):
+            os.remove(f"{HOST}/roll-call.json")
+    elif not os.path.exists(f"{HOST}/roll-call.json") or open(f"{HOST}/roll-call.json").read() != roll_call + "\n":
+        with open(f"{HOST}/roll-call.json.new", "w") as told:
+            told.write(roll_call + "\n")
+        os.replace(f"{HOST}/roll-call.json.new", f"{HOST}/roll-call.json")
     text = json.dumps(dict(robot_identifier=labels[ROBOT], body=labels[BODY])) + "\n"
     if not os.path.exists(f"{HOST}/robot.json") or open(f"{HOST}/robot.json").read() != text:
         with open(f"{HOST}/robot.json.new", "w") as told:

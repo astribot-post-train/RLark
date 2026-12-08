@@ -213,6 +213,7 @@ func TestS1URobotRendersTheDeviceLayerAndEachPayload(t *testing.T) {
 		"image": "registry/rlark/s1u-robot@sha256:1", "deviceImage": "registry/fleet/robot@sha256:2",
 		"orinPayloads":      "quest-bridge=registry/fleet/quest-bridge@sha256:3,leds=registry/x/leds@sha256:4",
 		"stationControlURL": "http://fleet-dashboard.rlark.internal:33334",
+		"rollCall":          `{"nod": {"part": "astribot_head", "axis": 1}}`,
 	}
 	item, _ := Catalog.Get("s1u-robot")
 	missing := MissingRequired(item.Meta(), map[string]string{"image": values["image"], "deviceImage": values["deviceImage"]})
@@ -230,6 +231,11 @@ func TestS1URobotRendersTheDeviceLayerAndEachPayload(t *testing.T) {
 		t.Fatalf("init containers %v", got)
 	}
 	names := containerNames(pod.Containers)
+	// The roll call's gestures reach the node tuner as they were given, JSON and all.
+	tuner := pod.Containers[slices.Index(names, "tuner")]
+	if roll := tuner.Env[slices.IndexFunc(tuner.Env, func(e corev1.EnvVar) bool { return e.Name == "S1U_ROLL_CALL" })]; roll.Value != values["rollCall"] {
+		t.Fatalf("roll call %q", roll.Value)
+	}
 	if !slices.Contains(names, "device") || slices.Contains(names, "device-video") || !slices.Contains(names, "station") {
 		t.Fatalf("containers %v", names)
 	}

@@ -1270,6 +1270,7 @@ def test_the_facts_need_no_time_source_variable(tmp_path):
 
 def test_the_tuner_tells_the_device_layer_which_robot_this_is_and_publishes_its_self_check(tmp_path, monkeypatch):
     monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+    monkeypatch.setenv("S1U_ROLL_CALL", '{"nod": {}}')
     labels = {"rlark.io/robot-id": "s1u_07", "rlark.io/robot-body": "s1u_observer"}
     # Not before the host's CPUs follow the profile, nor without the admission record's labels.
     node_tuner.identify(labels, "reboot-required")
@@ -1280,6 +1281,11 @@ def test_the_tuner_tells_the_device_layer_which_robot_this_is_and_publishes_its_
     # The robot's name is its label's, whatever the node is called; a changed label is followed.
     node_tuner.identify(dict(labels, **{"rlark.io/robot-id": "s1u_08"}), "ok")
     assert json.loads((tmp_path / "robot.json").read_text())["robot_identifier"] == "s1u_08"
+    # The roll call's gestures as the Addon gives them, and none once it gives none.
+    assert (tmp_path / "roll-call.json").read_text() == '{"nod": {}}\n'
+    monkeypatch.setenv("S1U_ROLL_CALL", "")
+    node_tuner.identify(labels, "ok")
+    assert not (tmp_path / "roll-call.json").exists()
     # The self-check as the device layer leaves it: none yet, then each failed item by name.
     assert node_tuner.self_check() == ("pending", "{}")
     (tmp_path / "self-check.json").write_text(json.dumps(dict(

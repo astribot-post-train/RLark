@@ -2,9 +2,9 @@
 
 RLark orchestrates the operation through the existing Gateway pose route and S1U power service. The service keeps the last phase in the Node's `rlark.io/power.roll_call` report (the `roll_call` field in the `rlark.io/power` annotation). The device records request IDs by member Node UID in its existing persistent state volume. A restart cleans up an interrupted operation and never replays its movement. A close that overtakes a start records the ID as closed. Close can be retried while the device reports `stop_unconfirmed`. The existing stop-move control also interrupts a roll call.
 
-## Hardware adapter required
+## On the robot
 
-The S1U power container looks for `/host/roll-call.sock`, which maps to `/run/rlark/s1u/roll-call.sock` on the host. It accepts only a root-owned Unix socket with no group or other permissions. Fleet's S1U device image implements the hardware adapter using the existing SDK command thread and Run arbitration. Fleet's Orin lamp bridge reports applied lamp and playback state. Update both Fleet components with the RLark device code, then commission the motion profile on the S1U host and the cancellable playback profile on the matching Orin. See the RLark S1U robot roll call section in Fleet's `docs/robot.md` for the configuration fields.
+The S1U power container looks for `/host/roll-call.sock`, which maps to `/run/rlark/s1u/roll-call.sock` on the host. It accepts only a root-owned Unix socket with no group or other permissions. Fleet's S1U device layer serves it (`fleet/robotics/robots/s1u/device/roll_call.py`) when the robot has a commissioned motion profile: the s1u-robot Addon's `rollCall` value, which the node tuner writes to the host's `/run/rlark/s1u/roll-call.json` before the device layer starts. Without it the robot reports `roll_call.available: false` and the console's button stays grey. One profile serves every robot; it is set after it was tried on one robot with a person at its emergency stop. Fleet's Orin lamp bridge blinks the lamp amber and says the robot's number and 我在 from the clips every robot shares (`scripts/deploy/robot/lamp_bridge/voice`), acknowledging each lamp read so the adapter's lease holds.
 
 The adapter handles `POST /roll-call/v1` with JSON fields `action`, `request_id` and `node_uid`. It must return HTTP 200 and `{"ok":true}` only after verifying the requested action. Each request has a short client timeout. The adapter must scope effects to the exact operation and cancel outstanding or late actions after a stop.
 
@@ -27,4 +27,4 @@ RLark 通过现有机器人姿态接口执行点名，设备在节点注解 `rla
 
 播报文本沿用登记编号的原始格式，支持连字符和 `s1u_083` 这样的下划线编号。
 
-S1U 电源容器通过 `/host/roll-call.sock` 访问宿主机 `/run/rlark/s1u/roll-call.sock`，仅接受 root 所有且组和其他用户无访问权限的 Unix socket。Fleet 的 S1U 设备镜像复用 SDK 指令线程和 Run 控制锁执行动作，Orin 灯桥回报灯态和播报状态。同步升级 Fleet 设备镜像、Orin 灯桥和 RLark 电源服务，再按 Fleet 的 `docs/robot.md` 在对应 x86 和 Orin 分别配置并验收动作、可取消播放配置。接口及字段见上表。适配器按操作 ID 隔离请求，租约断开后停止动作和应答。急停和故障指示优先。点头只动头部俯仰，转腕保持夹爪开度和其他关节姿势。开启从现场控制台发起，查询和关闭可使用上面的两个 `rlarkctl` 命令。
+S1U 电源容器通过 `/host/roll-call.sock` 访问宿主机 `/run/rlark/s1u/roll-call.sock`，仅接受 root 所有且组和其他用户无访问权限的 Unix socket。Fleet 的 S1U 设备镜像复用 SDK 指令线程和 Run 控制锁执行动作，Orin 灯桥回报灯态和播报状态。动作由 s1u-robot Addon 的 `rollCall` 值给出，节点调优写到宿主机 `/run/rlark/s1u/roll-call.json`，Fleet 设备层启动时读；没有它机器人报 `available: false`，按钮灰着。所有机器人共用一份，先在一台上有人守着急停验过再写。Orin 的灯光桥接让灯黄色闪烁，并用所有机器人共用的语音片段念“S1U 编号 我在”。接口及字段见上表。适配器按操作 ID 隔离请求，租约断开后停止动作和应答。急停和故障指示优先。点头只动头部俯仰，转腕保持夹爪开度和其他关节姿势。开启从现场控制台发起，查询和关闭可使用上面的两个 `rlarkctl` 命令。

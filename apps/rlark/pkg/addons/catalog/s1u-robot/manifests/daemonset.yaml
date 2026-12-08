@@ -113,6 +113,7 @@ spec:
             - {name: S1U_NODE_ROLLOUT_SECONDS, value: "{{ .Values.rolloutSeconds }}"}
             - {name: S1U_NODE_ROLLOUT_PARALLEL, value: "{{ .Values.rolloutParallel }}"}
             - {name: S1U_NODE_POWER_OFF, value: "{{ .Values.powerOff }}"}
+            - {name: S1U_ROLL_CALL, value: {{ printf "%q" .Values.rollCall }}}
           securityContext:
             privileged: true
           resources:
