@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { robotHolderConfirm, robotHolderState } from "../dist/test/astribot/lib/robotHolder.js";
+import { returnsOffline, robotHolderConfirm, robotHolderState } from "../dist/test/astribot/lib/robotHolder.js";
 
 const node = (holder) => ({ metadata: { name: "s1u-314", labels: holder ? { "rlark.io/robot-holder": holder } : {} } });
 
@@ -20,4 +20,13 @@ test("a robot says who holds it, what it is changing to and why that stopped", (
 test("both ways are confirmed with what they do to the robot", () => {
   assert.match(robotHolderConfirm(["S1U-314"], "rlark", true), /不动电源和驱动，不重启；第一次/);
   assert.match(robotHolderConfirm(["S1U-314"], "vendor", true), /不动电源和驱动，不重启/);
+});
+
+test("only a return stopped at a robot that does not answer goes on offline", () => {
+  const stopped = (holder, problem) => ({ name: "lab-1", holder, phase: "Admitted", problem });
+  assert.equal(returnsOffline(stopped("vendor", "NodeUnreachable")), true);
+  assert.equal(returnsOffline(stopped("vendor", "EntryUnreachable")), true);
+  assert.equal(returnsOffline(stopped("vendor", "JoinBlocked")), false);
+  assert.equal(returnsOffline(stopped("rlark", "NodeUnreachable")), false);
+  assert.equal(returnsOffline(undefined), false);
 });

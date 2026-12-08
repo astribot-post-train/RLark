@@ -48,6 +48,8 @@ const (
 type HeldRobotReconciler struct {
 	Client client.Client
 	Reader client.Reader
+	// Machines is the namespace of the Machines, whose return a robot answering again finishes.
+	Machines string
 	// Answers says whether the robot answers at its tunnel address.
 	Answers func(ctx context.Context, address string) bool
 	Now     func() time.Time
@@ -86,6 +88,12 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		return reconcile.Result{}, nil
 	}
 	namespace, address := admission.Spec.ClusterID, admission.Status.Address
+	// Returned while it did not answer: once it does, its Machine is no longer offline, and its handover is done.
+	if admission.Annotations[HandoverOwedAnnotation] != "" && r.Answers(ctx, address) {
+		if err := r.handOver(ctx, admission); err != nil {
+			return reconcile.Result{}, err
+		}
+	}
 	node := &unstructured.Unstructured{}
 	node.SetGroupVersionKind(rlarkNodeGVK)
 	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: admission.Name}, node); apierrors.IsNotFound(err) {
@@ -128,6 +136,26 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		}
 	}
 	return reconcile.Result{RequeueAfter: heldPeriod}, nil
+}
+
+// handOver takes back the offline of the robot's Machine, whose reconciler then returns the robot with it.
+func (r *HeldRobotReconciler) handOver(ctx context.Context, admission *stationv1alpha1.NodeAdmission) error {
+	machines := &stationv1alpha1.MachineList{}
+	if err := r.Reader.List(ctx, machines, client.InNamespace(r.Machines)); err != nil {
+		return fmt.Errorf("list Machines: %w", err)
+	}
+	for i := range machines.Items {
+		machine := &machines.Items[i]
+		if machine.Status.NodeName != admission.Name || machine.Status.ClusterID != admission.Spec.ClusterID ||
+			machine.Spec.Admit == nil || !machine.Spec.Admit.Offline {
+			continue
+		}
+		patch := []byte(`{"spec":{"admit":{"offline":false}}}`)
+		if err := r.Client.Patch(ctx, machine, client.RawPatch(types.MergePatchType, patch)); err != nil {
+			return fmt.Errorf("finish the return of %s: %w", admission.Name, err)
+		}
+	}
+	return nil
 }
 
 // report writes the node's record as station-api writes one an agent reports.

@@ -42,12 +42,12 @@ function isGuestAllowedRequest(method: string, path: string): boolean {
   const url = path.split("?")[0].replace(/\/+$/, "") || "/";
   const read = READ.has(verb);
   return (url === "/api/iam/session" && read)
-    || (url === "/api/iam/logout" && verb === "POST")
+    || (/^\/api\/iam\/logout$/.test(url) && verb === "POST")
     || (url === "/api/v1/station/stations" && read)
     || (/^\/api\/v1\/station\/stations\/[^/]+\/(body-state|operations\/[^/]+)$/.test(url) && read)
     || (/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/cameras(\/[^/]+(\/stream)?)?$/.test(url) && read)
-    || (url === `${base}/robots/power` && verb === "PUT")
-    || (url === `${base}/robots/pose` && verb === "POST")
+    || (/^\/api\/v1\/rlinf\.io\/v1alpha1\/robots\/power$/.test(url) && verb === "PUT")
+    || (/^\/api\/v1\/rlinf\.io\/v1alpha1\/robots\/pose$/.test(url) && verb === "POST")
     || (/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/machine-restart$/.test(url) && verb === "POST");
 }
 
@@ -632,11 +632,11 @@ function StationOperator() {
         const [command] = commands;
         const { name, ...body } = command.data;
         const query = new URLSearchParams({ namespace: command.target.metadata.namespace });
-        receipts = [await readJSON<Receipt>(`${base}/nodes/${encodeURIComponent(name)}/machine-restart?${query}`, { ...commandOptions(body), method: "POST" })];
+        receipts = [await readJSON<Receipt>(`${base}/nodes/${encodeURIComponent(name)}/machine-restart?${query}`, { method: "POST", ...commandOptions(body) })];
       } else if (action === "stop") {
-        receipts = await readJSON<Receipt[]>(`${base}/robots/pose`, { ...commandOptions({ action, robots: commands.map((command) => command.data) }), method: "POST" });
+        receipts = await readJSON<Receipt[]>(`${base}/robots/pose`, { method: "POST", ...commandOptions({ action, robots: commands.map((command) => command.data) }) });
       } else {
-        receipts = await readJSON<Receipt[]>(`${base}/robots/power`, { ...commandOptions({ desired: action, robots: commands.map((command) => command.data) }), method: "PUT" });
+        receipts = await readJSON<Receipt[]>(`${base}/robots/power`, { method: "PUT", ...commandOptions({ desired: action, robots: commands.map((command) => command.data) }) });
       }
       if (receipts.length !== commands.length) throw new Error("操作回执数量不匹配，请重试");
       let queued = 0;

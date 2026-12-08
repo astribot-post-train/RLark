@@ -20,13 +20,20 @@ import (
 // the vendor's software to let go and joins the robot as a full node, a return
 // takes the node out of its cluster and leaves its components stopped on the
 // robot. Neither touches the robot's motors or restarts it: it is wanted as it
-// is found. The call is in the audit log.
+// is found. A return with offline is for a robot that does not answer: it
+// leaves its cluster and is its vendor's at once, and what a return does on the
+// robot is done by itself once it answers again. The call is in the audit log.
 func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 	var request struct {
-		Holder string `json:"holder"`
+		Holder  string `json:"holder"`
+		Offline bool   `json:"offline"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Holder != stations.RobotHeldVendor && request.Holder != stations.RobotHeldRLark {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "holder must be vendor or rlark"})
+		return
+	}
+	if request.Offline && request.Holder != stations.RobotHeldVendor {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "only a return is offline"})
 		return
 	}
 	ctx, name, namespace, actor := c.Request.Context(), c.Param("name"), c.Query("namespace"), c.GetString(authSubjectKey)
@@ -110,6 +117,7 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 		for field, value := range map[string]string{"clusterID": cluster, "holder": request.Holder, "requestedBy": actor, "requestedAt": now.Format(time.RFC3339)} {
 			_ = unstructured.SetNestedField(machine.Object, value, "spec", "admit", field)
 		}
+		_ = unstructured.SetNestedField(machine.Object, request.Offline, "spec", "admit", "offline")
 		_, err = machines.Update(ctx, machine, metav1.UpdateOptions{})
 		// Discovery sightings and the Machine's reconciler write its status all the time, which moves its
 		// resourceVersion without touching who asked for what: read it once more and ask again. A spec that
@@ -120,7 +128,7 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 				continue
 			}
 		}
-		log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace, "node", name, "was", holder, "now", request.Holder, "set", err == nil)
+		log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace, "node", name, "was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
 		switch {
 		case apierrors.IsConflict(err):
 			c.JSON(http.StatusConflict, gin.H{"error": "the robot changed meanwhile; try again"})

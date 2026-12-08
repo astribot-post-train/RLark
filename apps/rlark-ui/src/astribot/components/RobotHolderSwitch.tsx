@@ -3,9 +3,11 @@ import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
 import { nodeLabel } from "../lib/displayName";
 import {
+  returnsOffline,
   robotHolderConfirm,
   robotHolderRefusal,
   robotHolderState,
+  robotOfflineReturnConfirm,
   type RobotHolder,
 } from "../lib/robotHolder";
 import type { Machine } from "../lib/siteNodeDisplay";
@@ -16,6 +18,7 @@ async function change(
   nodes: CRDNode[],
   holder: RobotHolder,
   zh: boolean,
+  offline = false,
 ): Promise<string> {
   const results = await Promise.allSettled(
     nodes.map((node) =>
@@ -23,6 +26,7 @@ async function change(
         node.metadata.name,
         node.metadata.namespace ?? "",
         holder,
+        offline,
       ),
     ),
   );
@@ -79,13 +83,15 @@ export function RobotHolderSwitch({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [asking, setAsking] = useState<RobotHolder>();
+  const [askingOffline, setAskingOffline] = useState(false);
   const state = robotHolderState(node, machine, zh);
   if (!state) return null;
   const right = state.desired === "rlark";
-  const press = async (holder: RobotHolder) => {
+  const press = async (holder: RobotHolder, offline = false) => {
     setAsking(undefined);
+    setAskingOffline(false);
     setPending(true);
-    setError(await change([node], holder, zh));
+    setError(await change([node], holder, zh, offline));
     setPending(false);
   };
   return (
@@ -125,6 +131,24 @@ export function RobotHolderSwitch({
         >
           {zh ? "重试" : "Retry"}
         </button>
+      )}
+      {state.phase === "stopped" && returnsOffline(machine) && (
+        <button
+          type="button"
+          className="secondary-button robot-holder-retry"
+          disabled={pending}
+          onClick={() => setAskingOffline(true)}
+        >
+          {zh ? "离线归还" : "Return offline"}
+        </button>
+      )}
+      {askingOffline && (
+        <ConfirmDialog
+          text={robotOfflineReturnConfirm(nodeLabel(node), zh)}
+          zh={zh}
+          onAnswer={(yes) => (yes ? void press("vendor", true) : setAskingOffline(false))}
+          yes={zh ? "离线归还" : "Return offline"}
+        />
       )}
       {asking && (
         <HolderConfirm

@@ -708,17 +708,20 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 		holder = machine.Spec.Admit.Holder
 	}
 	// A robot RLark holds is returned to its vendor; another is joined for the one who is to hold it.
-	action, kept, name := "Join", "", types.NamespacedName{Namespace: namespace, Name: status.NodeName}
+	action, kept, offline, name := "Join", "", false, types.NamespacedName{Namespace: namespace, Name: status.NodeName}
 	if holder != "" {
 		admission := &stationv1alpha1.NodeAdmission{}
 		if err := r.Reader.Get(ctx, name, admission); err != nil {
 			return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
 		}
+		owed := admission.Annotations[HandoverOwedAnnotation] != ""
 		switch {
 		case holder == RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle, Resume)
 			kept = admission.Annotations[RobotKeptAnnotation]
-		case admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark:
-			action = "Return" // it is the vendor's once RLark has let go (Hold)
+		case admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark || owed:
+			// It is the vendor's once RLark has let go (Hold); without the robot, what is done on it is owed, and
+			// done by a return of its own once it answers.
+			action, offline = "Return", machine.Spec.Admit.Offline && !owed
 		default:
 			if err := setRobotHolder(ctx, r.Reader, r.Client, name, holder, false); err != nil {
 				return err
@@ -741,6 +744,9 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 	}
 	if kept != "" {
 		operation.Annotations[robotKeptOperation] = kept
+	}
+	if offline {
+		operation.Annotations[robotOfflineOperation] = "true"
 	}
 	if err := r.Client.Create(ctx, operation); apierrors.IsAlreadyExists(err) {
 		// This request joined the machine already, as a node removed since:
@@ -805,8 +811,19 @@ func (r *MachineReconciler) held(ctx context.Context, machine *stationv1alpha1.M
 	if err != nil || removed {
 		return false, reconcile.Result{}, err
 	}
-	if holder == machine.Spec.Admit.Holder {
+	if holder == machine.Spec.Admit.Holder && (holder != RobotHeldVendor || machine.Spec.Admit.Offline) {
 		return true, reconcile.Result{}, nil
+	}
+	if holder == machine.Spec.Admit.Holder {
+		// Returned without the robot, which answers again (HeldRobotReconciler took the Machine's offline back):
+		// its owed handover is a return of its own.
+		admission := &stationv1alpha1.NodeAdmission{}
+		if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: status.NodeName}, admission); err != nil {
+			return true, reconcile.Result{}, fmt.Errorf("read NodeAdmission %s: %w", status.NodeName, err)
+		}
+		if admission.Annotations[HandoverOwedAnnotation] == "" {
+			return true, reconcile.Result{}, nil
+		}
 	}
 	return true, reconcile.Result{}, r.startJoin(ctx, machine, class, namespace, machine.Spec.Admit.RequestedBy)
 }

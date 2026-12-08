@@ -49,6 +49,10 @@ var nodeOperationStages = map[string][]string{
 }
 
 func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
+	// A return without the robot: what is done on it (Park) is owed (HandoverOwedAnnotation).
+	if op.Spec.Action == "Return" && op.Annotations[robotOfflineOperation] != "" {
+		return []string{"Preflight", "Drain", "DeleteNode", "Hold"}, true
+	}
 	if op.Spec.Action == "Join" && strings.HasPrefix(op.Spec.RequestID, "rejoin-") {
 		return []string{"Preflight", "VerifyNode", "VerifyRLark"}, true
 	}

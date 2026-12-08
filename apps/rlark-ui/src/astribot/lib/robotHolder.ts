@@ -92,6 +92,16 @@ export function robotHolderConfirm(
     : `Return ${list} to the vendor?\n\nIt is refused while a Run holds it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`;
 }
 
+// A return that stopped because the robot does not answer can go on without it.
+export const returnsOffline = (machine: Machine | undefined) =>
+  machine?.holder === "vendor" && machine.phase === "Admitted" && ["NodeUnreachable", "EntryUnreachable"].includes(machine.problem ?? "");
+
+export function robotOfflineReturnConfirm(name: string, zh: boolean): string {
+  return zh
+    ? `${name} 不应答，离线归还？\n\n马上从 RLark 移出、算作厂商的；机器人上要做的交接（停掉 RLark 的节点组件、再启动官方遥操作）记下来，机器人重新应答时自动做完。`
+    : `${name} does not answer. Return it offline?\n\nIt leaves RLark and is the vendor's at once; the handover on the robot (RLark's node stopped, the vendor's teleoperation started again) is done by itself once it answers again.`;
+}
+
 // The Gateway's refusal of a change of hands (PUT nodes/{name}/robot-holder), in words.
 export function robotHolderRefusal(message: string, zh: boolean): string {
   if (!zh) return message;

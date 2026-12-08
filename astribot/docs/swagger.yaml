@@ -1774,7 +1774,9 @@ paths:
         Written on the robot's Machine (holder in the list of machines), where station-controller acts on it. A takeover
         stops while the vendor's teleoperation runs (problem JoinBlocked, its reason in the message) and else lowers it (the driver, five seconds, the motors) and
         joins the robot as a full node, powered off. A return powers it off, takes its node out of the cluster, takes
-        back what RLark placed on it, restarts it and keeps its tunnel. A robot whose change stopped is asked again.
+        back what RLark placed on it, restarts it and keeps its tunnel. A robot whose change stopped is asked again. A return
+        with offline is for a robot that does not answer: it leaves the cluster and is the vendor's at once, and what a
+        return does on the robot is done by itself once it answers at its tunnel again.
       requestBody:
         required: true
         content:
@@ -1784,10 +1786,11 @@ paths:
               required: [holder]
               properties:
                 holder: {type: string, enum: [vendor, rlark]}
+                offline: {type: boolean, description: "Only with vendor: return a robot that does not answer"}
       responses:
         '200': {description: The robot is held so already}
         '202': {description: The robot begins to change hands}
-        '400': {description: holder is neither}
+        '400': {description: holder is neither, or offline with rlark}
         '404': {description: No robot joined from the list of machines is this node}
         '409': {description: "The robot is changing hands, a Run holds it, or it joined before robots had holders"}
         '502': {description: Management API request failed}

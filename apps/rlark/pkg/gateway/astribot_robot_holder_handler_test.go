@@ -164,3 +164,38 @@ func TestARobotChangesHandsThroughAStatusWriteButNotThroughAnotherAsker(t *testi
 		})
 	}
 }
+
+// A robot that does not answer is returned offline: the Machine says so, and station-controller returns it without
+// the robot. Only a return is offline.
+func TestARobotThatDoesNotAnswerIsReturnedOffline(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"its return stopped at the robot", `{"holder":"vendor","offline":true}`, 202},
+		{"a takeover is never offline", `{"holder":"rlark","offline":true}`, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			machine := handlerMachine("lab-01", "Admitted", "NodeUnreachable", "")
+			_ = unstructured.SetNestedField(machine.Object, "s1u-093", "status", "nodeName")
+			_ = unstructured.SetNestedField(machine.Object, "cluster", "status", "clusterID")
+			_ = unstructured.SetNestedField(machine.Object, map[string]interface{}{"clusterID": "cluster", "holder": "vendor", "requestedBy": "bob", "requestedAt": "2026-12-08T00:00:00Z"}, "spec", "admit")
+			g := &Gateway{astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster", "agent"), machine)}}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest("PUT", "/api/v1/rlinf.io/v1alpha1/nodes/s1u-093/robot-holder?namespace=agent", strings.NewReader(tc.body))
+			c.Params = gin.Params{{Key: "name", Value: "s1u-093"}}
+			c.Set(authRoleKey, "admin")
+			c.Set(authSubjectKey, "alice")
+			g.handleSetRobotHolder(c)
+			if recorder.Code != tc.status {
+				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
+			}
+			stored, _ := g.stationClient.Resource(machineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
+			if offline, _, _ := unstructured.NestedBool(stored.Object, "spec", "admit", "offline"); offline != (tc.status == 202) {
+				t.Fatalf("the Machine is offline: %v", offline)
+			}
+		})
+	}
+}

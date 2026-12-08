@@ -113,6 +113,13 @@ spec:
                     maximum: 999
                     minimum: 0
                     type: integer
+                  offline:
+                    description: |-
+                      Offline returns a robot that does not answer to its vendor: it leaves
+                      its cluster and is the vendor's now, and its handover on the robot
+                      (Park) is owed until the robot answers at its tunnel again, when it is
+                      done by itself.
+                    type: boolean
                   requestedAt:
                     description: |-
                       RequestedAt is when; asking again for a machine whose join stopped

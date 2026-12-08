@@ -34,6 +34,11 @@ const (
 	RobotKeptAnnotation = "station.rlark.io/robot-kept"
 	// robotKeptOperation is, on a takeover, that the robot's components are only started.
 	robotKeptOperation = "station.rlark.io/robot-kept"
+	// HandoverOwedAnnotation is, on the NodeAdmission of a robot returned while it did not answer (MachineAdmit.Offline),
+	// when: its handover on the robot (Park) is owed, and HeldRobotReconciler has it done once the robot answers again.
+	// robotOfflineOperation marks that return's NodeOperation, which runs without the robot.
+	HandoverOwedAnnotation = "station.rlark.io/handover-owed"
+	robotOfflineOperation  = "station.rlark.io/robot-offline"
 	// installSpecOperation is, on a takeover, what the robot's node was installed from, as its resume.sh said.
 	installSpecOperation = "station.rlark.io/node-install-spec"
 )
@@ -275,6 +280,11 @@ func (d *InstallerJoinDriver) dialNodeTunnel(ctx context.Context, op *stationv1a
 		HostKeyFingerprint: at.NodeHostKey, Password: accounts.node, HostKeyAlgorithms: classHostKeyAlgorithms}
 	node, err := DialNodeSSH(ctx, tunnel)
 	if err != nil {
+		// Neither way in answers: the robot is not there (off, unplugged), which a return can go on without.
+		var mismatch *SSHHostKeyMismatchError
+		if !errors.Is(err, ErrSSHCredentialRejected) && !errors.As(err, &mismatch) {
+			err = fmt.Errorf("%w: %v", ErrSSHJumpUnreachable, err)
+		}
 		return nil, nil, fmt.Errorf("the entry device does not answer and neither does the tunnel: %w", err)
 	}
 	route, err := RunNodeSSHStream(ctx, node, "ip -4 route show default", nil)
@@ -287,11 +297,38 @@ func (d *InstallerJoinDriver) dialNodeTunnel(ctx context.Context, op *stationv1a
 	return node, sudoPassword(ctx, node, accounts.sudo), nil
 }
 
-// hold makes the returned robot its vendor's, whose reports are HeldRobotReconciler's from here on.
+// hold makes the returned robot its vendor's, whose reports are HeldRobotReconciler's from here on. A return without
+// the robot leaves its handover owed; one with it pays what was owed.
 func (d *InstallerJoinDriver) hold(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
-	err := setRobotHolder(ctx, d.Reader, d.Writer, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, RobotHeldVendor, true)
+	name := types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}
+	err := setRobotHolder(ctx, d.Reader, d.Writer, name, RobotHeldVendor, true)
+	if err == nil {
+		err = setHandoverOwed(ctx, d.Reader, d.Writer, name, op.Annotations[robotOfflineOperation] != "", d.now())
+	}
 	if apierrors.IsConflict(err) {
 		return false, "", nil
 	}
 	return err == nil, "", err
+}
+
+func setHandoverOwed(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, owed bool, now time.Time) error {
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := reader.Get(ctx, name, admission); err != nil {
+		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
+	}
+	if owed == (admission.Annotations[HandoverOwedAnnotation] != "") {
+		return nil
+	}
+	if owed {
+		if admission.Annotations == nil {
+			admission.Annotations = map[string]string{}
+		}
+		admission.Annotations[HandoverOwedAnnotation] = now.UTC().Format(time.RFC3339)
+	} else {
+		delete(admission.Annotations, HandoverOwedAnnotation)
+	}
+	if err := writer.Update(ctx, admission); err != nil {
+		return fmt.Errorf("write the owed handover of %s: %w", name.Name, err)
+	}
+	return nil
 }

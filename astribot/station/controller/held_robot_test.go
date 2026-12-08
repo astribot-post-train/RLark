@@ -139,3 +139,41 @@ func TestAMachineThatRunsNoContainersIsSentTheInstallerWithoutImages(t *testing.
 		t.Fatalf("the whole installer: %s %v", same, err)
 	}
 }
+
+// A robot returned while it did not answer has its handover owed: once its tunnel answers, its Machine is no longer
+// offline, which has the Machine's reconciler return it with the robot (machine_reconciler_test).
+func TestAHeldRobotThatAnswersAgainHasItsOwedHandoverDone(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	_ = stationv1alpha1.AddToScheme(scheme)
+	_ = coordinationv1.AddToScheme(scheme)
+	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-093", Annotations: map[string]string{HandoverOwedAnnotation: "2026-12-08T07:00:00Z"}},
+		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}, PublicKey: "a2V5"},
+		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionJoined, Address: "10.254.240.48"}}
+	machine := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: "machines", Name: "lab-093"},
+		Spec:   stationv1alpha1.MachineSpec{Admit: &stationv1alpha1.MachineAdmit{ClusterID: "robots", Holder: RobotHeldVendor, Offline: true, RequestedBy: "alice"}},
+		Status: stationv1alpha1.MachineStatus{NodeName: "s1u-093", ClusterID: "robots"}}
+	status := &unstructured.Unstructured{}
+	status.SetGroupVersionKind(rlarkNodeGVK)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status, &stationv1alpha1.NetworkEnrollment{}, machine).WithObjects(admission, machine).Build()
+	answers := false
+	r := &HeldRobotReconciler{Client: c, Reader: c, Machines: "machines", Answers: func(context.Context, string) bool { return answers }, Now: time.Now, Digest: "d"}
+	offline := func() bool {
+		t.Helper()
+		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(admission)}); err != nil {
+			t.Fatal(err)
+		}
+		stored := &stationv1alpha1.Machine{}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+			t.Fatal(err)
+		}
+		return stored.Spec.Admit.Offline
+	}
+	if !offline() {
+		t.Fatal("a robot that does not answer had its handover started")
+	}
+	answers = true
+	if offline() {
+		t.Fatal("a robot that answers again still waits for its handover")
+	}
+}

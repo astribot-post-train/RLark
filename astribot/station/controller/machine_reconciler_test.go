@@ -997,6 +997,76 @@ func TestARobotJoinedBeforeItCouldChangeHandsIsReturned(t *testing.T) {
 	}
 }
 
+// A robot that does not answer is returned without it (12-08: 093, 291, 330 and 347 were off): it leaves its cluster
+// and is its vendor's at once, its handover owed; once it answers, that handover is a return of its own.
+func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *testing.T) {
+	ctx := context.Background()
+	machine := discoveredMachine(1, true)
+	r, c, inspections := machineFixture(t, machine)
+	inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
+	stored, operation := &stationv1alpha1.Machine{}, &stationv1alpha1.NodeOperation{}
+	admission := types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}
+	step := func(done bool) {
+		t.Helper()
+		if done {
+			operation.Status.Phase = "Succeeded"
+			if err := c.Status().Update(ctx, operation); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+			t.Fatal(err)
+		}
+		operation = &stationv1alpha1.NodeOperation{}
+		if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(change func(*stationv1alpha1.MachineAdmit)) {
+		t.Helper()
+		change(stored.Spec.Admit)
+		stored.Generation++
+		if err := c.Update(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(false)
+	step(true)
+	if err := setRobotHolder(ctx, r.Reader, r.Client, admission, RobotHeldRLark, false); err != nil {
+		t.Fatal(err)
+	}
+	ask(func(admit *stationv1alpha1.MachineAdmit) { admit.Holder, admit.Offline = RobotHeldVendor, true })
+	step(false)
+	if stages, _ := operationStages(operation); operation.Spec.Action != "Return" || !slices.Equal(stages, []string{"Preflight", "Drain", "DeleteNode", "Hold"}) {
+		t.Fatalf("the return without the robot: %+v %v", operation.Spec, stages)
+	}
+	// Its Hold: the vendor's, the handover owed.
+	if err := setRobotHolder(ctx, r.Reader, r.Client, admission, RobotHeldVendor, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := setHandoverOwed(ctx, r.Reader, r.Client, admission, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	step(true)
+	returned := operation.Name
+	if stored.Status.Phase != stationv1alpha1.MachineJoined || returned == "" {
+		t.Fatalf("returned without the robot: %+v", stored.Status)
+	}
+	step(false)
+	if operation.Name != returned {
+		t.Fatalf("an offline Machine started %s while the robot does not answer", operation.Name)
+	}
+	// It answers: HeldRobotReconciler takes the offline back, and the handover is a return with the robot.
+	ask(func(admit *stationv1alpha1.MachineAdmit) { admit.Offline = false })
+	step(false)
+	if stages, _ := operationStages(operation); operation.Name == returned || operation.Spec.Action != "Return" || stages[1] != "Park" {
+		t.Fatalf("the owed handover: %s %+v %v", operation.Name, operation.Spec, stages)
+	}
+}
+
 // The returns of 12-03: a robot whose Machine was made anew meets an earlier operation under the name of its return,
 // or its last operation is gone; either way it changes hands, with no record touched by hand.
 func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(t *testing.T) {

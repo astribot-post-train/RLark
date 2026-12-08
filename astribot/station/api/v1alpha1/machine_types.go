@@ -80,6 +80,11 @@ type MachineAdmit struct {
 	// software anything: no kubelet, no restart, no power.
 	// +kubebuilder:validation:Enum=vendor;rlark
 	Holder string `json:"holder,omitempty"`
+	// Offline returns a robot that does not answer to its vendor: it leaves
+	// its cluster and is the vendor's now, and its handover on the robot
+	// (Park) is owed until the robot answers at its tunnel again, when it is
+	// done by itself.
+	Offline bool `json:"offline,omitempty"`
 	// HostKeyFingerprint is the scanned key of a machine no class recognises,
 	// as the administrator admitted it: RLark logs in to no other, except the
 	// one it gave the machine itself when it joined (rotateHostKey).

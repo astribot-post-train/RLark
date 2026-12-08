@@ -261,8 +261,9 @@ export const stationsApi = {
     return requestJson<RobotResult[]>("/api/v1/rlinf.io/v1alpha1/robots/power", { method: "PUT", body: { desired, robots } });
   },
   // Who is to hold a robot: its vendor's software or RLark.
-  setRobotHolder(node: string, namespace: string, holder: RobotHolder) {
-    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-holder`, { namespace }), { method: "PUT", body: { holder } });
+  // offline: a return of a robot that does not answer, whose handover on the robot RLark does once it answers again.
+  setRobotHolder(node: string, namespace: string, holder: RobotHolder, offline = false) {
+    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-holder`, { namespace }), { method: "PUT", body: offline ? { holder, offline } : { holder } });
   },
   // Toggle a robot's locate call: a red lamp, with a voice every 10 s unless its calls are muted.
   setRobotCall(node: string, namespace: string, active: boolean) {

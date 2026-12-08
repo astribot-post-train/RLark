@@ -274,7 +274,7 @@ const handoverPoll = 500 * time.Millisecond
 func (o *options) robotHolder(verb, holder string, list operation) *cobra.Command {
 	var namespace string
 	var timeout time.Duration
-	var noWait bool
+	var noWait, offline bool
 	short, what := "Take robots over from their vendor's software", "It ends the vendor's teleoperation that is open (started again at the return): make sure nobody uses the robots. Motors and driver stay as they are."
 	if holder == "vendor" {
 		short, what = "Return robots to their vendor's software", "RLark's node is stopped on them; a Run that holds one refuses it. Motors and driver stay as they are, and the teleoperation that was open starts again."
@@ -340,7 +340,11 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 				if text(before, "problem") != "" {
 					stopped = text(before, "operation")
 				}
-				if _, err := c.call(ctx, http.MethodPut, withQuery(path+"/robot-holder", query), map[string]string{"holder": holder}); err != nil {
+				body := map[string]any{"holder": holder}
+				if offline {
+					body["offline"] = true
+				}
+				if _, err := c.call(ctx, http.MethodPut, withQuery(path+"/robot-holder", query), body); err != nil {
 					return err
 				}
 				say(cmd, target.name, "asked for")
@@ -383,6 +387,9 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 	namespaceFlag(cmd, &namespace)
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long a robot may take")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Ask for it only")
+	if holder == "vendor" {
+		cmd.Flags().BoolVar(&offline, "offline", false, "For robots that do not answer: they leave RLark and are the vendor's now; what a return does on a robot is done once it answers again")
+	}
 	return cmd
 }
 
