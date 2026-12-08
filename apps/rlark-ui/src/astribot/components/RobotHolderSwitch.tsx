@@ -82,6 +82,7 @@ export function RobotHolderSwitch({
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [sent, setSent] = useState("");
   const [asking, setAsking] = useState<RobotHolder>();
   const [askingOffline, setAskingOffline] = useState(false);
   const state = robotHolderState(node, machine, zh);
@@ -91,9 +92,13 @@ export function RobotHolderSwitch({
     setAsking(undefined);
     setAskingOffline(false);
     setPending(true);
-    setError(await change([node], holder, zh, offline));
+    setSent("");
+    const failed = await change([node], holder, zh, offline);
+    setError(failed);
+    setSent(failed ? "" : holder === "rlark" ? (zh ? "已发出接管" : "Takeover sent") : (zh ? "已发出归还" : "Return sent"));
     setPending(false);
   };
+  const receipt = error || sent;
   return (
     <span className="robot-holder" onClick={(event) => event.stopPropagation()}>
       <button
@@ -118,9 +123,10 @@ export function RobotHolderSwitch({
       </button>
       <span
         className={`robot-holder-text is-${state.phase}`}
-        title={error || state.text}
+        role={error ? "alert" : "status"}
+        title={receipt || state.text}
       >
-        {error || state.text}
+        {receipt || state.text}
       </span>
       {state.phase === "stopped" && (
         <button

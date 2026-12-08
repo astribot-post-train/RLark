@@ -21,15 +21,17 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网容器将 `RLARK_WEB_BASE` 留空，在 `/` 加载 `astribot/release/rlark-ui.nginx.conf`。公网容器通过环境设置 `RLARK_WEB_BASE=/rlark`，以加载 `astribot/release/rlark-ui.web-base.nginx.conf`。两个容器共用一次 Vite 构建的产物。公网代理为授权后返回的 HTML 资源引用加上前缀，并设置浏览器路径前缀。懒加载的模块和 CSS 相对于已加载的资源解析其依赖。浏览器路由、API、WebSocket、登录重定向和会话 Cookie 都保留在 `/rlark/` 下。上线后对比两个运行容器的镜像 ID，并保留各入口之前的镜像和启动配置用于回滚。
 
-这个公网服务只挂登录页（`/rlark/login` 及其图片）、访客场站页 `/rlark/admin/stations`、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读，以及相机快照或视频流的读。视频流是 WebSocket。IAM 仍按去掉 `/rlark` 的路径授权，因为策略里写的是那条路径。浏览器和外层代理保留前缀。会话 Cookie 的 `Path` 是 `/rlark/`。
+这个公网服务挂登录页（`/rlark/login` 及其图片）、场站页 `/rlark/admin/stations`、扫描设置页 `/rlark/admin/stations/network`（刷新后仍停在该页）、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读、相机快照或视频流的读，以及下面的管理员调用。视频流是 WebSocket。每条 location 都走 `auth_request`。IAM 仍按去掉 `/rlark` 的路径授权，因为策略里写的是那条路径。浏览器和外层代理保留前缀。会话 Cookie 的 `Path` 是 `/rlark/`。
+
+管理员会话可以读取 `GET /api/v1/station/site-network`，保存 `PUT /api/v1/station/site-network/sites/{site}/discovery`，读取和发起 `GET` 与 `POST /api/v1/station/site-network/sites/{site}/scan`，并发送电源（`PUT /api/v1/rlinf.io/v1alpha1/robots/power`）、回位、停止和点名（`POST /api/v1/rlinf.io/v1alpha1/robots/pose`）、期望姿态（`PUT .../nodes/{node}/robot-pose`）、归属（`PUT .../nodes/{node}/robot-holder`）和定位呼叫（`PUT .../nodes/{node}/robot-call`）。这些 location 只在 IAM 路由为空且带有角色凭据时转发到 `RLARK_GATEWAY_URL`。`station-operator` 会话不会被送到这个上游，因此仍然不能调用它们。页面显示接口回执，失败也显示。
 
 在私有 Compose 网络中的公网容器设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。公网代理默认指向拒绝用的 `127.0.0.1:9`，入站请求头无法选择上游。
 
-公网管理员场站页读取分页场站清单，不请求集群、节点或机器管理列表。公网容器的 RLARK_GATEWAY_URL 指向内网 RLark 网关，供清单与相机读路由使用。按名称排序的场站清单附带机器人卡片与统计所用的标签和相机元数据。IAM 必须批准请求并提供角色凭据。
+公网管理员场站页读取分页场站清单，不请求集群、节点或机器管理列表，也不跟随节点事件流。电源、驱动、姿态、停止、点名和归属读取清单里的标签和 `rlark.io/power` 注解。它们的回执是写接口的响应，而不是事后再读管理 Node。公网容器的 RLARK_GATEWAY_URL 指向内网 RLark 网关，供清单、相机读和这些管理员调用使用。按名称排序的场站清单附带机器人卡片与统计所用的标签和相机元数据。IAM 必须批准请求并提供角色凭据。
 
 相机状态、头部、躯干和双腕的 JPEG 与 WebSocket 流同样按 IAM 选择上游，只允许读取。公网卡片直接使用场站清单中的相机报告，无需内网的场站节点管理列表。
 
-`/rlark/` 下的其他地址都是 404。这包括管理控制台、IAM 用户管理、原生 `/api/v1/auth/login`、升级任务、系统配置、证书、机器人电源、姿态和整机重启、`GET /api/v1/robot-ssh`、Pod 终端，以及 5141 端口上的厂商页面。51821 端口和内网站点注册保持原样。`astribot/release/rlark-public-prefix.nginx.conf.draft` 是给外层代理的未应用 location 清单。不要把该代理指到 Fleet，也不要在那里去掉 `/rlark`。
+`/rlark/` 下的其他地址都是 404。这包括其余管理控制台、IAM 用户管理、原生 `/api/v1/auth/login`、升级任务、系统配置、证书、整机重启、`GET /api/v1/robot-ssh`、Pod 终端，以及 5141 端口上的厂商页面。51821 端口和内网站点注册保持原样。`astribot/release/rlark-public-prefix.nginx.conf.draft` 是给外层代理的未应用 location 清单。不要把该代理指到 Fleet，也不要在那里去掉 `/rlark`。
 
 ## 授权策略
 

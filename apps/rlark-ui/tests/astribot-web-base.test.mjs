@@ -60,9 +60,13 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(prefixNginx, /location \/rlark\/api\/ \{\s+return 404;/);
   assert.doesNotMatch(prefixNginx, /location \/api\/ \{/);
   assert.doesNotMatch(prefixNginx, /listen 5141/);
-  for (const absent of ["upgrade-jobs", "system-config", "machine-restart", "robots/power", "robots/pose", "iam/users", "/terminal", "robot-ssh"]) {
+  for (const absent of ["upgrade-jobs", "system-config", "machine-restart", "iam/users", "/terminal", "robot-ssh"]) {
     assert.equal(prefixNginx.includes(absent), false, absent);
   }
+  assert.match(prefixNginx, /location ~ \^\/rlark\/admin\/stations\/network\/\?\$/);
+  assert.match(prefixNginx, /\$public_admin_gateway/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/v1\/rlinf\.io\/v1alpha1\/robots\/power/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/v1\/rlinf\.io\/v1alpha1\/robots\/pose/);
 });
 
 test("the outer prefix draft lists public locations and is not applied", () => {

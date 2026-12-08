@@ -9,10 +9,13 @@ const RECONNECT_MS = 1000;
 // those gone. Changes that come together are told together.
 export function useNodeEvents(
   onChange: (changed: CRDNode[], gone: string[]) => void,
+  enabled = true,
 ) {
   const change = useRef(onChange);
   change.current = onChange;
   useEffect(() => {
+    // The public station list does not proxy the management Node stream.
+    if (!enabled) return;
     const abort = new AbortController();
     const pending = new Map<string, CRDNode | null>();
     let timer = 0;
@@ -50,5 +53,5 @@ export function useNodeEvents(
       abort.abort();
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [enabled]);
 }

@@ -262,7 +262,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const next = { ...current, ...indexNodes(nodes) };
     for (const key of gone) delete next[key];
     return next;
-  }));
+  }), !publicInventory);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 15000);
     return () => window.clearInterval(timer);
@@ -435,7 +435,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const entries = visibleRobots.map(robotOf);
   // Every robot RLark holds, whatever the page is filtered to: those whose Node there is and that were not removed.
   const retired = new Set(items.filter((item) => stationPhase(item) === "Retired").map(keyOf));
-  const heldRobots = [...new Map([...Object.values(nodesByKey).map(controlledRobot), ...fleet.filter((item) => nodesByKey[keyOf(item)]).map(robotOf)]
+  const heldRobots = [...new Map([...Object.values(nodesByKey).map(controlledRobot), ...fleet.filter((item) => publicInventory || nodesByKey[keyOf(item)]).map(robotOf)]
     .map((robot) => [robot.key, robot])).values()].filter((robot) => isRobotNode(robot.labels) && !retired.has(robot.key));
   const chosenEntries = chosenItems.map(robotOf);
   // Declarative desired call mute (rlark.io/robot-call-mute): applies to every held robot without selection.
@@ -444,7 +444,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const [muteOverride, setMuteOverride] = useState<boolean>();
   const [poseDesiredPending, setPoseDesiredPending] = useState(false);
   const [poseDesiredOverride, setPoseDesiredOverride] = useState<boolean>();
-  const serverMuted = heldRobots.length > 0 && heldRobots.every((robot) => nodesByKey[robot.key]?.metadata?.labels?.["rlark.io/robot-call-mute"] === "true");
+  const serverMuted = heldRobots.length > 0 && heldRobots.every((robot) => (nodesByKey[robot.key]?.metadata?.labels ?? robot.labels)?.["rlark.io/robot-call-mute"] === "true");
   useEffect(() => {
     if (muteOverride !== undefined && serverMuted === muteOverride) setMuteOverride(undefined);
   }, [muteOverride, serverMuted]);
@@ -467,13 +467,13 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   // idle, so turning it on asks first, as a one-shot home of several robots does.
   // Lit only while every chosen robot is wanted home and none left it (taken over): otherwise a press asks home of all.
   const serverPoseHome = chosenEntries.length > 0 && chosenEntries.every((robot) => {
-    const labels = nodesByKey[robot.key]?.metadata?.labels;
+    const labels = nodesByKey[robot.key]?.metadata?.labels ?? robot.labels;
     return robotPoseDesired(labels) === "home" && labels?.["rlark.io/pose-state"] !== "released";
   });
   // The chosen robots wanted home that are not there, each with why.
   const notHome = chosenEntries.flatMap((robot) => {
     const metadata = nodesByKey[robot.key]?.metadata;
-    const view = desiredPoseView(metadata?.labels, metadata?.annotations?.["rlark.io/power"], zh);
+    const view = desiredPoseView(metadata?.labels ?? robot.labels, metadata?.annotations?.["rlark.io/power"] ?? robot.powerNote, zh);
     return view && !view.home ? [`${robot.node}：${view.text}`] : [];
   });
   useEffect(() => {
@@ -585,7 +585,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     setNodesByKey(nodes);
     return nodes;
   };
-  const power = useRobotPower(zh, load, { observe: observeRobotPower }, { onCoalescedRefresh: refreshRobotPowerNodes });
+  // The public list has no management Node to watch. The write's own status is the receipt.
+  const power = useRobotPower(zh, load, publicInventory ? undefined : { observe: observeRobotPower }, publicInventory ? {} : { onCoalescedRefresh: refreshRobotPowerNodes });
   const restart = useNodeRestart(zh, () => load());
   // A notice is why a click did not submit. A task records the operation name for this cluster and node.
   // Stage text is published to the card's own subscription; this state changes only when the task, the phase
@@ -966,7 +967,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       cameraReport={fleetByKey.get(key)?.annotations?.["rlark.io/cameras"]}
       admission={admissionOf(item)}
       labels={labels}
-      powerNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/power"]}
+      powerNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ?? fleetByKey.get(key)?.annotations?.["rlark.io/power"]}
       siteDataState={publicInventory && fleetByKey.get(key)?.annotations?.["rlark.io/cameras"] ? "ready" : siteDataState}
       now={now}
       zh={zh}
@@ -1013,7 +1014,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       admission={admissionOf(item)}
       hasNode={`${item.metadata.namespace}/${item.metadata.name}` in nodesByKey}
       labels={labelsOf(item)}
-      powerNote={nodesByKey[`${item.metadata.namespace}/${item.metadata.name}`]?.metadata.annotations?.["rlark.io/power"]}
+      powerNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ?? fleetByKey.get(key)?.annotations?.["rlark.io/power"]}
       repairNote={nodesByKey[`${item.metadata.namespace}/${item.metadata.name}`]?.metadata.annotations?.["rlark.io/repair"]}
       siteDataState={siteDataState}
       refreshError={actionError?.key === key ? actionError.message : ""}
