@@ -1,4 +1,5 @@
 import type { AuditEvent, IAMRole, IAMSession, IAMUser } from "./mockData";
+import { withWebBase } from "../../webBase";
 
 export interface IAMUserDto {
   id: string;
@@ -100,7 +101,7 @@ async function request<T>(
     body = JSON.stringify(body);
   }
 
-  const response = await fetch(path, {
+  const response = await fetch(withWebBase(path), {
     ...init,
     method,
     headers,

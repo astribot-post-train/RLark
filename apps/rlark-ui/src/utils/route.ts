@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Page } from "../types";
+import { stripWebBase } from "../webBase.js";
 
 export type AdminRoute = { page: string; sub: string };
 
@@ -24,13 +25,15 @@ const adminPages = new Set([
 ]);
 
 export function isAdminPath(pathname: string) {
-  return pathname === "/admin" || pathname.startsWith("/admin/");
+  const path = stripWebBase(pathname);
+  return path === "/admin" || path.startsWith("/admin/");
 }
 
 export function parseAdminRoute(
   pathname = window.location.pathname,
 ): AdminRoute {
-  const parts = pathname
+  const path = stripWebBase(pathname);
+  const parts = path
     .replace(/^\/admin\/?/, "")
     .replace(/\/+$/, "")
     .split("/")
@@ -99,7 +102,7 @@ export function useIsAdminPath() {
 }
 
 export function parseRoute() {
-  const parts = window.location.pathname
+  const parts = stripWebBase(window.location.pathname)
     .replace(/^\/+/, "")
     .replace(/\/+$/, "")
     .split("/")

@@ -17,6 +17,14 @@ Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) as
 - `/api/iam/*` goes to IAM directly. The release Nginx returns HTTP 403 JSON for `POST /api/v1/auth/login`, and the Gateway independently rejects it when `--disable-native-login` is set.
 - The account menu displays the username returned by IAM on both the workspace and the admin pages. After confirming the current IAM session, the portal sends administrators who open `/` or `/overview` to `/admin`, where the sidebar includes Identity & Access and Site Nodes. Direct links to other pages keep their existing routing.
 
+## Public prefix
+
+`RLARK_WEB_BASE` is the console's browser prefix. The default is empty, which is the same as `/`: the internal console stays at the host root and `astribot/release/rlark-ui.nginx.conf` is unchanged. Set `RLARK_WEB_BASE=/rlark` only on a separate public build. The image entrypoint then loads `astribot/release/rlark-ui.web-base.nginx.conf`. The same value is passed to Vite as `VITE_BASE`, so assets, the router, API calls, WebSocket URLs, the login `Location` and `next`, and the session cookie `Path` all stay under `/rlark/`.
+
+That public server mounts sign-in (`/rlark/login` and its images), the guest station page `/rlark/admin/stations`, scripts under `/rlark/assets/`, and only these calls: `POST /rlark/api/iam/login`, `POST /rlark/api/iam/logout`, `GET /rlark/api/iam/session`, `GET /rlark/api/v1/station/stations`, station `body-state` and `operations` reads, and camera snapshot or stream reads. The stream is a WebSocket. IAM still authorizes the path without `/rlark`, because that is the path in the policy. The browser and the outer proxy keep the prefix. The session cookie's `Path` is `/rlark/`.
+
+Anything else under `/rlark/` is 404. That includes the management console, IAM user administration, native `/api/v1/auth/login`, upgrade jobs, system configuration, certificates, robot power, pose, and machine restart, `GET /api/v1/robot-ssh`, pod terminals, and the vendor page on port 5141. Port 51821 and the internal station registration stay as they are. `astribot/release/rlark-public-prefix.nginx.conf.draft` is an unapplied location list for an outer proxy. Do not point that proxy at Fleet and do not strip `/rlark` there.
+
 ## Authorization policy
 
 The Astribot IAM release binary uses Casbin to evaluate the embedded `apps/rlark/astribot/authorization/policy.csv` for the administrator, operator and viewer roles. This policy covers console pages and IAM-admitted business requests. The Gateway keeps its own authorization and resource validation. Existing accounts, sessions and role assignments remain in PostgreSQL.

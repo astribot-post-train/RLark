@@ -18,6 +18,7 @@ import { CameraWallView, FleetPagination, WALL_PAGE_SIZE } from "../pages/Camera
 import { StationCard } from "../pages/StationCard";
 import { StationDetailDialog } from "../pages/StationDetailDialog";
 import { CardGrid, StationGroup, StationsSharedView, type SummaryFilter } from "../pages/StationsSharedView";
+import { withWebBase } from "../../webBase";
 
 // The robot operator's (guest) page: the administrator's site-node frame and cards, limited to power, driver, a
 // held home and a whole-machine restart. Every request goes through an allowlist of what the role may call.
@@ -54,7 +55,7 @@ function isGuestAllowedRequest(method: string, path: string): boolean {
 async function guestFetch(path: string, options: RequestInit = {}) {
   const method = options.method ?? "GET";
   if (!isGuestAllowedRequest(method, path)) throw new Error(`请求不在操作员白名单内（${method} ${path}）`);
-  return fetch(path, { ...options, cache: "no-store", credentials: "same-origin" });
+  return fetch(withWebBase(path), { ...options, cache: "no-store", credentials: "same-origin" });
 }
 
 async function guestMediaRequest(path: string, init?: RequestInit) {
@@ -404,7 +405,7 @@ function commandID(): string {
 async function readJSON<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await guestFetch(path, options);
   if (response.status === 401) {
-    window.location.replace("/login");
+    window.location.replace(withWebBase("/login"));
     throw new Error("会话已失效");
   }
   if (!response.ok) throw new Error(`请求失败（${response.status}）`);
@@ -603,7 +604,7 @@ function StationOperator() {
     try {
       const response = await guestFetch("/api/iam/logout", { method: "POST", headers: { Authorization: `Bearer ${session.token}` } });
       if (!response.ok && response.status !== 401) throw new Error("退出登录失败");
-      window.location.replace("/login");
+      window.location.replace(withWebBase("/login"));
     } catch {
       setMessage("退出登录失败，请重试");
     }

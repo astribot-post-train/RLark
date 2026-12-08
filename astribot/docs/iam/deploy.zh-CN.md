@@ -17,6 +17,14 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 - `/api/iam/*` 直接转给 IAM。发布版 Nginx 对 `POST /api/v1/auth/login` 返回 HTTP 403 JSON，Gateway 也会在启用 `--disable-native-login` 时独立拒绝该请求。
 - 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。门户确认当前 IAM 会话后，将打开 `/` 或 `/overview` 的管理员送到 `/admin`，左侧显示「身份与访问」和「场站节点」等管理入口。其他页面的直达链接沿用原有路由。
 
+## 公网前缀
+
+`RLARK_WEB_BASE` 是控制台在浏览器里的前缀。默认空，与 `/` 相同：内网控制台仍在主机根路径，`astribot/release/rlark-ui.nginx.conf` 不改。只有单独的公网构建才设置 `RLARK_WEB_BASE=/rlark`。镜像入口此时改用 `astribot/release/rlark-ui.web-base.nginx.conf`。同一值以 `VITE_BASE` 传给 Vite，因此静态资源、路由、API、WebSocket、登录 `Location` 与 `next`、会话 Cookie 的 `Path` 都留在 `/rlark/` 下。
+
+这个公网服务只挂登录页（`/rlark/login` 及其图片）、访客场站页 `/rlark/admin/stations`、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读，以及相机快照或视频流的读。视频流是 WebSocket。IAM 仍按去掉 `/rlark` 的路径授权，因为策略里写的是那条路径。浏览器和外层代理保留前缀。会话 Cookie 的 `Path` 是 `/rlark/`。
+
+`/rlark/` 下的其他地址都是 404。这包括管理控制台、IAM 用户管理、原生 `/api/v1/auth/login`、升级任务、系统配置、证书、机器人电源、姿态和整机重启、`GET /api/v1/robot-ssh`、Pod 终端，以及 5141 端口上的厂商页面。51821 端口和内网站点注册保持原样。`astribot/release/rlark-public-prefix.nginx.conf.draft` 是给外层代理的未应用 location 清单。不要把该代理指到 Fleet，也不要在那里去掉 `/rlark`。
+
 ## 授权策略
 
 Astribot 发布版 IAM 使用 Casbin 执行内嵌的 `apps/rlark/astribot/authorization/policy.csv`，为管理员、操作员和只读用户校验控制台页面和经过 IAM 的业务请求。Gateway 继续执行自己的授权和资源校验。已有账号、会话和角色分配继续存放在 PostgreSQL。

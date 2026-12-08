@@ -1,3 +1,5 @@
+import { withWebBase } from "../../webBase.js";
+
 export interface CameraFrame {
   jpeg: Uint8Array<ArrayBuffer>;
   capturedAtMs?: number;
@@ -14,7 +16,7 @@ export async function* cameraFrames(
   signal: AbortSignal,
 ): AsyncGenerator<CameraFrame> {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${protocol}//${location.host}${path}`);
+  const socket = new WebSocket(`${protocol}//${location.host}${withWebBase(path)}`);
   socket.binaryType = "arraybuffer";
   const messages: ArrayBuffer[] = [];
   let ended = false;
