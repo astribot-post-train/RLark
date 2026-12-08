@@ -1,0 +1,312 @@
+"""Run both public proxies on loopback with a local nginx binary or its release image."""
+
+from contextlib import ExitStack
+from http.client import HTTPConnection, HTTPSConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import queue
+import socket
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from uuid import uuid4
+
+RELEASE = Path(__file__).resolve().parents[1]
+PAGE = "/rlark/admin/stations/network"
+API = "/rlark/api/v1"
+STATION = f"{API}/station"
+GROUP = f"{API}/rlinf.io/v1alpha1"
+NODE = f"{GROUP}/nodes/station-1"
+SCAN = f"{STATION}/site-network/sites/site-a/scan"
+RESTART = f"{NODE}/machine-restart?namespace=agent"
+GET_ROUTES = [
+    f"{API}/clusters",
+    f"{API}/site-nodes?cluster_id=site-a",
+    f"{STATION}/machines",
+    f"{STATION}/site-network",
+    f"{STATION}/site-network/spec",
+    SCAN,
+    f"{NODE}?namespace=agent",
+]
+WRITE_ROUTES = [
+    ("PUT", f"{STATION}/site-network/sites/site-a/discovery"),
+    ("POST", SCAN),
+    ("PUT", f"{GROUP}/robots/power"),
+    ("POST", f"{GROUP}/robots/pose"),
+    ("PUT", f"{NODE}/robot-pose?namespace=agent"),
+    ("PUT", f"{NODE}/robot-call?namespace=agent"),
+    ("PUT", f"{NODE}/robot-call-mute?namespace=agent"),
+    ("PUT", f"{NODE}/robot-holder?namespace=agent"),
+    ("POST", RESTART),
+]
+
+
+def port():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def stub(role, calls, stack):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def handle_call(self):
+            headers = self.headers
+            body = self.rfile.read(int(headers.get("Content-Length", 0)))
+            calls.put((role, self.command, self.path, headers, body))
+            status = 200
+            response = {}
+            if role == "iam":
+                token = headers.get("Authorization", "").removeprefix("Bearer ")
+                token = token or headers.get("Cookie", "").removeprefix("astribot_session=")
+                if token == "unavailable":
+                    status = 503
+                elif token == "missing-token":
+                    pass
+                elif token not in {"admin", "guest", "operator", "viewer"}:
+                    status = 401
+                elif self.path.startswith("/internal/admin/") and token != "admin":
+                    status = 403
+                else:
+                    response = {"X-IAM-Upstream": f"gateway-{token}", "X-IAM-User": token}
+                    if token == "guest":
+                        response["X-IAM-Route"] = "station-operator"
+            if role == "gateway" and headers.get("Authorization") != "Bearer gateway-admin":
+                status = 403
+            if role == "gateway" and "deny=1" in self.path:
+                status = 403
+            self.send_response(status)
+            for name, value in response.items():
+                self.send_header(name, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(json.dumps({"upstream": role}).encode())
+
+        do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = handle_call
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    stack.callback(server.server_close)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stack.callback(server.shutdown)
+    return f"http://127.0.0.1:{server.server_port}"
+
+
+class PublicProxyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        stack = ExitStack()
+        cls.addClassCleanup(stack.close)
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        # nginx workers need to traverse the temporary directory to serve HTML.
+        directory.chmod(0o755)
+        cls.calls = queue.Queue()
+        values = {
+            "ASTRIBOT_IAM_URL": stub("iam", cls.calls, stack),
+            "RLARK_GATEWAY_URL": stub("gateway", cls.calls, stack),
+            "STATION_OPERATOR_URL": stub("guest", cls.calls, stack),
+            "NGINX_LOCAL_RESOLVERS": "127.0.0.1",
+        }
+        cls.inner_port, cls.outer_port = port(), port()
+        binary = os.environ.get("NGINX_BINARY")
+        prefix = str(directory) if binary else "/harness"
+        command = [binary] if binary else [
+            "docker", "run", "--rm", "--pull", "never", "--network", "host",
+            "--volume", f"{directory}:{prefix}",
+            "--entrypoint", "nginx",
+            "nginx:1.29.1",
+        ]
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-days", "1", "-subj", "/CN=localhost",
+            "-keyout", str(directory / "key.pem"), "-out", str(directory / "cert.pem"),
+        ], check=True, capture_output=True)
+        (directory / "index.html").write_text('<meta name="rlark-web-base" content="/">')
+        entry = directory / "src/astribot/station-operator"
+        entry.mkdir(parents=True)
+        (entry / "index.html").write_text("guest entry")
+        inner = (RELEASE / "rlark-ui.web-base.nginx.conf").read_text()
+        for name, value in values.items():
+            inner = inner.replace("${" + name + "}", value)
+        inner = inner.replace("listen 80;", f"listen 127.0.0.1:{cls.inner_port};")
+        inner = inner.replace("/usr/share/nginx/html", prefix)
+        outer = (RELEASE / "rlark-public-prefix.nginx.conf.draft").read_text()
+        outer = outer.replace("rlark-ui-public:80", f"127.0.0.1:{cls.inner_port}")
+        outer = outer.replace("listen 443 ssl;", f"""listen 127.0.0.1:{cls.outer_port} ssl;
+        ssl_certificate {prefix}/cert.pem;
+        ssl_certificate_key {prefix}/key.pem;""")
+        # The production configurations run in separate nginx instances.
+        for name, config in [("inner", inner), ("outer", outer)]:
+            (directory / f"{name}.conf").write_text(
+                f"error_log stderr; pid {prefix}/{name}.pid;\n"
+                f"events {{}}\nhttp {{ access_log off; default_type text/html;\n{config}\n}}"
+            )
+            args = ["-c", f"{prefix}/{name}.conf", "-g", "daemon off;"]
+            subprocess.run(command + args + ["-t"], check=True)
+            # Use an explicit name so cleanup stops the Docker server process.
+            if binary:
+                proc = subprocess.Popen(command + args)
+                stack.callback(proc.wait, 10)
+                stack.callback(proc.terminate)
+            else:
+                container = f"rlark-proxy-{uuid4().hex}"
+                proc = subprocess.Popen(command[:3] + ["--name", container] + command[3:] + args)
+                stack.callback(proc.wait, 10)
+                stack.callback(subprocess.run, ["docker", "stop", "-t", "1", container],
+                               stdout=subprocess.DEVNULL, check=True)
+            cls.wait_for_listener(cls.inner_port if name == "inner" else cls.outer_port, proc)
+
+    @staticmethod
+    def wait_for_listener(address_port, proc):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and proc.poll() is None:
+            try:
+                with socket.create_connection(("127.0.0.1", address_port), timeout=0.2):
+                    return
+            except OSError:
+                time.sleep(0.05)
+        raise RuntimeError(f"nginx failed to listen on loopback port {address_port}")
+
+    def request(self, method, path, *, inner=False, **headers):
+        host = f"localhost:{self.outer_port}"
+        if inner:
+            conn = HTTPConnection("127.0.0.1", self.inner_port, timeout=3)
+        else:
+            conn = HTTPSConnection("127.0.0.1", self.outer_port, timeout=3,
+                                   context=ssl._create_unverified_context())
+        self.addCleanup(conn.close)
+        request_headers = {"Host": host, **headers}
+        body = b'{"test":true}' if method in {"POST", "PUT", "PATCH"} else None
+        if body:
+            request_headers["Content-Type"] = "application/json"
+        conn.request(method, path, body, request_headers)
+        response = conn.getresponse()
+        result = response.status, response.read()
+        conn.close()
+        calls = []
+        while not self.calls.empty():
+            calls.append(self.calls.get_nowait())
+        return *result, calls
+
+    def credentials(self, role="admin"):
+        return {
+            "Authorization": f"Bearer {role}",
+            "Origin": f"https://localhost:{self.outer_port}",
+            "Sec-Fetch-Site": "same-origin",
+        }
+
+    def test_administrator_page(self):
+        status, body, calls = self.request("GET", PAGE, Cookie="astribot_session=admin")
+        self.assertEqual((status, body), (200, b'<meta name="rlark-web-base" content="/rlark">'))
+        self.assertEqual([(r, m, p) for r, m, p, _, _ in calls], [
+            ("iam", "GET", "/internal/admin/admit"),
+        ])
+        self.assertEqual(calls[0][3]["X-Original-URI"], "/admin/stations/network")
+        self.assertEqual(self.request("GET", PAGE)[0], 302)
+        self.assertEqual(self.request("POST", PAGE, **self.credentials())[0], 403)
+
+    def test_exact_routes_and_gateway_auth(self):
+        for method, path in [("GET", p) for p in GET_ROUTES] + WRITE_ROUTES:
+            with self.subTest(method=method, path=path):
+                credentials = self.credentials() if method != "GET" else {"Cookie": "astribot_session=admin"}
+                status, _, calls = self.request(method, path, **credentials, **{
+                    "X-IAM-User": "spoof", "X-RLark-Submitter": "spoof",
+                    "X-Original-URI": "/ignored", "X-Original-Method": "PATCH",
+                })
+                self.assertEqual(status, 200)
+                iam, gateway = calls
+                canonical = path.removeprefix("/rlark")
+                self.assertEqual(iam[:3], ("iam", "GET", "/internal/admin/authorize"))
+                self.assertEqual(iam[3]["X-Original-Method"], method)
+                self.assertEqual(iam[3]["X-Original-URI"], canonical)
+                self.assertEqual(iam[4], b"")
+                self.assertEqual(gateway[:3], ("gateway", method, canonical))
+                self.assertEqual(gateway[3]["Authorization"], "Bearer gateway-admin")
+                self.assertEqual(gateway[3]["X-IAM-User"], "admin")
+                self.assertNotIn("X-RLark-Submitter", gateway[3])
+                self.assertNotIn("Cookie", gateway[3])
+                self.assertEqual(gateway[4], b"" if method == "GET" else b'{"test":true}')
+        self.assertEqual(self.request("GET", f"{API}/clusters?deny=1", **self.credentials())[0], 403)
+
+    def test_role_denial_and_iam_failure(self):
+        for role in ("guest", "operator", "viewer"):
+            for method, path in [("GET", PAGE), ("GET", GET_ROUTES[0]), ("POST", RESTART)]:
+                with self.subTest(role=role, path=path):
+                    status, _, calls = self.request(method, path, **self.credentials(role))
+                    self.assertEqual(status, 403)
+                    self.assertEqual([call[0] for call in calls], ["iam"])
+        for role, expected in [("anonymous", 401), ("unavailable", 500), ("missing-token", 500)]:
+            status, _, calls = self.request("GET", GET_ROUTES[0], **self.credentials(role))
+            self.assertEqual(status, expected)
+            self.assertEqual([call[0] for call in calls], ["iam"])
+        self.assertEqual(self.request("GET", GET_ROUTES[0], **self.credentials())[0], 200)
+
+    def test_writes_require_bearer_and_same_origin(self):
+        cases = [
+            (401, {"Cookie": "astribot_session=admin", "Authorization": ""}),
+            (401, {"Authorization": "Basic admin"}),
+            (403, {"Origin": ""}),
+            (403, {"Origin": "null"}),
+            (403, {"Origin": "https://foreign.example"}),
+            (403, {"Origin": "http://localhost"}),
+            (403, {"Origin": "https://localhost"}),
+            (403, {"Sec-Fetch-Site": "same-site"}),
+        ]
+        for expected, overrides in cases:
+            with self.subTest(overrides=overrides):
+                status, _, calls = self.request("POST", RESTART, **(self.credentials() | overrides))
+                self.assertEqual(status, expected)
+                self.assertEqual(calls, [])
+
+    def test_denies_other_methods_paths_and_noncanonical_uris_at_both_layers(self):
+        denied = [
+            ("PATCH", NODE), ("GET", RESTART), ("DELETE", RESTART),
+            ("POST", GET_ROUTES[0]), ("POST", f"{STATION}/machines/admit"),
+            ("GET", f"{API}/auth/login"), ("GET", f"{API}/jobs"),
+            ("GET", f"{GROUP}/nodes"), ("PUT", f"{STATION}/site-network/spec"),
+            ("GET", "/rlark/admin/network"), ("GET", f"{PAGE}/"),
+            ("GET", "/_iam_admin_page"), ("GET", "/_iam_admin_api"),
+            ("GET", "/rlark/internal/admin/authorize"),
+            ("GET", PAGE.replace("/network", "/%6eetwork")),
+            ("POST", RESTART.replace("/station-1/", "//station-1/")),
+            ("POST", RESTART.replace("/station-1/", "/station-1%2f")),
+            ("POST", RESTART.replace("/station-1/", "/./station-1/")),
+            ("POST", RESTART.replace("/station-1/", "/x/../station-1/")),
+            ("POST", RESTART.replace("/station-1/", "/station-1%252f")),
+        ]
+        for inner in (False, True):
+            for method, path in denied:
+                with self.subTest(inner=inner, method=method, path=path):
+                    status, _, calls = self.request(method, path, inner=inner, **self.credentials())
+                    self.assertEqual(status, 404)
+                    self.assertEqual(calls, [])
+
+    def test_guest_reads_keep_legacy_iam_and_service(self):
+        credentials = self.credentials("guest")
+        path = "/rlark/admin/stations"
+        status, body, calls = self.request("GET", path, **credentials)
+        self.assertEqual((status, body), (200, b"guest entry"))
+        self.assertEqual(calls[0][2], "/internal/admit")
+        for path in [
+            f"{STATION}/stations?limit=20",
+            f"{STATION}/stations/station-1/body-state",
+            f"{STATION}/stations/station-1/operations/receipt-1",
+            f"{NODE}/cameras/head.jpg",
+        ]:
+            with self.subTest(path=path):
+                status, _, calls = self.request("GET", path, **credentials)
+                self.assertEqual(status, 200)
+                iam, guest = calls
+                self.assertEqual(iam[2], "/internal/authorize")
+                self.assertEqual(guest[:3], ("guest", "GET", path.removeprefix("/rlark")))
+                self.assertEqual(guest[3]["Authorization"], "Bearer gateway-guest")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

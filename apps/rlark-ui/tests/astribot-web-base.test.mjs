@@ -57,10 +57,10 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(prefixNginx, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(prefixNginx, /location = \/rlark\/admin\/stations/);
   assert.match(prefixNginx, /proxy_set_header X-Original-URI \$rlark_upstream;/);
-  assert.match(prefixNginx, /location \/rlark\/api\/ \{\s+return 404;/);
+  assert.match(prefixNginx, /location \/rlark\/api\/ \{\s+if \(\$public_admin_access = ""\) \{ return 404; \}/);
   assert.doesNotMatch(prefixNginx, /location \/api\/ \{/);
   assert.doesNotMatch(prefixNginx, /listen 5141/);
-  for (const absent of ["upgrade-jobs", "system-config", "machine-restart", "robots/power", "robots/pose", "iam/users", "/terminal", "robot-ssh"]) {
+  for (const absent of ["upgrade-jobs", "system-config", "iam/users", "/terminal", "robot-ssh"]) {
     assert.equal(prefixNginx.includes(absent), false, absent);
   }
 });
@@ -72,9 +72,17 @@ test("the outer prefix draft lists public locations and is not applied", () => {
   assert.doesNotMatch(draft, /10\.254\.240\.1:33334/);
   assert.match(draft, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(draft, /location = \/rlark\/admin\/stations/);
-  for (const absent of ["upgrade-jobs", "iam/users", "machine-restart", "robots/power", "robots/pose", "listen 5141", "robot-ssh"]) {
+  for (const absent of ["upgrade-jobs", "iam/users", "listen 5141", "robot-ssh"]) {
     assert.equal(draft.includes(absent), false, absent);
   }
+});
+
+test("both proxies use the same default-deny administrator API allowlist", () => {
+  const adminMap = /map "\$request_method:\$uri" \$public_admin_access \{\n([\s\S]*?)\n\}/;
+  const inner = prefixNginx.match(adminMap)?.[1];
+  assert.ok(inner);
+  assert.match(inner, /^    default "";$/m);
+  assert.equal(draft.match(adminMap)?.[1], inner);
 });
 
 test("the same image defaults to the root proxy and /rlark selects the public proxy", () => {

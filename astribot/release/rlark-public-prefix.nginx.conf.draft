@@ -3,15 +3,38 @@
 # This draft is only the public server's locations. The upstream must be an
 # rlark-ui process started with RLARK_WEB_BASE=/rlark. Do not point it at
 # Fleet, and do not strip /rlark. A blanket location /rlark/ would also
-# forward the management API, so each public path is listed on its own.
+# forward the management API, so public access uses an explicit method and path allowlist.
 # Paths that are not listed here stay off the public server, including the
 # management console, IAM user administration, native /api/v1/auth/login,
-# upgrade jobs, system configuration, certificates, robot power, pose,
-# machine restart, robot SSH keys, pod terminals, and port 5141.
+# upgrade jobs, system configuration, certificates, robot SSH keys, pod
+# terminals, and port 5141.
+# The HTTPS Host header is preserved for the public UI origin check.
 
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
+}
+
+# Keep this method and path allowlist in sync with rlark-ui.web-base.nginx.conf.
+# The default denies every other API route and method.
+map "$request_method:$uri" $public_admin_access {
+    default "";
+    ~^GET:/rlark/api/v1/(clusters|site-nodes|station/machines)$ read;
+    ~^GET:/rlark/api/v1/station/site-network(/spec)?$ read;
+    ~^GET:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/scan$ read;
+    ~^GET:/rlark/api/v1/rlinf\.io/v1alpha1/nodes/[a-z0-9][a-z0-9.-]*$ read;
+    ~^PUT:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/discovery$ write;
+    ~^POST:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/scan$ write;
+    ~^PUT:/rlark/api/v1/rlinf\.io/v1alpha1/robots/power$ write;
+    ~^POST:/rlark/api/v1/rlinf\.io/v1alpha1/robots/pose$ write;
+    ~^PUT:/rlark/api/v1/rlinf\.io/v1alpha1/nodes/[a-z0-9][a-z0-9.-]*/(robot-pose|robot-call|robot-call-mute|robot-holder)$ write;
+    ~^POST:/rlark/api/v1/rlinf\.io/v1alpha1/nodes/[a-z0-9][a-z0-9.-]*/machine-restart$ write;
+}
+
+# Compare the browser path with nginx's normalized location path, leaving
+# the query string intact for IAM and the Gateway.
+map $request_uri $public_raw_path {
+    ~^([^?]*) $1;
 }
 
 upstream rlark_public_ui {
@@ -59,6 +82,14 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
+    location = /rlark/admin/stations/network {
+        if ($public_raw_path != $uri) { return 404; }
+        limit_except GET { deny all; }
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
     location = /rlark/api/iam/login {
         proxy_pass http://rlark_public_ui;
         proxy_set_header Host $http_host;
@@ -97,5 +128,17 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 86400s;
+    }
+
+    location /rlark/api/ {
+        if ($public_admin_access = "") { return 404; }
+        if ($public_raw_path != $uri) { return 404; }
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location / {
+        return 404;
     }
 }
