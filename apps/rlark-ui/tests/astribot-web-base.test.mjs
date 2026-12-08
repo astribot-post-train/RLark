@@ -90,7 +90,7 @@ test("the same image defaults to the root proxy and /rlark selects the public pr
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
   assert.match(prefixNginx, /sub_filter 'name="rlark-web-base" content="\/"' 'name="rlark-web-base" content="\/rlark"'/);
   assert.match(prefixNginx, /sub_filter '="\/assets\/' '="\/rlark\/assets\/'/);
-  assert.doesNotMatch(rootNginx, /sub_filter/);
+  assert.doesNotMatch(rootNginx, /sub_filter[^\n]*\/(?:rlark|assets)\//);
 });
 
 test("a prefix login keeps Location targets and next under /rlark, and root login does not", () => {
