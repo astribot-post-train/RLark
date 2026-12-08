@@ -62,6 +62,9 @@ LIMIT_PPM = 500.0
 LOCKED_SECONDS = 0.001  # within 1 ms of the site, counting half the round trip as unknown
 ROUND_TRIP_SECONDS = 0.01  # a longer exchange queued on a busy link: its offset is off by up to half of it
 EXCHANGE_SECONDS = 2.0  # a link queued for most of a second still answers
+# The vendor's phc2sys moves the system clock after a jump of the hardware clock only over seconds: until then a
+# measurement still reads the old offset, and jumping by it again would double the error each time.
+SETTLE_SECONDS = 60
 SERVO = "/state/clock-servo.json"  # the oscillator's learned rate, kept across restarts and power cuts
 ENDED_SECONDS = 10  # a copy ends within this of its SIGTERM
 REPAIRED = "/host/clock-repair.json"  # this boot's repair (the host's /run: gone with the boot)
@@ -325,7 +328,7 @@ def main():
         servo = Servo(total=json.load(open(SERVO))["sum"])
     except OSError:  # never trimmed on this machine
         servo = Servo()
-    label, published = None, 0.0
+    label, published, stepped = None, 0.0, -float("inf")
     print("Clock of %s against %s" % (node, source or "no site time source"), flush=True)
     if os.environ["S1U_NODE_WANTED"] == "removed":
         untrim()
@@ -368,8 +371,10 @@ def main():
                     proven = max(0.0, abs(offset) - round_trip / 2)
                     now, ppm = "imprecise", servo.frequency(proven if offset > 0 else -proven)
                 elif abs(offset) - round_trip / 2 > LOCKED_SECONDS and idle(driver):
-                    adjust(device, step=-offset)
-                    now, ppm, wait = "slewing", servo.held(), 1
+                    if time.monotonic() - stepped >= SETTLE_SECONDS:
+                        adjust(device, step=-offset)
+                        stepped = time.monotonic()
+                    now, ppm = "slewing", servo.held()
                     print("Stepped %s by %+.4f s (the robot is idle, its driver stopped)" % (device, -offset), flush=True)
                 else:
                     ppm = servo.frequency(offset)

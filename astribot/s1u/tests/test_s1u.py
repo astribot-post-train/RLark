@@ -822,6 +822,32 @@ def test_a_clock_back_after_a_power_cut_is_jumped_within_a_millisecond_and_keeps
     assert label == "slewing" and [step for _, _, step in time_chain.adjusted] == [None]
 
 
+def test_a_jump_is_not_repeated_before_the_system_clock_has_followed_it(time_chain, monkeypatch):
+    # The system clock follows the hardware clock's jump only seconds later (phc2sys): measured before that, the
+    # offset still reads as it was, and a second jump by it would double it, again and again.
+    time_chain.vendor(100, 1000)
+    now, passes, steps = [0.0], [], []
+    monkeypatch.setattr(clock.time, "monotonic", lambda: now[0])
+
+    def offset(source):
+        followed = not steps or now[0] - steps_at[-1] >= 30  # the system clock catches up 30 s after a jump
+        return (-11.9 + (sum(steps) if followed else sum(steps[:-1])), 0.0004)
+    steps_at = []
+    monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: step is not None and (
+        steps.append(step), steps_at.append(now[0])))
+    monkeypatch.setattr(clock, "measure", offset)
+
+    def sleep(seconds):
+        passes.append(seconds)
+        if len(passes) == 12:
+            raise KeyboardInterrupt
+        now[0] += seconds
+    monkeypatch.setattr(clock.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        clock.main()
+    assert steps == [11.9]
+
+
 def test_an_exchange_queued_on_a_busy_link_steers_nothing_and_a_silent_site_keeps_the_learned_rate(time_chain, monkeypatch):
     time_chain.vendor(100, 1000)
     time_chain.offset = 0.0008
