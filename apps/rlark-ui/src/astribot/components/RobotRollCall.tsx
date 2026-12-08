@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { ApiError } from "../../api.js";
 import {
   stationsApi,
   type RobotRollCallPhase,
   type RobotRollCallResult,
-} from "../api";
-import { robotReasonLabel } from "../lib/robotPose";
-import { robotPowerNote } from "../lib/siteNodeDisplay";
+} from "../api.js";
+import { robotReasonLabel } from "../lib/robotPose.js";
+import { robotPowerNote } from "../lib/siteNodeDisplay.js";
 
 const phaseText: Record<RobotRollCallPhase, [string, string]> = {
   homing: ["回位中", "Returning home"],
@@ -19,6 +20,74 @@ const phaseText: Record<RobotRollCallPhase, [string, string]> = {
 
 const active = (phase?: RobotRollCallPhase) =>
   Boolean(phase && phase !== "closed" && phase !== "failed");
+
+// Each guard keeps its own sentence. The button title and the note under it
+// both use this, so a gray roll call says which check failed.
+export function rollCallBlockReason({
+  blocked,
+  powerNote,
+  uid,
+  number,
+  zh,
+}: {
+  blocked?: string;
+  powerNote?: string;
+  uid?: string;
+  number?: string;
+  zh: boolean;
+}): string {
+  if (blocked) return blocked;
+  if (!uid) return zh ? "缺少节点 UID" : "Missing node UID";
+  if (!number) return zh ? "缺少机器人编号" : "Missing robot number";
+  const reported = robotPowerNote(powerNote).roll_call;
+  if (reported == null) {
+    return zh ? "点名能力未上报" : "Roll call capability was not reported";
+  }
+  if (reported.available !== true) {
+    return zh ? "点名能力不可用" : "Roll call capability is unavailable";
+  }
+  return "";
+}
+
+export type RollCallRequestOutcome =
+  | { kind: "denied"; status: number; text: string }
+  | { kind: "unconfirmed" }
+  | { kind: "cleared"; reply: RobotRollCallResult }
+  | { kind: "accepted"; reply: RobotRollCallResult };
+
+function denialText(message: string | undefined, zh: boolean) {
+  return message || (zh ? "授权拒绝" : "Authorization denied");
+}
+
+// Start posts action roll_call; an active roll call posts roll_call_stop.
+// 401 and 403 are a refusal to show, including a per-robot status inside HTTP 200.
+export async function requestRollCall(
+  robot: { name: string; namespace: string; node_uid: string },
+  running: boolean,
+  requestID: string,
+  zh: boolean,
+): Promise<RollCallRequestOutcome> {
+  try {
+    const [reply] = await stationsApi.robotRollCall(
+      robot,
+      running ? "roll_call_stop" : "roll_call",
+      requestID,
+      AbortSignal.timeout(8000),
+    );
+    if (!reply) return { kind: "unconfirmed" };
+    if (reply.status === 401 || reply.status === 403) {
+      return { kind: "denied", status: reply.status, text: denialText(reply.reason, zh) };
+    }
+    if (!running && !reply.phase && reply.status !== 504) return { kind: "cleared", reply };
+    if (!reply.phase) return { kind: "unconfirmed" };
+    return { kind: "accepted", reply };
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      return { kind: "denied", status: error.status, text: denialText(error.message, zh) };
+    }
+    return { kind: "unconfirmed" };
+  }
+}
 
 function newID() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -107,11 +176,7 @@ export function RobotRollCall({
     ? report?.request_id
     : (track ?? current?.request_id);
   const running = active(current?.phase) || Boolean(track && !result?.phase);
-  const unavailable = zh
-    ? "机器人未报告点名能力"
-    : "The robot has not reported roll call capability";
-  const startBlock =
-    blocked || (!observed?.available || !uid || !number ? unavailable : "");
+  const startBlock = rollCallBlockReason({ blocked, powerNote, uid, number, zh });
   const phase = current?.phase;
   const uncertain = zh ? "关闭未确认" : "Closure unconfirmed";
   let status = phase ? phaseText[phase]?.[zh ? 0 : 1] : "";
@@ -133,7 +198,9 @@ export function RobotRollCall({
   else if (current?.reason && current.reason !== "stop") {
     const reason =
       current.reason === "roll_call_unavailable"
-        ? unavailable
+        ? zh
+          ? "点名能力不可用"
+          : "Roll call capability is unavailable"
         : robotReasonLabel(current.reason, zh);
     status = [status, reason].filter(Boolean).join(" · ");
   }
@@ -149,24 +216,31 @@ export function RobotRollCall({
       setTrack(id);
       setUnreachable(false);
       if (!running) setResult(undefined);
-      try {
-        const [reply] = await stationsApi.robotRollCall(
-          { name: node, namespace, node_uid: uid },
-          running ? "roll_call_stop" : "roll_call",
-          id,
-          AbortSignal.timeout(8000),
-        );
-        if (!running && !reply.phase && reply.status !== 504) {
-          setTrack(undefined);
-          setResult(reply);
-        } else if (!reply.phase) {
-          setUnreachable(true);
-        } else {
-          setResult(reply);
-        }
-      } catch {
+      const outcome = await requestRollCall(
+        { name: node, namespace, node_uid: uid },
+        running,
+        id,
+        zh,
+      );
+      if (outcome.kind === "denied") {
+        setTrack(undefined);
+        setClosing(false);
+        setUnreachable(false);
+        setResult({
+          name: node,
+          namespace,
+          status: outcome.status,
+          reason: outcome.text,
+          phase: "failed",
+        });
+      } else if (outcome.kind === "unconfirmed") {
         // The robot may have taken the command even if the server's answer was lost.
         setUnreachable(true);
+      } else if (outcome.kind === "cleared") {
+        setTrack(undefined);
+        setResult(outcome.reply);
+      } else {
+        setResult(outcome.reply);
       }
     } finally {
       setBusy(undefined);
@@ -194,13 +268,19 @@ export function RobotRollCall({
             ? "点名"
             : "Roll call"}
       </button>
-      {status && (
-        <small
-          className="station-tile-action-note"
-          role={unreachable || phase === "failed" ? "alert" : "status"}
-        >
-          {status}
+      {!running && startBlock ? (
+        <small className="station-tile-action-note" role="status">
+          {startBlock}
         </small>
+      ) : (
+        status && (
+          <small
+            className="station-tile-action-note"
+            role={unreachable || phase === "failed" ? "alert" : "status"}
+          >
+            {status}
+          </small>
+        )
       )}
     </>
   );
