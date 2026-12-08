@@ -92,6 +92,7 @@ https://36.103.180.169:51821 {
 		method POST
 		path /rlark/api/iam/login /rlark/api/iam/logout
 	}
+	@ambiguous_path expression {http.request.orig_uri}.matches('(?i)^/(fleet|rlark)/[^?]*(%2f|%5c|%2e|%25|%00|//|/[.])')
 	@rlark {
 		method GET HEAD
 		path /rlark/admin/stations /rlark/login /rlark/login-hero.jpg /rlark/astribot-logo-light.png /rlark/rlark-logo-zh-light.png /rlark/rlark-logo-en-light.png /rlark/favicon.png /rlark/assets/* /rlark/api/iam/session /rlark/api/v1/station/stations
@@ -101,6 +102,7 @@ https://36.103.180.169:51821 {
 		path_regexp ^/rlark/api/v1/(station/stations/[^/]+/(body-state|operations/[^/]+)|rlinf[.]io/v1alpha1/nodes/[^/]+/cameras(/[^/]+(/stream)?)?)$
 	}
 	route {
+		respond @ambiguous_path 404
 		respond @foreign_origin 403
 		respond @foreign_api 403
 		respond @foreign_websocket 403
