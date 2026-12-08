@@ -151,6 +151,8 @@ type WallMedia = {
   allowWhep?: boolean;
   mediaClient?: CameraMediaClient;
   cellsFor?: (item: FleetStation) => CameraCell[];
+  // The guest page passes false: its upstream serves JPEG snapshots, not the administrator's camera WebSocket.
+  liveEnabled?: boolean;
 };
 
 function WallTile({
@@ -162,6 +164,7 @@ function WallTile({
   allowWhep,
   mediaClient,
   cellsFor,
+  liveEnabled,
 }: WallMedia & {
   item: FleetStation;
   meta: StationFleetMeta;
@@ -202,6 +205,7 @@ function WallTile({
         allowWhep={allowWhep}
         mediaClient={mediaClient}
         nodeUID={mediaClient ? item.spec.nodeUID : undefined}
+        liveEnabled={liveEnabled}
       />
       <footer>
         <strong title={item.metadata.name}>{item.metadata.name}</strong>
@@ -225,6 +229,7 @@ export function CameraWallView({
   allowWhep,
   mediaClient,
   cellsFor,
+  liveEnabled,
 }: WallMedia & {
   items: FleetStation[];
   metaByKey: ReadonlyMap<string, StationFleetMeta>;
@@ -312,6 +317,7 @@ export function CameraWallView({
                   allowWhep={allowWhep}
                   mediaClient={mediaClient}
                   cellsFor={cellsFor}
+                  liveEnabled={liveEnabled}
                 />
               );
             })}

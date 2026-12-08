@@ -6,6 +6,7 @@ import {
   cameraCells,
   cameraFramePath,
   camerasPath,
+  guestSnapshotCells,
   publishedCameras,
 } from "../dist/test/astribot/lib/cameras.js";
 
@@ -67,6 +68,33 @@ test("while the live report cannot be read no view shows a state, the published 
     ["wrist_right", false, "该本体没有这路相机", "stopped", "—", false],
   ]);
   assert.ok(cameraCells(undefined, false, false).every((cell) => cell.present === undefined && cell.badge === "Live state unavailable" && !cell.frames));
+});
+
+test("a guest card asks for JPEGs when the station list has no camera report, and stays dark otherwise", () => {
+  const quiet = guestSnapshotCells(undefined, true, false);
+  assert.ok(quiet.every((cell) => !cell.frames && cell.badge === "读不到实时状态" && cell.badge !== "正常"));
+  const asking = guestSnapshotCells(undefined, false, true);
+  assert.deepEqual(asking.map((cell) => [cell.view, cell.frames, cell.badge]), [
+    ["head", true, "Live state unavailable"],
+    ["torso", true, "Live state unavailable"],
+    ["wrist_left", true, "Live state unavailable"],
+    ["wrist_right", true, "Live state unavailable"],
+  ]);
+  const report = {
+    state: "ok", updated_at: 0, cameras: {
+      head: camera(),
+      torso: camera({ state: "absent", age_seconds: null }),
+      wrist_right: camera(),
+    },
+  };
+  const limited = guestSnapshotCells(report, true, true);
+  assert.deepEqual(limited.map((cell) => [cell.view, cell.present, cell.frames, cell.badge]), [
+    ["head", true, true, "正常"],
+    ["torso", true, false, "无画面"],
+    ["wrist_left", false, false, "该本体没有这路相机"],
+    ["wrist_right", true, true, "正常"],
+  ]);
+  assert.ok(guestSnapshotCells(report, true, false).every((cell) => !cell.frames));
 });
 
 test("a stuck camera says why and what the Orin showed, and a camera's USB advice is said whatever its state", () => {
