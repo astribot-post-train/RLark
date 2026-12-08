@@ -632,7 +632,7 @@ status() {
       echo "DRIFT  free space on $target: $free % (profile: at least $S1U_DISK_FREE_PERCENT %)"; drift=1
     fi
   done < <(df --output=target,pcent /var/lib /var/lib/kubelet | tail -n +2 | sort -u | awk '{print $1, 100 - $2}')
-  echo "note   CPUs $S1U_SDK_CPUS (the SDK core) are in the Pods' pool: kept free by the host's threads' affinity and the device layer's own, not by kubelet"
+  echo "note   CPUs $S1U_SDK_CPUS (the SDK's) are in the Pods' pool: kept free by the host's threads' affinity and the device layer's own, not by kubelet"
   # Not a rule (a kubelet before 1.33 cannot hold it): where the Pods without exclusive CPUs may run.
   echo "note   the shared pool of Pods without exclusive CPUs: $(grep -o '"defaultCpuSet":"[^"]*"' \
     /var/lib/kubelet/cpu_manager_state | cut -d'"' -f4) (profile: $S1U_KUBERNETES_CPUS, kubelet $([[ -n $(strict) ]] \
