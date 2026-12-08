@@ -14,9 +14,13 @@ when forced, and come on again no sooner than 10 s after they went off. The way 
 the driver stopped first, under which the arms sink slowly, and the motors off no sooner than the node profile's
 S1U_DRIVER_STOP_SECONDS after the driver was last seen running; every power-off here waits for that, a button's (409
 driver_stop_wait, forced or not: force only overrides the vendor page's own refusals), shut_down's and the
-convergence's. On the Node a robot lowered from ready to off reads powered while its arms sink. Power off and restart also wait while the robot
-is in use (a component's mark under /run/rlark/in-use: a session attached to the device layer, a Station with a
-Run), unless forced with a reason. The state is the vendor's: its system
+convergence's. On the Node a robot lowered from ready to off reads powered while its arms sink. A press on the socket
+that powers off or restarts waits while the robot is in use (a component's mark under /run/rlark/in-use: a session
+attached to the device layer, a Station with a Run), unless forced with a reason; RLark's own actions do not (user
+12-08: RLark is bound by no Run): a person's lowering of the desired state and a person's home press take the robot
+from the Run that holds it (Power.mirror withholds its claim from the device layer, which ends the Run's session, its
+robot stopped and held, and admits none of it meanwhile), act once that session is released, and give it back after.
+The state is the vendor's: its system
 monitor publishes every component's status codes (/astribot_error_code/multi_error_code, 30 Hz); a code's digits are
 module (12 power and hardware, 13 driver), level (0 normal, 1 warning, 2 error) and part. A code in WARNINGS is of
 level 2 but no error: it is reported as a warning, never a fault.
@@ -43,8 +47,9 @@ shut_down the way back (the driver, then the motors).
                   {"action": "start", "before": <the permit>}: 202 {moving: true}; the movement goes on by itself
                   {"action": "stop"}: 200 {moving: whether it was moving}; 503 when the vendor did not take the stop
                   409 {reason, state} when check or start is refused: vendor_monitor_down, desired (not wanted ready),
-                  estop, fault: <codes>, not_powered, driver_not_running, teleoperation, restarting, claimed (a Run
-                  holds the robot), in_use, maintenance: <why>, moving, just_stopped, expired (the permit); check also
+                  estop, fault: <codes>, not_powered, driver_not_running, teleoperation, restarting, maintenance: <why>,
+                  moving, just_stopped, expired (the permit); a Run's claim or use refuses none (the press takes the
+                  robot from it, run_not_released when its session is not released within RELEASE_SECONDS); check also
                   control_unknown (the vendor's control process does not answer), control_source: <one that is neither
                   the vendor's page nor an SDK program> and control_not_ready (it has not built its robot yet)
 
@@ -93,8 +98,10 @@ vendor's codes or the driver's process changes, and every LOOK_SECONDS for what 
   0.1 s later. Not while the emergency stop is pressed or the hardware reports an error: the robot stays in that named
   state and converges once it is cleared. An attempt that does not take is repeated after RETRY_SECONDS, then twice
   that, up to 10 minutes; a driver that does not stay up for STEADY_SECONDS counts as one that did not take.
-- down, only when a person lowers the desired state: the driver is stopped, the motors powered off, once, as soon as no
-  other component marks the robot in use. A robot wanted off or powered that is found higher is otherwise left alone.
+- down, only when a person lowers the desired state: the driver is stopped, the motors powered off, once, whatever
+  marks the robot in use. Lowered while a Run holds the robot, that Run is kept from it (its claim withheld, yielded)
+  until its desired state is set again or another Run holds it, and the steps down wait for the device layer to
+  release its session. A robot wanted off or powered that is found higher is otherwise left alone.
 - a Run that uses the robot brings it up whatever is desired (the device layer's bring_up on the socket when a
   Station attaches), and from then on the robot is wanted ready, after the Run too (user 11-15), until a person sets
   its desired state at RLark again.
@@ -212,6 +219,9 @@ HOME_RADIANS, MOVED_RADIANS, STILL_RADIANS = 0.05, 0.02, 0.01
 HEAD_RADIANS = 0.15
 TOLERANCE = [HOME_RADIANS] * 14 + [HEAD_RADIANS] * 2
 UNMOVED_SECONDS = 6.0  # a robot that has not moved by then was at home already
+# A movement that takes the robot from its Run waits this long for the device layer to release the Run's session (its
+# chunk stops at the next control tick; the release stops and holds the robot and closes its capture).
+RELEASE_SECONDS = 15.0
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 ANNOTATION, STATE, WANTED = "rlark.io/power", "rlark.io/power-state", "rlark.io/robot-power"
 IN_FORCE, CLAIM = "rlark.io/power-desired", "rlark.io/robot-claim"
@@ -223,7 +233,8 @@ WATCH_RETRY_SECONDS = 0.5  # the first wait after a watch or write of the Node f
 # not there (so that it sets off within a second of its driver coming up), and at once at a new press.
 POSE_CHECK_SECONDS, POSE_AWAY_SECONDS, POSE_RETRY_SECONDS = 5.0, 1.0, 30.0
 # What takes a robot over while its home is wanted (user 12-03: external control, a Run, a batch test): the robot leaves
-# its desired home (pose-state released) until a later press, rlark.io/robot-pose "home.<when>" set anew.
+# its desired home (pose-state released) until a later press, rlark.io/robot-pose "home.<when>" set anew. A press takes
+# the robot from a Run once (user 12-08), home, and the Run takes it over again after.
 RELEASES = ("control_source", "teleoperation", "claimed", "in_use")
 RESTART, RESTARTED = "rlark.io/robot-restart", "rlark.io/power.restart"
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
@@ -349,9 +360,13 @@ class Power:
         # The label is None until the Node has been read once or a kept state says what it was: a robot whose desired
         # state is not known is left as it is.
         self.label, self.used = None, None
+        # The Run a person lowered the robot under (user 12-08: RLark is not bound by a Run): kept from the robot until
+        # its desired state is set again or another Run holds it (taken).
+        self.yielded = None
         if record is not None and record.exists():
             kept = json.loads(record.read_text())
             self.desired, self.applied, self.label, self.used = kept["desired"], kept["applied"], kept["label"], kept["used"]
+            self.yielded = kept.get("yielded")  # a record written before yielded was kept has none
         # The last restart a holder asked for and what became of it (published as RESTARTED), and the (id, holder) of
         # the last RESTART_HISTORY started: a request among them is never run again, whatever the Node says. Kept
         # beside the record (restarts.json, written once a restart is first asked for on this host); one that was under
@@ -365,6 +380,7 @@ class Power:
                 self.restart = dict(self.restart, phase="failed", error="the power service restarted during it",
                                     at=time.time())
         self.saving = threading.Lock()  # the restart's thread writes its record too
+        self.mirroring = threading.Lock()  # the claim file is written from the watch, the convergence and the pose
         # Why nothing converges now; the recoveries.
         self.waiting, self.recovered = "", []
         self.pose = None  # its home movement (Pose), stopped before the robot is lowered or brought up for a Run
@@ -385,8 +401,25 @@ class Power:
             return
         with self.saving:
             self.record.with_suffix(".new").write_text(json.dumps(dict(
-                desired=self.desired, applied=self.applied, label=self.label, used=self.used)) + "\n")
+                desired=self.desired, applied=self.applied, label=self.label, used=self.used, yielded=self.yielded)) + "\n")
             os.replace(self.record.with_suffix(".new"), self.record)
+
+    def taken(self, holder):
+        """Whether RLark takes the robot from the Run ``holder`` now: a person's home press, or a lowering made while
+        it held the robot."""
+        return bool(holder) and (holder == self.yielded or bool(self.pose and self.pose.taking))
+
+    def mirror(self):
+        """The claim of the Node as last watched into CLAIM_FILE for the device layer, withheld while RLark takes the
+        robot: the device layer ends the Run's session within a control tick (its robot stopped and held, its control
+        handed back) and admits none of it until the claim is back."""
+        holder = self.node.get("labels", {}).get(CLAIM)
+        with self.mirroring:
+            if holder and not self.taken(holder):
+                CLAIM_FILE.with_suffix(".new").write_text(json.dumps(dict(holder=holder)))
+                CLAIM_FILE.with_suffix(".new").replace(CLAIM_FILE)
+            else:
+                CLAIM_FILE.unlink(missing_ok=True)
 
     def save_restart(self):
         if self.restarts is None:
@@ -452,6 +485,9 @@ class Power:
             return 400, dict(detail="force needs a reason")
         if action in LOWERS and DESIRED.index(self.desired) > DESIRED.index(LOWERS[action]):
             return 409, dict(reason="desired", desired=self.desired, state=self.state())
+        if action == "bring_up" and self.taken(self.node.get("labels", {}).get(CLAIM)):
+            # RLark takes the robot: a session admitted just before its claim was withheld does not bring it back up.
+            return 409, dict(reason="taken", state=self.state())
         if action == "bring_up" and self.pose:
             self.pose.halt(action)  # a Run attaches: it marked the robot in use before this, so nothing starts after it
             if self.pose.roll_call and self.pose.roll_call.active():
@@ -624,7 +660,9 @@ class Power:
         desired = desired if desired in DESIRED else "ready"
         if desired != self.desired or label != self.label:
             self.label = label
+            self.yielded = self.node.get("labels", {}).get(CLAIM) if desired != "ready" else None
             self.keep(desired, self.applied)
+            self.mirror()
             self.tried, self.down = None, (None, 0.0)
         state, self.waiting = self.state(), ""
         if not state["monitor"]:
@@ -635,12 +673,12 @@ class Power:
         wanted, desired = desired, lease["power"] if lowered else desired
         with self.lock:
             if desired != self.applied:
-                # Lowered by a person, once nothing marks the robot in use, or for a maintenance: the driver, then
-                # the motors.
+                # Lowered by a person, whatever marks the robot in use, once the device layer has released the Run's
+                # session (its claim withheld: yielded), or for a maintenance: the driver, then the motors.
                 down = ("driver_off" if state["driver"] and desired != "ready" else
                         "power_off" if state["powered"] and desired == "off" else None)
-                if down and busy and not lowered:
-                    self.waiting = "in use (%s): %s waits" % (busy, down)
+                if down and not lowered and DEVICE_MARK in marks():
+                    self.waiting = "%s waits for the device layer to release the Run's session" % down
                     return
                 if down == "power_off" and state["driver_stop_wait_s"] > 0:
                     self.waiting = "power_off waits: the arms sink for %.0f s after the driver's stop" % self.driver_stop_seconds
@@ -819,9 +857,15 @@ class Pose:
         self.retry_after = 0.0
         self.commanded = False  # pose_running was sent for the movement under way
         self.started_for = None  # the press the movement under way was started for
+        # A person's press takes the robot from its Run for the movement (Power.mirror); the desired pose's value it
+        # did so for, once: after it a Run takes the robot over again (released).
+        self.taking, self.taken_for = False, None
 
-    def refusal(self):
+    def refusal(self, take=False):
+        """Why the robot may not be moved home now, or "". A Run's claim or use refuses it unless the movement takes
+        the robot (``take``, a person's press)."""
         state, lease = self.power.state(), maintenance()
+        take = take or self.taking
         if not state["monitor"]:
             return "vendor_monitor_down"
         if self.power.desired != "ready":
@@ -840,9 +884,9 @@ class Pose:
             return "restarting"
         if self.power.repairing:
             return "repairing"
-        if CLAIM_FILE.exists():
+        if not take and CLAIM_FILE.exists():
             return "claimed"
-        if in_use():
+        if not take and in_use():
             return "in_use"
         return "maintenance: %s" % lease["why"] if lease and lease["kind"] else ""
 
@@ -853,14 +897,14 @@ class Pose:
             return "operator_hold_expired"
         return self.why if now < self.quiet_until else self.refusal()
 
-    def busy(self, roll_call=False):
+    def busy(self, roll_call=False, take=False):
         if not roll_call and self.roll_call and self.roll_call.active():
             return "roll_call_busy"
-        return "moving" if self.moving else "just_stopped" if time.monotonic() < self.quiet_until else self.refusal()
+        return "moving" if self.moving else "just_stopped" if time.monotonic() < self.quiet_until else self.refusal(take)
 
-    def check(self):
+    def check(self, take=False):
         """(HTTP status, body): a permit to start, for PERMIT_SECONDS."""
-        refused = self.busy()
+        refused = self.busy(take=take)
         if not refused:
             feed = Feed(self.address)
             refused = feed.refusal()
@@ -869,9 +913,9 @@ class Pose:
             return 409, dict(reason=refused, state=self.power.state())
         return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
 
-    def start(self, before, hold_id="", hold_deadline=0.0, hold_revision=0, *, roll_call=False):
+    def start(self, before, hold_id="", hold_deadline=0.0, hold_revision=0, *, roll_call=False, take=False):
         with self.lock:
-            refused = self.busy(roll_call) or ("" if time.monotonic() < before else "expired")
+            refused = self.busy(roll_call, take) or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.power.state())
             if hold_id and time.monotonic() >= hold_deadline:
@@ -879,6 +923,9 @@ class Pose:
             self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = hold_id, hold_deadline, hold_revision
             self.moving, self.lowering, self.state_name, self.commanded = True, False, "moving", False
             self.started_for = self.label
+            if take:
+                self.taking, self.taken_for = True, self.label
+                self.power.mirror()
             self.decided.clear()
             self.rest.clear()
             self.tell("moving", "")
@@ -971,6 +1018,9 @@ class Pose:
         self.decided.set()
         self.rest.set()
         self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = "", 0.0, 0
+        if self.taking:  # the Run gets its robot back
+            self.taking = False
+            self.power.mirror()
         self.moving = False  # last: from here on another start clears them
 
     def want(self, label):
@@ -994,7 +1044,8 @@ class Pose:
             return
         if self.released:
             return
-        refused = self.busy()
+        take = self.taken_for != self.label  # a new press takes the robot from its Run, once
+        refused = self.busy(take=take)
         if refused in ("moving", "just_stopped") or (not refused and time.monotonic() < self.retry_after):
             return
         if not refused:
@@ -1010,16 +1061,22 @@ class Pose:
         elif refused:
             self.state_name, self.waiting = "waiting", refused
         elif frames[-1][2] < 1.0:
-            self.state_name, self.waiting = "home", ""
+            self.state_name, self.waiting, self.taken_for = "home", "", self.label
         else:
             self.auto = True
-            status, answer = self.start(time.monotonic() + PERMIT_SECONDS)
+            status, answer = self.start(time.monotonic() + PERMIT_SECONDS, take=take)
             if status != 202:  # nothing was sent: looked at again next time
                 self.auto = False
                 self.state_name, self.waiting = "waiting", answer["reason"]
 
     def prepare(self, feed):
-        """The vendor's page holds the control of the robot, taken from a finished SDK program if need be; why not, or ""."""
+        """The vendor's page holds the control of the robot, taken from a finished SDK program if need be (a movement
+        that takes the robot first waits for the device layer to release the Run's session); why not, or ""."""
+        until = time.monotonic() + RELEASE_SECONDS
+        while self.taking and DEVICE_MARK in marks():
+            if self.unwanted() or time.monotonic() >= until:
+                return self.unwanted() or "run_not_released"
+            time.sleep(0.1)
         refused = feed.refusal() or self.unwanted()
         if refused or feed.source == "WEB":
             return refused
@@ -1171,9 +1228,9 @@ def handler(power, pose, read_station_uid=current_station_node_uid):
             if action not in ("check", "start", "stop") or action == "start" and not isinstance(before, (int, float)):
                 return self.reply(400, dict(detail="action must be check, start (with the check's before) or stop"))
             if action == "check":
-                status, answer = pose.check()
+                status, answer = pose.check(take=True)
             elif action == "start":
-                status, answer = pose.start(before)
+                status, answer = pose.start(before, take=True)
             else:
                 moving = pose.moving
                 if not pose.stop():
@@ -1365,10 +1422,10 @@ def operator_hold(pose, uid, seen):
         return
     node(path, dict(uid=uid, resourceVersion=metadata["resourceVersion"],
                     annotations={OPERATOR_HOLD_HANDLED: "hold-" + request}), timeout=1).close()
-    status, permit = pose.check()
+    status, permit = pose.check(take=True)
     if status == 200:
         remaining = min(3.0, deadline / 1000 - time.time())
-        status, permit = pose.start(permit["before"], request, time.monotonic() + remaining, revision)
+        status, permit = pose.start(permit["before"], request, time.monotonic() + remaining, revision, take=True)
     if status != 202:
         pose.operator_hold_report = dict(request_id=request, phase="refused", reason=permit.get("reason", "unknown"), at=time.time())
 
@@ -1391,14 +1448,14 @@ def operator_pose(pose, uid, seen):
     pose.stop()
 
 
-def watch(seen, changed):
+def watch(power):
     """This robot's Node as the API server tells each change of it (a watch of this one Node, as kubelet's own): its
-    labels into ``seen``, and the Run that holds the robot (the label CLAIM) into CLAIM_FILE for whatever drives the
-    robot, within a moment of the change; ``changed`` is set at each. Each watch starts with the Node as it is and ends after 30 s (a connection
-    cut without a word is found within 35 s); one that fails is tried again after 0.5 s, then twice as long up to 5 s
+    labels into ``power.node``, and the Run that holds the robot (the label CLAIM) into CLAIM_FILE for whatever drives
+    the robot, within a moment of the change (Power.mirror); ``power.changed`` is set at each. Each watch starts with
+    the Node as it is and ends after 30 s (a connection cut without a word is found within 35 s); one that fails is tried again after 0.5 s, then twice as long up to 5 s
     (right after a takeover the Node's network comes a few seconds after this program, and a desired state set then
     waited 5 s more). While the API server is away both stay as last read: a claim ends at RLark, not here."""
-    pause = WATCH_RETRY_SECONDS
+    seen, changed, pause = power.node, power.changed, WATCH_RETRY_SECONDS
     while True:
         try:
             with node("?watch=true&fieldSelector=metadata.name%%3D%s&timeoutSeconds=30" % os.environ["NODE_NAME"],
@@ -1414,7 +1471,7 @@ def watch(seen, changed):
                     if event["type"] not in ("ADDED", "MODIFIED"):
                         continue
                     metadata = event["object"]["metadata"]
-                    seen["labels"] = labels = metadata.get("labels", {})
+                    seen["labels"] = metadata.get("labels", {})
                     seen["annotations"] = metadata.get("annotations", {})
                     if metadata.get("uid") and not metadata.get("deletionTimestamp"):
                         seen["operator_node"] = metadata
@@ -1422,11 +1479,7 @@ def watch(seen, changed):
                     else:
                         seen.pop("operator_node", None)
                         seen.pop("uid", None)
-                    if CLAIM in labels:
-                        CLAIM_FILE.with_suffix(".new").write_text(json.dumps(dict(holder=labels[CLAIM])))
-                        CLAIM_FILE.with_suffix(".new").replace(CLAIM_FILE)
-                    else:
-                        CLAIM_FILE.unlink(missing_ok=True)
+                    power.mirror()
                     changed.set()
         except (OSError, ValueError, HTTPException) as error:  # IncompleteRead: the stream cut in the middle
             print("the Node is not watched, its claim and desired state stay as last read: %s" % error, flush=True)
@@ -1440,7 +1493,7 @@ def follow(power):
     it is not converging and the restart's progress reported when they change (tell)."""
     seen, report, reported = power.node, [None], threading.Event()
     was_called = False
-    vital(watch, seen, power.changed)
+    vital(watch, power)
     vital(tell, power, report, reported)
     while True:
         label = seen["labels"].get(WANTED, "") if "labels" in seen else power.label

@@ -569,6 +569,72 @@ def test_a_run_that_takes_the_robot_stops_it_and_nothing_starts_after_its_bring_
         until(lambda: time.monotonic() > pose.quiet_until)
 
 
+def test_a_press_takes_the_robot_from_its_run_once_and_gives_it_back(home, tmp_path, monkeypatch):
+    """User 12-08: RLark is bound by no Run. A person's home press withholds the Run's claim from the device layer,
+    moves once that session is released, and gives the claim back; a wanted home pressed anew does so once."""
+    service, pose, vendor = home
+    service.node.update(labels={power.CLAIM: "run-a"})
+    service.mirror()
+    (tmp_path / "in-use" / "fleet-station").write_text("the Station serves Run run-a")
+    device = tmp_path / "in-use" / "s1u-device"
+    device.write_text("a session of Run run-a is attached to the device layer")
+    vendor.source = "PC"
+    assert pose.check()[1]["reason"] == "claimed"  # the Run's alone is no person's press
+    status, permit = pose.check(take=True)
+    assert status == 200 and pose.start(permit["before"], take=True) == (202, dict(moving=True))
+    assert not (tmp_path / "claim").exists() and service.act("bring_up")[1]["reason"] == "taken"
+    time.sleep(0.3)
+    assert vendor.sent == [] and pose.moving  # the Run's session is released first
+    device.unlink()
+    assert ended(pose) == ("arrived", "") and "pose_running" in vendor.sent
+    assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
+    # A session that is not released in time: nothing moves, the Run keeps its robot.
+    monkeypatch.setattr(power, "RELEASE_SECONDS", 0.3)
+    device.write_text("a session of Run run-a is attached to the device layer")
+    vendor.sent.clear()
+    status, permit = pose.check(take=True)
+    assert pose.start(permit["before"], take=True)[0] == 202
+    assert ended(pose) == ("stopped", "run_not_released") and vendor.sent == [] and (tmp_path / "claim").exists()
+    # Wanted home, pressed anew: home once, then the Run takes the robot over again.
+    monkeypatch.setattr(power, "POSE_CHECK_SECONDS", 0.3)
+    device.unlink()
+    vendor.parts, vendor.source = AWAY, "PC"
+    pose.want("home.1796300000")
+    until(lambda: pose.state_name == "home")
+    until(lambda: (pose.state_name, pose.waiting) == ("released", "claimed"))
+
+
+def test_a_person_lowers_a_robot_a_run_holds_and_the_run_is_kept_off_until_it_is_set_again(tmp_path, monkeypatch):
+    """User 12-08: lowered at RLark while a Run holds the robot, its claim is withheld from the device layer, the driver
+    stops once that session is released whatever else marks the robot in use, then the motors; through a restart of
+    the service the Run brings nothing up until the robot is set again at RLark or another Run holds it."""
+    monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
+    service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
+    service.node.update(labels={power.CLAIM: "run-a"})
+    service.converge("ready.1", "", 0.0, NONE)
+    assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
+    (tmp_path / "in-use" / "fleet-station").write_text("the Station serves Run run-a")
+    device = tmp_path / "in-use" / "s1u-device"
+    device.write_text("a session of Run run-a is attached to the device layer")
+    service.converge("off.2", power.in_use(), 5.0, NONE)
+    assert not (tmp_path / "claim").exists() and vendor.sent == []
+    assert service.waiting == "driver_off waits for the device layer to release the Run's session"
+    device.unlink()
+    service.converge("off.2", power.in_use(), 6.0, NONE)
+    service.converge("off.2", power.in_use(), 7.0, NONE)
+    assert vendor.sent == [("driver_command", False), ("power_command", False)] and service.summary() == "off"
+    restarted = power.Power(vendor, tmp_path / "power.json")
+    restarted.node.update(labels={power.CLAIM: "run-a"})
+    restarted.mirror()
+    assert not (tmp_path / "claim").exists() and restarted.act("bring_up")[1]["reason"] == "taken"
+    restarted.node.update(labels={power.CLAIM: "run-b"})
+    restarted.mirror()
+    assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-b")
+    restarted.node.update(labels={power.CLAIM: "run-a"})
+    restarted.converge("ready.3", power.in_use(), 10.0, NONE)
+    assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a") and restarted.desired == "ready"
+
+
 @pytest.mark.parametrize("answer", [dict(suc=True), dict(suc=None)])
 def test_the_robot_is_lowered_once_its_movement_stopped_and_sinks_in_peace(home, answer):
     service, pose, vendor = home
@@ -703,7 +769,7 @@ def test_nothing_starts_after_a_stop_however_they_interleave(monkeypatch):
         monotonic=lambda: clock[0], time=time.time, sleep=sleep, strftime=time.strftime))
     monkeypatch.setattr(power, "print", lambda *_, **__: None, raising=False)
     pose = power.Pose(service, None)
-    monkeypatch.setattr(pose, "refusal", lambda: "")
+    monkeypatch.setattr(pose, "refusal", lambda take=False: "")
     pose.moving = False
     while len(stops) < 2000:
         clock[0] += dice.random() * 3
@@ -868,7 +934,7 @@ def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
     monkeypatch.setattr(power, "vital", lambda target, *args: threading.Thread(target=target, args=args, daemon=True).start())
     monkeypatch.setattr(power, "maintenance", lambda: NONE)
     monkeypatch.setattr(power, "LOOK_SECONDS", 60.0)  # nothing is found by looking again
-    monkeypatch.setattr(power, "watch", lambda seen, changed: None)
+    monkeypatch.setattr(power, "watch", lambda service: None)
     service.node.update(labels={power.WANTED: "ready.1"}, annotations={})
 
 
@@ -943,10 +1009,10 @@ def test_a_robot_wanted_off_or_powered_is_left_alone_and_lowered_only_when_a_per
     service.converge("powered", "", 5.0, NONE)
     service.converge("powered", "", 10.0, NONE)
     assert vendor.sent == [("driver_command", False)] and service.summary() == "powered"
-    # Powered off at RLark while a session is attached: it waits, and says so; then the motors go off.
+    # Powered off at RLark while a session is attached: it waits for its release, and says so; then the motors go off.
     (tmp_path / "in-use" / "s1u-device").write_text("a session is attached to the device layer\n")
     service.converge("off", power.in_use(), 15.0, NONE)
-    assert len(vendor.sent) == 1 and service.waiting.startswith("in use (s1u-device")
+    assert len(vendor.sent) == 1 and service.waiting == "power_off waits for the device layer to release the Run's session"
     (tmp_path / "in-use" / "s1u-device").unlink()
     service.converge("off", "", 20.0, NONE)
     service.converge("off", "", 25.0, NONE)
@@ -1175,7 +1241,8 @@ def test_the_motors_go_off_no_sooner_than_the_models_seconds_after_the_driver_wa
 def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_server_is_away(tmp_path, monkeypatch):
     monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
     monkeypatch.setenv("NODE_NAME", "s1u-03-x86")
-    seen, files, asked, changed = {}, [], [], threading.Event()
+    service = power.Power(lambda name, value: (True, ""))
+    seen, files, asked, changed = service.node, [], [], service.changed
 
     def claim():
         return json.loads((tmp_path / "claim").read_text()) if (tmp_path / "claim").exists() else None
@@ -1200,7 +1267,7 @@ def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_
     monkeypatch.setattr(power, "node", node)
     monkeypatch.setattr(power.time, "sleep", lambda _: files.append(claim()))
     with pytest.raises(StopIteration):
-        power.watch(seen, changed)
+        power.watch(service)
     assert changed.is_set() and files == [dict(holder="run-a"), dict(holder="run-a"), dict(holder="run-b"), dict(holder="run-b"), None]
     assert asked[0] == ("?watch=true&fieldSelector=metadata.name%3Ds1u-03-x86&timeoutSeconds=30", 35)
     assert seen == dict(labels={}, annotations={}, uid="member-uid", operator_node=dict(labels={}, uid="member-uid"))
@@ -1222,7 +1289,7 @@ def test_a_failed_watch_is_tried_again_soon_and_less_often_while_it_keeps_failin
     monkeypatch.setattr(power, "node", node)
     monkeypatch.setattr(power.time, "sleep", slept.append)
     with pytest.raises(StopIteration):
-        power.watch({}, threading.Event())
+        power.watch(power.Power(lambda name, value: (True, "")))
     assert slept == [0.5, 1.0, 2.0, 0.5]
 
 
@@ -1255,6 +1322,7 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
         service.receive(",".join(service.codes))
 
     service = power.Power(call, tmp_path / "power.json", driver_stop_seconds=5.0)
+    service.node.update(labels={power.CLAIM: "run_a"})
     service.receive("12000000,13000000")
     service.converge("ready", "", clock[0], NONE)
     run = dict(id="20", level="power", holder="run_a")
@@ -1339,11 +1407,11 @@ def test_station_pose_checks_live_node_uid_before_each_action(tmp_path):
     class PoseFixture:
         calls = []
 
-        def check(self):
+        def check(self, take=False):
             self.calls.append("check")
             return 200, {"before": 1}
 
-        def start(self, before):
+        def start(self, before, take=False):
             self.calls.append(("start", before))
             return 200, {}
 
@@ -1494,10 +1562,10 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
         def refusal(self):
             return ""
 
-        def check(self):
+        def check(self, take=False):
             return 200, {"before": 90}
 
-        def start(self, before, request, deadline, revision):
+        def start(self, before, request, deadline, revision, take=False):
             calls.append(request)
             self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = request, deadline, revision
             return 202, {}

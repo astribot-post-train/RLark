@@ -1115,7 +1115,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
             }}>{zh ? "加入监控墙" : "Add to camera wall"}</button>
             <RobotControls robots={entries} chosen={chosenEntries} power={power} zh={zh} showMessage={false} showCount={entries.length !== holderItems.length} showStop={false} showHome={false} />
             <button type="button" className={poseDesiredHome ? "primary-button" : "secondary-button"} aria-pressed={poseDesiredHome} disabled={poseDesiredPending || !chosenEntries.length}
-              title={zh ? `把选中的机器人设为期望回位：空闲且驱动在跑时自动回位，没到位会重试；外部控制或 Run 接手后退出，再按一次恢复。点亮时再点取消。${homeCaution(zh)}` : `Want the chosen robots home: each homes by itself whenever idle and ready, and tries again until there; external control or a Run takes it out, a press takes it back. Press again while lit to allow any pose. ${homeCaution(zh)}`}
+              title={zh ? `把选中的机器人设为期望回位：空闲且驱动在跑时自动回位，没到位会重试；外部控制或 Run 接手后退出，再按一次恢复（Run 占用中时打断它回位一次）。点亮时再点取消。${homeCaution(zh)}` : `Want the chosen robots home: each homes by itself whenever idle and ready, and tries again until there; external control or a Run takes it out, a press takes it back (interrupting a Run to home it once). Press again while lit to allow any pose. ${homeCaution(zh)}`}
               onClick={() => void toggleDesiredPose()}>
               <House size={14} />{poseDesiredHome ? (zh ? `期望回位中（${chosenEntries.length} 台）` : `Wanted home (${chosenEntries.length})`) : (zh ? `期望回位（${chosenEntries.length} 台）` : `Want home (${chosenEntries.length})`)}
             </button>

@@ -95,7 +95,8 @@ test("a reason is said in words, a self-collision with what to do about it", () 
   assert.equal(robotReasonLabel("fault: 16200000", true), "硬件报错（16200000）：会自碰，先把手臂拖开");
   assert.equal(homeBlocked(robot("a", { state: "fault", errors: ["16200000"] }), undefined, true), "硬件报错（16200000）：会自碰，先把手臂拖开");
   assert.equal(homeBlocked(robot("a", { state: "off" }), undefined, false), "Power it on first");
-  assert.equal(homeBlocked(robot("a", { labels: { "rlark.io/robot-claim": "run" } }), undefined, false), "held by a Run");
+  // RLark is bound by no Run (user 12-08): a robot a Run holds is homed all the same, the Run interrupted.
+  assert.equal(homeBlocked(robot("a", { labels: { "rlark.io/robot-claim": "run" } }), undefined, false), "");
   assert.equal(homeBlocked(robot("a"), { text: "Moving", tone: "moving", moving: true }, false), "Moving");
   assert.equal(homeBlocked(robot("a"), undefined, false), "");
 });
@@ -216,6 +217,7 @@ test("a robot wanted home says where it is and why not home; any press value is 
   const power = (why) => JSON.stringify({ pose_waiting: why });
   assert.equal(desiredPoseView(labels("waiting"), power("driver_not_running"), true).text, "未回位：驱动没在跑；条件满足后自动回位");
   assert.equal(desiredPoseView(labels("released"), power("control_source: VR"), true).text, "已退出期望回位：控制权在别处（VR）。再点“期望回位”恢复");
+  assert.equal(desiredPoseView(labels("released"), power("claimed"), true).text, "Run 占用中，已退出期望回位；再点“期望回位”会打断 Run 回位一次");
   assert.equal(desiredPoseView(labels(""), undefined, true).short, "等待上报");
 });
 

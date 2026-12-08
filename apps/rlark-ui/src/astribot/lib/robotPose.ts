@@ -51,6 +51,8 @@ const reasons: Record<string, [string, string]> = {
   repairing: ["正在自动修复", "being repaired"],
   joints_not_read: ["读不到关节", "the joints are not read"],
   claimed: ["被 Run 占着", "held by a Run"],
+  taken: ["RLark 正在接管，Run 暂不能上电", "RLark is taking it over; a Run brings nothing up"],
+  run_not_released: ["Run 的会话 15 秒内没有释放，没有回位", "the Run's session was not released within 15 s; not homed"],
   in_use: ["正在被使用", "in use"],
   maintenance: ["在做维护", "under maintenance"],
   moving: ["正在移动", "moving"],
@@ -250,8 +252,6 @@ export function homeBlocked(
 ): string {
   const state = robotPowerState(robot.labels);
   if (view?.moving) return view.text;
-  if (robot.labels?.["rlark.io/robot-claim"])
-    return robotReasonLabel("claimed", zh);
   switch (state) {
     case "ready":
       return "";
@@ -335,6 +335,14 @@ export function desiredPoseView(
         home: false,
       };
     case "released":
+      if (waiting === "claimed" || waiting === "in_use")
+        return {
+          short: zh ? "Run 占用中" : "Run has it",
+          text: zh
+            ? "Run 占用中，已退出期望回位；再点“期望回位”会打断 Run 回位一次"
+            : "A Run has the robot and it left its desired home; press Want home again to interrupt the Run and home it once",
+          home: false,
+        };
       return {
         short: zh ? "已退出期望" : "Left",
         text: zh

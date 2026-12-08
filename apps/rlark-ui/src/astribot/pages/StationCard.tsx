@@ -673,7 +673,9 @@ export const StationCard = memo(function StationCard({
   const powerCodes = held ? "" : robotPowerCodes(nodeAnnotations?.["rlark.io/power"]);
   const codesNote = powerCodes && (powerNow === "fault" || (powerNow === "powered" && powerDesired === "ready"))
     ? `${powerNow === "fault" ? "" : zh ? "驱动起不来，" : "The driver does not stay up, "}${zh ? "厂商码" : "vendor codes"} ${vendorCodesLabel(powerCodes, zh)}` : "";
-  const stateNote = [held ? "" : robotPowerStateNote(powerNow, zh), codesNote].filter(Boolean).join(zh ? "；" : "; ");
+  // RLark is bound by no Run (user 12-08): its controls stay usable and interrupt the Run that holds the robot.
+  const runNote = !held && labels?.["rlark.io/robot-claim"] ? (zh ? "Run 占用中，RLark 的上下电、驱动和回位会打断它" : "A Run holds the robot; RLark's power, driver and home controls interrupt it") : "";
+  const stateNote = [held ? "" : robotPowerStateNote(powerNow, zh), runNote, codesNote].filter(Boolean).join(zh ? "；" : "; ");
   const requestView = power.request ? powerRequestText(power.request, zh) : undefined;
   const detailsID = `station-details-${station.metadata.namespace}-${station.metadata.name}`;
   const nameID = `${detailsID}-card-name`;
