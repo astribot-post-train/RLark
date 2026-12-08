@@ -3,9 +3,9 @@
 # reaches that robot's x86 and `ssh s1u-083-orin` reaches its Orin through it, with keys only.
 # - This machine's key goes on RLark's SSH key page as <name> (default: the host name). The Addon s1u-robot puts
 #   the page's keys on every robot it runs on.
-# - Robots that s1u-robot does not reach (the vendor's, or one cut off from the site) get the key from here: the
-#   robots' password is asked for once. The key line is the same one s1u-robot places, so it takes the line over
-#   when it gets the robot.
+# - With the robots' password, asked for once, the key also goes on every robot's x86 and Orin from here, so those
+#   s1u-robot does not reach (the vendor's, or one cut off from the site) take it too. The key line is the one
+#   s1u-robot places, so it takes the line over when it gets the robot.
 # - ~/.ssh/rlark/ holds the ssh_config and known_hosts, and ~/.ssh/config includes them. Run the script again after
 #   robots join.
 # Needs rlarkctl (or $RLARKCTL) logged in as an operator. An x86's host key must match a key RLark saw for it, or the
@@ -34,9 +34,8 @@ for m in json.load(sys.stdin):
 
 # Their x86 host keys, kept where they match what RLark saw, and their Host entries.
 : > "$DIR/extra"
-reached=()
 while read -r node address fingerprint; do
-  scanned=$(ssh-keyscan -T 5 -t ed25519 "$address" 2> /dev/null | grep -v '^#' || true)
+  scanned=$(timeout 6 ssh-keyscan -T 5 -t ed25519 "$address" 2> /dev/null | grep -v '^#' || true)
   if ! ssh-keygen -lf - <<< "$scanned" 2> /dev/null | awk '{print $2}' | grep -qxF "$fingerprint"; then
     echo "$node ($address): skipped, it does not answer or its host key is not the one RLark saw"
     continue
@@ -45,7 +44,6 @@ while read -r node address fingerprint; do
   cut -d' ' -f2,3 <<< "$scanned" | sed "s/^/$node /" >> "$DIR/known_hosts.local"
   printf 'Host %s\n  HostName %s\n  User %s\n  HostKeyAlias %s\n\nHost %s-orin\n  HostName %s\n  User %s\n  ProxyJump %s\n  HostKeyAlias %s-orin\n\n' \
     "$node" "$address" "$ACCOUNT" "$node" "$node" "$ORIN" "$ACCOUNT" "$node" "$node" >> "$DIR/extra"
-  reached+=("$node")
 done < "$DIR/unpublished"
 
 hosts=$(awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra" | xargs)
@@ -54,19 +52,22 @@ hosts=$(awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra" | xargs)
   cat "$DIR/published" "$DIR/extra"
 } > "$DIR/config"
 touch ~/.ssh/config
-grep -qxF "Include $DIR/config" ~/.ssh/config ||
-  { echo "Include $DIR/config"; cat ~/.ssh/config; } > "$DIR/user-config" && mv "$DIR/user-config" ~/.ssh/config
+if ! grep -qxF "Include $DIR/config" ~/.ssh/config; then
+  { echo "Include $DIR/config"; cat ~/.ssh/config; } > "$DIR/user-config"
+  mv "$DIR/user-config" ~/.ssh/config
+fi
 
-# The key on the robots RLark does not place it on: the password once, for every x86 and Orin.
-if (( ${#reached[@]} )); then
-  read -rsp "The robots' password (x86 and Orin), for ${#reached[@]} robots RLark does not reach: " ROBOT_PASSWORD
+# The key on every robot's x86 and Orin: the password once.
+robots=$(awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra" | grep -v -- '-orin$')
+if [[ -n $robots ]]; then
+  read -rsp "The robots' password (x86 and Orin), for $(wc -w <<< "$robots") robots: " ROBOT_PASSWORD
   echo
   export ROBOT_PASSWORD SSH_ASKPASS=$DIR/askpass SSH_ASKPASS_REQUIRE=force
   printf '#!/bin/sh\nprintf "%%s\\n" "$ROBOT_PASSWORD"\n' > "$SSH_ASKPASS"
   chmod 700 "$SSH_ASKPASS"
   line="$KEY rlark-operator:$NAME"
   place="umask 077; mkdir -p ~/.ssh; grep -qxF '$line' ~/.ssh/authorized_keys 2> /dev/null || echo '$line' >> ~/.ssh/authorized_keys"
-  for node in "${reached[@]}"; do
+  for node in $robots; do
     (ssh -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 "$node" "$place" && ssh -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 "$node-orin" "$place") \
       < /dev/null > /dev/null 2>&1 || echo "$node: the key was not placed on both"&
   done
