@@ -2,6 +2,7 @@
 	admin off
 	persist_config off
 	auto_https disable_redirects
+	default_sni 36.103.180.169
 	servers {
 		protocols h1 h2
 	}
@@ -11,11 +12,16 @@
 	bind 10.0.2.57
 	tls {
 		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
 			profile shortlived
 			disable_tlsalpn_challenge
+			alt_http_port 48180
 		}
 	}
-	header X-Content-Type-Options nosniff
+	header {
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options "nosniff"
+	}
 }
 
 https://36.103.180.169:51820 {
