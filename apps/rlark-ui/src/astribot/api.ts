@@ -318,7 +318,7 @@ export interface RobotResult extends RobotRef {
   reason: string;
 }
 
-export type RobotRollCallPhase = "homing" | "nodding" | "turning_wrist" | "answering" | "stopping" | "stop_unconfirmed" | "closed" | "failed";
+export type RobotRollCallPhase = "homing" | "nodding" | "answering" | "stopping" | "stop_unconfirmed" | "closed" | "failed";
 
 export interface RobotRollCallResult extends RobotResult {
   request_id?: string;

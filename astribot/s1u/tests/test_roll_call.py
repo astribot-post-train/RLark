@@ -46,7 +46,7 @@ class FakePose:
 class FakeAdapter:
     def __init__(self):
         self.calls, self.ready, self.stopped, self.speaking = [], True, True, False
-        self.pending = ""
+        self.nodding = True
         self.lamp_acknowledged = True
 
     def available(self):
@@ -56,12 +56,8 @@ class FakeAdapter:
         self.calls.append((action, operation["request_id"], fields))
         if action == "check":
             return {"ready": self.ready}
-        if action in ("nod", "wrist"):
-            return {"done": self.pending != action}
         if action == "status":
-            if fields["step"] == "signal":
-                return {"signaling": self.lamp_acknowledged, "speaking": self.speaking}
-            return {"done": self.pending != fields["step"]}
+            return {"nodding": self.nodding, "signaling": self.lamp_acknowledged, "speaking": self.speaking}
         if action == "stop":
             return {"stopped": self.stopped}
         return {}
@@ -100,7 +96,7 @@ def start(operation, id):
     return request(operation, "roll_call", id, before=reply["before"])
 
 
-def test_home_then_a_single_nod_and_wrist_turn_then_repeated_speech(robot):
+def test_home_then_nodding_with_the_lamp_and_repeated_speech_until_closed(robot):
     pose, adapter, operation = robot
     id = str(uuid.uuid4())
     assert start(operation, id)[0] == 202
@@ -108,7 +104,7 @@ def test_home_then_a_single_nod_and_wrist_turn_then_repeated_speech(robot):
     assert adapter.actions() == ["check"]
     pose.arrive()
     eventually(lambda: adapter.actions().count("speak") == 2)
-    assert adapter.actions() == ["check", "nod", "wrist", "signal", "speak", "speak"]
+    assert adapter.actions() == ["check", "nod", "signal", "speak", "speak"]
     assert all(fields == {"text": "S1U-336，我在"} for action, _, fields in adapter.calls if action == "speak")
     adapter.speaking = True
     time.sleep(.11)
@@ -119,18 +115,18 @@ def test_home_then_a_single_nod_and_wrist_turn_then_repeated_speech(robot):
     assert request(operation, "roll_call_check", id)[1]["phase"] == "closed"
 
 
-@pytest.mark.parametrize("stage", ["homing", "nodding", "turning_wrist"])
-def test_close_interrupts_each_motion_stage(robot, stage):
+@pytest.mark.parametrize("stage", ["homing", "nodding"])
+def test_close_interrupts_each_stage_before_the_voice(robot, stage):
     pose, adapter, operation = robot
     id = str(uuid.uuid4())
-    adapter.pending = {"homing": "", "nodding": "nod", "turning_wrist": "wrist"}[stage]
+    adapter.lamp_acknowledged = False  # the nod starts; the lamp never lights
     assert start(operation, id)[0] == 202
     if stage != "homing":
         pose.arrive()
     eventually(lambda: operation.current["phase"] == stage)
     assert request(operation, "roll_call_stop", id)[1]["phase"] == "stopping"
     eventually(lambda: operation.current["phase"] == "closed")
-    assert "speak" not in adapter.actions() and "signal" not in adapter.actions()
+    assert "speak" not in adapter.actions()
     assert bool(pose.stops) == (stage == "homing")
 
 
@@ -141,8 +137,7 @@ def test_speech_waits_for_the_lamp_bridge_acknowledgment(robot):
     assert start(operation, request_id)[0] == 202
     assert adapter.calls[0][2] == {"text": "S1U-336，我在"}
     pose.arrive()
-    eventually(lambda: any(action == "status" and fields == {"step": "signal"}
-                           for action, _, fields in adapter.calls))
+    eventually(lambda: any(action == "status" for action, _, _ in adapter.calls))
     assert "speak" not in adapter.actions()
     adapter.lamp_acknowledged = True
     eventually(lambda: "speak" in adapter.actions())
@@ -166,13 +161,23 @@ def test_unavailable_adapter_and_loss_of_control_block_motion(robot):
     id = str(uuid.uuid4())
     assert request(operation, "roll_call_check", id)[1]["reason"] == "roll_call_unavailable"
     assert pose.starts == 0
-    adapter.ready, adapter.pending = True, "nod"
+    adapter.ready, adapter.lamp_acknowledged = True, False
     assert start(operation, id)[0] == 202
     pose.arrive()
     eventually(lambda: "nod" in adapter.actions())
     pose.blocked = "estop"
     eventually(lambda: operation.current["phase"] == "failed")
-    assert operation.current["reason"] == "estop" and "wrist" not in adapter.actions()
+    assert operation.current["reason"] == "estop" and "speak" not in adapter.actions()
+
+
+def test_a_nod_that_ends_by_itself_ends_the_roll_call(robot):
+    pose, adapter, operation = robot
+    id = str(uuid.uuid4())
+    assert start(operation, id)[0] == 202
+    pose.arrive()
+    eventually(lambda: "speak" in adapter.actions())
+    adapter.nodding = False
+    eventually(lambda: operation.current["phase"] == "failed")
 
 
 def test_delayed_stop_cannot_cancel_a_new_operation(robot):

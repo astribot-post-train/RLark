@@ -6,12 +6,10 @@ import {
 } from "../api";
 import { robotReasonLabel } from "../lib/robotPose";
 import { robotPowerNote } from "../lib/siteNodeDisplay";
-import { confirmInPage } from "./ConfirmDialog";
 
 const phaseText: Record<RobotRollCallPhase, [string, string]> = {
   homing: ["回位中", "Returning home"],
   nodding: ["点头中", "Nodding"],
-  turning_wrist: ["转动夹爪中", "Turning wrist"],
   answering: ["点名中", "Answering roll call"],
   stopping: ["正在关闭", "Closing roll call"],
   stop_unconfirmed: ["关闭未确认", "Closure unconfirmed"],
@@ -63,14 +61,6 @@ export function RobotRollCall({
   const [closing, setClosing] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
   const click = useRef(false);
-  const mounted = useRef(false);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   // Watch direct receipts while the local operation is outstanding. Other consoles read the same phase via Node updates.
   useEffect(() => {
@@ -152,19 +142,6 @@ export function RobotRollCall({
     if (click.current || (!running && startBlock)) return;
     click.current = true;
     try {
-      if (
-        !running &&
-        !(await confirmInPage(
-          zh
-            ? `点名 ${number}\n\n机器人会回 Home、点头并转动夹爪。请确认目标机器人周围净空，现场急停可触达。`
-            : `Call ${number}\n\nThe robot will return home, nod, and turn its wrist. Confirm the area is clear and the emergency stop is reachable.`,
-          zh ? "开启点名" : "Start roll call",
-          zh,
-          true,
-        ))
-      )
-        return;
-      if (!mounted.current) return;
       const id = running ? currentID : newID();
       if (!id) return;
       setBusy(running ? "stop" : "start");

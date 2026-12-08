@@ -136,7 +136,7 @@ parameters:
   - name: rollCall
     displayName: 点名的动作
     description: |
-      控制台“点名”时机器人做的动作，JSON：{"nod": {…}, "wrist": {…}}，nod 和 wrist 各有 part、axis、delta（弧度，0.01–0.12）、seconds（1.5–3）、lower、upper（这个关节允许的范围）；nod 只动头部俯仰（astribot_head 的 1 轴），wrist 只动一只手臂的腕（astribot_arm_left/right 的 5 或 6 轴）。节点调优把它写到宿主机 /run/rlark/s1u/roll-call.json，设备层启动时读；动作、灯和语音由设备层和 Orin 的灯光桥接做（RLark astribot/docs/design/s1u-roll-call.md）。所有机器人共用一份，先在一台上现场验过再写。空 = 不点名（按钮灰着）。
+      控制台“点名”时机器人的动作，JSON：{"nod": {"seconds": 3}}：回位后一直点头，头部从回位时的直立位置慢慢低到它能到的最低处（SDK 的俯仰限位减 0.05 rad）再抬回来，seconds 是低下去一趟的秒数（2–6），直到关闭点名；同时灯黄色闪烁、念“S1U 编号 我在”。关闭后头回到起始位置；急停、报错或失去控制时停在原处。节点调优把它写到宿主机 /run/rlark/s1u/roll-call.json，设备层读；动作、灯和语音由设备层和 Orin 的灯光桥接做（RLark astribot/docs/design/s1u-roll-call.md）。所有机器人共用一份。空 = 不点名（按钮灰着）。
     type: string
     default: ""
     required: false

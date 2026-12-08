@@ -11,11 +11,11 @@ The adapter handles `POST /roll-call/v1` with JSON fields `action`, `request_id`
 | Action | Contract |
 |---|---|
 | `check` | Accepts the expected announcement `text`. Return `ready: true` only when the commissioned motion profile, control availability, and the lamp bridge's matching audio profile are ready. This request has no physical effects. |
-| `nod`, `wrist` | Start the named gesture once after the node's Home gate. Return `done: true` only after checking actual motion and confirming the joint has returned to its start and is stationary. The nod moves only the head pitch. The wrist gesture holds gripper aperture and other joints at rest. |
-| `status` | With `step: nod` or `step: wrist`, return `done`. With `step: signal`, return booleans `signaling` and `speaking`. Renew only the currently active operation's hardware watchdog here. |
-| `signal` | Request a temporary blinking amber override for the operation. The caller waits for `status` to confirm that the lamp bridge applied it before requesting speech. E-stop and fault indications take precedence. The override must release automatically if the client stops renewing it. |
+| `nod` | After the node's Home gate, start nodding without end: only the head's pitch, slowly from where Home left it down to just short of its lowest and back, until the operation stops. On a stop or a lost lease the head comes back up to its start; a fault, an e-stop or lost control leaves it where it is. |
+| `status` | Return booleans `nodding`, `signaling` and `speaking`. Renew only the currently active operation's hardware watchdog here. |
+| `signal` | While nodding, request a temporary blinking amber override for the operation. The caller waits for `status` to confirm that the lamp bridge applied it before requesting speech. E-stop and fault indications take precedence. The override must release automatically if the client stops renewing it. |
 | `speak` | Play the provided `text` once. Serialize playback and support cancelling its current audio. |
-| `stop` | Block any later motion or sound for the ID, stop its running actions, and return the lamp to its prior owner. Return `stopped: true` only when all requested effects are confirmed stopped. Repeated requests and a stop before start are safe. |
+| `stop` | Block any later motion or sound for the ID, stop its running actions, and return the lamp to its prior owner. Return `stopped: true` only when the head is back and still and the lamp and the voice are confirmed off. Repeated requests and a stop before start are safe. |
 
 The adapter must own a watchdog that stops motion and releases audio and lights if the coordinator dies or the local control, joint feedback, or safety checks become unavailable. The site must verify device feedback, the stop path at each stage and the lamp/voice behavior before enabling the pilot. The console can initiate a roll call. Operators can inspect or stop an identified request with `rlarkctl robot roll-call-status <name> <namespace> <node_uid>` and `rlarkctl robot stop-roll-call <name> <namespace> <node_uid> <request_id>`.
 
@@ -27,4 +27,4 @@ RLark 通过现有机器人姿态接口执行点名，设备在节点注解 `rla
 
 播报文本沿用登记编号的原始格式，支持连字符和 `s1u_083` 这样的下划线编号。
 
-S1U 电源容器通过 `/host/roll-call.sock` 访问宿主机 `/run/rlark/s1u/roll-call.sock`，仅接受 root 所有且组和其他用户无访问权限的 Unix socket。Fleet 的 S1U 设备镜像复用 SDK 指令线程和 Run 控制锁执行动作，Orin 灯桥回报灯态和播报状态。动作由 s1u-robot Addon 的 `rollCall` 值给出，节点调优写到宿主机 `/run/rlark/s1u/roll-call.json`，Fleet 设备层启动时读；没有它机器人报 `available: false`，按钮灰着。所有机器人共用一份，先在一台上有人守着急停验过再写。Orin 的灯光桥接让灯黄色闪烁，并用所有机器人共用的语音片段念“S1U 编号 我在”。接口及字段见上表。适配器按操作 ID 隔离请求，租约断开后停止动作和应答。急停和故障指示优先。点头只动头部俯仰，转腕保持夹爪开度和其他关节姿势。开启从现场控制台发起，查询和关闭可使用上面的两个 `rlarkctl` 命令。
+S1U 电源容器通过 `/host/roll-call.sock` 访问宿主机 `/run/rlark/s1u/roll-call.sock`，仅接受 root 所有且组和其他用户无访问权限的 Unix socket。Fleet 的 S1U 设备镜像复用 SDK 指令线程和 Run 控制锁执行动作，Orin 灯桥回报灯态和播报状态。动作由 s1u-robot Addon 的 `rollCall` 值给出，节点调优写到宿主机 `/run/rlark/s1u/roll-call.json`，Fleet 设备层读；没有它机器人报 `available: false`，按钮灰着。所有机器人共用一份，先在一台上有人守着急停验过再写。Orin 的灯光桥接让灯黄色闪烁，并用所有机器人共用的语音片段念“S1U 编号 我在”。接口及字段见上表。适配器按操作 ID 隔离请求，租约断开后停止动作和应答。急停和故障指示优先。回位后一直点头：只动头部俯仰，从直立慢慢低到最低处再抬回，直到关闭点名；关闭后头回到起始位置，急停、报错或失去控制时停在原处。点名不弹确认框。开启从现场控制台发起，查询和关闭可使用上面的两个 `rlarkctl` 命令。

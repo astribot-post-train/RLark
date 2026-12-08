@@ -15,9 +15,8 @@ import uuid
 ADAPTER = Path("/host/roll-call.sock")
 SPEAK_INTERVAL = 5.0
 POLL = 0.25
-STEP_TIMEOUT = 8.0
 HOME_TIMEOUT = 15.0
-ACTIVE = ("homing", "nodding", "turning_wrist", "answering", "stopping", "stop_unconfirmed")
+ACTIVE = ("homing", "nodding", "answering", "stopping", "stop_unconfirmed")
 ROBOT_ID = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", re.ASCII)
 
 
@@ -235,17 +234,11 @@ class RollCall:
         with self.lock:
             self.update(operation, phase, reason)
 
-    def step(self, operation, action, phase):
-        self.watch(operation)
-        self.phase(operation, phase)
-        self.watch(operation)
-        state = self.adapter(action, operation)
-        until = time.monotonic() + STEP_TIMEOUT
-        while state.get("done") is not True:
-            if self.cancel.wait(POLL) or time.monotonic() >= until:
-                raise Interrupted(self.reason or "roll_call_motion_timeout")
-            self.watch(operation)
-            state = self.adapter("status", operation, step=action)
+    def alive(self, operation):
+        state = self.adapter("status", operation)
+        if state.get("nodding") is not True:
+            raise RuntimeError("roll call lost its nod")
+        return state
 
     def run(self, operation):
         until = time.monotonic() + HOME_TIMEOUT
@@ -256,12 +249,14 @@ class RollCall:
         if not self.pose.report or self.pose.report["phase"] != "arrived":
             raise Interrupted("roll_call_home_failed")
 
-        self.step(operation, "nod", "nodding")
-        self.step(operation, "wrist", "turning_wrist")
+        # Home, the robot nods without end (down to the lowest its head goes and back) until it is closed; the lamp
+        # flashes and the robot's number is said meanwhile. Each poll renews the adapter's lease on all of it.
         self.watch(operation)
+        self.phase(operation, "nodding")
+        self.adapter("nod", operation)
         self.adapter("signal", operation)
         until = time.monotonic() + 2.0
-        while not self.adapter("status", operation, step="signal").get("signaling"):
+        while not self.alive(operation).get("signaling"):
             if self.cancel.wait(POLL) or time.monotonic() >= until:
                 raise Interrupted(self.reason or "roll_call_adapter_failed")
             self.watch(operation)
@@ -269,7 +264,7 @@ class RollCall:
         due = time.monotonic()
         while True:
             self.watch(operation)
-            state = self.adapter("status", operation, step="signal")
+            state = self.alive(operation)
             if state.get("signaling") is not True or type(state.get("speaking")) is not bool:
                 raise RuntimeError("roll call lost the lamp or speaker")
             now = time.monotonic()
