@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const page = await readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8");
+const operator = await readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8");
 // The frame the administrator's page shares with the robot operator's page.
 const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
@@ -25,6 +26,8 @@ const rejoinLib = await readFile(new URL("../src/astribot/lib/robotRejoin.ts", i
 
 test("the site-node page keeps the toolbar and groups robot clusters apart in a bounded column", () => {
   assert.match(page, /<StationsSharedView/);
+  // The operator entry has no app shell, so it mounts the shared view in the same main column.
+  assert.match(operator, /<main className="main-area"><StationsSharedView/);
   assert.match(shared, /className="page-content resource-page stations-page"/);
   assert.match(shared, /className="stations-frame"/);
   assert.match(shared, /className="stations-phase-tabs"/);

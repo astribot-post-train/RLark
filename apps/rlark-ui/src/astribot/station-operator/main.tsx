@@ -259,7 +259,9 @@ function GuestStationsPage({
   // Without real devices a cell never claims a frame, so nothing asks for one.
   const quiet = (cell: CameraCell): CameraCell => allowCameraFetch ? cell : { ...cell, frames: false };
 
-  return <StationsSharedView
+  // This entry has no admin shell. The shared main column is the scrollport;
+  // #root stays overflow:hidden and would clip the list otherwise.
+  return <main className="main-area"><StationsSharedView
     role="guest" zh copy={copy.zh}
     phase={phase} phaseTabs={phaseTabs} phaseCount={(value) => stations.filter((station) => !value || stationPhase(station) === value).length} onPhase={setPhase}
     view={view} onView={setView} modes={modes}
@@ -376,7 +378,7 @@ function GuestStationsPage({
           }} />
         </StationGroup>)}
     </section>
-  </StationsSharedView>;
+  </StationsSharedView></main>;
 }
 
 const finalStates = new Set(["completed", "stopped", "failed", "refused", "expired", "target-changed", "observation-timeout"]);

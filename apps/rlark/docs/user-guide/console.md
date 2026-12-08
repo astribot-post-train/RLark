@@ -48,7 +48,7 @@ On **Nodes**, an administrator starts removal with the row's **Remove** action. 
 
 ### Robot operators
 
-When the station operator console is enabled, the **Robot operator** role opens the dedicated station console. The station gateway limits reads and commands to the configured cluster scope. Administrators can limit sign-in to a designated canary account. See [Station operator rollout](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/iam/deploy.md) for the scope and enablement checks.
+When the station operator console is enabled, the **Robot operator** role opens the dedicated station console. The station gateway limits reads and commands to the configured cluster scope. Administrators can limit sign-in to a designated canary account. See [Station operator rollout](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/iam/deploy.md) for the scope and enablement checks. The station list uses the same scrolling content column as the administrator console, so the mouse wheel and touch reach nodes below the first screen.
 
 ### Site Node Details
 
