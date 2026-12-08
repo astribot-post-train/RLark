@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "../../styles.css";
 import "../styles.css";
+// The frame, toolbar and cards come from the administrator's station page; this entry renders them directly.
+import "../pages/Stations.css";
+import "../pages/StationsCards.css";
 import { copy } from "../../i18n";
 import type { StationItem } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
