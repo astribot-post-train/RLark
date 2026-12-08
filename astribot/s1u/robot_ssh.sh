@@ -36,7 +36,7 @@ for m in json.load(sys.stdin):
 : > "$DIR/extra"
 reached=()
 while read -r node address fingerprint; do
-  scanned=$(ssh-keyscan -T 5 "$address" 2> /dev/null | grep -v '^#' || true)
+  scanned=$(ssh-keyscan -T 5 -t ed25519 "$address" 2> /dev/null | grep -v '^#' || true)
   if ! ssh-keygen -lf - <<< "$scanned" 2> /dev/null | awk '{print $2}' | grep -qxF "$fingerprint"; then
     echo "$node ($address): skipped, it does not answer or its host key is not the one RLark saw"
     continue
