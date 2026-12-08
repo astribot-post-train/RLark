@@ -171,3 +171,7 @@ StorageClass 接口管理控制面声明。Replication 和 Delivery 控制器会
 管理员可使用 `GET /api/v1/network/overview`、`GET /api/v1/network/paths` 和 `GET /api/v1/network/paths/{id}/samples`，均需管理员 JWT。概览接受 `cluster` 与 `node`（集群名称与 Node UID），返回有效期 30 秒的快照 ID。路径分页沿用同一 ID、筛选范围及游标。趋势查询沿用该 ID，可选 300 或 900 秒。HTTP 409 时重新获取概览。功能关闭时返回 HTTP 404。
 
 概览标明拓扑是否截断到 400 条边，路径列表仍可读取完整快照。业务汇总使用各路径最近的新鲜窗口，趋势按一分钟分桶。
+
+## 整机重启
+
+`POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/machine-restart` 是仅管理员可调用、绑定 Node UID 的 S1U 整机重启请求。查询参数传入 `namespace`，JSON 请求体包含 `request_id`、`node_uid` 和预读 Node 时的 `resource_version`。`202 Accepted` 表示请求已记录并交给场站 tuner。节点配置、占用和急停守卫仍然生效，响应不代表机器已重启。Node 已变化、不符合条件或之前的请求仍未完成时返回 `409 Conflict`。

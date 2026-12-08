@@ -283,7 +283,7 @@ export const stationsApi = {
   // rlark.io/restart-request-state. Only this label is written; the claim holder's rlark.io/robot-restart annotation is
   // never touched, and no Wake-on-LAN or shell path is involved. The resourceVersion of the read that passed the
   // outstanding-request check makes the write conditional: a 409 means another request changed the Node first.
-  requestRestart(node: string, namespace: string, requestID: string, nodeUID: string, resourceVersion?: string) {
+  requestRestart(node: string, namespace: string, requestID: string, resourceVersion?: string, nodeUID?: string) {
     if (webBase() === "/rlark") {
       return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/machine-restart`, { namespace }), {
         method: "POST", body: { request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion },

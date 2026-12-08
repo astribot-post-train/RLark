@@ -254,8 +254,8 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
           target.node,
           target.namespace,
           requestID,
-          target.nodeUID,
           resourceVersion,
+          target.nodeUID,
         );
       } catch (reason) {
         const error =

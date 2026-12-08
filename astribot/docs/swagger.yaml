@@ -1744,6 +1744,36 @@ paths:
         '400': {description: level, holder or request_id is invalid}
         '404': {description: Not Found}
         '409': {description: "ROBOT_CLAIM_BUSY: the robot is not held by holder for the caller (details.current: its claim, null: none), or its station is marked (details.mark)"}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/machine-restart:
+    post:
+      tags: [Node]
+      summary: Request a whole-machine restart
+      description: >-
+        Administrator-only. Records a UID-bound, one-shot restart request for an enrolled S1U Node. The station tuner
+        applies its node-profile, occupancy, and emergency-stop guards. A 202 response means the request was accepted,
+        not that the machine rebooted. The supplied resourceVersion prevents overwriting a Node changed after the
+        caller's preflight read.
+      operationId: requestMachineRestart
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id, node_uid, resource_version]
+              properties:
+                request_id: {type: string, description: DNS label identifying this one-shot request}
+                node_uid: {type: string, description: Kubernetes UID of the enrolled physical Node}
+                resource_version: {type: string, description: Resource version observed by the caller before submission}
+      responses:
+        '202': {description: Restart request recorded for station processing}
+        '400': {description: Missing or invalid request fields}
+        '403': {description: Caller is not an administrator or cannot access the Node tenant}
+        '404': {description: Node or enrolled station member not found}
+        '409': {description: Node changed, is not an eligible S1U, is in use, or has an unfinished restart request}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/station:
     put:
       tags: [Node]

@@ -441,17 +441,16 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(page, /someone is on site/);
   assert.match(page, /急停守卫|emergency-stop guards/);
   assert.match(page, /nodeUID: item\.spec\.nodeUID/);
-  // Only the standalone label is written through the existing admin Node PATCH; the claim holder's annotation and
-  // command paths are not used.
-  assert.match(stationsApi, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string\)/);
-  assert.match(stationsApi, /\[RESTART_REQUEST_LABEL\]: requestID/);
-  assert.match(stationsApi, /resourceVersion/);
+  // Public administration uses the versioned Gateway POST. Internal administration keeps its older Node PATCH call.
+  assert.match(stationsApi, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
+  assert.match(stationsApi, /if \(webBase\(\) === "\/rlark"\)[\s\S]*?method: "POST", body: \{ request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion \}/);
+  assert.match(stationsApi, /labels: \{ \[RESTART_REQUEST_LABEL\]: requestID \},[\s\S]*?\.\.\.\(resourceVersion \? \{ resourceVersion \} : \{\}\)/);
   assert.match(stationsApi, /nodesApi\.patch/);
   assert.doesNotMatch(page, /robot-restart/);
   assert.doesNotMatch(page, /wake-on-lan|WakeOnLan/i);
   // A read that passed the outstanding check pins the write: 409 asks for a re-check and is never retried.
   assert.match(restartHook, /resourceVersion = node\.metadata\?\.resourceVersion/);
-  assert.match(restartHook, /remained[\s\S]*?requestRestart|requestRestart\(\s*target\.node,\s*target\.namespace,\s*requestID,\s*resourceVersion,?\s*\)/);
+  assert.match(restartHook, /requestRestart\(\s*target\.node,\s*target\.namespace,\s*requestID,\s*resourceVersion,\s*target\.nodeUID,?\s*\)/);
   assert.match(restartHook, /ApiError/);
   assert.match(restartHook, /status === 409/);
   assert.match(restartHook, /不会自动重试写入|not retried automatically/);

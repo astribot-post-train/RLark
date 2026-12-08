@@ -181,3 +181,7 @@ Both endpoints return `409 Conflict` when the requested cluster lacks a unique `
 The administrator-only endpoints are `GET /api/v1/network/overview`, `GET /api/v1/network/paths`, and `GET /api/v1/network/paths/{id}/samples`. Use an administrator JWT. The overview accepts `cluster` and `node` (the Cluster name and Node UID) and returns a 30-second snapshot ID. Reuse it with the same scope and cursor for path pagination. Use the same ID for 300- or 900-second trends. On HTTP 409, load a new overview. Disabled deployments return HTTP 404.
 
 The overview reports whether the topology is limited to 400 edges. The path list still pages through the complete snapshot. The overview combines the latest fresh business sample for each path. Historical points aggregate samples within one-minute buckets.
+
+## Whole-machine restart
+
+`POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/machine-restart` is an administrator-only, UID-bound request for an enrolled S1U Node. Send `namespace` in the query and a JSON body containing `request_id`, `node_uid`, and the `resource_version` from the preflight Node read. `202 Accepted` records the request for the station tuner. Its node-profile, occupancy, and emergency-stop guards still apply, and the response does not confirm a reboot. A changed or ineligible Node and an unfinished earlier request return `409 Conflict`.
