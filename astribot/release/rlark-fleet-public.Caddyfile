@@ -1,0 +1,135 @@
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+
+(public_https) {
+	bind 10.0.2.57
+	tls {
+		issuer acme {
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+	header X-Content-Type-Options nosniff
+}
+
+https://36.103.180.169:51820 {
+	import public_https
+	@private path /api/auth/setup /api/auth/setup/ /api/access-info /api/access-info/
+	@foreign_origin {
+		header Origin *
+		not header Origin https://36.103.180.169:51820
+	}
+	route {
+		respond @private 404
+		respond @foreign_origin 403
+		reverse_proxy http://10.254.240.4:30800 {
+			header_up Cookie "access_token={http.request.cookie.access_token}"
+			header_down Set-Cookie "^(?i:__Host-astribot_session)=.*$" ""
+			header_down Set-Cookie "^(.+)$" "$1; Secure"
+		}
+	}
+}
+
+(rlark_session) {
+	header_up Cookie "astribot_session={http.request.cookie.__Host-astribot_session}; rlark_account_switch={http.request.cookie.rlark_account_switch}"
+	header_down -Access-Control-Allow-Origin
+	header_down -Access-Control-Allow-Credentials
+}
+
+https://36.103.180.169:51821 {
+	import public_https
+	header {
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+	@foreign_origin {
+		header Origin *
+		not header Origin https://36.103.180.169:51821
+	}
+	@foreign_api {
+		path /fleet/api/* /rlark/api/*
+		header Sec-Fetch-Site *
+		not header Sec-Fetch-Site same-origin
+	}
+	@foreign_websocket {
+		header Upgrade websocket
+		not header Origin https://36.103.180.169:51821
+	}
+	@api_write {
+		path /fleet/api/* /rlark/api/*
+		not method GET HEAD
+		not header Origin https://36.103.180.169:51821
+	}
+	@legacy_document {
+		method GET HEAD
+		path / /overview /admin /admin/ /login
+	}
+	@rlark_entry {
+		method GET HEAD
+		path /rlark /rlark/ /rlark/overview /rlark/admin /rlark/admin/
+	}
+	@fleet_login {
+		method GET HEAD
+		path /fleet/login
+	}
+	@fleet {
+		path /fleet /fleet/*
+	}
+	@iam_authentication {
+		method POST
+		path /rlark/api/iam/login /rlark/api/iam/logout
+	}
+	@rlark {
+		method GET HEAD
+		path /rlark/admin/stations /rlark/login /rlark/login-hero.jpg /rlark/astribot-logo-light.png /rlark/rlark-logo-zh-light.png /rlark/rlark-logo-en-light.png /rlark/favicon.png /rlark/assets/* /rlark/api/iam/session /rlark/api/v1/station/stations
+	}
+	@station_read {
+		method GET HEAD
+		path_regexp ^/rlark/api/v1/(station/stations/[^/]+/(body-state|operations/[^/]+)|rlinf[.]io/v1alpha1/nodes/[^/]+/cameras(/[^/]+(/stream)?)?)$
+	}
+	route {
+		respond @foreign_origin 403
+		respond @foreign_api 403
+		respond @foreign_websocket 403
+		respond @api_write 403
+		redir @legacy_document /rlark/ 302
+		redir @rlark_entry /rlark/admin/stations 302
+		redir @fleet_login /rlark/login?{query} 302
+		handle @fleet {
+			reverse_proxy http://10.254.240.1:33334 {
+				import rlark_session
+				header_up -Authorization
+				header_up -X-Fleet-Run-Identifier
+				header_up -X-Fleet-Run-Secret
+				header_up -X-Fleet-Public-Proxy
+				header_down -Set-Cookie
+			}
+		}
+		handle @iam_authentication {
+			reverse_proxy http://10.254.240.1:18081 {
+				import rlark_session
+				header_down Set-Cookie "(?i)^astribot_session=(.*); Path=/rlark/(.*)$" "__Host-astribot_session=$1; Path=/$2; Secure"
+			}
+		}
+		handle @rlark {
+			reverse_proxy http://10.254.240.1:18081 {
+				import rlark_session
+				header_down -Set-Cookie
+			}
+		}
+		handle @station_read {
+			reverse_proxy http://10.254.240.1:18081 {
+				import rlark_session
+				header_down -Set-Cookie
+				flush_interval 100ms
+			}
+		}
+		respond 404
+	}
+}

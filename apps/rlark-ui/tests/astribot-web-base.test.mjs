@@ -124,11 +124,15 @@ test("a prefix login keeps Location targets and next under /rlark, and root logi
   assert.equal(readNext("?next=/rlark/", "/rlark/login"), "/rlark/");
   assert.equal(readNext("?next=/admin/stations", "/rlark/login"), "/rlark/admin/stations");
   assert.equal(readNext("", "/rlark/login"), "/rlark/");
+  assert.equal(readNext("?next=%2Ffleet%2Fdata%3Ftask%3Da", "/rlark/login"), "/fleet/data?task=a");
+  assert.equal(readNext("?next=/fleet/../data_tools/", "/rlark/login"), "/rlark/");
+  assert.equal(readNext("?next=/fleet/%2e%2e/data_tools/", "/rlark/login"), "/rlark/");
   globalThis.window = { location: { pathname: "/rlark/login", search: "" } };
   try {
     assert.equal(landingPath("/admin/stations", "robot-operator"), "/rlark/admin/stations");
     assert.equal(landingPath("/", "admin"), "/rlark/admin");
     assert.equal(landingPath("/admin/iam", "operator"), "/rlark/");
+    assert.equal(landingPath("/fleet/data?task=a", "robot-operator"), "/fleet/data?task=a");
   } finally {
     delete globalThis.window;
   }

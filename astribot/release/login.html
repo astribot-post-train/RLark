@@ -272,6 +272,11 @@
       var name = "";
       try { name = window.location.pathname || ""; } catch (e) { name = ""; }
       if (name !== "/rlark" && name.indexOf("/rlark/") !== 0) return path;
+      if (/^\/fleet(?:[/?#]|$)/.test(path)) {
+        var target = new URL(path, window.location.href || "https://console.invalid/");
+        if (/^\/fleet(?:\/|$)/.test(target.pathname)) return target.pathname + target.search + target.hash;
+        return "/rlark/";
+      }
       if (path === "/rlark" || path.indexOf("/rlark/") === 0) return path;
       var cut = path.search(/[?#]/);
       var pathname = cut < 0 ? path : path.slice(0, cut);
@@ -312,6 +317,7 @@
       if (pathname === "/") return root + "/" + suffix;
       return root + pathname + suffix;
     }
+    if (base() && /^\/fleet(?:[/?#]|$)/.test(next)) return next;
     var bare = strip(next);
     if (role === "robot-operator") return join("/admin/stations");
     if (role === "viewer" && /^\/terminal(?:[\/?#]|$)/.test(bare)) return join("/");
