@@ -12,8 +12,18 @@ import type { RobotPowerRequest } from "../components/useRobotPower";
 import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import { useCameraClock } from "../components/useCameraClock";
 import {
-  cameraCells, cameraFramePath, camerasPath, cameraStreamPath, formatCameraMilliseconds, guestSnapshotCells, publishedCameras, readCameraAge,
-  type CameraCell, type CameraFps, type CameraMediaClient, type CameraView,
+  cameraCells,
+  cameraFramePath,
+  camerasPath,
+  cameraStreamPath,
+  formatCameraMilliseconds,
+  guestSnapshotCells,
+  publishedCameras,
+  readCameraAge,
+  type CameraCell,
+  type CameraFps,
+  type CameraMediaClient,
+  type CameraView,
 } from "../lib/cameras";
 import { robotVersions } from "../lib/robotVersions";
 import {
@@ -636,7 +646,8 @@ interface StationCardProps {
 
 export const StationCard = memo(function StationCard({
   station, cluster, node, siteNode, admission, labels, powerNote, siteDataState, now, zh, expanded, chosen, power, restart, recheck, rejoin, variant, liveEnabled, fps,
-  onToggle, onChoose, holderMachine, onZoom, cameraReport, surface = "admin", guestActions, chooseDisabled = false, mediaClient, nodeUID, mediaActive: guestMediaActive,
+  onToggle, onChoose, holderMachine, onZoom, cameraReport, surface = "admin", guestActions, chooseDisabled = false, mediaClient, nodeUID,
+  mediaActive: guestMediaActive,
 }: StationCardProps) {
   const admin = surface === "admin";
   const subscribeRejoin = useCallback((listener: () => void) => subscribeRejoinObservation(rejoin.liveKey, listener), [rejoin.liveKey]);
@@ -684,9 +695,15 @@ export const StationCard = memo(function StationCard({
   const expanderID = `station-expand-${station.metadata.namespace}-${station.metadata.name}`;
   const published = publishedCameras(siteNode?.cameras ?? cameraReport);
   const fetchPictures = admin || guestMediaActive === true;
-  const cameraList = !robot ? [] : admin
-    ? cameraCells(published, zh, siteDataState !== "unavailable")
-    : guestSnapshotCells(published, zh, fetchPictures && phase === "Bound" && !held);
+  const cameraList = !robot
+    ? []
+    : admin
+      ? cameraCells(published, zh, siteDataState !== "unavailable")
+      : guestSnapshotCells(
+          published,
+          zh,
+          fetchPictures && phase === "Bound" && !held,
+        );
   const versions = robotVersions(nodeAnnotations, published, zh);
   // The measured rate is painted straight into this node by the stream effect, like the frame-age line.
   const measuredFps = useRef<HTMLSpanElement>(null);
@@ -890,7 +907,9 @@ export const StationCard = memo(function StationCard({
   </footer>;
   return <article className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
     <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} versions={versions.cameras}
-      allowWhep={admin} mediaClient={mediaClient} nodeUID={nodeUID} mediaActive={fetchPictures} overlayTop={overlayTop} placeholder={placeholder} />
+      allowWhep={admin} mediaClient={mediaClient} nodeUID={nodeUID}
+      mediaActive={fetchPictures}
+      overlayTop={overlayTop} placeholder={placeholder} />
     {dock}
     <dl className="station-tile-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
     {admin && (recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">

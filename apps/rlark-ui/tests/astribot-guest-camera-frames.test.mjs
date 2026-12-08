@@ -83,7 +83,10 @@ test("the guest card is wired to snapshots and the administrator card is not nar
   assert.match(operator, /liveEnabled=\{cardLive && Boolean\(cameraReport\)\}/);
   assert.match(operator, /liveEnabled=\{false\}/);
   assert.match(operator, /allowWhep=\{false\}/);
-  assert.match(card, /guestSnapshotCells\(published, zh, fetchPictures && phase === "Bound" && !held\)/);
+  assert.match(
+    card,
+    /guestSnapshotCells\(\s*published,\s*zh,\s*fetchPictures && phase === "Bound" && !held,?\s*\)/,
+  );
   assert.match(card, /mediaActive=\{fetchPictures\}/);
   assert.match(card, /allowWhep=\{admin\}/);
   assert.doesNotMatch(card, /mediaActive=\{admin\}/);
