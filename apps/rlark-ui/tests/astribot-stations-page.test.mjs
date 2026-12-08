@@ -276,6 +276,13 @@ test("the robot grid fills its row and inventory nodes render as quiet rows", ()
   assert.match(page, /相机异常/);
 });
 
+test("the card shows the robot's round trip, flagged past 10 ms", () => {
+  // The clock measurement's round trip, after the UID; a queued link reads at once on the card.
+  assert.match(card, /UID \{shortUID\(station\.spec\.nodeUID\)\}<\/code>\{siteNode\?\.clock && [\s\S]*?round_trip_ms > 10 \? " is-slow"/);
+  assert.match(card, /\{zh \? "往返" : "RTT"\} \{siteNode\.clock\.round_trip_ms < 10/);
+  assert.match(cardsStyles, /\.station-tile-rtt\.is-slow \{ color:/);
+});
+
 test("the card top line carries the main camera name, frame age and fetch time", () => {
   // The main camera's name, frame age and fetch time sit with the robot's name, above the model / UID line.
   assert.match(card, /className="station-tile-title"[\s\S]*?<small ref=\{cameraMetrics\} className="station-tile-camera-metrics"/);

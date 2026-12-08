@@ -784,7 +784,7 @@ export const StationCard = memo(function StationCard({
             <small ref={cameraMetrics} className="station-tile-camera-metrics" title={zh ? "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。" : "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser."} />
             {cameraVersion && <small className="station-tile-camera-metrics">{cameraVersion}</small>}
           </div>
-          <small>{machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code></small>
+          <small>{machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} · <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code>{siteNode?.clock && <> · <span className={`station-tile-rtt${siteNode.clock.round_trip_ms > 10 ? " is-slow" : ""}`} title={zh ? "管理机经隧道到这台机器人的往返耗时（对时测量，约 30 s 一次）。超过 10 ms 说明链路排队，时钟只测得准到它的一半。" : "Round trip from the management plane to this robot through its tunnel (the clock measurement, about every 30 s). Over 10 ms the link is queued, and the clock is known only to half of it."}>{zh ? "往返" : "RTT"} {siteNode.clock.round_trip_ms < 10 ? siteNode.clock.round_trip_ms.toFixed(1) : Math.round(siteNode.clock.round_trip_ms)} ms</span></>}</small>
           {admin && <RobotHolderSwitch node={{ ...node, metadata: { ...node.metadata, namespace: station.metadata.namespace, labels } } as CRDNode} machine={holderMachine} zh={zh} />}
         </div>
         <small ref={measuredFps} className="station-tile-measured-fps" />

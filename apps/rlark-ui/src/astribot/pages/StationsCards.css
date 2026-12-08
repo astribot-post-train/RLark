@@ -908,6 +908,7 @@
 .stations-page .station-tile-tag.is-status-bound::before { background: #58d68d; }
 .stations-page .station-tile-tag.is-warning { color: rgb(255 226 178 / .96); }
 .stations-page .station-tile-tag.is-warning::before { background: var(--orange); }
+.stations-page .station-tile-rtt.is-slow { color: rgb(255 226 178 / .96); }
 .stations-page .station-tile-tag.is-alert,
 .stations-page .station-tile-tag.is-status-conflict { color: rgb(255 205 210 / .96); }
 .stations-page .station-tile-tag.is-alert::before,
