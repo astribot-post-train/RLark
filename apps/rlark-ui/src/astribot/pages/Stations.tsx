@@ -5,6 +5,7 @@ import { useRobotMachines } from "../components/useRobotMachines";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Boxes, Check, ChevronDown, House, KeyRound, ListFilter, Server } from "lucide-react";
+import { webBase } from "../../webBase";
 import { ApiError } from "../../api";
 import { clustersApi, nodesApi } from "../../backend";
 import { machinesApi, nodeAdmissionsApi, selfHealApi, siteNodesApi, stationsApi, type NodeOperation, type StationItem, type StationSummary } from "../api";
@@ -89,6 +90,7 @@ function rejoinApiCode(reason: unknown): string {
 
 export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin: (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void; onModels?: () => void }) {
   const zh = c.nav.overview === "总览";
+  const publicInventory = webBase() === "/rlark";
   const [items, setItems] = useState<StationItem[]>([]);
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   // The Nodes by "<namespace>/<name>", for the display names of the site nodes.
@@ -168,11 +170,19 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       return result;
     };
 
-    void stationsApi.summary(clusterID || undefined, signal)
+    if (!publicInventory) void stationsApi.summary(clusterID || undefined, signal)
       .then((result) => { if (!signal.aborted) setServerSummary(result); })
       .catch(() => { if (!signal.aborted) setServerSummary(undefined); });
 
     try {
+      if (publicInventory) {
+        const records = await loadStations();
+        if (!signal.aborted) {
+          setItems(records);
+          setSiteDataState("unavailable");
+        }
+        return;
+      }
       const [records, latestClusters, nodes] = await Promise.all([
         loadStations(), clustersApi.list<ClusterSummary>(), nodesApi.list(),
       ]);
@@ -182,7 +192,9 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       setItems(records);
       void loadSiteData(latestClusters, signal);
     } catch (reason) {
-      if (!signal.aborted) setError((reason as Error).message);
+      if (!signal.aborted) setError(publicInventory && reason instanceof ApiError
+        ? (zh ? `场站列表加载失败（HTTP ${reason.status}）` : `Station list failed to load (HTTP ${reason.status})`)
+        : (reason as Error).message);
     } finally {
       if (!signal.aborted) {
         setLoading(false);
@@ -288,7 +300,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const admissionsByKey = useMemo(() => new Map(admissions.map((entry) => [`${entry.cluster_id}/${entry.node_name}`, entry])), [admissions]);
   const admissionOf = (item: StationItem) => admissionsByKey.get(`${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`);
   // Prefer the management Node for live power labels. The site view supplies identity and camera metadata.
-  const holderMachines = useRobotMachines(items.length > 0).machines;
+  const holderMachines = useRobotMachines(!publicInventory && items.length > 0).machines;
   const robotPlaces = useRef(new Map<string, StationItem>());
   // The records, and the place of a robot whose record is away while it changes hands (its Machine stays).
   const places = useMemo(() => {
@@ -1090,7 +1102,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       </>}
       belowToolbar={showNodeOperations && clusterID && <NodeOperations key={clusterID} clusterID={clusterID} zh={zh} nodeAt={nodeAt} />}
       error={error}
-      kpis={kpis} summaryFilter={summaryFilter} onSummaryFilter={(id) => setSummaryFilter(id === summaryFilter ? "" : id)}
+      kpis={publicInventory ? [] : kpis} summaryFilter={summaryFilter} onSummaryFilter={(id) => setSummaryFilter(id === summaryFilter ? "" : id)}
       alertOnly={alertOnly} onAlertOnly={setAlertOnly}
       models={models} model={model} onModel={setModel} zones={zones} zone={zone} onZone={setZone}
       powerFilter={powerFilter} onPowerFilter={setPowerFilter} occupancy={occupancy} onOccupancy={setOccupancy} sort={sort} onSort={setSort}

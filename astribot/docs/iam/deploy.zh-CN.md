@@ -25,6 +25,8 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 在私有 Compose 网络中的公网容器设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。公网代理默认指向拒绝用的 `127.0.0.1:9`，入站请求头无法选择上游。
 
+公网管理员场站页读取分页场站清单，不请求集群、节点或机器管理列表。公网容器的 RLARK_GATEWAY_URL 指向内网 RLark 网关，仅供这条清单读路由使用。IAM 必须批准请求并提供角色凭据。
+
 `/rlark/` 下的其他地址都是 404。这包括管理控制台、IAM 用户管理、原生 `/api/v1/auth/login`、升级任务、系统配置、证书、机器人电源、姿态和整机重启、`GET /api/v1/robot-ssh`、Pod 终端，以及 5141 端口上的厂商页面。51821 端口和内网站点注册保持原样。`astribot/release/rlark-public-prefix.nginx.conf.draft` 是给外层代理的未应用 location 清单。不要把该代理指到 Fleet，也不要在那里去掉 `/rlark`。
 
 ## 授权策略
