@@ -1795,3 +1795,67 @@ def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp
     del sent[:]
     robot.root("KEY", {})
     assert not [line for line in sent if "setsid nohup" in line]
+
+
+def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_known_by(tmp_path, monkeypatch):
+    robot = make_orin(tmp_path, monkeypatch)
+    keys = tmp_path / "authorized_keys"
+    monkeypatch.setattr(orin, "SSH_KEYS", str(keys))
+    keys.write_text("ssh-ed25519 BBBB rlark-operator:5090\nssh-ed25519 AAAA rlark-operator:alexfu\n")
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh/authorized_keys").write_text("ssh-ed25519 SITE s1u-robot\nssh-ed25519 GONE rlark-operator:left\nssh-rsa VENDOR vendor\n")
+    (home / ".ssh/id_ed25519.pub").write_text("ssh-ed25519 ORINCLIENT astribot@orin\n")
+    sent = []
+
+    def ssh(key, remote, data=b"", password=False):
+        # On a machine with the Orin account's files in home: the questions and the placement as a real shell runs them.
+        sent.append(remote)
+        remote = remote.replace("/etc/ssh/ssh_host_*_key.pub", str(tmp_path / "ssh_host_*_key.pub"))
+        ran = subprocess.run(["sh", "-c", remote], input=data, capture_output=True, env=dict(os.environ, HOME=str(home)))
+        return done(ran.stdout, ran.returncode, ran.stderr)
+
+    (tmp_path / "ssh_host_ed25519_key.pub").write_text("ssh-ed25519 ORINHOST root@orin\n")
+    monkeypatch.setattr(robot, "ssh", ssh)
+    result = {}
+    for step in robot.operator_keys("KEY", result):
+        assert step.returncode == 0
+    assert (home / ".ssh/authorized_keys").read_text() == (
+        "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\nssh-ed25519 AAAA rlark-operator:alexfu\nssh-ed25519 BBBB rlark-operator:5090\n")
+    assert result["ssh_keys"] == dict(account="astribot", address="192.168.0.11", host=["ssh-ed25519 ORINHOST"],
+                                      clients=["ssh-ed25519 ORINCLIENT"])
+    # As wanted: nothing is sent but the questions.
+    sent.clear()
+    assert robot.operator_keys("KEY", {}) == [] and len(sent) == 1
+    # Without the secret every key of people goes; the Addon's own login and the vendor's stay.
+    keys.unlink()
+    robot.operator_keys("KEY", {})
+    assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\n"
+
+
+def test_peoples_keys_become_the_x86_accounts_and_the_x86_says_what_it_is_known_by(tmp_path):
+    script = (TUNER / "node_profile.sh").read_text()
+    functions = script[script.index("operator_keys() {"):script.index("park() {")]
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh/authorized_keys").write_text("ssh-ed25519 MINE mine\nssh-ed25519 GONE rlark-operator:left\n")
+    (home / ".ssh/id_ed25519.pub").write_text("ssh-ed25519 X86CLIENT astribot@x86\n")
+    (tmp_path / "operator_keys").write_text("ssh-ed25519 AAAA rlark-operator:alexfu\n")
+    me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+
+    def run(command):
+        return subprocess.run(["bash", "-c", f"""set -Eeuo pipefail
+STATE={tmp_path}; OPERATOR=" rlark-operator:"; PROFILE=/dev/null; S1U_OPERATOR_ACCOUNT={me}; S1U_ORIN_CLIENTS={me}
+getent() {{ echo "{me}:x:1:1::{home}:/bin/sh"; }}
+cut() {{ if [[ $* == *ssh_host_* ]]; then command cut -d' ' -f1,2 {tmp_path}/host.pub; else command cut "$@"; fi; }}
+{functions}
+{command}"""], capture_output=True, text=True)
+
+    (tmp_path / "host.pub").write_text("ssh-ed25519 X86HOST root@x86\n")
+    assert run("operator_keys check").returncode == 1
+    assert run("operator_keys place").returncode == 0
+    assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 MINE mine\nssh-ed25519 AAAA rlark-operator:alexfu\n"
+    assert run("operator_keys check").returncode == 0
+    assert json.loads(run("ssh_keys").stdout) == dict(account=me, host=["ssh-ed25519 X86HOST"], clients=["ssh-ed25519 X86CLIENT"])
+    assert run("operator_keys remove").returncode == 0
+    assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 MINE mine\n"

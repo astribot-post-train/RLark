@@ -912,6 +912,22 @@ paths:
         '403': {description: Operator or administrator role required}
         '404': {description: No robot has this address or its Orin is not known}
         '502': {description: The Orin or the management API did not answer}
+  /api/v1/robot-ssh:
+    get:
+      tags: [Station]
+      summary: Every robot's ssh keys, as JSON, an ssh_config or known_hosts (operator or administrator)
+      description: >-
+        What each robot's x86 and Orin publish on its Node (annotations rlark.io/ssh-keys and rlark.io/orin-ssh-keys of
+        the Addon s1u-robot): the account to log in as, the host keys and the accounts' own public keys. ssh_config names
+        each x86 Host <node> at its tunnel address and its Orin Host <node>-orin through it; known_hosts trusts both by
+        those names. Every key of the SSH key page (/api/v1/ssh-user-keys) logs in to them: the Gateway keeps those keys
+        as the job secret robot-ssh-keys of every cluster with robots, after each change of the keys and on this read.
+      parameters:
+        - {name: format, in: query, required: false, schema: {type: string, enum: [json, ssh_config, known_hosts], default: json}}
+      responses:
+        '200': {description: '{items: [{name, namespace, displayName, address, x86, orin}]}, or the text asked for'}
+        '400': {description: Unknown format}
+        '403': {description: Operator or administrator role required}
   /api/v1/station/node-classes/{name}/naming:
     put:
       tags: [Station]

@@ -15,6 +15,8 @@
 #   node_profile.sh status    each rule of the profile against the running host, one line each: ok, DRIFT, or
 #       KUBELET where only a restart of kubelet makes it hold; exit 1 unless all are ok.
 #   node_profile.sh facts     what this host is, for the node's specification (node_spec.py), one value a line.
+#   node_profile.sh ssh-keys  what this x86 is known by, as JSON (the node tuner publishes it): the account people log in
+#       as, its ssh host keys and its accounts' own public keys.
 #   node_profile.sh marked    who uses the robot now: each component's mark under /run/rlark/in-use (a Station that
 #       serves a Run, a session attached to the device layer), one a line, or nothing. Powered motors and a running
 #       driver are no use of the robot: a robot is kept ready whether or not anybody uses it.
@@ -39,6 +41,7 @@ PORTS=/etc/sysctl.d/90-rlark-s1u.conf
 SCHEDULER=/sys/kernel/debug/sched  # the fair scheduler's tunables (kernel 5.13 on)
 BEFORE=$STATE/before  # the host's values as apply found them this boot
 BACKUP=/var/backups/rlark-s1u/$(date +%Y%m%d-%H%M%S)
+OPERATOR=" rlark-operator:"  # the comment that starts each of people's keys the node tuner hands over
 changed=()
 
 cpus() {  # "0-1,6-7" as "0 1 6 7"
@@ -213,6 +216,7 @@ uninstall() {
   # Everything install wrote is the profile's own and is removed (a copy kept under $BACKUP), but the kernel command
   # line, which goes back to the earliest copy write kept of it (none: install never changed it).
   mkdir -p "$BACKUP"
+  [[ ! -f $PROFILE ]] || { source "$PROFILE"; operator_keys remove; }
   systemctl disable --quiet rlark-s1u-profile.service rlark-s1u-boot-report.service 2>/dev/null || true
   rmdir /var/lib/rlark/s1u 2>/dev/null || true  # the Orin's container emptied it
   local path original
@@ -379,6 +383,28 @@ orin_keys() {  # orin_keys check|place: each client account's known_hosts agains
   done
 }
 
+operator_keys() {  # operator_keys check|place|remove: people's keys (the node tuner's $STATE/operator_keys) as the account's
+  local home lines
+  home=$(getent passwd "$S1U_OPERATOR_ACCOUNT" | cut -d: -f6)
+  lines=$(grep -h "$OPERATOR" "$home/.ssh/authorized_keys" 2>/dev/null | sort || true)
+  if [[ $1 == check ]]; then [[ $lines == "$(sort "$STATE/operator_keys")" ]]; return; fi
+  [[ $1 == remove || $lines != "$(sort "$STATE/operator_keys")" ]] || return 0
+  install -d -m 700 -o "$S1U_OPERATOR_ACCOUNT" -g "$S1U_OPERATOR_ACCOUNT" "$home/.ssh"
+  { grep -v "$OPERATOR" "$home/.ssh/authorized_keys" 2>/dev/null || true; [[ $1 == remove ]] || cat "$STATE/operator_keys"; } > "$home/.ssh/authorized_keys.rlark"
+  chown "$S1U_OPERATOR_ACCOUNT:$S1U_OPERATOR_ACCOUNT" "$home/.ssh/authorized_keys.rlark"
+  chmod 600 "$home/.ssh/authorized_keys.rlark"
+  mv "$home/.ssh/authorized_keys.rlark" "$home/.ssh/authorized_keys"
+  echo "people's ssh keys of $S1U_OPERATOR_ACCOUNT: $(grep -c "$OPERATOR" "$home/.ssh/authorized_keys" || true)"
+}
+
+ssh_keys() {  # what this x86 is known by, as JSON: the account people log in as, its host keys, its accounts' own keys
+  source "$PROFILE"
+  local account
+  printf '{"account": "%s", "host": [%s], "clients": [%s]}\n' "$S1U_OPERATOR_ACCOUNT" \
+    "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub | sort | sed 's/.*/"&"/' | paste -sd,)" \
+    "$(for account in $S1U_ORIN_CLIENTS; do cut -d' ' -f1,2 "$(getent passwd "$account" | cut -d: -f6)"/.ssh/id_*.pub 2>/dev/null; done | sort -u | sed 's/.*/"&"/' | paste -sd,)"
+}
+
 park() {
   source "$PROFILE"
   local name unit governor
@@ -506,6 +532,7 @@ apply() {
     fi
   done
   [[ ! -s $STATE/orin_host_keys ]] || orin_keys place
+  [[ ! -f $STATE/operator_keys ]] || operator_keys place
   echo "$S1U_SCHEDULER_PERIOD_NS" > $SCHEDULER/latency_ns
   echo "$S1U_SCHEDULER_SLICE_NS" > $SCHEDULER/min_granularity_ns
   echo "$S1U_SCHEDULER_WAKEUP_NS" > $SCHEDULER/wakeup_granularity_ns
@@ -574,6 +601,9 @@ status() {
   else
     echo "note   the Orin's ssh host keys: not read yet (the Orin's container)"
   fi
+  if [[ -f $STATE/operator_keys ]]; then
+    rule "people's ssh keys of $S1U_OPERATOR_ACCOUNT as RLark's SSH key page has them" "$(operator_keys check && echo same || echo other)" same
+  fi
   rule "local ports kept from outgoing connections" "$(sysctl -n net.ipv4.ip_local_reserved_ports)" "$S1U_LOCAL_PORTS"
   rule "what was retired from the host (Fleet's before RLark, this Addon's own)" "$(retired | xargs)" ""
   rule "CPU shares (login sessions, system services, the vendor's units)" \
@@ -621,6 +651,7 @@ case "${1:-}" in
   status) status ;;
   uninstall) uninstall ;;
   facts) facts ;;
+  ssh-keys) ssh_keys ;;
   marked) marked ;;
   up) up "${2:?host or kubelet}" ;;
   restart-kubelet)

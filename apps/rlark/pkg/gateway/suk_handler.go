@@ -286,6 +286,7 @@ func (g *Gateway) handleCreateSSHUserKey(c *gin.Context) {
 			return
 		}
 
+		g.deliverSSHKeysToRobots(ctx)
 		c.JSON(http.StatusOK, gin.H{"ok": true, "user": req.User})
 		return
 	}
@@ -355,6 +356,7 @@ func (g *Gateway) handleDeleteSSHUserKey(c *gin.Context) {
 			return
 		}
 
+		g.deliverSSHKeysToRobots(ctx)
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 		return
 	}

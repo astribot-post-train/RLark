@@ -1,0 +1,86 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
+	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
+	api "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/common"
+	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
+)
+
+func TestPeoplesKeysGoToTheRobotsAndTheRobotsKeysComeBackAsSSHConfigAndKnownHosts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	node := func(name string, labels, annotations map[string]string) *api.Node {
+		return &api.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "robots", Labels: labels, Annotations: annotations},
+			Status: api.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.254.240.31"}}}}
+	}
+	robot := map[string]string{"rlark.io/robot-model": "s1u"}
+	people := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: common.SSHUserKeySecretName, Namespace: "management"},
+		Data: map[string][]byte{"alexfu": []byte("ssh-ed25519 AAAA alexfu@ws"), "5090": []byte("ssh-ed25519 BBBB server@5090")}}
+	g := &Gateway{config: Config{KubeClientConfig: configs.KubernetesClientConfig{Namespace: "management"}}, rawClient: fake.NewSimpleClientset(people),
+		kubeClient: clientset.NewSimpleClientset(
+			node("s1u-083", robot, map[string]string{
+				x86SSHKeysAnnotation:  `{"account": "astribot", "host": ["ssh-ed25519 X86HOST"], "clients": ["ssh-ed25519 X86CLIENT"]}`,
+				orinSSHKeysAnnotation: `{"account": "astribot", "address": "192.168.0.11", "host": ["ssh-ed25519 ORINHOST"], "clients": []}`}),
+			node("s1u-340", robot, nil), // has published nothing yet
+			node("gpu-01", nil, nil))}
+	get := func(format string) string {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest("GET", "/api/v1/robot-ssh?format="+format, nil)
+		g.handleRobotSSH(c)
+		if recorder.Code != 200 {
+			t.Fatalf("%s: %d %s", format, recorder.Code, recorder.Body.String())
+		}
+		return recorder.Body.String()
+	}
+
+	var listed struct{ Items []robotSSH }
+	if err := json.Unmarshal([]byte(get("json")), &listed); err != nil || len(listed.Items) != 2 || listed.Items[0].Orin.Host[0] != "ssh-ed25519 ORINHOST" || listed.Items[1].X86 != nil {
+		t.Fatalf("robots: %+v %v", listed, err)
+	}
+	if config := get("ssh_config"); config != "Host s1u-083\n  HostName 10.254.240.31\n  User astribot\n  HostKeyAlias s1u-083\n\n"+
+		"Host s1u-083-orin\n  HostName 192.168.0.11\n  User astribot\n  ProxyJump s1u-083\n  HostKeyAlias s1u-083-orin\n\n" {
+		t.Fatalf("ssh_config:\n%s", config)
+	}
+	if known := get("known_hosts"); known != "s1u-083 ssh-ed25519 X86HOST\ns1u-083-orin ssh-ed25519 ORINHOST\n" {
+		t.Fatalf("known_hosts:\n%s", known)
+	}
+
+	// Reading the robots delivered people's keys to the robots' cluster, each line named by its owner.
+	delivered := func() jobSecretRequest {
+		declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobSecretReplicationName(robotSSHKeysSecret), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := readJobSecret(declaration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	if stored := delivered(); strings.Join(stored.Clusters, ",") != "robots" || stored.Data[robotSSHKeysKey] !=
+		"ssh-ed25519 AAAA rlark-operator:alexfu\nssh-ed25519 BBBB rlark-operator:5090" {
+		t.Fatalf("delivered: %+v", stored)
+	}
+	// A key taken off the page goes from the robots with the next delivery.
+	delete(people.Data, "5090")
+	if _, err := g.rawClient.CoreV1().Secrets("management").Update(ctx, people, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	g.deliverSSHKeysToRobots(ctx)
+	if stored := delivered(); stored.Data[robotSSHKeysKey] != "ssh-ed25519 AAAA rlark-operator:alexfu" {
+		t.Fatalf("after a removal: %+v", stored)
+	}
+}

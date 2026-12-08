@@ -121,6 +121,7 @@ spec:
             limits: {memory: 128Mi}
           volumeMounts:
             - {name: host, mountPath: /host}
+            - {name: ssh-keys, mountPath: /ssh-keys, readOnly: true}
         # The robot's Orin (orin/orin.py) over the robot's internal network. Its login is mounted in memory, never on
         # disk; it has no capability and writes only to directories of root's.
         - name: orin
@@ -142,6 +143,7 @@ spec:
             limits: {memory: 128Mi}
           volumeMounts:
             - {name: orin-access, mountPath: /orin-access, readOnly: true}
+            - {name: ssh-keys, mountPath: /ssh-keys, readOnly: true}
             - {name: shm, mountPath: /dev/shm}
             - {name: host, mountPath: /host}
             - {name: state, mountPath: /state}
@@ -352,6 +354,13 @@ spec:
             - {name: host, mountPath: /run/rlark/s1u, readOnly: true}
         {{- end }}
       volumes:
+        # People's keys from RLark's SSH key page, which the gateway keeps as the job secret robot-ssh-keys: the
+        # tuner and the Orin's container make them the x86's and the Orin's account's. A change reaches the Pod
+        # without its restart; without the secret no key is placed.
+        - name: ssh-keys
+          secret:
+            secretName: robot-ssh-keys
+            optional: true
         - name: orin-access
           secret:
             secretName: {{ .Values.orinAccessSecret }}

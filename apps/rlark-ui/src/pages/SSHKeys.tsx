@@ -575,6 +575,7 @@ export function SSHKeysPage({
           label={zh ? "正在刷新 SSH 公钥列表" : "Refreshing SSH key list"}
         />
       </section>
+      <RobotSSHKeys zh={zh} />
       {columnFilter.openKey === "user" && (
         <ColumnFilterPopover
           label={zh ? "公钥名称" : "Public Key Name"}
@@ -591,3 +592,4 @@ export function SSHKeysPage({
 }
 import { ApiError, errorMessage } from "../api";
 import { sshKeysApi, systemConfigApi, type SSHKeyItem } from "../backend";
+import { RobotSSHKeys } from "../astribot/components/RobotSSHKeys";

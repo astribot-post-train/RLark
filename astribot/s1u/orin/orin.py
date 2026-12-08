@@ -184,6 +184,10 @@ HOST_KEY, TRUST, CONFIRM = ("s1u.rlark.io/orin-host-key", "s1u.rlark.io/orin-hos
 # The fingerprint of the host key RLark gave the Orin when the robot joined (EntryHostKeyAnnotation of extensions/station).
 ROTATED = "rlark.io/entry-host-key"
 STATE, STATE_ALL, SERIAL = "s1u.rlark.io/orin-state", "s1u.rlark.io/orin", "s1u.rlark.io/orin-serial"
+# People's keys (the job secret robot-ssh-keys the gateway keeps from RLark's SSH key page, mounted at SSH_KEYS), which
+# log in to the Orin's account too; each line placed ends with a comment that starts with OPERATOR. What the Orin is
+# known by, its host keys and its account's own keys, goes on the Node as SSH_KEYS_ANNOTATION.
+SSH_KEYS, OPERATOR, SSH_KEYS_ANNOTATION = "/ssh-keys/authorized_keys", " rlark-operator:", "rlark.io/orin-ssh-keys"
 PERIOD_SECONDS, LONGEST_SECONDS = 60, 900
 # A payload's service that restarted itself this recently is down; of its journal, this many characters a line.
 RESTARTED_SECONDS, LOG_CHARACTERS = 300, 200
@@ -450,6 +454,7 @@ class Orin:
             if hashlib.sha256(Path(ACCESS + "/adb_key").read_bytes()).hexdigest() != held["adb_key"]:
                 steps.append(self.ssh(key, "umask 077; mkdir -p ~/.android; cat > ~/.android/adbkey_rlark",
                                       Path(ACCESS + "/adb_key").read_bytes()))
+        steps += self.operator_keys(key, result)
         waiting = self.place(key, steps, result)
         failed = next((step for step in steps if step.returncode), None)
         if failed:
@@ -465,6 +470,21 @@ class Orin:
                         "the x86 (the vendor's monitor reports 12260000); its start script's log: %s" % (
                             result["time_chain_down"], result["time_chain_log"] or "none"), waiting=waiting or None)
         return dict(result, label="updating" if waiting else "ok", error=None, waiting=waiting or None)
+
+    def operator_keys(self, key, result):
+        """People's keys as the account's (the steps taken), and the Orin's own keys in ``result``."""
+        wanted = sorted(line for line in Path(SSH_KEYS).read_text().splitlines() if line.strip()) if os.path.exists(SSH_KEYS) else []
+        read = self.read(key, dict(placed="grep '%s' ~/.ssh/authorized_keys 2>/dev/null | tr '\\n' ','" % OPERATOR,
+                                   host="cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub | tr '\\n' ','",
+                                   clients="cut -d' ' -f1,2 ~/.ssh/id_*.pub 2>/dev/null | tr '\\n' ','"))
+        lines = {name: sorted(line for line in read.get(name, "").split(",") if line) for name in ("placed", "host", "clients")}
+        result["ssh_keys"] = dict(account=self.user, address=self.address, host=lines["host"], clients=lines["clients"])
+        if lines["placed"] == wanted:
+            return []
+        print("People's ssh keys on the Orin: %d" % len(wanted), flush=True)
+        return [self.ssh(key, "umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; { grep -v '%s' ~/.ssh/authorized_keys; "
+                              "cat; } > ~/.ssh/authorized_keys.rlark && mv ~/.ssh/authorized_keys.rlark ~/.ssh/authorized_keys"
+                         % OPERATOR, "".join(line + "\n" for line in wanted).encode())]
 
     def root(self, key, result):
         """What only root places: the x86's uplink, the units the Addon retires, the cameras' USB rule. The steps
@@ -632,13 +652,13 @@ class Orin:
         steps += [self.sudo(key, "sh -c \"rm -f %s && udevadm control --reload-rules && sed -i '/ # s1u-robot$/d' "
                                  "/etc/hosts\"" % CAMERA_RULE), self.ssh(key, (
             "rm -f ~/rl/.rlark-payloads ~/.android/adbkey_rlark; sed -i 's/^#s1u-stopped# //' ~/%s; "
-            "sed -i '/ s1u-robot$/d' ~/.ssh/authorized_keys" % self.launcher))]
+            "sed -i -e '/ s1u-robot$/d' -e '/%s/d' ~/.ssh/authorized_keys" % (self.launcher, OPERATOR)))]
         failed = next((step for step in steps if step.returncode), None)
         if failed:
             return dict(label="failed", error=failed.stderr.decode(errors="replace")[-300:])
         self.api("PATCH", "/api/v1/nodes/" + self.node, {"metadata": {"annotations": {HOST_KEY: None, TRUST: None, SERIAL: None}}})
         Path(KEPT).unlink(missing_ok=True)
-        print("Removed from the Orin: the payloads, the cameras' USB rule, the adb key and this x86's login", flush=True)
+        print("Removed from the Orin: the payloads, the cameras' USB rule, the adb key, people's keys and this x86's login", flush=True)
         return dict(label="removed", error=None, waiting=None)
 
     def follow(self):
@@ -657,9 +677,11 @@ class Orin:
             if before != result["label"]:  # one line per change, none while an Orin stays off
                 print("Orin: %s%s" % (result["label"], ": %s" % result["error"] if result.get("error") else ""),
                       flush=True)
+            ssh_keys = self.state.pop("ssh_keys", None)
             try:
                 self.api("PATCH", "/api/v1/nodes/" + self.node, {"metadata": {
-                    "labels": {STATE: result["label"]}, "annotations": {STATE_ALL: json.dumps(self.state)}}})
+                    "labels": {STATE: result["label"]}, "annotations": {STATE_ALL: json.dumps(self.state), **(
+                        {SSH_KEYS_ANNOTATION: json.dumps(ssh_keys)} if ssh_keys else {})}}})
             except OSError:
                 pass  # written at the next pass
             self.wake.wait(delay(self.state["failures"]))

@@ -144,6 +144,9 @@ POWER_STATE, ORIN_ALL = "rlark.io/power-state", "s1u.rlark.io/orin"  # the power
 SERIAL, PARAMETERS = "rlark.io/body-serial", "s1u.rlark.io/body-parameters"
 ROBOT, BODY = "rlark.io/robot-id", "rlark.io/robot-body"
 SELF_CHECK_STATE, SELF_CHECK = "rlark.io/self-check-state", "rlark.io/self-check"
+# People's keys from RLark's SSH key page (the job secret robot-ssh-keys, mounted here; none mounted: none placed), and
+# what this x86 is known by (node_profile.sh ssh-keys) for the console's SSH key page and people's known_hosts.
+SSH_KEYS, SSH_KEYS_ANNOTATION = "/ssh-keys/authorized_keys", "rlark.io/ssh-keys"
 KUBELET_CONFIG = "/proc/1/root/etc/kubernetes/kubelet.conf"  # the host's (this Pod is in its PID namespace)
 LINK_FILE = "/proc/1/root/var/lib/station/wg/link.json"  # the host's station-gateway's (this Pod is in its PID namespace)
 RESTART_OWNER = os.path.join(os.path.dirname(LINK_FILE), "restart-owner")  # read by the gateway: who carries out its restart
@@ -579,7 +582,7 @@ def follow(profile, source):
            if INSTALL_SPEC not in annotations and not facts["record"]["installed from"].startswith(".")
            and not facts["record"]["installed from"].endswith(".") else {}),
         node_spec.SPEC: profile, node_spec.FACTS: json.dumps(facts, sort_keys=True),
-        node_spec.REPORT: "; ".join(failing)[:2000]})
+        node_spec.REPORT: "; ".join(failing)[:2000], SSH_KEYS_ANNOTATION: host("ssh-keys", quiet=True)[1].strip()})
     checked, identity[SELF_CHECK] = self_check()
     conforms = {node_spec.CONFORMANCE: "not-ok" if failing else "ok", ROLLOUT_STATE: stage, SELF_CHECK_STATE: checked,
                 MAINTENANCE_STATE: where}
@@ -677,6 +680,8 @@ def main():
     while True:
         keep_api_server()
         if not requested.is_set():  # a restart asked for does not wait for what the next pass does as well
+            with open(f"{HOST}/operator_keys", "w") as keys:
+                keys.write(open(SSH_KEYS).read() if os.path.exists(SSH_KEYS) else "")
             host("apply")  # what needs no API server: a robot cut off from the site still follows its profile
         requested.clear()
         again = False

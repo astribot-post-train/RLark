@@ -650,3 +650,16 @@ export const registryBrowseApi = {
     return requestJson<RegistryTagDetailPage>(`/api/v1/image-registries/${encodeURIComponent(id)}/tag-details${registryQuery({ repository, last })}`, { signal });
   },
 };
+
+// Every robot's ssh keys as its x86 and Orin publish them (GET /api/v1/robot-ssh), and the same as an ssh_config or
+// known_hosts. The keys on the SSH key page log in to every one of them.
+export interface RobotSSHKeys { account: string; address?: string; host: string[]; clients: string[] }
+export interface RobotSSH { name: string; namespace: string; displayName?: string; address: string; x86: RobotSSHKeys | null; orin: RobotSSHKeys | null }
+export const robotSSHApi = {
+  list(signal?: AbortSignal) {
+    return requestJson<{ items: RobotSSH[] }>("/api/v1/robot-ssh", { signal });
+  },
+  async text(format: "ssh_config" | "known_hosts", signal?: AbortSignal) {
+    return (await request(withQuery("/api/v1/robot-ssh", { format }), { signal })).text();
+  },
+};
