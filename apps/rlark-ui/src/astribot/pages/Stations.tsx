@@ -161,7 +161,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       const tokens = new Set<string>();
       let next: string | undefined;
       do {
-        const response = await stationsApi.list({ cluster_id: clusterID || undefined, limit: "200", continue: next }, signal);
+        // The sorted inventory includes Node labels and camera metadata in each station.
+        const response = await stationsApi.list({ sort: publicInventory ? "name" : undefined, cluster_id: clusterID || undefined, limit: "200", continue: next }, signal);
         result.push(...response.items);
         next = response.continue || undefined;
         if (next && tokens.has(next)) throw new Error(zh ? "场站分页游标重复" : "Repeated station page cursor");
@@ -295,7 +296,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const lastNodes = useRef<Record<string, CRDNode>>({});
   Object.assign(lastNodes.current, nodesByKey);
   const nodeAt = (namespace: string, name: string) => lastNodes.current[`${namespace}/${name}`] ?? { metadata: { name } };
-  const nodeOf = (item: StationItem) => nodeAt(item.metadata.namespace, item.metadata.name);
+  const nodeOf = (item: StationItem) => publicInventory ? { metadata: item.metadata } : nodeAt(item.metadata.namespace, item.metadata.name);
   const siteNodeOf = (item: StationItem) => siteNodes[`${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`];
   const admissionsByKey = useMemo(() => new Map(admissions.map((entry) => [`${entry.cluster_id}/${entry.node_name}`, entry])), [admissions]);
   const admissionOf = (item: StationItem) => admissionsByKey.get(`${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`);
@@ -315,10 +316,10 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const node = nodesByKey[keyOf(item)];
     return {
       ...item, clusterName: cluster?.name, clusterID: cluster?.id,
-      labels: { ...admission?.labels, ...site?.labels, ...node?.status?.observedNodeLabels, ...node?.metadata.labels },
-      annotations: node?.metadata.annotations, site,
+      labels: { ...(publicInventory ? item.metadata.labels : undefined), ...admission?.labels, ...site?.labels, ...node?.status?.observedNodeLabels, ...node?.metadata.labels },
+      annotations: publicInventory ? item.metadata.annotations : node?.metadata.annotations, site,
     };
-  }), [places, clusters, siteNodes, admissionsByKey, nodesByKey]);
+  }), [places, clusters, siteNodes, admissionsByKey, nodesByKey, publicInventory]);
   for (const item of fleet) if (item.labels?.["rlark.io/robot-model"]) robotPlaces.current.set(keyOf(item), item);
   const fleetByKey = useMemo(() => new Map(fleet.map((item) => [keyOf(item), item])), [fleet]);
   const metaByKey = useMemo(() => new Map(fleet.map((item) => [keyOf(item), extractStationMeta(item)])), [fleet]);
@@ -1102,7 +1103,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       </>}
       belowToolbar={showNodeOperations && clusterID && <NodeOperations key={clusterID} clusterID={clusterID} zh={zh} nodeAt={nodeAt} />}
       error={error}
-      kpis={publicInventory ? [] : kpis} summaryFilter={summaryFilter} onSummaryFilter={(id) => setSummaryFilter(id === summaryFilter ? "" : id)}
+      kpis={kpis} summaryFilter={summaryFilter} onSummaryFilter={(id) => setSummaryFilter(id === summaryFilter ? "" : id)}
       alertOnly={alertOnly} onAlertOnly={setAlertOnly}
       models={models} model={model} onModel={setModel} zones={zones} zone={zone} onZone={setZone}
       powerFilter={powerFilter} onPowerFilter={setPowerFilter} occupancy={occupancy} onOccupancy={setOccupancy} sort={sort} onSort={setSort}

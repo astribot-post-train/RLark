@@ -29,7 +29,7 @@ export interface StationListQuery extends Record<string, string | boolean | unde
 
 // A site node: the NetworkEnrollment of the node its name is, as GET /api/v1/station/stations lists it.
 export interface StationItem {
-  metadata: { name: string; namespace: string; uid?: string };
+  metadata: { name: string; namespace: string; uid?: string; labels?: Record<string, string>; annotations?: Record<string, string> };
   spec: {
     nodeUID: string;
     clusterID?: string;
