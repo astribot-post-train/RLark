@@ -831,6 +831,11 @@ def test_an_exchange_queued_on_a_busy_link_steers_nothing_and_a_silent_site_keep
     time_chain.offset, time_chain.round_trip = -0.3, 0.9
     label, report = time_chain.step()
     assert label == "imprecise" and report["round_trip_ms"] == 900.0 and time_chain.adjusted == [("/dev/ptp0", learned, None)]
+    # 1.1 s behind over the same link: at least 650 ms of it is proven, and steered by (no jump).
+    time_chain.offset = -1.1
+    label, report = time_chain.step()
+    (device, ppm, step), = time_chain.adjusted
+    assert label == "imprecise" and step is None and ppm > learned + 100
     monkeypatch.setattr(clock, "measure", lambda source: (_ for _ in ()).throw(OSError("no answer")))
     time_chain.published.clear(), time_chain.adjusted.clear()
     waits = []

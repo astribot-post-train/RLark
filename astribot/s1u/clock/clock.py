@@ -14,7 +14,8 @@ PI servo, within LIMIT_PPM). The vendor's chain carries the correction to the sy
 changes the rate: 1 s is made up in about 35 minutes. The rate it has learned is kept on the host's disk (SERVO), so a
 container restarted or a robot whose power was cut comes back at its oscillator's rate rather than hundreds of ppm off,
 and keeps that rate while the site does not answer (retried every RETRY_SECONDS) or answers only over a queued link
-(an exchange longer than ROUND_TRIP_SECONDS is reported as imprecise and steers nothing). Stopped (the robot returned to
+(an exchange longer than ROUND_TRIP_SECONDS is reported as imprecise and steers only by the part of the offset beyond
+half its round trip: a good clock is not pulled after a queue, a clock truly off is still brought back). Stopped (the robot returned to
 its vendor among them), it leaves the hardware clock at its own rate. A jump is made only while the clock is more than
 LOCKED_SECONDS off (past half the round trip), the vendor's driver is not running, and no Run holds the robot nor any component uses it (the claim file and the marks
 under /run/rlark/in-use, as the power service reads them): a Run's timestamps never jump. After a power cut none of
@@ -60,6 +61,7 @@ PERIOD_SECONDS, RETRY_SECONDS = 16, 2  # a site that answers again is measured w
 LIMIT_PPM = 500.0
 LOCKED_SECONDS = 0.001  # within 1 ms of the site, counting half the round trip as unknown
 ROUND_TRIP_SECONDS = 0.01  # a longer exchange queued on a busy link: its offset is off by up to half of it
+EXCHANGE_SECONDS = 2.0  # a link queued for most of a second still answers
 SERVO = "/state/clock-servo.json"  # the oscillator's learned rate, kept across restarts and power cuts
 ENDED_SECONDS = 10  # a copy ends within this of its SIGTERM
 REPAIRED = "/host/clock-repair.json"  # this boot's repair (the host's /run: gone with the boot)
@@ -105,7 +107,7 @@ def measure(source, exchanges=4):
     transmit time echoed back, so a late one is never taken for the next."""
     samples = []
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
-        connection.settimeout(0.5)
+        connection.settimeout(EXCHANGE_SECONDS)
         for _ in range(exchanges):
             sent = time.time()
             stamp = struct.pack("!2I", int(sent) + NTP_EPOCH, int(sent % 1 * 2 ** 32))
@@ -360,9 +362,11 @@ def main():
                 now, wait = "unreachable", RETRY_SECONDS
                 adjust(device, ppm=servo.held())  # holdover: a restarted container's clock keeps the learned rate
             else:
-                # Queued on a busy link the exchange says little: it is reported, and steers nothing.
+                # Queued on a busy link the exchange proves only the part of the offset beyond half its round trip:
+                # the servo is steered by that alone (none while within it), and nothing is jumped.
                 if round_trip > ROUND_TRIP_SECONDS:
-                    now, ppm = "imprecise", servo.held()
+                    proven = max(0.0, abs(offset) - round_trip / 2)
+                    now, ppm = "imprecise", servo.frequency(proven if offset > 0 else -proven)
                 elif abs(offset) - round_trip / 2 > LOCKED_SECONDS and idle(driver):
                     adjust(device, step=-offset)
                     now, ppm, wait = "slewing", servo.held(), 1
