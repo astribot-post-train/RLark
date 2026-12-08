@@ -27,7 +27,7 @@ const rejoinLib = await readFile(new URL("../src/astribot/lib/robotRejoin.ts", i
 test("the site-node page keeps the toolbar and groups robot clusters apart in a bounded column", () => {
   assert.match(page, /<StationsSharedView/);
   // The operator entry has no app shell, so it mounts the shared view in the same main column.
-  assert.match(operator, /<main className="main-area"><StationsSharedView/);
+  assert.match(operator, /<main className="main-area">\s*<StationsSharedView/);
   assert.match(shared, /className="page-content resource-page stations-page"/);
   assert.match(shared, /className="stations-frame"/);
   assert.match(shared, /className="stations-phase-tabs"/);
@@ -522,7 +522,7 @@ test("restart records tell submitted, waiting, restarting, done and failed apart
 });
 
 test("fleet views share KPI filters and select across all loaded pages", () => {
-  assert.match(page, /stationsApi\.summary\(clusterID/);
+  assert.match(page, /stationsApi\s*\.summary\(clusterID/);
   assert.match(page, /computeFleetSummary\(fleet, clusters\)/);
   assert.match(page, /setSummaryFilter/);
   assert.match(page, /defaultViewModeForCount/);

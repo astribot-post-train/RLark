@@ -58,7 +58,11 @@ function isGuestAllowedRequest(method: string, path: string): boolean {
 async function guestFetch(path: string, options: RequestInit = {}) {
   const method = options.method ?? "GET";
   if (!isGuestAllowedRequest(method, path)) throw new Error(`请求不在操作员白名单内（${method} ${path}）`);
-  return fetch(withWebBase(path), { ...options, cache: "no-store", credentials: "same-origin" });
+  return fetch(withWebBase(path), {
+    ...options,
+    cache: "no-store",
+    credentials: "same-origin",
+  });
 }
 
 async function guestMediaRequest(path: string, init?: RequestInit) {
@@ -261,124 +265,128 @@ function GuestStationsPage({
 
   // This entry has no admin shell. The shared main column is the scrollport;
   // #root stays overflow:hidden and would clip the list otherwise.
-  return <main className="main-area"><StationsSharedView
-    role="guest" zh copy={copy.zh}
-    phase={phase} phaseTabs={phaseTabs} phaseCount={(value) => stations.filter((station) => !value || stationPhase(station) === value).length} onPhase={setPhase}
-    view={view} onView={setView} modes={modes}
-    cardPageSize={cardPageSize} onCardPageSize={(size) => { setCardPageSize(size); setCardPage(1); }}
-    cardLive={cardLive} onCardLive={setCardLive} liveStreams={liveStreams} onLiveStreams={setLiveStreams} fps={fps} onFps={setFps}
-    cardPage={currentCardPage} cardPages={cardPages} onCardPage={setCardPage}
-    search={search} onSearch={setSearch} searchCount={visible.length} onRefresh={onRefresh} refreshing={false}
-    clusters={clusters} clusterID={clusterID} onCluster={setClusterID}
-    toolbarExtras={userName && <>
-      <span className="stations-guest-user">{userName}</span>
-      <button type="button" className="secondary-button" onClick={onLogout}>退出登录</button>
-    </>}
-    error={message}
-    kpis={kpis} summaryFilter={summaryFilter} onSummaryFilter={(id) => setSummaryFilter(id === summaryFilter ? "" : id)}
-    alertOnly={alertOnly} onAlertOnly={setAlertOnly}
-    models={models} model={model} onModel={setModel} zones={zones} zone={zone} onZone={setZone}
-    powerFilter={powerFilter} onPowerFilter={setPowerFilter} occupancy={occupancy} onOccupancy={setOccupancy} sort={sort} onSort={setSort}
-    wallControls={view === "wall" && <div className="stations-wall-controls">
-      <FleetPagination page={currentWallPage} pageCount={wallPages} zh onPage={setWallPage} />
-    </div>}
-    selection={view !== "wall" && <div className="stations-selection">
-      <button type="button" className="secondary-button" disabled={visible.length === 0}
-        onClick={() => setSelected(visible.filter(guestSelectable).map(guestStationKey))}>
-        {`选中筛选出的 ${visible.filter(guestSelectable).length} 台`}
-      </button>
-      <button type="button" className="secondary-button" disabled={selected.length === 0} onClick={() => setSelected([])}>清空选择</button>
-      {(["ready", "powered", "off", "stop"] as const).map((action) => <button key={action} type="button" className="secondary-button"
-        disabled={busy || selectedStations.length === 0} onClick={() => onOperate(action, selectedStations)}>{actionLabels[action]}</button>)}
-      <p id="hold-instructions">在机器人旁确认周围安全后按住回位，松开即发出停止请求。</p>
-    </div>}
-    footer={operations.length > 0 && <section aria-label="设备执行结果">
-      <h2>设备执行结果</h2>
-      <ul>{operations.map((operation) => <li key={operation.id}>{operation.name} · {operation.action} · {operation.state}</li>)}</ul>
-    </section>}
-    overlays={<>
-      {zoom && allowCameraFetch && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
-        nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={fps} allowWhep={false}
-        mediaClient={guestCameraMedia} onDismiss={() => setZoom(undefined)} />}
-      {zoom && !allowCameraFetch && <StationDetailDialog labelledBy="guest-camera-quiet-title" onClose={() => setZoom(undefined)}>
-        <h2 id="guest-camera-quiet-title" data-detail-title tabIndex={-1}>{zoom.station.metadata.name} 相机</h2>
-        <p>无真实设备，未请求相机画面。</p>
-      </StationDetailDialog>}
-      {detail && <StationDetailDialog labelledBy="guest-station-detail-title" onClose={onCloseDetail}>
-        <h2 id="guest-station-detail-title" data-detail-title tabIndex={-1}>{detail.metadata.name}</h2>
-        {detailBody}
-      </StationDetailDialog>}
-    </>}
-  >
-    <section className="stations-groups refreshable-region" aria-label="场站节点">
-      {view === "wall" ? <CameraWallView items={visible} metaByKey={metaByKey} zh fps={fps} page={currentWallPage} allowWhep={false}
-        mediaClient={guestCameraMedia}
-        cellsFor={(item) => guestHeadWallCells(item as RobotStation).map(quiet)}
-        onPreview={(item, viewName) => {
-          const station = stationByKey.get(guestStationKey(item));
-          const cell = station && guestHeadWallCells(station).find((entry) => entry.view === viewName);
-          if (station) setZoom({ station, view: viewName, cell: cell && quiet(cell) });
-        }} />
-        : visible.length === 0 ? <div className="stations-state muted">没有匹配的场站节点</div>
-        : [...groups.entries()].map(([id, items]) => <StationGroup key={id} name={id} zh
-          online={items.filter((item) => stationPhase(item) === "Bound").length} total={items.length}
-          alerts={items.filter((item) => (metaByKey.get(metaKey(item))?.alertSeverity ?? 0) > 0).length}
-          collapsed={collapsed.has(id)}
-          onToggle={() => {
-            setCollapsed((current) => {
-              const next = new Set(current);
-              if (next.has(id)) next.delete(id);
-              else next.add(id);
-              return next;
-            });
-            setCardPage(1);
-          }}>
-          <CardGrid items={items} className="is-robot-grid" renderCard={(item) => {
-            const station = stationByKey.get(guestStationKey(item))!;
-            const key = guestStationKey(station);
-            const labels = guestLabels(station);
-            const cameraReport = allowCameraFetch ? guestCameraReport(station) : undefined;
-            return <StationCard surface="guest" station={station} node={{ metadata: { name: station.metadata.name } }} labels={labels}
-              cameraReport={cameraReport} siteDataState={cameraReport ? "ready" : "unavailable"} mediaClient={guestCameraMedia}
-              nodeUID={station.spec.nodeUID} now={now} zh expanded={detail ? guestStationKey(detail) === key : false}
-              chosen={selected.includes(key)} chooseDisabled={!guestSelectable(station)}
-              power={{ pending: busy, press: (action: RobotPowerAction) => onOperate(robotPowerAfter(action, robotPowerDesired(labels)), [station]) }}
-              recheck={idleRecheck} rejoin={idleRejoin} variant="robot" liveEnabled={cardLive && Boolean(cameraReport)} fps={fps}
-              onToggle={() => onOpenDetail(station)}
-              onChoose={(checked) => setSelected((keys) => checked ? [...new Set([...keys, key])] : keys.filter((candidate) => candidate !== key))}
-              onZoom={(viewName) => {
-                const raw = allowCameraFetch ? guestCameraReport(station) : undefined;
-                setZoom({ station, view: viewName, cell: cameraCells(publishedCameras(raw), true, Boolean(raw)).find((cell) => cell.view === viewName) });
-              }}
-              guestActions={<>
-                <div className="station-tile-action-group is-pose" role="group" aria-label="回位">
-                  <button type="button" className="station-tile-action station-operator-hold"
-                    disabled={!guestHoldReady(station) || busy || Boolean(holdKey && holdKey !== key)}
-                    aria-pressed={holdKey === key} aria-describedby="hold-instructions"
-                    onPointerDown={(event) => {
-                      if (event.button !== 0 || !event.isPrimary) return;
-                      event.currentTarget.setPointerCapture(event.pointerId);
-                      onHoldStart(station);
-                    }}
-                    onLostPointerCapture={onHoldEnd} onPointerCancel={onHoldEnd}
-                    onKeyDown={(event) => {
-                      if ((event.key === " " || event.key === "Enter") && !event.repeat) {
-                        event.preventDefault();
-                        onHoldStart(station);
-                      }
-                    }}
-                    onKeyUp={(event) => { if (event.key === " " || event.key === "Enter") onHoldEnd(); }}
-                    onBlur={onHoldEnd}>按住回位</button>
-                </div>
-                <div className="station-tile-action-group is-restart" role="group" aria-label="整机">
-                  <button type="button" className="station-tile-action is-restart" disabled={!guestRestartReady(station) || busy}
-                    onClick={() => onOperate("restart", [station])}>整机重启</button>
-                </div>
-              </>} />;
-          }} />
-        </StationGroup>)}
-    </section>
-  </StationsSharedView></main>;
+  return (
+    <main className="main-area">
+      <StationsSharedView
+        role="guest" zh copy={copy.zh}
+        phase={phase} phaseTabs={phaseTabs} phaseCount={(value) => stations.filter((station) => !value || stationPhase(station) === value).length} onPhase={setPhase}
+        view={view} onView={setView} modes={modes}
+        cardPageSize={cardPageSize} onCardPageSize={(size) => { setCardPageSize(size); setCardPage(1); }}
+        cardLive={cardLive} onCardLive={setCardLive} liveStreams={liveStreams} onLiveStreams={setLiveStreams} fps={fps} onFps={setFps}
+        cardPage={currentCardPage} cardPages={cardPages} onCardPage={setCardPage}
+        search={search} onSearch={setSearch} searchCount={visible.length} onRefresh={onRefresh} refreshing={false}
+        clusters={clusters} clusterID={clusterID} onCluster={setClusterID}
+        toolbarExtras={userName && <>
+          <span className="stations-guest-user">{userName}</span>
+          <button type="button" className="secondary-button" onClick={onLogout}>退出登录</button>
+        </>}
+        error={message}
+        kpis={kpis} summaryFilter={summaryFilter} onSummaryFilter={(id) => setSummaryFilter(id === summaryFilter ? "" : id)}
+        alertOnly={alertOnly} onAlertOnly={setAlertOnly}
+        models={models} model={model} onModel={setModel} zones={zones} zone={zone} onZone={setZone}
+        powerFilter={powerFilter} onPowerFilter={setPowerFilter} occupancy={occupancy} onOccupancy={setOccupancy} sort={sort} onSort={setSort}
+        wallControls={view === "wall" && <div className="stations-wall-controls">
+          <FleetPagination page={currentWallPage} pageCount={wallPages} zh onPage={setWallPage} />
+        </div>}
+        selection={view !== "wall" && <div className="stations-selection">
+          <button type="button" className="secondary-button" disabled={visible.length === 0}
+            onClick={() => setSelected(visible.filter(guestSelectable).map(guestStationKey))}>
+            {`选中筛选出的 ${visible.filter(guestSelectable).length} 台`}
+          </button>
+          <button type="button" className="secondary-button" disabled={selected.length === 0} onClick={() => setSelected([])}>清空选择</button>
+          {(["ready", "powered", "off", "stop"] as const).map((action) => <button key={action} type="button" className="secondary-button"
+            disabled={busy || selectedStations.length === 0} onClick={() => onOperate(action, selectedStations)}>{actionLabels[action]}</button>)}
+          <p id="hold-instructions">在机器人旁确认周围安全后按住回位，松开即发出停止请求。</p>
+        </div>}
+        footer={operations.length > 0 && <section aria-label="设备执行结果">
+          <h2>设备执行结果</h2>
+          <ul>{operations.map((operation) => <li key={operation.id}>{operation.name} · {operation.action} · {operation.state}</li>)}</ul>
+        </section>}
+        overlays={<>
+          {zoom && allowCameraFetch && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
+            nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={fps} allowWhep={false}
+            mediaClient={guestCameraMedia} onDismiss={() => setZoom(undefined)} />}
+          {zoom && !allowCameraFetch && <StationDetailDialog labelledBy="guest-camera-quiet-title" onClose={() => setZoom(undefined)}>
+            <h2 id="guest-camera-quiet-title" data-detail-title tabIndex={-1}>{zoom.station.metadata.name} 相机</h2>
+            <p>无真实设备，未请求相机画面。</p>
+          </StationDetailDialog>}
+          {detail && <StationDetailDialog labelledBy="guest-station-detail-title" onClose={onCloseDetail}>
+            <h2 id="guest-station-detail-title" data-detail-title tabIndex={-1}>{detail.metadata.name}</h2>
+            {detailBody}
+          </StationDetailDialog>}
+        </>}
+      >
+        <section className="stations-groups refreshable-region" aria-label="场站节点">
+          {view === "wall" ? <CameraWallView items={visible} metaByKey={metaByKey} zh fps={fps} page={currentWallPage} allowWhep={false}
+            mediaClient={guestCameraMedia}
+            cellsFor={(item) => guestHeadWallCells(item as RobotStation).map(quiet)}
+            onPreview={(item, viewName) => {
+              const station = stationByKey.get(guestStationKey(item));
+              const cell = station && guestHeadWallCells(station).find((entry) => entry.view === viewName);
+              if (station) setZoom({ station, view: viewName, cell: cell && quiet(cell) });
+            }} />
+            : visible.length === 0 ? <div className="stations-state muted">没有匹配的场站节点</div>
+            : [...groups.entries()].map(([id, items]) => <StationGroup key={id} name={id} zh
+              online={items.filter((item) => stationPhase(item) === "Bound").length} total={items.length}
+              alerts={items.filter((item) => (metaByKey.get(metaKey(item))?.alertSeverity ?? 0) > 0).length}
+              collapsed={collapsed.has(id)}
+              onToggle={() => {
+                setCollapsed((current) => {
+                  const next = new Set(current);
+                  if (next.has(id)) next.delete(id);
+                  else next.add(id);
+                  return next;
+                });
+                setCardPage(1);
+              }}>
+              <CardGrid items={items} className="is-robot-grid" renderCard={(item) => {
+                const station = stationByKey.get(guestStationKey(item))!;
+                const key = guestStationKey(station);
+                const labels = guestLabels(station);
+                const cameraReport = allowCameraFetch ? guestCameraReport(station) : undefined;
+                return <StationCard surface="guest" station={station} node={{ metadata: { name: station.metadata.name } }} labels={labels}
+                  cameraReport={cameraReport} siteDataState={cameraReport ? "ready" : "unavailable"} mediaClient={guestCameraMedia}
+                  nodeUID={station.spec.nodeUID} now={now} zh expanded={detail ? guestStationKey(detail) === key : false}
+                  chosen={selected.includes(key)} chooseDisabled={!guestSelectable(station)}
+                  power={{ pending: busy, press: (action: RobotPowerAction) => onOperate(robotPowerAfter(action, robotPowerDesired(labels)), [station]) }}
+                  recheck={idleRecheck} rejoin={idleRejoin} variant="robot" liveEnabled={cardLive && Boolean(cameraReport)} fps={fps}
+                  onToggle={() => onOpenDetail(station)}
+                  onChoose={(checked) => setSelected((keys) => checked ? [...new Set([...keys, key])] : keys.filter((candidate) => candidate !== key))}
+                  onZoom={(viewName) => {
+                    const raw = allowCameraFetch ? guestCameraReport(station) : undefined;
+                    setZoom({ station, view: viewName, cell: cameraCells(publishedCameras(raw), true, Boolean(raw)).find((cell) => cell.view === viewName) });
+                  }}
+                  guestActions={<>
+                    <div className="station-tile-action-group is-pose" role="group" aria-label="回位">
+                      <button type="button" className="station-tile-action station-operator-hold"
+                        disabled={!guestHoldReady(station) || busy || Boolean(holdKey && holdKey !== key)}
+                        aria-pressed={holdKey === key} aria-describedby="hold-instructions"
+                        onPointerDown={(event) => {
+                          if (event.button !== 0 || !event.isPrimary) return;
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          onHoldStart(station);
+                        }}
+                        onLostPointerCapture={onHoldEnd} onPointerCancel={onHoldEnd}
+                        onKeyDown={(event) => {
+                          if ((event.key === " " || event.key === "Enter") && !event.repeat) {
+                            event.preventDefault();
+                            onHoldStart(station);
+                          }
+                        }}
+                        onKeyUp={(event) => { if (event.key === " " || event.key === "Enter") onHoldEnd(); }}
+                        onBlur={onHoldEnd}>按住回位</button>
+                    </div>
+                    <div className="station-tile-action-group is-restart" role="group" aria-label="整机">
+                      <button type="button" className="station-tile-action is-restart" disabled={!guestRestartReady(station) || busy}
+                        onClick={() => onOperate("restart", [station])}>整机重启</button>
+                    </div>
+                  </>} />;
+              }} />
+            </StationGroup>)}
+        </section>
+      </StationsSharedView>
+    </main>
+  );
 }
 
 const finalStates = new Set(["completed", "stopped", "failed", "refused", "expired", "target-changed", "observation-timeout"]);

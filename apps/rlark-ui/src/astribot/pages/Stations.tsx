@@ -162,7 +162,15 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       let next: string | undefined;
       do {
         // The sorted inventory includes Node labels and camera metadata in each station.
-        const response = await stationsApi.list({ sort: publicInventory ? "name" : undefined, cluster_id: clusterID || undefined, limit: "200", continue: next }, signal);
+        const response = await stationsApi.list(
+          {
+            sort: publicInventory ? "name" : undefined,
+            cluster_id: clusterID || undefined,
+            limit: "200",
+            continue: next,
+          },
+          signal,
+        );
         result.push(...response.items);
         next = response.continue || undefined;
         if (next && tokens.has(next)) throw new Error(zh ? "场站分页游标重复" : "Repeated station page cursor");
@@ -171,9 +179,15 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       return result;
     };
 
-    if (!publicInventory) void stationsApi.summary(clusterID || undefined, signal)
-      .then((result) => { if (!signal.aborted) setServerSummary(result); })
-      .catch(() => { if (!signal.aborted) setServerSummary(undefined); });
+    if (!publicInventory)
+      void stationsApi
+        .summary(clusterID || undefined, signal)
+        .then((result) => {
+          if (!signal.aborted) setServerSummary(result);
+        })
+        .catch(() => {
+          if (!signal.aborted) setServerSummary(undefined);
+        });
 
     try {
       if (publicInventory) {
@@ -193,9 +207,14 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       setItems(records);
       void loadSiteData(latestClusters, signal);
     } catch (reason) {
-      if (!signal.aborted) setError(publicInventory && reason instanceof ApiError
-        ? (zh ? `场站列表加载失败（HTTP ${reason.status}）` : `Station list failed to load (HTTP ${reason.status})`)
-        : (reason as Error).message);
+      if (!signal.aborted)
+        setError(
+          publicInventory && reason instanceof ApiError
+            ? zh
+              ? `场站列表加载失败（HTTP ${reason.status}）`
+              : `Station list failed to load (HTTP ${reason.status})`
+            : (reason as Error).message,
+        );
     } finally {
       if (!signal.aborted) {
         setLoading(false);
@@ -296,12 +315,17 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const lastNodes = useRef<Record<string, CRDNode>>({});
   Object.assign(lastNodes.current, nodesByKey);
   const nodeAt = (namespace: string, name: string) => lastNodes.current[`${namespace}/${name}`] ?? { metadata: { name } };
-  const nodeOf = (item: StationItem) => publicInventory ? { metadata: item.metadata } : nodeAt(item.metadata.namespace, item.metadata.name);
+  const nodeOf = (item: StationItem) =>
+    publicInventory
+      ? { metadata: item.metadata }
+      : nodeAt(item.metadata.namespace, item.metadata.name);
   const siteNodeOf = (item: StationItem) => siteNodes[`${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`];
   const admissionsByKey = useMemo(() => new Map(admissions.map((entry) => [`${entry.cluster_id}/${entry.node_name}`, entry])), [admissions]);
   const admissionOf = (item: StationItem) => admissionsByKey.get(`${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`);
   // Prefer the management Node for live power labels. The site view supplies identity and camera metadata.
-  const holderMachines = useRobotMachines(!publicInventory && items.length > 0).machines;
+  const holderMachines = useRobotMachines(
+    !publicInventory && items.length > 0,
+  ).machines;
   const robotPlaces = useRef(new Map<string, StationItem>());
   // The records, and the place of a robot whose record is away while it changes hands (its Machine stays).
   const places = useMemo(() => {
@@ -316,8 +340,17 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const node = nodesByKey[keyOf(item)];
     return {
       ...item, clusterName: cluster?.name, clusterID: cluster?.id,
-      labels: { ...(publicInventory ? item.metadata.labels : undefined), ...admission?.labels, ...site?.labels, ...node?.status?.observedNodeLabels, ...node?.metadata.labels },
-      annotations: publicInventory ? item.metadata.annotations : node?.metadata.annotations, site,
+      labels: {
+        ...(publicInventory ? item.metadata.labels : undefined),
+        ...admission?.labels,
+        ...site?.labels,
+        ...node?.status?.observedNodeLabels,
+        ...node?.metadata.labels,
+      },
+      annotations: publicInventory
+        ? item.metadata.annotations
+        : node?.metadata.annotations,
+      site,
     };
   }), [places, clusters, siteNodes, admissionsByKey, nodesByKey, publicInventory]);
   for (const item of fleet) if (item.labels?.["rlark.io/robot-model"]) robotPlaces.current.set(keyOf(item), item);
@@ -514,7 +547,14 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   };
 
   const openZoom = (item: StationItem, view: CameraView, trigger: HTMLElement) => {
-    const cells = cameraCells(publishedCameras(siteNodeOf(item)?.cameras ?? fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"]), zh, publicInventory || siteDataState !== "unavailable");
+    const cells = cameraCells(
+      publishedCameras(
+        siteNodeOf(item)?.cameras ??
+          fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"],
+      ),
+      zh,
+      publicInventory || siteDataState !== "unavailable",
+    );
     setZoom({ item, view, cell: cells.find((cell) => cell.view === view), trigger });
   };
   const closeZoom = () => {
@@ -967,7 +1007,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       admission={admissionOf(item)}
       labels={labels}
       powerNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/power"]}
-      siteDataState={publicInventory && fleetByKey.get(key)?.annotations?.["rlark.io/cameras"] ? "ready" : siteDataState}
+      siteDataState={
+        publicInventory && fleetByKey.get(key)?.annotations?.["rlark.io/cameras"]
+          ? "ready"
+          : siteDataState
+      }
       now={now}
       zh={zh}
       expanded={openKey === key}
