@@ -16,7 +16,9 @@ export async function* cameraFrames(
   signal: AbortSignal,
 ): AsyncGenerator<CameraFrame> {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${protocol}//${location.host}${withWebBase(path)}`);
+  const socket = new WebSocket(
+    `${protocol}//${location.host}${withWebBase(path)}`,
+  );
   socket.binaryType = "arraybuffer";
   const messages: ArrayBuffer[] = [];
   let ended = false;

@@ -562,7 +562,9 @@ function PortalError({
         <button type="button" className="primary-button" onClick={onRetry}>
           {zh ? "重试" : "Retry"}
         </button>
-        <a href={withWebBase("/login")}>{zh ? "前往统一登录" : "Open unified sign-in"}</a>
+        <a href={withWebBase("/login")}>
+          {zh ? "前往统一登录" : "Open unified sign-in"}
+        </a>
       </div>
     </div>
   );

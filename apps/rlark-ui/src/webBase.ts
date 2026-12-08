@@ -4,7 +4,9 @@
 
 const PUBLIC_PREFIX = "/rlark";
 
-export function normalizeWebBase(value: string | undefined | null): "" | "/rlark" {
+export function normalizeWebBase(
+  value: string | undefined | null,
+): "" | "/rlark" {
   const raw = (value ?? "").trim();
   if (raw === "" || raw === "/") return "";
   const bare = raw.endsWith("/") ? raw.slice(0, -1) : raw;
@@ -20,7 +22,10 @@ export function webBase(): "" | "/rlark" {
 
 // Prefix one browser path. Query and hash stay attached. A path that already
 // carries the prefix is left alone so a redirect cannot stack it.
-export function withWebBase(path: string, base: "" | "/rlark" = webBase()): string {
+export function withWebBase(
+  path: string,
+  base: "" | "/rlark" = webBase(),
+): string {
   if (!base || !path.startsWith("/")) return path;
   const cut = path.search(/[?#]/);
   const pathname = cut === -1 ? path : path.slice(0, cut);
@@ -30,9 +35,13 @@ export function withWebBase(path: string, base: "" | "/rlark" = webBase()): stri
   return `${base}${pathname}${suffix}`;
 }
 
-export function stripWebBase(pathname: string, base: "" | "/rlark" = webBase()): string {
+export function stripWebBase(
+  pathname: string,
+  base: "" | "/rlark" = webBase(),
+): string {
   if (!base) return pathname;
   if (pathname === base) return "/";
-  if (pathname.startsWith(`${base}/`)) return pathname.slice(base.length) || "/";
+  if (pathname.startsWith(`${base}/`))
+    return pathname.slice(base.length) || "/";
   return pathname;
 }
