@@ -27,7 +27,7 @@ Set `STATION_OPERATOR_URL=http://astribot-station-operator:8094` in the public c
 
 The public administrator station page reads the paginated inventory without fetching cluster, node, or machine management lists. Set RLARK_GATEWAY_URL on the public container to the internal RLark gateway for the inventory and camera reads. The name-sorted station inventory includes the labels and camera metadata used by the robot cards and summary. IAM must authorize the request and supply its role credential.
 
-The same IAM-selected upstream serves read-only camera status, JPEGs and WebSocket streams for head, torso and both wrists. A public station card can use its inventory camera report even without the internal site-node list.
+The same IAM-selected upstream serves read-only camera status, JPEGs and WebSocket streams for head, torso and both wrists. A public administrator card uses its inventory camera report and the WebSocket stream. A robot-operator card shows JPEG snapshots of those four views for a bound robot even when the station list has no camera report. A view the report marks missing is not requested. The operator does not gain the administrator's scan, holder, vendor page, call or rejoin.
 
 Anything else under `/rlark/` is 404. That includes the management console, IAM user administration, native `/api/v1/auth/login`, upgrade jobs, system configuration, certificates, robot power, pose, and machine restart, `GET /api/v1/robot-ssh`, pod terminals, and the vendor page on port 5141. Port 51821 and the internal station registration stay as they are. `astribot/release/rlark-public-prefix.nginx.conf.draft` is an unapplied location list for an outer proxy. Do not point that proxy at Fleet and do not strip `/rlark` there.
 

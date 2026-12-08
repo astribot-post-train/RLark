@@ -8,7 +8,7 @@ import "../pages/StationsCards.css";
 import { copy } from "../../i18n";
 import type { StationItem } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
-import { cameraCells, DEFAULT_CAMERA_FPS, publishedCameras, type CameraCell, type CameraFps, type CameraMediaClient, type CameraView } from "../lib/cameras";
+import { DEFAULT_CAMERA_FPS, guestSnapshotCells, publishedCameras, type CameraCell, type CameraFps, type CameraMediaClient, type CameraView } from "../lib/cameras";
 import type { LiveStreamChoice } from "../lib/cameraLiveSettings";
 import { robotPowerAfter, robotPowerDesired, type RobotPowerAction } from "../lib/siteNodeDisplay";
 import { stationPhase } from "../lib/stationDisplay";
@@ -122,21 +122,14 @@ function matchesSummaryFilter(meta: StationFleetMeta, phase: string, filter: Sum
 }
 
 // The wall shows the head camera alone; a robot that is not bound shows its tile without asking for a frame.
+function guestPictureCells(station: RobotStation, ask: boolean): CameraCell[] {
+  const raw = ask ? guestCameraReport(station) : undefined;
+  return guestSnapshotCells(raw ? publishedCameras(raw) : undefined, true, ask && bound(station));
+}
+
 function guestHeadWallCells(station: RobotStation): CameraCell[] {
-  const raw = guestCameraReport(station);
-  const head = raw ? cameraCells(publishedCameras(raw), true, true).find((cell) => cell.view === "head") : undefined;
-  if (head && head.present !== false && bound(station)) return [head];
-  return [{
-    view: "head",
-    name: "头部",
-    present: raw ? head?.present : true,
-    badge: head?.badge ?? "头部相机",
-    tone: head?.tone ?? "stopped",
-    age: head?.age ?? "—",
-    frames: !raw && bound(station),
-    note: head?.note,
-    advice: head?.advice,
-  }];
+  const head = guestPictureCells(station, true).find((cell) => cell.view === "head");
+  return head ? [head] : [];
 }
 
 function asFleet(station: RobotStation, allowCameraFetch: boolean): FleetStation {
@@ -312,6 +305,7 @@ function GuestStationsPage({
   >
     <section className="stations-groups refreshable-region" aria-label="场站节点">
       {view === "wall" ? <CameraWallView items={visible} metaByKey={metaByKey} zh fps={fps} page={currentWallPage} allowWhep={false}
+        liveEnabled={false}
         mediaClient={guestCameraMedia}
         cellsFor={(item) => guestHeadWallCells(item as RobotStation).map(quiet)}
         onPreview={(item, viewName) => {
@@ -340,6 +334,7 @@ function GuestStationsPage({
             const cameraReport = allowCameraFetch ? guestCameraReport(station) : undefined;
             return <StationCard surface="guest" station={station} node={{ metadata: { name: station.metadata.name } }} labels={labels}
               cameraReport={cameraReport} siteDataState={cameraReport ? "ready" : "unavailable"} mediaClient={guestCameraMedia}
+              mediaActive={allowCameraFetch}
               nodeUID={station.spec.nodeUID} now={now} zh expanded={detail ? guestStationKey(detail) === key : false}
               chosen={selected.includes(key)} chooseDisabled={!guestSelectable(station)}
               power={{ pending: busy, press: (action: RobotPowerAction) => onOperate(robotPowerAfter(action, robotPowerDesired(labels)), [station]) }}
@@ -347,8 +342,7 @@ function GuestStationsPage({
               onToggle={() => onOpenDetail(station)}
               onChoose={(checked) => setSelected((keys) => checked ? [...new Set([...keys, key])] : keys.filter((candidate) => candidate !== key))}
               onZoom={(viewName) => {
-                const raw = allowCameraFetch ? guestCameraReport(station) : undefined;
-                setZoom({ station, view: viewName, cell: cameraCells(publishedCameras(raw), true, Boolean(raw)).find((cell) => cell.view === viewName) });
+                setZoom({ station, view: viewName, cell: guestPictureCells(station, allowCameraFetch).find((cell) => cell.view === viewName) });
               }}
               guestActions={<>
                 <div className="station-tile-action-group is-pose" role="group" aria-label="回位">

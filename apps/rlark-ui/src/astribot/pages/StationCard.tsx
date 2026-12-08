@@ -12,7 +12,7 @@ import type { RobotPowerRequest } from "../components/useRobotPower";
 import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import { useCameraClock } from "../components/useCameraClock";
 import {
-  cameraCells, cameraFramePath, camerasPath, cameraStreamPath, formatCameraMilliseconds, publishedCameras, readCameraAge,
+  cameraCells, cameraFramePath, camerasPath, cameraStreamPath, formatCameraMilliseconds, guestSnapshotCells, publishedCameras, readCameraAge,
   type CameraCell, type CameraFps, type CameraMediaClient, type CameraView,
 } from "../lib/cameras";
 import { robotVersions } from "../lib/robotVersions";
@@ -623,18 +623,20 @@ interface StationCardProps {
   // The Machine of a robot that passes between its vendor and RLark.
   holderMachine?: Machine;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
-  // "guest" is the robot operator's page: power and driver only, plus the page's own guestActions; none of the
-  // administrator's controls (holder, vendor page, call, desired pose, restart, rejoin) and no pictures on the card.
+  // "guest" is the robot operator's page: power, driver, hold-to-home and restart, plus JPEG snapshots of a
+  // bound robot. None of the administrator's other controls (holder, vendor page, call, desired pose, rejoin).
   surface?: "admin" | "guest";
   guestActions?: ReactNode;
   chooseDisabled?: boolean;
   mediaClient?: CameraMediaClient;
   nodeUID?: string;
+  // The guest page sets this when it may ask for pictures. The administrator's card always may.
+  mediaActive?: boolean;
 }
 
 export const StationCard = memo(function StationCard({
   station, cluster, node, siteNode, admission, labels, powerNote, siteDataState, now, zh, expanded, chosen, power, restart, recheck, rejoin, variant, liveEnabled, fps,
-  onToggle, onChoose, holderMachine, onZoom, cameraReport, surface = "admin", guestActions, chooseDisabled = false, mediaClient, nodeUID,
+  onToggle, onChoose, holderMachine, onZoom, cameraReport, surface = "admin", guestActions, chooseDisabled = false, mediaClient, nodeUID, mediaActive: guestMediaActive,
 }: StationCardProps) {
   const admin = surface === "admin";
   const subscribeRejoin = useCallback((listener: () => void) => subscribeRejoinObservation(rejoin.liveKey, listener), [rejoin.liveKey]);
@@ -680,8 +682,12 @@ export const StationCard = memo(function StationCard({
   const detailsID = `station-details-${station.metadata.namespace}-${station.metadata.name}`;
   const nameID = `${detailsID}-card-name`;
   const expanderID = `station-expand-${station.metadata.namespace}-${station.metadata.name}`;
-  const cameraList = robot ? cameraCells(publishedCameras(siteNode?.cameras ?? cameraReport), zh, siteDataState !== "unavailable") : [];
-  const versions = robotVersions(nodeAnnotations, publishedCameras(siteNode?.cameras ?? cameraReport), zh);
+  const published = publishedCameras(siteNode?.cameras ?? cameraReport);
+  const fetchPictures = admin || guestMediaActive === true;
+  const cameraList = !robot ? [] : admin
+    ? cameraCells(published, zh, siteDataState !== "unavailable")
+    : guestSnapshotCells(published, zh, fetchPictures && phase === "Bound" && !held);
+  const versions = robotVersions(nodeAnnotations, published, zh);
   // The measured rate is painted straight into this node by the stream effect, like the frame-age line.
   const measuredFps = useRef<HTMLSpanElement>(null);
   const online = phase === "Bound" && !held;
@@ -871,7 +877,7 @@ export const StationCard = memo(function StationCard({
   </footer>;
   return <article className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`} aria-labelledby={nameID} onKeyDown={onKeyDown}>
     <CameraWall cells={cameraList} node={station.metadata.name} namespace={station.metadata.namespace} zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)} expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps} onZoom={onZoom} versions={versions.cameras}
-      allowWhep={admin} mediaClient={mediaClient} nodeUID={nodeUID} mediaActive={admin} overlayTop={overlayTop} placeholder={placeholder} />
+      allowWhep={admin} mediaClient={mediaClient} nodeUID={nodeUID} mediaActive={fetchPictures} overlayTop={overlayTop} placeholder={placeholder} />
     {dock}
     <dl className="station-tile-facts">{facts.slice(0, 3).map((fact) => <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
     {admin && (recoveryHint || rejoin.notice || rejoinView) && <div className={`station-tile-recovery${rejoin.notice && !rejoinView ? " is-unavailable" : ""}${rejoinView?.alert ? " is-failed" : ""}`} role="note">

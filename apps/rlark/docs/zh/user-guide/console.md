@@ -60,7 +60,7 @@ Astribot 版控制台的侧栏显示 Astribot 标识，RLark 标识位于页脚�
 
 ### 机器人操作员
 
-启用专用场站控制台后，**机器人操作员**角色从该入口登录。场站网关按配置的成员集群范围限制读写。管理员可以将登录限制在指定灰度账号。范围和启用检查见[场站操作员发布说明](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/iam/deploy.zh-CN.md)。场站列表与管理员控制台共用同一个可滚动内容列，鼠标滚轮和触屏都能到达首屏下面的节点。
+启用专用场站控制台后，**机器人操作员**角色从该入口登录。场站网关按配置的成员集群范围限制读写。管理员可以将登录限制在指定灰度账号。范围和启用检查见[场站操作员发布说明](https://github.com/astribot-post-train/RLark/blob/astribot/main/astribot/docs/iam/deploy.zh-CN.md)。场站列表与管理员控制台共用同一个可滚动内容列，鼠标滚轮和触屏都能到达首屏下面的节点。在线机器人的卡片显示头部、躯干和双腕的 JPEG 抽帧。场站清单可以没有相机报告。这是抽帧，不是管理员的实时 WebSocket。报告写明没有的那一路相机不会去请求。
 
 ### 场站节点详情
 
