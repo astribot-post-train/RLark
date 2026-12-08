@@ -8,7 +8,15 @@ import "../pages/StationsCards.css";
 import { copy } from "../../i18n";
 import type { StationItem } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
-import { DEFAULT_CAMERA_FPS, guestSnapshotCells, publishedCameras, type CameraCell, type CameraFps, type CameraMediaClient, type CameraView } from "../lib/cameras";
+import {
+  DEFAULT_CAMERA_FPS,
+  guestSnapshotCells,
+  publishedCameras,
+  type CameraCell,
+  type CameraFps,
+  type CameraMediaClient,
+  type CameraView,
+} from "../lib/cameras";
 import type { LiveStreamChoice } from "../lib/cameraLiveSettings";
 import { robotPowerAfter, robotPowerDesired, type RobotPowerAction } from "../lib/siteNodeDisplay";
 import { stationPhase } from "../lib/stationDisplay";
@@ -124,11 +132,17 @@ function matchesSummaryFilter(meta: StationFleetMeta, phase: string, filter: Sum
 // The wall shows the head camera alone; a robot that is not bound shows its tile without asking for a frame.
 function guestPictureCells(station: RobotStation, ask: boolean): CameraCell[] {
   const raw = ask ? guestCameraReport(station) : undefined;
-  return guestSnapshotCells(raw ? publishedCameras(raw) : undefined, true, ask && bound(station));
+  return guestSnapshotCells(
+    raw ? publishedCameras(raw) : undefined,
+    true,
+    ask && bound(station),
+  );
 }
 
 function guestHeadWallCells(station: RobotStation): CameraCell[] {
-  const head = guestPictureCells(station, true).find((cell) => cell.view === "head");
+  const head = guestPictureCells(station, true).find(
+    (cell) => cell.view === "head",
+  );
   return head ? [head] : [];
 }
 
@@ -342,7 +356,13 @@ function GuestStationsPage({
               onToggle={() => onOpenDetail(station)}
               onChoose={(checked) => setSelected((keys) => checked ? [...new Set([...keys, key])] : keys.filter((candidate) => candidate !== key))}
               onZoom={(viewName) => {
-                setZoom({ station, view: viewName, cell: guestPictureCells(station, allowCameraFetch).find((cell) => cell.view === viewName) });
+                setZoom({
+                  station,
+                  view: viewName,
+                  cell: guestPictureCells(station, allowCameraFetch).find(
+                    (cell) => cell.view === viewName,
+                  ),
+                });
               }}
               guestActions={<>
                 <div className="station-tile-action-group is-pose" role="group" aria-label="回位">
