@@ -93,5 +93,5 @@ func (c *telemetryRelayConn) Write(p []byte) (int, error) {
 	return c.output.Write(p)
 }
 
-func (*telemetryRelayConn) SetReadDeadline(time.Time) error { return nil }
-func (*telemetryRelayConn) Close() error                    { return nil }
+func (*telemetryRelayConn) SetDeadline(time.Time) error { return nil }
+func (*telemetryRelayConn) Close() error                { return nil }

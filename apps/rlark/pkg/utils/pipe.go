@@ -84,7 +84,7 @@ func relayStream(dst, src io.ReadWriteCloser, direction string, wg *sync.WaitGro
 }
 
 // RelayConnections copies data bidirectionally between two network connections.
-// After either direction finishes, it sets read deadlines on both connections
+// After either direction finishes, it sets read and write deadlines on both connections
 // and waits for the opposite direction without half-closing either connection.
 // If a connection cannot enforce a deadline, a joined timer closes only these
 // stream connections at the same drain deadline, not their shared transport.
@@ -114,9 +114,11 @@ func relayConnectionsWithDrainTimeout(conn1, conn2 net.Conn, drainTimeout time.D
 		sigch <- struct{}{}
 	}()
 	<-sigch
+	// Writes as well as reads: a copy blocked writing to a peer that closed without reading (a multiplexed
+	// stream's window is never updated again) would otherwise hold both connections forever.
 	deadline := time.Now().Add(drainTimeout)
-	deadline1 := conn1.SetReadDeadline(deadline)
-	deadline2 := conn2.SetReadDeadline(deadline)
+	deadline1 := conn1.SetDeadline(deadline)
+	deadline2 := conn2.SetDeadline(deadline)
 	if deadline1 != nil || deadline2 != nil {
 		// A net.Conn wrapper may expose deadlines which its SSH channel cannot
 		// enforce. Close only the streams, never the multiplexed session.
