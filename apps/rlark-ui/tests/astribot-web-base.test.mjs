@@ -56,11 +56,19 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.ok(prefixNginx.includes(String.raw`cameras(/(head|torso|wrist_left|wrist_right)(\.jpg|/stream))?$`));
   assert.match(prefixNginx, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(prefixNginx, /location = \/rlark\/admin\/stations/);
+  assert.match(prefixNginx, /location = \/rlark\/admin\/jobs/);
+  assert.match(prefixNginx, /location = \/rlark\/admin\/iam/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/me/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/sessions/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/users/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/audit/);
   assert.match(prefixNginx, /proxy_set_header X-Original-URI \$rlark_upstream;/);
   assert.match(prefixNginx, /location \/rlark\/api\/ \{\s+if \(\$public_admin_access = ""\) \{ return 404; \}/);
+  assert.match(prefixNginx, /location \/rlark\/admin \{\s+return 404;/);
+  assert.match(prefixNginx, /location \/rlark\/ \{\s+return 404;/);
   assert.doesNotMatch(prefixNginx, /location \/api\/ \{/);
   assert.doesNotMatch(prefixNginx, /listen 5141/);
-  for (const absent of ["upgrade-jobs", "system-config", "iam/users", "/terminal", "robot-ssh"]) {
+  for (const absent of ["upgrade-jobs", "system-config", "/terminal", "robot-ssh", "reset-password", "revoke-others"]) {
     assert.equal(prefixNginx.includes(absent), false, absent);
   }
   assert.match(prefixNginx, /GET:\/rlark\/api\/v1\/station\/site-network/);
@@ -76,7 +84,11 @@ test("the outer prefix draft lists public locations and is not applied", () => {
   assert.doesNotMatch(draft, /10\.254\.240\.1:33334/);
   assert.match(draft, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(draft, /location = \/rlark\/admin\/stations/);
-  for (const absent of ["upgrade-jobs", "iam/users", "listen 5141", "robot-ssh"]) {
+  assert.match(draft, /location = \/rlark\/admin\/jobs/);
+  assert.match(draft, /location = \/rlark\/admin\/iam/);
+  assert.match(draft, /location = \/rlark\/api\/iam\/users/);
+  assert.doesNotMatch(draft, /^location \/rlark\/admin[^\s]/m);
+  for (const absent of ["upgrade-jobs", "listen 5141", "robot-ssh", "reset-password", "revoke-others"]) {
     assert.equal(draft.includes(absent), false, absent);
   }
 });
