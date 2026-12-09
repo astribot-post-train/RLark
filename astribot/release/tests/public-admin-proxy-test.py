@@ -116,7 +116,7 @@ class PublicProxyTest(unittest.TestCase):
             "STATION_OPERATOR_URL": stub("guest", cls.calls, stack),
             "NGINX_LOCAL_RESOLVERS": "127.0.0.1",
         }
-        cls.inner_port, cls.outer_port = port(), port()
+        cls.inner_port, cls.public_port, cls.outer_port = port(), port(), port()
         binary = os.environ.get("NGINX_BINARY")
         prefix = str(directory) if binary else "/harness"
         command = [binary] if binary else [
@@ -134,18 +134,26 @@ class PublicProxyTest(unittest.TestCase):
         entry = directory / "src/astribot/station-operator"
         entry.mkdir(parents=True)
         (entry / "index.html").write_text("guest entry")
-        inner = (RELEASE / "rlark-ui.web-base.nginx.conf").read_text()
+        internal = (RELEASE / "rlark-ui.nginx.conf").read_text()
+        public_maps = (RELEASE / "rlark-ui.public-maps.nginx.conf").read_text()
+        public_server = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
         for name, value in values.items():
-            inner = inner.replace("${" + name + "}", value)
-        inner = inner.replace("listen 80;", f"listen 127.0.0.1:{cls.inner_port};")
-        inner = inner.replace("/usr/share/nginx/html", prefix)
+            internal = internal.replace("${" + name + "}", value)
+            public_maps = public_maps.replace("${" + name + "}", value)
+            public_server = public_server.replace("${" + name + "}", value)
+        internal = internal.replace("listen 80;", f"listen 127.0.0.1:{cls.inner_port};")
+        public_server = public_server.replace("listen 18081;", f"listen 127.0.0.1:{cls.public_port};")
+        internal = internal.replace("/usr/share/nginx/html", prefix)
+        public_server = public_server.replace("/usr/share/nginx/html", prefix)
+        (directory / "index.html").write_text('<meta name="rlark-web-base" content="/rlark">')
+        (directory / "login.html").write_text('login')
         outer = (RELEASE / "rlark-public-prefix.nginx.conf.draft").read_text()
-        outer = outer.replace("rlark-ui-public:80", f"127.0.0.1:{cls.inner_port}")
+        outer = outer.replace("rlark-ui-public:80", f"127.0.0.1:{cls.public_port}")
         outer = outer.replace("listen 443 ssl;", f"""listen 127.0.0.1:{cls.outer_port} ssl;
         ssl_certificate {prefix}/cert.pem;
         ssl_certificate_key {prefix}/key.pem;""")
-        # The production configurations run in separate nginx instances.
-        for name, config in [("inner", inner), ("outer", outer)]:
+        # Both production listeners run in one Nginx process. The outer proxy remains separate.
+        for name, config in [("internal", internal + "\n" + public_maps + "\n" + public_server), ("outer", outer)]:
             (directory / f"{name}.conf").write_text(
                 f"error_log stderr; pid {prefix}/{name}.pid;\n"
                 f"events {{}}\nhttp {{ access_log off; default_type text/html;\n{config}\n}}"
@@ -163,7 +171,7 @@ class PublicProxyTest(unittest.TestCase):
                 stack.callback(proc.wait, 10)
                 stack.callback(subprocess.run, ["docker", "stop", "-t", "1", container],
                                stdout=subprocess.DEVNULL, check=True)
-            cls.wait_for_listener(cls.inner_port if name == "inner" else cls.outer_port, proc)
+            cls.wait_for_listener(cls.public_port if name == "internal" else cls.outer_port, proc)
 
     @staticmethod
     def wait_for_listener(address_port, proc):
@@ -179,7 +187,7 @@ class PublicProxyTest(unittest.TestCase):
     def request(self, method, path, *, inner=False, **headers):
         host = f"localhost:{self.outer_port}"
         if inner:
-            conn = HTTPConnection("127.0.0.1", self.inner_port, timeout=3)
+            conn = HTTPConnection("127.0.0.1", self.inner_port if inner == "internal" else self.public_port, timeout=3)
         else:
             conn = HTTPSConnection("127.0.0.1", self.outer_port, timeout=3,
                                    context=ssl._create_unverified_context())
@@ -204,6 +212,23 @@ class PublicProxyTest(unittest.TestCase):
             "Origin": f"https://localhost:{self.outer_port}",
             "Sec-Fetch-Site": "same-origin",
         }
+
+    def test_internal_and_public_listeners_keep_their_paths_and_auth(self):
+        status, _, calls = self.request("GET", "/", inner="internal", Cookie="astribot_session=admin")
+        self.assertEqual(status, 200)
+        self.assertEqual(calls[0][3]["X-Original-URI"], "/")
+        status, _, calls = self.request("GET", "/rlark/", inner=True)
+        self.assertEqual(status, 302)
+        self.assertEqual(self.last_headers.get("Location"), "/rlark/login?next=/rlark/")
+        status, _, _ = self.request("GET", "/rlark/", inner=True, Cookie="astribot_session=admin")
+        self.assertEqual(status, 404)
+        status, _, _ = self.request("GET", "/rlark/login", inner=True)
+        self.assertEqual(status, 200)
+        public_config = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
+        self.assertIn("Path=/rlark/;", public_config)
+        self.assertIn("proxy_cookie_path / /rlark/;", public_config)
+        self.assertNotIn('Path=/; Max-Age=', public_config)
+        self.assertEqual(self.request("GET", "/", inner=True, Cookie="astribot_session=admin")[0], 404)
 
     def test_administrator_page(self):
         status, body, calls = self.request("GET", PAGE, Cookie="astribot_session=admin")

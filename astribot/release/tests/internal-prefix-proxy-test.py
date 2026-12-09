@@ -75,7 +75,7 @@ class InternalPrefixProxyTest(unittest.TestCase):
         directory.chmod(0o755)
         cls.calls = queue.Queue()
         iam = iam_stub(cls.calls, stack)
-        cls.console_port, cls.vendor_port = port(), port()
+        cls.console_port, cls.vendor_port, cls.public_port = port(), port(), port()
         binary = os.environ.get("NGINX_BINARY")
         prefix = str(directory) if binary else "/harness"
         command = [binary] if binary else [
@@ -105,10 +105,17 @@ class InternalPrefixProxyTest(unittest.TestCase):
         rendered = rendered.replace("listen 80;", f"listen 127.0.0.1:{cls.console_port};", 1)
         rendered = rendered.replace("listen 5141;", f"listen 127.0.0.1:{cls.vendor_port};", 1)
         rendered = rendered.replace("/usr/share/nginx/html", f"{prefix}/html")
+        public = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
+        public = public.replace("${ASTRIBOT_IAM_URL}", iam)
+        public = public.replace("${RLARK_GATEWAY_URL}", "http://127.0.0.1:9")
+        public = public.replace("${STATION_OPERATOR_URL}", "http://127.0.0.1:9")
+        public = public.replace("${NGINX_LOCAL_RESOLVERS}", "127.0.0.1")
+        public = public.replace("listen 18081;", f"listen 127.0.0.1:{cls.public_port};", 1)
+        public = public.replace("/usr/share/nginx/html", f"{prefix}/html")
         config = directory / "nginx.conf"
         config.write_text(
             f"error_log stderr notice; pid {prefix}/nginx.pid;\n"
-            f"events {{}}\nhttp {{ include /etc/nginx/mime.types; access_log off;\n{rendered}\n}}\n"
+            f"events {{}}\nhttp {{ include /etc/nginx/mime.types; access_log off;\n{rendered}\n{public}\n}}\n"
         )
         args = ["-c", f"{prefix}/nginx.conf", "-g", "daemon off;"]
         subprocess.run(command + args + ["-t"], check=True)
@@ -128,6 +135,7 @@ class InternalPrefixProxyTest(unittest.TestCase):
             )
         cls.wait_for_listener(cls.console_port, process)
         cls.wait_for_listener(cls.vendor_port, process)
+        cls.wait_for_listener(cls.public_port, process)
 
     @staticmethod
     def wait_for_listener(address_port, process):

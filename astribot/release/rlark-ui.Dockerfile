@@ -22,10 +22,9 @@ ENV STATION_OPERATOR_URL=http://127.0.0.1:9
 ENV RLARK_GATEWAY_URL=http://rlark-gateway.rlark-system.svc:8090
 # The image's entrypoint then gives the configuration the machine's name servers (NGINX_LOCAL_RESOLVERS).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
-# Empty keeps the internal console at /. /rlark selects the public template.
-ENV RLARK_WEB_BASE=""
 COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.template
-COPY astribot/release/rlark-ui.web-base.nginx.conf /etc/nginx/rlark-web-base.conf.template
+COPY astribot/release/rlark-ui.public-server.nginx.conf /etc/nginx/rlark-public-server.conf.template
+COPY astribot/release/rlark-ui.public-maps.nginx.conf /etc/nginx/rlark-public-maps.conf.template
 COPY astribot/release/rlark-ui-entrypoint.sh /rlark-ui-entrypoint.sh
 # 门户登录页与其静态资源（发布树里 dist 的资产名带哈希，复制成固定名供 login.html 引用）。
 COPY astribot/release/login.html /usr/share/nginx/html/login.html
