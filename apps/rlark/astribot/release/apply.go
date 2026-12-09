@@ -24,6 +24,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -875,9 +876,20 @@ func outOfService(node corev1.Node) string {
 // agentReadyPort is where the cluster agent answers /readyz.
 const agentReadyPort = 10382
 
-// setAgent gives the cluster agent its image, the tools it hands to Tasks and its readiness probe. The agent is one
-// Pod on its node's network: the one before goes before the next comes, or the two want the same ports. It returns
-// the agent's Deployment's name.
+// The cluster agent's metrics and pprof, on its node's loopback only (it runs on the host network), and the memory
+// it may hold: past the limit the agent is restarted instead of starving the node's workloads.
+const (
+	agentMetricsAddress = "127.0.0.1:10381"
+	agentMemoryLimit    = "4Gi"
+	agentMemoryRequest  = "256Mi"
+)
+
+// agentShape is what setAgent states of the agent besides its images, as Read reads it back.
+var agentShape = fmt.Sprintf("memory limit %s, metrics %s", agentMemoryLimit, agentMetricsAddress)
+
+// setAgent gives the cluster agent its image, the tools it hands to Tasks, its readiness probe and its shape. The
+// agent is one Pod on its node's network: the one before goes before the next comes, or the two want the same ports.
+// It returns the agent's Deployment's name.
 func setAgent(ctx context.Context, member kubernetes.Interface, want ClusterState, check func(context.Context) error) (string, error) {
 	deployment, at, err := clusterAgent(ctx, member)
 	if err != nil {
@@ -885,14 +897,24 @@ func setAgent(ctx context.Context, member kubernetes.Interface, want ClusterStat
 	}
 	container := &deployment.Spec.Template.Spec.Containers[at]
 	container.Image = want.Agent
+	metrics := false
 	for i, arg := range container.Args {
 		switch {
 		case strings.HasPrefix(arg, "--image="):
 			container.Args[i] = "--image=" + want.Tools
 		case arg == "--image" && i+1 < len(container.Args):
 			container.Args[i+1] = want.Tools
+		case strings.HasPrefix(arg, "--metrics-bind-address="):
+			container.Args[i], metrics = "--metrics-bind-address="+agentMetricsAddress, true
+		case arg == "--metrics-bind-address" && i+1 < len(container.Args):
+			container.Args[i+1], metrics = agentMetricsAddress, true
 		}
 	}
+	if !metrics {
+		container.Args = append(container.Args, "--metrics-bind-address="+agentMetricsAddress)
+	}
+	container.Resources.Requests = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryRequest)}
+	container.Resources.Limits = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryLimit)}
 	container.ReadinessProbe = &corev1.Probe{
 		ProbeHandler:  corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(agentReadyPort)}},
 		PeriodSeconds: 5, TimeoutSeconds: 3, FailureThreshold: 3,

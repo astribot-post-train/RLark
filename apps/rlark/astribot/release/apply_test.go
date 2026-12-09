@@ -150,7 +150,7 @@ func newFakeSite(t *testing.T) *fakeSite {
 		agentName, containerName, hostNetwork := map[string]string{"lab": "rlark-agent", "office": "rlark-cluster-agent"}[cluster], map[string]string{"lab": "rlark-agent", "office": "agent"}[cluster], cluster == "office"
 		agent := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: agentName}, Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
-			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{HostNetwork: hostNetwork, Containers: []corev1.Container{{Name: containerName, Image: oldRLark, Args: map[string][]string{"lab": {"--mode", "cluster", "--image=" + oldRLark}, "office": {"--mode=cluster", "--image", oldRLark}}[cluster]}}}},
+			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{HostNetwork: hostNetwork, Containers: []corev1.Container{{Name: containerName, Image: oldRLark, Args: map[string][]string{"lab": {"--mode", "cluster", "--image=" + oldRLark, "--metrics-bind-address", ":0"}, "office": {"--mode=cluster", "--image", oldRLark}}[cluster]}}}},
 		}}
 		s.create(member, agent)
 		s.rollDeployment(cluster, agent)
@@ -594,8 +594,15 @@ func TestApplyWalksTheStagesInOrderAndReadsBack(t *testing.T) {
 		t.Errorf("the site is not the release after the run: %v", plan)
 	}
 	agent, _ := s.members["office"].AppsV1().Deployments(agentNamespace).Get(context.Background(), "rlark-cluster-agent", metav1.GetOptions{})
-	if args := agent.Spec.Template.Spec.Containers[0].Args; !slices.Equal(args, []string{"--mode=cluster", "--image", oldRLark}) {
+	if args := agent.Spec.Template.Spec.Containers[0].Args; !slices.Equal(args, []string{"--mode=cluster", "--image", oldRLark, "--metrics-bind-address=127.0.0.1:10381"}) {
 		t.Errorf("the office agent's arguments: %v", args)
+	}
+	if limit := agent.Spec.Template.Spec.Containers[0].Resources.Limits.Memory().String(); limit != "4Gi" {
+		t.Errorf("the office agent's memory limit: %s", limit)
+	}
+	lab, _ := s.members["lab"].AppsV1().Deployments(agentNamespace).Get(context.Background(), "rlark-agent", metav1.GetOptions{})
+	if args := lab.Spec.Template.Spec.Containers[0].Args; !slices.Equal(args, []string{"--mode", "cluster", "--image=" + oldRLark, "--metrics-bind-address", "127.0.0.1:10381"}) {
+		t.Errorf("the lab agent's arguments: %v", args)
 	}
 	if probe := agent.Spec.Template.Spec.Containers[0].ReadinessProbe; probe == nil || probe.HTTPGet.Port.IntVal != 10382 || agent.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
 		t.Errorf("the agent's Deployment: %+v %+v", probe, agent.Spec.Strategy)

@@ -43,7 +43,9 @@ type ClusterState struct {
 	// Live snapshot identity and mode, excluded from release records.
 	clusterUID        types.UID
 	nodeAgentsEnabled bool
-	Agent             string `json:"agent"`
+	// agentShape is the agent's memory limit and metrics address as read; every release states agentShape.
+	agentShape string
+	Agent      string `json:"agent"`
 	// AgentDeployment is the name of the cluster agent's Deployment, as the site has it (read, not stated).
 	AgentDeployment  string `json:"agentDeployment,omitempty"`
 	Tools            string `json:"tools"`
@@ -132,6 +134,7 @@ func Changes(stage string, current, desired State) []Change {
 			now, want := current.Clusters[name], desired.Clusters[name]
 			changed(stage, name+" agent", now.Agent, want.Agent, &out)
 			changed(stage, name+" agent --image", now.Tools, want.Tools, &out)
+			changed(stage, name+" agent shape", now.agentShape, agentShape, &out)
 		}
 	case "node-agents":
 		for _, name := range clusters {
