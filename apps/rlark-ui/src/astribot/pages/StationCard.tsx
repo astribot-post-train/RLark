@@ -682,6 +682,9 @@ export const StationCard = memo(function StationCard({
     ] },
   ];
   const held = labels?.["rlark.io/robot-holder"] === "vendor";
+  // A robot RLark holds but the plane does not see: the power and camera states on its Node are its last report, so
+  // the card says offline instead of repeating them as if they were live.
+  const offline = !held && phase !== "Bound";
   // Why the robot is not what is wanted, by the vendor's codes: a fault's, or those a driver that falls at once fell on.
   const powerCodes = held ? "" : robotPowerCodes(nodeAnnotations?.["rlark.io/power"]);
   const codesNote = powerCodes && (powerNow === "fault" || (powerNow === "powered" && powerDesired === "ready"))
@@ -698,7 +701,7 @@ export const StationCard = memo(function StationCard({
   const cameraList = !robot
     ? []
     : admin
-      ? cameraCells(published, zh, siteDataState !== "unavailable")
+      ? cameraCells(published, zh, siteDataState !== "unavailable").map((cell) => offline && cell.present !== false ? { ...cell, badge: zh ? "离线" : "Offline", tone: "stopped" as const, age: "—", frames: false, note: undefined, advice: undefined } : cell)
       : guestSnapshotCells(
           published,
           zh,
@@ -810,7 +813,7 @@ export const StationCard = memo(function StationCard({
 
   // The camera-wall tile: identity and controls live on the picture itself. An alert state (a power fault or
   // e-stop, a failed self-check, or maintenance) rings the tile so a problem reads from across the room.
-  const tileAlert = powerNow === "fault" || powerNow === "estop" || selfCheck === "failed" || Boolean(maintenance);
+  const tileAlert = (!offline && (powerNow === "fault" || powerNow === "estop")) || selfCheck === "failed" || Boolean(maintenance);
   const overlayTop = (cameraMetrics: RefObject<HTMLSpanElement | null>, cameraVersion?: string) => <>
     <div className="station-tile-overlay is-top">
       <div className="station-tile-top">
@@ -849,7 +852,8 @@ export const StationCard = memo(function StationCard({
   // The state and hardware controls sit in a dock under the picture rather than on it, so nothing covers the
   // camera: a quiet status line (desired, then the robot's own actual state, then the request or restart chip)
   // above the functional control groups.
-  const powerTone = powerNow === "fault" || powerNow === "estop" ? "alert"
+  const powerTone = offline ? "offline"
+    : powerNow === "fault" || powerNow === "estop" ? "alert"
     : powerNow === "ready" ? "ready"
       : powerNow === "powered" ? "powered"
         : powerNow === "off" ? "off"
@@ -863,7 +867,9 @@ export const StationCard = memo(function StationCard({
       </span>
       <span className={`station-tile-pill is-actual is-${powerTone}`}>
         <small>{zh ? "实际" : "Actual"}</small>
-        {powerNow
+        {offline
+          ? <strong className="is-muted">{zh ? "离线" : "Offline"}</strong>
+          : powerNow
           ? <strong className={powerNow === "off" || powerNow === "unknown" ? "is-muted" : ""}>{cardPowerActual(powerNow, zh)}</strong>
           : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
       </span>

@@ -1002,6 +1002,12 @@
 .stations-page .station-tile-pill.is-actual.is-unknown::before { background: var(--orange); }
 .stations-page .station-tile-pill.is-actual.is-unknown strong { color: color-mix(in srgb, var(--orange) 78%, var(--ink)); }
 
+.stations-page .station-tile-pill.is-actual.is-offline {
+  border-color: color-mix(in srgb, var(--orange) 34%, var(--line));
+  background: color-mix(in srgb, var(--orange) 9%, var(--panel));
+}
+.stations-page .station-tile-pill.is-actual.is-offline::before { background: var(--orange); }
+
 /* The administrator's whole-machine restart, on the card: a chip carrying the state the Node records (submitted,
    waiting with the tuner's reason, restarting, restarted, failed) and one control group of its own. */
 .stations-page .station-tile-restart {
