@@ -142,6 +142,8 @@ PAYLOAD_SECONDS = 600  # the Orin container switches its payloads within this lo
 FAILED_SECONDS = 3600  # a maintenance that failed short of its restart is begun again this long after
 POWER_STATE, ORIN_ALL = "rlark.io/power-state", "s1u.rlark.io/orin"  # the power service's and the Orin container's
 SERIAL, PARAMETERS = "rlark.io/body-serial", "s1u.rlark.io/body-parameters"
+# The images this robot's Pod runs (RLark's and the device layer's), for the console's card.
+IMAGES = "rlark.io/images"
 ROBOT, BODY = "rlark.io/robot-id", "rlark.io/robot-body"
 SELF_CHECK_STATE, SELF_CHECK = "rlark.io/self-check-state", "rlark.io/self-check"
 # People's keys from RLark's SSH key page (the job secret robot-ssh-keys, mounted here; none mounted: none placed), and
@@ -587,6 +589,7 @@ def follow(profile, source):
     conforms = {node_spec.CONFORMANCE: "not-ok" if failing else "ok", ROLLOUT_STATE: stage, SELF_CHECK_STATE: checked,
                 MAINTENANCE_STATE: where}
     identity[ROLLOUT], identity[MAINTENANCE] = json.dumps(rollout), json.dumps(maintenance)
+    identity[IMAGES] = json.dumps(dict(robot=change, device=os.environ["S1U_DEVICE_IMAGE"]))
     if operator_metadata.get("uid") and not operator_metadata.get("deletionTimestamp"):
         conforms[OPERATOR_RESTART] = operator_metadata["uid"]
         operator_record = records[OPERATOR_RESTART_STATE]
