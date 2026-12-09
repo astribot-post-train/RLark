@@ -5,7 +5,7 @@
 # Fleet, and do not strip /rlark. A blanket location /rlark/ would also
 # forward the management API, so public access uses an explicit method and path allowlist.
 # Paths that are not listed here stay off the public server, including the
-# management console, IAM user administration, native /api/v1/auth/login,
+# management console, IAM user changes, native /api/v1/auth/login,
 # upgrade jobs, system configuration, certificates, robot SSH keys, pod
 # terminals, and port 5141.
 # The HTTPS Host header is preserved for the public UI origin check.
@@ -23,6 +23,8 @@ map "$request_method:$uri" $public_admin_access {
     ~^GET:/rlark/api/v1/station/site-network(/spec)?$ read;
     ~^GET:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/scan$ read;
     ~^GET:/rlark/api/v1/rlinf\.io/v1alpha1/nodes/[a-z0-9][a-z0-9.-]*$ read;
+    ~^GET:/rlark/api/v1/rlinf\.io/v1alpha1/jobs/tags$ read;
+    ~^GET:/rlark/api/v1/rlinf\.io/v1alpha1/job-summaries$ read;
     ~^PUT:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/discovery$ write;
     ~^POST:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/scan$ write;
     ~^PUT:/rlark/api/v1/rlinf\.io/v1alpha1/robots/power$ write;
@@ -90,6 +92,22 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
+    location = /rlark/admin/jobs {
+        if ($public_raw_path != $uri) { return 404; }
+        limit_except GET { deny all; }
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/admin/iam {
+        if ($public_raw_path != $uri) { return 404; }
+        limit_except GET { deny all; }
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
     location = /rlark/api/iam/login {
         proxy_pass http://rlark_public_ui;
         proxy_set_header Host $http_host;
@@ -103,6 +121,38 @@ server {
     }
 
     location = /rlark/api/iam/session {
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/api/iam/me {
+        if ($public_raw_path != $uri) { return 404; }
+        limit_except GET HEAD { deny all; }
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/api/iam/sessions {
+        if ($public_raw_path != $uri) { return 404; }
+        limit_except GET HEAD { deny all; }
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/api/iam/users {
+        if ($public_raw_path != $uri) { return 404; }
+        limit_except GET HEAD { deny all; }
+        proxy_pass http://rlark_public_ui;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /rlark/api/iam/audit {
+        if ($public_raw_path != $uri) { return 404; }
+        limit_except GET HEAD { deny all; }
         proxy_pass http://rlark_public_ui;
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

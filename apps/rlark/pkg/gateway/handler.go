@@ -259,7 +259,7 @@ func (g *Gateway) usePersistenceBackend(resource string) bool {
 func (g *Gateway) handleList(resource string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if g.usePersistenceBackend(resource) && g.persistenceBackend != nil {
-			g.handleListFromPersistence(c, resource)
+			g.handleListFromPersistence(c, resource, false)
 			return
 		}
 		g.handleListKube(c, resource)
@@ -277,12 +277,12 @@ func (g *Gateway) handleGet(resource string) gin.HandlerFunc {
 	}
 }
 
-func (g *Gateway) handleListJobs(c *gin.Context) {
+func (g *Gateway) listJobs(c *gin.Context, summary bool) {
 	if g.persistenceBackend != nil {
-		g.handleListFromPersistence(c, "jobs")
+		g.handleListFromPersistence(c, "jobs", summary)
 		return
 	}
-	g.handleListJobsKube(c)
+	g.handleListJobsKube(c, summary)
 }
 
 type jobTag struct {
@@ -301,7 +301,7 @@ func (g *Gateway) handleListJobTags(c *gin.Context) {
 // --- Database-backed read handlers ---
 
 // handleListFromPersistence 从持久化存储读列表（统一 PG 和 Secret）。
-func (g *Gateway) handleListFromPersistence(c *gin.Context, kind string) {
+func (g *Gateway) handleListFromPersistence(c *gin.Context, kind string, summary bool) {
 	scope, ok := g.tenantScopeFor(c, kind)
 	if !ok {
 		return
@@ -319,6 +319,20 @@ func (g *Gateway) handleListFromPersistence(c *gin.Context, kind string) {
 	result, err := g.persistenceBackend.List(c, kind, opts)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, err.Error())
+		return
+	}
+	if summary {
+		items := make([]publicJobSummary, 0, len(result.Items))
+		for _, item := range result.Items {
+			job := rlarkiov1alpha1.Job{}
+			data, err := json.Marshal(item)
+			if err != nil || json.Unmarshal(data, &job) != nil {
+				respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid stored Job")
+				return
+			}
+			items = append(items, summarizePublicJob(job))
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items, "total": result.Total})
 		return
 	}
 	for _, item := range result.Items {
