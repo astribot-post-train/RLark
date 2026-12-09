@@ -84,7 +84,7 @@ func (g *Gateway) RegisterRoutes(r gin.IRouter) {
 		workflows.DELETE("/:name", g.rlinfv1alpha1DeleteWorkflow)
 	}
 
-	rlinfv1alpha1.GET("/job-summaries", func(c *gin.Context) { g.listJobs(c, true) })
+	adminRlinfv1alpha1.GET("/job-summaries", func(c *gin.Context) { g.listJobs(c, true) })
 	jobs := rlinfv1alpha1.Group("/jobs")
 	{
 		jobs.GET("", g.rlinfv1alpha1ListJobs)

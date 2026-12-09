@@ -98,7 +98,7 @@ func operations() []operation {
 	get, post, put, patch, remove := "GET", "POST", "PUT", "PATCH", "DELETE"
 	ops := []operation{
 		{use: "job list", method: get, path: crds + "jobs", short: "List Jobs, archived ones too", query: "tagSelector labelSelector fieldSelector tenant limit offset order", columns: jobColumns},
-		{use: "job summaries", method: get, path: crds + "job-summaries", short: "List administrator job summaries", columns: "NAME=name PHASE=phase"},
+		{use: "job summaries", method: get, path: crds + "job-summaries", short: "List administrator job summaries", query: "tagSelector labelSelector fieldSelector tenant limit offset order", columns: "NAME=name PHASE=phase"},
 		{use: "job tags", method: get, path: crds + "jobs/tags", short: "List the tags Jobs carry", columns: "KEY=key VALUES=values"},
 		{use: "job start <name...>", method: post, path: crds + "jobs/{name}/start", short: "Start a Job, an archived one too", unasked: "it starts a Job; a running one stays as it is", wait: jobSettled},
 		{use: "job stop <name...>", method: patch, path: crds + "jobs/{name}", short: "Stop a Job", body: `{"spec":{"suspended":true}}`, note: "Its workers end.", wait: jobStopped},

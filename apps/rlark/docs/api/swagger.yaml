@@ -427,6 +427,8 @@ paths:
                     type: object
                     properties:
                       continue: {type: string}
+        '403':
+          description: Administrator permission required
 
   /api/v1/rlinf.io/v1alpha1/jobs:
     get:
