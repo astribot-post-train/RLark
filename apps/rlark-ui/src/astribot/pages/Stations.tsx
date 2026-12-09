@@ -365,7 +365,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
         if (phase && itemPhase !== phase) return false;
         const meta = metaByKey.get(keyOf(item))!;
         switch (summaryFilter) {
-          case "robots": return isRobotItem(item);
+          case "robots": return isRobotPlace(item);
           case "allClear": return meta.allClear;
           case "alerts": return meta.alertSeverity > 0;
           case "driver": return meta.driverReady;
