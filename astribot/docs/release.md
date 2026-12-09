@@ -270,6 +270,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 2026-12-08 16:5x：时钟判定计入测量误差（f18b68c）：超出期望再多半个往返才算 Off。station-controller `localhost:5555/station-controller@sha256:2e9606d2743699201acc2359c8c9fd7fe5884c3132b4954324d0ed7d853201db`（叠在 30e3c8ea 上）；原环境文件 `control-plane.env.bak-clock-round-trip`。
 - 2026-12-09 17:43：五个集群的 agent 换上形状（f38f583：内存上限 4Gi、pprof 只开在 127.0.0.1:10381），镜像不变；用 `rlarkctl release state` 读出现网再 `apply --to`，只有这五项变化。
 - 2026-12-09 18:20：`rlark-robot-s1u-01` 的集群 agent 换成 `registry.rlark.internal:5443/rlark/agent@sha256:bccd71bc7c9d7ec599250c2771bd16b51d7e4a8996ada6b4f607dcedf2eda679`（1432cab 的 `agent` 叠在 750934b2 上，在管理机构建，推 `127.0.0.1:5443`，和站点仓库同一份存储，没拷金山云）：隧道转发在对端半关后不再无限期等写（摄像头流让 agent 两天涨到 33 GB）。其余四个集群仍是原来的 agent 镜像，下一次发布带上。两次 `apply --to` 都停在 `node-agents`：`rlark-agent-node` 有 Pod 在它不再管的节点上，原来就有，和这次无关。
+- 2026-12-09 21:03：其余集群的 agent 也换上 1432cab 的 `agent`（同样叠在各自现网镜像上，在管理机构建，推站点仓库后 `release copy --to source`）：`rlark-baidu-5090`、`rlark-ksyun-gpu`、`rlark-dongguan-encode` 是 `rlark/agent@sha256:aad1153c2c086a3149408ea56f0a5dca5cb0f93f8d99fa6709b1ee5eb9be184e`（叠在 c3c12e39 上），`rlark-dongguan-dev`、`rlark-shenzhen-gpu` 是 `rlark/agent@sha256:8542c8837acefdfb73c6794ea2cb929b41518e10df83fd49890a160efcee95a9`（叠在 fe0841c2 上）；新集群 `rlark-dongguan-encode` 同时换上形状（4Gi、127.0.0.1:10381）。`apply --to` 只有这六项变化。
 
 ## 回退
 
