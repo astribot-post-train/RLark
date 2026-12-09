@@ -87,7 +87,8 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
 
 test("the outer prefix draft lists public locations and is not applied", () => {
   assert.match(draft, /UNAPPLIED/);
-  assert.match(draft, /RLARK_WEB_BASE defaults to empty/);
+  assert.match(draft, /C2 serves the internal console on 80 and 5141/);
+  assert.match(draft, /server 10\.254\.240\.1:18081/);
   assert.doesNotMatch(draft, /^location \/rlark\/ \{/m);
   assert.doesNotMatch(draft, /10\.254\.240\.1:33334/);
   assert.match(draft, /proxy_set_header Upgrade \$http_upgrade;/);

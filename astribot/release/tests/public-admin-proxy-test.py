@@ -146,7 +146,7 @@ class PublicProxyTest(unittest.TestCase):
         (directory / "index.html").write_text('<meta name="rlark-web-base" content="/rlark">')
         (directory / "login.html").write_text('login')
         outer = (RELEASE / "rlark-public-prefix.nginx.conf.draft").read_text()
-        outer = outer.replace("rlark-ui-public:80", f"127.0.0.1:{cls.public_port}")
+        outer = outer.replace("10.254.240.1:18081", f"127.0.0.1:{cls.public_port}")
         outer = outer.replace("listen 443 ssl;", f"""listen 127.0.0.1:{cls.outer_port} ssl;
         ssl_certificate {prefix}/cert.pem;
         ssl_certificate_key {prefix}/key.pem;""")
