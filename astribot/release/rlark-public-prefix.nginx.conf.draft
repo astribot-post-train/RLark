@@ -24,7 +24,7 @@ map "$request_method:$uri" $public_admin_access {
     ~^GET:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/scan$ read;
     ~^GET:/rlark/api/v1/rlinf\.io/v1alpha1/nodes/[a-z0-9][a-z0-9.-]*$ read;
     ~^GET:/rlark/api/v1/rlinf\.io/v1alpha1/jobs/tags$ read;
-    ~^GET:/rlark/api/v1/rlinf\.io/v1alpha1/jobs$ read;
+    ~^GET:/rlark/api/v1/rlinf\.io/v1alpha1/job-summaries$ read;
     ~^PUT:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/discovery$ write;
     ~^POST:/rlark/api/v1/station/site-network/sites/[A-Za-z0-9][A-Za-z0-9._-]*/scan$ write;
     ~^PUT:/rlark/api/v1/rlinf\.io/v1alpha1/robots/power$ write;

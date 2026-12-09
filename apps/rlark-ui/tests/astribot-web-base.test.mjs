@@ -57,6 +57,10 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(prefixNginx, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(prefixNginx, /location = \/rlark\/admin\/stations/);
   assert.match(prefixNginx, /location = \/rlark\/admin\/jobs/);
+  assert.match(prefixNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/job-summaries\$/);
+  assert.match(prefixNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\/tags\$/);
+  assert.doesNotMatch(prefixNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\$/);
+  assert.doesNotMatch(prefixNginx, /jobs\/public-summary/);
   assert.match(prefixNginx, /location = \/rlark\/admin\/iam/);
   assert.match(prefixNginx, /location = \/rlark\/api\/iam\/me/);
   assert.match(prefixNginx, /location = \/rlark\/api\/iam\/sessions/);
@@ -85,6 +89,9 @@ test("the outer prefix draft lists public locations and is not applied", () => {
   assert.match(draft, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(draft, /location = \/rlark\/admin\/stations/);
   assert.match(draft, /location = \/rlark\/admin\/jobs/);
+  assert.match(draft, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/job-summaries\$/);
+  assert.doesNotMatch(draft, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\$/);
+  assert.doesNotMatch(draft, /jobs\/public-summary/);
   assert.match(draft, /location = \/rlark\/admin\/iam/);
   assert.match(draft, /location = \/rlark\/api\/iam\/users/);
   assert.doesNotMatch(draft, /^location \/rlark\/admin[^\s]/m);
