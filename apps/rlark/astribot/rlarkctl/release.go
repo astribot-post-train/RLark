@@ -29,7 +29,7 @@ func Commands() []*cobra.Command {
 // releaseCommand is what makes a release and brings an environment to it.
 func releaseCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "release", Short: "Make a release and bring an environment to it."}
-	cmd.AddCommand(applyCommand(), candidateCommand(), sourceCommand(), credentialCommand(), stationOperatorReleaseCommand(), copyCommand(), archiveCommand(), kubectlCommand())
+	cmd.AddCommand(applyCommand(), candidateCommand(), sourceCommand(), credentialCommand(), stationOperatorReleaseCommand(), copyCommand(), archiveCommand(), kubectlCommand(), stateCommand())
 	return cmd
 }
 
@@ -446,6 +446,39 @@ before it pulls anything. An image that is not of the platform is not in the arc
 	for _, flag := range []string{"tree", "platform", "output"} {
 		_ = cmd.MarkFlagRequired(flag)
 	}
+	return cmd
+}
+
+func stateCommand() *cobra.Command {
+	var environmentPath string
+	cmd := &cobra.Command{
+		Use:   "state",
+		Short: "Print what the site runs now, as a run records it before it changes anything.",
+		Long: `Print the site's state as JSON, the form apply records before it changes anything and takes with --to.
+Applying it with --to changes only what every release states besides its images (the cluster agent's shape), and
+leaves whatever was put in place outside a release as it is.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			environment, _, err := release.LoadEnvironment(environmentPath)
+			if err != nil {
+				return err
+			}
+			site, err := site(cmd.Context(), environment)
+			if err != nil {
+				return err
+			}
+			state, err := site.Read(cmd.Context())
+			if err != nil {
+				return err
+			}
+			cmd.SilenceUsage = true
+			encoder := json.NewEncoder(cmd.OutOrStdout())
+			encoder.SetIndent("", "  ")
+			return encoder.Encode(state)
+		},
+	}
+	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", "The environment file (astribot/release/environments/<name>.yaml)")
+	_ = cmd.MarkFlagRequired("environment")
 	return cmd
 }
 

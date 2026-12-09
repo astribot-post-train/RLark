@@ -161,7 +161,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 | `gateway` | 控制面 gateway 容器（和 compose、env 文件） | `clusters-online`、`addons-ready` |
 | `station-api` | 安装器放进 `station.bootstrapDir`，再换 station-api 容器；读回 Station API 就绪、发的安装器是这一份 | `enrollments-enrolled`、`observations-fresh` |
 | `controller` | station-controller 容器（先等所有网关认得新文档级别）；读回它就绪 | `documents-unchanged`、`enrollments-enrolled`、`network-connected` |
-| `cluster-agents` | 每个集群的 agent，一个集群一个集群来 | `clusters-online`、`addons-ready`、`nodes-ready`、`nodes-unpressured` |
+| `cluster-agents` | 每个集群的 agent，一个集群一个集群来；镜像之外还写定它的形状：内存上限 4Gi（请求 256Mi），超了由 kubelet 重启 agent，不再吃掉节点上 Run 的内存；指标和 pprof 只开在节点的 `127.0.0.1:10381`（agent 用宿主机网络） | `clusters-online`、`addons-ready`、`nodes-ready`、`nodes-unpressured` |
 | `node-agents` | 每个集群的节点 agent（Cluster `spec.nodeAgents.image`） | `clusters-online`、`nodes-ready`、`nodes-unpressured` |
 | `station-agents` | 各成员集群已有的 Station DaemonSet 改成这棵树的 `station-agent.yaml` 写的样子（整个 `spec`，selector 除外），镜像和拉取账号在同一次写入里换成发布的，模板和它启动的二进制始终出自同一个提交。计划里逐个字段列出差异（和集群 API server 对这份清单 dry-run 的结果比，补的默认值不算差异）。DaemonSet 是 OnDelete，由集群 agent 按 `rlark.io/rollout` 换 Pod，这个阶段等它们换完。不带树的运行（`--back`、`--to`）只改镜像和拉取账号，模板其余部分不退回 | `observations-fresh`、`enrollments-enrolled`、`links-connected`、`documents-unchanged`、`network-connected`、`nodes-unpressured` |
 | `server` | rlark-server、rlark-controller-manager 容器 | `clusters-online`、`nodes-ready` |
@@ -171,6 +171,10 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - 一个阶段只允许它声明的 Pod（`recreates`）被重建；旁边有别的 Pod 新起，阶段会保守地停下。看清是无关的 Pod 后，再执行同一条命令。
 - 换控制面的一个服务时，依赖它的服务也会重启（控制台的 nginx 记着 gateway 容器的地址）。
 - 发布带的 Addon 跟着发布走；机器人上发布之外的取值（`powerOff`、`reboot` 等）保持站点设的。
+
+只改 agent 的形状（不换任何镜像）时，不必生成发布：`rlarkctl release state -e environments/live.yaml > <文件>` 读出现网，再 `rlarkctl release apply -e environments/live.yaml --to <文件>`。期望就是现网本身，计划里只有各集群的 `agent shape`，发布之外的热部署都不动。
+
+看集群 agent 的内存：在它所在的节点上 `curl -s 127.0.0.1:10381/debug/pprof/heap > heap.pb.gz`，`go tool pprof -top heap.pb.gz`；隔几小时各取一份，`go tool pprof -top -diff_base=<早的> <晚的>` 看涨的是什么。
 
 ## 上线后看什么
 

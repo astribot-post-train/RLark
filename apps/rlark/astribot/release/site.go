@@ -182,14 +182,8 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 			return State{}, fmt.Errorf("cluster %s: %w", name, err)
 		}
 		container := agent.Spec.Template.Spec.Containers[at]
-		current := ClusterState{Agent: container.Image, AgentDeployment: agent.Name, Addons: map[string]AddonState{}}
-		for i, arg := range container.Args {
-			if tools, found := strings.CutPrefix(arg, "--image="); found {
-				current.Tools = tools
-			} else if arg == "--image" && i+1 < len(container.Args) {
-				current.Tools = container.Args[i+1]
-			}
-		}
+		current := ClusterState{Agent: container.Image, AgentDeployment: agent.Name, Tools: argument(container.Args, "--image"), Addons: map[string]AddonState{}}
+		current.agentShape = fmt.Sprintf("memory limit %s, metrics %s", container.Resources.Limits.Memory(), argument(container.Args, "--metrics-bind-address"))
 
 		// Station's DaemonSets as the cluster has them, their images and the accounts they pull with, each read as
 		// one only while they agree.
@@ -304,6 +298,18 @@ func clusterAgent(ctx context.Context, member kubernetes.Interface) (*appsv1.Dep
 		return nil, 0, fmt.Errorf("%d Deployments of %s run the agent with --mode=cluster; a cluster has one", len(found), agentNamespace)
 	}
 	return found[0], at, nil
+}
+
+// argument is the value of the flag name in args, given as name=value or as name value.
+func argument(args []string, name string) string {
+	for i, arg := range args {
+		if value, found := strings.CutPrefix(arg, name+"="); found {
+			return value
+		} else if arg == name && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
 }
 
 func runsInClusterMode(args []string) bool {
