@@ -370,6 +370,66 @@ paths:
         '404': {description: Cluster not found}
 
   # ─── Job Collection ───────────────────────────────────────────────
+  /api/v1/rlinf.io/v1alpha1/job-summaries:
+    get:
+      tags: [Job]
+      summary: List administrator job summaries
+      description: Lists tenant-scoped job summaries without workload templates or configuration.
+      operationId: listJobSummaries
+      parameters:
+        - $ref: '#/components/parameters/continue'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/fieldSelector'
+        - $ref: '#/components/parameters/labelSelector'
+        - name: tagSelector
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of job summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, displayName, type, phase, submittedAt, workers, runningWorkers, roleCount]
+                      properties:
+                        name: {type: string}
+                        displayName: {type: string}
+                        type: {type: string, enum: [RL, DataCollection, Evaluation, Custom]}
+                        phase: {type: string}
+                        submittedBy: {type: string}
+                        submittedAt: {type: string, format: date-time, nullable: true}
+                        stoppedAt: {type: string, format: date-time}
+                        workers: {type: integer}
+                        runningWorkers: {type: integer}
+                        roleCount: {type: integer}
+                        tags:
+                          type: array
+                          items:
+                            type: object
+                            required: [key, values]
+                            properties:
+                              key: {type: string}
+                              values:
+                                type: array
+                                items: {type: string}
+                  total: {type: integer}
+                  limit: {type: integer}
+                  hasMore: {type: boolean}
+                  metadata:
+                    type: object
+                    properties:
+                      continue: {type: string}
+        '403':
+          description: Administrator permission required
+
   /api/v1/rlinf.io/v1alpha1/jobs:
     get:
       tags: [Job]

@@ -8,6 +8,7 @@ import type {
   SignAgentCertResponse,
 } from "./types.js";
 import type { CRDJob, CRDTask, CRDWorkflow } from "./crdModels.js";
+import type { PublicJobSummary } from "./utils/crd.js";
 import { withSlashes } from "./astribot/lib/slashes.js";
 
 type ItemList<T> = { items?: T[] };
@@ -235,6 +236,14 @@ export const workflowsApi = {
 
 export const jobsApi = {
   ...resourceApi<CRDJob>("jobs"),
+  // Office callers keep resourceApi.list on /jobs. The public prefix list
+  // uses the summary route and the same query string.
+  async listSummaries(query: Record<string, string | undefined> = {}) {
+    const response = await requestJson<{ items?: PublicJobSummary[] }>(
+      withQuery(`${crdRoot}/job-summaries`, query),
+    );
+    return response.items ?? [];
+  },
   async listTags<T = { key: string; values: string[] }>() {
     const response = await requestJson<ItemList<T>>(
       `${resourcePath("jobs")}/tags`,

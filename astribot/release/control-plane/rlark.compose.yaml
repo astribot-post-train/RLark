@@ -207,7 +207,10 @@ services:
       RLARK_GATEWAY_URL: http://rlark-gateway:8080
       ASTRIBOT_IAM_URL: http://astribot-iam:8081
       STATION_OPERATOR_URL: ${STATION_OPERATOR_URL:-http://127.0.0.1:9}
-    ports: ["80:80", "5141:5141"]
+    ports:
+      - "80:80"
+      - "5141:5141"
+      - "10.254.240.1:18081:18081"
     depends_on: [rlark-gateway, astribot-iam]
 
 networks:

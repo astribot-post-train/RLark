@@ -73,7 +73,46 @@ test("任务列表显示提交人并兼容无个人身份的历史任务", () =>
   assert.equal(job(undefined).submittedBy, undefined);
   assert.match(jobsSource, /<th>\{zh \? "用户" : "Submitted by"\}<\/th>/);
   assert.match(jobsSource, /<td className="job-table-submitter">\{job\.submittedBy \|\| "—"\}<\/td>\s*<td>\{formatTaskTime\(job\.submittedAt\)\}<\/td>/);
-  assert.match(jobsSource, /<td colSpan=\{10\}>\s*<div className="table-empty-state">/);
+
+  const submittedByHeader = '<th>{zh ? "用户" : "Submitted by"}</th>';
+  const headerAt = jobsSource.indexOf(submittedByHeader);
+  assert.ok(headerAt >= 0, "未找到任务列表提交人表头");
+  const theadStart = jobsSource.lastIndexOf("<thead>", headerAt);
+  const theadEnd = jobsSource.indexOf("</thead>", headerAt);
+  assert.ok(theadStart >= 0 && theadEnd > headerAt, "未找到桌面任务表头");
+  const thead = jobsSource.slice(theadStart, theadEnd);
+  const actionHeader =
+    '{!publicSummary && <th>{zh ? "操作" : "Actions"}</th>}';
+  assert.ok(
+    thead.includes(actionHeader),
+    "内网原始列表必须渲染操作列，公网摘要模式必须跳过它",
+  );
+  const publicThead = thead.replace(actionHeader, "");
+  assert.equal(publicThead.includes("操作"), false);
+  const countHeaders = (markup) => [...markup.matchAll(/<th\b/g)].length;
+  const publicColumns = countHeaders(publicThead);
+  const intranetColumns = countHeaders(thead);
+  assert.equal(publicColumns, 9);
+  assert.equal(intranetColumns, 10);
+
+  const emptyAt = jobsSource.indexOf(
+    '<div className="table-empty-state">',
+    theadEnd,
+  );
+  assert.ok(emptyAt > theadEnd, "未找到任务列表空态");
+  const emptyCell = jobsSource.slice(
+    jobsSource.lastIndexOf("<td", emptyAt),
+    emptyAt,
+  );
+  const emptySpan = emptyCell.match(/colSpan=\{([^}]+)\}/);
+  assert.ok(emptySpan, "任务列表空态必须声明 colSpan");
+  const spanArms = emptySpan[1].trim().match(/^publicSummary \? (\d+) : (\d+)$/);
+  assert.ok(
+    spanArms,
+    `空态 colSpan 必须按公网摘要和内网列表分别给出，实际是 ${emptySpan[1].trim()}`,
+  );
+  assert.equal(Number(spanArms[1]), publicColumns);
+  assert.equal(Number(spanArms[2]), intranetColumns);
 });
 
 test("预填任务切换任务类型时不改写角色列表", () => {

@@ -130,7 +130,7 @@ test("sign-in preserves deep links allowed for the role", () => {
 
 test("a request without a session is redirected to the portal, carrying its address", () => {
   assert.match(nginx, /location \/ \{\s+auth_request \/_iam_page;\s+error_page 401 = @iam_login;/);
-  assert.match(nginx, /location @iam_login \{\s+return 302 \/login\?next=\$request_uri;\s+\}/);
+  assert.match(nginx, /location @iam_login \{\s+return 302 \$rlark_login_path\?next=\$request_uri;\s+\}/);
   assert.match(nginx, /^\s+absolute_redirect off;$/m);
   // A redirect in the body of a 302 without Location keeps the address bar on the page that was refused.
   assert.doesNotMatch(nginx, /error_page \d+ =302 \/login/);
@@ -146,8 +146,8 @@ test("the console shell is always confirmed with the server", () => {
 test("page and API authorization use separate internal IAM endpoints", () => {
   assert.match(nginx, /location = \/login \{[\s\S]*?add_header Set-Cookie "astribot_session=; Path=\/; Max-Age=0; HttpOnly; SameSite=Lax" always;[\s\S]*?try_files \/login\.html =404;/);
   assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;/);
-  assert.match(nginx, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;[\s\S]*?proxy_set_header X-Original-URI \$request_uri;/);
-  assert.match(nginx, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;[\s\S]*?proxy_set_header X-Original-URI \$request_uri;/);
+  assert.match(nginx, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;[\s\S]*?proxy_set_header X-Original-URI \$rlark_upstream_uri;/);
+  assert.match(nginx, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;[\s\S]*?proxy_set_header X-Original-URI \$rlark_upstream_uri;/);
 });
 
 test("the proxy takes the workload submitter assertion from IAM", () => {
