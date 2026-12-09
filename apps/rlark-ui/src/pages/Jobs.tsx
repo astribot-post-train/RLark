@@ -51,7 +51,8 @@ import type { CRDNode, NodeEventEntry } from "../types";
 import type { CRDTask } from "../crdModels";
 import { useAutoRefresh } from "../hooks";
 import { copyText } from "../utils/clipboard";
-import { crdToJob, describeVolumeSource } from "../utils/crd";
+import { crdToJob, describeVolumeSource, summaryToJob } from "../utils/crd";
+import { webBase } from "../webBase";
 import { effectiveJobPhase, type JobDisplayPhase } from "../utils/jobPhase";
 import { formatChinaDateTime } from "../utils/time";
 import { resolveSSHKeyOwners, type SSHUserKey } from "../utils/sshKeys";
@@ -232,12 +233,22 @@ export function JobsPage({
       const tagSelector = Object.entries(tagFilter)
         .flatMap(([key, values]) => values.map((value) => `${key}=${value}`))
         .join(",");
-      const [items, tags] = await Promise.all([
-        jobsApi.list({ tagSelector: tagSelector || undefined }),
-        jobsApi.listTags(),
-      ]);
-      setRealJobs(items.map(crdToJob));
-      setAllJobTags(tags);
+      const query = { tagSelector: tagSelector || undefined };
+      if (webBase() === "/rlark") {
+        const [items, tags] = await Promise.all([
+          jobsApi.listSummaries(query),
+          jobsApi.listTags(),
+        ]);
+        setRealJobs(items.map(summaryToJob));
+        setAllJobTags(tags);
+      } else {
+        const [items, tags] = await Promise.all([
+          jobsApi.list(query),
+          jobsApi.listTags(),
+        ]);
+        setRealJobs(items.map(crdToJob));
+        setAllJobTags(tags);
+      }
     } catch (e) {
       setRealJobs([]);
       setError(e instanceof Error ? e.message : String(e));
