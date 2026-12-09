@@ -46,7 +46,7 @@ def done(stdout=b"", returncode=0, stderr=b""):
 
 
 def test_every_cpu_no_pod_may_use_is_reserved_for_the_vendor_and_the_host():
-    # Pods: the device layer's 6-10 and 11-15, the others' 16-19.
+    # Pods: the device layer's 6-9 and 10-15, the others' 16-19.
     assert shell("reserved") == "0-5"
     assert shell('ranges "3,4,5,8,9"') == "3-5,8-9"
 
