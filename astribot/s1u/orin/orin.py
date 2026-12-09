@@ -537,7 +537,7 @@ class Orin:
         result["time_chain_down"] = read.get("time_chain", "")
         result["time_chain_log"] = ("%s; NTP step: %s" % (read.get("time_chain_log", ""), read.get("time_chain_ntp", ""))
                                     if result["time_chain_down"] else "")
-        if read.get("host_keys"):
+        if read.get("host_keys", "").strip(","):  # none read is no keys, not an empty record of them
             Path(HOST + "/orin_host_keys").write_text(read["host_keys"].strip(",").replace(",", "\n") + "\n")
         if read["found"] != self.state.get("found"):
             print("On the Orin, not this Addon's and left alone: %s" % (read["found"] or "nothing"), flush=True)

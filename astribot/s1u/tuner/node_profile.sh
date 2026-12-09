@@ -372,11 +372,15 @@ orin_keys() {  # orin_keys check|place: each client account's known_hosts agains
   wanted=$(sort "$STATE/orin_host_keys")
   for account in $S1U_ORIN_CLIENTS; do
     known=$(getent passwd "$account" | cut -d: -f6)/.ssh/known_hosts
-    have=$(ssh-keygen -F "$S1U_ORIN_IP_ADDRESS" -f "$known" 2> /dev/null | grep -v '^#' | awk '{print $2, $3}' | sort)
+    # Both fail where the account does not know the Orin yet (no known_hosts, or a line with its address and no key).
+    have=$(ssh-keygen -F "$S1U_ORIN_IP_ADDRESS" -f "$known" 2> /dev/null | grep -v '^#' | awk '{print $2, $3}' | sort || true)
     [[ $have != "$wanted" ]] || continue
     if [[ $1 == check ]]; then echo "$account"; continue; fi
     install -d -m 700 -o "$account" -g "$account" "${known%/*}"
-    [[ ! -f $known ]] || ssh-keygen -q -R "$S1U_ORIN_IP_ADDRESS" -f "$known" > /dev/null 2>&1
+    if [[ -f $known ]]; then
+      ssh-keygen -q -R "$S1U_ORIN_IP_ADDRESS" -f "$known" > /dev/null 2>&1 || true
+      sed -i "/^${S1U_ORIN_IP_ADDRESS//./\\.}[ ,]/d" "$known"
+    fi
     sed "s/^/$S1U_ORIN_IP_ADDRESS /" <<< "$wanted" >> "$known"
     chown "$account:$account" "$known"
     echo "the Orin's ssh host keys in $known"

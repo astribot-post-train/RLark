@@ -1835,6 +1835,25 @@ def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_know
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\n"
 
 
+def test_a_known_hosts_line_with_the_orins_address_and_no_key_is_replaced(tmp_path):
+    # ssh-keygen -R finds no host in such a line and fails, which ended apply before people's keys were placed.
+    script = (TUNER / "node_profile.sh").read_text()
+    functions = script[script.index("orin_keys() {"):script.index("operator_keys() {")]
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    known = home / ".ssh/known_hosts"
+    known.write_text("192.168.0.11 \n192.168.0.110 ssh-ed25519 OTHER\n")
+    (tmp_path / "orin_host_keys").write_text("ssh-ed25519 ORIN\n")
+    me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+    run = subprocess.run(["bash", "-c", f"""set -Eeuo pipefail
+STATE={tmp_path}; S1U_ORIN_IP_ADDRESS=192.168.0.11; S1U_ORIN_CLIENTS={me}
+getent() {{ echo "{me}:x:1:1::{home}:/bin/sh"; }}
+{functions}
+orin_keys place; orin_keys check"""], capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert known.read_text() == "192.168.0.110 ssh-ed25519 OTHER\n192.168.0.11 ssh-ed25519 ORIN\n"
+
+
 def test_peoples_keys_become_the_x86_accounts_and_the_x86_says_what_it_is_known_by(tmp_path):
     script = (TUNER / "node_profile.sh").read_text()
     functions = script[script.index("operator_keys() {"):script.index("park() {")]
