@@ -32,6 +32,9 @@ GET_ROUTES = [
     f"{STATION}/site-network/spec",
     SCAN,
     f"{NODE}?namespace=agent",
+    f"{GROUP}/job-summaries",
+    f"{GROUP}/job-summaries?limit=20&tagSelector=team=a",
+    f"{GROUP}/jobs/tags",
 ]
 WRITE_ROUTES = [
     ("PUT", f"{STATION}/site-network/sites/site-a/discovery"),
@@ -188,6 +191,7 @@ class PublicProxyTest(unittest.TestCase):
         conn.request(method, path, body, request_headers)
         response = conn.getresponse()
         result = response.status, response.read()
+        self.last_headers = {key: value for key, value in response.getheaders()}
         conn.close()
         calls = []
         while not self.calls.empty():
@@ -236,7 +240,7 @@ class PublicProxyTest(unittest.TestCase):
 
     def test_role_denial_and_iam_failure(self):
         for role in ("guest", "operator", "viewer"):
-            for method, path in [("GET", PAGE), ("GET", GET_ROUTES[0]), ("POST", RESTART)]:
+            for method, path in [("GET", PAGE), ("GET", "/rlark/admin/jobs"), ("GET", "/rlark/admin/iam"), ("GET", GET_ROUTES[0]), ("POST", RESTART)]:
                 with self.subTest(role=role, path=path):
                     status, _, calls = self.request(method, path, **self.credentials(role))
                     self.assertEqual(status, 403)
@@ -269,7 +273,20 @@ class PublicProxyTest(unittest.TestCase):
             ("PATCH", NODE), ("GET", RESTART), ("DELETE", RESTART),
             ("POST", GET_ROUTES[0]), ("POST", f"{STATION}/machines/admit"),
             ("GET", f"{API}/auth/login"), ("GET", f"{API}/jobs"),
+            ("GET", f"{GROUP}/jobs"), ("GET", f"{GROUP}/jobs?limit=20"),
+            ("HEAD", f"{GROUP}/jobs"), ("HEAD", f"{GROUP}/jobs/tags"),
+            ("HEAD", f"{GROUP}/job-summaries"),
+            ("POST", f"{GROUP}/jobs"), ("PUT", f"{GROUP}/jobs"),
+            ("PATCH", f"{GROUP}/jobs"), ("DELETE", f"{GROUP}/jobs"),
+            ("POST", f"{GROUP}/job-summaries"), ("PUT", f"{GROUP}/job-summaries"),
+            ("PATCH", f"{GROUP}/job-summaries"), ("DELETE", f"{GROUP}/job-summaries"),
+            ("GET", f"{GROUP}/job-summaries/"), ("GET", f"{GROUP}/job-summaries/extra"),
+            ("GET", f"{GROUP}/jobs/public-summary"),
+            ("POST", f"{GROUP}/jobs/tags"), ("PATCH", f"{GROUP}/jobs/job-1"),
+            ("GET", f"{GROUP}/jobs/job-1"), ("GET", f"{GROUP}/jobs/job-1/logs"),
             ("GET", f"{GROUP}/nodes"), ("PUT", f"{STATION}/site-network/spec"),
+            ("GET", "/rlark/admin/jobs/"), ("GET", "/rlark/admin/jobs/job-1"),
+            ("GET", "/rlark/admin/iam/extra"), ("GET", "/rlark/api/iam/users/u_1"),
             ("GET", "/rlark/admin/network"), ("GET", f"{PAGE}/"),
             ("GET", "/_iam_admin_page"), ("GET", "/_iam_admin_api"),
             ("GET", "/rlark/internal/admin/authorize"),
@@ -286,6 +303,78 @@ class PublicProxyTest(unittest.TestCase):
                     status, _, calls = self.request(method, path, inner=inner, **self.credentials())
                     self.assertEqual(status, 404)
                     self.assertEqual(calls, [])
+
+    def test_jobs_and_iam_documents_use_admin_admit_and_login_redirect(self):
+        pages = (("/rlark/admin/jobs", "/admin/jobs"), ("/rlark/admin/iam", "/admin/iam"))
+        for path, original in pages:
+            for inner in (False, True):
+                for method in ("GET", "HEAD"):
+                    with self.subTest(path=path, method=method, inner=inner):
+                        status, body, calls = self.request(method, path, inner=inner, Cookie="astribot_session=admin")
+                        self.assertEqual(status, 200)
+                        if method == "GET":
+                            self.assertIn(b'content="/rlark"', body)
+                        self.assertEqual(calls[0][:3], ("iam", "GET", "/internal/admin/admit"))
+                        self.assertEqual(calls[0][3]["X-Original-URI"], original)
+                        self.assertEqual(calls[0][3]["X-Original-Method"], method)
+                        self.assertEqual([call[0] for call in calls], ["iam"])
+                status, _, calls = self.request("GET", path, inner=inner)
+                self.assertEqual(status, 302)
+                self.assertEqual(self.last_headers.get("Location"), f"/rlark/login?next={path}")
+                self.assertEqual([call[0] for call in calls], ["iam"])
+                for method in ("POST", "PUT", "PATCH", "DELETE"):
+                    status, _, calls = self.request(method, path, inner=inner, **self.credentials())
+                    self.assertEqual(status, 403)
+                    self.assertEqual(calls, [])
+
+    def test_iam_admin_reads_reach_iam_and_not_the_gateway(self):
+        reads = (
+            "/rlark/api/iam/me",
+            "/rlark/api/iam/sessions",
+            "/rlark/api/iam/users",
+            "/rlark/api/iam/audit",
+        )
+        for path in reads:
+            for inner in (False, True):
+                with self.subTest(path=path, inner=inner):
+                    status, _, calls = self.request(
+                        "GET", path, inner=inner,
+                        Cookie="astribot_session=admin",
+                        Authorization="Bearer admin",
+                        **{"X-IAM-User": "spoof", "X-Original-URI": "/ignored"},
+                    )
+                    self.assertEqual(status, 200)
+                    admit, upstream = calls
+                    self.assertEqual(admit[:3], ("iam", "GET", "/internal/admin/admit"))
+                    self.assertEqual(admit[3]["X-Original-URI"], path.removeprefix("/rlark"))
+                    self.assertEqual(upstream[:3], ("iam", "GET", path.removeprefix("/rlark")))
+                    self.assertIn("astribot_session=admin", upstream[3].get("Cookie", ""))
+                    self.assertEqual(upstream[3].get("Authorization"), "Bearer admin")
+                    self.assertNotIn("X-IAM-User", upstream[3])
+                    self.assertNotEqual(upstream[3].get("Authorization"), "Bearer gateway-admin")
+                for role in ("guest", "operator", "viewer"):
+                    status, _, calls = self.request("GET", path, **self.credentials(role))
+                    self.assertEqual(status, 403)
+                    self.assertEqual([call[2] for call in calls], ["/internal/admin/admit"])
+                status, _, calls = self.request("GET", path)
+                self.assertEqual(status, 401)
+                self.assertEqual([call[2] for call in calls], ["/internal/admin/admit"])
+                for method in ("POST", "PUT", "PATCH", "DELETE", "HEAD"):
+                    for layer in (False, True):
+                        status, _, calls = self.request(method, path, inner=layer, **self.credentials())
+                        if method == "HEAD":
+                            self.assertEqual(status, 200)
+                            self.assertEqual(calls[1][2], path.removeprefix("/rlark"))
+                        else:
+                            self.assertEqual(status, 403)
+                            self.assertEqual(calls, [])
+
+    def test_session_station_and_camera_paths_stay(self):
+        status, _, calls = self.request("GET", "/rlark/api/iam/session", Cookie="astribot_session=operator")
+        self.assertEqual(status, 200)
+        self.assertEqual(calls[0][:3], ("iam", "GET", "/api/iam/session"))
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("/internal/admin/", calls[0][2])
 
     def test_guest_reads_keep_legacy_iam_and_service(self):
         credentials = self.credentials("guest")
