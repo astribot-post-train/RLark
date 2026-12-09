@@ -9,18 +9,19 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/xtaci/smux"
 )
 
-type unsupportedReadDeadlineConn struct {
+type unsupportedDeadlineConn struct {
 	net.Conn
 	closes atomic.Int64
 }
 
-func (*unsupportedReadDeadlineConn) SetReadDeadline(time.Time) error {
-	return errors.New("read deadline unsupported")
+func (*unsupportedDeadlineConn) SetDeadline(time.Time) error {
+	return errors.New("deadline unsupported")
 }
 
-func (c *unsupportedReadDeadlineConn) Close() error {
+func (c *unsupportedDeadlineConn) Close() error {
 	c.closes.Add(1)
 	return c.Conn.Close()
 }
@@ -31,10 +32,10 @@ func TestRelayUnsupportedDeadlineDrains(t *testing.T) {
 			origin, originPeer := net.Pipe()
 			remote, remotePeer := net.Pipe()
 			defer func() { _ = origin.Close(); _ = remote.Close(); _ = originPeer.Close(); _ = remotePeer.Close() }()
-			one := &unsupportedReadDeadlineConn{Conn: origin}
+			one := &unsupportedDeadlineConn{Conn: origin}
 			two := remote
 			if bothUnsupported {
-				two = &unsupportedReadDeadlineConn{Conn: remote}
+				two = &unsupportedDeadlineConn{Conn: remote}
 			}
 			done := make(chan struct{})
 			go func() { _, _ = relayConnectionsWithDrainTimeout(one, two, 50*time.Millisecond); close(done) }()
@@ -51,7 +52,7 @@ func TestRelayUnsupportedDeadlineDrains(t *testing.T) {
 			}
 			if bothUnsupported {
 				require.Equal(t, int64(1), one.closes.Load())
-				require.Equal(t, int64(1), two.(*unsupportedReadDeadlineConn).closes.Load())
+				require.Equal(t, int64(1), two.(*unsupportedDeadlineConn).closes.Load())
 			}
 		})
 	}
@@ -61,8 +62,8 @@ func TestRelayCompletedDrainCancelsFallback(t *testing.T) {
 	origin, originPeer := net.Pipe()
 	remote, remotePeer := net.Pipe()
 	defer func() { _ = origin.Close(); _ = remote.Close() }()
-	one := &unsupportedReadDeadlineConn{Conn: origin}
-	two := &unsupportedReadDeadlineConn{Conn: remote}
+	one := &unsupportedDeadlineConn{Conn: origin}
+	two := &unsupportedDeadlineConn{Conn: remote}
 	done := make(chan struct{})
 	go func() { _, _ = relayConnectionsWithDrainTimeout(one, two, 50*time.Millisecond); close(done) }()
 	_ = originPeer.Close()
@@ -81,8 +82,8 @@ func TestRelayActiveStreamsHaveNoDrainTimer(t *testing.T) {
 	origin, originPeer := net.Pipe()
 	remote, remotePeer := net.Pipe()
 	defer func() { _ = origin.Close(); _ = remote.Close(); _ = originPeer.Close(); _ = remotePeer.Close() }()
-	one := &unsupportedReadDeadlineConn{Conn: origin}
-	two := &unsupportedReadDeadlineConn{Conn: remote}
+	one := &unsupportedDeadlineConn{Conn: origin}
+	two := &unsupportedDeadlineConn{Conn: remote}
 	done := make(chan struct{})
 	go func() { _, _ = relayConnectionsWithDrainTimeout(one, two, 20*time.Millisecond); close(done) }()
 	time.Sleep(50 * time.Millisecond)
@@ -105,5 +106,45 @@ func TestRelayActiveStreamsHaveNoDrainTimer(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("active stream did not drain after peers exited")
+	}
+}
+
+// A peer that half-closes its multiplexed stream and stops reading leaves the opposite copy blocked in Write,
+// waiting for a window update that never comes; the drain deadline must end that Write too.
+func TestRelayDrainEndsWriteToClosedStream(t *testing.T) {
+	config := smux.DefaultConfig()
+	config.Version = 2 // per-stream windows, as the agent's tunnel has
+	clientConn, serverConn := net.Pipe()
+	client, err := smux.Client(clientConn, config)
+	require.NoError(t, err)
+	server, err := smux.Server(serverConn, config)
+	require.NoError(t, err)
+	defer func() { _ = client.Close(); _ = server.Close() }()
+	opened, err := client.OpenStream()
+	require.NoError(t, err)
+	_, err = opened.Write([]byte("GET"))
+	require.NoError(t, err)
+	stream, err := server.AcceptStream()
+	require.NoError(t, err)
+
+	target, targetPeer := net.Pipe()
+	defer func() { _ = targetPeer.Close() }()
+	go func() { _, _ = io.Copy(io.Discard, targetPeer) }()
+	go func() { // the target answers without end, as a camera stream does
+		chunk := make([]byte, 32<<10)
+		for {
+			if _, err := targetPeer.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	done := make(chan struct{})
+	go func() { _, _ = relayConnectionsWithDrainTimeout(stream, target, 50*time.Millisecond); close(done) }()
+	time.Sleep(50 * time.Millisecond) // the stream's window fills
+	require.NoError(t, opened.CloseWrite())
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a copy blocked writing to a half-closed stream outlived the drain")
 	}
 }
