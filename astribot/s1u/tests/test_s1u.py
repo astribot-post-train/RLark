@@ -93,7 +93,8 @@ class Tuned:
         for name, value in (("NODE_NAME", "s1u-03-x86"), ("S1U_NODE_REBOOT", "idle"), ("S1U_NODE_ROLLOUT", mode),
                             ("S1U_NODE_ROLLOUT_SECONDS", "600"), ("S1U_NODE_ROLLOUT_PARALLEL", "1"),
                             ("S1U_NODE_POWER_OFF", "unattended"),
-                            ("S1U_IMAGE", "registry/rlark/s1u-robot@sha256:1")):
+                            ("S1U_IMAGE", "registry/rlark/s1u-robot@sha256:1"),
+                            ("S1U_DEVICE_IMAGE", "registry/fleet/robot@sha256:2")):
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
         tmp_path.mkdir(parents=True, exist_ok=True)
@@ -506,6 +507,7 @@ def test_a_wave_acts_after_the_earlier_ones_are_done_with_the_image_and_says_who
     tuned.follow(0)
     assert tuned.labels["rlark.io/rollout-state"] == "done"
     assert json.loads(tuned.annotations["rlark.io/rollout"]) == dict(change=image, state="done", why="", since=now)
+    assert json.loads(tuned.annotations["rlark.io/images"]) == dict(robot=image, device="registry/fleet/robot@sha256:2")
 
 
 def test_a_host_without_frequency_scaling_gets_the_rest_of_what_apply_sets(tmp_path):

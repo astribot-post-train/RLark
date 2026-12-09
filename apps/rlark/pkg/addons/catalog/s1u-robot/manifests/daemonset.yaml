@@ -106,6 +106,7 @@ spec:
             - name: NODE_NAME
               valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
             - {name: S1U_IMAGE, value: "{{ .Values.image }}"}
+            - {name: S1U_DEVICE_IMAGE, value: "{{ .Values.deviceImage }}"}
             - {name: S1U_NODE_WANTED, value: "{{ .Values.profile }}"}
             - {name: S1U_NODE_REBOOT, value: "{{ .Values.reboot }}"}
             - {name: S1U_SITE_TIME_SOURCE, value: "{{ .Values.timeSource }}"}
