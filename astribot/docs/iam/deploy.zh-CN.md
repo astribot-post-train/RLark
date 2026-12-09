@@ -17,9 +17,9 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 - `/api/iam/*` 直接转给 IAM。发布版 Nginx 对 `POST /api/v1/auth/login` 返回 HTTP 403 JSON，Gateway 也会在启用 `--disable-native-login` 时独立拒绝该请求。
 - 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。门户确认当前 IAM 会话后，将打开 `/` 或 `/overview` 的管理员送到 `/admin`，左侧显示「身份与访问」和「场站节点」等管理入口。其他页面的直达链接沿用原有路由。
 
-## 公网前缀
+## 内网与公网路径
 
-两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网容器将 `RLARK_WEB_BASE` 留空，在 `/` 加载 `astribot/release/rlark-ui.nginx.conf`。公网容器通过环境设置 `RLARK_WEB_BASE=/rlark`，以加载 `astribot/release/rlark-ui.web-base.nginx.conf`。两个容器共用一次 Vite 构建的产物。公网代理为授权后返回的 HTML 资源引用加上前缀，并设置浏览器路径前缀。懒加载的模块和 CSS 相对于已加载的资源解析其依赖。浏览器路由、API、WebSocket、登录重定向和会话 Cookie 都保留在 `/rlark/` 下。上线后对比两个运行容器的镜像 ID，并保留各入口之前的镜像和启动配置用于回滚。
+同一个不可变 `rlark-ui` 镜像可通过不同 Nginx 模板服务内网和公网入口。内网监听器在 `/rlark/` 提供完整控制台，同时继续支持已有的根路径书签。`/rlark/` 下的请求会转换到与旧根路径相同的受保护页面和 API 处理器，HTML 外壳会把 `/rlark` 设置为浏览器路径前缀。机器人厂商页面仍使用独立的 `:5141` 监听器。办公室 `:20005` 监听器在 `/fleet/` 提供 Fleet，并在 `/rlark/login` 提供 RLark 登录页；`fleet_office_session` 使用 `Path=/`，使办公室会话可随 Fleet API 请求发送，代理会优先转发该 Cookie，不使用同域另一个端口上的 `astribot_session`。公网 `:51821` 监听器仍使用独立的受限模板（`RLARK_WEB_BASE=/rlark`）和显式页面/API 白名单。内网、办公室和公网入口的规则必须保持独立。上线后对比运行镜像 ID，并保留每个入口先前的镜像与启动配置以便回滚。
 
 这个公网服务挂登录页（`/rlark/login` 及其图片）、场站页 `/rlark/admin/stations`、扫描设置页 `/rlark/admin/stations/network`（刷新后仍停在该页）、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读、相机快照或视频流的读，以及下文列出的管理员 API。视频流是 WebSocket。受保护页面和 API 请求分别使用管理员专用的 `/_iam_admin_page` 与 `/_iam_admin_api` 检查。IAM 授权时去掉 `/rlark`，浏览器和外层代理保留此前缀。会话 Cookie 的 `Path` 是 `/rlark/`。
 
