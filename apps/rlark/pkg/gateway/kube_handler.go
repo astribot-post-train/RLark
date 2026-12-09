@@ -451,7 +451,7 @@ func nodeListResponse(limit int64, items []rlarkiov1alpha1.Node, continueToken s
 
 // --- Generic Kubernetes client handlers using resourceAccessor ---
 
-func (g *Gateway) handleListJobsKube(c *gin.Context) {
+func (g *Gateway) handleListJobsKube(c *gin.Context, summary bool) {
 	a, ok := g.accessors["jobs"]
 	if !ok {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "unknown resource: jobs")
@@ -495,6 +495,18 @@ func (g *Gateway) handleListJobsKube(c *gin.Context) {
 	// tagSelector removes items after the server already applied the window, so
 	// the reported window no longer describes the returned set. hasMore still
 	// reflects the untruncated server list and total is left to the server.
+	if summary {
+		items := make([]any, 0, len(jobs.Items))
+		for _, job := range jobs.Items {
+			items = append(items, summarizePublicJob(job))
+		}
+		metadata := map[string]any{"continue": jobs.Continue}
+		if jobs.RemainingItemCount != nil {
+			metadata["remainingItemCount"] = float64(*jobs.RemainingItemCount)
+		}
+		c.JSON(http.StatusOK, withListEnvelope(map[string]any{"items": items, "metadata": metadata}, int(opts.Limit)))
+		return
+	}
 	c.JSON(http.StatusOK, withListEnvelope(normalizedTenantObject(jobs), int(opts.Limit)))
 }
 
