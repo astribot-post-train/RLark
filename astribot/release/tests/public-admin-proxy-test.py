@@ -135,11 +135,9 @@ class PublicProxyTest(unittest.TestCase):
         entry.mkdir(parents=True)
         (entry / "index.html").write_text("guest entry")
         internal = (RELEASE / "rlark-ui.nginx.conf").read_text()
-        public_maps = (RELEASE / "rlark-ui.public-maps.nginx.conf").read_text()
         public_server = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
         for name, value in values.items():
             internal = internal.replace("${" + name + "}", value)
-            public_maps = public_maps.replace("${" + name + "}", value)
             public_server = public_server.replace("${" + name + "}", value)
         internal = internal.replace("listen 80;", f"listen 127.0.0.1:{cls.inner_port};")
         public_server = public_server.replace("listen 18081;", f"listen 127.0.0.1:{cls.public_port};")
@@ -153,7 +151,7 @@ class PublicProxyTest(unittest.TestCase):
         ssl_certificate {prefix}/cert.pem;
         ssl_certificate_key {prefix}/key.pem;""")
         # Both production listeners run in one Nginx process. The outer proxy remains separate.
-        for name, config in [("internal", internal + "\n" + public_maps + "\n" + public_server), ("outer", outer)]:
+        for name, config in [("internal", internal + "\n" + public_server), ("outer", outer)]:
             (directory / f"{name}.conf").write_text(
                 f"error_log stderr; pid {prefix}/{name}.pid;\n"
                 f"events {{}}\nhttp {{ access_log off; default_type text/html;\n{config}\n}}"

@@ -24,7 +24,6 @@ ENV RLARK_GATEWAY_URL=http://rlark-gateway.rlark-system.svc:8090
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.template
 COPY astribot/release/rlark-ui.public-server.nginx.conf /etc/nginx/rlark-public-server.conf.template
-COPY astribot/release/rlark-ui.public-maps.nginx.conf /etc/nginx/rlark-public-maps.conf.template
 COPY astribot/release/rlark-ui-entrypoint.sh /rlark-ui-entrypoint.sh
 # 门户登录页与其静态资源（发布树里 dist 的资产名带哈希，复制成固定名供 login.html 引用）。
 COPY astribot/release/login.html /usr/share/nginx/html/login.html

@@ -106,7 +106,7 @@ test("the outer prefix draft lists public locations and is not applied", () => {
 
 test("both proxies use the same default-deny administrator API allowlist", () => {
   const adminMap = /map "\$request_method:\$uri" \$public_admin_access \{\n([\s\S]*?)\n\}/;
-  const inner = prefixNginx.match(adminMap)?.[1];
+  const inner = rootNginx.match(adminMap)?.[1];
   assert.ok(inner);
   assert.match(inner, /^    default "";$/m);
   assert.equal(draft.match(adminMap)?.[1], inner);
@@ -131,6 +131,8 @@ test("one image starts the internal and VPN-facing servers", () => {
   assert.match(rootNginx, /GET:.*v1alpha1\/job-summaries\$ read;/);
   assert.doesNotMatch(rootNginx, /GET:.*v1alpha1\/jobs\$ read;/);
   assert.match(publicNginx, /auth_request \/_iam_admin_api;/);
+  assert.match(publicNginx, /proxy_cookie_path \/ \/rlark\//);
+  assert.doesNotMatch(publicNginx, /map \$iam_business_route/);
   assert.match(compose, /10\.254\.240\.1:18081:18081/);
 });
 
