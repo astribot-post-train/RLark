@@ -35,7 +35,8 @@ type NodeObservation struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	NodeUID string `json:"nodeUID"`
-	// SystemUUID is evidence only and must not be used to authorize a binding.
+	// SystemUUID tells the record's machine joined again (reinstalled) from
+	// another machine; the Node's cluster membership is what authorizes it.
 	SystemUUID string `json:"systemUUID,omitempty"`
 	// Identity is derived by Station API from the Node it authenticated, not
 	// accepted as an arbitrary client assertion.

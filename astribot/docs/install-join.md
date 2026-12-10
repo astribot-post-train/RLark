@@ -99,7 +99,8 @@
 |---|---|
 | 一台机器兑换了一个码没成节点，又用另一个码入网 | 删掉第一条入网记录（同一把隧道公钥、从没 Joined），注解 `station.rlark.io/self-healed` 写明 |
 | 节点没了（重装、手工 reset、删除），用入网码或 SSH 同名再入网，场站节点记录还是旧 Node UID 的或已 `retired` | 入网许可兑换得比记录最后一次上报晚：记录自动转给新的 Node（重启次数清零），写进 `self-healed` |
-| 没有新的入网许可的同名新节点（Node UID 变了） | 记录进 `Conflict`，入网被拒，消息里写怎么办；管理员在控制台删除这条记录，节点下一次上报按新机器重新登记 |
+| 同一台机器没有新的入网许可就以新 Node UID 回来（Node 对象被删后 kubelet 重新注册、重装后用旧凭证重新加入；`systemUUID` 和记录一样） | 记录自动转给新的 Node（条件 `Replaced`、原因 `SameMachine`），不进 `Conflict` |
+| 没有新的入网许可、`systemUUID` 也不同的同名新节点（换了一台机器） | 记录进 `Conflict`，入网被拒，消息里写怎么办；管理员在控制台删除这条记录（或 `rlarkctl station forget-conflict`），节点下一次上报按新机器重新登记 |
 | 换密钥 | 删节点上的 `/var/lib/station/wg/private.key` 重启网关；同一条记录登记新公钥，各对端约 40 s 内换掉 |
 | 只是离线 | 什么都不变，回来就能连 |
 

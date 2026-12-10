@@ -160,8 +160,10 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 // verified the name with another UID, or the record's node was removed
 // (retired). A machine an administrator admitted under the name since the
 // record's node was last seen (its NodeAdmission was redeemed after) is the
-// node the name stands for now, and the record passes to it. A Node no
-// admission let in is left to an administrator, who deletes the record.
+// node the name stands for now, and the record passes to it. So does a Node of
+// the record's own machine (same systemUUID): only join credentials put a Node
+// in the cluster, so it is that machine joined again (reinstalled, or its Node
+// re-created). Another machine no admission let in is left to an administrator.
 func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, node *stationv1alpha1.NetworkEnrollmentNode, now time.Time) error {
 	observation, name := enrollment.Status.Observation, enrollment.Name
 	admission := &stationv1alpha1.NodeAdmission{}
@@ -173,7 +175,9 @@ func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alp
 	// was the held robot's, and who holds it now is on its admission.
 	takenOver := err == nil && enrollment.Labels[RobotHolderLabel] == RobotHeldVendor && admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark &&
 		admission.Spec.PublicKey == enrollment.Spec.PublicKey && admission.Spec.RedeemedAt != nil
-	if err != nil || !takenOver && (admission.Spec.RedeemedAt == nil || node.LastSeenTime != nil && !admission.Spec.RedeemedAt.After(node.LastSeenTime.Time)) {
+	admitted := err == nil && (takenOver || admission.Spec.RedeemedAt != nil && (node.LastSeenTime == nil || admission.Spec.RedeemedAt.After(node.LastSeenTime.Time)))
+	rejoined := !enrollment.Spec.Retired && enrollment.Spec.SystemUUID != "" && observation.SystemUUID == enrollment.Spec.SystemUUID
+	if !admitted && !rejoined {
 		node.State = stationv1alpha1.NodeStateRetired
 		if observation.NodeUID != enrollment.Spec.NodeUID {
 			node.State = stationv1alpha1.NodeStateConflict
@@ -186,7 +190,7 @@ func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alp
 	if observation.NodeUID != enrollment.Spec.NodeUID {
 		healed = fmt.Sprintf("节点 %s 的场站节点记录原属 UID %s 的节点（已不在集群）；这次入网的节点 UID %s，记录已自动转给它", name, enrollment.Spec.NodeUID, observation.NodeUID)
 	}
-	if admission.Annotations[SelfHealedAnnotation] != healed {
+	if err == nil && admission.Annotations[SelfHealedAnnotation] != healed {
 		noted := admission.DeepCopy()
 		if noted.Annotations == nil {
 			noted.Annotations = map[string]string{}
@@ -199,8 +203,12 @@ func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alp
 	// The record's block starts over before its spec names the new Node: a
 	// pass that stops in between finds the same admission and does it again.
 	passed := &stationv1alpha1.NetworkEnrollmentNode{}
-	setNodeCondition(passed, now, metav1.Condition{Type: "Replaced", Status: metav1.ConditionTrue, Reason: "AdmittedAgain",
-		Message: fmt.Sprintf("Node UID %s took the record over from UID %s by the admission redeemed at %s", observation.NodeUID, enrollment.Spec.NodeUID, admission.Spec.RedeemedAt.UTC().Format(time.RFC3339))})
+	replaced := metav1.Condition{Type: "Replaced", Status: metav1.ConditionTrue, Reason: "SameMachine",
+		Message: fmt.Sprintf("Node UID %s took the record over from UID %s: the same machine (systemUUID %s) joined again", observation.NodeUID, enrollment.Spec.NodeUID, observation.SystemUUID)}
+	if admitted {
+		replaced.Reason, replaced.Message = "AdmittedAgain", fmt.Sprintf("Node UID %s took the record over from UID %s by the admission redeemed at %s", observation.NodeUID, enrollment.Spec.NodeUID, admission.Spec.RedeemedAt.UTC().Format(time.RFC3339))
+	}
+	setNodeCondition(passed, now, replaced)
 	if err := r.patchNode(ctx, enrollment, passed); err != nil {
 		return err
 	}

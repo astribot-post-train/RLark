@@ -193,6 +193,23 @@ func TestAnotherNodeOfTheNameTakesTheRecordOverOnlyByAnAdmission(t *testing.T) {
 	}
 }
 
+func TestTheRecordsOwnMachineJoinedAgainTakesTheRecordOverWithoutAnAdmission(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	seen := metav1.NewTime(now.Add(-time.Hour))
+	enrollment := testNode("uid-old", "uid-new", now)
+	enrollment.Status.Observation.SystemUUID = "system-a"
+	enrollment.Status.Node = &stationv1alpha1.NetworkEnrollmentNode{State: stationv1alpha1.NodeStateOffline, LastSeenTime: &seen}
+	reconcileNode, _ := newNodeTest(t, &now, enrollment)
+	_, stored := reconcileNode()
+	replaced := apimeta.FindStatusCondition(stored.Status.Node.Conditions, "Replaced")
+	if stored.Spec.NodeUID != "uid-new" || replaced == nil || replaced.Reason != "SameMachine" {
+		t.Fatalf("a reinstalled machine keeps its record: spec %+v node %+v", stored.Spec, stored.Status.Node)
+	}
+	if _, stored = reconcileNode(); stored.Status.Node.State != stationv1alpha1.NodeStateBound {
+		t.Fatalf("the rejoined Node's first pass: %+v", stored.Status.Node)
+	}
+}
+
 func TestARobotTakenOverFromItsVendorTakesTheHeldRobotsRecordOver(t *testing.T) {
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	seen := metav1.NewTime(now.Add(-time.Minute))
