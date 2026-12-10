@@ -22,7 +22,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 它入网的方式，和一台只能经隧道到达 Station API 的入网机器一样（`astribot/station/bootstrap/tunnel.sh`）。
 
-1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上装好 `proot` 和 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
+1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在 `<state>/bin/proot` 放 5.2 或更新版本的 `proot` 并在 `proot` 里写这个路径（Ubuntu 22.04 的 5.1.0 不翻译 `statx`，`ls`、`stat`、`cp` 看不到只在容器根目录里的路径；在机器上编译的上游 v5.4.0 只依赖 `libtalloc2`），并装好 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
 2. **写配置文件**（见下面的配置说明），放在状态目录旁边。
 3. **生成密钥并打印公钥：**
 
@@ -81,6 +81,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
     - preStop 和优雅终止期；
     - 标准的容器原因、Pod 状况和阶段，以及事件。
   - **删除：** 和 kubelet 一样，先停掉、清理，写入最终状态（所有容器都以 0 退出为 Succeeded，否则为 Failed，容器状态为 Terminated），再以宽限期 0 和 UID 前置条件删除 Pod。带 podFailurePolicy 的 Job 只有在阶段已是终态时才放开它的 Pod。
+- **挂载点：** 容器启动前在它的根目录里建好每个绑定的挂载点，镜像里的符号链接在根目录内解析，和 runc 一样。
 - **镜像：**
   - 用 `imagePullSecrets` 和镜像仓库的 CA 从仓库拉取；
   - 从索引里选 linux/amd64；
@@ -97,7 +98,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 ## 不一样的部分
 
-- **没有 PID 隔离。** 所有容器共用机器的 PID 空间，能互相看到进程，所以一个节点只放一个 Run 的 Pod。容器的进程靠环境变量 `RLARK_CONTAINER_NODE_ID` 和进程组找到。一个进程如果既清掉了环境变量、又离开了进程组，代理就停不掉它。
+- **没有 PID 隔离。** 所有容器共用机器的 PID 空间，能互相看到进程，所以一个节点只放一个 Run 的 Pod。容器的进程靠环境变量 `RLARK_CONTAINER_NODE_ID`、proot 命令行里的根目录和进程的 `TracerPid`（没有 CAP_SYS_PTRACE 时读不到别的用户的容器的环境变量），以及进程组找到。一个进程如果既清掉了环境变量、又离开了进程组，代理就停不掉它。
 - **没有资源限制。** 没有 cgroup，CPU 和内存的 request、limit 只用于调度。可分配量等于容量；MemoryPressure 和 PIDPressure 永远是 False。
 - **没有 Pod 网络。** 所有 Pod 用主机网络，Pod IP 就是节点的隧道地址，同一节点上不同 Pod 的端口不能冲突。
 - **主机没有 RDMA 就没有 RDMA。** `rdma/hca` 按配置上报。`rdma.available` 为 false 时，申请了 `rdma/hca` 的容器会得到 `NCCL_NET=Socket`，网卡用 `rdma.socketInterface`，它的 `NCCL_IB_*` 变量会被去掉。

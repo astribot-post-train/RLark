@@ -490,7 +490,11 @@ func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *con
 	spec := containerSpec{Marker: string(pod.UID) + "/" + c.Name, Root: filepath.Join(dir, "rootfs"), Argv: command, Env: env,
 		WorkingDir: cmp.Or(c.WorkingDir, img.Config.WorkingDir), UID: uint32(uid), GID: uint32(gid), Binds: binds,
 		Log: filepath.Join(w.dir, "logs", c.Name, fmt.Sprintf("%d.log", restarts))}
-	if err := w.p.images.copyRoot(img, spec.Root); err != nil {
+	err = w.p.images.copyRoot(img, spec.Root)
+	if err == nil {
+		err = mountPoints(spec)
+	}
+	if err != nil {
 		fail("CreateContainerError", err)
 		return
 	}

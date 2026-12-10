@@ -225,3 +225,68 @@ func TestReadLog(t *testing.T) {
 		}
 	})
 }
+
+func TestMountPointsAreMadeInsideTheRoot(t *testing.T) {
+	dir := t.TempDir()
+	root, hostDir, hostFile := filepath.Join(dir, "root"), filepath.Join(dir, "data"), filepath.Join(dir, "token")
+	for _, d := range []string{filepath.Join(root, "mnt"), hostDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(hostFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An image's absolute symlink must not lead the directories out of the root.
+	if err := os.Symlink(dir, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	s := containerSpec{Root: root, Binds: [][2]string{{hostDir, "/mnt/ks3/post_train"}, {hostFile, "/var/lib/fleet/site_token"},
+		{hostDir, "/dev/shm/fleet_data"}}}
+	if err := mountPoints(s); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "mnt/ks3/post_train")); err != nil || !info.IsDir() {
+		t.Fatalf("directory mount point: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "var/lib/fleet/site_token")); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("file mount point: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "dev")); !os.IsNotExist(err) {
+		t.Fatalf("a mount point under /dev was made: %v", err)
+	}
+	if err := os.Symlink("/run", filepath.Join(root, "var/run")); err != nil {
+		t.Fatal(err)
+	}
+	s.Binds = [][2]string{{hostDir, "/escape/outside"}, {hostDir, "/var/run/secrets/token"}}
+	if err := mountPoints(s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "outside")); !os.IsNotExist(err) {
+		t.Fatalf("made outside the root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, dir, "outside")); err != nil {
+		t.Fatalf("an absolute link's target is not the root's: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "run/secrets/token")); err != nil {
+		t.Fatalf("/var/run -> /run not followed in the root: %v", err)
+	}
+}
+
+// A container's proot names its root on its command line, which anyone can
+// read: its processes are found also when their environment cannot be.
+func TestProcessesFindsAContainersProotByItsRoot(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "sleep 30; :", "-r", "/w/pods/uid-1/containers/main/rootfs")
+	cmd.Args[0] = "proot"
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for !slices.Contains(processes(func(m string) bool { return m == "uid-1/main" }), cmd.Process.Pid) {
+		if time.Now().After(deadline) {
+			t.Fatal("the proot of uid-1/main is not listed")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

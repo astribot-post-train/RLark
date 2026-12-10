@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +49,69 @@ func argv(cfg Config, s containerSpec) []string {
 	}
 	args = append(args, "-b", s.Log+".stdout:/proc/1/fd/1", "-b", s.Log+".stderr:/proc/1/fd/2")
 	return append(args, s.Argv...)
+}
+
+// mountPoints makes in s.Root what each bind is mounted on, as runc does before
+// mounting: proot binds nothing onto a path the root lacks. /dev, /proc and /sys
+// are the machine's own binds, under which proot finds the bound paths.
+func mountPoints(s containerSpec) error {
+	for _, bind := range s.Binds {
+		if top, _, _ := strings.Cut(strings.TrimPrefix(filepath.Clean(bind[1]), "/"), "/"); top == "" || top == "dev" || top == "proc" || top == "sys" {
+			continue
+		}
+		point, err := inRoot(s.Root, bind[1])
+		if err != nil {
+			return err
+		}
+		if _, err := os.Lstat(point); err == nil {
+			continue
+		}
+		info, err := os.Stat(bind[0])
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			err = os.MkdirAll(point, 0o755)
+		} else if err = os.MkdirAll(filepath.Dir(point), 0o755); err == nil {
+			err = os.WriteFile(point, nil, 0o644)
+		}
+		if err != nil {
+			return fmt.Errorf("mount point %s: %w", bind[1], err)
+		}
+	}
+	return nil
+}
+
+// inRoot is path in root with the image's symlinks followed as the container
+// sees them (an absolute target starts again at root), as runc resolves a mount
+// point: /var/run -> /run is the root's /run, and no link leads out of root.
+func inRoot(root, path string) (string, error) {
+	resolved, rest := "", strings.Split(path, "/")
+	for hops := 0; len(rest) > 0; {
+		part := rest[0]
+		rest = rest[1:]
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			resolved = strings.TrimSuffix(filepath.Dir(resolved), ".")
+			continue
+		}
+		next := filepath.Join(resolved, part)
+		target, err := os.Readlink(filepath.Join(root, next))
+		if err != nil { // not a link, or not there yet
+			resolved = next
+			continue
+		}
+		if hops++; hops > 40 {
+			return "", fmt.Errorf("%s: too many links in %s", path, root)
+		}
+		if filepath.IsAbs(target) {
+			resolved = ""
+		}
+		rest = append(strings.Split(target, "/"), rest...)
+	}
+	return filepath.Join(root, resolved), nil
 }
 
 // command runs args inside the root of s: the container itself, its probes,
@@ -132,22 +196,52 @@ func copyLog(stream *os.File, log *os.File, name string) {
 	}
 }
 
-// processes lists the processes whose marker satisfies match. Zombies have
-// an empty environ and are not listed.
+// prootRoot is the root a container's proot is started on, which names its
+// container: <work>/pods/<pod uid>/containers/<name>/rootfs.
+var prootRoot = regexp.MustCompile(`/pods/([^/]+)/containers/([^/]+)/rootfs$`)
+
+// processes lists the processes whose marker satisfies match. A process's
+// marker is in its environment; the environment of a container that runs as
+// another user cannot be read without CAP_SYS_PTRACE, so a container's proot
+// is also known by the root on its command line, and every process it traces
+// by its TracerPid: both are readable by anyone. Zombies are not listed.
 func processes(match func(marker string) bool) []int {
 	entries, _ := os.ReadDir("/proc")
-	var pids []int
+	markers, tracers := map[int]string{}, map[int]int{}
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil {
 			continue
 		}
-		environ, _ := os.ReadFile(filepath.Join("/proc", entry.Name(), "environ"))
+		dir := filepath.Join("/proc", entry.Name())
+		environ, _ := os.ReadFile(filepath.Join(dir, "environ"))
 		for variable := range strings.SplitSeq(string(environ), "\x00") {
-			if marker, ok := strings.CutPrefix(variable, markerVariable+"="); ok && match(marker) {
-				pids = append(pids, pid)
-				break
+			if marker, ok := strings.CutPrefix(variable, markerVariable+"="); ok {
+				markers[pid] = marker
 			}
+		}
+		cmdline, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
+		args := strings.Split(string(cmdline), "\x00")
+		if i := slices.Index(args, "-r"); i > 0 && i+1 < len(args) && filepath.Base(args[0]) == "proot" {
+			if m := prootRoot.FindStringSubmatch(args[i+1]); m != nil {
+				markers[pid] = m[1] + "/" + m[2]
+			}
+		}
+		status, _ := os.ReadFile(filepath.Join(dir, "status"))
+		for line := range strings.SplitSeq(string(status), "\n") {
+			if value, ok := strings.CutPrefix(line, "TracerPid:"); ok {
+				tracers[pid], _ = strconv.Atoi(strings.TrimSpace(value))
+			}
+		}
+	}
+	var pids []int
+	for pid, tracer := range tracers {
+		marker, ok := markers[pid]
+		if !ok {
+			marker, ok = markers[tracer]
+		}
+		if ok && match(marker) {
+			pids = append(pids, pid)
 		}
 	}
 	return pids

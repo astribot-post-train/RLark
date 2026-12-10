@@ -20,7 +20,7 @@ GPU capacity on the Kingsoft 星流 platform comes as containers, not machines. 
 
 The node joins like an admitted machine that reaches Station API only through its tunnel (`astribot/station/bootstrap/tunnel.sh`).
 
-1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Install `proot` and `iptables` on the machine (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
+1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Put a `proot` of version 5.2 or later at `<state>/bin/proot` and name it in `proot` (Ubuntu 22.04's 5.1.0 does not translate `statx`, so `ls`, `stat` and `cp` miss every path that only the container root has; upstream v5.4.0 built on the machine links only `libtalloc2`), and install `iptables` (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
 2. **Write the config file** (reference below), next to the state directory.
 3. **Make the key** and print its public half:
 
@@ -62,6 +62,7 @@ The node carries `station.rlark.io/network=host`, the label of joined machines. 
   - **Volumes:** emptyDir (Memory in `memoryDirectory`); secret, configMap, downwardAPI and projected (including bound service account tokens, renewed at 80 % of their life), written atomically and refreshed every 60 s; hostPath; PVC and ephemeral volumes through `storageClasses`; subPath.
   - **Lifecycle:** restart policies with CrashLoopBackOff (10 s doubling to 5 min, reset after 10 min of running); startup, liveness and readiness probes (exec, httpGet, tcpSocket; a timed-out exec probe or preStop is killed with its whole process group); preStop; grace periods; the standard container reasons, pod conditions and phase; events.
   - **Deletion:** the pod is stopped and cleaned up, its final status is written (Succeeded if every container exited 0, otherwise Failed, with Terminated container states), and it is deleted with grace 0 and a UID precondition, as the kubelet does. A Job with a podFailurePolicy releases its pod only once the phase is final.
+- **Mount points:** each bind's mount point is made in the container's root before it starts, following the image's symlinks inside the root, as runc does.
 - **Images:** pulled from the registry with `imagePullSecrets` and the registry CAs, linux/amd64 from an index, verified by digest, cached per digest under `<work>/images`. Pods that need the same image share one download, which goes on when the pod that started it is deleted.
 - **Logs:** CRI format under `<work>/pods/<uid>/logs/<container>/<restart>.log`. `kubectl logs` supports `--previous`, `--tail`, `--since`, `--timestamps`, `--limit-bytes` and `-f`. `>> /proc/1/fd/1` inside a container reaches its log.
 - **GPUs:** each container sees only the GPUs it was given, numbered from 0, and the driver's libraries and tools, as with the NVIDIA container runtime.
@@ -69,7 +70,7 @@ The node carries `station.rlark.io/network=host`, the label of joined machines. 
 
 ## What is not
 
-- **No PID isolation.** All containers share the machine's PID space and see each other's processes. Place one Run's pods per node. A container's processes are found by the environment variable `RLARK_CONTAINER_NODE_ID` and their process group. A process that clears its environment and also leaves its process group cannot be stopped by the agent.
+- **No PID isolation.** All containers share the machine's PID space and see each other's processes. Place one Run's pods per node. A container's processes are found by the environment variable `RLARK_CONTAINER_NODE_ID`, by the root on their proot's command line and their `TracerPid` (a container of another user's environment is unreadable without CAP_SYS_PTRACE), and by their process group. A process that clears its environment and also leaves its process group cannot be stopped by the agent.
 - **No resource limits.** There are no cgroups. CPU and memory requests and limits are scheduling hints only. Allocatable equals capacity, and MemoryPressure and PIDPressure are always False.
 - **No pod network.** Every pod uses the host network. Its pod IP is the node's tunnel address, and ports of different pods on one node must not clash.
 - **No RDMA unless the host has it.** `rdma/hca` is advertised as configured. When `rdma.available` is false, a container that asks for `rdma/hca` gets `NCCL_NET=Socket` on `rdma.socketInterface`, and its `NCCL_IB_*` variables are removed.
