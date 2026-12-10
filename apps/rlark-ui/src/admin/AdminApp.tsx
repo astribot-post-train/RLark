@@ -22,7 +22,7 @@ import { AddonsPage } from "./Addons";
 import { UpgradeJobsPage } from "./UpgradeJobs";
 import { AdminPage } from "./AdminPage";
 import { AdminDashboard } from "./AdminDashboard";
-import { NetworkObservabilityPage } from "./NetworkObservabilityPage";
+import { NetworkObservabilityPage } from "../astribot/network-observability/NetworkObservabilityPage";
 import { Header, Logo, PlatformFooter } from "../components/shared";
 import { useBackendMode, usePersistentState } from "../hooks";
 import { SSHKeysPage } from "../pages/SSHKeys";
@@ -31,7 +31,7 @@ import { AstribotAdminPages } from "../astribot/AdminPages";
 import { SystemConfigPage } from "../pages/SystemConfig";
 import { JobsPage } from "../pages/Jobs";
 import { parseAdminRoute } from "../utils/route";
-import { withWebBase } from "../webBase";
+import { withWebBase } from "../astribot/lib/webBase";
 import {
   clearAuthSession,
   hasAuthSession,

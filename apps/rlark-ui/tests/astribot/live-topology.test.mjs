@@ -666,7 +666,7 @@ test("nodes without UID remain visible but cannot become deep-link targets", asy
 test("Station is the only page topology and stays reachable when Pod metrics are disabled", async () => {
   const [page, admin, css, theme] = await Promise.all([
     readFile(
-      new URL("../../src/admin/NetworkObservabilityPage.tsx", import.meta.url),
+      new URL("../../src/astribot/network-observability/NetworkObservabilityPage.tsx", import.meta.url),
       "utf8",
     ),
     readFile(new URL("../../src/admin/AdminApp.tsx", import.meta.url), "utf8"),

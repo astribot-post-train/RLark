@@ -1,6 +1,6 @@
 import type { StationTelemetryPath } from "../../lib/stationTelemetry.js";
 import type { StationMember } from "../../lib/stationOverview.js";
-import { layoutTopologyLabels } from "../../../utils/networkObservability.js";
+import { layoutTopologyLabels } from "../../lib/networkObservability.js";
 
 export type StationMapFilter = "all" | "same" | "cross" | "alerts";
 export type StationMapTone = "good" | "down" | "stale" | "unknown";

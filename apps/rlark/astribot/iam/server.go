@@ -22,7 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/authorization"
-	"github.com/rlinf/rlark/apps/rlark/pkg/submission"
+	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 )
 
 const cookieName = "astribot_session"

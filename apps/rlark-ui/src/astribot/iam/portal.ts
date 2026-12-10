@@ -3,7 +3,7 @@ import {
   storeAuthSession,
   UNAUTHORIZED_EVENT,
 } from "../../api.js";
-import { stripWebBase, withWebBase } from "../../webBase.js";
+import { stripWebBase, withWebBase } from "../lib/webBase.js";
 
 const tokenKey = "rlark-auth-token";
 const sessionPath = "/api/iam/session";

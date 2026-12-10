@@ -19,11 +19,11 @@ import (
 	versioned "github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	"github.com/rlinf/rlark/api/kubeclients/informers/externalversions"
 	listerv1alpha1 "github.com/rlinf/rlark/api/kubeclients/listers/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/persistence"
-	"github.com/rlinf/rlark/apps/rlark/pkg/submission"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
 

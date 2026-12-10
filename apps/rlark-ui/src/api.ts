@@ -1,4 +1,4 @@
-import { withWebBase } from "./webBase.js";
+import { withWebBase } from "./astribot/lib/webBase.js";
 
 export const AUTH_TOKEN_KEY = "rlark-auth-token";
 export const AUTH_ROLE_KEY = "rlark-auth-role";

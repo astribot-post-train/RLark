@@ -10,7 +10,7 @@ import {
   formatDirectionalRate,
   formatNoReplyRate,
   formatRttMs,
-} from "../../../utils/networkObservability";
+} from "../../lib/networkObservability";
 import {
   findReversePath,
   layoutLiveTopology,

@@ -40,7 +40,7 @@
 /* Late page overrides. Keep these after storage to preserve the cascade. */
 @import "./styles/nodes/detail-panel-overrides.css";
 @import "./styles/admin/dashboard.css";
-@import "./styles/admin/network-observability.css";
+@import "./astribot/network-observability/network-observability.css";
 @import "./styles/auth/admin-login.css";
 @import "./styles/components/dag-editor.css";
 

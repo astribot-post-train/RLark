@@ -1,4 +1,4 @@
-import { withWebBase } from "../../webBase.js";
+import { withWebBase } from "./webBase.js";
 
 export interface CameraFrame {
   jpeg: Uint8Array<ArrayBuffer>;

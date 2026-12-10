@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Page } from "../types";
-import { stripWebBase } from "../webBase.js";
+import { stripWebBase } from "../astribot/lib/webBase.js";
 
 export type AdminRoute = { page: string; sub: string };
 

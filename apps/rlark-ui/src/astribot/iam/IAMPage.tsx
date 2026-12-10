@@ -6,7 +6,7 @@ import { iamRoleText, iamText, type IAMMessage } from "./i18n";
 import { initialAuditEvents, initialSessions, initialUsers, type AuditEvent, type IAMRole, type IAMSession, type IAMUser } from "./mockData";
 import { IAMApiError, iamApi, type IAMSessionView } from "./api";
 import { addressPath, iamPortalEnabled, returnToPortal, signOutOfConsole } from "./portal";
-import { withWebBase } from "../../webBase";
+import { withWebBase } from "../lib/webBase";
 import "./iam.css";
 import astribotDark from "./assets/astribot-logo-dark.png";
 import astribotLight from "./assets/astribot-logo-light.png";
