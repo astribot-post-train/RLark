@@ -6,6 +6,8 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 自 2026-11-25 起，控制台的 nginx（`astribot/release/rlark-ui.nginx.conf`）对页面请求询问 IAM 的 `/internal/admit`，对命中 `/api/` location 的请求询问 `/internal/authorize`，人们在 `/login` 登录： 前缀登录也保留同源 `/fleet/` 下的 Fleet 回跳地址。登录后由 Fleet 检查场站权限。
 
+`192.168.60.173` 是办公室控制台。只有这个 Host 上，`/fleet` 会跳到 Fleet 总览 `/fleet/`。`/fleet/` 的页面、API 和 WebSocket 代理到站点 Fleet Dashboard `http://fleet-dashboard.rlark.internal:33334`，保留浏览器的 Host、Origin 和 Cookie，并去掉客户端带来的 `Authorization`、`X-Fleet-Run-Identifier`、`X-Fleet-Run-Secret`、`X-Fleet-Public-Proxy`、`Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Port`、`X-Forwarded-Prefix`、`X-Forwarded-Proto`、`X-Forwarded-Server` 和 `X-Real-IP`。Nginx 在 `GET /api/iam/session` 接受 RLark Cookie 后放行，随后由 Fleet 自己鉴权。`/fleet/login` 只有在 next 是本站 `/fleet` 路径时才跳到 `/login?next=`，并保留该路径原来的查询。其他 Host、`/fleet-extra` 这类相邻路径，或外部 next，都不会进入这条代理。公网前缀和公网 Fleet 代理保持原样。
+
 - `/login` 是控制台镜像里的静态页（`astribot/release/login.html`）。桌面端的登录页居中呈现，产品名称和机器人配图位于「登陆」表单左侧。窄屏上，品牌区位于表单上方。点击 **显示** 或 **隐藏** 可以核对密码。登录失败时，页面会显示本地化提示，并恢复 **登录** 按钮。没有会话时访问页面，得到 `302 /login?next=<原地址>`。从首页（`/` 或 `/overview`）或直接打开 `/login` 登录时，管理员进入 `/admin`，操作员和只读用户进入 `/`。这些角色可保留其有权打开的深链接。`next` 读取的是查询串余下的全部内容，因此它必须是最后一个参数。打开 `/login` 会保留当前会话。登录成功会替换该浏览器的旧会话，页面在跳转前会确认 Cookie 对应刚登录的账号。
 - 由 `astribot/release/rlark-ui.Dockerfile` 构建的控制台镜像设置了 `VITE_IAM_PORTAL=1`，由此启用门户守卫（`apps/rlark-ui/src/astribot/iam/portal.ts`）。守卫会：
   - 让每个标签页都以 cookie 的会话为准启动（`GET /api/iam/session`）：新标签页、书签，或还存着旧 token 的标签页，都不用重新输入密码；IAM 不可用时显示可重试的提示。
