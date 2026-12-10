@@ -20,7 +20,7 @@ GPU capacity on the Kingsoft 星流 platform comes as containers, not machines. 
 
 The node joins like an admitted machine that reaches Station API only through its tunnel (`astribot/station/bootstrap/tunnel.sh`).
 
-1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Install `proot` on the machine.
+1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Install `proot` and `iptables` on the machine (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
 2. **Write the config file** (reference below), next to the state directory.
 3. **Make the key** and print its public half:
 
@@ -84,6 +84,7 @@ The node carries `station.rlark.io/network=host`, the label of joined machines. 
   - WebSocket exec, attach and port-forward;
   - non-numeric image users.
 - **The image cache is never pruned.**
+- **The gateway keeper cannot replace the gateway program.** It judges the new program by following `/proc/<pid>/exe` of the running gateway; under proot that link resolves inside the container's root, where the machine's path does not exist. Every new version is therefore rejected and the one in `<state>/bin/station-gateway` keeps running; replace that file to upgrade. The `gateway-program` container of `station-agent-host` stays not ready.
 - **The agent is not a child subreaper.** Processes orphaned inside containers are reaped by the machine's PID 1. If `container-node` itself is PID 1, run it under an init such as `tini`.
 
 ## Config reference
@@ -110,7 +111,7 @@ One YAML file, read strictly (unknown fields are an error).
 | `storageClasses` | | StorageClass name to local directory: a PV of that class is that directory. |
 | `labels` | | Extra node labels the node vouches for, e.g. `storage.rlark.io/<id>=true`. |
 | `provided` | | DaemonSets (`namespace/name`) whose pods are reported running and not started. |
-| `registryCAs` | | Registry `host:port` to the CA file of its certificate. |
+| `registryCAs` | | Registry `host:port` to the CA file of its certificate; these registries are reached directly, never through the proxy of the environment. |
 | `keepalive` | | Command run on every GPU no container holds, with `{gpu}` replaced by the N of `/dev/nvidiaN`. It is stopped before the GPU is given to a container. The platform reclaims GPUs that stay idle. |
 
 ## Failure and recovery

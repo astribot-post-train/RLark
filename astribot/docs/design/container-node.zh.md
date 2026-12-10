@@ -22,7 +22,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 它入网的方式，和一台只能经隧道到达 Station API 的入网机器一样（`astribot/station/bootstrap/tunnel.sh`）。
 
-1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上装好 `proot`。
+1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上装好 `proot` 和 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
 2. **写配置文件**（见下面的配置说明），放在状态目录旁边。
 3. **生成密钥并打印公钥：**
 
@@ -112,6 +112,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
   - WebSocket exec、attach 和 port-forward；
   - 非数字的镜像用户。
 - **镜像缓存从不清理。**
+- **网关保管器换不了网关程序。** 它跟着运行中网关的 `/proc/<pid>/exe` 判断新程序；proot 下这个链接在容器的根目录里解析，那里没有机器上的路径。所以每个新版本都会被拒，`<state>/bin/station-gateway` 里的那份继续运行；升级就替换这个文件。`station-agent-host` 的 `gateway-program` 容器一直不就绪。
 - **代理不是子进程收割者（subreaper）。** 容器里成为孤儿的进程由机器的 PID 1 收割。如果 `container-node` 本身就是 PID 1，要放在 `tini` 这样的 init 下运行。
 
 ## 配置说明
@@ -138,7 +139,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 | `storageClasses` | | StorageClass 名到本地目录：该类的 PV 就是这个目录。 |
 | `labels` | | 节点自己担保的额外标签，例如 `storage.rlark.io/<id>=true`。 |
 | `provided` | | DaemonSet（`namespace/name`）：它们的 Pod 报为运行中、不启动。 |
-| `registryCAs` | | 镜像仓库 `host:port` 到它证书的 CA 文件。 |
+| `registryCAs` | | 镜像仓库 `host:port` 到它证书的 CA 文件；这些仓库直连，不走环境里的代理。 |
 | `keepalive` | | 在没有容器占用的每块 GPU 上运行的命令，`{gpu}` 替换成 `/dev/nvidiaN` 的 N。GPU 分给容器前先停掉它。平台会回收长时间空闲的 GPU。 |
 
 ## 故障与恢复

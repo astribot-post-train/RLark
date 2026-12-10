@@ -25,6 +25,10 @@ import (
 // gpuDevice is a GPU's device file; N in /dev/nvidiaN is the GPU's index here.
 var gpuDevice = regexp.MustCompile(`^nvidia([0-9]+)$`)
 
+// deviceMinor is the line of /proc/driver/nvidia/gpus/<bus>/information that
+// names the GPU's /dev/nvidiaN.
+var deviceMinor = regexp.MustCompile(`(?m)^Device Minor:\s*([0-9]+)$`)
+
 // gpus hands the machine's GPUs to containers. Without device cgroups, a
 // container sees only its own GPUs because its /dev is a view that leaves the
 // others out; the assignment lives in the state directory so a restarted agent
@@ -32,6 +36,7 @@ var gpuDevice = regexp.MustCompile(`^nvidia([0-9]+)$`)
 type gpus struct {
 	cfg    Config
 	dev    string   // the machine's /dev; a temporary directory in tests
+	proc   string   // the machine's /proc/driver/nvidia/gpus; a temporary directory in tests
 	file   string   // <state>/gpus.json
 	driver []string // driver libraries and tools, bound into GPU containers at the same path
 	all    []int
@@ -51,7 +56,7 @@ func newGPUs(cfg Config) (*gpus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ldconfig -p: %w", err)
 	}
-	g := &gpus{cfg: cfg, dev: "/dev", file: filepath.Join(cfg.StateDirectory, "gpus.json"), driver: driverFiles(ldconfig)}
+	g := &gpus{cfg: cfg, dev: "/dev", proc: "/proc/driver/nvidia/gpus", file: filepath.Join(cfg.StateDirectory, "gpus.json"), driver: driverFiles(ldconfig)}
 	return g, g.load()
 }
 
@@ -67,9 +72,14 @@ func driverFiles(ldconfig []byte) []string {
 			}
 		}
 	}
-	for _, tool := range []string{"nvidia-smi", "nvidia-debugdump", "nvidia-persistenced", "nvidia-cuda-mps-control", "nvidia-cuda-mps-server"} {
-		if path, err := exec.LookPath(tool); err == nil {
-			files = append(files, path)
+	// Every copy on PATH: a platform may put a wrapper first that runs the
+	// driver's own tool by its path.
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		for _, tool := range []string{"nvidia-smi", "nvidia-debugdump", "nvidia-persistenced", "nvidia-cuda-mps-control", "nvidia-cuda-mps-server"} {
+			path := filepath.Join(dir, tool)
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && !slices.Contains(files, path) {
+				files = append(files, path)
+			}
 		}
 	}
 	return files
@@ -242,10 +252,15 @@ func (k *keeper) stop() {
 
 // binds builds devDir, the container's /dev: every entry of the machine's
 // /dev except the GPUs not in indices, as placeholders for the binds of the
-// real entries over them. GPU containers also get the driver files.
+// real entries over them. GPU containers also get the driver files and a
+// /proc/driver/nvidia/gpus with only their GPUs, which NVML (nvidia-smi)
+// enumerates, as the NVIDIA container runtime gives them.
 func (g *gpus) binds(indices []int, devDir string) ([][2]string, error) {
-	if err := os.RemoveAll(devDir); err != nil {
-		return nil, err
+	procDir := devDir + "-gpus"
+	for _, dir := range []string{devDir, procDir} {
+		if err := os.RemoveAll(dir); err != nil {
+			return nil, err
+		}
 	}
 	if err := os.MkdirAll(devDir, 0o755); err != nil {
 		return nil, err
@@ -287,9 +302,36 @@ func (g *gpus) binds(indices []int, devDir string) ([][2]string, error) {
 		}
 		binds = append(binds, [2]string{host, "/dev/" + name})
 	}
-	if len(indices) > 0 {
-		for _, file := range g.driver {
-			binds = append(binds, [2]string{file, file})
+	if len(indices) == 0 {
+		return binds, nil
+	}
+	for _, file := range g.driver {
+		binds = append(binds, [2]string{file, file})
+	}
+	if err := os.MkdirAll(procDir, 0o755); err != nil {
+		return nil, err
+	}
+	binds = append(binds, [2]string{procDir, "/proc/driver/nvidia/gpus"})
+	entries, err = os.ReadDir(g.proc)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		information, err := os.ReadFile(filepath.Join(g.proc, entry.Name(), "information"))
+		if err != nil {
+			return nil, err
+		}
+		m := deviceMinor.FindSubmatch(information)
+		if m == nil {
+			continue
+		}
+		if index, _ := strconv.Atoi(string(m[1])); !slices.Contains(indices, index) {
+			continue
+		}
+		// Copied, not bound: the entries are the driver's static description,
+		// and their names (PCI addresses) hold colons, which proot's -b splits on.
+		if err := os.CopyFS(filepath.Join(procDir, entry.Name()), os.DirFS(filepath.Join(g.proc, entry.Name()))); err != nil {
+			return nil, err
 		}
 	}
 	return binds, nil

@@ -2,9 +2,11 @@ package containernode
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +35,17 @@ func testGPUs(t *testing.T, cfg Config, count int) *gpus {
 	if err := os.Symlink("/proc/self/fd", filepath.Join(dev, "fd")); err != nil {
 		t.Fatal(err)
 	}
-	g := &gpus{cfg: cfg, dev: dev, file: filepath.Join(dir, "gpus.json"), driver: []string{"/usr/lib/libcuda.so.1"}}
+	proc := filepath.Join(dir, "proc-gpus")
+	for i := range count {
+		bus := filepath.Join(proc, fmt.Sprintf("0000:%02x:00.0", 0x10+i))
+		if err := os.MkdirAll(bus, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bus, "information"), fmt.Appendf(nil, "Model: H100\nDevice Minor: %d\n", i), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := &gpus{cfg: cfg, dev: dev, proc: proc, file: filepath.Join(dir, "gpus.json"), driver: []string{"/usr/lib/libcuda.so.1"}}
 	if err := g.load(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,12 +105,20 @@ func TestDevViewHidesOtherGPUs(t *testing.T) {
 	for _, name := range []string{"infiniband", "null", "nvidia-uvm", "nvidia1", "nvidiactl", "shm"} {
 		want = append(want, [2]string{filepath.Join(g.dev, name), "/dev/" + name})
 	}
-	want = append(want, [2]string{"/usr/lib/libcuda.so.1", "/usr/lib/libcuda.so.1"})
+	want = append(want, [2]string{"/usr/lib/libcuda.so.1", "/usr/lib/libcuda.so.1"},
+		[2]string{devDir + "-gpus", "/proc/driver/nvidia/gpus"})
 	if !slices.Equal(binds, want) {
 		t.Fatalf("binds = %v\nwant %v", binds, want)
 	}
 	if target, err := os.Readlink(filepath.Join(devDir, "fd")); err != nil || target != "/proc/self/fd" {
 		t.Fatalf("fd link = %q, %v", target, err)
+	}
+	listed, _ := os.ReadDir(devDir + "-gpus")
+	if len(listed) != 1 || listed[0].Name() != "0000:11:00.0" {
+		t.Fatalf("/proc GPU list = %v, want only GPU 1's", listed)
+	}
+	if info, err := os.ReadFile(filepath.Join(devDir+"-gpus", "0000:11:00.0", "information")); !strings.Contains(string(info), "Device Minor: 1") {
+		t.Fatalf("GPU 1's information = %q, %v", info, err)
 	}
 	if info, err := os.Stat(filepath.Join(devDir, "shm")); err != nil || !info.IsDir() {
 		t.Fatalf("shm placeholder: %v", err)
@@ -120,6 +140,9 @@ func TestDevViewHidesOtherGPUs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(devDir, "nvidia1")); !os.IsNotExist(err) {
 		t.Fatalf("nvidia1 placeholder kept: %v", err)
+	}
+	if _, err := os.Stat(devDir + "-gpus"); !os.IsNotExist(err) {
+		t.Fatalf("GPU-less view keeps a /proc GPU list: %v", err)
 	}
 }
 

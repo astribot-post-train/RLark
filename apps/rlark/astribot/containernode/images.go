@@ -230,14 +230,17 @@ func (i *images) resolver(ctx context.Context, pod *corev1.Pod) (remotes.Resolve
 		if err != nil {
 			return nil, err
 		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
 		if file := i.cfg.RegistryCAs[host]; file != "" {
 			pem, err := os.ReadFile(file)
 			if err != nil {
 				return nil, err
 			}
 			pool.AppendCertsFromPEM(pem)
+			// A site registry is the cluster's own and is reached directly, as
+			// its nodes' runtime does; the host platform's proxy cannot reach it.
+			transport.Proxy = nil
 		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.TLSClientConfig = &tls.Config{RootCAs: pool}
 		client := &http.Client{Transport: transport}
 		creds := func(host string) (string, string, error) { return auths[host][0], auths[host][1], nil }

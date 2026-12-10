@@ -89,6 +89,11 @@ func LoadConfig(path string) (Config, error) {
 
 // Run joins the machine and serves the node until ctx ends.
 func Run(ctx context.Context, cfg Config) error {
+	for _, dir := range []string{cfg.WorkDirectory, cfg.MemoryDirectory} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
 	m := &machine{cfg: cfg}
 	if err := m.restore(); err != nil {
 		return err
