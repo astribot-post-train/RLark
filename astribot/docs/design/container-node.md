@@ -146,6 +146,14 @@ milliseconds. Fleet's rollout re-arms `faulthandler.dump_traceback_later(0.2)` e
 still stalls past 0.2 s about twice a minute (bare metal: about once in 1.5 hours). Each such dump risks a CPython
 faulthandler race that kills the process. Several tracer threads or seccomp user notification would remove it.
 
+Known gaps of the patch, found by review, neither hit by Fleet's workloads:
+
+- A child whose forking parent is killed before its fork event, under a live subreaper (an init such as `tini -s`,
+  or `PR_SET_CHILD_SUBREAPER`), stays stopped until the subreaper exits, and the tracer sweeps every 1 ms meanwhile.
+  Upstream proot leaves such children stopped too.
+- `PTRACE_TRACEME` from a child forked by a non-leader thread that was then replaced by an `execve` crashes proot, as in
+  upstream proot.
+
 ## Failure and recovery
 
 - **The agent restarts.** Processes of the previous run are killed at start: containers, GPU keepers and the gateway. They carry the marker variable. Each pod is rebuilt from its status. A container that was running ends as Terminated with code 137 ("stopped when the node agent restarted"), and its restart policy decides as for any exit: under Always or OnFailure it starts again with `restartCount + 1` after the back-off; under Never it stays terminated and the pod fails. Containers that had already terminated, including completed init containers, stay terminated. GPU assignments come back from `gpus.json`, so a container gets the same GPUs. Pods deleted while the agent was down are cleaned up: their directories, volumes and GPUs.

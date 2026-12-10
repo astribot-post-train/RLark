@@ -158,6 +158,11 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 用 160 CPU 的 Ray 节点（Fleet 运行镜像）测：162 个预启动 worker 约 30 s 全部注册（原生 6 s；原版 proot 起不来），4000 个线程中老线程的一次 `stat` 22 us（原版 229 us，原生 1.5 us），稳态跟踪线程约占 16% 个核。仍有的差别：一个容器的进程仍共用一个跟踪线程，容器里别处的一阵停下会让某个线程的 clone 或系统调用晚几十毫秒。Fleet 的 rollout 每 50 ms 重挂一次 `faulthandler.dump_traceback_later(0.2)`，这个节点上它的事件循环仍约每分钟两次超过 0.2 s（裸金属约 1.5 小时一次），每次转储都有很小的概率触发 CPython faulthandler 的竞态把进程杀掉。多个跟踪线程或 seccomp user notification 能去掉它。
 
+评审发现的补丁遗留问题，Fleet 的负载都碰不到：
+
+- 父进程在 fork 事件被处理前被杀，而有活着的 subreaper（`tini -s` 这类 init，或设了 `PR_SET_CHILD_SUBREAPER`）时，这个子进程会一直停着直到 subreaper 退出，期间跟踪线程每 1 ms 扫一次。上游 proot 也会让这种子进程一直停着。
+- 非主线程 fork 出的子进程，在该线程被 `execve` 取代后再调 `PTRACE_TRACEME`，proot 会崩，跟上游一样。
+
 ## 故障与恢复
 
 - **代理重启。**
