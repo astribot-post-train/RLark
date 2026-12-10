@@ -91,7 +91,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
   - CRI 格式，放在 `<work>/pods/<uid>/logs/<容器>/<重启次数>.log`；
   - `kubectl logs` 支持 `--previous`、`--tail`、`--since`、`--timestamps`、`--limit-bytes` 和 `-f`；
   - 容器里 `>> /proc/1/fd/1` 会写进它的日志。
-- **GPU：** 和 NVIDIA 容器运行时一样，每个容器只看到分给它的 GPU（从 0 编号），以及驱动的库和工具。
+- **GPU：** 和 NVIDIA 容器运行时一样，每个容器只看到分给它的 GPU（从 0 编号），以及驱动的库和工具；也像它的 update-ldcache 钩子，容器启动前在它的根目录里跑一次 `ldconfig`，驱动的库就在链接器缓存里。
 - **kubelet API：**
   - 提供 `/healthz`、`/containerLogs`、`/exec`（SPDY，`v4.channel.k8s.io`，支持 tty）和 `/stats/summary`；
   - 调用方必须出示集群 CA 签发的客户端证书，身份必须是 API server（`kube-apiserver-kubelet-client`）或管理员组。

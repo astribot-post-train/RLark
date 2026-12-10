@@ -65,7 +65,7 @@ The node carries `station.rlark.io/network=host`, the label of joined machines. 
 - **Mount points:** each bind's mount point is made in the container's root before it starts, following the image's symlinks inside the root, as runc does.
 - **Images:** pulled from the registry with `imagePullSecrets` and the registry CAs, linux/amd64 from an index, verified by digest, cached per digest under `<work>/images`. Pods that need the same image share one download, which goes on when the pod that started it is deleted.
 - **Logs:** CRI format under `<work>/pods/<uid>/logs/<container>/<restart>.log`. `kubectl logs` supports `--previous`, `--tail`, `--since`, `--timestamps`, `--limit-bytes` and `-f`. `>> /proc/1/fd/1` inside a container reaches its log.
-- **GPUs:** each container sees only the GPUs it was given, numbered from 0, and the driver's libraries and tools, as with the NVIDIA container runtime.
+- **GPUs:** each container sees only the GPUs it was given, numbered from 0, and the driver's libraries and tools, as with the NVIDIA container runtime; like its update-ldcache hook, `ldconfig` runs in the container's root before it starts, so the libraries are in its linker cache.
 - **The kubelet API:** `/healthz`, `/containerLogs`, `/exec` (SPDY, `v4.channel.k8s.io`, with tty) and `/stats/summary`. Callers must present a client certificate from the cluster CA and be the API server (`kube-apiserver-kubelet-client`) or an administrator group.
 
 ## What is not

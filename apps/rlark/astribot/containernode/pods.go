@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -491,6 +492,20 @@ func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *con
 	err = w.p.images.copyRoot(img, spec.Root)
 	if err == nil {
 		err = mountPoints(spec)
+	}
+	if err == nil && len(indices) > 0 {
+		// As the NVIDIA container runtime's update-ldcache hook: the driver's
+		// libraries bound in are in the root's linker cache, where programs
+		// look libcuda up (Triton reads ldconfig -p). Run as root in the root;
+		// an image without ldconfig has no cache to update.
+		if path, _ := inRoot(spec.Root, "/sbin/ldconfig"); path != "" {
+			if _, statErr := os.Stat(path); statErr == nil {
+				line := argv(w.p.cfg, containerSpec{Root: spec.Root, Binds: spec.Binds, Log: spec.Log, Argv: []string{"/sbin/ldconfig"}})
+				if out, ldErr := exec.Command(line[0], line[1:]...).CombinedOutput(); ldErr != nil {
+					err = fmt.Errorf("ldconfig in the container: %w: %s", ldErr, out)
+				}
+			}
+		}
 	}
 	if err != nil {
 		fail("CreateContainerError", err)
