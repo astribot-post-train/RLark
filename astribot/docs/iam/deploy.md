@@ -136,6 +136,7 @@ The Astribot console sidebar displays the Astribot and RLark logos in both light
 
 - Administrators manage accounts under **Identity & Access → Users**. The assignable roles are Admin, Operator, and Viewer. Robot Operator appears when the station signing key is configured. During a canary, only the designated account can sign in with that role. Existing assignments remain in PostgreSQL when the role is disabled.
 - Ship the console, IAM and Gateway from the same compatible release. During an upgrade, an unrecognized account role is displayed as **Unknown role** so the user list stays available.
+- The `rlark-ui` image build checks that both the administrator and Robot Operator entry pages reference JavaScript and CSS files present in the image. A missing entry bundle or stylesheet stops the build before the image can be published.
 - **Create user** opens a side panel above the console header. Use the close button, **Cancel**, or Escape to return to the user list.
 - Use the **Role** and **Status** dropdowns above the user list to filter accounts. Each dropdown has a down arrow on the right in both themes.
 - **Audit**: the "Audit" page records successful and failed sign-ins, sign-outs, user create/edit/delete, password resets and changes, and authorization denials; filter by actor, action, result, and time.

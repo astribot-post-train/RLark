@@ -77,6 +77,12 @@ def stub(role, calls, stack):
                     status = 401
                 elif self.path.startswith("/internal/admin/") and token != "admin":
                     status = 403
+                elif (
+                    self.path == "/internal/admit"
+                    and token == "guest"
+                    and headers.get("X-Original-URI") == "/admin/iam"
+                ):
+                    status = 403
                 else:
                     response = {"X-IAM-Upstream": f"gateway-{token}", "X-IAM-User": token}
                     if token == "guest":
@@ -130,10 +136,24 @@ class PublicProxyTest(unittest.TestCase):
             "-days", "1", "-subj", "/CN=localhost",
             "-keyout", str(directory / "key.pem"), "-out", str(directory / "cert.pem"),
         ], check=True, capture_output=True)
-        (directory / "index.html").write_text('<meta name="rlark-web-base" content="/">')
+        assets = directory / "assets"
+        assets.mkdir()
+        (assets / "console.js").write_text("console bundle")
+        (assets / "console.css").write_text("console styles")
+        (assets / "operator.js").write_text("operator bundle")
+        (assets / "operator.css").write_text("operator styles")
+        (directory / "index.html").write_text(
+            '<meta name="rlark-web-base" content="/">'
+            '<script src="/assets/console.js"></script>'
+            '<link rel="stylesheet" href="/assets/console.css">'
+        )
         entry = directory / "src/astribot/station-operator"
         entry.mkdir(parents=True)
-        (entry / "index.html").write_text("guest entry")
+        (entry / "index.html").write_text(
+            '<meta name="rlark-web-base" content="/">'
+            '<script src="/assets/operator.js"></script>'
+            '<link rel="stylesheet" href="/assets/operator.css">'
+        )
         internal = (RELEASE / "rlark-ui.nginx.conf").read_text()
         public_server = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
         for name, value in values.items():
@@ -143,7 +163,11 @@ class PublicProxyTest(unittest.TestCase):
         public_server = public_server.replace("listen 18081;", f"listen 127.0.0.1:{cls.public_port};")
         internal = internal.replace("/usr/share/nginx/html", prefix)
         public_server = public_server.replace("/usr/share/nginx/html", prefix)
-        (directory / "index.html").write_text('<meta name="rlark-web-base" content="/rlark">')
+        (directory / "index.html").write_text(
+            '<meta name="rlark-web-base" content="/rlark">'
+            '<script src="/assets/console.js"></script>'
+            '<link rel="stylesheet" href="/assets/console.css">'
+        )
         (directory / "login.html").write_text('login')
         outer = (RELEASE / "rlark-public-prefix.nginx.conf.draft").read_text()
         outer = outer.replace("rlark-ui-public:80", f"127.0.0.1:{cls.public_port}")
@@ -154,7 +178,7 @@ class PublicProxyTest(unittest.TestCase):
         for name, config in [("internal", internal + "\n" + public_server), ("outer", outer)]:
             (directory / f"{name}.conf").write_text(
                 f"error_log stderr; pid {prefix}/{name}.pid;\n"
-                f"events {{}}\nhttp {{ access_log off; default_type text/html;\n{config}\n}}"
+                f"events {{}}\nhttp {{ include /etc/nginx/mime.types; access_log off;\n{config}\n}}"
             )
             args = ["-c", f"{prefix}/{name}.conf", "-g", "daemon off;"]
             subprocess.run(command + args + ["-t"], check=True)
@@ -230,7 +254,8 @@ class PublicProxyTest(unittest.TestCase):
 
     def test_administrator_page(self):
         status, body, calls = self.request("GET", PAGE, Cookie="astribot_session=admin")
-        self.assertEqual((status, body), (200, b'<meta name="rlark-web-base" content="/rlark">'))
+        self.assertEqual(status, 200)
+        self.assertIn(b'content="/rlark"', body)
         self.assertEqual([(r, m, p) for r, m, p, _, _ in calls], [
             ("iam", "GET", "/internal/admin/admit"),
         ])
@@ -403,7 +428,8 @@ class PublicProxyTest(unittest.TestCase):
         credentials = self.credentials("guest")
         path = "/rlark/admin/stations"
         status, body, calls = self.request("GET", path, **credentials)
-        self.assertEqual((status, body), (200, b"guest entry"))
+        self.assertEqual(status, 200)
+        self.assertIn(b"operator.js", body)
         self.assertEqual(calls[0][2], "/internal/admit")
         for path in [
             f"{STATION}/stations?limit=20",
@@ -418,6 +444,60 @@ class PublicProxyTest(unittest.TestCase):
                 self.assertEqual(iam[2], "/internal/authorize")
                 self.assertEqual(guest[:3], ("guest", "GET", path.removeprefix("/rlark")))
                 self.assertEqual(guest[3]["Authorization"], "Bearer gateway-guest")
+
+    def test_station_page_assets_load_for_guest_and_administrator_on_each_listener(self):
+        listeners = ("internal", True, False)
+        for listener in listeners:
+            with self.subTest(listener=listener):
+                for role, script, stylesheet in (
+                    ("guest", "operator.js", "operator.css"),
+                    ("admin", "console.js", "console.css"),
+                ):
+                    credentials = self.credentials(role)
+                    status, body, _ = self.request(
+                        "GET", "/rlark/admin/stations", inner=listener, **credentials
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertIn(f'/rlark/assets/{script}'.encode(), body)
+                    self.assertIn(f'/rlark/assets/{stylesheet}'.encode(), body)
+
+                    for asset, content_type in (
+                        (script, "application/javascript"),
+                        (stylesheet, "text/css"),
+                    ):
+                        status, body, _ = self.request(
+                            "GET", f"/rlark/assets/{asset}", inner=listener, **credentials
+                        )
+                        self.assertEqual(status, 200)
+                        self.assertEqual(self.last_headers.get("Content-Type"), content_type)
+                        self.assertIn(b"bundle" if asset.endswith(".js") else b"styles", body)
+
+                status, _, _ = self.request(
+                    "GET", "/rlark/assets/operator.js", inner=listener
+                )
+                self.assertEqual(status, 302)
+                self.assertEqual(
+                    self.last_headers.get("Location"),
+                    "/rlark/login?next=/rlark/assets/operator.js",
+                )
+
+                status, _, _ = self.request("GET", "/rlark/admin/stations", inner=listener)
+                self.assertEqual(status, 302)
+                self.assertEqual(
+                    self.last_headers.get("Location"),
+                    "/rlark/login?next=/rlark/admin/stations",
+                )
+
+                guest = self.credentials("guest")
+                status, _, _ = self.request(
+                    "GET", "/rlark/admin/iam", inner=listener, **guest
+                )
+                self.assertIn(status, (302, 403))
+                if status == 302:
+                    self.assertEqual(self.last_headers.get("Location"), "/rlark/")
+                if listener != "internal":
+                    status, _, _ = self.request("GET", PAGE, inner=listener, **guest)
+                    self.assertEqual(status, 403)
 
 
 if __name__ == "__main__":
