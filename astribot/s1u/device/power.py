@@ -181,6 +181,9 @@ IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
 MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
 CLAIM_FILE = Path("/host/claim")  # the Run that holds the robot, in the host's /run/rlark/s1u
 CLOCK_FILE = Path("/host/clock.json")  # the clock container's last measurement (clock/clock.py)
+DRIVER_LOG = Path("/driver-log")  # the host's /opt/astribot_ros/log/astribot_driver: a file per start in error/
+VENDOR_CONFIG = Path("/vendor-config")  # the host's /etc/astribot_config/controller_config_s1
+PAST_LIMIT = re.compile(r"(astribot_\w+) joint (\d+) (-?[\d.]+) -?[\d.]+ joint encoder position out of limit")
 # A clock about to lock: the driver waits for it (at most CLOCK_WAIT_SECONDS), since once it runs the clock only slews.
 CLOCK_SETTLING = (None, "slewing", "unreachable", "no_hardware_clock")
 CLOCK_WAIT_SECONDS = 30.0
@@ -385,6 +388,7 @@ class Power:
         self.pose = None  # its home movement (Pose), stopped before the robot is lowered or brought up for a Run
         # The repair pipeline (repair.py; None: none) and the step of it under way, while which nothing else acts.
         self.repair, self.repairing = None, ""
+        self.past_limit = None  # (part, joint, position) the driver ended on: repair.py moves it back
         # The Node as last watched: {"labels", "annotations"}, empty until it was read (watch).
         self.node = {}
         self.tried, self.pause, self.retry_at, self.converged = None, 0.0, 0.0, False
@@ -457,8 +461,11 @@ class Power:
                 self.changed.set()
 
     def ended(self):
-        """The driver's process ended."""
+        """The driver's process ended: on a joint past its limit, when its start's error log says so."""
         self.process, self.driver_at, self.gone_at = None, time.monotonic(), time.monotonic()
+        logs = sorted((DRIVER_LOG / "error").glob("log_error_*.log"), key=lambda path: path.stat().st_mtime)
+        found = PAST_LIMIT.findall(logs[-1].read_text(errors="replace")) if logs else []
+        self.past_limit = (found[-1][0], int(found[-1][1]), float(found[-1][2])) if found else None
         self.codes = [code for code in self.codes if not code.startswith("13")]
         self.changed.set()
 
@@ -719,7 +726,7 @@ class Power:
                 self.converged, self.clock_wait_at = True, None
                 self.steady_at = now if self.steady_at is None else self.steady_at
                 if now - self.steady_at >= STEADY_SECONDS:
-                    self.tried = None
+                    self.tried, self.past_limit = None, None
                 return
             self.steady_at = None
             if lease is None:
@@ -897,7 +904,7 @@ class Pose:
             return "teleoperation"
         if self.power.restarting():
             return "restarting"
-        if self.power.repairing:
+        if self.power.repairing not in ("", "limit"):  # the limit step moves the robot home itself
             return "repairing"
         if not take and CLAIM_FILE.exists():
             return "claimed"

@@ -178,6 +178,10 @@ spec:
             # The node tuner's maintenance lease (/run/rlark/s1u/maintenance), and the Run that holds the robot, which
             # this container writes (/run/rlark/s1u/claim).
             - {name: host, mountPath: /host}
+            # The driver's error log says which joint a start ended on, and the vendor's controller config is where the
+            # repair's limit step widens that joint's limit while it moves the robot home (repair.py).
+            - {name: driver-log, mountPath: /driver-log, readOnly: true}
+            - {name: vendor-config, mountPath: /vendor-config}
             - {name: state, mountPath: /state}
             # The lock the video container holds while it stops or starts the camera driver, which a repair step's
             # restart of that driver holds too.
@@ -377,6 +381,10 @@ spec:
           emptyDir: {sizeLimit: 1Mi}
         - name: host
           hostPath: {path: /run/rlark/s1u, type: DirectoryOrCreate}
+        - name: driver-log
+          hostPath: {path: /opt/astribot_ros/log/astribot_driver, type: DirectoryOrCreate}
+        - name: vendor-config
+          hostPath: {path: /etc/astribot_config/controller_config_s1, type: DirectoryOrCreate}
         - name: hosts
           hostPath: {path: /etc/hosts, type: File}
         # What must outlast a boot and is root's (the Orin's record).

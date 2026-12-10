@@ -97,6 +97,76 @@ def test_a_session_that_is_not_released_does_not_hold_up_the_step(tmp_path, monk
     assert pipeline.now["steps"][0]["result"] == "done" and calls[:2] == [("driver_command", False), ("driver_command", True)]
 
 
+ARM = """joint_upper_position:
+- 3.087
+- 0.55
+- 3.08
+- 2.55
+- 2.37
+- 0.78
+- 1.55
+joint_lower_position:
+- -1.517
+- -1.517
+- -1.517
+- -0.0
+- -2.37
+- -0.78
+- -1.55
+"""
+
+
+def test_a_joint_past_its_limit_is_widened_for_moved_home_and_put_back(tmp_path, monkeypatch):
+    """s1u-313 12-10: its right wrist 0.86, past its 0.78: the driver ends at every start, a restart, a power cycle and a
+    reboot leave it there. Its limit widened for the start, the robot moved home, the limit put back."""
+    monkeypatch.setattr(repair, "VENDOR_CONFIG", tmp_path)
+    monkeypatch.setattr(repair, "LIMIT_KEPT", tmp_path / "limit-kept.json")
+    (tmp_path / "astribot_arm_right.yaml").write_text("arm_name: astribot_arm_right\n" + ARM)
+    errors = tmp_path / "driver-log" / "error"
+    errors.mkdir(parents=True)
+    monkeypatch.setattr(power, "DRIVER_LOG", tmp_path / "driver-log")
+    (errors / "log_error_2026_12_10_14_35.log").write_text(
+        "[2026-12-10 14:35:01.075584][error][1747021][astribot_controller.cpp:2236] astribot_arm_right joint 5 "
+        "0.8601082286987305 0.858668180480957 joint encoder position out of limit\n")
+    ended = power.Power(None)
+    ended.ended()  # what the driver ended on, from its start's error log
+    assert ended.past_limit == ("astribot_arm_right", 5, 0.8601082286987305)
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.past_limit = ended.past_limit
+    seen = []
+
+    class Pose:
+        moving, report, waiting = False, None, ""
+
+        def check(self, take):
+            seen.append((tmp_path / "astribot_arm_right.yaml").read_text())
+            return 200, dict(before=time.monotonic() + 3)
+
+        def start(self, before, take):
+            assert take
+            self.report = dict(phase="arrived", reason="")
+            return 202, dict(moving=True)
+
+        def halt(self, why):
+            pass
+
+    service.pose = Pose()
+    pipeline.tick(GOOD, {})
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(GOOD, {})
+    finish(pipeline)
+    step = pipeline.now["steps"][0]
+    assert (step["step"], step["result"]) == ("limit", "done") and "joint 5 at 0.860" in pipeline.now["cause"]
+    assert "- 2.37\n- 0.960\n- 1.55\njoint_lower_position" in seen[0]  # widened while it moved home
+    assert (tmp_path / "astribot_arm_right.yaml").read_text() == "arm_name: astribot_arm_right\n" + ARM
+    assert not (tmp_path / "limit-kept.json").exists() and calls[-1] == ("driver_command", True)
+    # Stopped under the step: the next start of the service puts the vendor's file back.
+    (tmp_path / "astribot_arm_right.yaml").write_text("widened")
+    (tmp_path / "limit-kept.json").write_text(json.dumps(dict(path=str(tmp_path / "astribot_arm_right.yaml"), text=ARM)))
+    robot(tmp_path)
+    assert (tmp_path / "astribot_arm_right.yaml").read_text() == ARM and not (tmp_path / "limit-kept.json").exists()
+
+
 def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     pipeline.tick(STUCK, CAMERAS)

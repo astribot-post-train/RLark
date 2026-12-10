@@ -9,11 +9,16 @@ A fault is, from the Node as watched (power.watch: a change is seen within a mom
     hardware   the vendor's codes of level 2 other than power.WARNINGS (power.Power.summary() fault)
     control    the vendor's control process does not answer while the robot is wanted home (CONTROL_GONE): the reboot
                is its first step
+    limit      the driver ended on a joint past its limit (Power.past_limit, read from the driver's error log): no
+               restart or power cycle moves it back, the limit step is its first
     driver     the power convergence started the driver DRIVER_ATTEMPTS times and it never stayed up (DRIVER_DOWN, an
                EtherCAT timeout that only a power cycle clears): the power step is its first, starting it again being
                what did not help
-The steps, each tried once, in order, from the first (or from the one after the step that last repaired the robot,
+The steps, each tried once, in order, from the driver step (or from the one after the step that last repaired the robot,
 when the fault comes back within REPEAT_SECONDS):
+    limit      (only for a joint past its limit, user 12-10) that joint's limit widened LIMIT_SLACK past where it
+               stands in the vendor's controller config, the driver started, the robot moved home, the config put back
+               (also when this service restarts under it) and the driver started anew under it
     driver     the robot's driver stopped (the arms sink for S1U_DRIVER_STOP_SECONDS), started, the camera driver
                restarted
     power      the driver stopped, the motors off for POWER_OFF_SECONDS, on, the driver started, the camera driver
@@ -42,12 +47,18 @@ repaired | called | acknowledged), an Event for each step, and every pipeline th
 too), in full, a line of S1U_REPAIR_LOG on the host (the last HISTORY_LINES), kept through reboots.
 """
 import json
+import math
 import os
+import re
 import threading
 import time
 from pathlib import Path
 
-STEPS = ("driver", "power", "reboot", "call")
+STEPS = ("limit", "driver", "power", "reboot", "call")
+VENDOR_CONFIG = Path("/vendor-config")  # the host's /etc/astribot_config/controller_config_s1
+LIMIT_KEPT = Path("/state/limit-kept.json")  # the vendor's file as it was while the limit step has it widened
+LIMIT_SLACK = 0.1  # rad past where the joint stands: the driver's own check lets it be some 0.03 past its limit
+HOME_SECONDS = 60.0
 FAULT_PERSIST_SECONDS = 15.0  # hardware and self-check faults must stay this long: a blip is none
 MIN_VERIFY_SECONDS = 45.0  # a camera driver restart blanks the cameras for about 25 s
 VERIFY_SECONDS = 150.0  # covers the self-check's minute after the cameras are back
@@ -103,6 +114,61 @@ def self_checked_at(annotations):
         return 0.0
 
 
+def lower(power, power_off, sleep):
+    failed = power.lower(power_off, sleep)
+    if failed:
+        raise RuntimeError(failed)
+
+
+def bring_up(power, sleep):
+    status, answer = power.bring_up(sleep)
+    if status != 200:
+        raise RuntimeError(answer.get("reason") or answer["detail"])
+
+
+def put_back():
+    """The vendor's controller config as it was before the limit step widened it, also after this service restarted
+    under the step."""
+    if LIMIT_KEPT.exists():
+        kept = json.loads(LIMIT_KEPT.read_text())
+        Path(kept["path"]).write_text(kept["text"])
+        LIMIT_KEPT.unlink()
+
+
+def bring_back(power, sleep):
+    """The joint past its limit moved back (the limit step): the driver refuses to start with it there, and no restart
+    or power cycle moves it (s1u-313 12-10: a wrist 0.08 past its 0.78)."""
+    part, joint, position = power.past_limit
+    path = VENDOR_CONFIG / ("%s.yaml" % part)
+    text = path.read_text()
+    key = "joint_upper_position:\n" if position > 0 else "joint_lower_position:\n"
+    head, rest = text.split(key, 1)
+    lines = rest.split("\n")
+    lines[joint] = re.sub(r"-?[\d.]+$", "%.3f" % (position + math.copysign(LIMIT_SLACK, position)), lines[joint])
+    LIMIT_KEPT.write_text(json.dumps(dict(path=str(path), text=text)))
+    try:
+        path.write_text(head + key + "\n".join(lines))
+        lower(power, False, sleep)
+        bring_up(power, sleep)
+        until = time.monotonic() + HOME_SECONDS
+        status, answer = power.pose.check(take=True)
+        while status != 200 and time.monotonic() < until:  # the vendor's control builds its robot after a start
+            sleep(1.0)
+            status, answer = power.pose.check(take=True)
+        if status != 200:
+            raise RuntimeError("home: %s" % answer["reason"])
+        power.pose.start(answer["before"], take=True)
+        while power.pose.moving and time.monotonic() < until:
+            sleep(0.1)
+        report = power.pose.report or {}
+        if report.get("phase") != "arrived":
+            raise RuntimeError("home: %s %s" % (report.get("phase"), report.get("reason")))
+    finally:
+        put_back()
+    lower(power, False, sleep)  # started anew under the limit put back
+    bring_up(power, sleep)
+
+
 class Repair:
     """``power``: power.Power; ``restart_cameras()`` restarts the vendor's camera driver; ``event(reason, message,
     kind)`` tells the Node; ``record``: the host's file of the pipeline under way (None: in memory); ``log``: the
@@ -123,6 +189,7 @@ class Repair:
                 self.now["steps"][-1].update(ended_at=self.wall(), result="the power service restarted during it")
                 self.now["phase"] = "verifying"
         self.saving = threading.Lock()  # the step's thread writes too
+        put_back()  # a limit step this service was stopped under
 
     def save(self):
         if self.record is None:
@@ -145,6 +212,8 @@ class Repair:
             causes.append(CONTROL_GONE)
         if self.power.tried == "driver_on" and self.power.attempts >= DRIVER_ATTEMPTS:
             causes.append(DRIVER_DOWN)
+        if self.power.past_limit:
+            causes.append("%s joint %d at %.3f is past its limit" % self.power.past_limit)
         return "; ".join(causes)
 
     def settled(self, labels, annotations, step):
@@ -176,13 +245,15 @@ class Repair:
             cause = raw_cause if now - self.fault_since >= FAULT_PERSIST_SECONDS else ""
         phase = self.now["phase"]
         if phase in ("idle", "repaired") and cause:
-            first = self.last[0] + 1 if self.last and self.wall() - self.last[1] < REPEAT_SECONDS else 0
+            first = self.last[0] + 1 if self.last and self.wall() - self.last[1] < REPEAT_SECONDS else STEPS.index("driver")
             # Stopping the driver and the motors takes the cameras that work away and brings no such camera back
             # (12-03: ten robots, the working cameras of some reset and called faulty for it): the reboot at once.
             if "hardware errors" not in cause and (beyond_driver(annotations) or cause == CONTROL_GONE):
                 first = max(first, STEPS.index("reboot"))
             if cause == DRIVER_DOWN:
                 first = max(first, STEPS.index("power"))
+            if self.power.past_limit:
+                first = STEPS.index("limit")
             self.begin(cause, min(first, len(STEPS) - 1), labels, annotations)
         elif phase == "waiting":
             self.next(labels, annotations) if cause else self.end("repaired", labels, annotations)
@@ -248,17 +319,16 @@ class Repair:
         result = "done"
         try:
             power.release(self.sleep)
-            failed = power.lower(step["step"] in ("power", "reboot"), self.sleep)
-            if failed:
-                raise RuntimeError(failed)
-            if step["step"] == "reboot":
+            if step["step"] == "limit":
+                bring_back(power, self.sleep)
+            elif step["step"] == "reboot":
                 # The x86 goes down with this service; the next one verifies, and the convergence brings it up.
+                lower(power, True, self.sleep)
                 power.send("restart")
                 result = "reboot asked"
             else:
-                status, answer = power.bring_up(self.sleep)
-                if status != 200:
-                    raise RuntimeError(answer.get("reason") or answer["detail"])
+                lower(power, step["step"] == "power", self.sleep)
+                bring_up(power, self.sleep)
                 self.restart_cameras()
         except Exception as error:  # the vendor's service, or a step that did not take: recorded, and judged as any
             result = "failed: %s" % error
