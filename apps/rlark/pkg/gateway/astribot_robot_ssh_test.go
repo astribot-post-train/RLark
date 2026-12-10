@@ -32,7 +32,8 @@ func TestPeoplesKeysGoToTheRobotsAndTheRobotsKeysComeBackAsSSHConfigAndKnownHost
 		kubeClient: clientset.NewSimpleClientset(
 			node("s1u-083", robot, map[string]string{
 				x86SSHKeysAnnotation:  `{"account": "astribot", "host": ["ssh-ed25519 X86HOST"], "clients": ["ssh-ed25519 X86CLIENT"]}`,
-				orinSSHKeysAnnotation: `{"account": "astribot", "address": "192.168.0.11", "host": ["ssh-ed25519 ORINHOST"], "clients": []}`}),
+				orinSSHKeysAnnotation: `{"account": "astribot", "address": "192.168.0.11", "host": ["ssh-ed25519 ORINHOST"], "clients": []}`,
+				vrAnnotation:          `{"state": "unauthorized", "headsets": [{"serial": "3487C10J6Q08WG", "name": "Quest 3S", "usb": "unauthorized"}], "keys": []}`}),
 			node("s1u-340", robot, nil), // has published nothing yet
 			node("gpu-01", nil, nil))}
 	get := func(format string) string {
@@ -47,7 +48,8 @@ func TestPeoplesKeysGoToTheRobotsAndTheRobotsKeysComeBackAsSSHConfigAndKnownHost
 	}
 
 	var listed struct{ Items []robotSSH }
-	if err := json.Unmarshal([]byte(get("json")), &listed); err != nil || len(listed.Items) != 2 || listed.Items[0].Orin.Host[0] != "ssh-ed25519 ORINHOST" || listed.Items[1].X86 != nil {
+	if err := json.Unmarshal([]byte(get("json")), &listed); err != nil || len(listed.Items) != 2 || listed.Items[0].Orin.Host[0] != "ssh-ed25519 ORINHOST" || listed.Items[1].X86 != nil ||
+		!strings.Contains(string(listed.Items[0].VR), `"Quest 3S"`) || string(listed.Items[1].VR) != "null" {
 		t.Fatalf("robots: %+v %v", listed, err)
 	}
 	if config := get("ssh_config"); config != "Host s1u-083\n  HostName 10.254.240.31\n  User astribot\n  HostKeyAlias s1u-083\n\n"+

@@ -1,5 +1,6 @@
 """The S1U robot x86's model configuration (astribot/s1u): the node tuner, the node profile, the Orin and the
 clock. Run with pytest from any directory: python3 -m pytest astribot/s1u/tests."""
+import base64
 import contextlib
 import hashlib
 import importlib.util
@@ -1880,3 +1881,26 @@ cut() {{ if [[ $* == *ssh_host_* ]]; then command cut -d' ' -f1,2 {tmp_path}/hos
     assert json.loads(run("ssh_keys").stdout) == dict(account=me, host=["ssh-ed25519 X86HOST"], clients=["ssh-ed25519 X86CLIENT"])
     assert run("operator_keys remove").returncode == 0
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 MINE mine\n"
+
+
+def test_the_vr_headsets_are_a_state_on_the_node_with_the_adb_keys_a_headset_is_asked_to_trust(tmp_path, monkeypatch):
+    """12-10: a headset plugged into the Orin is shown, named, with what keeps it from use; nothing else waits on it."""
+    key = tmp_path / "adb_key"
+    subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "", "-f", str(key)], check=True)
+    public, fingerprint = orin.adb_public_key(str(key))
+    encoded = base64.b64decode(public)
+    words = int.from_bytes(encoded[:4], "little")
+    modulus = int.from_bytes(encoded[8:8 + 4 * words], "little")
+    assert words == 64 and (int.from_bytes(encoded[4:8], "little") * modulus) % (1 << 32) == (1 << 32) - 1
+    assert int.from_bytes(encoded[8 + 4 * words:8 + 8 * words], "little") == pow(2, 4096, modulus)
+    assert fingerprint == orin.adb_fingerprint(public) and len(fingerprint.split(":")) == 16
+    probe = dict(adb=True, primary=public + " astribot@orin", extra=["/home/astribot/.android/adbkey_rlark"], headsets=[])
+    site = ("c2l0ZQ==", "AA:BB")
+    assert orin.vr_view(probe, site) == dict(state="none", headsets=[], keys=[
+        dict(role="prompt", public=public, fingerprint=fingerprint), dict(role="site", public="c2l0ZQ==", fingerprint="AA:BB")])
+    headset = lambda usb, browser=None: dict(serial="3487C10J6Q08WG", name="Quest 3S", usb=usb, browser=browser, devtools=browser)
+    assert orin.vr_view(dict(probe, headsets=[headset("unauthorized")]), site)["state"] == "unauthorized"
+    assert orin.vr_view(dict(probe, headsets=[headset("device", False)]), site)["state"] == "no_browser"
+    assert orin.vr_view(dict(probe, headsets=[headset("device", True), headset("unauthorized")]), site)["state"] == "ready"
+    assert orin.vr_view(dict(probe, adb=False, headsets=[headset("no_adb")]), None)["state"] == "no_adb"
+    assert orin.vr_view(dict(probe, headsets=[headset("offline")]), None)["state"] == "offline"

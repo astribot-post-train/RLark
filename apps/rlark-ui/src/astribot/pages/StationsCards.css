@@ -967,6 +967,12 @@
 .stations-page .station-tile-pill strong { color: var(--ink); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stations-page .station-tile-pill strong.is-muted { color: var(--muted); font-weight: 600; }
 
+.stations-page .station-tile-pill.is-vr span { font-size: 11px; font-weight: 600; }
+.stations-page .station-tile-pill.is-vr.is-ready { border-color: color-mix(in srgb, var(--green) 34%, var(--line)); }
+.stations-page .station-tile-pill.is-vr.is-ready span { color: var(--green-ink); }
+.stations-page .station-tile-pill.is-vr.is-warn { border-color: color-mix(in srgb, var(--orange) 40%, var(--line)); }
+.stations-page .station-tile-pill.is-vr.is-warn span { color: color-mix(in srgb, var(--orange) 80%, var(--ink)); }
+
 .stations-page .station-tile-pill.is-desired strong { color: color-mix(in srgb, var(--ink) 78%, var(--muted)); font-weight: 600; }
 
 .stations-page .station-tile-pill.is-actual::before {

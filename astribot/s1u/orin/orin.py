@@ -22,6 +22,15 @@ declares:
 - a vendor process that must not run there (the profile's S1U_ORIN_STOPPED) ended at every pass, and the line that
   starts it in the vendor's start script (S1U_ORIN_STOPPED_LAUNCHER) commented out;
 - the site's adb key the headsets trust (the secret's adb_key, if it holds one) as ~/.android/adbkey_rlark;
+- every VR_SECONDS, the VR headsets on the Orin's USB (Meta's vendor id, read from sysfs: a headset not yet allowed
+  USB debugging is seen too) and what the adb server already running there says of each, asked over its socket
+  (VR_PROBE: never starting a server, whose keys would then be only the account's own): its name, serial, USB state
+  (device | unauthorized | offline | no_adb, no server answering), whether the Oculus browser is installed and its
+  debugging socket open; and the adb keys the server holds, by the fingerprint the headset's prompt shows (MD5 of the
+  key in adb's own format): the one it asks a headset to trust (its HOME's ~/.android/adbkey) and the extra ones
+  (ADB_VENDOR_KEYS: the site's adb key). Published only as it changes: label rlark.io/vr-state, one word, none (no
+  headset) | ready (a headset authorized with its browser installed) | unauthorized | no_browser | offline |
+  no_adb, and annotation rlark.io/vr, the whole as JSON. A state only: no Run, power or self-check depends on it;
 - the payloads the Addon declares (orinPayloads, "NAME=IMAGE,..."): each image's /payload directory, copied into
   this Pod by an init container, as ~/rl/NAME.<hash of its files> on the Orin with ~/rl/NAME a link to it (the hash
   is the version). A payload's own script ``install`` places what only root can (its units, its USB rules) and
@@ -59,6 +68,7 @@ whole state as JSON (reachable, identity, trust, fingerprints, serial, payloads,
 failures). The camera service tells the Node of each reset and diagnosis (Events CameraUsbReset, CameraStuck).
 
 Standard library and the image's ssh only."""
+import base64
 import hashlib
 import io
 import json
@@ -189,6 +199,49 @@ STATE, STATE_ALL, SERIAL = "s1u.rlark.io/orin-state", "s1u.rlark.io/orin", "s1u.
 # known by, its host keys and its account's own keys, goes on the Node as SSH_KEYS_ANNOTATION.
 SSH_KEYS, OPERATOR, SSH_KEYS_ANNOTATION = "/ssh-keys/authorized_keys", " rlark-operator:", "rlark.io/orin-ssh-keys"
 PERIOD_SECONDS, LONGEST_SECONDS = 60, 900
+# The VR headsets (Meta's USB vendor id) and the adb server's view of them, every VR_SECONDS, on the Node as VR_STATE
+# (label) and VR (annotation).
+VR_SECONDS, META_VENDOR, VR_STATE, VR = 10, "2833", "rlark.io/vr-state", "rlark.io/vr"
+# Run on the Orin as its account (Python 3.8): JSON {adb: whether a server answered, primary: the public key it asks
+# headsets to trust, extra: its ADB_VENDOR_KEYS paths, headsets: [{serial, name, usb, browser, devtools}]}. Only the
+# running server's socket is asked (adb's own client would start a server without the site's key).
+VR_PROBE = r"""import glob, json, os, socket
+def ask(*requests):
+    connection = socket.create_connection(("127.0.0.1", 5037), 3)
+    for request in requests:
+        connection.sendall(b"%04x" % len(request) + request.encode())
+        if connection.recv(4) != b"OKAY":
+            return None
+    answer = b""
+    while True:
+        chunk = connection.recv(65536)
+        if not chunk:
+            return answer.decode(errors="replace")
+        answer += chunk
+read = lambda path: open(path).read().strip() if os.path.exists(path) else ""
+usb = {read(d + "/serial"): read(d + "/product") for d in glob.glob("/sys/bus/usb/devices/*")
+       if read(d + "/idVendor") == "2833" and read(d + "/bDeviceClass") != "09" and read(d + "/serial")}
+try:
+    listed = ask("host:devices")
+except OSError:
+    listed = None
+states = dict(line.split()[:2] for line in (listed or "")[4:].splitlines() if line.strip())
+headsets = []
+for serial in sorted(set(usb) | set(states)):
+    state = states.get(serial, "no_adb" if listed is None else "absent")
+    headset = dict(serial=serial, name=usb.get(serial, ""), usb=state, browser=None, devtools=None)
+    if state == "device":
+        shell = (ask("host:transport:" + serial, "shell:pm path com.oculus.browser >/dev/null && echo browser; "
+                     "grep -q chrome_devtools_remote /proc/net/unix && echo devtools; getprop ro.product.model") or "").split()
+        headset.update(browser="browser" in shell, devtools="devtools" in shell,
+                       name=headset["name"] or " ".join(word for word in shell if word not in ("browser", "devtools")))
+    headsets.append(headset)
+server = next((pid for pid in os.listdir("/proc") if pid.isdigit() and "fork-server" in read("/proc/%s/cmdline" % pid)), None)
+environment = dict(item.split("=", 1) for item in open("/proc/%s/environ" % server).read().split("\0") if "=" in item) if server else {}
+home = environment.get("HOME", os.path.expanduser("~"))
+print(json.dumps(dict(adb=listed is not None, primary=read(home + "/.android/adbkey.pub"),
+                      extra=[path for path in environment.get("ADB_VENDOR_KEYS", "").split(":") if path], headsets=headsets)))
+"""
 # A payload's service that restarted itself this recently is down; of its journal, this many characters a line.
 RESTARTED_SECONDS, LOG_CHARACTERS = 300, 200
 UPLINK = "s1u-orin-uplink.service"
@@ -266,6 +319,47 @@ def in_use():
     session attached to the device layer), or ""."""
     marks = sorted(IN_USE.glob("*")) if IN_USE.is_dir() else []
     return "; ".join("%s: %s" % (path.name, path.read_text().strip()[:200]) for path in marks)
+
+
+def adb_public_key(private_key):
+    """The adb public key (its own format, android_pubkey_encode: words of n and R^2 mod n with -1/n mod 2^32, base64)
+    of the RSA private key file ``private_key``, read through ssh-keygen; and its fingerprint as a headset's prompt
+    shows it (MD5 of that key, colon-separated)."""
+    blob = base64.b64decode(subprocess.run(["ssh-keygen", "-y", "-f", private_key], capture_output=True, text=True,
+                                           check=True).stdout.split()[1])
+    fields, at = [], 0
+    while at < len(blob):
+        size = int.from_bytes(blob[at:at + 4], "big")
+        fields.append(blob[at + 4:at + 4 + size])
+        at += 4 + size
+    exponent, modulus = int.from_bytes(fields[1], "big"), int.from_bytes(fields[2], "big")
+    words = (modulus.bit_length() + 31) // 32
+    encoded = (words.to_bytes(4, "little") + ((-pow(modulus, -1, 1 << 32)) % (1 << 32)).to_bytes(4, "little")
+               + modulus.to_bytes(words * 4, "little") + pow(2, words * 64, modulus).to_bytes(words * 4, "little")
+               + exponent.to_bytes(4, "little"))
+    return base64.b64encode(encoded).decode(), adb_fingerprint(base64.b64encode(encoded).decode())
+
+
+def adb_fingerprint(public_key):
+    """The fingerprint a headset's USB debugging prompt shows for the adb public key ``public_key`` (its first field)."""
+    digest = hashlib.md5(base64.b64decode(public_key.split()[0])).hexdigest().upper()
+    return ":".join(digest[at:at + 2] for at in range(0, len(digest), 2))
+
+
+def vr_view(probe, site_key):
+    """What the Node shows of the probe's answer: {state, headsets, keys}. keys: the adb server's, the one it asks a
+    headset to trust (prompt) first; the site's key (``site_key``, (public, fingerprint) or None) stands for its path."""
+    keys = [dict(role="prompt", public=probe["primary"].split()[0], fingerprint=adb_fingerprint(probe["primary"]))] if probe["primary"] else []
+    for path in probe["extra"]:
+        if path.endswith("adbkey_rlark") and site_key:
+            keys.append(dict(role="site", public=site_key[0], fingerprint=site_key[1]))
+    headsets = probe["headsets"]
+    state = ("none" if not headsets else "ready" if any(item["usb"] == "device" and item["browser"] for item in headsets)
+             else next(word for word, found in (
+                 ("unauthorized", any(item["usb"] == "unauthorized" for item in headsets)),
+                 ("no_browser", any(item["usb"] == "device" for item in headsets)),
+                 ("no_adb", not probe["adb"]), ("offline", True)) if found))
+    return dict(state=state, headsets=headsets, keys=keys)
 
 
 class Orin:
@@ -687,6 +781,27 @@ class Orin:
             self.wake.wait(delay(self.state["failures"]))
             self.wake.clear()
 
+    def watch_vr(self):
+        """Every VR_SECONDS, the VR headsets on the Orin (VR_PROBE) on the Node as they change."""
+        site_key = adb_public_key(ACCESS + "/adb_key") if os.path.exists(ACCESS + "/adb_key") else None
+        shown = None
+        while True:
+            try:
+                known, _ = self.known()
+                answer = known and self.ssh(known, "python3 -c '%s'" % VR_PROBE)
+                if answer and not answer.returncode:
+                    view = vr_view(json.loads(answer.stdout), site_key)
+                    if view != shown:
+                        self.api("PATCH", "/api/v1/nodes/" + self.node, {"metadata": {
+                            "labels": {VR_STATE: view["state"]}, "annotations": {VR: json.dumps(view)}}})
+                        if (shown or {}).get("state") != view["state"]:
+                            print("VR: %s %s" % (view["state"], ", ".join("%s %s %s" % (item["name"], item["serial"], item["usb"])
+                                                                         for item in view["headsets"])), flush=True)
+                        shown = view
+            except Exception as error:  # the Orin or the cluster away: looked at again
+                print("VR on the Orin: %s: %s" % (type(error).__name__, error), flush=True)
+            time.sleep(VR_SECONDS)
+
     def watch_cameras(self):
         """The camera service's requests, and every minute where the cameras are on the USB."""
         located = -PERIOD_SECONDS
@@ -816,6 +931,7 @@ def main():
     print("Orin of %s at %s: payloads %s" % (orin.node, orin.address, ", ".join(
         "%s %s" % (name, version) for name, (version, _) in orin.payloads.items()) or "none"), flush=True)
     threading.Thread(target=orin.watch_cameras, daemon=True).start()
+    threading.Thread(target=orin.watch_vr, daemon=True).start()
     orin.follow()
 
 

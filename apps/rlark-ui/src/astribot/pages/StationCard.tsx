@@ -47,6 +47,7 @@ import {
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import { vendorPageURL } from "../lib/nodeNetwork";
 import { vendorCodesLabel } from "../lib/vendorCodes";
+import { headsetState, parseRobotVR } from "../lib/robotVR";
 import { NetworkBadge } from "./StationFields";
 
 // A robot's cameras as the tile's media surface: the main view streams at the page's preview rate, and the strip
@@ -667,6 +668,9 @@ export const StationCard = memo(function StationCard({
   const repair = robotRepair(nodeAnnotations?.["rlark.io/repair"]);
   const selfCheckFailures = selfCheck === "failed" ? robotSelfCheckFailures(nodeAnnotations?.["rlark.io/self-check"]).join("、") : "";
   const repairTag = robotRepairTag(repair, zh);
+  // The VR headset on the robot's Orin, if one is plugged in: a state to show, nothing waits on it.
+  const headset = parseRobotVR(nodeAnnotations?.["rlark.io/vr"])?.headsets[0];
+  const headsetView = headset && headsetState(headset, zh);
   const vendorPage = vendorPageURL({ ...node, metadata: { ...node.metadata, labels } } as CRDNode);
   // The tile always carries both power actions, both driver actions, home and its stop, grouped by function. What the
   // current state cannot act on stays visible but disabled, with the reason in its tooltip and on the note line; the
@@ -873,6 +877,9 @@ export const StationCard = memo(function StationCard({
           ? <strong className={powerNow === "off" || powerNow === "unknown" ? "is-muted" : ""}>{cardPowerActual(powerNow, zh)}</strong>
           : <strong className="is-muted">{zh ? "未上报" : "No report"}</strong>}
       </span>
+      {headset && headsetView && <span className={`station-tile-pill is-vr is-${headsetView.tone}`} title={`${headset.name} ${headset.serial}`}>
+        <small>VR</small><strong>{headset.name || headset.serial}</strong><span>{headsetView.text}</span>
+      </span>}
       {admin && !held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
       {desiredPose && !desiredPose.home && <small className="station-tile-desired-pose" role="status" title={desiredPose.text}>{desiredPose.text}</small>}
       {admin && <button type="button" className={`station-tile-action is-call${calling ? " is-active" : ""}`} aria-pressed={calling} disabled={callPending || !online}

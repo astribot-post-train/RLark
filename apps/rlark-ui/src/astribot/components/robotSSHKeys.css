@@ -21,3 +21,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.robot-ssh-keys .robot-vr-keys { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0 16px 12px; }
+.robot-ssh-keys .robot-vr-keys .robot-ssh-key { gap: 8px; }
+.robot-ssh-keys .robot-vr-warn { color: var(--orange); font-weight: 600; }

@@ -922,10 +922,12 @@ paths:
         each x86 Host <node> at its tunnel address and its Orin Host <node>-orin through it; known_hosts trusts both by
         those names. Every key of the SSH key page (/api/v1/ssh-user-keys) logs in to them: the Gateway keeps those keys
         as the job secret robot-ssh-keys of every cluster with robots, after each change of the keys and on this read.
+        vr is what the Orin publishes of its VR headsets (annotation rlark.io/vr): state, headsets {serial, name, usb,
+        browser, devtools} and the adb keys {role prompt|site, public, fingerprint} they are asked to trust; null before.
       parameters:
         - {name: format, in: query, required: false, schema: {type: string, enum: [json, ssh_config, known_hosts], default: json}}
       responses:
-        '200': {description: '{items: [{name, namespace, displayName, address, x86, orin}]}, or the text asked for'}
+        '200': {description: '{items: [{name, namespace, displayName, address, x86, orin, vr}]}, or the text asked for'}
         '400': {description: Unknown format}
         '403': {description: Operator or administrator role required}
   /api/v1/station/node-classes/{name}/naming:

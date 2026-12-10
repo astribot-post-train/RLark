@@ -26,6 +26,7 @@ const (
 	robotSSHKeyComment    = "rlark-operator:" // the robots know the lines they placed by it
 	x86SSHKeysAnnotation  = "rlark.io/ssh-keys"
 	orinSSHKeysAnnotation = "rlark.io/orin-ssh-keys"
+	vrAnnotation          = "rlark.io/vr" // the VR headsets on the robot's Orin and the adb keys they are asked to trust
 )
 
 // robotSSHKeys is what one computer of a robot publishes: the account to log in as, its address on the way there,
@@ -44,6 +45,9 @@ type robotSSH struct {
 	Address     string        `json:"address"`
 	X86         *robotSSHKeys `json:"x86"`
 	Orin        *robotSSHKeys `json:"orin"`
+	// VR is what the robot's Orin publishes of its VR headsets (s1u-robot's orin container): state, headsets
+	// (serial, name, usb, browser, devtools) and keys (role, public, fingerprint); null before it has.
+	VR json.RawMessage `json:"vr"`
 }
 
 // robotSSHNodes are the robots' Nodes in every cluster, by name.
@@ -61,6 +65,9 @@ func (g *Gateway) robotSSHNodes(ctx context.Context) ([]robotSSH, error) {
 			}
 		}
 		robot.X86, robot.Orin = publishedSSHKeys(node.Annotations[x86SSHKeysAnnotation]), publishedSSHKeys(node.Annotations[orinSSHKeysAnnotation])
+		if vr := node.Annotations[vrAnnotation]; json.Valid([]byte(vr)) {
+			robot.VR = json.RawMessage(vr)
+		}
 		robots = append(robots, robot)
 	}
 	sort.Slice(robots, func(i, j int) bool { return robots[i].Name < robots[j].Name })
