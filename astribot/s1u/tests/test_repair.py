@@ -120,6 +120,26 @@ def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):
     assert [brief["phase"] for brief in pipeline.now["history"]] == ["repaired"]
 
 
+def test_a_driver_that_never_stays_up_is_power_cycled_by_the_pipeline(tmp_path):
+    """An EtherCAT timeout (vendor code 12280000) ends the driver within a second of every start: the convergence's
+    restarts never help, a power cycle does. After DRIVER_ATTEMPTS starts the pipeline begins at the power step."""
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.tried, service.attempts = "driver_on", repair.DRIVER_ATTEMPTS - 1
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "idle"  # still the convergence's to retry
+    service.attempts += 1
+    pipeline.tick(GOOD, {})
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    pipeline.tick(GOOD, {})
+    finish(pipeline)
+    assert pipeline.now["cause"] == repair.DRIVER_DOWN and [step["step"] for step in pipeline.now["steps"]] == ["power"]
+    assert calls[:3] == [("driver_command", False), ("power_command", False), ("power_command", True)]
+    service.tried = None  # the driver stayed up for STEADY_SECONDS
+    clock.now += repair.MIN_VERIFY_SECONDS
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "repaired"
+
+
 def test_repaired_by_a_step_and_a_fault_soon_after_goes_on_from_the_next(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     pipeline.tick(STUCK, CAMERAS)

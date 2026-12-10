@@ -388,6 +388,7 @@ class Power:
         # The Node as last watched: {"labels", "annotations"}, empty until it was read (watch).
         self.node = {}
         self.tried, self.pause, self.retry_at, self.converged = None, 0.0, 0.0, False
+        self.attempts = 0  # sends of self.tried that did not take: the repair pipeline takes over a driver that falls
         self.clock_wait_at = None  # since when driver_on waits for the clock
         self.steady_at, self.down = None, (None, 0.0)  # up since; the last step down, and when it may be sent again
 
@@ -750,7 +751,7 @@ class Power:
                     self.waiting = "driver_on waits for the clock to lock to the site's (%s)" % (clocked or "not measured")
                     return
             if up != self.tried:  # the step before took: this one is a first attempt
-                self.tried, self.pause, self.retry_at = up, RETRY_SECONDS[up], 0.0
+                self.tried, self.pause, self.retry_at, self.attempts = up, RETRY_SECONDS[up], 0.0, 0
             if now < self.retry_at:
                 # A driver that falls at once falls on the hardware's codes (12-03: motor undervoltage), only for a moment.
                 self.waiting = "%s asked for; again %d s after it if it does not take%s" % (
@@ -761,7 +762,7 @@ class Power:
             if self.converged:  # it was as desired and fell from it: a recovery, for people to read
                 self.recovered = (self.recovered + [dict(at=time.time(), action=up, was=self.summary())])[-5:]
             self.send(up)
-            self.retry_at, self.pause = now + self.pause, min(self.pause * 2, RETRY_LIMIT)
+            self.retry_at, self.pause, self.attempts = now + self.pause, min(self.pause * 2, RETRY_LIMIT), self.attempts + 1
 
 
 def tell_vendor(address, message, timeout):

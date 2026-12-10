@@ -9,6 +9,9 @@ A fault is, from the Node as watched (power.watch: a change is seen within a mom
     hardware   the vendor's codes of level 2 other than power.WARNINGS (power.Power.summary() fault)
     control    the vendor's control process does not answer while the robot is wanted home (CONTROL_GONE): the reboot
                is its first step
+    driver     the power convergence started the driver DRIVER_ATTEMPTS times and it never stayed up (DRIVER_DOWN, an
+               EtherCAT timeout that only a power cycle clears): the power step is its first, starting it again being
+               what did not help
 The steps, each tried once, in order, from the first (or from the one after the step that last repaired the robot,
 when the fault comes back within REPEAT_SECONDS):
     driver     the robot's driver stopped (the arms sink for S1U_DRIVER_STOP_SECONDS), started, the camera driver
@@ -60,6 +63,8 @@ BEYOND_DRIVER = ("Orin 的 USB 上没有这路相机", "相机驱动重启不了
 # The vendor's control process (power.CONTROL_PORT), which every movement goes through, not answering while the robot is
 # wanted home: a restart of the driver does not bring it back (12-04, s1u-054), the vendor's restart of the robot does.
 CONTROL_GONE = "the vendor's control process does not answer"
+DRIVER_DOWN = "the driver does not stay up"
+DRIVER_ATTEMPTS = 3
 
 
 def beyond_driver(annotations):
@@ -138,6 +143,8 @@ class Repair:
             causes.append("hardware errors %s" % ",".join(self.power.state()["errors"]))
         if self.power.pose and self.power.pose.waiting == "control_unknown":
             causes.append(CONTROL_GONE)
+        if self.power.tried == "driver_on" and self.power.attempts >= DRIVER_ATTEMPTS:
+            causes.append(DRIVER_DOWN)
         return "; ".join(causes)
 
     def settled(self, labels, annotations, step):
@@ -174,6 +181,8 @@ class Repair:
             # (12-03: ten robots, the working cameras of some reset and called faulty for it): the reboot at once.
             if "hardware errors" not in cause and (beyond_driver(annotations) or cause == CONTROL_GONE):
                 first = max(first, STEPS.index("reboot"))
+            if cause == DRIVER_DOWN:
+                first = max(first, STEPS.index("power"))
             self.begin(cause, min(first, len(STEPS) - 1), labels, annotations)
         elif phase == "waiting":
             self.next(labels, annotations) if cause else self.end("repaired", labels, annotations)
