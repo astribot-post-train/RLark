@@ -38,7 +38,6 @@ type keeper struct {
 	self        string // this program's own file
 	target      string // the machine's program as this container sees it
 	name        string // the same file as the machine's unit names it
-	hold        string // a directory of the machine; a file in it says the machine is in use
 	observation string // the file the service rewrites with every good pass
 	dropIn      string // the directory of the unit's drop-ins
 	// Where the service asks for its own document (document.go): the
@@ -51,12 +50,12 @@ type keeper struct {
 	now                         func() time.Time
 }
 
-func newKeeper(target, name, hold, observation, dropIn string) (*keeper, error) {
+func newKeeper(target, name, observation, dropIn string) (*keeper, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	return &keeper{self: self, target: target, name: name, hold: hold, observation: observation, dropIn: dropIn, proc: "/proc",
+	return &keeper{self: self, target: target, name: name, observation: observation, dropIn: dropIn, proc: "/proc",
 		wait: 2 * time.Minute, stay: 30 * time.Second,
 		signal: func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }, sleep: time.Sleep, now: time.Now}, nil
 }
@@ -275,9 +274,6 @@ func (k *keeper) pass() (string, error) {
 				return "kept", err
 			}
 			return "kept, waiting for the service to start it", nil
-		}
-		if entries, _ := os.ReadDir(k.hold); len(entries) > 0 {
-			return "held: " + entries[0].Name(), nil
 		}
 		if err = k.guard(); err != nil {
 			return "", err

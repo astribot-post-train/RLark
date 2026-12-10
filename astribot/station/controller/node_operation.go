@@ -222,8 +222,6 @@ func nodeOperationFailureCondition(stage string, err error) (string, string) {
 		return "DrainBlocked", "Drain is blocked by a protected Node, workload, local emptyDir data or a disruption budget."
 	case errors.Is(err, ErrNodeStageUnavailable):
 		return "PrerequisiteUnavailable", "A required node-operation integration or permission is not configured."
-	case errors.Is(err, ErrNodeInUse):
-		return "NodeInUse", err.Error() + ". Remove it once that Run or session has ended."
 	case errors.Is(err, ErrNodeDeclaredInSiteNetwork):
 		return "DeclaredInSiteNetwork", err.Error()
 	case errors.Is(err, ErrNodeAlreadyConfigured):

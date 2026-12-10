@@ -21,14 +21,16 @@ class FakePose:
         self.moving, self.report, self.starts, self.stops = False, None, 0, 0
         self.blocked = ""
 
-    def refusal(self):
+    def refusal(self, take):
+        assert take  # a person's roll call takes the robot from its Run
         return self.blocked
 
-    def check(self):
+    def check(self, take):
+        assert take
         return 200, {"before": time.monotonic() + 1}
 
-    def start(self, before, roll_call):
-        assert roll_call and before > time.monotonic()
+    def start(self, before, roll_call, take):
+        assert roll_call and take and before > time.monotonic()
         self.starts += 1
         self.moving, self.report = True, {"phase": "moving"}
         return 202, {}

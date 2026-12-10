@@ -134,7 +134,7 @@ class RollCall:
             self.pose.power.repair and self.pose.power.repair.calling()
         ):
             return "locate_call_active"
-        return self.pose.refusal()
+        return self.pose.refusal(take=True)  # a person's roll call takes the robot from its Run (user 12-10)
 
     def request(self, body):
         action = body.get("action")
@@ -172,7 +172,7 @@ class RollCall:
                     return 409, dict(reason="roll_call_unavailable")
             except (RuntimeError, ValueError, OSError, http.client.HTTPException):
                 return 409, dict(reason="roll_call_unavailable")
-            status, answer = self.pose.check()
+            status, answer = self.pose.check(take=True)
             if status == 200:
                 with self.lock:
                     self.permit = (request_id, uid, robot_id, answer["before"])
@@ -197,7 +197,7 @@ class RollCall:
             self.cancel.clear()
             operation["robot_id"] = robot_id
             self.update(operation, "homing")
-            status, answer = self.pose.start(before, roll_call=True)
+            status, answer = self.pose.start(before, roll_call=True, take=True)
             if status != 202:
                 self.update(operation, "failed", answer["reason"])
                 return status, self.current

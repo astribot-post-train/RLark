@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -26,15 +25,9 @@ const (
 	// the Gateway's robot-power API writes.
 	robotPowerLabel         = "rlark.io/robot-power"
 	robotPowerSetAnnotation = "rlark.io/robot-power-set"
-	// nodeInUseAnnotation is, on a member Node, the marks of what uses the
-	// machine now (a Run's Station, a session on the device layer).
-	nodeInUseAnnotation = "rlark.io/in-use"
 	// PowerOffAnnotation is, on a removal, what its PowerOff stage found.
 	PowerOffAnnotation = "station.rlark.io/power-off"
 )
-
-// ErrNodeInUse stops the removal of a robot a Run or a session uses.
-var ErrNodeInUse = errors.New("the robot is in use")
 
 // RobotPowerOff powers a robot off before it is removed, the robot's own way:
 // its wanted power is set to off, as the Gateway's robot-power API sets it,
@@ -66,8 +59,6 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 		return true, nil
 	case !nodeReady(node):
 		return true, p.note(ctx, op, "not powered off: the node no longer reports (power "+state+")")
-	case node.Annotations[nodeInUseAnnotation] != "":
-		return false, fmt.Errorf("%w: %s", ErrNodeInUse, node.Annotations[nodeInUseAnnotation])
 	case state == "off":
 		return true, p.note(ctx, op, "powered off")
 	}

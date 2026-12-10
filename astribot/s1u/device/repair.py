@@ -25,8 +25,10 @@ After each step the fault is looked at again once the cameras had MIN_VERIFY_SEC
 has run since the step, at the latest after VERIFY_SECONDS (REBOOT_VERIFY_SECONDS for a reboot): gone, the robot is
 repaired; still there, the next step.
 
-The robot is only touched while nothing marks it in use (a Run, a session of the device layer), no Run holds it, no
-maintenance holds it and its emergency stop is not pressed: otherwise the pipeline waits and says why. A self-check
+The robot is only touched while no maintenance holds it and its emergency stop is not pressed: otherwise the pipeline
+waits and says why. A Run that holds it is no reason to wait (user 12-10: RLark's own work waits for no Run): a step
+takes the robot from the Run (its claim withheld), waits for the device layer to end its session, and gives it back
+after. A self-check
 that failed while the robot could not be touched (an emergency stop fails its powered items) must run again before a
 step is taken for it alone. A robot not wanted ready (powered off at RLark) gets no driver, power or reboot step: it
 calls at once.
@@ -231,11 +233,12 @@ class Repair:
         """One step of the driver and motors; the convergence and the socket's buttons wait meanwhile (repairing)."""
         power = self.power
         power.repairing = step["step"]
+        power.mirror()  # taken from the Run that holds the robot
         with power.lock:  # a press or a convergence step under way ends first
             pass
         result = "done"
         try:
-            failed = power.lower(step["step"] in ("power", "reboot"), self.sleep)
+            failed = power.release(self.sleep) or power.lower(step["step"] in ("power", "reboot"), self.sleep)
             if failed:
                 raise RuntimeError(failed)
             if step["step"] == "reboot":
@@ -251,6 +254,7 @@ class Repair:
             result = "failed: %s" % error
         finally:
             power.repairing = ""
+            power.mirror()
             power.changed.set()
         step.update(ended_at=self.wall(), result=result)
         self.now["phase"] = "verifying"

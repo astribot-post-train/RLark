@@ -38,7 +38,7 @@ func TestARobotIsAskedToChangeHands(t *testing.T) {
 		{"asked again after it stopped", `{"holder":"rlark"}`, "Admitted", "JoinBlocked", "", 202},
 		{"is the vendor's already", `{"holder":"vendor"}`, "Joined", "", "", 200},
 		{"changing hands", `{"holder":"rlark"}`, "Admitted", "", "", 409},
-		{"held by a Run", `{"holder":"vendor"}`, "Admitted", "JoinBlocked", "run-1", 409},
+		{"returned while a Run holds it", `{"holder":"vendor"}`, "Admitted", "JoinBlocked", "run-1", 202},
 		{"nobody", `{"holder":"me"}`, "Joined", "", "", 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,8 +58,12 @@ func TestARobotIsAskedToChangeHands(t *testing.T) {
 				t.Fatal(err)
 			}
 			holder, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "holder")
-			if (holder == "rlark") != (tc.status == 202) {
-				t.Fatalf("the Machine is to be held by %s", holder)
+			want := "vendor" // as it was
+			if tc.status == 202 {
+				want = strings.Split(tc.body, `"`)[3] // as asked
+			}
+			if holder != want {
+				t.Fatalf("the Machine is to be held by %s, not %s", want, holder)
 			}
 		})
 	}

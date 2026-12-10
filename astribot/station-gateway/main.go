@@ -547,7 +547,6 @@ func main() {
 	await := flag.Bool("await-peers", false, "wait until a peer the --config document dials answers the running tunnel; fail when Station API's verdict on the peers' reports says none will")
 	keepPath := flag.String("keep-host-program", "", "instead of running the tunnel: keep the machine's own station-gateway, this file as the container sees it, at this program's version")
 	keepName := flag.String("host-program-name", "/opt/rlark/bin/station-gateway", "the machine's station-gateway as its unit names it")
-	holdPath := flag.String("hold-directory", "", "a directory of the machine; while it holds a file the machine is in use and its program is not replaced")
 	dropIn := flag.String("unit-drop-in-directory", "", "with --keep-host-program: the drop-in directory of the machine's unit, as the container sees it")
 	settled := flag.Bool("host-program-settled", false, "with --keep-host-program: exit 0 unless a new program is on trial, this version was rejected, or the machine has this version and does not run it")
 	apiDirectory := flag.String("station-api-directory", "", "with --keep-host-program: the directory of the machine's service configuration, as the container sees it, in which to keep station-api.json and the CA")
@@ -555,7 +554,7 @@ func main() {
 	apiCA := flag.String("station-api-ca", "", "with --station-api-directory: the file that holds the CA of Station API's certificate")
 	flag.Parse()
 	if *keepPath != "" {
-		k, err := newKeeper(*keepPath, *keepName, *holdPath, *snapshotPath, *dropIn)
+		k, err := newKeeper(*keepPath, *keepName, *snapshotPath, *dropIn)
 		if err != nil {
 			log.Fatalf("keep host program: %v", err)
 		}

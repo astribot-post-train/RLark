@@ -34,10 +34,7 @@ def test_the_state_and_the_vendor_pages_refusals():
     assert power.refusal("power_on", power.robot_state(["12000000"], 3.0)) == "power_off_wait"
     assert power.refusal("power_off", on) == "driver_running" and power.refusal("power_off", on, force=True) is None
     assert power.refusal("driver_on", power.robot_state([])) == "not_powered"
-    # In use (another component's mark): power off and restart wait, unless forced; the others do not.
-    assert power.refusal("restart", on, busy="fleet-station: run") == "in_use"
-    assert power.refusal("power_off", on, force=True, busy="fleet-station: run") is None
-    assert power.refusal("driver_on", on, busy="fleet-station: run") is None
+    assert power.refusal("restart", on) is None  # a Run that uses the robot refuses nothing (user 12-10)
 
 
 def test_the_codes_are_the_monitors_and_a_button_is_one_service_call():
@@ -61,15 +58,14 @@ def test_the_codes_are_the_monitors_and_a_button_is_one_service_call():
     assert status == 503 and "unavailable" in body["detail"]
 
 
-def test_force_needs_a_reason_and_in_use_refuses_power_off(tmp_path, monkeypatch):
+def test_force_needs_a_reason_and_a_run_in_use_refuses_no_power_off(tmp_path, monkeypatch):
     monkeypatch.setattr(power, "IN_USE", tmp_path)
     service = power.Power(lambda name, value: (True, ""))
     service.receive("12000000")
     (tmp_path / "fleet-station").write_text("run 20261114\n")
     service.keep("off", "off")  # the desired state lets the robot be lowered
-    assert service.act("power_off") == (409, dict(reason="in_use", state=service.state(), in_use="fleet-station: run 20261114"))
     assert service.act("power_off", force=True)[0] == 400  # force without a reason
-    status, body = service.act("power_off", force=True, reason="robot must be moved")
+    status, body = service.act("power_off")  # a Run that uses the robot is no reason to refuse (user 12-10)
     assert status == 200 and body["sent"].endswith("power_command") and service.powered_off_at is not None
     assert service.act("power_on")[1]["reason"] == "power_off_wait"
 
@@ -96,7 +92,7 @@ def test_the_power_on_wait_counts_from_when_the_motors_are_seen_off(monkeypatch)
     assert service.state()["power_wait_s"] == 0.5
 
 
-def test_shut_down_stops_the_driver_then_the_motors_and_waits_for_a_robot_in_use(tmp_path, monkeypatch):
+def test_shut_down_waits_for_the_runs_session_then_stops_the_driver_then_the_motors(tmp_path, monkeypatch):
     monkeypatch.setattr(power, "IN_USE", tmp_path)
     sent = []
 
@@ -109,10 +105,9 @@ def test_shut_down_stops_the_driver_then_the_motors_and_waits_for_a_robot_in_use
     service.keep("off", "off")
     service.receive("12000000,13000000")
     (tmp_path / "s1u-device").write_text("a session is attached to the device layer\n")
-    status, body = service.act("shut_down")
-    assert (status, body["reason"], body["in_use"]) == (409, "in_use", "s1u-device: a session is attached to the device layer")
-    (tmp_path / "s1u-device").unlink()
-    status, body = service.act("shut_down", sleep=lambda seconds: None)
+    released = []  # the device layer ends the session of the Run the robot is taken from (its claim withheld)
+    status, body = service.act("shut_down", sleep=lambda seconds: released or released.append((tmp_path / "s1u-device").unlink()))
+    assert released
     assert status == 200 and not body["state"]["powered"] and service.powered_off_at is not None
     assert sent == [("/astribot_system_monitor/driver_command", False), ("/astribot_system_monitor/power_command", False)]
     # Off already: nothing is sent.

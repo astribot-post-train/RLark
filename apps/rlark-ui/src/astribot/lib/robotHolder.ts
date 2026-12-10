@@ -88,8 +88,8 @@ export function robotHolderConfirm(
       : `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`;
   }
   return zh
-    ? `把 ${list} 归还厂商？\n\n有任务占用时会拒绝。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`
-    : `Return ${list} to the vendor?\n\nIt is refused while a Run holds it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`;
+    ? `把 ${list} 归还厂商？\n\n有任务占用时照样归还，任务失去这台机器人。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`
+    : `Return ${list} to the vendor?\n\nA Run that holds it loses it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`;
 }
 
 // A return that stopped because the robot does not answer can go on without it.
@@ -105,8 +105,6 @@ export function robotOfflineReturnConfirm(name: string, zh: boolean): string {
 // The Gateway's refusal of a change of hands (PUT nodes/{name}/robot-holder), in words.
 export function robotHolderRefusal(message: string, zh: boolean): string {
   if (!zh) return message;
-  const held = message.match(/^Run (\S+) holds the robot: end it first$/);
-  if (held) return `被 ${held[1]} 占用，先结束它（集体回放或 Run）`;
   return (
     (
       {

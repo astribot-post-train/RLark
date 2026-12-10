@@ -348,9 +348,8 @@ spec:
           mountPath: /var/run/station-network
       # Keeps the machine's own station-gateway (the service the installer put
       # there) at this image's version: this DaemonSet's image is the version
-      # of every such node. The program is not replaced while the machine holds
-      # a file in /run/rlark/in-use (whatever knows the machine is in use keeps
-      # one there), and a version that does not stay up is taken back. The
+      # of every such node, whether or not a Run uses the machine (user 12-10:
+      # RLark waits for no Run), and a version that does not stay up is taken back. The
       # pod is not ready while a new program is on trial or after this version
       # was rejected, so a rollout stops at the first machine that refuses a
       # version; a machine that waits for its turn does not stop it.
@@ -359,7 +358,6 @@ spec:
         imagePullPolicy: IfNotPresent
         args:
         - --keep-host-program=/host/opt/rlark/bin/station-gateway
-        - --hold-directory=/host/run/rlark/in-use
         - --unit-drop-in-directory=/host/etc/systemd/system/rlark-station-gateway.service.d
         - --observation-file=/var/run/station-observation/wireguard.json
         # Also keeps on the machine where its service asks for the node's own
@@ -409,11 +407,6 @@ spec:
         volumeMounts:
         - name: host-programs
           mountPath: /host/opt/rlark/bin
-        # The directory above in-use: whoever keeps files there may make and
-        # remove in-use itself, and a mount of it would go on showing the old one.
-        - name: host-in-use
-          mountPath: /host/run/rlark
-          readOnly: true
         - name: host-unit-drop-ins
           mountPath: /host/etc/systemd/system/rlark-station-gateway.service.d
         - name: host-station
@@ -429,10 +422,6 @@ spec:
         hostPath:
           path: /opt/rlark/bin
           type: Directory
-      - name: host-in-use
-        hostPath:
-          path: /run/rlark
-          type: DirectoryOrCreate
       - name: host-unit-drop-ins
         hostPath:
           path: /etc/systemd/system/rlark-station-gateway.service.d

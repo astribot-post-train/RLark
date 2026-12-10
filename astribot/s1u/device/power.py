@@ -14,10 +14,10 @@ when forced, and come on again no sooner than 10 s after they went off. The way 
 the driver stopped first, under which the arms sink slowly, and the motors off no sooner than the node profile's
 S1U_DRIVER_STOP_SECONDS after the driver was last seen running; every power-off here waits for that, a button's (409
 driver_stop_wait, forced or not: force only overrides the vendor page's own refusals), shut_down's and the
-convergence's. On the Node a robot lowered from ready to off reads powered while its arms sink. A press on the socket
-that powers off or restarts waits while the robot is in use (a component's mark under /run/rlark/in-use: a session
-attached to the device layer, a Station with a Run), unless forced with a reason; RLark's own actions do not (user
-12-08: RLark is bound by no Run): a person's lowering of the desired state and a person's home press take the robot
+convergence's. On the Node a robot lowered from ready to off reads powered while its arms sink. Nothing here waits
+for a Run that holds or uses the robot (user 12-08, 12-10: RLark is bound by no Run): a press on the socket is not refused for
+it, and a person's lowering of the desired state, a repair step, a maintenance and a person's home press or roll call
+take the robot
 from the Run that holds it (Power.mirror withholds its claim from the device layer, which ends the Run's session, its
 robot stopped and held, and admits none of it meanwhile), act once that session is released, and give it back after.
 The state is the vendor's: its system
@@ -110,8 +110,7 @@ vendor's codes or the driver's process changes, and every LOOK_SECONDS for what 
   holds it is taken from it (its claim withheld, as for a person's lowering) and given it back once the lease ends. The tuner's lease on the host
   (/run/rlark/s1u/maintenance: kind, power, why, held, until) says so: while it stands every press that would raise
   the robot is refused (409 "maintenance: <why>": a session that attaches is told so), and once it is held the robot
-  is converged on the lower of its desired state and the lease's "power", whoever marks it in use (the tuner took
-  the lease while nobody did, and nobody was let on since). When the lease ends (the maintenance is over, the host
+  is converged on the lower of its desired state and the lease's "power", whoever marks it in use. When the lease ends (the maintenance is over, the host
   restarted, the tuner did not renew it), the robot is brought back to its desired state: one a person powered off
   stays off.
 - a restart the Run that holds the robot asks for at RLark (the Node's annotation rlark.io/robot-restart: {id,
@@ -318,14 +317,12 @@ def maintenance():
     return lease if lease["kind"] and time.time() < lease["until"] else dict(kind="")
 
 
-def refusal(action, state, force=False, busy=""):
-    """Why ``action`` is not sent now, or None: the vendor page's conditions, and the robot in use."""
+def refusal(action, state, force=False):
+    """Why ``action`` is not sent now, or None: the vendor page's conditions."""
     if not state["monitor"]:
         return "vendor_monitor_down"
     if action == "power_on" and state["power_wait_s"] > 0:
         return "power_off_wait"
-    if action in ("power_off", "restart") and busy and not force:
-        return "in_use"
     if action == "power_off" and state["driver"] and not force:
         return "driver_running"  # the page asks to stop the driver first, and offers 强制下电
     if action == "power_off" and state["driver_stop_wait_s"] > 0:
@@ -408,8 +405,9 @@ class Power:
 
     def taken(self, holder):
         """Whether RLark takes the robot from the Run ``holder`` now: a person's home press, a lowering made while it
-        held the robot, or a maintenance that lowers it."""
-        return bool(holder) and (holder == self.yielded or self.leased or bool(self.pose and self.pose.taking))
+        held the robot, a maintenance that lowers it or a step of the repair pipeline."""
+        return bool(holder) and (holder == self.yielded or self.leased or bool(self.repairing)
+                                 or bool(self.pose and self.pose.taking))
 
     def mirror(self):
         """The claim of the Node as last watched into CLAIM_FILE for the device layer, withheld while RLark takes the
@@ -511,9 +509,9 @@ class Power:
                     self.used = self.label
                     self.keep("ready", "ready")
                 return answer
-            refused = refusal(action, state, force, in_use())
+            refused = refusal(action, state, force)
             if refused:
-                return 409, dict(reason=refused, state=state, in_use=in_use())
+                return 409, dict(reason=refused, state=state)
             try:
                 return 200, dict(self.send(action), state=self.state())
             except Exception as error:  # the service is gone or failed: the operator reads why
@@ -527,6 +525,16 @@ class Power:
                 return True
             sleep(0.1)
         return check(self.state())
+
+    def release(self, sleep):
+        """"" once the device layer has ended the session of the Run the robot is taken from (its claim withheld),
+        within RELEASE_SECONDS; else why not."""
+        until = time.monotonic() + RELEASE_SECONDS
+        while DEVICE_MARK in marks():
+            if time.monotonic() >= until:
+                return "the Run's session was not released within %d s" % RELEASE_SECONDS
+            sleep(0.1)
+        return ""
 
     def lower(self, power_off, sleep):
         """The driver stopped and the arms let sink, then, when ``power_off``, the motors off; each step waited for up
@@ -544,13 +552,12 @@ class Power:
         return ""
 
     def shut_down(self, sleep, force=False):
-        """The driver stopped and the motors off (lower). Not while the robot is in use, unless forced."""
-        state, busy = self.state(), in_use()
+        """The driver stopped and the motors off (lower), once the session of the Run the robot is taken from is
+        released."""
+        state = self.state()
         if not state["monitor"]:
             return 409, dict(reason="vendor_monitor_down", state=state)
-        if busy and not force:
-            return 409, dict(reason="in_use", state=state, in_use=busy)
-        failed = self.lower(True, sleep)
+        failed = self.release(sleep) or self.lower(True, sleep)
         if failed:
             return 504, dict(detail=failed, state=self.state())
         return 200, dict(sent="shut_down", value=False, success=True, message="off", state=self.state())
@@ -1296,12 +1303,9 @@ def event(reason, message, kind):
 
 def repair_refusal(power):
     """Why the repair pipeline may not touch the robot now, or ""."""
-    state, lease, busy = power.state(), maintenance(), in_use()
-    held = CLAIM_FILE.exists() and json.loads(CLAIM_FILE.read_text())["holder"]
+    state, lease = power.state(), maintenance()
     return ("the vendor's system monitor does not answer" if not state["monitor"] else
             "emergency stop" if state["emergency_stop"] else
-            "in use (%s)" % busy if busy else
-            "held by Run %s" % held if held else
             "the node tuner has not spoken since the boot" if lease is None else
             "maintenance: %s" % lease["why"] if lease["kind"] else
             "restart %s under way" % power.restart["id"] if power.restarting() else "")

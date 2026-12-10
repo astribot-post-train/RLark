@@ -35,7 +35,7 @@
 
 - **集群 agent**：宿主网络，优先在控制面节点上，经隧道按名字 `rlark-server` 连管理面；Deployment 是 `Recreate`。它从 Addon 的包渲染 Addon，滚动节点 agent 和 Station 的 DaemonSet。
 - **节点 agent**：在 Cluster 上声明，`PUT /api/v1/clusters/{id}/node-agents` `{"enabled", "image", "nodeSelector"}`（默认选 `rlark.io/enabled=true`）。集群 agent 建 DaemonSet `rlark-agent-node`。节点 agent 把 `/run/rlark/in-use/` 下的文件名写到节点注解 `rlark.io/in-use`。指标端口 10381，健康 10382。
-- **滚动**：带注解 `rlark.io/rollout` 的 DaemonSet 是 `OnDelete`，集群 agent 先换一台，再每次换就绪节点的十分之一；关机的节点不挡别人；机器人只在空闲时换。
+- **滚动**：带注解 `rlark.io/rollout` 的 DaemonSet 是 `OnDelete`，集群 agent 先换一台，再每次换就绪节点的十分之一；关机的节点不挡别人；机器人不等 Run 放手（`rlark.io/rollout` 不带 `whenIdle`，用户 12-10：RLark 的运维不看 Runner）。
 - **按节点放置的 Task**：Job 的 `placement.perNode: true` 加 `nodeSelector`，每台匹配节点一个实例（carrier `rlinf.io/kubernetes-daemonset`），`whenIdle: true` 只在 `rlark.io/in-use` 为空时替换。没有 head 的 Job 不组 Ray 集群。
 - **跑一次的 Task**：carrier `rlinf.io/kubernetes-job`，版本 `v1`，参数只有 `completions`（同时跑几个实例，默认 1；每个实例的序号是 `JOB_COMPLETION_INDEX`）。集群 agent 建 `batch/v1` Job（`backoffLimit: 0`，Pod `restartPolicy: Never`），prepare 和 run 合成一段脚本，Task 按脚本的退出码结束：0 是 `Succeeded`，别的是 `Failed`（消息里有退出码）；几个实例有一个失败，整个 Job 就失败。拉不下镜像、排不上的实例让 Task 停在 `Pending`，消息是原因，不算失败。RLark Job 随 Task 变成 `Succeeded`（全部成功）或 `Failed`（有一个失败，别的 Task 继续跑完）；这两种结果不归档，删 Job 才清掉 Pod。跑完的 Task 不会再跑（agent 重启、成员集群的 Job 被删、跑完后的节点排空和集群排空都不会），要再跑就重启 Job；排空时还在跑的照常停掉，恢复是重新跑。Pod 建好后模板不再变，改了 Task 也要重启 Job 才生效。暂停会删掉 Job、停掉 Pod，恢复是重新跑。所在的 RLark Job 不能有 head。成员集群要支持原生 sidecar（Kubernetes 1.29 起默认；`KUBERNETES_SUPPORT_SIDECAR_FEATURE=false` 时 TensorBoard 和跨域网络的 sidecar 不退出，Task 不会结束）。
 
@@ -70,7 +70,7 @@
 | DaemonSet | 标签 | 内容 |
 |---|---|---|
 | `station-agent-network` | `enabled` | agent + `wireguard` 容器（网关在 Pod 里） |
-| `station-agent-host` | `host`（安装器装的节点） | agent + `gateway-program` 容器：把主机上的 `/opt/rlark/bin/station-gateway` 换成本镜像的版本（机器在用时不换，起不来换回），维护 `/etc/rlark/station/station-api.json` 和 CA。网关本身是主机服务 `rlark-station-gateway.service`，在 kubelet 之前起来 |
+| `station-agent-host` | `host`（安装器装的节点） | agent + `gateway-program` 容器：把主机上的 `/opt/rlark/bin/station-gateway` 换成本镜像的版本（不等 Run 放手，起不来换回），维护 `/etc/rlark/station/station-api.json` 和 CA。网关本身是主机服务 `rlark-station-gateway.service`，在 kubelet 之前起来 |
 
 ### 网络
 
@@ -123,7 +123,7 @@
 
 节点自己主动找 RLark，不等 RLark 发现它掉线（断了集群也够不着它）。`station-gateway`（`heal.go`）每 30 s 向 Station API 要一次自己的文档（心跳），每轮看通往 Station API 的那个对端的握手（没有 `station-api.json` 的节点看它拨的全部对端）：3 分钟没有握手就算断网（不在去 RLark 路上的 hub 断了不算）。隧道通着而 Station API 3 分钟没应答，是控制面的事：记一条、不动手，否则控制面一重启全站机器人都会跟着重启。断网时每次断网按级别各做一次：
 
-1. 上联：本机到 hub 的路由所在网卡没了 IPv4 地址或根本没有路由时，经管它的网络管理器重新拉起（`nmcli device up`，否则 `networkctl reconfigure`，否则网卡 down/up），租约和静态地址、路由随之回来。网卡地址和路由都在时不动（GPU 节点的训练网卡就在这种情况里）；机器在用（`/run/rlark/in-use` 下有文件）时也不动。
+1. 上联：本机到 hub 的路由所在网卡没了 IPv4 地址或根本没有路由时，经管它的网络管理器重新拉起（`nmcli device up`，否则 `networkctl reconfigure`，否则网卡 down/up），租约和静态地址、路由随之回来。网卡地址和路由都在时不动（GPU 节点的训练网卡就在这种情况里）；机器归厂商（`/run/rlark/in-use/vendor`）时也不动，有 Run 在用不算理由。
 2. 1 分钟后仍断：删掉自己建的 WireGuard 设备，同一轮按文档重建（新套接字、新端口、所有会话重来）。
 3. 再 2 分钟仍断：请求重启。网关自己不重启机器，只写进 `link.json`，由管这台机器重启的组件来做；只有 `link.json` 旁的 `restart-owner` 写了组件名才请求（机器人上 `s1u-robot` 的 tuner 安装后写上，见下节；卸载时删掉）。其他机器（工作站、GPU 节点）不请求、不自动重启，记一条 `unowned` 动作，由人重启：断网的节点够不着 API server，没法先排空；RLark 的 Task Pod 不在 `/run/rlark/in-use` 里登记，网关看不出它在训练还是推理；工作站可能承载成员集群的控制面，重启它全站机器人都掉。重启后仍断的，下一次请求等 15 分钟，之后每次翻倍，最长 4 小时；连续通 30 分钟后清零。
 
@@ -166,7 +166,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 
 | 容器 | 源码 | 做什么 |
 |---|---|---|
-| `tuner` | `s1u/tuner/` | 宿主机符合节点规格（宿主机线程让出设备层的核、CPU 和内存预留、kubelet CPU 管理、调频、调度参数）；需要时在没人用时重启 kubelet（维护）；发布自检结果 |
+| `tuner` | `s1u/tuner/` | 宿主机符合节点规格（宿主机线程让出设备层的核、CPU 和内存预留、kubelet CPU 管理、调频、调度参数）；需要时重启 kubelet（维护，不等 Run 放手：电源容器先扣下 Run 的认领、等设备层放掉会话，做完还回去）；发布自检结果 |
 | `orin` | `s1u/orin/` | 经机器人内网维护 Orin：上网单元、相机 USB 规则（Orbbec `2bc5`、RealSense `8086`）和按序列号的单路相机 USB 复位、adb 密钥、`orinPayloads` 载荷 |
 | `power` | `s1u/device/power.py` | 电源对账（下面）；把占用镜像到宿主机文件 |
 | `video` | `s1u/device/cameras.py` | 机器人相机的唯一出口和看护：一直订阅本机体的各路相机，只读 HTTP（端口 18891），没画面的相机按阶梯自动恢复（下面） |
@@ -227,7 +227,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 - `power` 按事件动手，不在任务里也一样：节点标签、厂商状态码、驱动进程一变就走一步，只靠时间或文件变的每 0.2 s 看一次。该上电就上电，驱动掉了就重启并记一次恢复；`estop`/`fault` 时不拉，一解除就收敛。驱动没拉起来隔 10 s、上电隔 15 s 再试，之后翻倍，最长 10 分钟；起来后 20 s 内又掉的算没拉起来。
 - 驱动进程的退出由 pidfd 当场知道（厂商状态码要晚 0.8 s），等硬件在它之后又报了一次正常（30 Hz，约 0.1 s）才叫厂商启动：急停、断电导致的退出不会被拉。进程还在、状态码没了（卡住）的先停再启，厂商不会启动第二个。电机断电按 9 次状态码（0.3 s）里硬件一次没报判断，按次数数，本进程自己卡顿不算。ROS master 换了就原地重来。厂商启动驱动本身约 3 s、上电约 7.5 s，是厂商脚本和硬件的时间。
 - 节点的变化经 `GET /api/v1/station/node-events`（按行的 JSON 流）当场推到控制台的场站页。
-- 往下只在人调低期望时做一次：先停驱动（手臂缓缓下落），5 秒后下电，并等机器人不在用。
+- 往下只在人调低期望时做一次：先扣下占着它的 Run 的认领、等设备层放掉会话，再停驱动（手臂缓缓下落），15 秒后下电。
 - 任务用了机器人（设备层按 `bring_up`），期望就成 `ready`，直到有人在 RLark 上重设。要机器人保持下电，就在 RLark 上设 `off`：在厂商页面上下电会被恢复。
 - 维护期间按租约临时降低，不改写期望。
 

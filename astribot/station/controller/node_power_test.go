@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -38,17 +37,15 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 }
 
 func robotNode(state string, ready corev1.ConditionStatus, inUse string) *corev1.Node {
-	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid", Labels: map[string]string{robotPowerStateLabel: state}},
+	// What uses the machine is no reason to keep it (user 12-10: RLark waits for no Run).
+	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid", Labels: map[string]string{robotPowerStateLabel: state},
+		Annotations: map[string]string{"rlark.io/in-use": inUse}},
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
-	if inUse != "" {
-		node.Annotations = map[string]string{nodeInUseAnnotation: inUse}
-	}
-	return node
 }
 
 func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	ctx := context.Background()
-	node := robotNode("ready", corev1.ConditionTrue, "")
+	node := robotNode("ready", corev1.ConditionTrue, "fleet-station: the Station serves Run r1")
 	power, management, member, op := powerFixture(t, node)
 
 	// Its wanted power is set to off, as the Gateway's robot-power API sets it; the robot is not off yet.
@@ -74,13 +71,6 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
 	if stored.Annotations[PowerOffAnnotation] != "powered off" {
 		t.Fatalf("the operation's record: %v", stored.Annotations)
-	}
-}
-
-func TestARobotInUseIsNotRemoved(t *testing.T) {
-	power, _, _, op := powerFixture(t, robotNode("ready", corev1.ConditionTrue, "fleet-station"))
-	if _, err := power.PowerOff(context.Background(), op); !errors.Is(err, ErrNodeInUse) || !strings.Contains(err.Error(), "fleet-station") {
-		t.Fatalf("a robot a Run uses: %v", err)
 	}
 }
 

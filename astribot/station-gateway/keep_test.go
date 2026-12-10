@@ -30,7 +30,7 @@ func newMachine(t *testing.T, own, theirs string) *machine {
 			t.Fatal(err)
 		}
 	}
-	for _, sub := range []string{"proc/sys/kernel/random", "hold", "unit.d"} {
+	for _, sub := range []string{"proc/sys/kernel/random", "unit.d"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -39,7 +39,7 @@ func newMachine(t *testing.T, own, theirs string) *machine {
 	os.MkdirAll(filepath.Join(dir, "proc/1/ns"), 0755)
 	os.Symlink("pid:[4026531836]", filepath.Join(dir, "proc/1/ns/pid"))
 	m.k = &keeper{self: filepath.Join(dir, "self"), target: filepath.Join(dir, "station-gateway"), name: "/opt/rlark/bin/station-gateway",
-		hold: filepath.Join(dir, "hold"), observation: filepath.Join(dir, "observation"), dropIn: filepath.Join(dir, "unit.d"), proc: filepath.Join(dir, "proc"),
+		observation: filepath.Join(dir, "observation"), dropIn: filepath.Join(dir, "unit.d"), proc: filepath.Join(dir, "proc"),
 		wait: 2 * time.Minute, stay: 30 * time.Second, now: func() time.Time { return m.clock }}
 	m.k.signal = func(pid int) error {
 		if m.refuse > 0 {
@@ -108,23 +108,6 @@ func TestKeeperReplacesTheMachinesProgramAndLeavesItAloneAfterwards(t *testing.T
 	}
 	if state, err := m.k.pass(); state != "kept" || err != nil || m.pid != 101 || m.k.settledState() != nil {
 		t.Fatalf("a kept program was touched: %q %v pid %d", state, err, m.pid)
-	}
-}
-
-func TestKeeperWaitsWhileTheMachineIsInUse(t *testing.T) {
-	m := newMachine(t, "new", "old")
-	held := filepath.Join(m.k.hold, "fleet-robot")
-	os.WriteFile(held, nil, 0644)
-	if state, err := m.k.pass(); state != "held: fleet-robot" || err != nil || m.program() != "old" || m.pid != 100 {
-		t.Fatalf("state %q err %v program %q pid %d", state, err, m.program(), m.pid)
-	}
-	// A machine that waits for its turn does not stop the rollout to the others.
-	if err := m.k.settledState(); err != nil {
-		t.Fatalf("a held machine is not settled: %v", err)
-	}
-	os.Remove(held)
-	if state, _ := m.k.pass(); state != "replaced" {
-		t.Fatalf("state %q after the machine was free", state)
 	}
 }
 

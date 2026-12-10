@@ -187,18 +187,16 @@ def test_a_robot_nobody_uses_is_lowered_for_the_restart_its_profile_needs_and_co
     assert robot.calls[-1] == ("reboot",) and robot.maintenance()[0] == "acting"
 
 
-def test_a_maintenance_waits_for_whoever_uses_the_robot_and_for_nothing_else(tmp_path, monkeypatch):
+def test_a_maintenance_waits_for_no_run_and_only_for_the_robots_own_conditions(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path)
-    # A Station serves a Run: it waits, as long as that takes, and that is no attempt.
+    # A Station serves a Run: no reason to wait (user 12-10), the lease is held at once and the power service takes
+    # the robot from the Run.
     robot.said[("marked",)] = "fleet-station: the Station serves Run 20261116_101500_hg_dagger\n"
-    for _ in range(60):
-        robot.follow()
-    assert robot.maintenance() == ("waiting", "in use (fleet-station: the Station serves Run 20261116_101500_hg_dagger)")
-    assert robot.lease()["kind"] == "" and node_tuner.RESTART not in robot.annotations
-    # A session let onto the robot between the lease's asking and its holding keeps the robot.
-    robot.said[("marked",)] = ["", "s1u-device: a session is being admitted to the device layer\n"]
+    robot.said[("up", "host")] = "astribot_driver runs\n"
     robot.follow()
-    assert robot.maintenance()[0] == "waiting" and robot.lease()["kind"] == "" and ("reboot",) not in robot.calls
+    assert robot.maintenance() == ("lowering", "astribot_driver runs") and robot.lease()["held"]
+    (tmp_path / "maintenance").write_text("{}")  # let go, for the conditions below
+    robot.said[("up", "host")] = ""
     # The emergency stop pressed, the hardware in error: nothing is begun.
     robot.said[("marked",)] = ""
     robot.labels[node_tuner.POWER_STATE] = "estop"
@@ -217,18 +215,15 @@ def test_a_maintenance_waits_for_whoever_uses_the_robot_and_for_nothing_else(tmp
     (tmp_path / "maintenance").write_text("{}")
     robot.annotations.pop(node_tuner.RESTART)
     monkeypatch.setenv("S1U_NODE_POWER_OFF", "unattended")
-    # Held, whoever marks the robot since (a Run's Station whose session the power service refused).
     robot.labels[node_tuner.POWER_STATE] = "ready"
     robot.said[("up", "host")] = "astribot_driver runs\n"
     robot.follow()
-    robot.said[("marked",)] = "fleet-station: the Station serves Run 20261116_111500_hg_dagger\n"
     robot.follow()
     assert robot.maintenance() == ("lowering", "astribot_driver runs") and robot.lease()["held"]
     # A robot that does not come down: failed, the lease given up (its power service brings it back), again in an hour.
     robot.follow(300)
     assert robot.maintenance() == ("failed", "the robot did not come down within 300 s: astribot_driver runs")
     assert robot.lease()["kind"] == "" and ("reboot",) not in robot.calls
-    robot.said[("marked",)] = ""
     robot.follow(1800)
     assert robot.maintenance()[0] == "failed" and robot.lease()["kind"] == ""
     robot.follow(1800)
@@ -310,12 +305,9 @@ def test_the_orins_payload_is_switched_under_the_tuners_lease(tmp_path, monkeypa
     robot.labels[node_spec.ORIN] = "updating"
     robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={
         "quest-bridge": dict(wanted="56ca", running="1f00"), "lights": dict(wanted="aa", running="aa")}))
+    # A session on the robot is no reason to wait (user 12-10): the lease lowers nothing and keeps new sessions off
+    # while the Orin's container switches.
     robot.said[("marked",)] = "s1u-device: a session is attached to the device layer\n"
-    robot.follow()
-    assert robot.maintenance()[0] == "waiting"
-    assert (tmp_path / "rollout").read_text() == "waiting: in use (s1u-device: a session is attached to the device layer)\n"
-    # Nobody on the robot: the lease lowers nothing and keeps sessions off while the Orin's container switches.
-    robot.said[("marked",)] = ""
     robot.follow()
     lease = robot.lease()
     assert (lease["kind"], lease["power"], lease["held"], lease["why"]) == (
@@ -928,7 +920,6 @@ def make_orin(tmp_path, monkeypatch, payloads=(), retired=()):
     monkeypatch.setattr(orin, "ACCESS", str(tmp_path))
     monkeypatch.setattr(orin, "HOST", str(tmp_path))
     monkeypatch.setattr(orin, "CAMERAS", str(tmp_path))
-    monkeypatch.setattr(orin, "IN_USE", tmp_path / "in-use")
     monkeypatch.setattr(orin, "PAYLOADS", tmp_path / "payloads")
     for name, files in dict(payloads).items():
         for file, text in files.items():
@@ -1189,10 +1180,8 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
     assert robot.reconcile()["label"] == "no_access" and not sent
     (tmp_path / "password").write_text("p\n")
     monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
-    (tmp_path / "in-use").mkdir()
+    (tmp_path / "in-use").mkdir()  # a Run that uses the robot is no reason to wait (user 12-10)
     (tmp_path / "in-use/fleet-station").write_text("attached\n")
-    assert robot.reconcile()["label"] == "removing" and sent == ["true"]
-    (tmp_path / "in-use/fleet-station").unlink()
     assert robot.reconcile()["label"] == "removed"
     assert "sudo sh -c '[ ! -x ~astribot/rl/quest-bridge/install ] || ~astribot/rl/quest-bridge/install remove'" in sent
     assert "s/^#s1u-stopped# //' ~/Documents/system_setup.sh" in sent[-1] and "/ s1u-robot$/d" in sent[-1]
@@ -1780,12 +1769,6 @@ def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp
     started = [line for line in sent if "setsid nohup" in line]
     assert [line.split("nohup ")[1].split(" ")[0] for line in started] == ["ptp4l", "phc2sys"]
     assert "-s $(ip route get 192.168.0.10 | grep -o 'dev [^ ]*' | cut -d' ' -f2) -c CLOCK_REALTIME -w -m -S 1.0" in started[1]
-    # A robot in use is left alone: the start may step the Orin's clock.
-    (tmp_path / "in-use").mkdir()
-    (tmp_path / "in-use" / "station").write_text("Run 20261203")
-    del sent[:]
-    robot.root("KEY", {})
-    assert not [line for line in sent if "setsid nohup" in line]
 
 
 def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_known_by(tmp_path, monkeypatch):

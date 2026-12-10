@@ -87,12 +87,6 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 				holder, _, _ = unstructured.NestedString(admission.Object, "spec", "labels", stations.RobotHolderLabel)
 			}
 		}
-		nodes := g.stationClient.Resource(siteNodeGVR).Namespace(namespace)
-		node, err := nodes.Get(ctx, name, metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			c.JSON(http.StatusBadGateway, gin.H{"error": "Node request failed"})
-			return
-		}
 		switch {
 		case view.Phase == "Admitted" && view.Problem == "":
 			c.JSON(http.StatusConflict, gin.H{"error": "the robot is changing hands already"})
@@ -102,9 +96,6 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 			return
 		case holder == request.Holder && view.Problem == "":
 			c.JSON(http.StatusOK, gin.H{"holder": holder})
-			return
-		case request.Holder == stations.RobotHeldVendor && node != nil && node.GetLabels()[stations.RobotClaimLabel] != "":
-			c.JSON(http.StatusConflict, gin.H{"error": "Run " + node.GetLabels()[stations.RobotClaimLabel] + " holds the robot: end it first"})
 			return
 		}
 		now := time.Now().UTC()

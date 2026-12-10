@@ -225,10 +225,11 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 			}
 		}
 	}
-	if entries, _ := os.ReadDir(inUseDirectory); keepUplink == "" && len(entries) > 0 {
+	if _, err := os.Stat(vendorMark); keepUplink == "" && err == nil {
 		// Taking the uplink down and up moves the machine's own network (a
-		// robot's x86 and its Orin talk over it): not under a use.
-		keepUplink = "the machine is in use"
+		// robot's x86 and its Orin talk over it): not under its vendor. A Run
+		// that uses it is no reason (user 12-10: RLark waits for no Run).
+		keepUplink = "the vendor holds the machine"
 	}
 	declared, _ := os.ReadFile(filepath.Join(filepath.Dir(h.path), "restart-owner"))
 	h.RestartOwner = string(bytes.TrimSpace(declared))

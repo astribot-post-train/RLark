@@ -86,7 +86,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ACCESS = "/orin-access"
 PAYLOADS = Path("/payloads")  # one directory per declared payload, filled by the init containers
-IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
 # The trusted host key and serial as the Node last had them (public), on the robot's disk in a directory of root's:
 # this container runs as root without any capability and writes only what root owns (11-14: the robot's data
 # directory is the vendor account's, the write was refused and the pass ended there).
@@ -312,13 +311,6 @@ def verdict(known, presented):
     if known is None:
         return "first"
     return "trusted" if known == presented else "changed"
-
-
-def in_use():
-    """Why the host is in use now (each component's mark under /run/rlark/in-use: a Station that serves a Run, a
-    session attached to the device layer), or ""."""
-    marks = sorted(IN_USE.glob("*")) if IN_USE.is_dir() else []
-    return "; ".join("%s: %s" % (path.name, path.read_text().strip()[:200]) for path in marks)
 
 
 def adb_public_key(private_key):
@@ -639,10 +631,10 @@ class Orin:
         Path(HOST + "/orin_addresses").write_text(read["addresses"] + "\n")
         result["uplink_addresses"] = read["addresses"].split()
         steps = []
-        if result["time_chain_down"] and not in_use():
+        if result["time_chain_down"]:
             # Started as the vendor's script starts them (Steps 2 and 3, after its NTP step, which it may never get
-            # past: its monitor on the x86 starts it again every 30 s), on the interface towards the x86. Only while
-            # nothing uses the robot: phc2sys steps the Orin's clock.
+            # past: its monitor on the x86 starts it again every 30 s), on the interface towards the x86. A Run that
+            # uses the robot is no reason to wait (user 12-10), though phc2sys steps the Orin's clock.
             device = "$(ip route get %s | grep -o 'dev [^ ]*' | cut -d' ' -f2)" % self.robot_address
             commands = dict(ptp4l="ptp4l -i %s -s -m -H --tx_timestamp_timeout 100" % device,
                             phc2sys="phc2sys -s %s -c CLOCK_REALTIME -w -m -S 1.0" % device)
@@ -738,9 +730,6 @@ class Orin:
         to the site, there since the robot joined, and the x86 that asks for the removal would cut itself off."""
         if key is None or self.ssh(key, "true").returncode:
             return dict(label="removed", error=None, waiting=None)
-        busy = in_use()
-        if busy:
-            return dict(label="removing", error=None, waiting="the payloads stop when nothing marks the host in use (%s)" % busy)
         declared = self.read(key, dict(declared="cat ~/rl/.rlark-payloads 2>/dev/null | xargs"))["declared"].split()
         steps = [step for name in declared for step in self.drop(key, name)]
         steps += [self.sudo(key, "sh -c \"rm -f %s && udevadm control --reload-rules && sed -i '/ # s1u-robot$/d' "

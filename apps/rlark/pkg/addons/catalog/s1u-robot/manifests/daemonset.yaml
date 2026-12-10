@@ -9,12 +9,12 @@ metadata:
   labels:
     app.kubernetes.io/name: s1u-robot
   # How a new version reaches the robots is RLark's own rollout of what it places (the cluster agent's): every Ready
-  # robot at once, no canary and no waves, and only robots nobody uses (the Node's rlark.io/in-use: a
-  # Station that serves a Run, a session on the device layer). A robot that is away has no place in it and gets the
-  # version when it is back (11-14: s1u_02 cut off kept the old version from s1u_01 under Kubernetes' own rollout).
+  # robot at once, no canary and no waves, whether or not a Run uses it (user 12-10: RLark's own work waits for no
+  # Run; its Station takes the robot up again). A robot that is away has no place in it and gets the version when it
+  # is back (11-14: s1u_02 cut off kept the old version from s1u_01 under Kubernetes' own rollout).
   # Replacing the Pod changes nothing of the robot's power: its desired state is on its Node and on the host.
   annotations:
-    rlark.io/rollout: '{"whenIdle":true}'
+    rlark.io/rollout: '{}'
 spec:
   selector:
     matchLabels:
@@ -148,7 +148,6 @@ spec:
             - {name: shm, mountPath: /dev/shm}
             - {name: host, mountPath: /host}
             - {name: state, mountPath: /state}
-            - {name: in-use, mountPath: /in-use, readOnly: true}
             - {name: payloads, mountPath: /payloads, readOnly: true}
             # The camera service's requests (a USB reset of cameras, a stuck camera's diagnosis) and their results,
             # and where each camera is on the Orin's USB.

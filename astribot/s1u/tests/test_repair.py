@@ -1,5 +1,5 @@
 """The repair pipeline (astribot/s1u/device/repair.py): driver, power, reboot, call, one after another while the
-fault stays, each recorded; nothing while the robot is in use; kept through a restart of the service."""
+fault stays, each recorded; a Run that holds the robot is taken from it meanwhile; kept through a restart of the service."""
 import json
 import types
 import sys
@@ -60,6 +60,28 @@ def finish(pipeline):
             return
         time.sleep(0.01)
     raise AssertionError("the step did not end")
+
+
+def test_a_step_takes_the_robot_from_its_run_and_gives_it_back(tmp_path, monkeypatch):
+    """User 12-10: a Run that holds or uses the robot is no reason to wait. The step withholds its claim from the device
+    layer, waits for the session to be released, repairs, and gives the claim back."""
+    monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
+    monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
+    monkeypatch.setattr(power, "MAINTENANCE", tmp_path / "maintenance")
+    (tmp_path / "in-use").mkdir()
+    (tmp_path / "maintenance").write_text(json.dumps(dict(kind="", until=time.time() + 600)))
+    device = tmp_path / "in-use" / power.DEVICE_MARK
+    device.write_text("a session of Run run-a is attached to the device layer")
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    service.node.update(labels={power.CLAIM: "run-a"})
+    service.mirror()
+    assert power.repair_refusal(service) == ""
+    seen = []
+    pipeline.sleep = lambda seconds: seen.append((tmp_path / "claim").exists()) or device.unlink(missing_ok=True)
+    pipeline.tick(STUCK, CAMERAS)
+    finish(pipeline)
+    assert seen[0] is False and calls[:2] == [("driver_command", False), ("driver_command", True)]
+    assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
 
 
 def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):

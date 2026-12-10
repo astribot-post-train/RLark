@@ -6,28 +6,23 @@ the cluster the result, with no shell on the box:
   apply and status every minute;
 - publishes the result on its own Node: label rlark.io/node-profile-state = ok | drift | kubelet-restart-required |
   reboot-required, and annotation rlark.io/node-profile-report with the status lines that are not ok;
-- does by itself, while nobody uses the robot, what would end a use of it (maintenance): the restart of the whole
-  robot its profile needs (kernel command line, systemd's default affinity; S1U_NODE_REBOOT "idle", the Addon's
-  default) or a person asks for, the restart of kubelet alone (a new kubelet configuration of the profile; the Pods
-  keep running), the Orin container's switch of a payload's version, and the jump of a clock that is more than
-  STEP_SECONDS off the site's time (the clock container's report, /run/rlark/s1u/clock.json: it jumps only while the
-  driver is stopped, so a robot kept ready would otherwise make the seconds up at 500 ppm for hours) or the end of the
-  surplus copies of the vendor's time chain it reports (it ends them under the same condition), whatever
-  S1U_NODE_REBOOT says (it only takes the robot to powered) and whether or not a Run holds or uses the robot (user
-  12-10: RLark's own work waits for no Run; the power service takes the robot from the Run meanwhile, the driver
-  started again after). A robot is in use while a component marks
-  it under /run/rlark/in-use: a Station that serves a Run, a session attached to its device layer. Powered motors and
-  a running driver are no use: a robot is kept ready all the time (user 11-15), and one that waited for its motors to
-  be off never restarted (11-16). While the robot is in use any other maintenance waits, as long as that takes;
+- does by itself what would end a use of the robot (maintenance): the restart of the whole robot its profile needs
+  (kernel command line, systemd's default affinity; S1U_NODE_REBOOT "idle", the Addon's default) or a person asks
+  for, the restart of kubelet alone (a new kubelet configuration of the profile; the Pods keep running), the Orin
+  container's switch of a payload's version, and the jump of a clock that is more than STEP_SECONDS off the site's
+  time (the clock container's report, /run/rlark/s1u/clock.json: it jumps only while the driver is stopped, so a robot
+  kept ready would otherwise make the seconds up at 500 ppm for hours) or the end of the surplus copies of the
+  vendor's time chain it reports (it ends them under the same condition), whatever S1U_NODE_REBOOT says (it only
+  takes the robot to powered). None of them waits for a Run that holds or uses the robot (user 12-10: RLark's own
+  work waits for no Run): the power service takes the robot from the Run under the lease and gives it back after;
 - for a maintenance it holds a lease on the host, /run/rlark/s1u/maintenance, which the robot's power service follows
   (device/power.py): while the lease is held no session is let onto the robot (its bring_up is refused with the
   lease's reason, which the Run shows), and the robot is lowered to what the maintenance needs, the desired state
   it is kept at untouched: off for a restart of the robot (the vendor's restart wants the driver stopped and the
-  motors off), the driver stopped for kubelet's, nothing for a payload. The lease is asked for, the marks read again,
-  and only then held: a session admitted meanwhile keeps the robot. It ends with the maintenance (a restart of the
+  motors off), the driver stopped for kubelet's, nothing for a payload. It ends with the maintenance (a restart of the
   host empties /run), or LEASE_SECONDS after this container last renewed it, and the power service then brings the
   robot back to its desired state: a robot a person powered off stays off. A robot whose motors are off while its
-  restart waits (its wave, its place, somebody using it) is not brought up meanwhile: a new robot is powered for the
+  restart waits (its wave, its place) is not brought up meanwhile: a new robot is powered for the
   first time after its first restart. Not begun while the emergency stop is
   pressed or the hardware reports an error, nor with the API server away. Motors that lose their power let the arms
   fall, and the model's way to off lets them sink first (the driver stopped, the motors off S1U_DRIVER_STOP_SECONDS
@@ -503,16 +498,12 @@ def follow(profile, source):
                 where, why = "failed", said
         if where != "failed" and mine.get("state") == "failed" and now < mine.get("retry", 0):
             where, why, retry = "failed", mine["why"], mine["retry"]
-        # The clock is RLark's own work and waits for no Run nor use (user 12-10): the power service takes the robot
-        # from the Run that holds it for the jump and gives it back after.
-        clock = work["kind"] == "clock"
         if where != "failed" and not holds:
-            # Not begun: its wave (a person's request has none), the emergency stop or an error, somebody using the
-            # robot, motors nobody is there to see go off, its place among the site's robots.
-            marked = "" if clock else "; ".join(host("marked", quiet=True)[1].splitlines())
-            why = ("" if work["of"].startswith("request") or clock else wave) or (
+            # Not begun: its wave (a person's request and the clock have none), the emergency stop or an error, motors
+            # nobody is there to see go off, its place among the site's robots. A Run that holds or uses the robot is
+            # no reason (user 12-10): the power service takes the robot from it under the lease and gives it back after.
+            why = ("" if work["of"].startswith("request") or work["kind"] == "clock" else wave) or (
                 "the robot is in %s" % labels[POWER_STATE] if labels.get(POWER_STATE) in ("estop", "fault") else "") or (
-                "in use (%s)" % marked if marked else "") or (
                 "its motors are on and powering them off is a person's (the Addon's parameter powerOff): power the "
                 "robot off on its node page" if (work["of"].startswith("host") or is_operator) and labels.get(POWER_STATE) in ("powered", "ready")
                 and os.environ["S1U_NODE_POWER_OFF"] == "attended" else "")
@@ -523,16 +514,9 @@ def follow(profile, source):
                 why = "" if alone else place(name, queued, others, os.environ["S1U_NODE_ROLLOUT_PARALLEL"], change)
                 where, again = "queued", queued is None and not alone
             if not why:
-                # Asked for, the marks read again, then held: a session let onto the robot before the power service
-                # read the lease has its mark by now, and keeps the robot.
-                terms = dict(kind=work["kind"], of=work["of"], power=CEILING[work["kind"]], why=work["why"], since=now)
-                lease(**terms, held=False)
-                marked = "" if clock else "; ".join(host("marked", quiet=True)[1].splitlines())
-                if marked:
-                    where, why = "waiting", "in use (%s)" % marked
-                else:
-                    lease(**terms, held=True)
-                    held, holds = dict(terms, held=True), True
+                held = dict(kind=work["kind"], of=work["of"], power=CEILING[work["kind"]], why=work["why"], since=now, held=True)
+                lease(**held)
+                holds = True
         if holds and where != "failed":
             lease(**{key: held[key] for key in ("kind", "of", "power", "why", "since")}, held=True)
             where, why = "acting", work["why"]
