@@ -170,7 +170,7 @@ class PublicProxyTest(unittest.TestCase):
         )
         (directory / "login.html").write_text('login')
         outer = (RELEASE / "rlark-public-prefix.nginx.conf.draft").read_text()
-        outer = outer.replace("rlark-ui-public:80", f"127.0.0.1:{cls.public_port}")
+        outer = outer.replace("10.254.240.1:18081", f"127.0.0.1:{cls.public_port}")
         outer = outer.replace("listen 443 ssl;", f"""listen 127.0.0.1:{cls.outer_port} ssl;
         ssl_certificate {prefix}/cert.pem;
         ssl_certificate_key {prefix}/key.pem;""")
@@ -262,6 +262,20 @@ class PublicProxyTest(unittest.TestCase):
         self.assertEqual(calls[0][3]["X-Original-URI"], "/admin/stations/network")
         self.assertEqual(self.request("GET", PAGE)[0], 302)
         self.assertEqual(self.request("POST", PAGE, **self.credentials())[0], 403)
+
+    def test_exact_public_admin_aliases_redirect_to_stations(self):
+        for path in ("/rlark/admin", "/rlark/admin/"):
+            for method in ("GET", "HEAD"):
+                with self.subTest(path=path, method=method):
+                    status, _, calls = self.request(method, path, inner="public")
+                    self.assertEqual(status, 302)
+                    self.assertEqual(self.last_headers.get("Location"), "/rlark/admin/stations")
+                    self.assertEqual(calls, [])
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                with self.subTest(path=path, method=method):
+                    status, _, calls = self.request(method, path, inner="public", **self.credentials())
+                    self.assertEqual(status, 405)
+                    self.assertEqual(calls, [])
 
     def test_exact_routes_and_gateway_auth(self):
         for method, path in [("GET", p) for p in GET_ROUTES] + WRITE_ROUTES:

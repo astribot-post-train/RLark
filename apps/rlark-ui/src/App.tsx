@@ -11,7 +11,7 @@ import { copy, type Lang, type Theme } from "./i18n";
 import { navItems } from "./constants";
 import type { Page } from "./types";
 import { hasTerminalSession, parseRoute, useIsAdminPath } from "./utils/route";
-import { withWebBase } from "./webBase";
+import { withWebBase } from "./astribot/lib/webBase";
 import { Logo, Header, PlatformFooter } from "./components/shared";
 import { TerminalPage } from "./components/terminal";
 import { Overview } from "./pages/Overview";

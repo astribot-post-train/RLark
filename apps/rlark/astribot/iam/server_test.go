@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/rlinf/rlark/apps/rlark/pkg/submission"
+	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 )
 
 type memoryStore struct {

@@ -9,11 +9,11 @@ import (
 	"github.com/gin-gonic/gin"
 	gocache "github.com/patrickmn/go-cache"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth"
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth/cert"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
-	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 )
 
 // Constants used by the package.

@@ -13,8 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-logr/logr"
+	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 

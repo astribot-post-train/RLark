@@ -5,7 +5,7 @@ import { useRobotMachines } from "../components/useRobotMachines";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Boxes, Check, ChevronDown, House, KeyRound, ListFilter, Server } from "lucide-react";
-import { webBase } from "../../webBase";
+import { webBase } from "../lib/webBase";
 import { ApiError } from "../../api";
 import { clustersApi, nodesApi } from "../../backend";
 import { machinesApi, nodeAdmissionsApi, selfHealApi, siteNodesApi, stationsApi, type NodeOperation, type StationItem, type StationSummary } from "../api";

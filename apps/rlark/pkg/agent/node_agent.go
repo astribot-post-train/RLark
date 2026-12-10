@@ -14,12 +14,12 @@ import (
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	"github.com/rlinf/rlark/api/kubeclients/informers/externalversions"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/container"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/imagepull"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/nodeevents"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/network/nodeserver"
-	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 )
 
 // node agent

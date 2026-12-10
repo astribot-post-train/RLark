@@ -3,7 +3,7 @@ import type { RobotVR } from "./lib/robotVR.js";
 import type { MigrationConfirmation, MigrationPreview } from "./lib/provisionMigration.js";
 // The console's requests to the Gateway routes this fork adds. backend.ts keeps RLark's own.
 import { ApiError, request, requestJson, withQuery } from "../api.js";
-import { webBase } from "../webBase.js";
+import { webBase } from "./lib/webBase.js";
 import { nodesApi } from "../backend.js";
 import { withSlashes } from "./lib/slashes.js";
 import type { AdmittedMachine, IssuedNodeAdmission, MachineList, NodeAdmission, NodeClassAccess, RobotPowerDesired, SiteNode } from "./lib/siteNodeDisplay.js";
@@ -31,7 +31,13 @@ export interface StationListQuery extends Record<string, string | boolean | unde
 
 // A site node: the NetworkEnrollment of the node its name is, as GET /api/v1/station/stations lists it.
 export interface StationItem {
-  metadata: { name: string; namespace: string; uid?: string; labels?: Record<string, string>; annotations?: Record<string, string> };
+  metadata: {
+    name: string;
+    namespace: string;
+    uid?: string;
+    labels?: Record<string, string>;
+    annotations?: Record<string, string>;
+  };
   spec: {
     nodeUID: string;
     clusterID?: string;

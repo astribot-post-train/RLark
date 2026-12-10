@@ -52,7 +52,7 @@ import type { CRDTask } from "../crdModels";
 import { useAutoRefresh } from "../hooks";
 import { copyText } from "../utils/clipboard";
 import { crdToJob, describeVolumeSource, summaryToJob } from "../utils/crd";
-import { webBase } from "../webBase";
+import { webBase } from "../astribot/lib/webBase";
 import { effectiveJobPhase, type JobDisplayPhase } from "../utils/jobPhase";
 import { formatChinaDateTime } from "../utils/time";
 import { resolveSSHKeyOwners, type SSHUserKey } from "../utils/sshKeys";

@@ -29,7 +29,7 @@ import { CameraWallView, FleetPagination, WALL_PAGE_SIZE } from "../pages/Camera
 import { StationCard } from "../pages/StationCard";
 import { StationDetailDialog } from "../pages/StationDetailDialog";
 import { CardGrid, StationGroup, StationsSharedView, type SummaryFilter } from "../pages/StationsSharedView";
-import { withWebBase } from "../../webBase";
+import { withWebBase } from "../lib/webBase";
 
 // The robot operator's (guest) page: the administrator's site-node frame and cards, limited to power, driver, a
 // held home and a whole-machine restart. Every request goes through an allowlist of what the role may call.

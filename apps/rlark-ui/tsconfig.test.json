@@ -19,7 +19,6 @@
     "src/utils/imageReference.ts",
     "src/utils/job.ts",
     "src/utils/jobPhase.ts",
-    "src/utils/networkObservability.ts",
     "src/utils/nodeBatchMetadata.ts",
     "src/utils/nodeResources.ts",
     "src/utils/nodeState.ts",

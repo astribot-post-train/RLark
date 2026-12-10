@@ -1,5 +1,5 @@
 import { request, requestJson, withQuery, type LoginResponse } from "./api.js";
-import { withWebBase } from "./webBase.js";
+import { withWebBase } from "./astribot/lib/webBase.js";
 import type {
   AgentCertListItem,
   CRDDomain,

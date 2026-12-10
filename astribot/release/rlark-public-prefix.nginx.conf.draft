@@ -1,9 +1,9 @@
 # UNAPPLIED. Do not install this file on 192.168.60.173 or 10.254.240.2.
-# RLARK_WEB_BASE defaults to empty: the internal console stays at /.
-# This draft is only the public server's locations. The upstream must be an
-# rlark-ui process started with RLARK_WEB_BASE=/rlark. Do not point it at
-# Fleet, and do not strip /rlark. A blanket location /rlark/ would also
-# forward the management API, so public access uses an explicit method and path allowlist.
+# C2 serves the internal console on 80 and 5141 and the public entry on the
+# VPN-bound 10.254.240.1:18081 listener of the same rlark-ui container.
+# This unapplied draft describes an outer proxy only. Do not point it at Fleet,
+# and do not strip /rlark. A blanket location /rlark/ would also forward the
+# management API, so public access uses an explicit method and path allowlist.
 # Paths that are not listed here stay off the public server, including the
 # management console, IAM user changes, native /api/v1/auth/login,
 # upgrade jobs, system configuration, certificates, robot SSH keys, pod
@@ -40,7 +40,7 @@ map $request_uri $public_raw_path {
 }
 
 upstream rlark_public_ui {
-    server rlark-ui-public:80; # placeholder, not a live address
+    server 10.254.240.1:18081;
 }
 
 server {

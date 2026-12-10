@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { stripWebBase, webBase, withWebBase } from "../dist/test/webBase.js";
+import { stripWebBase, webBase, withWebBase } from "../dist/test/astribot/lib/webBase.js";
 
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const prefixNginx = await readFile(new URL("../../../astribot/release/rlark-ui.web-base.nginx.conf", import.meta.url), "utf8");
@@ -87,7 +87,8 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
 
 test("the outer prefix draft lists public locations and is not applied", () => {
   assert.match(draft, /UNAPPLIED/);
-  assert.match(draft, /RLARK_WEB_BASE defaults to empty/);
+  assert.match(draft, /C2 serves the internal console on 80 and 5141/);
+  assert.match(draft, /server 10\.254\.240\.1:18081/);
   assert.doesNotMatch(draft, /^location \/rlark\/ \{/m);
   assert.doesNotMatch(draft, /10\.254\.240\.1:33334/);
   assert.match(draft, /proxy_set_header Upgrade \$http_upgrade;/);
@@ -122,6 +123,8 @@ test("one image starts the internal and VPN-facing servers", () => {
   assert.match(publicNginx, /listen 18081;/);
   assert.match(publicNginx, /location = \/rlark\/ \{[\s\S]*?auth_request \/_iam_page;[\s\S]*?try_files \/public-prefix-does-not-serve-the-console =404;/);
   assert.match(publicNginx, /location = \/rlark\/login/);
+  assert.match(publicNginx, /location = \/rlark\/admin \{\s+if \(\$request_method !~ \^\(GET\|HEAD\)\$\) \{ return 405; \}\s+return 302 \/rlark\/admin\/stations;/);
+  assert.match(publicNginx, /location = \/rlark\/admin\/ \{\s+if \(\$request_method !~ \^\(GET\|HEAD\)\$\) \{ return 405; \}\s+return 302 \/rlark\/admin\/stations;/);
   assert.match(publicNginx, /location = \/rlark\/admin\/jobs/);
   assert.match(publicNginx, /location = \/rlark\/admin\/iam/);
   for (const path of ["me", "sessions", "users", "audit"]) {
