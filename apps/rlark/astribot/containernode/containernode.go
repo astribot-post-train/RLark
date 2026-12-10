@@ -73,7 +73,7 @@ type RDMA struct {
 
 func LoadConfig(path string) (Config, error) {
 	cfg := Config{KubeletPort: 10250, TunnelInterface: "st-wg0", Proot: "proot",
-		MemoryDirectory: "/dev/shm/rlark-container-node", WorkDirectory: "/var/lib/rlark-container-node"}
+		MemoryDirectory: "/dev/shm/rcn", WorkDirectory: "/var/lib/rlark-container-node"}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return cfg, err

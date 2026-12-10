@@ -443,19 +443,17 @@ func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *con
 		command = slices.Concat(img.Config.Entrypoint, expandAll(c.Args))
 	}
 
-	user, group, _ := strings.Cut(img.Config.User, ":")
-	uid, uidErr := strconv.ParseInt(cmp.Or(user, "0"), 10, 32)
-	gid, gidErr := strconv.ParseInt(cmp.Or(group, "0"), 10, 32)
+	uid, gid, idErr := imageUser(img.Root, img.Config.User)
 	for _, sc := range []*corev1.SecurityContext{{RunAsUser: pod.Spec.SecurityContext.RunAsUser, RunAsGroup: pod.Spec.SecurityContext.RunAsGroup}, c.SecurityContext} {
 		if sc != nil && sc.RunAsUser != nil {
-			uid, uidErr = *sc.RunAsUser, nil
+			uid = *sc.RunAsUser
 		}
 		if sc != nil && sc.RunAsGroup != nil {
-			gid, gidErr = *sc.RunAsGroup, nil
+			gid = *sc.RunAsGroup
 		}
 	}
-	if err := errors.Join(uidErr, gidErr); err != nil {
-		fail("CreateContainerConfigError", fmt.Errorf("image user %q: only numeric users are supported: %w", img.Config.User, err))
+	if idErr != nil {
+		fail("CreateContainerConfigError", fmt.Errorf("image user %q: %w", img.Config.User, idErr))
 		return
 	}
 
@@ -820,4 +818,46 @@ func (w *podWorker) status(pod *corev1.Pod) corev1.PodStatus {
 		s.Conditions[i] = condition
 	}
 	return s
+}
+
+// imageUser is the uid and gid of an image's USER ("user[:group]"), each a
+// number or a name in the image's /etc/passwd and /etc/group, as runc looks
+// them up; a named user without a group runs in its passwd group.
+func imageUser(root, spec string) (uid, gid int64, err error) {
+	user, group, _ := strings.Cut(spec, ":")
+	lookup := func(file, name string) ([]string, error) {
+		path, err := inRoot(root, "/etc/"+file)
+		if err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if fields := strings.Split(line, ":"); len(fields) > 3 && fields[0] == name {
+				return fields, nil
+			}
+		}
+		return nil, fmt.Errorf("%s is not in the image's /etc/%s", name, file)
+	}
+	if uid, err = strconv.ParseInt(cmp.Or(user, "0"), 10, 32); err != nil {
+		fields, lookupErr := lookup("passwd", user)
+		if lookupErr != nil {
+			return 0, 0, lookupErr
+		}
+		uid, err = strconv.ParseInt(fields[2], 10, 32)
+		group = cmp.Or(group, fields[3])
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	if gid, err = strconv.ParseInt(cmp.Or(group, "0"), 10, 32); err != nil {
+		fields, lookupErr := lookup("group", group)
+		if lookupErr != nil {
+			return 0, 0, lookupErr
+		}
+		gid, err = strconv.ParseInt(fields[2], 10, 32)
+	}
+	return uid, gid, err
 }

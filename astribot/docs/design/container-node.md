@@ -58,7 +58,7 @@ The node carries `station.rlark.io/network=host`, the label of joined machines. 
   - conditions, `nodeInfo`, the kubelet port;
   - a Lease renewed every 10 s, before the status and independent of it; each round's API calls end after 10 s.
 - **Pods:**
-  - **Containers:** init containers, then containers; image `ENTRYPOINT`/`CMD`/`Env`/`WorkingDir`/`User`; `$(VAR)` expansion; env from values, fields, Secrets and ConfigMaps; `envFrom`.
+  - **Containers:** init containers, then containers; image `ENTRYPOINT`/`CMD`/`Env`/`WorkingDir`/`User` (a name is looked up in the image's `/etc/passwd` and `/etc/group`); `$(VAR)` expansion; env from values, fields, Secrets and ConfigMaps; `envFrom`.
   - **Volumes:** emptyDir (Memory in `memoryDirectory`); secret, configMap, downwardAPI and projected (including bound service account tokens, renewed at 80 % of their life), written atomically and refreshed every 60 s; hostPath; PVC and ephemeral volumes through `storageClasses`; subPath.
   - **Lifecycle:** restart policies with CrashLoopBackOff (10 s doubling to 5 min, reset after 10 min of running); startup, liveness and readiness probes (exec, httpGet, tcpSocket; a timed-out exec probe or preStop is killed with its whole process group); preStop; grace periods; the standard container reasons, pod conditions and phase; events.
   - **Deletion:** the pod is stopped and cleaned up, its final status is written (Succeeded if every container exited 0, otherwise Failed, with Terminated container states), and it is deleted with grace 0 and a UID precondition, as the kubelet does. A Job with a podFailurePolicy releases its pod only once the phase is final.
@@ -82,8 +82,7 @@ The node carries `station.rlark.io/network=host`, the label of joined machines. 
   - gRPC probes (they always pass);
   - readiness gates, qosClass;
   - per-pod stats in `/stats/summary`;
-  - WebSocket exec, attach and port-forward;
-  - non-numeric image users.
+  - WebSocket exec, attach and port-forward.
 - **The image cache is never pruned.**
 - **The gateway keeper cannot replace the gateway program.** It judges the new program by following `/proc/<pid>/exe` of the running gateway; under proot that link resolves inside the container's root, where the machine's path does not exist. Every new version is therefore rejected and the one in `<state>/bin/station-gateway` keeps running; replace that file to upgrade. The `gateway-program` container of `station-agent-host` stays not ready.
 - **The agent is not a child subreaper.** Processes orphaned inside containers are reaped by the machine's PID 1. If `container-node` itself is PID 1, run it under an init such as `tini`.
@@ -98,7 +97,7 @@ One YAML file, read strictly (unknown fields are an error).
 | `clusterID` | required | The member cluster. |
 | `stateDirectory` | required | Shared storage, kept across machine replacements: WireGuard key, `station/` documents, `bin/station-gateway`, gateway drop-ins (`unit.d/`), `join.json`, `pki/` (kubelet client and serving certificates), `system-uuid`, `gpus.json`. |
 | `workDirectory` | `/var/lib/rlark-container-node` | Local disk: image cache, container roots, logs, emptyDirs. |
-| `memoryDirectory` | `/dev/shm/rlark-container-node` | emptyDir volumes of medium Memory. |
+| `memoryDirectory` | `/dev/shm/rcn` | emptyDir volumes of medium Memory, each at `<memoryDirectory>/<first 8 characters of the pod UID>/<volume>`. Keep it short: proot moves a Unix socket whose translated path is longer than 108 bytes to one file per proot, where a second one replaces the first (Ray binds its raylet and object store sockets under `/dev/shm`). |
 | `stationAPI` | required | Station API through the tunnel, e.g. `https://10.254.240.1:18443`. |
 | `admissionCode` | | The admission code. Keep it until the node has its client certificate (`<state>/pki/kubelet-client-current.pem`); after that it can be removed. |
 | `stationAPICAHash` | | sha256 of Station API's CA certificate, as hex or `sha256:<hex>`. |

@@ -110,8 +110,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
   - gRPC 探针（总是通过）；
   - readiness gate、qosClass；
   - `/stats/summary` 里的按 Pod 统计；
-  - WebSocket exec、attach 和 port-forward；
-  - 非数字的镜像用户。
+  - WebSocket exec、attach 和 port-forward。
 - **镜像缓存从不清理。**
 - **网关保管器换不了网关程序。** 它跟着运行中网关的 `/proc/<pid>/exe` 判断新程序；proot 下这个链接在容器的根目录里解析，那里没有机器上的路径。所以每个新版本都会被拒，`<state>/bin/station-gateway` 里的那份继续运行；升级就替换这个文件。`station-agent-host` 的 `gateway-program` 容器一直不就绪。
 - **代理不是子进程收割者（subreaper）。** 容器里成为孤儿的进程由机器的 PID 1 收割。如果 `container-node` 本身就是 PID 1，要放在 `tini` 这样的 init 下运行。
@@ -126,7 +125,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 | `clusterID` | 必填 | 成员集群。 |
 | `stateDirectory` | 必填 | 共享存储，换机器后保留：WireGuard 密钥、`station/` 文档、`bin/station-gateway`、网关 drop-in（`unit.d/`）、`join.json`、`pki/`（kubelet 客户端和服务证书）、`system-uuid`、`gpus.json`。 |
 | `workDirectory` | `/var/lib/rlark-container-node` | 本地盘：镜像缓存、容器根目录、日志、emptyDir。 |
-| `memoryDirectory` | `/dev/shm/rlark-container-node` | Memory 介质的 emptyDir。 |
+| `memoryDirectory` | `/dev/shm/rcn` | Memory 介质的 emptyDir，放在 `<memoryDirectory>/<Pod UID 前 8 位>/<卷名>`。要短：翻译后超过 108 字节的 Unix 套接字路径，proot 每个实例只放到一个文件里，第二个会顶掉第一个（Ray 在 `/dev/shm` 下建 raylet 和对象存储两个套接字）。 |
 | `stationAPI` | 必填 | 经隧道访问的 Station API，例如 `https://10.254.240.1:18443`。 |
 | `admissionCode` | | 入网码。节点拿到客户端证书（`<state>/pki/kubelet-client-current.pem`）之前要保留，之后可以删掉。 |
 | `stationAPICAHash` | | Station API CA 证书的 sha256，写成十六进制或 `sha256:<hex>`。 |

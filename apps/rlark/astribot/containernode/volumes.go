@@ -58,7 +58,10 @@ func (v *volumes) mount(ctx context.Context, pod *corev1.Pod) (map[string]string
 		switch {
 		case vol.EmptyDir != nil:
 			if vol.EmptyDir.Medium == corev1.StorageMediumMemory {
-				dir = filepath.Join(v.cfg.MemoryDirectory, string(pod.UID), vol.Name)
+				// Short: proot moves a Unix socket whose translated path passes 108
+				// bytes to one file per proot, where a second such socket (Ray's
+				// raylet and object store under /dev/shm) takes the first's place.
+				dir = filepath.Join(v.cfg.MemoryDirectory, string(pod.UID)[:min(8, len(pod.UID))], vol.Name)
 			}
 			if err := os.MkdirAll(dir, 0o777); err != nil {
 				return nil, err
@@ -157,7 +160,7 @@ func (v *volumes) remove(pod types.UID) error {
 	}
 	v.mu.Unlock()
 	// The rest is under <work>/pods/<uid>, which the callers remove whole.
-	return os.RemoveAll(filepath.Join(v.cfg.MemoryDirectory, string(pod)))
+	return os.RemoveAll(filepath.Join(v.cfg.MemoryDirectory, string(pod)[:min(8, len(pod))]))
 }
 
 // render writes a secret, configMap, downwardAPI or projected volume. The
