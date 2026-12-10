@@ -39,9 +39,8 @@ the Node:
 A camera's ladder starts over once it has sent for 5 minutes: one that comes back for a moment and stalls again goes
 on up it. A stuck camera leaves the ladder until it has sent for 5 minutes again or moved to another USB port
 (rewired; a reset keeps the port), when its ladder starts over; the others keep theirs. Its driver is restarted once
-an hour, and only while nothing marks the robot in use (/run/rlark/in-use): each restart blanks the cameras that work
-(s1u-03 11-21: hourly under any Run, 89 restarts of every camera in 26 h), and it brought the head back for minutes
-to half an hour at a time. Its Event CameraStuck carries what
+an hour, whether or not a Run uses the robot (user 12-10: RLark waits for no Run), though each restart blanks the
+cameras that work for about 25 s; it brought the head back for minutes to half an hour at a time. Its Event CameraStuck carries what
 the orin container found on the Orin (diagnosis: on the USB or not and where, the vendor's camera process, an Orbbec
 camera's colour and depth streams in the SDK's log). Nothing is done in the first 90 s.
 
@@ -78,7 +77,7 @@ import numpy
 
 import body_observer
 from camera_rtsp import SourceLease
-from power import again, camera_switching, in_use, vital, watch_master
+from power import again, camera_switching, vital, watch_master
 
 # Each view by the vendor driver's name of its camera, in the wall's order.
 VENDOR = {"head": "head_rgbd", "torso": "torso_rgbd", "wrist_left": "left_wrist_rgbd", "wrist_right": "right_wrist_rgbd"}
@@ -232,8 +231,8 @@ class Recovery:
     the vendor's camera driver (it raises when the vendor's service is away); ``event(reason, message, kind)`` tells
     the Node; ``directory`` is shared with the orin container."""
 
-    def __init__(self, cameras, restart, directory, event, wall=time.time, busy=in_use):
-        self.cameras, self.restart, self.event, self.wall, self.busy = cameras, restart, event, wall, busy
+    def __init__(self, cameras, restart, directory, event, wall=time.time):
+        self.cameras, self.restart, self.event, self.wall = cameras, restart, event, wall
         self.directory = Path(directory)
         self.started = cameras.clock()
         self.records = {view: dict(step=0, attempts=0, next_attempt_at=None, last_action=None, last_result=None,
@@ -433,18 +432,18 @@ class Recovery:
                 self.mark(reset, now, last_action="usb_reset", last_result="%s; driver %s" % (detail, said))
                 self.book(others, restarted, said, now)
             return
-        # Stuck and still without frames: the driver once an hour, only while nobody uses the robot.
+        # Stuck and still without frames: the driver once an hour, whether or not a Run uses the robot (user 12-10).
         dark = [view for view in self.stuck if states[view] in ("stale", "absent")]
         # A driver whose service failed is asked as often as before: once its service answers, it starts. Not after a
         # restart for cameras silent together, which this restart's own blank causes (s1u-147 12-05: the two
         # retriggered each other, 6 driver restarts in 2 minutes).
         retry = RESTART_SECONDS[0] if self.unanswered else STUCK_RETRY_SECONDS
-        if dark and now - self.retried_at >= retry and not self.busy():
+        if dark and now - self.retried_at >= retry:
             self.retried_at = now
             gone = sorted((view for view in dark if self.records[view]["last_result"] == NO_DEVICE), key=VIEWS.index)
             if gone:  # not on the bus: their ports' power anew, which found one of s1u-054's three (12-03)
                 self.request = self.ask("reset", gone, now)
-            elif self.restart_drivers(sorted(dark, key=VIEWS.index), "stuck, the robot not in use")[0]:
+            elif self.restart_drivers(sorted(dark, key=VIEWS.index), "stuck")[0]:
                 self.unrestarted_since = None
             return
         if not down:

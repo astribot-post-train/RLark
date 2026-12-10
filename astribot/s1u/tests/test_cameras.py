@@ -54,10 +54,10 @@ class Robot:
     """A body's cameras under a clock of the test's, with the ladder's doings recorded."""
 
     def __init__(self, tmp_path, body="s1u"):
-        self.now, self.restarts, self.events, self.fails, self.busy = 0.0, [], [], None, ""
+        self.now, self.restarts, self.events, self.fails = 0.0, [], [], None
         self.cameras = cameras.Cameras(BODIES[body], clock=lambda: self.now)
         self.recovery = cameras.Recovery(self.cameras, self.restart, tmp_path, lambda *event: self.events.append(event),
-                                         wall=lambda: 1795000000.0 + self.now, busy=lambda: self.busy)
+                                         wall=lambda: 1795000000.0 + self.now)
         self.sending = set(self.cameras.views)
         self.rate = dict.fromkeys(self.cameras.views, 30)
 
@@ -174,16 +174,12 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     assert robot.restarts[-1] == stopped + 36 and robot.said()["cameras"]["wrist_left"]["attempts"] == 1
     assert robot.events[-1] == ("CameraDriverRestart", "the camera driver restarted for wrist_left (no frames)", "Normal")
     robot.sending.add("wrist_left")
-    # While a Run uses the robot, no restart for the stuck head: it would blank the cameras that work.
-    robot.busy = "station: r-1"
-    events = len(robot.events)
-    robot.run(7200)
-    assert len(robot.restarts) == 4 and len(robot.events) == events and robot.said()["state"] == "stuck"
-    # Not in use: its driver once an hour, from an hour after it was given up; it stays stuck meanwhile.
-    robot.busy = ""
-    robot.run(1)
+    # Its driver once an hour, from an hour after it was given up, whether or not a Run uses the robot (user 12-10);
+    # it stays stuck meanwhile.
+    while len(robot.restarts) == 4:
+        robot.run(1)
     assert robot.restarts[-1] == robot.now and robot.events[-1] == (
-        "CameraDriverRestart", "the camera driver restarted for head (stuck, the robot not in use)", "Normal")
+        "CameraDriverRestart", "the camera driver restarted for head (stuck)", "Normal")
     assert robot.said()["state"] == "stuck" and robot.said()["cameras"]["head"]["last_result"] == cameras.STUCK
     retried = robot.now
     # A moment of frames is not out of stuck: stalled again, stuck again at once, and nothing until the next hour.
@@ -772,7 +768,7 @@ def test_cameras_that_go_silent_together_lost_their_driver_and_none_is_reset(tmp
     robot = Robot(tmp_path)
     robot.sending = {"torso", "wrist_left", "wrist_right"}
     robot.recovery.stuck.add("head")
-    robot.recovery.retried_at, robot.busy = 0.0, "a Run"  # given up, its hourly retry held
+    robot.recovery.retried_at = 0.0  # given up an hour after this test's 400 s
     robot.run(200)
     robot.sending, robot.fails = set(), None
     robot.run(200)  # the driver restarted every 45 s, which counts for no camera
@@ -801,9 +797,8 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
     robot = Robot(tmp_path)
     robot.recovery.stuck.add("head")
     robot.sending.discard("head")
-    robot.recovery.retried_at, robot.busy = 0.0, "a Run"
+    robot.recovery.retried_at = 0.0
     robot.run(200)
-    robot.busy = ""
     blank_until = [0.0]
 
     def restart():  # each restart blanks every camera for 40 s
