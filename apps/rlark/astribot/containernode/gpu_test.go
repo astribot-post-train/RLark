@@ -1,0 +1,186 @@
+package containernode
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// testGPUs is a machine whose /dev holds the given GPUs and a few other entries.
+func testGPUs(t *testing.T, cfg Config, count int) *gpus {
+	t.Helper()
+	dir := t.TempDir()
+	dev := filepath.Join(dir, "dev")
+	for _, path := range []string{"dev/shm", "dev/infiniband"} {
+		if err := os.MkdirAll(filepath.Join(dir, path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := []string{"null", "nvidiactl", "nvidia-uvm"}
+	for i := range count {
+		names = append(names, "nvidia"+string(rune('0'+i)))
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dev, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/proc/self/fd", filepath.Join(dev, "fd")); err != nil {
+		t.Fatal(err)
+	}
+	g := &gpus{cfg: cfg, dev: dev, file: filepath.Join(dir, "gpus.json"), driver: []string{"/usr/lib/libcuda.so.1"}}
+	if err := g.load(); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func TestGPUAssignmentIsIdempotentPersistedAndReleased(t *testing.T) {
+	g := testGPUs(t, Config{}, 4)
+	if g.count() != 4 {
+		t.Fatalf("count = %d", g.count())
+	}
+	first, err := g.assign("pod-a", "main", 2)
+	if err != nil || !slices.Equal(first, []int{0, 1}) {
+		t.Fatalf("assign = %v, %v", first, err)
+	}
+	again, _ := g.assign("pod-a", "main", 2)
+	if !slices.Equal(again, first) {
+		t.Fatalf("second assign = %v, want %v", again, first)
+	}
+	if none, err := g.assign("pod-a", "sidecar", 0); err != nil || none != nil {
+		t.Fatalf("assign 0 = %v, %v", none, err)
+	}
+	if _, err := g.assign("pod-b", "main", 3); err == nil {
+		t.Fatal("3 GPUs assigned with 2 free")
+	}
+
+	// A restarted agent reads the same assignment back.
+	restarted := &gpus{dev: g.dev, file: g.file}
+	if err := restarted.load(); err != nil {
+		t.Fatal(err)
+	}
+	other, err := restarted.assign("pod-b", "engine", 2)
+	if err != nil || !slices.Equal(other, []int{2, 3}) {
+		t.Fatalf("assign after restart = %v, %v", other, err)
+	}
+	holders := restarted.holders()
+	slices.Sort(holders)
+	if !slices.Equal(holders, []types.UID{"pod-a", "pod-b"}) {
+		t.Fatalf("holders = %v", holders)
+	}
+	if err := restarted.release("pod-a"); err != nil {
+		t.Fatal(err)
+	}
+	if free := restarted.free(); !slices.Equal(free, []int{0, 1}) {
+		t.Fatalf("free after release = %v", free)
+	}
+}
+
+func TestDevViewHidesOtherGPUs(t *testing.T) {
+	g := testGPUs(t, Config{}, 3)
+	devDir := filepath.Join(t.TempDir(), "dev")
+	binds, err := g.binds([]int{1}, devDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][2]string{{devDir, "/dev"}}
+	for _, name := range []string{"infiniband", "null", "nvidia-uvm", "nvidia1", "nvidiactl", "shm"} {
+		want = append(want, [2]string{filepath.Join(g.dev, name), "/dev/" + name})
+	}
+	want = append(want, [2]string{"/usr/lib/libcuda.so.1", "/usr/lib/libcuda.so.1"})
+	if !slices.Equal(binds, want) {
+		t.Fatalf("binds = %v\nwant %v", binds, want)
+	}
+	if target, err := os.Readlink(filepath.Join(devDir, "fd")); err != nil || target != "/proc/self/fd" {
+		t.Fatalf("fd link = %q, %v", target, err)
+	}
+	if info, err := os.Stat(filepath.Join(devDir, "shm")); err != nil || !info.IsDir() {
+		t.Fatalf("shm placeholder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(devDir, "nvidia0")); !os.IsNotExist(err) {
+		t.Fatalf("nvidia0 placeholder exists: %v", err)
+	}
+
+	// Without GPUs: no GPU device and no driver files; a rebuilt view drops
+	// what an earlier one had.
+	binds, err = g.binds(nil, devDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bind := range binds {
+		if gpuDevice.MatchString(filepath.Base(bind[0])) || bind[1] == "/usr/lib/libcuda.so.1" {
+			t.Fatalf("GPU-less view binds %v", bind)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(devDir, "nvidia1")); !os.IsNotExist(err) {
+		t.Fatalf("nvidia1 placeholder kept: %v", err)
+	}
+}
+
+func TestDriverFilesFromLinkerCache(t *testing.T) {
+	ldconfig := []byte(`1234 libs found in cache ` + "`/etc/ld.so.cache'" + `
+	libnvidia-ml.so.1 (libc6,x86-64) => /lib/x86_64-linux-gnu/libnvidia-ml.so.1
+	libcudart.so.12 (libc6,x86-64) => /usr/local/cuda/lib64/libcudart.so.12
+	libcuda.so.1 (libc6,x86-64) => /lib/x86_64-linux-gnu/libcuda.so.1
+	libc.so.6 (libc6,x86-64) => /lib/x86_64-linux-gnu/libc.so.6
+`)
+	files := driverFiles(ldconfig)
+	if !slices.Equal(files[:2], []string{"/lib/x86_64-linux-gnu/libnvidia-ml.so.1", "/lib/x86_64-linux-gnu/libcuda.so.1"}) {
+		t.Fatalf("driver files = %v", files)
+	}
+	for _, file := range files[2:] {
+		if filepath.Base(file) == "libcudart.so.12" || filepath.Base(file) == "libc.so.6" {
+			t.Fatalf("not a driver file: %s", file)
+		}
+	}
+}
+
+func TestKeepaliveRunsOnFreeGPUsAndYieldsToAssignment(t *testing.T) {
+	out := t.TempDir()
+	g := testGPUs(t, Config{Keepalive: []string{"sh", "-c", "echo $$ > " + out + "/{gpu}; exec sleep 600"}}, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- g.keepalive(ctx) }()
+
+	for _, gpu := range []string{"0", "1"} {
+		waitFor(t, func() bool { _, err := os.Stat(filepath.Join(out, gpu)); return err == nil })
+	}
+	g.mu.Lock()
+	taken, kept := g.keepers[0], g.keepers[1]
+	g.mu.Unlock()
+	if _, err := g.assign("pod", "main", 1); err != nil {
+		t.Fatal(err)
+	}
+	// assign returns only after the keeper on its GPU has exited.
+	select {
+	case <-taken.done:
+	default:
+		t.Fatal("keeper of the assigned GPU still runs")
+	}
+	select {
+	case <-kept.done:
+		t.Fatal("keeper of the free GPU stopped")
+	default:
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	<-kept.done
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+	}
+}

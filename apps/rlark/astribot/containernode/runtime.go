@@ -1,0 +1,286 @@
+package containernode
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+)
+
+// markerVariable is set in every process of a container to "<pod uid>/<container>".
+// Without PID namespaces or cgroups it is how the node finds a container's
+// processes, also those that left its process group or outlived the agent.
+const markerVariable = "RLARK_CONTAINER_NODE_ID"
+
+// containerSpec is one container as the runtime starts it.
+type containerSpec struct {
+	Marker     string // "<pod uid>/<container>"
+	Root       string
+	Argv       []string
+	Env        []string
+	WorkingDir string
+	UID, GID   uint32
+	Binds      [][2]string // {host, inside}
+	Log        string      // CRI log file
+}
+
+// argv is the proot command line that runs s.Argv in s.Root. /proc/1/fd/1 and
+// /proc/1/fd/2 are the container's output FIFOs: scripts that write to the
+// container log through PID 1's descriptors (">> /proc/1/fd/1") reach it here,
+// where PID 1 is the machine's init.
+func argv(cfg Config, s containerSpec) []string {
+	args := []string{cfg.Proot, "-r", s.Root, "-w", cmp.Or(s.WorkingDir, "/"), "-b", "/proc", "-b", "/sys"}
+	for _, bind := range s.Binds {
+		args = append(args, "-b", bind[0]+":"+bind[1])
+	}
+	args = append(args, "-b", s.Log+".stdout:/proc/1/fd/1", "-b", s.Log+".stderr:/proc/1/fd/2")
+	return append(args, s.Argv...)
+}
+
+// command runs args inside the root of s: the container itself, its probes,
+// preStop hooks and exec sessions. The caller sets the command's I/O.
+func command(cfg Config, s containerSpec, args []string) *exec.Cmd {
+	s.Argv = args
+	line := argv(cfg, s)
+	cmd := exec.Command(line[0], line[1:]...)
+	cmd.Env = append(slices.Clip(s.Env), markerVariable+"="+s.Marker)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if s.UID != uint32(os.Getuid()) || s.GID != uint32(os.Getgid()) {
+		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: s.UID, Gid: s.GID}
+	}
+	return cmd
+}
+
+// start starts the container. Its stdout and stderr are named FIFOs (bound
+// at /proc/1/fd/1 and 2) that the agent copies into the CRI log until every
+// writer is gone, as a container runtime's shim does with its pipes; the
+// returned command ends when the container's main process does.
+func start(cfg Config, s containerSpec) (*exec.Cmd, error) {
+	if err := os.MkdirAll(filepath.Dir(s.Log), 0o755); err != nil {
+		return nil, err
+	}
+	cmd := command(cfg, s, s.Argv)
+	var files []*os.File // per stream: FIFO read end, FIFO write end, log
+	closeAll := func() {
+		for _, f := range files {
+			f.Close()
+		}
+	}
+	for _, stream := range []string{"stdout", "stderr"} {
+		fifo := s.Log + "." + stream
+		os.Remove(fifo)
+		if err := errors.Join(syscall.Mkfifo(fifo, 0o600), os.Chown(fifo, int(s.UID), int(s.GID))); err != nil {
+			closeAll()
+			return nil, err
+		}
+		// Non-blocking, so opening the read end does not wait for a writer.
+		reader, readerErr := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		writer, writerErr := os.OpenFile(fifo, os.O_WRONLY, 0)
+		log, logErr := os.OpenFile(s.Log, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
+		files = append(files, reader, writer, log)
+		if err := errors.Join(readerErr, writerErr, logErr); err != nil {
+			closeAll()
+			return nil, err
+		}
+	}
+	cmd.Stdout, cmd.Stderr = files[1], files[4]
+	if err := cmd.Start(); err != nil {
+		closeAll()
+		return nil, err
+	}
+	files[1].Close()
+	files[4].Close()
+	go copyLog(files[0], files[2], "stdout")
+	go copyLog(files[3], files[5], "stderr")
+	return cmd, nil
+}
+
+// copyLog writes the lines of one stream in the CRI log format the kubelet
+// reads: "<time> <stream> F <line>", and a line longer than 16 KiB as "P"
+// parts followed by its "F" end. Each record is one append write, so the two
+// streams interleave by whole records.
+func copyLog(stream *os.File, log *os.File, name string) {
+	defer os.Remove(stream.Name())
+	defer stream.Close()
+	defer log.Close()
+	reader := bufio.NewReaderSize(stream, 16<<10)
+	for {
+		line, err := reader.ReadSlice('\n')
+		tag := "P"
+		if err != bufio.ErrBufferFull {
+			tag, line = "F", bytes.TrimSuffix(line, []byte("\n"))
+		}
+		if len(line) > 0 || err == nil {
+			log.Write(fmt.Appendf(nil, "%s %s %s %s\n", time.Now().Format(time.RFC3339Nano), name, tag, line))
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			return
+		}
+	}
+}
+
+// processes lists the processes whose marker satisfies match. Zombies have
+// an empty environ and are not listed.
+func processes(match func(marker string) bool) []int {
+	entries, _ := os.ReadDir("/proc")
+	var pids []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		environ, _ := os.ReadFile(filepath.Join("/proc", entry.Name(), "environ"))
+		for variable := range strings.SplitSeq(string(environ), "\x00") {
+			if marker, ok := strings.CutPrefix(variable, markerVariable+"="); ok && match(marker) {
+				pids = append(pids, pid)
+				break
+			}
+		}
+	}
+	return pids
+}
+
+// stop ends a container the way a runtime does: SIGTERM, up to grace for
+// its processes to exit, then SIGKILL. Signals go to every marked process
+// and to the process groups they were in, which also reaches children that
+// dropped their environment.
+func stop(marker string, grace time.Duration) {
+	ours := func(m string) bool { return m == marker }
+	groups := map[int]bool{}
+	signal := func(sig syscall.Signal) {
+		for _, pid := range processes(ours) {
+			if group, err := syscall.Getpgid(pid); err == nil {
+				groups[group] = true
+			}
+			syscall.Kill(pid, sig)
+		}
+		for group := range groups {
+			syscall.Kill(-group, sig)
+		}
+	}
+	signal(syscall.SIGTERM)
+	for deadline := time.Now().Add(grace); time.Now().Before(deadline) && len(processes(ours)) > 0; {
+		time.Sleep(100 * time.Millisecond)
+	}
+	signal(syscall.SIGKILL)
+}
+
+// killLeftovers kills the containers of an earlier agent on this machine: the
+// agent does not know their state, so their pods start them again. It waits
+// until they are gone, so their GPUs are free.
+func killLeftovers() {
+	all := func(string) bool { return true }
+	for pids := processes(all); len(pids) > 0; pids = processes(all) {
+		for _, pid := range pids {
+			if group, err := syscall.Getpgid(pid); err == nil {
+				syscall.Kill(-group, syscall.SIGKILL)
+			}
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// readLog writes a CRI log as the kubelet serves it: the content of each
+// record, with its time first when asked. With opts.Follow it keeps reading
+// while follow reports that the container may write more, then reads once
+// more so the last lines are not lost.
+func readLog(path string, opts corev1.PodLogOptions, w io.Writer, follow func() bool) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if opts.TailLines != nil {
+		// Read backwards from the end to the start of the last TailLines lines,
+		// so a short tail of a long log reads little. The log ends with a
+		// newline, which does not start a line: found begins at -1.
+		size, err := file.Seek(0, io.SeekEnd)
+		if err != nil {
+			return err
+		}
+		offset, found, buffer := int64(0), int64(-1), make([]byte, 64<<10)
+		for end := size; end > 0 && offset == 0; {
+			start := max(0, end-int64(len(buffer)))
+			chunk := buffer[:end-start]
+			if _, err := file.ReadAt(chunk, start); err != nil {
+				return err
+			}
+			for i := len(chunk) - 1; i >= 0; i-- {
+				if chunk[i] == '\n' {
+					if found++; found == *opts.TailLines {
+						offset = start + int64(i) + 1
+						break
+					}
+				}
+			}
+			end = start
+		}
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			return err
+		}
+	}
+	var since time.Time
+	if opts.SinceTime != nil {
+		since = opts.SinceTime.Time
+	}
+	if opts.SinceSeconds != nil {
+		since = time.Now().Add(-time.Duration(*opts.SinceSeconds) * time.Second)
+	}
+	limit := int64(math.MaxInt64)
+	if opts.LimitBytes != nil {
+		limit = *opts.LimitBytes
+	}
+	reader := bufio.NewReader(file)
+	var pending []byte
+	last := false
+	for {
+		data, err := reader.ReadBytes('\n')
+		pending = append(pending, data...)
+		if err == io.EOF {
+			if !opts.Follow || last {
+				return nil
+			}
+			if last = !follow(); !last {
+				time.Sleep(250 * time.Millisecond)
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		fields := bytes.SplitN(bytes.TrimSuffix(pending, []byte("\n")), []byte(" "), 4)
+		pending = nil
+		if len(fields) < 4 {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, string(fields[0]))
+		if err != nil || at.Before(since) {
+			continue
+		}
+		out := fields[3]
+		if string(fields[2]) == "F" {
+			out = append(out, '\n')
+		}
+		if opts.Timestamps {
+			out = slices.Concat(fields[0], []byte(" "), out)
+		}
+		n, err := w.Write(out[:min(int64(len(out)), limit)])
+		if limit -= int64(n); err != nil || limit == 0 {
+			return err
+		}
+	}
+}

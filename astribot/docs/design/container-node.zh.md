@@ -1,0 +1,161 @@
+# rlark-container-node：没有 kubelet 的节点
+
+[English](container-node.md)
+
+## 是什么
+
+`container-node`（`apps/rlark/astribot/cmd/container-node`，包 `apps/rlark/astribot/containernode`）是一个 Go 程序。一台跑不了 kubelet 的机器靠它成为 RLark 成员集群的节点。它做这些事：
+
+- 跑场站隧道（`station-gateway`），做法和入网机器上的 `rlark-station-gateway.service` 单元一样；
+- 兑换 RLark 入网码，再引导出 kubelet 的客户端凭证，和 `station-bootstrap`、`kubeadm join` 做的一样；
+- 注册 Kubernetes Node，上报状态，续租 Lease；
+- 把绑到本节点的 Pod 作为 `proot` 下的进程运行，每个容器有自己的根目录；
+- 提供 kubelet API，供 `kubectl logs`、`kubectl exec` 和指标使用。
+
+## 为什么
+
+金山云星流上的 GPU 是以容器给的，不是整台机器。这种容器以 root 运行，有 `NET_ADMIN` 和 `IPC_LOCK`，能用 `/dev/net/tun`、WireGuard 和 `ptrace`。但它没有 `SYS_ADMIN`，不能挂载，cgroup v2 只读，也没有自己的 PID 和挂载命名空间。containerd 和 kubelet 都离不开这些，所以这种容器做不了普通节点。
+
+Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：同样的 Job、Pod、DaemonSet、日志和 exec。`container-node` 在这种容器允许的范围内顶替 kubelet。
+
+## 节点怎么入网
+
+它入网的方式，和一台只能经隧道到达 Station API 的入网机器一样（`astribot/station/bootstrap/tunnel.sh`）。
+
+1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上装好 `proot`。
+2. **写配置文件**（见下面的配置说明），放在状态目录旁边。
+3. **生成密钥并打印公钥：**
+
+   ```bash
+   container-node public-key --config <文件>
+   ```
+
+4. **在 SiteNetwork 里声明节点**（`rlarkctl network spec -o json`，修改后 `rlarkctl network set-spec -f spec.json`）。
+   - 在 `spec.nodes` 加一项，写上 `clusterID`、`nodeName`、`publicKey` 和固定的隧道 `address`，角色是 Leaf。
+   - 容器没有公网地址，要拨一个枢纽，所以至少要有一个带公网端点的金山云枢纽打开 `relay: true`（`rlarkctl network relay <集群> <枢纽> on`）。
+   - 场站还有别的转发枢纽时，把场站的 `relay` 指向它。
+5. **放声明文档。** 把 SiteNetwork `status.declared[]` 里该节点的 `config` 放到 `<state>/station/bootstrap.json`。机器上的 `/etc/rlark/station` 链接到 `<state>/station`。
+6. **发入网码：** `rlarkctl admission issue --cluster-id <集群> --node-name <节点> --category Server --out code.json`。
+   - 把 `code` 填进 `admissionCode`。
+   - 把 `command` 里用 `sha256sum` 核对的 CA 摘要填进 `stationAPICAHash`。
+7. **运行一条命令**，并让它一直跑着（用平台的启动命令，或一个守护进程）：
+
+   ```bash
+   container-node --config <文件>
+   ```
+
+程序启动时依次做这些：
+
+1. 把 `/var/lib/station/wg`、`/etc/rlark/station`、`/opt/rlark/bin` 和网关单元的 drop-in 目录链接到状态目录；
+2. 杀掉上一次运行留下的进程；
+3. 启动隧道，等 `tunnelInterface` 上出现地址；
+4. 经隧道兑换入网码，把答复存进 `<state>/join.json`。节点拿到客户端证书之前，每次启动都重新兑换：入网令牌只有 30 分钟有效期，Station API 会给同一个公钥发新令牌。拿到证书后就不再需要码。Station API 答 202、503、429 时等待重试，其他答复都算拒绝；
+5. 读 `kube-public/cluster-info`（只能有一个集群），只信任公钥摘要和答复一致的那一张 CA 证书，用于连 API server 和校验 kubelet API 的客户端证书；
+6. 通过 CSR 申请客户端证书（签发者 `kubernetes.io/kube-apiserver-client-kubelet`，`system:node:<节点>`），并用 client-go 的证书管理器轮换；
+7. 开始运行节点。
+
+节点带入网机器的标签 `station.rlark.io/network=host`。因此 `station-agent-host` DaemonSet 会落到它上面，像对其他节点一样把它登记到 Station API。
+
+## 和物理节点一样的部分
+
+- **Node 对象：**
+  - 标签和污点：来自入网答复，和 kubelet 的 `--node-labels` 一样只在创建 Node 时写入。之后别人改的都保留，例如去掉 `rlark.io/enabled` 来停止纳管。状态以 server-side apply 写入，字段管理者是 `rlark-container-node`；
+  - 地址：InternalIP 是隧道地址；
+  - 容量：`cpu`、`memory`、`ephemeral-storage`、`pods`、`nvidia.com/gpu`、`rdma/hca`；
+  - 状况、`nodeInfo` 和 kubelet 端口；
+  - 每 10 秒续一次 Lease，先于状态、不受状态影响；每轮的 API 调用 10 秒后结束。
+- **Pod：**
+  - **容器：**
+    - 先跑 init 容器，再跑普通容器；
+    - 支持镜像的 `ENTRYPOINT`/`CMD`/`Env`/`WorkingDir`/`User` 和 `$(VAR)` 展开；
+    - 环境变量可以来自值、字段、Secret 和 ConfigMap，也支持 `envFrom`。
+  - **卷：**
+    - emptyDir：Memory 介质的放在 `memoryDirectory`；
+    - secret、configMap、downwardAPI 和 projected：包括绑定的服务账号令牌，令牌在有效期过去 80% 时续期；这些卷原子写入，每 60 秒刷新一次；
+    - hostPath；
+    - PVC 和临时卷，经 `storageClasses` 映射；
+    - subPath。
+  - **生命周期：**
+    - 重启策略，带 CrashLoopBackOff：10 秒起翻倍，最长 5 分钟，连续运行 10 分钟后重置；
+    - 启动、存活、就绪探针（exec、httpGet、tcpSocket）；超时的 exec 探针或 preStop 连同整个进程组一起杀掉；
+    - preStop 和优雅终止期；
+    - 标准的容器原因、Pod 状况和阶段，以及事件。
+  - **删除：** 和 kubelet 一样，先停掉、清理，写入最终状态（所有容器都以 0 退出为 Succeeded，否则为 Failed，容器状态为 Terminated），再以宽限期 0 和 UID 前置条件删除 Pod。带 podFailurePolicy 的 Job 只有在阶段已是终态时才放开它的 Pod。
+- **镜像：**
+  - 用 `imagePullSecrets` 和镜像仓库的 CA 从仓库拉取；
+  - 从索引里选 linux/amd64；
+  - 按摘要校验，按摘要缓存在 `<work>/images`；
+  - 要同一镜像的 Pod 共用一次下载，发起下载的 Pod 被删了下载也继续。
+- **日志：**
+  - CRI 格式，放在 `<work>/pods/<uid>/logs/<容器>/<重启次数>.log`；
+  - `kubectl logs` 支持 `--previous`、`--tail`、`--since`、`--timestamps`、`--limit-bytes` 和 `-f`；
+  - 容器里 `>> /proc/1/fd/1` 会写进它的日志。
+- **GPU：** 和 NVIDIA 容器运行时一样，每个容器只看到分给它的 GPU（从 0 编号），以及驱动的库和工具。
+- **kubelet API：**
+  - 提供 `/healthz`、`/containerLogs`、`/exec`（SPDY，`v4.channel.k8s.io`，支持 tty）和 `/stats/summary`；
+  - 调用方必须出示集群 CA 签发的客户端证书，身份必须是 API server（`kube-apiserver-kubelet-client`）或管理员组。
+
+## 不一样的部分
+
+- **没有 PID 隔离。** 所有容器共用机器的 PID 空间，能互相看到进程，所以一个节点只放一个 Run 的 Pod。容器的进程靠环境变量 `RLARK_CONTAINER_NODE_ID` 和进程组找到。一个进程如果既清掉了环境变量、又离开了进程组，代理就停不掉它。
+- **没有资源限制。** 没有 cgroup，CPU 和内存的 request、limit 只用于调度。可分配量等于容量；MemoryPressure 和 PIDPressure 永远是 False。
+- **没有 Pod 网络。** 所有 Pod 用主机网络，Pod IP 就是节点的隧道地址，同一节点上不同 Pod 的端口不能冲突。
+- **主机没有 RDMA 就没有 RDMA。** `rdma/hca` 按配置上报。`rdma.available` 为 false 时，申请了 `rdma/hca` 的容器会得到 `NCCL_NET=Socket`，网卡用 `rdma.socketInterface`，它的 `NCCL_IB_*` 变量会被去掉。
+- **readOnly 挂载不生效。** `readOnlyRootFilesystem` 和 fsGroup 属主也都不生效。
+- **有些 DaemonSet 由节点自己提供。** `provided` 里列出的 DaemonSet（CNI、kube-proxy、设备插件、CSI 节点插件），它们的 Pod 上报为 Running、Ready，但从不启动（删除时容器报为 Completed）：它们的活由节点自己做，或者这里不需要。其他 DaemonSet 的 Pod（`rlark-agent-node`、`station-agent-host`、`registry-trust`）真的运行。
+- **容器每次运行都从镜像根目录的一份新拷贝开始。** 上一次运行写的文件，下一次就没有了。
+- **不支持：**
+  - postStart 钩子、`subPathExpr`；
+  - gRPC 探针（总是通过）；
+  - readiness gate、qosClass；
+  - `/stats/summary` 里的按 Pod 统计；
+  - WebSocket exec、attach 和 port-forward；
+  - 非数字的镜像用户。
+- **镜像缓存从不清理。**
+- **代理不是子进程收割者（subreaper）。** 容器里成为孤儿的进程由机器的 PID 1 收割。如果 `container-node` 本身就是 PID 1，要放在 `tini` 这样的 init 下运行。
+
+## 配置说明
+
+一个 YAML 文件，严格解析（未知字段报错）。
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `nodeName` | 必填 | Node 名，和声明、入网时一致。 |
+| `clusterID` | 必填 | 成员集群。 |
+| `stateDirectory` | 必填 | 共享存储，换机器后保留：WireGuard 密钥、`station/` 文档、`bin/station-gateway`、网关 drop-in（`unit.d/`）、`join.json`、`pki/`（kubelet 客户端和服务证书）、`system-uuid`、`gpus.json`。 |
+| `workDirectory` | `/var/lib/rlark-container-node` | 本地盘：镜像缓存、容器根目录、日志、emptyDir。 |
+| `memoryDirectory` | `/dev/shm/rlark-container-node` | Memory 介质的 emptyDir。 |
+| `stationAPI` | 必填 | 经隧道访问的 Station API，例如 `https://10.254.240.1:18443`。 |
+| `admissionCode` | | 入网码。节点拿到客户端证书（`<state>/pki/kubelet-client-current.pem`）之前要保留，之后可以删掉。 |
+| `stationAPICAHash` | | Station API CA 证书的 sha256，写成十六进制或 `sha256:<hex>`。 |
+| `kubeletPort` | `10250` | kubelet API 端口。 |
+| `kubeletVersion` | 必填 | 写进 `nodeInfo`，用集群的版本。 |
+| `proot` | `proot` | proot 程序。 |
+| `tunnelInterface` | `st-wg0` | 它的 IPv4 地址就是节点的 InternalIP。 |
+| `rdma.hca` | `0` | `rdma/hca` 容量。 |
+| `rdma.available` | `false` | 容器能否打开 HCA。 |
+| `rdma.socketInterface` | | 没有 RDMA 时 NCCL/Gloo 用的网卡。 |
+| `storageClasses` | | StorageClass 名到本地目录：该类的 PV 就是这个目录。 |
+| `labels` | | 节点自己担保的额外标签，例如 `storage.rlark.io/<id>=true`。 |
+| `provided` | | DaemonSet（`namespace/name`）：它们的 Pod 报为运行中、不启动。 |
+| `registryCAs` | | 镜像仓库 `host:port` 到它证书的 CA 文件。 |
+| `keepalive` | | 在没有容器占用的每块 GPU 上运行的命令，`{gpu}` 替换成 `/dev/nvidiaN` 的 N。GPU 分给容器前先停掉它。平台会回收长时间空闲的 GPU。 |
+
+## 故障与恢复
+
+- **代理重启。**
+  - 启动时先杀掉上次运行留下的进程：容器、GPU 保活进程和网关，它们都带标记变量。
+  - 每个 Pod 按它的状态重建。原来在运行的容器记为 Terminated，退出码 137（"stopped when the node agent restarted"），再像任何退出一样由重启策略决定：Always 或 OnFailure 下退避后以 `restartCount + 1` 再启动；Never 下保持终止，Pod 失败。已经终止的容器（包括已完成的 init 容器）保持终止。
+  - GPU 分配从 `gpus.json` 恢复，容器拿回原来的 GPU。
+  - 代理停着期间被删掉的 Pod 会被清理：目录、卷和 GPU。
+- **换机器。** 在新机器上用同一份配置运行同一条命令。标识节点的东西都在状态目录里：
+  - WireGuard 密钥：SiteNetwork 的声明依然有效；
+  - 入网答复：不需要新码；
+  - kubelet 证书；
+  - 系统 UUID：场站对节点的记录以它为键，换了会冲突。
+
+  镜像、容器根目录和日志在本地，会重建。已经不存在的 Pod 占着的 GPU 在启动时释放。
+- **隧道断了。** `station-gateway` 每次退出后 2 秒重启。每次启动前，和 systemd 一样先跑它的 drop-in 里的 `ExecStartPre=` 行。网关保管器升级时可能替换程序并停掉它。
+- **API server 连不上。** 状态和 Lease 每 10 秒重试。运行中的容器继续跑；Lease 过期后，集群会把 Node 看成 NotReady。
+- **启动步骤失败**（拉镜像、挂载、配置）。容器显示和 kubelet 一样的原因：`ErrImagePull`、`ImagePullBackOff`、`CreateContainerConfigError`、`CreateContainerError`、`RunContainerError`。挂载每 10 秒重试一次，并发出 `FailedMount` 事件。
+- **入网被拒，或答复的是别的节点或集群。** 命令带着原因退出，什么也不保存。重新发码。

@@ -1,0 +1,129 @@
+# rlark-container-node: a node without a kubelet
+
+[中文](container-node.zh.md)
+
+## What it is
+
+`container-node` (`apps/rlark/astribot/cmd/container-node`, package `apps/rlark/astribot/containernode`) is one Go program that makes a machine a node of an RLark member cluster when that machine cannot run a kubelet. It:
+
+- runs the site tunnel (`station-gateway`) the way the `rlark-station-gateway.service` unit does on an admitted machine;
+- redeems an RLark admission code and bootstraps a kubelet client credential, as `station-bootstrap` and `kubeadm join` do;
+- registers the Kubernetes Node, reports its status and renews its Lease;
+- runs the Pods bound to the node as processes under `proot`, each container in a root of its own;
+- serves the kubelet API that `kubectl logs`, `kubectl exec` and metrics use.
+
+## Why
+
+GPU capacity on the Kingsoft 星流 platform comes as containers, not machines. Such a container runs as root with `NET_ADMIN` and `IPC_LOCK`, can use `/dev/net/tun`, WireGuard and `ptrace`, but has no `SYS_ADMIN`, cannot mount anything, sees cgroup v2 read-only and has no PID or mount namespaces of its own. containerd and the kubelet need all of those, so the container cannot be an ordinary node. Fleet and RLark still schedule work on it through the cluster, as on any other node: the same Jobs, Pods, DaemonSets, logs and exec. `container-node` fills the kubelet's place with what such a container allows.
+
+## How a node joins
+
+The node joins like an admitted machine that reaches Station API only through its tunnel (`astribot/station/bootstrap/tunnel.sh`).
+
+1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Install `proot` on the machine.
+2. **Write the config file** (reference below), next to the state directory.
+3. **Make the key** and print its public half:
+
+   ```bash
+   container-node public-key --config <file>
+   ```
+
+4. **Declare the node** in the SiteNetwork (`rlarkctl network spec -o json`, edit, `rlarkctl network set-spec -f spec.json`): an entry in `spec.nodes` with `clusterID`, `nodeName`, `publicKey` and a pinned tunnel `address` (role Leaf). The container has no public address, so it dials a hub. At least one Kingsoft Cloud hub with a public endpoint must have `relay: true` (`rlarkctl network relay <cluster> <hub> on`). Set the site's `relay` to it when the site has other relays.
+5. **Put the declared document**: copy the node's `config` from SiteNetwork `status.declared[]` to `<state>/station/bootstrap.json`. The machine's `/etc/rlark/station` is linked to `<state>/station`.
+6. **Issue an admission code**: `rlarkctl admission issue --cluster-id <cluster> --node-name <node> --category Server --out code.json`. Put `code` into `admissionCode`. Put the CA digest that `command` checks with `sha256sum` into `stationAPICAHash`.
+7. **Run one command** and keep it running (the platform's start command, or a supervisor):
+
+   ```bash
+   container-node --config <file>
+   ```
+
+On start the program:
+
+1. links `/var/lib/station/wg`, `/etc/rlark/station`, `/opt/rlark/bin` and the gateway unit's drop-in directory to the state directory;
+2. kills processes an earlier run left behind;
+3. starts the tunnel and waits for an address on `tunnelInterface`;
+4. redeems the code through the tunnel and keeps the answer in `<state>/join.json`. Until the node holds its client certificate, each start redeems again: the join token lasts 30 minutes, and Station API gives the same key a fresh one. After that the code is not needed again. Station API answers 202, 503 and 429 are waited out; other answers are refusals;
+5. reads `kube-public/cluster-info` (one cluster) and trusts only the CA certificate whose public-key hash matches the answer's, for the API server and for client certificates of the kubelet API;
+6. requests a client certificate through a CSR (signer `kubernetes.io/kube-apiserver-client-kubelet`, `system:node:<node>`) and rotates it with client-go's certificate manager;
+7. then serves the node.
+
+The node carries `station.rlark.io/network=host`, the label of joined machines. The `station-agent-host` DaemonSet therefore lands on it and enrolls it with Station API as it does every node.
+
+## What is identical to a bare-metal node
+
+- **The Node object:**
+  - labels and taints from the admission, set only when the Node is created, as a kubelet's `--node-labels`. Later changes by others stay, for example removing `rlark.io/enabled` to unmanage the node. Status is applied server-side with field manager `rlark-container-node`;
+  - addresses: InternalIP is the tunnel address;
+  - capacity: `cpu`, `memory`, `ephemeral-storage`, `pods`, `nvidia.com/gpu`, `rdma/hca`;
+  - conditions, `nodeInfo`, the kubelet port;
+  - a Lease renewed every 10 s, before the status and independent of it; each round's API calls end after 10 s.
+- **Pods:**
+  - **Containers:** init containers, then containers; image `ENTRYPOINT`/`CMD`/`Env`/`WorkingDir`/`User`; `$(VAR)` expansion; env from values, fields, Secrets and ConfigMaps; `envFrom`.
+  - **Volumes:** emptyDir (Memory in `memoryDirectory`); secret, configMap, downwardAPI and projected (including bound service account tokens, renewed at 80 % of their life), written atomically and refreshed every 60 s; hostPath; PVC and ephemeral volumes through `storageClasses`; subPath.
+  - **Lifecycle:** restart policies with CrashLoopBackOff (10 s doubling to 5 min, reset after 10 min of running); startup, liveness and readiness probes (exec, httpGet, tcpSocket; a timed-out exec probe or preStop is killed with its whole process group); preStop; grace periods; the standard container reasons, pod conditions and phase; events.
+  - **Deletion:** the pod is stopped and cleaned up, its final status is written (Succeeded if every container exited 0, otherwise Failed, with Terminated container states), and it is deleted with grace 0 and a UID precondition, as the kubelet does. A Job with a podFailurePolicy releases its pod only once the phase is final.
+- **Images:** pulled from the registry with `imagePullSecrets` and the registry CAs, linux/amd64 from an index, verified by digest, cached per digest under `<work>/images`. Pods that need the same image share one download, which goes on when the pod that started it is deleted.
+- **Logs:** CRI format under `<work>/pods/<uid>/logs/<container>/<restart>.log`. `kubectl logs` supports `--previous`, `--tail`, `--since`, `--timestamps`, `--limit-bytes` and `-f`. `>> /proc/1/fd/1` inside a container reaches its log.
+- **GPUs:** each container sees only the GPUs it was given, numbered from 0, and the driver's libraries and tools, as with the NVIDIA container runtime.
+- **The kubelet API:** `/healthz`, `/containerLogs`, `/exec` (SPDY, `v4.channel.k8s.io`, with tty) and `/stats/summary`. Callers must present a client certificate from the cluster CA and be the API server (`kube-apiserver-kubelet-client`) or an administrator group.
+
+## What is not
+
+- **No PID isolation.** All containers share the machine's PID space and see each other's processes. Place one Run's pods per node. A container's processes are found by the environment variable `RLARK_CONTAINER_NODE_ID` and their process group. A process that clears its environment and also leaves its process group cannot be stopped by the agent.
+- **No resource limits.** There are no cgroups. CPU and memory requests and limits are scheduling hints only. Allocatable equals capacity, and MemoryPressure and PIDPressure are always False.
+- **No pod network.** Every pod uses the host network. Its pod IP is the node's tunnel address, and ports of different pods on one node must not clash.
+- **No RDMA unless the host has it.** `rdma/hca` is advertised as configured. When `rdma.available` is false, a container that asks for `rdma/hca` gets `NCCL_NET=Socket` on `rdma.socketInterface`, and its `NCCL_IB_*` variables are removed.
+- **readOnly mounts are not enforced.** Neither `readOnlyRootFilesystem` nor fsGroup ownership is applied.
+- **DaemonSets it provides itself.** Pods of the DaemonSets listed in `provided` (CNI, kube-proxy, device plugins, CSI node plugins) are reported Running and Ready and never started; deleting one reports its containers Completed. The node does their work itself, or the work is not needed. Other DaemonSet pods (`rlark-agent-node`, `station-agent-host`, `registry-trust`) run for real.
+- **Each run of a container starts from a fresh copy of its image root.** Files written in one run are gone in the next.
+- **Not supported:**
+  - postStart hooks, `subPathExpr`;
+  - gRPC probes (they always pass);
+  - readiness gates, qosClass;
+  - per-pod stats in `/stats/summary`;
+  - WebSocket exec, attach and port-forward;
+  - non-numeric image users.
+- **The image cache is never pruned.**
+- **The agent is not a child subreaper.** Processes orphaned inside containers are reaped by the machine's PID 1. If `container-node` itself is PID 1, run it under an init such as `tini`.
+
+## Config reference
+
+One YAML file, read strictly (unknown fields are an error).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `nodeName` | required | The Node's name, as declared and admitted. |
+| `clusterID` | required | The member cluster. |
+| `stateDirectory` | required | Shared storage, kept across machine replacements: WireGuard key, `station/` documents, `bin/station-gateway`, gateway drop-ins (`unit.d/`), `join.json`, `pki/` (kubelet client and serving certificates), `system-uuid`, `gpus.json`. |
+| `workDirectory` | `/var/lib/rlark-container-node` | Local disk: image cache, container roots, logs, emptyDirs. |
+| `memoryDirectory` | `/dev/shm/rlark-container-node` | emptyDir volumes of medium Memory. |
+| `stationAPI` | required | Station API through the tunnel, e.g. `https://10.254.240.1:18443`. |
+| `admissionCode` | | The admission code. Keep it until the node has its client certificate (`<state>/pki/kubelet-client-current.pem`); after that it can be removed. |
+| `stationAPICAHash` | | sha256 of Station API's CA certificate, as hex or `sha256:<hex>`. |
+| `kubeletPort` | `10250` | Port of the kubelet API. |
+| `kubeletVersion` | required | Reported in `nodeInfo`; use the cluster's version. |
+| `proot` | `proot` | The proot program. |
+| `tunnelInterface` | `st-wg0` | Its IPv4 address is the node's InternalIP. |
+| `rdma.hca` | `0` | `rdma/hca` capacity. |
+| `rdma.available` | `false` | Whether containers can open the HCAs. |
+| `rdma.socketInterface` | | NCCL/Gloo socket interface when RDMA is not available. |
+| `storageClasses` | | StorageClass name to local directory: a PV of that class is that directory. |
+| `labels` | | Extra node labels the node vouches for, e.g. `storage.rlark.io/<id>=true`. |
+| `provided` | | DaemonSets (`namespace/name`) whose pods are reported running and not started. |
+| `registryCAs` | | Registry `host:port` to the CA file of its certificate. |
+| `keepalive` | | Command run on every GPU no container holds, with `{gpu}` replaced by the N of `/dev/nvidiaN`. It is stopped before the GPU is given to a container. The platform reclaims GPUs that stay idle. |
+
+## Failure and recovery
+
+- **The agent restarts.** Processes of the previous run are killed at start: containers, GPU keepers and the gateway. They carry the marker variable. Each pod is rebuilt from its status. A container that was running ends as Terminated with code 137 ("stopped when the node agent restarted"), and its restart policy decides as for any exit: under Always or OnFailure it starts again with `restartCount + 1` after the back-off; under Never it stays terminated and the pod fails. Containers that had already terminated, including completed init containers, stay terminated. GPU assignments come back from `gpus.json`, so a container gets the same GPUs. Pods deleted while the agent was down are cleaned up: their directories, volumes and GPUs.
+- **The machine is replaced.** Start the same command with the same config on the new machine. Everything that identifies the node lives in the state directory:
+  - the WireGuard key, so the SiteNetwork declaration stays valid;
+  - the admission answer, so no new code is needed;
+  - the kubelet certificates;
+  - the system UUID. Station's record of the node keys on it, and a new UUID would conflict.
+
+  Images, container roots and logs are local and rebuilt. GPU assignments of pods that no longer exist are released at start.
+- **The tunnel drops.** `station-gateway` is restarted 2 s after any exit, and the `ExecStartPre=` lines of its drop-ins run before each start, as systemd would. The gateway keeper may replace the program and stop it to upgrade.
+- **The API server is unreachable.** Status and Lease rounds are retried every 10 s. Running containers keep running, and the Node becomes NotReady in the cluster's view after the Lease expires.
+- **A start step fails** (pull, mount, config). The container shows the kubelet's reason (`ErrImagePull`, `ImagePullBackOff`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`). Mounts are retried every 10 s with a `FailedMount` event.
+- **The admission is refused**, or names another node or cluster. The command exits with the reason and keeps nothing. Issue a new code.
