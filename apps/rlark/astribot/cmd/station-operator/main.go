@@ -14,7 +14,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
-	"github.com/rlinf/rlark/apps/rlark/pkg/submission"
+	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"

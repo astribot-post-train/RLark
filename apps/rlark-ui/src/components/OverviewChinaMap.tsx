@@ -14,7 +14,7 @@ import type { Copy } from "../i18n";
 import type { CRDNode, Page } from "../types";
 import type { Cluster, Job } from "../data";
 import { getNodeCategories, getNodeLocation } from "../utils/nodes";
-import { withWebBase } from "../webBase";
+import { withWebBase } from "../astribot/lib/webBase";
 
 type Position = [number, number];
 type Geometry = {

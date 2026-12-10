@@ -1,5 +1,5 @@
 import type { AuditEvent, IAMRole, IAMSession, IAMUser } from "./mockData";
-import { withWebBase } from "../../webBase";
+import { withWebBase } from "../lib/webBase";
 
 export interface IAMUserDto {
   id: string;

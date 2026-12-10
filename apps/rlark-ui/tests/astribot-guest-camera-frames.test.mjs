@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { cameraCells, cameraFramePath, guestSnapshotCells } from "../dist/test/astribot/lib/cameras.js";
 
-const jpeg = await readFile(new URL("./fixtures/guest-frame-320x240.jpg", import.meta.url));
+const jpeg = await readFile(new URL("./astribot/fixtures/guest-frame-320x240.jpg", import.meta.url));
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
 const operator = await readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8");
 const wall = await readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8");

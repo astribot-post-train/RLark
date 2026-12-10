@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AlertCircle, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { storeAuthSession } from "../api";
-import { withWebBase } from "../webBase";
+import { withWebBase } from "../astribot/lib/webBase";
 import { authApi } from "../backend";
 import type { Lang } from "../i18n";
 import { iamPortalEnabled } from "../astribot/iam/portal";

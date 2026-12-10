@@ -8,8 +8,8 @@ import (
 	"syscall"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/idlerelay"
+	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	rlarklog "github.com/rlinf/rlark/apps/rlark/pkg/log"
-	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarktools/raylauncher"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarktools/sshd"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarktools/supervisor"

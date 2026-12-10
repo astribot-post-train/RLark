@@ -18,11 +18,11 @@ import (
 	gocache "github.com/patrickmn/go-cache"
 	listerv1alpha1 "github.com/rlinf/rlark/api/kubeclients/listers/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	nodeservermetrics "github.com/rlinf/rlark/apps/rlark/pkg/network/nodeserver"
-	"github.com/rlinf/rlark/apps/rlark/pkg/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/network/sshdialer"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )

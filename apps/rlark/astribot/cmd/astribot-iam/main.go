@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/iam"
+	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
-	"github.com/rlinf/rlark/apps/rlark/pkg/submission"
 )
 
 func main() {
