@@ -17,19 +17,19 @@ and keeps that rate while the site does not answer (retried every RETRY_SECONDS)
 (an exchange longer than ROUND_TRIP_SECONDS is reported as imprecise and steers only by the part of the offset beyond
 half its round trip: a good clock is not pulled after a queue, a clock truly off is still brought back). Stopped (the robot returned to
 its vendor among them), it leaves the hardware clock at its own rate. A jump is made only while the clock is more than
-LOCKED_SECONDS off (past half the round trip), the vendor's driver is not running, and no Run holds the robot nor any component uses it (the claim file and the marks
-under /run/rlark/in-use, as the power service reads them): a Run's timestamps never jump. After a power cut none of
-those is left (they are in /run), so the first measurement jumps the clock to within a millisecond, and the power
-service waits for that before it starts the driver. For a robot that sits
-unclaimed and idle with its driver running, the node tuner stops the driver for the jump (its maintenance "clock",
-tuner/node_tuner.py). The site's time source is a hub's tunnel address, where its station-gateway serves the hub's
+LOCKED_SECONDS off (past half the round trip) and the vendor's driver is not running (the arms are not under a
+control loop whose time would jump), whether or not a Run holds the robot (user 12-10: RLark's own work waits for no
+Run); only a robot its vendor holds (the mark "vendor" under /run/rlark/in-use) is left to slew. After a power cut the
+first measurement jumps the clock to within a millisecond, and the power service waits for that before it starts the
+driver. For a robot whose driver runs, the node tuner stops the driver for the jump and starts it again (its
+maintenance "clock", tuner/node_tuner.py), taking the robot from the Run that holds it meanwhile. The site's time source is a hub's tunnel address, where its station-gateway serves the hub's
 clock (astribot/station-gateway/sntp.go), usually by a name the site's network declares: the station-gateway keeps it
 in the machine's /etc/hosts, which this container mounts as its own, so every measurement resolves it anew. Without a time source in the profile, or while none answers, it changes
 nothing.
 
 While more than one phc2sys sets the system clock (the vendor's start script has no lock, so two starts of it leave
 two), it saws by tens of ms and any measurement of it is an alias: the state is contested, nothing is measured or
-stepped, and the hardware clock runs at its own rate. Where a jump would be allowed (below: the robot idle, its driver
+stepped, and the hardware clock runs at its own rate. Where a jump would be allowed (below: its driver
 stopped), the surplus copies get SIGTERM (repair): of the phc2sys that write the system clock from one NIC, and of
 that NIC's ptp4l, all but one each; nothing else of the vendor's is touched, and no more than once a
 boot (a vendor that starts two again would have its arms lowered again and again). Both that stay are of one run of the script: the one whose output the vendor's ptp_monitor holds open,
@@ -70,7 +70,7 @@ ENDED_SECONDS = 10  # a copy ends within this of its SIGTERM
 REPAIRED = "/host/clock-repair.json"  # this boot's repair (the host's /run: gone with the boot)
 PROC = "/proc"
 NTP_EPOCH = 2208988800  # seconds from 1900 to 1970
-CLAIM, IN_USE = "/host/claim", "/in-use"  # the Run that holds the robot; each component's mark of its use
+VENDOR = "/in-use/vendor"  # the mark of a robot its vendor holds (the host's /run/rlark/in-use)
 ADJ_FREQUENCY, ADJ_SETOFFSET, ADJ_NANO = 0x0002, 0x0100, 0x2000
 
 
@@ -159,10 +159,10 @@ def processes():
 
 
 def idle(driver):
-    """Whether the clock may be jumped or repaired now: the vendor's driver does not run, no Run holds the robot and no
-    component uses it (a robot its vendor holds is in use, by the mark "vendor")."""
+    """Whether the clock may be jumped or repaired now: the vendor's driver does not run and its vendor does not hold
+    the robot."""
     return (not any(command and os.path.basename(command[0]) == driver for _, command in processes())
-            and not os.path.exists(CLAIM) and not os.listdir(IN_USE))
+            and not os.path.exists(VENDOR))
 
 
 def copy_of(pid):
@@ -375,7 +375,7 @@ def main():
                         adjust(device, step=-offset)
                         stepped = time.monotonic()
                     now, ppm = "slewing", servo.held()
-                    print("Stepped %s by %+.4f s (the robot is idle, its driver stopped)" % (device, -offset), flush=True)
+                    print("Stepped %s by %+.4f s (its driver stopped)" % (device, -offset), flush=True)
                 else:
                     ppm = servo.frequency(offset)
                     now = "locked" if abs(offset) + round_trip / 2 <= LOCKED_SECONDS else "slewing"

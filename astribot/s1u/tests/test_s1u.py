@@ -663,7 +663,7 @@ class TimeChain:
         for name, value in dict(S1U_NODE_PROFILE=str(tmp_path / "profile"), S1U_SITE_TIME_SOURCE="10.254.240.1",
                                 NODE_NAME="s1u-01-x86", S1U_NODE_WANTED="installed").items():
             monkeypatch.setenv(name, value)
-        for name, value in dict(PROC=str(self.proc), CLAIM=str(tmp_path / "claim"), IN_USE=str(tmp_path / "in-use"),
+        for name, value in dict(PROC=str(self.proc), VENDOR=str(tmp_path / "in-use" / "vendor"),
                                 REPAIRED=str(tmp_path / "clock-repair.json"), ENDED_SECONDS=0,
                                 SERVO=str(tmp_path / "clock-servo.json")).items():
             monkeypatch.setattr(clock, name, value)
@@ -734,14 +734,12 @@ def test_a_clock_one_phc2sys_sets_is_locked_and_nothing_is_signalled(time_chain)
     assert label == "locked" and report["offset_ms"] == 0.5 and time_chain.adjusted[0][1] < 0 and not time_chain.killed
 
 
-@pytest.mark.parametrize("use", ["driver", "claim", "vendor"])
+@pytest.mark.parametrize("use", ["driver", "vendor"])
 def test_a_contested_clock_is_neither_stepped_nor_steered_and_a_robot_in_use_is_not_repaired(time_chain, use):
     time_chain.vendor(100, 1000)
     time_chain.vendor(200, 1100)
     if use == "driver":
         time_chain.run(300, ["/opt/astribot_driver"])
-    if use == "claim":
-        (time_chain.host / "claim").write_text("{}")
     if use == "vendor":  # its vendor holds it
         (time_chain.host / "in-use" / "vendor").write_text("")
     time_chain.offset = 5.0
@@ -815,7 +813,9 @@ def test_a_clock_back_after_a_power_cut_is_jumped_within_a_millisecond_and_keeps
         time_chain.step()
     learned = clock.Servo(total=json.load(open(clock.SERVO))["sum"]).held()
     assert learned < 0
-    # Idle after the boot, 3 ms off: jumped, at the learned rate.
+    # After the boot, 3 ms off, its driver not started yet: jumped, at the learned rate, even with a Run holding
+    # the robot (RLark's work waits for no Run).
+    (time_chain.host / "in-use" / "fleet-station").write_text("Run run_a")
     time_chain.offset = 0.003
     label, report = time_chain.step()
     assert label == "slewing" and time_chain.adjusted == [("/dev/ptp0", None, -0.003), ("/dev/ptp0", learned, None)]
@@ -1444,9 +1444,10 @@ host_cpus %s""" % (tmp_path, host, pinned, device, device, device, verb)], captu
         process.wait()
 
 
-def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_the_jump(tmp_path, monkeypatch):
+def test_a_robot_whose_clock_is_off_has_its_driver_stopped_for_the_jump_whoever_holds_it(tmp_path, monkeypatch):
     """C8: a clock more than 100 ms off the site's is jumped, and the clock container jumps only with the driver
-    stopped: the tuner lowers a robot nobody holds or uses to powered for it, and lets it up again once it is."""
+    stopped: the tuner lowers the robot to powered for it, whether or not a Run holds or uses it (user 12-10), and
+    lets it up again once it is."""
     robot = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
 
     def follow(offset_ms, seconds=60.0):
@@ -1460,22 +1461,13 @@ def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_t
     monkeypatch.setenv("S1U_NODE_REBOOT", "never")
     robot.labels.update({node_tuner.POWER_STATE: "ready"})
     (tmp_path / "claim").write_text(json.dumps(dict(holder="run_a")))
-    follow(6082.6)
-    assert robot.maintenance() == ("waiting", "Run run_a holds the robot") and robot.lease()["kind"] == ""
-    (tmp_path / "claim").unlink()
+    robot.said[("marked",)] = "fleet-station: Run run_a\n"
     robot.said[("up", "clock")] = "astribot_driver runs\n"
     follow(6082.6)
     lease = robot.lease()
     assert (lease["kind"], lease["power"], lease["held"]) == ("clock", "powered", True)
     assert robot.maintenance() == ("lowering", "astribot_driver runs")
     robot.said[("up", "clock")] = ""
-    follow(6082.6)
-    assert robot.maintenance()[0] == "acting" and robot.lease()["held"]
-    # A Run claims the robot before the jump: the lease is given up at once, the jump waits for the Run's end.
-    (tmp_path / "claim").write_text(json.dumps(dict(holder="run_b")))
-    follow(6082.6, seconds=5.0)
-    assert robot.maintenance() == ("waiting", "Run run_b holds the robot") and robot.lease()["kind"] == ""
-    (tmp_path / "claim").unlink()
     follow(6082.6)
     assert robot.maintenance()[0] == "acting" and robot.lease()["held"]
     # Jumped: the lease is given up and the power service brings the driver back.
@@ -1489,10 +1481,6 @@ def test_an_unclaimed_idle_robot_whose_clock_is_off_has_its_driver_stopped_for_t
     # Surplus copies of the vendor's time chain: the driver is stopped for their end, of a robot nobody holds.
     robot.now += 60.0
     (tmp_path / "clock.json").write_text(json.dumps(dict(contested=2, surplus=2, at=robot.now - 5)))
-    (tmp_path / "claim").write_text(json.dumps(dict(holder="run_a")))
-    node_tuner.follow("p1", "10.254.240.1")
-    assert robot.maintenance() == ("waiting", "Run run_a holds the robot") and robot.lease()["kind"] == ""
-    (tmp_path / "claim").unlink()
     node_tuner.follow("p1", "10.254.240.1")
     assert robot.maintenance() == ("acting", "ending 2 surplus copies of the vendor's time chain") and robot.lease()["held"]
     follow(3.1)

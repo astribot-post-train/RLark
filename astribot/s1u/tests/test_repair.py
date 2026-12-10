@@ -192,7 +192,7 @@ def test_a_camera_still_on_its_own_ladder_is_no_fault_and_a_press_waits_for_a_st
     service.repairing = "driver"
     status, body = service.act("driver_on")
     assert status == 409 and body["reason"] == "repairing: driver"
-    service.converge("ready", "", 0.0, dict(kind=""))
+    service.converge("ready", 0.0, dict(kind=""))
     assert service.waiting == "repair: driver"
 
 

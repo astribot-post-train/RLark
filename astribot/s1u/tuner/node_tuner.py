@@ -12,12 +12,13 @@ the cluster the result, with no shell on the box:
   keep running), the Orin container's switch of a payload's version, and the jump of a clock that is more than
   STEP_SECONDS off the site's time (the clock container's report, /run/rlark/s1u/clock.json: it jumps only while the
   driver is stopped, so a robot kept ready would otherwise make the seconds up at 500 ppm for hours) or the end of the
-  surplus copies of the vendor's time chain it reports (it ends them under the same condition), only while no Run
-  holds the robot (its claim file), whatever S1U_NODE_REBOOT says (it only takes the robot to powered); a claim
-  or a mark that comes while it is held gives its lease up at once. A robot is in use while a component marks
+  surplus copies of the vendor's time chain it reports (it ends them under the same condition), whatever
+  S1U_NODE_REBOOT says (it only takes the robot to powered) and whether or not a Run holds or uses the robot (user
+  12-10: RLark's own work waits for no Run; the power service takes the robot from the Run meanwhile, the driver
+  started again after). A robot is in use while a component marks
   it under /run/rlark/in-use: a Station that serves a Run, a session attached to its device layer. Powered motors and
   a running driver are no use: a robot is kept ready all the time (user 11-15), and one that waited for its motors to
-  be off never restarted (11-16). While the robot is in use the maintenance waits, as long as that takes;
+  be off never restarted (11-16). While the robot is in use any other maintenance waits, as long as that takes;
 - for a maintenance it holds a lease on the host, /run/rlark/s1u/maintenance, which the robot's power service follows
   (device/power.py): while the lease is held no session is let onto the robot (its bring_up is refused with the
   lease's reason, which the Run shows), and the robot is lowered to what the maintenance needs, the desired state
@@ -502,17 +503,14 @@ def follow(profile, source):
                 where, why = "failed", said
         if where != "failed" and mine.get("state") == "failed" and now < mine.get("retry", 0):
             where, why, retry = "failed", mine["why"], mine["retry"]
-        claim = json.load(open(f"{HOST}/claim"))["holder"] if os.path.exists(f"{HOST}/claim") else ""
-        if where != "failed" and holds and work["kind"] == "clock" and (claim or host("marked", quiet=True)[1].strip()):
-            # A Run that claims the robot meanwhile ends the jump's lease at once: the jump can wait, a robot kept
-            # lowered for CLOCK_SECONDS would not be confirmable when the Run starts.
-            holds = False
+        # The clock is RLark's own work and waits for no Run nor use (user 12-10): the power service takes the robot
+        # from the Run that holds it for the jump and gives it back after.
+        clock = work["kind"] == "clock"
         if where != "failed" and not holds:
             # Not begun: its wave (a person's request has none), the emergency stop or an error, somebody using the
             # robot, motors nobody is there to see go off, its place among the site's robots.
-            marked = "; ".join(host("marked", quiet=True)[1].splitlines())
-            why = ("" if work["of"].startswith("request") or work["kind"] == "clock" else wave) or (
-                "Run %s holds the robot" % claim if work["kind"] == "clock" and claim else "") or (
+            marked = "" if clock else "; ".join(host("marked", quiet=True)[1].splitlines())
+            why = ("" if work["of"].startswith("request") or clock else wave) or (
                 "the robot is in %s" % labels[POWER_STATE] if labels.get(POWER_STATE) in ("estop", "fault") else "") or (
                 "in use (%s)" % marked if marked else "") or (
                 "its motors are on and powering them off is a person's (the Addon's parameter powerOff): power the "
@@ -529,7 +527,7 @@ def follow(profile, source):
                 # read the lease has its mark by now, and keeps the robot.
                 terms = dict(kind=work["kind"], of=work["of"], power=CEILING[work["kind"]], why=work["why"], since=now)
                 lease(**terms, held=False)
-                marked = "; ".join(host("marked", quiet=True)[1].splitlines())
+                marked = "" if clock else "; ".join(host("marked", quiet=True)[1].splitlines())
                 if marked:
                     where, why = "waiting", "in use (%s)" % marked
                 else:

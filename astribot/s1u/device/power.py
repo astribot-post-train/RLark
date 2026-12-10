@@ -105,8 +105,9 @@ vendor's codes or the driver's process changes, and every LOOK_SECONDS for what 
 - a Run that uses the robot brings it up whatever is desired (the device layer's bring_up on the socket when a
   Station attaches), and from then on the robot is wanted ready, after the Run too (user 11-15), until a person sets
   its desired state at RLark again.
-- for a maintenance (the node tuner's: a restart of the robot or of kubelet, the Orin's switch of a payload), the
-  robot is lowered and kept from sessions without its desired state being touched. The tuner's lease on the host
+- for a maintenance (the node tuner's: a restart of the robot or of kubelet, the Orin's switch of a payload, the
+  jump of its clock), the robot is lowered and kept from sessions without its desired state being touched: a Run that
+  holds it is taken from it (its claim withheld, as for a person's lowering) and given it back once the lease ends. The tuner's lease on the host
   (/run/rlark/s1u/maintenance: kind, power, why, held, until) says so: while it stands every press that would raise
   the robot is refused (409 "maintenance: <why>": a session that attaches is told so), and once it is held the robot
   is converged on the lower of its desired state and the lease's "power", whoever marks it in use (the tuner took
@@ -363,6 +364,7 @@ class Power:
         # The Run a person lowered the robot under (user 12-08: RLark is not bound by a Run): kept from the robot until
         # its desired state is set again or another Run holds it (taken).
         self.yielded = None
+        self.leased = False  # a maintenance's lease lowers the robot: it is taken from its Run meanwhile
         if record is not None and record.exists():
             kept = json.loads(record.read_text())
             self.desired, self.applied, self.label, self.used = kept["desired"], kept["applied"], kept["label"], kept["used"]
@@ -405,9 +407,9 @@ class Power:
             os.replace(self.record.with_suffix(".new"), self.record)
 
     def taken(self, holder):
-        """Whether RLark takes the robot from the Run ``holder`` now: a person's home press, or a lowering made while
-        it held the robot."""
-        return bool(holder) and (holder == self.yielded or bool(self.pose and self.pose.taking))
+        """Whether RLark takes the robot from the Run ``holder`` now: a person's home press, a lowering made while it
+        held the robot, or a maintenance that lowers it."""
+        return bool(holder) and (holder == self.yielded or self.leased or bool(self.pose and self.pose.taking))
 
     def mirror(self):
         """The claim of the Node as last watched into CLAIM_FILE for the device layer, withheld while RLark takes the
@@ -639,11 +641,10 @@ class Power:
             return "fault"
         return "ready" if state["driver"] else "powered" if state["powered"] else "off"
 
-    def converge(self, label, busy, now, lease):
+    def converge(self, label, now, lease):
         """One step towards the desired state: that of ``label`` (the Node's label WANTED, "<state>" or
         "<state>.<when>"; anything else reads ready), or ready while the label is still the one a Run used the robot
-        under; under a held ``lease`` (maintenance()) the lower of it and the lease's. ``busy`` is why the robot is in
-        use ("" when it is not), ``now`` a monotonic time. At most one of the vendor's services is called; none while
+        under; under a held ``lease`` (maintenance()) the lower of it and the lease's. ``now`` is a monotonic time. At most one of the vendor's services is called; none while
         ``label`` is None (the Node was never read and nothing was kept)."""
         if label is None:
             self.waiting = "the Node has not been read: the desired state is not known"
@@ -671,13 +672,16 @@ class Power:
         # What the robot is converged on now: its desired state, or less while a maintenance holds it.
         lowered = bool(lease) and lease.get("held") and DESIRED.index(lease["power"]) < DESIRED.index(desired)
         wanted, desired = desired, lease["power"] if lowered else desired
+        if bool(lowered) != self.leased:
+            self.leased = bool(lowered)
+            self.mirror()
         with self.lock:
             if desired != self.applied:
-                # Lowered by a person, whatever marks the robot in use, once the device layer has released the Run's
-                # session (its claim withheld: yielded), or for a maintenance: the driver, then the motors.
+                # Lowered by a person or for a maintenance, whatever marks the robot in use, once the device layer has
+                # released the Run's session (its claim withheld): the driver, then the motors.
                 down = ("driver_off" if state["driver"] and desired != "ready" else
                         "power_off" if state["powered"] and desired == "off" else None)
-                if down and not lowered and DEVICE_MARK in marks():
+                if down and DEVICE_MARK in marks():
                     self.waiting = "%s waits for the device layer to release the Run's session" % down
                     return
                 if down == "power_off" and state["driver_stop_wait_s"] > 0:
@@ -730,9 +734,9 @@ class Power:
             if up == "power_on" and not self.hardware_serves():
                 self.waiting = "power_on: the vendor's hardware service is not there yet"
                 return
-            # After a power cut nothing holds the robot and its clock may still be jumped: within a millisecond of the
-            # site's before the driver starts, rather than slewing for minutes under it.
-            if up == "driver_on" and not busy and not CLAIM_FILE.exists():
+            # The clock is jumped only while the driver is stopped: within a millisecond of the site's before the
+            # driver starts (after a power cut above all), whoever holds the robot, rather than slewing under it.
+            if up == "driver_on":
                 clocked = json.loads(CLOCK_FILE.read_text()).get("state") if CLOCK_FILE.exists() else None
                 self.clock_wait_at = now if self.clock_wait_at is None else self.clock_wait_at
                 if clocked in CLOCK_SETTLING and now - self.clock_wait_at < CLOCK_WAIT_SECONDS:
@@ -1508,7 +1512,7 @@ def follow(power):
             power.restart_step(json.loads(seen["annotations"][RESTART]))
         try:
             if label is not None:
-                power.converge(label, in_use(), time.monotonic(), maintenance())
+                power.converge(label, time.monotonic(), maintenance())
             pause = LOOK_SECONDS
         except Exception as error:  # the vendor's service is gone or failed: said, and tried again
             power.waiting, pause = "vendor service failed: %s" % error, SERVICE_SECONDS
