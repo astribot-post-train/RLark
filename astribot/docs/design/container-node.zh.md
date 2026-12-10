@@ -22,7 +22,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 它入网的方式，和一台只能经隧道到达 Station API 的入网机器一样（`astribot/station/bootstrap/tunnel.sh`）。
 
-1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在 `<state>/bin/proot` 放 5.2 或更新版本的 `proot` 并在 `proot` 里写这个路径（Ubuntu 22.04 的 5.1.0 不翻译 `statx`，`ls`、`stat`、`cp` 看不到只在容器根目录里的路径；在机器上编译的上游 v5.4.0 只依赖 `libtalloc2`），并装好 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
+1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上用 `astribot/container-node/proot/build.sh <state>/bin/proot` 编出我们的 proot，并在 `proot` 里写这个路径（见 [proot](#proot)；它只依赖 `libtalloc2`），并装好 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
 2. **写配置文件**（见下面的配置说明），放在状态目录旁边。
 3. **生成密钥并打印公钥：**
 
@@ -141,6 +141,22 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 | `provided` | | DaemonSet（`namespace/name`）：它们的 Pod 报为运行中、不启动。 |
 | `registryCAs` | | 镜像仓库 `host:port` 到它证书的 CA 文件；这些仓库直连，不走环境里的代理。 |
 | `keepalive` | | 在没有容器占用的每块 GPU 上运行的命令，`{gpu}` 替换成 `/dev/nvidiaN` 的 N。GPU 分给容器前先停掉它。平台会回收长时间空闲的 GPU。 |
+
+## proot
+
+一个容器的所有进程和线程都由同一个 proot 跟踪，它唯一的跟踪线程服务整个容器。上游 v5.5.0 撑不住 Fleet 的 Ray 节点（几千个线程）：
+
+- 每次停下都用 `waitpid(-1, __WALL)` 收，内核要从最新的线程起把跟踪的线程列表走一遍。约 9000 个线程时每次停下约 330 us，长寿线程（raylet、驱动的主线程）等得最久。Ray 默认按 CPU 数预启动 worker 时，raylet 不再回应它的 agent，节点起不来。
+- Ubuntu 22.04 的 proot 5.1.0 还不翻译 `statx`，`ls`、`stat`、`cp` 看不到只在容器根目录里的路径。
+
+`astribot/container-node/proot/proot.patch`（基于 v5.5.0）改的是 proot 怎么等、跟踪什么，不改路径翻译：
+
+- 经 signalfd 收 `SIGCHLD` 得知谁停了，用 `waitpid(tid)` 收（5.15 上是 O(1)）；合并掉的信号由限速的扫描补上；新线程、新子进程的停下跟它的创建者一起马上收；
+- 用 pid 哈希找 tracee，结束的 tracee 在自己的列表里释放，每个 tracee 记着自己的子进程，没有哪一步要走遍所有 tracee；
+- 只有模拟的 ptracer 要求时才开 `PTRACE_O_TRACEEXIT`；`prctl` 只拦 proot 处理的几个选项，`prlimit64`/`setrlimit` 只拦 `RLIMIT_STACK`；没有模拟 ptracer 等待时 `wait4` 不再停在出口；
+- 非主线程 `execve` 时，主线程的 pid、父进程和子进程交给这个线程（原版 proot 会让程序崩掉）。
+
+用 160 CPU 的 Ray 节点（Fleet 运行镜像）测：162 个预启动 worker 约 30 s 全部注册（原生 6 s；原版 proot 起不来），4000 个线程中老线程的一次 `stat` 22 us（原版 229 us，原生 1.5 us），稳态跟踪线程约占 16% 个核。仍有的差别：一个容器的进程仍共用一个跟踪线程，容器里别处的一阵停下会让某个线程的 clone 或系统调用晚几十毫秒。Fleet 的 rollout 每 50 ms 重挂一次 `faulthandler.dump_traceback_later(0.2)`，这个节点上它的事件循环仍约每分钟两次超过 0.2 s（裸金属约 1.5 小时一次），每次转储都有很小的概率触发 CPython faulthandler 的竞态把进程杀掉。多个跟踪线程或 seccomp user notification 能去掉它。
 
 ## 故障与恢复
 

@@ -20,7 +20,7 @@ GPU capacity on the Kingsoft 星流 platform comes as containers, not machines. 
 
 The node joins like an admitted machine that reaches Station API only through its tunnel (`astribot/station/bootstrap/tunnel.sh`).
 
-1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Put a `proot` of version 5.2 or later at `<state>/bin/proot` and name it in `proot` (Ubuntu 22.04's 5.1.0 does not translate `statx`, so `ls`, `stat` and `cp` miss every path that only the container root has; upstream v5.4.0 built on the machine links only `libtalloc2`), and install `iptables` (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
+1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Build our proot with `astribot/container-node/proot/build.sh <state>/bin/proot` on the machine and name it in `proot` (see [proot](#proot); it links `libtalloc2`), and install `iptables` (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
 2. **Write the config file** (reference below), next to the state directory.
 3. **Make the key** and print its public half:
 
@@ -113,6 +113,38 @@ One YAML file, read strictly (unknown fields are an error).
 | `provided` | | DaemonSets (`namespace/name`) whose pods are reported running and not started. |
 | `registryCAs` | | Registry `host:port` to the CA file of its certificate; these registries are reached directly, never through the proxy of the environment. |
 | `keepalive` | | Command run on every GPU no container holds, with `{gpu}` replaced by the N of `/dev/nvidiaN`. It is stopped before the GPU is given to a container. The platform reclaims GPUs that stay idle. |
+
+## proot
+
+One proot traces every process and thread of a container, so its single tracer serves the whole container. Upstream
+proot v5.5.0 is not enough for Fleet's Ray nodes, which run thousands of threads:
+
+- Every stop is collected with `waitpid(-1, __WALL)`, which makes the kernel walk the tracer's whole list of traced
+  threads, newest first. At about 9,000 threads a stop cost about 330 us, and long-lived threads (raylet, a driver's
+  main thread) waited longest. With Ray's default prestart (a worker per CPU) the raylet stopped answering its agent
+  and the node never came up.
+- Ubuntu 22.04's proot 5.1.0 also does not translate `statx`, so `ls`, `stat` and `cp` miss paths only the container
+  root has.
+
+`astribot/container-node/proot/proot.patch` (on v5.5.0) changes how proot waits and what it traces, not how it
+translates paths:
+
+- stops are learned from `SIGCHLD` through a signalfd and collected with `waitpid(tid)` (O(1) on 5.15); merged
+  signals are recovered by a paced sweep; a new thread's or child's stop is taken at once with its creator's;
+- tracees are found through a pid hash, terminated ones freed from their own list, and each tracee keeps its children,
+  so no step walks every tracee;
+- `PTRACE_O_TRACEEXIT` only for tracees an emulated ptracer asks it for; `prctl` traps only the options proot handles,
+  `prlimit64`/`setrlimit` only `RLIMIT_STACK`; `wait4` has no exit stop when no emulated ptracer waits;
+- an `execve` from a thread other than the leader hands the leader's pid, parent and children to that thread (stock
+  proot crashed the program).
+
+Measured with a Ray node of 160 CPUs over the Fleet runtime image: all 162 prestarted workers register in about
+30 s (native 6 s; stock proot: never), a `stat` from an old thread among 4,000 takes 22 us (stock 229 us, native
+1.5 us), and the tracer uses about 16% of a core in steady state. The remaining difference: a container's processes
+still share one tracer, so a burst of stops elsewhere in the container delays a thread's clone or syscall by tens of
+milliseconds. Fleet's rollout re-arms `faulthandler.dump_traceback_later(0.2)` every 50 ms, and on this node its loop
+still stalls past 0.2 s about twice a minute (bare metal: about once in 1.5 hours). Each such dump risks a CPython
+faulthandler race that kills the process. Several tracer threads or seccomp user notification would remove it.
 
 ## Failure and recovery
 

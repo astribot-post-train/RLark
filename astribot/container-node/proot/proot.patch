@@ -1,0 +1,914 @@
+diff --git a/src/GNUmakefile b/src/GNUmakefile
+index 24662e8..77c555c 100644
+--- a/src/GNUmakefile
++++ b/src/GNUmakefile
+@@ -59,6 +59,7 @@ endif
+ CFLAGS   += $(shell ${PKG_CONFIG} --cflags talloc)
+ LDFLAGS  += -Wl,-z,noexecstack
+ LDFLAGS  += $(shell ${PKG_CONFIG} --libs talloc)
++LDFLAGS  += -pthread
+ 
+ ifneq ($(findstring -static,$(LDFLAGS)),)
+ CARE_LDFLAGS  = -Wl,--start-group $(shell ${PKG_CONFIG} --libs --static libarchive) \
+diff --git a/src/ptrace/ptrace.c b/src/ptrace/ptrace.c
+index fdb3287..52d4932 100644
+--- a/src/ptrace/ptrace.c
++++ b/src/ptrace/ptrace.c
+@@ -280,6 +280,15 @@ int translate_ptrace_exit(Tracee *tracee)
+ 	    return -EINVAL;
+ 	}
+ 	PTRACEE.options = data;
++
++	/* PRoot itself doesn't ask for exit stops, they cost one stop
++	 * per thread.  */
++	if ((data & PTRACE_O_TRACEEXIT) != 0)
++	    (void) ptrace(PTRACE_SETOPTIONS, pid, NULL,
++			  PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEFORK
++			  | PTRACE_O_TRACEVFORK | PTRACE_O_TRACEVFORKDONE
++			  | PTRACE_O_TRACEEXEC | PTRACE_O_TRACECLONE
++			  | PTRACE_O_TRACESECCOMP | PTRACE_O_TRACEEXIT);
+ 	return 0;		/* Don't restart the ptracee.  */
+ 
+     case PTRACE_GETEVENTMSG:{
+diff --git a/src/syscall/enter.c b/src/syscall/enter.c
+index dc8f3e8..6596fb2 100644
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -204,6 +204,14 @@ int translate_syscall_enter(Tracee *tracee)
+     case PR_wait4:
+     case PR_waitpid:
+ 	status = translate_wait_enter(tracee);
++
++	/* Its exit stage has nothing to do unless PRoot emulates
++	 * this wait for a ptracer.  */
++	if (tracee->as_ptracer.waits_in == WAITS_IN_KERNEL
++	    && tracee->seccomp == ENABLED) {
++	    tracee->restart_how = PTRACE_CONT;
++	    tracee->sysexit_pending = false;
++	}
+ 	break;
+ 
+     case PR_brk:
+diff --git a/src/syscall/seccomp.c b/src/syscall/seccomp.c
+index a361383..7a6de3f 100644
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -38,6 +38,9 @@
+ #include <stddef.h>		/* offsetof(3), */
+ #include <stdint.h>		/* uint*_t, UINT*_MAX, */
+ #include <assert.h>		/* assert(3), */
++#include <endian.h>		/* __BYTE_ORDER, */
++#include <sys/resource.h>	/* RLIMIT_STACK, */
++#include <sys/prctl.h>		/* PR_*, */
+ 
+ #include "syscall/seccomp.h"
+ #include "tracee/tracee.h"
+@@ -92,47 +95,104 @@ static int add_statements(struct sock_fprog *program, size_t nb_statements,
+     return 0;
+ }
+ 
++/* PRoot handles these syscalls only when an argument has one of a few
++ * values, so the others are not traced: Ray and gRPC name their threads
++ * with prctl(PR_SET_NAME) on every call, and getrlimit(3) is a prlimit64.
++ * The kernel reads these arguments as 32-bit integers.  */
++static const struct {
++    Sysnum sysnum;
++    uint32_t argument;
++    uint32_t values[4];
++} argument_filters[] = {
++    { PR_prctl, 0, { PR_SET_DUMPABLE, PR_GET_NO_NEW_PRIVS,
++		     PR_SET_NO_NEW_PRIVS, PR_GET_AUXV } },
++    { PR_prlimit64, 1, { RLIMIT_STACK, RLIMIT_STACK, RLIMIT_STACK,
++			 RLIMIT_STACK } },
++    { PR_setrlimit, 0, { RLIMIT_STACK, RLIMIT_STACK, RLIMIT_STACK,
++			 RLIMIT_STACK } },
++};
++
++#define LENGTH_TRACE_SYSCALL 2
++#define LENGTH_TRACE_ARGUMENT 8
++
++static int find_argument_filter(Sysnum sysnum)
++{
++    size_t i;
++
++    for (i = 0; i < sizeof(argument_filters) / sizeof(argument_filters[0]);
++	 i++)
++	if (argument_filters[i].sysnum == sysnum)
++	    return i;
++    return -1;
++}
++
++/**
++ * Return the number of statements add_trace_syscall() appends for
++ * @sysnum.
++ */
++static size_t trace_length(Sysnum sysnum)
++{
++    return find_argument_filter(sysnum) < 0
++	? LENGTH_TRACE_SYSCALL : LENGTH_TRACE_ARGUMENT;
++}
++
+ /**
+  * Append to @program->filter the statements required to notify PRoot
+- * about the given @syscall made by a tracee, with the given @flag.
+- * This function returns -errno if an error occurred, otherwise 0.
++ * about the given @syscall (@sysnum) made by a tracee, with the given
++ * @flag.  This function returns -errno if an error occurred, otherwise
++ * 0.
+  */
+ static int add_trace_syscall(struct sock_fprog *program, word_t syscall,
+-			     int flag)
++			     Sysnum sysnum, int flag)
+ {
+-    int status;
++    const int index = find_argument_filter(sysnum);
+ 
+     /* Sanity check.  */
+     if (syscall > UINT32_MAX)
+ 	return -ERANGE;
+ 
+-#define LENGTH_TRACE_SYSCALL 2
+-    struct sock_filter statements[LENGTH_TRACE_SYSCALL] = {
+-	/* Compare the accumulator with the expected syscall:
+-	 * skip the next statement if not equal.  */
+-	BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, syscall, 0, 1),
+-
+-	/* Notify the tracer.  */
+-	BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag)
+-    };
+-
+     DEBUG_FILTER("FILTER:     trace if syscall == %ld\n", syscall);
+ 
+-    status = add_statements(program, LENGTH_TRACE_SYSCALL, statements);
+-    if (status < 0)
+-	return status;
++    if (index < 0) {
++	struct sock_filter statements[LENGTH_TRACE_SYSCALL] = {
++	    /* Compare the accumulator with the expected syscall:
++	     * skip the next statement if not equal.  */
++	    BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, syscall, 0, 1),
+ 
+-    return 0;
++	    /* Notify the tracer.  */
++	    BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag)
++	};
++	return add_statements(program, LENGTH_TRACE_SYSCALL, statements);
++    }
++
++    /* The lower half of the argument.  */
++    const size_t offset = offsetof(struct seccomp_data, args)
++	+ 8 * argument_filters[index].argument
++	+ (__BYTE_ORDER == __BIG_ENDIAN ? 4 : 0);
++    const uint32_t *values = argument_filters[index].values;
++    struct sock_filter statements[LENGTH_TRACE_ARGUMENT] = {
++	/* Skip this block if not the expected syscall: the
++	 * accumulator still holds the syscall number then.  */
++	BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, syscall, 0, 7),
++	BPF_STMT(BPF_LD + BPF_W + BPF_ABS, offset),
++	BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, values[0], 4, 0),
++	BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, values[1], 3, 0),
++	BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, values[2], 2, 0),
++	BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, values[3], 1, 0),
++	BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW),
++	BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag)
++    };
++    return add_statements(program, LENGTH_TRACE_ARGUMENT, statements);
+ }
+ 
+ /**
+  * Append to @program->filter the statements that allow anything (if
+- * unfiltered).  Note that @nb_traced_syscalls is used to make a
++ * unfiltered).  Note that @traces_length is used to make a
+  * sanity check.  This function returns -errno if an error occurred,
+  * otherwise 0.
+  */
+ static int end_arch_section(struct sock_fprog *program,
+-			    size_t nb_traced_syscalls)
++			    size_t traces_length)
+ {
+     int status;
+ 
+@@ -149,7 +209,7 @@ static int end_arch_section(struct sock_fprog *program,
+ 
+     /* Sanity check, see start_arch_section().  */
+     if (talloc_array_length(program->filter) - program->len
+-	!= LENGTH_END_SECTION + nb_traced_syscalls * LENGTH_TRACE_SYSCALL)
++	!= LENGTH_END_SECTION + traces_length)
+ 	return -ERANGE;
+ 
+     return 0;
+@@ -157,17 +217,17 @@ static int end_arch_section(struct sock_fprog *program,
+ 
+ /**
+  * Append to @program->filter the statements that check the current
+- * @architecture.  Note that @nb_traced_syscalls is used to make a
++ * @architecture.  Note that @traces_length is used to make a
+  * sanity check.  This function returns -errno if an error occurred,
+  * otherwise 0.
+  */
+ static int start_arch_section(struct sock_fprog *program, uint32_t arch,
+-			      size_t nb_traced_syscalls)
++			      size_t traces_length)
+ {
+     const size_t arch_offset = offsetof(struct seccomp_data, arch);
+     const size_t syscall_offset = offsetof(struct seccomp_data, nr);
+     const size_t section_length = LENGTH_END_SECTION +
+-	nb_traced_syscalls * LENGTH_TRACE_SYSCALL;
++	traces_length;
+     int status;
+ 
+     /* Sanity checks.  */
+@@ -196,7 +256,7 @@ static int start_arch_section(struct sock_fprog *program, uint32_t arch,
+     };
+ 
+     DEBUG_FILTER("FILTER: if arch == %ld, up to %zdth statement\n",
+-		 arch, nb_traced_syscalls);
++		 arch, traces_length);
+ 
+     status = add_statements(program, LENGTH_START_SECTION, statements);
+     if (status < 0)
+@@ -261,7 +321,7 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
+     size_t nb_archs = sizeof(seccomp_archs) / sizeof(SeccompArch);
+ 
+     struct sock_fprog program = {.len = 0,.filter = NULL };
+-    size_t nb_traced_syscalls;
++    size_t traces_length;
+     size_t i, j, k;
+     int status;
+ 
+@@ -273,7 +333,7 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
+     for (i = 0; i < nb_archs; i++) {
+ 	word_t syscall;
+ 
+-	nb_traced_syscalls = 0;
++	traces_length = 0;
+ 
+ 	/* Pre-compute the number of traced syscalls for this architecture.  */
+ 	for (j = 0; j < seccomp_archs[i].nb_abis; j++) {
+@@ -282,14 +342,14 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
+ 		    detranslate_sysnum(seccomp_archs[i].abis[j],
+ 				       sysnums[k].value);
+ 		if (syscall != SYSCALL_AVOIDER)
+-		    nb_traced_syscalls++;
++		    traces_length += trace_length(sysnums[k].value);
+ 	    }
+ 	}
+ 
+ 	/* Filter: if handled architecture */
+ 	status =
+ 	    start_arch_section(&program, seccomp_archs[i].value,
+-			       nb_traced_syscalls);
++			       traces_length);
+ 	if (status < 0)
+ 	    goto end;
+ 
+@@ -304,14 +364,15 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
+ 
+ 		/* Filter: trace if handled syscall */
+ 		status =
+-		    add_trace_syscall(&program, syscall, sysnums[k].flags);
++		    add_trace_syscall(&program, syscall, sysnums[k].value,
++				      sysnums[k].flags);
+ 		if (status < 0)
+ 		    goto end;
+ 	    }
+ 	}
+ 
+ 	/* Filter: allow untraced syscalls for this architecture */
+-	status = end_arch_section(&program, nb_traced_syscalls);
++	status = end_arch_section(&program, traces_length);
+ 	if (status < 0)
+ 	    goto end;
+     }
+diff --git a/src/tracee/event.c b/src/tracee/event.c
+index 3b274bf..c9e7ffe 100644
+--- a/src/tracee/event.c
++++ b/src/tracee/event.c
+@@ -37,6 +37,13 @@
+ #include <inttypes.h>		/* PRI*, */
+ #include <linux/version.h>	/* KERNEL_VERSION, */
+ #include <sys/prctl.h>		/* prctl(2), PR_*, */
++#include <sys/signalfd.h>	/* signalfd(2), */
++#include <sys/param.h>		/* MAX(), */
++#include <pthread.h>		/* pthread_*, */
++#include <fcntl.h>		/* O_*, F_*, */
++#include <poll.h>		/* poll(2), */
++#include <time.h>		/* clock_gettime(2), */
++#include <dirent.h>		/* opendir(3), readdir(3), */
+ 
+ #include "tracee/event.h"
+ #include "cli/note.h"
+@@ -106,7 +113,7 @@ int launch_process(Tracee *tracee, char *const argv[])
+ 
+     default:			/* parent */
+ 	/* We know the pid of the first tracee now.  */
+-	tracee->pid = pid;
++	set_tracee_pid(tracee, pid);
+ 	return 0;
+     }
+ 
+@@ -280,6 +287,174 @@ static void check_architecture(Tracee *tracee)
+ 	 "A 64-bit version that supports 32-bit binaries is required");
+ }
+ 
++/* Tracees whose SIGCHLD arrived, see wait_tracee().  */
++static int sigchld_pipe[2];
++
++/* Events taken from the kernel but not handled yet, oldest first: a
++ * tracee's stop must be handled before its death.  */
++static struct { pid_t pid; int status; } taken[4096];
++static size_t first_taken = 0;
++static size_t nb_taken = 0;
++#define MAX_TAKEN (sizeof(taken) / sizeof(taken[0]))
++
++/**
++ * Queue the next event of @pid (-1 for any tracee) if it has already
++ * happened: its SIGCHLD may have been merged with another one.  Return
++ * what waitpid(2) did (-1 if @pid is not a tracee anymore), 0 if the
++ * queue is full.
++ */
++pid_t take_stop(pid_t pid)
++{
++    size_t last = (first_taken + nb_taken) % MAX_TAKEN;
++
++    if (nb_taken == MAX_TAKEN)
++	return 0;
++    pid = waitpid(pid, &taken[last].status, __WALL | WNOHANG);
++    if (pid > 0) {
++	taken[last].pid = pid;
++	nb_taken++;
++    }
++    return pid;
++}
++
++/**
++ * Take the stops of the threads that may have created @pid, a new
++ * tracee that stopped before its creator's fork or clone event: the
++ * SIGCHLD of that event is often merged with @pid's.  The creator is a
++ * thread of @pid's thread group, or of its parent for a new process,
++ * so this costs far less than a sweep over every tracee.  Return the
++ * pid of that thread group, 0 if unknown.
++ */
++static pid_t take_creator_stops(pid_t pid)
++{
++    char buffer[4096];
++    pid_t tgid = 0;
++    pid_t ppid = 0;
++    pid_t creator;
++    struct dirent *entry;
++    ssize_t size = -1;
++    DIR *tasks;
++    int fd;
++
++    snprintf(buffer, sizeof(buffer), "/proc/%d/status", pid);
++    fd = open(buffer, O_RDONLY | O_CLOEXEC);
++    if (fd >= 0) {
++	size = read(fd, buffer, sizeof(buffer) - 1);
++	close(fd);
++    }
++    if (size <= 0)
++	return 0;
++    buffer[size] = '\0';
++    (void) sscanf(strstr(buffer, "Tgid:") ?: "", "Tgid: %d", &tgid);
++    (void) sscanf(strstr(buffer, "PPid:") ?: "", "PPid: %d", &ppid);
++
++    creator = tgid != pid ? tgid : ppid;
++    snprintf(buffer, sizeof(buffer), "/proc/%d/task", creator);
++    tasks = opendir(buffer);
++    if (tasks == NULL)
++	return creator;
++    while ((entry = readdir(tasks)) != NULL)
++	if (entry->d_name[0] != '.')
++	    take_stop(atoi(entry->d_name));
++    closedir(tasks);
++    return creator;
++}
++
++static int64_t now_us(void)
++{
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    return now.tv_sec * 1000000 + now.tv_nsec / 1000;
++}
++
++/**
++ * Move each SIGCHLD from @signal_fd to sigchld_pipe as soon as it
++ * arrives: a SIGCHLD sent while another one is still pending is lost.
++ */
++static void *forward_sigchld(void *signal_fd)
++{
++    struct signalfd_siginfo infos[64];
++    pid_t pids[64];
++    ssize_t size;
++    size_t i;
++
++    while (1) {
++	size = read((intptr_t) signal_fd, infos, sizeof(infos));
++	for (i = 0; size > 0 && i < size / sizeof(infos[0]); i++)
++	    pids[i] = infos[i].ssi_pid;
++	if (size > 0)
++	    (void) !write(sigchld_pipe[1], pids, i * sizeof(pid_t));
++    }
++    return NULL;
++}
++
++/**
++ * Wait for the next stop or death of any tracee and return its pid,
++ * as waitpid(-1, @tracee_status, __WALL) does.
++ *
++ * waitpid(-1) makes the kernel walk every tracee from the newest one
++ * on each call, so with thousands of threads each stop costs
++ * hundreds of microseconds and long-lived threads are served last.
++ * Instead, the SIGCHLD that comes with each stop or death names the
++ * tracee, which is then waited for alone (O(1) since Linux 5.14).
++ * SIGCHLDs that arrive while one is still pending are merged and
++ * their tracee is lost, so after events every tracee is still swept,
++ * as rarely as keeps sweeps under 5% of the time (1 to 20 ms apart).
++ */
++static pid_t wait_tracee(int *tracee_status)
++{
++    static bool may_have_lost = true;
++    static int64_t next_sweep = 0;
++    static int64_t last_sweep = 0;
++    struct pollfd pollfd = {.fd = sigchld_pipe[0],.events = POLLIN };
++    int64_t deadline;
++    int64_t now;
++    pid_t pid;
++
++    while (1) {
++	if (nb_taken > 0) {
++	    pid = taken[first_taken].pid;
++	    *tracee_status = taken[first_taken].status;
++	    first_taken = (first_taken + 1) % MAX_TAKEN;
++	    nb_taken--;
++	    return pid;
++	}
++
++	while (read(sigchld_pipe[0], &pid, sizeof(pid)) == sizeof(pid)) {
++	    may_have_lost = true;
++	    pid = waitpid(pid, tracee_status, __WALL | WNOHANG);
++	    if (pid > 0) {
++		return pid;
++	    }
++	}
++
++	/* A new tracee waits for its creator's event: if the creator's
++	 * SIGCHLD was lost, and take_creator_stops() didn't find it,
++	 * sweep soon.  */
++	now = now_us();
++	deadline = has_held_tracees()
++	    ? MIN(next_sweep, last_sweep + 1000) : next_sweep;
++	if (may_have_lost && now >= deadline) {
++	    /* Take every stopped tracee before restarting any, or busy
++	     * ones would be found again and again.  */
++	    do
++		pid = take_stop(-1);
++	    while (pid > 0);
++
++	    if (pid < 0 && nb_taken == 0)
++		return pid;
++	    may_have_lost = (pid != 0 || nb_taken == MAX_TAKEN);
++	    last_sweep = now_us();
++	    next_sweep = last_sweep
++		+ MIN(20000, MAX(1000, 20 * (last_sweep - now)));
++	    continue;
++	}
++
++	(void) poll(&pollfd, 1, may_have_lost
++		    ? MAX(1, (deadline - now + 999) / 1000) : -1);
++    }
++}
++
+ /**
+  * Wait then handle any event from any tracee.  This function returns
+  * the exit status of the last terminated program.
+@@ -326,6 +501,12 @@ int event_loop()
+ 	    break;
+ 
+ 	case SIGCHLD:
++	    /* Not the SIG_IGN or SA_NOCLDSTOP PRoot may inherit: the
++	     * kernel would then send no SIGCHLD for stops, see
++	     * wait_tracee().  The first tracee keeps the inherited one.  */
++	    signal_action.sa_sigaction = (void *) SIG_DFL;
++	    break;
++
+ 	case SIGCONT:
+ 	case SIGSTOP:
+ 	case SIGTSTP:
+@@ -347,9 +528,33 @@ int event_loop()
+ 	    note(NULL, WARNING, SYSTEM, "sigaction(%d)", signum);
+     }
+ 
++    /* Receive SIGCHLD in a thread, see wait_tracee().  Tracees are
++     * all forked by now, so they don't inherit the blocked SIGCHLD.  The
++     * thread blocks every signal: the handlers above run in this one.  */
++    sigset_t signals;
++    sigset_t old_signals;
++    pthread_t thread;
++    int signal_fd;
++
++    sigemptyset(&signals);
++    sigaddset(&signals, SIGCHLD);
++    sigprocmask(SIG_BLOCK, &signals, NULL);
++    signal_fd = signalfd(-1, &signals, SFD_CLOEXEC);
++    sigfillset(&signals);
++    pthread_sigmask(SIG_BLOCK, &signals, &old_signals);
++    if (signal_fd < 0 || pipe2(sigchld_pipe, O_CLOEXEC) < 0
++	|| fcntl(sigchld_pipe[0], F_SETFL, O_NONBLOCK) < 0
++	|| pthread_create(&thread, NULL, forward_sigchld,
++			  (void *) (intptr_t) signal_fd) != 0) {
++	note(NULL, ERROR, SYSTEM, "can't receive SIGCHLD");
++	return EXIT_FAILURE;
++    }
++    pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
++
+     while (1) {
+ 	int tracee_status;
+ 	Tracee *tracee;
++	bool exited;
+ 	int signal;
+ 	pid_t pid;
+ 
+@@ -357,7 +562,7 @@ int event_loop()
+ 	free_terminated_tracees();
+ 
+ 	/* Wait for the next tracee's stop. */
+-	pid = waitpid(-1, &tracee_status, __WALL);
++	pid = wait_tracee(&tracee_status);
+ 	if (pid < 0) {
+ 	    if (errno != ECHILD) {
+ 		note(NULL, ERROR, SYSTEM, "waitpid()");
+@@ -366,9 +571,29 @@ int event_loop()
+ 	    break;
+ 	}
+ 
+-	/* Get information about this tracee. */
+-	tracee = get_tracee(NULL, pid, true);
+-	assert(tracee != NULL);
++	/* After an execve(2) from a non-leader thread, the kernel
++	 * reports it under the leader's pid: the leader is gone and the
++	 * thread that called execve(2) carries on with its pid.  */
++	if (WIFSTOPPED(tracee_status)
++	    && tracee_status >> 8 == (SIGTRAP | PTRACE_EVENT_EXEC << 8)) {
++	    unsigned long former_pid = pid;
++	    Tracee *leader = get_tracee(NULL, pid, false);
++
++	    (void) ptrace(PTRACE_GETEVENTMSG, pid, NULL, &former_pid);
++	    tracee = get_tracee(NULL, former_pid, false);
++	    if (former_pid != (unsigned long) pid && tracee != NULL
++		&& leader != NULL)
++		take_over_leader(tracee, leader);
++	}
++
++	/* Get information about this tracee.  The death of an unknown
++	 * pid is that of a tracee already freed.  */
++	exited = WIFEXITED(tracee_status) || WIFSIGNALED(tracee_status);
++	tracee = get_tracee(NULL, pid, !exited);
++	if (tracee == NULL)
++	    continue;
++	if (exited)
++	    kill_held_children(tracee);
+ 
+ 	tracee->running = false;
+ 
+@@ -455,7 +680,7 @@ static int handle_tracee_event_kernel_4_8(Tracee *tracee,
+ 		     PTRACE_O_TRACEVFORK |
+ 		     PTRACE_O_TRACEVFORKDONE |
+ 		     PTRACE_O_TRACEEXEC |
+-		     PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT);
++		     PTRACE_O_TRACECLONE);
+ 
+ 		/* Distinguish some events from others and
+ 		 * automatically trace each new process with
+@@ -599,7 +824,7 @@ static int handle_tracee_event_kernel_4_8(Tracee *tracee,
+ 	    /* Stop this tracee until PRoot has received
+ 	     * the EVENT_*FORK|CLONE notification.  */
+ 	    if (tracee->exe == NULL) {
+-		tracee->sigstop = SIGSTOP_PENDING;
++		hold_tracee(tracee, take_creator_stops(tracee->pid));
+ 		signal = -1;
+ 	    }
+ 
+@@ -686,7 +911,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
+ 		     PTRACE_O_TRACEVFORK |
+ 		     PTRACE_O_TRACEVFORKDONE |
+ 		     PTRACE_O_TRACEEXEC |
+-		     PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT);
++		     PTRACE_O_TRACECLONE);
+ 
+ 		/* Distinguish some events from others and
+ 		 * automatically trace each new process with
+@@ -831,7 +1056,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
+ 	    /* Stop this tracee until PRoot has received
+ 	     * the EVENT_*FORK|CLONE notification.  */
+ 	    if (tracee->exe == NULL) {
+-		tracee->sigstop = SIGSTOP_PENDING;
++		hold_tracee(tracee, take_creator_stops(tracee->pid));
+ 		signal = -1;
+ 	    }
+ 
+@@ -883,4 +1108,4 @@ bool restart_tracee(Tracee *tracee, int signal)
+     tracee->running = true;
+ 
+     return true;
+-}
++} 
+diff --git a/src/tracee/event.h b/src/tracee/event.h
+index a7f7bb3..33401fe 100644
+--- a/src/tracee/event.h
++++ b/src/tracee/event.h
+@@ -31,5 +31,6 @@ extern int launch_process(Tracee * tracee, char *const argv[]);
+ extern int event_loop();
+ extern int handle_tracee_event(Tracee * tracee, int tracee_status);
+ extern bool restart_tracee(Tracee * tracee, int signal);
++extern pid_t take_stop(pid_t pid);
+ 
+ #endif				/* TRACEE_EVENT_H */
+diff --git a/src/tracee/tracee.c b/src/tracee/tracee.c
+index 77b5de8..dafceaa 100644
+--- a/src/tracee/tracee.c
++++ b/src/tracee/tracee.c
+@@ -53,6 +53,28 @@
+ typedef LIST_HEAD(tracees, tracee) Tracees;
+ static Tracees tracees;
+ 
++/* Tracees by pid, and those waiting to be freed: the event loop looks
++ * up and frees tracees on every event, which must not cost a walk over
++ * all of them when there are thousands of threads.  */
++#define PID_HASH_SIZE 65536
++static Tracees tracees_by_pid[PID_HASH_SIZE];
++static Tracees terminated_tracees;
++
++/* New tracees stopped before their creator's fork or clone event.  */
++static Tracees held_tracees;
++
++/**
++ * (Re)index @tracee under @pid.  It hides any other tracee with this
++ * pid from get_tracee().
++ */
++void set_tracee_pid(Tracee *tracee, pid_t pid)
++{
++    if (tracee->pid_link.le_prev != NULL)
++	LIST_REMOVE(tracee, pid_link);
++    tracee->pid = pid;
++    LIST_INSERT_HEAD(&tracees_by_pid[pid % PID_HASH_SIZE], tracee, pid_link);
++}
++
+ 
+ /**
+  * Remove @zombie from its parent's list of zombies.  Note: this is a
+@@ -95,20 +117,29 @@ static int remove_tracee(Tracee *tracee)
+     int event;
+ 
+     LIST_REMOVE(tracee, link);
++    if (tracee->pid_link.le_prev != NULL)
++	LIST_REMOVE(tracee, pid_link);
++    if (tracee->sigstop == SIGSTOP_PENDING)
++	LIST_REMOVE(tracee, held_link);
+ 
+     /* Clean objects that are linked to this tracee's life
+      * span.  */
+     talloc_report_depth_cb(tracee->life_context, 0, 100,
+ 			   clean_life_span_object, tracee);
+ 
+-    /* This could be optimize by using a dedicated list of
+-     * children and ptracees.  */
+-    LIST_FOREACH(relative, &tracees, link) {
+-	/* Its children are now orphan.  */
+-	if (relative->parent == tracee)
+-	    relative->parent = NULL;
++    /* Its children are now orphan.  */
++    if (tracee->sibling_link.le_prev != NULL)
++	LIST_REMOVE(tracee, sibling_link);
++    while ((relative = LIST_FIRST(&tracee->children)) != NULL) {
++	LIST_REMOVE(relative, sibling_link);
++	relative->sibling_link.le_prev = NULL;
++	relative->parent = NULL;
++    }
+ 
+-	/* Its tracees are now free.  */
++    /* Its tracees are now free.  */
++    LIST_FOREACH(relative, &tracees, link) {
++	if (tracee->as_ptracer.nb_ptracees == 0)
++	    break;
+ 	if (relative->as_ptracee.ptracer == tracee) {
+ 	    /* Release the pending event, if any.  */
+ 	    relative->as_ptracee.ptracer = NULL;
+@@ -229,7 +260,7 @@ static Tracee *new_tracee(pid_t pid)
+ 
+     talloc_set_destructor(tracee, remove_tracee);
+ 
+-    tracee->pid = pid;
++    set_tracee_pid(tracee, pid);
+     tracee->vpid = next_vpid++;
+ 
+     LIST_INSERT_HEAD(&tracees, tracee, link);
+@@ -334,7 +365,7 @@ Tracee *get_tracee(const Tracee *current_tracee, pid_t pid, bool create)
+     if (current_tracee != NULL && current_tracee->pid == pid)
+ 	return (Tracee *) current_tracee;
+ 
+-    LIST_FOREACH(tracee, &tracees, link) {
++    LIST_FOREACH(tracee, &tracees_by_pid[pid % PID_HASH_SIZE], pid_link) {
+ 	if (tracee->pid == pid) {
+ 	    /* Flush then allocate a new memory collector.  */
+ 	    TALLOC_FREE(tracee->ctx);
+@@ -352,6 +383,8 @@ Tracee *get_tracee(const Tracee *current_tracee, pid_t pid, bool create)
+  */
+ void terminate_tracee(Tracee *tracee)
+ {
++    if (!tracee->terminated)
++	LIST_INSERT_HEAD(&terminated_tracees, tracee, terminated_link);
+     tracee->terminated = true;
+ 
+     /* Case where the terminated tracee is marked
+@@ -368,16 +401,11 @@ void terminate_tracee(Tracee *tracee)
+  */
+ void free_terminated_tracees()
+ {
+-    Tracee *next;
+-
+-    /* Items can't be deleted when using LIST_FOREACH.  */
+-    next = tracees.lh_first;
+-    while (next != NULL) {
+-	Tracee *tracee = next;
+-	next = tracee->link.le_next;
++    Tracee *tracee;
+ 
+-	if (tracee->terminated)
+-	    TALLOC_FREE(tracee);
++    while ((tracee = LIST_FIRST(&terminated_tracees)) != NULL) {
++	LIST_REMOVE(tracee, terminated_link);
++	TALLOC_FREE(tracee);
+     }
+ }
+ 
+@@ -477,6 +505,8 @@ int new_child(Tracee *parent, word_t clone_flags)
+ 	child->parent = parent->parent;
+     else
+ 	child->parent = parent;
++    if (child->parent != NULL)
++	LIST_INSERT_HEAD(&child->parent->children, child, sibling_link);
+ 
+     /* Remember if this child belongs to the same thread group as
+      * its parent.  This is currently useful for ptrace emulation
+@@ -572,6 +602,7 @@ int new_child(Tracee *parent, word_t clone_flags)
+ 	bool keep_stopped = false;
+ 
+ 	child->sigstop = SIGSTOP_ALLOWED;
++	LIST_REMOVE(child, held_link);
+ 
+ 	/* Notify its ptracer if it is ready to be traced.  */
+ 	if (child->as_ptracee.ptracer != NULL) {
+@@ -590,13 +621,81 @@ int new_child(Tracee *parent, word_t clone_flags)
+ 
+ 	if (!keep_stopped)
+ 	    (void) restart_tracee(child, 0);
+-    }
++    } else if (take_stop(child->pid) < 0)
++	terminate_tracee(child);	/* Already dead and reaped.  */
+ 
+     VERBOSE(child, 1, "vpid %" PRIu64 ": pid %d", child->vpid, child->pid);
+ 
+     return 0;
+ }
+ 
++/**
++ * Hold @tracee, a new tracee stopped before the fork or clone event of
++ * its creator, a thread of the thread group @creator.
++ */
++void hold_tracee(Tracee *tracee, pid_t creator)
++{
++    const Tracee *owner = get_tracee(NULL, creator, false);
++
++    tracee->sigstop = SIGSTOP_PENDING;
++    tracee->creator = creator;
++    LIST_INSERT_HEAD(&held_tracees, tracee, held_link);
++
++    /* A tracee whose creator died is reparented: see
++     * kill_held_children().  */
++    if (creator != getpid() && (owner == NULL || owner->terminated))
++	kill(tracee->pid, SIGKILL);
++}
++
++bool has_held_tracees()
++{
++    return !LIST_EMPTY(&held_tracees);
++}
++
++/**
++ * The thread group @creator died, SIGKILLed between creating a tracee
++ * and reporting it: that tracee would wait forever for the fork or
++ * clone event, and PRoot doesn't know what it inherits, so it dies
++ * too.
++ */
++void kill_held_children(const Tracee *creator)
++{
++    Tracee *child;
++
++    LIST_FOREACH(child, &held_tracees, held_link)
++	if (child->creator == creator->pid)
++	    kill(child->pid, SIGKILL);
++}
++
++/**
++ * Make @thread, which called execve(2) from a thread other than the
++ * leader, carry on as the process @leader was: the kernel gives it the
++ * leader's pid, parent and children.
++ */
++void take_over_leader(Tracee *thread, Tracee *leader)
++{
++    Tracee *child;
++
++    if (thread->sibling_link.le_prev != NULL)
++	LIST_REMOVE(thread, sibling_link);
++    thread->sibling_link.le_prev = NULL;
++    thread->parent = leader->parent;
++    if (thread->parent != NULL)
++	LIST_INSERT_HEAD(&thread->parent->children, thread, sibling_link);
++
++    while ((child = LIST_FIRST(&leader->children)) != NULL) {
++	LIST_REMOVE(child, sibling_link);
++	child->parent = thread;
++	LIST_INSERT_HEAD(&thread->children, child, sibling_link);
++    }
++
++    thread->clone = leader->clone;
++    thread->killall_on_exit |= leader->killall_on_exit;
++    leader->killall_on_exit = false;
++    terminate_tracee(leader);
++    set_tracee_pid(thread, leader->pid);
++}
++
+ /**
+  * Helper for swap_config().
+  */
+@@ -643,4 +742,4 @@ void kill_all_tracees()
+ 
+     LIST_FOREACH(tracee, &tracees, link)
+ 	kill(tracee->pid, SIGKILL);
+-}
++} 
+diff --git a/src/tracee/tracee.h b/src/tracee/tracee.h
+index e9966c1..d275436 100644
+--- a/src/tracee/tracee.h
++++ b/src/tracee/tracee.h
+@@ -85,6 +85,10 @@ typedef struct tracee {
+     /* Link for the list of all tracees.  */
+     LIST_ENTRY(tracee) link;
+ 
++    /* Links for the pid hash and the list of terminated tracees.  */
++    LIST_ENTRY(tracee) pid_link;
++    LIST_ENTRY(tracee) terminated_link;
++
+     /* Process identifier. */
+     pid_t pid;
+ 
+@@ -94,8 +98,7 @@ typedef struct tracee {
+     /* Is it currently running or not?  */
+     bool running;
+ 
+-    /* Is this tracee ready to be freed?  TODO: move to a list
+-     * dedicated to terminated tracees instead.  */
++    /* Is this tracee ready to be freed?  */
+     bool terminated;
+ 
+     /* Whether termination of this tracee implies an immediate kill
+@@ -105,6 +108,11 @@ typedef struct tracee {
+     /* Parent of this tracee, NULL if none.  */
+     struct tracee *parent;
+ 
++    /* Tracees whose parent is this one, and the link in the parent's
++     * list, so that freeing a tracee doesn't walk every tracee.  */
++    LIST_HEAD(, tracee) children;
++    LIST_ENTRY(tracee) sibling_link;
++
+     /* Is it a "clone", i.e has the same parent as its creator.  */
+     bool clone;
+ 
+@@ -167,6 +175,11 @@ typedef struct tracee {
+ 	SIGSTOP_PENDING,	/* Block SIGSTOP until the parent is unknown.  */
+     } sigstop;
+ 
++    /* While SIGSTOP_PENDING: the link in the list of held tracees,
++     * and the pid of the thread group that created this one.  */
++    LIST_ENTRY(tracee) held_link;
++    pid_t creator;
++
+     /* Context used to collect all the temporary dynamic memory
+      * allocations.  */
+     TALLOC_CTX *ctx;
+@@ -308,8 +321,13 @@ extern bool has_ptracees(const Tracee * ptracer, pid_t pid,
+ extern int new_child(Tracee * parent, word_t clone_flags);
+ extern Tracee *new_dummy_tracee(TALLOC_CTX * context);
+ extern void terminate_tracee(Tracee * tracee);
++extern void set_tracee_pid(Tracee * tracee, pid_t pid);
++extern void take_over_leader(Tracee * thread, Tracee * leader);
++extern void hold_tracee(Tracee * tracee, pid_t creator);
++extern bool has_held_tracees();
++extern void kill_held_children(const Tracee * creator);
+ extern void free_terminated_tracees();
+ extern int swap_config(Tracee * tracee1, Tracee * tracee2);
+ extern void kill_all_tracees();
+ 
+-#endif				/* TRACEE_H */
++#endif				/* TRACEE_H */ 
