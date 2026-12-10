@@ -247,7 +247,8 @@ class Repair:
             pass
         result = "done"
         try:
-            failed = power.release(self.sleep) or power.lower(step["step"] in ("power", "reboot"), self.sleep)
+            power.release(self.sleep)
+            failed = power.lower(step["step"] in ("power", "reboot"), self.sleep)
             if failed:
                 raise RuntimeError(failed)
             if step["step"] == "reboot":

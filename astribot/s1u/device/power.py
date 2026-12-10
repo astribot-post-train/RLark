@@ -49,7 +49,7 @@ shut_down the way back (the driver, then the motors).
                   409 {reason, state} when check or start is refused: vendor_monitor_down, desired (not wanted ready),
                   estop, fault: <codes>, not_powered, driver_not_running, teleoperation, restarting, maintenance: <why>,
                   moving, just_stopped, expired (the permit); a Run's claim or use refuses none (the press takes the
-                  robot from it, run_not_released when its session is not released within RELEASE_SECONDS); check also
+                  robot from it, and moves it after RELEASE_SECONDS whether its session was released or not); check also
                   control_unknown (the vendor's control process does not answer), control_source: <one that is neither
                   the vendor's page nor an SDK program> and control_not_ready (it has not built its robot yet)
 
@@ -528,14 +528,16 @@ class Power:
         return check(self.state())
 
     def release(self, sleep):
-        """"" once the device layer has ended the session of the Run the robot is taken from (its claim withheld),
-        within RELEASE_SECONDS; else why not."""
+        """Waits up to RELEASE_SECONDS for the device layer to end the session of the Run the robot is taken from (its
+        claim withheld). RLark's work goes on after that all the same (user 12-10): a session stuck being admitted
+        held a robot whose driver could not start (s1u-313 12-10), and the repair waited on it for ever."""
         until = time.monotonic() + RELEASE_SECONDS
         while DEVICE_MARK in marks():
             if time.monotonic() >= until:
-                return "the Run's session was not released within %d s" % RELEASE_SECONDS
+                print("%s the Run's session was not released within %d s: going on" % (
+                    time.strftime("%F %T"), RELEASE_SECONDS), flush=True)
+                return
             sleep(0.1)
-        return ""
 
     def lower(self, power_off, sleep):
         """The driver stopped and the arms let sink, then, when ``power_off``, the motors off; each step waited for up
@@ -558,7 +560,8 @@ class Power:
         state = self.state()
         if not state["monitor"]:
             return 409, dict(reason="vendor_monitor_down", state=state)
-        failed = self.release(sleep) or self.lower(True, sleep)
+        self.release(sleep)
+        failed = self.lower(True, sleep)
         if failed:
             return 504, dict(detail=failed, state=self.state())
         return 200, dict(sent="shut_down", value=False, success=True, message="off", state=self.state())
@@ -1085,9 +1088,9 @@ class Pose:
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be (a movement
         that takes the robot first waits for the device layer to release the Run's session); why not, or ""."""
         until = time.monotonic() + RELEASE_SECONDS
-        while self.taking and DEVICE_MARK in marks():
-            if self.unwanted() or time.monotonic() >= until:
-                return self.unwanted() or "run_not_released"
+        while self.taking and DEVICE_MARK in marks() and time.monotonic() < until:  # then on all the same
+            if self.unwanted():
+                return self.unwanted()
             time.sleep(0.1)
         refused = feed.refusal() or self.unwanted()
         if refused or feed.source == "WEB":

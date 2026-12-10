@@ -84,6 +84,19 @@ def test_a_step_takes_the_robot_from_its_run_and_gives_it_back(tmp_path, monkeyp
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
 
 
+def test_a_session_that_is_not_released_does_not_hold_up_the_step(tmp_path, monkeypatch):
+    """s1u-313 12-10: a Run's session stuck being admitted kept its mark while the driver could not start; the steps
+    waited for it, failed, and nothing was repaired. They go on after RELEASE_SECONDS."""
+    monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
+    monkeypatch.setattr(power, "RELEASE_SECONDS", 0.0)
+    (tmp_path / "in-use").mkdir()
+    (tmp_path / "in-use" / power.DEVICE_MARK).write_text("a session of Run run-a is being admitted to the device layer")
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    pipeline.tick(STUCK, CAMERAS)
+    finish(pipeline)
+    assert pipeline.now["steps"][0]["result"] == "done" and calls[:2] == [("driver_command", False), ("driver_command", True)]
+
+
 def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     pipeline.tick(STUCK, CAMERAS)

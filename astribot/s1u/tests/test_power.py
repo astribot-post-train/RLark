@@ -583,13 +583,13 @@ def test_a_press_takes_the_robot_from_its_run_once_and_gives_it_back(home, tmp_p
     device.unlink()
     assert ended(pose) == ("arrived", "") and "pose_running" in vendor.sent
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
-    # A session that is not released in time: nothing moves, the Run keeps its robot.
+    # A session that is not released in time (one stuck being admitted): the robot moves home all the same (user 12-10).
     monkeypatch.setattr(power, "RELEASE_SECONDS", 0.3)
-    device.write_text("a session of Run run-a is attached to the device layer")
+    device.write_text("a session of Run run-a is being admitted to the device layer")
     vendor.sent.clear()
     status, permit = pose.check(take=True)
     assert pose.start(permit["before"], take=True)[0] == 202
-    assert ended(pose) == ("stopped", "run_not_released") and vendor.sent == [] and (tmp_path / "claim").exists()
+    assert ended(pose) == ("arrived", "") and "pose_running" in vendor.sent and (tmp_path / "claim").exists()
     # Wanted home, pressed anew: home once, then the Run takes the robot over again.
     monkeypatch.setattr(power, "POSE_CHECK_SECONDS", 0.3)
     device.unlink()
