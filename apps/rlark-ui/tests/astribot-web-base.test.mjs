@@ -6,6 +6,8 @@ import { stripWebBase, webBase, withWebBase } from "../dist/test/webBase.js";
 
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const prefixNginx = await readFile(new URL("../../../astribot/release/rlark-ui.web-base.nginx.conf", import.meta.url), "utf8");
+const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
+const compose = await readFile(new URL("../../../astribot/release/control-plane/rlark.compose.yaml", import.meta.url), "utf8");
 const entrypoint = await readFile(new URL("../../../astribot/release/rlark-ui-entrypoint.sh", import.meta.url), "utf8");
 const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
 const draft = await readFile(new URL("../../../astribot/release/rlark-public-prefix.nginx.conf.draft", import.meta.url), "utf8");
@@ -34,11 +36,13 @@ test("only the server-rendered public entry prefixes a browser path", (t) => {
   assert.equal(stripWebBase("/admin/stations", ""), "/admin/stations");
 });
 
-test("the root console template is not rewritten onto /rlark", () => {
-  assert.doesNotMatch(rootNginx, /\/rlark/);
-  assert.match(rootNginx, /return 302 \/login\?next=\$request_uri;/);
+test("the internal server preserves root and legacy prefix paths", () => {
+  assert.match(rootNginx, /return 302 \$rlark_login_path\?next=\$request_uri;/);
   assert.match(rootNginx, /Path=\/; Max-Age=0; HttpOnly; SameSite=Lax/);
   assert.match(rootNginx, /listen 5141;/);
+  assert.match(rootNginx, /location \^~ \/rlark\//);
+  assert.match(rootNginx, /listen 80;/);
+  assert.doesNotMatch(rootNginx, /listen 18081;/);
 });
 
 test("the public prefix keeps assets, API, WebSocket, login and the cookie under /rlark", () => {
@@ -56,11 +60,23 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.ok(prefixNginx.includes(String.raw`cameras(/(head|torso|wrist_left|wrist_right)(\.jpg|/stream))?$`));
   assert.match(prefixNginx, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(prefixNginx, /location = \/rlark\/admin\/stations/);
+  assert.match(prefixNginx, /location = \/rlark\/admin\/jobs/);
+  assert.match(prefixNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/job-summaries\$/);
+  assert.match(prefixNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\/tags\$/);
+  assert.doesNotMatch(prefixNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\$/);
+  assert.doesNotMatch(prefixNginx, /jobs\/public-summary/);
+  assert.match(prefixNginx, /location = \/rlark\/admin\/iam/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/me/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/sessions/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/users/);
+  assert.match(prefixNginx, /location = \/rlark\/api\/iam\/audit/);
   assert.match(prefixNginx, /proxy_set_header X-Original-URI \$rlark_upstream;/);
   assert.match(prefixNginx, /location \/rlark\/api\/ \{\s+if \(\$public_admin_access = ""\) \{ return 404; \}/);
+  assert.match(prefixNginx, /location \/rlark\/admin \{\s+return 404;/);
+  assert.match(prefixNginx, /location \/rlark\/ \{\s+return 404;/);
   assert.doesNotMatch(prefixNginx, /location \/api\/ \{/);
   assert.doesNotMatch(prefixNginx, /listen 5141/);
-  for (const absent of ["upgrade-jobs", "system-config", "iam/users", "/terminal", "robot-ssh"]) {
+  for (const absent of ["upgrade-jobs", "system-config", "/terminal", "robot-ssh", "reset-password", "revoke-others"]) {
     assert.equal(prefixNginx.includes(absent), false, absent);
   }
   assert.match(prefixNginx, /GET:\/rlark\/api\/v1\/station\/site-network/);
@@ -76,33 +92,48 @@ test("the outer prefix draft lists public locations and is not applied", () => {
   assert.doesNotMatch(draft, /10\.254\.240\.1:33334/);
   assert.match(draft, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(draft, /location = \/rlark\/admin\/stations/);
-  for (const absent of ["upgrade-jobs", "iam/users", "listen 5141", "robot-ssh"]) {
+  assert.match(draft, /location = \/rlark\/admin\/jobs/);
+  assert.match(draft, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/job-summaries\$/);
+  assert.doesNotMatch(draft, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\$/);
+  assert.doesNotMatch(draft, /jobs\/public-summary/);
+  assert.match(draft, /location = \/rlark\/admin\/iam/);
+  assert.match(draft, /location = \/rlark\/api\/iam\/users/);
+  assert.doesNotMatch(draft, /^location \/rlark\/admin[^\s]/m);
+  for (const absent of ["upgrade-jobs", "listen 5141", "robot-ssh", "reset-password", "revoke-others"]) {
     assert.equal(draft.includes(absent), false, absent);
   }
 });
 
 test("both proxies use the same default-deny administrator API allowlist", () => {
   const adminMap = /map "\$request_method:\$uri" \$public_admin_access \{\n([\s\S]*?)\n\}/;
-  const inner = prefixNginx.match(adminMap)?.[1];
+  const inner = rootNginx.match(adminMap)?.[1];
   assert.ok(inner);
   assert.match(inner, /^    default "";$/m);
   assert.equal(draft.match(adminMap)?.[1], inner);
 });
 
-test("the same image defaults to the root proxy and /rlark selects the public proxy", () => {
-  assert.match(entrypoint, /"" \| "\/"\)/);
-  assert.match(entrypoint, /\/rlark \| \/rlark\/\)/);
-  assert.match(entrypoint, /cp \/etc\/nginx\/rlark-web-base\.conf\.template \/etc\/nginx\/templates\/default\.conf\.template/);
-  assert.match(entrypoint, /RLARK_WEB_BASE must be empty or \/rlark/);
-  assert.match(dockerfile, /ENV RLARK_WEB_BASE=""/);
-  assert.doesNotMatch(dockerfile, /ARG RLARK_WEB_BASE|VITE_BASE/);
-  assert.match(dockerfile, /\/etc\/nginx\/rlark-web-base\.conf\.template/);
-  assert.doesNotMatch(dockerfile, /\/etc\/nginx\/templates\/rlark-web-base/);
+test("one image starts the internal and VPN-facing servers", () => {
+  assert.match(entrypoint, /cp \/etc\/nginx\/rlark-public-server\.conf\.template \/etc\/nginx\/templates\/99-rlark-public-server\.conf\.template/);
+  assert.doesNotMatch(entrypoint, /RLARK_WEB_BASE/);
+  assert.doesNotMatch(dockerfile, /RLARK_WEB_BASE|VITE_BASE/);
+  assert.match(dockerfile, /\/etc\/nginx\/rlark-public-server\.conf\.template/);
   assert.match(dockerfile, /ENTRYPOINT \["\/rlark-ui-entrypoint\.sh"\]/);
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
-  assert.match(prefixNginx, /sub_filter 'name="rlark-web-base" content="\/"' 'name="rlark-web-base" content="\/rlark"'/);
-  assert.match(prefixNginx, /sub_filter '="\/assets\/' '="\/rlark\/assets\/'/);
-  assert.doesNotMatch(rootNginx, /sub_filter[^\n]*\/(?:rlark|assets)\//);
+  assert.match(publicNginx, /listen 18081;/);
+  assert.match(publicNginx, /location = \/rlark\/ \{[\s\S]*?auth_request \/_iam_page;[\s\S]*?try_files \/public-prefix-does-not-serve-the-console =404;/);
+  assert.match(publicNginx, /location = \/rlark\/login/);
+  assert.match(publicNginx, /location = \/rlark\/admin\/jobs/);
+  assert.match(publicNginx, /location = \/rlark\/admin\/iam/);
+  for (const path of ["me", "sessions", "users", "audit"]) {
+    assert.match(publicNginx, new RegExp(`location = /rlark/api/iam/${path} \\{[\\s\\S]*?auth_request /_iam_admin_page;`));
+  }
+  assert.match(rootNginx, /GET:.*v1alpha1\/jobs\/tags\$ read;/);
+  assert.match(rootNginx, /GET:.*v1alpha1\/job-summaries\$ read;/);
+  assert.doesNotMatch(rootNginx, /GET:.*v1alpha1\/jobs\$ read;/);
+  assert.match(publicNginx, /auth_request \/_iam_admin_api;/);
+  assert.match(publicNginx, /proxy_cookie_path \/ \/rlark\//);
+  assert.doesNotMatch(publicNginx, /map \$iam_business_route/);
+  assert.match(compose, /10\.254\.240\.1:18081:18081/);
 });
 
 test("a prefix login keeps Location targets and next under /rlark, and root login does not", () => {

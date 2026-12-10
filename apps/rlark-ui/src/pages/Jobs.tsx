@@ -51,7 +51,8 @@ import type { CRDNode, NodeEventEntry } from "../types";
 import type { CRDTask } from "../crdModels";
 import { useAutoRefresh } from "../hooks";
 import { copyText } from "../utils/clipboard";
-import { crdToJob, describeVolumeSource } from "../utils/crd";
+import { crdToJob, describeVolumeSource, summaryToJob } from "../utils/crd";
+import { webBase } from "../webBase";
 import { effectiveJobPhase, type JobDisplayPhase } from "../utils/jobPhase";
 import { formatChinaDateTime } from "../utils/time";
 import { resolveSSHKeyOwners, type SSHUserKey } from "../utils/sshKeys";
@@ -181,6 +182,7 @@ export function JobsPage({
   adminMode?: boolean;
 }) {
   const zh = c.nav.overview === "总览";
+  const publicSummary = webBase() === "/rlark";
   const [query, setQuery] = useState("");
   // 表头列多选筛选；空数组 = 全部
   const [phaseFilter, setPhaseFilter] = useState<string[]>([]);
@@ -232,12 +234,22 @@ export function JobsPage({
       const tagSelector = Object.entries(tagFilter)
         .flatMap(([key, values]) => values.map((value) => `${key}=${value}`))
         .join(",");
-      const [items, tags] = await Promise.all([
-        jobsApi.list({ tagSelector: tagSelector || undefined }),
-        jobsApi.listTags(),
-      ]);
-      setRealJobs(items.map(crdToJob));
-      setAllJobTags(tags);
+      const query = { tagSelector: tagSelector || undefined };
+      if (webBase() === "/rlark") {
+        const [items, tags] = await Promise.all([
+          jobsApi.listSummaries(query),
+          jobsApi.listTags(),
+        ]);
+        setRealJobs(items.map(summaryToJob));
+        setAllJobTags(tags);
+      } else {
+        const [items, tags] = await Promise.all([
+          jobsApi.list(query),
+          jobsApi.listTags(),
+        ]);
+        setRealJobs(items.map(crdToJob));
+        setAllJobTags(tags);
+      }
     } catch (e) {
       setRealJobs([]);
       setError(e instanceof Error ? e.message : String(e));
@@ -481,7 +493,7 @@ export function JobsPage({
   }, [actionNotice]);
 
   const selected =
-    selectedName && allJobs.length > 0
+    !publicSummary && selectedName && allJobs.length > 0
       ? (allJobs.find((j) => j.name === selectedName) ?? null)
       : null;
 
@@ -593,11 +605,15 @@ export function JobsPage({
             {adminMode ? (zh ? "任务管理" : "Job management") : c.jobs.title}
           </h2>
           <p>
-            {adminMode
+            {publicSummary
               ? zh
-                ? "查看全平台任务状态，并执行停止、重启和删除等管理操作。"
-                : "Review platform jobs and perform stop, restart, and delete operations."
-              : c.jobs.desc}
+                ? "查看任务摘要。这里没有工作负载、详情和操作。"
+                : "Review job summaries. Workload, detail, and actions are not shown."
+              : adminMode
+                ? zh
+                  ? "查看全平台任务状态，并执行停止、重启和删除等管理操作。"
+                  : "Review platform jobs and perform stop, restart, and delete operations."
+                : c.jobs.desc}
           </p>
         </div>
         {!adminMode && (
@@ -687,13 +703,13 @@ export function JobsPage({
                   onClick={() => toggleSort("stoppedAt")}
                 />
               </th>
-              <th>{zh ? "操作" : "Actions"}</th>
+              {!publicSummary && <th>{zh ? "操作" : "Actions"}</th>}
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 && !loading && (
               <tr>
-                <td colSpan={10}>
+                <td colSpan={publicSummary ? 9 : 10}>
                   <div className="table-empty-state">
                     <span>
                       <Workflow size={22} />
@@ -729,13 +745,22 @@ export function JobsPage({
                 <tr key={job.id}>
                   <td>
                     <div className="job-id-cell-wrap">
-                      <button
-                        className={`link-cell job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
-                        title={job.id}
-                        onClick={() => onSelect(job.id)}
-                      >
-                        <strong>{job.displayName}</strong>
-                      </button>
+                      {publicSummary ? (
+                        <strong
+                          className={`job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
+                          title={job.displayName}
+                        >
+                          {job.displayName}
+                        </strong>
+                      ) : (
+                        <button
+                          className={`link-cell job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
+                          title={job.id}
+                          onClick={() => onSelect(job.id)}
+                        >
+                          <strong>{job.displayName}</strong>
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="plain-button job-id-copy"
@@ -811,6 +836,7 @@ export function JobsPage({
                   <td className="job-table-submitter">{job.submittedBy || "—"}</td>
                   <td>{formatTaskTime(job.submittedAt)}</td>
                   <td>{formatTaskTime(job.stoppedAt)}</td>
+                  {!publicSummary && (
                   <td>
                     {adminMode ? (
                       <AdminJobActions
@@ -845,6 +871,7 @@ export function JobsPage({
                       />
                     )}
                   </td>
+                  )}
                 </tr>
               );
             })}

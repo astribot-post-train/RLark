@@ -26,6 +26,8 @@ COPY apps/rlark-ui/ ./
 COPY astribot/release/login.html /src/astribot/release/login.html
 COPY astribot/release/rlark-ui.nginx.conf /src/astribot/release/rlark-ui.nginx.conf
 COPY astribot/release/rlark-ui.web-base.nginx.conf /src/astribot/release/rlark-ui.web-base.nginx.conf
+COPY astribot/release/rlark-ui.public-server.nginx.conf /src/astribot/release/rlark-ui.public-server.nginx.conf
+COPY astribot/release/control-plane/rlark.compose.yaml /src/astribot/release/control-plane/rlark.compose.yaml
 COPY astribot/release/rlark-ui-entrypoint.sh /src/astribot/release/rlark-ui-entrypoint.sh
 COPY astribot/release/rlark-public-prefix.nginx.conf.draft /src/astribot/release/rlark-public-prefix.nginx.conf.draft
 COPY astribot/release/rlark-ui.Dockerfile /src/astribot/release/rlark-ui.Dockerfile

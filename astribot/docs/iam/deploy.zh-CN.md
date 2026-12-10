@@ -17,17 +17,17 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 - `/api/iam/*` 直接转给 IAM。发布版 Nginx 对 `POST /api/v1/auth/login` 返回 HTTP 403 JSON，Gateway 也会在启用 `--disable-native-login` 时独立拒绝该请求。
 - 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。门户确认当前 IAM 会话后，将打开 `/` 或 `/overview` 的管理员送到 `/admin`，左侧显示「身份与访问」和「场站节点」等管理入口。其他页面的直达链接沿用原有路由。
 
-## 公网前缀
+## 内网与公网路径
 
-两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网容器将 `RLARK_WEB_BASE` 留空，在 `/` 加载 `astribot/release/rlark-ui.nginx.conf`。公网容器通过环境设置 `RLARK_WEB_BASE=/rlark`，以加载 `astribot/release/rlark-ui.web-base.nginx.conf`。两个容器共用一次 Vite 构建的产物。公网代理为授权后返回的 HTML 资源引用加上前缀，并设置浏览器路径前缀。懒加载的模块和 CSS 相对于已加载的资源解析其依赖。浏览器路由、API、WebSocket、登录重定向和会话 Cookie 都保留在 `/rlark/` 下。上线后对比两个运行容器的镜像 ID，并保留各入口之前的镜像和启动配置用于回滚。
+两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网服务器在 `/` 和 `/rlark/` 提供完整控制台，继续支持已有根路径书签，并保留 `:5141` 机器人厂商页面。VPN 公网服务器监听容器端口 `18081`，仅发布到 VPN 地址 `10.254.240.1:18081`。公网监听复用相同静态资源和显式页面/API 白名单，内网监听保持现有策略。两个入口共用一次 Vite 构建产物。公网代理为授权后的 HTML 资源引用添加路径前缀并设置浏览器路径前缀。懒加载模块和 CSS 相对于已加载资源解析依赖。浏览器路由、API、WebSocket 和登录重定向都保留在 `/rlark/` 下。公网服务器会拒绝匿名和普通用户访问管理员页面及 API。公网 IAM 会话 Cookie 保留 `Path=/rlark/`，内网会话继续使用根路径，以兼容 Fleet 入口。办公室 `:20005` 监听器在 `/fleet/` 提供 Fleet，并在 `/rlark/login` 提供 RLark 登录页；`fleet_office_session` 使用 `Path=/`，代理不会转发同域另一个端口上的 `astribot_session`。上线后核对运行镜像 ID，并保留先前镜像和启动配置用于回滚。
 
-这个公网服务挂登录页（`/rlark/login` 及其图片）、场站页 `/rlark/admin/stations`、扫描设置页 `/rlark/admin/stations/network`（刷新后仍停在该页）、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读、相机快照或视频流的读，以及下文列出的管理员 API。视频流是 WebSocket。受保护页面和 API 请求分别使用管理员专用的 `/_iam_admin_page` 与 `/_iam_admin_api` 检查。IAM 授权时去掉 `/rlark`，浏览器和外层代理保留此前缀。会话 Cookie 的 `Path` 是 `/rlark/`。
+这个公网服务挂登录页（`/rlark/login` 及其图片）、场站页 `/rlark/admin/stations`、扫描设置页 `/rlark/admin/stations/network`（刷新后仍停在该页）、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读、相机快照或视频流的读，以及下文列出的管理员 API。视频流是 WebSocket。受保护页面和 API 请求分别使用管理员专用的 `/_iam_admin_page` 与 `/_iam_admin_api` 检查。IAM 授权时去掉 `/rlark`，浏览器和外层代理保留此前缀。会话 Cookie 使用 `Path=/`，Fleet 可直接通过 `/fleet/` 入口访问。
 
 管理员 API 白名单按方法和路径开放站点网络读取与扫描配置、发起/查询扫描、机器人电源、姿态、归属、定位呼叫、静音定位呼叫和整机重启请求。这些请求经过 `/_iam_admin_api`，且只有 IAM 返回管理员凭据后才转发到配置的 RLark Gateway。UI 提供扫描配置和机器人操作，并显示写接口响应作为回执。整机重启和静音定位呼叫仍是单独白名单 Gateway 操作，场站 UI 不提供这些操作。上述 API 不会选择 `station-operator` 上游。
 
-在私有 Compose 网络中的公网容器设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。公网代理默认指向拒绝用的 `127.0.0.1:9`，入站请求头无法选择上游。
+共享 UI 容器在私有 Compose 网络中设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。公网代理默认指向拒绝用的 `127.0.0.1:9`，入站请求头无法选择上游。
 
-公网管理员场站页读取分页场站清单，不请求集群、节点或机器管理列表，也不跟随 Node 事件流。电源、驱动、姿态、停止、点名和归属操作使用清单元数据，并将写接口响应（含失败）显示为回执。公网容器的 RLARK_GATEWAY_URL 指向内网 RLark 网关，供清单、相机读取和管理员 API 白名单使用。按名称排序的场站清单附带机器人卡片与统计所用的标签和相机元数据。IAM 必须批准每个请求并提供管理员凭据。
+公网管理员场站页读取分页场站清单，不请求集群、节点或机器管理列表，也不跟随 Node 事件流。电源、驱动、姿态、停止、点名和归属操作使用清单元数据，并将写接口响应（含失败）显示为回执。共享 UI 容器的 RLARK_GATEWAY_URL 指向内网 RLark 网关，供清单、相机读取和管理员 API 白名单使用。按名称排序的场站清单附带机器人卡片与统计所用的标签和相机元数据。IAM 必须批准每个请求并提供管理员凭据。
 
 相机状态、头部、躯干和双腕的 JPEG 与 WebSocket 流同样按 IAM 选择上游，只允许读取。公网管理员卡片使用场站清单里的相机报告和 WebSocket 流。机器人操作员卡片在机器人在线时显示这四路的 JPEG 抽帧，即使场站清单没有相机报告；报告标明没有的那一路不请求。操作员不因此获得管理员的扫描、占用切换、厂商页面、呼叫或重新接入。
 
