@@ -238,6 +238,20 @@ class PublicProxyTest(unittest.TestCase):
         self.assertEqual(self.request("GET", PAGE)[0], 302)
         self.assertEqual(self.request("POST", PAGE, **self.credentials())[0], 403)
 
+    def test_exact_public_admin_aliases_redirect_to_stations(self):
+        for path in ("/rlark/admin", "/rlark/admin/"):
+            for method in ("GET", "HEAD"):
+                with self.subTest(path=path, method=method):
+                    status, _, calls = self.request(method, path)
+                    self.assertEqual(status, 302)
+                    self.assertEqual(self.last_headers.get("Location"), "/rlark/admin/stations")
+                    self.assertEqual(calls, [])
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                with self.subTest(path=path, method=method):
+                    status, _, calls = self.request(method, path, **self.credentials())
+                    self.assertEqual(status, 405)
+                    self.assertEqual(calls, [])
+
     def test_exact_routes_and_gateway_auth(self):
         for method, path in [("GET", p) for p in GET_ROUTES] + WRITE_ROUTES:
             with self.subTest(method=method, path=path):

@@ -123,6 +123,8 @@ test("one image starts the internal and VPN-facing servers", () => {
   assert.match(publicNginx, /listen 18081;/);
   assert.match(publicNginx, /location = \/rlark\/ \{[\s\S]*?auth_request \/_iam_page;[\s\S]*?try_files \/public-prefix-does-not-serve-the-console =404;/);
   assert.match(publicNginx, /location = \/rlark\/login/);
+  assert.match(publicNginx, /location = \/rlark\/admin \{\s+if \(\$request_method !~ \^\(GET\|HEAD\)\$\) \{ return 405; \}\s+return 302 \/rlark\/admin\/stations;/);
+  assert.match(publicNginx, /location = \/rlark\/admin\/ \{\s+if \(\$request_method !~ \^\(GET\|HEAD\)\$\) \{ return 405; \}\s+return 302 \/rlark\/admin\/stations;/);
   assert.match(publicNginx, /location = \/rlark\/admin\/jobs/);
   assert.match(publicNginx, /location = \/rlark\/admin\/iam/);
   for (const path of ["me", "sessions", "users", "audit"]) {
