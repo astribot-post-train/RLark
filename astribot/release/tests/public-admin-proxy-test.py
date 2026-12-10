@@ -242,13 +242,13 @@ class PublicProxyTest(unittest.TestCase):
         for path in ("/rlark/admin", "/rlark/admin/"):
             for method in ("GET", "HEAD"):
                 with self.subTest(path=path, method=method):
-                    status, _, calls = self.request(method, path)
+                    status, _, calls = self.request(method, path, inner="public")
                     self.assertEqual(status, 302)
                     self.assertEqual(self.last_headers.get("Location"), "/rlark/admin/stations")
                     self.assertEqual(calls, [])
             for method in ("POST", "PUT", "PATCH", "DELETE"):
                 with self.subTest(path=path, method=method):
-                    status, _, calls = self.request(method, path, **self.credentials())
+                    status, _, calls = self.request(method, path, inner="public", **self.credentials())
                     self.assertEqual(status, 405)
                     self.assertEqual(calls, [])
 
