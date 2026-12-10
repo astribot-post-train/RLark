@@ -486,7 +486,12 @@ func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *con
 		restarts++
 	}
 	w.mu.Unlock()
-	spec := containerSpec{Marker: string(pod.UID) + "/" + c.Name, Root: filepath.Join(dir, "rootfs"), Argv: command, Env: env,
+	// The root at its own path too: /proc/self/maps, which proot does not
+	// translate, names the loaded libraries by their paths here, and programs
+	// open them again by those (vLLM finds libcudart so).
+	root := filepath.Join(dir, "rootfs")
+	binds = append(binds, [2]string{root, root})
+	spec := containerSpec{Marker: string(pod.UID) + "/" + c.Name, Root: root, Argv: command, Env: env,
 		WorkingDir: cmp.Or(c.WorkingDir, img.Config.WorkingDir), UID: uint32(uid), GID: uint32(gid), Binds: binds,
 		Log: filepath.Join(w.dir, "logs", c.Name, fmt.Sprintf("%d.log", restarts))}
 	err = w.p.images.copyRoot(img, spec.Root)
