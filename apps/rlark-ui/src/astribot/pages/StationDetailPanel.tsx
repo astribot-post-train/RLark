@@ -79,6 +79,7 @@ export function StationDetailPanel({
 
   const conditions = conditionView(station, now, zh);
   const cameraList = cameraCells(publishedCameras(siteNode?.cameras), zh, siteDataState !== "unavailable");
+  const bodyStateClusterID = cluster?.id ?? station.spec.clusterID;
   const cameraIssues = robot ? cameraList.filter((cell) => cell.present !== false && (cell.tone === "failed" || cell.tone === "pending" || Boolean(cell.note) || Boolean(cell.advice))) : [];
   const conflictUID = station.status?.observation?.nodeUID;
 
@@ -165,7 +166,7 @@ export function StationDetailPanel({
       <NodeCameras node={station.metadata.name} namespace={station.metadata.namespace} labels={labels} published={siteNode?.cameras} zh={zh} heading={zh ? "实时相机" : "Live cameras"} onOpen={onZoom} active={cameraActive} />
     </section>}
 
-    {robot && cluster?.id && station.spec.nodeUID && <StationBodyStatePanel name={station.metadata.name} clusterID={cluster.id} uid={station.spec.nodeUID} zh={zh} />}
+    {robot && bodyStateClusterID && station.spec.nodeUID && <StationBodyStatePanel name={station.metadata.name} clusterID={bodyStateClusterID} uid={station.spec.nodeUID} zh={zh} />}
     <details className="station-detail-metadata">
       <summary><span><Fingerprint size={15} aria-hidden="true" />{zh ? "身份、网络与条件" : "Identity, network and conditions"}</span><ChevronDown size={16} aria-hidden="true" /></summary>
       <div className="station-detail-columns">

@@ -69,6 +69,14 @@ test("one station opens at a time and its detail opens as a dialog", () => {
   assert.match(page, /aria-haspopup="dialog"/);
 });
 
+test("administrator details use the registered cluster identity and guest reads keep both identity fences", () => {
+  assert.match(page, /const publicInventory = webBase\(\) === "\/rlark"/);
+  assert.match(page, /if \(publicInventory\) \{[\s\S]*?setSiteDataState\("unavailable"\)/);
+  assert.match(panel, /const bodyStateClusterID = cluster\?\.id \?\? station\.spec\.clusterID/);
+  assert.match(panel, /robot && bodyStateClusterID && station\.spec\.nodeUID && <StationBodyStatePanel[\s\S]*?clusterID=\{bodyStateClusterID\}/);
+  assert.match(operator, /new URLSearchParams\(\{ cluster_id: detail\.spec\.clusterID, node_uid: detail\.spec\.nodeUID \}\)/);
+});
+
 test("a robot renders as a camera-wall tile and the control plane is a compact row", () => {
   assert.match(card, /function CameraWall/);
   assert.match(card, /IntersectionObserver/);
