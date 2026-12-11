@@ -990,7 +990,9 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "serving"}, Status: corev1.NodeStatus{Conditions: ready}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "cordoned"}, Spec: corev1.NodeSpec{Unschedulable: true}, Status: corev1.NodeStatus{Conditions: ready}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "down"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}}},
-		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: nodeAgentDaemon}, Spec: appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": nodeAgentDaemon}}}},
+		// The Pod left on the node that is down is one the DaemonSet no longer takes.
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: nodeAgentDaemon}, Spec: appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": nodeAgentDaemon}}},
+			Status: appsv1.DaemonSetStatus{NumberMisscheduled: 1}},
 	)
 	pod := func(node, image string, ready corev1.ConditionStatus) {
 		if _, err := member.CoreV1().Pods(agentNamespace).Create(context.Background(), &corev1.Pod{

@@ -1009,7 +1009,7 @@ func deploymentSettled(ctx context.Context, member kubernetes.Interface, namespa
 	return "", nil
 }
 
-// daemonSetSettled: the DaemonSet has no Pod on a node it does not take, and on every node in service its Pod is of
+// daemonSetSettled: on every node in service the DaemonSet's Pod is of
 // its current template, runs the images (container name -> image; "" is every container) and is ready. A node out of service (cordoned, or not Ready) holds nobody up.
 func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespace, name string, images map[string]string) (string, error) {
 	daemonSet, err := member.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
@@ -1023,11 +1023,10 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	if err != nil {
 		return "", err
 	}
-	switch status := daemonSet.Status; {
-	case status.ObservedGeneration < daemonSet.Generation:
+	// Its count of Pods on nodes it does not take is not read: one left on a node out of service (a robot given back
+	// to its vendor, or offline) is never confirmed gone, and would hold every release up.
+	if daemonSet.Status.ObservedGeneration < daemonSet.Generation {
 		return fmt.Sprintf("%s/%s: generation %d not yet observed", namespace, name, daemonSet.Generation), nil
-	case status.NumberMisscheduled > 0:
-		return fmt.Sprintf("%s/%s: %d Pods on nodes it does not take", namespace, name, status.NumberMisscheduled), nil
 	}
 	selector, err := metav1.LabelSelectorAsSelector(daemonSet.Spec.Selector)
 	if err != nil {
