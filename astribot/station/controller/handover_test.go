@@ -211,4 +211,11 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if done, err := run("Resume"); done || !errors.Is(err, ErrInstallerFailed) || holder() != RobotHeldVendor || kept() != "" {
 		t.Fatalf("a robot without its components: %v %v, held by %s, kept %q", done, err, holder(), kept())
 	}
+	// A machine joined for RLark straight away has no management Node yet: its vendor's software lets go all the same.
+	if err := management.Delete(ctx, managed); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := run("Idle"); !done || err != nil || holder() != RobotHeldRLark {
+		t.Fatalf("idle before the robot is a Node: %v %v, held by %s", done, err, holder())
+	}
 }
