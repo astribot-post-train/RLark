@@ -80,7 +80,9 @@ func (d *InstallerJoinDriver) runHandover(ctx context.Context, class *stationv1a
 }
 
 // idle is done when the vendor's software lets go of the robot, which is
-// RLark's from here on and wanted as it is: nothing is lowered or raised.
+// RLark's from here on. One that is a management Node already is wanted as it
+// is: nothing is lowered or raised. A machine joined for RLark straight away is
+// no Node yet and is wanted ready, as any robot that just joined.
 func (d *InstallerJoinDriver) idle(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
 	node, sudo, _, err := d.dialRobot(ctx, op, class, accounts, at)
 	if err != nil {
@@ -113,8 +115,7 @@ func (d *InstallerJoinDriver) take(ctx context.Context, op *stationv1alpha1.Node
 	managed.SetGroupVersionKind(rlarkNodeGVK)
 	managed.SetNamespace(op.Namespace)
 	managed.SetName(op.Spec.NodeName)
-	// A machine joined for RLark straight away has no management Node yet: it is wanted ready, as any robot that just
-	// joined (s1u-robot's power service), and its vendor's software lets go all the same.
+	// No management Node yet (joined for RLark straight away): s1u-robot's power service wants it ready.
 	if err := d.Writer.Patch(ctx, managed, client.RawPatch(types.MergePatchType, patch)); err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("write the power the robot is wanted at: %w", err)
 	}

@@ -215,7 +215,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if err := management.Delete(ctx, managed); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := run("Idle"); !done || err != nil || holder() != RobotHeldRLark {
+	if done, err := run("Idle"); !done || err != nil || holder() != RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# idle.sh") {
 		t.Fatalf("idle before the robot is a Node: %v %v, held by %s", done, err, holder())
 	}
 }

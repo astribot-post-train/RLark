@@ -1009,8 +1009,9 @@ func deploymentSettled(ctx context.Context, member kubernetes.Interface, namespa
 	return "", nil
 }
 
-// daemonSetSettled: on every node in service the DaemonSet's Pod is of
-// its current template, runs the images (container name -> image; "" is every container) and is ready. A node out of service (cordoned, or not Ready) holds nobody up.
+// daemonSetSettled: on every node in service the DaemonSet's Pod is of its current template, runs the images
+// (container name -> image; "" is every container) and is ready. A node out of service (cordoned, not Ready, or
+// gone) holds nobody up, nor does a Pod left on one: such a Pod is never confirmed gone.
 func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespace, name string, images map[string]string) (string, error) {
 	daemonSet, err := member.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
 	switch {
@@ -1023,8 +1024,6 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	if err != nil {
 		return "", err
 	}
-	// Its count of Pods on nodes it does not take is not read: one left on a node out of service (a robot given back
-	// to its vendor, or offline) is never confirmed gone, and would hold every release up.
 	if daemonSet.Status.ObservedGeneration < daemonSet.Generation {
 		return fmt.Sprintf("%s/%s: generation %d not yet observed", namespace, name, daemonSet.Generation), nil
 	}
