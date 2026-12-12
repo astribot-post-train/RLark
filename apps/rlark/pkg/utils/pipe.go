@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -13,8 +12,7 @@ import (
 )
 
 const (
-	// StreamDrainTimeout bounds connection drain after one direction completes,
-	// falling back to stream closure when read deadlines are unsupported.
+	// StreamDrainTimeout bounds connection drain after one direction completes.
 	// It is not a timeout for ongoing bidirectional traffic.
 	StreamDrainTimeout = 60 * time.Second
 )
@@ -45,42 +43,38 @@ func halfCloseStream(dst, src io.ReadWriteCloser, direction string, logger *logr
 	}
 }
 
-func setStreamDrainDeadline(dst io.ReadWriteCloser, direction string, logger *logr.Logger) {
-	if srd, ok := dst.(interface{ SetReadDeadline(time.Time) error }); ok {
-		if err := srd.SetReadDeadline(time.Now().Add(StreamDrainTimeout)); err != nil && logger != nil {
-			logger.V(1).Info("[PIPE] set the other side read deadline", "dir", direction, "err", err)
-		}
-	} else if logger != nil {
-		logger.V(1).Info("[PIPE] stream does not support read deadlines; drain relies on half-close and peer completion", "dir", direction)
-	}
-}
-
 // RelayStreams copies data bidirectionally between two streams until both copy
 // directions finish. When one direction finishes, it attempts to half-close
-// that direction and sets a drain deadline if the destination supports read
-// deadlines. Optional names identify the streams in diagnostic logs.
+// that direction; if the other has not finished within StreamDrainTimeout, both
+// streams are closed. Optional names identify the streams in diagnostic logs.
 func RelayStreams(stream1, stream2 io.ReadWriteCloser, names ...string) {
-	wg := sync.WaitGroup{}
-	wg.Add(2)
+	relayStreamsWithDrainTimeout(stream1, stream2, StreamDrainTimeout, names...)
+}
 
+func relayStreamsWithDrainTimeout(stream1, stream2 io.ReadWriteCloser, drainTimeout time.Duration, names ...string) {
 	name1, name2 := "origin", "remote"
 	if len(names) >= 2 {
 		name1, name2 = names[0], names[1]
 	}
 
 	logger := log.GetLogger()
-	go relayStream(stream2, stream1, "from_"+name1+"_to_"+name2, &wg, &logger)
-	go relayStream(stream1, stream2, "from_"+name2+"_to_"+name1, &wg, &logger)
-	wg.Wait()
+	done := make(chan struct{}, 2)
+	go func() { relayStream(stream2, stream1, "from_"+name1+"_to_"+name2, &logger); done <- struct{}{} }()
+	go func() { relayStream(stream1, stream2, "from_"+name2+"_to_"+name1, &logger); done <- struct{}{} }()
+	<-done
+	// smux sends the same FIN for Close and CloseWrite and drops data for a closed stream without a window
+	// update, so a copy writing to a peer that closed can block forever; a stream without deadlines (an SSH
+	// channel) cannot bound its read either. Closing both ends whichever copy is still blocked.
+	timer := time.AfterFunc(drainTimeout, func() { _ = stream1.Close(); _ = stream2.Close() })
+	<-done
+	timer.Stop()
 }
 
-func relayStream(dst, src io.ReadWriteCloser, direction string, wg *sync.WaitGroup, logger *logr.Logger) {
-	defer wg.Done()
-	if err := CopyStream(dst, src); err != nil && logger != nil {
+func relayStream(dst, src io.ReadWriteCloser, direction string, logger *logr.Logger) {
+	if err := CopyStream(dst, src); err != nil {
 		logger.V(1).Info("[PIPE] stream copy error", "dir", direction, "err", err)
 	}
 	halfCloseStream(dst, src, direction, logger)
-	setStreamDrainDeadline(dst, direction, logger)
 }
 
 // RelayConnections copies data bidirectionally between two network connections.

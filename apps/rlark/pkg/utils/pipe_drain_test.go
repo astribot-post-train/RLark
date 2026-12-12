@@ -148,3 +148,46 @@ func TestRelayDrainEndsWriteToClosedStream(t *testing.T) {
 		t.Fatal("a copy blocked writing to a half-closed stream outlived the drain")
 	}
 }
+
+// The server's SSH relay: the agent ends its side of the tunnel stream (smux's FIN is the same for Close and
+// CloseWrite) and reads no more, while the SSH client keeps sending. The channel has no deadlines, so the copy
+// blocked writing to the stream must be ended by closing both once the drain is over.
+func TestRelayStreamsDrainEndsWriteToClosedStream(t *testing.T) {
+	config := smux.DefaultConfig()
+	config.Version = 2
+	clientConn, serverConn := net.Pipe()
+	client, err := smux.Client(clientConn, config)
+	require.NoError(t, err)
+	server, err := smux.Server(serverConn, config)
+	require.NoError(t, err)
+	defer func() { _ = client.Close(); _ = server.Close() }()
+	stream, err := server.OpenStream()
+	require.NoError(t, err)
+	_, err = stream.Write([]byte("tcp/target\n"))
+	require.NoError(t, err)
+	agent, err := client.AcceptStream()
+	require.NoError(t, err)
+	require.NoError(t, agent.Close())
+
+	channel, channelPeer := io.Pipe()
+	sshChannel := struct {
+		io.Reader
+		io.Writer
+		io.Closer
+	}{channel, io.Discard, channel}
+	go func() { // the SSH client sends without end
+		chunk := make([]byte, 32<<10)
+		for {
+			if _, err := channelPeer.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	done := make(chan struct{})
+	go func() { relayStreamsWithDrainTimeout(sshChannel, stream, 50*time.Millisecond); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a copy blocked writing to a closed tunnel stream outlived the drain")
+	}
+}
