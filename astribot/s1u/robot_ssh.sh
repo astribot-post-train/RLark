@@ -8,22 +8,41 @@
 #   s1u-robot places, so it takes the line over when it gets the robot.
 # - ~/.ssh/rlark/ holds the ssh_config and known_hosts, and ~/.ssh/config includes them. Run the script again after
 #   robots join.
-# Needs rlarkctl (or $RLARKCTL) logged in as an operator. RLark has no keys from such a robot yet and knows it by its
-# Orin's address on the site's network: the Orin's host key must be the one RLark saw there, or the robot is skipped,
-# and the x86 behind it is trusted the first time it is seen.
+# robot_ssh.sh --refresh: only the ssh_config and known_hosts again, as RLark publishes them now, keeping what the
+# last full run found of robots that publish nothing yet. A timer runs it on a shared machine with a service
+# account of role user (rlarkctl's RLARKCTL_TOKEN or --token-file), not someone's operator login.
+# A full run needs rlarkctl (or $RLARKCTL) logged in as an operator: it adds the key to the SSH key page and reads
+# the machines. RLark has no keys from such a robot yet and knows it by its Orin's address on the site's network:
+# the Orin's host key must be the one RLark saw there, or the robot is skipped, and the x86 behind it is trusted the
+# first time it is seen.
 set -euo pipefail
 NAME=${1:-$(hostname)}
 RLARKCTL=${RLARKCTL:-rlarkctl}
 ACCOUNT=astribot X86=192.168.0.10 DIR=~/.ssh/rlark
 mkdir -p -m 700 "$DIR"
+# What RLark publishes, read whole before anything is written: a refresh that cannot reach RLark changes nothing.
+published=$("$RLARKCTL" robot ssh-config)
+known_hosts=$("$RLARKCTL" robot known-hosts)
+printf '%s\n' "$published" > "$DIR/published"
+printf '%s\n' "$known_hosts" > "$DIR/known_hosts"
+write_config() {
+  hosts=$(awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra" | xargs)
+  {
+    printf 'Host %s\n  UserKnownHostsFile %s/known_hosts.local %s/known_hosts\n  StrictHostKeyChecking accept-new\n\n' "$hosts" "$DIR" "$DIR"
+    cat "$DIR/published" "$DIR/extra"
+  } > "$DIR/config"
+}
+if [[ $NAME == --refresh ]]; then
+  touch "$DIR/extra" "$DIR/known_hosts.local"
+  write_config
+  exit
+fi
 [[ -f ~/.ssh/id_ed25519 ]] || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
 KEY=$(cut -d' ' -f1,2 ~/.ssh/id_ed25519.pub)
 [[ $("$RLARKCTL" sshkey list -o json) == *"\"$KEY\""* ]] ||
   "$RLARKCTL" sshkey add "$NAME" --public-key "$KEY" --notes "robot_ssh.sh on $(hostname)" > /dev/null
 
-# What RLark publishes, and the robots it has no keys from: "node address host-key-fingerprint".
-"$RLARKCTL" robot ssh-config > "$DIR/published"
-"$RLARKCTL" robot known-hosts > "$DIR/known_hosts"
+# The robots RLark has no keys from: "node address host-key-fingerprint".
 : > "$DIR/known_hosts.local"
 "$RLARKCTL" machine list -o json | python3 -c '
 import json, sys
@@ -46,11 +65,7 @@ while read -r node address fingerprint; do
     "$node" "$address" "$ACCOUNT" "$node" "$node" "$X86" "$ACCOUNT" "$node" "$node" >> "$DIR/extra"
 done < "$DIR/unpublished"
 
-hosts=$(awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra" | xargs)
-{
-  printf 'Host %s\n  UserKnownHostsFile %s/known_hosts.local %s/known_hosts\n  StrictHostKeyChecking accept-new\n\n' "$hosts" "$DIR" "$DIR"
-  cat "$DIR/published" "$DIR/extra"
-} > "$DIR/config"
+write_config
 touch ~/.ssh/config
 if ! grep -qxF "Include $DIR/config" ~/.ssh/config; then
   { echo "Include $DIR/config"; cat ~/.ssh/config; } > "$DIR/user-config"
