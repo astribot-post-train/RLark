@@ -9,7 +9,7 @@ mirror/node:22.20.0-bookworm-slim            docker.io/library/node@sha256:c385e
 mirror/nginx:1.29.1                          docker.io/library/nginx@sha256:17ae566734b63632e543c907ba74757e0c1a25d812ab9f10a07a6bed98dd199c
 mirror/distroless-static:debian12-nonroot    gcr.io/distroless/static-debian12@sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d
 mirror/ros:noetic-ros-core                   docker.io/library/ros@sha256:4c1435fd85be3edde3820f0d132ab30a6b030209dce4fa3ac428a2aa5a763caf
-mirror/static-ffmpeg:8.1.2                   docker.io/mwader/static-ffmpeg@sha256:33f770f812cbfc3de96c547157fc9faf8bd95a36481753439ffa761045167585
+mirror/static-ffmpeg:8.1.2                   docker.io/mwader/static-ffmpeg@sha256:3bfa407c614a29a4535f1e3220fd9f6bc9cd7c25483036962e3c8ff711b56e01
 mirror/buildkit:v0.24.0                      docker.io/moby/buildkit@sha256:8c2ce26a3722e0cf4514fad4cfcd0e0f0f16214219ca7b73f3e1fcef74640ac4
 # The images the installer's base of Kubernetes v1.36.6 carries (astribot/station/bootstrap/Dockerfile.base, IMAGES):
 # kubeadm config images list --kubernetes-version v1.36.6, and calico.yaml v3.32.3's (quay.io/calico/…, the same
