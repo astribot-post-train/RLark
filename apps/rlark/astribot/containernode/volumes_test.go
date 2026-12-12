@@ -142,6 +142,7 @@ func TestMountDirectoriesAndClaims(t *testing.T) {
 		{Name: "tools", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: "build", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: filepath.Join(host, "build"), Type: ptr.To(corev1.HostPathDirectoryOrCreate)}}},
 		{Name: "lock", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: filepath.Join(host, "run/lock"), Type: ptr.To(corev1.HostPathFileOrCreate)}}},
+		{Name: "kubelet", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: filepath.Join(host, "var/lib/kubelet")}}},
 		{Name: "data", VolumeSource: corev1.VolumeSource{Ephemeral: &corev1.EphemeralVolumeSource{}}},
 	}}}
 	paths, err := v.mount(context.Background(), pod)
@@ -149,11 +150,12 @@ func TestMountDirectoriesAndClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"shm":   filepath.Join(v.cfg.MemoryDirectory, "uid", "shm"),
-		"tools": filepath.Join(v.cfg.WorkDirectory, "pods", "uid", "volumes", "tools"),
-		"build": filepath.Join(host, "build"),
-		"lock":  filepath.Join(host, "run/lock"),
-		"data":  "/kpfs-regular",
+		"shm":     filepath.Join(v.cfg.MemoryDirectory, "uid", "shm"),
+		"tools":   filepath.Join(v.cfg.WorkDirectory, "pods", "uid", "volumes", "tools"),
+		"build":   filepath.Join(host, "build"),
+		"lock":    filepath.Join(host, "run/lock"),
+		"kubelet": filepath.Join(host, "var/lib/kubelet"),
+		"data":    "/kpfs-regular",
 	}
 	for name, path := range want {
 		if paths[name] != path {
@@ -165,6 +167,9 @@ func TestMountDirectoriesAndClaims(t *testing.T) {
 	}
 	if info, err := os.Stat(paths["lock"]); err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("FileOrCreate %v, %v", info, err)
+	}
+	if info, err := os.Stat(paths["kubelet"]); err != nil || !info.IsDir() {
+		t.Fatalf("missing untyped hostPath %v, %v", info, err)
 	}
 
 	sub, err := mountSource(paths, corev1.VolumeMount{Name: "tools", SubPath: "a/b"})

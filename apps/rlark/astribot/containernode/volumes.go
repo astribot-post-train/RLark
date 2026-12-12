@@ -74,6 +74,11 @@ func (v *volumes) mount(ctx context.Context, pod *corev1.Pod) (map[string]string
 			var err error
 			switch ptr.Deref(vol.HostPath.Type, corev1.HostPathUnset) {
 			case corev1.HostPathUnset:
+				// As containerd: a missing source becomes a directory (the
+				// registry-trust DaemonSet mounts /var/lib/kubelet, which a container lacks).
+				if _, err = os.Stat(dir); os.IsNotExist(err) {
+					err = os.MkdirAll(dir, 0o755)
+				}
 			case corev1.HostPathDirectoryOrCreate:
 				err = os.MkdirAll(dir, 0o755)
 			case corev1.HostPathFileOrCreate:

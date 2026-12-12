@@ -78,7 +78,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
   - **卷：**
     - emptyDir：Memory 介质的放在 `memoryDirectory`；
     - secret、configMap、downwardAPI 和 projected：包括绑定的服务账号令牌，令牌在有效期过去 80% 时续期；这些卷原子写入，每 60 秒刷新一次；
-    - hostPath；
+    - hostPath：未定类型、来源不存在的，和 containerd 一样建成目录；
     - PVC 和临时卷，经 `storageClasses` 映射；
     - subPath。
   - **生命周期：**
