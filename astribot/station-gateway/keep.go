@@ -109,15 +109,14 @@ func (k *keeper) running() (map[int]bool, error) {
 			continue
 		}
 		// The link leads to the file the process was started from, also
-		// when another file has taken its path since.
+		// when another file has taken its path since. Under proot (a
+		// container node) that file is not found: proot looks the kernel's
+		// "<path> (deleted)" up in the container. Either way it is not current.
 		exe, err := os.Stat(filepath.Join(k.proc, entry.Name(), "exe"))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("see what process %d runs: %w", pid, err)
 		}
-		found[pid] = os.SameFile(exe, file)
+		found[pid] = err == nil && os.SameFile(exe, file)
 	}
 	return found, nil
 }

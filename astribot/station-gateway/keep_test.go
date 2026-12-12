@@ -131,6 +131,18 @@ func TestKeeperPutsTheProgramBackWhenTheNewOneDoesNotStayUp(t *testing.T) {
 	}
 }
 
+// Under proot the exe of a process whose file was replaced leads nowhere; the
+// process still runs the old program and must be ended.
+func TestKeeperEndsAProcessWhoseFileItCannotFollow(t *testing.T) {
+	m := newMachine(t, "new", "old")
+	exe := filepath.Join(m.k.proc, "100/exe")
+	os.Remove(exe)
+	os.Symlink(m.k.name+" (deleted)", exe)
+	if state, err := m.k.pass(); state != "replaced" || err != nil || m.program() != "new" || m.pid != 101 {
+		t.Fatalf("state %q err %v program %q pid %d", state, err, m.program(), m.pid)
+	}
+}
+
 func TestKeeperDoesNotJudgeTheSuccessorOfAProgramThatWasNotRunning(t *testing.T) {
 	m := newMachine(t, "new", "old")
 	os.RemoveAll(filepath.Join(m.k.proc, "100"))
