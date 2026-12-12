@@ -379,7 +379,7 @@ func TestNetworkAdmitsDeclaredKeyBeforeEnrollment(t *testing.T) {
 	}
 	reconcileNetwork(t, r)
 	cloud := enrollmentStatus(t, c, "cloud", "h100-3")
-	if cloud.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || cloud.TunnelAddress != "10.254.240.9" || cloud.Address != "10.0.2.9" || cloud.PublicKey != "key-cloud" {
+	if cloud.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || cloud.TunnelAddress != "10.254.240.9" || cloud.Address != "10.0.2.9" || cloud.PublicKey != "key-cloud" || cloud.Reason != "" {
 		t.Fatalf("enrolled cloud node: %+v", cloud)
 	}
 
@@ -395,7 +395,8 @@ func TestNetworkAdmitsDeclaredKeyBeforeEnrollment(t *testing.T) {
 	if entry = configOf(t, enrollmentStatus(t, c, "dev", "cailiang")); len(entry.Peers) != 1 || entry.Peers[0].PublicKey != "key-cloud-rotated" {
 		t.Fatalf("the hub must take the declared key: %+v", entry.Peers)
 	}
-	if cloud = enrollmentStatus(t, c, "cloud", "h100-3"); cloud.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || cloud.PublicKey != "key-cloud-rotated" {
+	if cloud = enrollmentStatus(t, c, "cloud", "h100-3"); cloud.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || cloud.PublicKey != "key-cloud-rotated" ||
+		!strings.Contains(cloud.Reason, "declares another key") {
 		t.Fatalf("the node's document must be for the declared key: %+v", cloud)
 	}
 	var updated stationv1alpha1.SiteNetwork

@@ -373,7 +373,8 @@ const (
 type NetworkEnrollmentStatus struct {
 	ObservedGeneration int64                  `json:"observedGeneration,omitempty"`
 	Phase              NetworkEnrollmentPhase `json:"phase,omitempty"`
-	// Reason explains Pending and Rejected in one line.
+	// Reason explains Pending and Rejected, and an Enrolled node rekeyed by
+	// the SiteNetwork, in one line.
 	// +kubebuilder:validation:MaxLength=512
 	Reason string `json:"reason,omitempty"`
 	Site   string `json:"site,omitempty"`

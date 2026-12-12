@@ -556,6 +556,11 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 			continue
 		}
 		answer.Phase, answer.Reason = stationv1alpha1.NetworkEnrollmentEnrolled, ""
+		// Until the node reports the declared key it is off the tunnel: either
+		// it is being rekeyed or the declaration is stale; say so either way.
+		if answer.PublicKey != enrollmentOf[member.ID].Spec.PublicKey {
+			answer.Reason = "the SiteNetwork declares another key: the node is rekeyed and must start with it"
+		}
 		answer.Config, answer.ConfigHash = document(config)
 		answer.TunnelAddress, answer.Address = member.Address, member.Address
 		if member.NodeAddress != "" {
