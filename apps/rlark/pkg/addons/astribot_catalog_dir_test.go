@@ -453,9 +453,9 @@ func TestNodeKernelRenders(t *testing.T) {
 }
 
 // node-ssh-keys: one Pod on each node but the robots and container nodes, people's keys mounted from the job secret, the node's own keys
-// annotated by kubectl, and scripts the shell accepts.
+// annotated by kubectl, an SSH service on the Node's address where sshd is install, and scripts the shell accepts.
 func TestNodeSSHKeysRenders(t *testing.T) {
-	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "kubectlImage": "registry/kubectl@sha256:2", "accounts": "server baidu"}
+	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "kubectlImage": "registry/kubectl@sha256:2", "accounts": "server baidu", "sshd": "install"}
 	var daemonSet *appsv1.DaemonSet
 	for _, object := range render(t, "node-ssh-keys", values) {
 		if object, ok := object.(*appsv1.DaemonSet); ok {
@@ -467,10 +467,13 @@ func TestNodeSSHKeysRenders(t *testing.T) {
 	if !pod.HostPID || pod.HostNetwork || terms[0].Key != "rlark.io/node-category" || terms[0].Operator != corev1.NodeSelectorOpNotIn ||
 		terms[1].Key != "rlark.io/container-node" || terms[1].Operator != corev1.NodeSelectorOpDoesNotExist ||
 		pod.Volumes[0].Secret.SecretName != "robot-ssh-keys" || pod.InitContainers[1].Image != values["kubectlImage"] ||
-		pod.Containers[0].Env[0].Value != "server baidu" {
+		pod.Containers[0].Env[0].Value != "server baidu" || pod.Containers[0].Env[1].Value != "install" ||
+		pod.InitContainers[0].Env[1].Value != "install" || pod.InitContainers[0].Env[2].ValueFrom.FieldRef.FieldPath != "status.hostIP" {
 		t.Fatalf("node-ssh-keys %+v", pod)
 	}
-	for _, script := range []string{pod.InitContainers[0].Args[0], pod.Containers[0].Args[0]} {
+	read := pod.InitContainers[0].Args[0]
+	sshd := read[strings.Index(read, "sh -ec '")+len("sh -ec '") : strings.Index(read, "' - \"$NODE_ADDRESS\"")]
+	for _, script := range []string{read, sshd, pod.Containers[0].Args[0]} {
 		if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
 			t.Fatalf("a script: %v %s", err, out)
 		}
