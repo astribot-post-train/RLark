@@ -2,7 +2,7 @@
 # (astribot/release). The paths are the management machine's. The clusters are the management plane's, each reached by the release's
 # credential for it there (rlark-release-member-credentials/release-<cluster>).
 name: live
-release: ../releases/ci-b414040-c3cba1d.yaml
+release: ../releases/ci-ec56f36-c3cba1d.yaml
 management:
   # The command's own identity in kcp (rlarkadm identity issue --station --output-dir /home/server/rl/management/runtime/identity).
   kubeconfig: /home/server/rl/management/runtime/identity/rlark-release/kubeconfig
@@ -86,15 +86,15 @@ addons:
       modules: tcp_bbr
       sysctls: net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr
     # People's keys of the SSH key page on every node but the robots (theirs are s1u-robot's), for the account people
-    # log in as there; an account a node does not have is skipped. Baidu has none: it is released.
+    # log in as there; an account a node does not have is skipped. Baidu has none: it is released. Nor has the
+    # Kingsoft cluster: its container node (ksyun-dev-1, proot) has no host to nsenter into, and nothing yet keeps the
+    # DaemonSet off it.
     node-ssh-keys: {accounts: server}
   rlark-dongguan-dev:
     node-ssh-keys: {accounts: alexfu cailiang}
   rlark-dongguan-encode:
     node-ssh-keys: {accounts: baidu}
   rlark-shenzhen-gpu:
-    node-ssh-keys: {accounts: root}
-  rlark-ksyun-gpu:
     node-ssh-keys: {accounts: root}
 # The records of runs. The release's Addons follow it in every cluster that has them installed; the robots' values
 # other than the release's (powerOff, reboot, ...) stay as the site set them.
