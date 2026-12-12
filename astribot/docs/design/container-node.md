@@ -20,7 +20,7 @@ GPU capacity on the Kingsoft 星流 platform comes as containers, not machines. 
 
 The node joins like an admitted machine that reaches Station API only through its tunnel (`astribot/station/bootstrap/tunnel.sh`).
 
-1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Build our proot with `astribot/container-node/proot/build.sh <state>/bin/proot` on the machine and name it in `proot` (see [proot](#proot); it links `libtalloc2`), and install `iptables` (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
+1. **Prepare the state directory** on shared storage (it survives a replacement of the machine) with mode 0700: it holds the node's WireGuard and kubelet private keys. On Kingsoft put it on KPFS, not KS3, whose mount shows every file 775. KPFS enforces the mode for non-root users only; every 星流 task runs as root, so any task that mounts the same KPFS can still read it. If the keys were ever readable elsewhere, make new ones (see [Replacing the keys](#replacing-the-keys)). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Build our proot with `astribot/container-node/proot/build.sh <state>/bin/proot` on the machine and name it in `proot` (see [proot](#proot); it links `libtalloc2`), and install `iptables` (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
 2. **Write the config file** (reference below), next to the state directory.
 3. **Make the key** and print its public half:
 
@@ -48,6 +48,10 @@ On start the program:
 7. then serves the node.
 
 The node carries `station.rlark.io/network=host`, the label of joined machines. The `station-agent-host` DaemonSet therefore lands on it and enrolls it with Station API as it does every node.
+
+### Replacing the keys
+
+Stop the node, then delete `<state>/wg/private.key`, `<state>/join.json` and `<state>/pki/`. Run step 3 again and put the new public key in the node's SiteNetwork entry, then steps 5 and 6 (the old code is spent), and start it. The node requests a new client certificate. A Kubernetes client certificate cannot be revoked: the old one stays valid until it expires, limited by the Node authorizer to this node's objects.
 
 ## What is identical to a bare-metal node
 
