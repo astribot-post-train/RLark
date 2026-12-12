@@ -300,8 +300,9 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string]*stations.Machin
 // counts its generations from 1, and a join left of the same name would read
 // as its own, already spent.
 func (g *Gateway) handleForgetMachine(c *gin.Context) {
+	ctx := c.Request.Context()
 	machines := g.stationClient.Resource(machineGVR).Namespace(machineNamespace)
-	machine, err := machines.Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	machine, err := machines.Get(ctx, c.Param("name"), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		c.JSON(http.StatusNotFound, gin.H{"code": "MACHINE_NOT_FOUND", "error": "machine not found"})
 		return
@@ -310,30 +311,46 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"code": "MACHINE_LOOKUP_FAILED", "error": "machine lookup failed"})
 		return
 	}
-	phase, _, _ := unstructured.NestedString(machine.Object, "status", "phase")
-	problem, _, _ := unstructured.NestedString(machine.Object, "status", "problem")
-	if phase == "Joined" || phase == "Admitted" && problem == "" {
-		c.JSON(http.StatusConflict, gin.H{"code": "MACHINE_IN_USE", "error": "the machine is a node or joining one: remove the node first"})
-		return
-	}
-	joins := g.stationClient.Resource(nodeOperationGVR)
-	list, err := joins.Namespace("").List(c.Request.Context(), metav1.ListOptions{LabelSelector: machineOperationLabel + "=" + machine.GetName()})
+	joinOf, err := g.machineJoins(ctx)
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_OPERATION_LOOKUP_FAILED", "error": "node operation lookup failed"})
 		return
 	}
-	for _, join := range list.Items {
-		if err := joins.Namespace(join.GetNamespace()).Delete(c.Request.Context(), join.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+	view := stations.MachineView(machine, joinOf, nil)
+	if view.Phase == "Joined" || view.Joining {
+		c.JSON(http.StatusConflict, gin.H{"code": "MACHINE_IN_USE", "error": "the machine is a node or its join is under way: remove the node or let the join stop first"})
+		return
+	}
+	selector := metav1.ListOptions{LabelSelector: machineOperationLabel + "=" + machine.GetName()}
+	operations := g.stationClient.Resource(nodeOperationGVR)
+	list, err := operations.Namespace("").List(ctx, selector)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_OPERATION_LOOKUP_FAILED", "error": "node operation lookup failed"})
+		return
+	}
+	for _, operation := range list.Items {
+		if err := operations.Namespace(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_OPERATION_DELETE_FAILED", "error": "node operation delete failed"})
 			return
 		}
 	}
+	nodeJoins, err := g.kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, selector)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_JOIN_LOOKUP_FAILED", "error": "node join lookup failed"})
+		return
+	}
+	for _, join := range nodeJoins.Items {
+		if err := g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, join.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_JOIN_DELETE_FAILED", "error": "node join delete failed"})
+			return
+		}
+	}
 	uid := machine.GetUID()
-	if err := machines.Delete(c.Request.Context(), machine.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+	if err := machines.Delete(ctx, machine.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
 		c.JSON(http.StatusBadGateway, gin.H{"code": "MACHINE_DELETE_FAILED", "error": "machine delete failed"})
 		return
 	}
-	log.FromContext(c.Request.Context()).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey), "machine", machine.GetName(), "phase", phase, "problem", problem, "joins", len(list.Items))
+	log.FromContext(ctx).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey), "machine", machine.GetName(), "phase", view.Phase, "problem", view.Problem, "operations", len(list.Items), "nodeJoins", len(nodeJoins.Items))
 	c.JSON(http.StatusOK, gin.H{"name": machine.GetName()})
 }
 

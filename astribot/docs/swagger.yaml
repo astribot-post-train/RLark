@@ -856,8 +856,9 @@ paths:
       tags: [Station]
       summary: Forget a Machine that is not a node (administrator only)
       description: >-
-        Deletes a Machine that is neither a node nor joining one (a stopped join may be forgotten), with the
-        NodeOperations that joined it. Seen again, the machine is found anew and must be admitted again.
+        Deletes a Machine that is neither a node nor joining one (a stopped join may be forgotten; a join
+        RLark still retries, or an admission not yet picked up, counts as joining), with the NodeOperations and
+        NodeJoins that joined it. Seen again, the machine is found anew and must be admitted again.
       parameters:
         - {name: name, in: path, required: true, schema: {type: string}}
       responses:
