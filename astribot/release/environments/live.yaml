@@ -21,6 +21,9 @@ controlPlane:
     STATION_API_ADDRESS: https://10.254.240.1:18443
     GATEWAY_TOKEN_TTL: 168h
     INSTALLER_STORAGE: ks3:ks3-regular/post_train/rlark/installer
+    # The station operator's console (astribot/docs/iam/deploy.md): IAM signs its admissions with this key.
+    STATION_OPERATOR_URL: http://astribot-station-operator:8094
+    STATION_OPERATOR_SIGNING_KEY: /etc/rlark/iam/station-operator-private.pem
   # The control plane's machine pulls from a registry of its own: a release's image there by the same digest. It does
   # not depend on a member cluster, as the site's registry does.
   # An image that is only there a release names by it (localhost:5555/…).
@@ -36,11 +39,6 @@ station:
   # that joins reaches it before it has a tunnel.
   bootstrapDir: /home/server/rl/management/station-bootstrap
   bootstrapURL: https://192.168.60.173:18443
-  # The host's gateway program where a cluster runs another than the release's station-wireguard. A cluster's line goes
-  # when a release brings it a newer one.
-  gatewayPrograms:
-    rlark-robot-s1u-01: registry.rlark.internal:5443/rlark/station-wireguard@sha256:7027bc048fd127e511ec69d8d6bb61dfe584435c2ebfd3c291706f3cce19ecad
-    rlark-dongguan-dev: registry.rlark.internal:5443/rlark/station-wireguard@sha256:2c74f87a85c103753c7927ca0d558b17ad7e55bf1c9e0fad9bf7133dfa4c9c98
 # The installer Station API serves: the release's installer-live, which a release's build makes of the release's tree
 # (astribot/release/run.sh, Dockerfile.installer) over this base, with the site registry's CA, the first trust a machine it
 # installs has. The base gives Kubernetes v1.36.6, containerd, the CNI and the image archives (install-v1.36.6-ff8958a,
