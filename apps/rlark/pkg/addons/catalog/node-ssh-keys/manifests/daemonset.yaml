@@ -48,6 +48,13 @@ spec:
           args:
             - |
               h() { nsenter -t 1 -m -- /usr/bin/env "$@"; }
+              # A node without an SSH service gets one, before its host keys are read, listening only on the address
+              # ssh_config names (the Node's InternalIP). The node's network namespace too: apt fetches packages.
+              [ "$SSHD" = keep ] || nsenter -t 1 -m -n -- /usr/bin/env sh -ec '
+                mkdir -p /etc/ssh/sshd_config.d && echo "ListenAddress $1" > /etc/ssh/sshd_config.d/rlark-listen.conf
+                [ -x /usr/sbin/sshd ] || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy openssh-server; }
+                systemctl disable -q --now ssh.socket 2> /dev/null || true
+                systemctl enable -q ssh && systemctl restart ssh' - "$NODE_ADDRESS"
               account=$(for name in $ACCOUNTS; do h getent passwd "$name" > /dev/null && { echo "$name"; break; }; done)
               quoted() { sort -u | sed 's/.*/\\"&\\"/' | tr '\n' , | sed 's/,$//'; }
               host=$(h sh -c "cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub" | quoted)
@@ -57,6 +64,11 @@ spec:
                 "$account" "$host" "$clients" > /shared/node.json
           env:
             - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
+            - {name: SSHD, value: {{ .Values.sshd | printf "%q" }}}
+            - name: NODE_ADDRESS
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
           securityContext:
             privileged: true
           volumeMounts:
@@ -99,11 +111,14 @@ spec:
                 done
               }
               while :; do
+                # At boot the tunnel address may come after sshd, which then cannot listen and stays down.
+                [ "$SSHD" = keep ] || h systemctl is-active -q ssh || { log "ssh was down, restarted"; h systemctl restart ssh; }
                 if place; then touch /tmp/placed; else rm -f /tmp/placed; log "not placed, tried again in 30 s"; fi
                 sleep 30 & wait $!
               done
           env:
             - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
+            - {name: SSHD, value: {{ .Values.sshd | printf "%q" }}}
           readinessProbe:
             exec:
               command: [test, -f, /tmp/placed]

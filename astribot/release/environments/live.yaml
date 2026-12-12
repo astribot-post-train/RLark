@@ -97,8 +97,9 @@ addons:
     node-ssh-keys: {accounts: alexfu cailiang}
   rlark-dongguan-encode:
     node-ssh-keys: {accounts: baidu}
+  # shenzhen-01 is a workstation without an SSH service: the Addon installs one, on its tunnel address only.
   rlark-shenzhen-gpu:
-    node-ssh-keys: {accounts: root}
+    node-ssh-keys: {accounts: root, sshd: install}
   rlark-ksyun-gpu:
     node-ssh-keys: {accounts: root}
 # The records of runs. The release's Addons follow it in every cluster that has them installed; the robots' values
