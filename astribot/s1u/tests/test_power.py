@@ -1048,6 +1048,25 @@ def test_a_robot_wanted_off_or_powered_is_left_alone_and_lowered_only_when_a_per
     assert (refused[0], refused[1]["reason"], refused[1]["desired"]) == (409, "desired", "ready")
 
 
+def test_a_robot_started_at_the_vendors_page_while_wanted_off_is_lowered_by_a_press_or_a_held_lease(tmp_path, monkeypatch):
+    """Wanted off and started at the vendor's page since, a robot is left alone; a maintenance's held lease lowers it
+    (its kubelet restart would wait for good), and so does a press of off again."""
+    service, vendor = robot(tmp_path, monkeypatch)
+    service.converge("off.1", 0.0, NONE)
+    service.receive("12000000,13000000")
+    service.converge("off.1", 5.0, NONE)
+    assert vendor.sent == [] and service.summary() == "ready"
+    lease = dict(kind="kubelet", of="kubelet a", power="powered", why="restarting kubelet", since=0, held=True)
+    service.converge("off.1", 10.0, lease)
+    service.converge("off.1", 15.0, lease)
+    assert vendor.sent == [("driver_command", False), ("power_command", False)] and service.summary() == "off"
+    service.receive("12000000,13000000")
+    service.converge("off.1", 20.0, NONE)
+    assert len(vendor.sent) == 2
+    service.converge("off.2", 25.0, NONE)
+    assert vendor.sent[2:] == [("driver_command", False)]
+
+
 def test_an_emergency_stop_or_a_hardware_error_is_a_named_state_and_nothing_is_pulled_up_under_it(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch, "12200100")
     for now in (0.0, 5.0, 60.0):
