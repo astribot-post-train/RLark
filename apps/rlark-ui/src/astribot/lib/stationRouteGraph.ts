@@ -3,6 +3,7 @@ import type {
   StationNodeRoute,
   StationSegment,
 } from "./stationOverview.js";
+import { stationLinkRates } from "./stationTelemetry.js";
 
 export function buildStationRouteGraph(routes: StationNodeRoute[]) {
   const edges = new Map<
@@ -37,16 +38,7 @@ export function stationGraphLink(segment: StationSegment, paused: boolean) {
       : path.connected === false
         ? "failed"
         : "peer";
-  const seconds =
-    path?.wireguardPeer && !path.stale ? path.sampleSeconds : undefined;
-  const upload =
-    seconds && seconds > 0 && path?.sentDelta !== undefined
-      ? path.sentDelta / seconds
-      : undefined;
-  const download =
-    seconds && seconds > 0 && path?.receivedDelta !== undefined
-      ? path.receivedDelta / seconds
-      : undefined;
+  const { upload, download } = path ? stationLinkRates(path) : {};
   const responseUs =
     tone === "peer" && path?.connected === true ? path.responseUs : undefined;
   return {

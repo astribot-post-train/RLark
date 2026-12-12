@@ -15,7 +15,7 @@ type Props = {
   source: StationMember;
   routes: StationNodeRoute[];
   selected: StationNodeRoute | undefined;
-  select: (id: string) => void;
+  select?: (id: string) => void;
   labelCluster: (id: string) => string;
   formatRate: (value: number) => string;
   formatRtt: (value: number) => string;
@@ -27,8 +27,6 @@ const cardHeight = 48;
 const rowHeight = 64;
 const labelWidth = 166;
 const width = 1012;
-// Keep node cards and labels from being magnified past their design size on
-// wide panels; the graph then centers instead of stretching.
 const maxScale = 1.15;
 
 export function StationRouteGraph({
@@ -167,7 +165,7 @@ export function StationRouteGraph({
         width={box.width}
         height={cardHeight}
       >
-        {route ? (
+        {route && select ? (
           <button
             type="button"
             className="station-graph-node"
@@ -359,7 +357,7 @@ export function StationRouteGraph({
             )}
         </svg>
       </div>
-      {selected && (
+      {selected && routes.length > 1 && (
         <div className="station-graph-inspector">
           <strong>
             {source.node} <ArrowRight size={13} aria-hidden="true" />{" "}
