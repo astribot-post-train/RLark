@@ -913,6 +913,7 @@
 .stations-page .station-tile-tag.is-status-conflict { color: rgb(255 205 210 / .96); }
 .stations-page .station-tile-tag.is-alert::before,
 .stations-page .station-tile-tag.is-status-conflict::before { background: var(--red); }
+.stations-page .station-tile-tag.is-muted { color: rgb(255 255 255 / .5); }
 .stations-page .station-tile-tag.is-muted::before,
 .stations-page .station-tile-tag.is-status-offline::before,
 .stations-page .station-tile-tag.is-status-retired::before { background: rgb(255 255 255 / .45); }
