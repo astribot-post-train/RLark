@@ -69,7 +69,9 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	} else if err != nil {
 		return false, fmt.Errorf("the management plane has no Node %s to set the robot's power on", op.Spec.NodeName)
 	}
-	if strings.HasPrefix(wanted.GetLabels()[robotPowerLabel], "off") {
+	// One press of its own per removal: a robot wanted off before may have been started at the vendor's page since,
+	// and its power service lowers it again only on a new press.
+	if strings.Contains(wanted.GetAnnotations()[robotPowerSetAnnotation], `"by":"removal `+op.Name+` (`) {
 		return false, nil
 	}
 	now := time.Now()

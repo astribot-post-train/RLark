@@ -74,6 +74,24 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	}
 }
 
+func TestARobotWantedOffBeforeIsPressedOffAgainByItsRemoval(t *testing.T) {
+	// It may have been started at the vendor's page since: only a new press lowers it again.
+	ctx := context.Background()
+	power, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionTrue, ""))
+	wanted := &unstructured.Unstructured{}
+	wanted.SetGroupVersionKind(rlarkNodeGVK)
+	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
+	wanted.SetLabels(map[string]string{robotPowerLabel: "off.1794729000"})
+	_ = management.Update(ctx, wanted)
+	if done, err := power.PowerOff(ctx, op); done || err != nil {
+		t.Fatalf("%v %v", done, err)
+	}
+	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
+	if wanted.GetLabels()[robotPowerLabel] != "off.1794830000" {
+		t.Fatalf("wanted power: %v", wanted.GetLabels())
+	}
+}
+
 func TestAnUnreachableRobotIsRemovedWithANote(t *testing.T) {
 	ctx := context.Background()
 	power, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionUnknown, ""))

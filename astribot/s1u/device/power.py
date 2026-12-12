@@ -683,7 +683,7 @@ class Power:
             self.label = label
             self.yielded = self.node.get("labels", {}).get(CLAIM) if desired != "ready" else None
             # A press lowers the robot to its state even if it was lowered to it before: it may have been started at
-            # the vendor's page since.
+            # the vendor's page since. applied "ready" stands for "not lowered since the press" (ready lowers nothing).
             self.keep(desired, self.applied if desired == "ready" else "ready")
             self.mirror()
             self.tried, self.down = None, (None, 0.0)
@@ -702,7 +702,7 @@ class Power:
                     "power_off" if state["powered"] and desired == "off" else None)
             # A held lease lowers the robot also when it was lowered to its desired state before and started at the
             # vendor's page since: left alone, it would keep the maintenance waiting for good.
-            if desired != self.applied or down and lease and lease.get("held"):
+            if desired != self.applied or (down and lease and lease.get("held")):
                 # Lowered by a person or for a maintenance, whatever marks the robot in use, once the device layer has
                 # released the Run's session (its claim withheld): the driver, then the motors.
                 if down and DEVICE_MARK in marks():
