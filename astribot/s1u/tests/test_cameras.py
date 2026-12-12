@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from xmlrpc.server import SimpleXMLRPCServer
 from pathlib import Path
@@ -717,6 +718,21 @@ def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(serve
     assert part(response)[1] == second_jpeg
     assert part(response)[1] == second_jpeg  # after a second without a new frame
     response.close()
+    # A viewer over the robot's uplink asks for fewer pixels, or for a bitrate cap.
+    for query in ("scale=3", "scale=2&kbps=x"):
+        assert get("/cameras/head/stream?" + query).status == 400
+    cameras_.receive("head", raw)
+    response = get("/cameras/head/stream?scale=2")
+    assert image(part(response)[1]).shape == (360, 640, 3)
+    response.close()
+    response = get("/cameras/head/stream?fps=30&kbps=%d" % (8 * len(jpeg) * 3 // 1000 + 1))  # a frame each ~1/3 s
+    part(response)
+    began = time.monotonic()
+    cameras_.receive("head", raw)
+    part(response)
+    assert time.monotonic() - began > 0.2
+    response.close()
+    cameras_.receive("head", other)
     # The wall: 256 x 144, head and torso above the wrists, a view without a fresh frame black.
     wall = image(get("/cameras/wall.jpg").read())
     assert wall.shape == (144, 256, 3)

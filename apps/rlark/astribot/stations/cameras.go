@@ -53,8 +53,9 @@ func IsRobotCameraView(view string) bool {
 	return slices.Contains(robotCameraViews, view)
 }
 
-// robotCameraPath is the camera service's path of a request (with the one query it takes, fps), and whether it is
-// one of the robot's: /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, /cameras/wall.jpg, /cameras/wall/stream.
+// robotCameraPath is the camera service's path of a request (with the queries a stream takes: fps, scale, kbps),
+// and whether it is one of the robot's: /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, /cameras/wall.jpg,
+// /cameras/wall/stream.
 func robotCameraPath(c *gin.Context) (string, bool) {
 	camera := c.Param("camera")
 	if camera == "" {
@@ -64,9 +65,14 @@ func robotCameraPath(c *gin.Context) (string, bool) {
 		view, image := strings.CutSuffix(camera, ".jpg")
 		return "/cameras/" + camera, image && (view == "wall" || IsRobotCameraView(view))
 	}
-	path := "/cameras/" + camera + "/stream"
-	if fps := c.Query("fps"); fps != "" {
-		path += "?" + url.Values{"fps": {fps}}.Encode()
+	path, query := "/cameras/"+camera+"/stream", url.Values{}
+	for _, name := range []string{"fps", "scale", "kbps"} {
+		if value := c.Query(name); value != "" {
+			query.Set(name, value)
+		}
+	}
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	return path, camera == "wall" || IsRobotCameraView(camera)
 }
