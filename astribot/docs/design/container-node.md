@@ -20,7 +20,7 @@ GPU capacity on the Kingsoft 星流 platform comes as containers, not machines. 
 
 The node joins like an admitted machine that reaches Station API only through its tunnel (`astribot/station/bootstrap/tunnel.sh`).
 
-1. **Prepare the state directory** on shared storage (it survives a replacement of the machine). Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Build our proot with `astribot/container-node/proot/build.sh <state>/bin/proot` on the machine and name it in `proot` (see [proot](#proot); it links `libtalloc2`), and install `iptables` (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
+1. **Prepare the state directory** on shared storage (it survives a replacement of the machine) that only root can read (mode 0700): it holds the node's WireGuard and kubelet private keys. On Kingsoft that is KPFS, not KS3, whose mount shows every file 775 to anyone reading the bucket. Put the `station-gateway` program from the station-bootstrap bundle at `<state>/bin/station-gateway`. Afterwards the `station-agent-host` DaemonSet's gateway keeper keeps it current there. Build our proot with `astribot/container-node/proot/build.sh <state>/bin/proot` on the machine and name it in `proot` (see [proot](#proot); it links `libtalloc2`), and install `iptables` (the gateway keeps its rules with `iptables`; without it the tunnel comes up but its names and readiness are not written).
 2. **Write the config file** (reference below), next to the state directory.
 3. **Make the key** and print its public half:
 

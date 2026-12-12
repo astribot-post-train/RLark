@@ -22,7 +22,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 它入网的方式，和一台只能经隧道到达 Station API 的入网机器一样（`astribot/station/bootstrap/tunnel.sh`）。
 
-1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上用 `astribot/container-node/proot/build.sh <state>/bin/proot` 编出我们的 proot，并在 `proot` 里写这个路径（见 [proot](#proot)；它只依赖 `libtalloc2`），并装好 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
+1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在；只有 root 可读（0700），因为里面有节点的 WireGuard 和 kubelet 私钥。在金山云放 KPFS，不放 KS3（KS3 的挂载把每个文件都显示成 775，能读桶的都能读）。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上用 `astribot/container-node/proot/build.sh <state>/bin/proot` 编出我们的 proot，并在 `proot` 里写这个路径（见 [proot](#proot)；它只依赖 `libtalloc2`），并装好 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
 2. **写配置文件**（见下面的配置说明），放在状态目录旁边。
 3. **生成密钥并打印公钥：**
 
