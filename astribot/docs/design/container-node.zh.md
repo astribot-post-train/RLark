@@ -54,7 +54,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 6. 通过 CSR 申请客户端证书（签发者 `kubernetes.io/kube-apiserver-client-kubelet`，`system:node:<节点>`），并用 client-go 的证书管理器轮换；
 7. 开始运行节点。
 
-节点带入网机器的标签 `station.rlark.io/network=host`。因此 `station-agent-host` DaemonSet 会落到它上面，像对其他节点一样把它登记到 Station API。
+节点带入网机器的标签 `station.rlark.io/network=host`。因此 `station-agent-host` DaemonSet 会落到它上面，像对其他节点一样把它登记到 Station API。节点还带 `rlark.io/container-node=true`：经 `nsenter -t 1` 改宿主机的 DaemonSet（`node-ssh-keys`）避开它，容器没有自己的宿主机。
 
 ### 换钥
 

@@ -35,6 +35,8 @@ spec:
                   - key: rlark.io/node-category
                     operator: NotIn
                     values: [robot]
+                  # A container node (container-node) has no host of its own to nsenter into.
+                  - {key: rlark.io/container-node, operator: DoesNotExist}
       terminationGracePeriodSeconds: 1
       initContainers:
         # What this node is known by, as the robots publish theirs (node_profile.sh ssh-keys): the account people log

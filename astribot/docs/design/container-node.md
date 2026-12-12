@@ -47,7 +47,7 @@ On start the program:
 6. requests a client certificate through a CSR (signer `kubernetes.io/kube-apiserver-client-kubelet`, `system:node:<node>`) and rotates it with client-go's certificate manager;
 7. then serves the node.
 
-The node carries `station.rlark.io/network=host`, the label of joined machines. The `station-agent-host` DaemonSet therefore lands on it and enrolls it with Station API as it does every node.
+The node carries `station.rlark.io/network=host`, the label of joined machines. The `station-agent-host` DaemonSet therefore lands on it and enrolls it with Station API as it does every node. It also carries `rlark.io/container-node=true`: DaemonSets that work on the machine's host through `nsenter -t 1` (`node-ssh-keys`) keep off it, since a container has no host of its own.
 
 ### Replacing the keys
 

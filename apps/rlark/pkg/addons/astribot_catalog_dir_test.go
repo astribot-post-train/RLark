@@ -452,7 +452,7 @@ func TestNodeKernelRenders(t *testing.T) {
 	}
 }
 
-// node-ssh-keys: one Pod on each node but the robots, people's keys mounted from the job secret, the node's own keys
+// node-ssh-keys: one Pod on each node but the robots and container nodes, people's keys mounted from the job secret, the node's own keys
 // annotated by kubectl, and scripts the shell accepts.
 func TestNodeSSHKeysRenders(t *testing.T) {
 	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "kubectlImage": "registry/kubectl@sha256:2", "accounts": "server baidu"}
@@ -463,8 +463,9 @@ func TestNodeSSHKeysRenders(t *testing.T) {
 		}
 	}
 	pod := daemonSet.Spec.Template.Spec
-	term := pod.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchExpressions[0]
-	if !pod.HostPID || pod.HostNetwork || term.Key != "rlark.io/node-category" || term.Operator != corev1.NodeSelectorOpNotIn ||
+	terms := pod.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchExpressions
+	if !pod.HostPID || pod.HostNetwork || terms[0].Key != "rlark.io/node-category" || terms[0].Operator != corev1.NodeSelectorOpNotIn ||
+		terms[1].Key != "rlark.io/container-node" || terms[1].Operator != corev1.NodeSelectorOpDoesNotExist ||
 		pod.Volumes[0].Secret.SecretName != "robot-ssh-keys" || pod.InitContainers[1].Image != values["kubectlImage"] ||
 		pod.Containers[0].Env[0].Value != "server baidu" {
 		t.Fatalf("node-ssh-keys %+v", pod)
