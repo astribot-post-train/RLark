@@ -254,7 +254,7 @@ func (r *Run) Apply(ctx context.Context) error {
 	if r.Back {
 		direction = "back"
 	}
-	r.log.printf("release %s, %s, environment %s: %d changes", r.Name, direction, r.Site.Environment.Name, len(plan))
+	r.log.printf("release %s, %s, environment %s: %d changes, delisted and left out: %v", r.Name, direction, r.Site.Environment.Name, len(plan), r.Site.Delisted)
 	for _, change := range plan {
 		r.log.printf("  %s", change)
 	}
@@ -349,7 +349,7 @@ func (r *Run) applyLocked(ctx context.Context) error {
 			r.log.printf("  %s: %s", name, r.stockDeferred[name])
 		}
 	} else {
-		r.log.printf("release %s: every stage done", r.Name)
+		r.log.printf("release %s: every stage done, delisted and left out: %v", r.Name, r.Site.Delisted)
 	}
 	return r.record(ctx, current)
 }

@@ -67,7 +67,8 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 		Plane: release.Compose{Project: environment.ControlPlane.Project, File: environment.ControlPlane.Compose, Env: environment.ControlPlane.Env},
 	}
 	// The clusters are the management plane's, each by the release's credential for it.
-	configs, err := release.MemberConfigs(ctx, management, core)
+	configs, delisted, err := release.MemberConfigs(ctx, management, core)
+	site.Delisted = delisted
 	if err != nil {
 		return nil, err
 	}

@@ -89,7 +89,9 @@ type Site struct {
 	// MemberDefinitions are the same clusters, by the same kubeconfigs, for
 	// the definitions the release writes into each (server-side apply).
 	MemberDefinitions map[string]dynamic.Interface
-	Plane             ControlPlane
+	// Delisted are the management plane's clusters an administrator took off the list; the release leaves them out.
+	Delisted []string
+	Plane    ControlPlane
 	// Registry is the registry the release is kept in (environment registry.source); SiteRegistry the site's own
 	// (registry.site).
 	Registry, SiteRegistry *RegistryClient

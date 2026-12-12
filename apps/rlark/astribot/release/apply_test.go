@@ -1207,15 +1207,32 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := MemberConfigs(context.Background(), s.management, s.mcore); err == nil || !strings.Contains(err.Error(), "cluster office has no credential of the release") {
+	if _, _, err := MemberConfigs(context.Background(), s.management, s.mcore); err == nil || !strings.Contains(err.Error(), "cluster office has no credential of the release") {
 		t.Errorf("a cluster without its credential: %v", err)
 	}
 	if err := IssueMemberCredential(context.Background(), s.members["lab"], s.memberDefinitions["lab"], s.mcore, "office", "https://10.11.14.128:6443", "", rbac, ""); err != nil {
 		t.Fatal(err)
 	}
-	configs, err := MemberConfigs(context.Background(), s.management, s.mcore)
+	configs, _, err := MemberConfigs(context.Background(), s.management, s.mcore)
 	if err != nil || len(configs) != 2 || configs["lab"].Host != server || configs["lab"].ServerName != "cp.lab.rlark.internal" || configs["lab"].BearerToken != "the-token" {
 		t.Errorf("%+v %v", configs, err)
+	}
+
+	// Offline (its heartbeat lost) is reached like any other; only a delisted cluster is left out, and named.
+	office, _ := s.management.Resource(clusterGVR).Get(context.Background(), "office", metav1.GetOptions{})
+	_ = unstructured.SetNestedField(office.Object, "Offline", "status", "phase")
+	if office, err = s.management.Resource(clusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if configs, delisted, err := MemberConfigs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 2 || delisted != nil {
+		t.Errorf("with office Offline: %+v %v %v", configs, delisted, err)
+	}
+	_ = unstructured.SetNestedField(office.Object, true, "spec", "delisted")
+	if _, err := s.management.Resource(clusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if configs, delisted, err := MemberConfigs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 1 || configs["lab"] == nil || !slices.Equal(delisted, []string{"office"}) {
+		t.Errorf("with office delisted: %+v %v %v", configs, delisted, err)
 	}
 }
 

@@ -147,6 +147,7 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 - `rlarkctl`、`environments/live.yaml` 和 `releases/` 取自含 a4e1f7a 的提交（`git merge-base --is-ancestor a4e1f7a <提交>`；历史压缩后看 `manifest.go` 有没有 `gatewayPrograms`），通常是分支最新的；只有 `--tree` 是发布那个提交的树。更早的 `rlarkctl` 严格读取 `live.yaml`，不认 `station.gatewayPrograms` 就报错；更早的 `live.yaml` 没有这一项，会把有自己网关镜像的集群换回发布的 `station-wireguard`。发布的提交比 a4e1f7a 早时，不要用那棵树里的 `rlarkctl` 和 `live.yaml`。
 - 不带 `-r` 用 `live.yaml` 的 `release:`。`--tree` 是发布那个提交的 `git archive`（CRD、RBAC、清单从这里取）。`--timeout` 是每阶段的等待（默认 10 分钟，乘 `timeoutFactor`）。
 - 运行前把现状记在 `/home/server/rl/management/release/runs/<时间>-before.json`，日志在同目录 `<时间>-<发布>.log`。同时只有一个运行（kcp 里的 Lease）。
+- 管理员 delist 过的集群（`rlarkctl cluster delist`，机器已交还、登记还留着，如百度）运行不碰它，计划和最后一行 `every stage done` 都会列出它；`restore` 后的第一次运行再把它带到发布。只是心跳断了的 `Offline` 集群照常连，连不上就停下：它可能正是这次发布换坏的。
 - 每个阶段改完就读回并跑检查，直到成立或超时；一个阶段不成立就停下，打印回退命令。原地再执行同一条命令会从停下处接着做（已经符合的阶段跳过）。
 - 成功后写发布记录 `rlark-system/rlark-release-current`。
 - 上线后提交 `releases/<名字>.yaml`，并把 `live.yaml` 的 `release:` 指向它。
