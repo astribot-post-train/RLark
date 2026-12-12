@@ -529,7 +529,9 @@ spec:
                 description: PublicKey is the key Config was computed for.
                 type: string
               reason:
-                description: Reason explains Pending and Rejected in one line.
+                description: |-
+                  Reason explains Pending and Rejected, and an Enrolled node rekeyed by
+                  the SiteNetwork, in one line.
                 maxLength: 512
                 type: string
               relay:
