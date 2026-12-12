@@ -217,6 +217,11 @@ func (r *Reconciler) cleanupTasks(ctx context.Context, job *rlarkv1alpha1.Job) (
 		if !decision.Owned() {
 			continue
 		}
+		if released, err := r.releaseDelistedTask(ctx, task); err != nil {
+			return nil, err
+		} else if released {
+			continue
+		}
 		owned = append(owned, task)
 	}
 	return owned, nil
