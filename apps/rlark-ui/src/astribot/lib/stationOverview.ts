@@ -91,6 +91,7 @@ export function buildStationOverview(
   return {
     members,
     nodes,
+    scoped,
     sources: sources.length ? sources : scoped,
     pathsBySource,
   };

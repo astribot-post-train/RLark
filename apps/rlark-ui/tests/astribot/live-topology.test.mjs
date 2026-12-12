@@ -713,6 +713,22 @@ test("Station link labels paint above the hit areas of crossing wires", async ()
   assert.match(source.slice(label), /role="button"/);
 });
 
+test("site drill-down expands after the global topology with independent traffic directions", async () => {
+  const directory = "../../src/astribot/pages/network-observability/";
+  const [map, site, styles] = await Promise.all(
+    ["StationMap.tsx", "StationSiteNetwork.tsx", "station-site-network.css"].map(
+      (file) => readFile(new URL(directory + file, import.meta.url), "utf8"),
+    ),
+  );
+  const topology = map.indexOf('className="station-map-canvas"');
+  const drillDown = map.indexOf("<StationSiteNetwork");
+  assert.ok(topology >= 0 && drillDown > topology);
+  assert.doesNotMatch(map, /data-site-open/);
+  assert.doesNotMatch(styles, /data-site-open/);
+  assert.match(site, /\["inbound", "outbound"\]/);
+  assert.match(site, /reverse: !outgoing/);
+});
+
 function polyline(d) {
   const nums = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
   const points = [];
