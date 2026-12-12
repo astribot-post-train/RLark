@@ -473,17 +473,19 @@ def follow(profile, source):
         # A profile that wants only kubelet restarted gets only that: a whole restart would lower the robot for nothing.
         work = dict(kind=needed or "host", of="request %s" % request, why="restarting %s on request %s" % (
             "kubelet" if needed else "the robot", request), record=request_record, key=request)
-    elif switching:
-        work = dict(kind="payload", of="payload %s" % ", ".join(switching), why="switching the Orin to %s" % ", ".join(switching))
-    elif source and os.path.exists(f"{HOST}/clock.json"):
-        # Whatever S1U_NODE_REBOOT says: the jump only stops the driver for seconds, while a robot kept ready would
-        # slew a large offset at 500 ppm for days.
-        clocked = json.load(open(f"{HOST}/clock.json"))
-        if now - clocked["at"] < 60 and clocked.get("surplus"):
-            work = dict(kind="clock", of="clock", why="ending %d surplus copies of the vendor's time chain" % clocked["surplus"])
-        # Past half the round trip: an exchange queued on a busy link proves no offset (contested has none).
-        elif now - clocked["at"] < 60 and abs(clocked.get("offset_ms", 0.0)) - clocked.get("round_trip_ms", 0.0) / 2 > STEP_SECONDS * 1e3:
-            work = dict(kind="clock", of="clock", why="jumping the clock %+.0f ms to the site's time" % -clocked["offset_ms"])
+    # A request that is done, waits or is refused holds nothing back: the Orin's switch and the clock's jump go on.
+    if not work:
+        if switching:
+            work = dict(kind="payload", of="payload %s" % ", ".join(switching), why="switching the Orin to %s" % ", ".join(switching))
+        elif source and os.path.exists(f"{HOST}/clock.json"):
+            # Whatever S1U_NODE_REBOOT says: the jump only stops the driver for seconds, while a robot kept ready would
+            # slew a large offset at 500 ppm for days.
+            clocked = json.load(open(f"{HOST}/clock.json"))
+            if now - clocked["at"] < 60 and clocked.get("surplus"):
+                work = dict(kind="clock", of="clock", why="ending %d surplus copies of the vendor's time chain" % clocked["surplus"])
+            # Past half the round trip: an exchange queued on a busy link proves no offset (contested has none).
+            elif now - clocked["at"] < 60 and abs(clocked.get("offset_ms", 0.0)) - clocked.get("round_trip_ms", 0.0) / 2 > STEP_SECONDS * 1e3:
+                work = dict(kind="clock", of="clock", why="jumping the clock %+.0f ms to the site's time" % -clocked["offset_ms"])
     before, held = json.loads(annotations.get(MAINTENANCE, "{}")), {}
     if os.path.exists(f"{HOST}/maintenance"):
         held = json.load(open(f"{HOST}/maintenance"))

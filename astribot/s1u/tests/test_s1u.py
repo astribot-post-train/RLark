@@ -250,6 +250,11 @@ def test_kubelets_restart_stops_the_driver_only_and_a_persons_request_is_a_maint
     robot.follow()
     assert robot.annotations[node_tuner.REPORT].startswith("restart request 7 refused, the node profile does not hold")
     assert robot.lease()["kind"] == ""
+    # The refused request keeps no payload from switching.
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.follow()
+    assert robot.lease()["why"] == "switching the Orin to quest-bridge 56ca"
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
     robot.said[("status",)] = "ok     everything\n"
     robot.follow()
     assert robot.calls[-1] == ("reboot",) and robot.lease()["why"] == "restarting the robot on request 7"
@@ -272,6 +277,10 @@ def test_kubelets_restart_stops_the_driver_only_and_a_persons_request_is_a_maint
     robot.follow()
     assert "done" in json.loads(robot.annotations[node_tuner.REQUESTED]) and robot.maintenance() == ("none", "")
     assert ("restart-kubelet",) not in robot.calls and ("reboot",) not in robot.calls
+    # The done request's label stays on the Node and keeps no payload from switching.
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.follow()
+    assert robot.lease()["why"] == "switching the Orin to quest-bridge 56ca" and robot.maintenance()[0] == "acting"
 
 
 def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robot(tmp_path, monkeypatch):
