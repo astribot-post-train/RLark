@@ -49,9 +49,10 @@ spec:
             - |
               h() { nsenter -t 1 -m -- /usr/bin/env "$@"; }
               # A node without an SSH service gets one, before its host keys are read, listening only on the address
-              # ssh_config names (the Node's InternalIP). The node's network namespace too: apt fetches packages.
+              # ssh_config names (the Node's InternalIP), keys only. The file sorts first so it beats distro drop-ins
+              # (sshd keeps the first value). The node's network namespace too: apt fetches packages.
               [ "$SSHD" = keep ] || nsenter -t 1 -m -n -- /usr/bin/env sh -ec '
-                mkdir -p /etc/ssh/sshd_config.d && echo "ListenAddress $1" > /etc/ssh/sshd_config.d/rlark-listen.conf
+                mkdir -p /etc/ssh/sshd_config.d && printf "ListenAddress %s\\nPasswordAuthentication no\\n" "$1" > /etc/ssh/sshd_config.d/00-rlark.conf
                 [ -x /usr/sbin/sshd ] || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy openssh-server; }
                 systemctl disable -q --now ssh.socket 2> /dev/null || true
                 systemctl enable -q ssh && systemctl restart ssh' - "$NODE_ADDRESS"
