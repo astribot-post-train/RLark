@@ -442,6 +442,9 @@ func commandLine(op operation, file string) []string {
 	}
 	if op.fill != nil {
 		args = append(args, "k=1")
+		if strings.HasPrefix(op.use, "node taint") {
+			args[len(args)-1] = "k=1:NoSchedule"
+		}
 	}
 	for _, p := range append(parameters(op.query), parameters(op.fields)...) {
 		if p.required {

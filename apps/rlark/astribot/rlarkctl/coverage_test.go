@@ -150,6 +150,9 @@ var sharedRequests = []struct{ args, sent string }{
 	{"workflow start w", `PATCH ` + crds + `workflows/w {"spec":{"suspended":false}}`},
 	{`workflow patch w -d {"spec":{"k":1}} -y`, `PATCH ` + crds + `workflows/w {"spec":{"k":1}}`},
 	{"node cordon s1u-1 -y", `PATCH ` + node1 + `?namespace=agent-a {"spec":{"unschedulable":true}}`},
+	{"node label s1u-1 k=v -y", `PATCH ` + node1 + `/patch-labels?namespace=agent-a {"labels":{"k":"v"}}`},
+	{"node taint s1u-1 k=v:NoSchedule -y", `PATCH ` + node1 + `/patch-labels?namespace=agent-a {"taints":[{"effect":"NoSchedule","key":"k","value":"v"}]}`},
+	{"node taint s1u-1 - -y", `PATCH ` + node1 + `/patch-labels?namespace=agent-a {"taints":[]}`},
 	{"node annotate s1u-1 k=v -y", `PATCH ` + node1 + `?namespace=agent-a {"metadata":{"annotations":{"k":"v"}}}`},
 	{`node patch s1u-1 -d {"spec":{"k":1}} -y`, `PATCH ` + node1 + `?namespace=agent-a {"spec":{"k":1}}`},
 	{"node list --namespace agent-a", `GET ` + nodes + `?namespace=agent-a`},
@@ -177,7 +180,7 @@ func TestOperationsOfOneRequestAreToldApart(t *testing.T) {
 	now, id := regexp.MustCompile(`\d{4}-\d\d-\d\dT[\d:]+Z`), regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
 	tested := map[string]bool{}
 	for _, test := range sharedRequests {
-		f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster, "PATCH " + node1: `{}`,
+		f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster, "PATCH " + node1: `{}`, "PATCH " + node1 + "/patch-labels": `{}`,
 			"PATCH " + crds + "jobs/j": `{}`, "PATCH " + crds + "workflows/w": `{}`, "POST /api/v1/cluster-provisions": `{}`,
 			"GET " + crds + "jobs/j": `{}`, "POST " + crds + "jobs/j/start": `{}`, "POST /api/v1/station/node-operations": `{}`, "PUT " + siteNetwork + "/spec": `{}`,
 			"GET /api/v1/storage/storageclass/s/object/f": `{}`, "PUT /api/iam/users/u1": `{}`, "POST " + crds + "robots/pose": `[]`, "GET /api/v1/robot-ssh": `{"items":[]}`})

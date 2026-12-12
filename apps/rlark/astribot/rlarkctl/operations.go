@@ -128,6 +128,7 @@ func operations() []operation {
 		{use: "node forget <name...>", method: remove, path: nodes + "/{name}", short: "Delete the management Node only (the console's unmanage); the machine stays in its cluster", query: "namespace=@namespace", note: "RLark no longer manages the node. To take the machine out, use node remove."},
 		{use: "node annotate <name> [key=value|key-...]", method: patch, path: nodes + "/{name}", short: "Set or take away a Node's management annotations (city, models, category)", query: "namespace=@namespace", fill: fillAnnotations, note: patched},
 		{use: "node label <name> [key=value|key-...]", method: patch, path: nodes + "/{name}/patch-labels", short: "Set or take away labels of the member cluster's Node", query: "namespace=@namespace", fill: fillLabels, note: patched},
+		{use: "node taint <name> [key=value:effect...|-]", method: patch, path: nodes + "/{name}/patch-labels", short: "Replace the taints of the member cluster's Node (- takes them all away)", query: "namespace=@namespace", fill: fillTaints, note: patched},
 		{use: "node display-name <name> <displayName>", method: put, path: nodes + "/{name}/display-name", short: `Set a Node's display name ("" clears it)`, query: "namespace=@namespace", body: `{"displayName":"{displayName}"}`},
 		{use: "node network <name>", method: get, path: "/api/v1/node-networks/{name}", short: "A Node's tunnel address and links", query: "cluster_id=@cluster"},
 		{use: "node site-list", method: get, path: "/api/v1/site-nodes", short: "A cluster's Nodes as the site network sees them: identity, links, clock", query: "cluster_id! label", columns: "*"},
@@ -357,6 +358,26 @@ func pairs(args []string) (map[string]any, error) {
 func fillLabels(args []string) (map[string]any, error) {
 	set, err := pairs(args)
 	return map[string]any{"labels": set}, err
+}
+
+// fillTaints: the named taints are all the Node has afterwards, "-" none.
+func fillTaints(args []string) (map[string]any, error) {
+	taints := []any{}
+	for _, arg := range args {
+		if arg == "-" {
+			continue
+		}
+		pair, effect, ok := strings.Cut(arg, ":")
+		key, value, _ := strings.Cut(pair, "=")
+		if !ok || key == "" {
+			return nil, fmt.Errorf("%q is not key[=value]:effect", arg)
+		}
+		taints = append(taints, map[string]any{"key": key, "value": value, "effect": effect})
+	}
+	if len(args) == 0 {
+		return nil, fmt.Errorf("give key[=value]:effect, or - to take every taint away")
+	}
+	return map[string]any{"taints": taints}, nil
 }
 
 func fillAnnotations(args []string) (map[string]any, error) {

@@ -258,8 +258,12 @@ func (g *Gateway) listDataPlaneNodesForCluster(c *gin.Context) {
 // Callers supply a strategic merge patch of label keys to add/update or null
 // markers to delete. All label keys are forwarded verbatim to the data-plane
 // Kubernetes Node, including rlark.io/* system labels.
+//
+// Taints, when present, replace the Node's whole taint list (an empty list takes
+// them all away); a patch may carry labels, taints or both.
 type nodeLabelsPatchBody struct {
-	Labels map[string]any `json:"labels"`
+	Labels map[string]any  `json:"labels"`
+	Taints *[]corev1.Taint `json:"taints"`
 }
 
 // patchNodeLabelsRelay receives a management Node labels patch, resolves the
@@ -307,8 +311,8 @@ func (g *Gateway) patchNodeLabelsRelay(c *gin.Context) {
 	}
 
 	// Reject empty patches; there is nothing to relay.
-	if len(body.Labels) == 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "labels map must not be empty")
+	if len(body.Labels) == 0 && body.Taints == nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "labels or taints must be given")
 		return
 	}
 
@@ -331,11 +335,14 @@ func (g *Gateway) patchNodeLabelsRelay(c *gin.Context) {
 
 	// Build the strategic merge patch body that the data-plane K8s API accepts.
 	// We wrap the caller's labels dict into a standard metadata.labels patch.
-	patchBody, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{
-			"labels": body.Labels,
-		},
-	})
+	patch := map[string]any{}
+	if len(body.Labels) > 0 {
+		patch["metadata"] = map[string]any{"labels": body.Labels}
+	}
+	if body.Taints != nil {
+		patch["spec"] = map[string]any{"taints": *body.Taints}
+	}
+	patchBody, err := json.Marshal(patch)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, fmt.Sprintf("build patch: %v", err))
 		return
