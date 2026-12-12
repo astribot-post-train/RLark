@@ -424,8 +424,19 @@ func TestPatchNodeLabelsRelayForwardsStrategicMergePatch(t *testing.T) {
 	}
 }
 
-// A patch with taints and no labels forwards spec.taints, which replaces the Node's list.
+// A patch with taints and no labels forwards spec.taints, which replaces the Node's list;
+// an empty list clears all taints.
 func TestPatchNodeLabelsRelayForwardsTaints(t *testing.T) {
+	for _, tc := range []struct{ name, request, want string }{
+		{"set", `{"taints":[{"key":"rlark.io/node-purpose","value":"inference","effect":"NoSchedule"}]}`,
+			`{"spec":{"taints":[{"key":"rlark.io/node-purpose","value":"inference","effect":"NoSchedule"}]}}`},
+		{"clear", `{"taints":[]}`, `{"spec":{"taints":[]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) { forwardsTaints(t, tc.request, tc.want) })
+	}
+}
+
+func forwardsTaints(t *testing.T, request, want string) {
 	var receivedBody []byte
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedBody, _ = io.ReadAll(r.Body)
@@ -448,7 +459,7 @@ func TestPatchNodeLabelsRelayForwardsTaints(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPatch,
 		"/nodes/node-a/patch-labels?namespace=cluster-a",
-		strings.NewReader(`{"taints":[{"key":"rlark.io/node-purpose","value":"inference","effect":"NoSchedule"}]}`))
+		strings.NewReader(request))
 	c.Params = gin.Params{{Key: "name", Value: "node-a"}}
 	c.Set(authSubjectKey, "user")
 
@@ -457,7 +468,6 @@ func TestPatchNodeLabelsRelayForwardsTaints(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
 	}
-	want := `{"spec":{"taints":[{"key":"rlark.io/node-purpose","value":"inference","effect":"NoSchedule"}]}}`
 	if string(receivedBody) != want {
 		t.Fatalf("forwarded body = %s, want %s", receivedBody, want)
 	}

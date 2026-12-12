@@ -152,6 +152,7 @@ var sharedRequests = []struct{ args, sent string }{
 	{"node cordon s1u-1 -y", `PATCH ` + node1 + `?namespace=agent-a {"spec":{"unschedulable":true}}`},
 	{"node label s1u-1 k=v -y", `PATCH ` + node1 + `/patch-labels?namespace=agent-a {"labels":{"k":"v"}}`},
 	{"node taint s1u-1 k=v:NoSchedule -y", `PATCH ` + node1 + `/patch-labels?namespace=agent-a {"taints":[{"effect":"NoSchedule","key":"k","value":"v"}]}`},
+	{"node taint s1u-1 - -y", `PATCH ` + node1 + `/patch-labels?namespace=agent-a {"taints":[]}`},
 	{"node annotate s1u-1 k=v -y", `PATCH ` + node1 + `?namespace=agent-a {"metadata":{"annotations":{"k":"v"}}}`},
 	{`node patch s1u-1 -d {"spec":{"k":1}} -y`, `PATCH ` + node1 + `?namespace=agent-a {"spec":{"k":1}}`},
 	{"node list --namespace agent-a", `GET ` + nodes + `?namespace=agent-a`},
