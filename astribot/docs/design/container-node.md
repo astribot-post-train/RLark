@@ -84,7 +84,7 @@ The node carries `station.rlark.io/network=host`, the label of joined machines. 
   - per-pod stats in `/stats/summary`;
   - WebSocket exec, attach and port-forward.
 - **The image cache is never pruned.**
-- **The gateway keeper cannot replace the gateway program.** It judges the new program by following `/proc/<pid>/exe` of the running gateway; under proot that link resolves inside the container's root, where the machine's path does not exist. Every new version is therefore rejected and the one in `<state>/bin/station-gateway` keeps running; replace that file to upgrade. The `gateway-program` container of `station-agent-host` stays not ready.
+- **The gateway keeper cannot replace the gateway program.** It judges the new program by following `/proc/<pid>/exe` of the running gateway; under proot that link resolves inside the container's root, where the machine's path does not exist. Every new version is therefore rejected and the one in `<state>/bin/station-gateway` keeps running; replace that file to upgrade. The `gateway-program` container of `station-agent-host` stays not ready. A release does not wait for it on a node whose runtime is `proot://`.
 - **The agent is not a child subreaper.** Processes orphaned inside containers are reaped by the machine's PID 1. If `container-node` itself is PID 1, run it under an init such as `tini`.
 
 ## Config reference

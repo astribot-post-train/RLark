@@ -112,7 +112,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
   - `/stats/summary` 里的按 Pod 统计；
   - WebSocket exec、attach 和 port-forward。
 - **镜像缓存从不清理。**
-- **网关保管器换不了网关程序。** 它跟着运行中网关的 `/proc/<pid>/exe` 判断新程序；proot 下这个链接在容器的根目录里解析，那里没有机器上的路径。所以每个新版本都会被拒，`<state>/bin/station-gateway` 里的那份继续运行；升级就替换这个文件。`station-agent-host` 的 `gateway-program` 容器一直不就绪。
+- **网关保管器换不了网关程序。** 它跟着运行中网关的 `/proc/<pid>/exe` 判断新程序；proot 下这个链接在容器的根目录里解析，那里没有机器上的路径。所以每个新版本都会被拒，`<state>/bin/station-gateway` 里的那份继续运行；升级就替换这个文件。`station-agent-host` 的 `gateway-program` 容器一直不就绪；发布在运行时为 `proot://` 的节点上不等它。
 - **代理不是子进程收割者（subreaper）。** 容器里成为孤儿的进程由机器的 PID 1 收割。如果 `container-node` 本身就是 PID 1，要放在 `tini` 这样的 init 下运行。
 
 ## 配置说明

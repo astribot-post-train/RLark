@@ -1006,6 +1006,13 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 	pod("serving", newRLark, corev1.ConditionTrue)
 	pod("cordoned", newRLark, corev1.ConditionFalse) // ContainerCreating on a node whose network is broken
 	pod("down", oldRLark, corev1.ConditionTrue)
+	// A container node, whose gateway keeper is never ready, and its agent is.
+	member.CoreV1().Nodes().Create(context.Background(), &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "container"},
+		Status: corev1.NodeStatus{Conditions: ready, NodeInfo: corev1.NodeSystemInfo{ContainerRuntimeVersion: "proot://5.5.0"}}}, metav1.CreateOptions{})
+	pod("container", newRLark, corev1.ConditionFalse)
+	containerPod, _ := member.CoreV1().Pods(agentNamespace).Get(context.Background(), "agent-container", metav1.GetOptions{})
+	containerPod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "agent", Ready: true}, {Name: "gateway-program"}}
+	member.CoreV1().Pods(agentNamespace).UpdateStatus(context.Background(), containerPod, metav1.UpdateOptions{})
 	reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark})
 	if err != nil || reading != "" {
 		t.Fatalf("%q %v", reading, err)

@@ -1039,9 +1039,10 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	if err != nil {
 		return "", err
 	}
-	inService := map[string]bool{}
+	inService, containerNode := map[string]bool{}, map[string]bool{}
 	for _, node := range nodes.Items {
 		inService[node.Name] = outOfService(node) == ""
+		containerNode[node.Name] = strings.HasPrefix(node.Status.NodeInfo.ContainerRuntimeVersion, "proot://")
 	}
 	var behind []string
 	for _, pod := range pods.Items {
@@ -1049,7 +1050,16 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 			continue
 		}
 		// The DaemonSet controller's own marks, which the cluster agent's rollout replaces Pods by.
-		current := podReady(pod) && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
+		ready := podReady(pod)
+		if containerNode[pod.Spec.NodeName] {
+			// A container node keeps its own gateway program: the keeper there is never ready
+			// (astribot/docs/design/container-node.md), and holds nobody up.
+			ready = true
+			for _, status := range pod.Status.ContainerStatuses {
+				ready = ready && (status.Ready || status.Name == "gateway-program")
+			}
+		}
+		current := ready && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
 		for _, container := range pod.Spec.Containers {
 			if image, named := images[container.Name]; named || images[""] != "" {
 				if !named {
