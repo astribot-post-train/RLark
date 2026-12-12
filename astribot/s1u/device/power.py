@@ -101,7 +101,9 @@ vendor's codes or the driver's process changes, and every LOOK_SECONDS for what 
 - down, only when a person lowers the desired state: the driver is stopped, the motors powered off, once, whatever
   marks the robot in use. Lowered while a Run holds the robot, that Run is kept from it (its claim withheld, yielded)
   until its desired state is set again or another Run holds it, and the steps down wait for the device layer to
-  release its session. A robot wanted off or powered that is found higher is otherwise left alone.
+  release its session. A press lowers the robot even to the state it was last lowered to (one started at the vendor's
+  page since). A robot wanted off or powered that is found higher is otherwise left alone, except under a
+  maintenance's held lease.
 - a Run that uses the robot brings it up whatever is desired (the device layer's bring_up on the socket when a
   Station attaches), and from then on the robot is wanted ready, after the Run too (user 11-15), until a person sets
   its desired state at RLark again.
@@ -680,7 +682,9 @@ class Power:
         if desired != self.desired or label != self.label:
             self.label = label
             self.yielded = self.node.get("labels", {}).get(CLAIM) if desired != "ready" else None
-            self.keep(desired, self.applied)
+            # A press lowers the robot to its state even if it was lowered to it before: it may have been started at
+            # the vendor's page since. applied "ready" stands for "not lowered since the press" (ready lowers nothing).
+            self.keep(desired, self.applied if desired == "ready" else "ready")
             self.mirror()
             self.tried, self.down = None, (None, 0.0)
         state, self.waiting = self.state(), ""
@@ -694,11 +698,13 @@ class Power:
             self.leased = bool(lowered)
             self.mirror()
         with self.lock:
-            if desired != self.applied:
+            down = ("driver_off" if state["driver"] and desired != "ready" else
+                    "power_off" if state["powered"] and desired == "off" else None)
+            # A held lease lowers the robot also when it was lowered to its desired state before and started at the
+            # vendor's page since: left alone, it would keep the maintenance waiting for good.
+            if desired != self.applied or (down and lease and lease.get("held")):
                 # Lowered by a person or for a maintenance, whatever marks the robot in use, once the device layer has
                 # released the Run's session (its claim withheld): the driver, then the motors.
-                down = ("driver_off" if state["driver"] and desired != "ready" else
-                        "power_off" if state["powered"] and desired == "off" else None)
                 if down and DEVICE_MARK in marks():
                     self.waiting = "%s waits for the device layer to release the Run's session" % down
                     return
