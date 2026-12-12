@@ -156,7 +156,9 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 - 只有模拟的 ptracer 要求时才开 `PTRACE_O_TRACEEXIT`；`prctl` 只拦 proot 处理的几个选项，`prlimit64`/`setrlimit` 只拦 `RLIMIT_STACK`；没有模拟 ptracer 等待时 `wait4` 不再停在出口；
 - 非主线程 `execve` 时，主线程的 pid、父进程和子进程交给这个线程（原版 proot 会让程序崩掉）。
 
-用 160 CPU 的 Ray 节点（Fleet 运行镜像）测：162 个预启动 worker 约 30 s 全部注册（原生 6 s；原版 proot 起不来），4000 个线程中老线程的一次 `stat` 22 us（原版 229 us，原生 1.5 us），稳态跟踪线程约占 16% 个核。仍有的差别：一个容器的进程仍共用一个跟踪线程，容器里别处的一阵停下会让某个线程的 clone 或系统调用晚几十毫秒。Fleet 的 rollout 每 50 ms 重挂一次 `faulthandler.dump_traceback_later(0.2)`，这个节点上它的事件循环仍约每分钟两次超过 0.2 s（裸金属约 1.5 小时一次），每次转储都有很小的概率触发 CPython faulthandler 的竞态把进程杀掉。多个跟踪线程或 seccomp user notification 能去掉它。
+用 160 CPU 的 Ray 节点（Fleet 运行镜像）测：162 个预启动 worker 约 30 s 全部注册（原生 6 s；原版 proot 起不来），4000 个线程中老线程的一次 `stat` 22 us（原版 229 us，原生 1.5 us），稳态跟踪线程约占 16% 个核。仍有的差别：一个容器的进程仍共用一个跟踪线程，容器里别处的一阵停下会让某个线程的 clone 或系统调用晚几十毫秒。这个节点上 Fleet rollout 的事件循环仍约每分钟一次超过 0.2 s，20 轮的 Run 里每台机器人有几次超过 1 s（裸金属约 1.5 小时一次）；每次卡顿时循环线程都停在往 stdout 的 `print` 里，在等 GIL 或它的管道。多个跟踪线程或 seccomp user notification 能去掉它。
+
+为分清跟踪线程是忙不过来还是被卡住，它把每个处理超过 20 ms 的停下（警告 `stop of pid … took … ms`）和每分钟的负载（`tracer: N stops in 60 s, busy …%, busiest second …%, longest stop … ms`）写到容器的 stderr。
 
 评审发现的补丁遗留问题，Fleet 的负载都碰不到：
 

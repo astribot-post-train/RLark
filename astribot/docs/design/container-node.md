@@ -142,9 +142,13 @@ Measured with a Ray node of 160 CPUs over the Fleet runtime image: all 162 prest
 30 s (native 6 s; stock proot: never), a `stat` from an old thread among 4,000 takes 22 us (stock 229 us, native
 1.5 us), and the tracer uses about 16% of a core in steady state. The remaining difference: a container's processes
 still share one tracer, so a burst of stops elsewhere in the container delays a thread's clone or syscall by tens of
-milliseconds. Fleet's rollout re-arms `faulthandler.dump_traceback_later(0.2)` every 50 ms, and on this node its loop
-still stalls past 0.2 s about twice a minute (bare metal: about once in 1.5 hours). Each such dump risks a CPython
-faulthandler race that kills the process. Several tracer threads or seccomp user notification would remove it.
+milliseconds. Fleet's rollout loop on this node still stalls past 0.2 s about once a minute, a few times per robot
+past 1 s in a 20-round run (bare metal: about once in 1.5 hours); at every stall its loop thread is inside a `print`
+to stdout, waiting for the GIL or its pipe. Several tracer threads or seccomp user notification would remove it.
+
+To tell a busy tracer from a blocked one, the tracer reports every stop it takes more than 20 ms to handle
+(`stop of pid … took … ms`, a warning) and once a minute its load (`tracer: N stops in 60 s, busy …%, busiest second
+…%, longest stop … ms`) on the container's stderr.
 
 Known gaps of the patch, found by review, neither hit by Fleet's workloads:
 
