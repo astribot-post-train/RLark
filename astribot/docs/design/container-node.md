@@ -53,7 +53,7 @@ The node carries `station.rlark.io/network=host`, the label of joined machines. 
 
 Stop the node, then delete `<state>/wg/private.key`, `<state>/join.json` and `<state>/pki/`. Run step 3 again and put the new public key in the node's SiteNetwork entry, then steps 5 and 6 (the old code is spent), and start it. The node requests a new client certificate. A Kubernetes client certificate cannot be revoked: the old one stays valid until it expires, limited by the Node authorizer to this node's objects.
 
-This holds only for a node that has not enrolled yet (NetworkEnrollment). The hubs know an enrolled node by its enrollment's key: a new key in its SiteNetwork entry does nothing, so the tunnel stays down and the new code cannot be redeemed, and `rlarkctl station delete` refuses the record while the Node is in the cluster. Until RLark can replace an enrolled node's key, replace it by removing the node (`rlarkctl node remove`) and joining it again as above.
+The same works for a node that has enrolled already: the key in its SiteNetwork entry wins over the one it enrolled with, so its hubs take the new key as soon as the SiteNetwork is set, and the node is off the tunnel from then until it starts with that key.
 
 ## What is identical to a bare-metal node
 

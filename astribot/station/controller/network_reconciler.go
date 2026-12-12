@@ -393,6 +393,12 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 			continue
 		}
 		node := declared[id]
+		// A key the SiteNetwork declares is the operator's and wins over the
+		// reported one: declaring a new key rekeys an enrolled node, whose
+		// hubs would otherwise only ever know the key it enrolled with.
+		if node.PublicKey != "" {
+			answer.PublicKey = node.PublicKey
+		}
 		answer.Role = node.Role
 		if answer.Role == "" {
 			answer.Role = string(network.RoleLeaf)
@@ -407,7 +413,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 			continue
 		}
 		member := network.Member{
-			ID: id, Site: answer.Site, Role: network.Role(answer.Role), Relay: node.Relay, PublicKey: enrollment.Spec.PublicKey,
+			ID: id, Site: answer.Site, Role: network.Role(answer.Role), Relay: node.Relay, PublicKey: answer.PublicKey,
 			Address: address, NodeAddress: node.NodeAddress, Interface: node.Interface, ListenPort: int(node.ListenPort),
 		}
 		for _, endpoint := range node.Endpoints {

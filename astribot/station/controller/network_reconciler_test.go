@@ -371,19 +371,32 @@ func TestNetworkAdmitsDeclaredKeyBeforeEnrollment(t *testing.T) {
 		t.Fatalf("the declared node's first document: %+v %+v, %v", own, first, err)
 	}
 
-	// The node enrolls through the tunnel with a rotated key: its enrollment wins.
-	for _, object := range testMember("cloud", "h100-3", "key-cloud-rotated", "10.0.2.9") {
+	// The node enrolls through the tunnel under the declared key.
+	for _, object := range testMember("cloud", "h100-3", "key-cloud", "10.0.2.9") {
 		if err := c.Create(context.Background(), object); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reconcileNetwork(t, r)
 	cloud := enrollmentStatus(t, c, "cloud", "h100-3")
-	if cloud.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || cloud.TunnelAddress != "10.254.240.9" || cloud.Address != "10.0.2.9" {
+	if cloud.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || cloud.TunnelAddress != "10.254.240.9" || cloud.Address != "10.0.2.9" || cloud.PublicKey != "key-cloud" {
 		t.Fatalf("enrolled cloud node: %+v", cloud)
 	}
+
+	// Declaring a new key rekeys the enrolled node before it reports that key.
+	if err := c.Get(context.Background(), testNetworkKey, siteNetwork); err != nil {
+		t.Fatal(err)
+	}
+	siteNetwork.Spec.Nodes[len(siteNetwork.Spec.Nodes)-1].PublicKey = "key-cloud-rotated"
+	if err := c.Update(context.Background(), siteNetwork); err != nil {
+		t.Fatal(err)
+	}
+	reconcileNetwork(t, r)
 	if entry = configOf(t, enrollmentStatus(t, c, "dev", "cailiang")); len(entry.Peers) != 1 || entry.Peers[0].PublicKey != "key-cloud-rotated" {
-		t.Fatalf("the enrolled key replaces the declared one: %+v", entry.Peers)
+		t.Fatalf("the hub must take the declared key: %+v", entry.Peers)
+	}
+	if cloud = enrollmentStatus(t, c, "cloud", "h100-3"); cloud.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || cloud.PublicKey != "key-cloud-rotated" {
+		t.Fatalf("the node's document must be for the declared key: %+v", cloud)
 	}
 	var updated stationv1alpha1.SiteNetwork
 	if err := c.Get(context.Background(), testNetworkKey, &updated); err != nil || updated.Status.Members != 2 || updated.Status.Declared != nil {

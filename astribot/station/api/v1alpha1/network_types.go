@@ -177,7 +177,7 @@ type SiteNetworkNode struct {
 	ListenPort int32 `json:"listenPort,omitempty"`
 	// PublicKey admits the node before it has enrolled. It is for a node that
 	// cannot reach Station API until its tunnel is up; it needs Address too.
-	// Once the node enrolls, the key it enrolled with is used.
+	// It wins over the key the node enrolled with: changing it rekeys the node.
 	// +kubebuilder:validation:MaxLength=44
 	PublicKey string `json:"publicKey,omitempty"`
 	// +kubebuilder:validation:MaxItems=4
