@@ -160,25 +160,32 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 	return administrator.Host, administrator.ServerName, nil
 }
 
-// MemberConfigs are the clusters of the management plane, each as its credential reaches it.
-func MemberConfigs(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) (map[string]*rest.Config, error) {
+// MemberConfigs are the clusters of the management plane, each as its credential reaches it, and the delisted ones it
+// leaves out. Only an administrator's delisting (machines given back, declaration kept) leaves a cluster out: one that
+// is merely Offline, its heartbeat lost, may be one a release broke and is reached like any other.
+func MemberConfigs(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) (map[string]*rest.Config, []string, error) {
 	clusters, err := management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	configs := map[string]*rest.Config{}
+	var delisted []string
 	for _, cluster := range clusters.Items {
 		name := cluster.GetName()
+		if left, _, _ := unstructured.NestedBool(cluster.Object, "spec", "delisted"); left {
+			delisted = append(delisted, name)
+			continue
+		}
 		secret, err := core.CoreV1().Secrets(CredentialNamespace).Get(ctx, CredentialName(name), metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("cluster %s has no credential of the release (%s/%s): rlarkctl release credential --cluster %s", name, CredentialNamespace, CredentialName(name), name)
+			return nil, nil, fmt.Errorf("cluster %s has no credential of the release (%s/%s): rlarkctl release credential --cluster %s", name, CredentialNamespace, CredentialName(name), name)
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if configs[name], err = clientcmd.RESTConfigFromKubeConfig(secret.Data[credentialKey]); err != nil {
-			return nil, fmt.Errorf("cluster %s: %w", name, err)
+			return nil, nil, fmt.Errorf("cluster %s: %w", name, err)
 		}
 	}
-	return configs, nil
+	return configs, delisted, nil
 }
