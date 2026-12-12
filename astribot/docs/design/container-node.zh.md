@@ -60,6 +60,8 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 先停节点，删掉 `<state>/wg/private.key`、`<state>/join.json` 和 `<state>/pki/`；重做第 3 步，把新公钥写进该节点在 SiteNetwork 里的条目，再做第 5、6 步（旧接入码已用掉），然后启动。节点会重新申请客户端证书。Kubernetes 的客户端证书吊销不了：旧证书在过期前仍然有效，只是 Node 授权器把它限制在这个节点自己的对象上。
 
+这只对还没登记（NetworkEnrollment）的节点有效。已登记的节点，枢纽按登记里的公钥认它，SiteNetwork 条目里的新公钥不起作用，隧道连不上，新接入码也兑换不了；节点还在集群里时，`rlarkctl station delete` 也拒绝删登记。在 RLark 能替已登记的节点换公钥之前，换钥只能先 `rlarkctl node remove` 移除节点，再按上面的步骤重新加入。
+
 ## 和物理节点一样的部分
 
 - **Node 对象：**
