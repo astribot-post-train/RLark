@@ -1,12 +1,12 @@
 # The image of the Addon s1u-robot (apps/rlark/pkg/addons/catalog/s1u-robot): the node tuner, the Orin's keeper, the
 # robot's power and cameras, and the clock of every S1U robot x86. ROS noetic, as the robot's vendor software runs it,
 # for the power and the cameras; what runs on the host is the host's (node_profile.sh through nsenter).
-# ROS is the office registry's mirror/ by digest (astribot/release/mirror copies it there; elsewhere
-# docker.io/library/ros by the same digest: --build-arg), and apt reaches Ubuntu's
+# ROS and FFmpeg are the office registry's mirror/ by digest (astribot/release/mirror copies them there; elsewhere
+# docker.io/library/ros and docker.io/mwader/static-ffmpeg by the same digests: --build-arg), and apt reaches Ubuntu's
 # and ROS's archives at repo.huaweicloud.com over HTTPS, ROS's signed by Open Robotics' key (ros-archive-keyring.gpg,
 # C1CF6E31E6BADE8868B172B4F42ED6FBAB17C654). OpenCV makes the camera wall's thumbnails.
 ARG ROS_IMAGE=registry.rlark.internal:5443/mirror/ros@sha256:4c1435fd85be3edde3820f0d132ab30a6b030209dce4fa3ac428a2aa5a763caf
-ARG FFMPEG_IMAGE=docker.io/mwader/static-ffmpeg:8.1.2@sha256:33f770f812cbfc3de96c547157fc9faf8bd95a36481753439ffa761045167585
+ARG FFMPEG_IMAGE=registry.rlark.internal:5443/mirror/static-ffmpeg@sha256:33f770f812cbfc3de96c547157fc9faf8bd95a36481753439ffa761045167585
 # Focal's FFmpeg 4.2 lacks the scale filter option used by the H.264 publisher.
 FROM ${FFMPEG_IMAGE} AS ffmpeg
 FROM ${ROS_IMAGE} AS image
