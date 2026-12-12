@@ -18,7 +18,7 @@ through the cluster's API server (the Pod's proxy) and decides who may look:
                                         long as it needs (default 0: no cap; the wall's stream takes it too)
     GET /cameras/wall.jpg               the four views as one 256 x 144 image: head, torso / wrist_left, wrist_right,
     GET /cameras/wall/stream?fps=N      each 128 x 72, a view that is missing or stale black; N 1..10 (5)
-Only the wall and a scaled stream decode (OpenCV, at the reduced size in libjpeg itself), and only while someone asks
+Only the wall and a scaled stream decode (OpenCV), and only while someone asks
 for them: a viewer over the robot's uplink asks for less than the camera's own frames, so episodes keep the link.
 
 A camera is ok | slow (under 10 frames a second for 30 s) | stale (no frame for 0.5 s) | absent (none since this
@@ -92,7 +92,6 @@ PORT = 18891
 BOUNDARY = "s1ucamera"
 CELL = (128, 72)
 STREAMS = 16  # open streams at most
-REDUCED = {2: cv2.IMREAD_REDUCED_COLOR_2, 4: cv2.IMREAD_REDUCED_COLOR_4, 8: cv2.IMREAD_REDUCED_COLOR_8}
 
 STALE_SECONDS = 5.0  # for the ladder and the wall: a frame this old is none
 SILENT_SECONDS = 0.5  # for what is reported, and for a driver that is gone: 15 frames
@@ -630,8 +629,11 @@ def handler(cameras, recovery, wall=time.time, body_state=None, source_lease=Non
                     jpeg, aged = cameras.wall(), ""
                 else:
                     jpeg, age, sequence, captured = cameras.next(view, sequence)
-                    image = cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), REDUCED[scale]) if scale > 1 else None
-                    if image is not None:
+                    if scale > 1:
+                        # Resized after a full decode: the robot's OpenCV 4.2 ignores IMREAD_REDUCED_* in imdecode.
+                        image = cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), cv2.IMREAD_COLOR)
+                        image = cv2.resize(image, (image.shape[1] // scale, image.shape[0] // scale),
+                                           interpolation=cv2.INTER_AREA)
                         jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
                     aged = "X-Age-Seconds: %s\r\n" % age
                     if captured is not None:
