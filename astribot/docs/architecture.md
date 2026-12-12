@@ -30,6 +30,7 @@
 - Gateway 必须有 `--station-api-address`、`--station-api-ca-file`、`--station-gateway-credential-file`、`--station-api-bootstrap-url`、`--registry-browse-allowed-hosts`，缺一个不启动。
 - Addon 目录：内置的编在程序里；`RLARK_ADDON_CATALOG_DIR`（`/home/server/rl/management/addons`）放别的版本，每版本一个子目录，5 秒内生效。
 - 发布记录：kcp 里 `rlark-system/rlark-release-current`。新建集群时 Gateway 只从它取镜像和 Addon 取值。
+- 管理机上人和 agent 的登录（都是 `server` 账号）共用一个上限：`astribot/release/management-user-slice.conf` 装在管理机 `/etc/systemd/system/user.slice.d/50-limits.conf`，`systemctl daemon-reload` 生效（内存 16G、换出 1G、4096 个进程）。超了只在登录里 OOM，不会把控制面、kubelet 和 pod 一起拖进换出（pod 由 kubelet 的 `kubepods.slice` 限在容量减 `systemReserved`）。
 
 ## 成员集群里的 RLark
 
