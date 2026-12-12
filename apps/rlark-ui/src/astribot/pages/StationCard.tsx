@@ -816,8 +816,10 @@ export const StationCard = memo(function StationCard({
   }
 
   // The camera-wall tile: identity and controls live on the picture itself. An alert state (a power fault or
-  // e-stop, a failed self-check, or maintenance) rings the tile so a problem reads from across the room.
-  const tileAlert = (!offline && (powerNow === "fault" || powerNow === "estop")) || selfCheck === "failed" || Boolean(maintenance);
+  // e-stop, a failed self-check, or maintenance) rings the tile so a problem reads from across the room. An offline
+  // robot's self-check and versions are its last report: they stay readable but grey and raise no alert.
+  const tileAlert = (!offline && (powerNow === "fault" || powerNow === "estop" || selfCheck === "failed")) || Boolean(maintenance);
+  const lastReport = offline ? " is-muted" : "";
   const overlayTop = (cameraMetrics: RefObject<HTMLSpanElement | null>, cameraVersion?: string) => <>
     <div className="station-tile-overlay is-top">
       <div className="station-tile-top">
@@ -840,15 +842,15 @@ export const StationCard = memo(function StationCard({
       </div>
       <div className="station-tile-tags">
         {admission ? <span className={`station-tile-tag is-${admissionStateClass(admission.state)}`} title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span> : null}
-        {selfCheck && <span className={`station-tile-tag is-${selfCheck === "failed" ? "alert" : selfCheck === "pending" ? "warning" : "good"}`} title={selfCheckFailures || undefined}>{zh ? "自检" : "Self-check "}{robotSelfCheckLabel(selfCheck, zh)}{selfCheckFailures && `${zh ? "：" : ": "}${selfCheckFailures}`}</span>}
+        {selfCheck && <span className={`station-tile-tag is-${offline ? "muted" : selfCheck === "failed" ? "alert" : selfCheck === "pending" ? "warning" : "good"}`} title={selfCheckFailures || undefined}>{zh ? "自检" : "Self-check "}{robotSelfCheckLabel(selfCheck, zh)}{selfCheckFailures && `${zh ? "：" : ": "}${selfCheckFailures}`}</span>}
         {maintenance && <span className="station-tile-tag is-warning" title={robotMaintenanceLabel(maintenance, zh)}>{zh ? "维护中" : "Maintenance"}</span>}
         {repairTag && <span className={`station-tile-tag is-${repairTag.tone}`} title={repairTag.title}>{repairTag.text}</span>}
         {siteNode?.identity_verified === "False" && <span className="station-tile-tag is-alert" title={siteNode?.identity_reason}>{zh ? "身份不匹配" : "identity mismatch"}</span>}
         <NetworkBadge state={stationNetworkState(station)} zh={zh} />
-        {(versions.driver || versions.cameraDriver) && <span className="station-tile-tag" title={zh ? "厂商在机器人上的记录：x86 的整机驱动（发布标签和提交）、Orin 的相机驱动（提交）" : "The vendor's records on the robot: the robot's driver on the x86 (release tag and commit), the cameras' driver on the Orin (commit)"}>
+        {(versions.driver || versions.cameraDriver) && <span className={`station-tile-tag${lastReport}`} title={zh ? "厂商在机器人上的记录：x86 的整机驱动（发布标签和提交）、Orin 的相机驱动（提交）" : "The vendor's records on the robot: the robot's driver on the x86 (release tag and commit), the cameras' driver on the Orin (commit)"}>
           {[versions.driver && `${zh ? "整机驱动" : "Driver"} ${versions.driver}`, versions.cameraDriver && `${zh ? "相机驱动" : "Camera driver"} ${versions.cameraDriver}`].filter(Boolean).join(" · ")}
         </span>}
-        {versions.images && <span className="station-tile-tag" title={zh ? "这台机器人的 Pod 在跑的镜像（摘要前 8 位）：RLark 的 s1u-robot 和应用的设备层" : "The images this robot's Pod runs (first 8 digest digits): RLark's s1u-robot and the application's device layer"}>{versions.images}</span>}
+        {versions.images && <span className={`station-tile-tag${lastReport}`} title={zh ? "这台机器人的 Pod 在跑的镜像（摘要前 8 位）：RLark 的 s1u-robot 和应用的设备层" : "The images this robot's Pod runs (first 8 digest digits): RLark's s1u-robot and the application's device layer"}>{versions.images}</span>}
         {admin && vendorPage && <a className="station-tile-tag station-tile-vendor" href={vendorPage} target="_blank" rel="noreferrer">{zh ? "厂商页面" : "Vendor page"}<ExternalLink size={11} aria-hidden="true" /></a>}
       </div>
     </div>
