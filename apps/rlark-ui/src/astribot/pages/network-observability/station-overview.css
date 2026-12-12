@@ -27,21 +27,6 @@
   background: var(--blue-bg);
   color: var(--ink);
 }
-.station-route-head {
-  display: grid;
-  gap: 10px;
-}
-.station-route-head h3 {
-  margin: 0;
-  font-size: 16px;
-  color: var(--ink);
-}
-.station-route-head p,
-.station-route-note {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-}
 .station-route-filters {
   display: flex;
   gap: 8px 12px;
@@ -79,66 +64,237 @@
   box-shadow: none;
   padding: 2px;
 }
-.station-node-scroll {
+.station-node-workspace {
+  display: grid;
+  grid-template-columns: minmax(190px, 24%) minmax(0, 1fr);
+  gap: 14px;
+}
+.station-peer-list,
+.station-node-detail {
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
+  background: var(--panel);
 }
-.station-node-table {
-  min-width: 970px;
+.station-peer-list {
+  align-self: start;
+  overflow: hidden;
+}
+.station-peer-list > header,
+.station-peer-list > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.station-peer-list > header {
+  padding: 11px 12px;
+  background: var(--panel-2);
+}
+.station-peer-list > button {
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  background: transparent;
+  text-align: start;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.station-peer-list > button[aria-pressed="true"] {
+  background: var(--blue-bg);
+  box-shadow: inset 3px 0 var(--blue);
+}
+.station-peer-list > button:hover {
+  background: var(--panel-2);
+}
+.station-peer-list > button[aria-pressed="true"]:hover {
+  background: var(--blue-bg);
+}
+.station-peer-list > button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.station-peer-list > button > span:first-child {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.station-peer-list > button > span:last-child {
+  text-align: end;
+}
+.station-peer-list .netobs-pagination {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-block-start: 1px solid var(--line);
+}
+.station-node-detail {
+  padding: 15px;
+}
+.station-node-detail-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.station-node-detail h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.station-node-detail h3 svg {
+  color: var(--blue);
+}
+.station-node-detail p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 5px 0 0;
+}
+.station-pair-metrics,
+.station-segment-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.station-pair-metrics {
+  padding: 11px 0;
+  border-block: 1px solid var(--line);
+  margin: 12px 0;
+}
+.station-pair-metrics dd {
+  font-size: 14px;
+  font-weight: 600;
+}
+.station-pair-metrics dt,
+.station-segment-metrics dt,
+.station-overview small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.station-overview :is(dd, dt) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.station-overview dd {
   font-variant-numeric: tabular-nums;
 }
-.station-node-table thead svg {
-  vertical-align: middle;
-  margin-inline-end: 3px;
+.station-segments h4 {
+  margin: 12px 0 5px;
+  font-size: 14px;
 }
-#root .station-node-table :is(th, td) {
-  vertical-align: top;
-  padding: 8px 12px;
-}
-#root .station-node-table tbody tr {
-  cursor: default;
-}
-#root .station-node-table th[scope="rowgroup"] {
-  color: var(--ink);
-  background: var(--panel-2);
-  text-transform: none;
-}
-#root .station-node-table tbody + tbody > tr:first-child > * {
+.station-segment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 29%);
+  gap: 8px 14px;
   border-top: 1px solid var(--line);
+  padding: 10px 0;
 }
-.station-node-table small {
+.station-segment-name {
+  grid-column: 1;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.station-segment-name small {
   display: block;
-  margin-top: 3px;
-  color: var(--muted);
-  font-weight: 400;
 }
-.station-node-table .station-route-kind {
-  color: var(--blue);
-  font-weight: 620;
+.station-segment-metrics {
+  grid-column: 1;
+  margin: 0;
+  font-size: 12px;
 }
-.station-hop {
+.station-segment-metrics small {
+  display: block;
+}
+.station-segment-trend {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+.station-node-detail .station-graph-scroll > svg {
+  min-width: 700px;
+}
+.station-topology-header {
   display: flex;
-  gap: 5px;
   align-items: center;
-  font-weight: 620;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
 }
-.station-hop svg {
-  flex-shrink: 0;
-  color: var(--muted);
+.station-topology-header .station-topology-tabs {
+  margin-bottom: 0;
+}
+.station-route-note {
+  line-height: 1.6;
+}
+@media (max-width: 1100px) {
+  .station-node-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .station-peer-list {
+    max-height: 298px;
+    overflow: auto;
+  }
+}
+@media (max-width: 640px) {
+  .station-pair-metrics,
+  .station-segment-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .station-segment {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .station-segment-trend {
+    grid-column: 1;
+    grid-row: auto;
+  }
 }
 .station-trend {
   display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink);
+}
+.station-trend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 4px;
-  min-width: 132px;
-  width: min(100%, 164px);
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.station-trend-head select {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  background: var(--panel-2);
+  font: inherit;
+  padding: 3px;
 }
 .station-trend-channel {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  gap: 4px;
+  grid-template-columns: minmax(54px, auto) minmax(0, 1fr);
+  gap: 3px 6px;
   align-items: center;
-  font-size: 10px;
+  font-size: 11px;
+}
+.station-trend-channel > span {
+  color: var(--muted);
+}
+.station-trend-value {
   color: var(--trend-ink);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 .station-trend-channel[data-metric="rtt"] {
   --trend-ink: var(--green-ink);
@@ -150,8 +306,10 @@
   --trend-ink: var(--amber-ink);
 }
 .station-trend-channel svg {
+  grid-column: 1 / -1;
   width: 100%;
-  height: 16px;
+  height: 13px;
+  color: var(--trend-ink);
 }
 .station-trend-channel circle {
   fill: currentColor;
