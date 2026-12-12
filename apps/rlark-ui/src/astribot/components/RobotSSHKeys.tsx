@@ -43,11 +43,11 @@ export function RobotSSHKeys({ zh }: { zh: boolean }) {
     <section className="table-panel robot-ssh-keys">
       <div className="storage-table-heading">
         <div>
-          <strong>{zh ? "机器人公钥" : "Robot keys"}</strong>
+          <strong>{zh ? "节点公钥" : "Node keys"}</strong>
           <small>
             {zh
-              ? "上面每一把公钥都能登录每台机器人的 x86 和 Orin（s1u-robot 放到 astribot 账户）。把 ssh_config 和 known_hosts 存到开发机上：ssh <节点名> 进 x86，ssh <节点名>-orin 经 x86 进 Orin。"
-              : "Every key above logs in to each robot's x86 and Orin (s1u-robot places it for the astribot account). Save the ssh_config and known_hosts on your machine: ssh <node> for the x86, ssh <node>-orin for the Orin through it."}
+              ? "上面每一把公钥都能登录每台机器人的 x86 和 Orin（s1u-robot 放到 astribot 账户）和别的节点（node-ssh-keys 放到 Addon 取值里的账户）。把 ssh_config 和 known_hosts 存到开发机上：ssh <节点名> 进节点或机器人的 x86，ssh <节点名>-orin 经 x86 进 Orin。"
+              : "Every key above logs in to each robot's x86 and Orin (s1u-robot places it for the astribot account) and to every other node (node-ssh-keys places it for the accounts of its values). Save the ssh_config and known_hosts on your machine: ssh <node> for a node or a robot's x86, ssh <node>-orin for the Orin through it."}
           </small>
         </div>
         <span className="robot-ssh-actions">

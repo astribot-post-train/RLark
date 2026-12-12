@@ -18,7 +18,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 )
 
-func TestPeoplesKeysGoToTheRobotsAndTheRobotsKeysComeBackAsSSHConfigAndKnownHosts(t *testing.T) {
+func TestPeoplesKeysGoToEveryClusterAndTheNodesKeysComeBackAsSSHConfigAndKnownHosts(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := context.Background()
 	node := func(name string, labels, annotations map[string]string) *api.Node {
@@ -35,7 +35,9 @@ func TestPeoplesKeysGoToTheRobotsAndTheRobotsKeysComeBackAsSSHConfigAndKnownHost
 				orinSSHKeysAnnotation: `{"account": "astribot", "address": "192.168.0.11", "host": ["ssh-ed25519 ORINHOST"], "clients": []}`,
 				vrAnnotation:          `{"state": "unauthorized", "headsets": [{"serial": "3487C10J6Q08WG", "name": "Quest 3S", "usb": "unauthorized"}], "keys": []}`}),
 			node("s1u-340", robot, nil), // has published nothing yet
-			node("gpu-01", nil, nil))}
+			node("gpu-01", nil, map[string]string{x86SSHKeysAnnotation: `{"account": "root", "host": ["ssh-ed25519 GPUHOST"], "clients": []}`}),
+			node("gpu-02", nil, nil), // not a robot and has published nothing: not listed
+			&api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "robots"}}, &api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "gpus"}})}
 	get := func(format string) string {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
@@ -48,19 +50,21 @@ func TestPeoplesKeysGoToTheRobotsAndTheRobotsKeysComeBackAsSSHConfigAndKnownHost
 	}
 
 	var listed struct{ Items []robotSSH }
-	if err := json.Unmarshal([]byte(get("json")), &listed); err != nil || len(listed.Items) != 2 || listed.Items[0].Orin.Host[0] != "ssh-ed25519 ORINHOST" || listed.Items[1].X86 != nil ||
-		!strings.Contains(string(listed.Items[0].VR), `"Quest 3S"`) || string(listed.Items[1].VR) != "null" {
+	if err := json.Unmarshal([]byte(get("json")), &listed); err != nil || len(listed.Items) != 3 || listed.Items[0].X86.Account != "root" || listed.Items[0].Orin != nil ||
+		listed.Items[1].Orin.Host[0] != "ssh-ed25519 ORINHOST" || listed.Items[2].X86 != nil ||
+		!strings.Contains(string(listed.Items[1].VR), `"Quest 3S"`) || string(listed.Items[2].VR) != "null" {
 		t.Fatalf("robots: %+v %v", listed, err)
 	}
-	if config := get("ssh_config"); config != "Host s1u-083\n  HostName 10.254.240.31\n  User astribot\n  HostKeyAlias s1u-083\n\n"+
+	if config := get("ssh_config"); config != "Host gpu-01\n  HostName 10.254.240.31\n  User root\n  HostKeyAlias gpu-01\n\n"+
+		"Host s1u-083\n  HostName 10.254.240.31\n  User astribot\n  HostKeyAlias s1u-083\n\n"+
 		"Host s1u-083-orin\n  HostName 192.168.0.11\n  User astribot\n  ProxyJump s1u-083\n  HostKeyAlias s1u-083-orin\n\n" {
 		t.Fatalf("ssh_config:\n%s", config)
 	}
-	if known := get("known_hosts"); known != "s1u-083 ssh-ed25519 X86HOST\ns1u-083-orin ssh-ed25519 ORINHOST\n" {
+	if known := get("known_hosts"); known != "gpu-01 ssh-ed25519 GPUHOST\ns1u-083 ssh-ed25519 X86HOST\ns1u-083-orin ssh-ed25519 ORINHOST\n" {
 		t.Fatalf("known_hosts:\n%s", known)
 	}
 
-	// Reading the robots delivered people's keys to the robots' cluster, each line named by its owner.
+	// Reading the nodes delivered people's keys to every cluster, each line named by its owner.
 	delivered := func() jobSecretRequest {
 		declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobSecretReplicationName(robotSSHKeysSecret), metav1.GetOptions{})
 		if err != nil {
@@ -72,11 +76,11 @@ func TestPeoplesKeysGoToTheRobotsAndTheRobotsKeysComeBackAsSSHConfigAndKnownHost
 		}
 		return stored
 	}
-	if stored := delivered(); strings.Join(stored.Clusters, ",") != "robots" || stored.Data[robotSSHKeysKey] !=
+	if stored := delivered(); strings.Join(stored.Clusters, ",") != "gpus,robots" || stored.Data[robotSSHKeysKey] !=
 		"ssh-ed25519 AAAA rlark-operator:alexfu\nssh-ed25519 BBBB rlark-operator:5090" {
 		t.Fatalf("delivered: %+v", stored)
 	}
-	// A key taken off the page goes from the robots with the next delivery.
+	// A key taken off the page goes from the nodes with the next delivery.
 	delete(people.Data, "5090")
 	if _, err := g.rawClient.CoreV1().Secrets("management").Update(ctx, people, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

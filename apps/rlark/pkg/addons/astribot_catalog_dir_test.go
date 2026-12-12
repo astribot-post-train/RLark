@@ -451,3 +451,27 @@ func TestNodeKernelRenders(t *testing.T) {
 		t.Fatalf("the script: %v %s", err, out)
 	}
 }
+
+// node-ssh-keys: one Pod on each node but the robots, people's keys mounted from the job secret, the node's own keys
+// annotated by kubectl, and scripts the shell accepts.
+func TestNodeSSHKeysRenders(t *testing.T) {
+	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "kubectlImage": "registry/kubectl@sha256:2", "accounts": "server baidu"}
+	var daemonSet *appsv1.DaemonSet
+	for _, object := range render(t, "node-ssh-keys", values) {
+		if object, ok := object.(*appsv1.DaemonSet); ok {
+			daemonSet = object
+		}
+	}
+	pod := daemonSet.Spec.Template.Spec
+	term := pod.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchExpressions[0]
+	if !pod.HostPID || pod.HostNetwork || term.Key != "rlark.io/node-category" || term.Operator != corev1.NodeSelectorOpNotIn ||
+		pod.Volumes[0].Secret.SecretName != "robot-ssh-keys" || pod.InitContainers[1].Image != values["kubectlImage"] ||
+		pod.Containers[0].Env[0].Value != "server baidu" {
+		t.Fatalf("node-ssh-keys %+v", pod)
+	}
+	for _, script := range []string{pod.InitContainers[0].Args[0], pod.Containers[0].Args[0]} {
+		if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("a script: %v %s", err, out)
+		}
+	}
+}

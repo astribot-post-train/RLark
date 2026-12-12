@@ -16,7 +16,7 @@
 | [`astribot/skills/`](skills/rlarkctl-basics/SKILL.md) | 用命令行操作 RLark 的 skill，一个主题一个目录；从 `rlarkctl-basics` 读起 |
 | `astribot/docs/design/` | 设计文档和界面原型（`prototype/`） |
 | `apps/rlark-ui/src/astribot/` | 控制台我们的页面；测试 `apps/rlark-ui/tests/astribot-*.test.mjs` 和 `apps/rlark-ui/tests/astribot/` |
-| `apps/rlark/pkg/addons/catalog/` | 我们加的 Addon：`csi-driver-nodepath`、`node-ingress-shaping`、`node-kernel`、`nvidia-gpu`、`package-proxy`、`rdma-device-plugin`、`registry-trust`、`s1u-robot`、`site-registry` |
+| `apps/rlark/pkg/addons/catalog/` | 我们加的 Addon：`csi-driver-nodepath`、`node-ingress-shaping`、`node-kernel`、`node-ssh-keys`、`nvidia-gpu`、`package-proxy`、`rdma-device-plugin`、`registry-trust`、`s1u-robot`、`site-registry` |
 
 官方 Go 包里我们加的文件都叫 `astribot_<名字>.go`，所以 `git ls-files '*astribot*'` 列出我们的代码。例外只有生成的代码、上面的 Addon 目录和数据库迁移文件（文件名是迁移顺序）。改了哪些官方文件、为什么，见 [upstream.md](docs/upstream.md)。
 
