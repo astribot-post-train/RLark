@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -344,5 +346,35 @@ func TestMachineRejoinHTTPRoutesReturnAndPollTheCurrentOperation(t *testing.T) {
 	phase, _, _ := unstructured.NestedString(current, "status", "phase")
 	if phase != "Failed" || !strings.Contains(poll.Body.String(), "RejoinStateUnavailable") {
 		t.Fatalf("GET lost the terminal failure status: %s", poll.Body.String())
+	}
+}
+
+func TestOnlyAMachineThatIsNotANodeOrJoiningIsForgotten(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	admitted := func(name, phase, problem string) *unstructured.Unstructured {
+		machine := handlerMachine(name, phase, problem, name[len(name)-2:])
+		machine.Object["spec"].(map[string]interface{})["admit"] = map[string]interface{}{"clusterID": "cluster-a"}
+		return machine
+	}
+	operation := func(name, machine, phase string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
+			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a", "labels": map[string]interface{}{machineOperationLabel: machine}}, "status": map[string]interface{}{"phase": phase}}}
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{machineGVR: "MachineList", nodeOperationGVR: "NodeOperationList"},
+		admitted("lab-01", "Admitted", "JoinBlocked"), admitted("lab-02", "Joined", ""), admitted("lab-03", "Admitted", "HubUnreachable"), admitted("lab-04", "Discovered", ""),
+		operation("join-lab-01-1", "lab-01", "Blocked"), operation("join-lab-02-1", "lab-02", "Succeeded"), operation("join-lab-03-1", "lab-03", "Running"))
+	nodeJoin := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "lab-01", Labels: map[string]string{machineOperationLabel: "lab-01"}}, Status: rlark.NodeJoinStatus{Phase: "Failed"}}
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(nodeJoin), astribotState: astribotState{stationClient: client}}
+	// lab-03's join retries an unreachable hub and lab-04 is checked but not yet picked up: both are joining.
+	for name, want := range map[string]int{"lab-01": http.StatusOK, "lab-02": http.StatusConflict, "lab-03": http.StatusConflict, "lab-04": http.StatusConflict, "lab-09": http.StatusNotFound} {
+		if status, body := nodeAdmissionCall(t, g.handleForgetMachine, "DELETE", "/api/v1/station/machines/"+name, name, ""); status != want {
+			t.Fatalf("%s: %d %s", name, status, body)
+		}
+	}
+	left, _ := client.Resource(machineGVR).Namespace(machineNamespace).List(context.Background(), metav1.ListOptions{})
+	operations, _ := client.Resource(nodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
+	nodeJoins, _ := g.kubeClient.RlinfV1alpha1().NodeJoins().List(context.Background(), metav1.ListOptions{})
+	if len(left.Items) != 3 || len(operations.Items) != 2 || len(nodeJoins.Items) != 0 {
+		t.Fatalf("left %d machines, %d operations, %d node joins", len(left.Items), len(operations.Items), len(nodeJoins.Items))
 	}
 }

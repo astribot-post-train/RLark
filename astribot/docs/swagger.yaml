@@ -851,6 +851,23 @@ paths:
         '400': {description: Invalid request}
         '404': {description: Cluster not found}
         '502': {description: Management API request failed}
+  /api/v1/station/machines/{name}:
+    delete:
+      tags: [Station]
+      summary: Forget a Machine that is not a node (administrator only)
+      description: >-
+        Deletes a Machine that is neither a node nor joining one (a stopped join may be forgotten; a join
+        RLark still retries, or an admission not yet picked up, counts as joining), with the NodeOperations and
+        NodeJoins that joined it. Seen again, the machine is found anew and must be admitted again.
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Machine forgotten}
+        '401': {description: Authentication required}
+        '403': {description: Administrator role required}
+        '404': {description: Machine not found}
+        '409': {description: The machine is a node or its join is under way}
+        '502': {description: KCP management API request failed}
   /api/v1/station/machines/{name}/rejoin:
     post:
       tags: [Station]

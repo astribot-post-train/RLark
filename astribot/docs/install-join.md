@@ -49,6 +49,7 @@
 - 号：勾选入网时可以给每台机器一个号（0–999，机器人用 SN 的后三位），节点名、`robot-id` 按 NodeClass 的 `naming` 带这个号，Station 名就是这个号的三位数字（如 `336`）；`naming.nodeName` 写 `%03d` 时节点名也是 `336`。NodeClass 声明了 `naming.bodySerial`（S1U：`/etc/astribot_config/robot_param.yaml` 的 `serial_number`）时，扫到并登录后 RLark 自己读本体 SN，不填号就取 SN 后三位；读不到时问题是 `BodySerialUnreadable`，填号重新勾选。没有声明时不填取第一个空号。`naming.displayName`（如 `S1U-%03d`）是节点在控制台的显示名，人改过的不动；`naming` 用 `PUT /api/v1/station/node-classes/{name}/naming` 改。号被占时机器的问题是 `NumberTaken`，重新勾选换一个号；已有节点名的机器保留原来的号。
 - 没有机型认得的机器（扫描设置开了“未分类 SSH 候选”）：勾选时选 NodeClass 就能作为机器人入网，可多选。勾选即认定扫到的主机密钥（`Machine.spec.admit.hostKeyFingerprint`），之后露出别的密钥不登录，问题是 `HostKeyChanged`，重新扫描核对后再勾选。已入网的机器“重新入网”也只认勾选时的密钥（或入网时换上的密钥），不认后来扫到的；密钥确实换了，重新入网会停在 `HostKeyChanged`，扫描、重新勾选（号留空）、再点重新入网。机器拒绝了口令后 RLark 不再登录它，到重新勾选为止（扫描见它换了地址会再试一次）；只有 ED25519 主机密钥的机器能这样入网。
 - 勾选后停在机器自身问题上的（口令被拒、密钥变了、号被占、连不上、机型声明不全等），可以换机型或号重新勾选；`HubUnreachable`、`InspectFailed` 由 RLark 自己重试。`NodeClass.spec.discovery.hostKeyFingerprints` 因此可以不写。
+- 不再要的机器（下线多日、换了身份要重新勾选入网的）用 `rlarkctl machine forget <machine>`（`DELETE /api/v1/station/machines/{name}`）从 RLark 忘掉，连同入网它的 NodeOperation 和 NodeJoin（新 Machine 的代数从 1 算，留着同名的 join 会被当成已用过）；已入网和正在入网的拒绝（正在入网和机器列表的 `joining` 一致：勾选后还没开始、`HubUnreachable`/`InspectFailed` 在重试的都算），先 `node remove` 或等入网停下。再被扫到就是新发现的机器，要重新勾选。
 - SSH 入网在机器上以 systemd 单元 `rlark-join` 运行，日志 `/var/log/rlark-join.log`；Gateway 断开不影响它。
 
 ## 安装器做什么

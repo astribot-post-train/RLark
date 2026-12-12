@@ -17,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -290,6 +292,66 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string]*stations.Machin
 		joinOf[machineName] = stations.MachineJoinFromNodeJoin(join)
 	}
 	return joinOf, nil
+}
+
+// handleForgetMachine answers DELETE /api/v1/station/machines/:name: RLark
+// forgets a machine that is not a node and whose join is not under way (one
+// gone for good, or one to admit afresh), with its joins: a Machine found anew
+// counts its generations from 1, and a join left of the same name would read
+// as its own, already spent.
+func (g *Gateway) handleForgetMachine(c *gin.Context) {
+	ctx := c.Request.Context()
+	machines := g.stationClient.Resource(machineGVR).Namespace(machineNamespace)
+	machine, err := machines.Get(ctx, c.Param("name"), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		c.JSON(http.StatusNotFound, gin.H{"code": "MACHINE_NOT_FOUND", "error": "machine not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "MACHINE_LOOKUP_FAILED", "error": "machine lookup failed"})
+		return
+	}
+	joinOf, err := g.machineJoins(ctx)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_OPERATION_LOOKUP_FAILED", "error": "node operation lookup failed"})
+		return
+	}
+	view := stations.MachineView(machine, joinOf, nil)
+	if view.Phase == "Joined" || view.Joining {
+		c.JSON(http.StatusConflict, gin.H{"code": "MACHINE_IN_USE", "error": "the machine is a node or its join is under way: remove the node or let the join stop first"})
+		return
+	}
+	selector := metav1.ListOptions{LabelSelector: machineOperationLabel + "=" + machine.GetName()}
+	operations := g.stationClient.Resource(nodeOperationGVR)
+	list, err := operations.Namespace("").List(ctx, selector)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_OPERATION_LOOKUP_FAILED", "error": "node operation lookup failed"})
+		return
+	}
+	for _, operation := range list.Items {
+		if err := operations.Namespace(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_OPERATION_DELETE_FAILED", "error": "node operation delete failed"})
+			return
+		}
+	}
+	nodeJoins, err := g.kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, selector)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_JOIN_LOOKUP_FAILED", "error": "node join lookup failed"})
+		return
+	}
+	for _, join := range nodeJoins.Items {
+		if err := g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, join.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_JOIN_DELETE_FAILED", "error": "node join delete failed"})
+			return
+		}
+	}
+	uid := machine.GetUID()
+	if err := machines.Delete(ctx, machine.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "MACHINE_DELETE_FAILED", "error": "machine delete failed"})
+		return
+	}
+	log.FromContext(ctx).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey), "machine", machine.GetName(), "phase", view.Phase, "problem", view.Problem, "operations", len(list.Items), "nodeJoins", len(nodeJoins.Items))
+	c.JSON(http.StatusOK, gin.H{"name": machine.GetName()})
 }
 
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=: the
