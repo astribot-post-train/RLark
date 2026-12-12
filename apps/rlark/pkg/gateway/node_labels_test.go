@@ -424,6 +424,45 @@ func TestPatchNodeLabelsRelayForwardsStrategicMergePatch(t *testing.T) {
 	}
 }
 
+// A patch with taints and no labels forwards spec.taints, which replaces the Node's list.
+func TestPatchNodeLabelsRelayForwardsTaints(t *testing.T) {
+	var receivedBody []byte
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client := nodeLabelsClusterFixture("cluster-a", "rlark-agent-a")
+	g := &Gateway{
+		kubeClient:      client,
+		accessors:       registerAccessors(client),
+		serverTransport: server.Client().Transport.(*http.Transport),
+		config:          Config{ServerAddress: server.URL},
+		users:           stubUserProvider{caller: &user{ID: "user", TenantIDs: []string{tenant.DefaultID}}},
+		tenants:         tenant.StaticProvider{},
+	}
+
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPatch,
+		"/nodes/node-a/patch-labels?namespace=cluster-a",
+		strings.NewReader(`{"taints":[{"key":"rlark.io/node-purpose","value":"inference","effect":"NoSchedule"}]}`))
+	c.Params = gin.Params{{Key: "name", Value: "node-a"}}
+	c.Set(authSubjectKey, "user")
+
+	g.patchNodeLabelsRelay(c)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	want := `{"spec":{"taints":[{"key":"rlark.io/node-purpose","value":"inference","effect":"NoSchedule"}]}}`
+	if string(receivedBody) != want {
+		t.Fatalf("forwarded body = %s, want %s", receivedBody, want)
+	}
+}
+
 // TestPatchNodeLabelsRelayTranslatesClusterNotFoundError verifies that a
 // legitimate "cluster does not exist" error from the kube client stays a 404
 // instead of surfacing as an opaque 500. The handler must distinguish between
