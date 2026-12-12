@@ -17,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -290,6 +292,49 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string]*stations.Machin
 		joinOf[machineName] = stations.MachineJoinFromNodeJoin(join)
 	}
 	return joinOf, nil
+}
+
+// handleForgetMachine answers DELETE /api/v1/station/machines/:name: RLark
+// forgets a machine that is not a node and whose join is not under way (one
+// gone for good, or one to admit afresh), with its joins: a Machine found anew
+// counts its generations from 1, and a join left of the same name would read
+// as its own, already spent.
+func (g *Gateway) handleForgetMachine(c *gin.Context) {
+	machines := g.stationClient.Resource(machineGVR).Namespace(machineNamespace)
+	machine, err := machines.Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		c.JSON(http.StatusNotFound, gin.H{"code": "MACHINE_NOT_FOUND", "error": "machine not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "MACHINE_LOOKUP_FAILED", "error": "machine lookup failed"})
+		return
+	}
+	phase, _, _ := unstructured.NestedString(machine.Object, "status", "phase")
+	problem, _, _ := unstructured.NestedString(machine.Object, "status", "problem")
+	if phase == "Joined" || phase == "Admitted" && problem == "" {
+		c.JSON(http.StatusConflict, gin.H{"code": "MACHINE_IN_USE", "error": "the machine is a node or joining one: remove the node first"})
+		return
+	}
+	joins := g.stationClient.Resource(nodeOperationGVR)
+	list, err := joins.Namespace("").List(c.Request.Context(), metav1.ListOptions{LabelSelector: machineOperationLabel + "=" + machine.GetName()})
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_OPERATION_LOOKUP_FAILED", "error": "node operation lookup failed"})
+		return
+	}
+	for _, join := range list.Items {
+		if err := joins.Namespace(join.GetNamespace()).Delete(c.Request.Context(), join.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			c.JSON(http.StatusBadGateway, gin.H{"code": "NODE_OPERATION_DELETE_FAILED", "error": "node operation delete failed"})
+			return
+		}
+	}
+	uid := machine.GetUID()
+	if err := machines.Delete(c.Request.Context(), machine.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+		c.JSON(http.StatusBadGateway, gin.H{"code": "MACHINE_DELETE_FAILED", "error": "machine delete failed"})
+		return
+	}
+	log.FromContext(c.Request.Context()).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey), "machine", machine.GetName(), "phase", phase, "problem", problem, "joins", len(list.Items))
+	c.JSON(http.StatusOK, gin.H{"name": machine.GetName()})
 }
 
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=: the

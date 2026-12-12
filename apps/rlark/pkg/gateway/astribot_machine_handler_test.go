@@ -346,3 +346,25 @@ func TestMachineRejoinHTTPRoutesReturnAndPollTheCurrentOperation(t *testing.T) {
 		t.Fatalf("GET lost the terminal failure status: %s", poll.Body.String())
 	}
 }
+
+func TestOnlyAMachineThatIsNotANodeOrJoiningIsForgotten(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	join := func(name, machine string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
+			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a", "labels": map[string]interface{}{machineOperationLabel: machine}}}}
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{machineGVR: "MachineList", nodeOperationGVR: "NodeOperationList"},
+		handlerMachine("lab-01", "Admitted", "JoinBlocked", "1"), handlerMachine("lab-02", "Joined", "", "2"), handlerMachine("lab-03", "Admitted", "", "3"),
+		join("join-s1u-01-x86-1", "lab-01"), join("join-s1u-02-x86-1", "lab-02"))
+	g := &Gateway{astribotState: astribotState{stationClient: client}}
+	for name, want := range map[string]int{"lab-01": http.StatusOK, "lab-02": http.StatusConflict, "lab-03": http.StatusConflict, "lab-09": http.StatusNotFound} {
+		if status, body := nodeAdmissionCall(t, g.handleForgetMachine, "DELETE", "/api/v1/station/machines/"+name, name, ""); status != want {
+			t.Fatalf("%s: %d %s", name, status, body)
+		}
+	}
+	left, _ := client.Resource(machineGVR).Namespace(machineNamespace).List(context.Background(), metav1.ListOptions{})
+	joins, _ := client.Resource(nodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
+	if len(left.Items) != 2 || len(joins.Items) != 1 || joins.Items[0].GetName() != "join-s1u-02-x86-1" {
+		t.Fatalf("left %d machines, joins %v", len(left.Items), joins.Items)
+	}
+}
