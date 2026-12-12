@@ -45,6 +45,13 @@ addons:
   node-ingress-shaping:
     values:
       image: "{{images.registry-trust}}"
+  node-kernel:
+    values:
+      image: "{{images.registry-trust}}"
+  node-ssh-keys:
+    values:
+      image: "{{images.registry-trust}}"
+      kubectlImage: "{{images.registry-trust-kubectl}}"
   csi-driver-rclone:
     values:
       rcloneImage: "{{images.csi-rclone}}"

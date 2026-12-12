@@ -427,3 +427,96 @@ func TestNodeIngressShapingRenders(t *testing.T) {
 		t.Fatalf("the script: %v %s", err, out)
 	}
 }
+
+// node-kernel: one Pod on each chosen node, in the node's network and PIDs, with the site's modules and sysctls, and a
+// script the shell accepts.
+func TestNodeKernelRenders(t *testing.T) {
+	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "nodeSelector": "kubernetes.io/hostname=server008",
+		"modules": "tcp_bbr", "sysctls": "net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr"}
+	var daemonSet *appsv1.DaemonSet
+	for _, object := range render(t, "node-kernel", values) {
+		daemonSet = object.(*appsv1.DaemonSet)
+	}
+	pod := daemonSet.Spec.Template.Spec
+	kernel := pod.Containers[0]
+	env := map[string]string{}
+	for _, variable := range kernel.Env {
+		env[variable.Name] = variable.Value
+	}
+	if !pod.HostNetwork || !pod.HostPID || pod.NodeSelector["kubernetes.io/hostname"] != "server008" || !*kernel.SecurityContext.Privileged ||
+		!maps.Equal(env, map[string]string{"MODULES": values["modules"], "SYSCTLS": values["sysctls"]}) {
+		t.Fatalf("node-kernel %+v", pod)
+	}
+	if out, err := exec.Command("sh", "-n", "-c", kernel.Args[0]).CombinedOutput(); err != nil {
+		t.Fatalf("the script: %v %s", err, out)
+	}
+}
+
+// node-ssh-keys: one Pod on each node but the robots, people's keys mounted from the job secret, the node's own keys
+// annotated by kubectl, and scripts the shell accepts.
+func TestNodeSSHKeysRenders(t *testing.T) {
+	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "kubectlImage": "registry/kubectl@sha256:2", "accounts": "server baidu"}
+	var daemonSet *appsv1.DaemonSet
+	for _, object := range render(t, "node-ssh-keys", values) {
+		if object, ok := object.(*appsv1.DaemonSet); ok {
+			daemonSet = object
+		}
+	}
+	pod := daemonSet.Spec.Template.Spec
+	term := pod.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchExpressions[0]
+	if !pod.HostPID || pod.HostNetwork || term.Key != "rlark.io/node-category" || term.Operator != corev1.NodeSelectorOpNotIn ||
+		pod.Volumes[0].Secret.SecretName != "robot-ssh-keys" || pod.InitContainers[1].Image != values["kubectlImage"] ||
+		pod.Containers[0].Env[0].Value != "server baidu" {
+		t.Fatalf("node-ssh-keys %+v", pod)
+	}
+	for _, script := range []string{pod.InitContainers[0].Args[0], pod.Containers[0].Args[0]} {
+		if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("a script: %v %s", err, out)
+		}
+	}
+}
+
+// place() rewrites a person's authorized_keys on the encoding machines: run it once against a stubbed node (nsenter
+// passes through, getent knows only "server") and check it keeps the account's own lines and follows the page.
+func TestNodeSSHKeysPlaces(t *testing.T) {
+	values := map[string]string{"image": "busybox", "kubectlImage": "kubectl", "accounts": "server baidu"}
+	var script string
+	for _, object := range render(t, "node-ssh-keys", values) {
+		if object, ok := object.(*appsv1.DaemonSet); ok {
+			script = object.Spec.Template.Spec.Containers[0].Args[0]
+		}
+	}
+	dir := t.TempDir()
+	home, page, bin := filepath.Join(dir, "home"), filepath.Join(dir, "page"), filepath.Join(dir, "bin")
+	stubs := map[string]string{
+		"nsenter": "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"",
+		"getent":  "[ \"$2\" = server ] && echo \"server:x:1000:1000::" + home + ":/bin/sh\"",
+		"id":      "echo server",
+		"install": "for last; do :; done; mkdir -p \"$last\"",
+		"chown":   "true",
+	}
+	os.MkdirAll(bin, 0o755)
+	for name, body := range stubs {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+	}
+	script = strings.ReplaceAll(script[:strings.Index(script, "while :")], "/ssh-keys/authorized_keys", page) + "place\n"
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+	file := filepath.Join(home, ".ssh", "authorized_keys")
+	os.WriteFile(file, []byte("ssh-ed25519 OWN me@laptop\nssh-ed25519 OLD rlark-operator:gone\n"), 0o644)
+	for _, step := range []struct{ page, want string }{
+		{"ssh-ed25519 NEW rlark-operator:alice\n", "ssh-ed25519 OWN me@laptop\nssh-ed25519 NEW rlark-operator:alice\n"},
+		{"", "ssh-ed25519 OWN me@laptop\n"},
+	} {
+		os.WriteFile(page, []byte(step.page), 0o644)
+		command := exec.Command("sh", "-c", script)
+		command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "ACCOUNTS=server baidu")
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("place: %v %s", err, out)
+		}
+		got, _ := os.ReadFile(file)
+		info, _ := os.Stat(file)
+		if string(got) != step.want || info.Mode().Perm() != 0o600 {
+			t.Fatalf("authorized_keys %q %v, want %q 0600", got, info.Mode().Perm(), step.want)
+		}
+	}
+}

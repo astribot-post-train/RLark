@@ -43,11 +43,12 @@ the cluster the result, with no shell on the box:
   A restart that failed so is not tried again for the same profile or request; the others are, FAILED_SECONDS
   later. With S1U_NODE_REBOOT "never" the label stays reboot-required or
   kubelet-restart-required until an operator restarts it;
-- restarts the whole robot once on request: the Node's label rlark.io/restart-request with a value of the asker's
+- restarts the robot once on request: the Node's label rlark.io/restart-request with a value of the asker's
   choosing (through the robot's node object in RLark). A maintenance like the others, whatever S1U_NODE_REBOOT says
-  (that parameter is about restarts nobody asked for); refused, with the reason in the report, while the node
-  profile does not hold, since a restart brings back what is on the disk; the same value is not done twice.
-  Annotation rlark.io/restart-request-state says what became of it, "done" with the time of the boot that followed;
+  (that parameter is about restarts nobody asked for): of kubelet only while the node profile is
+  kubelet-restart-required, else of the whole robot; refused, with the reason in the report, while the profile
+  otherwise does not hold, since a restart brings back what is on the disk; the same value is not done twice.
+  Annotation rlark.io/restart-request-state says what became of it, "done" with the time it was seen restarted;
 - with the Addon's parameter rollout "staged" (its default is "all": every robot at once), keeps the robots of a
   site from being down together (with rolloutParallel): a robot's wave is its Node's label rlark.io/rollout-wave, a whole number; without it the robot is
   of the last wave. A wave acts once every Ready robot of the earlier waves has been done with the same image for
@@ -457,21 +458,21 @@ def follow(profile, source):
     if needed and os.environ["S1U_NODE_REBOOT"] == "idle":
         work = dict(kind=needed, of="%s %s" % (needed, profile), why="restarting %s for its node profile" % (
             "the robot" if needed == "host" else "kubelet"), record=RESTART, key=profile)
-    elif request and asked.get("profile") == request and asked["was"] != running("host"):
+    elif request and asked.get("profile") == request and asked["was"] != running(asked["kind"]):
         if "done" not in asked:
-            booted = next(int(line.split()[1]) for line in open("/proc/stat") if line.startswith("btime"))
-            records[request_record] = asked = dict(asked, done=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(booted)))
+            records[request_record] = asked = dict(asked, done=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)))
     elif is_operator and not operator_restart_live(operator_metadata, now):
         if asked.get("profile") != request:
             expired_operator = request
         report = f"operator restart {request} expired; {report}"
     elif is_operator and asked.get("profile") == request:
         report = f"operator restart {request} is awaiting a boot observation; {report}"
-    elif request and value != "ok":
+    elif request and value not in ("ok", "kubelet-restart-required"):
         report = f"restart request {request} refused, the node profile does not hold; {report}"
     elif request:
-        work = dict(kind="host", of="request %s" % request, why="restarting the robot on request %s" % request,
-                    record=request_record, key=request)
+        # A profile that wants only kubelet restarted gets only that: a whole restart would lower the robot for nothing.
+        work = dict(kind=needed or "host", of="request %s" % request, why="restarting %s on request %s" % (
+            "kubelet" if needed else "the robot", request), record=request_record, key=request)
     elif switching:
         work = dict(kind="payload", of="payload %s" % ", ".join(switching), why="switching the Orin to %s" % ", ".join(switching))
     elif source and os.path.exists(f"{HOST}/clock.json"):

@@ -1,0 +1,123 @@
+# People's keys of RLark's SSH key page on every node but the robots (s1u-robot places theirs), and each node's own
+# keys on its Node for the gateway's ssh_config and known_hosts.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .AddonName }}
+  namespace: rlark-system
+  labels:
+    app: {{ .AddonName }}
+  annotations:
+    rlark.io/not-ready-message: 节点 SSH 公钥没有放上
+spec:
+  selector:
+    matchLabels:
+      app: {{ .AddonName }}
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 100%
+  template:
+    metadata:
+      labels:
+        app: {{ .AddonName }}
+    spec:
+      serviceAccountName: node-ssh-keys
+      # The node's own accounts and files, in its mount namespace (nsenter -t 1).
+      hostPID: true
+      priorityClassName: system-node-critical
+      tolerations:
+        - operator: Exists
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: rlark.io/node-category
+                    operator: NotIn
+                    values: [robot]
+      terminationGracePeriodSeconds: 1
+      initContainers:
+        # What this node is known by, as the robots publish theirs (node_profile.sh ssh-keys): the account people log
+        # in as, its ssh host keys and its accounts' own keys.
+        - name: read
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              h() { nsenter -t 1 -m -- /usr/bin/env "$@"; }
+              account=$(for name in $ACCOUNTS; do h getent passwd "$name" > /dev/null && { echo "$name"; break; }; done)
+              quoted() { sort -u | sed 's/.*/\\"&\\"/' | tr '\n' , | sed 's/,$//'; }
+              host=$(h sh -c "cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub" | quoted)
+              clients=$(for name in $ACCOUNTS; do home=$(h getent passwd "$name" | cut -d: -f6)
+                [ -z "$home" ] || h sh -c "cut -d' ' -f1,2 $home/.ssh/id_*.pub 2> /dev/null" || true; done | quoted)
+              printf '{"metadata": {"annotations": {"rlark.io/ssh-keys": "{\\"account\\": \\"%s\\", \\"host\\": [%s], \\"clients\\": [%s]}"}}}\n' \
+                "$account" "$host" "$clients" > /shared/node.json
+          env:
+            - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - {name: shared, mountPath: /shared}
+        - name: annotate
+          image: {{ .Values.kubectlImage }}
+          imagePullPolicy: IfNotPresent
+          args: [patch, node, $(NODE_NAME), --type=merge, --patch-file=/shared/node.json]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          volumeMounts:
+            - {name: shared, mountPath: /shared}
+      containers:
+        - name: keys
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          # Only the lines whose comment starts " rlark-operator:" are this Addon's; the account's own stay as they are.
+          command: [/bin/sh, -c]
+          args:
+            - |
+              OPERATOR=" rlark-operator:"
+              h() { nsenter -t 1 -m -- /usr/bin/env "$@"; }
+              log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+              place() {
+                want=$(sort /ssh-keys/authorized_keys 2> /dev/null)
+                for name in $ACCOUNTS; do
+                  home=$(h getent passwd "$name" | cut -d: -f6)
+                  [ -n "$home" ] || continue
+                  file=$home/.ssh/authorized_keys
+                  [ "$(h grep -h "$OPERATOR" "$file" 2> /dev/null | sort)" = "$want" ] && continue
+                  group=$(h id -gn "$name")
+                  h install -d -m 700 -o "$name" -g "$group" "$home/.ssh" &&
+                    { h grep -v "$OPERATOR" "$file" 2> /dev/null; [ -z "$want" ] || echo "$want"; } |
+                    h sh -c 'cat > "$1.rlark" && chown "$2:$3" "$1.rlark" && chmod 600 "$1.rlark" && mv "$1.rlark" "$1"' - "$file" "$name" "$group" ||
+                    return 1
+                  log "$name: $(echo "$want" | grep -c "$OPERATOR") people's keys"
+                done
+              }
+              while :; do
+                if place; then touch /tmp/placed; else rm -f /tmp/placed; log "not placed, tried again in 30 s"; fi
+                sleep 30 & wait $!
+              done
+          env:
+            - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/placed]
+            periodSeconds: 10
+          securityContext:
+            privileged: true
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            # A change of the page reaches the Pod without its restart; without the secret no key is placed.
+            - {name: ssh-keys, mountPath: /ssh-keys, readOnly: true}
+      volumes:
+        - name: ssh-keys
+          secret:
+            secretName: robot-ssh-keys
+            optional: true
+        - name: shared
+          emptyDir: {}

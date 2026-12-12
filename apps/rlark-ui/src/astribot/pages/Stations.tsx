@@ -887,8 +887,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     if (restart.pending) return;
     const name = item.metadata.name;
     if (!await confirmInPage(zh
-      ? `整机重启 ${name}？\n\n这会写入一次性 Node 标签 rlark.io/restart-request：robot tuner 会停驱动、下电并重启整机一次。它的节点配置、占用（Run 或设备会话）与急停守卫仍然生效，可能排队或拒绝。\n\n请确认现场有人、机器人周围安全、急停可及；重启完成前不要下发其他动作。`
-      : `Restart the whole machine ${name}?\n\nThis writes the one-shot Node label rlark.io/restart-request: the robot's tuner stops the driver, powers off and reboots the machine once, under its node-profile, occupancy (a Run or device session) and emergency-stop guards, so it may queue or refuse.\n\nMake sure someone is on site, the robot's surroundings are safe, and its emergency stop is reachable; send no other action until it finishes.`, zh ? "整机重启" : "Restart", zh)) return;
+      ? `整机重启 ${name}？\n\n这会写入一次性 Node 标签 rlark.io/restart-request：robot tuner 会停驱动、下电并重启整机一次；节点只差 kubelet 重启（node-profile-state 为 kubelet-restart-required）时只重启 kubelet，不下电。它的节点配置、占用（Run 或设备会话）与急停守卫仍然生效，可能排队或拒绝。\n\n请确认现场有人、机器人周围安全、急停可及；重启完成前不要下发其他动作。`
+      : `Restart the whole machine ${name}?\n\nThis writes the one-shot Node label rlark.io/restart-request: the robot's tuner stops the driver, powers off and reboots the machine once (only kubelet, without powering off, when the node profile is kubelet-restart-required), under its node-profile, occupancy (a Run or device session) and emergency-stop guards, so it may queue or refuse.\n\nMake sure someone is on site, the robot's surroundings are safe, and its emergency stop is reachable; send no other action until it finishes.`, zh ? "整机重启" : "Restart", zh)) return;
     restart.start({ key: keyOf(item), node: name, namespace: item.metadata.namespace, nodeUID: item.spec.nodeUID });
   };
 

@@ -154,6 +154,8 @@
 | `csi-driver-nodepath` | 节点上已挂好的文件系统（如 KPFS）当存储：核对挂载类型后 bind mount 进 Pod，给有它的节点打 `storage.rlark.io/<sc-id>=true` |
 | `nvidia-gpu` | GPU 节点：NVIDIA Container Toolkit 装进运行时并设为默认，加设备插件；节点只需自带驱动 |
 | `node-ingress-shaping` | 云上推理节点的入向整形：IFB 加 CAKE 把所选网卡（默认路由那块）的入向限到略低于云给的带宽，队列从厂商的深缓冲移到本机，机器人的推理请求不再排在 KS3 大下载后面；`exempt` 网段（云内网）不限；没有 `sch_cake` 时用 htb 加 fq_codel。用节点自己的 `tc`（经 `nsenter`），镜像是发布的 busybox；被删掉就重新挂上，Pod 终止时全部撤掉 |
+| `node-kernel` | 已入网节点的内核模块和 sysctl（安装器的 `kernel()` 只在入网时跑）：在所选节点上 `modprobe`、设 sysctl，并写进节点的 `/etc/modules-load.d`、`/etc/sysctl.d` 保证重启后还在；每 60 s 核对，被改了就重设，Pod 就绪 = 全部读回是声明的值。relay 主机用它开 `tcp_bbr` 并设为默认拥塞控制。用节点自己的 `modprobe`、`sysctl`（经 `nsenter`），镜像是发布的 busybox |
+| `node-ssh-keys` | 「SSH 公钥」页上的公钥放到机器人以外每个节点的账户（取值 `accounts`，节点上没有的跳过）：网关把公钥写成 Job Secret `robot-ssh-keys` 发到每个集群，Addon 只读挂载，每 30 s 只换 `authorized_keys` 里注释以 `rlark-operator:` 开头的行，页上删掉的下一轮撤掉；Pod 启动时把节点的主机公钥和账户写到 Node 注解 `rlark.io/ssh-keys`，`GET /api/v1/robot-ssh` 的 ssh_config 和 known_hosts 连机器人一起列出。机器人的由 `s1u-robot` 放 |
 | `rdma-device-plugin` | 有 RoCE 网卡的节点（金山云 8×400G）：向 kubelet 报 `rdma/hca`，按 PCI 设备号选网卡，存储网卡不给。Job 有两个及以上带 GPU 的实例时，controller-manager 下发 Task 自动加一个 `rdma/hca`、`IPC_LOCK` 和 Addon 的 `environment`（NCCL 变量），并用节点网络（RoCE 网卡的地址是节点的），Job 不用写，也不用 privileged；走不了 RDMA 就报错，不退回 TCP。节点间网络会忘掉空闲会话的集群（百度云）写 `peers`，每个节点一直给对方的 UDP 4791 发小包保活。入网不自动装，给有 RoCE 的集群单独装 |
 
 官方的 `csi-driver-rclone` 我们加了 `nodeUpdateStrategy`、`nodeImagePullPolicy`、`controllerNodeSelector`、`nodeTpsLimit`；镜像用 `astribot/csi-rclone-ks3` 的 KS3 补丁版（`v0.2.0-ks3.4`）。补丁只对 `ks3-*.ksyuncs.com` 生效：不把 KS3 分块上传的 ETag 当 MD5（KS3 的这个 ETag 不是内容的 MD5，否则 close 报 EIO）、改用长度和 CRC64 校验、HTML 的 429 和 408（错误码 `Request Timeout`，KS3 没在时限内收完请求）交给 rclone 重试、改名覆盖时先删目标、每个卷用自己的 remote。
@@ -192,7 +194,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 | 时钟 | `clock` 容器按 `timeSource`（站点 Hub 的隧道地址；每台节点的 station-gateway 在自己隧道地址的 udp/123 用 SNTP 给出本机时间，Hub 的就是站点时间）微调网卡时钟；驱动没跑时，差 1 ms 以上（扣掉半个往返）就跳，不管有没有 Run 认领、在用（用户 12-10：RLark 的运维不看 Runner；只有归厂商的 `vendor` 标记在时不跳，只慢慢调）；掉电重启后第一次测到就跳到 1 ms 内，电源容器启动驱动前最多等 30 s 等它锁住（谁占着都等）。学到的网卡快慢存在机器的 `/var/lib/rlark/s1u/clock-servo.json`，容器重启、掉电回来接着用，时间服务不答（每 2 s 重试）时保持这个快慢；往返超过 10 ms（链路排满，`imprecise`）不跳，只按超出半个往返、能确定的那部分偏差调快慢（每次交换最多等 2 s），好时钟不会被排队拉偏，真偏了的照样拉回。驱动在跑、差 100 ms 以上（扣掉半个往返）的由 tuner 做维护 `clock`（停驱动 → 跳 → 启动驱动），不管 `reboot` 是 `idle` 还是 `never`，也不管有没有 Run 认领、在用（只降到上电；维护期间电源容器扣下 Run 的认领、等设备层放掉它的会话再停驱动，维护结束还回去，Run 自己接回；否则一直就绪的机器人差几百秒要按 500 ppm 追好几天）。标签 `rlark.io/clock-state`（`locked` = 偏差加半个往返在 1 ms 内；`imprecise` = 往返超过 10 ms、测不准；`contested` = 不止一个 `phc2sys` 在写系统时钟，节点不符合规格，见上面“时钟”），注解 `rlark.io/clock-report`（`offset_ms`、`round_trip_ms`…） |
 | 规格和机体 | `/etc/rlark/s1u/node_profile.env`、`bodies.json` |
 | Orin 主机密钥 | 标签 `s1u.rlark.io/orin-state`；密钥变了由人把注解 `s1u.rlark.io/orin-host-key-confirm` 设成新指纹 |
-| 重启机器人 | 节点标签 `rlark.io/restart-request` 设一个新值（同一个值只做一次），作为一次维护做；结果在注解 `rlark.io/restart-request-state` |
+| 重启机器人 | 节点标签 `rlark.io/restart-request` 设一个新值（同一个值只做一次），作为一次维护做（`reboot` 是 `never` 也做；节点只差 kubelet 重启时只重启 kubelet，别的规格不符时拒绝）；结果在注解 `rlark.io/restart-request-state` |
 | 无人下电 | 参数 `powerOff`：`unattended`（默认）tuner 自己下电再重启；`attended` 电机带电的要等人在 RLark 上下电 |
 | 分批 | 维护按节点标签 `rlark.io/rollout-wave`（整数，没有的是最后一批）分批，同时进行的台数不超过参数 `rolloutParallel`；进度在标签 `rlark.io/rollout-state`、注解 `rlark.io/rollout` |
 

@@ -6,8 +6,8 @@
 #       /var/backups/rlark-s1u/<time>/. It restarts nothing, and nothing of the host's boot is changed: the robot boots
 #       as its vendor made it, so it passes between the vendor and RLark without a restart (park).
 #   node_profile.sh apply     the running host: the CPUs of its threads, the governor, the reserved ports, the units' CPU
-#       shares, the fair scheduler's period, the robot's interface with its own address only and the default route
-#       through the Orin (the boot unit runs this too). What it found there first is kept for park.
+#       shares, the fair scheduler's period, the robot's interface with its own address only, fq_codel and the default
+#       route through the Orin (the boot unit runs this too). What it found there first is kept for park.
 #   node_profile.sh park      the running host as apply found it, and the boot unit off: the robot is its vendor's, the
 #       rest of the host's files stay for when RLark takes it again.
 #   node_profile.sh kubelet   before kubelet starts (its ExecStartPre): a CPU manager state of another policy, or of an
@@ -362,6 +362,10 @@ print(" ".join("%s:%d" % item for item in sorted(moved.items()))[:300])
 PYTHON
 }
 
+queueing() {  # the qdiscs that hold an interface's packets (a multiqueue root, mq, only spreads them over its queues)
+  tc qdisc show dev "$1" | awk '$2 != "mq" {print $2}' | sort -u | xargs
+}
+
 before() {  # before NAME VALUE: keeps the first value of NAME this boot
   mkdir -p "$BEFORE"
   [[ -e $BEFORE/$1 ]] || echo "$2" > "$BEFORE/$1"
@@ -503,6 +507,12 @@ apply() {
         echo "address $address taken off $device"
       fi
     done
+    # The episode stream and the inference requests leave here in one tunnel: fq_codel gives each inner flow its
+    # turn (WireGuard keeps the inner packet's flow hash), so a request does not queue behind the stream.
+    if [[ $(queueing "$device") != fq_codel ]]; then
+      tc qdisc replace dev "$device" root fq_codel
+      echo "fq_codel on $device"
+    fi
   fi
   local unit wanted moved
   while read -r unit wanted; do
@@ -580,6 +590,7 @@ status() {
   rule "what the connection of $device keeps for the next boot (addresses, routes)" \
     "$(nmcli -g ipv4.addresses,ipv4.routes connection show "$(nmcli -g GENERAL.CONNECTION device show "$device")" | xargs)" \
     "$S1U_ROS_IP_ADDRESS/24"
+  rule "queueing of $device's transmit queues" "$(queueing "$device")" fq_codel
   rule "default route" "$(ip -4 route show default | grep -o 'via [0-9.]*' | sort -u | xargs)" "via $S1U_ORIN_IP_ADDRESS"
   # As an image pull reaches it, with the source address the routes pick (11-16: a route an earlier site left in the
   # connection gave pulls an address the Orin does not forward, and nothing else showed it).

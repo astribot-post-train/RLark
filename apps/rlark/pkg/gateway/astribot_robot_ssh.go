@@ -15,11 +15,12 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-// The machines people work from and the robots know each other's ssh keys through RLark. A key on the SSH key page
-// (rlark-ssh-keys) is also the right to log in to every robot's x86 and Orin: the job secret robot-ssh-keys holds
-// those keys as one authorized_keys file, delivered to every cluster that has robots, where the Addon s1u-robot puts
-// them on each x86 and Orin. Each robot publishes its own keys, host and client, on its Node; GET /robot-ssh gathers
-// them as JSON, as an ssh_config that names every x86 and Orin, or as the known_hosts that trusts them.
+// The machines people work from and the nodes know each other's ssh keys through RLark. A key on the SSH key page
+// (rlark-ssh-keys) is also the right to log in to every node: the job secret robot-ssh-keys holds those keys as one
+// authorized_keys file, delivered to every cluster, where the Addon s1u-robot puts them on each robot's x86 and Orin
+// and the Addon node-ssh-keys on every other node. Each node publishes its own keys, host and client, on its Node;
+// GET /robot-ssh gathers them as JSON, as an ssh_config that names every node and Orin, or as the known_hosts that
+// trusts them.
 const (
 	robotSSHKeysSecret    = "robot-ssh-keys"
 	robotSSHKeysKey       = "authorized_keys"
@@ -29,7 +30,7 @@ const (
 	vrAnnotation          = "rlark.io/vr" // the VR headsets on the robot's Orin and the adb keys they are asked to trust
 )
 
-// robotSSHKeys is what one computer of a robot publishes: the account to log in as, its address on the way there,
+// robotSSHKeys is what one computer of a node publishes: the account to log in as, its address on the way there,
 // its host keys and the public keys of its accounts' own keys.
 type robotSSHKeys struct {
 	Account string   `json:"account"`
@@ -50,14 +51,17 @@ type robotSSH struct {
 	VR json.RawMessage `json:"vr"`
 }
 
-// robotSSHNodes are the robots' Nodes in every cluster, by name.
-func (g *Gateway) robotSSHNodes(ctx context.Context) ([]robotSSH, error) {
-	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{LabelSelector: "rlark.io/robot-model"})
+// sshNodes are the Nodes in every cluster that are robots or have published their keys, by name.
+func (g *Gateway) sshNodes(ctx context.Context) ([]robotSSH, error) {
+	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
 	robots := make([]robotSSH, 0, len(nodes.Items))
 	for _, node := range nodes.Items {
+		if _, robot := node.Labels["rlark.io/robot-model"]; !robot && node.Annotations[x86SSHKeysAnnotation] == "" {
+			continue
+		}
 		robot := robotSSH{Name: node.Name, Namespace: node.Namespace, DisplayName: node.Spec.DisplayName}
 		for _, address := range node.Status.Addresses {
 			if address.Type == corev1.NodeInternalIP {
@@ -83,15 +87,15 @@ func publishedSSHKeys(raw string) *robotSSHKeys {
 	return &keys
 }
 
-// handleRobotSSH answers GET /robot-ssh: every robot's keys (format=json, the default), an ssh_config with a Host
-// <node> for its x86 and <node>-orin for its Orin through the x86, or the known_hosts lines for both.
+// handleRobotSSH answers GET /robot-ssh: every node's keys (format=json, the default), an ssh_config with a Host
+// <node> for it (a robot's x86) and <node>-orin for a robot's Orin through the x86, or the known_hosts lines for both.
 func (g *Gateway) handleRobotSSH(c *gin.Context) {
-	robots, err := g.robotSSHNodes(c.Request.Context())
+	robots, err := g.sshNodes(c.Request.Context())
 	if err != nil {
-		respondKubeError(c, fmt.Sprintf("list robots: %v", err), err)
+		respondKubeError(c, fmt.Sprintf("list nodes: %v", err), err)
 		return
 	}
-	// A cluster with robots that joined since the keys last changed gets them now.
+	// A cluster that joined since the keys last changed gets them now.
 	g.deliverSSHKeysToRobots(c.Request.Context())
 	var text strings.Builder
 	switch c.DefaultQuery("format", "json") {
@@ -146,16 +150,16 @@ func operatorAuthorizedKeys(secret *corev1.Secret) string {
 	return strings.Join(lines, "\n")
 }
 
-// deliverSSHKeysToRobots follows a change of the SSH key page. The change stands where the robots cannot be given
-// it now: the next read of the robots' keys delivers it.
+// deliverSSHKeysToRobots follows a change of the SSH key page. The change stands where the nodes cannot be given
+// it now: the next read of the nodes' keys delivers it.
 func (g *Gateway) deliverSSHKeysToRobots(ctx context.Context) {
 	if err := g.syncRobotSSHKeys(ctx); err != nil {
-		log.FromContext(ctx).Error(err, "Cannot deliver the operators' ssh keys to the robots")
+		log.FromContext(ctx).Error(err, "Cannot deliver the operators' ssh keys to the nodes")
 	}
 }
 
-// syncRobotSSHKeys makes the job secret robot-ssh-keys hold the SSH key page's keys, for every cluster with robots.
-// It is called after every change of the keys and whenever the robots' keys are read.
+// syncRobotSSHKeys makes the job secret robot-ssh-keys hold the SSH key page's keys, for every cluster. It is called
+// after every change of the keys and whenever the nodes' keys are read.
 func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 	secret, err := g.getSSHKeySecret(ctx)
 	if err != nil {
@@ -164,21 +168,14 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 	if secret == nil {
 		secret = &corev1.Secret{}
 	}
-	robots, err := g.robotSSHNodes(ctx)
-	if err != nil {
+	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
+	if err != nil || len(clusters.Items) == 0 {
 		return err
 	}
-	clusters := map[string]bool{}
-	for _, robot := range robots {
-		clusters[robot.Namespace] = true
-	}
-	if len(clusters) == 0 {
-		return nil
-	}
-	want := jobSecretRequest{Name: robotSSHKeysSecret, Description: "运维人员的 SSH 公钥（SSH 公钥页），s1u-robot 放到每台机器人的 x86 和 Orin 上；由网关维护，不要手改",
+	want := jobSecretRequest{Name: robotSSHKeysSecret, Description: "运维人员的 SSH 公钥（SSH 公钥页），s1u-robot 放到每台机器人的 x86 和 Orin 上，node-ssh-keys 放到别的节点上；由网关维护，不要手改",
 		Data: map[string]string{robotSSHKeysKey: operatorAuthorizedKeys(secret)}}
-	for cluster := range clusters {
-		want.Clusters = append(want.Clusters, cluster)
+	for _, cluster := range clusters.Items {
+		want.Clusters = append(want.Clusters, cluster.Name)
 	}
 	sort.Strings(want.Clusters)
 	current, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(robotSSHKeysSecret), metav1.GetOptions{})

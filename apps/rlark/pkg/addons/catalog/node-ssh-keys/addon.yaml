@@ -1,0 +1,31 @@
+name: node-ssh-keys
+displayName: 节点 SSH 公钥
+category: other
+version: v0.1.0
+description: |
+  RLark「SSH 公钥」页上的每一把公钥都能登录这个集群里除机器人以外的每个节点（机器人由 s1u-robot 放）。网关把这些公钥写成 Job Secret robot-ssh-keys（键 authorized_keys，每行注释是 rlark-operator:<名字>）发到每个集群；本 Addon 以只读卷挂载它，每 30 秒把它放进节点上 accounts 里每个账户的 ~/.ssh/authorized_keys：只换注释以 rlark-operator: 开头的行，别的行不动；在页上删掉的公钥下一轮就撤掉，Secret 不在时一行也不放。节点上没有的账户跳过。卸载 Addon 不撤已放的行。
+  反过来，Pod 启动时把节点自己的公钥写到 Node 的注解 rlark.io/ssh-keys（账户 = accounts 里节点上有的第一个、ssh 主机公钥、这些账户自己的公钥），网关 GET /api/v1/robot-ssh 把它们和机器人一起汇总成 JSON、ssh_config（Host <节点名>）和 known_hosts。
+  getent、文件操作用节点自己的（容器经 nsenter 进宿主机的挂载命名空间执行），镜像只需要 busybox，默认用发布的 registry-trust 镜像；写注解用 kubectl 镜像（同 registry-trust 的 kubectlImage）。容器是 privileged。
+icon: key
+
+parameters:
+  - name: image
+    displayName: 镜像
+    description: 带 busybox（nsenter、sh）的镜像，按 digest 引用，例如发布的 registry-trust 镜像 registry.rlark.internal:5443/rlark/busybox@sha256:…
+    type: string
+    default: ""
+    required: true
+
+  - name: kubectlImage
+    displayName: kubectl 镜像
+    description: 给节点写注解用，按 digest 引用，例如发布的 registry-trust 的 kubectl 镜像
+    type: string
+    default: ""
+    required: true
+
+  - name: accounts
+    displayName: 账户
+    description: 人登录用的账户，空格分隔，节点上没有的跳过；第一个节点上有的写进注解，ssh_config 用它登录，例如 root 或 server baidu
+    type: string
+    default: root
+    required: true
