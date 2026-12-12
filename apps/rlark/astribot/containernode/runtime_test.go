@@ -290,3 +290,27 @@ func TestProcessesFindsAContainersProotByItsRoot(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+func TestLocalProotIsExecutableByAnyUser(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	cfg := fakeProot(t)
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(cfg.Proot, filepath.Join(state, "proot")); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Proot, cfg.WorkDirectory = filepath.Join(state, "proot"), t.TempDir()
+	for range 2 { // again over the copy of an earlier start
+		local, err := localProot(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Stat(local); err != nil || info.Mode().Perm() != 0o755 || filepath.Dir(local) != cfg.WorkDirectory {
+			t.Fatalf("copy %s: %v %v", local, info, err)
+		}
+		if out, err := exec.Command(local, "-r", "/", "echo", "ok").Output(); err != nil || string(out) != "ok\n" {
+			t.Fatalf("copy runs: %q %v", out, err)
+		}
+	}
+}
