@@ -11,9 +11,10 @@
 # robot_ssh.sh --refresh: only the ssh_config and known_hosts again, as RLark publishes them now, keeping what the
 # last full run found of robots that publish nothing yet. A timer runs it on a shared machine with a service
 # account of role user (rlarkctl's RLARKCTL_TOKEN or --token-file), not someone's operator login.
-# Needs rlarkctl (or $RLARKCTL) logged in as an operator. RLark has no keys from such a robot yet and knows it by its
-# Orin's address on the site's network: the Orin's host key must be the one RLark saw there, or the robot is skipped,
-# and the x86 behind it is trusted the first time it is seen.
+# A full run needs rlarkctl (or $RLARKCTL) logged in as an operator: it adds the key to the SSH key page and reads
+# the machines. RLark has no keys from such a robot yet and knows it by its Orin's address on the site's network:
+# the Orin's host key must be the one RLark saw there, or the robot is skipped, and the x86 behind it is trusted the
+# first time it is seen.
 set -euo pipefail
 NAME=${1:-$(hostname)}
 RLARKCTL=${RLARKCTL:-rlarkctl}

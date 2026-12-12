@@ -9,7 +9,8 @@
 #       shares, the fair scheduler's period, the robot's interface with its own address only and the default route
 #       through the Orin (the boot unit runs this too). What it found there first is kept for park.
 #   node_profile.sh park      the running host as apply found it, and the boot unit off: the robot is its vendor's, the
-#       rest of the host's files stay for when RLark takes it again.
+#       rest of the host's files stay for when RLark takes it again. NoMachine's update checks stay off: they only
+#       burn a core, for the vendor as for RLark.
 #   node_profile.sh kubelet   before kubelet starts (its ExecStartPre): a CPU manager state of another policy, or of an
 #       earlier kubelet configuration of the profile, removed.
 #   node_profile.sh status    each rule of the profile against the running host, one line each: ok, DRIFT, or
