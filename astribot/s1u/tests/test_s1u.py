@@ -558,7 +558,14 @@ esac
 """)
     (tmp_path / "ping").write_text("#!/bin/bash\n[[ -f $STUB/masquerade && $* == *' registry.rlark.internal' ]]\n")
     (tmp_path / "hostname").write_text("#!/bin/sh\necho 192.168.0.10 192.168.31.251 10.254.240.7\n")
-    for name in ("ip", "nmcli", "ping", "hostname"):
+    (tmp_path / "tc").write_text("""#!/bin/bash
+case "$*" in
+  "qdisc show dev enp2s0") if [[ -f $STUB/fq ]]; then printf 'qdisc mq 0: root\\nqdisc fq_codel 0: parent :1\\nqdisc fq_codel 0: parent :2\\n'
+     else echo "qdisc pfifo_fast 0: root"; fi ;;
+  "qdisc replace dev enp2s0 root fq_codel") touch $STUB/fq; echo "tc $*" >> $STUB/calls ;;
+esac
+""")
+    for name in ("ip", "nmcli", "ping", "hostname", "tc"):
         (tmp_path / name).chmod(0o755)
     environment = {"PATH": "%s:/usr/bin:/bin" % tmp_path, "STUB": str(tmp_path)}
     rules = "#" + script.split("  # The uplink: this host holds its address", 1)[1].split('  rule "fair scheduler', 1)[0]
@@ -568,12 +575,14 @@ esac
         return subprocess.run(["bash", "-c", 'source %s; source $PROFILE; rule() { [[ $2 == "$3" ]] || echo "$1: $2"; }\ncheck() {\n%s\n}\ncheck'
                                % (tmp_path / "library.sh", rules)], capture_output=True, text=True, env=environment).stdout.splitlines()
 
-    assert drift("192.168.31.5") == ["default route: ", "the site's registry answers this host (registry.rlark.internal): no"]
+    assert drift("192.168.31.5") == ["queueing of enp2s0's transmit queues: pfifo_fast", "default route: ",
+                                     "the site's registry answers this host (registry.rlark.internal): no"]
     default = "#" + script.split("  # Everything but the robot's own network leaves through the Orin", 1)[1].split("  local unit wanted moved", 1)[0]
     for _ in range(2):
         subprocess.run(["bash", "-c", "source %s; source $PROFILE\ndefault() {\n%s\n}\ndefault" % (tmp_path / "library.sh", default)],
                        check=True, env=environment)
-    assert (tmp_path / "calls").read_text() == "nmcli connection modify Wired connection 3 ipv4.gateway 192.168.0.11\n"
+    assert (tmp_path / "calls").read_text() == ("nmcli connection modify Wired connection 3 ipv4.gateway 192.168.0.11\n"
+                                                "tc qdisc replace dev enp2s0 root fq_codel\n")
     (tmp_path / "masquerade").touch()
     assert drift("192.168.31.5") == []
     # What an earlier site left: an address and routes from it in the connection, and on the running host. Reported,

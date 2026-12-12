@@ -1,0 +1,85 @@
+# Kernel modules and sysctls on nodes already joined: the installer sets its own only at the join.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .AddonName }}
+  namespace: rlark-system
+  labels:
+    app: {{ .AddonName }}
+  annotations:
+    rlark.io/not-ready-message: 节点内核参数没有设上
+spec:
+  selector:
+    matchLabels:
+      app: {{ .AddonName }}
+  # Every node at once: the values stay in the running kernel while a Pod is replaced.
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 100%
+  template:
+    metadata:
+      labels:
+        app: {{ .AddonName }}
+    spec:
+      hostNetwork: true
+      # The node's own modprobe and sysctl, in its mount namespace (nsenter -t 1).
+      hostPID: true
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      nodeSelector:
+        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      tolerations:
+        - operator: Exists
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: kernel
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          # Through /usr/bin/env: busybox would run its own applets of those names. The script is in the Pod's spec,
+          # so a new one replaces the Pods.
+          command: [/bin/sh, -c]
+          args:
+            - |
+              MODULES_FILE=/etc/modules-load.d/rlark-node-kernel.conf SYSCTL_FILE=/etc/sysctl.d/91-rlark-node-kernel.conf
+              h() { nsenter -t 1 -m -n -- /usr/bin/env "$@"; }
+              log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+              entries() { echo "$SYSCTLS" | tr ';' '\n' | grep '='; }
+              held() {
+                for module in $MODULES; do h grep -q "^$module " /proc/modules || return 1; done
+                entries | while IFS='=' read -r key value; do [ "$(h sysctl -n "$key")" = "$value" ] || exit 1; done
+              }
+              apply() {
+                for module in $MODULES; do h modprobe "$module" || return 1; done
+                printf '%s\n' $MODULES | h sh -c "cat > $MODULES_FILE" &&
+                  entries | sed 's/=/ = /' | h sh -c "cat > $SYSCTL_FILE" &&
+                  h sysctl -q -p "$SYSCTL_FILE"
+              }
+              trap 'h rm -f "$MODULES_FILE" "$SYSCTL_FILE"; log "$MODULES_FILE and $SYSCTL_FILE removed"; exit 0' TERM INT
+              first=1
+              while :; do
+                if [ -n "$first" ] || ! held; then
+                  # Always once at the start: the files are written whatever the running kernel already has.
+                  [ -f /tmp/held ] && log "a value was changed on the node, setting it again"
+                  if apply && held; then
+                    touch /tmp/held
+                    log "modules: ${MODULES:-none}; sysctls: ${SYSCTLS:-none}"
+                  else
+                    rm -f /tmp/held
+                    log "not set, tried again in 60 s"
+                  fi
+                  first=""
+                fi
+                sleep 60 & wait $!
+              done
+          env:
+            - {name: MODULES, value: {{ .Values.modules | printf "%q" }}}
+            - {name: SYSCTLS, value: {{ .Values.sysctls | printf "%q" }}}
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/held]
+            periodSeconds: 10
+          securityContext:
+            privileged: true
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 64Mi}

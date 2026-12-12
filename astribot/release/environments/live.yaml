@@ -82,6 +82,11 @@ addons:
       nodeSelector: kubernetes.io/hostname=server008
       volumeSize: 60G
       imagePullSecret: ir-8be41d25ef634987
+    # The relay's sends cross to the cloud over a lossy link, where BBR keeps a connection's rate and CUBIC halves it.
+    node-kernel:
+      nodeSelector: kubernetes.io/hostname=server008
+      modules: tcp_bbr
+      sysctls: net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr
 # The records of runs. The release's Addons follow it in every cluster that has them installed; the robots' values
 # other than the release's (powerOff, reboot, ...) stay as the site set them.
 state: /home/server/rl/management/release/runs

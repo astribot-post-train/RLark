@@ -427,3 +427,27 @@ func TestNodeIngressShapingRenders(t *testing.T) {
 		t.Fatalf("the script: %v %s", err, out)
 	}
 }
+
+// node-kernel: one Pod on each chosen node, in the node's network and PIDs, with the site's modules and sysctls, and a
+// script the shell accepts.
+func TestNodeKernelRenders(t *testing.T) {
+	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "nodeSelector": "kubernetes.io/hostname=server008",
+		"modules": "tcp_bbr", "sysctls": "net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr"}
+	var daemonSet *appsv1.DaemonSet
+	for _, object := range render(t, "node-kernel", values) {
+		daemonSet = object.(*appsv1.DaemonSet)
+	}
+	pod := daemonSet.Spec.Template.Spec
+	kernel := pod.Containers[0]
+	env := map[string]string{}
+	for _, variable := range kernel.Env {
+		env[variable.Name] = variable.Value
+	}
+	if !pod.HostNetwork || !pod.HostPID || pod.NodeSelector["kubernetes.io/hostname"] != "server008" || !*kernel.SecurityContext.Privileged ||
+		!maps.Equal(env, map[string]string{"MODULES": values["modules"], "SYSCTLS": values["sysctls"]}) {
+		t.Fatalf("node-kernel %+v", pod)
+	}
+	if out, err := exec.Command("sh", "-n", "-c", kernel.Args[0]).CombinedOutput(); err != nil {
+		t.Fatalf("the script: %v %s", err, out)
+	}
+}

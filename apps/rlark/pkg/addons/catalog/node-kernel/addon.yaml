@@ -1,0 +1,39 @@
+name: node-kernel
+displayName: 节点内核参数
+category: network
+version: v0.1.0
+description: |
+  给已入网的节点下发内核模块和 sysctl：安装器只在入网时设它自己那几项（kernel()），之后要给一类节点加的（如 relay 主机的 tcp_bbr 和拥塞控制）由这里声明。
+  一个 DaemonSet（宿主机网络，钉在带 nodeSelector 标签的节点上）：加载 modules 里的模块，把 sysctls 设到运行中的内核，并写进节点的 /etc/modules-load.d/rlark-node-kernel.conf 和 /etc/sysctl.d/91-rlark-node-kernel.conf，重启后照样生效。每 60 秒核对一次，值被改了就重设并记一行日志；Pod 就绪 = 每一项都读回是声明的值。Pod 终止时（卸载 Addon、换参数）删掉这两个文件，运行中的值留到节点下次重启（换参数时新 Pod 马上按新值写回）。
+  modprobe、sysctl 用节点自己的（容器经 nsenter 进宿主机的挂载和网络命名空间执行），镜像只需要 busybox，默认用发布的 registry-trust 镜像（rlark/busybox，每个节点从安装包就有）；容器是 privileged。
+  sysctls 的值按内核读回的写法写（sysctl -n 的输出，多个值用空格），否则每次核对都不一致、反复重设。
+icon: cpu
+
+parameters:
+  - name: image
+    displayName: 镜像
+    description: 带 busybox（nsenter、sh）的镜像，按 digest 引用，例如发布的 registry-trust 镜像 registry.rlark.internal:5443/rlark/busybox@sha256:…
+    type: string
+    default: ""
+    required: true
+
+  - name: nodeSelector
+    displayName: 节点选择
+    description: 要设的节点的标签 label=value，例如 kubernetes.io/hostname=server008
+    type: string
+    default: rlark.io/node-kernel=true
+    required: true
+
+  - name: modules
+    displayName: 内核模块
+    description: 要加载的模块，空格分隔，例如 tcp_bbr
+    type: string
+    default: ""
+    required: false
+
+  - name: sysctls
+    displayName: sysctl
+    description: 要设的 key=value，多项用英文分号分隔，例如 net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr
+    type: string
+    default: ""
+    required: false
