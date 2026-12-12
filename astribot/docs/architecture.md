@@ -192,7 +192,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 | 时钟 | `clock` 容器按 `timeSource`（站点 Hub 的隧道地址；每台节点的 station-gateway 在自己隧道地址的 udp/123 用 SNTP 给出本机时间，Hub 的就是站点时间）微调网卡时钟；驱动没跑时，差 1 ms 以上（扣掉半个往返）就跳，不管有没有 Run 认领、在用（用户 12-10：RLark 的运维不看 Runner；只有归厂商的 `vendor` 标记在时不跳，只慢慢调）；掉电重启后第一次测到就跳到 1 ms 内，电源容器启动驱动前最多等 30 s 等它锁住（谁占着都等）。学到的网卡快慢存在机器的 `/var/lib/rlark/s1u/clock-servo.json`，容器重启、掉电回来接着用，时间服务不答（每 2 s 重试）时保持这个快慢；往返超过 10 ms（链路排满，`imprecise`）不跳，只按超出半个往返、能确定的那部分偏差调快慢（每次交换最多等 2 s），好时钟不会被排队拉偏，真偏了的照样拉回。驱动在跑、差 100 ms 以上（扣掉半个往返）的由 tuner 做维护 `clock`（停驱动 → 跳 → 启动驱动），不管 `reboot` 是 `idle` 还是 `never`，也不管有没有 Run 认领、在用（只降到上电；维护期间电源容器扣下 Run 的认领、等设备层放掉它的会话再停驱动，维护结束还回去，Run 自己接回；否则一直就绪的机器人差几百秒要按 500 ppm 追好几天）。标签 `rlark.io/clock-state`（`locked` = 偏差加半个往返在 1 ms 内；`imprecise` = 往返超过 10 ms、测不准；`contested` = 不止一个 `phc2sys` 在写系统时钟，节点不符合规格，见上面“时钟”），注解 `rlark.io/clock-report`（`offset_ms`、`round_trip_ms`…） |
 | 规格和机体 | `/etc/rlark/s1u/node_profile.env`、`bodies.json` |
 | Orin 主机密钥 | 标签 `s1u.rlark.io/orin-state`；密钥变了由人把注解 `s1u.rlark.io/orin-host-key-confirm` 设成新指纹 |
-| 重启机器人 | 节点标签 `rlark.io/restart-request` 设一个新值（同一个值只做一次），作为一次维护做；结果在注解 `rlark.io/restart-request-state` |
+| 重启机器人 | 节点标签 `rlark.io/restart-request` 设一个新值（同一个值只做一次），作为一次维护做（`reboot` 是 `never` 也做；节点只差 kubelet 重启时只重启 kubelet，别的规格不符时拒绝）；结果在注解 `rlark.io/restart-request-state` |
 | 无人下电 | 参数 `powerOff`：`unattended`（默认）tuner 自己下电再重启；`attended` 电机带电的要等人在 RLark 上下电 |
 | 分批 | 维护按节点标签 `rlark.io/rollout-wave`（整数，没有的是最后一批）分批，同时进行的台数不超过参数 `rolloutParallel`；进度在标签 `rlark.io/rollout-state`、注解 `rlark.io/rollout` |
 

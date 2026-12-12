@@ -261,6 +261,17 @@ def test_kubelets_restart_stops_the_driver_only_and_a_persons_request_is_a_maint
     asked = json.loads(robot.annotations[node_tuner.REQUESTED])
     assert asked["done"].endswith("Z") and asked["attempts"] == 1 and ("reboot",) not in robot.calls
     assert robot.maintenance() == ("none", "")
+    # Where kubelet alone needs a restart and the robot restarts nothing by itself, a request restarts kubelet only.
+    monkeypatch.setenv("S1U_NODE_REBOOT", "never")
+    robot.said[("status",)] = "KUBELET kubelet's CPU manager: static, started before its configuration\n"
+    robot.labels[node_tuner.REQUEST] = "9"
+    robot.follow()
+    assert robot.calls[-1] == ("restart-kubelet",) and robot.lease()["why"] == "restarting kubelet on request 9"
+    assert json.loads(robot.annotations[node_tuner.REQUESTED])["kind"] == "kubelet"
+    robot.boot, robot.said[("status",)] = "kubelet-b", "ok     everything\n"
+    robot.follow()
+    assert "done" in json.loads(robot.annotations[node_tuner.REQUESTED]) and robot.maintenance() == ("none", "")
+    assert ("restart-kubelet",) not in robot.calls and ("reboot",) not in robot.calls
 
 
 def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robot(tmp_path, monkeypatch):
