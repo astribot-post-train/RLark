@@ -137,7 +137,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 | `stationAPICAHash` | | Station API CA 证书的 sha256，写成十六进制或 `sha256:<hex>`。 |
 | `kubeletPort` | `10250` | kubelet API 端口。 |
 | `kubeletVersion` | 必填 | 写进 `nodeInfo`，用集群的版本。 |
-| `proot` | `proot` | proot 程序。 |
+| `proot` | `proot` | proot 程序；容器运行它在 `workDirectory` 里的副本。 |
 | `tunnelInterface` | `st-wg0` | 它的 IPv4 地址就是节点的 InternalIP。 |
 | `rdma.hca` | `0` | `rdma/hca` 容量。 |
 | `rdma.available` | `false` | 容器能否打开 HCA。 |
@@ -166,7 +166,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 为分清跟踪线程是忙不过来还是被卡住，它把每个处理超过 20 ms 的停下（警告 `stop of pid … took … ms`）和每分钟的负载（`tracer: N stops in 60 s, busy …%, busiest second …%, longest stop … ms`）写到容器的 stderr。这里的“一秒”从窗口起点到起点后至少 1 s 的第一个停下，负载是这段时间里花在停下上的比例，不会超过 100%。
 
-proot 程序没有声明式下发：每个 container-node 节点在自己的状态目录里用 `build.sh` 编，补丁更新后要有人在节点上重编才生效，之后新起的 Pod 才用新版。
+proot 程序没有声明式下发：每个 container-node 节点在自己的状态目录里用 `build.sh` 编，补丁更新后要有人在节点上重编才生效。代理启动时把它拷到 `<workDirectory>/proot`（权限 0755），容器用这份运行：以别的用户运行的容器（`station-agent` 是 65532）进不了 0700 的状态目录；所以重编的 proot 在代理重启后才生效。
 
 评审发现的补丁遗留问题，Fleet 的负载都碰不到：
 

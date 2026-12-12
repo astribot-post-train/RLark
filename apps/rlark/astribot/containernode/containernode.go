@@ -14,6 +14,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 	"sigs.k8s.io/yaml"
@@ -87,6 +89,30 @@ func LoadConfig(path string) (Config, error) {
 	return cfg, nil
 }
 
+// localProot copies cfg.Proot to the work directory and returns the copy's
+// path. The state directory where proot is built is 0700, and a container
+// that runs as another user (station-agent runs as 65532) must exec proot.
+func localProot(cfg Config) (string, error) {
+	program, err := exec.LookPath(cfg.Proot)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(program)
+	if err != nil {
+		return "", err
+	}
+	// A new file renamed over the old one: a proot still running keeps its own.
+	local := filepath.Join(cfg.WorkDirectory, "proot")
+	if err := os.WriteFile(local+".new", data, 0o755); err != nil {
+		return "", err
+	}
+	// The umask or a leftover .new file can keep WriteFile's mode from applying.
+	if err := os.Chmod(local+".new", 0o755); err != nil {
+		return "", err
+	}
+	return local, os.Rename(local+".new", local)
+}
+
 // Run joins the machine and serves the node until ctx ends.
 func Run(ctx context.Context, cfg Config) error {
 	for _, dir := range []string{cfg.WorkDirectory, cfg.MemoryDirectory} {
@@ -94,6 +120,11 @@ func Run(ctx context.Context, cfg Config) error {
 			return err
 		}
 	}
+	proot, err := localProot(cfg)
+	if err != nil {
+		return err
+	}
+	cfg.Proot = proot
 	m := &machine{cfg: cfg}
 	if err := m.restore(); err != nil {
 		return err

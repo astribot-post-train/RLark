@@ -109,7 +109,7 @@ One YAML file, read strictly (unknown fields are an error).
 | `stationAPICAHash` | | sha256 of Station API's CA certificate, as hex or `sha256:<hex>`. |
 | `kubeletPort` | `10250` | Port of the kubelet API. |
 | `kubeletVersion` | required | Reported in `nodeInfo`; use the cluster's version. |
-| `proot` | `proot` | The proot program. |
+| `proot` | `proot` | The proot program; containers run its copy in `workDirectory`. |
 | `tunnelInterface` | `st-wg0` | Its IPv4 address is the node's InternalIP. |
 | `rdma.hca` | `0` | `rdma/hca` capacity. |
 | `rdma.available` | `false` | Whether containers can open the HCAs. |
@@ -160,7 +160,9 @@ To tell a busy tracer from a blocked one, the tracer reports every stop it takes
 starts, and its load is the share of that time spent in stops, so it never exceeds 100%.
 
 The proot binary is not delivered declaratively: each container node builds it with `build.sh` into its state
-directory, and a new patch reaches a node only when someone rebuilds there. Pods started after the swap use it.
+directory, and a new patch reaches a node only when someone rebuilds there. At start the agent copies it to
+`<workDirectory>/proot` (mode 0755) and runs containers with that copy, since a container that runs as another user
+(`station-agent` runs as 65532) cannot reach the 0700 state directory; a rebuilt proot takes effect when the agent restarts.
 
 Known gaps of the patch, found by review, neither hit by Fleet's workloads:
 
