@@ -30,6 +30,9 @@
 - Gateway 必须有 `--station-api-address`、`--station-api-ca-file`、`--station-gateway-credential-file`、`--station-api-bootstrap-url`、`--registry-browse-allowed-hosts`，缺一个不启动。
 - Addon 目录：内置的编在程序里；`RLARK_ADDON_CATALOG_DIR`（`/home/server/rl/management/addons`）放别的版本，每版本一个子目录，5 秒内生效。
 - 发布记录：kcp 里 `rlark-system/rlark-release-current`。新建集群时 Gateway 只从它取镜像和 Addon 取值。
+- 管理机上人和 agent 的登录（都是 `server` 账号）共用一个上限：`astribot/release/management-user-slice.conf` 装在管理机 `/etc/systemd/system/user.slice.d/50-limits.conf`，`systemctl daemon-reload` 生效（内存 4G、超过 3G 先回收页缓存、换出 1G、4096 个进程）。超了只在登录里 OOM，不会把控制面、kubelet 和 pod 一起拖进换出。
+- 管理机的内存按整机算（59.2G），三块加起来不超过整机：pod 由 kubelet 的 `kubepods.slice` 限在容量减 `systemReserved`（控制面引导的默认值，整机的八分之一，7.4G），所以 pod 最多 51.8G；剩下的 7.4G 是 `system.slice` 里的服务（compose 里的管理面、docker、kubelet，不含页缓存约 3.5G）和登录（上一条，最多 4G）。构建（`astribot/release/run.sh`）的 BuildKit 容器 6G 也在 `system.slice`，但每一步都等整机可用内存够 9G 才开始，pod 用满时它等着，不会把整机推进 OOM。
+- pod 里 Fleet 的部分：常驻 Dashboard 约 3G（各自申请 2G 内存，见 Fleet 放置的 `dashboard_memory_bytes`，内核和 kubelet 最后才动它）；每个 Run 的 head 约 4G，加上它的每台机器人一个采集会话进程约 0.5G。4 个 Run、每个 12 台约 4×(4+12×0.5)=40G，加上 Dashboard 共约 43G，在 51.8G 内。Run 的 head 不设内存上限（放置的 `head_memory_bytes` 只是申请）：设了上限，超了被杀的就是整个 Run。
 
 ## 成员集群里的 RLark
 

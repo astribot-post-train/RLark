@@ -26,6 +26,11 @@ known_hosts=$("$RLARKCTL" robot known-hosts)
 printf '%s\n' "$published" > "$DIR/published"
 printf '%s\n' "$known_hosts" > "$DIR/known_hosts"
 write_config() {
+  # An extra entry of a robot RLark publishes now goes: ssh merges both entries of a name, so the extra one's ProxyJump
+  # through the Orin, whose published entry jumps through the x86, would loop, each hop one more ssh process.
+  awk 'NR == FNR { if (/^Host /) published[$2]; next } /^Host / { keep = !($2 in published) } keep' \
+    "$DIR/published" "$DIR/extra" > "$DIR/extra.new"
+  mv "$DIR/extra.new" "$DIR/extra"
   hosts=$(awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra" | xargs)
   {
     printf 'Host %s\n  UserKnownHostsFile %s/known_hosts.local %s/known_hosts\n  StrictHostKeyChecking accept-new\n\n' "$hosts" "$DIR" "$DIR"
