@@ -475,3 +475,48 @@ func TestNodeSSHKeysRenders(t *testing.T) {
 		}
 	}
 }
+
+// place() rewrites a person's authorized_keys on the encoding machines: run it once against a stubbed node (nsenter
+// passes through, getent knows only "server") and check it keeps the account's own lines and follows the page.
+func TestNodeSSHKeysPlaces(t *testing.T) {
+	values := map[string]string{"image": "busybox", "kubectlImage": "kubectl", "accounts": "server baidu"}
+	var script string
+	for _, object := range render(t, "node-ssh-keys", values) {
+		if object, ok := object.(*appsv1.DaemonSet); ok {
+			script = object.Spec.Template.Spec.Containers[0].Args[0]
+		}
+	}
+	dir := t.TempDir()
+	home, page, bin := filepath.Join(dir, "home"), filepath.Join(dir, "page"), filepath.Join(dir, "bin")
+	stubs := map[string]string{
+		"nsenter": "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"",
+		"getent":  "[ \"$2\" = server ] && echo \"server:x:1000:1000::" + home + ":/bin/sh\"",
+		"id":      "echo server",
+		"install": "for last; do :; done; mkdir -p \"$last\"",
+		"chown":   "true",
+	}
+	os.MkdirAll(bin, 0o755)
+	for name, body := range stubs {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+	}
+	script = strings.ReplaceAll(script[:strings.Index(script, "while :")], "/ssh-keys/authorized_keys", page) + "place\n"
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+	file := filepath.Join(home, ".ssh", "authorized_keys")
+	os.WriteFile(file, []byte("ssh-ed25519 OWN me@laptop\nssh-ed25519 OLD rlark-operator:gone\n"), 0o644)
+	for _, step := range []struct{ page, want string }{
+		{"ssh-ed25519 NEW rlark-operator:alice\n", "ssh-ed25519 OWN me@laptop\nssh-ed25519 NEW rlark-operator:alice\n"},
+		{"", "ssh-ed25519 OWN me@laptop\n"},
+	} {
+		os.WriteFile(page, []byte(step.page), 0o644)
+		command := exec.Command("sh", "-c", script)
+		command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "ACCOUNTS=server baidu")
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("place: %v %s", err, out)
+		}
+		got, _ := os.ReadFile(file)
+		info, _ := os.Stat(file)
+		if string(got) != step.want || info.Mode().Perm() != 0o600 {
+			t.Fatalf("authorized_keys %q %v, want %q 0600", got, info.Mode().Perm(), step.want)
+		}
+	}
+}

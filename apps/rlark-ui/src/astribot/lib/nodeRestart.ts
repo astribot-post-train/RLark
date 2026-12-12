@@ -2,8 +2,9 @@
 // id. The robot's node tuner runs it once per value, as one of its maintenance steps, and keeps its own guards: the
 // node profile has to hold (a restart shows what the disk says), the robot must be free (no Run, no device session,
 // no pressed emergency stop) and its wave must be up. What became of the request is on the Node annotation
-// rlark.io/restart-request-state: the record's "profile" is the request id, its "was" the boot it was asked in, and
-// "done" the time the host booted after it. The console only writes that label on the management Node and reads these
+// rlark.io/restart-request-state: the record's "profile" is the request id, its "kind" what was restarted (host, or
+// kubelet alone while the node profile is kubelet-restart-required), its "was" what that kind's start read when asked
+// (the boot, or kubelet's start), and "done" when the tuner saw it restarted. The console only writes that label on the management Node and reads these
 // records; it never writes the claim holder's rlark.io/robot-restart annotation.
 import { formatRelativeTime } from "./stationDisplay.js";
 
@@ -243,8 +244,8 @@ export function restartTooltip(
   if (progress.phase === "acting")
     return [
       zh
-        ? "Tuner 正在执行：停驱动、降下、下电并重启整机"
-        : "The tuner is doing it: stopping the driver, lowering the robot, powering off and rebooting",
+        ? "Tuner 正在执行：停驱动、降下、下电并重启整机（节点只差 kubelet 重启时只重启 kubelet，不下电）"
+        : "The tuner is doing it: stopping the driver, lowering the robot, powering off and rebooting (only kubelet, without powering off, when that is all the node profile needs)",
       whyLine,
     ]
       .filter(Boolean)
@@ -252,8 +253,8 @@ export function restartTooltip(
   if (progress.phase === "done")
     return [
       zh
-        ? `整机已重启，主机启动时间 ${formatRelativeTime(progress.doneAt, Date.now(), zh)}`
-        : `The machine restarted; it booted ${formatRelativeTime(progress.doneAt, Date.now(), zh)}`,
+        ? `已重启（整机或只 kubelet，见 rlark.io/restart-request-state 的 kind），完成于 ${formatRelativeTime(progress.doneAt, Date.now(), zh)}`
+        : `Restarted (the machine, or only kubelet: see kind in rlark.io/restart-request-state) ${formatRelativeTime(progress.doneAt, Date.now(), zh)}`,
       whyLine,
     ]
       .filter(Boolean)
