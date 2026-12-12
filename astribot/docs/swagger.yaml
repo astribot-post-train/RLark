@@ -2109,6 +2109,14 @@ paths:
           in: query
           schema: {type: integer, minimum: 1}
           description: Parts a second at most, 1 to 30 for a view (default 10), 1 to 10 for the wall (default 5)
+        - name: scale
+          in: query
+          schema: {type: integer, enum: [1, 2, 4, 8]}
+          description: A view's frames re-encoded at 1/scale of their width and height (default 1, the camera's own)
+        - name: kbps
+          in: query
+          schema: {type: integer, minimum: 0}
+          description: At most this many kbit/s, each part held back as long as it needs (default 0, no cap)
       responses:
         '200':
           description: The stream, until the viewer leaves
@@ -2116,7 +2124,7 @@ paths:
             multipart/x-mixed-replace:
               schema: {type: string, format: binary}
         '101': {description: 'WebSocket: the stream as frames. The stream limits and the node check answer before the upgrade, with their status; a refusal from the robot or its cluster, or no answer within 5 s (4504), closes the WebSocket with code 4000 + the status and the message'}
-        '400': {description: fps is out of range, or namespace is not a cluster's}
+        '400': {description: 'fps, scale or kbps is out of range, or namespace is not a cluster''s'}
         '403': {description: A WebSocket request from a page of another origin}
         '404': {description: No such Node, no s1u-robot Pod on it, a view the robot's body lacks, or no such camera}
         '502': {description: The cluster or the robot did not answer}

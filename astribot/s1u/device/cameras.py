@@ -12,10 +12,14 @@ through the cluster's API server (the Pod's proxy) and decides who may look:
                                         next_attempt_at, last_action, last_result, diagnosis, usb, usb_advice}},
                                         updated_at}
     GET /cameras/<view>.jpg             the newest JPEG (X-Age-Seconds); 404 a view the body lacks, 503 no frame yet
-    GET /cameras/<view>/stream?fps=N    multipart/x-mixed-replace of the camera's own JPEGs, N 1..30 (10); 404, 503 alike
+    GET /cameras/<view>/stream?fps=N    multipart/x-mixed-replace of the camera's own JPEGs, N 1..30 (10); 404, 503
+        &scale=S&kbps=K                 alike; S 2, 4 or 8: each frame re-encoded at 1/S of its width and height
+                                        (default 1: as the camera sent it); K: at most K kbit/s, a frame held back as
+                                        long as it needs (default 0: no cap; the wall's stream takes it too)
     GET /cameras/wall.jpg               the four views as one 256 x 144 image: head, torso / wrist_left, wrist_right,
     GET /cameras/wall/stream?fps=N      each 128 x 72, a view that is missing or stale black; N 1..10 (5)
-Only the wall decodes (OpenCV, at a quarter of the size in libjpeg itself), and only while someone asks for it.
+Only the wall and a scaled stream decode (OpenCV, at the reduced size in libjpeg itself), and only while someone asks
+for them: a viewer over the robot's uplink asks for less than the camera's own frames, so episodes keep the link.
 
 A camera is ok | slow (under 10 frames a second for 30 s) | stale (no frame for 0.5 s) | absent (none since this
 started). All of them without a frame for 0.5 s are a camera driver that is gone (it crashed, the robot booted): it is
@@ -88,6 +92,7 @@ PORT = 18891
 BOUNDARY = "s1ucamera"
 CELL = (128, 72)
 STREAMS = 16  # open streams at most
+REDUCED = {2: cv2.IMREAD_REDUCED_COLOR_2, 4: cv2.IMREAD_REDUCED_COLOR_4, 8: cv2.IMREAD_REDUCED_COLOR_8}
 
 STALE_SECONDS = 5.0  # for the ladder and the wall: a frame this old is none
 SILENT_SECONDS = 0.5  # for what is reported, and for a driver that is gone: 15 frames
@@ -596,19 +601,23 @@ def handler(cameras, recovery, wall=time.time, body_state=None, source_lease=Non
                 if match[2] == ".jpg":
                     return self.answer(200, "image/jpeg", jpeg, X_Age_Seconds=age)
             most, usual = (10, 5) if view == "wall" else (30, 10)
-            rate = parse_qs(url.query).get("fps", [str(usual)])[0]
+            query = parse_qs(url.query)
+            rate = query.get("fps", [str(usual)])[0]
+            scale, kbps = query.get("scale", ["1"])[0], query.get("kbps", ["0"])[0]
             if not rate.isdigit() or not 1 <= int(rate) <= most:
                 return self.refuse(400, "fps is 1 to %d" % most)
+            if scale not in ("1", "2", "4", "8") or not kbps.isdigit():
+                return self.refuse(400, "scale is 1, 2, 4 or 8 and kbps a whole number")
             if not open_streams.acquire(blocking=False):
                 return self.refuse(503, "%d streams are open already" % STREAMS)
             try:
-                self.stream(view, int(rate))
+                self.stream(view, int(rate), int(scale), int(kbps))
             except OSError:
                 pass  # the viewer left
             finally:
                 open_streams.release()
 
-        def stream(self, view, rate):
+        def stream(self, view, rate, scale, kbps):
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=" + BOUNDARY)
             self.send_header("Cache-Control", "no-store")
@@ -621,13 +630,18 @@ def handler(cameras, recovery, wall=time.time, body_state=None, source_lease=Non
                     jpeg, aged = cameras.wall(), ""
                 else:
                     jpeg, age, sequence, captured = cameras.next(view, sequence)
+                    image = cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), REDUCED[scale]) if scale > 1 else None
+                    if image is not None:
+                        jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
                     aged = "X-Age-Seconds: %s\r\n" % age
                     if captured is not None:
                         aged += "X-Camera-Capture-Ms: %.3f\r\n" % captured
                 self.wfile.write(("--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n%s\r\n"
                                   % (BOUNDARY, len(jpeg), aged)).encode() + jpeg + b"\r\n")
                 self.wfile.flush()
-                time.sleep(max(0.0, 1 / rate - (time.monotonic() - began)))
+                # A frame takes 1/rate, or as long as the kbps cap needs to send it.
+                spacing = max(1 / rate, 8 * len(jpeg) / (1000 * kbps) if kbps else 0)
+                time.sleep(max(0.0, spacing - (time.monotonic() - began)))
 
     return Handler
 

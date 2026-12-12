@@ -147,7 +147,7 @@ func TestARobotsCamerasArePassedOnFromItsPodPartByPart(t *testing.T) {
 			t.Fatalf("%s: %d %v", path, response.StatusCode, refused)
 		}
 	}
-	// Only the robot's camera paths reach the cluster, and of the query only fps.
+	// Only the robot's camera paths reach the cluster, and of the query only fps, scale and kbps.
 	before := count()
 	for _, path := range []string{"cameras/stereo.jpg", "cameras/head", "cameras/head.png", "cameras/wall.jpg/stream", "cameras/stereo/stream", "cameras/../../exec"} {
 		if response := get("s1u-03-x86/" + path + "?namespace=rlark-robot"); response.StatusCode != http.StatusNotFound {
@@ -169,9 +169,9 @@ func TestARobotsCamerasArePassedOnFromItsPodPartByPart(t *testing.T) {
 	}
 
 	// A stream: each part reaches the viewer while the robot is still sending, nothing held back.
-	response := get("s1u-03-x86/cameras/head/stream?namespace=rlark-robot&fps=15&token=x")
+	response := get("s1u-03-x86/cameras/head/stream?namespace=rlark-robot&fps=15&scale=2&kbps=2000&token=x")
 	defer func() { _ = response.Body.Close() }()
-	if !strings.HasSuffix(lastAsked(), "/proxy/cameras/head/stream?fps=15") {
+	if !strings.HasSuffix(lastAsked(), "/proxy/cameras/head/stream?fps=15&kbps=2000&scale=2") {
 		t.Fatalf("asked %s", lastAsked())
 	}
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "multipart/x-mixed-replace; boundary=s1ucamera" ||
