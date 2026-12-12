@@ -74,7 +74,7 @@ func TestNodeRegistersReportsAndRenews(t *testing.T) {
 	}
 	for key, value := range map[string]string{
 		"kubernetes.io/hostname": "dev-1", "rlark.io/enabled": "true", "rlark.io/cluster-id": "gpu",
-		"station.rlark.io/network": "host", "storage.rlark.io/sc-1": "true",
+		"station.rlark.io/network": "host", "rlark.io/container-node": "true", "storage.rlark.io/sc-1": "true",
 	} {
 		if created.Labels[key] != value {
 			t.Errorf("label %s = %q, want %q", key, created.Labels[key], value)

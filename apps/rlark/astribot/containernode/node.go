@@ -133,6 +133,8 @@ func newNode(cfg Config, client kubernetes.Interface, root, address string, join
 	// station-agent-host DaemonSet, which keeps the tunnel's configuration and
 	// gateway program current.
 	labels["station.rlark.io/network"] = "host"
+	// DaemonSets that work on the machine's host through nsenter (node-ssh-keys) stay off a container: it has none.
+	labels["rlark.io/container-node"] = "true"
 	maps.Copy(labels, cfg.Labels)
 
 	var taints []corev1.Taint
