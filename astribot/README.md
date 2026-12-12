@@ -8,7 +8,7 @@
 |---|---|
 | `astribot/station/` | 场站节点：CRD 类型（`api/v1alpha1`）、station-controller、隧道拓扑计算（`network`）、节点安装器（`bootstrap`）、RBAC 和 DaemonSet 清单（`deploy`）、运维脚本（`hack`）。独立 Go module |
 | `astribot/station-gateway/` | 每台节点的 WireGuard 隧道程序，连同经它到办公室网段（如 NAS）的转发。独立 Go module |
-| `astribot/s1u/` | Addon `s1u-robot` 的镜像（tuner、orin、power、相机 video、clock）和测试；`robot_ssh.sh`：在开发机上跑一次，之后 `ssh <节点名>` 进 x86、`ssh <节点名>-orin` 进 Orin（公钥登记到 SSH 公钥页，s1u-robot 够不着的机器人用一次密码放上） |
+| `astribot/s1u/` | Addon `s1u-robot` 的镜像（tuner、orin、power、相机 video、clock）和测试；`robot_ssh.sh`：在开发机上跑一次，之后 `ssh <节点名>` 进 x86、`ssh <节点名>-orin` 进 Orin（公钥登记到 SSH 公钥页，s1u-robot 够不着的机器人用一次密码放上）；共用的机器用 role 为 user 的服务账号定时跑 `robot_ssh.sh --refresh`，只刷新 ssh_config 和 known_hosts |
 | `astribot/csi-rclone-ks3/` | rclone CSI 节点插件的 KS3 补丁和构建脚本 |
 | `astribot/release/` | 构建（`build.sh`、`run.sh`）、发布文件（`releases/`）、环境（`environments/live.yaml`）、控制面 compose、镜像清单 |
 | `astribot/docs/` | 本目录的文档；`swagger.yaml` 是我们加的接口（叠在官方 `apps/rlark/docs/api/swagger.yaml` 上，`apps/rlark/pkg/gateway/astribot_swagger_test.go` 检查） |
