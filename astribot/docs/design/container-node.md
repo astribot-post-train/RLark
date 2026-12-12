@@ -143,12 +143,18 @@ Measured with a Ray node of 160 CPUs over the Fleet runtime image: all 162 prest
 1.5 us), and the tracer uses about 16% of a core in steady state. The remaining difference: a container's processes
 still share one tracer, so a burst of stops elsewhere in the container delays a thread's clone or syscall by tens of
 milliseconds. Fleet's rollout loop on this node still stalls past 0.2 s about once a minute, a few times per robot
-past 1 s in a 20-round run (bare metal: about once in 1.5 hours); at every stall its loop thread is inside a `print`
-to stdout, waiting for the GIL or its pipe. Several tracer threads or seccomp user notification would remove it.
+past 1 s in a 20-round run (bare metal: about once in 1.5 hours). In the one such run whose stall dumps were analysed
+(53 stalls), the loop thread was inside a `print` to stdout at every stall, waiting for the GIL or its pipe; the cause
+is not pinned down yet (a thread-per-request plus `stat` storm on the node stalls the loop 40 ms at most), and the
+tracer reports below are there to settle it. Several tracer threads or seccomp user notification would remove it.
 
 To tell a busy tracer from a blocked one, the tracer reports every stop it takes more than 20 ms to handle
 (`stop of pid … took … ms`, a warning) and once a minute its load (`tracer: N stops in 60 s, busy …%, busiest second
-…%, longest stop … ms`) on the container's stderr.
+…%, longest stop … ms`) on the container's stderr. A "second" there runs to the first stop at least 1 s after it
+starts, and its load is the share of that time spent in stops, so it never exceeds 100%.
+
+The proot binary is not delivered declaratively: each container node builds it with `build.sh` into its state
+directory, and a new patch reaches a node only when someone rebuilds there. Pods started after the swap use it.
 
 Known gaps of the patch, found by review, neither hit by Fleet's workloads:
 

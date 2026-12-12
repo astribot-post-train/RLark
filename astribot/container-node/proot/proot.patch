@@ -281,7 +281,7 @@ index a361383..7a6de3f 100644
  	    goto end;
      }
 diff --git a/src/tracee/event.c b/src/tracee/event.c
-index 3b274bf..a25f81d 100644
+index 3b274bf..8da47ad 100644
 --- a/src/tracee/event.c
 +++ b/src/tracee/event.c
 @@ -37,6 +37,13 @@
@@ -307,7 +307,7 @@ index 3b274bf..a25f81d 100644
  	return 0;
      }
  
-@@ -280,6 +287,215 @@ static void check_architecture(Tracee *tracee)
+@@ -280,6 +287,217 @@ static void check_architecture(Tracee *tracee)
  	 "A 64-bit version that supports 32-bit binaries is required");
  }
  
@@ -483,7 +483,9 @@ index 3b274bf..a25f81d 100644
 + * Report how long the tracer was busy handling stops: every tracee of
 + * the container waits for it, so a stop that takes long, or a second
 + * in which it is nearly always busy, delays system calls everywhere.
-+ * @started is when the stop of @pid (@status) was taken.
++ * @started is when the stop of @pid (@status) was taken.  A "second"
++ * is the time from one window start to the first stop at least 1 s
++ * later, and its load is the part of that time spent in stops.
 + */
 +static void account_stop(pid_t pid, int status, int64_t started)
 +{
@@ -499,22 +501,22 @@ index 3b274bf..a25f81d 100644
 +	note(NULL, WARNING, INTERNAL,
 +	     "stop of pid %d (status %#x) took %" PRId64 " ms", pid,
 +	     status, took / 1000);
-+    if (now - second >= 1000000) {
-+	busiest_second = MAX(busiest_second, second_busy);
++    busy += now - MAX(started, minute);
++    second_busy += now - MAX(started, second);
++    longest = MAX(longest, took);
++    stops++;
++    if (now - second >= 1000000 || now - minute >= 60000000) {
++	busiest_second = MAX(busiest_second,
++			     second_busy * 100 / MAX(1, now - second));
 +	second = now;
 +	second_busy = 0;
 +    }
-+    busy += took;
-+    second_busy += took;
-+    longest = MAX(longest, took);
-+    stops++;
 +    if (now - minute >= 60000000) {
 +	note(NULL, INFO, INTERNAL,
 +	     "tracer: %ld stops in %" PRId64 " s, busy %" PRId64
 +	     "%%, busiest second %" PRId64 "%%, longest stop %" PRId64
 +	     " ms", stops, (now - minute) / 1000000,
-+	     busy * 100 / (now - minute), busiest_second / 10000,
-+	     longest / 1000);
++	     busy * 100 / (now - minute), busiest_second, longest / 1000);
 +	minute = now;
 +	busy = stops = busiest_second = longest = 0;
 +    }
@@ -523,7 +525,7 @@ index 3b274bf..a25f81d 100644
  /**
   * Wait then handle any event from any tracee.  This function returns
   * the exit status of the last terminated program.
-@@ -326,6 +542,12 @@ int event_loop()
+@@ -326,6 +544,12 @@ int event_loop()
  	    break;
  
  	case SIGCHLD:
@@ -536,7 +538,7 @@ index 3b274bf..a25f81d 100644
  	case SIGCONT:
  	case SIGSTOP:
  	case SIGTSTP:
-@@ -347,17 +569,47 @@ int event_loop()
+@@ -347,17 +571,47 @@ int event_loop()
  	    note(NULL, WARNING, SYSTEM, "sigaction(%d)", signum);
      }
  
@@ -587,7 +589,7 @@ index 3b274bf..a25f81d 100644
  	if (pid < 0) {
  	    if (errno != ECHILD) {
  		note(NULL, ERROR, SYSTEM, "waitpid()");
-@@ -366,9 +618,29 @@ int event_loop()
+@@ -366,9 +620,29 @@ int event_loop()
  	    break;
  	}
  
@@ -620,7 +622,7 @@ index 3b274bf..a25f81d 100644
  
  	tracee->running = false;
  
-@@ -455,7 +727,7 @@ static int handle_tracee_event_kernel_4_8(Tracee *tracee,
+@@ -455,7 +729,7 @@ static int handle_tracee_event_kernel_4_8(Tracee *tracee,
  		     PTRACE_O_TRACEVFORK |
  		     PTRACE_O_TRACEVFORKDONE |
  		     PTRACE_O_TRACEEXEC |
@@ -629,7 +631,7 @@ index 3b274bf..a25f81d 100644
  
  		/* Distinguish some events from others and
  		 * automatically trace each new process with
-@@ -599,7 +871,7 @@ static int handle_tracee_event_kernel_4_8(Tracee *tracee,
+@@ -599,7 +873,7 @@ static int handle_tracee_event_kernel_4_8(Tracee *tracee,
  	    /* Stop this tracee until PRoot has received
  	     * the EVENT_*FORK|CLONE notification.  */
  	    if (tracee->exe == NULL) {
@@ -638,7 +640,7 @@ index 3b274bf..a25f81d 100644
  		signal = -1;
  	    }
  
-@@ -686,7 +958,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
+@@ -686,7 +960,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
  		     PTRACE_O_TRACEVFORK |
  		     PTRACE_O_TRACEVFORKDONE |
  		     PTRACE_O_TRACEEXEC |
@@ -647,7 +649,7 @@ index 3b274bf..a25f81d 100644
  
  		/* Distinguish some events from others and
  		 * automatically trace each new process with
-@@ -831,7 +1103,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
+@@ -831,7 +1105,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
  	    /* Stop this tracee until PRoot has received
  	     * the EVENT_*FORK|CLONE notification.  */
  	    if (tracee->exe == NULL) {
@@ -656,7 +658,7 @@ index 3b274bf..a25f81d 100644
  		signal = -1;
  	    }
  
-@@ -883,4 +1155,4 @@ bool restart_tracee(Tracee *tracee, int signal)
+@@ -883,4 +1157,4 @@ bool restart_tracee(Tracee *tracee, int signal)
      tracee->running = true;
  
      return true;
