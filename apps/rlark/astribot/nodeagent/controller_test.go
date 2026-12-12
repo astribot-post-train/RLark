@@ -145,7 +145,7 @@ func TestRenderFollowsTheClusterAgent(t *testing.T) {
 		}
 		keys = append(keys, toleration.Key)
 	}
-	for _, key := range []string{"node-role.kubernetes.io/control-plane", "node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable", "node.kubernetes.io/unschedulable", "node.kubernetes.io/disk-pressure", rlarkv1alpha1.LabelNodeCategory} {
+	for _, key := range []string{"node-role.kubernetes.io/control-plane", "node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable", "node.kubernetes.io/unschedulable", "node.kubernetes.io/disk-pressure", rlarkv1alpha1.LabelNodeCategory, "rlark.io/node-purpose"} {
 		if !slices.Contains(keys, key) {
 			t.Errorf("tolerations %v lack %s", keys, key)
 		}

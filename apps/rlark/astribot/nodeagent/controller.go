@@ -319,6 +319,8 @@ func (r *Reconciler) Render(declared *rlarkv1alpha1.ClusterNodeAgents, self *cor
 						{Key: "node.kubernetes.io/pid-pressure", Operator: exists, Effect: corev1.TaintEffectNoSchedule},
 						{Key: "node.kubernetes.io/unschedulable", Operator: exists, Effect: corev1.TaintEffectNoSchedule},
 						{Key: rlarkv1alpha1.LabelNodeCategory, Operator: exists},
+						// A Node kept for one purpose (an inference-only dev task) still needs its node Agent.
+						{Key: "rlark.io/node-purpose", Operator: exists},
 					},
 					HostAliases:      hostAliases,
 					ImagePullSecrets: self.Spec.ImagePullSecrets,
