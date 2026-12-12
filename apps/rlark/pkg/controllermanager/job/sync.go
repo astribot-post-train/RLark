@@ -401,6 +401,11 @@ func (r *Reconciler) pruneTasksInNamespaces(ctx context.Context, job *rlarkv1alp
 		if !decision.Owned() {
 			continue
 		}
+		if released, err := r.releaseDelistedTask(ctx, task); err != nil {
+			return false, err
+		} else if released {
+			continue
+		}
 		waiting = true
 		if task.Status.Phase != rlarkv1alpha1.TaskPhaseStopped {
 			// Suspending a pruned Task touches exactly one Spec field, so
