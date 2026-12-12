@@ -22,7 +22,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 
 它入网的方式，和一台只能经隧道到达 Station API 的入网机器一样（`astribot/station/bootstrap/tunnel.sh`）。
 
-1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在；只有 root 可读（0700），因为里面有节点的 WireGuard 和 kubelet 私钥。在金山云放 KPFS，不放 KS3（KS3 的挂载把每个文件都显示成 775，能读桶的都能读）。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上用 `astribot/container-node/proot/build.sh <state>/bin/proot` 编出我们的 proot，并在 `proot` 里写这个路径（见 [proot](#proot)；它只依赖 `libtalloc2`），并装好 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
+1. **准备状态目录。** 状态目录放在共享存储上，换机器后还在；设成 0700，因为里面有节点的 WireGuard 和 kubelet 私钥。在金山云放 KPFS，不放 KS3（KS3 的挂载把每个文件都显示成 775）。KPFS 只对非 root 用户执行这个权限；星流的任务都以 root 运行，挂了同一份 KPFS 的任务照样能读。私钥曾在别处可读的，要换新钥（见[换钥](#换钥)）。把 station-bootstrap 安装包里的 `station-gateway` 程序放到 `<state>/bin/station-gateway`；此后由 `station-agent-host` DaemonSet 的网关保管器在那里保持它最新。在机器上用 `astribot/container-node/proot/build.sh <state>/bin/proot` 编出我们的 proot，并在 `proot` 里写这个路径（见 [proot](#proot)；它只依赖 `libtalloc2`），并装好 `iptables`（网关用 `iptables` 维护规则；没有它隧道能通，但不会写名字和就绪文件）。
 2. **写配置文件**（见下面的配置说明），放在状态目录旁边。
 3. **生成密钥并打印公钥：**
 
@@ -55,6 +55,10 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 7. 开始运行节点。
 
 节点带入网机器的标签 `station.rlark.io/network=host`。因此 `station-agent-host` DaemonSet 会落到它上面，像对其他节点一样把它登记到 Station API。
+
+### 换钥
+
+先停节点，删掉 `<state>/wg/private.key`、`<state>/join.json` 和 `<state>/pki/`；重做第 3 步，把新公钥写进该节点在 SiteNetwork 里的条目，再做第 5、6 步（旧接入码已用掉），然后启动。节点会重新申请客户端证书。Kubernetes 的客户端证书吊销不了：旧证书在过期前仍然有效，只是 Node 授权器把它限制在这个节点自己的对象上。
 
 ## 和物理节点一样的部分
 
