@@ -166,7 +166,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 
 | 容器 | 源码 | 做什么 |
 |---|---|---|
-| `tuner` | `s1u/tuner/` | 宿主机符合节点规格（宿主机线程让出设备层的核、CPU 和内存预留、kubelet CPU 管理、调频、调度参数）；需要时重启 kubelet（维护，不等 Run 放手：电源容器先扣下 Run 的认领、等设备层放掉会话，做完还回去）；发布自检结果 |
+| `tuner` | `s1u/tuner/` | 宿主机符合节点规格（宿主机线程让出设备层的核、CPU 和内存预留、kubelet CPU 管理、调频、调度参数，关掉 NoMachine 的自动更新：它的下载常年占一个核）；需要时重启 kubelet（维护，不等 Run 放手：电源容器先扣下 Run 的认领、等设备层放掉会话，做完还回去）；发布自检结果 |
 | `orin` | `s1u/orin/` | 经机器人内网维护 Orin：上网单元、相机 USB 规则（Orbbec `2bc5`、RealSense `8086`）和按序列号的单路相机 USB 复位、adb 密钥、`orinPayloads` 载荷 |
 | `power` | `s1u/device/power.py` | 电源对账（下面）；把占用镜像到宿主机文件 |
 | `video` | `s1u/device/cameras.py` | 机器人相机的唯一出口和看护：一直订阅本机体的各路相机，只读 HTTP（端口 18891），没画面的相机按阶梯自动恢复（下面） |

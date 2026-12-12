@@ -39,6 +39,7 @@ IN_USE=/run/rlark/in-use  # what each component that uses the robot marks: a fil
 STATE=/run/rlark/s1u
 PORTS=/etc/sysctl.d/90-rlark-s1u.conf
 SCHEDULER=/sys/kernel/debug/sched  # the fair scheduler's tunables (kernel 5.13 on)
+NOMACHINE_CONFIG=/usr/NX/etc/server.cfg  # NoMachine's server, the vendor's remote desktop
 BEFORE=$STATE/before  # the host's values as apply found them this boot
 BACKUP=/var/backups/rlark-s1u/$(date +%Y%m%d-%H%M%S)
 OPERATOR=" rlark-operator:"  # the comment that starts each of people's keys the node tuner hands over
@@ -535,6 +536,14 @@ apply() {
       echo "removed $path"
     fi
   done
+  # NoMachine's download of its own updates keeps a core of the host busy for days (nxrunner --update): the server
+  # checks for none, and a download under way is stopped.
+  if [[ -f $NOMACHINE_CONFIG ]] && ! grep -qx 'UpdateFrequency 0' "$NOMACHINE_CONFIG"; then
+    sed -i '/^#\?UpdateFrequency /d' "$NOMACHINE_CONFIG"
+    echo 'UpdateFrequency 0' >> "$NOMACHINE_CONFIG"
+    echo "NoMachine checks for no updates"
+  fi
+  ! pkill -f '^/usr/NX/bin/nxrunner.bin --update' || echo "stopped NoMachine's update download"
   [[ ! -s $STATE/orin_host_keys ]] || orin_keys place
   [[ ! -f $STATE/operator_keys ]] || operator_keys place
   echo "$S1U_SCHEDULER_PERIOD_NS" > $SCHEDULER/latency_ns
@@ -607,6 +616,10 @@ status() {
   fi
   if [[ -f $STATE/operator_keys ]]; then
     rule "people's ssh keys of $S1U_OPERATOR_ACCOUNT as RLark's SSH key page has them" "$(operator_keys check && echo same || echo other)" same
+  fi
+  if [[ -f $NOMACHINE_CONFIG ]]; then
+    rule "NoMachine's update checks and downloads" "$(grep -x 'UpdateFrequency [0-9]*' "$NOMACHINE_CONFIG" | xargs)$(
+      pgrep -f '^/usr/NX/bin/nxrunner.bin --update' > /dev/null && echo ', downloading')" "UpdateFrequency 0"
   fi
   rule "local ports kept from outgoing connections" "$(sysctl -n net.ipv4.ip_local_reserved_ports)" "$S1U_LOCAL_PORTS"
   rule "what was retired from the host (Fleet's before RLark, this Addon's own)" "$(retired | xargs)" ""
