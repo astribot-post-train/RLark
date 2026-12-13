@@ -1,6 +1,7 @@
 # Built from RLark ec56f36 and Fleet c3cba1d. These are the live digests written back, not c3cba1d's builds:
 # fleet-robot (s1u-robot deviceImage), fleet-episode-relay, quest-bridge, lamp-bridge and camera-resize (Fleet's
-# hot deploys on main), rlark-ui (the live console, whose network pages are not yet in any branch) and astribot-iam
+# hot deploys on main), rlark-ui (the live console, built from 968adaa4 with the network observability pages that
+# 9b11106b later merged into astribot/main, so a build of astribot/main carries them) and astribot-iam
 # (3dc1aa1b, live: the station operator's scope still names the delisted rlark-baidu-5090, so its preflight stops).
 addons:
   csi-driver-rclone:
