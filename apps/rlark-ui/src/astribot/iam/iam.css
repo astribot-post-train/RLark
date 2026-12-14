@@ -169,11 +169,6 @@
 .iam-profile-hero-facts dd { min-width: 0; margin: 0; color: var(--iam-ink); font-size: 12px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .iam-profile-fact-number { font-size: 23px !important; line-height: 1 !important; }
 .iam-profile-hero-facts .iam-profile-status { padding: 3px 7px; font-size: 12px; }
-.iam-hero-password-note { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 9px; padding: 8px 10px; border: 1px solid #eadcae; border-radius: 9px; background: #fff9e8; }
-.iam-hero-password-note > span { display: inline-flex; align-items: center; gap: 6px; color: #705515; font-size: 12px; line-height: 1.4; }
-.iam-hero-password-note > span svg { flex: none; }
-.iam-hero-password-note > button { min-height: 30px; padding: 0 8px; border-color: transparent; background: transparent; color: #5144a6; font-size: 12px; }
-.iam-hero-password-note > button:hover { background: #f1edff !important; }
 .iam-profile-guidance { color: var(--iam-muted); font-size: 13px; }
 .iam-profile-settings { width: 100%; max-width: none; justify-self: stretch; display: grid; grid-template-columns: minmax(0, 1.13fr) minmax(360px, .87fr); align-items: start; gap: 16px; }
 .iam-profile-card { min-width: 0; display: grid; align-content: start; gap: 17px; padding: 22px; border-radius: 14px; background: var(--iam-panel); box-shadow: none; }

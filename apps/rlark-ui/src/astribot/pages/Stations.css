@@ -49,16 +49,6 @@
   font-weight: 600;
 }
 
-.station-network-verified {
-  color: #168a61;
-}
-.station-network-failed {
-  color: #cf3f61;
-}
-.station-network-unknown {
-  color: #8e97a6;
-}
-
 /* Drawer */
 .addon-drawer.station-drawer {
   width: 540px;
@@ -73,13 +63,6 @@
   margin: 6px 0 8px;
   font-size: 18px;
   overflow-wrap: anywhere;
-}
-
-.station-drawer-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .station-drawer-body {
@@ -200,13 +183,6 @@
 
 .stations-operation-overlay {
   z-index: 1242;
-}
-
-.theme-dark .station-network-verified {
-  color: #4fd3a0;
-}
-.theme-dark .station-network-failed {
-  color: #ff8fa8;
 }
 
 /* The admission records under the table. */

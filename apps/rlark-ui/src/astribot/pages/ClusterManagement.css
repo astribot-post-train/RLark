@@ -96,16 +96,3 @@
   display: block;
   margin-bottom: 6px;
 }
-
-.cluster-form-error {
-  margin-bottom: 12px;
-}
-
-.cluster-rename-modal {
-  max-width: 480px;
-}
-
-.cluster-field-hint {
-  display: block;
-  margin-top: 4px;
-}
