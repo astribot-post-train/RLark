@@ -20,9 +20,6 @@ import {
   toggleOverlayLayer,
 } from "../../dist/test/astribot/lib/networkObservability.js";
 import {
-  aggregateMetricLabel,
-  buildClusterTopology,
-  buildNodeMatrix,
   extractTrendSeries,
 } from "../../dist/test/astribot/lib/networkTopology.js";
 import { POLL_INTERVAL_MS, NetworkObservabilityController } from "../../dist/test/astribot/lib/networkController.js";
@@ -627,11 +624,6 @@ test("business and diagnostic overlays toggle independently and preserve source 
   const fixture = makeFixtureSnapshot();
   const paths = fixture.overview.paths;
 
-  assert.equal(aggregateMetricLabel(paths, "rtt", diagOff), "—");
-  assert.equal(aggregateMetricLabel(paths, "rate", diagOff), "26.3 Mbps");
-  assert.equal(aggregateMetricLabel(paths, "rate", bizOff), "—");
-  assert.equal(aggregateMetricLabel(paths, "rtt", bizOff), "148 ms");
-
   // Zero-denominator timeout rate must be null.
   assert.equal(
     calculateNoReplyRate({
@@ -708,75 +700,8 @@ test("business and diagnostic overlays toggle independently and preserve source 
   );
 });
 
-test("topology aggregation, directed node matrix, and trend extraction preserve gaps and stale flags", () => {
+test("trend extraction preserves gaps and stale flags", () => {
   const fixture = makeFixtureSnapshot();
-  const clusterGraph = buildClusterTopology(
-    fixture.overview.clusters,
-    fixture.overview.nodes,
-    fixture.overview.paths,
-  );
-  assert.equal(clusterGraph.nodes.length, 2);
-  assert.equal(clusterGraph.edges.length, 2);
-  const loopEdge = clusterGraph.edges.find((edge) => edge.isLoop);
-  assert.ok(loopEdge);
-  assert.equal(loopEdge.worstPath.pathId, "p-hz01-hz02-direct");
-
-  const matrix = buildNodeMatrix(
-    fixture.overview.nodes,
-    fixture.overview.paths,
-    { cluster: "", node: "" },
-  );
-  assert.equal(matrix.nodes.length, 3);
-  assert.equal(matrix.entries.length, 2);
-  assert.deepEqual(
-    matrix.entries.map(({ sourceIndex, destinationIndex, paths }) => [
-      paths[0].source.name,
-      paths[0].destination.name,
-      sourceIndex,
-      destinationIndex,
-    ]),
-    [
-      ["hz-01", "hz-02", 0, 1],
-      ["hz-01", "sz-01", 0, 2],
-    ],
-  );
-  const szFocused = buildNodeMatrix(
-    fixture.overview.nodes,
-    fixture.overview.paths,
-    { cluster: "sz", node: "" },
-  );
-  assert.equal(szFocused.nodes[0].clusterId, "sz");
-  assert.equal(szFocused.groups[0].clusterId, "sz");
-  const nodeFocused = buildNodeMatrix(
-    fixture.overview.nodes,
-    fixture.overview.paths,
-    { cluster: "", node: "uid-node-hz-02-512d" },
-  );
-  assert.equal(nodeFocused.nodes[0].uid, "uid-node-hz-02-512d");
-  const forward = fixture.overview.paths[1];
-  const reverse = {
-    ...forward,
-    pathId: "reverse",
-    source: forward.destination,
-    destination: forward.source,
-  };
-  const bidirectional = buildNodeMatrix(
-    fixture.overview.nodes,
-    [forward, reverse],
-    { cluster: "", node: "" },
-  );
-  assert.equal(bidirectional.entries.length, 2);
-  assert.deepEqual(
-    bidirectional.entries.map(({ sourceIndex, destinationIndex }) => [
-      sourceIndex,
-      destinationIndex,
-    ]),
-    [
-      [0, 1],
-      [1, 0],
-    ],
-  );
-
   const rttTrend = extractTrendSeries(fixture.samples.points, "rtt");
   assert.equal(rttTrend.points.length, 3);
   assert.equal(rttTrend.points[0].value, 148);

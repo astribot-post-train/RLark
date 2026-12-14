@@ -115,25 +115,6 @@ export function admissionStateLabel(state: NodeAdmissionState, zh: boolean): str
   return zh ? admissionStates[state] : state;
 }
 
-// station-controller starts the reasons and notes it writes on an admission with a code; the English text after it
-// has the details. In Chinese the code's sentence is shown, and the details stay in the English text.
-const stationReasonsZh: Record<string, string> = {
-  JoinTokenNotFetched: "机器拿到了隧道配置，还没回来取入网令牌：机器上的安装程序没在跑，或连不上 Station API",
-  NodeNotReported:
-    "已发入网令牌，这个名字还没有节点上报：kubeadm join 没成，或节点上的 station-agent 没起来（看安装输出，SSH 入网的在机器的 /var/log/rlark-join.log）",
-  NodeRecordRetired: "节点已上报，但这个节点已被移除，场站节点记录停用了：发新的入网许可重新入网后记录恢复",
-  NodeRecordOfEarlierNode: "节点已上报，场站节点记录还在这个名字以前的节点上",
-  TunnelNotEnrolled: "节点已上报，隧道登记还没通过",
-  TunnelEnrolling: "节点已上报，等它以自己的身份登记隧道",
-  RecordRestored: "节点移除后又以同一个 Node 入网，场站节点记录已恢复",
-  RecordPassedOn: "场站节点记录原属已不在集群的节点，已自动转给这次入网的节点",
-};
-
-export function stationReasonText(text: string | undefined, zh: boolean): string {
-  const code = text?.split(":", 1)[0] ?? "";
-  return (zh && stationReasonsZh[code]) || text || "";
-}
-
 // One "key=value" per line; blank lines are skipped.
 export function parseLabelLines(text: string): {
   labels: Record<string, string>;

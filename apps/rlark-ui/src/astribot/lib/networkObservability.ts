@@ -8,7 +8,6 @@ import { formatDuration } from "./stationDisplay.js";
 
 // Shared vocabulary of the network observability page: path status, tones and value formatters.
 export type NetworkTone = "good" | "warn" | "bad" | "muted";
-export type NetworkMapMetric = "rtt" | "rate" | "loss";
 export type NetworkTrendMetric = "rtt" | "loss" | "up" | "down";
 export type OverlayLayerName = "business" | "diagnostic";
 

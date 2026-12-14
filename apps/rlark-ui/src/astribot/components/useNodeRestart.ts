@@ -196,5 +196,3 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
 
   return { ...tracked.view, start };
 }
-
-export type NodeRestart = ReturnType<typeof useNodeRestart>;
