@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const joinFiles = ["JoinNode.tsx", "UnjoinedMachines.tsx", "SSHJoin.tsx", "JoinCode.tsx", "JoinOperationRail.tsx", "JoinMethodShared.tsx"];
+const joinFiles = [
+  "JoinNode.tsx",
+  "UnjoinedMachines.tsx",
+  "UnjoinedMachineRows.tsx",
+  "ClassCredentialsPanel.tsx",
+  "SSHJoin.tsx",
+  "JoinCode.tsx",
+  "JoinOperationRail.tsx",
+  "JoinMethodShared.tsx",
+];
 const page = (await Promise.all(joinFiles.map((f) => readFile(new URL(`../src/astribot/pages/${f}`, import.meta.url), "utf8")))).join("\n");
 const styles = [
   await readFile(new URL("../src/astribot/styles/forms.css", import.meta.url), "utf8"),
@@ -30,7 +39,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /className="join-machine-identity"/);
   assert.match(page, /className="join-machine-location"/);
   assert.match(page, /className="join-machine-reach"/);
-  assert.match(page, /hasRegisteredRobotClass\(machine, list\?\.classes \?\? \{\}\)/);
+  assert.match(page, /hasRegisteredRobotClass\(machine, (?:list\?\.classes \?\? \{\}|classes)\)/);
   assert.match(page, /reach \? \([\s\S]*Orin \{zh \? "上联" : "entry"\}[\s\S]*SSH ·/);
   assert.match(page, /className="join-machine-action"/);
   assert.match(page, /className={`join-selection-bar/);

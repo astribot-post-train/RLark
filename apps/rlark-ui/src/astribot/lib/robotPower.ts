@@ -50,6 +50,34 @@ export function robotPowerStateLabel(state: RobotPowerState, zh: boolean): strin
   return powerStates[state][zh ? 0 : 1];
 }
 
+// Short 2-3 word power-state labels for dense surfaces (station cards and fleet table).
+export const robotPowerShortLabels: Record<RobotPowerState, readonly [string, string]> = {
+  ready: ["运行中", "Running"],
+  powered: ["已上电", "Powered"],
+  off: ["未上电", "Off"],
+  estop: ["急停", "E-stop"],
+  fault: ["硬件报错", "Hardware error"],
+  unknown: ["读不到", "Unreadable"],
+};
+
+export function robotPowerShortLabel(state: RobotPowerState | "", zh: boolean): string {
+  return state ? robotPowerShortLabels[state][zh ? 0 : 1] : "";
+}
+
+export interface RobotPowerActionItem {
+  action: RobotPowerAction;
+  group: "power" | "driver";
+  zh: string;
+  en: string;
+}
+
+export const robotPowerActions: readonly RobotPowerActionItem[] = [
+  { action: "power_on", group: "power", zh: "上电", en: "Power on" },
+  { action: "power_off", group: "power", zh: "下电", en: "Power off" },
+  { action: "driver_on", group: "driver", zh: "启动驱动", en: "Start driver" },
+  { action: "driver_off", group: "driver", zh: "关闭驱动", en: "Stop driver" },
+];
+
 export function robotPowerStateClass(state: RobotPowerState): string {
   return (
     {

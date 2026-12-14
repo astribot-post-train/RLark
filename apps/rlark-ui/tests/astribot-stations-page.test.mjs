@@ -9,9 +9,12 @@ const operator = (await Promise.all([
 ])).join("\n");
 // The frame the administrator's page shares with the robot operator's page.
 const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
-const card = (await Promise.all(["CameraWall", "StationCard"].map(name =>
-  readFile(new URL(`../src/astribot/pages/${name}.tsx`, import.meta.url), "utf8"),
-))).join("\n");
+const card = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
+])).join("\n");
+const robotPowerLib = await readFile(new URL("../src/astribot/lib/robotPower.ts", import.meta.url), "utf8");
 const panel = await readFile(new URL("../src/astribot/pages/StationDetailPanel.tsx", import.meta.url), "utf8");
 const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
 const dialogShell = await readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8");
@@ -97,7 +100,7 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   assert.doesNotMatch(card, /overlayBottom/);
   assert.match(card, /<footer className="station-tile-dock">/);
   assert.match(card, /station-tile-dock-status/);
-  assert.match(card, /overlayTop=\{overlayTop\} placeholder=\{placeholder\} \/>\s*\{dock\}/);
+  assert.match(card, /overlayTop=\{overlayTop\}\s+placeholder=\{placeholder\}\s*\/>\s*\{dock\}/);
   assert.match(card, /station-tile-strip/);
   assert.match(card, /station-camera-state/);
   // Camera frames stay clickable and enlarge; they never expand the tile.
@@ -129,12 +132,12 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
 test("power and driver actions are always on the tile, grouped by function", () => {
   // Both halves of each pair are fixed on the card; the current state only disables what it cannot act on.
   assert.match(card, /actionGroups/);
-  assert.match(card, /action: "power_on"/);
-  assert.match(card, /action: "power_off"/);
-  assert.match(card, /action: "driver_on"/);
-  assert.match(card, /action: "driver_off"/);
-  assert.match(card, /label: zh \? "电源" : "Power"/);
-  assert.match(card, /label: zh \? "驱动" : "Driver"/);
+  assert.match(robotPowerLib, /action: "power_on"/);
+  assert.match(robotPowerLib, /action: "power_off"/);
+  assert.match(robotPowerLib, /action: "driver_on"/);
+  assert.match(robotPowerLib, /action: "driver_off"/);
+  assert.match(card, /zh \? "电源" : "Power"/);
+  assert.match(card, /zh \? "驱动" : "Driver"/);
   assert.match(card, /station-tile-action-group/);
   assert.match(card, /RobotPoseButton/);
   // A disabled action explains the state that blocks it; the note line says it visibly.
@@ -190,8 +193,8 @@ test("a power request reports sending, acceptance and the robot's own observatio
 });
 
 test("a faulted power state and the Node's power note are visible", () => {
-  assert.match(card, /state === "fault"/);
-  assert.match(card, /硬件报错/);
+  assert.match(robotPowerLib, /fault:\s*\["硬件报错"/);
+  assert.match(card, /robotPowerShortLabel\(powerNow, zh\)/);
   assert.match(controls, /回位不可用/);
   assert.match(panel, /powerNote/);
   assert.match(page, /rlark\.io\/power/);
@@ -296,16 +299,16 @@ test("the robot grid fills its row and inventory nodes render as quiet rows", ()
 
 test("the card shows the robot's round trip, flagged past 10 ms", () => {
   // The clock measurement's round trip, after the UID; a queued link reads at once on the card.
-  assert.match(card, /UID \{shortUID\(station\.spec\.nodeUID\)\}<\/code>\{siteNode\?\.clock && [\s\S]*?round_trip_ms > 10 \? " is-slow"/);
-  assert.match(card, /\{zh \? "往返" : "RTT"\} \{siteNode\.clock\.round_trip_ms < 10/);
+  assert.match(card, /UID \{shortUID\(station\.spec\.nodeUID\)\}<\/code>\s*\{siteNode\?\.clock && [\s\S]*?round_trip_ms > 10 \? " is-slow"/);
+  assert.match(card, /\{zh \? "往返" : "RTT"\}(?:\s|\{" "\})*\{siteNode\.clock\.round_trip_ms < 10/);
   assert.match(cardsStyles, /\.station-tile-rtt\.is-slow \{ color:/);
 });
 
 test("the card top line carries the main camera name, frame age and fetch time", () => {
   // The main camera's name, frame age and fetch time sit with the robot's name, above the model / UID line.
-  assert.match(card, /className="station-tile-title"[\s\S]*?<small ref=\{cameraMetrics\} className="station-tile-camera-metrics"/);
+  assert.match(card, /className="station-tile-title"[\s\S]*?<small\s+ref=\{cameraMetrics\}\s+className="station-tile-camera-metrics"/);
   assert.match(card, /station-tile-title[\s\S]*?UID \{shortUID\(station\.spec\.nodeUID\)\}/);
-  assert.match(card, /`\$\{big\.name\} · \$\{zh \? "帧龄" : "Frame age"\} \$\{formatCameraMilliseconds\(age\)\}`/);
+  assert.match(card, /`\$\{bigName\} · \$\{zh \? "帧龄" : "Frame age"\} \$\{formatCameraMilliseconds\(age\)\}`/);
   assert.match(card, /`\$\{zh \? "取图" : "Fetch"\} \$\{formatCameraMilliseconds\(shot\.fetchMs\)\}`/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-top \{ display: flex; flex-wrap: wrap/);
   assert.match(cardsStyles, /@container stations-frame \(max-width: 720px\)/);
@@ -330,34 +333,34 @@ test("changing the rate restarts the card's single stream at the new fps", () =>
   // Fetch time is measured to the first complete JPEG.
   assert.match(card, /firstFrameFetch \?\?= receivedAt - started/);
   // Only one subscription exists: the render for a new rate aborts the old one first.
-  assert.match(card, /\[streaming, node, namespace, streamView, fps, zh, nodeUID, load\]/);
+  assert.match(card, /\[streaming, node, namespace, streamView, fps, zh, nodeUID, load, keepShot\]/);
   assert.match(card, /const active = connection;\s*connection = undefined;\s*active\?\.abort\(\)/);
 });
 
 test("high-frequency camera numbers never re-render React", () => {
   // Frame age and fetch time are written to the DOM node on an animation-frame throttle.
-  assert.match(card, /target\.textContent = \[/);
-  assert.match(card, /window\.requestAnimationFrame\(\(\) => \{ painting = 0; paint\(\); \}\)/);
+  assert.match(card, /target\.textContent = shot\s*\?\s*formatLiveMetrics/);
+  assert.match(card, /window\.requestAnimationFrame\(\(\) => \{\s*painting = 0;\s*paint\(\);\s*\}\)/);
   // One timer paints the frame-age line and closes the measured-rate window; no React state changes.
   assert.match(card, /window\.setInterval\(\(\) => \{\s*if \(document\.hidden\) return;\s*paint\(\);\s*if \(!measuredAt\) return;/);
   assert.doesNotMatch(card, /setNow/);
   // A frame kept longer than ten seconds reads stale even if the camera reported a smaller age.
   assert.match(card, /at - shot\.receivedAt >= 10000 \|\| \(age !== undefined && age >= 5000\)/);
-  assert.match(card, /Keep the last frame's record so the metrics line can turn stale/);
+  assert.match(card, /schedulePaint\(\);/);
 });
 
 test("a card shows the rate the browser actually received, or that it is snapshots and why", () => {
   // Distinct frames are counted after the identical-frame check, in windows of about one second from the first frame.
   assert.match(card, /if \(measuredAt\) distinct\+\+;\s*else measuredAt = receivedAt;/);
-  assert.match(card, /showMeasuredFps\(distinct \* 1000 \/ \(now - measuredAt\)\)/);
+  assert.match(card, /writeMeasuredFps\(measuredFps\.current, \(distinct \* 1000\) \/ \(now - measuredAt\)/);
   assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
-  assert.match(card, /rate === null \? \(zh \? "抽帧" : "Snapshots"\) : `\$\{zh \? "实测" : "Measured"\} \$\{rate\.toFixed\(1\)\} FPS`/);
+  assert.match(card, /rate === null\s*\?\s*zh\s*\?\s*"抽帧"\s*:\s*"Snapshots"\s*:\s*`\$\{zh \? "实测" : "Measured"\} \$\{rate\.toFixed\(1\)\} FPS`/);
   assert.match(card, /label\.textContent = snapshots \? \(zh \? "抽帧" : "Snapshots"\) : ""/);
   assert.match(card, /const clear = \(\) => \{[\s\S]*?resetRate\(\)/);
   assert.match(card, /const disconnect = \(\) => \{[\s\S]*?resetRate\(\)/);
   assert.match(card, /connection = undefined;\s*resetRate\(\)/);
-  assert.match(card, /const resetRate = \(\) => \{\s*distinct = 0;\s*measuredAt = 0;\s*showMeasuredFps\(null\)/);
+  assert.match(card, /const resetRate = \(\) => \{\s*distinct = 0;\s*measuredAt = 0;\s*writeMeasuredFps\(measuredFps\.current, null/);
   // The dialog keeps its own measured rate, apart from the card's.
   assert.match(dialog, /station-preview-actual-fps/);
 });
@@ -373,7 +376,7 @@ test("the card stream pauses in a hidden tab, falls back to a still and cleans u
   assert.match(card, /window\.clearInterval\(tick\)/);
   assert.match(card, /window\.cancelAnimationFrame\(painting\)/);
   // The last picture stays (lastShots): its object URL is released when the next one replaces it.
-  assert.match(card, /if \(url\) keepShot\(streamView, \{ url/);
+  assert.match(card, /if \(url\) \{\s*keepShot\(streamView, \{\s*url/);
   assert.match(card, /if \(previous\) window\.setTimeout\(\(\) => URL\.revokeObjectURL\(previous\.url\), 1000\)/);
   assert.doesNotMatch(card, /setFrames\(\{\}\)/);
   assert.match(card, /if \(previousUrl\) URL\.revokeObjectURL\(previousUrl\)/);
@@ -551,7 +554,7 @@ test("only virtual rows mount and live connections use shared view budgets and d
   assert.match(table, /computeVirtualWindow\([\s\S]*?overscan: 8/);
   assert.match(table, /items\.slice\(startIndex, endIndex\)/);
   assert.doesNotMatch(table, /cameraStreamPath|useCameraClock/);
-  assert.match(card, /memo\(function StationCard/);
+  assert.match(card, /memo\(\s*function StationCard/);
   assert.match(card, /cameraMediaScheduler\.acquire\(leaseID/);
   assert.match(card, /cameraMediaScheduler\.promote\(leaseID, "pinned"\)/);
   assert.match(card, /useCameraClock\(node, namespace, mediaActive && streaming,/);
@@ -597,7 +600,7 @@ test("the offline recovery line explains the robot boundary and keeps an explici
   // The card reports the assessment and only then offers the manual entry; the primary button never navigates.
   assert.match(card, /rejoin: StationRejoinControl/);
   assert.match(card, /aria-live="polite"/);
-  assert.match(card, /\(rejoin\.notice \|\| rejoin\.task\?\.alert\) && <button[\s\S]*?station-tile-rejoin-manual/);
+  assert.match(card, /\(rejoin\.notice \|\| rejoin\.task\?\.alert\) && \(?\s*<button[\s\S]*?station-tile-rejoin-manual/);
   assert.match(cardsStyles, /station-tile-recovery\.is-unavailable/);
   assert.match(cardsStyles, /station-tile-rejoin-status/);
   // A joined offline robot may submit; stopped joins still name the Machine path, and SSH stays Server-only.

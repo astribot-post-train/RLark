@@ -1,185 +1,54 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, KeyRound, Plus, RefreshCw, Search, Terminal } from "lucide-react";
+import { KeyRound, Plus, RefreshCw, Search, Terminal } from "lucide-react";
 import { machinesApi, nodeJoinsApi } from "../api";
 import { DiscoveryScanControl, useDiscoveryScan } from "../components/DiscoveryScan";
 import { useAction } from "../components/useAction";
 import { useAutoRefresh } from "../../hooks";
 import { joinStageLabel, type NodeJoin } from "../lib/nodeJoin";
 import { machineJoinProgress } from "../lib/machineJoin";
-
 import {
-  type Reach,
-  type NodeClassAccess,
   type MachineList,
   type Machine,
-  unseenFor,
-  seenTime,
   scanJoinMachines,
-  reachLabel,
   machineUnseen,
-  machineStateLabel,
-  machineReach,
-  machineNotTickable,
   machineLabelChoices,
   machineClassAccess,
-  hasRegisteredRobotClass,
-  classPasswordLabel,
 } from "../lib/machine.js";
 import { JoinMachinesDialog } from "./JoinMachinesDialog";
 import type { JoinMethod } from "./JoinMethodShared";
+import { ClassCredentialsPanel } from "./ClassCredentialsPanel";
+import {
+  machineKindLabel,
+  ManualSSHRow,
+  ScannedMachineCard,
+  type ManualJoinRow,
+} from "./UnjoinedMachineRows";
 
 type MachineSource = "all" | "scanned" | "manual";
 type MachineKindFilter = "all" | "Robot" | "Server" | "Unknown";
-type ManualJoinRow = {
-  join: NodeJoin;
-  record: string;
-  name: string;
-  address: string;
-  user: string;
-  phase: string;
-  stage: string;
-};
 
-const machineKindLabel = (kind: Machine["machine_type"], zh: boolean) =>
-  ({ Robot: zh ? "机器人" : "Robot", Server: zh ? "服务器" : "Server", Unknown: zh ? "类型待确认" : "Unclassified" })[kind];
-
-function ClassPasswords({
-  zh,
-  name,
-  access,
-  onSaved,
-}: {
-  zh: boolean;
-  name: string;
-  access: NodeClassAccess;
-  onSaved: () => Promise<unknown>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [password, setPassword] = useState("");
-  const [sudo, setSudo] = useState("");
-  const { pending, error, run } = useAction();
-  const open = editing || !access.node.configured;
-
-  const save = () =>
-    run(async () => {
-      await machinesApi.setClassAccess(name, {
-        node_password: password,
-        ...(sudo ? { sudo_password: sudo } : {}),
-      });
-      setPassword("");
-      setSudo("");
-      setEditing(false);
-      await onSaved();
-    });
-
-  return (
-    <div className="join-class-access">
-      <div className="join-class-access-state">
-        <strong>{zh ? `机型 ${name}` : `Class ${name}`}</strong>
-        <span>
-          {zh ? "Orin 口令：" : "Entry device password: "}
-          <span className={access.entry.configured ? "" : "join-missing"}>
-            {classPasswordLabel(access.entry, zh)}
-          </span>
-        </span>
-        <span>
-          {zh ? "x86 口令：" : "Computer password: "}
-          <span className={access.node.configured ? "" : "join-missing"}>
-            {classPasswordLabel(access.node, zh)}
-          </span>
-        </span>
-        {access.node.configured && !editing && (
-          <button type="button" className="secondary-button" onClick={() => setEditing(true)}>
-            {zh ? "更改" : "Change"}
-          </button>
-        )}
-      </div>
-      {!access.entry.configured && (
-        <small className="muted">
-          {zh
-            ? `Orin 口令在“密钥”里的 ${access.entry.secret}（键 ${access.entry.key}）录入。`
-            : `The entry device's password is entered under Secrets, in ${access.entry.secret} (key ${access.entry.key}).`}
-        </small>
-      )}
-      {open && (
-        <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-          <div className="form-grid astribot-input-group">
-            <label>
-              {zh ? "x86 登录口令" : "Computer login password"}
-              <input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                maxLength={256}
-                autoComplete="new-password"
-              />
-            </label>
-            <label>
-              {zh ? "sudo 口令（和登录口令相同就不填）" : "sudo password (empty: the login password)"}
-              <input
-                type="password"
-                value={sudo}
-                onChange={(event) => setSudo(event.target.value)}
-                maxLength={256}
-                autoComplete="new-password"
-              />
-            </label>
-          </div>
-          <small className="muted">
-            {zh
-              ? "每个机型填一次，存进 RLark 的密钥，之后只显示有没有、不显示内容。没填之前 RLark 不登录这个机型的机器，它们也不能勾选。"
-              : "Entered once for the class and kept as an RLark secret; afterwards only whether it is there is shown. Until then RLark logs in to no machine of the class and none can be ticked."}
-          </small>
-          {error && <div className="cert-error" role="alert">{error}</div>}
-          <div className="join-node-actions">
-            {editing && (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => { setEditing(false); setPassword(""); setSudo(""); }}
-                disabled={pending}
-              >
-                {zh ? "取消" : "Cancel"}
-              </button>
-            )}
-            <button type="submit" className="primary-button" disabled={pending || !password}>
-              {pending ? (zh ? "保存中…" : "Saving…") : zh ? "保存" : "Save"}
-            </button>
-          </div>
-        </form>
-      )}
-    </div>
-  );
-}
-
-function ReachCell({ zh, reach, machine, now }: { zh: boolean; reach: Reach; machine: Machine; now: number }) {
-  const looked = machine.inspected_at
-    ? zh
-      ? `检查于 ${seenTime(machine.inspected_at, now)}`
-      : `checked ${seenTime(machine.inspected_at, now)}`
-    : "";
-  const title = [reach.reason, reach.state === "fail" ? machine.message : "", looked]
-    .filter(Boolean)
-    .join(zh ? "；" : "; ");
-  const pill = { ok: "status-online", fail: "status-failed", checking: "status-pending", unknown: "" }[reach.state];
-  return (
-    <span className="join-reach-cell" title={title}>
-      {pill ? (
-        <span className={`status ${pill}`}>
-          <i />
-          {reachLabel(reach.state, zh)}
-        </span>
-      ) : (
-        <span className="muted">{reachLabel(reach.state, zh)}</span>
-      )}
-      {reach.state !== "ok" && (
-        <small className={reach.state === "fail" ? "join-missing join-reach-reason" : "muted join-reach-reason"}>
-          {reach.reason}
-        </small>
-      )}
-      {reach.state === "ok" && looked && <small className="muted join-reach-reason">{looked}</small>}
-    </span>
-  );
+function emptyMachinesHint(
+  source: MachineSource,
+  scanPhase: string | undefined,
+  scanID: string | undefined,
+  zh: boolean,
+) {
+  if (source === "manual") {
+    return zh
+      ? "没有手动添加的机器。点击右上角“添加普通电脑/GPU”打开 SSH 入网表单。"
+      : "No manually added machines. Use Add computer/GPU to open the SSH form.";
+  }
+  if (scanPhase === "Running") {
+    return zh ? "正在等待 Hub 返回发现结果…" : "Waiting for Hub scan results…";
+  }
+  if (!scanID) {
+    return zh
+      ? "点击右上角「开始扫描」查找此站点的未入网机器。"
+      : "Select Start scan above to find unjoined machines at this site.";
+  }
+  return zh
+    ? "没有符合筛选条件的近期结果。可重新扫描、调整筛选或使用 SSH 入网。"
+    : "No recent scan results match. Scan again, adjust filters, or join over SSH.";
 }
 
 export function UnjoinedMachines({
@@ -214,7 +83,6 @@ export function UnjoinedMachines({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMachines, setDialogMachines] = useState<Machine[]>([]);
   const [dialogFromBatch, setDialogFromBatch] = useState(false);
-  const [accessOpen, setAccessOpen] = useState<boolean>();
   const [now, setNow] = useState(Date.now);
   const { error, setError } = useAction();
   const listRequest = useRef(0);
@@ -246,7 +114,12 @@ export function UnjoinedMachines({
   const progress = machineJoinProgress(list?.items ?? [], clusterID, now, zh);
   const joining = progress.running > 0;
   const joinRunning = joins.some((join) => join.status?.phase === "Running");
-  useAutoRefresh(load, joining || joinRunning ? 3000 : 10000, [joining, joinRunning, site, clusterID]);
+  useAutoRefresh(load, joining || joinRunning ? 3000 : 10000, [
+    joining,
+    joinRunning,
+    site,
+    clusterID,
+  ]);
 
   const scanned = scanJoinMachines(list?.items ?? [], clusterID, now, scanID);
   const lang = zh ? "zh" : "en";
@@ -264,7 +137,9 @@ export function UnjoinedMachines({
 
   const selectable = (machine: Machine) =>
     machine.admissible && !(machine.joining && machine.admit_cluster_id === clusterID);
-  const chosen = scanned.filter((machine) => selectable(machine) && ticked.includes(machine.name));
+  const chosen = scanned.filter(
+    (machine) => selectable(machine) && ticked.includes(machine.name),
+  );
   const canSubmitMachines = () => {
     const submittedAt = Date.now();
     return dialogMachines.every((selected) => {
@@ -307,18 +182,22 @@ export function UnjoinedMachines({
     source === "scanned"
       ? []
       : manual.filter((item) => matches([item.name, item.address, item.user, item.stage]));
-  const visibleAdmissible = visibleScanned.filter(selectable).map((machine) => machine.name);
+  const visibleAdmissible = visibleScanned
+    .filter(selectable)
+    .map((machine) => machine.name);
   const visibleCount = visibleScanned.length + visibleManual.length;
   const scanClasses = machineClassAccess(list?.classes ?? {});
-  const allClassesConfigured =
-    scanClasses.length > 0 && scanClasses.every(({ access }) => access.node.configured);
   const labelOverrides = Object.fromEntries(
     Object.entries(labels)
-      .filter(([key, value]) => key in choices && value.trim() && value.trim() !== choices[key])
+      .filter(
+        ([key, value]) => key in choices && value.trim() && value.trim() !== choices[key],
+      )
       .map(([key, value]) => [key, value.trim()]),
   );
   const toggle = (name: string) =>
-    setTicked((cur) => (cur.includes(name) ? cur.filter((item) => item !== name) : [...cur, name]));
+    setTicked((cur) =>
+      cur.includes(name) ? cur.filter((item) => item !== name) : [...cur, name],
+    );
   const openJoinDialog = (targets: Machine[], fromBatch: boolean) => {
     setDialogMachines(targets);
     setDialogFromBatch(fromBatch);
@@ -332,13 +211,22 @@ export function UnjoinedMachines({
           <div className="join-panel-title">
             <h3>
               {zh ? "未加入的机器" : "Machines that have not joined"}{" "}
-              <span className="count-pill">{visibleCount}{zh ? " 台" : ""}</span>
+              <span className="count-pill">
+                {visibleCount}
+                {zh ? " 台" : ""}
+              </span>
             </h3>
             <p>
               {zh ? (
-                <>扫描发现 <strong>{scanned.length}</strong> 台 · 手动入网 <strong>{manual.length}</strong> 台</>
+                <>
+                  扫描发现 <strong>{scanned.length}</strong> 台 · 手动入网{" "}
+                  <strong>{manual.length}</strong> 台
+                </>
               ) : (
-                <>Scanned: <strong>{scanned.length}</strong> · Manual joins: <strong>{manual.length}</strong></>
+                <>
+                  Scanned: <strong>{scanned.length}</strong> · Manual joins:{" "}
+                  <strong>{manual.length}</strong>
+                </>
               )}
             </p>
           </div>
@@ -346,7 +234,13 @@ export function UnjoinedMachines({
             <DiscoveryScanControl
               {...discovery}
               zh={zh}
-              disabledReason={!scanEnabled ? (zh ? "请先配置站点扫描" : "Configure site discovery first") : undefined}
+              disabledReason={
+                !scanEnabled
+                  ? zh
+                    ? "请先配置站点扫描"
+                    : "Configure site discovery first"
+                  : undefined
+              }
             />
             <button
               type="button"
@@ -360,75 +254,43 @@ export function UnjoinedMachines({
           </div>
         </header>
 
-        <details
-          className={`join-class-access-panel astribot-disclosure${allClassesConfigured ? " is-ready" : scanClasses.length ? " is-warn" : ""}`}
-          open={accessOpen ?? (scanClasses.length > 0 && !allClassesConfigured)}
-          onToggle={(event) => setAccessOpen(event.currentTarget.open)}
-        >
-          <summary>
-            <span className="join-class-access-title">
-              <KeyRound size={14} />
-              {zh ? "机型登录凭据" : "Scanned-machine credentials"}
-            </span>
-            <span className="join-class-access-summary">
-              {scanClasses.length
-                ? scanClasses
-                    .map(
-                      ({ name, access }) =>
-                        `${name === "s1u" ? "S1U" : name} ${access.node.configured ? (zh ? "已配置" : "configured") : zh ? "未配置" : "missing"}`,
-                    )
-                    .join(" · ")
-                : zh
-                  ? "没有声明登录方式的机型"
-                  : "No NodeClass declares access"}
-            </span>
-            <span className="join-class-access-state">
-              <span className={`status ${allClassesConfigured ? "status-online" : "status-pending"}`}>
-                <i />
-                {allClassesConfigured
-                  ? zh ? "凭据已配置" : "Credentials configured"
-                  : scanClasses.length
-                    ? zh ? "有未配置" : "Needs setup"
-                    : zh ? "无凭据" : "No credentials"}
-              </span>
-              <ChevronDown className="astribot-disclosure-chevron" size={14} aria-hidden="true" />
-            </span>
-          </summary>
-          <div className="join-class-access-body">
-            {scanClasses.length ? (
-              scanClasses.map(({ name, access }) => (
-                <ClassPasswords key={name} zh={zh} name={name} access={access} onSaved={() => load()} />
-              ))
-            ) : (
-              <p className="muted">
-                {zh
-                  ? "没有声明登录方式的机型；扫描到的机器无法自动登录。"
-                  : "No NodeClass declares how to log in; scanned machines cannot be joined automatically."}
-              </p>
-            )}
-            <p className="join-class-access-note">
-              {zh
-                ? "手动添加的普通电脑/GPU 不使用机型凭据；它们用 SSH 表单里的账号和口令。"
-                : "Manually added computers/GPUs do not use class credentials; their SSH account and password are in the SSH form."}
-            </p>
-          </div>
-        </details>
+        <ClassCredentialsPanel zh={zh} scanClasses={scanClasses} onSaved={() => load()} />
 
         <div className="join-machine-filters">
           <div className="join-filter-groups">
-            <div className="join-machine-filter" role="group" aria-label={zh ? "机器来源" : "Machine source"}>
-              <button type="button" className={source === "all" ? "is-active" : ""} onClick={() => setSource("all")}>
+            <div
+              className="join-machine-filter"
+              role="group"
+              aria-label={zh ? "机器来源" : "Machine source"}
+            >
+              <button
+                type="button"
+                className={source === "all" ? "is-active" : ""}
+                onClick={() => setSource("all")}
+              >
                 {zh ? "全部" : "All"} <span>{scanned.length + manual.length}</span>
               </button>
-              <button type="button" className={source === "scanned" ? "is-active" : ""} onClick={() => setSource("scanned")}>
+              <button
+                type="button"
+                className={source === "scanned" ? "is-active" : ""}
+                onClick={() => setSource("scanned")}
+              >
                 {zh ? "扫描发现" : "Scanned"} <span>{scanned.length}</span>
               </button>
-              <button type="button" className={source === "manual" ? "is-active" : ""} onClick={() => setSource("manual")}>
+              <button
+                type="button"
+                className={source === "manual" ? "is-active" : ""}
+                onClick={() => setSource("manual")}
+              >
                 {zh ? "手动添加" : "Manual"} <span>{manual.length}</span>
               </button>
             </div>
             {source !== "manual" && (
-              <div className="join-machine-filter" role="group" aria-label={zh ? "机器类型" : "Machine type"}>
+              <div
+                className="join-machine-filter"
+                role="group"
+                aria-label={zh ? "机器类型" : "Machine type"}
+              >
                 {(["all", "Robot", "Server", "Unknown"] as const).map((kind) => (
                   <button
                     key={kind}
@@ -476,7 +338,10 @@ export function UnjoinedMachines({
             <input
               type="checkbox"
               aria-label={zh ? "全选可加入的扫描机器" : "Select all joinable scanned machines"}
-              checked={visibleAdmissible.length > 0 && visibleAdmissible.every((name) => ticked.includes(name))}
+              checked={
+                visibleAdmissible.length > 0 &&
+                visibleAdmissible.every((name) => ticked.includes(name))
+              }
               disabled={visibleAdmissible.length === 0}
               onChange={(event) =>
                 setTicked((cur) =>
@@ -497,187 +362,45 @@ export function UnjoinedMachines({
         {!list ? (
           <div className="join-machines-empty muted" role="status">
             {error
-              ? zh ? "机器列表读取失败…" : "Could not load machines…"
-              : zh ? "正在读取机器…" : "Loading machines…"}
+              ? zh
+                ? "机器列表读取失败…"
+                : "Could not load machines…"
+              : zh
+                ? "正在读取机器…"
+                : "Loading machines…"}
           </div>
         ) : visibleCount === 0 ? (
           <div className="join-machines-empty muted">
-            {source === "manual"
-              ? zh
-                ? "没有手动添加的机器。点击右上角“添加普通电脑/GPU”打开 SSH 入网表单。"
-                : "No manually added machines. Use Add computer/GPU to open the SSH form."
-              : discovery.scan?.phase === "Running"
-                ? zh ? "正在等待 Hub 返回发现结果…" : "Waiting for Hub scan results…"
-                : !scanID
-                  ? zh
-                    ? "点击右上角「开始扫描」查找此站点的未入网机器。"
-                    : "Select Start scan above to find unjoined machines at this site."
-                  : zh
-                    ? "没有符合筛选条件的近期结果。可重新扫描、调整筛选或使用 SSH 入网。"
-                    : "No recent scan results match. Scan again, adjust filters, or join over SSH."}
+            {emptyMachinesHint(source, scanPhase, scanID, zh)}
           </div>
         ) : (
           <div className="join-machine-grid">
             {visibleScanned.map((machine) => {
-              const hasClassMatch = hasRegisteredRobotClass(machine, list?.classes ?? {});
-              const reach = hasClassMatch ? machineReach(machine, zh) : undefined;
-              const why =
-                machine.admissible && machine.problem
-                  ? machineStateLabel(machine, zh)
-                  : hasClassMatch
-                    ? machineNotTickable(machine, zh)
-                    : "";
-              const inProgress = machine.joining && machine.admit_cluster_id === clusterID;
-              const checked = selectable(machine) && ticked.includes(machine.name);
+              const canSelect = selectable(machine);
               return (
-                <article
-                  className={`join-machine-card${machine.admissible ? "" : " is-disabled"}${inProgress ? " is-joining" : ""}${checked ? " is-selected" : ""}`}
+                <ScannedMachineCard
                   key={machine.name}
-                >
-                  <label className="join-machine-check">
-                    <input
-                      type="checkbox"
-                      aria-label={machine.serial || machine.name}
-                      title={why || undefined}
-                      checked={checked}
-                      disabled={!selectable(machine)}
-                      onChange={() => toggle(machine.name)}
-                    />
-                  </label>
-                  <div className="join-machine-identity">
-                    <strong title={machine.serial || machine.name}>
-                      {machine.body_serial || machine.serial || machine.name}
-                    </strong>
-                    <small>
-                      {machine.node_class || (zh ? "无 NodeClass" : "No NodeClass")} ·{" "}
-                      <span className="mono" title={machine.host_key}>
-                        {machine.mac || machine.host_key || "—"}
-                      </span>
-                      <span className="join-source-tag">{zh ? "扫描" : "scanned"}</span>
-                    </small>
-                    <span
-                      className={`join-machine-kind is-${machine.machine_type.toLowerCase()}`}
-                      title={
-                        machine.identity_reason ||
-                        (machine.machine_type === "Unknown"
-                          ? zh
-                            ? "只发现 SSH 入口，入网时确认设备类型。"
-                            : "Only SSH was discovered. Confirm the device type when joining."
-                          : undefined)
-                      }
-                    >
-                      {machineKindLabel(machine.machine_type, zh)}
-                      {machine.machine_model ? ` · ${machine.machine_model}` : ""}
-                      {machine.identity_verified === "False"
-                        ? zh ? " · 身份不匹配" : " · identity mismatch"
-                        : ""}
-                    </span>
-                  </div>
-                  <div className="join-machine-location">
-                    <strong>{machine.site || "—"}</strong>
-                    <small className="mono">{machine.address || "—"}</small>
-                    <small>
-                      {zh ? "最近发现" : "Seen"} {seenTime(machine.last_seen, now)}
-                      {machineUnseen(machine, now) && (
-                        <span className="join-missing"> · {unseenFor(machine.last_seen, now, zh)}</span>
-                      )}
-                    </small>
-                  </div>
-                  <div className="join-machine-reach">
-                    {reach ? (
-                      <>
-                        <div className="join-reach-pair">
-                          <div>
-                            <small>Orin {zh ? "上联" : "entry"}</small>
-                            <ReachCell zh={zh} reach={reach.orin} machine={machine} now={now} />
-                          </div>
-                          <div>
-                            <small>x86 {zh ? "计算机" : "computer"}</small>
-                            <ReachCell zh={zh} reach={reach.x86} machine={machine} now={now} />
-                          </div>
-                        </div>
-                        {!inProgress && machine.phase === "Admitted" && (
-                          <small className="join-reach-reason">
-                            {zh ? "入网停住了，点击加入可重新发起入网" : "Its join stopped: click Join to retry"}
-                          </small>
-                        )}
-                      </>
-                    ) : machine.port ? (
-                      <small className="muted">SSH · {zh ? `端口 ${machine.port}` : `port ${machine.port}`}</small>
-                    ) : null}
-                  </div>
-                  <div className="join-machine-state">
-                    {inProgress ? (
-                      <span className="status status-pending"><i />{zh ? "已在入网中" : "Joining"}</span>
-                    ) : machine.admissible ? (
-                      <span className="status status-online"><i />{zh ? "可加入" : "Ready to join"}</span>
-                    ) : (
-                      <span className="status status-failed"><i />{zh ? "暂不可加入" : "Cannot join yet"}</span>
-                    )}
-                    {why && <small className="join-machine-blocker">{why}</small>}
-                    {machine.node_name && <small className="muted join-machine-node">{machine.node_name}</small>}
-                  </div>
-                  <div className="join-machine-action">
-                    {inProgress ? (
-                      <button type="button" className="table-action-button" onClick={onViewProgress}>
-                        {zh ? "查看进度" : "View progress"}
-                      </button>
-                    ) : machine.admissible ? (
-                      <button
-                        type="button"
-                        className="table-action-button is-primary"
-                        disabled={!clusterID}
-                        onClick={() => openJoinDialog([machine], false)}
-                      >
-                        {zh ? "加入" : "Join"}
-                      </button>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </div>
-                </article>
+                  zh={zh}
+                  machine={machine}
+                  classes={list?.classes ?? {}}
+                  clusterID={clusterID}
+                  now={now}
+                  selectable={canSelect}
+                  checked={canSelect && ticked.includes(machine.name)}
+                  onToggle={() => toggle(machine.name)}
+                  onJoin={() => openJoinDialog([machine], false)}
+                  onViewProgress={onViewProgress}
+                />
               );
             })}
             {visibleManual.map((item) => (
-              <article className="join-machine-card is-manual" key={item.record}>
-                <span className="join-machine-check join-machine-check-empty" aria-hidden="true">—</span>
-                <div className="join-machine-identity">
-                  <strong>{item.address}</strong>
-                  <small>
-                    {item.user}@{item.address}
-                    <span className="join-source-tag">{zh ? "手动" : "manual"}</span>
-                  </small>
-                </div>
-                <div className="join-machine-location">
-                  <strong>{site || "—"}</strong>
-                  <small>{zh ? "SSH 手动添加" : "Added over SSH"}</small>
-                </div>
-                <div className="join-machine-reach">
-                  <span className={`status ${item.phase === "Failed" ? "status-failed" : "status-pending"}`}>
-                    <i />
-                    {item.phase === "Failed" ? (zh ? "SSH 停住" : "SSH stopped") : zh ? "SSH 进行中" : "SSH joining"}
-                  </span>
-                  {item.stage && (
-                    <small className="join-reach-reason">
-                      {item.phase === "Failed"
-                        ? zh ? `停在 ${item.stage}` : `Stopped at ${item.stage}`
-                        : zh ? `当前 ${item.stage}` : `At ${item.stage}`}
-                    </small>
-                  )}
-                </div>
-                <div className="join-machine-state">
-                  <span className={`status ${item.phase === "Failed" ? "status-failed" : "status-pending"}`}>
-                    <i />
-                    {item.phase === "Failed" ? (zh ? "失败" : "Failed") : zh ? "进行中" : "Running"}
-                  </span>
-                  {item.name !== item.address && <small className="muted join-machine-node">{item.name}</small>}
-                </div>
-                <div className="join-machine-action">
-                  <button type="button" className="table-action-button" onClick={() => onOpenSSHJoin(item.record)}>
-                    {zh ? "打开 SSH 记录" : "Open SSH record"}
-                  </button>
-                </div>
-              </article>
+              <ManualSSHRow
+                key={item.record}
+                zh={zh}
+                item={item}
+                site={site}
+                onOpen={() => onOpenSSHJoin(item.record)}
+              />
             ))}
           </div>
         )}
@@ -693,11 +416,19 @@ export function UnjoinedMachines({
               </small>
             </div>
             <div className="join-no-selectable-actions">
-              <button type="button" className="secondary-button" onClick={() => onUseMethod("ssh")}>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => onUseMethod("ssh")}
+              >
                 <Terminal size={14} />
                 {zh ? "改用 SSH 入网" : "Use SSH join"}
               </button>
-              <button type="button" className="secondary-button" onClick={() => onUseMethod("code")}>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => onUseMethod("code")}
+              >
                 <KeyRound size={14} />
                 {zh ? "生成入网码" : "Use a join code"}
               </button>
@@ -710,11 +441,19 @@ export function UnjoinedMachines({
             <div>
               <strong>
                 {chosen.length > 0
-                  ? zh ? `已选 ${chosen.length} 台` : `${chosen.length} selected`
-                  : zh ? "勾选多台可批量加入，或直接点击行尾「加入」" : "Tick machines for batch join, or click Join on a row"}
+                  ? zh
+                    ? `已选 ${chosen.length} 台`
+                    : `${chosen.length} selected`
+                  : zh
+                    ? "勾选多台可批量加入，或直接点击行尾「加入」"
+                    : "Tick machines for batch join, or click Join on a row"}
               </strong>
               {chosen.length > 0 && (
-                <button type="button" className="table-action-button" onClick={() => setTicked([])}>
+                <button
+                  type="button"
+                  className="table-action-button"
+                  onClick={() => setTicked([])}
+                >
                   {zh ? "清空" : "Clear"}
                 </button>
               )}
@@ -726,8 +465,12 @@ export function UnjoinedMachines({
               disabled={chosen.length === 0 || !clusterID}
             >
               {chosen.length > 0
-                ? zh ? `加入所选机器（${chosen.length}）` : `Join selected (${chosen.length})`
-                : zh ? "加入所选机器" : "Join selected machines"}
+                ? zh
+                  ? `加入所选机器（${chosen.length}）`
+                  : `Join selected (${chosen.length})`
+                : zh
+                  ? "加入所选机器"
+                  : "Join selected machines"}
             </button>
           </footer>
         )}
@@ -735,7 +478,9 @@ export function UnjoinedMachines({
 
       {Object.keys(choices).length > 0 && (
         <details className="join-node-advanced astribot-disclosure">
-          <summary>{zh ? "这几台和机型预设不一样的地方" : "Where these machines differ from their class"}</summary>
+          <summary>
+            {zh ? "这几台和机型预设不一样的地方" : "Where these machines differ from their class"}
+          </summary>
           <div className="form-grid astribot-input-group">
             {Object.entries(choices).map(([key, value]) => (
               <label key={key}>
@@ -751,7 +496,11 @@ export function UnjoinedMachines({
           </div>
         </details>
       )}
-      {error && <div className="cert-error" role="alert">{error}</div>}
+      {error && (
+        <div className="cert-error" role="alert">
+          {error}
+        </div>
+      )}
       {dialogOpen && dialogMachines.length > 0 && (
         <JoinMachinesDialog
           zh={zh}

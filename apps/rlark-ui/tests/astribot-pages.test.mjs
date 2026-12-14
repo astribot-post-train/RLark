@@ -27,6 +27,17 @@ for (const name of officialTests) {
   let source = await readFile(new URL(`${name}.test.mjs`, import.meta.url), "utf8");
   for (const [official, own] of Object.entries(ours)) {
     if (name === "refresh-feedback" && official === "pages/Storage.tsx") continue;
+    if (name === "form-modal-dismiss" && official === "pages/ClusterManagement.tsx") {
+      source = source.replaceAll(official, "astribot/pages/ClusterActionConfirmDialog.tsx");
+      continue;
+    }
+    if (name === "refresh-feedback" && official === "pages/ClusterManagement.tsx") {
+      source = source.replace(
+        'readSource("pages/ClusterManagement.tsx")',
+        'Promise.all([readSource("astribot/pages/ClusterManagement.tsx"), readSource("astribot/pages/ClusterTable.tsx")]).then((parts) => parts.join("\\n"))',
+      );
+      continue;
+    }
     source = source.replaceAll(official, own);
   }
   const copy = new URL(`${name}.mjs`, copies);

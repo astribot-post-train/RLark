@@ -17,10 +17,13 @@ import {
   stationPhase,
   stationPhaseLabel,
   stationStatusClass,
+  stationUptime,
 } from "../lib/stationDisplay";
 import {
   isRobotNode,
   robotPowerActionBlocked,
+  robotPowerActions,
+  robotPowerShortLabel,
   robotPowerState,
   type RobotPowerAction,
 } from "../lib/robotPower";
@@ -35,24 +38,6 @@ export function fleetAlertLabel(meta: StationFleetMeta, zh: boolean) {
   const language = zh ? 0 : 1;
   const detail = meta.alertDetail[language];
   return meta.alertReason[language] + (detail && `${zh ? "：" : ": "}${detail}`);
-}
-
-const powerActionLabels: [RobotPowerAction, string, string][] = [
-  ["power_on", "上电", "Power on"],
-  ["power_off", "下电", "Power off"],
-  ["driver_on", "启驱动", "Start driver"],
-  ["driver_off", "关驱动", "Stop driver"],
-];
-
-function uptime(boot: string | undefined, now: number) {
-  const started = Date.parse(boot ?? "");
-  if (!Number.isFinite(started)) return "—";
-  const minutes = Math.max(0, Math.floor((now - started) / 60000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24
-    ? `${hours}h ${minutes % 60}m`
-    : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 export function StationsTableView({
@@ -186,14 +171,6 @@ export function StationsTableView({
               const power = robotPowerState(item.labels);
               const powerTone =
                 meta.powerBucket === "running" ? "ready" : meta.powerBucket;
-              const powerText = {
-                ready: zh ? "驱动就绪" : "Driver ready",
-                powered: zh ? "已上电" : "Powered",
-                off: zh ? "未上电" : "Off",
-                estop: zh ? "急停" : "E-stop",
-                fault: zh ? "硬件报错" : "Hardware fault",
-                unknown: zh ? "未知" : "Unknown",
-              };
               const lastSeen = meta.heartbeatMs
                 ? new Date(meta.heartbeatMs)
                 : undefined;
@@ -259,7 +236,7 @@ export function StationsTableView({
                       <span
                         className={`station-tile-pill is-actual is-${powerTone}`}
                       >
-                        {power ? powerText[power] : zh ? "未上报" : "No report"}
+                        {robotPowerShortLabel(power, zh) || (zh ? "未上报" : "No report")}
                       </span>
                     ) : (
                       "—"
@@ -292,7 +269,7 @@ export function StationsTableView({
                   </span>
                   <span role="cell" className="stations-table-times">
                     <strong>
-                      {uptime(item.status?.node?.bootTime, now)} ·{" "}
+                      {stationUptime(item.status?.node?.bootTime, now, zh)} ·{" "}
                       {meta.restarts} {zh ? "次" : "reboots"}
                     </strong>
                     <small title={lastSeen?.toLocaleString()}>
@@ -303,20 +280,20 @@ export function StationsTableView({
                   <span role="cell" className="stations-table-actions">
                     {robot &&
                       phase === "Bound" &&
-                      powerActionLabels.map(([action, chinese, english]) => {
+                      robotPowerActions.map((itemAction) => {
                         const blocked = robotPowerActionBlocked(
-                          action,
+                          itemAction.action,
                           power,
                           zh,
                         );
-                        const label = zh ? chinese : english;
+                        const label = zh ? itemAction.zh : itemAction.en;
                         return (
                           <button
-                            key={action}
+                            key={itemAction.action}
                             type="button"
                             disabled={restartBusy(item) || Boolean(blocked)}
                             title={blocked || label}
-                            onClick={() => onPower(item, action, label)}
+                            onClick={() => onPower(item, itemAction.action, label)}
                           >
                             {label}
                           </button>

@@ -85,7 +85,7 @@ test("the card's Rejoin submits a joined robot and never navigates; the manual e
   assert.match(api, /\/api\/v1\/station\/machines\/\$\{encodeURIComponent\(name\)\}\/rejoin/);
   assert.match(card, /onClick=\{rejoin\.press\}/);
   assert.match(card, /onClick=\{rejoin\.manual\}/);
-  assert.match(card, /\(rejoin\.notice \|\| rejoin\.task\?\.alert\) && <button[\s\S]*?station-tile-rejoin-manual/);
+  assert.match(card, /\(rejoin\.notice \|\| rejoin\.task\?\.alert\) && \(?\s*<button[\s\S]*?station-tile-rejoin-manual/);
   assert.match(card, /disabled=\{recheck\.pending \|\| rejoin\.pending\}/);
   assert.match(card, /station-tile-rejoin-status/);
   assert.match(rejoinHook, /machinesApi\.rejoin/);
