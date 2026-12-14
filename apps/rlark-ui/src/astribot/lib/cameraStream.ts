@@ -37,11 +37,20 @@ export async function* cameraFrames(
     end();
   };
   signal.addEventListener("abort", end);
+  let lastFrame: Uint8Array | undefined;
+  let watchdog = setTimeout(end, 8000);
   try {
     while (!ended) {
       const message = messages.shift();
       if (message) {
-        yield parseCameraFrame(message);
+        // Repeated pictures still prove the connection is alive and require an ACK.
+        clearTimeout(watchdog);
+        watchdog = setTimeout(end, 8000);
+        const frame = parseCameraFrame(message);
+        if (!sameCameraFrame(lastFrame, frame.jpeg)) {
+          lastFrame = frame.jpeg;
+          yield frame;
+        }
         socket.send("");
       } else {
         await new Promise<void>((resolve) => {
@@ -51,6 +60,8 @@ export async function* cameraFrames(
     }
     if (refusal) throw new Error(refusal);
   } finally {
+    clearTimeout(watchdog);
+    signal.removeEventListener("abort", end);
     socket.close();
   }
 }

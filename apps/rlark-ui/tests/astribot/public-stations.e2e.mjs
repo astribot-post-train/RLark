@@ -204,7 +204,7 @@ for (const role of Object.keys(roles)) {
         ![sessionPath, stationPath].some(
           (path) => url.pathname === "/rlark" + path,
         ) &&
-        !/^\/rlark\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/cameras\/(head|torso|left-wrist|right-wrist)\.jpg$/.test(
+        !/^\/rlark\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/cameras\/(head|torso|wrist_left|wrist_right)\.jpg$/.test(
           url.pathname,
         )
       ) {
@@ -213,6 +213,10 @@ for (const role of Object.keys(roles)) {
     });
 
     const start = upstreamRequests.length;
+    const wrist = role === "guest" && page.waitForRequest(request =>
+      new URL(request.url()).pathname.endsWith("/cameras/wrist_left.jpg"),
+      { timeout: 5000 },
+    );
     const entry = await page.goto(origin + pagePath);
     assert.equal(entry.status(), 200);
     await page
@@ -224,6 +228,11 @@ for (const role of Object.keys(roles)) {
       .first()
       .waitFor();
 
+    if (wrist) {
+      const url = new URL((await wrist).url());
+      assert.equal(url.searchParams.get("namespace"), "fixture-nodes");
+      assert.equal(url.searchParams.get("node_uid"), url.pathname.split("/").at(-3));
+    }
     revisions[role] = "refresh";
     await page.getByRole("button", { name: /^(刷新|Refresh)$/ }).click();
     await page

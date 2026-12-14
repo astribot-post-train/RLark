@@ -264,7 +264,6 @@ test("the camera dialog streams at the page's rate and returns focus to its butt
   assert.match(dialog, /showModal\(\)/);
   assert.match(dialog, /addEventListener\("close"/);
   assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps, nodeUID\)/);
-  assert.match(dialog, /sameCameraFrame\(lastFrame, jpeg\)/);
   assert.match(dialog, /active\?\.abort\(\)/);
   assert.match(card, /setTimeout\(\(\) => void ask\(\), cameraMediaScheduler\.nextSnapshotDelayMs\(\)\)/);
   assert.match(card, /readCameraAge\(response\.headers\.get\("X-Age-Seconds"\)\)/);
@@ -327,7 +326,6 @@ test("one rate and one live-stream maximum are set on the page, not on a picture
 test("changing the rate restarts the card's single stream at the new fps", () => {
   // The main camera streams through the existing camera stream path, so the rate is a real request parameter.
   assert.match(card, /cameraStreamPath\(node, namespace, streamView, fps, nodeUID\)/);
-  assert.match(card, /sameCameraFrame\(lastFrame, jpeg\)/);
   assert.match(card, /URL\.createObjectURL\(new Blob\(\[jpeg\], \{ type: "image\/jpeg" \}\)\)/);
   // Fetch time is measured to the first complete JPEG.
   assert.match(card, /firstFrameFetch \?\?= receivedAt - started/);
@@ -350,7 +348,7 @@ test("high-frequency camera numbers never re-render React", () => {
 
 test("a card shows the rate the browser actually received, or that it is snapshots and why", () => {
   // Distinct frames are counted after the identical-frame check, in windows of about one second from the first frame.
-  assert.match(card, /sameCameraFrame\(lastFrame, jpeg\)\) continue;\s*lastFrame = jpeg;[\s\S]*?if \(measuredAt\) distinct\+\+;\s*else measuredAt = receivedAt;/);
+  assert.match(card, /if \(measuredAt\) distinct\+\+;\s*else measuredAt = receivedAt;/);
   assert.match(card, /showMeasuredFps\(distinct \* 1000 \/ \(now - measuredAt\)\)/);
   assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);

@@ -16,7 +16,7 @@ import {
   type CameraView,
 } from "../lib/cameras";
 import { cameraTransportPlan, stationWhepEnabled, whepRetryBlocked } from "../lib/cameraWhep";
-import { cameraFrames, sameCameraFrame } from "../lib/cameraStream";
+import { cameraFrames } from "../lib/cameraStream";
 
 // A robot's cameras as the tile's media surface: the main view streams at the page's preview rate, and the strip
 // of smaller views refreshes a still frame every five seconds. A frame click enlarges that camera and never
@@ -270,22 +270,12 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
       if (document.hidden || connection) return;
       const controller = new AbortController();
       connection = controller;
-      let watchdog = 0;
-      let lastFrame: Uint8Array | undefined;
       let firstFrameFetch: number | undefined;
       const started = performance.now();
       refusal = "";
-      const resetWatchdog = () => {
-        window.clearTimeout(watchdog);
-        watchdog = window.setTimeout(() => controller.abort(), 8000);
-      };
-      resetWatchdog();
       try {
         for await (const { jpeg, capturedAtMs, ageSeconds } of cameraFrames(cameraStreamPath(node, namespace, streamView, fps, nodeUID), controller.signal)) {
           if (connection !== controller || controller.signal.aborted) break;
-          resetWatchdog();
-          if (sameCameraFrame(lastFrame, jpeg)) continue;
-          lastFrame = jpeg;
           const receivedAt = performance.now();
           // The measuring window opens at the first frame, so connecting does not read as a low rate.
           if (measuredAt) distinct++;
@@ -301,7 +291,6 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
         // A disconnected stream is retried below while the card is on screen.
         refusal = (error as Error).message;
       } finally {
-        window.clearTimeout(watchdog);
         controller.abort();
         if (connection === controller) {
           connection = undefined;

@@ -87,3 +87,25 @@ test("latency maps browser paint to the sampled camera clock and rejects unusabl
   assert.equal(cameraDisplayLatency(99995, 31000, clock), undefined);
   assert.equal(cameraClockSample(100, 500, { received_ms: 100010, sent_ms: 100020 }), undefined);
 });
+
+test("duplicate frames are acknowledged and extend the watchdog without inflating visible FPS", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const frames = cameraFrames("/stream", new AbortController().signal);
+  const first = frames.next();
+  const socket = FakeSocket.opened.at(-1);
+  const send = (body) => socket.onmessage({ data: message(Buffer.from(body)) });
+  send("one");
+  await first;
+  const next = frames.next();
+  t.mock.timers.tick(6000);
+  send("one");
+  await Promise.resolve();
+  assert.equal(socket.sent, 2);
+  t.mock.timers.tick(4000);
+  send("two");
+  assert.equal(Buffer.from((await next).value.jpeg).toString(), "two");
+  const waiting = frames.next();
+  t.mock.timers.tick(8000);
+  assert.equal((await waiting).done, true);
+  assert.equal(socket.closed, true);
+});

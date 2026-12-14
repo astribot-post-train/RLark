@@ -4,7 +4,7 @@ import { request } from "../../api";
 import {
   cameraFramePath, camerasPath, cameraStreamPath, type CameraCell, type CameraFps, type CameraMediaClient, type CameraView,
 } from "../lib/cameras";
-import { cameraFrames, sameCameraFrame } from "../lib/cameraStream";
+import { cameraFrames } from "../lib/cameraStream";
 import { cameraDisplayLatency } from "../lib/cameraLatency";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import {
@@ -145,16 +145,9 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
       if (document.hidden || connection) return;
       const controller = new AbortController();
       connection = controller;
-      let watchdog = 0;
-      let lastFrame: Uint8Array | undefined;
       let distinct = 0;
       let measuredAt = 0;
       let reason = "";
-      const resetWatchdog = () => {
-        window.clearTimeout(watchdog);
-        watchdog = window.setTimeout(() => controller.abort(), 8000);
-      };
-      resetWatchdog();
       try {
         sample = window.setInterval(() => {
           if (!measuredAt) return;
@@ -166,10 +159,7 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
         }, 1000);
         for await (const { jpeg, capturedAtMs } of cameraFrames(cameraStreamPath(node, namespace, view, fps, nodeUID), controller.signal)) {
           if (connection !== controller || controller.signal.aborted) break;
-          resetWatchdog();
           setReconnecting(false);
-          if (sameCameraFrame(lastFrame, jpeg)) continue;
-          lastFrame = jpeg;
           if (measuredAt) distinct++;
           else measuredAt = performance.now();
           if (previousUrl) URL.revokeObjectURL(previousUrl);
@@ -180,7 +170,6 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
       } catch (error) {
         reason = (error as Error).message;
       } finally {
-        window.clearTimeout(watchdog);
         controller.abort();
         if (connection === controller) {
           window.clearInterval(sample);
