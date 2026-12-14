@@ -174,14 +174,18 @@
   min-width: 0;
 }
 
-.site-network-group-title {
+.site-network-group-title,
+.site-network-card-head h3 {
   display: flex;
   align-items: center;
-  gap: 8px;
   margin: 0;
   color: var(--ink);
   font-size: 14px;
   font-weight: 700;
+}
+
+.site-network-group-title {
+  gap: 8px;
 }
 
 .site-network-group-title svg {
@@ -723,13 +727,7 @@
 }
 
 .site-network-card-head h3 {
-  display: flex;
-  align-items: center;
   gap: 7px;
-  margin: 0;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 700;
 }
 
 .site-network-card-head h3 svg {

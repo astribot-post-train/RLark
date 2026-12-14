@@ -6,12 +6,19 @@
 }
 
 /* ---------- cluster context bar ---------- */
-.join-toolbar {
+.join-toolbar,
+.join-panel-head,
+.join-machine-filters,
+.join-no-selectable,
+.join-node-page .join-selection-bar,
+.join-node-result-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 20px;
   flex-wrap: wrap;
+}
+.join-toolbar {
+  gap: 12px 20px;
   padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -135,11 +142,7 @@
 
 /* ---------- scan discovery workspace ---------- */
 .join-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 12px 18px;
-  flex-wrap: wrap;
   padding: 16px 18px;
   border-bottom: 1px solid var(--line);
 }
@@ -148,7 +151,8 @@
   min-width: 0;
 }
 
-.join-panel-head h3 {
+.join-panel-head h3,
+.join-method-head h3 {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -170,17 +174,22 @@
   color: var(--ink-2);
 }
 
-.count-pill {
+.count-pill,
+.join-source-tag,
+.join-machine-kind {
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: 999px;
   background: var(--panel-2);
   color: var(--muted);
-  font-size: 11px;
   font-weight: 600;
+}
+
+.count-pill {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -299,10 +308,6 @@
 
 /* ---------- filter + search bar ---------- */
 .join-machine-filters {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 10px 16px;
   padding: 11px 18px;
   border-bottom: 1px solid var(--line);
@@ -514,31 +519,19 @@
 }
 
 .join-source-tag {
-  display: inline-flex;
-  align-items: center;
   height: 18px;
   margin-left: 6px;
   padding: 0 6px;
-  border: 1px solid var(--line);
   border-radius: 5px;
-  background: var(--panel-2);
-  color: var(--muted);
   font-size: 10.5px;
-  font-weight: 600;
   vertical-align: 1px;
 }
 
 .join-machine-kind {
   justify-self: start;
-  display: inline-flex;
-  align-items: center;
   padding: 2px 8px;
-  border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--muted);
   font-size: 11px;
-  font-weight: 600;
 }
 
 .join-machine-kind.is-robot {
@@ -657,14 +650,14 @@
   background: color-mix(in srgb, var(--blue) 14%, var(--panel));
 }
 
-.join-no-selectable {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.join-no-selectable,
+.join-node-page .join-selection-bar {
   gap: 12px;
-  flex-wrap: wrap;
-  padding: 13px 18px;
   border-top: 1px solid var(--line);
+}
+
+.join-no-selectable {
+  padding: 13px 18px;
   background: color-mix(in srgb, var(--amber-bg) 42%, var(--panel));
 }
 
@@ -692,13 +685,7 @@
 }
 
 .join-node-page .join-selection-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
   padding: 12px 18px;
-  border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--panel-2) 38%, var(--panel));
 }
 
@@ -979,17 +966,6 @@
   gap: 12px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--line);
-}
-
-.join-method-head h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
 .join-method-head p {
@@ -1273,10 +1249,6 @@
 }
 
 .join-node-result-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);

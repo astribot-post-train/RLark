@@ -1035,10 +1035,13 @@
   padding: 0 2px;
 }
 
-.stations-page .station-tile-facts div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.stations-page .station-tile-facts dt { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.stations-page .station-tile-facts div,
+.stations-page .station-inv-facts div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.stations-page .station-tile-facts dt,
+.stations-page .station-inv-facts dt { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
 
-.stations-page .station-tile-facts dd {
+.stations-page .station-tile-facts dd,
+.stations-page .station-inv-facts dd {
   min-width: 0;
   margin: 0;
   overflow: hidden;
@@ -1126,7 +1129,8 @@
 
 .stations-page .station-inv.is-retired { opacity: .62; }
 
-.stations-page .station-inv-icon {
+.stations-page .station-inv-icon,
+.stations-page .station-inv-expand {
   display: grid;
   flex: none;
   place-items: center;
@@ -1134,8 +1138,11 @@
   height: 30px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--canvas) 70%, var(--panel));
   color: var(--muted);
+}
+
+.stations-page .station-inv-icon {
+  background: color-mix(in srgb, var(--canvas) 70%, var(--panel));
 }
 
 .stations-page .station-inv-name { display: grid; flex: 1; gap: 2px; min-width: 0; }
@@ -1148,33 +1155,15 @@
 
 /* Fixed-width fact columns so 运行时间 / 重启次数 / 最近上报 line up across every row. */
 .stations-page .station-inv-facts { display: grid; flex: none; grid-template-columns: repeat(3, 158px); margin: 0; }
-.stations-page .station-inv-facts div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.stations-page .station-inv-facts dt { flex: none; width: 58px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.stations-page .station-inv-facts dt { width: 58px; }
 
 .stations-page .station-inv-facts dd {
   flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .stations-page .station-inv-expand {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 30px;
-  height: 30px;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
   background: transparent;
-  color: var(--muted);
   cursor: pointer;
 }
 
