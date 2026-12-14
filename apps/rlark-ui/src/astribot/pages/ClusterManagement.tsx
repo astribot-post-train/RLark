@@ -298,11 +298,7 @@ export function ClusterManagementPage({
   }>();
   const [actionPending, setActionPending] = useState(false);
   const [error, setError] = useState("");
-  // The rename dialog's draft; undefined while it is closed.
-  const [renameDraft, setRenameDraft] = useState<string>();
-  const [locationDraft, setLocationDraft] = useState("");
-  const [renameError, setRenameError] = useState("");
-  const [renamePending, setRenamePending] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const { openKey, anchorRect, openFor, close } = useColumnFilter();
   const robotPower = useRobotPower(zh, () => fetchClusters(false));
 
@@ -470,42 +466,6 @@ export function ClusterManagementPage({
 
   if (selectedClusterID && selectedCluster) {
     const visibleDetailNodes = detailNodes;
-    const saveClusterName = async (draft: string) => {
-      const invalid = displayNameError(
-        draft,
-        selectedCluster.id,
-        clusters.map((cluster) => ({
-          id: cluster.id,
-          name: cluster.id,
-          displayName: cluster.displayName,
-        })),
-      );
-      if (invalid) {
-        setRenameError(displayNameMessage(invalid, "cluster", zh));
-        return;
-      }
-      setRenamePending(true);
-      setRenameError("");
-      try {
-        if (draft.trim() !== (selectedCluster.displayName ?? ""))
-          await putClusterField(selectedCluster.id, "display-name", { displayName: draft.trim() });
-        if (locationDraft.trim() !== (selectedCluster.location ?? ""))
-          await putClusterField(selectedCluster.id, "location", { location: locationDraft.trim() });
-        await fetchClusters(false);
-        setRenameDraft(undefined);
-      } catch (e) {
-        const refusal = displayNameRefusal(e);
-        setRenameError(
-          refusal
-            ? displayNameMessage(refusal, "cluster", zh)
-            : e instanceof Error
-              ? e.message
-              : String(e),
-        );
-      } finally {
-        setRenamePending(false);
-      }
-    };
     const saveClusterType = async (clusterType: ClusterType) => {
       setTypePending(true);
       setError("");
@@ -599,11 +559,7 @@ export function ClusterManagementPage({
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => {
-                  setRenameDraft(selectedCluster.displayName ?? "");
-                  setLocationDraft(selectedCluster.location ?? "");
-                  setRenameError("");
-                }}
+                onClick={() => setRenameOpen(true)}
               >
                 <Pencil size={14} />
                 {zh ? "名称与位置" : "Name and place"}
@@ -617,126 +573,14 @@ export function ClusterManagementPage({
             {error}
           </div>
         )}
-        {renameDraft !== undefined && (
-          // A form: the backdrop does not dismiss it.
-          <div className="modal-backdrop cluster-rename-backdrop">
-            <div
-              className="modal"
-              style={{ maxWidth: 480 }}
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="cluster-rename-title"
-            >
-              <div className="modal-head">
-                <div>
-                  <span className="eyebrow">
-                    {zh
-                      ? "集群显示名与物理位置"
-                      : "Cluster display name and place"}
-                  </span>
-                  <h2 id="cluster-rename-title">
-                    {zh ? "名称与位置" : "Name and place"}
-                  </h2>
-                </div>
-                <button
-                  className="icon-button"
-                  disabled={renamePending}
-                  onClick={() => setRenameDraft(undefined)}
-                  aria-label={zh ? "关闭" : "Close"}
-                >
-                  ×
-                </button>
-              </div>
-              <div className="modal-body">
-                <div className="form-section">
-                  <div className="form-section-head">
-                    <small>
-                      {zh ? "集群 ID（不变）" : "Cluster ID (never changes)"}
-                    </small>
-                  </div>
-                  <code className="real-name">{selectedCluster.id}</code>
-                </div>
-                <div className="form-section">
-                  <div className="form-section-head">
-                    <small>{zh ? "显示名" : "Display name"}</small>
-                  </div>
-                  <input
-                    value={renameDraft}
-                    maxLength={64}
-                    autoFocus
-                    disabled={renamePending}
-                    placeholder={selectedCluster.id}
-                    onChange={(e) => setRenameDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void saveClusterName(renameDraft);
-                    }}
-                  />
-                  <small
-                    className="muted"
-                    style={{ display: "block", marginTop: 4 }}
-                  >
-                    {zh
-                      ? "留空则显示 ID。最多 64 个字符，支持中英文、数字以及-_."
-                      : "Leave empty to show the ID. At most 64 Chinese/English letters, digits, -, _ and ."}
-                  </small>
-                </div>
-                <div className="form-section">
-                  <div className="form-section-head">
-                    <small>{zh ? "物理位置" : "Location"}</small>
-                  </div>
-                  <input
-                    value={locationDraft}
-                    maxLength={64}
-                    disabled={renamePending}
-                    placeholder={zh ? "例如 东莞" : "e.g. Dongguan"}
-                    onChange={(e) => setLocationDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void saveClusterName(renameDraft);
-                    }}
-                  />
-                  <small
-                    className="muted"
-                    style={{ display: "block", marginTop: 4 }}
-                  >
-                    {zh
-                      ? "集群里的节点都显示这个位置，单个节点设置了自己的位置时以节点为准。"
-                      : "Every node of the cluster shows it, unless a node names its own."}
-                  </small>
-                </div>
-                {renameError && (
-                  <div
-                    className="cert-error"
-                    role="alert"
-                    style={{ marginBottom: 12 }}
-                  >
-                    {renameError}
-                  </div>
-                )}
-                <div className="step-actions">
-                  <button
-                    className="secondary-button"
-                    disabled={renamePending}
-                    onClick={() => setRenameDraft(undefined)}
-                  >
-                    {zh ? "取消" : "Cancel"}
-                  </button>
-                  <button
-                    className="primary-button"
-                    disabled={renamePending}
-                    onClick={() => void saveClusterName(renameDraft)}
-                  >
-                    {renamePending
-                      ? zh
-                        ? "保存中…"
-                        : "Saving…"
-                      : zh
-                        ? "保存"
-                        : "Save"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+        {renameOpen && (
+          <ClusterRenameDialog
+            cluster={selectedCluster}
+            clusters={clusters}
+            zh={zh}
+            onClose={() => setRenameOpen(false)}
+            onSaved={() => fetchClusters(false)}
+          />
         )}
 
         <section className="cluster-detail-metrics">
@@ -1044,6 +888,159 @@ export function ClusterManagementPage({
         onPageSizeChange={setPageSize}
         zh={zh}
       />
+    </div>
+  );
+}
+
+function ClusterRenameDialog({
+  cluster,
+  clusters,
+  zh,
+  onClose,
+  onSaved,
+}: {
+  cluster: ClusterSummary;
+  clusters: ClusterSummary[];
+  zh: boolean;
+  onClose: () => void;
+  onSaved: () => Promise<unknown>;
+}) {
+  const [displayName, setDisplayName] = useState(cluster.displayName ?? "");
+  const [location, setLocation] = useState(cluster.location ?? "");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  const save = async () => {
+    const invalid = displayNameError(
+      displayName,
+      cluster.id,
+      clusters.map((item) => ({
+        id: item.id,
+        name: item.id,
+        displayName: item.displayName,
+      })),
+    );
+    if (invalid) {
+      setError(displayNameMessage(invalid, "cluster", zh));
+      return;
+    }
+    setPending(true);
+    setError("");
+    try {
+      if (displayName.trim() !== (cluster.displayName ?? ""))
+        await putClusterField(cluster.id, "display-name", { displayName: displayName.trim() });
+      if (location.trim() !== (cluster.location ?? ""))
+        await putClusterField(cluster.id, "location", { location: location.trim() });
+      await onSaved();
+      onClose();
+    } catch (reason) {
+      const refusal = displayNameRefusal(reason);
+      setError(
+        refusal
+          ? displayNameMessage(refusal, "cluster", zh)
+          : reason instanceof Error
+            ? reason.message
+            : String(reason),
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop cluster-rename-backdrop">
+      <div
+        className="modal"
+        style={{ maxWidth: 480 }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cluster-rename-title"
+      >
+        <div className="modal-head">
+          <div>
+            <span className="eyebrow">
+              {zh ? "集群显示名与物理位置" : "Cluster display name and place"}
+            </span>
+            <h2 id="cluster-rename-title">{zh ? "名称与位置" : "Name and place"}</h2>
+          </div>
+          <button
+            className="icon-button"
+            disabled={pending}
+            onClick={onClose}
+            aria-label={zh ? "关闭" : "Close"}
+          >
+            ×
+          </button>
+        </div>
+        <div className="modal-body">
+          <div className="form-section">
+            <div className="form-section-head">
+              <small>{zh ? "集群 ID（不变）" : "Cluster ID (never changes)"}</small>
+            </div>
+            <code className="real-name">{cluster.id}</code>
+          </div>
+          <div className="form-section">
+            <div className="form-section-head">
+              <small>{zh ? "显示名" : "Display name"}</small>
+            </div>
+            <input
+              value={displayName}
+              maxLength={64}
+              autoFocus
+              disabled={pending}
+              placeholder={cluster.id}
+              onChange={(event) => setDisplayName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void save();
+              }}
+            />
+            <small className="muted" style={{ display: "block", marginTop: 4 }}>
+              {zh
+                ? "留空则显示 ID。最多 64 个字符，支持中英文、数字以及-_."
+                : "Leave empty to show the ID. At most 64 Chinese/English letters, digits, -, _ and ."}
+            </small>
+          </div>
+          <div className="form-section">
+            <div className="form-section-head">
+              <small>{zh ? "物理位置" : "Location"}</small>
+            </div>
+            <input
+              value={location}
+              maxLength={64}
+              disabled={pending}
+              placeholder={zh ? "例如 东莞" : "e.g. Dongguan"}
+              onChange={(event) => setLocation(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void save();
+              }}
+            />
+            <small className="muted" style={{ display: "block", marginTop: 4 }}>
+              {zh
+                ? "集群里的节点都显示这个位置，单个节点设置了自己的位置时以节点为准。"
+                : "Every node of the cluster shows it, unless a node names its own."}
+            </small>
+          </div>
+          {error && (
+            <div className="cert-error" role="alert" style={{ marginBottom: 12 }}>
+              {error}
+            </div>
+          )}
+          <div className="step-actions">
+            <button className="secondary-button" disabled={pending} onClick={onClose}>
+              {zh ? "取消" : "Cancel"}
+            </button>
+            <button className="primary-button" disabled={pending} onClick={() => void save()}>
+              {pending
+                ? zh
+                  ? "保存中…"
+                  : "Saving…"
+                : zh
+                  ? "保存"
+                  : "Save"}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
