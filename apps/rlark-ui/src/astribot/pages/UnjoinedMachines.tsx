@@ -7,22 +7,24 @@ import { useAutoRefresh } from "../../hooks";
 import { joinStageLabel, type NodeJoin } from "../lib/nodeJoin";
 import { machineJoinProgress } from "../lib/machineJoin";
 
-import {type Reach} from "../lib/machine.js";
-import {type NodeClassAccess} from "../lib/machine.js";
-import {type MachineList} from "../lib/machine.js";
-import {type Machine} from "../lib/machine.js";
-import {unseenFor} from "../lib/machine.js";
-import {seenTime} from "../lib/machine.js";
-import {scanJoinMachines} from "../lib/machine.js";
-import {reachLabel} from "../lib/machine.js";
-import {machineUnseen} from "../lib/machine.js";
-import {machineStateLabel} from "../lib/machine.js";
-import {machineReach} from "../lib/machine.js";
-import {machineNotTickable} from "../lib/machine.js";
-import {machineLabelChoices} from "../lib/machine.js";
-import {machineClassAccess} from "../lib/machine.js";
-import {hasRegisteredRobotClass} from "../lib/machine.js";
-import {classPasswordLabel} from "../lib/machine.js";
+import {
+  type Reach,
+  type NodeClassAccess,
+  type MachineList,
+  type Machine,
+  unseenFor,
+  seenTime,
+  scanJoinMachines,
+  reachLabel,
+  machineUnseen,
+  machineStateLabel,
+  machineReach,
+  machineNotTickable,
+  machineLabelChoices,
+  machineClassAccess,
+  hasRegisteredRobotClass,
+  classPasswordLabel,
+} from "../lib/machine.js";
 import { JoinMachinesDialog } from "./JoinMachinesDialog";
 import type { JoinMethod } from "./JoinMethodShared";
 

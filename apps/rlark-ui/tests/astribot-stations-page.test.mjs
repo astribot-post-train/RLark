@@ -3,7 +3,10 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const page = await readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8");
-const operator = await readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8");
+const operator = (await Promise.all([
+  readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
+])).join("\n");
 // The frame the administrator's page shares with the robot operator's page.
 const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");

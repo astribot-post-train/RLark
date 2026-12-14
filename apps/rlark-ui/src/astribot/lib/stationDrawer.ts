@@ -1,7 +1,6 @@
 import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
-import type { NodeAdmission } from "./siteNodeDisplay.js";
-import { admissionStateLabel } from "./siteNodeDisplay.js";
+import { type NodeAdmission, admissionStateLabel } from "./siteNodeDisplay.js";
 import { formatRelativeTime, stationUptime } from "./stationDisplay.js";
 import { stationDeletable, stationHasNodeUIDConflict } from "./nodeRemoval.js";
 

@@ -10,8 +10,7 @@ import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
 import { NetworkObservabilityController } from "../lib/networkController";
 import { isAnomalousPath } from "../lib/networkObservability";
-import {type NetworkTableQuery} from "../lib/networkController.js";
-import {type NetworkObservabilityState} from "../lib/networkController.js";
+import { type NetworkTableQuery, type NetworkObservabilityState } from "../lib/networkController.js";
 import {
   buildNetworkObservabilityPath,
   parseNetworkObservabilityScope,

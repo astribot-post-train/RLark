@@ -4,9 +4,7 @@ import type { StationItem } from "../api";
 import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
 import type { LiveStreamChoice } from "../lib/cameraLiveSettings";
 
-import {type RobotPowerAction} from "../lib/robotPower.js";
-import {robotPowerDesired} from "../lib/robotPower.js";
-import {robotPowerAfter} from "../lib/robotPower.js";
+import { type RobotPowerAction, robotPowerDesired, robotPowerAfter } from "../lib/robotPower.js";
 import { stationPhase } from "../lib/stationDisplay";
 import {
   computeFleetSummary, extractStationMeta, filterAndSortFleetItems, matchesSummaryFilter,

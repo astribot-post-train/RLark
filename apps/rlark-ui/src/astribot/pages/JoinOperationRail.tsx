@@ -5,8 +5,7 @@ import { useAutoRefresh } from "../../hooks";
 import { joinStageLabel, joinStages, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
 import { machineJoinProgress, machineJoinSteps } from "../lib/machineJoin";
 import {type IssuedNodeAdmission, type NodeAdmission} from "../lib/siteNodeDisplay";
-import {type Machine} from "../lib/machine.js";
-import {seenTime} from "../lib/machine.js";
+import { type Machine, seenTime } from "../lib/machine.js";
 
 type OperationStatus = "running" | "failed" | "waiting" | "success";
 type StageState = "done" | "running" | "failed" | "pending";

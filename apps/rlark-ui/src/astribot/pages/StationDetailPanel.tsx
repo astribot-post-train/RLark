@@ -12,18 +12,20 @@ import { nodeSelfLink } from "../lib/nodeNetwork";
 import { admissionLabels, conditionView, stationDeleteReason } from "../lib/stationDrawer";
 import { stationNetworkState, stationPhase, stationPhaseLabel, stationRecoveryHint, stationStatusClass, shortUID } from "../lib/stationDisplay";
 import {admissionStateClass, type NodeAdmission, type SiteNode} from "../lib/siteNodeDisplay";
-import {type RobotPowerAction} from "../lib/robotPower.js";
-import {robotSelfCheckState} from "../lib/robotPower.js";
-import {robotSelfCheckLabel} from "../lib/robotPower.js";
-import {robotRepairStepLabel} from "../lib/robotPower.js";
-import {robotRepair} from "../lib/robotPower.js";
-import {robotPowerStateLabel} from "../lib/robotPower.js";
-import {robotPowerStateClass} from "../lib/robotPower.js";
-import {robotPowerState} from "../lib/robotPower.js";
-import {robotPowerDesired} from "../lib/robotPower.js";
-import {robotMaintenanceState} from "../lib/robotPower.js";
-import {robotMaintenanceLabel} from "../lib/robotPower.js";
-import {isRobotNode} from "../lib/robotPower.js";
+import {
+  type RobotPowerAction,
+  robotSelfCheckState,
+  robotSelfCheckLabel,
+  robotRepairStepLabel,
+  robotRepair,
+  robotPowerStateLabel,
+  robotPowerStateClass,
+  robotPowerState,
+  robotPowerDesired,
+  robotMaintenanceState,
+  robotMaintenanceLabel,
+  isRobotNode,
+} from "../lib/robotPower.js";
 import { CopyValue, DetailField, NetworkBadge } from "./StationFields";
 import { StationBodyStatePanel } from "./StationBodyStatePanel";
 import { StationRunningImages } from "./StationRunningImages";

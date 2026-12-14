@@ -21,8 +21,7 @@ import type {
 import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
 import {classifyPathStatus, describeSourceState, formatAge, formatDirectionalRate, formatNoReplyRate, formatRateMbps, formatRttMs, formatUtcClock, type NetworkTone} from "../lib/networkObservability";
-import {type NetworkTableQuery} from "../lib/networkController.js";
-import {type NetworkObservabilityState} from "../lib/networkController.js";
+import { type NetworkTableQuery, type NetworkObservabilityState } from "../lib/networkController.js";
 import type { NetworkObservabilityScope } from "../../utils/route";
 import { recordedTransportLabel } from "../pages/network-observability/model";
 

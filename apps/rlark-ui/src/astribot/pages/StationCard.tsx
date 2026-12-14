@@ -40,21 +40,23 @@ import {
   type NodeRestartObservation, type NodeRestartOutstanding, type NodeRestartProgress,
 } from "../lib/nodeRestart";
 import {admissionStateClass, admissionStateLabel, machineModel, type NodeAdmission, type SiteNode} from "../lib/siteNodeDisplay";
-import {type RobotPowerAction} from "../lib/robotPower.js";
-import {robotSelfCheckState} from "../lib/robotPower.js";
-import {robotSelfCheckLabel} from "../lib/robotPower.js";
-import {robotSelfCheckFailures} from "../lib/robotPower.js";
-import {robotRepairTag} from "../lib/robotPower.js";
-import {robotRepair} from "../lib/robotPower.js";
-import {robotPowerStateNote} from "../lib/robotPower.js";
-import {robotPowerCodes} from "../lib/robotPower.js";
-import {robotPowerState} from "../lib/robotPower.js";
-import {robotPowerDesired} from "../lib/robotPower.js";
-import {robotPowerActionWait} from "../lib/robotPower.js";
-import {robotPowerActionTiming} from "../lib/robotPower.js";
-import {robotPowerActionBlocked} from "../lib/robotPower.js";
-import {robotMaintenanceState} from "../lib/robotPower.js";
-import {robotMaintenanceLabel} from "../lib/robotPower.js";
+import {
+  type RobotPowerAction,
+  robotSelfCheckState,
+  robotSelfCheckLabel,
+  robotSelfCheckFailures,
+  robotRepairTag,
+  robotRepair,
+  robotPowerStateNote,
+  robotPowerCodes,
+  robotPowerState,
+  robotPowerDesired,
+  robotPowerActionWait,
+  robotPowerActionTiming,
+  robotPowerActionBlocked,
+  robotMaintenanceState,
+  robotMaintenanceLabel,
+} from "../lib/robotPower.js";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import { vendorPageURL } from "../lib/nodeNetwork";
 import { vendorCodesLabel } from "../lib/vendorCodes";

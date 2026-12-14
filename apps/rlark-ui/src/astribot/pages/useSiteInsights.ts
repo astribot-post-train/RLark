@@ -5,10 +5,8 @@ import { machinesApi, siteNodesApi, type SiteNetworkView } from "../api";
 import { publishedCameras } from "../lib/cameras";
 import { siteDisplay } from "../lib/siteNetwork";
 import {type SiteNode} from "../lib/siteNodeDisplay";
-import {type Machine} from "../lib/machine.js";
-import {seenTime} from "../lib/machine.js";
-import {robotPowerState} from "../lib/robotPower.js";
-import {isRobotNode} from "../lib/robotPower.js";
+import { type Machine, seenTime } from "../lib/machine.js";
+import { robotPowerState, isRobotNode } from "../lib/robotPower.js";
 
 export type ScanEventTone = "ok" | "warn" | "bad" | "info";
 export type ScanEvent = { at: string; text: string; tone: ScanEventTone };

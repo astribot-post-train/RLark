@@ -7,13 +7,15 @@ import type {
 import type { ClusterSummary } from "../../types";
 import { clusterForStation, stationPhase } from "./stationDisplay.js";
 import {machineModel} from "./siteNodeDisplay.js";
-import {robotSelfCheckState} from "./robotPower.js";
-import {robotSelfCheckFailures} from "./robotPower.js";
-import {robotPowerCodes} from "./robotPower.js";
-import {robotRepair} from "./robotPower.js";
-import {robotPowerState} from "./robotPower.js";
-import {robotMaintenanceState} from "./robotPower.js";
-import {isRobotNode} from "./robotPower.js";
+import {
+  robotSelfCheckState,
+  robotSelfCheckFailures,
+  robotPowerCodes,
+  robotRepair,
+  robotPowerState,
+  robotMaintenanceState,
+  isRobotNode,
+} from "./robotPower.js";
 import { robotPoseDesired } from "./robotPose.js";
 import { vendorCodesLabel } from "./vendorCodes.js";
 import { cameraCells, publishedCameras } from "./cameras.js";
