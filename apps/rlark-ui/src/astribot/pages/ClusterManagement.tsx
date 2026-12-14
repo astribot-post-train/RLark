@@ -9,15 +9,10 @@ import {
   MoreHorizontal,
   MapPin,
   Network,
-  Pencil,
   Server,
 } from "lucide-react";
 import type { Copy } from "../../i18n";
-import type {
-  ClusterSummary as RLarkClusterSummary,
-  CRDNode,
-  NodeCategory,
-} from "../../types";
+import type { CRDNode, NodeCategory } from "../../types";
 import { useAutoRefresh } from "../../hooks";
 import {
   getNodeCategories,
@@ -26,11 +21,10 @@ import {
   hasNodeCategory,
   isBusinessWorkerNode,
 } from "../../utils/nodes";
-import { controlPlanesOf, type ControlPlaneNode } from "../lib/controlPlanes";
+import { controlPlanesOf } from "../lib/controlPlanes";
 import {
   kubernetesVersionsOf,
   kubernetesVersionText,
-  type KubernetesVersions,
 } from "../lib/kubernetesVersion";
 import {
   ColumnFilterButton,
@@ -41,56 +35,18 @@ import {
   useColumnFilter,
 } from "../../components/shared";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
-import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
 import { NodeName } from "../components/NodeName";
-import { RobotControls } from "../components/RobotControls";
 import { useRobotPower } from "../components/useRobotPower";
-import { controlledRobot, heldByVendor } from "../lib/robotPower";
 import { clustersApi, nodesApi } from "../../backend";
+import { clusterTypes } from "../api";
 import {
-  clusterTypes,
-  putClusterField,
-  type ClusterType,
-  type WithClusterType,
-} from "../api";
-import {
-  displayNameError,
-  displayNameMessage,
-  displayNameRefusal,
-} from "../lib/displayName";
+  ClusterDetail,
+  ClusterStatus,
+  clusterTypeLabel,
+  ourClusterTypeLabel,
+  type ClusterSummary,
+} from "./ClusterDetail";
 import "./ClusterManagement.css";
-
-// A cluster as this page lists it: the Gateway's summary and what its nodes tell.
-type ClusterSummary = RLarkClusterSummary &
-  WithClusterType & {
-    // The name it was given; name is this when set, else the ID.
-    displayName?: string;
-    // The cluster's control-plane nodes; empty for a managed control plane.
-    controlPlanes?: ControlPlaneNode[];
-    // The Kubernetes versions the cluster's nodes carry, as station-controller last read them.
-    kubernetes?: KubernetesVersions;
-  };
-
-function clusterTypeLabel(type: string, zh: boolean): string {
-  if (!type) return "—";
-  const map: Record<string, { zh: string; en: string }> = {
-    Cloud: { zh: "云集群", en: "Cloud" },
-    Embodied: { zh: "具身集群", en: "Embodied" },
-    Hybrid: { zh: "混合集群", en: "Hybrid" },
-  };
-  const entry = map[type];
-  if (!entry) return type;
-  return zh ? entry.zh : entry.en;
-}
-
-// Our cluster type (GPU / robot), set when the cluster is made or by an administrator; "" when never set.
-function ourClusterTypeLabel(
-  clusterType: ClusterType | undefined,
-  zh: boolean,
-): string {
-  const entry = clusterTypes.find((type) => type.value === clusterType);
-  return entry ? (zh ? entry.zh : entry.en) : zh ? "未分类" : "No type";
-}
 
 function aggregateClusterNodes(
   cluster: ClusterSummary,
@@ -238,23 +194,6 @@ function ClusterControlPlane({
           {node.address && <small>{node.address}</small>}
         </span>
       ))}
-    </span>
-  );
-}
-
-function ClusterStatus({ phase, zh }: { phase: string; zh: boolean }) {
-  const labels: Record<string, { zh: string; en: string }> = {
-    Online: { zh: "在线", en: "Online" },
-    Offline: { zh: "离线", en: "Offline" },
-    Downgraded: { zh: "服务降级", en: "Downgraded" },
-    Delisted: { zh: "已下架", en: "Delisted" },
-    Cordoned: { zh: "停用调度", en: "Cordoned" },
-    Draining: { zh: "排空中", en: "Draining" },
-  };
-  const label = labels[phase] ?? { zh: phase, en: phase };
-  return (
-    <span className={`cluster-health-badge ${phase.toLowerCase()}`}>
-      <i /> {zh ? label.zh : label.en}
     </span>
   );
 }
@@ -464,203 +403,26 @@ export function ClusterManagementPage({
     ? clusters.find((cluster) => cluster.id === selectedClusterID)
     : undefined;
 
-  if (selectedClusterID && selectedCluster) {
-    const visibleDetailNodes = detailNodes;
-    const saveClusterType = async (clusterType: ClusterType) => {
-      setTypePending(true);
-      setError("");
-      try {
-        await putClusterField(selectedCluster.id, "cluster-type", { clusterType });
-        await fetchClusters(false);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setTypePending(false);
-      }
-    };
-    // A robot cluster's robots, and those chosen in its node list.
-    const robots =
-      selectedCluster.clusterType === "robot"
-        ? visibleDetailNodes
-            .filter(
-              (node) => hasNodeCategory(node, "robot") && !heldByVendor(node),
-            )
-            .map(controlledRobot)
-        : [];
-    const chosenRobots = robots.filter((robot) =>
-      chosenRobotKeys.has(robot.key),
-    );
-    const onlineRate = selectedCluster.totalNodes
-      ? Math.round(
-          (selectedCluster.onlineNodes / selectedCluster.totalNodes) * 100,
-        )
-      : 0;
-    return (
-      <div className="page-content resource-page cluster-management-page cluster-detail-page">
-        <div className="section-heading compact">
-          <div>
-            <button
-              className="plain-button back-button"
-              onClick={() => onSelectCluster()}
-            >
-              ← {zh ? "返回集群列表" : "Back to clusters"}
-            </button>
-            <span className="eyebrow">
-              {zh ? "集群详情" : "Cluster detail"}
-            </span>
-          </div>
-        </div>
-
-        <section className="panel cluster-detail-hero">
-          <div className="cluster-detail-identity">
-            <span>
-              <CloudCog size={24} />
-            </span>
-            <div>
-              <small>
-                {ourClusterTypeLabel(selectedCluster.clusterType, zh)}
-                {selectedCluster.type &&
-                  ` · ${clusterTypeLabel(selectedCluster.type, zh)}`}
-              </small>
-              <h2>{selectedCluster.name}</h2>
-              {selectedCluster.name !== selectedCluster.id && (
-                <code className="real-name">{selectedCluster.id}</code>
-              )}
-              <p>
-                <MapPin size={13} />
-                {[selectedCluster.region, selectedCluster.location]
-                  .filter(Boolean)
-                  .join(" · ") ||
-                  (zh ? "未配置区域信息" : "No region metadata")}
-              </p>
-            </div>
-          </div>
-          <div className="cluster-detail-hero-actions">
-            {adminMode && (
-              <select
-                aria-label={zh ? "集群类型" : "Cluster type"}
-                value={selectedCluster.clusterType ?? ""}
-                disabled={typePending}
-                onChange={(e) =>
-                  void saveClusterType(e.target.value as ClusterType)
-                }
-              >
-                <option value="" disabled>
-                  {zh ? "设置集群类型" : "Set the cluster type"}
-                </option>
-                {clusterTypes.map((type) => (
-                  <option key={type.value} value={type.value}>
-                    {zh ? type.zh : type.en}
-                  </option>
-                ))}
-              </select>
-            )}
-            {adminMode && (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setRenameOpen(true)}
-              >
-                <Pencil size={14} />
-                {zh ? "名称与位置" : "Name and place"}
-              </button>
-            )}
-            <ClusterStatus phase={selectedCluster.phase} zh={zh} />
-          </div>
-        </section>
-        {error && (
-          <div className="cert-error" role="alert" style={{ marginBottom: 12 }}>
-            {error}
-          </div>
-        )}
-        {renameOpen && (
-          <ClusterRenameDialog
-            cluster={selectedCluster}
-            clusters={clusters}
-            zh={zh}
-            onClose={() => setRenameOpen(false)}
-            onSaved={() => fetchClusters(false)}
-          />
-        )}
-
-        <section className="cluster-detail-metrics">
-          <MetricCard
-            icon={Server}
-            tone="blue"
-            label={zh ? "节点总数" : "Nodes"}
-            value={`${selectedCluster.totalNodes}`}
-            note={`${selectedCluster.onlineNodes} ${zh ? "在线" : "online"}`}
-          />
-          <MetricCard
-            icon={Activity}
-            tone="mint"
-            label={zh ? "在线率" : "Online rate"}
-            value={`${onlineRate}%`}
-            note={`${selectedCluster.onlineNodes}/${selectedCluster.totalNodes}`}
-          />
-          <MetricCard
-            icon={Network}
-            tone="orange"
-            label={zh ? "离线节点" : "Offline nodes"}
-            value={`${selectedCluster.offlineNodes}`}
-            note={
-              selectedCluster.offlineNodes
-                ? zh
-                  ? "需要关注"
-                  : "Needs attention"
-                : zh
-                  ? "运行正常"
-                  : "Healthy"
-            }
-          />
-          <MetricCard
-            icon={Bot}
-            tone="purple"
-            label={zh ? "运行任务" : "Running jobs"}
-            value={`${selectedCluster.runningJobs}`}
-            note={zh ? "节点标签统计" : "From node labels"}
-          />
-        </section>
-
-        <section className="cluster-detail-nodes">
-          <div className="section-heading compact">
-            <div>
-              <span className="eyebrow">
-                {zh ? "集群节点" : "Cluster nodes"}
-              </span>
-              <h2>{zh ? "节点资源" : "Node resources"}</h2>
-            </div>
-          </div>
-          {robots.length > 0 && (
-            <RobotControls
-              robots={robots}
-              chosen={chosenRobots}
-              power={robotPower}
-              zh={zh}
-            />
-          )}
-          <NodeResourceBrowser
-            nodes={visibleDetailNodes}
-            clusters={clusters}
-            copy={c}
-            onRefresh={handleRefresh}
-            refreshing={refreshing}
-            onSelectNode={onSelectNode}
-            {...((robots.length > 0 ||
-              visibleDetailNodes.some(
-                (node) => node.metadata.labels?.["rlark.io/robot-holder"],
-              )) && {
-              selectedNodeKeys: chosenRobotKeys,
-              onSelectionChange: setChosenRobotKeys,
-              onSelectFiltered: (keys: string[]) =>
-                setChosenRobotKeys(new Set(keys)),
-              onClearSelection: () => setChosenRobotKeys(new Set()),
-            })}
-          />
-        </section>
-      </div>
-    );
-  }
+  if (selectedClusterID && selectedCluster) return (
+    <ClusterDetail
+      cluster={selectedCluster}
+      clusters={clusters}
+      nodes={detailNodes}
+      copy={c}
+      zh={zh}
+      adminMode={adminMode}
+      error={error}
+      refreshing={refreshing}
+      chosenRobotKeys={chosenRobotKeys}
+      onError={setError}
+      onChosenRobotKeys={setChosenRobotKeys}
+      robotPower={robotPower}
+      onBack={() => onSelectCluster()}
+      onSelectNode={onSelectNode}
+      onRefresh={handleRefresh}
+      onReload={() => fetchClusters(false)}
+    />
+  );
 
   return (
     <div className="page-content resource-page cluster-management-page">
@@ -888,159 +650,6 @@ export function ClusterManagementPage({
         onPageSizeChange={setPageSize}
         zh={zh}
       />
-    </div>
-  );
-}
-
-function ClusterRenameDialog({
-  cluster,
-  clusters,
-  zh,
-  onClose,
-  onSaved,
-}: {
-  cluster: ClusterSummary;
-  clusters: ClusterSummary[];
-  zh: boolean;
-  onClose: () => void;
-  onSaved: () => Promise<unknown>;
-}) {
-  const [displayName, setDisplayName] = useState(cluster.displayName ?? "");
-  const [location, setLocation] = useState(cluster.location ?? "");
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-
-  const save = async () => {
-    const invalid = displayNameError(
-      displayName,
-      cluster.id,
-      clusters.map((item) => ({
-        id: item.id,
-        name: item.id,
-        displayName: item.displayName,
-      })),
-    );
-    if (invalid) {
-      setError(displayNameMessage(invalid, "cluster", zh));
-      return;
-    }
-    setPending(true);
-    setError("");
-    try {
-      if (displayName.trim() !== (cluster.displayName ?? ""))
-        await putClusterField(cluster.id, "display-name", { displayName: displayName.trim() });
-      if (location.trim() !== (cluster.location ?? ""))
-        await putClusterField(cluster.id, "location", { location: location.trim() });
-      await onSaved();
-      onClose();
-    } catch (reason) {
-      const refusal = displayNameRefusal(reason);
-      setError(
-        refusal
-          ? displayNameMessage(refusal, "cluster", zh)
-          : reason instanceof Error
-            ? reason.message
-            : String(reason),
-      );
-    } finally {
-      setPending(false);
-    }
-  };
-
-  return (
-    <div className="modal-backdrop cluster-rename-backdrop">
-      <div
-        className="modal"
-        style={{ maxWidth: 480 }}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cluster-rename-title"
-      >
-        <div className="modal-head">
-          <div>
-            <span className="eyebrow">
-              {zh ? "集群显示名与物理位置" : "Cluster display name and place"}
-            </span>
-            <h2 id="cluster-rename-title">{zh ? "名称与位置" : "Name and place"}</h2>
-          </div>
-          <button
-            className="icon-button"
-            disabled={pending}
-            onClick={onClose}
-            aria-label={zh ? "关闭" : "Close"}
-          >
-            ×
-          </button>
-        </div>
-        <div className="modal-body">
-          <div className="form-section">
-            <div className="form-section-head">
-              <small>{zh ? "集群 ID（不变）" : "Cluster ID (never changes)"}</small>
-            </div>
-            <code className="real-name">{cluster.id}</code>
-          </div>
-          <div className="form-section">
-            <div className="form-section-head">
-              <small>{zh ? "显示名" : "Display name"}</small>
-            </div>
-            <input
-              value={displayName}
-              maxLength={64}
-              autoFocus
-              disabled={pending}
-              placeholder={cluster.id}
-              onChange={(event) => setDisplayName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void save();
-              }}
-            />
-            <small className="muted" style={{ display: "block", marginTop: 4 }}>
-              {zh
-                ? "留空则显示 ID。最多 64 个字符，支持中英文、数字以及-_."
-                : "Leave empty to show the ID. At most 64 Chinese/English letters, digits, -, _ and ."}
-            </small>
-          </div>
-          <div className="form-section">
-            <div className="form-section-head">
-              <small>{zh ? "物理位置" : "Location"}</small>
-            </div>
-            <input
-              value={location}
-              maxLength={64}
-              disabled={pending}
-              placeholder={zh ? "例如 东莞" : "e.g. Dongguan"}
-              onChange={(event) => setLocation(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void save();
-              }}
-            />
-            <small className="muted" style={{ display: "block", marginTop: 4 }}>
-              {zh
-                ? "集群里的节点都显示这个位置，单个节点设置了自己的位置时以节点为准。"
-                : "Every node of the cluster shows it, unless a node names its own."}
-            </small>
-          </div>
-          {error && (
-            <div className="cert-error" role="alert" style={{ marginBottom: 12 }}>
-              {error}
-            </div>
-          )}
-          <div className="step-actions">
-            <button className="secondary-button" disabled={pending} onClick={onClose}>
-              {zh ? "取消" : "Cancel"}
-            </button>
-            <button className="primary-button" disabled={pending} onClick={() => void save()}>
-              {pending
-                ? zh
-                  ? "保存中…"
-                  : "Saving…"
-                : zh
-                  ? "保存"
-                  : "Save"}
-            </button>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
