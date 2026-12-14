@@ -206,9 +206,6 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 		clusterProvisions.POST("/:name/retry", g.provisioningWorkflow.HandleRetryClusterProvision)
 		clusterProvisions.POST("/:name/code", g.provisioningWorkflow.HandleClusterProvisionCode)
 		clusterProvisions.POST("/:name/clear", g.provisioningWorkflow.HandleClearClusterProvision)
-		clusterProvisions.POST("/:name/migrate-ownership", g.provisioningWorkflow.HandleMigrateClusterProvision)
-		clusterProvisions.GET("/:name/migration-candidates", g.provisioningWorkflow.HandleClusterProvisionMigrationCandidates)
-		clusterProvisions.POST("/:name/migration-candidates/host", g.provisioningWorkflow.HandleClusterProvisionMigrationHost)
 	}
 	adminAPI.GET("/station/machines", g.handleListMachines)
 	adminAPI.POST("/station/machines/:name/rejoin", g.handleRejoinMachine)

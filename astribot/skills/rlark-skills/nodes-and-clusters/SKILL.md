@@ -64,7 +64,6 @@ rlarkctl provision code <记录> --out code.json
 rlarkctl provision list
 rlarkctl provision retry <记录> --user <用户> --wait
 rlarkctl provision clear <记录> --machine-gone true
-rlarkctl provision migration-candidates <记录>       # 历史归属：预览，再 migrate-ownership -f
 ```
 
-流程和排障：`astribot/docs/install-join.md`、`astribot/docs/legacy-provision-migration.zh.md`。
+流程和排障：`astribot/docs/install-join.md`。

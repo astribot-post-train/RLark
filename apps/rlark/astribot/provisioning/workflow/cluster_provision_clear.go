@@ -107,11 +107,6 @@ func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	if _, err := verifyProvisionNetwork(p, network); err != nil {
 		return nil, err
 	}
-	if p.Annotations[provisionClusterReceipt] == "" {
-		if err := g.requireLegacyProvisionReceipts(ctx, p); err != nil {
-			return nil, err
-		}
-	}
 	step, err := g.clearProvisionMachine(ctx, p, password)
 	if err != nil {
 		return nil, err
@@ -174,11 +169,7 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 		return "", fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}
 	defer func() { _ = machine.Close() }()
-	script := hostScript("clear-provision-host", hostScriptParams{Owner: string(p.UID)})
-	if native := p.Annotations[legacyNativeClusterUID]; native != "" {
-		script = claimLegacyProvisionHost(p.UID, types.UID(native)) + "\nflock -u 8\n" + script
-	}
-	out, err := machine.Run(ctx, script, nil, nil)
+	out, err := machine.Run(ctx, hostScript("clear-provision-host", hostScriptParams{Owner: string(p.UID)}), nil, nil)
 	if err != nil {
 		return "", fmt.Errorf("put the machine back: %w", err)
 	}

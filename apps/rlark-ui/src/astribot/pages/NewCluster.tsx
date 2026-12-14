@@ -27,8 +27,6 @@ import {
   provisionProgress,
   type NewClusterField,
 } from "../lib/newClusterForm";
-import { ProvisionMigrationDialog } from "../components/ProvisionMigrationDialog";
-import { offersHistoricalOwnership } from "../lib/provisionMigration";
 import { IssuedJoinCode, ttlOptions } from "./JoinNode";
 import "../components/provision.css";
 
@@ -65,9 +63,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
   const [submitted, setSubmitted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [migration, setMigration] = useState<{ name: string; uid: string }>();
-  const [migrationNotice, setMigrationNotice] = useState("");
-  const [migrationCandidateUID, setMigrationCandidateUID] = useState("");
   const [cleared, setCleared] = useState<string[]>([]);
   const [codeTTL, setCodeTTL] = useState(86400);
   const [issued, setIssued] = useState<IssuedNodeAdmission>();
@@ -83,39 +78,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
     provisions.find((p) => p.metadata?.name === selected) ?? provisions[0];
   const view = current ? provisionView(current, lang) : undefined;
   const progress = provisionProgress(current);
-
-  const historyName = current?.metadata?.name;
-  const historyUID = current?.metadata?.uid;
-  const historyVersion = current?.metadata?.resourceVersion;
-  const legacyRecord =
-    (view?.phase === "Failed" || view?.phase === "Succeeded") &&
-    offersHistoricalOwnership(current?.metadata?.annotations);
-  useEffect(() => {
-    setMigrationCandidateUID("");
-    if (!legacyRecord || !historyName || !historyUID) return;
-    const request = new AbortController();
-    void clusterProvisionsApi
-      .migrationCandidates(historyName, request.signal)
-      .then(
-        (preview) => {
-          if (
-            !request.signal.aborted &&
-            preview.provision_uid === historyUID &&
-            (preview.native_state === "review" ||
-              preview.candidates.some(
-                (item) => item.state === "review" || item.state === "blocked",
-              ))
-          ) {
-            setMigrationCandidateUID(historyUID);
-          }
-        },
-        () => {
-          // Let the dialog report the failure and offer a refresh.
-          if (!request.signal.aborted) setMigrationCandidateUID(historyUID);
-        },
-      );
-    return () => request.abort();
-  }, [historyName, historyUID, historyVersion, legacyRecord, migrationNotice]);
 
   const refresh = useCallback(async () => {
     try {
@@ -685,31 +647,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
                 </p>
               )}
               <StageList stages={view.stages} zh={zh} />
-              {historyName &&
-                historyUID &&
-                legacyRecord &&
-                migrationCandidateUID === historyUID && (
-                  <div className="provision-migration-entry">
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      disabled={busy}
-                      onClick={() => {
-                        setMigrationNotice("");
-                        setMigration({ name: historyName, uid: historyUID });
-                      }}
-                    >
-                      {zh ? "核对历史归属" : "Review historical ownership"}
-                    </button>
-                  </div>
-                )}
-              {migrationNotice && migrationNotice === historyName && (
-                <p role="status">
-                  {zh
-                    ? "已记录归属，可按原流程清理。"
-                    : "Ownership recorded. You can use the existing cleanup action."}
-                </p>
-              )}
               <RetryClear
                 zh={zh}
                 view={view}
@@ -763,19 +700,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
           )}
         </aside>
       </div>
-      {migration && (
-        <ProvisionMigrationDialog
-          key={migration.uid}
-          {...migration}
-          zh={zh}
-          onClose={() => setMigration(undefined)}
-          onRecorded={() => {
-            setMigrationNotice(migration.name);
-            setMigration(undefined);
-            void refresh();
-          }}
-        />
-      )}
       {provisions.length > 0 && (
         <section className="signed-clusters-panel new-cluster-history">
           <div className="signed-clusters-heading">

@@ -429,7 +429,7 @@ func TestWhatIsAskedAboutIsTheCommand(t *testing.T) {
 var unasked = []string{
 	"job start", "workflow start", "robot claim", "provision create-by-code",
 	"robot roll-call-status", "robot stop-roll-call",
-	"provision migration-host", "network scan", "storage create", "domain create", "sshkey add", "secret create", "user create",
+	"network scan", "storage create", "domain create", "sshkey add", "secret create", "user create",
 }
 
 // commandLine is an operation's command with everything it requires.

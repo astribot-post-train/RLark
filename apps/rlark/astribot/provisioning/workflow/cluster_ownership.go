@@ -22,7 +22,7 @@ import (
 const provisionClusterReceipt = "rlark.io/provisioned-cluster-uid"
 
 func clusterBoundToProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision, uid types.UID) bool {
-	return cluster.UID == uid && cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
+	return uid != "" && cluster.UID == uid && cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
 }
 
 // Reserve the name before agent registration can create a Cluster independently.
