@@ -360,13 +360,14 @@ def choose_work(ctx):
     if work:
         return dict(work=work, notes=notes, expired=expired)
     # A request that is done, waits or is refused holds nothing back: the Orin's switch and the clock's jump go on.
-    payloads = json.loads(ctx.annotations.get(ORIN_ALL, "{}")).get("payloads", {})
-    switching = sorted("%s %s" % (payload, versions["wanted"]) for payload, versions in payloads.items()
+    orin = json.loads(ctx.annotations.get(ORIN_ALL, "{}"))
+    switching = sorted("%s %s" % (payload, versions["wanted"]) for payload, versions in orin.get("payloads", {}).items()
                        if versions.get("running") not in (None, versions["wanted"]))
+    switching += ["the MAXN power mode"] if orin.get("power_mode", "0000") != "0000" else []
     clocked = json.load(open(f"{HOST}/clock.json")) if ctx.source and os.path.exists(f"{HOST}/clock.json") else {}
     fresh = clocked and ctx.now - clocked["at"] < 60
     if switching:
-        work = dict(kind="payload", of="payload %s" % ", ".join(switching), why="switching the Orin to %s" % ", ".join(switching))
+        work = dict(kind="payload", of="Orin %s" % ", ".join(switching), why="switching the Orin to %s" % ", ".join(switching))
     elif fresh and clocked.get("surplus"):
         # Whatever S1U_NODE_REBOOT says: the jump only stops the driver for seconds, while a robot kept ready would
         # slew a large offset at 500 ppm for days.

@@ -295,6 +295,13 @@ def test_the_orins_payload_is_switched_under_the_tuners_lease(tmp_path, monkeypa
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     assert (tmp_path / "rollout").read_text().startswith("waiting: ") and robot.labels["rlark.io/rollout-state"] == "done"
     # A payload the Orin does not switch to within ten minutes: failed, the lease given up.
+    # An Orin out of MAXN takes the same lease: the switch may reboot it.
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(power_mode="0002", payloads={}))
+    robot.follow()
+    assert robot.lease()["why"] == "switching the Orin to the MAXN power mode" and robot.maintenance()[0] == "acting"
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(power_mode="0000", payloads={}))
+    robot.follow()
+    assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="77", running="56ca")}))
     robot.follow()
     robot.follow(601)
@@ -873,7 +880,7 @@ def test_a_payload_has_one_version_of_its_files_and_a_changed_host_key_stops_eve
     robot.confirm = robot.rotated = "SHA256:other"
     assert robot.reconcile()["label"] == "identity_changed" and not trusted
     robot.confirm = "SHA256:new"
-    monkeypatch.setattr(robot, "root", lambda key, result: [])
+    monkeypatch.setattr(robot, "root", lambda key, result: result.update(power_mode="0000") or [])
     # Waiting for a person is no failure: the next look is a minute later, not backed off.
     robot.state["failures"] = 0
     monkeypatch.setattr(robot, "place", lambda key, steps, result: result.update(payloads={}) or "")
@@ -926,7 +933,7 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     # Before the node tuner holds the robot's maintenance lease for it (somebody uses the robot, its wave or its
     # place has not come): the new version goes on the Orin and is installed, not switched to.
     (tmp_path / "rollout").write_text("waiting: in use (fleet-station: the Station serves Run 20261116)\n")
-    result, steps = {}, []
+    result, steps = dict(power_mode="0000"), []
     waiting = robot.place("KEY", steps, result)
     assert waiting == "quest-bridge %s is on the Orin; it starts with the robot's maintenance" % version
     assert "sudo ~/rl/quest-bridge.%s/install" % version in sent and not [line for line in sent if "install restart" in line]
@@ -940,6 +947,15 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     assert robot.place("KEY", [], result) == ""
     assert "sudo ~/rl/quest-bridge.%s/install restart" % version in sent and result["payloads"] == {
         "quest-bridge": dict(wanted=version, running=version)}
+    # An Orin out of MAXN (here MODE_30W) is switched, rebooting if it must, only under the same lease.
+    result["power_mode"] = "0002"
+    (tmp_path / "rollout").write_text("waiting: wave 0\n")
+    assert robot.place("KEY", [], result).startswith("the MAXN power mode starts with the robot's maintenance")
+    assert "sudo nvpmodel -m 0 --force" not in sent
+    (tmp_path / "rollout").write_text("allowed\n")
+    robot.place("KEY", [], result)
+    assert "sudo nvpmodel -m 0 --force" in sent
+    result["power_mode"] = "0000"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
     sent.clear()
     assert robot.place("KEY", [], result).endswith("it starts with the robot's maintenance")
@@ -958,7 +974,7 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     (tmp_path / "rollout").write_text("allowed\n")
     monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 K", "SHA256:k"))
     monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 K", {}))
-    monkeypatch.setattr(robot, "root", lambda key, result: [])
+    monkeypatch.setattr(robot, "root", lambda key, result: result.update(power_mode="0000") or [])
     on = dict(declared="lamp-bridge quest-bridge", **versions)
     status = {"lamp-bridge": "active=active\nsub=running\nrestarts=0\nsince=Thu 2026-11-26 09:00:00 CST\nage=30000\n",
               "quest-bridge": "active=active\nsub=running\nrestarts=0\nsince=Thu 2026-11-26 17:15:02 CST\nage=600\n"
@@ -1031,7 +1047,6 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     assert (tmp_path / "orin_addresses").read_text() == "192.168.31.5\n"
     # The Orin's host keys of every kind, for the vendor account's known_hosts on the x86 (node_profile.sh).
     assert (tmp_path / "orin_host_keys").read_text() == "ecdsa-sha2-nistp256 AAAAE2Vj=\nssh-ed25519 AAAAC3Nz\n"
-    assert "sudo nvpmodel -m 0" in sent  # an Orin found in MODE_30W goes to MAXN
     camera = next(line for line in sent if line.startswith("sudo sh -c 'install -m 644 ~astribot/rl/.s1u-camera.rules"))
     assert camera.endswith("|| { rm -f /etc/udev/rules.d/70-s1u-camera.rules; exit 1; }'")  # retried while udev did not take it
     # The cameras of both vendors are the account's: Orbbec's (head, torso) and the wrists' RealSense.

@@ -326,8 +326,8 @@ class Orin:
         return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
 
     def root(self, key, result):
-        """What only root places: the x86's uplink, the units the Addon retires, the cameras' USB rule, the MAXN power
-        mode. The steps taken."""
+        """What only root places: the x86's uplink, the units the Addon retires, the cameras' USB rule. The steps
+        taken."""
         read = self.probe_facts(key)
         result["vendor_ros"] = read.get("vendor_ros", "")
         result["versions"] = dict(camera_driver=read.get("camera_driver", ""), head_firmware=read.get("head_firmware", ""))
@@ -341,11 +341,6 @@ class Orin:
         result["uplink_addresses"] = read["addresses"].split()
         result["power_mode"] = read.get("power_mode", "")
         steps = []
-        if result["power_mode"] != "0000":
-            # The cameras' decode and JPEG encode run on the Orin's CPUs: a lower mode (fewer, slower cores) delays every
-            # image. Mode 0 is MAXN on the AGX Orin; it applies live and nvpmodel keeps it across reboots.
-            steps.append(self.sudo(key, "nvpmodel -m 0"))
-            print("The Orin's power mode set to MAXN (was %r)" % result["power_mode"], flush=True)
         if result["time_chain_down"]:
             # Started as the vendor's script starts them, on the interface towards the x86.
             device = "$(ip route get %s | grep -o 'dev [^ ]*' | cut -d' ' -f2)" % self.robot_address
@@ -382,12 +377,22 @@ class Orin:
         return steps
 
     def place(self, key, steps, result):
-        """The declared payloads at their versions, those no longer declared removed. What waits, or ""."""
+        """The declared payloads at their versions, those no longer declared removed, the MAXN power mode. What waits,
+        or ""."""
         held = Path(HOST + "/rollout")
         held = "" if held.exists() and held.read_text().startswith("allowed") else "the robot's maintenance"
         on = self.read(key, dict(declared="cat ~/rl/.rlark-payloads 2>/dev/null | xargs", **{
             name: "cat ~/rl/%s/VERSION 2>/dev/null" % name for name in self.payloads}))
         states, waiting = {}, []
+        if result["power_mode"] != "0000":
+            # The cameras' decode and JPEG encode run on the Orin's CPUs: a lower mode (fewer, slower cores) delays every
+            # image. Mode 0 is MAXN on the AGX Orin; leaving a mode with another memory clock takes a reboot (--force
+            # does it), so the switch waits for the robot's maintenance like a payload's. nvpmodel keeps it after.
+            if held:
+                waiting.append("the MAXN power mode starts with %s" % held)
+            else:
+                steps.append(self.sudo(key, "nvpmodel -m 0 --force"))
+                print("The Orin's power mode set to MAXN (was %s)" % result["power_mode"], flush=True)
         for name, (version, archive) in self.payloads.items():
             running = on[name] or "none"
             directory = "~/rl/%s.%s" % (name, version)
