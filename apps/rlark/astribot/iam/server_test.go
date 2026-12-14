@@ -161,7 +161,6 @@ func (m *memoryStore) DeleteOtherSessions(_ context.Context, userID, currentID s
 	}
 	return nil
 }
-func (m *memoryStore) DeleteExpiredSessions(context.Context, time.Time) error { return nil }
 func (m *memoryStore) InsertAudit(_ context.Context, e AuditEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

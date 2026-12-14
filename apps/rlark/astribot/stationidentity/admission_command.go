@@ -42,13 +42,6 @@ func leafUplinkOf(network *v1alpha1.SiteNetwork, clusterID, nodeName, site strin
 	return ""
 }
 
-// APIForAdmission is where a machine reaches Station API to redeem its code: one the SiteNetwork declares with its key
-// has its tunnel before it joins (a new site's machines, which do not reach Station API otherwise) and redeems through
-// it; any other at the bootstrap address.
-func APIForAdmission(network *unstructured.Unstructured, clusterID, nodeName string, bootstrap AdmissionBootstrap) string {
-	return stationAPIFor(typed[v1alpha1.SiteNetwork](network.Object), clusterID, nodeName, bootstrap)
-}
-
 func stationAPIFor(network *v1alpha1.SiteNetwork, clusterID, nodeName string, bootstrap AdmissionBootstrap) string {
 	for _, node := range network.Spec.Nodes {
 		if node.ClusterID == clusterID && node.NodeName == nodeName && node.PublicKey != "" {

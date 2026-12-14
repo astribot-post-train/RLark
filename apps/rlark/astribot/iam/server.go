@@ -1,7 +1,6 @@
 package iam
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -395,9 +394,6 @@ func (s *Server) audit(r *http.Request, actor, actorID, action, target, result s
 	if err := s.store.InsertAudit(r.Context(), AuditEvent{Time: time.Now().UTC(), Actor: actor, ActorID: actorID, Action: action, Target: target, Result: result, IP: clientIP(r), Detail: detail}); err != nil {
 		slog.Error("persist IAM audit event", "action", action, "error", err)
 	}
-}
-func (s *Server) CleanupExpiredSessions(ctx context.Context) error {
-	return s.store.DeleteExpiredSessions(ctx, time.Now().UTC())
 }
 func publicUser(u User) User { u.PasswordHash = ""; return u }
 func tokenHash(token string) string {
