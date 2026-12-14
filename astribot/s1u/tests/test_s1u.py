@@ -1013,7 +1013,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     # On the Orin: placed where it is not, and a unit retired by the Addon is stopped and the uplink started again.
     robot = make_orin(tmp_path, monkeypatch, retired=["fleet-orin-uplink"])
     there = dict(unit=hashlib.sha256(unit.encode()).hexdigest(), active="active", forwarding="1",
-                 addresses="192.168.31.5", retired="fleet-orin-uplink", camera="", power_mode="2",
+                 addresses="192.168.31.5", retired="fleet-orin-uplink", camera="", power_mode="0002",
                  host_keys="ecdsa-sha2-nistp256 AAAAE2Vj=,ssh-ed25519 AAAAC3Nz,")
     sent = []
 
@@ -1043,7 +1043,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     robot.root("KEY", {})
     assert "sudo sh -c 'sh ~astribot/rl/.s1u-orin-uplink.sh'" in sent
     # Nothing to retire, the unit as it is, the rule there: nothing as root.
-    there.update(unit=hashlib.sha256(unit.encode()).hexdigest(), retired="", power_mode="0",
+    there.update(unit=hashlib.sha256(unit.encode()).hexdigest(), retired="", power_mode="0000",
                  camera='SUBSYSTEM=="usb", ATTR{idVendor}=="2bc5", OWNER="1000", MODE="0660" '
                         'SUBSYSTEM=="usb", ATTR{idVendor}=="8086", OWNER="1000", MODE="0660"')
     sent.clear()

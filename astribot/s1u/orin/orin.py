@@ -341,7 +341,7 @@ class Orin:
         result["uplink_addresses"] = read["addresses"].split()
         result["power_mode"] = read.get("power_mode", "")
         steps = []
-        if result["power_mode"] != "0":
+        if result["power_mode"] != "0000":
             # The cameras' decode and JPEG encode run on the Orin's CPUs: a lower mode (fewer, slower cores) delays every
             # image. Mode 0 is MAXN on the AGX Orin; it applies live and nvpmodel keeps it across reboots.
             steps.append(self.sudo(key, "nvpmodel -m 0"))

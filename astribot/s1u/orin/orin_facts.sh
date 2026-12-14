@@ -42,4 +42,5 @@ emit vendor_ros "$(
   printf '; ROS_MASTER_URI in the vendor env: '
   grep -h ROS_MASTER_URI ~/astribot_workspace/*.sh ~/.bashrc 2>/dev/null | head -2 | tr '\n' ' '
 )"
-emit power_mode "$(nvpmodel -q 2>/dev/null | tail -1)"
+# nvpmodel -q also prints errors after the mode on some releases; its status file holds the mode alone.
+emit power_mode "$(sed -n 's/^pmode://p' /var/lib/nvpmodel/status 2>/dev/null)"
