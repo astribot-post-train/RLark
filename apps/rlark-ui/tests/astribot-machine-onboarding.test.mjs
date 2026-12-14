@@ -5,7 +5,10 @@ import test from "node:test";
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
 test("scanned onboarding selects Robot or Server and uses the scanned identity for SSH", async () => {
-  const dialog = await read("../src/astribot/pages/JoinMachinesDialog.tsx");
+  const dialog = [
+    await read("../src/astribot/pages/JoinMachinesDialog.tsx"),
+    await read("../src/astribot/pages/JoinMachinesFields.tsx"),
+  ].join("\n");
   assert.match(dialog, /value="Robot"/);
   assert.match(dialog, /value="Server"/);
   assert.match(dialog, /machine_name: selectedMachine\.name/);
@@ -17,7 +20,10 @@ test("scanned onboarding selects Robot or Server and uses the scanned identity f
 });
 
 test("machines of a multi-select take one class and a number each", async () => {
-  const dialog = await read("../src/astribot/pages/JoinMachinesDialog.tsx");
+  const dialog = [
+    await read("../src/astribot/pages/JoinMachinesDialog.tsx"),
+    await read("../src/astribot/pages/JoinMachinesFields.tsx"),
+  ].join("\n");
   assert.match(dialog, /machineType === "Robot" && \(unclassified \|\| machines\.length === 1\)/);
   assert.match(dialog, /number: Number\(numbers\[name\]\)/);
   assert.match(dialog, /\.\.\.\(nodeClass \? \{ node_class: nodeClass \} : \{\}\)/);

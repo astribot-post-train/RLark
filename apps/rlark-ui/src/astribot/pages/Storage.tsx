@@ -1,22 +1,7 @@
-import { useEscape } from "../components/dialogKeyboard";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import {
-  AlertCircle,
-  Boxes,
-  ChevronRight,
-  Database,
-  FolderOpen,
-  HardDrive,
-  Link2,
-  Pencil,
-  Plus,
-  Trash2,
-  X,
-} from "lucide-react";
-import { ApiError, errorMessage } from "../../api";
-import { clustersApi, storageClassesApi } from "../../backend";
-import { type StorageProvider } from "../../data";
-import { copy, type Copy } from "../../i18n";
+import { useEffect, useMemo, useState } from "react";
+import { Boxes, Database, FolderOpen, HardDrive, Pencil, Plus, Trash2 } from "lucide-react";
+import { storageClassesApi } from "../../backend";
+import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import {
   ColumnFilterButton,
   PageToolbar,
@@ -24,95 +9,15 @@ import {
   RefreshOverlay,
   useColumnFilter,
 } from "../../components/shared";
-import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
+import { copy, type Copy } from "../../i18n";
 import { storageCopy } from "../i18n";
-import { S3StorageFields } from "../components/S3StorageFields";
-import { SmbStorageFields } from "../components/SmbStorageFields";
-import {
-  smbLocation,
-  storageLocation,
-  storageProviderLabel,
-} from "../lib/smbStorage";
-import {
-  normalizeStorageClass,
-  storageClassPayload,
-  storageClassToForm,
-  storageVolumeExample,
-  type StorageClass,
-  type StorageClassFormState,
-  type StorageType,
-} from "../lib/storageClass";
+import { storageLocation, storageProviderLabel } from "../lib/smbStorage";
+import { normalizeStorageClass, type StorageClass } from "../lib/storageClass";
+import { StorageClassCreatePage } from "./StorageClassCreatePage";
+import { StorageClassDetailPage } from "./StorageClassDetailPage";
 
 export { StorageClassFilesPage } from "../../pages/Storage";
-
-type ProviderOption = {
-  name: string;
-  value: string;
-};
-
-type GatewayErrorBody = {
-  code?: string;
-  details?: { fields?: string[] };
-};
-
-function storageClassSubmissionError(
-  error: unknown,
-  s: ReturnType<typeof storageCopy>,
-  zh: boolean,
-  fallback: string,
-) {
-  if (!(error instanceof ApiError)) return fallback;
-
-  const body = error.body as GatewayErrorBody | undefined;
-  if (body?.code === "STORAGE_CLASS_REQUIRED_FIELDS") {
-    const labelMap: Record<string, string> = {
-      name: s.name,
-      bucket: s.bucket,
-      access_key_secret: s.accessKeySecret,
-      host: s.host,
-      share: s.share,
-      username: s.username,
-      password: s.password,
-    };
-    const labels = (body.details?.fields ?? [])
-      .filter((field) => field in labelMap)
-      .map((field) => labelMap[field]);
-    if (labels.length > 0) {
-      return zh
-        ? `请填写必填字段：${labels.join("、")}。`
-        : `Required fields: ${labels.join(", ")}.`;
-    }
-  }
-
-  return errorMessage(error.body) || error.message || fallback;
-}
-
-function storageBadgeLabel(
-  storageClass: StorageClass,
-  s: ReturnType<typeof storageCopy>,
-  zh: boolean,
-): string {
-  if (storageClass.type === "hostpath") return s.typeHostPath;
-  if (storageClass.type === "smb") return "SMB / NAS";
-  if (storageClass.pathStyle) {
-    return zh ? "Path Style 已启用" : "Path Style enabled";
-  }
-  return zh ? "标准访问模式" : "Standard access";
-}
-
-function submitButtonLabel(
-  submitting: boolean,
-  isEdit: boolean,
-  createBtn: string,
-  zh: boolean,
-): string {
-  if (submitting) {
-    if (isEdit) return zh ? "保存中..." : "Saving...";
-    return zh ? "创建中..." : "Creating...";
-  }
-  if (isEdit) return zh ? "保存修改" : "Save changes";
-  return createBtn;
-}
+export { StorageClassCreatePage, StorageClassDetailPage };
 
 export function StorageClassesPage({
   copy: c,
@@ -150,9 +55,9 @@ export function StorageClassesPage({
     setLoading(true);
     try {
       const data = await storageClassesApi.list();
-      const list: StorageClass[] = Object.values(
-        data as Record<string, StorageClass>,
-      ).map(normalizeStorageClass);
+      const list: StorageClass[] = Object.values(data as Record<string, StorageClass>).map(
+        normalizeStorageClass,
+      );
       setRealClasses(list);
     } catch {
       setRealClasses([]);
@@ -168,12 +73,7 @@ export function StorageClassesPage({
   useEffect(() => setPage(1), [search, providerFilter, pageSize]);
 
   const handleDelete = async (id: string, name: string) => {
-    if (
-      !confirm(
-        zh ? `确定删除存储类 "${name}" 吗?` : `Delete storage class "${name}"?`,
-      )
-    )
-      return;
+    if (!confirm(s.deleteConfirm(name))) return;
     try {
       await storageClassesApi.remove(id || name);
       fetchClasses();
@@ -184,11 +84,7 @@ export function StorageClassesPage({
 
   if (selected) {
     return (
-      <StorageClassDetailPage
-        copy={c}
-        storageClass={selected}
-        onBack={() => onSelect()}
-      />
+      <StorageClassDetailPage copy={c} storageClass={selected} onBack={() => onSelect()} />
     );
   }
 
@@ -199,22 +95,16 @@ export function StorageClassesPage({
       storageProviderLabel(sc).toLowerCase().includes(query) ||
       storageLocation(sc).toLowerCase().includes(query);
     const providerHit =
-      providerFilter.length === 0 ||
-      providerFilter.includes(storageProviderLabel(sc));
+      providerFilter.length === 0 || providerFilter.includes(storageProviderLabel(sc));
     return matchesSearch && providerHit;
   });
-  const providers = Array.from(
-    new Set(realClasses.map((sc) => storageProviderLabel(sc))),
-  );
+  const providers = Array.from(new Set(realClasses.map((sc) => storageProviderLabel(sc))));
   const sortedClasses = [...filtered].sort((a, b) =>
     a.name.localeCompare(b.name, zh ? "zh-CN" : "en", { numeric: true }),
   );
   const totalPages = Math.max(1, Math.ceil(sortedClasses.length / pageSize));
   const currentPage = Math.min(page, totalPages);
-  const pagedClasses = sortedClasses.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize,
-  );
+  const pagedClasses = sortedClasses.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <div className="page-content resource-page storage-class-page">
@@ -234,18 +124,15 @@ export function StorageClassesPage({
           </button>
         </div>
       </div>
-      <section
-        className="storage-overview-grid"
-        aria-label={zh ? "存储资源概况" : "Storage overview"}
-      >
+      <section className="storage-overview-grid" aria-label={s.overviewAria}>
         <div className="storage-overview-card purple">
           <span>
             <Database size={18} />
           </span>
           <div>
-            <small>{zh ? "存储类" : "Storage classes"}</small>
+            <small>{s.storageClasses}</small>
             <strong>{realClasses.length}</strong>
-            <em>{zh ? "个可用存储配置" : "available configurations"}</em>
+            <em>{s.availableConfigs}</em>
           </div>
         </div>
         <div className="storage-overview-card orange">
@@ -253,7 +140,7 @@ export function StorageClassesPage({
             <Boxes size={18} />
           </span>
           <div>
-            <small>{zh ? "存储提供商" : "Providers"}</small>
+            <small>{s.providers}</small>
             <strong>{providers.length}</strong>
             <em>{providers.join(" · ") || "—"}</em>
           </div>
@@ -274,16 +161,10 @@ export function StorageClassesPage({
       >
         <div className="storage-table-heading">
           <div>
-            <strong>{zh ? "存储资源" : "Storage resources"}</strong>
-            <small>
-              {zh
-                ? "管理存储桶和访问配置"
-                : "Manage buckets and access settings"}
-            </small>
+            <strong>{s.storageResources}</strong>
+            <small>{s.manageBuckets}</small>
           </div>
-          <span>
-            {zh ? `共 ${filtered.length} 项` : `${filtered.length} items`}
-          </span>
+          <span>{s.itemsCount(filtered.length)}</span>
         </div>
         <table>
           <thead>
@@ -298,14 +179,14 @@ export function StorageClassesPage({
               </th>
               <th>{s.bucket}</th>
               <th>{s.description}</th>
-              <th className="storage-actions-col">{zh ? "操作" : "Actions"}</th>
+              <th className="storage-actions-col">{s.actions}</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={5} className="storage-empty-cell">
-                  {loading ? (zh ? "加载中..." : "Loading...") : s.noData}
+                  {loading ? s.loading : s.noData}
                 </td>
               </tr>
             )}
@@ -315,7 +196,7 @@ export function StorageClassesPage({
                   <button
                     className="storage-name-cell"
                     onClick={() => onSelect(sc.id)}
-                    aria-label={`${zh ? "查看存储类" : "View storage class"} ${sc.name}`}
+                    aria-label={`${s.viewStorageClass} ${sc.name}`}
                   >
                     <span>
                       <HardDrive size={16} />
@@ -326,17 +207,13 @@ export function StorageClassesPage({
                   </button>
                 </td>
                 <td>
-                  <span className="storage-provider-chip">
-                    {storageProviderLabel(sc)}
-                  </span>
+                  <span className="storage-provider-chip">{storageProviderLabel(sc)}</span>
                 </td>
                 <td>
                   <code className="inline-code">{storageLocation(sc)}</code>
                 </td>
                 <td>
-                  <span className="storage-description">
-                    {sc.description || "—"}
-                  </span>
+                  <span className="storage-description">{sc.description || "—"}</span>
                 </td>
                 <td className="storage-actions-col">
                   <div className="row-actions">
@@ -354,7 +231,7 @@ export function StorageClassesPage({
                     )}
                     <button
                       className="icon-button"
-                      title={zh ? "编辑存储类" : "Edit storage class"}
+                      title={s.editStorageClass}
                       onClick={(e) => {
                         e.stopPropagation();
                         setEditingClass(sc);
@@ -377,10 +254,7 @@ export function StorageClassesPage({
             ))}
           </tbody>
         </table>
-        <RefreshOverlay
-          visible={loading}
-          label={zh ? "正在刷新存储类列表" : "Refreshing storage class list"}
-        />
+        <RefreshOverlay visible={loading} label={s.refreshingList} />
       </section>
       <Pagination
         page={currentPage}
@@ -412,475 +286,6 @@ export function StorageClassesPage({
           onBack={() => setEditingClass(null)}
         />
       )}
-    </div>
-  );
-}
-
-type DetailRow = [label: string, value: string | undefined, multiline?: boolean];
-
-function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>, zh: boolean) {
-  const basic: DetailRow[] = [[s.provider, storageProviderLabel(storage)]];
-  const connection: DetailRow[] = [];
-  switch (storage.type) {
-    case "hostpath":
-      basic.push([s.hostPath, storage.path || "—"], [s.fsType, storage.fs_type || "—"]);
-      connection.push([zh ? "集群" : "Clusters", storage.clusters.join(", ") || "—"]);
-      break;
-    case "smb":
-      basic.push([s.share, smbLocation(storage)], [s.username, storage.username || "—"]);
-      connection.push([s.host, storage.host || "—"], [s.domain, storage.domain || "—"]);
-      break;
-    case "s3": {
-      basic.push([s.bucket, storage.bucket], [s.region, storage.region || "—"]);
-      connection.push(
-        [s.endpoint, storage.endpoint || "—"],
-        [s.mountEndpoint, storage.mount_endpoint || storage.endpoint || "—"],
-      );
-      const endpoints = Object.entries(storage.cluster_mount_endpoints ?? {});
-      if (endpoints.length) {
-        connection.push([s.clusterEndpoints, endpoints.map(([id, url]) => `${id}: ${url}`).join("\n"), true]);
-      }
-      const options = [
-        ...(storage.effective_mount_options ?? []),
-        ...Object.entries(storage.effective_backend_options ?? {}).map(([key, value]) => `${key}=${value}`),
-      ];
-      connection.push(
-        [s.pathStyle, storage.pathStyle ? (zh ? "启用" : "Enabled") : (zh ? "禁用" : "Disabled")],
-        [s.prefix, storage.prefix || "—"],
-        [s.vfsCacheMode, storage.vfs_cache_mode],
-        [zh ? "挂载配置" : "Mount profile", storage.mount_profile],
-        [zh ? "生效选项（新挂载）" : "Effective options (new mounts)", options.join("\n"), true],
-      );
-      break;
-    }
-  }
-  basic.push([s.createdAt, storage.createdAt || "—"]);
-  connection.push([s.description, storage.description || "—"]);
-  const profiles = Object.entries(storage.profiles ?? {})
-    .map(([name, value]) => `${name}${name === storage.default_profile ? " *" : ""}: ${value}`)
-    .join("\n");
-  const usage: DetailRow[] = [
-    [s.profiles, profiles || (storage.type === "hostpath" ? "default, read" : "—"), true],
-    ["YAML", storageVolumeExample(storage.name), true],
-  ];
-  return [
-    { icon: Database, title: s.basicInfo, hint: zh ? "存储资源的归属与基础配置" : "Ownership and base configuration", rows: basic },
-    { icon: Link2, title: s.connection, hint: zh ? "访问端点与连接方式" : "Endpoint and connection mode", rows: connection },
-    { icon: HardDrive, title: s.usage, hint: s.usageHint, rows: usage },
-  ];
-}
-
-export function StorageClassDetailPage({
-  copy: c,
-  storageClass,
-  onBack,
-}: {
-  copy: Copy;
-  storageClass: StorageClass;
-  onBack: () => void;
-}) {
-  const s = storageCopy(c);
-  const zh = c === copy.zh;
-  return (
-    <div className="page-content resource-page storage-detail-page">
-      <div className="section-heading storage-detail-hero">
-        <div>
-          <button
-            type="button"
-            className="plain-button back-button"
-            onClick={onBack}
-          >
-            ← {zh ? "返回存储列表" : "Back to storage"}
-          </button>
-          <span className="eyebrow">
-            <HardDrive size={13} />
-            {s.eyebrow}
-          </span>
-          <h2>{storageClass.name}</h2>
-          <p>
-            {storageProviderLabel(storageClass)} ·{" "}
-            {storageLocation(storageClass)}
-          </p>
-          <div className="storage-detail-badges">
-            <span>{storageClass.namespace}</span>
-            <span>{storageBadgeLabel(storageClass, s, zh)}</span>
-          </div>
-        </div>
-      </div>
-      <div className="node-detail-body storage-detail-layout">
-        {storageDetails(storageClass, s, zh).map(({ icon: Icon, title, hint, rows }) => (
-          <section key={title} className="node-detail-section storage-detail-panel">
-            <span className="node-detail-label"><Icon size={15} />{title}</span>
-            <p className="storage-detail-section-copy">{hint}</p>
-            <div className="node-detail-grid storage-detail-info-grid">
-              {rows.map(([label, value, multiline]) => (
-                <div key={label}>
-                  <span className="muted">{label}</span>
-                  {multiline ? <pre>{value}</pre> : <strong>{value}</strong>}
-                </div>
-              ))}
-            </div>
-          </section>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function StorageClassCreatePage({
-  copy: c,
-  onBack,
-  onCreated,
-  initialStorageClass,
-}: {
-  copy: Copy;
-  onBack: () => void;
-  onCreated?: () => void;
-  initialStorageClass?: StorageClass;
-}) {
-  const s = storageCopy(c);
-  const zh = c === copy.zh;
-  const isEdit = Boolean(initialStorageClass);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const [form, setForm] = useState<StorageClassFormState>(() =>
-    storageClassToForm(initialStorageClass),
-  );
-  const [providerOptions, setProviderOptions] = useState<ProviderOption[]>([]);
-  const [clusterOptions, setClusterOptions] = useState<
-    Array<{ id: string; name: string }>
-  >([]);
-  const [clustersMenuOpen, setClustersMenuOpen] = useState(false);
-  const clustersMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setForm(storageClassToForm(initialStorageClass));
-  }, [initialStorageClass]);
-
-  // Providers must use the backend canonical names so rclone recognizes them.
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([
-      storageClassesApi.providers().catch(() => []),
-      clustersApi
-        .list<{ id?: string; name?: string }>()
-        .catch(() => []),
-    ]).then(([providers, clusters]) => {
-      if (cancelled) return;
-      setProviderOptions(
-        providers
-          .map((provider) => ({
-            name: provider.name ?? provider.value ?? "",
-            value: provider.value ?? "",
-          }))
-          .filter((provider) => provider.value),
-      );
-      setClusterOptions(
-        clusters
-          .map((cluster) => {
-            const id = cluster.id || cluster.name || "";
-            return { id, name: cluster.name || id };
-          })
-          .filter((cluster) => cluster.id),
-      );
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    const handlePointerDown = (event: PointerEvent) => {
-      if (
-        clustersMenuRef.current &&
-        !clustersMenuRef.current.contains(event.target as Node)
-      ) {
-        setClustersMenuOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, []);
-
-  useEscape(() => {
-    if (clustersMenuOpen) setClustersMenuOpen(false);
-    else if (!submitting) onBack();
-  }, false);
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setError("");
-    const payload = storageClassPayload(form);
-    try {
-      if (isEdit)
-        await storageClassesApi.update(initialStorageClass!.name, payload);
-      else await storageClassesApi.create(payload);
-      onCreated?.();
-      onBack();
-    } catch (err) {
-      setError(storageClassSubmissionError(err, s, zh, s.createFailed));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const clusterCountLabel =
-    form.clusters.length === 0
-      ? zh
-        ? "请选择集群"
-        : "Select clusters"
-      : zh
-        ? `已选择 ${form.clusters.length} 个集群`
-        : `${form.clusters.length} cluster${form.clusters.length === 1 ? "" : "s"} selected`;
-
-  return (
-    // Keep backdrop clicks from discarding unsaved form input; close via button or Escape.
-    <div className="modal-backdrop storage-create-backdrop">
-      <div
-        className="modal storage-create-modal"
-        role="dialog"
-        aria-modal="true"
-      >
-        <div className="modal-head storage-create-head">
-          <div>
-            <span className="eyebrow">
-              <HardDrive size={13} />
-              {s.eyebrow}
-            </span>
-            <h2>
-              {isEdit ? (zh ? "编辑存储类" : "Edit storage class") : s.createTitle}
-            </h2>
-            <p>
-              {isEdit
-                ? zh
-                  ? "调整对象存储配置和访问参数。"
-                  : "Update object storage settings and access parameters."
-                : s.desc}
-            </p>
-          </div>
-          <button
-            type="button"
-            className="icon-button storage-create-close"
-            aria-label={zh ? "关闭" : "Close"}
-            onClick={onBack}
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <form onSubmit={handleSubmit} className="storage-create-form">
-          <div className="form-section">
-            <strong>{s.basicInfo}</strong>
-            <div className="form-grid">
-              <label>
-                {s.name} *
-                <input
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="ks3"
-                />
-                {isEdit && <span className="muted">{s.renameHint}</span>}
-              </label>
-              <label>
-                {s.type} *
-                <select
-                  required
-                  disabled={isEdit}
-                  value={form.type}
-                  onChange={(e) =>
-                    setForm({ ...form, type: e.target.value as StorageType })
-                  }
-                >
-                  <option value="s3">{s.typeS3}</option>
-                  <option value="smb">{s.typeSMB}</option>
-                  <option value="hostpath">{s.typeHostPath}</option>
-                </select>
-              </label>
-              {form.type === "s3" && (
-                <label>
-                  {s.provider} *
-                  <select
-                    required
-                    value={form.provider}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        provider: e.target.value as StorageProvider,
-                      })
-                    }
-                  >
-                    <option value="">{zh ? "请选择" : "Select"}</option>
-                    {providerOptions.map((p, index) => (
-                      <option key={`${p.value}-${index}`} value={p.value}>
-                        {p.name}
-                      </option>
-                    ))}
-                    {form.provider &&
-                      !providerOptions.some(
-                        (p) => p.value === form.provider,
-                      ) && (
-                        <option value={form.provider}>{form.provider}</option>
-                      )}
-                  </select>
-                </label>
-              )}
-            </div>
-          </div>
-          <div className="form-section">
-            <strong>{zh ? "关联集群" : "Associated clusters"}</strong>
-            <div className="registry-cluster-select" ref={clustersMenuRef}>
-              <button
-                type="button"
-                className="registry-cluster-trigger"
-                aria-expanded={clustersMenuOpen}
-                aria-haspopup="listbox"
-                onClick={() => setClustersMenuOpen((open) => !open)}
-              >
-                <span>{clusterCountLabel}</span>
-                <ChevronRight
-                  size={16}
-                  className={clustersMenuOpen ? "open" : ""}
-                />
-              </button>
-              {clustersMenuOpen && (
-                <div className="registry-cluster-options" role="listbox">
-                  {Array.from(
-                    new Set([
-                      ...clusterOptions.map((cluster) => cluster.id),
-                      ...form.clusters,
-                    ]),
-                  )
-                    .sort()
-                    .map((id) => {
-                      const option = clusterOptions.find(
-                        (cluster) => cluster.id === id,
-                      );
-                      return (
-                        <label
-                          key={id}
-                          className={form.clusters.includes(id) ? "active" : ""}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={form.clusters.includes(id)}
-                            onChange={() =>
-                              setForm({
-                                ...form,
-                                clusters: form.clusters.includes(id)
-                                  ? form.clusters.filter(
-                                      (cluster) => cluster !== id,
-                                    )
-                                  : [...form.clusters, id].sort(),
-                              })
-                            }
-                          />
-                          <span>
-                            <strong>{option?.name || id}</strong>
-                          </span>
-                        </label>
-                      );
-                    })}
-                  {clusterOptions.length === 0 &&
-                    form.clusters.length === 0 && (
-                      <p>{zh ? "暂无可选集群" : "No clusters available"}</p>
-                    )}
-                </div>
-              )}
-            </div>
-          </div>
-          {form.type === "smb" && (
-            <SmbStorageFields
-              copy={c}
-              zh={zh}
-              isEdit={isEdit}
-              value={form}
-              onChange={(patch) => setForm({ ...form, ...patch })}
-            />
-          )}
-          {form.type === "hostpath" && (
-            <div className="form-section">
-              <strong>{s.connection}</strong>
-              <div className="form-grid">
-                <label>
-                  {s.hostPath} *
-                  <input
-                    required
-                    value={form.path}
-                    onChange={(e) => setForm({ ...form, path: e.target.value })}
-                    placeholder="/mnt/xc_kpfs/regular/post_train"
-                  />
-                  <span className="muted">{s.hostPathHint}</span>
-                </label>
-                <label className="field">
-                  {s.fsType}
-                  <input
-                    value={form.fs_type}
-                    onChange={(e) =>
-                      setForm({ ...form, fs_type: e.target.value })
-                    }
-                    placeholder="kingstorage"
-                  />
-                  <span className="muted">{s.fsTypeHint}</span>
-                </label>
-              </div>
-            </div>
-          )}
-          {form.type === "s3" && (
-            <S3StorageFields
-              copy={c}
-              zh={zh}
-              isEdit={isEdit}
-              value={form}
-              onChange={(patch) => setForm({ ...form, ...patch })}
-            />
-          )}
-          <div className="form-section">
-            <label>
-              {s.description}
-              <textarea
-                value={form.description}
-                onChange={(e) =>
-                  setForm({ ...form, description: e.target.value })
-                }
-                placeholder={
-                  zh
-                    ? "描述存储类的用途和特性"
-                    : "Describe the purpose and characteristics of the storage class"
-                }
-                rows={3}
-              />
-            </label>
-          </div>
-          {error && (
-            <div className="storage-create-error" role="alert">
-              <AlertCircle size={18} aria-hidden="true" />
-              <span>{error}</span>
-              <button
-                type="button"
-                className="storage-create-error-close"
-                aria-label={zh ? "关闭错误提示" : "Dismiss error"}
-                onClick={() => setError("")}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-          )}
-          <div className="form-actions">
-            <button type="button" className="secondary-button" onClick={onBack}>
-              {zh ? "取消" : "Cancel"}
-            </button>
-            <button
-              type="submit"
-              className="primary-button"
-              disabled={submitting}
-            >
-              <Plus size={17} />
-              {submitButtonLabel(submitting, isEdit, s.createBtn, zh)}
-            </button>
-          </div>
-        </form>
-      </div>
     </div>
   );
 }

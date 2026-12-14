@@ -5,21 +5,19 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type MutableRefObject,
 } from "react";
-import { Eye, EyeOff, LoaderCircle, Server, Shield } from "lucide-react";
+import { Eye, EyeOff, Server, Shield } from "lucide-react";
 import type { Lang } from "../../i18n";
-import {
-  clusterProvisionsApi,
-  clusterTypes,
-  selfHealApi,
-  type ClusterType,
-} from "../api";
-import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
-import { RetryClear } from "../components/RetryClear";
-import { StageList } from "../components/StageList";
+import { clusterProvisionsApi, clusterTypes, type ClusterType } from "../api";
 import { useAction } from "../components/useAction";
-import {defaultClusterName, provisionView, type ClusterProvision, type NewClusterForm} from "../lib/clusterProvision";
-import {newClusterProblem} from "../lib/newClusterForm.js";
+import { bilingual } from "../i18n";
+import {
+  defaultClusterName,
+  provisionView,
+  type ClusterProvision,
+  type NewClusterForm,
+} from "../lib/clusterProvision";
 import {
   firstNewClusterProblem,
   newClusterFieldProblems,
@@ -27,7 +25,15 @@ import {
   provisionProgress,
   type NewClusterField,
 } from "../lib/newClusterForm";
-import { IssuedJoinCode, ttlOptions } from "./JoinNode";
+import { newClusterProblem } from "../lib/newClusterForm.js";
+import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
+import {
+  NewClusterActionButtons,
+  NewClusterHistory,
+  NewClusterProgressCard,
+  NewClusterSummaryCard,
+  ValidationAlert,
+} from "./NewClusterAside";
 import "../components/provision.css";
 
 const emptyForm: NewClusterForm = {
@@ -43,20 +49,384 @@ const emptyForm: NewClusterForm = {
   tunnelEndpoint: "",
 };
 
-function provisionPhaseLabel(phase: string | undefined, zh: boolean) {
-  if (phase === "Succeeded") return zh ? "已建好" : "Made";
-  if (phase === "Failed") return zh ? "失败" : "Failed";
-  return zh ? "进行中" : "Running";
+function clusterTypeDescription(value: ClusterType, zh: boolean): string {
+  const t = bilingual(zh);
+  return value === "gpu"
+    ? t("面向 GPU 工作负载", "For GPU workloads")
+    : t("面向机器人与具身设备", "For robots and embodied devices");
 }
 
-function provisionPhaseClass(phase: string | undefined) {
-  if (phase === "Succeeded") return "status-online";
-  if (phase === "Failed") return "status-failed";
-  return "status-pending";
+function NewClusterFieldInput({
+  field,
+  label,
+  placeholder,
+  value,
+  error,
+  type = "text",
+  helper,
+  full,
+  reveal,
+  showPassword,
+  zh,
+  refs,
+  onChange,
+  onTogglePassword,
+}: {
+  field: NewClusterField;
+  label: string;
+  placeholder: string;
+  value: string;
+  error?: string;
+  type?: string;
+  helper?: string;
+  full?: boolean;
+  reveal?: boolean;
+  showPassword?: boolean;
+  zh: boolean;
+  refs: MutableRefObject<Partial<Record<NewClusterField, HTMLElement | null>>>;
+  onChange: (value: string) => void;
+  onTogglePassword?: () => void;
+}) {
+  const t = bilingual(zh);
+  const errorID = `new-cluster-${field}-error`;
+  const describedBy =
+    [helper ? `${errorID}-help` : "", error ? errorID : ""].filter(Boolean).join(" ") || undefined;
+  const control = (
+    <input
+      ref={(element) => {
+        refs.current[field] = element;
+      }}
+      type={reveal ? (showPassword ? "text" : "password") : type}
+      value={value}
+      placeholder={placeholder || undefined}
+      autoComplete={field === "password" ? "new-password" : "off"}
+      onChange={(event) => onChange(event.target.value)}
+      aria-invalid={Boolean(error)}
+      aria-describedby={describedBy}
+    />
+  );
+  return (
+    <label className={`new-cluster-field${full ? " is-full" : ""}`}>
+      <span>{label}</span>
+      {reveal ? (
+        <span className="new-cluster-password">
+          {control}
+          <button
+            type="button"
+            className="new-cluster-password-toggle"
+            aria-label={showPassword ? t("隐藏密码", "Hide password") : t("显示密码", "Show password")}
+            onClick={onTogglePassword}
+          >
+            {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
+        </span>
+      ) : (
+        control
+      )}
+      {helper && (
+        <small id={`${errorID}-help`} className="new-cluster-helper">
+          {helper}
+        </small>
+      )}
+      {error && (
+        <small className="field-error" id={errorID}>
+          {error}
+        </small>
+      )}
+    </label>
+  );
+}
+
+function NewClusterFormPanel({
+  form,
+  fieldProblems,
+  remaining,
+  submitted,
+  showPassword,
+  busy,
+  error,
+  loadError,
+  cleared,
+  zh,
+  refs,
+  onUpdate,
+  onTogglePassword,
+  onSubmit,
+  onReset,
+  onRefresh,
+}: {
+  form: NewClusterForm;
+  fieldProblems: Partial<Record<NewClusterField, string>>;
+  remaining: number;
+  submitted: boolean;
+  showPassword: boolean;
+  busy: boolean;
+  error: string;
+  loadError: string;
+  cleared: string[];
+  zh: boolean;
+  refs: MutableRefObject<Partial<Record<NewClusterField, HTMLElement | null>>>;
+  onUpdate: (key: NewClusterField, value: string) => void;
+  onTogglePassword: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onReset: () => void;
+  onRefresh: () => void;
+}) {
+  const t = bilingual(zh);
+  const defaultClusterHint = form.clusterType
+    ? defaultClusterName(form.site || "<site>", form.clusterType)
+    : t("选择类型后生成", "generated after type selection");
+  const clusterValue =
+    form.cluster || (form.clusterType ? defaultClusterName(form.site, form.clusterType) : "");
+
+  return (
+    <form
+      id="new-cluster-form"
+      className="new-cluster-form"
+      onSubmit={onSubmit}
+      noValidate
+      aria-busy={busy}
+    >
+      {submitted && <ValidationAlert remaining={remaining} zh={zh} variant="form" />}
+      <section className="cluster-enrollment-card new-cluster-card">
+        <div className="cluster-enrollment-card-head">
+          <span className="cluster-enrollment-step">01</span>
+          <div>
+            <strong>{t("场地与身份", "Site and identity")}</strong>
+            <small>
+              {t(
+                "选择集群类型并命名场地与集群。",
+                "Choose a cluster type and name the site and cluster.",
+              )}
+            </small>
+          </div>
+        </div>
+        <fieldset
+          className="new-cluster-type-field"
+          aria-describedby={fieldProblems.clusterType ? "new-cluster-type-error" : undefined}
+        >
+          <legend>{t("集群类型", "Cluster type")}</legend>
+          <div className="new-cluster-type-cards">
+            {clusterTypes.map((type) => (
+              <label
+                key={type.value}
+                className={`new-cluster-type-card${form.clusterType === type.value ? " is-selected" : ""}`}
+              >
+                <input
+                  ref={
+                    type.value === "gpu"
+                      ? (element) => {
+                          refs.current.clusterType = element;
+                        }
+                      : undefined
+                  }
+                  type="radio"
+                  name="clusterType"
+                  value={type.value}
+                  checked={form.clusterType === type.value}
+                  onChange={() => onUpdate("clusterType", type.value)}
+                  aria-invalid={Boolean(fieldProblems.clusterType)}
+                />
+                <span className="new-cluster-type-icon">
+                  <Server size={18} />
+                </span>
+                <span>
+                  <strong>{t(type.zh, type.en)}</strong>
+                  <small>{clusterTypeDescription(type.value, zh)}</small>
+                </span>
+              </label>
+            ))}
+          </div>
+          {fieldProblems.clusterType && (
+            <small className="field-error" id="new-cluster-type-error">
+              {fieldProblems.clusterType}
+            </small>
+          )}
+        </fieldset>
+        <div className="new-cluster-fields">
+          <NewClusterFieldInput
+            field="site"
+            label={t("场地名", "Site name")}
+            placeholder="baidu"
+            value={form.site}
+            error={fieldProblems.site}
+            helper={t("小写字母、数字和连字符", "Lower-case letters, digits and hyphens")}
+            zh={zh}
+            refs={refs}
+            onChange={(value) => onUpdate("site", value)}
+          />
+          <NewClusterFieldInput
+            field="cluster"
+            label={t("集群名", "Cluster name")}
+            placeholder=""
+            value={clusterValue}
+            error={fieldProblems.cluster}
+            helper={t(`默认：${defaultClusterHint}`, `Default: ${defaultClusterHint}`)}
+            zh={zh}
+            refs={refs}
+            onChange={(value) => onUpdate("cluster", value)}
+          />
+          {form.joinBy === "ssh" && (
+            <NewClusterFieldInput
+              field="tunnelEndpoint"
+              label={t("隧道端点（选填）", "Tunnel endpoint (optional)")}
+              placeholder={
+                form.address.trim() ? `${form.address.trim()}:51820` : "1.2.3.4:51820"
+              }
+              value={form.tunnelEndpoint}
+              error={fieldProblems.tunnelEndpoint}
+              full
+              helper={t(
+                "留空使用机器 IP 和 UDP 51820。建议值仅作提示，不会自动填写。",
+                "Leave empty to use the machine IP at UDP 51820. The suggestion is not filled in automatically.",
+              )}
+              zh={zh}
+              refs={refs}
+              onChange={(value) => onUpdate("tunnelEndpoint", value)}
+            />
+          )}
+        </div>
+      </section>
+      <section className="cluster-enrollment-card new-cluster-card">
+        <div className="cluster-enrollment-card-head">
+          <span className="cluster-enrollment-step">02</span>
+          <div>
+            <strong>{t("第一台机器", "First machine")}</strong>
+            <small>
+              {t(
+                "需要 systemd、tar 和 WireGuard 内核模块，且允许隧道 UDP 入站。",
+                "Requires systemd, tar, WireGuard kernel module, and inbound tunnel UDP access.",
+              )}
+            </small>
+          </div>
+        </div>
+        <div className="new-cluster-fields">
+          <label className="new-cluster-field is-full">
+            <span>{t("怎么接入", "How it joins")}</span>
+            <select
+              value={form.joinBy}
+              onChange={(event) => onUpdate("joinBy", event.target.value)}
+            >
+              <option value="ssh">
+                {t(
+                  "RLark 经 SSH 登录（机器有能连到的地址）",
+                  "RLark logs in over SSH (the machine has an address)",
+                )}
+              </option>
+              <option value="code">
+                {t(
+                  "入网码（机器只能上公网，没有公网 IP）",
+                  "A join code (the machine is on the Internet with no address of its own)",
+                )}
+              </option>
+            </select>
+          </label>
+          {form.joinBy === "code" && (
+            <NewClusterFieldInput
+              field="nodeName"
+              label={t("节点名", "Node name")}
+              placeholder="shenzhen-desk"
+              value={form.nodeName}
+              error={fieldProblems.nodeName}
+              full
+              helper={t(
+                "新建后在右侧“创建进度”里生成入网码，在那台机器上粘一行命令",
+                "After creating, give out the code under Provisioning and paste its line on the machine",
+              )}
+              zh={zh}
+              refs={refs}
+              onChange={(value) => onUpdate("nodeName", value)}
+            />
+          )}
+        </div>
+        {form.joinBy === "ssh" && (
+          <div className="new-cluster-fields">
+            <NewClusterFieldInput
+              field="address"
+              label={t("机器 IP 或主机名", "Machine IP or hostname")}
+              placeholder="1.2.3.4"
+              value={form.address}
+              error={fieldProblems.address}
+              full
+              zh={zh}
+              refs={refs}
+              onChange={(value) => onUpdate("address", value)}
+            />
+            <NewClusterFieldInput
+              field="port"
+              label={t("SSH 端口", "SSH port")}
+              placeholder="22"
+              value={form.port}
+              error={fieldProblems.port}
+              zh={zh}
+              refs={refs}
+              onChange={(value) => onUpdate("port", value)}
+            />
+            <NewClusterFieldInput
+              field="user"
+              label={t("SSH 账号", "SSH account")}
+              placeholder="root"
+              value={form.user}
+              error={fieldProblems.user}
+              zh={zh}
+              refs={refs}
+              onChange={(value) => onUpdate("user", value)}
+            />
+            <NewClusterFieldInput
+              field="password"
+              label={t("SSH 密码", "SSH password")}
+              placeholder=""
+              value={form.password}
+              error={fieldProblems.password}
+              reveal
+              showPassword={showPassword}
+              helper={t(
+                "口令仅用于本次 SSH 操作，不会保存。",
+                "Used for this SSH operation only and never saved.",
+              )}
+              zh={zh}
+              refs={refs}
+              onChange={(value) => onUpdate("password", value)}
+              onTogglePassword={onTogglePassword}
+            />
+          </div>
+        )}
+        {error && (
+          <div className="cert-error" role="alert">
+            {error}
+          </div>
+        )}
+        {loadError && (
+          <div className="cert-error" role="alert">
+            <span>{loadError}</span>
+            <button type="button" className="secondary-button" onClick={onRefresh}>
+              {t("重试加载", "Retry loading")}
+            </button>
+          </div>
+        )}
+        {cleared.length > 0 && (
+          <ol className="provision-cleared">
+            {cleared.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        )}
+        <NewClusterActionButtons
+          busy={busy}
+          zh={zh}
+          className="new-cluster-form-actions"
+          submitId="new-cluster-submit"
+          showBusyLabel
+          onReset={onReset}
+        />
+      </section>
+    </form>
+  );
 }
 
 export function NewClusterPage({ lang }: { lang: Lang }) {
   const zh = lang === "zh";
+  const t = bilingual(zh);
   const [form, setForm] = useState<NewClusterForm>(emptyForm);
   const [provisions, setProvisions] = useState<ClusterProvision[]>([]);
   const [selected, setSelected] = useState("");
@@ -68,14 +438,14 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
   const [issued, setIssued] = useState<IssuedNodeAdmission>();
   const { pending: busy, error, setError, run } = useAction();
   const refs = useRef<Partial<Record<NewClusterField, HTMLElement | null>>>({});
+
   const problem = newClusterProblem(form, lang);
   const fieldProblems = useMemo(
     () => (submitted ? newClusterFieldProblems(form, lang) : {}),
     [submitted, form, lang],
   );
   const summary = newClusterSummary(form, lang);
-  const current =
-    provisions.find((p) => p.metadata?.name === selected) ?? provisions[0];
+  const current = provisions.find((p) => p.metadata?.name === selected) ?? provisions[0];
   const view = current ? provisionView(current, lang) : undefined;
   const progress = provisionProgress(current);
 
@@ -127,6 +497,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
 
   const update = (key: NewClusterField, value: string) =>
     setForm((currentForm) => ({ ...currentForm, [key]: value }));
+
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmitted(true);
@@ -147,75 +518,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
     });
   };
 
-  const input = (
-    key: NewClusterField,
-    label: string,
-    placeholder: string,
-    options: {
-      type?: string;
-      helper?: string;
-      full?: boolean;
-      value?: string;
-      reveal?: boolean;
-    } = {},
-  ) => {
-    const errorID = `new-cluster-${key}-error`;
-    const control = (
-      <input
-        ref={(element) => {
-          refs.current[key] = element;
-        }}
-        type={options.reveal ? (showPassword ? "text" : "password") : (options.type ?? "text")}
-        value={options.value ?? form[key]}
-        placeholder={placeholder || undefined}
-        autoComplete={key === "password" ? "new-password" : "off"}
-        onChange={(event) => update(key, event.target.value)}
-        aria-invalid={!!fieldProblems[key]}
-        aria-describedby={
-          [
-            options.helper ? `${errorID}-help` : "",
-            fieldProblems[key] ? errorID : "",
-          ]
-            .filter(Boolean)
-            .join(" ") || undefined
-        }
-      />
-    );
-    return (
-      <label
-        key={key}
-        className={`new-cluster-field${options.full ? " is-full" : ""}`}
-      >
-        <span>{label}</span>
-        {options.reveal ? (
-          <span className="new-cluster-password">
-            {control}
-            <button
-              type="button"
-              className="new-cluster-password-toggle"
-              aria-label={showPassword ? (zh ? "隐藏密码" : "Hide password") : (zh ? "显示密码" : "Show password")}
-              onClick={() => setShowPassword((value) => !value)}
-            >
-              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
-          </span>
-        ) : (
-          control
-        )}
-        {options.helper && (
-          <small id={`${errorID}-help`} className="new-cluster-helper">
-            {options.helper}
-          </small>
-        )}
-        {fieldProblems[key] && (
-          <small className="field-error" id={errorID}>
-            {fieldProblems[key]}
-          </small>
-        )}
-      </label>
-    );
-  };
-
   const reset = () => {
     setForm(emptyForm);
     setSubmitted(false);
@@ -223,12 +525,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
     setError("");
     setCleared([]);
   };
-  const timestamp = (provision: ClusterProvision) =>
-    provision.metadata?.creationTimestamp
-      ? new Date(provision.metadata.creationTimestamp).toLocaleString(
-          zh ? "zh-CN" : "en-US",
-        )
-      : "—";
 
   return (
     <div className="page-content resource-page create-cluster-page">
@@ -236,522 +532,75 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
         <div>
           <span className="eyebrow">
             <Shield size={13} />
-            {zh ? "新建集群" : "New Cluster"}
+            {t("新建集群", "New Cluster")}
           </span>
           <h2>
-            {zh ? "新建集群" : "New Cluster"}
-            <span className="new-cluster-heading-count">
-              {zh ? " · 2 步" : " · 2 steps"}
-            </span>
+            {t("新建集群", "New Cluster")}
+            <span className="new-cluster-heading-count">{t(" · 2 步", " · 2 steps")}</span>
           </h2>
           <p>
-            {zh
-              ? "从场地身份开始，再用 SSH 配置第一台机器。"
-              : "Set the site identity, then configure its first machine over SSH."}
+            {t(
+              "从场地身份开始，再用 SSH 配置第一台机器。",
+              "Set the site identity, then configure its first machine over SSH.",
+            )}
           </p>
         </div>
       </div>
       <div className="new-cluster-layout">
-        <form
-          id="new-cluster-form"
-          className="new-cluster-form"
+        <NewClusterFormPanel
+          form={form}
+          fieldProblems={fieldProblems}
+          remaining={summary.remaining}
+          submitted={submitted}
+          showPassword={showPassword}
+          busy={busy}
+          error={error}
+          loadError={loadError}
+          cleared={cleared}
+          zh={zh}
+          refs={refs}
+          onUpdate={update}
+          onTogglePassword={() => setShowPassword((value) => !value)}
           onSubmit={submit}
-          noValidate
-          aria-busy={busy}
-        >
-          {submitted && summary.remaining > 0 && (
-            <div className="new-cluster-validation-summary" role="alert">
-              {zh
-                ? `还需填写 ${summary.remaining} 项`
-                : `${summary.remaining} field${summary.remaining === 1 ? "" : "s"} still need attention`}
-            </div>
-          )}
-          <section className="cluster-enrollment-card new-cluster-card">
-            <div className="cluster-enrollment-card-head">
-              <span className="cluster-enrollment-step">01</span>
-              <div>
-                <strong>{zh ? "场地与身份" : "Site and identity"}</strong>
-                <small>
-                  {zh
-                    ? "选择集群类型并命名场地与集群。"
-                    : "Choose a cluster type and name the site and cluster."}
-                </small>
-              </div>
-            </div>
-            <fieldset
-              className="new-cluster-type-field"
-              aria-describedby={
-                fieldProblems.clusterType ? "new-cluster-type-error" : undefined
-              }
-            >
-              <legend>{zh ? "集群类型" : "Cluster type"}</legend>
-              <div className="new-cluster-type-cards">
-                {clusterTypes.map((type) => (
-                  <label
-                    key={type.value}
-                    className={`new-cluster-type-card${form.clusterType === type.value ? " is-selected" : ""}`}
-                  >
-                    <input
-                      ref={
-                        type.value === "gpu"
-                          ? (element) => {
-                              refs.current.clusterType = element;
-                            }
-                          : undefined
-                      }
-                      type="radio"
-                      name="clusterType"
-                      value={type.value}
-                      checked={form.clusterType === type.value}
-                      onChange={() => update("clusterType", type.value)}
-                      aria-invalid={!!fieldProblems.clusterType}
-                    />
-                    <span className="new-cluster-type-icon">
-                      <Server size={18} />
-                    </span>
-                    <span>
-                      <strong>{zh ? type.zh : type.en}</strong>
-                      <small>
-                        {type.value === "gpu"
-                          ? zh
-                            ? "面向 GPU 工作负载"
-                            : "For GPU workloads"
-                          : zh
-                            ? "面向机器人与具身设备"
-                            : "For robots and embodied devices"}
-                      </small>
-                    </span>
-                  </label>
-                ))}
-              </div>
-              {fieldProblems.clusterType && (
-                <small className="field-error" id="new-cluster-type-error">
-                  {fieldProblems.clusterType}
-                </small>
-              )}
-            </fieldset>
-            <div className="new-cluster-fields">
-              {input("site", zh ? "场地名" : "Site name", "baidu", {
-                helper: zh
-                  ? "小写字母、数字和连字符"
-                  : "Lower-case letters, digits and hyphens",
-              })}
-              {input("cluster", zh ? "集群名" : "Cluster name", "", {
-                value:
-                  form.cluster ||
-                  (form.clusterType
-                    ? defaultClusterName(form.site, form.clusterType)
-                    : ""),
-                helper: zh
-                  ? `默认：${form.clusterType ? defaultClusterName(form.site || "<site>", form.clusterType) : "选择类型后生成"}`
-                  : `Default: ${form.clusterType ? defaultClusterName(form.site || "<site>", form.clusterType) : "generated after type selection"}`,
-              })}
-              {form.joinBy === "ssh" &&
-                input(
-                  "tunnelEndpoint",
-                  zh ? "隧道端点（选填）" : "Tunnel endpoint (optional)",
-                  form.address.trim()
-                    ? `${form.address.trim()}:51820`
-                    : "1.2.3.4:51820",
-                  {
-                    full: true,
-                    helper: zh
-                      ? `留空使用机器 IP 和 UDP 51820。建议值仅作提示，不会自动填写。`
-                      : `Leave empty to use the machine IP at UDP 51820. The suggestion is not filled in automatically.`,
-                  },
-                )}
-            </div>
-          </section>
-          <section className="cluster-enrollment-card new-cluster-card">
-            <div className="cluster-enrollment-card-head">
-              <span className="cluster-enrollment-step">02</span>
-              <div>
-                <strong>{zh ? "第一台机器" : "First machine"}</strong>
-                <small>
-                  {zh
-                    ? "需要 systemd、tar 和 WireGuard 内核模块，且允许隧道 UDP 入站。"
-                    : "Requires systemd, tar, WireGuard kernel module, and inbound tunnel UDP access."}
-                </small>
-              </div>
-            </div>
-            <div className="new-cluster-fields">
-              <label className="new-cluster-field is-full">
-                <span>{zh ? "怎么接入" : "How it joins"}</span>
-                <select
-                  value={form.joinBy}
-                  onChange={(event) => update("joinBy", event.target.value)}
-                >
-                  <option value="ssh">
-                    {zh
-                      ? "RLark 经 SSH 登录（机器有能连到的地址）"
-                      : "RLark logs in over SSH (the machine has an address)"}
-                  </option>
-                  <option value="code">
-                    {zh
-                      ? "入网码（机器只能上公网，没有公网 IP）"
-                      : "A join code (the machine is on the Internet with no address of its own)"}
-                  </option>
-                </select>
-              </label>
-              {form.joinBy === "code" &&
-                input(
-                  "nodeName",
-                  zh ? "节点名" : "Node name",
-                  "shenzhen-desk",
-                  {
-                    full: true,
-                    helper: zh
-                      ? "新建后在右侧“创建进度”里生成入网码，在那台机器上粘一行命令"
-                      : "After creating, give out the code under Provisioning and paste its line on the machine",
-                  },
-                )}
-            </div>
-            {form.joinBy === "ssh" && (
-              <div className="new-cluster-fields">
-                {input(
-                  "address",
-                  zh ? "机器 IP 或主机名" : "Machine IP or hostname",
-                  "1.2.3.4",
-                  { full: true },
-                )}
-                {input("port", zh ? "SSH 端口" : "SSH port", "22")}
-                {input("user", zh ? "SSH 账号" : "SSH account", "root")}
-                {input("password", zh ? "SSH 密码" : "SSH password", "", {
-                  reveal: true,
-                  helper: zh
-                    ? "口令仅用于本次 SSH 操作，不会保存。"
-                    : "Used for this SSH operation only and never saved.",
-                })}
-              </div>
-            )}
-            {error && (
-              <div className="cert-error" role="alert">
-                {error}
-              </div>
-            )}
-            {loadError && (
-              <div className="cert-error" role="alert">
-                <span>{loadError}</span>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => void refresh()}
-                >
-                  {zh ? "重试加载" : "Retry loading"}
-                </button>
-              </div>
-            )}
-            {cleared.length > 0 && (
-              <ol className="provision-cleared">
-                {cleared.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-            )}
-            <div className="new-cluster-form-actions">
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={reset}
-                disabled={busy}
-              >
-                {zh ? "重置" : "Reset"}
-              </button>
-              <button
-                id="new-cluster-submit"
-                type="submit"
-                className="primary-button"
-                disabled={busy}
-              >
-                {busy && (
-                  <LoaderCircle size={15} className="job-action-loading" />
-                )}
-                {busy
-                  ? zh
-                    ? "提交中…"
-                    : "Starting…"
-                  : zh
-                    ? "新建集群"
-                    : "Create cluster"}
-              </button>
-            </div>
-          </section>
-        </form>
-
+          onReset={reset}
+          onRefresh={() => void refresh()}
+        />
         <aside className="new-cluster-aside">
-          <section className="cluster-enrollment-card cluster-summary">
-            <div className="cluster-summary-head">
-              <div>
-                <small>{zh ? "创建摘要" : "Creation summary"}</small>
-                <h3>{zh ? "集群信息" : "Cluster details"}</h3>
-              </div>
-              <span
-                className={`status ${problem ? "status-pending" : "status-online"}`}
-              >
-                <i />
-                {problem
-                  ? zh
-                    ? "待完善"
-                    : "Incomplete"
-                  : zh
-                    ? "已就绪"
-                    : "Ready"}
-              </span>
-            </div>
-            {submitted && summary.remaining > 0 && (
-              <p className="new-cluster-summary-alert" role="status">
-                {zh
-                  ? `还需填写 ${summary.remaining} 项`
-                  : `${summary.remaining} fields remain`}
-              </p>
-            )}
-            <dl>
-              <div>
-                <dt>{zh ? "类型" : "Type"}</dt>
-                <dd>
-                  {form.clusterType
-                    ? clusterTypes.find(
-                        (type) => type.value === form.clusterType,
-                      )?.[lang]
-                    : summary.clusterType}
-                </dd>
-              </div>
-              <div>
-                <dt>{zh ? "场地" : "Site"}</dt>
-                <dd>{summary.site}</dd>
-              </div>
-              <div>
-                <dt>{zh ? "集群名" : "Cluster"}</dt>
-                <dd>
-                  <code>{summary.cluster}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>{zh ? "首台机器" : "First machine"}</dt>
-                <dd>
-                  {summary.machine}
-                  {form.address && <small>:{form.port}</small>}
-                </dd>
-              </div>
-              <div>
-                <dt>{zh ? "隧道端点" : "Tunnel endpoint"}</dt>
-                <dd>
-                  <code>
-                    {form.tunnelEndpoint.trim() ||
-                      (form.address.trim()
-                        ? `${form.address.trim()}:51820`
-                        : "—")}
-                  </code>
-                </dd>
-              </div>
-            </dl>
-            <div className="new-cluster-summary-actions">
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={reset}
-                disabled={busy}
-              >
-                {zh ? "重置" : "Reset"}
-              </button>
-              <button
-                type="submit"
-                form="new-cluster-form"
-                className="primary-button"
-                disabled={busy}
-              >
-                {busy && (
-                  <LoaderCircle size={15} className="job-action-loading" />
-                )}
-                {zh ? "新建集群" : "Create cluster"}
-              </button>
-            </div>
-          </section>
+          <NewClusterSummaryCard
+            form={form}
+            lang={lang}
+            zh={zh}
+            problem={problem}
+            submitted={submitted}
+            summary={summary}
+            busy={busy}
+            onReset={reset}
+          />
           {current && view && (
-            <section
-              className="cluster-enrollment-card provision-progress new-cluster-progress"
-              aria-live="polite"
-            >
-              <div className="cluster-summary-head">
-                <div>
-                  <small>{zh ? "创建进度" : "Provisioning"}</small>
-                  <h3>{current.metadata?.name}</h3>
-                </div>
-                <span className={`status ${provisionPhaseClass(view.phase)}`}>
-                  <i />
-                  {provisionPhaseLabel(view.phase, zh)}
-                </span>
-              </div>
-              <div className="new-cluster-progress-meta">
-                <strong>
-                  {zh
-                    ? `阶段 ${progress.stageNumber}/${progress.total}`
-                    : `Stage ${progress.stageNumber}/${progress.total}`}
-                </strong>
-                <span>
-                  {progress.completed}/{progress.total}
-                </span>
-              </div>
-              <progress
-                className="new-cluster-progress-track"
-                value={progress.percent}
-                max={100}
-                aria-label={zh ? "创建进度" : "Provisioning progress"}
-              />
-              {view.givesCode && (
-                <div className="cert-form">
-                  <label>
-                    {zh ? "入网码有效期" : "Code valid for"}
-                    <select
-                      value={codeTTL}
-                      onChange={(event) =>
-                        setCodeTTL(Number(event.target.value))
-                      }
-                    >
-                      {ttlOptions.map((option) => (
-                        <option key={option.seconds} value={option.seconds}>
-                          {zh ? option.zh : option.en}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () =>
-                        setIssued(
-                          await clusterProvisionsApi.code(
-                            current.metadata!.name!,
-                            codeTTL,
-                          ),
-                        ),
-                      )
-                    }
-                  >
-                    {zh
-                      ? "生成入网码（之前的作废）"
-                      : "Give out a code (an earlier one stops working)"}
-                  </button>
-                </div>
-              )}
-              {issued && issued.admission.cluster_id === current.metadata?.name && (
-                <IssuedJoinCode key={issued.code} issued={issued} zh={zh} />
-              )}
-              {view.phase === "Failed" && (
-                <p className="new-cluster-failure">
-                  {zh ? "失败阶段：" : "Failed stage: "}
-                  {view.stages.find((stage) => stage.name === current.status?.stage)?.label ?? current.status?.stage ?? "—"}
-                  {progress.failedStage && ` · ${progress.failedStage}`}
-                </p>
-              )}
-              <StageList stages={view.stages} zh={zh} />
-              <RetryClear
-                zh={zh}
-                view={view}
-                clearReach={
-                  zh ? "要登录机器把它恢复原样" : "to put the machine back"
-                }
-                goneWhy={zh ? "（重装或退还）" : " (reinstalled or returned)"}
-                user={current.spec.machine?.user ?? ""}
-                pending={busy}
-                run={run}
-                retry={async (user, password) => {
-                  await clusterProvisionsApi.retry(
-                    current.metadata!.name!,
-                    password,
-                    user,
-                  );
-                  await refresh();
-                }}
-                clear={async (user, password, machineGone) => {
-                  setCleared(
-                    await selfHealApi.clearClusterProvision(
-                      current.metadata!.name!,
-                      password,
-                      user,
-                      machineGone,
-                    ),
-                  );
-                  setSelected("");
-                  await refresh();
-                }}
-                clearNote={
-                  view.phase === "Succeeded"
-                    ? zh
-                      ? "集群删除以后，这次新建留下的场地、名字和节点声明还占着：清掉后才能用同一个场地或集群名重新建。集群还在时不能清。"
-                      : "After the cluster is deleted, the declarations from this creation still hold the site and name. Clear them before reusing either. They cannot be cleared while the cluster is listed."
-                    : zh
-                      ? "不想从这一步重试：撤销这次新建。RLark 撤掉机器上建到一半的控制面和隧道，删掉未完成的集群与凭据并清理场地声明。"
-                      : "To abandon this attempt, clear it. RLark removes the partial control plane and tunnel, the unfinished cluster and credentials, and the site declarations."
-                }
-                clearLabel={
-                  view.phase === "Succeeded"
-                    ? zh
-                      ? "清掉这次新建留下的声明"
-                      : "Clear creation declarations"
-                    : zh
-                      ? "撤销这次新建，清掉重来"
-                      : "Clear this creation and start over"
-                }
-              />
-            </section>
+            <NewClusterProgressCard
+              current={current}
+              view={view}
+              progress={progress}
+              codeTTL={codeTTL}
+              issued={issued}
+              busy={busy}
+              zh={zh}
+              run={run}
+              onCodeTTLChange={setCodeTTL}
+              onIssued={setIssued}
+              onCleared={setCleared}
+              onClearSelected={() => setSelected("")}
+              onRefresh={refresh}
+            />
           )}
         </aside>
       </div>
-      {provisions.length > 0 && (
-        <section className="signed-clusters-panel new-cluster-history">
-          <div className="signed-clusters-heading">
-            <div>
-              <h3>{zh ? "新建历史" : "Creation history"}</h3>
-            </div>
-            <span>{provisions.length}</span>
-          </div>
-          <div className="new-cluster-history-list">
-            {[...provisions]
-              .sort(
-                (a, b) =>
-                  Date.parse(b.metadata?.creationTimestamp ?? "") -
-                  Date.parse(a.metadata?.creationTimestamp ?? ""),
-              )
-              .map((p) => {
-                const selectedRow =
-                  p.metadata?.name === current?.metadata?.name;
-                return (
-                  <button
-                    type="button"
-                    key={p.metadata?.name}
-                    className={`new-cluster-history-row${selectedRow ? " is-current" : ""}`}
-                    onClick={() => setSelected(p.metadata?.name ?? "")}
-                    aria-expanded={selectedRow}
-                  >
-                    <span className="new-cluster-history-icon">
-                      <Server size={16} />
-                    </span>
-                    <span className="new-cluster-history-main">
-                      <strong>{p.metadata?.name}</strong>
-                      <small>
-                        {p.spec.site} ·{" "}
-                        {p.spec.machine
-                          ? `${p.spec.machine.address} · ${p.spec.machine.user}`
-                          : p.spec.nodeName}
-                      </small>
-                      {selectedRow && <small>{p.status?.stage ?? "—"}</small>}
-                    </span>
-                    <span
-                      className={`status ${provisionPhaseClass(p.status?.phase)}`}
-                    >
-                      <i />
-                      {provisionPhaseLabel(p.status?.phase, zh)}
-                    </span>
-                    <time>{timestamp(p)}</time>
-                  </button>
-                );
-              })}
-          </div>
-        </section>
-      )}
+      <NewClusterHistory
+        provisions={provisions}
+        currentName={current?.metadata?.name}
+        zh={zh}
+        onSelect={setSelected}
+      />
     </div>
   );
 }

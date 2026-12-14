@@ -1,0 +1,45 @@
+/* Shared modal shell for node-lifecycle dialogs (RemoveNodeDialog, JoinMachinesDialog). */
+.modal.astribot-node-dialog {
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.astribot-node-dialog-head {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.astribot-node-dialog-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+}
+
+.astribot-node-dialog-heading {
+  min-width: 0;
+}
+
+.astribot-node-dialog-heading h2 {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+.astribot-node-dialog-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.astribot-node-dialog-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+}

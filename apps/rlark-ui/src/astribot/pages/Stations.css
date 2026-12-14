@@ -9,6 +9,10 @@
   padding: 0;
 }
 
+.stations-error {
+  margin-bottom: 12px;
+}
+
 .stations-toolbar .page-toolbar {
   flex: 1 1 510px;
   min-width: min(450px, 100%);

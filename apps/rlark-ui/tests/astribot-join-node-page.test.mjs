@@ -17,7 +17,10 @@ const styles = [
   await readFile(new URL("../src/astribot/styles/forms.css", import.meta.url), "utf8"),
   await readFile(new URL("../src/astribot/pages/JoinNode.css", import.meta.url), "utf8"),
 ].join("\n");
-const dialog = await readFile(new URL("../src/astribot/pages/JoinMachinesDialog.tsx", import.meta.url), "utf8");
+const dialog = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/JoinMachinesDialog.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/JoinMachinesFields.tsx", import.meta.url), "utf8"),
+])).join("\n");
 const dialogStyles = await readFile(new URL("../src/astribot/pages/JoinMachinesDialog.css", import.meta.url), "utf8");
 
 test("the join page is a compact toolbar and one full-width workspace", () => {

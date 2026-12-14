@@ -27,6 +27,10 @@ for (const name of officialTests) {
   let source = await readFile(new URL(`${name}.test.mjs`, import.meta.url), "utf8");
   for (const [official, own] of Object.entries(ours)) {
     if (name === "refresh-feedback" && official === "pages/Storage.tsx") continue;
+    if (name === "form-modal-dismiss" && official === "pages/Storage.tsx") {
+      source = source.replaceAll(official, "astribot/pages/StorageClassCreatePage.tsx");
+      continue;
+    }
     if (name === "form-modal-dismiss" && official === "pages/ClusterManagement.tsx") {
       source = source.replaceAll(official, "astribot/pages/ClusterActionConfirmDialog.tsx");
       continue;
@@ -54,7 +58,7 @@ test("our Clusters page delegates to the official page rather than forking it", 
 test("our Storage page masks its table on refresh and re-exports the official files browser", async () => {
   const source = await readFile(new URL("../src/astribot/pages/Storage.tsx", import.meta.url), "utf8");
   assert.match(source, /storage-class-table-panel refreshable-region/);
-  assert.match(source, /label=\{zh \? "正在刷新存储类列表"/);
+  assert.match(source, /label=\{s\.refreshingList\}/);
   assert.match(source, /export \{ StorageClassFilesPage \} from "\.\.\/\.\.\/pages\/Storage"/);
 });
 

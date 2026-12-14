@@ -1,54 +1,29 @@
+@import "../styles/nodeDialogShell.css";
+
 .modal.remove-node-modal {
-  display: flex;
-  flex-direction: column;
   width: min(600px, calc(100vw - 32px));
   max-height: 86vh;
-  color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--line);
   border-radius: 18px;
 }
 
 .theme-dark .modal.remove-node-modal {
-  color: var(--ink);
-  background: var(--panel);
   border-color: var(--line-strong);
 }
 
 .remove-node-head {
-  display: grid;
   grid-template-columns: 42px minmax(0, 1fr) 34px;
-  gap: 12px;
-  align-items: start;
-  flex: 0 0 auto;
   padding: 20px 22px 16px;
-  border-bottom: 1px solid var(--line);
 }
 
 .remove-node-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
   border-radius: 12px;
   color: var(--red);
   background: color-mix(in srgb, var(--red) 12%, var(--panel));
 }
 
-.remove-node-heading {
-  min-width: 0;
-}
 .remove-node-heading h2 {
   margin: 4px 0;
-  font-size: 20px;
   line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-.remove-node-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
 }
 .remove-node-subtitle {
   display: flex;
@@ -65,9 +40,6 @@
 }
 
 .remove-node-body {
-  min-height: 0;
-  flex: 1 1 auto;
-  overflow-y: auto;
   padding: 16px 22px 18px;
 }
 

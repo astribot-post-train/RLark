@@ -7,7 +7,14 @@ import { siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
 import { parseAdminRoute } from "../dist/test/utils/route.js";
 
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
-const stations = await readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8");
+const stations = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
+])).join("\n");
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
 const holder = await readFile(new URL("../src/astribot/components/RobotHolderSwitch.tsx", import.meta.url), "utf8");
 const guest = (await Promise.all([
@@ -128,10 +135,10 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /sort: publicInventory \? "name" : undefined/);
   assert.match(stations, /limit: "200"/);
   assert.match(stations, /while \(next\)/);
-  assert.match(stations, /publicInventory \? \{ metadata: item\.metadata \}/);
+  assert.match(stations, /publicInventory\s*\?\s*\{\s*metadata:\s*item\.metadata\s*\}/);
   assert.match(stations, /useRobotMachines\(!publicInventory && items\.length > 0\)/);
   assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower \}/);
-  assert.match(stations, /useNodeEvents\([\s\S]*?\), !publicInventory\)/);
+  assert.match(stations, /useNodeEvents\([\s\S]*?\),\s*!publicInventory,?\s*\)/);
   assert.match(stations, /fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
   assert.match(stations, /metadata\?\.labels \?\? robot\.labels/);
   assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);

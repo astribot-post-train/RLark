@@ -332,30 +332,65 @@ export function GuestStationsPage({
   // #root stays overflow:hidden and would clip the list otherwise.
   return <main className="main-area"><StationsSharedView
     role="guest" zh copy={copy.zh}
-    phase={filters.phase} phaseTabs={phaseTabs} phaseCount={(value) => stations.filter((s) => !value || stationPhase(s) === value).length}
-    onPhase={(v) => patchFilter("phase", v)}
-    view={view} onView={setView} modes={modes}
-    cardPageSize={cardPageSize} onCardPageSize={(size) => { setCardPageSize(size); setCardPage(1); }}
-    cardLive={cardLive} onCardLive={setCardLive} liveStreams={liveStreams} onLiveStreams={setLiveStreams} fps={fps} onFps={setFps}
-    cardPage={data.currentCardPage} cardPages={data.cardPages} onCardPage={setCardPage}
-    search={filters.search} onSearch={(v) => patchFilter("search", v)} searchCount={data.visible.length} onRefresh={onRefresh} refreshing={false}
-    clusters={data.clusters} clusterID={filters.clusterID} onCluster={(v) => patchFilter("clusterID", v)}
-    toolbarExtras={userName && <>
-      <span className="stations-guest-user">{userName}</span>
-      <button type="button" className="secondary-button" onClick={onLogout}>退出登录</button>
-    </>}
+    phase={{
+      value: filters.phase,
+      tabs: phaseTabs,
+      count: (value) => stations.filter((s) => !value || stationPhase(s) === value).length,
+      onChange: (v) => patchFilter("phase", v),
+    }}
+    view={{
+      mode: view,
+      onChange: setView,
+      modes,
+      cardPageSize,
+      onCardPageSize: (size) => { setCardPageSize(size); setCardPage(1); },
+      cardLive,
+      onCardLive: setCardLive,
+      liveStreams,
+      onLiveStreams: setLiveStreams,
+      fps,
+      onFps: setFps,
+      cardPage: data.currentCardPage,
+      cardPages: data.cardPages,
+      onCardPage: setCardPage,
+    }}
+    toolbar={{
+      search: filters.search,
+      onSearch: (v) => patchFilter("search", v),
+      searchCount: data.visible.length,
+      onRefresh,
+      refreshing: false,
+      clusters: data.clusters,
+      clusterID: filters.clusterID,
+      onCluster: (v) => patchFilter("clusterID", v),
+      extras: userName && <>
+        <span className="stations-guest-user">{userName}</span>
+        <button type="button" className="secondary-button" onClick={onLogout}>退出登录</button>
+      </>,
+    }}
     error={message}
-    kpis={data.kpis} summaryFilter={filters.summaryFilter}
-    onSummaryFilter={(id) => patchFilter("summaryFilter", id === filters.summaryFilter ? "" : id)}
-    alertOnly={filters.alertOnly} onAlertOnly={(v) => patchFilter("alertOnly", v)}
-    models={data.models} model={filters.model} onModel={(v) => patchFilter("model", v)}
-    zones={data.zones} zone={filters.zone} onZone={(v) => patchFilter("zone", v)}
-    powerFilter={filters.powerFilter} onPowerFilter={(v) => patchFilter("powerFilter", v)}
-    occupancy={filters.occupancy} onOccupancy={(v) => patchFilter("occupancy", v)}
-    sort={filters.sort} onSort={(v) => patchFilter("sort", v)}
-    wallControls={view === "wall" && <div className="stations-wall-controls">
-      <FleetPagination page={data.currentWallPage} pageCount={data.wallPages} zh onPage={setWallPage} />
-    </div>}
+    filters={{
+      kpis: data.kpis,
+      summary: filters.summaryFilter,
+      onSummary: (id) => patchFilter("summaryFilter", id === filters.summaryFilter ? "" : id),
+      alertOnly: filters.alertOnly,
+      onAlertOnly: (v) => patchFilter("alertOnly", v),
+      models: data.models,
+      model: filters.model,
+      onModel: (v) => patchFilter("model", v),
+      zones: data.zones,
+      zone: filters.zone,
+      onZone: (v) => patchFilter("zone", v),
+      power: filters.powerFilter,
+      onPower: (v) => patchFilter("powerFilter", v),
+      occupancy: filters.occupancy,
+      onOccupancy: (v) => patchFilter("occupancy", v),
+      sort: filters.sort,
+      onSort: (v) => patchFilter("sort", v),
+      wallControls: view === "wall" && <div className="stations-wall-controls">
+        <FleetPagination page={data.currentWallPage} pageCount={data.wallPages} zh onPage={setWallPage} />
+      </div>,
+    }}
     selection={view !== "wall" && <GuestSelectionBar
       visible={data.visible} selectedCount={selected.length} selectedStations={selectedStations} busy={busy}
       onSelectVisible={() => setSelected(data.visible.filter(guestSelectable).map(guestStationKey))}
