@@ -29,9 +29,6 @@ func codeGateway(t *testing.T) *Service {
 		action.(ktesting.CreateAction).GetObject().(*rlarkv1alpha1.ClusterProvision).UID = "provision"
 		return false, nil, nil
 	})
-	g.hooks.Installer = func(context.Context, time.Duration) (stationidentity.Installer, error) {
-		return stationidentity.Installer{URL: "https://ks3.example/installer.tar?signature=a&b", SHA256: "bundlesha"}, nil
-	}
 	wait, reach := codeWait, reachAPI
 	codeWait, reachAPI = 5*time.Millisecond, func(context.Context, string) error { return nil }
 	ctx, stop := context.WithCancel(context.Background())
@@ -112,7 +109,7 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Endpoint = 203.0.113.7:51820", "ip address add 10.254.240.9/32", "mtu 1380", "'https://ks3.example/installer.tar?signature=a&b'", "https://10.254.240.1:18443/b/" + issued["code"].(string)} {
+	for _, want := range []string{"Endpoint = 203.0.113.7:51820", "ip address add 10.254.240.9/32", "mtu 1380", "https://10.254.240.1:18443/b/" + issued["code"].(string)} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("the line does not hold %q:\n%s", want, script)
 		}

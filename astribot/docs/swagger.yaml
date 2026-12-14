@@ -176,8 +176,8 @@ paths:
       summary: Give out a join code for the machine that becomes the new cluster's control plane (administrator only)
       description: >-
         For a cluster made with node_name, while it waits at the stage control-plane. The answer carries the code and
-        the one line to run on the machine, once; an earlier code stops working. The line loads the installer from
-        --installer-storage, opens the code's own tunnel to a public hub, redeems the code through it, makes the
+        the one line to run on the machine, once; an earlier code stops working. The line opens a temporary tunnel to a public hub,
+        loads the verified installer from Station API, redeems the code, makes the
         machine the control plane and hands its administrator's credential over to the Gateway, which deletes it
         when the cluster is a member of Station.
       parameters:
@@ -197,7 +197,6 @@ paths:
         '400': {description: Invalid request}
         '409': {description: The cluster is not made by a code or does not wait for its machine}
         '502': {description: station-controller gave the code no tunnel, or no public hub relays to Station API}
-        '503': {description: The installer is not in --installer-storage}
   /api/v1/cluster-provisions/{name}/migrate-ownership:
     post:
       tags: [Clusters]
@@ -430,7 +429,7 @@ paths:
                 taints: {type: array, maxItems: 8, items: {type: string, description: "key[=value]:Effect"}}
                 labels: {type: object, maxProperties: 32, additionalProperties: {type: string}}
                 ttl_seconds: {type: integer, minimum: 600, maximum: 604800, description: Default 7200}
-                public: {type: boolean, description: "The machine is on the Internet, on no site's network: the line opens the code's own tunnel to a public hub first and loads the installer from --installer-storage"}
+                public: {type: boolean, description: "The machine is on the Internet, on no site's network: the line opens the code's own tunnel to a public hub first and loads the installer from Station API"}
       responses:
         '200': {description: A new code for an existing admission, content: {application/json: {schema: {$ref: '#/components/schemas/IssuedNodeAdmission'}}}}
         '201': {description: Admitted, content: {application/json: {schema: {$ref: '#/components/schemas/IssuedNodeAdmission'}}}}

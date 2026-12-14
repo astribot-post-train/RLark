@@ -24,12 +24,7 @@ type AdmissionService struct {
 	Admissions  func(string) dynamic.ResourceInterface
 	NodeClasses NodeClassReader
 	Bootstrap   AdmissionBootstrap
-	// Installer is where a machine on the Internet loads the installer from, for at least ttl.
-	Installer func(ctx context.Context, ttl time.Duration) (Installer, error)
 }
-
-// Installer is the installer Station API serves, at a URL anyone who has it can load it from for a while.
-type Installer struct{ URL, SHA256 string }
 
 // AdmissionError carries the admission status and message for HTTP and internal callers.
 type AdmissionError struct {
@@ -107,7 +102,7 @@ func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, 
 	if c := request.ControlPlane; c != nil {
 		spec["controlPlane"] = map[string]interface{}{"name": c.Name, "podSubnet": c.PodSubnet, "serviceSubnet": c.ServiceSubnet}
 	}
-	join, refused := svc.newJoin(ctx, spec, request.Public, ttl)
+	join, refused := newJoin(spec, request.Public)
 	if refused != nil {
 		return IssuedAdmission{}, 0, refused
 	}
@@ -155,7 +150,7 @@ func (svc AdmissionService) Reissue(ctx context.Context, actor string, admission
 	}
 	spec["codeHash"], spec["expiresAt"] = codeHash, now.Add(ttl).Format(time.RFC3339)
 	spec["issuedBy"], spec["issuedAt"] = actor, now.Format(time.RFC3339)
-	join, refused := svc.newJoin(ctx, spec, spec["joinKey"] != nil, ttl)
+	join, refused := newJoin(spec, spec["joinKey"] != nil)
 	if refused != nil {
 		return IssuedAdmission{}, refused
 	}
@@ -242,24 +237,19 @@ func nodeAdmissionWriteError(ctx context.Context, err error) *AdmissionError {
 // publicJoin is what the command of a public code holds besides the code.
 type publicJoin struct {
 	privateKey string
-	installer  Installer
 }
 
 // newJoin gives the admission's spec the key of a public code's tunnel, whose private half only the answer carries.
-func (svc AdmissionService) newJoin(ctx context.Context, spec map[string]interface{}, public bool, ttl time.Duration) (*publicJoin, *AdmissionError) {
+func newJoin(spec map[string]interface{}, public bool) (*publicJoin, *AdmissionError) {
 	if !public {
 		return nil, nil
-	}
-	installer, err := svc.Installer(ctx, ttl)
-	if err != nil {
-		return nil, refuseAdmission(http.StatusServiceUnavailable, "a machine on the Internet has nowhere to load the installer from: "+err.Error())
 	}
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, refuseAdmission(http.StatusInternalServerError, "cannot make a tunnel key")
 	}
 	spec["joinKey"] = base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
-	return &publicJoin{privateKey: base64.StdEncoding.EncodeToString(key.Bytes()), installer: installer}, nil
+	return &publicJoin{privateKey: base64.StdEncoding.EncodeToString(key.Bytes())}, nil
 }
 
 // joinDocument waits for the document station-controller computes of the tunnel of a public code just given out.
@@ -292,7 +282,7 @@ func (svc AdmissionService) issuedNodeAdmission(ctx context.Context, network, wr
 		document, err := svc.joinDocument(ctx, written)
 		command := ""
 		if err == nil {
-			command, err = PublicJoinCommand(document, join.privateKey, join.installer, svc.Bootstrap.TunnelAddress(), code, caDigest)
+			command, err = PublicJoinCommand(document, join.privateKey, svc.Bootstrap.TunnelAddress(), code, caDigest)
 		}
 		if err != nil {
 			return IssuedAdmission{}, refuseAdmission(http.StatusBadGateway, "the admission is written but its command cannot be made ("+err.Error()+"); give out a new code")

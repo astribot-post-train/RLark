@@ -20,7 +20,6 @@ controlPlane:
     R: /home/server/rl/management/runtime
     STATION_API_ADDRESS: https://10.254.240.1:18443
     GATEWAY_TOKEN_TTL: 168h
-    INSTALLER_STORAGE: ks3:ks3-regular/post_train/rlark/installer
     # The station operator's console (astribot/docs/iam/deploy.md): IAM signs its admissions with this key.
     STATION_OPERATOR_URL: http://astribot-station-operator:8094
     STATION_OPERATOR_SIGNING_KEY: /etc/rlark/iam/station-operator-private.pem

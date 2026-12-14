@@ -48,8 +48,6 @@ type AstribotConfig struct {
 	// StationAPIAddress is where the Gateway itself reaches Station API, which
 	// may be another address.
 	StationAPIBootstrapURL string
-	// InstallerStorage is "<storage>:<prefix>", where machines on the Internet load the installer from.
-	InstallerStorage string
 }
 
 func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
@@ -58,7 +56,6 @@ func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.StationAPICAFile, "station-api-ca-file", "", "Station API CA bundle")
 	fs.StringVar(&c.StationGatewayCredentialFile, "station-gateway-credential-file", "", "Dedicated Station API network summary credential file")
 	fs.StringVar(&c.StationAPIBootstrapURL, "station-api-bootstrap-url", "", "Station API HTTPS origin as machines that join reach it")
-	fs.StringVar(&c.InstallerStorage, "installer-storage", "", "<storage>:<prefix> of an S3 storage reached from the Internet that holds the installer as <prefix>/<sha256>.tar, for join codes of machines there")
 }
 
 // setupAstribot is NewGateway's part for our state.
@@ -107,7 +104,6 @@ func (g *Gateway) setupProvisioningWorkflow() {
 		PublishAddonPackage:           g.publishAddonPackage,
 		FetchPodLogs:                  g.fetchPodLogs,
 		DistributeJobSecret:           g.distributeJobSecret,
-		Installer:                     g.publicInstaller,
 	}, workflow.HTTP{
 		RespondError:              respondError,
 		RespondKubeError:          respondKubeError,
