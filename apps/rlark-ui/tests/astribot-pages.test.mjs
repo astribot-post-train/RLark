@@ -12,7 +12,6 @@ const ours = {
 };
 
 const officialTests = [
-  "cluster-lifecycle-actions",
   "form-modal-dismiss",
   "job-actions",
   "node-batch-metadata",

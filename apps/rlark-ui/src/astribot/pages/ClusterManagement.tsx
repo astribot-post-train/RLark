@@ -1,3 +1,4 @@
+import { clusterActions, clusterMenuActions, type ClusterAction } from "../lib/clusterActions";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -68,39 +69,6 @@ type ClusterSummary = RLarkClusterSummary &
     // The Kubernetes versions the cluster's nodes carry, as station-controller last read them.
     kubernetes?: KubernetesVersions;
   };
-
-type ClusterAction =
-  "cordon" | "uncordon" | "drain" | "undrain" | "delist" | "restore" | "delete";
-
-const clusterActionDescriptions: Record<
-  Exclude<ClusterAction, "delete">,
-  { zh: string; en: string }
-> = {
-  cordon: {
-    zh: "暂停新任务调度到集群",
-    en: "Stop scheduling new tasks to this cluster",
-  },
-  uncordon: {
-    zh: "恢复集群的新任务调度",
-    en: "Resume scheduling new tasks to this cluster",
-  },
-  drain: {
-    zh: "停止集群内所有运行中的 RLark 任务",
-    en: "Stop all running RLark tasks in this cluster",
-  },
-  undrain: {
-    zh: "取消排空并恢复排空前的调度状态",
-    en: "Cancel draining and restore the pre-drain scheduling state",
-  },
-  delist: {
-    zh: "下架后用户将无法看到该集群和节点",
-    en: "Delist: stop showing this cluster and its nodes to users",
-  },
-  restore: {
-    zh: "恢复集群和节点对用户可见",
-    en: "Make this cluster and its nodes visible to users again",
-  },
-};
 
 function clusterTypeLabel(type: string, zh: boolean): string {
   if (!type) return "—";
@@ -920,11 +888,6 @@ export function ClusterManagementPage({
               const rate = cluster.totalNodes
                 ? Math.round((cluster.onlineNodes / cluster.totalNodes) * 100)
                 : 0;
-              const drainDisabled =
-                actionPending || cluster.phase !== "Cordoned";
-              const delistOrDeleteDisabled =
-                drainDisabled || cluster.runningJobs !== 0;
-              const noRunningJobs = cluster.runningJobs === 0;
               return (
                 <div
                   key={cluster.id}
@@ -998,121 +961,18 @@ export function ClusterManagementPage({
                       </button>
                       {actionClusterID === cluster.id && (
                         <span className="cluster-action-menu">
-                          {cluster.phase === "Delisted" ? (
+                          {clusterMenuActions(cluster, actionPending, zh).map((item) => (
                             <button
+                              key={item.action}
                               type="button"
-                              disabled={actionPending}
-                              title={
-                                zh
-                                  ? "上架：集群对用户恢复可见状态"
-                                  : "Restore: make the cluster visible to users"
-                              }
-                              onClick={() =>
-                                handleClusterAction(cluster, "restore")
-                              }
+                              disabled={item.disabled}
+                              className={item.danger ? "danger" : undefined}
+                              title={item.title}
+                              onClick={() => handleClusterAction(cluster, item.action)}
                             >
-                              {zh ? "上架" : "Restore"}
+                              {item.label}
                             </button>
-                          ) : (
-                            <>
-                              {cluster.phase === "Cordoned" ? (
-                                <button
-                                  type="button"
-                                  disabled={actionPending}
-                                  title={
-                                    zh
-                                      ? "故障恢复：恢复集群的新任务调度"
-                                      : "Uncordon: resume scheduling new tasks to the cluster"
-                                  }
-                                  onClick={() =>
-                                    handleClusterAction(cluster, "uncordon")
-                                  }
-                                >
-                                  {zh ? "故障恢复" : "Uncordon"}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={actionPending}
-                                  title={
-                                    zh
-                                      ? "故障维修：暂停新任务调度到集群"
-                                      : "Cordon: stop scheduling new tasks to the cluster"
-                                  }
-                                  onClick={() =>
-                                    handleClusterAction(cluster, "cordon")
-                                  }
-                                >
-                                  {zh ? "故障维修" : "Cordon"}
-                                </button>
-                              )}
-                              {cluster.phase === "Draining" ? (
-                                <button
-                                  type="button"
-                                  disabled={actionPending}
-                                  title={
-                                    zh
-                                      ? "取消驱逐任务并恢复排空前的调度状态"
-                                      : "Cancel draining and restore the pre-drain scheduling state"
-                                  }
-                                  onClick={() =>
-                                    handleClusterAction(cluster, "undrain")
-                                  }
-                                >
-                                  {zh ? "取消驱逐" : "Cancel drain"}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={drainDisabled || noRunningJobs}
-                                  title={
-                                    cluster.phase === "Cordoned" &&
-                                    noRunningJobs
-                                      ? zh
-                                        ? "无运行中任务"
-                                        : "No running jobs"
-                                      : zh
-                                        ? "驱逐任务：停止集群内所有运行中的 RLark 任务"
-                                        : "Drain: stop all running RLark tasks in the cluster"
-                                  }
-                                  onClick={() =>
-                                    handleClusterAction(cluster, "drain")
-                                  }
-                                >
-                                  {zh ? "驱逐任务" : "Drain"}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={delistOrDeleteDisabled}
-                                title={
-                                  zh
-                                    ? "下架：集群不再对用户可见"
-                                    : "Delist: stop showing the cluster to users"
-                                }
-                                onClick={() =>
-                                  handleClusterAction(cluster, "delist")
-                                }
-                              >
-                                {zh ? "下架" : "Delist"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={delistOrDeleteDisabled}
-                                className="danger"
-                                title={
-                                  zh
-                                    ? "删除：永久清理集群及其数据面资源"
-                                    : "Delete: permanently remove the cluster and its data-plane resources"
-                                }
-                                onClick={() =>
-                                  handleClusterAction(cluster, "delete")
-                                }
-                              >
-                                {zh ? "删除" : "Delete"}
-                              </button>
-                            </>
-                          )}
+                          ))}
                         </span>
                       )}
                     </span>
@@ -1212,29 +1072,24 @@ function ClusterActionConfirmDialog({
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [onClose, pending]);
 
-  const confirmedAction = action === "delete" ? undefined : action;
-  const content =
-    action === "delete"
+  const danger = action === "delete";
+  const content = {
+    danger,
+    description: clusterActions[action].description[zh ? 0 : 1],
+    ...(danger
       ? {
           eyebrow: zh ? "危险操作" : "Danger zone",
           title: zh ? "确认删除集群？" : "Delete this cluster?",
-          description: zh
-            ? "删除将清理集群及其数据面资源，且无法恢复。"
-            : "Delete will remove the cluster and its data-plane resources permanently.",
           confirm: zh ? "确认删除" : "Delete cluster",
           pending: zh ? "删除中…" : "Deleting…",
-          danger: true,
         }
       : {
           eyebrow: zh ? "集群操作" : "Cluster action",
           title: zh ? "确认执行集群操作？" : "Confirm cluster action?",
-          description: zh
-            ? clusterActionDescriptions[confirmedAction!].zh
-            : clusterActionDescriptions[confirmedAction!].en,
           confirm: zh ? "确认执行" : "Confirm",
           pending: zh ? "处理中…" : "Processing…",
-          danger: false,
-        };
+        }),
+  };
 
   return (
     <div
