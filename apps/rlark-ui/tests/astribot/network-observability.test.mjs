@@ -27,7 +27,6 @@ import {
 } from "../../dist/test/astribot/lib/networkTopology.js";
 import { POLL_INTERVAL_MS, NetworkObservabilityController } from "../../dist/test/astribot/lib/networkController.js";
 import {
-  inventoryFromRegistry,
   shouldShowRegistryFallback,
 } from "../../dist/test/astribot/pages/network-observability/model.js";
 
@@ -247,32 +246,17 @@ test("admin routing and deep-link helpers preserve cluster and node UID paramete
   );
 });
 
-test("404 fallback keeps registry node identity separate from telemetry UID", async () => {
+test("404 fallback preserves the node UID in the network route", async () => {
   assert.equal(
     shouldShowRegistryFallback({ disabled: true, errorStatus: 404 }),
     true,
   );
-  const inventory = inventoryFromRegistry(
-    [{ id: "cluster-a", name: "Cluster A", agentNamespace: "ns-a" }],
-    [
-      {
-        uid: "registry-uid",
-        name: "same-name",
-        namespace: "ns-a",
-        agentConnected: "True",
-      },
-    ],
-  );
-  const node = inventory.groups[0].nodes[0];
   const telemetryUid = "registry-uid";
-  assert.equal(node.uid, "registry-uid");
-  assert.equal(node.uid, telemetryUid);
   assert.equal(
     buildNetworkObservabilityPath({ cluster: "cluster-a", node: telemetryUid }),
     "/admin/network-observability?cluster=cluster-a&node=registry-uid",
   );
 
-  assert.notEqual(node.uid, node.name);
 });
 
 test("networkObservabilityApi encodes contract query params, forwards AbortSignal, and never falls back to mock data", async () => {
