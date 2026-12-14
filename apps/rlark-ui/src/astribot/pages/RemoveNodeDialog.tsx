@@ -1,9 +1,9 @@
+import { trapFocus, useNodeDialog } from "../components/dialogKeyboard";
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Info, LoaderCircle, Trash2, X } from "lucide-react";
@@ -61,7 +61,6 @@ export function RemoveNodeDialog({
     !!entry &&
     (!entry.operation || removalOutcome(entry.operation) === "active");
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLElement>(null);
   const submitGuard = useRef(false);
   const preflightRequest = useRef(0);
   const currentPhase = (node.status?.phase ?? "Offline") as Phase;
@@ -149,45 +148,7 @@ export function RemoveNodeDialog({
     };
   }, []);
 
-  // The admin shell scrolls in .main-area, not on body; lock that container
-  // while the destructive confirmation is open.
-  useEffect(() => {
-    const scroller = document.querySelector<HTMLElement>(".main-area");
-    const previous = scroller?.style.overflow;
-    if (scroller) scroller.style.overflow = "hidden";
-    return () => {
-      if (scroller && previous !== undefined)
-        scroller.style.overflow = previous;
-    };
-  }, []);
-
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !pending) onClose();
-    };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [onClose, pending]);
-
-  const trapFocus = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Tab") return;
-    const candidates = dialogRef.current?.querySelectorAll<HTMLElement>(
-      "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex='-1'])",
-    );
-    const focusable = candidates
-      ? [...candidates].filter((element) => element.getClientRects().length > 0)
-      : [];
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
+  useNodeDialog(onClose, pending);
 
   const submit = () => {
     if (!target || preflightLoading || pending || active || submitGuard.current)
@@ -213,7 +174,6 @@ export function RemoveNodeDialog({
       }
     >
       <section
-        ref={dialogRef}
         className="modal remove-node-modal"
         role="dialog"
         aria-modal="true"

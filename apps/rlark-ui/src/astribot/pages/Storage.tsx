@@ -1,3 +1,4 @@
+import { useEscape } from "../components/dialogKeyboard";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
@@ -601,19 +602,10 @@ export function StorageClassCreatePage({
     return () => document.removeEventListener("pointerdown", handlePointerDown);
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (clustersMenuOpen) {
-          setClustersMenuOpen(false);
-          return;
-        }
-        if (!submitting) onBack();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [clustersMenuOpen, onBack, submitting]);
+  useEscape(() => {
+    if (clustersMenuOpen) setClustersMenuOpen(false);
+    else if (!submitting) onBack();
+  }, false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

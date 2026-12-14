@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { trapFocus, useNodeDialog } from "../components/dialogKeyboard";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { KeyRound, ShieldCheck, X } from "lucide-react";
 import { overlayContainer } from "../../utils/overlayContainer";
@@ -37,7 +38,6 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
   const [offerCode, setOfferCode] = useState(false);
   const [relayRetrying, setRelayRetrying] = useState(false);
   const { pending, error: actionError, setError, run } = useAction();
-  const dialogRef = useRef<HTMLElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const label = (name: string) => name === "s1u" ? "S1U" : name;
   const robotClasses = Object.entries(classes).filter(([, item]) => item.kind === "Robot" || Boolean(item.model || item.labels?.["rlark.io/robot-model"]));
@@ -59,44 +59,8 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
     return () => window.clearTimeout(timer);
   }, [pending, machineType]);
 
-  useEffect(() => {
-    const scroller = document.querySelector<HTMLElement>(".main-area");
-    const previous = scroller?.style.overflow;
-    if (scroller) scroller.style.overflow = "hidden";
-    return () => {
-      if (scroller && previous !== undefined) scroller.style.overflow = previous;
-    };
-  }, []);
-
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !pending) onClose();
-    };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [onClose, pending]);
-
-  useEffect(() => {
-    passwordRef.current?.focus();
-  }, []);
-
-  const trapFocus = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Tab") return;
-    const candidates = dialogRef.current?.querySelectorAll<HTMLElement>(
-      "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex='-1'])",
-    );
-    const focusable = candidates ? [...candidates].filter((element) => element.getClientRects().length > 0) : [];
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
+  useNodeDialog(onClose, pending);
+  useEffect(() => { passwordRef.current?.focus(); }, []);
 
   const update = (name: string, patch: Partial<JoinCredentialInput>) => {
     setCredentials((current) => ({
@@ -196,7 +160,6 @@ export function JoinMachinesDialog({ zh, clusterID, clusterName, machines, class
   return createPortal(
     <div className="modal-backdrop join-machines-backdrop">
       <section
-        ref={dialogRef}
         className="modal join-machines-modal"
         role="dialog"
         aria-modal="true"

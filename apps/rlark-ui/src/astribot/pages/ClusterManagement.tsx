@@ -1,3 +1,4 @@
+import { useEscape } from "../components/dialogKeyboard";
 import { clusterActions, clusterMenuActions, type ClusterAction } from "../lib/clusterActions";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -1064,13 +1065,7 @@ function ClusterActionConfirmDialog({
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !pending) onClose();
-    };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [onClose, pending]);
+  useEscape(onClose, pending);
 
   const danger = action === "delete";
   const content = {
