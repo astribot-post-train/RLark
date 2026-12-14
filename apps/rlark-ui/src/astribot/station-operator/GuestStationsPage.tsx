@@ -157,6 +157,16 @@ export interface GuestStationsPageProps {
   operations: { id: string; name: string; action: string; state: string }[];
 }
 
+type GuestStationInteractionProps = Pick<GuestStationsPageProps,
+  "detail" | "busy" | "holdKey" | "onHoldStart" | "onHoldEnd" | "onOperate" | "onOpenDetail"
+> & {
+  selected: string[];
+  onToggleSelect: (key: string, checked: boolean) => void;
+  cardLive: boolean;
+  fps: CameraFps;
+  now: number;
+};
+
 function GuestStationGroups({
   groups, stationByKey, metaByKey, collapsed, onToggleGroup, detail, selected, onToggleSelect,
   busy, holdKey, onHoldStart, onHoldEnd, onOperate, onOpenDetail, onZoom, cardLive, fps, now,
@@ -166,20 +176,8 @@ function GuestStationGroups({
   metaByKey: Map<string, ReturnType<typeof extractStationMeta>>;
   collapsed: Set<string>;
   onToggleGroup: (id: string) => void;
-  detail?: RobotStation;
-  selected: string[];
-  onToggleSelect: (key: string, checked: boolean) => void;
-  busy: boolean;
-  holdKey: string;
-  onHoldStart: (station: RobotStation) => void;
-  onHoldEnd: () => void;
-  onOperate: (action: Action, targets: RobotStation[]) => void;
-  onOpenDetail: (station: RobotStation) => void;
   onZoom: (station: RobotStation, viewName: CameraView) => void;
-  cardLive: boolean;
-  fps: CameraFps;
-  now: number;
-}) {
+} & GuestStationInteractionProps) {
   return <>
     {[...groups.entries()].map(([id, items]) => (
       <StationGroup
@@ -262,20 +260,8 @@ function GuestStationsBody({
   data: ReturnType<typeof computeGuestFleetData>;
   collapsed: Set<string>;
   onToggleGroup: (id: string) => void;
-  detail?: RobotStation;
-  selected: string[];
-  onToggleSelect: (key: string, checked: boolean) => void;
-  busy: boolean;
-  holdKey: string;
-  onHoldStart: (station: RobotStation) => void;
-  onHoldEnd: () => void;
-  onOperate: (action: Action, targets: RobotStation[]) => void;
-  onOpenDetail: (station: RobotStation) => void;
-  cardLive: boolean;
-  fps: CameraFps;
-  now: number;
   onZoom: (zoom: { station: RobotStation; view: CameraView; cell?: CameraCell }) => void;
-}) {
+} & GuestStationInteractionProps) {
   return (
     <section className="stations-groups refreshable-region" aria-label="场站节点">
       {view === "wall" ? <CameraWallView items={data.visible} metaByKey={data.metaByKey} zh fps={fps} page={data.currentWallPage} allowWhep={false}

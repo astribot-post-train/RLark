@@ -162,8 +162,6 @@ func serveSSHOnConn(conn net.Conn, signer ssh.Signer) {
 	}
 }
 
-func stringPort(port int32) string { return strconv.Itoa(int(port)) }
-
 func TestNodeJoinHostKeyMismatchDoesNotFallBack(t *testing.T) {
 	signer := sshTestSigner(t)
 	target, err := net.Listen("tcp", "127.0.0.1:0")
