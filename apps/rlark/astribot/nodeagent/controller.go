@@ -19,7 +19,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,10 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
-	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 const (
@@ -212,161 +208,6 @@ func (r *Reconciler) remove(ctx context.Context) error {
 		log.FromContext(ctx).Info("node Agent object deleted", "kind", fmt.Sprintf("%T", obj), "name", obj.GetName())
 	}
 	return nil
-}
-
-// Render returns the node Agent DaemonSet for the declaration. self is the cluster Agent's own Pod.
-func (r *Reconciler) Render(declared *rlarkv1alpha1.ClusterNodeAgents, self *corev1.Pod) (*appsv1.DaemonSet, error) {
-	conn := r.Connection
-	if declared.Image == "" {
-		return nil, errors.New("the Cluster's spec.nodeAgents.image is not set: node Agents run the image declared for them")
-	}
-
-	// The certificate files are read from the volumes the cluster Agent reads them from.
-	var volumes []corev1.Volume
-	var mounts []corev1.VolumeMount
-	for _, path := range []string{conn.CACert, conn.ClientCert, conn.ClientKey} {
-		if path == "" {
-			continue
-		}
-		covered := false
-		for _, container := range self.Spec.Containers {
-			for _, mount := range container.VolumeMounts {
-				if !strings.HasPrefix(path, strings.TrimSuffix(mount.MountPath, "/")+"/") {
-					continue
-				}
-				covered = true
-				if slices.ContainsFunc(mounts, func(m corev1.VolumeMount) bool { return m.Name == mount.Name }) {
-					continue
-				}
-				mounts = append(mounts, corev1.VolumeMount{Name: mount.Name, MountPath: mount.MountPath, SubPath: mount.SubPath, ReadOnly: true})
-				volumes = append(volumes, self.Spec.Volumes[slices.IndexFunc(self.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == mount.Name })])
-			}
-		}
-		if !covered {
-			return nil, fmt.Errorf("the cluster Agent's %s is not on a volume of its Pod, so node Agents cannot mount it", path)
-		}
-	}
-	directoryOrCreate := corev1.HostPathDirectoryOrCreate
-	directory := corev1.HostPathDirectory
-	hostToContainer := corev1.MountPropagationHostToContainer
-	volumes = append(volumes,
-		corev1.Volume{Name: "nodeserver-socket", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/run/rlark", Type: &directoryOrCreate}}},
-		corev1.Volume{Name: "host-run", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run", Type: &directory}}},
-	)
-	mounts = append(mounts,
-		corev1.VolumeMount{Name: "nodeserver-socket", MountPath: "/var/run/rlark"},
-		// Read-only is enough to connect to a Unix socket; HostToContainer follows a runtime that
-		// recreates its socket directory after the Pod started.
-		corev1.VolumeMount{Name: "host-run", MountPath: HostRun, ReadOnly: true, MountPropagation: &hostToContainer},
-	)
-
-	args := []string{
-		"--mode=node",
-		"--agent-type=" + conn.AgentType,
-		"--server-address=" + conn.ServerAddress,
-		"--leader-election=false",
-		"--in-cluster",
-		"--image-pull-enabled=true",
-		"--rlark-server-ssh-address=" + conn.SSHAddress,
-	}
-	for _, flag := range [][2]string{{"--server-hostname", conn.ServerHostname}, {"--ca-cert", conn.CACert}, {"--client-cert", conn.ClientCert}, {"--client-key", conn.ClientKey}, {"--rlark-server-ssh-host-key", conn.SSHHostKey}} {
-		if flag[1] != "" {
-			args = append(args, flag[0]+"="+flag[1])
-		}
-	}
-	if conn.InsecureSkipTLSVerify {
-		args = append(args, "--insecure-skip-tls-verify")
-	}
-
-	// Node Agents reach the Server as the cluster Agent does. One in its node's network finds the Server by the
-	// node's names (the site's, in /etc/hosts), which a pod does not see: the node Agents are given the addresses
-	// it finds.
-	hostAliases := self.Spec.HostAliases
-	if self.Spec.HostNetwork {
-		var err error
-		if hostAliases, err = r.serverAliases(); err != nil {
-			return nil, err
-		}
-	}
-
-	fieldEnv := func(name, path string) corev1.EnvVar {
-		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: path}}}
-	}
-	selector := map[string]string{"app": Name}
-	exists := corev1.TolerationOpExists
-	daemonSet := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      Name,
-			Namespace: r.Namespace,
-			Labels:    map[string]string{"app": Name, ManagedByLabel: ManagedBy},
-		},
-		Spec: appsv1.DaemonSetSpec{
-			Selector: &metav1.LabelSelector{MatchLabels: selector},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: selector},
-				Spec: corev1.PodSpec{
-					ServiceAccountName: Name,
-					NodeSelector:       declared.NodeSelector,
-					// A node Agent is the Node's link to RLark: it must outlive ordinary workloads under
-					// pressure and keep running on a Node that is cordoned, not ready or a control plane.
-					PriorityClassName: "system-node-critical",
-					Tolerations: []corev1.Toleration{
-						{Key: "node-role.kubernetes.io/control-plane", Operator: exists, Effect: corev1.TaintEffectNoSchedule},
-						{Key: "node.kubernetes.io/not-ready", Operator: exists, Effect: corev1.TaintEffectNoExecute},
-						{Key: "node.kubernetes.io/unreachable", Operator: exists, Effect: corev1.TaintEffectNoExecute},
-						{Key: "node.kubernetes.io/disk-pressure", Operator: exists, Effect: corev1.TaintEffectNoSchedule},
-						{Key: "node.kubernetes.io/memory-pressure", Operator: exists, Effect: corev1.TaintEffectNoSchedule},
-						{Key: "node.kubernetes.io/pid-pressure", Operator: exists, Effect: corev1.TaintEffectNoSchedule},
-						{Key: "node.kubernetes.io/unschedulable", Operator: exists, Effect: corev1.TaintEffectNoSchedule},
-						{Key: rlarkv1alpha1.LabelNodeCategory, Operator: exists},
-						// A Node kept for one purpose (an inference-only dev task) still needs its node Agent.
-						{Key: "rlark.io/node-purpose", Operator: exists},
-					},
-					HostAliases:      hostAliases,
-					ImagePullSecrets: self.Spec.ImagePullSecrets,
-					// The node server identifies a connecting workload by its host PID.
-					HostPID: true,
-					Containers: []corev1.Container{{
-						Name:            Name,
-						Image:           declared.Image,
-						ImagePullPolicy: corev1.PullIfNotPresent,
-						Command:         []string{"/usr/local/bin/agent"},
-						Args:            args,
-						Env: []corev1.EnvVar{
-							fieldEnv("POD_NAME", "metadata.name"),
-							fieldEnv("POD_NAMESPACE", "metadata.namespace"),
-							fieldEnv("NODE_NAME", "spec.nodeName"),
-							fieldEnv("POD_IP", "status.podIP"),
-							{Name: "DISABLE_HTTP2", Value: "true"},
-						},
-						Ports: []corev1.ContainerPort{
-							{Name: "metrics", ContainerPort: constants.AgentMetricsPort, Protocol: corev1.ProtocolTCP},
-							{Name: "probes", ContainerPort: constants.AgentProbePort, Protocol: corev1.ProtocolTCP},
-						},
-						ReadinessProbe: &corev1.Probe{
-							ProbeHandler:   corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(constants.AgentProbePort)}},
-							PeriodSeconds:  5,
-							TimeoutSeconds: 3,
-							// Spelled out although it is the API default: a defaulted integer would always
-							// differ from an unset one, and every reconcile would rewrite the DaemonSet.
-							SuccessThreshold: 1,
-							FailureThreshold: 3,
-						},
-						SecurityContext: &corev1.SecurityContext{Privileged: utils.Ptr(true)},
-						VolumeMounts:    mounts,
-					}},
-					Volumes: volumes,
-				},
-			},
-		},
-	}
-	// A node that is off does not hold the other nodes' node Agents back; the ready ones change together.
-	var policy rlarkv1alpha1.RolloutPolicy
-	if declared.Rollout != nil {
-		policy = *declared.Rollout
-	}
-	rollout.Roll(daemonSet, policy)
-	return daemonSet, nil
 }
 
 // HostRunSocket is the node Agent's path to the runtime socket a Node records in CRISocketAnnotation.
