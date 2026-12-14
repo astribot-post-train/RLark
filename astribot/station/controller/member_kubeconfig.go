@@ -6,16 +6,15 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -107,21 +106,5 @@ func (r *KubeconfigNodeReader) Client(ctx context.Context, clusterID string) (ku
 }
 
 func secureRESTConfigFromKubeconfig(kubeconfig []byte) (*rest.Config, error) {
-	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
-	if err != nil {
-		return nil, errors.New("invalid kubeconfig")
-	}
-	serverURL, err := url.Parse(config.Host)
-	if err != nil || serverURL.Scheme != "https" || serverURL.Host == "" {
-		return nil, errors.New("member API server must use HTTPS")
-	}
-	if config.TLSClientConfig.Insecure || config.ExecProvider != nil || config.AuthProvider != nil {
-		return nil, errors.New("insecure TLS and external credential plugins are unsupported")
-	}
-	if config.TLSClientConfig.CAFile != "" || config.TLSClientConfig.CertFile != "" || config.TLSClientConfig.KeyFile != "" {
-		return nil, errors.New("file-path TLS credentials are unsupported; embed data in the management Secret")
-	}
-	config.Timeout = memberAPITimeout
-	config.QPS, config.Burst = 200, 400
-	return config, nil
+	return memberclient.RESTConfig(kubeconfig, memberAPITimeout, "invalid kubeconfig")
 }
