@@ -62,7 +62,7 @@ func TestStationOperatorThroughIAMGatewayAndSimulatedDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &sessionFixture{role: "robot-operator"}
-	identity := iam.NewServer(store, time.Hour, false, nil)
+	identity := iam.NewServer(store, time.Hour, false, nil, nil)
 	if err := identity.ConfigureStationOperator(private); err != nil {
 		t.Fatal(err)
 	}

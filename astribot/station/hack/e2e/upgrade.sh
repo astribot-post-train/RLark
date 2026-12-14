@@ -21,6 +21,8 @@ D=${E2E_DIR:-$HOME/.cache/station-e2e-upgrade}
 KUBE_DIR=${KUBE_DIR:-$REPO/../kube}
 NAME=e2e-up
 K=$D/kubeconfig
+. "$HERE/../lib.sh"
+k() { kubectl --kubeconfig "$K" "$@"; }
 image() { echo "rlark/node-bootstrap:upgrade-$1"; }
 
 bundle() {
@@ -91,9 +93,9 @@ moved() {
   kubectl --kubeconfig "$K" wait --for=condition=Ready node --all --timeout=120s >/dev/null
   kubectl --kubeconfig "$K" -n kube-system wait --for=condition=Ready pod etcd-$cp kube-apiserver-$cp --timeout=120s >/dev/null
   kubectl --kubeconfig "$K" -n kube-system delete pod -l k8s-app=kube-proxy >/dev/null
-  local etcdctl="kubectl --kubeconfig $K -n kube-system exec etcd-$cp -- etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key"
-  $etcdctl member update "$($etcdctl member list | cut -d, -f1)" --peer-urls=https://127.0.0.1:2380 >/dev/null
-  $etcdctl member list
+  etcd() { node_etcdctl k "$cp" --endpoints https://127.0.0.1:2379 "$@"; }
+  etcd member update "$(etcd member list | cut -d, -f1)" --peer-urls=https://127.0.0.1:2380 >/dev/null
+  etcd member list
   kubectl --kubeconfig "$K" get nodes -o wide
 }
 

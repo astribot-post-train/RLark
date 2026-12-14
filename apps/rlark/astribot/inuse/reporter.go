@@ -50,10 +50,10 @@ type Reporter struct {
 	Interval time.Duration
 }
 
-// Read returns the annotation value for directory: the names in it, sorted and
+// read returns the annotation value for directory: the names in it, sorted and
 // joined by commas; empty for an empty or absent directory, which whoever
 // keeps files there may create and remove.
-func Read(directory string) (string, error) {
+func read(directory string) (string, error) {
 	entries, err := os.ReadDir(directory)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
@@ -77,7 +77,7 @@ func (r *Reporter) Run(ctx context.Context) error {
 	defer ticker.Stop()
 	reported, written, failing := "", time.Time{}, false
 	for {
-		value, err := Read(r.Directory)
+		value, err := read(r.Directory)
 		if err == nil && (written.IsZero() || value != reported || time.Since(written) >= refresh) {
 			if err = r.write(ctx, value); err == nil {
 				if written.IsZero() || value != reported {

@@ -135,29 +135,9 @@ func (w *boundedNodeOutput) Write(p []byte) (int, error) {
 // Closing the client of a host behind a jump host closes the jump host's too.
 func DialNodeSSH(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 	if cfg.Jump == nil && cfg.Via != "" {
-		conn, err := (&net.Dialer{Timeout: nodeSSHTimeout(cfg)}).DialContext(ctx, "tcp", cfg.Via)
+		conn, err := dialRelay(ctx, cfg)
 		if err != nil {
-			return nil, fmt.Errorf("%w: connect to its relay %s: %v", ErrSSHRelayUnreachable, cfg.Via, err)
-		}
-		_ = conn.SetDeadline(time.Now().Add(nodeSSHTimeout(cfg)))
-		answer := make([]byte, 0, 16)
-		if _, err = io.WriteString(conn, cfg.Address+"\n"); err == nil {
-			// One byte at a time: what follows the line is the host's.
-			for one := make([]byte, 1); err == nil && !bytes.HasSuffix(answer, []byte("\n")) && len(answer) < cap(answer); {
-				if _, err = conn.Read(one); err == nil {
-					answer = append(answer, one[0])
-				}
-			}
-		}
-		if err != nil || string(answer) != "ok\n" {
-			_ = conn.Close()
-			switch string(answer) {
-			case "unreachable\n":
-				return nil, fmt.Errorf("%w: %s, through relay %s", ErrSSHSiteHostUnreachable, cfg.Address, cfg.Via)
-			case "refused\n":
-				return nil, fmt.Errorf("the relay %s refuses %s: the address or port is outside its site's discovery", cfg.Via, cfg.Address)
-			}
-			return nil, fmt.Errorf("%w: its relay %s answered %q: %v", ErrSSHRelayUnreachable, cfg.Via, strings.TrimSpace(string(answer)), err)
+			return nil, err
 		}
 		return nodeSSHHandshake(ctx, conn, cfg)
 	}
@@ -193,6 +173,36 @@ func DialNodeSSH(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 		_ = jump.Close()
 	}()
 	return client, nil
+}
+
+// dialRelay connects to Address through the relay of its site's hub, which
+// answers one line before what follows is the host's.
+func dialRelay(ctx context.Context, cfg NodeSSHConfig) (net.Conn, error) {
+	conn, err := (&net.Dialer{Timeout: nodeSSHTimeout(cfg)}).DialContext(ctx, "tcp", cfg.Via)
+	if err != nil {
+		return nil, fmt.Errorf("%w: connect to its relay %s: %v", ErrSSHRelayUnreachable, cfg.Via, err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(nodeSSHTimeout(cfg)))
+	answer := make([]byte, 0, 16)
+	if _, err = io.WriteString(conn, cfg.Address+"\n"); err == nil {
+		// One byte at a time: what follows the line is the host's.
+		for one := make([]byte, 1); err == nil && !bytes.HasSuffix(answer, []byte("\n")) && len(answer) < cap(answer); {
+			if _, err = conn.Read(one); err == nil {
+				answer = append(answer, one[0])
+			}
+		}
+	}
+	if err != nil || string(answer) != "ok\n" {
+		_ = conn.Close()
+		switch string(answer) {
+		case "unreachable\n":
+			return nil, fmt.Errorf("%w: %s, through relay %s", ErrSSHSiteHostUnreachable, cfg.Address, cfg.Via)
+		case "refused\n":
+			return nil, fmt.Errorf("the relay %s refuses %s: the address or port is outside its site's discovery", cfg.Via, cfg.Address)
+		}
+		return nil, fmt.Errorf("%w: its relay %s answered %q: %v", ErrSSHRelayUnreachable, cfg.Via, strings.TrimSpace(string(answer)), err)
+	}
+	return conn, nil
 }
 
 func nodeSSHTimeout(cfg NodeSSHConfig) time.Duration {

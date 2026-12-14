@@ -19,13 +19,13 @@ import (
 
 func TestReadJoinsTheSortedNamesAndTakesAnAbsentDirectoryAsEmpty(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "in-use")
-	if value, err := Read(directory); err != nil || value != "" {
+	if value, err := read(directory); err != nil || value != "" {
 		t.Fatalf("absent directory: (%q, %v)", value, err)
 	}
 	if err := os.Mkdir(directory, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if value, err := Read(directory); err != nil || value != "" {
+	if value, err := read(directory); err != nil || value != "" {
 		t.Fatalf("empty directory: (%q, %v)", value, err)
 	}
 	for _, name := range []string{"s1u-robot", "fleet-station"} {
@@ -33,7 +33,7 @@ func TestReadJoinsTheSortedNamesAndTakesAnAbsentDirectoryAsEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if value, err := Read(directory); err != nil || value != "fleet-station,s1u-robot" {
+	if value, err := read(directory); err != nil || value != "fleet-station,s1u-robot" {
 		t.Fatalf("two components: (%q, %v)", value, err)
 	}
 }

@@ -1,4 +1,4 @@
-import type { Machine } from "./siteNodeDisplay";
+import type { Machine } from "./machine";
 
 // Scope a discovered node name by its cluster identity.
 export function machineLANKey(clusterID: string, nodeName: string): string {

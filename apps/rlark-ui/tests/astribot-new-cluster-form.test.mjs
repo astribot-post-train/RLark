@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { newClusterProblem } from "../dist/test/astribot/lib/clusterProvision.js";
-import { firstNewClusterProblem, newClusterFieldProblems, newClusterSummary, provisionProgress } from "../dist/test/astribot/lib/newClusterForm.js";
+import { firstNewClusterProblem, newClusterFieldProblems, newClusterProblem, newClusterSummary, provisionProgress } from "../dist/test/astribot/lib/newClusterForm.js";
 
 const form = { clusterType: "gpu", site: "baidu", cluster: "", address: "1.2.3.4", port: "22", user: "root", password: "secret", tunnelEndpoint: "" };
 

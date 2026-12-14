@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const page = await readFile(new URL("../src/astribot/pages/JoinNode.tsx", import.meta.url), "utf8");
-const styles = await readFile(new URL("../src/astribot/pages/JoinNode.css", import.meta.url), "utf8");
+const joinFiles = ["JoinNode.tsx", "UnjoinedMachines.tsx", "SSHJoin.tsx", "JoinCode.tsx", "JoinOperationRail.tsx", "JoinMethodShared.tsx"];
+const page = (await Promise.all(joinFiles.map((f) => readFile(new URL(`../src/astribot/pages/${f}`, import.meta.url), "utf8")))).join("\n");
+const styles = [
+  await readFile(new URL("../src/astribot/styles/forms.css", import.meta.url), "utf8"),
+  await readFile(new URL("../src/astribot/pages/JoinNode.css", import.meta.url), "utf8"),
+].join("\n");
 const dialog = await readFile(new URL("../src/astribot/pages/JoinMachinesDialog.tsx", import.meta.url), "utf8");
 const dialogStyles = await readFile(new URL("../src/astribot/pages/JoinMachinesDialog.css", import.meta.url), "utf8");
 
 test("the join page is a compact toolbar and one full-width workspace", () => {
-  assert.match(page, /className="join-page-head"/);
+  assert.match(page, /className="astribot-page-head join-page-head"/);
   assert.match(page, /className="join-toolbar"/);
   assert.match(page, /className="join-method-tabs"/);
   assert.match(page, /<small>\{entry.note\}<\/small>/);
@@ -27,7 +31,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /className="join-machine-location"/);
   assert.match(page, /className="join-machine-reach"/);
   assert.match(page, /hasRegisteredRobotClass\(machine, list\?\.classes \?\? \{\}\)/);
-  assert.match(page, /reach \? <>[\s\S]*Orin \{zh \? "上联" : "entry"\}[\s\S]*SSH ·/);
+  assert.match(page, /reach \? \([\s\S]*Orin \{zh \? "上联" : "entry"\}[\s\S]*SSH ·/);
   assert.match(page, /className="join-machine-action"/);
   assert.match(page, /className={`join-selection-bar/);
   assert.doesNotMatch(page, /className="join-hero"/);
@@ -49,30 +53,25 @@ test("the join page CSS is full width at desktop, uses valid tokens, and rows be
   for (const token of ["--accent", "--accent-bg", "--accent-ink", "--panel-soft", "--success", "--text-muted", "--border", "--text-secondary", "--amber"]) {
     assert.ok(!new RegExp(`var\\(${token}[),\\s]`).test(styles), `${token} is not defined in the production tokens`);
   }
-  assert.match(styles, /\.page-content\.join-node-page\s*\{[^}]*width: 100%[^}]*max-width: none/);
+  assert.match(styles, /\.astribot-form-page\s*\{[^}]*width: 100%[^}]*max-width: none/);
   assert.match(styles, /\.join-node-page \.join-body\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
   assert.match(styles, /@media \(min-width: 1380px\)[\s\S]*\.join-node-page \.join-body\s*\{[^}]*360px/);
   assert.match(styles, /\.join-node-page \.join-machine-card\s*\{[^}]*grid-template-columns:/);
   assert.match(styles, /\.join-node-page \.join-selection-bar\s*\{/);
   assert.match(styles, /\.join-method-layout\s*\{[^}]*minmax\(0, 1fr\) 260px/);
   assert.match(styles, /\.join-node-page \.join-machine-card\s*\{[^}]*border-bottom/);
-  assert.match(styles, /\.join-toolbar-field select\s*\{[^}]*background-color:/);
-  assert.match(styles, /\.join-method-fields input,\s*\.join-method-fields select\s*\{[^}]*background-color:/);
-  assert.match(page, /source !== "manual" && <div className="join-machine-filter"/);
+  assert.match(styles, /\.astribot-input-group :is\(input, select, textarea\)\s*\{[^}]*background-color:/);
+  assert.match(page, /source !== "manual" && \([\s\S]*className="join-machine-filter"/);
   assert.match(page, /openJoinDialog\(\[machine\], false\)/);
 });
 
 test("rejoin opens the node's existing SSH record, or starts its form with the mapped values", () => {
-  // The target is the same navigation context the admission records use, now with the node's own name and login.
   assert.match(page, /sshJoin\?: NodeJoinTarget/);
-  assert.match(page, /initial\?: string; selectedOperation\?: string; prefill\?: NodeJoinTarget/);
-  // An existing record (name) is selected by the SSH workspace; otherwise the form starts from the target and the
-  // password stays empty because none is stored.
+  assert.match(page, /initial\?: string;\s*selectedOperation\?: string;\s*prefill\?: NodeJoinTarget/);
   assert.match(page, /const sshInitial = sshJoinOnCluster \? sshJoin\?\.name : undefined/);
-  assert.match(page, /const sshPrefill = sshJoin && !sshJoin\.name && \(!sshJoin\.clusterID \|\| sshJoinOnCluster\)/);
-  assert.match(page, /<SSHJoin key=\{clusterID\} zh=\{zh\} clusterID=\{clusterID\} initial=\{sshInitial\} prefill=\{sshPrefill\}/);
-  assert.match(page, /address: prefill\?\.address \?\? "", user: prefill\?\.user \?\? "", password: "", sudoPassword: "", port: prefill\?\.port \?\? "22", nodeName: prefill\?\.nodeName \?\? ""/);
-  // A target under another cluster (or one this page cannot confirm) never guesses an record name.
+  assert.match(page, /const sshPrefill =\s*sshJoin && !sshJoin\.name && \(!sshJoin\.clusterID \|\| sshJoinOnCluster\)/);
+  assert.match(page, /<SSHJoin[\s\S]*key=\{clusterID\}[\s\S]*initial=\{sshInitial\}[\s\S]*prefill=\{sshPrefill\}/);
+  assert.match(page, /address: prefill\?\.address \?\? "",[\s\S]*user: prefill\?\.user \?\? "",[\s\S]*password: "",[\s\S]*sudoPassword: "",[\s\S]*port: prefill\?\.port \?\? "22",[\s\S]*nodeName: prefill\?\.nodeName \?\? ""/);
   assert.match(page, /const sshJoinOnCluster = sshJoin\?\.clusterID !== undefined && clusterID === sshJoin\.clusterID/);
 });
 
@@ -92,7 +91,7 @@ test("the password dialog writes class credentials before admitting", () => {
 });
 
 test("SSH advanced settings use labeled controls with visible help and a stacked narrow layout", () => {
-  const advanced = page.slice(page.indexOf("function SSHJoin(")).match(/<details className="join-node-advanced join-form-advanced">([\s\S]*?)<\/details>/)?.[1];
+  const advanced = page.slice(page.indexOf("export function SSHJoin(")).match(/<details className="join-node-advanced join-form-advanced astribot-disclosure">([\s\S]*?)<\/details>/)?.[1];
   assert.ok(advanced);
   assert.match(advanced, /<JoinAdvancedSummary/);
   for (const field of ["name", "port", "endpoint"]) {
@@ -102,21 +101,21 @@ test("SSH advanced settings use labeled controls with visible help and a stacked
     assert.ok(advanced.includes(label) && advanced.includes(input) && advanced.includes(help));
   }
   assert.match(advanced, /aria-invalid=\{!!endpointProblem\}/);
-  assert.match(advanced, /role="alert">\{endpointProblem\}/);
+  assert.match(advanced, /role="alert"[\s\S]*\{endpointProblem\}/);
   assert.match(styles, /\.join-form-advanced \.join-ssh-advanced-fields\s*\{[^}]*2fr[^}]*1fr/);
   assert.match(styles, /@media \(max-width: 760px\)\s*\{[\s\S]*\.join-form-advanced \.join-ssh-advanced-fields[\s\S]*grid-template-columns: minmax\(0, 1fr\)/);
 });
 
 test("join code shows required robot fields in the main form and keeps optional fields under advanced settings", () => {
-  const code = page.slice(page.indexOf("function JoinCode("));
-  const advancedStart = code.indexOf('<details className="join-node-advanced join-form-advanced" ref={advanced}>');
+  const code = page.slice(page.indexOf("export function JoinCode("));
+  const advancedStart = code.indexOf('<details className="join-node-advanced join-form-advanced astribot-disclosure" ref={advanced}>');
   const mainForm = code.slice(0, advancedStart);
-  const advanced = code.match(/<details className="join-node-advanced join-form-advanced" ref=\{advanced\}>([\s\S]*?)<\/details>/)?.[1];
+  const advanced = code.match(/<details className="join-node-advanced join-form-advanced astribot-disclosure" ref=\{advanced\}>([\s\S]*?)<\/details>/)?.[1];
   assert.ok(advancedStart > 0 && advanced);
   assert.match(mainForm, /机器人型号 \*/);
   assert.match(mainForm, /机器人配置（NodeClass）\*/);
   assert.match(advanced, /<JoinAdvancedSummary zh=\{zh\} hint=\{advancedHint\}/);
-  assert.match(advanced, /robot && <fieldset[\s\S]*<legend>[\s\S]*机器人标识/);
+  assert.match(advanced, /robot && \([\s\S]*<fieldset[\s\S]*<legend>[\s\S]*机器人标识/);
   assert.match(advanced, /<legend>[\s\S]*网络[\s\S]*<legend>[\s\S]*节点调度/);
   assert.match(code, /schedulingInvalid && advanced.current\) advanced.current.open = true/);
   assert.match(code, /发码前请选择机器人型号和配置/);
@@ -130,11 +129,11 @@ test("join code shows required robot fields in the main form and keeps optional 
 });
 
 test("ordinary servers can issue a code without robot configuration", () => {
-  const code = page.slice(page.indexOf("function JoinCode("));
+  const code = page.slice(page.indexOf("export function JoinCode("));
   assert.match(code, /<option value="Server">[\s\S]*普通服务器/);
   assert.match(code, /const robotProfileMissing = robot &&/);
   assert.match(code, /!robotProfileMissing/);
   assert.match(code, /robot \? "s1u-09-x86" : "office-server-01"/);
-  assert.match(code, /\{!robot && [^\n]+Station API[^\n]+sudo/);
+  assert.match(code, /!robot[\s\S]*Station API[\s\S]*sudo/);
   assert.match(code, /machine: \{ category: "Server" as const \}/);
 });

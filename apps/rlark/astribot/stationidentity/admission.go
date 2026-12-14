@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -116,41 +117,35 @@ type IssuedAdmission struct {
 
 // AdmissionView projects an admission without disclosing its join code.
 func AdmissionView(object *unstructured.Unstructured, now time.Time) Admission {
-	text := func(fields ...string) string {
-		value, _, _ := unstructured.NestedString(object.Object, fields...)
-		return value
-	}
-	reason := text("status", "reason")
+	admission := typed[v1alpha1.NodeAdmission](object.Object)
+	spec, annotations := admission.Spec, admission.Annotations
 	view := Admission{
-		ClusterID: text("spec", "clusterID"), NodeName: object.GetName(), Site: text("spec", "site"),
-		Address: text("spec", "address"), Uplink: text("spec", "uplink", "gateway"), NodeClass: text("spec", "nodeClass"), ExpiresAt: text("spec", "expiresAt"),
-		IssuedBy: text("spec", "issuedBy"), IssuedAt: text("spec", "issuedAt"), RedeemedAt: text("spec", "redeemedAt"), PublicKey: text("spec", "publicKey"),
-		TunnelAddress: text("status", "address"), Public: text("spec", "joinKey") != "", Reason: reason,
+		ClusterID: spec.ClusterID, NodeName: admission.Name, Site: spec.Site, Address: spec.Address,
+		NodeClass: spec.NodeClass, Labels: spec.Labels, Taints: spec.Taints, ExpiresAt: timestamp(&spec.ExpiresAt),
+		IssuedBy: spec.IssuedBy, IssuedAt: timestamp(spec.IssuedAt), RedeemedAt: timestamp(spec.RedeemedAt),
+		PublicKey: spec.PublicKey, TunnelAddress: admission.Status.Address, Public: spec.JoinKey != "", Reason: admission.Status.Reason,
+		SSHLogin: annotations[AdmissionSSHLoginAnnotation], SSHHostKey: annotations[AdmissionSSHHostKeyAnnotation],
+		SelfHealed: annotations[SelfHealedAnnotation], JoinTokenAt: annotations[JoinTokenIssuedAnnotation],
 	}
-	view.SSHLogin, view.SSHHostKey = object.GetAnnotations()[AdmissionSSHLoginAnnotation], object.GetAnnotations()[AdmissionSSHHostKeyAnnotation]
-	view.SelfHealed, view.JoinTokenAt = object.GetAnnotations()[SelfHealedAnnotation], object.GetAnnotations()[JoinTokenIssuedAnnotation]
-	view.Labels, _, _ = unstructured.NestedStringMap(object.Object, "spec", "labels")
-	view.Taints, _, _ = unstructured.NestedStringSlice(object.Object, "spec", "taints")
+	if spec.Uplink != nil {
+		view.Uplink = spec.Uplink.Gateway
+	}
 	// The state of the code is read from spec, which the Gateway and Station
 	// API write; station-controller's answer only says whether a redeemed
 	// code has led to a node yet.
-	expires, _ := time.Parse(time.RFC3339, view.ExpiresAt)
-	observed, _, _ := unstructured.NestedInt64(object.Object, "status", "observedGeneration")
 	switch {
-	case view.PublicKey == "" && !now.Before(expires):
+	case spec.PublicKey == "" && !now.Before(spec.ExpiresAt.Time):
 		view.State = "Expired"
-	case view.PublicKey == "":
+	case spec.PublicKey == "":
 		view.State = "Pending"
-	case observed == object.GetGeneration() && text("status", "phase") == "Joined":
+	case admission.Status.ObservedGeneration == admission.Generation && admission.Status.Phase == v1alpha1.NodeAdmissionJoined:
 		view.State = "Joined"
 	default:
 		view.State = "Redeemed"
-	}
-	if redeemed, err := time.Parse(time.RFC3339, view.RedeemedAt); err == nil && view.State == "Redeemed" {
-		view.Stuck = now.Sub(redeemed) > joinStuckAfter
+		view.Stuck = spec.RedeemedAt != nil && now.Sub(spec.RedeemedAt.Time) > joinStuckAfter
 	}
 	// Where the installer stopped on a machine joined by SSH (the Gateway follows its output).
-	if failure := object.GetAnnotations()[AdmissionInstallFailureAnnotation]; failure != "" && view.State != "Joined" {
+	if failure := annotations[AdmissionInstallFailureAnnotation]; failure != "" && view.State != "Joined" {
 		view.Reason = failure
 	}
 	return view
@@ -210,16 +205,14 @@ func ValidateIssueAdmission(request *IssueAdmissionRequest) error {
 }
 
 // NewJoinCode returns a new join code and its SHA-256 digest.
-func NewJoinCode() (string, string, error) {
+func NewJoinCode() (string, string) {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 	// 252 is the largest multiple of 36 that fits a byte: rejecting above it
 	// keeps every character equally likely.
 	code := make([]byte, 0, JoinCodeLength)
 	buffer := make([]byte, 2*JoinCodeLength)
 	for len(code) < JoinCodeLength {
-		if _, err := rand.Read(buffer); err != nil {
-			return "", "", err
-		}
+		_, _ = rand.Read(buffer) // crypto/rand does not fail
 		for _, b := range buffer {
 			if b < 252 && len(code) < JoinCodeLength {
 				code = append(code, alphabet[int(b)%len(alphabet)])
@@ -227,5 +220,5 @@ func NewJoinCode() (string, string, error) {
 		}
 	}
 	digest := sha256.Sum256(code)
-	return string(code), hex.EncodeToString(digest[:]), nil
+	return string(code), hex.EncodeToString(digest[:])
 }

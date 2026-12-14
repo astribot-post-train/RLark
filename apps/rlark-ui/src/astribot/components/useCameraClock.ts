@@ -8,6 +8,27 @@ const clockCache = new Map<
   { sample: CameraClock; expiresAt: number }
 >();
 
+async function sampleBestClock(
+  path: string,
+  loadJson: CameraMediaClient["requestJson"],
+  signal: AbortSignal,
+): Promise<CameraClock | undefined> {
+  let best: CameraClock | undefined;
+  try {
+    for (let i = 0; i < 3 && !signal.aborted; i++) {
+      const sent = performance.now();
+      const timeoutSignal = AbortSignal.any([signal, AbortSignal.timeout(2500)]);
+      const report = await loadJson<CamerasReport>(path, { signal: timeoutSignal });
+      if (!report.clock) break;
+      const candidate = cameraClockSample(sent, performance.now(), report.clock);
+      if (candidate && (!best || candidate.uncertaintyMs < best.uncertaintyMs)) best = candidate;
+    }
+  } catch {
+    // A completed sample from this batch can still be used.
+  }
+  return best;
+}
+
 export function useCameraClock(
   node: string,
   namespace: string,
@@ -31,42 +52,12 @@ export function useCameraClock(
       if (document.hidden || active) return;
       const controller = new AbortController();
       active = controller;
-      let best: CameraClock | undefined;
-      try {
-        for (let i = 0; i < 3 && !controller.signal.aborted; i++) {
-          const sent = performance.now();
-          const signal = AbortSignal.any([
-            controller.signal,
-            AbortSignal.timeout(2500),
-          ]);
-          const report = await loadJson<CamerasReport>(path, { signal });
-          if (!report.clock) break;
-          const candidate = cameraClockSample(
-            sent,
-            performance.now(),
-            report.clock,
-          );
-          if (
-            candidate &&
-            (!best || candidate.uncertaintyMs < best.uncertaintyMs)
-          )
-            best = candidate;
-        }
-      } catch {
-        // A completed sample from this batch can still be used.
-      } finally {
-        if (active === controller) {
-          sample.current = best;
-          if (best)
-            clockCache.set(cacheKey, {
-              sample: best,
-              expiresAt: Date.now() + 60000,
-            });
-          active = undefined;
-          if (!document.hidden)
-            retry = window.setTimeout(() => void calibrate(), 15000);
-        }
-      }
+      const best = await sampleBestClock(path, loadJson, controller.signal);
+      if (active !== controller) return;
+      sample.current = best;
+      if (best) clockCache.set(cacheKey, { sample: best, expiresAt: Date.now() + 60000 });
+      active = undefined;
+      if (!document.hidden) retry = window.setTimeout(() => void calibrate(), 15000);
     };
     const stop = () => {
       active?.abort();

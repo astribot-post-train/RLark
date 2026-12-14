@@ -65,6 +65,54 @@ type Registration struct {
 // Register installs Station's part into the member and stores, in kcp, how station-api and station-controller reach
 // the member's API. Done again, it changes nothing that is as it should be.
 func Register(ctx context.Context, m *Member, management kubernetes.Interface, r Registration) error {
+	if err := installAgents(ctx, m, r); err != nil {
+		return err
+	}
+	reader, err := m.Token(ctx, Namespace, "station-api-reader", "station-api-reader-token")
+	if err != nil {
+		return err
+	}
+	agent, err := m.Client.CoreV1().ServiceAccounts(Namespace).Get(ctx, "station-agent", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("the ServiceAccount station-agent: %w", err)
+	}
+	readerConfig, err := m.Kubeconfig(r.APIName, reader)
+	if err != nil {
+		return err
+	}
+	name := SecretName(r.Cluster)
+	annotations := map[string]string{"station.rlark.io/cluster-id": r.Cluster}
+	if err := putCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: credentialNamespace, Annotations: annotations},
+		Data: map[string][]byte{
+			"kubeconfig": readerConfig, "service-account-namespace": []byte(Namespace), "service-account-name": []byte("station-agent"),
+			"service-account-uid": []byte(agent.UID), "audience": []byte("station.rlark.io"),
+		},
+	}); err != nil {
+		return fmt.Errorf("store Station's member credential: %w", err)
+	}
+	if err := m.Apply(ctx, r.Manifests.OperationRBAC); err != nil {
+		return fmt.Errorf("Station's node operation RBAC: %w", err)
+	}
+	operator, err := m.Token(ctx, Namespace, "station-node-operator", "station-node-operator-token")
+	if err != nil {
+		return err
+	}
+	operatorConfig, err := m.Kubeconfig(r.APIName, operator)
+	if err != nil {
+		return err
+	}
+	if err := putCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: operationCredentialNamespace, Annotations: annotations},
+		Data:       map[string][]byte{"kubeconfig": operatorConfig},
+	}); err != nil {
+		return fmt.Errorf("store Station's node operation credential: %w", err)
+	}
+	return nil
+}
+
+// installAgents applies Station's member RBAC, its CA and its agents.
+func installAgents(ctx context.Context, m *Member, r Registration) error {
 	if err := m.Apply(ctx, r.Manifests.MemberRBAC); err != nil {
 		return fmt.Errorf("Station's member RBAC: %w", err)
 	}
@@ -86,47 +134,6 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 	if err := m.Apply(ctx, manifest); err != nil {
 		return fmt.Errorf("Station's agents: %w", err)
 	}
-
-	reader, err := m.Token(ctx, Namespace, "station-api-reader", "station-api-reader-token")
-	if err != nil {
-		return err
-	}
-	agent, err := m.Client.CoreV1().ServiceAccounts(Namespace).Get(ctx, "station-agent", metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("the ServiceAccount station-agent: %w", err)
-	}
-	readerConfig, err := m.Kubeconfig(r.APIName, reader)
-	if err != nil {
-		return err
-	}
-	name := SecretName(r.Cluster)
-	annotations := map[string]string{"station.rlark.io/cluster-id": r.Cluster}
-	if err := putProvisionCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: credentialNamespace, Annotations: annotations},
-		Data: map[string][]byte{
-			"kubeconfig": readerConfig, "service-account-namespace": []byte(Namespace), "service-account-name": []byte("station-agent"),
-			"service-account-uid": []byte(agent.UID), "audience": []byte("station.rlark.io"),
-		},
-	}); err != nil {
-		return fmt.Errorf("store Station's member credential: %w", err)
-	}
-	if err := m.Apply(ctx, r.Manifests.OperationRBAC); err != nil {
-		return fmt.Errorf("Station's node operation RBAC: %w", err)
-	}
-	operator, err := m.Token(ctx, Namespace, "station-node-operator", "station-node-operator-token")
-	if err != nil {
-		return err
-	}
-	operatorConfig, err := m.Kubeconfig(r.APIName, operator)
-	if err != nil {
-		return err
-	}
-	if err := putProvisionCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: operationCredentialNamespace, Annotations: annotations},
-		Data:       map[string][]byte{"kubeconfig": operatorConfig},
-	}); err != nil {
-		return fmt.Errorf("store Station's node operation credential: %w", err)
-	}
 	return nil
 }
 
@@ -135,27 +142,6 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 func SecretName(cluster string) string {
 	digest := sha256.Sum256([]byte(cluster))
 	return "station-member-" + strings.ToLower(strings.TrimRight(base32.StdEncoding.EncodeToString(digest[:10]), "="))
-}
-
-// PutSecret writes a credential of a member cluster into kcp, in a namespace of such credentials.
-func PutSecret(ctx context.Context, management kubernetes.Interface, secret *corev1.Secret) error {
-	if _, err := management.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: secret.Namespace}}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-	secrets := management.CoreV1().Secrets(secret.Namespace)
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := secrets.Get(ctx, secret.Name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		current.Data, current.Annotations = secret.Data, secret.Annotations
-		_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
-		return err
-	})
 }
 
 // Member is a member cluster, reached as its administrator.
@@ -272,12 +258,27 @@ func (m *Member) DaemonSetReady(ctx context.Context, namespace, name string, wit
 	return "", fmt.Errorf("DaemonSet %s/%s is %d/%d ready after %s", namespace, name, ds.Status.NumberReady, ds.Status.DesiredNumberScheduled, within)
 }
 
-func putProvisionCredential(ctx context.Context, management kubernetes.Interface, owner types.UID, secret *corev1.Secret) error {
-	if owner == "" {
-		return PutSecret(ctx, management, secret)
-	}
+// putCredential writes a member cluster's credential into kcp, in a namespace of such credentials, owned
+// by the cluster's provisioning when it has one.
+func putCredential(ctx context.Context, management kubernetes.Interface, owner types.UID, secret *corev1.Secret) error {
 	if _, err := management.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: secret.Namespace}}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}
-	return ownership.WriteCredential(ctx, management.CoreV1().Secrets(secret.Namespace), secret, owner)
+	secrets := management.CoreV1().Secrets(secret.Namespace)
+	if owner != "" {
+		return ownership.WriteCredential(ctx, secrets, secret, owner)
+	}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := secrets.Get(ctx, secret.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		current.Data, current.Annotations = secret.Data, secret.Annotations
+		_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
+		return err
+	})
 }

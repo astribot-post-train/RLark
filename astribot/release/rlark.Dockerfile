@@ -11,13 +11,14 @@ WORKDIR /src
 COPY api/go.mod api/go.sum ./api/
 COPY sdks/execution-go/go.mod sdks/execution-go/go.sum ./sdks/execution-go/
 COPY apps/rlark/go.mod apps/rlark/go.sum ./apps/rlark/
+COPY astribot/station/go.mod astribot/station/go.sum ./astribot/station/
 RUN --mount=type=cache,target=/go/pkg/mod \
     GOMODCACHE=/go/pkg/mod go mod download -C apps/rlark
 
 COPY api/ ./api/
 COPY sdks/execution-go/ ./sdks/execution-go/
 COPY apps/rlark/ ./apps/rlark/
-COPY astribot/release/casbin/ ./astribot/release/casbin/
+COPY astribot/station/ ./astribot/station/
 
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOMODCACHE=/go/pkg/mod GOCACHE=/root/.cache/go-build \
@@ -32,9 +33,9 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOOS=linux go build -o /rlark-tools        ./cmd/rlark-tools && \
     CGO_ENABLED=0 GOOS=linux go build -o /csi-nodepath       ./astribot/cmd/csi-nodepath && \
     CGO_ENABLED=0 GOOS=linux go build -o /station-api        ./astribot/cmd/station-api && \
-    GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go test -tags=astribot_casbin ./astribot/authorization && \
-    GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go build -tags=astribot_casbin -o /astribot-iam ./astribot/cmd/astribot-iam && \
-    GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux go build -tags=astribot_casbin -o /station-operator ./astribot/cmd/station-operator
+    CGO_ENABLED=0 GOOS=linux go test ./astribot/authorization && \
+    CGO_ENABLED=0 GOOS=linux go build -o /astribot-iam       ./astribot/cmd/astribot-iam && \
+    CGO_ENABLED=0 GOOS=linux go build -o /station-operator   ./astribot/cmd/station-operator
 
 # -- Runtime stage ---------------------------------------------------------
 FROM ${RUNTIME_BASE_IMAGE}

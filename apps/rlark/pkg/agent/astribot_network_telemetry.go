@@ -38,7 +38,8 @@ type telemetryProbe struct {
 type networkTelemetry struct {
 	collector *observability.BusinessCollector
 	probes    map[observability.Route]telemetryProbe
-	send      func(context.Context, observability.Batch) (time.Duration, error)
+	client    *http.Client
+	endpoint  string
 }
 
 type networkTelemetryConfig struct {
@@ -106,45 +107,9 @@ func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 	if err != nil {
 		return nil, err
 	}
-	endpoint, err := url.JoinPath(c.ClientConfig.ServerAddress, "/api/network-telemetry/v1alpha1/batches")
+	endpoint, err := url.JoinPath(c.ClientConfig.ServerAddress, "/api/"+observability.BatchPath)
 	if err != nil {
 		return nil, fmt.Errorf("build telemetry endpoint: %w", err)
-	}
-	send := func(ctx context.Context, batch observability.Batch) (time.Duration, error) {
-		body, err := json.Marshal(batch)
-		if err != nil {
-			return 0, fmt.Errorf("encode telemetry: %w", err)
-		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-		if err != nil {
-			return 0, fmt.Errorf("build telemetry request: %w", err)
-		}
-		request.Header.Set("Content-Type", "application/json")
-		response, err := client.Do(request)
-		if err != nil {
-			return 0, fmt.Errorf("send network telemetry: %w", err)
-		}
-		defer func() { _ = response.Body.Close() }()
-		switch response.StatusCode {
-		case http.StatusNoContent:
-			return 0, nil
-		case http.StatusOK:
-			var receipt observability.BatchReceipt
-			if err := json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&receipt); err != nil {
-				return 0, fmt.Errorf("decode telemetry receipt: %w", err)
-			}
-			if err := receipt.Validate(len(batch.Windows)); err != nil {
-				return 0, err
-			}
-			return 0, fmt.Errorf("%w: %d destinations' windows (%s)", observability.ErrBatchRejected,
-				len(receipt.RejectedWindows), observability.DestinationUnregistered)
-		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestEntityTooLarge:
-			return 0, fmt.Errorf("%w: HTTP %d", observability.ErrBatchRejected, response.StatusCode)
-		default:
-			seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
-			return time.Duration(min(max(seconds, 0), 60)) * time.Second,
-				fmt.Errorf("network telemetry rejected: HTTP %d", response.StatusCode)
-		}
 	}
 	collector := observability.NewBusinessCollector(options.Source, routes, time.Now())
 	for route := range probes {
@@ -153,27 +118,57 @@ func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 	for _, route := range probeOnly {
 		collector.ConfigureProbeOnly(route)
 	}
-	return &networkTelemetry{collector: collector, send: send, probes: probes}, nil
+	return &networkTelemetry{collector: collector, probes: probes, client: client, endpoint: endpoint}, nil
+}
+
+// send posts one batch and returns how long to wait before the next when the server asks for it.
+func (t *networkTelemetry) send(ctx context.Context, batch observability.Batch) (time.Duration, error) {
+	body, err := json.Marshal(batch)
+	if err != nil {
+		return 0, fmt.Errorf("encode telemetry: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return 0, fmt.Errorf("build telemetry request: %w", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := t.client.Do(request)
+	if err != nil {
+		return 0, fmt.Errorf("send network telemetry: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	switch response.StatusCode {
+	case http.StatusNoContent:
+		return 0, nil
+	case http.StatusOK:
+		var receipt observability.BatchReceipt
+		if err := json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&receipt); err != nil {
+			return 0, fmt.Errorf("decode telemetry receipt: %w", err)
+		}
+		if err := receipt.Validate(len(batch.Windows)); err != nil {
+			return 0, err
+		}
+		return 0, fmt.Errorf("%w: %d destinations' windows (%s)", observability.ErrBatchRejected,
+			len(receipt.RejectedWindows), observability.DestinationUnregistered)
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestEntityTooLarge:
+		return 0, fmt.Errorf("%w: HTTP %d", observability.ErrBatchRejected, response.StatusCode)
+	default:
+		seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
+		return time.Duration(min(max(seconds, 0), 60)) * time.Second,
+			fmt.Errorf("network telemetry rejected: HTTP %d", response.StatusCode)
+	}
 }
 
 func readNetworkTelemetry(path string) (networkTelemetryConfig, error) {
 	var config networkTelemetryConfig
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return config, fmt.Errorf("open network telemetry configuration: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(io.LimitReader(file, (64<<10)+1))
-	if err != nil || len(data) > 64<<10 {
-		return config, fmt.Errorf("read network telemetry configuration: file unreadable or exceeds 64 KiB")
+		return config, fmt.Errorf("read network telemetry configuration: %w", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&config); err != nil {
 		return config, fmt.Errorf("decode network telemetry configuration: %w", err)
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return config, fmt.Errorf("network telemetry configuration must contain one JSON object")
 	}
 	for _, field := range []*string{&config.Certificate, &config.Key} {
 		if *field == "" {

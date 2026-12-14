@@ -62,13 +62,13 @@ func TestMigrateDeletedLegacyProvisionLeavesHistoryUntilOwned(t *testing.T) {
 	if _, err := credentials.Get(t.Context(), ref.name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("old credential left: %v", err)
 	}
-	live, err := g.provisionNetwork(t.Context())
+	live, err := g.siteNetwork(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range live.Entries("spec", "sites") {
-		if entry["name"] == "baidu" {
-			clusters := entry["clusters"].([]any)
+	for _, entry := range live.Spec.Sites {
+		if entry.Name == "baidu" {
+			clusters := entry.Clusters
 			if len(clusters) == 1 && clusters[0] == "another-cluster" {
 				return
 			}

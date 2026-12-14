@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { machineJoinProgress, machineJoinSteps, machineJoinSummary } from "../dist/test/astribot/lib/machineJoin.js";
-import { scanJoinMachines, seenTime, unseenFor } from "../dist/test/astribot/lib/siteNodeDisplay.js";
+import { machineJoinProgress, machineJoinSteps } from "../dist/test/astribot/lib/machineJoin.js";
+import { scanJoinMachines, seenTime, unseenFor } from "../dist/test/astribot/lib/machine.js";
 
 // Local times, as the page shows them.
 const now = new Date(2026, 10, 20, 16, 0, 0).getTime();
@@ -45,7 +45,6 @@ test("each admitted machine says the step it has reached, and the batch how many
     machine("free", { admit_cluster_id: undefined, requested_at: undefined }),
   ], "robots", now, true);
   assert.deepEqual([progress.total, progress.joined, progress.running, progress.failed], [7, 1, 3, 3]);
-  assert.equal(machineJoinSummary(progress, true), "已加入 1 / 共 7 台，进行中 3 台，失败 3 台");
   const of = (name) => progress.rows.find((row) => row.machine.name === name);
   // Stopped first, then under way, then joined.
   assert.deepEqual(progress.rows.map((row) => row.state), ["failed", "failed", "failed", "running", "running", "running", "joined"]);
@@ -64,7 +63,7 @@ test("a machine no hub has seen lately says so while it waits", () => {
   const progress = machineJoinProgress([machine("quiet", { last_seen: at(18, 11, 53) })], "robots", now, true);
   assert.equal(progress.rows[0].text, "第 1/9 步：登录读取、分配节点名（Hub 已 2 天没看到）");
   assert.equal(machineJoinProgress([machine("quiet", { last_seen: at(18, 11, 53) })], "robots", now, false).rows[0].text,
-    "Step 1/9: Read and named (not seen by a hub for 2 d)");
+    "Step 1/9: Read and named (not seen by a hub for 2d)");
 });
 
 test("a sighting shows its date when it was not today, and how long ago", () => {

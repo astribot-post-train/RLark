@@ -21,21 +21,18 @@ type nodeNetworkSummaryClient interface {
 func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 	clusterID, nodeName := c.Query("cluster_id"), c.Param("name")
 	if clusterID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id is required"})
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "cluster_id is required")
 		return
 	}
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(c.Request.Context(), clusterID, metav1.GetOptions{})
 	if err != nil || (cluster.Spec.Delisted && c.GetString(authRoleKey) != "admin") {
-		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "cluster not found")
 		return
 	}
-	namespace, err := g.stationNamespace(c, clusterID)
-	if err != nil {
-		return
-	}
+	namespace := cluster.Spec.AgentNamespace
 	node, err := g.kubeClient.RlinfV1alpha1().Nodes(namespace).Get(c.Request.Context(), nodeName, metav1.GetOptions{})
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node not found")
 		return
 	}
 	var summary stationidentity.NodeNetworkSummary
@@ -47,10 +44,10 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 	}
 	if err != nil {
 		if errors.Is(err, stationidentity.ErrNetworkCredentialRejected) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "network summary service authentication failed"})
+			respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network summary service authentication failed")
 			return
 		}
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "network summary unavailable"})
+		respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network summary unavailable")
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -59,7 +56,7 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 
 // heldNodeNetwork is the network of a robot its vendor holds, from its record.
 func (g *Gateway) heldNodeNetwork(ctx context.Context, namespace string, node *rlarkv1alpha1.Node) (stationidentity.NodeNetworkSummary, error) {
-	enrollment, err := g.stationClient.Resource(networkEnrollmentGVR).Namespace(namespace).Get(ctx, node.Name, metav1.GetOptions{})
+	enrollment, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, node.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return stationidentity.NodeNetworkSummary{State: "unreported"}, nil
 	} else if err != nil {

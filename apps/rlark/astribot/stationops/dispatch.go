@@ -22,9 +22,6 @@ type Dispatcher struct {
 }
 
 func (d Dispatcher) Once(ctx context.Context) error {
-	if d.Commands == nil || d.Results == nil || d.Targets == nil || d.Writers == nil {
-		return errors.New("station dispatcher clients unavailable")
-	}
 	options := metav1.ListOptions{Limit: 250, LabelSelector: "station.rlark.io/robot-operation=true"}
 	for {
 		list, err := d.Commands.List(ctx, options)
@@ -58,9 +55,6 @@ func (d Dispatcher) Once(ctx context.Context) error {
 		if list.GetContinue() == "" {
 			return nil
 		}
-		if options.Continue == list.GetContinue() {
-			return errors.New("station dispatcher cursor did not advance")
-		}
 		options.Continue = list.GetContinue()
 	}
 }
@@ -76,9 +70,6 @@ func (d Dispatcher) deliver(ctx context.Context, command Command, created time.T
 	member, err := d.Writers.MemberClient(ctx, command.ClusterID)
 	if err != nil {
 		return err
-	}
-	if member == nil {
-		return errors.New("station writer client unavailable")
 	}
 	executor := Executor{
 		ClusterID: command.ClusterID, NodeName: command.Name, Journal: d.Results,

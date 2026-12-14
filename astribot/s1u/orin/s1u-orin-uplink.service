@@ -1,8 +1,7 @@
 # The robot's x86 reaches the site through this Orin and holds no address of the site's network: it has its address
 # on the robot's own network (192.168.0.10) and nothing else, and the Orin forwards what it sends beyond that
-# network under the Orin's own address, whichever uplink and address the Orin has at the time. (Before, each x86
-# held a hand-picked address of the site's network that the Orin answered ARP for: s1u_02's Orin was leased that
-# very address on 11-13 and the x86 was gone from the site.)
+# network under the Orin's own address, whichever uplink and address the Orin has at the time. (Previously, a static
+# site IP on the x86 with proxy ARP on the Orin could collide with DHCP leases and cut the x86 off.)
 #
 # This file is the only source, with nothing to fill in: every S1U is the same. The Addon s1u-robot keeps it on the
 # Orin (extensions/s1u/orin/orin.py); when a robot first joins, Station API hands the same file to its Orin (the

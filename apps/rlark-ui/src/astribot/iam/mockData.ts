@@ -1,41 +1,13 @@
-export type IAMRole = "admin" | "operator" | "viewer" | "robot-operator";
-export type IAMStatus = "active" | "disabled";
-export type AuditResult = "success" | "failure";
+import type { AuditEvent, IAMSession, IAMUser } from "./api.js";
 
-export interface IAMUser {
-  id: string;
-  username: string;
-  displayName: string;
-  role: IAMRole;
-  status: IAMStatus;
-  createdAt: string;
-  lastLoginAt: string | null;
+export interface MockIAMUser extends IAMUser {
   password: string;
-  isDefaultAccount: boolean;
-}
-
-export interface IAMSession {
-  id: string;
-  userId: string;
-  createdAt: string;
-  revokedAt: string | null;
-}
-
-export interface AuditEvent {
-  id: string;
-  time: string;
-  actor: string;
-  action: string;
-  target: string;
-  result: AuditResult;
-  ip: string;
-  detail: string;
 }
 
 const hoursAgo = (hours: number) =>
   new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
 
-export const initialUsers: IAMUser[] = [
+export const initialUsers: MockIAMUser[] = [
   {
     id: "u_admin",
     username: "admin",
@@ -45,7 +17,6 @@ export const initialUsers: IAMUser[] = [
     createdAt: hoursAgo(24 * 60),
     lastLoginAt: hoursAgo(2),
     password: "astribot",
-    isDefaultAccount: true,
   },
   {
     id: "u_user",
@@ -56,7 +27,6 @@ export const initialUsers: IAMUser[] = [
     createdAt: hoursAgo(24 * 60),
     lastLoginAt: hoursAgo(3),
     password: "123",
-    isDefaultAccount: true,
   },
   {
     id: "u_lin",
@@ -67,7 +37,6 @@ export const initialUsers: IAMUser[] = [
     createdAt: hoursAgo(24 * 20),
     lastLoginAt: hoursAgo(26),
     password: "mock-only-ops",
-    isDefaultAccount: false,
   },
   {
     id: "u_mira",
@@ -78,7 +47,6 @@ export const initialUsers: IAMUser[] = [
     createdAt: hoursAgo(24 * 10),
     lastLoginAt: null,
     password: "mock-only-view",
-    isDefaultAccount: false,
   },
   {
     id: "u_old",
@@ -89,7 +57,6 @@ export const initialUsers: IAMUser[] = [
     createdAt: hoursAgo(24 * 30),
     lastLoginAt: null,
     password: "mock-only-old",
-    isDefaultAccount: false,
   },
 ];
 

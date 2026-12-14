@@ -2,23 +2,21 @@ package gateway
 
 import (
 	"fmt"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
-
-var nodeOperationGVR = schema.GroupVersionResource{Group: "station.rlark.io", Version: "v1alpha1", Resource: "nodeoperations"}
 
 const maxNodeOperationRequestBytes = 64 << 10
 const nodeOperationPowerOffAnnotation = "station.rlark.io/power-off"
@@ -41,7 +39,7 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 		return
 	}
 	if err := validateNodeOperationCreate(request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
 	actor := c.GetString(authSubjectKey)
@@ -50,45 +48,33 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 		return
 	}
 	if request.NodeUID == "" {
-		record, err := g.stationClient.Resource(networkEnrollmentGVR).Namespace(namespace).Get(c.Request.Context(), request.NodeName, metav1.GetOptions{})
+		record, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(c.Request.Context(), request.NodeName, metav1.GetOptions{})
 		switch {
 		case err == nil && stations.HasNodeUIDConflict(record):
-			c.JSON(http.StatusConflict, gin.H{"error": "the node UID is ambiguous; clear the stale enrollment or specify the Node UID to remove"})
+			respondError(c, http.StatusConflict, CodeResourceConflict, "the node UID is ambiguous; clear the stale enrollment or specify the Node UID to remove")
 			return
 		case err != nil && !apierrors.IsNotFound(err):
-			c.JSON(http.StatusBadGateway, gin.H{"error": "Station API request failed"})
+			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 			return
 		}
 	}
 	name := stationidentity.NodeOperationName(request.ClusterID, request.RequestID)
-	resource := g.stationClient.Resource(nodeOperationGVR).Namespace(namespace)
+	resource := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
 	// One removal at a time per node: a second operation while one is still
 	// pending or running would power, drain, reset, and delete concurrently.
 	// A terminal failure may be retried with a new request ID.
-	operations, listErr := resource.List(c.Request.Context(), metav1.ListOptions{})
-	if listErr != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "node operations could not be listed"})
+	operations, err := listTyped[stationv1alpha1.NodeOperation](c.Request.Context(), resource, metav1.ListOptions{})
+	if err != nil {
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "node operations could not be listed")
 		return
 	}
-	for index := range operations.Items {
-		existing := &operations.Items[index]
-		if existing.GetName() == name {
-			continue
+	for i := range operations {
+		existing := &operations[i]
+		if existing.Name != name && existing.Spec.Action == "Remove" &&
+			existing.Spec.NodeName == request.NodeName && !nodeOperationEnded(existing.Status.Phase) {
+			respondError(c, http.StatusConflict, "NODE_OPERATION_IN_PROGRESS", fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, existing.Name))
+			return
 		}
-		action, _, _ := unstructured.NestedString(existing.Object, "spec", "action")
-		nodeName, _, _ := unstructured.NestedString(existing.Object, "spec", "nodeName")
-		if action != "Remove" || nodeName != request.NodeName {
-			continue
-		}
-		phase, _, _ := unstructured.NestedString(existing.Object, "status", "phase")
-		if phase == "Succeeded" || phase == "Failed" || phase == "Blocked" {
-			continue
-		}
-		c.JSON(http.StatusConflict, gin.H{
-			"code":  "NODE_OPERATION_IN_PROGRESS",
-			"error": fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, existing.GetName()),
-		})
-		return
 	}
 	// A removal logs in nowhere: station-controller resets the node from inside its cluster.
 	// Without a UID it is of whatever is under the name: the Node its cluster
@@ -102,18 +88,18 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 	if apierrors.IsAlreadyExists(err) {
 		existing, readErr := resource.Get(c.Request.Context(), name, metav1.GetOptions{})
 		if readErr != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": "node operation lookup failed"})
+			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "node operation lookup failed")
 			return
 		}
 		if !apiequality.Semantic.DeepEqual(existing.Object["spec"], any(spec)) {
-			c.JSON(http.StatusConflict, gin.H{"error": "request ID is already used for a different operation"})
+			respondError(c, http.StatusConflict, CodeResourceConflict, "request ID is already used for a different operation")
 			return
 		}
 		c.JSON(http.StatusAccepted, safeNodeOperation(existing))
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "node operation could not be created"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "node operation could not be created")
 		return
 	}
 	// The record of the node's SSH join goes with the node.
@@ -156,13 +142,13 @@ func (g *Gateway) handleGetNodeOperation(c *gin.Context) {
 	if !ok {
 		return
 	}
-	op, err := g.stationClient.Resource(nodeOperationGVR).Namespace(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	op, err := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "node operation not found"})
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node operation not found")
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "node operation lookup failed"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "node operation lookup failed")
 		return
 	}
 	c.JSON(http.StatusOK, safeNodeOperation(op))
@@ -177,9 +163,9 @@ func (g *Gateway) handleListNodeOperations(c *gin.Context) {
 	if !ok {
 		return
 	}
-	items, err := g.stationClient.Resource(nodeOperationGVR).Namespace(namespace).List(c.Request.Context(), options)
+	items, err := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace).List(c.Request.Context(), options)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "node operations lookup failed"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "node operations lookup failed")
 		return
 	}
 	out := make([]map[string]any, 0, len(items.Items))

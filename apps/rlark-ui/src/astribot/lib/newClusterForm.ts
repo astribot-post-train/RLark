@@ -1,6 +1,5 @@
 import {
   defaultClusterName,
-  newClusterProblem,
   provisionStages,
   tunnelEndpointProblem,
   type ClusterProvision,
@@ -10,70 +9,45 @@ import {
 
 export type NewClusterField = keyof NewClusterForm;
 
-export function newClusterFieldProblems(
-  form: NewClusterForm,
-  lang: Lang,
-): Partial<Record<NewClusterField, string>> {
+const label = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+
+// What is wrong with each field of the form; empty when it can be sent.
+export function newClusterFieldProblems(form: NewClusterForm, lang: Lang): Partial<Record<NewClusterField, string>> {
   const problems: Partial<Record<NewClusterField, string>> = {};
   const zh = lang === "zh";
-  if (!form.clusterType)
-    problems.clusterType = zh
-      ? "选择集群类型：GPU 集群或机器人集群"
-      : "Choose the cluster type: GPU or robot";
+  if (!form.clusterType) problems.clusterType = zh ? "选择集群类型：GPU 集群或机器人集群" : "Choose the cluster type: GPU or robot";
   const site = form.site.trim();
-  const cluster =
-    form.cluster.trim() ||
-    (form.clusterType ? defaultClusterName(site, form.clusterType) : "");
-  if (!/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(site))
-    problems.site = zh
-      ? "场地名只能用小写字母、数字和 -"
-      : "The site is lower-case letters, digits and -";
-  if (
-    form.cluster.trim() &&
-    (!cluster.startsWith("rlark-") ||
-      !/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(cluster))
-  )
+  if (!label.test(site)) problems.site = zh ? "场地名只能用小写字母、数字和 -" : "The site is lower-case letters, digits and -";
+  // The name given, or the default one once the site is valid (a long site makes it too long).
+  const cluster = form.cluster.trim() || (form.clusterType && !problems.site ? defaultClusterName(site, form.clusterType) : "");
+  if (cluster && (!cluster.startsWith("rlark-") || !label.test(cluster)))
     problems.cluster = zh
       ? "集群名以 rlark- 开头，只用小写字母、数字和 -"
       : "The cluster starts with rlark- and is lower-case letters, digits and -";
   if (form.joinBy === "code") {
-    if (!/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(form.nodeName.trim()))
-      problems.nodeName = zh
-        ? "节点名只能用小写字母、数字和 -"
-        : "The node name is lower-case letters, digits and -";
+    if (!label.test(form.nodeName.trim()))
+      problems.nodeName = zh ? "节点名只能用小写字母、数字和 -" : "The node name is lower-case letters, digits and -";
     return problems;
   }
   const address = form.address.trim();
   if (!address || (/[\s/@:]/.test(address) && !/^[0-9a-fA-F:]+$/.test(address)))
-    problems.address = zh
-      ? "填机器的 IP 或主机名"
-      : "Give the machine's IP address or host name";
+    problems.address = zh ? "填机器的 IP 或主机名" : "Give the machine's IP address or host name";
   const port = Number(form.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     problems.port = zh ? "SSH 端口是 1-65535" : "The SSH port is 1-65535";
-  if (!form.user.trim() || !form.password) {
-    const credentialsProblem = zh
-      ? "填 SSH 账号和密码"
-      : "Give the SSH account and password";
-    if (!form.user.trim()) problems.user = credentialsProblem;
-    if (!form.password) problems.password = credentialsProblem;
-  }
+  const credentials = zh ? "填 SSH 账号和密码" : "Give the SSH account and password";
+  if (!form.user.trim()) problems.user = credentials;
+  if (!form.password) problems.password = credentials;
   const endpointProblem = tunnelEndpointProblem(form.tunnelEndpoint, lang);
   if (endpointProblem) problems.tunnelEndpoint = endpointProblem;
-  // Keep the page's field messages aligned with the final request guard for a single invalid field.
-  const finalProblem = newClusterProblem(form, lang);
-  if (
-    finalProblem &&
-    !Object.values(problems).includes(finalProblem) &&
-    form.clusterType &&
-    site &&
-    address &&
-    form.user.trim() &&
-    form.password
-  ) {
-    problems.tunnelEndpoint = finalProblem;
-  }
   return problems;
+}
+
+// The one problem the submit guard names, or "" when the form can be sent.
+export function newClusterProblem(form: NewClusterForm, lang: Lang): string {
+  const problems = newClusterFieldProblems(form, lang);
+  const order: NewClusterField[] = ["clusterType", "site", "cluster", "nodeName", "address", "port", "user", "password", "tunnelEndpoint"];
+  return order.map((field) => problems[field]).find(Boolean) ?? "";
 }
 
 export function firstNewClusterProblem(

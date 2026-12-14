@@ -9,7 +9,27 @@ import {
   buildStationRouteGraph,
   stationGraphLink,
 } from "../../lib/stationRouteGraph";
+import { probeFailedLabel, stationLinkStatuses } from "./stationMap";
 import "./station-route-graph.css";
+
+const routeLegend = [
+  ["peer", ["WireGuard 有上报", "WireGuard reported"]],
+  ["failed", probeFailedLabel],
+  ["stale", stationLinkStatuses.stale],
+  ["unknown", ["分段待确认", "Unconfirmed segment"]],
+] as const;
+
+const routeStatusLabels = {
+  unknown: ["分段待确认", "Unconfirmed segment"],
+  stale: stationLinkStatuses.stale,
+  failed: probeFailedLabel,
+} as const;
+
+const rolePrefixes = {
+  relay: ["中继 · ", "Relay · "],
+  source: ["来源 · ", "Source · "],
+  target: ["", ""],
+} as const;
 
 type Props = {
   source: StationMember;
@@ -70,31 +90,16 @@ export function StationRouteGraph({
       .filter(({ kind, target }) => kind === "direct" && relays.has(target.id))
       .map((route) => [route.target.id, route]),
   );
-  const position = (
-    member: StationMember,
-    columns: Map<string, typeof origin>,
-  ) => columns.get(member.id)!;
+  const lang = zh ? 0 : 1;
   const labels = (segment: StationSegment) => {
     const state = stationGraphLink(segment, paused);
     const { tone, upload, download, responseUs } = state;
     const status =
-      tone === "unknown"
-        ? zh
-          ? "分段待确认"
-          : "Unconfirmed segment"
-        : tone === "stale"
-          ? zh
-            ? "上报过期"
-            : "Stale report"
-          : tone === "failed"
-            ? zh
-              ? "探测失败"
-              : "Probe failed"
-            : responseUs !== undefined
-              ? `HTTP ${formatRtt(responseUs / 1000)}`
-              : zh
-                ? "无 HTTP RTT"
-                : "No HTTP RTT";
+      tone in routeStatusLabels
+        ? routeStatusLabels[tone as keyof typeof routeStatusLabels][lang]
+        : responseUs !== undefined
+          ? `HTTP ${formatRtt(responseUs / 1000)}`
+          : zh ? "无 HTTP RTT" : "No HTTP RTT";
     return {
       ...state,
       status,
@@ -105,8 +110,8 @@ export function StationRouteGraph({
   const links = [...graph.edges].map(([key, { segment, destinations }]) => {
     const fromSource = segment.source.id === source.id;
     const toRelay = fromSource && relays.has(segment.target.id);
-    const a = fromSource ? origin : position(segment.source, relays);
-    const b = position(segment.target, toRelay ? relays : endpoints);
+    const a = fromSource ? origin : relays.get(segment.source.id)!;
+    const b = (toRelay ? relays : endpoints).get(segment.target.id)!;
     const x = a.x + a.width;
     const y = a.y + cardHeight / 2;
     const endY = b.y + cardHeight / 2;
@@ -133,16 +138,7 @@ export function StationRouteGraph({
         : kind === "source" && member.robot
           ? Radio
           : Server;
-    const prefix =
-      kind === "relay"
-        ? zh
-          ? "中继 · "
-          : "Relay · "
-        : kind === "source"
-          ? zh
-            ? "来源 · "
-            : "Source · "
-          : "";
+    const prefix = rolePrefixes[kind][lang];
     const content = (
       <>
         <Icon size={15} aria-hidden="true" />
@@ -191,7 +187,7 @@ export function StationRouteGraph({
   const toggleFullscreen = () => {
     if (document.fullscreenElement === graphRef.current)
       void document.exitFullscreen().catch(() => {});
-    else void graphRef.current?.requestFullscreen?.().catch(() => {});
+    else void graphRef.current?.requestFullscreen().catch(() => {});
   };
   return (
     <section
@@ -203,22 +199,12 @@ export function StationRouteGraph({
       <header>
         <h4>{zh ? "路径拓扑" : "Path topology"}</h4>
         <div className="station-graph-legend">
-          <span>
-            <i data-tone="peer" />
-            {zh ? "WireGuard 有上报" : "WireGuard reported"}
-          </span>
-          <span>
-            <i data-tone="failed" />
-            {zh ? "探测失败" : "Probe failed"}
-          </span>
-          <span>
-            <i data-tone="stale" />
-            {zh ? "上报过期" : "Stale report"}
-          </span>
-          <span>
-            <i data-tone="unknown" />
-            {zh ? "分段待确认" : "Unconfirmed segment"}
-          </span>
+          {routeLegend.map(([tone, text]) => (
+            <span key={tone}>
+              <i data-tone={tone} />
+              {text[lang]}
+            </span>
+          ))}
         </div>
         {document.fullscreenEnabled && (
           <button
@@ -338,22 +324,12 @@ export function StationRouteGraph({
           )}
           {badge(source, origin, "source")}
           {graph.relays.map((relay) =>
-            badge(
-              relay,
-              position(relay, relays),
-              "relay",
-              relayTargets.get(relay.id),
-            ),
+            badge(relay, relays.get(relay.id)!, "relay", relayTargets.get(relay.id)),
           )}
           {routes
             .filter(({ target }) => !relayTargets.has(target.id))
             .map((route) =>
-              badge(
-                route.target,
-                position(route.target, endpoints),
-                "target",
-                route,
-              ),
+              badge(route.target, endpoints.get(route.target.id)!, "target", route),
             )}
         </svg>
       </div>

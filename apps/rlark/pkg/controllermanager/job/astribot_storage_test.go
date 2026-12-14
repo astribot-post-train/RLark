@@ -65,9 +65,9 @@ func storageReconciler(t *testing.T, objects ...*corev1.ConfigMap) *Reconciler {
 func TestReconcileTaskResolvesStorageByName(t *testing.T) {
 	r := storageReconciler(t,
 		storageViewConfigMap(t, storageTestCluster, storageref.View{Name: "ks3", Type: storageref.TypeS3, DefaultProfile: "archive", StorageClasses: map[string]string{"archive": "sc-0123456789abcdef"}}),
-		storageViewConfigMap(t, storageTestCluster, storageref.View{Name: "kpfs", Type: storageref.TypeHostPath, StorageClasses: map[string]string{"default": "sc-cccccccccccccccc", "read": "sc-cccccccccccccccc-read"}, NodeSelector: map[string]string{"rlark.io/kpfs": "true"}}),
+		storageViewConfigMap(t, storageTestCluster, storageref.View{Name: "kpfs", Type: storageref.TypeHostPath, DefaultProfile: "default", StorageClasses: map[string]string{"default": "sc-cccccccccccccccc", "read": "sc-cccccccccccccccc-read"}, NodeSelector: map[string]string{"rlark.io/kpfs": "true"}}),
 		// The same name in another cluster does not count.
-		storageViewConfigMap(t, "rlark-robot", storageref.View{Name: "nas", Type: storageref.TypeSMB, StorageClasses: map[string]string{"default": "sc-1111111111111111"}}),
+		storageViewConfigMap(t, "rlark-robot", storageref.View{Name: "nas", Type: storageref.TypeSMB, DefaultProfile: "default", StorageClasses: map[string]string{"default": "sc-1111111111111111"}}),
 	)
 	job := &rlarkv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job", UID: types.UID("job-uid")}}
 	template := storageTemplate(t, "ks3", "kpfs")
@@ -105,7 +105,7 @@ func TestReconcileTaskResolvesStorageByName(t *testing.T) {
 }
 
 func TestReconcileTaskWaitsForMissingStorage(t *testing.T) {
-	r := storageReconciler(t, storageViewConfigMap(t, "rlark-robot", storageref.View{Name: "nas", Type: storageref.TypeSMB, StorageClasses: map[string]string{"default": "sc-1111111111111111"}}))
+	r := storageReconciler(t, storageViewConfigMap(t, "rlark-robot", storageref.View{Name: "nas", Type: storageref.TypeSMB, DefaultProfile: "default", StorageClasses: map[string]string{"default": "sc-1111111111111111"}}))
 	job := &rlarkv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job", UID: types.UID("job-uid")}}
 
 	_, err := r.reconcileTaskInNamespace(context.Background(), job, storageTemplate(t, "nas"), storageTestCluster, logr.Discard())

@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-logr/zapr"

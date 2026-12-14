@@ -2,34 +2,27 @@ package controller
 
 import (
 	"context"
+	"errors"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"testing"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func newManagementReader(t *testing.T, objects ...*unstructured.Unstructured) *fake.ClientBuilder {
-	t.Helper()
+func newManagementReader(objects ...client.Object) client.Client {
 	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(clusterGVK, &unstructured.Unstructured{})
-	scheme.AddKnownTypeWithName(clusterListGVK, &unstructured.UnstructuredList{})
-	scheme.AddKnownTypeWithName(rlarkNodeGVK, &unstructured.Unstructured{})
-	builder := fake.NewClientBuilder().WithScheme(scheme)
-	for _, object := range objects {
-		builder = builder.WithObjects(object)
-	}
-	return builder
+	_ = rlarkv1alpha1.AddToScheme(scheme)
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 }
 
 func TestManagementClusterResolverUsesAgentNamespaceAndRejectsDuplicates(t *testing.T) {
-	cluster := &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster",
-		"metadata": map[string]interface{}{"name": "cluster-a"},
-		"spec":     map[string]interface{}{"agentNamespace": "agent-a"},
-	}}
-	c := newManagementReader(t, cluster).Build()
-	resolver := ManagementClusterResolver{Reader: c}
+	cluster := &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a"}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "agent-a"}}
+	resolver := ManagementClusterResolver{Reader: newManagementReader(cluster)}
 	registration, err := resolver.ResolveNamespace(context.Background(), "agent-a")
 	if err != nil {
 		t.Fatal(err)
@@ -42,29 +35,47 @@ func TestManagementClusterResolverUsesAgentNamespaceAndRejectsDuplicates(t *test
 	}
 
 	duplicate := cluster.DeepCopy()
-	duplicate.SetName("cluster-b")
-	c = newManagementReader(t, cluster, duplicate).Build()
-	if _, err := (ManagementClusterResolver{Reader: c}).ResolveNamespace(context.Background(), "agent-a"); err == nil {
+	duplicate.Name = "cluster-b"
+	if _, err := (ManagementClusterResolver{Reader: newManagementReader(cluster, duplicate)}).ResolveNamespace(context.Background(), "agent-a"); err == nil {
 		t.Fatal("accepted duplicate Cluster agentNamespace claims")
 	}
 }
 
 func TestManagementNodeReadinessUsesConditionAndScope(t *testing.T) {
-	node := &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "rlinf.io/v1alpha1", "kind": "Node",
-		"metadata": map[string]interface{}{"name": "worker-a", "namespace": "agent-a"},
-		"status": map[string]interface{}{"conditions": []interface{}{
-			map[string]interface{}{"type": "Ready", "status": "True"},
-		}},
-	}}
-	c := newManagementReader(t, node).Build()
-	reader := ManagementNodeReadiness{Reader: c}
-	ready, err := reader.Ready(context.Background(), "cluster-a", "agent-a", "worker-a")
+	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "agent-a"},
+		Status: rlarkv1alpha1.NodeStatus{Conditions: []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}}}}
+	reader := ManagementNodeReadiness{Reader: newManagementReader(node)}
+	ready, err := reader.Ready(context.Background(), "agent-a", "worker-a")
 	if err != nil || !ready {
 		t.Fatalf("ready node returned %t, %v", ready, err)
 	}
-	ready, err = reader.Ready(context.Background(), "cluster-a", "other-agent", "worker-a")
+	ready, err = reader.Ready(context.Background(), "other-agent", "worker-a")
 	if err != nil || ready {
 		t.Fatalf("cross-namespace Node read returned %t, %v", ready, err)
+	}
+}
+
+func TestStationJoinedReadinessIsOfTheNodesOwnRecord(t *testing.T) {
+	ctx := context.Background()
+	enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "ns"}, Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "cluster", NodeUID: "uid"},
+		Status: stationv1alpha1.NetworkEnrollmentStatus{Node: &stationv1alpha1.NetworkEnrollmentNode{State: stationv1alpha1.NodeStateBound}}}
+	c := tunnelFixture(t, enrollment)
+	reader := StationJoinedReadiness{Reader: c, Nodes: testNodeReadiness{ready: true}}
+	if ready, err := reader.Ready(ctx, "ns", "worker", "uid"); err != nil || !ready {
+		t.Fatalf("matched: %v %v", ready, err)
+	}
+	// The record is still of the name's earlier Node, or of no node yet: waited for.
+	if ready, err := reader.Ready(ctx, "ns", "worker", "other"); err != nil || ready {
+		t.Fatalf("a record of the earlier Node: %v %v", ready, err)
+	}
+	if ready, err := reader.Ready(ctx, "other", "worker", "uid"); err != nil || ready {
+		t.Fatalf("other namespace: %v %v", ready, err)
+	}
+	enrollment.Status.Node.State = stationv1alpha1.NodeStateConflict
+	if err := c.Status().Update(ctx, enrollment); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Ready(ctx, "ns", "worker", "other"); !errors.Is(err, ErrNodeIdentityChanged) {
+		t.Fatalf("a record in Conflict: %v", err)
 	}
 }

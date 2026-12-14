@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { overlayContainer } from "../../utils/overlayContainer";
+import { bilingual } from "../i18n";
 import "./confirmDialog.css";
 
 let confirmHost: HTMLElement | null = null;
@@ -66,7 +67,7 @@ export function ConfirmDialog({
             className="secondary-button"
             onClick={() => onAnswer(false)}
           >
-            {zh ? "取消" : "Cancel"}
+            {bilingual(zh)("取消", "Cancel")}
           </button>
           <button
             type="button"

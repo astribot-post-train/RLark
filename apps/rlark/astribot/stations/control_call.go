@@ -8,8 +8,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // RobotCallAnnotation marks a robot as manually called ("true").
@@ -29,30 +27,27 @@ func (r ControlRoutes) setCall(c *gin.Context) {
 	var request struct {
 		Active *bool `json:"active"`
 	}
-	if err := c.ShouldBindJSON(&request); err != nil || request.Active == nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "active must be true or false")
-		return
-	}
-	want := ""
-	if *request.Active {
-		want = "true"
-	}
-	r.setRobotNode(c, "robot call", RobotCallAnnotation, false, want, nil)
+	r.setFlag(c, c.ShouldBindJSON(&request), request.Active, "active", "robot call", RobotCallAnnotation, false)
 }
 
 func (r ControlRoutes) setCallMute(c *gin.Context) {
 	var request struct {
 		Muted *bool `json:"muted"`
 	}
-	if err := c.ShouldBindJSON(&request); err != nil || request.Muted == nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "muted must be true or false")
+	r.setFlag(c, c.ShouldBindJSON(&request), request.Muted, "muted", "robot call mute", RobotCallMuteLabel, true)
+}
+
+// setFlag answers PUT of a robot's on/off setting: true sets key to "true", false takes it away.
+func (r ControlRoutes) setFlag(c *gin.Context, err error, value *bool, field, what, key string, label bool) {
+	if err != nil || value == nil {
+		r.RespondError(c, http.StatusBadRequest, InvalidBody, field+" must be true or false")
 		return
 	}
 	want := ""
-	if *request.Muted {
+	if *value {
 		want = "true"
 	}
-	r.setRobotNode(c, "robot call mute", RobotCallMuteLabel, true, want, nil)
+	r.setRobotNode(c, what, key, label, want, nil)
 }
 
 func (r ControlRoutes) setPose(c *gin.Context) {
@@ -79,20 +74,14 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 // the annotation <key>-set. It judges and writes the same version of the Node, once more on a conflict; judge, when
 // set, may refuse the write. The request goes in the audit log as what, with its actor.
 func (r ControlRoutes) setRobotNode(c *gin.Context, what, key string, label bool, want string, judge func(*rlarkv1alpha1.Node) (int, string)) {
-	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
-	if !r.AuthorizeNode(c, namespace, name) {
+	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
 	actor := r.Actor(c)
-	for attempt := 0; ; attempt++ {
-		existing, err := r.GetNode(ctx, namespace, name)
-		if err != nil {
-			r.RespondKubeError(c, err.Error(), err)
-			return
-		}
+	r.writeNode(c, what, func(existing *rlarkv1alpha1.Node) *nodeWrite {
 		if existing.Labels["rlark.io/robot-id"] == "" {
 			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
-			return
+			return nil
 		}
 		current := existing.Annotations[key]
 		if label {
@@ -100,12 +89,12 @@ func (r ControlRoutes) setRobotNode(c *gin.Context, what, key string, label bool
 		}
 		if current == want {
 			c.JSON(http.StatusOK, existing)
-			return
+			return nil
 		}
 		if judge != nil {
 			if status, reason := judge(existing); reason != "" {
 				r.RespondError(c, status, InvalidRequest, reason)
-				return
+				return nil
 			}
 		}
 		var value any
@@ -114,23 +103,12 @@ func (r ControlRoutes) setRobotNode(c *gin.Context, what, key string, label bool
 		}
 		record, _ := json.Marshal(map[string]string{"desired": want, "by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
 		annotations := map[string]any{key + "-set": string(record)}
-		metadata := map[string]any{"resourceVersion": existing.ResourceVersion, "annotations": annotations}
+		metadata := map[string]any{"annotations": annotations}
 		if label {
 			metadata["labels"] = map[string]any{key: value}
 		} else {
 			annotations[key] = value
 		}
-		patch, _ := json.Marshal(map[string]any{"metadata": metadata})
-		result, err := r.PatchNode(ctx, namespace, name, patch)
-		if apierrors.IsConflict(err) && attempt == 0 {
-			continue
-		}
-		log.FromContext(ctx).WithName("audit").Info(what, "actor", actor, "namespace", namespace, "node", name, "desired", want, "set", err == nil)
-		if err != nil {
-			r.RespondWriteError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, result)
-		return
-	}
+		return &nodeWrite{metadata: metadata, audit: []any{"desired", want}}
+	})
 }

@@ -1,4 +1,4 @@
-import type { StationTelemetryPath } from "./stationTelemetry.js";
+import { stationLinkRates, type StationTelemetryPath } from "./stationTelemetry.js";
 
 export const stationTrendWindowMs = 5 * 60_000;
 const stationTrendGapMs = 65_000;
@@ -37,28 +37,8 @@ export function recordStationTrends(
     if (last && time <= last.time) continue;
     const points =
       existing?.identity === path.counterIdentity ? existing.points : [];
-    const seconds = path.sampleSeconds || 0;
-    next.set(id, {
-      identity: path.counterIdentity,
-      points: [
-        ...points,
-        {
-          time,
-          rtt:
-            path.connected === true && path.responseUs !== undefined
-              ? path.responseUs / 1000
-              : undefined,
-          upload:
-            seconds > 0 && path.sentDelta !== undefined
-              ? path.sentDelta / seconds
-              : undefined,
-          download:
-            seconds > 0 && path.receivedDelta !== undefined
-              ? path.receivedDelta / seconds
-              : undefined,
-        },
-      ],
-    });
+    const rtt = path.connected === true && path.responseUs !== undefined ? path.responseUs / 1000 : undefined;
+    next.set(id, { identity: path.counterIdentity, points: [...points, { time, rtt, ...stationLinkRates(path) }] });
   }
   return next;
 }

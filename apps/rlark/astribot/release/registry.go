@@ -3,7 +3,6 @@ package release
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -31,15 +31,7 @@ type RegistryClient struct {
 	auth     string
 }
 
-// The kinds of manifest an image is, each copied as the registry holds it (by digest, so byte for byte).
-const (
-	ociIndex    = "application/vnd.oci.image.index.v1+json"
-	dockerList  = "application/vnd.docker.distribution.manifest.list.v2+json"
-	ociImage    = "application/vnd.oci.image.manifest.v1+json"
-	dockerImage = "application/vnd.docker.distribution.manifest.v2+json"
-)
-
-var manifestTypes = strings.Join([]string{ociIndex, dockerList, ociImage, dockerImage}, ", ")
+var manifestTypes = strings.Join([]string{registry.MediaTypeOCIIndex, registry.MediaTypeDockerList, registry.MediaTypeOCIManifest, registry.MediaTypeDockerManifest}, ", ")
 
 // NewRegistryClient reaches the registry name at access: its address, the CA it is trusted by, and its account, an
 // image registry credential of the management plane (the Gateway keeps it as the Secret default/<id>-replication,
@@ -120,16 +112,14 @@ func (r *RegistryClient) has(ctx context.Context, path string) (bool, error) {
 // manifest is repository's manifest by reference as the registry holds it, and its media type; one asked for by its
 // digest is that digest's.
 func (r *RegistryClient) manifest(ctx context.Context, repository, reference string) ([]byte, string, error) {
-	response, err := r.do(ctx, http.MethodGet, "/v2/"+repository+"/manifests/"+reference, nil, 0, http.StatusOK, "Accept", manifestTypes)
-	if err != nil {
-		return nil, "", err
+	expected := ""
+	if strings.HasPrefix(reference, "sha256:") {
+		expected = reference
 	}
-	defer func() { _ = response.Body.Close() }()
-	data, err := io.ReadAll(response.Body)
-	if digest := digestOf(data); err == nil && strings.HasPrefix(reference, "sha256:") && digest != reference {
-		err = fmt.Errorf("%s@%s: the registry answered a manifest of %s", repository, reference, digest)
+	read := func(ctx context.Context, path string) (*http.Response, error) {
+		return r.do(ctx, http.MethodGet, path, nil, 0, http.StatusOK, "Accept", manifestTypes)
 	}
-	mediaType, _, _ := strings.Cut(response.Header.Get("Content-Type"), ";")
+	data, mediaType, _, err := registry.FetchManifest(ctx, read, repository, reference, expected)
 	return data, mediaType, err
 }
 
@@ -203,28 +193,18 @@ func (r *RegistryClient) Copy(ctx context.Context, target *RegistryClient, from,
 	if err != nil {
 		return "", err
 	}
-	var parts struct {
-		Manifests []struct{ Digest string } `json:"manifests"`
-		Config    struct {
-			Digest string
-			Size   int64
-		} `json:"config"`
-		Layers []struct {
-			Digest string
-			Size   int64
-		} `json:"layers"`
-	}
+	var parts registry.Manifest
 	if err := json.Unmarshal(data, &parts); err != nil {
 		return "", fmt.Errorf("%s@%s: %w", from, reference, err)
 	}
 	switch mediaType {
-	case ociIndex, dockerList:
+	case registry.MediaTypeOCIIndex, registry.MediaTypeDockerList:
 		for _, manifest := range parts.Manifests {
 			if _, err := r.Copy(ctx, target, from, manifest.Digest, to, ""); err != nil {
 				return "", err
 			}
 		}
-	case ociImage, dockerImage:
+	case registry.MediaTypeOCIManifest, registry.MediaTypeDockerManifest:
 		for _, blob := range append(parts.Layers, parts.Config) {
 			held, err := target.has(ctx, "/v2/"+to+"/blobs/"+blob.Digest)
 			if err != nil {
@@ -240,7 +220,7 @@ func (r *RegistryClient) Copy(ctx context.Context, target *RegistryClient, from,
 	default:
 		return "", fmt.Errorf("%s@%s is a %q, not an image", from, reference, mediaType)
 	}
-	digest := digestOf(data)
+	digest := registry.Digest(data)
 	for _, name := range []string{digest, tag} {
 		if name != "" {
 			if err := target.putManifest(ctx, to, name, mediaType, data); err != nil {
@@ -266,8 +246,7 @@ func (r *RegistryClient) sendBlob(ctx context.Context, target *RegistryClient, f
 }
 
 // uploadChunk is how much of a blob one request carries: a registry answers each within its minute even over a
-// site's slow uplink (the office's management machine to the registry through the tunnel, ~30 KB/s on 11-16),
-// where a blob of megabytes in one request does not reach it in that time.
+// site's slow uplink, where a blob of megabytes in one request does not reach it in that time.
 const uploadChunk = 256 << 10
 
 // uploadRetries is how many times in a row a chunk is asked about and sent again.
@@ -277,7 +256,7 @@ const uploadRetries = 5
 // is not answered (the uplink busy with others' pushes) is asked about: the upload goes on from what the registry has
 // of it, a few times.
 func (r *RegistryClient) pushBlob(ctx context.Context, repository string, data []byte) (string, error) {
-	blob := digestOf(data)
+	blob := registry.Digest(data)
 	if held, err := r.has(ctx, "/v2/"+repository+"/blobs/"+blob); err != nil || held {
 		return blob, err
 	}
@@ -313,5 +292,3 @@ func (r *RegistryClient) pushBlob(ctx context.Context, repository string, data [
 	}
 	return blob, r.finish(ctx, location, blob, nil, 0)
 }
-
-func digestOf(data []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(data)) }

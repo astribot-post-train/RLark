@@ -1,9 +1,18 @@
 package stations
 
 import (
+	"cmp"
+	"slices"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // Machine describes a machine RLark knows of as an administrator reads it: what was
@@ -56,11 +65,11 @@ type Machine struct {
 	// stands: why it stopped, when it did, is the Machine's Message; one that
 	// succeeded while the Machine is Discovered again made a node removed since,
 	// and the request is spent.
-	Join             *MachineJoin           `json:"join,omitempty"`
-	NodeJoin         *MachineNodeJoin       `json:"node_join,omitempty"`
-	ObservedIdentity map[string]interface{} `json:"observed_identity,omitempty"`
-	IdentityVerified string                 `json:"identity_verified,omitempty"`
-	IdentityReason   string                 `json:"identity_reason,omitempty"`
+	Join             *MachineJoin                     `json:"join,omitempty"`
+	NodeJoin         *MachineNodeJoin                 `json:"node_join,omitempty"`
+	ObservedIdentity *stationv1alpha1.MachineIdentity `json:"observed_identity,omitempty"`
+	IdentityVerified string                           `json:"identity_verified,omitempty"`
+	IdentityReason   string                           `json:"identity_reason,omitempty"`
 }
 
 type MachineJoin struct {
@@ -115,97 +124,68 @@ type MachineCredentialStatus struct {
 // MachineView is a Machine as the list shows it, with the join of its
 // present request among joins (the join records supplied by the caller).
 func MachineView(object *unstructured.Unstructured, joins map[string]*MachineJoin, classes map[string]MachineClass) Machine {
-	text := func(fields ...string) string {
-		value, _, _ := unstructured.NestedString(object.Object, fields...)
-		return value
+	var machine stationv1alpha1.Machine
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &machine); err != nil {
+		log.GetLogger().Error(err, "decode Machine", "name", object.GetName())
 	}
-	nodeClass, _, _ := unstructured.NestedString(object.Object, "spec", "nodeClass")
-	classKind, classModel := machineClassIdentity(classes, nodeClass)
+	spec, status, entry := machine.Spec, machine.Status, machine.Status.Entry
+	admit, identity := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{}), ptr.Deref(status.ObservedIdentity, stationv1alpha1.MachineIdentity{})
 	view := Machine{
-		Name: object.GetName(), Site: text("spec", "site"), NodeClass: nodeClass, Source: text("spec", "source"),
-		Phase: text("status", "phase"), Problem: text("status", "problem"), Message: text("status", "message"), Serial: text("status", "serial"), BodySerial: text("status", "bodySerial"),
-		InspectedAt: text("status", "inspectedAt"), NodeHostKeyFingerprint: text("status", "nodeHostKeyFingerprint"), HostKeyFingerprint: text("status", "entry", "hostKeyFingerprint"),
-		Address: text("status", "entry", "address"), MAC: text("status", "entry", "mac"), LastSeen: text("status", "entry", "lastSeen"),
-		DiscoveryScanID: text("status", "entry", "discoveryScanID"),
-		Port:            nestedInt64(object.Object, "status", "entry", "port"), HostKeyAlgorithm: text("status", "entry", "hostKeyAlgorithm"), Banner: text("status", "entry", "banner"),
-		ClusterID: text("status", "clusterID"), NodeName: text("status", "nodeName"),
-		RequestedBy: text("spec", "admit", "requestedBy"), RequestedAt: text("spec", "admit", "requestedAt"), AdmitClusterID: text("spec", "admit", "clusterID"), Holder: text("spec", "admit", "holder"),
-		Operation: text("status", "operation"),
-		Join:      joins[object.GetName()],
+		Name: machine.Name, Site: spec.Site, NodeClass: spec.NodeClass, Source: spec.Source,
+		Phase: string(status.Phase), Problem: status.Problem, Message: status.Message, Serial: status.Serial, BodySerial: status.BodySerial,
+		InspectedAt: timeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint, HostKeyFingerprint: entry.HostKeyFingerprint,
+		Address: entry.Address, MAC: entry.MAC, LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
+		Port: int64(entry.Port), HostKeyAlgorithm: entry.HostKeyAlgorithm, Banner: entry.Banner,
+		ClusterID: status.ClusterID, NodeName: status.NodeName,
+		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder,
+		Operation:        status.Operation,
+		Join:             joins[machine.Name],
+		ObservedIdentity: status.ObservedIdentity,
+		IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
+		MachineModel: cmp.Or(admit.Model, identity.Model),
+		MachineType:  cmp.Or(string(admit.Type), identity.Category),
 	}
-	view.MachineModel = text("spec", "admit", "model")
-	if view.MachineModel == "" {
-		view.MachineModel, _, _ = unstructured.NestedString(object.Object, "status", "observedIdentity", "model")
+	// A Machine whose station-controller has not projected status.nodeJoin yet shows its join record's.
+	if status.NodeJoin != nil {
+		view.NodeJoin = &MachineNodeJoin{Phase: status.NodeJoin.Phase, Stage: status.NodeJoin.Stage, Reason: status.NodeJoin.Reason}
+	} else if view.Join != nil {
+		view.NodeJoin = &MachineNodeJoin{Phase: view.Join.Phase, Stage: view.Join.Stage, Reason: view.Join.Reason}
 	}
-	view.ObservedIdentity, _, _ = unstructured.NestedMap(object.Object, "status", "observedIdentity")
-	view.IdentityVerified = text("status", "identityVerified")
-	view.IdentityReason = text("status", "identityReason")
-	if nodeJoin, found, _ := unstructured.NestedMap(object.Object, "status", "nodeJoin"); found {
-		view.NodeJoin = &MachineNodeJoin{Phase: stringValue(nodeJoin["phase"]), Stage: stringValue(nodeJoin["stage"]), Reason: stringValue(nodeJoin["reason"])}
+	// The live s1u NodeClass declares no spec.kind: a Machine of a class is a robot.
+	class := classes[view.NodeClass]
+	view.MachineModel = cmp.Or(view.MachineModel, ClassModel(class.Model, class.Labels))
+	if view.MachineType == "" && view.Join != nil {
+		view.MachineType, view.MachineModel = view.Join.MachineType, view.Join.MachineModel
 	}
-	if view.NodeJoin == nil {
-		if join := joins[object.GetName()]; join != nil {
-			view.NodeJoin = &MachineNodeJoin{Phase: join.Phase, Stage: join.Stage, Reason: join.Reason}
-		}
+	classKind := "Unknown"
+	if view.NodeClass != "" {
+		classKind = cmp.Or(class.Kind, "Robot")
 	}
-	if view.MachineModel == "" {
-		view.MachineModel = classModel
-	}
-	view.MachineType = text("spec", "admit", "type")
-	if declaration, found, _ := unstructured.NestedMap(object.Object, "spec", "admit", "machine"); found && view.MachineType == "" {
-		view.MachineType = stringValue(declaration["category"])
-	}
-	if view.MachineType == "" {
-		view.MachineType = text("status", "observedIdentity", "category")
-	}
-	if view.NodeJoin != nil && view.MachineType == "" {
-		if join := joins[object.GetName()]; join != nil {
-			view.MachineType, view.MachineModel = join.MachineType, join.MachineModel
-		}
-	}
-	if view.MachineType == "" {
-		view.MachineType = classKind
-	}
-	if view.MachineType == "" {
-		if view.NodeClass != "" {
-			view.MachineType = "Robot"
-		} else {
-			view.MachineType = "Unknown"
-		}
-	}
+	view.MachineType = cmp.Or(view.MachineType, classKind)
 	// A request is acted on from when it is written until the join it starts succeeds or stops; station-controller
 	// may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
 	// Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
 	refused := view.Phase == "Discovered" && view.AdmitClusterID != "" && view.Problem != "" && view.Problem != "HubUnreachable" && view.Problem != "InspectFailed"
-	view.Joining = !refused && view.Phase != "Joined" && view.AdmitClusterID != "" && (view.Join == nil || view.Join.Phase != "Succeeded" && view.Join.Phase != "Blocked" && view.Join.Phase != "Failed")
+	joinEnded := view.Join != nil && slices.Contains([]string{"Succeeded", "Blocked", "Failed"}, view.Join.Phase)
+	view.Joining = !refused && view.Phase != "Joined" && view.AdmitClusterID != "" && !joinEnded
+	inspected := view.Phase == "Discovered" && view.Problem == "" && view.InspectedAt != "" && view.NodeHostKeyFingerprint != ""
+	joinStopped := view.Phase == "Admitted" && view.Problem != ""
 	// Read means its entry device let RLark in and the computer behind it answered.
-	entryCandidate := view.Phase == "Discovered" && view.Problem == "" && view.NodeClass == "" && view.Source == "Discovery" && view.Address != "" && text("status", "entry", "hostKeyFingerprint") != "" && view.HostKeyAlgorithm != ""
-	view.Admissible = !view.Joining && (view.Serial != "" && (view.Phase == "Discovered" && view.Problem == "" && view.InspectedAt != "" && view.NodeHostKeyFingerprint != "" ||
-		view.Phase == "Admitted" && view.Problem != "") || entryCandidate || refused)
+	entryCandidate := view.Phase == "Discovered" && view.Problem == "" && view.NodeClass == "" && view.Source == "Discovery" &&
+		view.Address != "" && view.HostKeyFingerprint != "" && view.HostKeyAlgorithm != ""
+	view.Admissible = !view.Joining && (view.Serial != "" && (inspected || joinStopped) || entryCandidate || refused)
 	return view
 }
 
-func stringValue(value interface{}) string { text, _ := value.(string); return text }
-
-func nestedInt64(object map[string]interface{}, fields ...string) int64 {
-	value, _, _ := unstructured.NestedInt64(object, fields...)
-	return value
+// ClassModel is the robot model a NodeClass declares: spec.model, or the live s1u class's model label.
+func ClassModel(model string, labels map[string]string) string {
+	return cmp.Or(model, labels["rlark.io/robot-model"])
 }
 
-func machineClassIdentity(classes map[string]MachineClass, name string) (string, string) {
-	class, ok := classes[name]
-	if !ok {
-		return "", ""
+// timeText normalises t to UTC RFC3339, or returns "" without one.
+func timeText(t *metav1.Time) string {
+	if t == nil || t.IsZero() {
+		return ""
 	}
-	kind, model := class.Kind, class.Model
-	if model == "" {
-		model = class.Labels["rlark.io/robot-model"]
-	}
-	if kind == "" && (model != "" || class.Labels["rlark.io/node-category"] == "robot") {
-		kind = "Robot"
-	}
-	if kind == "" && name != "" {
-		kind = "Robot"
-	}
-	return kind, model
+	return t.UTC().Format(time.RFC3339)
 }

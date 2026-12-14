@@ -1,11 +1,10 @@
 /* The new-cluster page, a cluster's provisioning stages and the retry and
    clear forms under them. Loaded before RLark's styles: the rule that has to
    beat .cert-form label names .cert-form too. */
-/* New cluster fields are a two-step form. RetryClear keeps its legacy cert-form layout. */
+/* New cluster fields are a two-step form; RetryClear uses the cert-form layout. */
 .create-cluster-page .new-cluster-form {
   display: grid;
   gap: 16px;
-  min-width: 0;
 }
 
 .provision-stages {

@@ -1,9 +1,15 @@
 # Apply the station operator identities and member admission policy before running.
 # IAM stays disabled until the operator signing key is explicitly supplied.
 name: astribot-station-operator
+x-operator: &operator
+  image: ${STATION_OPERATOR_IMAGE:?use a digest-pinned Astribot control-plane image}
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  read_only: true
 services:
   gateway:
-    image: ${STATION_OPERATOR_IMAGE:?use a digest-pinned Astribot control-plane image}
+    <<: *operator
     command:
       - /usr/local/bin/station-operator
       - --mode=gateway
@@ -17,12 +23,8 @@ services:
         bind: {create_host_path: false}
     networks:
       rlark: {aliases: [astribot-station-operator]}
-    restart: unless-stopped
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    read_only: true
   dispatcher:
-    image: ${STATION_OPERATOR_IMAGE:?use a digest-pinned Astribot control-plane image}
+    <<: *operator
     command:
       - /usr/local/bin/station-operator
       - --mode=dispatcher
@@ -34,10 +36,6 @@ services:
         read_only: true
         bind: {create_host_path: false}
     networks: [rlark]
-    restart: unless-stopped
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    read_only: true
 networks:
   rlark:
     external: true

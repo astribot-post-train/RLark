@@ -23,29 +23,30 @@ func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 	if err := routeSkip(j.Status.Facts.Route); err != nil {
 		return "", err
 	}
-	machine, err := r.needMachine(ctx, j)
+	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
 	}
-	network, err := r.g.provisionNetwork(ctx)
+	network, err := r.g.siteNetwork(ctx)
 	if err != nil {
 		return "", err
 	}
-	document := network.Declared(j.Spec.ClusterID, j.Spec.NodeName)
+	document := provisioning.Declared(network, j.Spec.ClusterID, j.Spec.NodeName)
 	if document == "" {
-		return "", fmt.Errorf("SiteNetwork 的 status.declared 里没有 %s 的隧道文档：station-controller 还没接受这条声明", j.Spec.NodeName)
+		return "", fmt.Errorf("SiteNetwork status.declared has no tunnel document for %s: station-controller has not taken the declaration", j.Spec.NodeName)
 	}
 	endpoint, err := joinTunnelEndpoint(j)
 	if err != nil {
 		return "", err
 	}
-	out, err := machine.Run(ctx, claimHostMarker(joinTunnelHostMarker, j.UID, joinTunnelHostUnused)+"\n"+joinHostIdentity(j)+rememberJoinHostIdentity+tunnelScript, strings.NewReader(document), nil)
+	params := hostScriptParams{Owner: string(j.UID), Identity: j.Spec.ClusterID + "/" + j.Spec.NodeName}
+	out, err := machine.Run(ctx, hostScript("claim-join-tunnel", params), strings.NewReader(document), nil)
 	if err != nil && hasHostReason(out, "installation_artifacts") {
-		digest, proofErr := r.g.authorizeLegacyTunnel(ctx, machine, j)
-		if proofErr != nil {
-			return "", fmt.Errorf("verify historical tunnel before reuse: %w", proofErr)
+		// A host joined before the join-tunnel marker existed (authorizeLegacyTunnel).
+		if params, err = r.g.authorizeLegacyTunnel(ctx, machine, j); err != nil {
+			return "", fmt.Errorf("verify historical tunnel before reuse: %w", err)
 		}
-		out, err = machine.Run(ctx, claimDetachedTunnel(j, digest)+"\n"+tunnelScript, strings.NewReader(document), nil)
+		out, err = machine.Run(ctx, hostScript("start-legacy-tunnel", params), strings.NewReader(document), nil)
 	}
 	if err != nil {
 		return "", err
@@ -57,7 +58,7 @@ func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 	}
 	readback, err := r.g.awaitTunnel(ctx, machine, j.Spec.ClusterID+"/"+j.Spec.NodeName, document, endpoint, since, &j.Status.Facts,
 		func(message string) { r.line(ctx, stageTunnel, message) })
-	return started + "；" + readback, err
+	return started + "; " + readback, err
 }
 
 // awaitTunnel waits until Station API answers the machine self ("<cluster>/<node>") at its tunnel address, which is
@@ -82,19 +83,7 @@ curl --connect-timeout 5 -sk -o /dev/null -w 'code=%{http_code}\n' https://` + a
 			return "", err
 		}
 		values := provisioning.OutputValues(out)
-		var status struct {
-			Peers []struct {
-				PublicKey     string     `json:"publicKey"`
-				LastHandshake *time.Time `json:"lastHandshake"`
-			} `json:"peers"`
-		}
-		_ = json.Unmarshal([]byte(values["status"]), &status)
-		handshakes := map[string]time.Time{}
-		for _, peer := range status.Peers {
-			if peer.LastHandshake != nil {
-				handshakes[peer.PublicKey] = *peer.LastHandshake
-			}
-		}
+		handshakes := handshakesOf(values["status"])
 		peers, keepalive, err := stationidentity.Propagation(ctx, g.stationClient, enrolled, self, document)
 		if err != nil {
 			return "", err
@@ -102,10 +91,10 @@ curl --connect-timeout 5 -sk -o /dev/null -w 'code=%{http_code}\n' https://` + a
 		now := joinClock()
 		for _, peer := range peers {
 			if peer.HasKey {
-				addTiming(facts, peer.Name+" 拿到密钥", now)
+				addTiming(facts, peer.Name+" has the key", now)
 			}
 			if at, ok := handshakes[peer.PublicKey]; ok {
-				addTiming(facts, peer.Name+" 首次握手", at)
+				addTiming(facts, peer.Name+" first handshake", at)
 				if shaken.IsZero() {
 					shaken = now
 				}
@@ -113,22 +102,40 @@ curl --connect-timeout 5 -sk -o /dev/null -w 'code=%{http_code}\n' https://` + a
 		}
 		message, verdict := stationidentity.JudgePropagation(&state, peers, handshakes, keepalive, endpoint, now)
 		if values["code"] == "200" {
-			addTiming(facts, "Station API 经隧道应答", now)
-			return fmt.Sprintf("%s；Station API %s 经隧道应答 200；%s；用时 %s", message, address, describeTimings(facts.Timings), now.Sub(since).Round(time.Second)), nil
+			addTiming(facts, "Station API answered through the tunnel", now)
+			return fmt.Sprintf("%s; Station API %s answered 200 through the tunnel; %s; took %s", message, address, describeTimings(facts.Timings), now.Sub(since).Round(time.Second)), nil
 		}
 		if verdict != nil {
 			return describeTimings(facts.Timings), verdict
 		}
 		if !shaken.IsZero() && now.Sub(shaken) > tunnelAnswerWithin {
-			return describeTimings(facts.Timings), fmt.Errorf("隧道已经握手，但 Station API %s 经隧道 %s 内没有应答：%s", address, tunnelAnswerWithin, message)
+			return describeTimings(facts.Timings), fmt.Errorf("the tunnel has shaken hands, but Station API %s did not answer through it within %s: %s", address, tunnelAnswerWithin, message)
 		}
 		// The longest the evidence allows, whatever it says: the wait does not hold its stage Running.
 		if now.Sub(since) > stationidentity.PropagationLongest+tunnelAnswerWithin {
-			return describeTimings(facts.Timings), fmt.Errorf("station API %s 经隧道 %s 内没有应答：%s", address, stationidentity.PropagationLongest+tunnelAnswerWithin, message)
+			return describeTimings(facts.Timings), fmt.Errorf("station API %s did not answer through the tunnel within %s: %s", address, stationidentity.PropagationLongest+tunnelAnswerWithin, message)
 		}
 		say(message)
 		time.Sleep(joinWaitStep)
 	}
+}
+
+// handshakesOf reads station-gateway's status: when each peer, by its key, last shook hands.
+func handshakesOf(status string) map[string]time.Time {
+	var parsed struct {
+		Peers []struct {
+			PublicKey     string     `json:"publicKey"`
+			LastHandshake *time.Time `json:"lastHandshake"`
+		} `json:"peers"`
+	}
+	_ = json.Unmarshal([]byte(status), &parsed)
+	handshakes := map[string]time.Time{}
+	for _, peer := range parsed.Peers {
+		if peer.LastHandshake != nil {
+			handshakes[peer.PublicKey] = *peer.LastHandshake
+		}
+	}
+	return handshakes
 }
 
 // describeTimings is the join's moments as one line.
@@ -137,7 +144,7 @@ func describeTimings(timings []rlarkv1alpha1.NodeJoinTiming) string {
 	for _, t := range timings {
 		parts = append(parts, t.Event+" "+t.At.Local().Format("15:04:05"))
 	}
-	return strings.Join(parts, "，")
+	return strings.Join(parts, ", ")
 }
 
 // hasHostReason reads the embedded host script protocol independently of its diagnostics.

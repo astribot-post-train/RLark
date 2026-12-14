@@ -36,36 +36,11 @@ export function toJobMount(
   mountPath: string,
 ): JobMount {
   if (vol?.csi?.driver === STORAGE_DRIVER) return storageMount(vol.csi, mountPath);
-  if (vol?.hostPath) {
-    return {
-      type: "host",
-      objectStorage: "",
-      mountPath,
-      hostPath: vol.hostPath.path,
-      profile: "",
-      readOnly: false,
-    };
-  }
-  if (vol) {
-    return {
-      type: "opaque",
-      objectStorage: "",
-      mountPath,
-      hostPath: "",
-      profile: "",
-      readOnly: false,
-      rawVolume: vol,
-    };
-  }
+  const base = { objectStorage: "", mountPath, profile: "", readOnly: false };
+  if (vol?.hostPath) return { type: "host", hostPath: vol.hostPath.path, ...base };
+  if (vol) return { type: "opaque", hostPath: "", rawVolume: vol, ...base };
   // volumeMount 找不到对应的 volume：按空主机目录展示，提示用户补全。
-  return {
-    type: "host",
-    objectStorage: "",
-    mountPath,
-    hostPath: "",
-    profile: "",
-    readOnly: false,
-  };
+  return { type: "host", hostPath: "", ...base };
 }
 
 // 把表单无法编辑的卷源摘要成一行只读文案，例如 "emptyDir (Memory, 32Gi)"。
@@ -99,8 +74,8 @@ function taskMounts(task: CRDJobTask | undefined): JobMount[] {
 
 const JOB_TYPES: JobType[] = ["RL", "DataCollection", "Evaluation", "Custom"];
 
-// Fields published by GET /api/v1/rlinf.io/v1alpha1/job-summaries
-// (gateway 6d5d89ac). Workload templates are not in this contract.
+// Fields published by GET /api/v1/rlinf.io/v1alpha1/job-summaries.
+// Workload templates are not in this contract.
 export interface PublicJobSummary {
   name: string;
   displayName: string;
@@ -115,10 +90,6 @@ export interface PublicJobSummary {
   tags?: Array<{ key: string; values?: string[] }>;
 }
 
-function summaryTime(value: string | null | undefined): string {
-  return value ? value : "—";
-}
-
 export function summaryToJob(summary: PublicJobSummary): Job {
   const type = (JOB_TYPES as readonly string[]).includes(summary.type)
     ? (summary.type as JobType)
@@ -126,6 +97,7 @@ export function summaryToJob(summary: PublicJobSummary): Job {
   const phase = (summary.phase || "Pending") as Phase;
   const workers = summary.workers ?? 0;
   const runningWorkers = summary.runningWorkers ?? 0;
+  const submittedAt = summary.submittedAt || "—";
   return {
     id: summary.name,
     name: summary.name,
@@ -137,9 +109,9 @@ export function summaryToJob(summary: PublicJobSummary): Job {
     target: "",
     workers,
     runningWorkers,
-    startedAt: summaryTime(summary.submittedAt),
-    submittedAt: summaryTime(summary.submittedAt),
-    stoppedAt: summaryTime(summary.stoppedAt),
+    startedAt: submittedAt,
+    submittedAt,
+    stoppedAt: summary.stoppedAt || "—",
     roleCount: summary.roleCount ?? 0,
     duration: "—",
     progress:

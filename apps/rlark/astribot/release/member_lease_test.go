@@ -1,6 +1,7 @@
 package release
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
@@ -52,7 +53,7 @@ func TestPrepareMemberLeaseMigratesExistingReleaseRole(t *testing.T) {
 		t.Fatalf("unexpected member role: %+v, %v", updated, err)
 	}
 	leases := member.CoordinationV1().Leases(namespace)
-	guard, work, err := clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/test", "test", nil)
+	guard, work, err := clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/test", "test", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestBootstrapMemberLeaseWithLegacyKubernetesRBAC(t *testing.T) {
 	if err := prepareMemberLease(ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	guard, _, err := clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/test", "test", nil)
+	guard, _, err := clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/test", "test", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,3 +154,5 @@ rules:
 		t.Fatalf("unexpected rules: %+v", parsed.Rules)
 	}
 }
+
+func neverExited(context.Context, string, string) (bool, error) { return false, nil }

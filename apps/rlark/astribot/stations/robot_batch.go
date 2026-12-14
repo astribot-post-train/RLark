@@ -26,6 +26,18 @@ import (
 const RobotPowerStateLabel = "rlark.io/power-state"
 
 const (
+	// RobotPowerLabel is, on a robot's management Node, the power an
+	// administrator wants it to have: off, powered or ready, and when that
+	// was set (milliseconds). The agents carry it to the cluster's Node, where the robot's
+	// model Addon converges on it.
+	RobotPowerLabel = "rlark.io/robot-power"
+	// RobotPowerSetAnnotation says beside it who set it last, and when.
+	RobotPowerSetAnnotation = "rlark.io/robot-power-set"
+)
+
+const robotPowerRefused = "a robot's desired power (label " + RobotPowerLabel + ") is set with PUT /api/v1/rlinf.io/v1alpha1/robots/power"
+
+const (
 	powerTimeout = 10 * time.Second
 	// homeTimeout is the permit's life: the start of a press held up longer is not sent. The robot refuses for 5 s after
 	// a stop, so no press made before the stop starts a movement after it.
@@ -80,25 +92,13 @@ func (r ControlRoutes) robotNode(ctx context.Context, robot robotRef, allows fun
 	return node, http.StatusOK, ""
 }
 
-// drivenRobot is robotNode of a robot that has a power service and that RLark, not its vendor, drives.
-func (r ControlRoutes) drivenRobot(ctx context.Context, robot robotRef, allows func(metav1.Object) bool) (*rlarkv1alpha1.Node, int, string) {
-	node, status, reason := r.robotNode(ctx, robot, allows)
-	if reason != "" {
-		return nil, status, reason
-	}
-	if status, reason := undriven(node); reason != "" {
-		return nil, status, reason
-	}
-	return node, http.StatusOK, ""
-}
-
-// undriven says why RLark may not move a robot: it has no power service, or its vendor holds it.
+// undriven says why RLark may not move a robot: its vendor holds it, or it has no power service.
 func undriven(node *rlarkv1alpha1.Node) (int, string) {
-	if _, found := node.Labels[RobotPowerStateLabel]; !found {
-		return http.StatusConflict, "no_power_service"
-	}
 	if node.Labels[RobotHolderLabel] == RobotHeldVendor {
 		return http.StatusConflict, "held_by_vendor"
+	}
+	if _, found := node.Labels[RobotPowerStateLabel]; !found {
+		return http.StatusConflict, "no_power_service"
 	}
 	return http.StatusOK, ""
 }
@@ -221,7 +221,10 @@ func (r ControlRoutes) pose(c *gin.Context) {
 func (r ControlRoutes) home(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) (int, string) {
 	ctx, cancel := context.WithTimeout(ctx, homeTimeout)
 	defer cancel()
-	_, status, reason := r.drivenRobot(ctx, robot, allows)
+	node, status, reason := r.robotNode(ctx, robot, allows)
+	if reason == "" {
+		status, reason = undriven(node)
+	}
 	if status == http.StatusNotFound || status == http.StatusConflict {
 		return status, reason
 	}

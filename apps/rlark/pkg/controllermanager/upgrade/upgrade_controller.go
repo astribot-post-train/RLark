@@ -143,35 +143,11 @@ func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlark
 			existingByCluster[condition.Cluster] = struct{}{}
 		}
 	}
-	rejectedBefore := len(job.Status.Conditions)
-	targets := make(map[string]clusterupgrade.BatchTarget, len(clusters))
-	targetUIDs := make(map[string]string, len(clusters))
-	plan, planErr := clusterupgrade.ParseBatchPlan(job.Spec)
-	for _, name := range clusters {
-		if _, exists := existingByCluster[name]; exists {
-			continue
-		}
-		var cluster rlarkv1alpha1.Cluster
-		err := r.Get(ctx, client.ObjectKey{Name: name}, &cluster)
-		switch {
-		case apierrors.IsNotFound(err):
-			err = fmt.Errorf("upgrade target cluster %s does not exist", name)
-		case err != nil:
-			return fmt.Errorf("read upgrade target %s: %w", name, err)
-		default:
-			err = planErr
-			if err == nil {
-				targets[name], err = plan.ForCluster(cluster)
-				targetUIDs[name] = string(cluster.UID)
-			}
-		}
-		if err != nil {
-			job.Status.Conditions = append(job.Status.Conditions, clusterupgrade.RejectedTargetCondition(name, job.Spec.Image, err))
-			existingByCluster[name] = struct{}{}
-		}
+	targets, targetUIDs, rejected, err := r.planTargets(ctx, job, clusters, existingByCluster)
+	if err != nil {
+		return err
 	}
-
-	if len(job.Status.Conditions) != rejectedBefore {
+	if rejected {
 		// Account for rejected targets against the configured threshold before dispatch.
 		return r.Status().Update(ctx, job)
 	}
@@ -228,6 +204,36 @@ func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlark
 	}
 
 	return nil
+}
+
+func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob, clusters []string, existing map[string]struct{}) (map[string]clusterupgrade.BatchTarget, map[string]string, bool, error) {
+	rejectedBefore := len(job.Status.Conditions)
+	targets := make(map[string]clusterupgrade.BatchTarget, len(clusters))
+	targetUIDs := make(map[string]string, len(clusters))
+	plan, planErr := clusterupgrade.ParseBatchPlan(job.Spec)
+	for _, name := range clusters {
+		if _, exists := existing[name]; exists {
+			continue
+		}
+		var cluster rlarkv1alpha1.Cluster
+		err := r.Get(ctx, client.ObjectKey{Name: name}, &cluster)
+		switch {
+		case apierrors.IsNotFound(err):
+			err = fmt.Errorf("upgrade target cluster %s does not exist", name)
+		case err != nil:
+			return nil, nil, false, fmt.Errorf("read upgrade target %s: %w", name, err)
+		default:
+			if err = planErr; err == nil {
+				targets[name], err = plan.ForCluster(cluster)
+				targetUIDs[name] = string(cluster.UID)
+			}
+		}
+		if err != nil {
+			job.Status.Conditions = append(job.Status.Conditions, clusterupgrade.RejectedTargetCondition(name, job.Spec.Image, err))
+			existing[name] = struct{}{}
+		}
+	}
+	return targets, targetUIDs, len(job.Status.Conditions) != rejectedBefore, nil
 }
 
 // isTerminalPhase returns true if the ClusterUpgradeJob phase is a terminal state.
@@ -391,8 +397,9 @@ func (r *Reconciler) updatePhase(job *rlarkv1alpha1.UpgradeJob, managedRolledBac
 		return
 	}
 
-	// Check if all clusters completed
-	if completed >= job.Status.TotalClusters && job.Status.TotalClusters > 0 {
+	// Check if all clusters completed or failure tolerance exceeded
+	switch {
+	case completed >= job.Status.TotalClusters && job.Status.TotalClusters > 0:
 		if job.Status.FailedClusters > 0 {
 			job.Status.Phase = rlarkv1alpha1.UpgradeJobFailed
 		} else if job.Status.RollbackClusters > 0 {
@@ -400,28 +407,19 @@ func (r *Reconciler) updatePhase(job *rlarkv1alpha1.UpgradeJob, managedRolledBac
 		} else {
 			job.Status.Phase = rlarkv1alpha1.UpgradeJobSucceeded
 		}
-		if job.Status.CompletionTime == nil {
-			now := metav1.Now()
-			job.Status.CompletionTime = &now
-		}
-		return
-	}
-
-	// Check failure tolerance
-	if exceedsFailureTolerance(job, managedRolledBack) {
+	case exceedsFailureTolerance(job, managedRolledBack):
 		job.Status.Phase = rlarkv1alpha1.UpgradeJobFailed
-		if job.Status.CompletionTime == nil {
-			now := metav1.Now()
-			job.Status.CompletionTime = &now
+	default:
+		if completed > 0 {
+			job.Status.Phase = rlarkv1alpha1.UpgradeJobUpgrading
+		} else {
+			job.Status.Phase = rlarkv1alpha1.UpgradeJobPending
 		}
 		return
 	}
-
-	// Some clusters completed but none are actively upgrading
-	if completed > 0 {
-		job.Status.Phase = rlarkv1alpha1.UpgradeJobUpgrading
-	} else {
-		job.Status.Phase = rlarkv1alpha1.UpgradeJobPending
+	if job.Status.CompletionTime == nil {
+		now := metav1.Now()
+		job.Status.CompletionTime = &now
 	}
 }
 

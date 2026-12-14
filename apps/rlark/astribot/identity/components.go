@@ -86,7 +86,7 @@ var (
 	rw   = []string{"get", "list", "watch", "create", "update", "patch", "delete"}
 )
 
-// The controller-manager's permissions, from what it reads and writes (11-16 audit). Its replication
+// The controller-manager's permissions, from what it reads and writes. Its replication
 // applies whatever a declaration names, which today is Secrets and ConfigMaps.
 var controllerManagerRules = []rbacv1.PolicyRule{
 	{APIGroups: []string{"rlinf.io"}, Resources: []string{"jobs", "workflows", "tasks", "nodes", "clusters", "domains", "domainpeers"}, Verbs: rw},
@@ -122,7 +122,7 @@ var releaseRules = []rbacv1.PolicyRule{
 	{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: rw},
 }
 
-// The gateway's permissions: the API it serves over RLark's and Station's objects (11-16 audit).
+// The gateway's permissions: the API it serves over RLark's and Station's objects.
 var gatewayRules = []rbacv1.PolicyRule{
 	{APIGroups: []string{"rlinf.io"}, Resources: []string{"jobs", "workflows", "domains", "nodes", "tasks", "pods", "clusters", "addons"}, Verbs: append(rw, "deletecollection")},
 	{APIGroups: []string{"rlinf.io"}, Resources: []string{"upgradejobs"}, Verbs: []string{"get", "list", "create", "delete"}},

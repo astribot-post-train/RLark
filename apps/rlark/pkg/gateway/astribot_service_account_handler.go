@@ -35,6 +35,14 @@ const (
 
 func serviceAccountSecretName(name string) string { return "rlark-service-account-" + name }
 
+func (g *Gateway) serviceAccountSecret(ctx context.Context, name string) (*v1.Secret, bool) {
+	secret, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, serviceAccountSecretName(name), metav1.GetOptions{})
+	if err != nil || secret.Labels[serviceAccountLabel] != "true" {
+		return nil, false
+	}
+	return secret, true
+}
+
 type serviceAccountRequest struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
@@ -92,8 +100,8 @@ func (g *Gateway) authenticateServiceAccount(c *gin.Context, token string) bool 
 	if !ok || len(validation.IsDNS1123Label(name)) != 0 {
 		return false
 	}
-	secret, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(c.Request.Context(), serviceAccountSecretName(name), metav1.GetOptions{})
-	if err != nil || secret.Labels[serviceAccountLabel] != "true" {
+	secret, ok := g.serviceAccountSecret(c.Request.Context(), name)
+	if !ok {
 		return false
 	}
 	digest := sha256.Sum256([]byte(token))
@@ -184,8 +192,8 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 
 // rotateServiceAccountToken replaces the token; the previous one stops working at once.
 func (g *Gateway) rotateServiceAccountToken(c *gin.Context) {
-	secret, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(c.Request.Context(), serviceAccountSecretName(c.Param("name")), metav1.GetOptions{})
-	if err != nil || secret.Labels[serviceAccountLabel] != "true" {
+	secret, ok := g.serviceAccountSecret(c.Request.Context(), c.Param("name"))
+	if !ok {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "service account not found")
 		return
 	}
@@ -213,12 +221,12 @@ func (g *Gateway) listServiceAccounts(c *gin.Context) {
 
 // deleteServiceAccount revokes the token and removes its delivered secret.
 func (g *Gateway) deleteServiceAccount(c *gin.Context) {
-	secrets := g.rawClient.CoreV1().Secrets(g.managementNamespace())
-	secret, err := secrets.Get(c.Request.Context(), serviceAccountSecretName(c.Param("name")), metav1.GetOptions{})
-	if err != nil || secret.Labels[serviceAccountLabel] != "true" {
+	secret, ok := g.serviceAccountSecret(c.Request.Context(), c.Param("name"))
+	if !ok {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "service account not found")
 		return
 	}
+	secrets := g.rawClient.CoreV1().Secrets(g.managementNamespace())
 	if err := secrets.Delete(c.Request.Context(), secret.Name, metav1.DeleteOptions{}); err != nil {
 		respondKubeError(c, fmt.Sprintf("delete service account: %v", err), err)
 		return

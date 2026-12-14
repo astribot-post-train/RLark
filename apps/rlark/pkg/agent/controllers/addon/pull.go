@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -62,7 +63,8 @@ func addonReadiness(phase rlarkv1alpha1.AddonPhase) (metav1.ConditionStatus, str
 }
 
 type pullReconciler struct {
-	c *Controller
+	c    *Controller
+	logs kubernetes.Interface // astribot: reads init container log lines
 }
 
 // Reconcile reconciles the resource.
@@ -242,10 +244,6 @@ func (r *pullReconciler) applyObject(ctx context.Context, obj *unstructured.Unst
 }
 
 func (r *pullReconciler) cleanupAddon(ctx context.Context, mgmtAddon *rlarkv1alpha1.Addon) error {
-	if err := r.cleanupPossible(mgmtAddon); err != nil {
-		return err
-	}
-
 	labelSelector := client.MatchingLabels{
 		addons.LabelAddonName: mgmtAddon.Name,
 		addons.LabelAddonUID:  string(mgmtAddon.UID),

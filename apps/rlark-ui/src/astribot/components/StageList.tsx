@@ -1,4 +1,5 @@
 import { Check, CircleAlert, LoaderCircle, Minus } from "lucide-react";
+import { bilingual } from "../i18n";
 import type { StageView } from "../lib/clusterProvision";
 import "./provision.css";
 
@@ -31,7 +32,7 @@ export function StageList({
               {stage.label}
               {stage.state === "Skipped" && (
                 <span className="provision-stage-skip">
-                  {zh ? "跳过" : "skipped"}
+                  {bilingual(zh)("跳过", "skipped")}
                 </span>
               )}
             </strong>

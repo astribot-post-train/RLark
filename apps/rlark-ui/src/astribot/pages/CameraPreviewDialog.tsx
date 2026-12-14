@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Camera } from "lucide-react";
 import { request } from "../../api";
 import {
@@ -6,13 +6,52 @@ import {
 } from "../lib/cameras";
 import { cameraFrames, sameCameraFrame } from "../lib/cameraStream";
 import { cameraDisplayLatency } from "../lib/cameraLatency";
-import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
+import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import {
-  cameraTransportPlan, phaseAfterWhepFailure, startScheduledStationWhepPreview, stationWhepEnabled, whepRetryBlocked,
-  type WhepUiPhase,
+  cameraTransportPlan, stationWhepEnabled, whepRetryBlocked, type WhepUiPhase,
 } from "../lib/cameraWhep";
 import { useCameraClock } from "../components/useCameraClock";
+import { useStationWhep } from "../components/useStationWhep";
 import "./CameraPreviewDialog.css";
+
+function PreviewFrame({
+  whepOn, whepPlaying, whepPhase, whepVideo, cell, view, frame, zh, onLoad,
+}: {
+  whepOn: boolean;
+  whepPlaying: boolean;
+  whepPhase: WhepUiPhase;
+  whepVideo: RefObject<HTMLVideoElement | null>;
+  cell?: CameraCell;
+  view: CameraView;
+  frame?: { url: string; capturedAtMs?: number };
+  zh: boolean;
+  onLoad: (image: HTMLImageElement, shown: { url: string; capturedAtMs?: number }) => void;
+}) {
+  const present = cell?.present !== false;
+  return (
+    <div className="station-camera-dialog-frame">
+      {whepOn && present && <video ref={whepVideo} autoPlay playsInline muted hidden={!whepPlaying} />}
+      {!whepPlaying && (
+        whepPhase === "unauthorized" ? (
+          <div className="station-camera-dialog-blank">
+            <span className="status status-stopped"><i />{zh ? "无权查看" : "Not authorized"}</span>
+          </div>
+        ) : frame ? (
+          <img src={frame.url} alt={cell?.name ?? view} onLoad={(event) => onLoad(event.currentTarget, frame)} />
+        ) : (
+          <div className="station-camera-dialog-blank">
+            <Camera size={28} aria-hidden="true" />
+            <span>
+              {present
+                ? (zh ? "等待画面" : "Waiting for a frame")
+                : (zh ? "这台机器人没有安装此相机" : "This camera is not fitted")}
+            </span>
+          </div>
+        )
+      )}
+    </div>
+  );
+}
 
 // Open a single stream for the selected camera at the page's preview rate. A page with its own media client and no
 // WHEP (the guest operator page) gets still frames only, and only of a camera that has sent one.
@@ -36,13 +75,32 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
   const [latency, setLatency] = useState<ReturnType<typeof cameraDisplayLatency>>();
   const paint = useRef(0);
   const [liveGranted, setLiveGranted] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [refusal, setRefusal] = useState("");
   const whepOn = allowWhep && stationWhepEnabled(node);
   const guestSnapshot = Boolean(mediaClient && !allowWhep);
   const previewIdentity = guestSnapshot ? [namespace, node, nodeUID].filter(Boolean).join(" · ") : node;
-  const [whepGranted, setWhepGranted] = useState(false);
-  const [whepPhase, setWhepPhase] = useState<WhepUiPhase>("off");
+  const [foreground, setForeground] = useState(!document.hidden);
   const whepVideo = useRef<HTMLVideoElement>(null);
-  const whepBlock = useRef<WhepUiPhase>("off");
+
+  useEffect(() => {
+    if (!whepOn) return;
+    const visibility = () => setForeground(!document.hidden);
+    document.addEventListener("visibilitychange", visibility);
+    return () => document.removeEventListener("visibilitychange", visibility);
+  }, [whepOn]);
+
+  const { granted: whepGranted, phase: whepPhase } = useStationWhep(whepVideo, {
+    leaseID: `dialog:${namespace}/${node}/${view}`,
+    priority: "dialog",
+    node,
+    namespace,
+    view,
+    fps,
+    nodeUID,
+    enabled: whepOn && foreground && cell?.present !== false,
+  });
+
   const whepQueued = whepOn && !whepGranted && whepPhase !== "mjpeg" && !whepRetryBlocked(whepPhase);
   const whepPlaying = whepGranted && whepPhase === "playing";
   const whepTransport = whepOn
@@ -54,31 +112,20 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
     path: camerasPath(node, namespace, nodeUID),
     cacheKey: nodeUID ? `${namespace}/${node}/${nodeUID}` : undefined,
   });
+
   useEffect(() => {
     if (guestSnapshot || !fetchable) return;
     if (whepOn && !cameraTransportPlan({ whepEnabled: true, phase: whepPhase, mjpegGranted: false }).requestMjpeg) return;
     return cameraMediaScheduler.acquire(`dialog:${namespace}/${node}/${view}`, "dialog", setLiveGranted);
   }, [node, namespace, view, fetchable, whepOn, whepPhase, guestSnapshot]);
-  const [reconnecting, setReconnecting] = useState(false);
-  const [refusal, setRefusal] = useState("");
-  const [foreground, setForeground] = useState(!document.hidden);
-  useEffect(() => {
-    if (!whepOn) return;
-    const visibility = () => setForeground(!document.hidden);
-    document.addEventListener("visibilitychange", visibility);
-    return () => document.removeEventListener("visibilitychange", visibility);
-  }, [whepOn]);
+
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
-
   useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
+    const element = dialog.current!;
     if (!element.open) element.showModal();
     const closed = () => dismiss.current();
     element.addEventListener("close", closed);
-    // The element goes away with the component; closing it here would fire a close event during StrictMode's
-    // effect replay and dismiss the dialog the replay just opened.
     return () => element.removeEventListener("close", closed);
   }, []);
 
@@ -131,7 +178,6 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
           setFrame({ url, capturedAtMs });
         }
       } catch (error) {
-        // A disconnected stream is retried below while the preview is visible.
         reason = (error as Error).message;
       } finally {
         window.clearTimeout(watchdog);
@@ -176,43 +222,6 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
     };
   }, [node, namespace, view, fetchable, guestSnapshot, fps, liveGranted, mjpegWanted, nodeUID]);
 
-  useEffect(() => {
-    whepBlock.current = "off";
-  }, [node, namespace, view]);
-
-  useEffect(() => {
-    if (!whepOn || !foreground || cell?.present === false) return;
-    return cameraWhepScheduler.acquire(`dialog:${namespace}/${node}/${view}`, "dialog", setWhepGranted);
-  }, [whepOn, foreground, namespace, node, view, cell?.present]);
-
-  useEffect(() => {
-    if (!whepOn || !foreground || !whepGranted || cell?.present === false) return;
-    if (whepRetryBlocked(whepBlock.current)) {
-      setWhepPhase(whepBlock.current);
-      return;
-    }
-    const video = whepVideo.current;
-    if (!video) return;
-    setWhepPhase("connecting");
-    const preview = startScheduledStationWhepPreview({
-      enabled: true,
-      streamPath: cameraStreamPath(node, namespace, view, fps, nodeUID),
-      namespace,
-      origin: window.location.origin,
-      request,
-      video,
-      onPlaying: () => setWhepPhase("playing"),
-      onFailure: (failure) => {
-        const phase = phaseAfterWhepFailure(failure);
-        if (phase === "unauthorized") whepBlock.current = phase;
-        setWhepPhase(phase);
-      },
-    });
-    return () => {
-      void preview.stop();
-    };
-  }, [whepOn, foreground, whepGranted, node, namespace, view, fps, cell?.present, nodeUID]);
-
   // Technical and 429 fallbacks use the still-frame endpoint, as does the guest's snapshot-only preview. 401/403
   // never reach it.
   useEffect(() => {
@@ -251,7 +260,7 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
     };
   }, [fetchable, guestSnapshot, whepOn, whepTransport?.requestSnapshot, node, namespace, view, nodeUID, load]);
 
-  const measurePaint = (image: HTMLImageElement, shown: NonNullable<typeof frame>) => {
+  const measurePaint = (image: HTMLImageElement, shown: { url: string; capturedAtMs?: number }) => {
     window.cancelAnimationFrame(paint.current);
     paint.current = window.requestAnimationFrame(() => {
       if (document.hidden || !image.isConnected || image.currentSrc !== shown.url) return;
@@ -265,10 +274,17 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
       <div><span className="station-camera-dialog-eyebrow">{previewIdentity}</span><h3 id="station-camera-dialog-title">{title}</h3></div>
       <button type="button" className="secondary-button station-camera-dialog-close" onClick={() => dialog.current?.close()} aria-label={zh ? "关闭" : "Close"} autoFocus>×</button>
     </header>
-    <div className="station-camera-dialog-frame">
-      {whepOn && cell?.present !== false && <video ref={whepVideo} autoPlay playsInline muted hidden={!whepPlaying} style={whepPlaying ? { display: "block", width: "100%", height: "100%", objectFit: "contain" } : undefined} />}
-      {whepPlaying ? null : whepPhase === "unauthorized" ? <div className="station-camera-dialog-blank"><span className="status status-stopped"><i />{zh ? "无权查看" : "Not authorized"}</span></div> : frame ? <img src={frame.url} alt={cell?.name ?? view} onLoad={(event) => measurePaint(event.currentTarget, frame)} /> : <div className="station-camera-dialog-blank"><Camera size={28} aria-hidden="true" /><span>{cell?.present === false ? (zh ? "这台机器人没有安装此相机" : "This camera is not fitted") : (zh ? "等待画面" : "Waiting for a frame")}</span></div>}
-    </div>
+    <PreviewFrame
+      whepOn={whepOn}
+      whepPlaying={whepPlaying}
+      whepPhase={whepPhase}
+      whepVideo={whepVideo}
+      cell={cell}
+      view={view}
+      frame={frame}
+      zh={zh}
+      onLoad={measurePaint}
+    />
     <footer className="station-camera-dialog-foot">
       {cell && cell.present !== false && <span className={`status status-${cell.tone}`}><i />{cell.badge}</span>}
       {cell?.present !== false && <small className="station-preview-actual-fps">{zh ? "实测" : "Measured"} {actualFps === null ? "—" : `${actualFps.toFixed(1)} FPS`}</small>}

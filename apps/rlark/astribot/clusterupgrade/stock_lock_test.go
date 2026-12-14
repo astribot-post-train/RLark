@@ -34,7 +34,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 	}
 	reader := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).Build()
 	leases := member.CoordinationV1().Leases(Namespace)
-	releaseGuard, _, err := Acquire(ctx, leases, "rlarkctl-release/run", "run", nil)
+	releaseGuard, _, err := Acquire(ctx, leases, "rlarkctl-release/run", "run", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stock.Release()
-	if guard, _, err := Acquire(ctx, leases, "rlarkctl-release/next", "next", nil); err == nil {
+	if guard, _, err := Acquire(ctx, leases, "rlarkctl-release/next", "next", neverExited); err == nil {
 		_ = guard.Release(ctx)
 		t.Fatal("release entered while stock installer held the Lease")
 	}

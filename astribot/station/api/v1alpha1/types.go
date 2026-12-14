@@ -55,8 +55,8 @@ type NodeObservation struct {
 	// Pressures are the DiskPressure, MemoryPressure and PIDPressure
 	// conditions that are True on the member Node, read by station-api when
 	// it verified the report. The list is written with every report, so an
-	// empty one says the Node is under none and a missing one that the report
-	// was stored by a station-api from before the field.
+	// empty one says the Node is under none and a missing one that the
+	// report says nothing of pressure.
 	// +kubebuilder:validation:MaxItems=3
 	// +kubebuilder:validation:items:Enum=DiskPressure;MemoryPressure;PIDPressure
 	// +listType=set

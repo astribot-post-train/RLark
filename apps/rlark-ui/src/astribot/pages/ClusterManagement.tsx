@@ -43,13 +43,11 @@ import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
 import { NodeName } from "../components/NodeName";
 import { RobotControls } from "../components/RobotControls";
 import { useRobotPower } from "../components/useRobotPower";
-import { controlledRobot, heldByVendor } from "../lib/siteNodeDisplay";
+import { controlledRobot, heldByVendor } from "../lib/robotPower";
 import { clustersApi, nodesApi } from "../../backend";
 import {
-  clusterLocationApi,
-  clusterTypeApi,
   clusterTypes,
-  displayNameApi,
+  putClusterField,
   type ClusterType,
   type WithClusterType,
 } from "../api";
@@ -521,12 +519,9 @@ export function ClusterManagementPage({
       setRenameError("");
       try {
         if (draft.trim() !== (selectedCluster.displayName ?? ""))
-          await displayNameApi.cluster(selectedCluster.id, draft.trim());
+          await putClusterField(selectedCluster.id, "display-name", { displayName: draft.trim() });
         if (locationDraft.trim() !== (selectedCluster.location ?? ""))
-          await clusterLocationApi.set(
-            selectedCluster.id,
-            locationDraft.trim(),
-          );
+          await putClusterField(selectedCluster.id, "location", { location: locationDraft.trim() });
         await fetchClusters(false);
         setRenameDraft(undefined);
       } catch (e) {
@@ -546,7 +541,7 @@ export function ClusterManagementPage({
       setTypePending(true);
       setError("");
       try {
-        await clusterTypeApi.set(selectedCluster.id, clusterType);
+        await putClusterField(selectedCluster.id, "cluster-type", { clusterType });
         await fetchClusters(false);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));

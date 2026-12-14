@@ -235,21 +235,14 @@ export function JobsPage({
         .flatMap(([key, values]) => values.map((value) => `${key}=${value}`))
         .join(",");
       const query = { tagSelector: tagSelector || undefined };
-      if (webBase() === "/rlark") {
-        const [items, tags] = await Promise.all([
-          jobsApi.listSummaries(query),
-          jobsApi.listTags(),
-        ]);
-        setRealJobs(items.map(summaryToJob));
-        setAllJobTags(tags);
-      } else {
-        const [items, tags] = await Promise.all([
-          jobsApi.list(query),
-          jobsApi.listTags(),
-        ]);
-        setRealJobs(items.map(crdToJob));
-        setAllJobTags(tags);
-      }
+      const [jobs, tags] = await Promise.all([
+        publicSummary
+          ? jobsApi.listSummaries(query).then((items) => items.map(summaryToJob))
+          : jobsApi.list(query).then((items) => items.map(crdToJob)),
+        jobsApi.listTags(),
+      ]);
+      setRealJobs(jobs);
+      setAllJobTags(tags);
     } catch (e) {
       setRealJobs([]);
       setError(e instanceof Error ? e.message : String(e));

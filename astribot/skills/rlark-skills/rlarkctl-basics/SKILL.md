@@ -34,7 +34,7 @@ rlarkctl login --url http://<Gateway 地址> --token-file <文件>   # 服务账
 ```bash
 rlarkctl api GET /api/v1/rlinf.io/v1alpha1/jobs -q labelSelector=team=a -o json
 rlarkctl api PATCH /api/v1/rlinf.io/v1alpha1/jobs/<名字> -d '{"spec":{"suspended":true}}'
-rlarkctl api POST <路径> -d @body.yaml            # JSON 或 YAML；@- 从标准输入
+rlarkctl api POST <路径> -f body.yaml             # JSON 或 YAML；-f - 从标准输入
 rlarkctl api GET /api/v1/station/node-events      # 流，一行一个 JSON
 rlarkctl wait <路径> --field status.phase --until Succeeded --fail Failed --timeout 30m
 ```

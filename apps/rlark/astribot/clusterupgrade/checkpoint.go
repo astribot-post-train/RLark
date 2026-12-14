@@ -31,7 +31,7 @@ func (s ConfigMapCheckpoint) Load(ctx context.Context) (Checkpoint, bool, error)
 
 // ReadCheckpoint decodes a checkpoint only for the supplied attempt UID.
 func ReadCheckpoint(object *corev1.ConfigMap, jobUID string) (Checkpoint, bool, error) {
-	if jobUID == "" || object.Data["jobUID"] != jobUID {
+	if object.Data["jobUID"] != jobUID {
 		return Checkpoint{}, false, nil
 	}
 	var value Checkpoint
@@ -40,12 +40,6 @@ func ReadCheckpoint(object *corev1.ConfigMap, jobUID string) (Checkpoint, bool, 
 }
 
 func (s ConfigMapCheckpoint) Save(ctx context.Context, state Checkpoint) error {
-	if state.Completed && state.RollingBack {
-		return fmt.Errorf("a rolling back upgrade cannot be completed")
-	}
-	if s.JobUID == "" {
-		return fmt.Errorf("upgrade job UID is required")
-	}
 	object, err := s.ConfigMaps.Get(ctx, CheckpointConfigMap, metav1.GetOptions{})
 	if err != nil {
 		return err
@@ -67,10 +61,7 @@ func (s ConfigMapCheckpoint) Save(ctx context.Context, state Checkpoint) error {
 			return s.CheckLease(ctx)
 		}
 	}
-	payload, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
+	payload, _ := json.Marshal(state)
 	object.Data["jobUID"] = s.JobUID
 	object.Data["snapshot.json"] = string(payload)
 	if err := s.CheckLease(ctx); err != nil {

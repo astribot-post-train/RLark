@@ -56,7 +56,7 @@ func TestAddSiteClassRepairsEndpointAfterPartialWrite(t *testing.T) {
 	stored := StoredClass{
 		Version: DeclarationVersion, Name: "shared", Provider: "Other", Bucket: "bucket",
 		Endpoint: "https://public.example.com", Clusters: []string{"rlark-one"},
-		MountSettings: MountSettings{MountEndpoint: "https://private.example.com"},
+		MountEndpoint: "https://private.example.com",
 	}
 	identity, err := RenderReplication(namespace, id, stored)
 	require.NoError(t, err)

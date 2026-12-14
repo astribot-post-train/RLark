@@ -127,10 +127,8 @@ func setDeclaredSSHEnvironment(spec *rlarkv1alpha1.TaskSpec, publicKey string) b
 	return true
 }
 
-// A Job without a head forms no Ray cluster: its Tasks have no Ray role and only run their own scripts, rather
-// than waiting as workers for a head that never comes. The official code makes every Task that is not the head a
-// worker; these take the role off again where there is no head to work for.
-
+// clearRoleWithoutHead and dropRoleWithoutHead take the worker role the official code gives every Task that is not
+// the head off again in a Job without a head: its Tasks form no Ray cluster and only run their own scripts.
 func clearRoleWithoutHead(parameters *taskapi.RayExecutionParametersV1) {
 	if parameters.Role == taskapi.RayRoleWorker && parameters.HeadTaskName == "" {
 		parameters.Role = ""

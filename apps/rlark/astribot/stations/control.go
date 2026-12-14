@@ -2,13 +2,16 @@ package stations
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 // ControlRoutes binds the station operations to the Gateway’s node store and authorization.
@@ -46,11 +49,66 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 // RobotHolderLabel is who drives a robot: its vendor's software or RLark.
 const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = "rlark.io/robot-holder", "vendor", "rlark"
 
+// HeldByVendor says whether a Node is of a robot its vendor holds: no agent runs on it, and station-controller
+// beats for it while its tunnel answers.
+func HeldByVendor(node *rlarkv1alpha1.Node) bool {
+	return node.Labels[RobotHolderLabel] == RobotHeldVendor && node.Status.KubernetesNodeUID == ""
+}
+
 // notHeld refuses what drives a robot while its vendor holds it.
 func (r ControlRoutes) notHeld(c *gin.Context) {
 	node, err := r.GetNode(c.Request.Context(), c.Query("namespace"), c.Param("name"))
 	if err == nil && node.GetLabels()[RobotHolderLabel] == RobotHeldVendor {
 		r.RespondError(c, http.StatusConflict, InvalidRequest, "the robot is held by its vendor: RLark does not drive it")
 		c.Abort()
+	}
+}
+
+// nodeWrite is what a station route writes on a robot's Node: the patch's metadata, the reply (nil: the
+// patched Node) and the request's fields in the audit log.
+type nodeWrite struct {
+	metadata map[string]any
+	reply    any
+	audit    []any
+}
+
+// patchAt is the merge patch of metadata that applies only to the object at resourceVersion.
+func patchAt(resourceVersion string, metadata map[string]any) []byte {
+	metadata["resourceVersion"] = resourceVersion
+	patch, _ := json.Marshal(map[string]any{"metadata": metadata})
+	return patch
+}
+
+// writeNode judges the Node with decide and writes its metadata at the version decide saw, so of two writers
+// of one version the API server refuses the second; on that conflict it reads and decides once more. decide
+// answers the request itself and returns nil when there is nothing to write. Every write is audited as what.
+func (r ControlRoutes) writeNode(c *gin.Context, what string, decide func(*rlarkv1alpha1.Node) *nodeWrite) {
+	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
+	for attempt := 0; ; attempt++ {
+		existing, err := r.GetNode(ctx, namespace, name)
+		if err != nil {
+			r.RespondKubeError(c, err.Error(), err)
+			return
+		}
+		write := decide(existing)
+		if write == nil {
+			return
+		}
+		result, err := r.PatchNode(ctx, namespace, name, patchAt(existing.ResourceVersion, write.metadata))
+		if apierrors.IsConflict(err) && attempt == 0 {
+			continue
+		}
+		log.FromContext(ctx).WithName("audit").Info(what, append([]any{"actor", r.Actor(c), "namespace", namespace, "node", name},
+			append(write.audit, "set", err == nil)...)...)
+		if err != nil {
+			r.RespondWriteError(c, err)
+			return
+		}
+		if write.reply != nil {
+			c.JSON(http.StatusOK, write.reply)
+		} else {
+			c.JSON(http.StatusOK, result)
+		}
+		return
 	}
 }

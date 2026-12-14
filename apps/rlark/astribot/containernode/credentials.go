@@ -48,41 +48,11 @@ type cluster struct {
 // renews itself.
 func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, error) {
 	host := "https://" + joined.Join.APIServer
-	anonymous, err := kubernetes.NewForConfig(&rest.Config{Host: host, TLSClientConfig: rest.TLSClientConfig{Insecure: true}})
+	authority, err := pinnedCA(ctx, joined)
 	if err != nil {
 		return nil, err
 	}
-	var info *corev1.ConfigMap
-	err = wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		if info, err = anonymous.CoreV1().ConfigMaps("kube-public").Get(ctx, "cluster-info", metav1.GetOptions{}); err != nil {
-			slog.Warn("read kube-public/cluster-info", "apiServer", joined.Join.APIServer, "error", err)
-		}
-		return err == nil, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	kubeconfig, err := clientcmd.Load([]byte(info.Data["kubeconfig"]))
-	if err != nil {
-		return nil, fmt.Errorf("kube-public/cluster-info: %w", err)
-	}
-	if len(kubeconfig.Clusters) != 1 {
-		return nil, fmt.Errorf("kube-public/cluster-info names %d clusters, not one", len(kubeconfig.Clusters))
-	}
-	var authorities []*x509.Certificate
-	for _, entry := range kubeconfig.Clusters {
-		if authorities, err = certutil.ParseCertsPEM(entry.CertificateAuthorityData); err != nil {
-			return nil, fmt.Errorf("the CA of kube-public/cluster-info: %w", err)
-		}
-	}
-	i := slices.IndexFunc(authorities, func(authority *x509.Certificate) bool {
-		sum := sha256.Sum256(authority.RawSubjectPublicKeyInfo)
-		return "sha256:"+hex.EncodeToString(sum[:]) == joined.Join.CACertHash
-	})
-	if i < 0 {
-		return nil, fmt.Errorf("the CA of kube-public/cluster-info at %s is not the one the join pins (%s)", joined.Join.APIServer, joined.Join.CACertHash)
-	}
-	caData := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authorities[i].Raw})
+	caData := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authority.Raw})
 
 	pki := filepath.Join(cfg.StateDirectory, "pki")
 	if err := os.MkdirAll(pki, 0700); err != nil {
@@ -125,26 +95,12 @@ func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, erro
 		return nil, err
 	}
 
-	// Self-signed like a kubeadm kubelet's: the API server does not verify it.
-	servingCert, servingKey := filepath.Join(pki, "kubelet.crt"), filepath.Join(pki, "kubelet.key")
-	if _, err := os.Stat(servingCert); err != nil {
-		certPEM, keyPEM, err := certutil.GenerateSelfSignedCertKey(cfg.NodeName, nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(servingKey, keyPEM, 0600); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(servingCert, certPEM, 0644); err != nil {
-			return nil, err
-		}
-	}
-	serving, err := tls.LoadX509KeyPair(servingCert, servingKey)
+	serving, err := servingCertificate(pki, cfg.NodeName)
 	if err != nil {
 		return nil, err
 	}
 	ca := x509.NewCertPool()
-	ca.AddCert(authorities[i])
+	ca.AddCert(authority)
 
 	broadcaster := record.NewBroadcaster(record.WithContext(ctx))
 	broadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{Interface: client.CoreV1().Events("")})
@@ -153,4 +109,63 @@ func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, erro
 		serving:  &tls.Config{Certificates: []tls.Certificate{serving}, ClientCAs: ca, ClientAuth: tls.RequireAndVerifyClientCert, MinVersion: tls.VersionTLS12},
 		recorder: broadcaster.NewRecorder(scheme.Scheme, corev1.EventSource{Component: "kubelet", Host: cfg.NodeName}),
 	}, nil
+}
+
+// pinnedCA reads the cluster's CA from kube-public/cluster-info, unverified,
+// and takes only the certificate whose key the join pins.
+func pinnedCA(ctx context.Context, joined joinResult) (*x509.Certificate, error) {
+	anonymous, err := kubernetes.NewForConfig(&rest.Config{Host: "https://" + joined.Join.APIServer, TLSClientConfig: rest.TLSClientConfig{Insecure: true}})
+	if err != nil {
+		return nil, err
+	}
+	var info *corev1.ConfigMap
+	err = wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		if info, err = anonymous.CoreV1().ConfigMaps("kube-public").Get(ctx, "cluster-info", metav1.GetOptions{}); err != nil {
+			slog.Warn("read kube-public/cluster-info", "apiServer", joined.Join.APIServer, "error", err)
+		}
+		return err == nil, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	kubeconfig, err := clientcmd.Load([]byte(info.Data["kubeconfig"]))
+	if err != nil {
+		return nil, fmt.Errorf("kube-public/cluster-info: %w", err)
+	}
+	if len(kubeconfig.Clusters) != 1 {
+		return nil, fmt.Errorf("kube-public/cluster-info names %d clusters, not one", len(kubeconfig.Clusters))
+	}
+	var authorities []*x509.Certificate
+	for _, entry := range kubeconfig.Clusters {
+		if authorities, err = certutil.ParseCertsPEM(entry.CertificateAuthorityData); err != nil {
+			return nil, fmt.Errorf("the CA of kube-public/cluster-info: %w", err)
+		}
+	}
+	i := slices.IndexFunc(authorities, func(authority *x509.Certificate) bool {
+		sum := sha256.Sum256(authority.RawSubjectPublicKeyInfo)
+		return "sha256:"+hex.EncodeToString(sum[:]) == joined.Join.CACertHash
+	})
+	if i < 0 {
+		return nil, fmt.Errorf("the CA of kube-public/cluster-info at %s is not the one the join pins (%s)", joined.Join.APIServer, joined.Join.CACertHash)
+	}
+	return authorities[i], nil
+}
+
+// servingCertificate is the node API's certificate, self-signed like a kubeadm
+// kubelet's: the API server does not verify it.
+func servingCertificate(pki, nodeName string) (tls.Certificate, error) {
+	certFile, keyFile := filepath.Join(pki, "kubelet.crt"), filepath.Join(pki, "kubelet.key")
+	if _, err := os.Stat(certFile); err != nil {
+		certPEM, keyPEM, err := certutil.GenerateSelfSignedCertKey(nodeName, nil, nil)
+		if err != nil {
+			return tls.Certificate{}, err
+		}
+		if err := os.WriteFile(keyFile, keyPEM, 0600); err != nil {
+			return tls.Certificate{}, err
+		}
+		if err := os.WriteFile(certFile, certPEM, 0644); err != nil {
+			return tls.Certificate{}, err
+		}
+	}
+	return tls.LoadX509KeyPair(certFile, keyFile)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/distribution/reference"
@@ -39,8 +40,7 @@ func parseImagePlan(input string, managed bool) (Images, string, error) {
 	if err := decoder.Decode(&document); err != nil {
 		return Images{}, "", errors.New("invalid upgrade DeployConfig YAML")
 	}
-	var trailing yaml.Node
-	if err := decoder.Decode(&trailing); err != io.EOF {
+	if decoder.Decode(new(yaml.Node)) != io.EOF {
 		return Images{}, "", errors.New("upgrade DeployConfig must contain one YAML document")
 	}
 	if len(document.Content) != 1 {
@@ -92,14 +92,7 @@ func fields(n *yaml.Node, prefix string, allowed ...string) (map[string]*yaml.No
 		if _, duplicate := out[key.Value]; duplicate {
 			return nil, errors.New("duplicate upgrade DeployConfig field")
 		}
-		known := false
-		for _, name := range allowed {
-			if name == key.Value {
-				known = true
-				break
-			}
-		}
-		if !known {
+		if !slices.Contains(allowed, key.Value) {
 			return nil, &FieldError{Field: prefix + key.Value}
 		}
 		out[key.Value] = n.Content[i+1]

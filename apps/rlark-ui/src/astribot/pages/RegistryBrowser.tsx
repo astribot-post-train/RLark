@@ -265,32 +265,18 @@ function RegistryDrawer({
                 </div>
               </article>
             ))}
-          {(cursor || page?.next) && (
-            <div className="registry-pager">
-              {cursor && (
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => {
-                    setCursor("");
-                    setRetry((value) => value + 1);
-                  }}
-                >
-                  {zh ? "第一页" : "First page"}
-                </button>
-              )}
-              {!error && page?.next && (
-                <button
-                  className="secondary-button"
-                  type="button"
-                  disabled={loading}
-                  onClick={() => setCursor(page.next)}
-                >
-                  {zh ? "下一页标签" : "Next tags"}
-                </button>
-              )}
-            </div>
-          )}
+          <Pager
+            cursor={cursor}
+            next={error ? undefined : page?.next}
+            loading={loading}
+            firstLabel={zh ? "第一页" : "First page"}
+            nextLabel={zh ? "下一页标签" : "Next tags"}
+            onFirst={() => {
+              setCursor("");
+              setRetry((value) => value + 1);
+            }}
+            onNext={() => setCursor(page!.next)}
+          />
           <p className="registry-source-note muted">
             {zh
               ? "构建时间、大小和平台由 Gateway 读取镜像 manifest 与 config 得到，并按 digest 缓存。多平台镜像显示全部平台，时间和大小取 linux/amd64。"
@@ -299,6 +285,45 @@ function RegistryDrawer({
         </div>
       </aside>
     </>
+  );
+}
+
+function Pager({
+  cursor,
+  next,
+  loading,
+  firstLabel,
+  nextLabel,
+  onFirst,
+  onNext,
+}: {
+  cursor: string;
+  next?: string;
+  loading: boolean;
+  firstLabel: string;
+  nextLabel: string;
+  onFirst: () => void;
+  onNext: () => void;
+}) {
+  if (!cursor && !next) return null;
+  return (
+    <div className="registry-pager">
+      {cursor && (
+        <button className="secondary-button" type="button" onClick={onFirst}>
+          {firstLabel}
+        </button>
+      )}
+      {next && (
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={loading}
+          onClick={onNext}
+        >
+          {nextLabel}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -633,35 +658,21 @@ export function RegistryBrowser({
             label={zh ? "正在读取仓库镜像" : "Loading registry images"}
           />
         </div>
-        {(cursor || (!error && page?.next)) && (
-          <div className="registry-pager">
-            {cursor && (
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => {
-                  setCursor("");
-                  setRepository("");
-                }}
-              >
-                {zh ? "第一页" : "First page"}
-              </button>
-            )}
-            {!error && page?.next && (
-              <button
-                disabled={loading}
-                className="secondary-button"
-                type="button"
-                onClick={() => {
-                  setCursor(page.next);
-                  setRepository("");
-                }}
-              >
-                {zh ? "下一页" : "Next page"}
-              </button>
-            )}
-          </div>
-        )}
+        <Pager
+          cursor={cursor}
+          next={error ? undefined : page?.next}
+          loading={loading}
+          firstLabel={zh ? "第一页" : "First page"}
+          nextLabel={zh ? "下一页" : "Next page"}
+          onFirst={() => {
+            setCursor("");
+            setRepository("");
+          }}
+          onNext={() => {
+            setCursor(page!.next);
+            setRepository("");
+          }}
+        />
       </section>
       <section className="node-detail-section storage-detail-panel registry-browser-panel">
         <h3>{zh ? "Push / Pull 操作指南" : "Push / pull guide"}</h3>

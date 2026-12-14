@@ -7,6 +7,7 @@ import {
   type StationNodeRoute,
 } from "../../lib/stationOverview";
 import {
+  formatByteCount,
   stationLinkRates,
   type StationTelemetryPath,
 } from "../../lib/stationTelemetry";
@@ -109,18 +110,7 @@ export function StationOverview({
       ? dateTime.format(new Date(value))
       : "—";
   const rtt = (ms: number) => `${fmt.format(ms)} ms`;
-  const bytes = (value?: number, unit = "") => {
-    if (value === undefined) return "—";
-    const scale =
-      value >= 2 ** 30
-        ? 2 ** 30
-        : value >= 2 ** 20
-          ? 2 ** 20
-          : value >= 1024
-            ? 1024
-            : 1;
-    return `${fmt.format(value / scale)} ${scale === 2 ** 30 ? "GiB" : scale === 2 ** 20 ? "MiB" : scale === 1024 ? "KiB" : "B"}${unit}`;
-  };
+  const bytes = (value?: number, unit = "") => formatByteCount(value, zh, unit);
   const probe = (path?: StationTelemetryPath) => {
     if (path?.connected === undefined)
       return (
@@ -347,85 +337,16 @@ export function StationOverview({
               zh={zh}
               paused={paused}
             />
-            <section
-              className="station-segments"
-              aria-label={zh ? "WireGuard 分段" : "WireGuard segments"}
-            >
-              <h4>{zh ? "WireGuard 分段" : "WireGuard segments"}</h4>
-              {!direction.segments.length && (
-                <p className="station-muted">
-                  {zh ? "暂无分段观测" : "No segment observations"}
-                </p>
-              )}
-              {direction.segments.map(({ source: from, target: to, path }) => {
-                const { upload, download } = path ? stationLinkRates(path) : {};
-                return (
-                  <div className="station-segment" key={to.id}>
-                    <div className="station-segment-name">
-                      <strong>
-                        {from.node} → {to.node}
-                      </strong>
-                      <small>
-                        {path?.wireguardPeer
-                          ? path.stale
-                            ? zh
-                              ? "对端上报已过期"
-                              : "Peer report stale"
-                            : zh
-                              ? "对端已上报"
-                              : "Peer reported"
-                          : zh
-                            ? "未见对端上报"
-                            : "No peer report"}
-                      </small>
-                    </div>
-                    <dl className="station-segment-metrics">
-                      <div>
-                        <dt>HTTP RTT</dt>
-                        <dd>{probe(path)}</dd>
-                      </div>
-                      <div>
-                        <dt>{zh ? "上传" : "Upload"}</dt>
-                        <dd>
-                          {bytes(upload, "/s")}
-                          <small>
-                            {bytes(path?.sentBytes)} {zh ? "累计" : "total"}
-                          </small>
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>{zh ? "下载" : "Download"}</dt>
-                        <dd>
-                          {bytes(download, "/s")}
-                          <small>
-                            {bytes(path?.receivedBytes)} {zh ? "累计" : "total"}
-                          </small>
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>{zh ? "最近握手" : "Last handshake"}</dt>
-                        <dd>
-                          {stamp(path?.latestHandshake)}
-                          <small>
-                            {zh ? "上报" : "Reported"} {stamp(path?.observedAt)}
-                          </small>
-                        </dd>
-                      </div>
-                    </dl>
-                    <div className="station-segment-trend">
-                      <StationTrend
-                        key={from.id}
-                        samples={stationSegmentTrend(trends, from.id, to.id)}
-                        now={trendNow}
-                        zh={zh}
-                        formatRate={(rate) => bytes(rate, "/s")}
-                        formatRtt={rtt}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
+            <SegmentList
+              segments={direction.segments}
+              trends={trends}
+              trendNow={trendNow}
+              zh={zh}
+              probe={probe}
+              bytes={bytes}
+              stamp={stamp}
+              rtt={rtt}
+            />
             <p className="station-route-note">
               {zh
                 ? "端到端探测由来源独立发起。分段速率按起点的 WireGuard 对端计数计算，共享中继可能包含其他节点的流量。"
@@ -435,5 +356,102 @@ export function StationOverview({
         )}
       </div>
     </div>
+  );
+}
+
+function peerReportLabel(path: StationTelemetryPath | undefined, zh: boolean): string {
+  if (!path?.wireguardPeer) return zh ? "未见对端上报" : "No peer report";
+  return path.stale
+    ? (zh ? "对端上报已过期" : "Peer report stale")
+    : (zh ? "对端已上报" : "Peer reported");
+}
+
+function SegmentList({
+  segments,
+  trends,
+  trendNow,
+  zh,
+  probe,
+  bytes,
+  stamp,
+  rtt,
+}: {
+  segments: StationNodeRoute["segments"];
+  trends: StationTrends | undefined;
+  trendNow: number;
+  zh: boolean;
+  probe: (path?: StationTelemetryPath) => React.ReactNode;
+  bytes: (value?: number, unit?: string) => string;
+  stamp: (value?: string) => string;
+  rtt: (ms: number) => string;
+}) {
+  return (
+    <section
+      className="station-segments"
+      aria-label={zh ? "WireGuard 分段" : "WireGuard segments"}
+    >
+      <h4>{zh ? "WireGuard 分段" : "WireGuard segments"}</h4>
+      {!segments.length && (
+        <p className="station-muted">
+          {zh ? "暂无分段观测" : "No segment observations"}
+        </p>
+      )}
+      {segments.map(({ source: from, target: to, path }) => {
+        const { upload, download } = path ? stationLinkRates(path) : {};
+        return (
+          <div className="station-segment" key={to.id}>
+            <div className="station-segment-name">
+              <strong>
+                {from.node} → {to.node}
+              </strong>
+              <small>{peerReportLabel(path, zh)}</small>
+            </div>
+            <dl className="station-segment-metrics">
+              <div>
+                <dt>HTTP RTT</dt>
+                <dd>{probe(path)}</dd>
+              </div>
+              <div>
+                <dt>{zh ? "上传" : "Upload"}</dt>
+                <dd>
+                  {bytes(upload, "/s")}
+                  <small>
+                    {bytes(path?.sentBytes)} {zh ? "累计" : "total"}
+                  </small>
+                </dd>
+              </div>
+              <div>
+                <dt>{zh ? "下载" : "Download"}</dt>
+                <dd>
+                  {bytes(download, "/s")}
+                  <small>
+                    {bytes(path?.receivedBytes)} {zh ? "累计" : "total"}
+                  </small>
+                </dd>
+              </div>
+              <div>
+                <dt>{zh ? "最近握手" : "Last handshake"}</dt>
+                <dd>
+                  {stamp(path?.latestHandshake)}
+                  <small>
+                    {zh ? "上报" : "Reported"} {stamp(path?.observedAt)}
+                  </small>
+                </dd>
+              </div>
+            </dl>
+            <div className="station-segment-trend">
+              <StationTrend
+                key={from.id}
+                samples={stationSegmentTrend(trends, from.id, to.id)}
+                now={trendNow}
+                zh={zh}
+                formatRate={(rate) => bytes(rate, "/s")}
+                formatRtt={rtt}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </section>
   );
 }

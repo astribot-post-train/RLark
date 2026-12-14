@@ -8,14 +8,15 @@ import (
 	"slices"
 	"strings"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 )
 
@@ -39,11 +40,8 @@ const (
 	stationController = "station-controller"
 )
 
-// RetiredNamespaces are what a site ran by hand beside Station and Station now
-// does itself: a release with a tree removes them from every member cluster
-// in stage station-agents, before it rolls the gateways that take over.
-// rlark-station-system held station-forwarder, the office hub's NAS forward
-// for one cloud node, now every advertisement with forward (station-gateway).
+// RetiredNamespaces are what a site ran by hand before Station took it over (station-forwarder, now station-gateway):
+// a release with a tree removes them from every member cluster that still has them, a delisted one when it returns.
 var RetiredNamespaces = []string{"rlark-station-system"}
 
 // StationDaemonSets are Station's DaemonSets in every member cluster;
@@ -99,56 +97,25 @@ type Site struct {
 	Station StationHost
 }
 
-// The management plane's objects, as far as the command reads them.
-type (
-	managedCluster struct {
-		Metadata struct {
-			UID types.UID `json:"uid"`
-		} `json:"metadata"`
-		Spec struct {
-			AgentNamespace string `json:"agentNamespace"`
-			NodeAgents     struct {
-				Image   string `json:"image"`
-				Enabled bool   `json:"enabled"`
-			} `json:"nodeAgents"`
-		} `json:"spec"`
+// readCluster is the management plane's Cluster name.
+func readCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
+	var cluster rlark.Cluster
+	object, err := management.Resource(clusterGVR).Get(ctx, name, metav1.GetOptions{})
+	if err == nil {
+		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &cluster)
 	}
-	managedAddon struct {
-		Metadata struct {
-			Generation int64 `json:"generation"`
-		} `json:"metadata"`
-		Spec struct {
-			AddonName string            `json:"addonName"`
-			Version   string            `json:"version"`
-			Values    map[string]string `json:"values"`
-		} `json:"spec"`
-		Status struct {
-			Phase              string `json:"phase"`
-			Message            string `json:"message"`
-			ObservedGeneration int64  `json:"observedGeneration"`
-		} `json:"status"`
-	}
-)
-
-func (s *Site) cluster(ctx context.Context, name string) (managedCluster, error) {
-	object, err := s.Management.Resource(clusterGVR).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return managedCluster{}, err
-	}
-	var cluster managedCluster
-	err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &cluster)
 	return cluster, err
 }
 
-func (s *Site) addons(ctx context.Context, namespace string) (map[string]managedAddon, error) {
-	return list[managedAddon](ctx, s.Management.Resource(addonGVR).Namespace(namespace))
+func (s *Site) addons(ctx context.Context, namespace string) (map[string]rlark.Addon, error) {
+	return list[rlark.Addon](ctx, s.Management.Resource(addonGVR).Namespace(namespace))
 }
 
 // Installed is every cluster of the site -> the Addons installed in it.
 func (s *Site) Installed(ctx context.Context) (map[string][]string, error) {
 	installed := map[string][]string{}
 	for name := range s.Members {
-		cluster, err := s.cluster(ctx, name)
+		cluster, err := readCluster(ctx, s.Management, name)
 		if err != nil {
 			return nil, err
 		}
@@ -185,44 +152,16 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 		}
 		container := agent.Spec.Template.Spec.Containers[at]
 		current := ClusterState{Agent: container.Image, AgentDeployment: agent.Name, Tools: argument(container.Args, "--image"), Addons: map[string]AddonState{}}
-		current.agentShape = fmt.Sprintf("memory limit %s, metrics %s", container.Resources.Limits.Memory(), argument(container.Args, "--metrics-bind-address"))
+		current.agentShape = agentShapeOf(container.Resources.Limits.Memory().String(), argument(container.Args, "--metrics-bind-address"))
 
-		// Station's DaemonSets as the cluster has them, their images and the accounts they pull with, each read as
-		// one only while they agree.
-		pulls := map[string]bool{}
-		for _, daemonSetName := range StationDaemonSets {
-			daemonSet, err := member.AppsV1().DaemonSets(stationNamespace).Get(ctx, daemonSetName, metav1.GetOptions{})
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			if err != nil {
-				return State{}, fmt.Errorf("cluster %s: %w", name, err)
-			}
-			for _, container := range daemonSet.Spec.Template.Spec.Containers {
-				switch container.Name {
-				case "station-agent":
-					current.StationAgent = agreeing(current.StationAgent, container.Image)
-				case "wireguard":
-					current.StationWireguard = container.Image
-				case "gateway-program":
-					current.GatewayProgram = container.Image
-				}
-			}
-			var names []string
-			for _, pull := range daemonSet.Spec.Template.Spec.ImagePullSecrets {
-				names = append(names, pull.Name)
-			}
-			pulls[strings.Join(names, ",")] = true
+		if err := readStationDaemonSets(ctx, member, &current); err != nil {
+			return State{}, fmt.Errorf("cluster %s: %w", name, err)
 		}
-		current.StationPullSecret = strings.Join(slices.Sorted(maps.Keys(pulls)), " | ")
-
-		cluster, err := s.cluster(ctx, name)
+		cluster, err := readCluster(ctx, s.Management, name)
 		if err != nil {
 			return State{}, err
 		}
-		current.NodeAgent = cluster.Spec.NodeAgents.Image
-		current.clusterUID = cluster.Metadata.UID
-		current.nodeAgentsEnabled = cluster.Spec.NodeAgents.Enabled
+		current.NodeAgent, current.clusterUID = ptr.Deref(cluster.Spec.NodeAgents, rlark.ClusterNodeAgents{}).Image, cluster.UID
 		installed, err := s.addons(ctx, cluster.Spec.AgentNamespace)
 		if err != nil {
 			return State{}, err
@@ -233,6 +172,38 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 		state.Clusters[name] = current
 	}
 	return state, nil
+}
+
+// readStationDaemonSets reads Station's DaemonSets as the cluster has them, their images and the accounts they pull
+// with, each read as one only while they agree.
+func readStationDaemonSets(ctx context.Context, member kubernetes.Interface, current *ClusterState) error {
+	pulls := map[string]bool{}
+	for _, daemonSetName := range StationDaemonSets {
+		daemonSet, err := member.AppsV1().DaemonSets(stationNamespace).Get(ctx, daemonSetName, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, container := range daemonSet.Spec.Template.Spec.Containers {
+			switch container.Name {
+			case "station-agent":
+				current.StationAgent = agreeing(current.StationAgent, container.Image)
+			case "wireguard":
+				current.StationWireguard = container.Image
+			case "gateway-program":
+				current.GatewayProgram = container.Image
+			}
+		}
+		var names []string
+		for _, pull := range daemonSet.Spec.Template.Spec.ImagePullSecrets {
+			names = append(names, pull.Name)
+		}
+		pulls[strings.Join(names, ",")] = true
+	}
+	current.StationPullSecret = strings.Join(slices.Sorted(maps.Keys(pulls)), " | ")
+	return nil
 }
 
 // Pods is every Pod of the member clusters: uid -> "<cluster> <namespace>/<owner>",
@@ -314,6 +285,24 @@ func argument(args []string, name string) string {
 	return ""
 }
 
+// setArgument gives the flag name in args value, in the form it is given; when appendMissing is true and name is
+// absent, it appends name=value.
+func setArgument(args []string, name, value string, appendMissing bool) []string {
+	for i, arg := range args {
+		if strings.HasPrefix(arg, name+"=") {
+			args[i] = name + "=" + value
+			return args
+		} else if arg == name && i+1 < len(args) {
+			args[i+1] = value
+			return args
+		}
+	}
+	if appendMissing {
+		return append(args, name+"="+value)
+	}
+	return args
+}
+
 func runsInClusterMode(args []string) bool {
 	for i, arg := range args {
 		if arg == "--mode=cluster" || arg == "--mode" && i+1 < len(args) && args[i+1] == "cluster" {
@@ -323,9 +312,9 @@ func runsInClusterMode(args []string) bool {
 	return false
 }
 
-// stationDaemonSet is the DaemonSet name of the tree's astribot/station/deploy/station-agent.yaml, rendered with the
+// statedStationDaemonSet is the DaemonSet name of the tree's astribot/station/deploy/station-agent.yaml, rendered with the
 // cluster's images and the site's pull account.
-func stationDaemonSet(file, name string, want ClusterState) (*appsv1.DaemonSet, error) {
+func statedStationDaemonSet(file, name string, want ClusterState) (*appsv1.DaemonSet, error) {
 	rendered := strings.NewReplacer("REPLACE_RLARK_IMAGE", want.StationAgent, "REPLACE_PRIVATE_WIREGUARD_IMAGE", want.StationWireguard,
 		"REPLACE_IMAGE_PULL_SECRET", want.StationPullSecret).Replace(file)
 	for _, document := range bytes.Split([]byte(rendered), []byte("\n---")) {

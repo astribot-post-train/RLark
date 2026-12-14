@@ -7,7 +7,6 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 const DriverStock = "stock"
@@ -45,18 +44,15 @@ func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
 	for _, cluster := range clusters {
 		candidates[cluster.Name] = cluster
 	}
+	if len(spec.ClusterNames) == 0 && spec.ClusterSelector != nil {
+		if _, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector); err != nil {
+			return fmt.Errorf("invalid upgrade cluster selector: %w", err)
+		}
+	}
 	targets := slices.Clone(spec.ClusterNames)
 	if len(targets) == 0 {
-		selector := labels.Everything()
-		if spec.ClusterSelector != nil {
-			var err error
-			selector, err = metav1.LabelSelectorAsSelector(spec.ClusterSelector)
-			if err != nil {
-				return fmt.Errorf("invalid upgrade cluster selector: %w", err)
-			}
-		}
 		for _, cluster := range clusters {
-			if selector.Matches(labels.Set(cluster.Labels)) {
+			if batchSelects(spec, cluster) {
 				targets = append(targets, cluster.Name)
 			}
 		}

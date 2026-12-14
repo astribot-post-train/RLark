@@ -34,8 +34,6 @@ export const provisionStages: { name: string; zh: string; en: string }[] = [
   { name: "accept", zh: "验收 Job", en: "Check Job" },
 ];
 
-const label = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
-
 // A tunnel endpoint is empty (the machine's IP at UDP 51820) or an IPv4 ip:port: for machines behind one public
 // address, that address and the UDP port the cloud forwards to the machine.
 export function tunnelEndpointProblem(endpoint: string, lang: Lang): string {
@@ -62,53 +60,6 @@ export function defaultClusterName(
   clusterType: ClusterType,
 ): string {
   return `rlark-${site.trim()}-${clusterType}`;
-}
-
-// What is wrong with the form, or "" when it can be sent.
-export function newClusterProblem(form: NewClusterForm, lang: Lang): string {
-  const zh = lang === "zh";
-  if (!form.clusterType) {
-    return zh
-      ? "选择集群类型：GPU 集群或机器人集群"
-      : "Choose the cluster type: GPU or robot";
-  }
-  const site = form.site.trim();
-  const cluster =
-    form.cluster.trim() || defaultClusterName(site, form.clusterType);
-  const address = form.address.trim();
-  if (!label.test(site)) {
-    return zh
-      ? "场地名只能用小写字母、数字和 -"
-      : "The site is lower-case letters, digits and -";
-  }
-  if (!cluster.startsWith("rlark-") || !label.test(cluster)) {
-    return zh
-      ? "集群名以 rlark- 开头，只用小写字母、数字和 -"
-      : "The cluster starts with rlark- and is lower-case letters, digits and -";
-  }
-  if (form.joinBy === "code") {
-    return label.test(form.nodeName.trim())
-      ? ""
-      : zh
-        ? "节点名只能用小写字母、数字和 -"
-        : "The node name is lower-case letters, digits and -";
-  }
-  if (
-    !address ||
-    (/[\s/@:]/.test(address) && !/^[0-9a-fA-F:]+$/.test(address))
-  ) {
-    return zh
-      ? "填机器的 IP 或主机名"
-      : "Give the machine's IP address or host name";
-  }
-  const port = Number(form.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    return zh ? "SSH 端口是 1-65535" : "The SSH port is 1-65535";
-  }
-  if (!form.user.trim() || !form.password) {
-    return zh ? "填 SSH 账号和密码" : "Give the SSH account and password";
-  }
-  return tunnelEndpointProblem(form.tunnelEndpoint, lang);
 }
 
 // A retry from this stage logs in to the machine again: every stage up to Station's.

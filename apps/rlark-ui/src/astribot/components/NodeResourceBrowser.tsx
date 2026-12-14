@@ -12,7 +12,7 @@ import {
 import type { Phase } from "../../data";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode, NodeCategory } from "../../types";
-import { clusterLabel, nodeLabel, nodeSearchNames } from "../lib/displayName";
+import { clusterLabel, nodeLabel } from "../lib/displayName";
 import { ClusterName } from "../components/ClusterName";
 import { NodeName } from "../components/NodeName";
 import {
@@ -35,7 +35,8 @@ import {
   NodeLinkState,
   NodeNetworkAddresses,
 } from "../components/NodeNetworkAddresses";
-import { heldByVendor } from "../lib/siteNodeDisplay";
+
+import {heldByVendor} from "../lib/robotPower.js";
 import { RobotHolderBar, RobotHolderSwitch } from "./RobotHolderSwitch";
 import { useRobotMachines } from "./useRobotMachines";
 import { machineLANKey } from "../lib/machineLAN";
@@ -44,6 +45,7 @@ import {
   getNodeAllLabels,
   isControlPlaneLabels,
 } from "../../utils/nodeVisibility";
+import { nodeWorkloadKey } from "../../utils/nodeWorkloads";
 import { RemoveNodeDialog } from "../pages/RemoveNodeDialog";
 import { useRemovalProgress } from "./removalProgressContext";
 import {
@@ -208,12 +210,12 @@ export function NodeResourceBrowser({
             node,
             nodeNetworks[nodeNetworkKey(node)],
           );
-          const taskName = (nodeWorkloads[node.metadata.name]?.jobs ?? []).join(
+          const taskName = (nodeWorkloads[nodeWorkloadKey(node)]?.jobs ?? []).join(
             " ",
           );
           const location = locationOf(node);
           const searchable =
-            `${nodeSearchNames(node, clusterLabel(clusters, clusterOf(node)))} ${node.spec.agentType ?? ""} ${address} ${taskName} ${location}`.toLowerCase();
+            `${node.metadata.name} ${node.spec.displayName ?? ""} ${node.metadata.namespace ?? ""} ${clusterLabel(clusters, clusterOf(node))} ${node.spec.agentType ?? ""} ${address} ${taskName} ${location}`.toLowerCase();
           const phase = (node.status?.phase ?? "Offline") as Phase;
           const typeHit =
             typeFilter.length === 0 ||
@@ -550,7 +552,7 @@ export function NodeResourceBrowser({
                 const removalPercent = removalStageProgress(
                   removalEntry?.operation?.status?.stage,
                 );
-                const workload = nodeWorkloads[node.metadata.name];
+                const workload = nodeWorkloads[nodeWorkloadKey(node)];
                 const jobCount = workload?.jobs.length ?? 0;
                 const workerCount = workload?.workers ?? 0;
                 const taskSummary = jobCount

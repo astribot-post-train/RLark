@@ -38,7 +38,7 @@ station:
   # that joins reaches it before it has a tunnel.
   bootstrapDir: /home/server/rl/management/station-bootstrap
   bootstrapURL: https://192.168.60.173:18443
-  # rlark-ksyun-gpu's container node needs the keeper fix of 00da2f1 (a gateway whose replaced file proot cannot follow); the
+  # rlark-ksyun-gpu's container node needs the keeper fix (a gateway whose replaced file proot cannot follow); the
   # next full release carries it in its station-wireguard and drops this entry.
   gatewayPrograms:
     rlark-ksyun-gpu: registry.rlark.internal:5443/rlark/station-wireguard@sha256:d070d103598c586bb3222cb397091c2f194820d603aedcb586253f78b819da33

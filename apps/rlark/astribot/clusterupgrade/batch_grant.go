@@ -10,10 +10,9 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -31,13 +30,9 @@ type BatchGrantIssuer struct {
 
 // approve derives an immutable grant from the approved parent, its owned child
 // and the live member baseline. The caller has already acquired the member lease.
-func (i BatchGrantIssuer) approve(ctx context.Context, object *unstructured.Unstructured, member kubernetes.Interface, identity ExecutorIdentity, token string) (NodeImageGrant, error) {
-	if identity.ChildName == "" || i.Management == nil || i.ApprovedExecutor == nil || i.CheckControllerOwnership == nil {
+func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, member kubernetes.Interface, identity ExecutorIdentity, token string) (NodeImageGrant, error) {
+	if identity.ChildName == "" {
 		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	var cluster rlark.Cluster
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &cluster); err != nil {
-		return NodeImageGrant{}, err
 	}
 	pinned, ok := i.ApprovedExecutor(cluster.Name, cluster.UID)
 	if !ok {
@@ -52,15 +47,7 @@ func (i BatchGrantIssuer) approve(ctx context.Context, object *unstructured.Unst
 		return NodeImageGrant{}, err
 	}
 	owner := metav1.GetControllerOf(&child)
-	switch child.Status.Phase {
-	case "", rlark.ClusterUpgradeJobPending, rlark.ClusterUpgradeJobUpgrading:
-	default:
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	if child.UID != types.UID(identity.ChildUID) || child.DeletionTimestamp != nil || child.Spec.Image != pinned ||
-		child.Annotations[ChildClusterUIDAnnotation] != string(cluster.UID) || child.Labels["rlark.io/cluster"] != cluster.Name ||
-		owner == nil || owner.UID == "" || owner.Kind != "UpgradeJob" || owner.APIVersion != rlark.GroupVersion.String() ||
-		child.Spec.UpgradeJobName != owner.Name || child.Name != owner.Name+"-"+cluster.Name {
+	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) || child.Spec.Image != pinned {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
 	if err := i.CheckControllerOwnership(ctx, cluster.Name, child.Name, owner.Name); err != nil {
@@ -71,36 +58,27 @@ func (i BatchGrantIssuer) approve(ctx context.Context, object *unstructured.Unst
 		return NodeImageGrant{}, err
 	}
 	if parent.UID != owner.UID || parent.DeletionTimestamp != nil || parent.Status.CompletionTime != nil ||
-		!batchSelects(parent.Spec, cluster) {
+		!batchSelects(parent.Spec, *cluster) {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
 	plan, err := ParseBatchPlan(parent.Spec)
 	if err != nil {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
-	target, err := plan.ForCluster(cluster)
-	if err != nil || !target.Managed || target.ExecutorImage != child.Spec.Image || target.DeployConfig != child.Spec.ConfigPatch ||
-		parent.Spec.Strategy.AutoRollback != child.Spec.AutoRollback || parent.Spec.Strategy.TimeoutSeconds != child.Spec.TimeoutSeconds {
+	target, err := plan.ForCluster(*cluster)
+	strategy := parent.Spec.Strategy
+	childMatchesTarget := target.ExecutorImage == child.Spec.Image && target.DeployConfig == child.Spec.ConfigPatch &&
+		strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
+	if err != nil || !target.Managed || !childMatchesTarget {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
 	deployment, nodeImage, err := parseImagePlan(target.DeployConfig, true)
 	if err != nil {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
-	if _, err := pinnedImage(cluster.Spec.NodeAgents.Image); err != nil {
-		return NodeImageGrant{}, fmt.Errorf("node Agent baseline image must be pinned by digest")
-	}
-	ds, err := member.AppsV1().DaemonSets(Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
+	ds, err := managedBaseline(ctx, member, cluster)
 	if err != nil {
 		return NodeImageGrant{}, err
-	}
-	baseline := NodeImageGrant{DaemonSetUID: ds.UID, Phase: NodeImageApplied, Target: cluster.Spec.NodeAgents.Image}
-	ready, err := observeAvailableNodeAgents(ctx, member, ds, baseline)
-	if err != nil {
-		return NodeImageGrant{}, err
-	}
-	if ds.UID == "" || !ownsNodeDaemonSet(ds, baseline) || !ready {
-		return NodeImageGrant{}, ErrManagedBaseline
 	}
 	lifetime, err := managedGrantTTL(child.Spec.TimeoutSeconds)
 	if err != nil {
@@ -111,6 +89,37 @@ func (i BatchGrantIssuer) approve(ctx context.Context, object *unstructured.Unst
 		Before: cluster.Spec.NodeAgents.Image, Target: nodeImage, ExecutorImage: pinned, Deployment: deployment,
 		Phase: NodeImageApproved, Expires: time.Now().Add(lifetime),
 	}, nil
+}
+
+// managedBaseline returns the member's node Agent DaemonSet once it runs the
+// Cluster's digest-pinned baseline on every node.
+func managedBaseline(ctx context.Context, member kubernetes.Interface, cluster *rlark.Cluster) (*appsv1.DaemonSet, error) {
+	if _, err := pinnedImage(cluster.Spec.NodeAgents.Image); err != nil {
+		return nil, fmt.Errorf("node Agent baseline image must be pinned by digest")
+	}
+	ds, err := member.AppsV1().DaemonSets(Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	baseline := NodeImageGrant{DaemonSetUID: ds.UID, Phase: NodeImageApplied, Target: cluster.Spec.NodeAgents.Image}
+	ready, err := observeAvailableNodeAgents(ctx, member, ds, baseline)
+	if err != nil {
+		return nil, err
+	}
+	if !ownsNodeDaemonSet(ds, baseline) || !ready {
+		return nil, ErrManagedBaseline
+	}
+	return ds, nil
+}
+
+// activeChild is a still-running ClusterUpgradeJob that the owning UpgradeJob
+// created for exactly this Cluster.
+func activeChild(child *rlark.ClusterUpgradeJob, cluster *rlark.Cluster, owner *metav1.OwnerReference) bool {
+	running := child.Status.Phase == "" || child.Status.Phase == rlark.ClusterUpgradeJobPending || child.Status.Phase == rlark.ClusterUpgradeJobUpgrading
+	forCluster := child.Annotations[ChildClusterUIDAnnotation] == string(cluster.UID) && child.Labels["rlark.io/cluster"] == cluster.Name
+	ownedByUpgradeJob := owner != nil && owner.Kind == "UpgradeJob" && owner.APIVersion == rlark.GroupVersion.String()
+	return running && child.DeletionTimestamp == nil && forCluster && ownedByUpgradeJob &&
+		child.Spec.UpgradeJobName == owner.Name && child.Name == owner.Name+"-"+cluster.Name
 }
 
 func batchSelects(spec rlark.UpgradeJobSpec, cluster rlark.Cluster) bool {
@@ -124,6 +133,8 @@ func batchSelects(spec rlark.UpgradeJobSpec, cluster rlark.Cluster) bool {
 	return err == nil && selector.Matches(labels.Set(cluster.Labels))
 }
 
+// nodeImageGrantReceipt is kept until production confirms no Cluster carries
+// a corrupt grant annotation; only such a Cluster needs the receipt to issue again.
 const nodeImageGrantReceipt = "rlark.io/node-image-upgrade-receipt"
 
 type grantReceipt struct {
@@ -132,8 +143,8 @@ type grantReceipt struct {
 	Expires    time.Time
 }
 
-func mayIssueGrant(object *unstructured.Unstructured, identity ExecutorIdentity, now time.Time) bool {
-	existing := object.GetAnnotations()[NodeImageGrantAnnotation]
+func mayIssueGrant(cluster *rlark.Cluster, identity ExecutorIdentity, now time.Time) bool {
+	existing := cluster.Annotations[NodeImageGrantAnnotation]
 	if existing == "" {
 		return true
 	}
@@ -144,7 +155,7 @@ func mayIssueGrant(object *unstructured.Unstructured, identity ExecutorIdentity,
 	// Corrupt grants fail closed until a separately recorded, same-Cluster
 	// receipt proves that the different previous attempt's window ended.
 	var receipt grantReceipt
-	return json.Unmarshal([]byte(object.GetAnnotations()[nodeImageGrantReceipt]), &receipt) == nil &&
-		receipt.ClusterUID != "" && receipt.ClusterUID == object.GetUID() && receipt.ChildUID != "" &&
+	return json.Unmarshal([]byte(cluster.Annotations[nodeImageGrantReceipt]), &receipt) == nil &&
+		receipt.ClusterUID != "" && receipt.ClusterUID == cluster.UID && receipt.ChildUID != "" &&
 		receipt.ChildUID != types.UID(identity.ChildUID) && !receipt.Expires.IsZero() && !now.Before(receipt.Expires)
 }

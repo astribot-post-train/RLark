@@ -4,51 +4,96 @@ B=/var/lib/rlark/bootstrap
 started=$(date +%s)
 stamp() { echo "$(date +%T) +$(( $(date +%s) - started ))s $*"; }
 fail() { echo "$(date +%T) FAILED: $*" >&2; exit 1; }
+# wait_for TRIES SECONDS COMMAND...: COMMAND, quiet, until it succeeds, at most
+# TRIES tries SECONDS apart; false if it never did.
+wait_for() {
+  left=$1 pause=$2; shift 2
+  until "$@" >/dev/null 2>&1; do
+    left=$((left - 1)); [ $left -gt 0 ] || return 1; sleep "$pause"
+  done
+}
+# retry TRIES SECONDS FAILURE COMMAND...: wait_for, and the run fails with FAILURE.
+retry() { failure=$3; tries=$1 pause=$2; shift 3; wait_for "$tries" "$pause" "$@" || fail "$failure"; }
+# replace_binary SRC DST: atomically install SRC over DST so a running binary is not overwritten in place.
+replace_binary() { install -m 755 "$1" "$2.new" && mv "$2.new" "$2"; }
+# restore_kubelet_binaries KEEP BIN: put back kubelet (and kubectl, if kept) from KEEP/bin into BIN.
+restore_kubelet_binaries() {
+  replace_binary "$1/bin/kubelet" "$2/kubelet"
+  [ ! -e "$1/bin/kubectl" ] || replace_binary "$1/bin/kubectl" "$2/kubectl"
+}
+# kubelet_healthy: the node's kubelet answers its local health probe.
+kubelet_healthy() { curl -fsS -m 2 http://127.0.0.1:10248/healthz >/dev/null 2>&1; }
 
-# hosts_name ADDRESS NAME: /etc/hosts holds the one line
-# "ADDRESS NAME # rlark control-plane"; without an address it holds none.
-# This is a control plane's own name on its own machine, which must resolve
-# there before any site network declares it and whatever one declares later.
-# The names a site declares are the tunnel service's lines ("# rlark names").
-# The file keeps its place and is never empty in between: it is written over
-# from its start, then cut to the new length.
+# hosts_name ADDRESS NAME: /etc/hosts holds the one line "ADDRESS NAME # rlark
+# control-plane" (none without an address): a control plane's name must resolve
+# on its own machine before any site network declares it. The file is written
+# over in place, so it is never missing or empty in between.
 hosts_name() {
-  # Where the line stands among the others is not this function's: the
-  # tunnel service puts its own lines last whenever it writes them.
   [ "$(grep ' # rlark control-plane$' /etc/hosts)" != "${1:+$1 $2 # rlark control-plane}" ] || return 0
   { grep -v ' # rlark control-plane$' /etc/hosts || true; [ -z "$1" ] || printf '%s %s # rlark control-plane\n' "$1" "$2"; } > "$B/hosts"
   dd if="$B/hosts" of=/etc/hosts conv=notrunc 2>/dev/null && truncate -s "$(wc -c < "$B/hosts")" /etc/hosts
   changed=hosts
 }
 
+# ports_closed PORT...: no process listens on any of the TCP ports.
+ports_closed() { for port in "$@"; do [ -z "$(ss -Hltn "sport = :$port")" ] || return 1; done; }
+# socket_pid SOCKET: the process that serves a unix socket.
+socket_pid() { ss -Hxlp | awk -v s="$(readlink -f "$1")" '$5 == s' | sed -n 's/.*pid=\([0-9]*\).*/\1/p'; }
+# port_pid PORT: the process that listens on a TCP port.
+port_pid() { ss -Hltnp "sport = :$1" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1; }
 # ctr_of SOCKET: the ctr beside the containerd that serves the socket. A
 # machine's containerd need not be in the PATH, nor be the only one.
-ctr_of() {
-  echo "$(dirname "$(readlink "/proc/$(ss -Hxlp | awk -v s="$(readlink -f "$1")" '$5 == s' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')/exe")")/ctr"
+ctr_of() { echo "$(dirname "$(readlink "/proc/$(socket_pid "$1")/exe")")/ctr"; }
+
+# kubelet_socket: the runtime socket of this node's kubelet: its flag, or where
+# kubeadm 1.34 on keeps it (NodeLocalCRISocket: instance-config.yaml, merged into config.yaml).
+kubelet_socket() {
+  socket=$({ sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env
+    sed -n 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml 2>/dev/null; } | head -1)
+  [ -S "$socket" ] || fail "cannot find the node's container runtime socket"
+  echo "$socket"
 }
 
-# node_address HOST: the address this machine registers its node with: the
-# one it reaches its cluster's API from (HOST, a name of the site's names or
-# an address). A cluster whose nodes meet on a network of their own (an office
-# LAN, a cloud VPC) has its API there, and the node is known on that network;
-# a cluster whose control plane is a name of the tunnel has every node known
-# by its tunnel address. A node known by another address than its peers'
-# answers them from where they do not expect it.
+# kube_reset KUBEADM SOCKET LOG [WHAT]: the kubelet stopped, the node's Kubernetes
+# state reset with the runtime at SOCKET, and its CNI configuration gone; a
+# failure is reported as WHAT.
+kube_reset() {
+  systemctl stop kubelet 2>/dev/null || true
+  "$1" reset --force ${2:+--cri-socket "unix://$2"} > "$3" 2>&1 || { tail -20 "$3" >&2; fail "${4:-kubeadm reset}; its log is $3"; }
+  rm -rf /etc/cni/net.d/*
+}
+
+# node_name: the name this machine has as a node: its kubelet's flag, else the hostname.
+node_name() {
+  cat /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet 2>/dev/null |
+    sed -n 's/.*--hostname-override=\([^ "]*\).*/\1/p' | head -1 | grep . || hostname | tr '[:upper:]' '[:lower:]'
+}
+
+# etcdctl NODE ARGS...: etcdctl in the etcd pod of the control-plane node NODE, as the cluster's administrator.
+etcdctl() {
+  etcd_pod=etcd-$1; shift
+  kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system exec "$etcd_pod" -- etcdctl --endpoints https://127.0.0.1:2379 \
+    --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key "$@"
+}
+
+# node_address HOST: the address this machine registers its node with, the one
+# it reaches its cluster's API (HOST) from: its LAN or VPC address where the API
+# is there, its tunnel address where the API is a name of the tunnel. A node known
+# by another address than its peers' answers them from where they do not expect it.
 node_address() {
   target=$(getent ahostsv4 "$1" | awk 'NR == 1 {print $1}')
   [ -n "$target" ] || fail "this machine cannot resolve $1, its cluster's API"
   ip -4 route get "$target" | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1
 }
 
-# tunnel_of_before ADDRESS: a machine that was a node before, under another
-# tunnel address, still has the interface of that time (a node removed keeps
-# it; so does one whose join stopped half way). station-gateway never moves an
-# interface to another address: it refuses the document of this join, and the
-# join would go on over the tunnel of before, at an address the site network
-# no longer gives this machine. The interface of before goes; the tunnel
-# service makes this join's.
+# tunnel_ip: the addresses the tunnel interface holds now.
+tunnel_ip() { ip -4 -o addr show dev "$TUNNEL_INTERFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1; }
+
+# tunnel_of_before ADDRESS: the interface an earlier join left under another
+# address goes. station-gateway never moves an interface to another address, so
+# the join would go on over the old tunnel, at an address the site no longer gives.
 tunnel_of_before() {
-  before=$(ip -4 -o addr show dev "$TUNNEL_INTERFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+  before=$(tunnel_ip | head -1)
   [ -n "$before" ] && [ "$before" != "$1" ] || return 0
   systemctl stop rlark-station-gateway 2>/dev/null || true
   ip link del "$TUNNEL_INTERFACE" || fail "the tunnel interface $TUNNEL_INTERFACE of an earlier join ($before) cannot be removed"
@@ -57,13 +102,13 @@ tunnel_of_before() {
 
 # tunnel_address_is ADDRESS: the tunnel runs on the document of this join.
 tunnel_address_is() {
-  ip -4 -o addr show dev "$TUNNEL_INTERFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qx "$1" ||
-    fail "$TUNNEL_INTERFACE does not hold this join's tunnel address $1 ($(ip -4 -o addr show dev "$TUNNEL_INTERFACE" 2>/dev/null | awk '{print $4}' | tr '\n' ' ')): journalctl -u rlark-station-gateway says why the document was not taken"
+  tunnel_ip | grep -qx "$1" ||
+    fail "$TUNNEL_INTERFACE does not hold this join's tunnel address $1 ($(tunnel_ip | tr '\n' ' ')): journalctl -u rlark-station-gateway says why the document was not taken"
 }
 
 # keep_old_cluster: what makes this machine a node of the cluster it is in,
-# kept in $OLD before it leaves; restore_old_cluster puts it back and starts
-# the old kubelet with its old identity.
+# kept in $OLD before it leaves (control-plane.sh leave; install.sh, RLARK_MIGRATE);
+# restore_old_cluster puts it back and starts the old kubelet with its old identity.
 keep_old_cluster() {
   rm -rf "$OLD" && install -d "$OLD/kubelet" "$OLD/units"
   cp -a /etc/kubernetes "$OLD/etc-kubernetes"
@@ -88,13 +133,10 @@ restore_old_cluster() {
   systemctl start kubelet
 }
 
-# tunnel_service: the site tunnel as a host service, started before the
-# kubelet on every boot. It applies the configuration the agent stores once
-# the node has enrolled, the last one it applied when the machine boots or
-# when the pod that ran the tunnel is gone, and the administrator's document
-# until then; the names its document holds it keeps in /etc/hosts, the name
-# servers (the site's, else the machine's own) in
-# /etc/rlark/station/resolv.conf. A service that is running as written is left alone.
+# tunnel_service: the site tunnel as a host service, started before the kubelet
+# on every boot, on the agent's configuration once the node has enrolled and the
+# administrator's document until then. It keeps the site's names in /etc/hosts and
+# its name servers in /etc/rlark/station/resolv.conf. One running as written is left alone.
 tunnel_service() {
   install -d /etc/rlark/station
   cat > "$B/rlark-station-gateway.service" <<UNIT
@@ -150,11 +192,9 @@ kernel() {
   fi
 }
 
-# own_runtime: a containerd of its own for the kubelet, the one the bundle
-# carries (containerd, its shim, ctr and runc in /opt/rlark/bin): every node
-# runs the runtime its installer has, whatever the machine came with, and a
-# machine needs none. The machine's docker and its containerd are not
-# touched, nor restarted.
+# own_runtime: the bundle's containerd for the kubelet (containerd-fleet): every
+# node runs the runtime its installer has, whatever the machine came with. The
+# machine's docker and its containerd are not touched, nor restarted.
 own_runtime() {
   SOCKET=/run/containerd-fleet/containerd.sock
   [ ! -S $SOCKET ] || ! systemctl is-enabled containerd-fleet >/dev/null 2>&1 || return 0
@@ -192,17 +232,14 @@ UNIT
   changed=runtime
 }
 
-# registry: the site's registry, as the runtime the kubelet will use sees it.
-# The bundle's certs.d is the first trust this machine has in it, put where
-# that runtime reads it (the site's addon writes the same there later). Then
-# the runtime asks the registry for an image without a credential: "not
-# authorized" is the answer of a registry that was reached and is trusted. A
-# site whose network names no registry (SiteNetwork, names) has none to ask.
+# registry: the bundle's certs.d, the machine's first trust in the site's registry,
+# where the kubelet's runtime reads it. That runtime then asks the registry for an
+# image without a credential: "not authorized" is the answer of a registry that
+# was reached and is trusted. A site that names no registry has none to ask.
 REGISTRY=registry.rlark.internal:5443
 registry() {
   CTR=$(ctr_of "$SOCKET")
-  pid=$(ss -Hxlp | awk -v s="$(readlink -f "$SOCKET")" '$5 == s' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')
-  config=$(tr '\0' '\n' < "/proc/$pid/cmdline" | sed -n '/^--config$/{n;p}')
+  config=$(tr '\0' '\n' < "/proc/$(socket_pid "$SOCKET")/cmdline" | sed -n '/^--config$/{n;p}')
   hosts=$("$(dirname "$CTR")/containerd" ${config:+--config "$config"} config dump | sed -n "s/^ *config_path = ['\"]\(.*\)['\"]\$/\1/p" | head -1)
   [ ! -d "$B"/certs.d ] || [ -z "$hosts" ] || { install -d "$hosts" && cp -r "$B"/certs.d/. "$hosts"/; }
   grep -q "[[:space:]]${REGISTRY%:*} # rlark names\$" /etc/hosts || return 0
@@ -254,10 +291,9 @@ CONF
   cmp -s "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf || { cp "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf; changed=kubelet; }
 }
 
-# disk [MIN_FREE_PERCENT]: check /var/lib after reserving space for new
-# volumes. The control-plane installer uses the default of 20 percent.
-# If both kubelet and containerd-fleet have declared volumes, the parent
-# filesystem only has to fit those volumes.
+# disk [MIN_FREE_PERCENT]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
+# new volumes are made; where the kubelet and its runtime both have volumes it
+# only has to fit them.
 disk() {
   need=0
   for volume in $(echo "${NODE_VOLUMES:-}" | tr , ' '); do
@@ -276,14 +312,10 @@ disk() {
     stamp "note: /var/lib shares its filesystem ($at, $free % free) with /home: files written there also reduce the disk space available to the node"
 }
 
-# volumes: the node's volumes, NODE_VOLUMES="NAME=SIZE:PATH,..." (SIZE as
-# fallocate reads it: 80G). Each is a file of that size on the machine's disk,
-# /var/lib/rlark/volumes/NAME.img, with a filesystem of its own, mounted at
-# PATH on every boot. Its blocks are taken when it is made: what fills the
-# machine's disk later (builds, images of the machine's docker, people's
-# files) does not fill it, and the kubelet counts what is in it apart from the
-# machine's disk. A volume is never resized, nor removed when it is no longer
-# declared: that is a person's decision, and the file is at a fixed path.
+# volumes: the node's volumes, NODE_VOLUMES="NAME=SIZE:PATH,..." (SIZE as fallocate
+# reads it: 80G), each a file /var/lib/rlark/volumes/NAME.img mounted at PATH on
+# every boot. Its blocks are taken when it is made, so what fills the machine's
+# disk later does not fill it. A volume is never resized nor removed: a person's call.
 volumes() {
   for volume in $(echo "${NODE_VOLUMES:-}" | tr , ' '); do
     volume_make "$volume"
@@ -324,12 +356,10 @@ volume_mount() {
   systemctl start "$unit" || fail "mount the volume ${1%%=*} at $path: journalctl -u $unit"
 }
 
-# cgroup_v1 VERSION: from 1.35 a kubelet does not start on cgroup v1 unless
-# told, and kubeadm's system verification fails there by design. On a machine
-# still on v1 (a robot before its node profile's restart into v2) the kubelet
-# of VERSION is told so by a drop-in, and the check kubeadm is to skip is
-# printed (for ignorePreflightErrors). On v2 the drop-in does nothing;
-# s1u-robot's node profile removes it there (kubelet's ExecStartPre).
+# cgroup_v1 VERSION: from 1.35 a kubelet does not start on cgroup v1 unless told,
+# and kubeadm's system verification fails there. On a machine still on v1 a
+# drop-in tells the kubelet, and the check kubeadm is to skip is printed (for
+# ignorePreflightErrors); s1u-robot's node profile removes the drop-in on v2.
 CGROUP_V1_CONF=/etc/kubernetes/kubelet.conf.d/90-rlark-cgroup-v1.conf
 cgroup_v1() {
   [ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ] && [ "$(echo "$1" | sed -E 's/^v1\.([0-9]+)\..*/\1/')" -ge 35 ] || return 0
@@ -355,17 +385,13 @@ After=network-online.target containerd-fleet.service rlark-station-gateway.servi
 Wants=network-online.target rlark-station-gateway.service
 
 [Service]
-Environment="KUBELET_KUBECONFIG_ARGS=--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf"
-Environment="KUBELET_CONFIG_ARGS=--config=/var/lib/kubelet/config.yaml --config-dir=/etc/kubernetes/kubelet.conf.d"
-EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
-ExecStart=/opt/rlark/bin/kubelet \$KUBELET_KUBECONFIG_ARGS \$KUBELET_CONFIG_ARGS \$KUBELET_KUBEADM_ARGS
 Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
 UNIT
-  # A distribution's or an earlier installation's drop-in may set ExecStart; this one is read last.
+  # How the kubelet starts is in a drop-in read last: a distribution's or an earlier installation's may set ExecStart.
   cat > "$B/zz-rlark.conf" <<UNIT
 [Service]
 Environment="KUBELET_KUBECONFIG_ARGS=--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf"
@@ -383,12 +409,10 @@ UNIT
   systemctl enable kubelet >/dev/null 2>&1
 }
 
-# node_install SETTINGS STATE: the node's pair of annotations. The spec is
-# what the node was installed from: the bundle's tag and a digest of the site
-# settings the installer was given (the same on every node of a kind, so
-# nothing of one node is among them); the state is "ok" or a short reason.
-# Written with the kubelet's own credentials. The digest is kept on the node
-# for the upgrade tool, which changes the bundle and not the settings.
+# node_install SETTINGS STATE: the node's annotations, written with the kubelet's
+# credentials: the spec (the bundle's tag and a digest of the site settings, the
+# same on every node of a kind) and the state ("ok" or a short reason). The digest
+# stays on the node for the upgrade, which changes the bundle and not the settings.
 node_install() {
   install -d /etc/rlark
   printf '%s' "$1" | sha256sum | cut -c1-12 > /etc/rlark/node-install

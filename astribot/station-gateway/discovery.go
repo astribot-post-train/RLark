@@ -59,11 +59,10 @@ type discoveredHost struct {
 // the cluster's own pod and service networks.
 var virtualLinks = []string{"st-", "docker", "br-", "cali", "cni", "flannel", "vxlan", "tunl", "veth", "kube-ipvs"}
 
-// attachedOf returns the private IPv4 networks the interfaces' addresses are
-// on, interface by name: a robot that comes up on any network the hub is on
-// itself is found without that network being declared. Robots are on private
-// networks; a public one is strangers' and is not looked at. A network wider
-// than /22 is looked at in the /22 around the hub's own address.
+// attachedOf returns the private IPv4 networks of the interfaces, so a robot
+// on any network the hub is on is found without declaring it. Public networks
+// are strangers' and not looked at; one wider than /22 is looked at in the
+// /22 around the hub's own address.
 func attachedOf(interfaces map[string][]netip.Prefix) []netip.Prefix {
 	var networks []netip.Prefix
 	for name, assigned := range interfaces {
@@ -130,6 +129,15 @@ func (d *discovery) networks(attached []netip.Prefix) ([]netip.Prefix, error) {
 	return all, nil
 }
 
+// sshPorts are where machines without a known host key are looked for and
+// reached: port 22 unless the document names others.
+func (d *discovery) sshPorts() []int {
+	if len(d.SSHPorts) == 0 {
+		return []int{22}
+	}
+	return d.SSHPorts
+}
+
 func (d *discovery) validRelayToken() bool {
 	decoded, err := base64.StdEncoding.DecodeString(d.RelayToken)
 	return err == nil && len(decoded) == 32 && base64.StdEncoding.EncodeToString(decoded) == d.RelayToken
@@ -156,9 +164,6 @@ func addresses(networks []netip.Prefix) []netip.Addr {
 // before the client would name an account or send anything to prove one.
 var errKeyRead = errors.New("the host key is read")
 
-// hostKey returns the fingerprint of the ED25519 host key the host at the
-// address shows, empty if none answers there in time. The host is not asked
-// to authenticate anybody.
 type sshObservation struct {
 	Banner      string
 	Algorithm   string
@@ -172,6 +177,9 @@ type bufferedConn struct {
 
 func (c bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 
+// hostKey returns the banner and host key the host at the address shows,
+// empty if none answers there in time. The host is not asked to authenticate
+// anybody.
 func hostKey(ctx context.Context, address string, algorithms []string) sshObservation {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -192,21 +200,22 @@ func hostKey(ctx context.Context, address string, algorithms []string) sshObserv
 		observed.Banner = observed.Banner[:200]
 	}
 	replay := bufio.NewReader(io.MultiReader(strings.NewReader(string(banner)), reader))
-	_, _, _, _ = ssh.NewClientConn(bufferedConn{Conn: conn, reader: replay}, address, &ssh.ClientConfig{HostKeyAlgorithms: algorithms,
+	config := &ssh.ClientConfig{HostKeyAlgorithms: algorithms,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			observed.Algorithm = key.Type()
 			observed.Fingerprint = ssh.FingerprintSHA256(key)
 			return errKeyRead
-		}})
+		}}
+	_, _, _, _ = ssh.NewClientConn(bufferedConn{Conn: conn, reader: replay}, address, config)
 	return observed
 }
 
-// scan looks at every address of the ranges and of the attached networks
-// and returns the hosts that show one of the host keys looked for. An
-// address where nothing answers takes a slot for the dial's second: 128
-// slots look at three empty /22 in at most about 25 s, and keep the
-// kernel's unresolved neighbours under its table's default 1024.
-func (d *discovery) scan(ctx context.Context, attached []netip.Prefix, hardware func(string) string, own ...netip.Addr) ([]discoveredHost, error) {
+// scan returns the hosts of the ranges and attached networks that show a
+// host key looked for. A silent address holds a slot for the dial's second:
+// 128 slots scan three empty /22 in about 25 s and keep the kernel's
+// unresolved neighbours under its table's default 1024.
+func (d *discovery) scan(ctx context.Context, attached []netip.Prefix, hardware func(string) string,
+	own ...netip.Addr) ([]discoveredHost, error) {
 	networks, err := d.networks(attached)
 	if err != nil {
 		return nil, err
@@ -217,17 +226,16 @@ func (d *discovery) scan(ctx context.Context, attached []netip.Prefix, hardware 
 	slots := make(chan struct{}, 128)
 	ports := slices.Clone(d.Ports)
 	if d.IncludeUnclassified {
-		sshPorts := d.SSHPorts
-		if len(sshPorts) == 0 {
-			sshPorts = []int{22}
-		}
-		for _, port := range sshPorts {
+		for _, port := range d.sshPorts() {
 			if !slices.Contains(ports, port) {
 				ports = append(ports, port)
 			}
 		}
 	}
-	algorithms := []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
+	algorithms := []string{
+		ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521,
+		ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256,
+	}
 scanAddresses:
 	for _, address := range addresses(networks) {
 		if slices.Contains(own, address) {
@@ -293,13 +301,10 @@ func neighbour(address string) string {
 	return ""
 }
 
-// relay connects a peer of the tunnel to a host of the discovery ranges or
-// the attached networks: the management plane logs in to a machine that was
-// found from where the accounts are kept, and no account ever comes to this
-// node. The peer names the host in one line, "address:port"; anything
-// outside those networks and the ports of the document is refused, and so
-// is every peer but the one node the document says the management plane
-// dials from.
+// relay connects a peer of the tunnel to a host of the discovery networks,
+// so the management plane logs in from where the accounts are kept and no
+// account comes to this node. Targets outside the networks and ports of the
+// document are refused.
 func (d *discovery) relay(conn net.Conn, attached []netip.Prefix) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -311,22 +316,17 @@ func (d *discovery) relay(conn net.Conn, attached []netip.Prefix) {
 	_ = conn.SetReadDeadline(time.Time{})
 	fields := strings.Fields(string(line))
 	if len(fields) == 3 && fields[0] == "gateway" {
-		if !d.validRelayToken() || subtle.ConstantTimeCompare([]byte(fields[1]), []byte(d.RelayToken)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(fields[1]), []byte(d.RelayToken)) != 1 {
 			return
 		}
-		target, err := d.relayTarget(fields[2], attached, true)
-		if err != nil {
-			return
+		if target, err := d.relayTarget(fields[2], attached, true); err == nil {
+			d.pipeRelay(conn, reader, target, true)
 		}
-		d.pipeRelay(conn, reader, target, true)
 		return
 	}
-	// The legacy protocol is still restricted to the configured controller
-	// tunnel address. Its wire format and response strings stay unchanged.
-	if remote, ok := conn.RemoteAddr().(*net.TCPAddr); !ok || remote.IP.String() != d.RelayFrom {
-		return
-	}
-	if len(fields) != 1 {
+	// The one-line protocol (station-controller's) carries no token: only the
+	// configured controller tunnel address may use it.
+	if remote, ok := conn.RemoteAddr().(*net.TCPAddr); !ok || remote.IP.String() != d.RelayFrom || len(fields) != 1 {
 		return
 	}
 	target, err := d.relayTarget(fields[0], attached, false)
@@ -338,19 +338,13 @@ func (d *discovery) relay(conn net.Conn, attached []netip.Prefix) {
 }
 
 func (d *discovery) relayTarget(raw string, attached []netip.Prefix, authenticated bool) (string, error) {
+	ports := d.Ports
+	if authenticated {
+		ports = slices.Concat(d.Ports, d.sshPorts())
+	}
 	target, err := netip.ParseAddrPort(raw)
-	if err != nil || !target.Addr().Is4() || !slices.Contains(d.Ports, int(target.Port())) {
-		if authenticated {
-			ports := d.SSHPorts
-			if len(ports) == 0 {
-				ports = []int{22}
-			}
-			if err != nil || !target.Addr().Is4() || !slices.Contains(ports, int(target.Port())) {
-				return "", errors.New("target is outside the discovery ports")
-			}
-		} else {
-			return "", errors.New("target is outside the discovery ports")
-		}
+	if err != nil || !target.Addr().Is4() || !slices.Contains(ports, int(target.Port())) {
+		return "", errors.New("target is outside the discovery ports")
 	}
 	networks, err := d.networks(attached)
 	if err != nil || !slices.ContainsFunc(networks, func(prefix netip.Prefix) bool { return prefix.Contains(target.Addr()) }) {
@@ -382,7 +376,7 @@ func discover(read func() *desired, directory string, key wgtypes.Key) {
 	var listener net.Listener
 	var attempt discoveryAttempt
 	said := ""
-	for {
+	for ; ; time.Sleep(10 * time.Second) {
 		d := read()
 		var declared *discovery
 		at := ""
@@ -395,28 +389,18 @@ func discover(read func() *desired, directory string, key wgtypes.Key) {
 			listener = nil
 		}
 		state := ""
-		if declared != nil {
-			if listener == nil {
-				opened, err := net.Listen("tcp", at)
-				if err != nil {
-					state = fmt.Sprintf("the relay cannot listen at %s: %v", at, err)
-				} else {
-					listener, serving = opened, declared
-					go func() {
-						for {
-							conn, err := opened.Accept()
-							if err != nil {
-								return
-							}
-							go declared.relay(conn, attached())
-						}
-					}()
-				}
+		if declared != nil && listener == nil {
+			var err error
+			if listener, err = net.Listen("tcp", at); err != nil {
+				state = fmt.Sprintf("the relay cannot listen at %s: %v", at, err)
+			} else {
+				serving = declared
+				go declared.serve(listener)
 			}
-			if listener != nil {
-				if err := attempt.poll(declared, directory, key); err != nil {
-					state = err.Error()
-				}
+		}
+		if listener != nil {
+			if err := attempt.poll(declared, directory, key); err != nil {
+				state = err.Error()
 			}
 		}
 		if state != said {
@@ -426,7 +410,17 @@ func discover(read func() *desired, directory string, key wgtypes.Key) {
 			}
 			log.Printf("discovery: %s", state)
 		}
-		time.Sleep(10 * time.Second)
+	}
+}
+
+// serve relays every connection the listener takes until it is closed.
+func (d *discovery) serve(listener net.Listener) {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		go d.relay(conn, attached())
 	}
 }
 

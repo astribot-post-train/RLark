@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"strings"
 	"testing"
 	"time"
@@ -9,7 +10,6 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -23,10 +23,10 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	_ = rlarkv1alpha1.AddToScheme(scheme)
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "remove-s1u-03", Namespace: testNamespace},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: node.Name, NodeUID: string(node.UID), RequestedBy: "alice"}}
-	wanted := &unstructured.Unstructured{}
-	wanted.SetGroupVersionKind(rlarkNodeGVK)
+	wanted := &rlarkv1alpha1.Node{}
 	wanted.SetNamespace(testNamespace)
 	wanted.SetName(node.Name)
 	wanted.SetLabels(map[string]string{robotPowerLabel: "ready.1794729000"})
@@ -52,8 +52,7 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	if done, err := power.PowerOff(ctx, op); done || err != nil {
 		t.Fatalf("first pass: %v %v", done, err)
 	}
-	wanted := &unstructured.Unstructured{}
-	wanted.SetGroupVersionKind(rlarkNodeGVK)
+	wanted := &rlarkv1alpha1.Node{}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
 	if wanted.GetLabels()[robotPowerLabel] != "off.1794830000" || !strings.Contains(wanted.GetAnnotations()[robotPowerSetAnnotation], `"by":"removal remove-s1u-03 (alice)"`) {
 		t.Fatalf("wanted power: %v %v", wanted.GetLabels(), wanted.GetAnnotations())
@@ -78,8 +77,7 @@ func TestARobotWantedOffBeforeIsPressedOffAgainByItsRemoval(t *testing.T) {
 	// It may have been started at the vendor's page since: only a new press lowers it again.
 	ctx := context.Background()
 	power, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionTrue, ""))
-	wanted := &unstructured.Unstructured{}
-	wanted.SetGroupVersionKind(rlarkNodeGVK)
+	wanted := &rlarkv1alpha1.Node{}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
 	wanted.SetLabels(map[string]string{robotPowerLabel: "off.1794729000"})
 	_ = management.Update(ctx, wanted)

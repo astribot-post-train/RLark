@@ -6,7 +6,8 @@ import { ApiError } from "../../api";
 import { machinesApi, nodeJoinsApi, robotModelsApi, type RobotModelItem } from "../api";
 import { useAction } from "../components/useAction";
 import { joinCredentialGroups, joinCredentialProblem, joinNumberProblem, type JoinCredentialInput } from "../lib/machineJoin";
-import { sshJoinFailure, type AdmittedMachine, type Machine, type MachineList } from "../lib/siteNodeDisplay";
+import { sshJoinFailure } from "../lib/siteNodeDisplay";
+import { type AdmittedMachine, type Machine, type MachineList } from "../lib/machine";
 import "./JoinMachinesDialog.css";
 
 // Confirms the batch before admitting it: one password block per NodeClass, because every machine of a class logs in

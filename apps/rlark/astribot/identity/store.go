@@ -60,18 +60,16 @@ func (d Dir) Put(_ context.Context, c Component, cred *Credential) error {
 
 func (d Dir) Where(c Component) string { return filepath.Join(string(d), c.Name) }
 
-// Secrets keeps each credential in a Secret of the given name in a cluster that runs the
+// Secrets keeps each credential in the Secret RLarkSecretName in a cluster that runs the
 // component, mounted whole (not by subPath) so a rotated token reaches the running Pod.
 type Secrets struct {
 	Client    kubernetes.Interface
 	Namespace string
-	// Name gives the Secret's name for a component.
-	Name func(Component) string
 }
 
 func (s Secrets) Put(ctx context.Context, c Component, cred *Credential) error {
 	desired := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: s.Name(c), Namespace: s.Namespace, Labels: map[string]string{LabelIdentity: c.Name}},
+		ObjectMeta: metav1.ObjectMeta{Name: RLarkSecretName(c), Namespace: s.Namespace, Labels: map[string]string{LabelIdentity: c.Name}},
 		Type:       corev1.SecretTypeOpaque,
 		Data:       map[string][]byte{KubeconfigKey: cred.Kubeconfig, TokenKey: cred.Token},
 	}
@@ -82,10 +80,7 @@ func (s Secrets) Put(ctx context.Context, c Component, cred *Credential) error {
 		_, err = secrets.Create(ctx, desired, metav1.CreateOptions{})
 	case err == nil:
 		current.Data = desired.Data
-		if current.Labels == nil {
-			current.Labels = map[string]string{}
-		}
-		current.Labels[LabelIdentity] = c.Name
+		metav1.SetMetaDataLabel(&current.ObjectMeta, LabelIdentity, c.Name)
 		_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
 	}
 	if err != nil {
@@ -94,4 +89,4 @@ func (s Secrets) Put(ctx context.Context, c Component, cred *Credential) error {
 	return nil
 }
 
-func (s Secrets) Where(c Component) string { return "Secret " + s.Namespace + "/" + s.Name(c) }
+func (s Secrets) Where(c Component) string { return "Secret " + s.Namespace + "/" + RLarkSecretName(c) }

@@ -68,19 +68,16 @@ func run(ctx context.Context, kubeConfig configs.KubernetesClientConfig, address
 	if err != nil {
 		return errors.New("create management core API client")
 	}
-	registry := stationidentity.NewKubernetesClusterRegistry(management, core, credentialsNamespace, nil)
+	registry := stationidentity.NewKubernetesClusterRegistry(management, core, credentialsNamespace)
 	enrolled := stationidentity.EnrolledKeys(management)
-	documents, err := stationidentity.NewNetworkDocuments(management, enrolled)
-	if err != nil {
-		return errors.New("make the secret of the network document challenges")
-	}
+	documents := stationidentity.NewNetworkDocuments(management, enrolled)
 	api := &stationidentity.API{
 		Registry:           registry,
 		Documents:          documents,
 		ObservationLimiter: &stationidentity.NodeLimiter{Rate: 1, Burst: 5},
 		Observations: &stationidentity.KubernetesObservationSink{
 			Client: management, Namespaces: stationidentity.KubernetesClusterNamespaceResolver{Client: management}, Enrolled: enrolled,
-			Admitted: documents.Admitted, Declared: &stationidentity.DeclaredKeys{Client: management},
+			Admitted: documents.Admitted, Declared: stationidentity.DeclaredNodeKeys(management),
 		},
 		Enrollments: &stationidentity.KubernetesNetworkEnroller{
 			Client: management, Namespaces: stationidentity.KubernetesClusterNamespaceResolver{Client: management},

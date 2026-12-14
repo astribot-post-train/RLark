@@ -1,6 +1,7 @@
 package release
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -17,11 +18,10 @@ var StagesYAML []byte
 
 // Stage is one step of a batch; stages.yaml describes the fields.
 type Stage struct {
-	Name     string      `json:"name"`
-	Requires []string    `json:"requires,omitempty"`
-	Gate     []Condition `json:"gate,omitempty"`
-	Check    []Condition `json:"check,omitempty"`
-	Note     string      `json:"note,omitempty"`
+	Name  string      `json:"name"`
+	Gate  []Condition `json:"gate,omitempty"`
+	Check []Condition `json:"check,omitempty"`
+	Note  string      `json:"note,omitempty"`
 	// Recreates are the owners ("<namespace>/<owner>", path patterns) whose
 	// Pods the stage replaces; any other Pod made anew stops the run.
 	Recreates []string `json:"recreates,omitempty"`
@@ -62,7 +62,7 @@ func (c Condition) String() string {
 	return c.Check
 }
 
-// LoadStages reads a stages file: its stages in the file's order, each after every stage it requires.
+// LoadStages reads a stages file: its stages in the file's order.
 func LoadStages(data []byte) ([]Stage, error) {
 	var file struct {
 		Stages []Stage `json:"stages"`
@@ -75,11 +75,6 @@ func LoadStages(data []byte) ([]Stage, error) {
 		if stage.Name == "" || before[stage.Name] {
 			return nil, fmt.Errorf("stage name %q is empty or used twice", stage.Name)
 		}
-		for _, required := range stage.Requires {
-			if !before[required] {
-				return nil, fmt.Errorf("stage %s requires %s, which is not a stage before it", stage.Name, required)
-			}
-		}
 		for _, condition := range slices.Concat(stage.Gate, stage.Check) {
 			_, plain := Checks[condition.Check]
 			_, levelled := LevelChecks[condition.Check]
@@ -90,4 +85,39 @@ func LoadStages(data []byte) ([]Stage, error) {
 		before[stage.Name] = true
 	}
 	return file.Stages, nil
+}
+
+// stageKind is what a stage of stages.yaml does: what it would change, how it changes it, and what it reads back.
+type stageKind struct {
+	// services are the control plane's services the stage starts anew, after act, where they are not as stated.
+	services []string
+	// diff are the stage's changes between two states (Changes); changes, where set, reads them from the site instead.
+	diff    func(stage string, current, desired State, out *[]Change)
+	changes func(r *Run, ctx context.Context, current State) ([]Change, error)
+	act     func(r *Run, ctx context.Context, current State) error
+	// left is what keeps what the stage changed from being ready, beside its changes still to make.
+	left func(r *Run, ctx context.Context, baseline Snapshot) ([]string, error)
+	// always: the stage has no changes of its own, it acts on every run.
+	always bool
+}
+
+// stageKinds is every stage of stages.yaml by its name. It is made in init: its functions read it in turn.
+var stageKinds map[string]stageKind
+
+func init() {
+	stageKinds = map[string]stageKind{
+		"images":          {changes: (*Run).imageChanges, act: (*Run).copyImages},
+		"prewarm":         {act: (*Run).prewarm, always: true},
+		"crds-rbac":       {changes: (*Run).treeDefinitionChanges, act: (*Run).applyTreeDefinitions},
+		"gateway":         {services: []string{"rlark-gateway"}, diff: composeChanges},
+		"station-api":     {services: []string{stationAPI}, act: (*Run).layInstaller, left: (*Run).stationAPIReady},
+		"controller":      {services: []string{stationController}, left: (*Run).controllerReady},
+		"cluster-agents":  {diff: agentChanges, act: (*Run).setAgents},
+		"node-agents":     {diff: nodeAgentChanges, act: (*Run).setNodeAgents, left: (*Run).nodeAgentsLeft},
+		"station-agents":  {diff: stationAgentDiff, changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},
+		"server":          {services: []string{"rlark-server", "rlark-controller-manager"}},
+		"console":         {services: []string{"astribot-iam", "rlark-ui"}, act: (*Run).operatorPreflight},
+		"addons":          {diff: addonChanges, act: (*Run).putAddons, left: (*Run).addonsLeft},
+		stockUpgradeStage: {changes: (*Run).stockUpgradeChanges, act: (*Run).initializeStockMembers},
+	}
 }

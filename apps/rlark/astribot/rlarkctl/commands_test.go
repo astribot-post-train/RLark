@@ -666,6 +666,21 @@ func TestApiAsksBeforeWhatIsNotAGet(t *testing.T) {
 	if _, err := run("api", "POST", "/api/v1/clusters/c/delete", "-y"); err != nil {
 		t.Fatal(err)
 	}
+	bodyFile := filepath.Join(t.TempDir(), "body.yaml")
+	if err := os.WriteFile(bodyFile, []byte("from: file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("api", "POST", "/api/v1/clusters/c/delete", "-d", "@"+bodyFile, "-y"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runWith("from: stdin\n", "api", "POST", "/api/v1/clusters/c/delete", "-d", "@-", "-y"); err != nil {
+		t.Fatal(err)
+	}
+	want(t, f.sent(), []string{
+		"POST /api/v1/clusters/c/delete",
+		`POST /api/v1/clusters/c/delete {"from":"file"}`,
+		`POST /api/v1/clusters/c/delete {"from":"stdin"}`,
+	})
 }
 
 func TestWhatIsAskedAboutHasItsName(t *testing.T) {

@@ -77,7 +77,8 @@ cat > "$WORK/buildkitd.toml" <<TOML
 [registry."$LOCAL"]
   http = true
 TOML
-buildkit=$(awk '$1 ~ /^mirror\/buildkit:/ {split($1, name, ":"); split($2, source, "@"); print name[1] "@" source[2]}' "$TREE/astribot/release/mirror")
+mirrored() { awk -v p="$1" '$1 ~ p {split($1, n, ":"); split($2, s, "@"); print n[1] "@" s[2]; exit}' "$TREE/astribot/release/mirror"; }
+buildkit=$(mirrored '^mirror/buildkit:')
 docker rm -f rlark-build > /dev/null 2>&1 || true
 docker run -d --name rlark-build --privileged --network host --memory "${MEMORY}g" --memory-swap "${MEMORY}g" --cpus "$CPUS" \
   -v /var/lib/rlark/release/buildkit:/var/lib/buildkit -v "$WORK:$WORK" \
@@ -87,7 +88,7 @@ timeout 120 bash -c 'until docker exec rlark-build buildctl debug workers > /dev
 # Every file an image holds, and the image itself, is dated 0 (SOURCE_DATE_EPOCH, rewrite-timestamp): the same content
 # is the same image whichever commit it is of, and a release changes only the components whose content changed.
 build() { # <Dockerfile> [buildctl options]; once more if it fails: a package mirror that drops a connection (goproxy.cn's
-  # GOAWAY, 11-16) fails a download that the second attempt takes from BuildKit's cache onwards.
+  # GOAWAY) fails a download that the second attempt takes from BuildKit's cache onwards.
   local attempt
   for attempt in 1 2; do
     memory "$1" || return 1
@@ -111,8 +112,8 @@ fi
 NAME=ci-${RLARK_COMMIT:0:7}-${FLEET_COMMIT:0:7} tag=ci-${RLARK_COMMIT:0:7}
 BASE=$RELEASE/environments/$(awk '/^release:/ {print $2}' "$RELEASE/environments/live.yaml")
 # 2. Tests, then images.
-build astribot/release/Dockerfile.test --opt "build-arg:GO_IMAGE=$REGISTRY/mirror/golang@sha256:6327cb290853a5d13091c436b88259b4f35ff70e49b1f8d9e5d1dd1757e9c6ba" \
-  --opt "build-arg:NODE_IMAGE=$REGISTRY/mirror/node@sha256:c385ec44d77c785e2364ac0c9b150809a0fdc17fde3dbf061e3dad07242c6a85" \
+build astribot/release/Dockerfile.test --opt "build-arg:GO_IMAGE=$REGISTRY/$(mirrored '^mirror/golang:1\.26$')" \
+  --opt "build-arg:NODE_IMAGE=$REGISTRY/$(mirrored '^mirror/node:')" \
   --opt build-arg:GOPROXY=https://goproxy.cn --opt "build-arg:GOFLAGS=-p=$PARALLELISM" --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/ \
   --output "type=local,dest=$WORK/tests" > "$WORK/tests.log" 2>&1 || failed tests.log "RLark's tests"
 build astribot/s1u/Dockerfile --opt target=test > "$WORK/tests-s1u.log" 2>&1 || failed tests-s1u.log "s1u-robot's tests"

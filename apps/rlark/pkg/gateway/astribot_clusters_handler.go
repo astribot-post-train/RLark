@@ -70,27 +70,35 @@ func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var was string
 	displayNameMu.Lock()
 	defer displayNameMu.Unlock()
-	g.updateCluster(c, func(cluster *rlarkv1alpha1.Cluster) error {
-		was = cluster.Spec.DisplayName
+	g.setClusterField(c, "cluster display name", displayName, func(cluster *rlarkv1alpha1.Cluster) (string, error) {
+		was := cluster.Spec.DisplayName
 		if displayName != "" {
 			clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(c.Request.Context(), metav1.ListOptions{})
 			if err != nil {
-				return err
+				return was, err
 			}
 			for _, other := range clusters.Items {
 				if other.Name != cluster.Name && (other.Name == displayName || strings.TrimSpace(other.Spec.DisplayName) == displayName) {
-					return fmt.Errorf("%w by %s", errDisplayNameUsed, other.Name)
+					return was, fmt.Errorf("%w by %s", errDisplayNameUsed, other.Name)
 				}
 			}
 		}
 		cluster.Spec.DisplayName = displayName
-		return nil
+		return was, nil
 	})
-	log.FromContext(c.Request.Context()).WithName("audit").Info("cluster display name", "action", "set", "actor", c.GetString(authSubjectKey),
-		"cluster", c.Param("cluster_id"), "was", was, "now", displayName, "set", c.Writer.Status() == http.StatusOK)
+}
+
+// setClusterField updates the Cluster with set, which answers the field's value before, and audits the change.
+func (g *Gateway) setClusterField(c *gin.Context, field, now string, set func(*rlarkv1alpha1.Cluster) (string, error)) {
+	var was string
+	g.updateCluster(c, func(cluster *rlarkv1alpha1.Cluster) (err error) {
+		was, err = set(cluster)
+		return err
+	})
+	log.FromContext(c.Request.Context()).WithName("audit").Info(field, "action", "set", "actor", c.GetString(authSubjectKey),
+		"cluster", c.Param("cluster_id"), "was", was, "now", now, "set", c.Writer.Status() == http.StatusOK)
 }
 
 // setClusterType sets the Cluster's type (provisioning.ClusterTypeLabel).
@@ -102,14 +110,11 @@ func (g *Gateway) setClusterType(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "clusterType must be gpu or robot")
 		return
 	}
-	var was string
-	g.updateCluster(c, func(cluster *rlarkv1alpha1.Cluster) error {
-		was = cluster.Labels[provisioning.ClusterTypeLabel]
+	g.setClusterField(c, "cluster type", request.ClusterType, func(cluster *rlarkv1alpha1.Cluster) (string, error) {
+		was := cluster.Labels[provisioning.ClusterTypeLabel]
 		metav1.SetMetaDataLabel(&cluster.ObjectMeta, provisioning.ClusterTypeLabel, request.ClusterType)
-		return nil
+		return was, nil
 	})
-	log.FromContext(c.Request.Context()).WithName("audit").Info("cluster type", "action", "set", "actor", c.GetString(authSubjectKey),
-		"cluster", c.Param("cluster_id"), "was", was, "now", request.ClusterType, "set", c.Writer.Status() == http.StatusOK)
 }
 
 // clusterCityAnnotation is where a cluster is, on the Cluster: the key a Node's own place uses, so its nodes show the
@@ -126,18 +131,15 @@ func (g *Gateway) setClusterLocation(c *gin.Context) {
 		return
 	}
 	location := strings.TrimSpace(request.Location)
-	var was string
-	g.updateCluster(c, func(cluster *rlarkv1alpha1.Cluster) error {
-		was = cluster.Annotations[clusterCityAnnotation]
+	g.setClusterField(c, "cluster location", location, func(cluster *rlarkv1alpha1.Cluster) (string, error) {
+		was := cluster.Annotations[clusterCityAnnotation]
 		if location == "" {
 			delete(cluster.Annotations, clusterCityAnnotation)
 		} else {
 			metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, clusterCityAnnotation, location)
 		}
-		return nil
+		return was, nil
 	})
-	log.FromContext(c.Request.Context()).WithName("audit").Info("cluster location", "action", "set", "actor", c.GetString(authSubjectKey),
-		"cluster", c.Param("cluster_id"), "was", was, "now", location, "set", c.Writer.Status() == http.StatusOK)
 }
 
 // AstribotClusterInfo is what the site adds to ClusterInfo.

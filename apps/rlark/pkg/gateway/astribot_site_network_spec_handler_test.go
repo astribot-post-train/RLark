@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -37,7 +38,7 @@ func TestUpdateSiteNetworkSpecReplacesTheListsGiven(t *testing.T) {
 	if status != 200 || !strings.Contains(string(body), `"resourceVersion":"8"`) || !strings.Contains(string(body), "hub-c") {
 		t.Fatalf("PUT status=%d body=%s", status, body)
 	}
-	stored, err := g.stationClient.Resource(siteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
+	stored, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

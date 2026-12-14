@@ -38,7 +38,7 @@ func replaceStorageClass(ctx context.Context, target dynamic.ResourceInterface, 
 // rebuilt under the same id, or the namespace was deleted and created again). The item went away with that
 // namespace: the object now under its name belongs to the new namespace and is not this item.
 func (e *Engine) namespaceReplaced(ctx context.Context, item InventoryItem) (bool, error) {
-	if item.Namespace == "" || item.NamespaceUID == "" {
+	if item.Namespace == "" {
 		return false, nil
 	}
 	namespace, err := e.TargetClient.Resource(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}).Get(ctx, item.Namespace, metav1.GetOptions{})

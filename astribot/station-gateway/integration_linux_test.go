@@ -132,11 +132,7 @@ func TestKernelStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := filepath.Join(t.TempDir(), "observation.json")
-	configData, err := json.Marshal(d.config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := publishObservation(snapshot, configData, time.Now(), strings.Repeat("ab", 32)); err != nil {
+	if err := publishObservation(snapshot, d, time.Now(), strings.Repeat("ab", 32)); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(snapshot)

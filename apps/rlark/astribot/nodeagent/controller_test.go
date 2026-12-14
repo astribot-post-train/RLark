@@ -3,6 +3,7 @@ package nodeagent
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -72,6 +73,7 @@ func reconciler(t *testing.T, management *rlarkv1alpha1.Cluster, local ...client
 		Local:       fake.NewClientBuilder().WithScheme(s).WithObjects(append(local, clusterAgentPod())...).Build(),
 		Namespace:   namespace,
 		PodName:     "rlark-agent-0",
+		LookupHost:  net.LookupHost,
 		Connection: Connection{
 			AgentType:     "Kubernetes",
 			ServerAddress: "https://rlark-server:8443",
@@ -295,7 +297,7 @@ func TestReconcileLeavesOthersObjectsAlone(t *testing.T) {
 	ctx := context.Background()
 	foreign := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: Name, Labels: map[string]string{"app": Name}}}
 
-	// No declaration: the cluster Agent does not manage node Agents at all.
+	// No declaration is like a disabled one: nothing is created.
 	r := reconciler(t, cluster(nil), foreign.DeepCopy())
 	if _, err := r.Reconcile(ctx, reconcile.Request{}); err != nil {
 		t.Fatal(err)

@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
 // installerVariable is the compose value that names the installer Station API serves and its controller sends: the
@@ -57,11 +59,7 @@ func (b *StationServices) Put(ctx context.Context, artifact string) (string, err
 	if err != nil {
 		return "", err
 	}
-	var manifest struct {
-		Layers []struct {
-			Digest string `json:"digest"`
-		} `json:"layers"`
-	}
+	var manifest registry.Manifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return "", fmt.Errorf("installer %s: %w", artifact, err)
 	}
@@ -108,15 +106,14 @@ func (b *StationServices) unpack(ctx context.Context, repository, digest, target
 			return "", err
 		}
 		defer func() { _ = os.Remove(temporary.Name()) }()
-		hash := sha256.New()
-		_, err = io.Copy(io.MultiWriter(temporary, hash), archive)
+		sum, err := sha256Of(io.TeeReader(archive, temporary))
 		if closed := temporary.Close(); err == nil {
 			err = closed
 		}
 		if err == nil {
 			err = os.Rename(temporary.Name(), target)
 		}
-		return hex.EncodeToString(hash.Sum(nil)), err
+		return sum, err
 	}
 }
 
@@ -126,11 +123,7 @@ func (b *StationServices) Served(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer func() { _ = body.Close() }()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, body); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return sha256Of(body)
 }
 
 func (b *StationServices) Ready(ctx context.Context, service string) error {
@@ -177,9 +170,11 @@ func fileSum(path string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
+	return sha256Of(file)
+}
+
+func sha256Of(content io.Reader) (string, error) {
 	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	_, err := io.Copy(hash, content)
+	return hex.EncodeToString(hash.Sum(nil)), err
 }

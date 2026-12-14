@@ -6,10 +6,8 @@ import (
 	"fmt"
 
 	"github.com/go-logr/logr"
-	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
@@ -32,24 +30,15 @@ type storageUnavailableError struct{ message string }
 
 func (e *storageUnavailableError) Error() string { return e.message }
 
-// resolveTemplateStorage returns the template with the volumes that name a
-// storage rewritten from the storage Views delivered to the Task's cluster
-// (namespace). A template naming no storage is returned as is.
+// resolveTemplateStorage returns the template with the volumes that name a storage resolved for the Task's
+// cluster (namespace).
 func (r *Reconciler) resolveTemplateStorage(ctx context.Context, t rlarkv1alpha1.JobTaskTemplate, namespace string) (rlarkv1alpha1.JobTaskTemplate, error) {
 	if t.Workload.Template == nil || !storageref.HasReferences(&t.Workload.Template.Spec) {
 		return t, nil
 	}
-	var configMaps corev1.ConfigMapList
-	if err := r.List(ctx, &configMaps, client.InNamespace(namespace), client.MatchingLabels{storageref.ViewLabel: "true"}); err != nil {
-		return t, fmt.Errorf("list storage views of cluster %q: %w", namespace, err)
-	}
-	views := make([]storageref.View, 0, len(configMaps.Items))
-	for i := range configMaps.Items {
-		view, err := storageref.DecodeView(&configMaps.Items[i])
-		if err != nil {
-			return t, err
-		}
-		views = append(views, view)
+	views, err := storageref.LoadViews(ctx, r, namespace)
+	if err != nil {
+		return t, err
 	}
 	resolved := *t.DeepCopy()
 	if err := storageref.Resolve(&resolved.Workload.Template.Spec, views, namespace); err != nil {

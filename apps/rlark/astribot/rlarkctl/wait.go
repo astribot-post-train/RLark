@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,11 +16,6 @@ import (
 
 // pollInterval is how often an object waited for is read; the console reads most of them this often.
 var pollInterval = 2 * time.Second
-
-func waitFlags(cmd *cobra.Command, follow *bool, timeout *time.Duration) {
-	cmd.Flags().BoolVar(follow, "wait", false, "Wait until it is done")
-	cmd.Flags().DurationVar(timeout, "timeout", 30*time.Minute, "How long to wait")
-}
 
 // poll calls check every pollInterval until it says done or fails, or timeout passes.
 func poll(ctx context.Context, timeout time.Duration, check func() (done bool, err error)) error {
@@ -76,11 +72,16 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answer any, 
 		}
 		is := text(object, w.field)
 		if is != last {
-			fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s %s\n", time.Now().Format(time.TimeOnly), strings.SplitN(path, "?", 2)[0], firstOf(is, "-"), text(object, "status.stage"))
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s %s\n", time.Now().Format(time.TimeOnly), strings.SplitN(path, "?", 2)[0], cmp.Or(is, "-"), text(object, "status.stage"))
 			last = is
 		}
 		if slices.Contains(w.failed, is) {
-			_ = printValue(cmd.ErrOrStderr(), firstOfAny(lookup(object, "data.status"), lookup(object, "status"), object), "yaml")
+			for _, status := range []any{lookup(object, "data.status"), lookup(object, "status"), object} {
+				if status != nil {
+					_ = printValue(cmd.ErrOrStderr(), status, "yaml")
+					break
+				}
+			}
 			return false, fmt.Errorf("it is %s", is)
 		}
 		return slices.Contains(w.done, is), nil
@@ -116,15 +117,6 @@ func ofRestart(ctx context.Context, c *client, _, job any) (bool, error) {
 		}
 	}
 	return len(roles) > 0, nil
-}
-
-func firstOfAny(values ...any) any {
-	for _, value := range values {
-		if value != nil {
-			return value
-		}
-	}
-	return nil
 }
 
 // waitCommand waits for any object of the API.

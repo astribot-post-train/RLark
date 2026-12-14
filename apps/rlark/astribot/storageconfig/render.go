@@ -60,8 +60,8 @@ func storageOwnProfile(stored StoredClass) string {
 
 // storageProfileClasses lists a storage's StorageClasses. The storage's own
 // profile keeps the class sc-<id> it always had; every other profile is
-// sc-<id>-<profile>; the own profile comes first. A profile the storage's mount options cannot be combined
-// with (a record from before profiles were chosen per volume) is not offered.
+// sc-<id>-<profile>; the own profile comes first. Profiles that an old
+// record's mount options cannot combine with are skipped.
 func storageProfileClasses(id string, stored StoredClass) ([]storageProfileClass, error) {
 	own := storageOwnProfile(stored)
 	profiles := []string{own}
@@ -90,10 +90,10 @@ func storageProfileClasses(id string, stored StoredClass) ([]storageProfileClass
 				cacheMode = stored.VFSCacheMode
 			}
 			options, backend, _, err := ResolveS3MountOptions(profile, cacheMode, stored.MountOptions)
+			if err != nil && profile == own {
+				return nil, err
+			}
 			if err != nil {
-				if profile == own {
-					return nil, err
-				}
 				continue
 			}
 			class.MountOptions, class.Backend = options, backend
@@ -133,112 +133,113 @@ func storageMountEndpoint(stored StoredClass, cluster string) string {
 }
 
 // storageDelivery renders the Delivery of a storage's StorageClasses to one
-// cluster, with the rclone remote reaching the storage through mountEndpoint.
+// cluster: rclone's, with the remote reaching the storage through
+// mountEndpoint, or for a host-path storage the node directory driver's,
+// whose claim binds once its Pod is scheduled on a node that has the directory.
 func storageDelivery(id string, stored StoredClass, mountEndpoint string) (v1.Secret, error) {
 	classes, err := storageProfileClasses(id, stored)
 	if err != nil {
 		return v1.Secret{}, err
 	}
-	remote, remotePath := "s3", stored.Bucket
-	if stored.Prefix != "" {
-		remotePath += "/" + stored.Prefix
-	}
-	var base strings.Builder
-	switch stored.Type {
-	case storageref.TypeHostPath:
-		return storageHostPathDelivery(id, stored, classes)
-	case storageref.TypeSMB:
-		// rclone's smb backend only accepts an obscured password.
-		pass, err := RcloneObscure(stored.Password)
-		if err != nil {
-			return v1.Secret{}, fmt.Errorf("obscure smb password: %w", err)
+	var remote rcloneRemote
+	if stored.Type != storageref.TypeHostPath {
+		if remote, err = renderRcloneRemote(stored, mountEndpoint); err != nil {
+			return v1.Secret{}, err
 		}
-		data := struct{ Host, User, Pass, Domain string }{stored.Host, stored.Username, pass, stored.Domain}
-		if err := smbSecretTmpl.Execute(&base, data); err != nil {
-			return v1.Secret{}, fmt.Errorf("render secret config: %w", err)
-		}
-		remote, remotePath = "smb", smbRemotePath(stored)
-	default:
-		// The remote is "s3" for every class: a StorageClass's parameters are
-		// immutable, and the node plugin (astribot/csi-rclone-ks3) gives each
-		// published volume its own remote, so classes never share one.
-		request := struct {
-			Provider, Endpoint, AccessKeyId, AccessKeySecret, Region string
-			PathStyle                                                bool
-		}{
-			Provider: stored.Provider, Endpoint: mountEndpoint, AccessKeyId: stored.AccessKeyID, AccessKeySecret: stored.AccessKey,
-			Region: stored.Region, PathStyle: stored.PathStyle,
-		}
-		if err := ssSecretTmpl.Execute(&base, request); err != nil {
-			return v1.Secret{}, fmt.Errorf("render secret config: %w", err)
-		}
-	}
-	annotations := map[string]string{DescriptionAnnotation: stored.Description}
-	if problems := validation.IsValidLabelValue(stored.Name); len(problems) == 0 {
-		annotations[NameAnnotation] = stored.Name
 	}
 	manifests := make([]any, 0, 2*len(classes))
-	for _, class := range classes {
-		config := base.String()
-		for _, key := range slices.Sorted(maps.Keys(class.Backend)) {
-			config += fmt.Sprintf("%s = %s\n", key, class.Backend[key])
-		}
-		classAnnotations := maps.Clone(annotations)
-		classAnnotations[ProfileAnnotation] = class.Profile
-		manifests = append(manifests,
-			v1.Secret{
-				TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-				ObjectMeta: metav1.ObjectMeta{Name: class.Secret, Namespace: metav1.NamespaceSystem, Labels: map[string]string{"controller": "rlark"}},
-				StringData: map[string]string{"remote": remote, "remotePath": remotePath, "configData": config},
-			},
-			storagev1.StorageClass{
-				TypeMeta:   metav1.TypeMeta{APIVersion: "storage.k8s.io/v1", Kind: "StorageClass"},
-				ObjectMeta: metav1.ObjectMeta{Name: class.Name, Labels: map[string]string{"controller": "rlark"}, Annotations: classAnnotations},
-				// Delete removes the PersistentVolume object with its claim; the driver's
-				// DeleteVolume does nothing to the remote. Retain left one Released
-				// volume per Task per submission.
-				Provisioner: "rclone.csi.veloxpack.io", ReclaimPolicy: ptr.To(v1.PersistentVolumeReclaimDelete),
-				VolumeBindingMode: ptr.To(storagev1.VolumeBindingImmediate), AllowVolumeExpansion: ptr.To(true),
-				Parameters: map[string]string{
-					"remote": remote, "remotePath": remotePath,
-					"csi.storage.k8s.io/node-publish-secret-name":      class.Secret,
-					"csi.storage.k8s.io/node-publish-secret-namespace": metav1.NamespaceSystem,
-				},
-				MountOptions: slices.Clone(class.MountOptions),
-			})
-	}
-	return storageDeliverySecret(id, manifests)
-}
-
-// storageHostPathDelivery renders a host-path storage's StorageClasses: the
-// node directory CSI driver (apps/rlark/astribot/nodepath) binds the storage's directory,
-// and a claim binds once its Pod is scheduled, on a node that has it.
-func storageHostPathDelivery(id string, stored StoredClass, classes []storageProfileClass) (v1.Secret, error) {
-	manifests := make([]any, 0, len(classes))
 	for _, class := range classes {
 		annotations := map[string]string{DescriptionAnnotation: stored.Description, ProfileAnnotation: class.Profile}
 		if problems := validation.IsValidLabelValue(stored.Name); len(problems) == 0 {
 			annotations[NameAnnotation] = stored.Name
 		}
-		parameters := map[string]string{nodepath.ParameterRoot: stored.Path}
-		if stored.FSType != "" {
-			parameters[nodepath.ParameterFSType] = stored.FSType
-		}
-		if class.Profile == storageref.ProfileRead {
-			parameters[nodepath.ParameterReadOnly] = "true"
-		}
-		manifests = append(manifests, storagev1.StorageClass{
+		storageClass := storagev1.StorageClass{
 			TypeMeta:   metav1.TypeMeta{APIVersion: "storage.k8s.io/v1", Kind: "StorageClass"},
-			ObjectMeta: metav1.ObjectMeta{Name: class.Name, Labels: map[string]string{"controller": "rlark", nodepath.StorageIDLabel: id}, Annotations: annotations},
-			// Delete removes the PersistentVolume with its claim; the driver's
-			// DeleteVolume leaves the directory.
-			Provisioner: nodepath.Name, ReclaimPolicy: ptr.To(v1.PersistentVolumeReclaimDelete),
-			VolumeBindingMode: ptr.To(storagev1.VolumeBindingWaitForFirstConsumer),
-			Parameters:        parameters,
-		})
+			ObjectMeta: metav1.ObjectMeta{Name: class.Name, Labels: map[string]string{"controller": "rlark"}, Annotations: annotations},
+			// Delete removes the PersistentVolume object with its claim; neither
+			// driver's DeleteVolume touches the data. Retain left one Released
+			// volume per Task per submission.
+			ReclaimPolicy: ptr.To(v1.PersistentVolumeReclaimDelete),
+		}
+		switch stored.Type {
+		case storageref.TypeHostPath:
+			storageClass.Labels[nodepath.StorageIDLabel] = id
+			storageClass.Provisioner, storageClass.VolumeBindingMode = nodepath.Name, ptr.To(storagev1.VolumeBindingWaitForFirstConsumer)
+			storageClass.Parameters = hostPathParameters(stored, class.Profile)
+			manifests = append(manifests, storageClass)
+		default:
+			config := remote.config
+			for _, key := range slices.Sorted(maps.Keys(class.Backend)) {
+				config += fmt.Sprintf("%s = %s\n", key, class.Backend[key])
+			}
+			storageClass.Provisioner, storageClass.VolumeBindingMode = "rclone.csi.veloxpack.io", ptr.To(storagev1.VolumeBindingImmediate)
+			storageClass.AllowVolumeExpansion, storageClass.MountOptions = ptr.To(true), slices.Clone(class.MountOptions)
+			storageClass.Parameters = map[string]string{
+				"remote": remote.name, "remotePath": remote.path,
+				"csi.storage.k8s.io/node-publish-secret-name":      class.Secret,
+				"csi.storage.k8s.io/node-publish-secret-namespace": metav1.NamespaceSystem,
+			}
+			manifests = append(manifests, v1.Secret{
+				TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+				ObjectMeta: metav1.ObjectMeta{Name: class.Secret, Namespace: metav1.NamespaceSystem, Labels: map[string]string{"controller": "rlark"}},
+				StringData: map[string]string{"remote": remote.name, "remotePath": remote.path, "configData": config},
+			}, storageClass)
+		}
 	}
 	return storageDeliverySecret(id, manifests)
 }
+
+// rcloneRemote is the rclone remote a StorageClass mounts: its config
+// section, remote name and path within the remote.
+type rcloneRemote struct{ config, name, path string }
+
+func renderRcloneRemote(stored StoredClass, mountEndpoint string) (rcloneRemote, error) {
+	var config strings.Builder
+	if stored.Type == storageref.TypeSMB {
+		// rclone's smb backend only accepts an obscured password.
+		pass, err := RcloneObscure(stored.Password)
+		if err != nil {
+			return rcloneRemote{}, fmt.Errorf("obscure smb password: %w", err)
+		}
+		data := struct{ Host, User, Pass, Domain string }{stored.Host, stored.Username, pass, stored.Domain}
+		if err := smbSecretTmpl.Execute(&config, data); err != nil {
+			return rcloneRemote{}, fmt.Errorf("render secret config: %w", err)
+		}
+		return rcloneRemote{config.String(), "smb", smbRemotePath(stored)}, nil
+	}
+	// The remote is "s3" for every class: a StorageClass's parameters are
+	// immutable, and the node plugin (astribot/csi-rclone-ks3) gives each
+	// published volume its own remote, so classes never share one.
+	request := struct {
+		Provider, Endpoint, AccessKeyId, AccessKeySecret, Region string
+		PathStyle                                                bool
+	}{
+		Provider: stored.Provider, Endpoint: mountEndpoint, AccessKeyId: stored.AccessKeyID, AccessKeySecret: stored.AccessKey,
+		Region: stored.Region, PathStyle: stored.PathStyle,
+	}
+	if err := ssSecretTmpl.Execute(&config, request); err != nil {
+		return rcloneRemote{}, fmt.Errorf("render secret config: %w", err)
+	}
+	remotePath := stored.Bucket
+	if stored.Prefix != "" {
+		remotePath += "/" + stored.Prefix
+	}
+	return rcloneRemote{config.String(), "s3", remotePath}, nil
+}
+
+// hostPathParameters are the node directory driver's StorageClass parameters.
+func hostPathParameters(stored StoredClass, profile string) map[string]string {
+	parameters := map[string]string{nodepath.ParameterRoot: stored.Path}
+	if stored.FSType != "" {
+		parameters[nodepath.ParameterFSType] = stored.FSType
+	}
+	if profile == storageref.ProfileRead {
+		parameters[nodepath.ParameterReadOnly] = "true"
+	}
+	return parameters
+}
+
+var applyPolicy = distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPolicy: "Fail", DeletionPolicy: "Delete"}
 
 // storageDeliverySecret wraps a storage's manifests for one cluster.
 func storageDeliverySecret(id string, manifests []any) (v1.Secret, error) {
@@ -246,7 +247,7 @@ func storageDeliverySecret(id string, manifests []any) (v1.Secret, error) {
 	if err != nil {
 		return v1.Secret{}, fmt.Errorf("marshal storage class manifests: %w", err)
 	}
-	deliveryConfig := distribution.Config{Apply: distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPolicy: "Fail", DeletionPolicy: "Delete"}}
+	deliveryConfig := distribution.Config{Apply: applyPolicy}
 	deliveryConfig.Security.AllowClusterScoped = true
 	deliveryConfigYAML, err := yaml.Marshal(deliveryConfig)
 	if err != nil {
@@ -299,7 +300,7 @@ func storageReplication(namespace, name string, labels map[string]string, id str
 	if err != nil {
 		return nil, fmt.Errorf("marshal replication manifests: %w", err)
 	}
-	config := distribution.Config{Apply: distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPolicy: "Fail", DeletionPolicy: "Delete"}}
+	config := distribution.Config{Apply: applyPolicy}
 	config.Targets.Namespaces = &distribution.GlobSelector{Include: append([]string{}, clusters...), Exclude: []string{"rlark-system"}}
 	configYAML, err := yaml.Marshal(config)
 	if err != nil {
@@ -352,20 +353,35 @@ func RenderEndpoints(namespace, id string, stored StoredClass) ([]*v1.Secret, er
 // config. rclone obscures with a random IV, so the line differs on every render.
 var smbPasswordLine = regexp.MustCompile(`(?m)^(\s*pass = ).*$`)
 
-// RenderKey reduces a Replication declaration to what its render
-// means, so that two renders of one stored declaration compare equal.
-func RenderKey(data map[string][]byte) string {
+// sameRender reports whether two Replication declarations render the same,
+// so that re-rendering one stored declaration does not count as a change.
+// An undecodable current declaration compares as different so the caller
+// rewrites it.
+func sameRender(current, desired map[string][]byte) bool {
+	currentKey, ok := renderKey(current)
+	if !ok {
+		return false
+	}
+	desiredKey, ok := renderKey(desired)
+	return ok && currentKey == desiredKey
+}
+
+func renderKey(data map[string][]byte) (string, bool) {
 	manifests, err := yaml.YAMLToJSON(data["manifests"])
 	if err != nil {
-		return ""
+		return "", false
 	}
 	var objects []json.RawMessage
 	if err := json.Unmarshal(manifests, &objects); err != nil {
-		return ""
+		return "", false
 	}
 	// The stored fields are compared by value, not by their order in the JSON. An endpoint declaration has none.
 	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(data["storageclass"], &fields)
+	if len(data["storageclass"]) != 0 {
+		if err := json.Unmarshal(data["storageclass"], &fields); err != nil {
+			return "", false
+		}
+	}
 	stored, _ := json.Marshal(fields)
 	parts := []string{string(stored), string(data["config"])}
 	for _, object := range objects {
@@ -376,7 +392,7 @@ func RenderKey(data map[string][]byte) string {
 		}
 		parts = append(parts, string(object))
 	}
-	return strings.Join(parts, "\x00")
+	return strings.Join(parts, "\x00"), true
 }
 
 // S3SecretTemplate is the rclone remote config rendered into the StorageClass

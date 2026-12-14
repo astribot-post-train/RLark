@@ -18,7 +18,7 @@ import (
 
 func TestStorageMountPolicyRenderBackendAndRoundTrip(t *testing.T) {
 	options := []string{"s3-chunk-size=64Mi", "s3-upload-concurrency=2", "low-level-retries=30"}
-	s, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "archive", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://s3.example.com", Bucket: "bucket", AccessKeySecret: "secret", SpecialClassRequest: storageconfig.SpecialClassRequest{MountProfile: "archive", MountOptions: &options}})
+	s, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "archive", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://s3.example.com", Bucket: "bucket", AccessKeySecret: "secret", MountProfile: "archive", MountOptions: &options})
 	require.NoError(t, err)
 	require.Equal(t, "off", s.VFSCacheMode)
 	declaration, err := storageconfig.RenderReplication("default", "sc-0123456789abcdef", s)
@@ -35,7 +35,7 @@ func TestStorageMountPolicyRenderBackendAndRoundTrip(t *testing.T) {
 func TestStorageClassRemoteNameIsStable(t *testing.T) {
 	archive, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
 		Name: "archive", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://s3.example.com",
-		Bucket: "bucket", AccessKeySecret: "archive-secret", SpecialClassRequest: storageconfig.SpecialClassRequest{MountProfile: "archive"},
+		Bucket: "bucket", AccessKeySecret: "archive-secret", MountProfile: "archive",
 	})
 	require.NoError(t, err)
 	secret, err := storageconfig.RenderReplication("default", "sc-archive", archive)

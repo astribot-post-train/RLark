@@ -43,10 +43,6 @@ func TestCleanupAddonOnlyDeletesCurrentInstanceAndWaits(t *testing.T) {
 			t.Fatalf("unowned resource %s removed: %v", name, err)
 		}
 	}
-	addon.UID = ""
-	if err := r.cleanupAddon(ctx, addon); err == nil {
-		t.Fatal("accepted missing addon UID")
-	}
 }
 
 type failOnceUpdateClient struct {

@@ -2,6 +2,7 @@
 // rlark.io/cameras (the site-node view's `cameras`), written when a camera's state changes, and the same JSON live
 // (rates and ages) from the Gateway's GET .../nodes/{name}/cameras.
 import { withQuery } from "../../api.js";
+import { formatAgo } from "./stationDisplay.js";
 
 // The views a robot may have, in the order of its camera wall: head, torso / wrist_left, wrist_right.
 export const CAMERA_VIEWS = [
@@ -78,7 +79,7 @@ export interface CameraCell {
   advice?: string;
 }
 
-const viewNames: Record<CameraView, [string, string]> = {
+export const cameraViewNames: Record<CameraView, [string, string]> = {
   head: ["头部", "Head"],
   torso: ["躯干", "Torso"],
   wrist_left: ["左腕", "Left wrist"],
@@ -94,31 +95,22 @@ const stuckBadges: [string, string, string][] = [
   ["相机驱动重启后所有相机仍然没有画面", "驱动重启后所有相机都没画面，需整机重启", "No camera sends after a driver restart: restart the robot"],
 ];
 
+// Recovery reached its last step (power cycle or USB reset) and the camera still sends nothing.
+const cameraStuck = (camera: CameraReport) =>
+  camera.step === 3 && (camera.state === "stale" || camera.state === "absent");
+
 // A stuck camera that sends again is as its frames say: it leaves stuck once they have held for 5 minutes.
-export function cameraBadge(
-  camera: CameraReport,
-  zh: boolean,
-): { badge: string; tone: CameraTone } {
+export function cameraBadge(camera: CameraReport, zh: boolean): { badge: string; tone: CameraTone } {
+  if (cameraStuck(camera)) {
+    const said = stuckBadges.find(([reason]) => camera.last_result?.startsWith(reason));
+    return { badge: said ? said[zh ? 1 : 2] : zh ? "需要断电或 USB 复位" : "Needs a power cycle or USB reset", tone: "failed" };
+  }
   if (camera.state === "stale" || camera.state === "absent") {
-    if (camera.step === 3) {
-      const said = stuckBadges.find(([reason]) => camera.last_result?.startsWith(reason));
-      return {
-        badge: said ? said[zh ? 1 : 2] : zh ? "需要断电或 USB 复位" : "Needs a power cycle or USB reset",
-        tone: "failed",
-      };
-    }
-    if (camera.step === 1 || camera.step === 2) {
-      return {
-        badge: zh
-          ? `恢复中 第 ${camera.step} 步`
-          : `Recovering, step ${camera.step}`,
-        tone: "pending",
-      };
-    }
+    if (camera.step === 1 || camera.step === 2)
+      return { badge: zh ? `恢复中 第 ${camera.step} 步` : `Recovering, step ${camera.step}`, tone: "pending" };
     return { badge: zh ? "无画面" : "No frames", tone: "failed" };
   }
-  if (camera.state === "slow")
-    return { badge: zh ? "帧率低" : "Low frame rate", tone: "pending" };
+  if (camera.state === "slow") return { badge: zh ? "帧率低" : "Low frame rate", tone: "pending" };
   return { badge: zh ? "正常" : "OK", tone: "online" };
 }
 
@@ -127,8 +119,8 @@ export function cameraAge(
   zh: boolean,
 ): string {
   if (seconds == null) return "—";
-  const shown = seconds < 10 ? seconds.toFixed(1) : String(Math.round(seconds));
-  return zh ? `${shown} 秒前` : `${shown} s ago`;
+  // Under ten seconds a tenth still tells a live camera from a stuck one.
+  return seconds < 10 ? (zh ? `${seconds.toFixed(1)} 秒前` : `${seconds.toFixed(1)}s ago`) : formatAgo(Math.round(seconds), zh);
 }
 
 // The guest card's four cells. The station list often has no camera report; that is not a camera that never
@@ -155,49 +147,19 @@ export function cameraCells(
   live = true,
 ): CameraCell[] {
   return CAMERA_VIEWS.map((view) => {
-    const name = viewNames[view][zh ? 0 : 1];
-    const unread = {
-      badge: zh ? "读不到实时状态" : "Live state unavailable",
-      tone: "stopped" as const,
-      age: "—",
-      frames: false,
-    };
-    if (!report)
-      return live
-        ? {
-            view,
-            name,
-            badge: zh ? "等待相机状态" : "Waiting for the cameras",
-            tone: "stopped",
-            age: "—",
-            frames: false,
-          }
-        : { view, name, ...unread };
+    const dark = { view, name: cameraViewNames[view][zh ? 0 : 1], tone: "stopped" as const, age: "—", frames: false };
+    const unread = zh ? "读不到实时状态" : "Live state unavailable";
+    if (!report) return { ...dark, badge: live ? (zh ? "等待相机状态" : "Waiting for the cameras") : unread };
     const camera = report.cameras[view];
-    if (!camera)
-      return {
-        view,
-        name,
-        present: false,
-        badge: zh ? "该本体没有这路相机" : "This body has no such camera",
-        tone: "stopped",
-        age: "—",
-        frames: false,
-      };
-    if (!live) return { view, name, present: true, ...unread };
-    const stuck =
-      camera.step === 3 &&
-      (camera.state === "stale" || camera.state === "absent");
+    if (!camera) return { ...dark, present: false, badge: zh ? "该本体没有这路相机" : "This body has no such camera" };
+    if (!live) return { ...dark, present: true, badge: unread };
     return {
-      view,
-      name,
+      ...dark,
       present: true,
       ...cameraBadge(camera, zh),
       age: cameraAge(camera.age_seconds, zh),
       frames: camera.state !== "absent",
-      note: stuck
-        ? [camera.last_result, camera.diagnosis].filter(Boolean).join("；")
-        : undefined,
+      note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join("；") : undefined,
       advice: camera.usb_advice ?? undefined,
     };
   });

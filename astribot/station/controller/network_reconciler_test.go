@@ -849,23 +849,7 @@ func TestNetworkTellsTheHubsOfADiscoverySiteWhatToLookForAndSaysWhenOneGoesSilen
 	objects = append(objects, testMember("robot-01", "cp", "key-cp", "10.11.13.192")...)
 	objects = append(objects, testMember("robot-01", "s1u-01-x86", "key-robot-1", "192.168.0.10")...)
 	r, c := newNetworkTest(t, objects...)
-	stale := func() *metav1.Condition {
-		t.Helper()
-		reconcileNetwork(t, r)
-		var stored stationv1alpha1.SiteNetwork
-		if err := c.Get(ctx, testNetworkKey, &stored); err != nil {
-			t.Fatal(err)
-		}
-		for i := range stored.Status.Conditions {
-			if stored.Status.Conditions[i].Type == "DiscoveryStale" {
-				return &stored.Status.Conditions[i]
-			}
-		}
-		return nil
-	}
-	if condition := stale(); condition != nil {
-		t.Fatalf("an idle site has no scan freshness condition: %+v", condition)
-	}
+	reconcileNetwork(t, r)
 
 	hub := enrollmentStatus(t, c, "robot-01", "cp")
 	want := &network.Discovery{Ranges: []string{"192.168.31.0/24"}, IntervalSeconds: 30, Ports: []int{22}, HostKeys: []string{factory}, RelayPort: network.DiscoveryRelayPort, RelayFrom: "10.254.240.1"}
@@ -890,7 +874,7 @@ func TestNetworkTellsTheHubsOfADiscoverySiteWhatToLookForAndSaysWhenOneGoesSilen
 			t.Fatal(err)
 		}
 	}
-	stale()
+	reconcileNetwork(t, r)
 	if got := configOf(t, enrollmentStatus(t, c, "robot-01", "cp")).Discovery; got == nil || !slices.Equal(got.HostKeys, []string{factory, rotated}) {
 		t.Fatalf("what the lab's hub looks for with a joined machine: %+v", got)
 	}
@@ -900,8 +884,9 @@ func TestNetworkTellsTheHubsOfADiscoverySiteWhatToLookForAndSaysWhenOneGoesSilen
 	_ = c.Get(ctx, testNetworkKey, &stored)
 	stored.Spec.Sites[1].Discovery = nil
 	_ = c.Update(ctx, &stored)
-	if condition := stale(); condition != nil {
-		t.Fatalf("no site declares discovery: %+v", condition)
+	reconcileNetwork(t, r)
+	if got := configOf(t, enrollmentStatus(t, c, "robot-01", "cp")).Discovery; got != nil {
+		t.Fatalf("no site declares discovery: %+v", got)
 	}
 }
 
@@ -942,7 +927,7 @@ func TestARedeemedAdmissionSaysWhereItsJoinStands(t *testing.T) {
 	redeemed := metav1.NewTime(now.Add(-5 * time.Minute))
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "nb260706069"},
 		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", PublicKey: "key", RedeemedAt: &redeemed}}
-	if step := joinStep(admission, nil); !strings.Contains(step, "还没回来取入网令牌") {
+	if step := joinStep(admission, nil); !strings.Contains(step, "JoinTokenNotFetched") {
 		t.Fatalf("before the token: %q", step)
 	}
 	admission.Annotations = map[string]string{JoinTokenIssuedAnnotation: now.Add(-4 * time.Minute).Format(time.RFC3339)}
@@ -953,16 +938,16 @@ func TestARedeemedAdmissionSaysWhereItsJoinStands(t *testing.T) {
 		t.Fatalf("token given, no report since: %q", step)
 	}
 	enrollment.Status.Observation = &stationv1alpha1.NodeObservation{NodeUID: "new-uid", ReportedAt: metav1.NewTime(now)}
-	if step := joinStep(admission, enrollment); !strings.Contains(step, "以前的节点上") || !strings.Contains(step, "delete this node record") {
+	if step := joinStep(admission, enrollment); !strings.Contains(step, "NodeRecordOfEarlierNode") || !strings.Contains(step, "delete this node record") {
 		t.Fatalf("reported, the record still of the gone node: %q", step)
 	}
 	enrollment.Spec.NodeUID, enrollment.Spec.Retired = "new-uid", true
-	if step := joinStep(admission, enrollment); !strings.Contains(step, "已被移除") {
+	if step := joinStep(admission, enrollment); !strings.Contains(step, "NodeRecordRetired") {
 		t.Fatalf("reported, the record's own node removed: %q", step)
 	}
 	enrollment.Spec.Retired = false
 	enrollment.Status.Phase, enrollment.Status.Reason = stationv1alpha1.NetworkEnrollmentRejected, "the machine moved"
-	if step := joinStep(admission, enrollment); !strings.Contains(step, "隧道登记还没通过：the machine moved") {
+	if step := joinStep(admission, enrollment); !strings.Contains(step, "TunnelNotEnrolled: the node reported; its tunnel enrollment has not passed: the machine moved") {
 		t.Fatalf("reported, enrollment rejected: %q", step)
 	}
 }

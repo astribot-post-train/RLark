@@ -248,28 +248,15 @@ func processes(match func(marker string) bool) []int {
 }
 
 // stop ends a container the way a runtime does: SIGTERM, up to grace for
-// its processes to exit, then SIGKILL. Signals go to every marked process
-// and to the process groups they were in, which also reaches children that
-// dropped their environment.
+// its processes to exit, then SIGKILL.
 func stop(marker string, grace time.Duration) {
 	ours := func(m string) bool { return m == marker }
 	groups := map[int]bool{}
-	signal := func(sig syscall.Signal) {
-		for _, pid := range processes(ours) {
-			if group, err := syscall.Getpgid(pid); err == nil {
-				groups[group] = true
-			}
-			syscall.Kill(pid, sig)
-		}
-		for group := range groups {
-			syscall.Kill(-group, sig)
-		}
-	}
-	signal(syscall.SIGTERM)
+	signalAll(ours, groups, syscall.SIGTERM)
 	for deadline := time.Now().Add(grace); time.Now().Before(deadline) && len(processes(ours)) > 0; {
 		time.Sleep(100 * time.Millisecond)
 	}
-	signal(syscall.SIGKILL)
+	signalAll(ours, groups, syscall.SIGKILL)
 }
 
 // killLeftovers kills the containers of an earlier agent on this machine: the
@@ -277,14 +264,24 @@ func stop(marker string, grace time.Duration) {
 // until they are gone, so their GPUs are free.
 func killLeftovers() {
 	all := func(string) bool { return true }
-	for pids := processes(all); len(pids) > 0; pids = processes(all) {
-		for _, pid := range pids {
-			if group, err := syscall.Getpgid(pid); err == nil {
-				syscall.Kill(-group, syscall.SIGKILL)
-			}
-			syscall.Kill(pid, syscall.SIGKILL)
-		}
+	for len(processes(all)) > 0 {
+		signalAll(all, map[int]bool{}, syscall.SIGKILL)
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// signalAll signals every process match marks and the process groups they
+// were in, which also reaches children that dropped their environment. groups
+// keeps the groups across calls, after their marked processes are gone.
+func signalAll(match func(marker string) bool, groups map[int]bool, sig syscall.Signal) {
+	for _, pid := range processes(match) {
+		if group, err := syscall.Getpgid(pid); err == nil {
+			groups[group] = true
+		}
+		syscall.Kill(pid, sig)
+	}
+	for group := range groups {
+		syscall.Kill(-group, sig)
 	}
 }
 
@@ -299,29 +296,9 @@ func readLog(path string, opts corev1.PodLogOptions, w io.Writer, follow func() 
 	}
 	defer file.Close()
 	if opts.TailLines != nil {
-		// Read backwards from the end to the start of the last TailLines lines,
-		// so a short tail of a long log reads little. The log ends with a
-		// newline, which does not start a line: found begins at -1.
-		size, err := file.Seek(0, io.SeekEnd)
+		offset, err := tailOffset(file, *opts.TailLines)
 		if err != nil {
 			return err
-		}
-		offset, found, buffer := int64(0), int64(-1), make([]byte, 64<<10)
-		for end := size; end > 0 && offset == 0; {
-			start := max(0, end-int64(len(buffer)))
-			chunk := buffer[:end-start]
-			if _, err := file.ReadAt(chunk, start); err != nil {
-				return err
-			}
-			for i := len(chunk) - 1; i >= 0; i-- {
-				if chunk[i] == '\n' {
-					if found++; found == *opts.TailLines {
-						offset = start + int64(i) + 1
-						break
-					}
-				}
-			}
-			end = start
 		}
 		if _, err := file.Seek(offset, io.SeekStart); err != nil {
 			return err
@@ -377,4 +354,29 @@ func readLog(path string, opts corev1.PodLogOptions, w io.Writer, follow func() 
 			return err
 		}
 	}
+}
+
+// tailOffset is where the last lines of file start. It reads backwards from
+// the end, so a short tail of a long log reads little. The log ends with a
+// newline, which does not start a line: found begins at -1.
+func tailOffset(file *os.File, lines int64) (int64, error) {
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+	found, buffer := int64(-1), make([]byte, 64<<10)
+	for end := size; end > 0; {
+		start := max(0, end-int64(len(buffer)))
+		chunk := buffer[:end-start]
+		if _, err := file.ReadAt(chunk, start); err != nil {
+			return 0, err
+		}
+		for i := bytes.LastIndexByte(chunk, '\n'); i >= 0; i = bytes.LastIndexByte(chunk[:i], '\n') {
+			if found++; found == lines {
+				return start + int64(i) + 1, nil
+			}
+		}
+		end = start
+	}
+	return 0, nil
 }

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -52,34 +52,31 @@ func (r *KubernetesVersionReporter) Start(ctx context.Context) error {
 
 // Report reads every registered cluster's versions once.
 func (r *KubernetesVersionReporter) Report(ctx context.Context) error {
-	clusters := &unstructured.UnstructuredList{}
-	clusters.SetGroupVersionKind(clusterListGVK)
+	clusters := &rlarkv1alpha1.ClusterList{}
 	if err := r.Reader.List(ctx, clusters); err != nil {
 		return fmt.Errorf("list RLark Clusters: %w", err)
 	}
 	var errs []error
 	for i := range clusters.Items {
 		if err := r.reportCluster(ctx, &clusters.Items[i]); err != nil {
-			errs = append(errs, fmt.Errorf("cluster %s: %w", clusters.Items[i].GetName(), err))
+			errs = append(errs, fmt.Errorf("cluster %s: %w", clusters.Items[i].Name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (r *KubernetesVersionReporter) reportCluster(ctx context.Context, cluster *unstructured.Unstructured) error {
-	namespace, _, _ := unstructured.NestedString(cluster.Object, "spec", "agentNamespace")
-	nodes := &unstructured.UnstructuredList{}
-	nodes.SetGroupVersionKind(rlarkNodeGVK.GroupVersion().WithKind("NodeList"))
-	if err := r.Reader.List(ctx, nodes, client.InNamespace(namespace)); err != nil {
+func (r *KubernetesVersionReporter) reportCluster(ctx context.Context, cluster *rlarkv1alpha1.Cluster) error {
+	nodes := &rlarkv1alpha1.NodeList{}
+	if err := r.Reader.List(ctx, nodes, client.InNamespace(cluster.Spec.AgentNamespace)); err != nil {
 		return fmt.Errorf("list RLark Nodes: %w", err)
 	}
-	version, kubelets, reason, readErr := r.readMember(ctx, cluster.GetName())
+	version, kubelets, reason, readErr := r.readMember(ctx, cluster.Name)
 	var errs []error
 	for i := range nodes.Items {
 		values := map[string]string{KubernetesVersionErrorAnnotation: reason}
 		if readErr == nil {
 			values[KubernetesVersionAnnotation] = version
-			if kubelet, ok := kubelets[nodes.Items[i].GetName()]; ok {
+			if kubelet, ok := kubelets[nodes.Items[i].Name]; ok {
 				values[KubeletVersionAnnotation] = kubelet
 			}
 		}
@@ -111,8 +108,8 @@ func (r *KubernetesVersionReporter) readMember(ctx context.Context, name string)
 }
 
 // annotate writes the values that differ from object's annotations in one merge patch; "" removes an annotation.
-func (r *KubernetesVersionReporter) annotate(ctx context.Context, object *unstructured.Unstructured, values map[string]string) error {
-	current := object.GetAnnotations()
+func (r *KubernetesVersionReporter) annotate(ctx context.Context, object *rlarkv1alpha1.Node, values map[string]string) error {
+	current := object.Annotations
 	changes := map[string]any{}
 	for key, value := range values {
 		existing, ok := current[key]
@@ -128,7 +125,7 @@ func (r *KubernetesVersionReporter) annotate(ctx context.Context, object *unstru
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": changes}})
 	if err := r.Writer.Patch(ctx, object, client.RawPatch(types.MergePatchType, patch)); err != nil {
-		return fmt.Errorf("annotate Node %s: %w", object.GetName(), err)
+		return fmt.Errorf("annotate Node %s: %w", object.Name, err)
 	}
 	return nil
 }

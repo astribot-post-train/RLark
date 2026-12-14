@@ -2,12 +2,12 @@ package controller
 
 import (
 	"context"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"reflect"
 	"testing"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -20,6 +20,7 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	_ = rlarkv1alpha1.AddToScheme(scheme)
 	class := &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: "robot-s1u"}, Spec: stationv1alpha1.NodeClassSpec{
 		Labels: map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot"}, Taints: []string{"rlark.io/node-category=robot:NoSchedule"},
 		Naming: &stationv1alpha1.NodeClassNaming{NodeName: "s1u-%02d-x86", DisplayName: "S1U-%03d"}}}
@@ -28,9 +29,8 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robot", Name: name},
 			Spec:       stationv1alpha1.NodeAdmissionSpec{ClusterID: "rlark-robot-s1u-01", Labels: labels, NodeClass: "robot-s1u"}}
 	}
-	node := func(name string, labels, annotations map[string]string) *unstructured.Unstructured {
-		n := &unstructured.Unstructured{}
-		n.SetGroupVersionKind(rlarkNodeGVK)
+	node := func(name string, labels, annotations map[string]string) *rlarkv1alpha1.Node {
+		n := &rlarkv1alpha1.Node{}
 		n.SetNamespace("rlark-robot-s1u-01")
 		n.SetName(name)
 		n.SetLabels(labels)
@@ -81,7 +81,7 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 		got.GetAnnotations()[nodeClassLabelsAnnotation] != "rlark.io/node-category,rlark.io/robot-model,rlark.io/station" {
 		t.Fatalf("management Node of s1u-03: %v %v", got.GetLabels(), got.GetAnnotations())
 	}
-	if name, _, _ := unstructured.NestedString(got.Object, "spec", "displayName"); name != "S1U-003" {
+	if name := got.Spec.DisplayName; name != "S1U-003" {
 		t.Fatalf("the console's name of s1u-03: %q", name)
 	}
 	untouched := node("s1u-01-x86", nil, nil)

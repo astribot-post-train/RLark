@@ -4,9 +4,7 @@ kind: ClusterRole
 metadata:
   name: station-operator-writer
 rules:
-  - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["patch"]
+  - {apiGroups: [""], resources: ["nodes"], verbs: ["patch"]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

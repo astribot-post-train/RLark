@@ -1,5 +1,4 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import "./StationDetailDialog.css";
 
 // The one open station, in a native modal: the tiles and rows stay exactly where they are while the detail owns
 // the top layer. The shell provides the dialog element, the close button and a host slot for the power toast,
@@ -15,22 +14,19 @@ export function StationDetailDialog({ labelledBy, onClose, children }: {
   dismiss.current = onClose;
 
   useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
+    const element = dialog.current!;
     if (!element.open) element.showModal();
-    // The panel's title is the dialog's first stop. It is focused here, after showModal, because the panel's own
-    // effect runs before the element enters the top layer, when nothing inside can hold focus yet.
+    // Focus the panel title after showModal so it can receive focus inside the top layer.
     element.querySelector<HTMLElement>("[data-detail-title]")?.focus({ preventScroll: true });
     const closed = () => dismiss.current();
     // A child camera zoom dialog owns Escape while it is open: swallow this dialog's cancel so one key press
-    // closes exactly one layer. closedBy=none (set by the page) is the primary guard; this is the fallback.
+    // closes exactly one layer.
     const cancel = (event: Event) => {
       if (document.querySelector(".station-camera-dialog[open]")) event.preventDefault();
     };
     element.addEventListener("close", closed);
     element.addEventListener("cancel", cancel);
-    // The element goes away with the component; closing it here would fire a close event during StrictMode's
-    // effect replay and dismiss the dialog the replay just opened.
+    // Closing in cleanup would fire a close event during StrictMode's effect replay.
     return () => {
       element.removeEventListener("close", closed);
       element.removeEventListener("cancel", cancel);

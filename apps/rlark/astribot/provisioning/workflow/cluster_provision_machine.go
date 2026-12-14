@@ -21,7 +21,7 @@ import (
 type DialFunc func(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password []byte, hostKey string) (provisioning.Machine, string, error)
 
 func (r *provisionRun) precheck(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	machine, err := r.needMachine(ctx, p)
+	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -53,11 +53,11 @@ func (g *Service) nodeNameTaken(ctx context.Context, name string) (string, error
 			return "a node of " + node.Namespace, nil
 		}
 	}
-	network, err := g.provisionNetwork(ctx)
+	network, err := g.siteNetwork(ctx)
 	if err != nil {
 		return "", err
 	}
-	for _, node := range network.Nodes() {
+	for _, node := range network.Spec.Nodes {
 		if node.NodeName == name {
 			return "declared in the SiteNetwork for " + node.ClusterID, nil
 		}
@@ -70,7 +70,7 @@ func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	if err != nil {
 		return "", err
 	}
-	machine, err := r.needMachine(ctx, p)
+	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -84,25 +84,25 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if p.Spec.Machine == nil {
 		return r.awaitCodeMachine(ctx, p)
 	}
-	machine, err := r.needMachine(ctx, p)
+	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
 	}
 	facts := p.Status.Facts
-	network, err := r.g.provisionNetwork(ctx)
+	network, err := r.g.siteNetwork(ctx)
 	if err != nil {
 		return "", err
 	}
-	document := network.Declared(p.Name, facts.NodeName)
+	document := provisioning.Declared(network, p.Name, facts.NodeName)
 	if document == "" {
 		return "", fmt.Errorf("the SiteNetwork publishes no tunnel document for %s (status.declared): station-controller has not taken the declaration", facts.NodeName)
 	}
-	if _, err := machine.Run(ctx, claimProvisionHost(p.UID), nil, nil); err != nil {
+	if _, err := machine.Run(ctx, hostScript("claim-provision-host", hostScriptParams{Owner: string(p.UID)}), nil, nil); err != nil {
 		return "", fmt.Errorf("claim the control-plane host: %w", err)
 	}
 	// The machine's tunnel first, waited for on its peers' reports (awaitTunnel): the installer's own wait for a
 	// handshake (station-gateway --await-peers) has no Station API to ask on a declared hub.
-	if _, err := machine.Run(ctx, tunnelScript, strings.NewReader(document), nil); err != nil {
+	if _, err := machine.Run(ctx, hostScript("tunnel", hostScriptParams{}), strings.NewReader(document), nil); err != nil {
 		return "", err
 	}
 	var seen rlarkv1alpha1.NodeJoinFacts
@@ -115,7 +115,7 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if err != nil {
 		return tunnel, err
 	}
-	if _, err := machine.Run(ctx, recordProvisionHostCluster(p.UID), nil, nil); err != nil {
+	if _, err := machine.Run(ctx, hostScript("record-provision-host-cluster", hostScriptParams{Owner: string(p.UID)}), nil, nil); err != nil {
 		return tunnel, fmt.Errorf("record the host's Kubernetes cluster UID: %w", err)
 	}
 	if ready := provisioning.OutputValues(out)["ready"]; ready != "True" {
@@ -171,7 +171,7 @@ func (r *provisionRun) adminConf(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 		}
 		return secret.Data[stationidentity.ControlPlaneKubeconfig], nil
 	}
-	machine, err := r.needMachine(ctx, p)
+	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return nil, err
 	}

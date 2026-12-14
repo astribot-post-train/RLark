@@ -134,7 +134,7 @@ class RollCall:
             self.pose.power.repair and self.pose.power.repair.calling()
         ):
             return "locate_call_active"
-        return self.pose.refusal(take=True)  # a person's roll call takes the robot from its Run (user 12-10)
+        return self.pose.refusal(take=True)  # a person's roll call takes the robot from its Run
 
     def request(self, body):
         action = body.get("action")

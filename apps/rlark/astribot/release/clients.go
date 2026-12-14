@@ -1,18 +1,15 @@
 package release
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // composeVariables is the variable of the control plane's env file that
@@ -46,15 +43,12 @@ func (c Compose) Configs(ctx context.Context) (map[string]string, error) {
 func (c Compose) running(ctx context.Context, format string) (map[string]string, error) {
 	read := map[string]string{}
 	for service := range composeVariables {
-		out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.State.Running}} "+format, service).CombinedOutput()
+		out, found, err := inspect(ctx, "{{.State.Running}} "+format, service)
 		if err != nil {
-			if strings.Contains(strings.ToLower(string(out)), "no such object") {
-				continue
-			}
-			return nil, fmt.Errorf("docker inspect %s: %w", service, err)
+			return nil, err
 		}
-		running, value, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
-		if running == "true" {
+		running, value, _ := strings.Cut(out, " ")
+		if found && running == "true" {
 			read[service] = value
 		}
 	}
@@ -189,8 +183,7 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 		return fmt.Errorf("docker compose up %s: %w: %s", service, err, out)
 	}
 	// A service that depends on this one holds the address of the container it replaced (the console's nginx
-	// resolved rlark-gateway when it started, and answered 502 after the gateway alone was replaced, 11-19):
-	// compose does not restart it for an up of the dependency alone, so it is restarted here.
+	// resolves rlark-gateway once, at its start): compose does not restart it for an up of the dependency alone.
 	out, err = exec.CommandContext(ctx, "docker", append(compose, "config", "--format", "json")...).Output()
 	if err != nil {
 		return fmt.Errorf("docker compose config: %w", err)
@@ -216,14 +209,11 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 
 func (c Compose) removeOrphan(ctx context.Context, service string) error {
 	format := `{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}`
-	out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", format, service).CombinedOutput()
-	if err != nil {
-		if strings.Contains(strings.ToLower(string(out)), "no such object") {
-			return nil
-		}
-		return fmt.Errorf("docker inspect orphan %s: %w", service, err)
+	got, found, err := inspect(ctx, format, service)
+	if err != nil || !found {
+		return err
 	}
-	if got, want := strings.TrimSpace(string(out)), c.Project+" "+service; got != want {
+	if want := c.Project + " " + service; got != want {
 		return fmt.Errorf("refuse to remove container %s: compose ownership is %q, want %q", service, got, want)
 	}
 	if out, err := exec.CommandContext(ctx, "docker", "rm", "-f", service).CombinedOutput(); err != nil {
@@ -232,17 +222,14 @@ func (c Compose) removeOrphan(ctx context.Context, service string) error {
 	return nil
 }
 
-// logTo writes every line to out with the time of day, and to the record.
-type logTo struct {
-	out    io.Writer
-	record *bufio.Writer
-}
-
-func (l logTo) printf(format string, args ...any) {
-	line := time.Now().Format("15:04:05") + " " + fmt.Sprintf(format, args...) + "\n"
-	_, _ = io.WriteString(l.out, line)
-	if l.record != nil {
-		_, _ = l.record.WriteString(line)
-		_ = l.record.Flush()
+// inspect is what format reads of the container service, trimmed; found is false when there is no such container.
+func inspect(ctx context.Context, format, service string) (string, bool, error) {
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", format, service).CombinedOutput()
+	if err != nil && strings.Contains(strings.ToLower(string(out)), "no such object") {
+		return "", false, nil
 	}
+	if err != nil {
+		return "", false, fmt.Errorf("docker inspect %s: %w", service, err)
+	}
+	return strings.TrimSpace(string(out)), true, nil
 }

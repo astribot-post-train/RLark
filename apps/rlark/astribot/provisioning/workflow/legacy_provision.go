@@ -4,19 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
-	"github.com/rlinf/rlark/apps/rlark/astribot/release"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -36,18 +30,8 @@ type provisionMigration struct {
 	NativeClusterUID         types.UID                 `json:"native_cluster_uid"`
 }
 
-type provisionCredentialRef struct{ namespace, name string }
+const provisionOwnershipOrigin = "rlark.io/provision-ownership-origin"
 
-func (g *Service) provisionCredentials(name string) map[string]provisionCredentialRef {
-	return map[string]provisionCredentialRef{
-		"station-read":       {stationMemberCredentialNamespace, stationmember.SecretName(name)},
-		"station-operations": {stationOperationCredentialNamespace, stationmember.SecretName(name)},
-		"release":            {release.CredentialNamespace, release.CredentialName(name)},
-		"agent-certificate":  {g.namespace, "rlark-agent-cert-" + provisionAgentID(name)},
-	}
-}
-
-// HandleMigrateClusterProvision records receipts for resources whose original
 // ownership an administrator has verified against independent history.
 func (g *Service) HandleMigrateClusterProvision(c *gin.Context) {
 	var request provisionMigration
@@ -172,7 +156,7 @@ func (g *Service) planLegacyProvision(ctx context.Context, p *rlark.ClusterProvi
 		})
 	}
 	if request.SiteNetwork != nil {
-		object, err := stationidentity.ReadSiteNetwork(ctx, g.stationClient)
+		object, err := g.siteNetwork(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -185,7 +169,7 @@ func (g *Service) planLegacyProvision(ctx context.Context, p *rlark.ClusterProvi
 			return nil, reject(fmt.Errorf("the network declaration has a different owner"))
 		}
 		if owner == "" {
-			if present, matches := legacyProvisionNetwork(p, object); !present || !matches {
+			if present, matches := provisionNetworkDeclared(p, object); !present || !matches {
 				return nil, reject(fmt.Errorf("the reviewed SiteNetwork does not match the provision's original declaration"))
 			}
 			annotations := object.GetAnnotations()
@@ -195,7 +179,7 @@ func (g *Service) planLegacyProvision(ctx context.Context, p *rlark.ClusterProvi
 			annotations[key] = receipt
 			object.SetAnnotations(annotations)
 			actions = append(actions, func(ctx context.Context) error {
-				_, err := g.stationClient.Resource(siteNetworkGVR).Namespace(object.GetNamespace()).Update(ctx, object, metav1.UpdateOptions{})
+				_, err := g.updateSiteNetwork(ctx, object)
 				return err
 			})
 		}
@@ -222,37 +206,4 @@ func compatibleProvisionCluster(p *rlark.ClusterProvision, cluster *rlark.Cluste
 	savedOwner := cluster.Annotations[ownership.ProvisionUID]
 	return cluster.Spec.AgentNamespace == p.Name && (savedCluster == "" || savedCluster == string(cluster.UID)) &&
 		(savedOwner == "" || savedOwner == string(p.UID))
-}
-
-func provisionNetworkReceipt(p *rlark.ClusterProvision, object *unstructured.Unstructured) (owner, receipt string) {
-	facts := p.Status.Facts
-	return object.GetAnnotations()[siteProvisionAnnotation(p.Name)], siteProvisionReceipt(p.UID, object.GetUID(), "cp."+p.Name+".rlark.internal", facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
-}
-
-// A historical declaration can be partially removed. Remaining entries must
-// still agree with the provision, and sibling node and site records stay independent.
-func legacyProvisionNetwork(p *rlark.ClusterProvision, object *unstructured.Unstructured) (present, matches bool) {
-	f := p.Status.Facts
-	matches = true
-	n := provisioning.Network{Object: object}
-	for _, entry := range n.Entries("spec", "names") {
-		if entry["name"] == "cp."+p.Name+".rlark.internal" {
-			present = true
-			matches = matches && f.TunnelAddress != "" && entry["address"] == f.TunnelAddress
-		}
-	}
-	for _, entry := range n.Entries("spec", "nodes") {
-		if f.NodeName != "" && entry["clusterID"] == p.Name && entry["nodeName"] == f.NodeName {
-			present = true
-			matches = matches && f.PublicKey != "" && f.TunnelAddress != "" && entry["address"] == f.TunnelAddress && entry["publicKey"] == f.PublicKey
-		}
-	}
-	for _, entry := range n.Entries("spec", "sites") {
-		members, _, _ := unstructured.NestedStringSlice(entry, "clusters")
-		if slices.Contains(members, p.Name) {
-			present = true
-			matches = matches && p.Spec.Site != "" && entry["name"] == p.Spec.Site
-		}
-	}
-	return present, matches
 }

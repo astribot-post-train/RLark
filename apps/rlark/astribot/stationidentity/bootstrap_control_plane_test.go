@@ -26,7 +26,7 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 	digest := sha256.Sum256([]byte(code))
 	now := time.Unix(1_800_000_000, 0)
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{nodeAdmissionGVR: "NodeAdmissionList"},
+		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList"},
 		&unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 			"metadata": map[string]interface{}{"name": "desk", "namespace": "rlark-shenzhen-gpu"},
@@ -53,7 +53,7 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 	if answer, status, err := b.Redeem(context.Background(), code, key); err != nil || status != http.StatusAccepted {
 		t.Fatalf("redeem: %+v %d %v", answer, status, err)
 	}
-	admissions := management.Resource(nodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
+	admissions := management.Resource(NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
 	admission, _ := admissions.Get(context.Background(), "desk", metav1.GetOptions{})
 	admission.Object["status"] = map[string]interface{}{"phase": "Redeemed", "publicKey": key, "address": "10.254.240.3", "config": `{"interface":"st-wg0"}`}
 	if _, err := admissions.Update(context.Background(), admission, metav1.UpdateOptions{}); err != nil {

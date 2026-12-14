@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,13 +35,20 @@ const (
 func setWHEPTestConfig(t *testing.T, origin string) {
 	t.Helper()
 	t.Setenv("RLARK_CAMERA_WHEP_ORIGIN", origin)
-	t.Setenv("RLARK_CAMERA_WHEP_USER", "reader")
-	t.Setenv("RLARK_CAMERA_WHEP_PASSWORD", "reader-password")
 	t.Setenv("RLARK_CAMERA_WHEP_CONTROL_ORIGIN", origin)
-	t.Setenv("RLARK_CAMERA_WHEP_CONTROL_USER", "control")
-	t.Setenv("RLARK_CAMERA_WHEP_CONTROL_PASSWORD", "control-password")
 	t.Setenv("RLARK_CAMERA_WHEP_NODES", "s1u-01")
-	t.Setenv("RLARK_CAMERA_SOURCE_KEY", whepTestSource)
+	writeWHEPTestCredentials(t, cameraWHEPCredentialFile{ReaderUser: "reader", ReaderPassword: "reader-password",
+		ControlUser: "control", ControlPassword: "control-password", SourceKey: whepTestSource})
+}
+
+func writeWHEPTestCredentials(t *testing.T, credentials cameraWHEPCredentialFile) {
+	t.Helper()
+	data, _ := json.Marshal(credentials)
+	path := t.TempDir() + "/camera-credentials.json"
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RLARK_CAMERA_CREDENTIAL_FILE", path)
 }
 
 func TestCameraWHEPConfiguration(t *testing.T) {
@@ -52,14 +60,11 @@ func TestCameraWHEPConfiguration(t *testing.T) {
 		}
 	})
 	for _, tc := range []struct{ name, variable, value string }{
-		{"short source key", "RLARK_CAMERA_SOURCE_KEY", strings.Repeat("k", 31)},
 		{"empty node allowlist", "RLARK_CAMERA_WHEP_NODES", ""},
 		{"empty node entry", "RLARK_CAMERA_WHEP_NODES", "s1u-01,"},
 		{"duplicate node", "RLARK_CAMERA_WHEP_NODES", "s1u-01,s1u-01"},
-		{"empty reader password", "RLARK_CAMERA_WHEP_PASSWORD", ""},
 		{"empty control origin", "RLARK_CAMERA_WHEP_CONTROL_ORIGIN", ""},
-		{"empty control password", "RLARK_CAMERA_WHEP_CONTROL_PASSWORD", ""},
-		{"shared reader and control username", "RLARK_CAMERA_WHEP_CONTROL_USER", "reader"},
+		{"no credential file", "RLARK_CAMERA_CREDENTIAL_FILE", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(tc.variable, tc.value)
@@ -68,24 +73,24 @@ func TestCameraWHEPConfiguration(t *testing.T) {
 			}
 		})
 	}
+	valid := cameraWHEPCredentialFile{ReaderUser: "reader", ReaderPassword: "reader-password", ControlUser: "control", ControlPassword: "control-password", SourceKey: whepTestSource}
+	for name, change := range map[string]func(*cameraWHEPCredentialFile){
+		"short source key":                   func(c *cameraWHEPCredentialFile) { c.SourceKey = strings.Repeat("k", 31) },
+		"empty reader password":              func(c *cameraWHEPCredentialFile) { c.ReaderPassword = "" },
+		"empty control password":             func(c *cameraWHEPCredentialFile) { c.ControlPassword = "" },
+		"shared reader and control username": func(c *cameraWHEPCredentialFile) { c.ControlUser = "reader" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			credentials := valid
+			change(&credentials)
+			writeWHEPTestCredentials(t, credentials)
+			if media, err := newCameraWHEP(); err == nil || media != nil {
+				t.Fatalf("invalid WHEP credentials: media=%v err=%v", media != nil, err)
+			}
+		})
+	}
 	if media, err := newCameraWHEP(); err != nil || media == nil || media.ready.Load() {
 		t.Fatalf("configured WHEP should start pending reconciliation: media=%v err=%v", media != nil, err)
-	}
-}
-
-func TestCameraWHEPCredentialsPreferProtectedFile(t *testing.T) {
-	path := t.TempDir() + "/camera-credentials.json"
-	if err := os.WriteFile(path, []byte(`{"readerUser":"file-reader","readerPassword":"file-reader-password","controlUser":"file-control","controlPassword":"file-control-password","sourceKey":"01234567890123456789012345678901"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("RLARK_CAMERA_CREDENTIAL_FILE", path)
-	t.Setenv("RLARK_CAMERA_WHEP_USER", "environment-reader")
-	credentials, err := cameraWHEPCredentials()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if credentials.ReaderUser != "file-reader" || credentials.ControlUser != "file-control" {
-		t.Fatalf("credential file was not used: reader=%q control=%q", credentials.ReaderUser, credentials.ControlUser)
 	}
 }
 
@@ -184,8 +189,6 @@ func newWHEPFixture(t *testing.T, control http.HandlerFunc) *whepFixture {
 			cameraMedia: media,
 			stationClient: stationHandlerClient(
 				stationHandlerCluster("robot", "rlark-robot"),
-				stationHandlerCluster("duplicate-a", "rlark-duplicate"),
-				stationHandlerCluster("duplicate-b", "rlark-duplicate"),
 			),
 		},
 		accessors: map[string]*resourceAccessor{"nodes": {
@@ -310,7 +313,7 @@ func TestCameraWHEPRouteAuthorizationAndErrors(t *testing.T) {
 		{whepTestRoute + whepTestScope, "application/sdp", strings.Repeat("x", cameraSDPLimit+1), http.StatusBadRequest},
 		{whepTestRoute, "application/sdp", whepTestOffer, http.StatusBadRequest},
 		{whepTestNode + "/cameras/invalid/whep" + whepTestScope, "application/sdp", whepTestOffer, http.StatusBadRequest},
-		{whepTestRoute + "?namespace=rlark-duplicate", "application/sdp", whepTestOffer, http.StatusConflict},
+		{whepTestRoute + "?namespace=rlark-unregistered", "application/sdp", whepTestOffer, http.StatusConflict},
 	} {
 		f.call(t, http.MethodPost, tc.path, roleAdmin, "alice", tc.kind, tc.body, tc.want)
 	}

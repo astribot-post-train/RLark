@@ -1,0 +1,207 @@
+/* Shared form-page primitives used by JoinNode and SiteNetworkSettings. */
+
+.astribot-form-page {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  color: var(--ink);
+}
+
+.astribot-form-page > * {
+  min-width: 0;
+}
+
+.astribot-page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+.astribot-page-head h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.astribot-page-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.astribot-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.astribot-page-actions .secondary-button {
+  white-space: nowrap;
+}
+
+.astribot-panel-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.astribot-select-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.astribot-select-card:hover {
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
+  background: color-mix(in srgb, var(--panel-2) 35%, var(--panel));
+}
+
+.astribot-select-card.is-active,
+.astribot-select-card[aria-selected="true"] {
+  border-color: var(--blue);
+  background: var(--blue-bg);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 22%, transparent);
+}
+
+.astribot-select-card-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+}
+
+.astribot-select-card.is-active .astribot-select-card-icon,
+.astribot-select-card[aria-selected="true"] .astribot-select-card-icon {
+  background: var(--panel);
+  color: var(--blue);
+}
+
+.astribot-select-card-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.astribot-select-card-copy strong {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.astribot-select-card-copy small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.astribot-status-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.astribot-status-pill::before {
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+  background: var(--soft);
+  content: "";
+}
+
+.astribot-status-pill.is-ok {
+  border-color: color-mix(in srgb, var(--green) 24%, var(--line));
+  background: var(--green-soft);
+  color: var(--green-ink);
+}
+
+.astribot-status-pill.is-ok::before {
+  background: var(--green);
+}
+
+.astribot-status-pill.is-warn {
+  border-color: color-mix(in srgb, var(--orange) 26%, var(--line));
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+}
+
+.astribot-status-pill.is-warn::before {
+  background: var(--orange);
+}
+
+.astribot-input-group :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background-color: var(--sunken);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.astribot-input-group :is(input, select) {
+  height: 40px;
+  padding: 0 11px;
+  font-weight: 400;
+}
+
+.astribot-input-group select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 9px 36px 9px 11px;
+  line-height: 20px;
+}
+
+.astribot-input-group :is(input, select, textarea):focus,
+.astribot-focus-ring:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
+}
+
+.astribot-disclosure > summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  cursor: pointer;
+}
+
+.astribot-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.astribot-disclosure > summary .astribot-disclosure-chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+
+.astribot-disclosure[open] > summary .astribot-disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+.astribot-disclosure:not([open]) > :not(summary) {
+  display: none;
+}

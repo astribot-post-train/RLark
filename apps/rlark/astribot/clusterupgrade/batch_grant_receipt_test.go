@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
 func TestCorruptGrantNeedsExpiredReceiptFromAnotherAttempt(t *testing.T) {
 	now := time.Now()
-	object := &unstructured.Unstructured{}
-	object.SetUID("original")
+	cluster := &rlark.Cluster{ObjectMeta: metav1.ObjectMeta{UID: "original"}}
 	for _, test := range []struct {
 		name           string
 		cluster, child types.UID
@@ -30,8 +30,8 @@ func TestCorruptGrantNeedsExpiredReceiptFromAnotherAttempt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			object.SetAnnotations(map[string]string{NodeImageGrantAnnotation: "damaged", nodeImageGrantReceipt: string(receipt)})
-			if got := mayIssueGrant(object, ExecutorIdentity{ChildUID: "next"}, now); got != test.want {
+			cluster.Annotations = map[string]string{NodeImageGrantAnnotation: "damaged", nodeImageGrantReceipt: string(receipt)}
+			if got := mayIssueGrant(cluster, ExecutorIdentity{ChildUID: "next"}, now); got != test.want {
 				t.Fatalf("may issue = %t, want %t", got, test.want)
 			}
 		})

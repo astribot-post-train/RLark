@@ -3,118 +3,92 @@ package workflow
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
+	core "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/clientcmd"
+
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 )
 
-const legacyTunnelConfig = "/etc/rlark/station/bootstrap.json"
-const priorTunnelMarker = `
-if [ -e "$marker" ]; then record=$(cat "$marker"); else record=; fi
-marker_sha=$(printf '%s' "$record" | sha256sum)
-`
-const detachedJoinHost = `
-[ ! -e /etc/kubernetes/admin.conf ] &&
-[ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] &&
-[ ! -d /var/lib/rlark/control-plane ] ||
-  { echo 'the historical SSH host still has a Kubernetes installation' >&2; exit 1; }
-state=$(systemctl show rlark-join -p ActiveState --value)
-case "$state" in
-  inactive|failed) ;;
-  *) echo 'the historical SSH host still has an active installer' >&2; exit 1;;
-esac
-`
-
-// A residual worker installation is eligible only for the same cluster and
-// node recorded under the host marker lock. Keep legacy tunnel-only reuse.
-const workerJoinIdentity = `
-if [ -f "$marker.identity" ]; then
-  [ "$(cat "$marker.identity")" = "$join_identity" ] ||
-    { echo 'host belongs to a different SSH join identity' >&2; exit 1; }
-elif [ -e /etc/kubernetes/kubelet.conf ] || [ -e /etc/kubernetes/bootstrap-kubelet.conf ]; then
-  printf '%s\n' 'reason=ownership_missing' 'residual Kubernetes worker has no matching SSH join identity' >&2; exit 1
-fi
-`
-
-const resetDetachedWorker = `
-if [ -e /etc/kubernetes/kubelet.conf ] || [ -e /etc/kubernetes/bootstrap-kubelet.conf ]; then
-  socket=$(sed -n 's|.*--container-runtime-endpoint=\(unix://[^ "]*\).*|\1|p' /var/lib/kubelet/kubeadm-flags.env 2>/dev/null || true)
-  test -x /opt/rlark/bin/kubeadm
-  systemctl stop kubelet
-  /opt/rlark/bin/kubeadm reset --force ${socket:+--cri-socket "$socket"}
-  [ ! -e /etc/kubernetes/kubelet.conf ] && [ ! -e /etc/kubernetes/bootstrap-kubelet.conf ]
-fi
-`
-
-func joinHostIdentity(j *rlark.NodeJoin) string {
-	return "join_identity=" + nodessh.Quote(j.Spec.ClusterID+"/"+j.Spec.NodeName) + "\n"
-}
-
-const rememberJoinHostIdentity = `
-if [ -e "$marker.identity" ]; then
-  [ "$(cat "$marker.identity")" = "$join_identity" ] ||
-    { echo 'host belongs to a different SSH join identity' >&2; exit 1; }
-fi
-(umask 077; printf '%s\n' "$join_identity" > "$marker.identity")
-`
-
-// authorizeLegacyTunnel binds a surviving historical tunnel to the pinned SSH
-// host and the original WireGuard key. A live Node (even with another UID)
-// prevents taking over or removing the old tunnel.
-func (g *Service) authorizeLegacyTunnel(ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin) (string, error) {
-	if j.UID == "" || j.Status.Facts.PublicKey == "" || j.Status.HostKey == "" || g.hooks.ProxyKubeRequest == nil {
-		return "", errors.New("historical tunnel has no verified host key or tunnel identity")
+// authorizeLegacyTunnel serves hosts joined before the join-tunnel marker (/var/lib/rlark/node-join-tunnel.uid)
+// existed: their tunnel, and maybe a worker, are there without a marker, so claiming the host refuses them. It binds
+// such a tunnel to the pinned SSH host and the join's WireGuard key, and a worker to the join's node of the member's
+// own cluster; a live Node (even with another UID) prevents taking it over. It answers what the takeover
+// (claim-legacy-tunnel) must find unchanged.
+func (g *Service) authorizeLegacyTunnel(ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin) (hostScriptParams, error) {
+	params := hostScriptParams{Owner: string(j.UID), Identity: j.Spec.ClusterID + "/" + j.Spec.NodeName}
+	if j.Status.Facts.PublicKey == "" || j.Status.HostKey == "" {
+		return params, errors.New("historical tunnel has no verified host key or tunnel identity")
 	}
-	out, err := machine.Run(ctx, "set -eu\nmarker="+joinTunnelHostMarker+"\n"+joinHostIdentity(j)+lockHostMarker+detachedJoinHost+readLegacyWorkerIdentity+priorTunnelMarker+
-		`if [ ! -e "$marker.identity" ] && { [ -e /etc/kubernetes/kubelet.conf ] || [ -e /etc/kubernetes/bootstrap-kubelet.conf ]; }; then
-  worker=$(legacy_worker_identity)
-  printf 'worker=%s\n' "$worker"
-else
-`+workerJoinIdentity+`
-fi
-printf '%s\n' "${marker_sha%% *}"; cat `+legacyTunnelConfig, nil, nil)
+	out, err := machine.Run(ctx, hostScript("inspect-legacy-tunnel", params), nil, nil)
 	if err != nil {
-		return "", err
+		return params, err
 	}
-	worker := ""
 	if first, rest, _ := strings.Cut(out, "\n"); strings.HasPrefix(first, "worker=") {
-		worker = strings.TrimPrefix(first, "worker=")
-		if err := g.verifyLegacyWorkerIdentity(ctx, j, worker); err != nil {
-			return "", err
+		params.Worker, out = strings.TrimPrefix(first, "worker="), rest
+		if err := g.verifyLegacyWorkerIdentity(ctx, j, params.Worker); err != nil {
+			return params, err
 		}
-		out = rest
 	}
 	markerDigest, document, ok := strings.Cut(out, "\n")
 	if !ok || len(markerDigest) != 64 {
-		return "", errors.New("historical tunnel inspection returned no marker fingerprint")
+		return params, errors.New("historical tunnel inspection returned no marker fingerprint")
 	}
 	var config struct {
 		PublicKey string `json:"publicKey"`
 	}
 	if err := json.Unmarshal([]byte(document), &config); err != nil || config.PublicKey != j.Status.Facts.PublicKey {
-		return "", errors.New("historical tunnel does not match the pinned host's WireGuard key")
+		return params, errors.New("historical tunnel does not match the pinned host's WireGuard key")
 	}
 	if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
-		return "", err
+		return params, err
 	}
-	// Machine.Run captures complete lines and can normalize the final newline.
-	// Check the hash in the same shell representation used for the read.
-	sum := sha256.Sum256([]byte(strings.TrimRight(document, "\n")))
-	return markerDigest + "/" + fmt.Sprintf("%x", sum) + ":" + worker, nil
+	// Machine.Run captures complete lines and can normalize the final newline: hash the shell's representation.
+	params.MarkerDigest, params.DocumentDigest = markerDigest, fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimRight(document, "\n"))))
+	return params, nil
 }
 
-func (g *Service) confirmNativeNodeAbsent(ctx context.Context, j *rlark.NodeJoin) error {
-	if g.hooks.ProxyKubeRequest == nil {
-		return errors.New("member API access is unavailable")
+// verifyLegacyWorkerIdentity checks that a historical worker (its node's name and the digest of its API server and
+// CA) is the join's node of the member's own cluster.
+func (g *Service) verifyLegacyWorkerIdentity(ctx context.Context, j *rlark.NodeJoin, reported string) error {
+	name, digest, ok := strings.Cut(reported, "/")
+	raw, decodeErr := hex.DecodeString(digest)
+	if !ok || name != j.Spec.NodeName || decodeErr != nil || len(raw) != sha256.Size {
+		return fmt.Errorf("the historical worker does not identify the requested node")
 	}
+	response, err := g.hooks.ProxyKubeRequest(ctx, http.MethodGet, provisionAgentID(j.Spec.ClusterID), "api/v1/namespaces/kube-public/configmaps/cluster-info", nil)
+	if err != nil {
+		return fmt.Errorf("verify the historical worker CA: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	var info core.ConfigMap
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&info) != nil || info.Name != "cluster-info" || info.Namespace != "kube-public" {
+		return fmt.Errorf("the member API did not provide its native cluster-info")
+	}
+	config, err := clientcmd.Load([]byte(info.Data["kubeconfig"]))
+	if err != nil || len(config.Clusters) != 1 {
+		return fmt.Errorf("the member cluster-info does not identify one Kubernetes CA")
+	}
+	for _, cluster := range config.Clusters {
+		material := append([]byte(cluster.Server+"\n"), cluster.CertificateAuthorityData...)
+		if cluster.Server != "" && len(cluster.CertificateAuthorityData) > 0 && fmt.Sprintf("%x", sha256.Sum256(material)) == digest {
+			return nil
+		}
+	}
+	return fmt.Errorf("the historical worker CA does not match the member cluster")
+}
+
+// confirmNativeNodeAbsent asks the member's own API whether the join's Node is gone: only a NotFound for that Node
+// lets a worker be reset or a historical tunnel be taken over.
+func (g *Service) confirmNativeNodeAbsent(ctx context.Context, j *rlark.NodeJoin) error {
 	response, err := g.hooks.ProxyKubeRequest(ctx, http.MethodGet, provisionAgentID(j.Spec.ClusterID), "api/v1/nodes/"+j.Spec.NodeName, nil)
 	if err != nil {
 		return fmt.Errorf("verify historical Node absence: %w", err)
@@ -129,20 +103,4 @@ func (g *Service) confirmNativeNodeAbsent(ctx context.Context, j *rlark.NodeJoin
 		return errors.New("member API did not return a native Node NotFound status")
 	}
 	return nil
-}
-
-func claimDetachedTunnel(j *rlark.NodeJoin, digest string) string {
-	markerDigest, documentProof, _ := strings.Cut(digest, "/")
-	documentDigest, worker, _ := strings.Cut(documentProof, ":")
-	return "set -eu\nmarker=" + joinTunnelHostMarker + "\n" + joinHostIdentity(j) + lockHostMarker + detachedJoinHost + legacyWorkerCheck(worker) + priorTunnelMarker + `
-[ "${marker_sha%% *}" = ` + nodessh.Quote(markerDigest) + ` ] ||
-  { echo 'historical tunnel owner changed while verifying its identity' >&2; exit 1; }
-current=$(cat ` + legacyTunnelConfig + `)
-sum=$(printf '%s' "$current" | sha256sum)
-[ "${sum%% *}" = ` + nodessh.Quote(documentDigest) + ` ] ||
-  { echo 'historical tunnel changed while verifying its identity' >&2; exit 1; }
-` + resetDetachedWorker + `
-rm -f "$marker.node" "$marker.identity"
-(umask 077; printf '%s\n' ` + nodessh.Quote(string(j.UID)) + ` > "$marker")
-` + rememberJoinHostIdentity
 }

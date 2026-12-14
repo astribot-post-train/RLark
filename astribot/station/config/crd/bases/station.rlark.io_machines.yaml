@@ -133,16 +133,12 @@ spec:
                     minLength: 1
                     type: string
                   type:
-                    allOf:
-                    - enum:
-                      - Robot
-                      - Server
-                    - enum:
-                      - Robot
-                      - Server
                     description: |-
-                      Type is the operator's selected onboarding path. Empty retains the
-                      legacy interpretation: a class-backed machine is a Robot.
+                      Type is the operator's selected onboarding path. Empty means a
+                      class-backed machine is a Robot.
+                    enum:
+                    - Robot
+                    - Server
                     type: string
                 required:
                 - clusterID
@@ -151,8 +147,8 @@ spec:
                 type: object
               nodeClass:
                 description: |-
-                  NodeClass is the legacy class hint. Empty means Station API observed a
-                  host that no registered class fingerprint identifies.
+                  NodeClass is the class whose factory key Station API saw the host
+                  show. Empty means no registered class fingerprint identifies it.
                 maxLength: 63
                 type: string
               rejoinRequestID:
@@ -221,8 +217,8 @@ spec:
                     maxLength: 17
                     type: string
                   port:
-                    description: Port is the SSH port where the Hub saw the host.
-                      Zero is a legacy value.
+                    description: Port is the SSH port where the Hub saw the host;
+                      zero when it did not say.
                     format: int32
                     maximum: 65535
                     minimum: 0

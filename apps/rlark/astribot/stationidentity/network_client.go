@@ -15,9 +15,10 @@ import (
 	"time"
 )
 
-// newStationHTTPClient reaches Station API verified by the CA of caFile, and follows no redirect.
-func newStationHTTPClient(caFile string) (*http.Client, error) {
-	pem, err := os.ReadFile(caFile)
+// newStationHTTPClient reaches Station API verified by the CA of caFile (read with read), and follows no redirect:
+// a redirect would carry the caller's credential elsewhere.
+func newStationHTTPClient(read func(string) ([]byte, error), caFile string, timeout time.Duration) (*http.Client, error) {
+	pem, err := read(caFile)
 	if err != nil {
 		return nil, errors.New("read Station API CA")
 	}
@@ -25,8 +26,8 @@ func newStationHTTPClient(caFile string) (*http.Client, error) {
 	if !roots.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid Station API CA")
 	}
-	return &http.Client{Timeout: 12 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect forbidden") }}, nil
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("Station API redirects are not allowed") }}, nil
 }
 
 // NetworkClient reads node network observations from Station API.
@@ -44,7 +45,7 @@ func NewNetworkClient(address, caFile, credentialFile string) (*NetworkClient, e
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || credentialFile == "" {
 		return nil, errors.New("Station API HTTPS origin and credential file are required")
 	}
-	client, err := newStationHTTPClient(caFile)
+	client, err := newStationHTTPClient(os.ReadFile, caFile, 12*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +68,7 @@ func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (NodeNet
 	if len(token) < 32 || len(token) > 4096 || strings.ContainsAny(token, " \t\r\n") {
 		return result, errors.New("invalid Station credential")
 	}
-	body, err := json.Marshal(map[string]string{"cluster_id": cluster, "node_name": node})
-	if err != nil {
-		return result, err
-	}
+	body, _ := json.Marshal(map[string]string{"cluster_id": cluster, "node_name": node})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return result, err
@@ -88,13 +86,10 @@ func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (NodeNet
 	if resp.StatusCode != http.StatusOK {
 		return result, errors.New("Station network query failed")
 	}
-	dec := json.NewDecoder(io.LimitReader(resp.Body, 16385))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16385)).Decode(&result); err != nil {
 		return result, err
 	}
-	var extra any
-	if dec.Decode(&extra) != io.EOF || (result.State != "current" && result.State != "stale" && result.State != "unreported") {
+	if result.State != "current" && result.State != "stale" && result.State != "unreported" {
 		return result, errors.New("invalid Station network response")
 	}
 	return result, nil

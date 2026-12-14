@@ -5,10 +5,14 @@ import { confirmInPage } from "../components/ConfirmDialog";
 import { partLabel } from "../lib/bodyCapabilities";
 import "./RobotModels.css";
 
+const referenceTotal = (model: RobotModelItem) => {
+  const r = model.references;
+  return r.nodeClasses + r.nodes + r.machines + r.nodeAdmissions + r.nodeJoins;
+};
+
 const referenceSummary = (model: RobotModelItem, zh: boolean) => {
   const r = model.references;
-  const total = r.nodeClasses + r.nodes + r.machines + r.nodeAdmissions + r.nodeJoins;
-  if (total === 0) return zh ? "无引用，可删除" : "No references, safe to delete";
+  if (referenceTotal(model) === 0) return zh ? "无引用，可删除" : "No references, safe to delete";
   return zh
     ? `引用 · ${r.nodeClasses} 型号类 · ${r.nodes} 节点 · ${r.machines} 机器 · ${r.nodeAdmissions} 入网 · ${r.nodeJoins} 加入记录`
     : `References · ${r.nodeClasses} classes · ${r.nodes} nodes · ${r.machines} machines · ${r.nodeAdmissions} admissions · ${r.nodeJoins} joins`;
@@ -40,8 +44,6 @@ export function RobotModelsPage({ zh, navigate }: { zh: boolean; navigate: (id: 
   }, []);
 
   const remove = async (model: RobotModelItem) => {
-    const r = model.references;
-    if (r.nodeClasses + r.nodes + r.machines + r.nodeAdmissions + r.nodeJoins > 0) return;
     if (!await confirmInPage(zh ? `删除型号 ${model.name}？\n\n该操作不可撤销。` : `Delete model ${model.name}?\n\nThis cannot be undone.`, zh ? "删除" : "Delete", zh)) return;
     setBusy(model.name);
     robotModelsApi.delete(model.name).then(() => {
@@ -60,7 +62,7 @@ export function RobotModelsPage({ zh, navigate }: { zh: boolean; navigate: (id: 
     {error && <p className="error-message" role="alert">{error}</p>}
     {loading ? <p className="muted" role="status">{zh ? "加载中…" : "Loading…"}</p> : models.length === 0 ? <p className="muted">{zh ? "目录为空。" : "The catalog is empty."}</p> : <div className="robot-model-grid">
       {models.map((model) => {
-        const guarded = model.references.nodeClasses + model.references.nodes + model.references.machines + model.references.nodeAdmissions + model.references.nodeJoins > 0;
+        const guarded = referenceTotal(model) > 0;
         return <article className="robot-model-card" key={model.name}>
           <header className="robot-model-header">
             <span className="robot-model-icon"><Box size={20} aria-hidden="true" /></span>

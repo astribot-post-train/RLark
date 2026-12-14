@@ -131,13 +131,9 @@ spec:
                     maxLength: 63
                     type: string
                   category:
-                    allOf:
-                    - enum:
-                      - Robot
-                      - Server
-                    - enum:
-                      - Robot
-                      - Server
+                    enum:
+                    - Robot
+                    - Server
                     type: string
                   model:
                     maxLength: 63

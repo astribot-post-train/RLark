@@ -9,11 +9,10 @@ import (
 	"time"
 )
 
-// The site's time, served by every gateway on its tunnel address (SNTP,
-// RFC 4330, udp/123): a site's robots hold their clocks to a hub's (the
-// s1u-robot Addon's timeSource names one), which keeps its own system clock
-// to public time with whatever the machine runs for that. A hub cut off from
-// public time still answers, with stratum 10, so that the site keeps one time.
+// Every gateway serves the site's time on its tunnel address (SNTP, RFC 4330):
+// robots hold their clocks to a hub's (the s1u-robot Addon's timeSource). A
+// hub cut off from public time still answers, with stratum 10, so that the
+// site keeps one time.
 const (
 	ntpPort       = 123
 	ntpEpoch      = 2208988800 // seconds from 1900 to 1970

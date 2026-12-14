@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"cmp"
 	"encoding/csv"
 	"fmt"
 	"net/http"
@@ -109,7 +110,7 @@ func (o *options) jobLogs() *cobra.Command {
 					parameters.Set(key, value)
 				}
 			}
-			parameters.Set("from", firstOf(from, time.Now().Add(-since).UTC().Format(time.RFC3339)))
+			parameters.Set("from", cmp.Or(from, time.Now().Add(-since).UTC().Format(time.RFC3339)))
 			printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(cmd.OutOrStdout()), asCSV: asCSV}
 			if asCSV {
 				_ = printer.csv.Write([]string{"timestamp", "worker", "role", "message"})

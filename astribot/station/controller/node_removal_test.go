@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"testing"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -34,6 +35,7 @@ func TestARemovalLogsInNowhere(t *testing.T) {
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	_ = rlarkv1alpha1.AddToScheme(scheme)
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "node-uid", RequestID: "request", RequestedBy: "admin"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
@@ -62,7 +64,7 @@ func TestARemovalLogsInNowhere(t *testing.T) {
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "node-uid"},
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}}}
 	member := kubefake.NewSimpleClientset(node)
-	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, RemovalReady: func(context.Context, *stationv1alpha1.NodeOperation) error { return nil }}
+	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, PeerCleaner: checkedPeerCleaner{}}
 	if done, uid, err := executor.Execute(ctx, op, "Preflight"); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("a node that no longer reports: %v %q %v", done, uid, err)
 	}
@@ -80,7 +82,7 @@ func TestADrainOfANodeThatNoLongerReportsDeletesItsPods(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "jobs", Name: "trainer", UID: "p1", OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "rs", UID: "rs", Controller: &controller}}},
 		Spec: corev1.PodSpec{NodeName: "n"}}
 	member := kubefake.NewSimpleClientset(node, pod)
-	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, RemovalReady: func(context.Context, *stationv1alpha1.NodeOperation) error { return nil }}
+	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, PeerCleaner: checkedPeerCleaner{}}
 	op := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "node-uid"}}
 	if done, _, err := executor.Execute(ctx, op, "Drain"); !done || err != nil {
 		t.Fatalf("drain: %v %v", done, err)
@@ -143,6 +145,7 @@ func tunnelFixture(t *testing.T, objects ...client.Object) client.Client {
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	_ = rlarkv1alpha1.AddToScheme(scheme)
 	return fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.NetworkEnrollment{}).WithObjects(objects...).Build()
 }
 
@@ -289,8 +292,7 @@ func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed}}
 	c := tunnelFixture(t, stale, unfinished, machine, &stationv1alpha1.SiteNetwork{ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: "default"}})
 	release := StationTunnelRelease{Reader: c, Writer: c, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}}
-	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Management: c, PeerCleaner: release,
-		RemovalReady: func(context.Context, *stationv1alpha1.NodeOperation) error { checked++; return nil }}
+	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Management: c, PeerCleaner: checkedPeerCleaner{release, &checked}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, UID: "op-uid"},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "cailiang-desktop"}}
 	for _, stage := range []string{"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode"} {

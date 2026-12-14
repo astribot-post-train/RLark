@@ -11,12 +11,21 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
+
+const BrokerTokenMount = "/var/run/rlark-upgrade/broker"
+
+func readBrokerToken() (string, error) {
+	data, err := os.ReadFile(BrokerTokenMount + "/token")
+	return strings.TrimSpace(string(data)), err
+}
 
 // BrokerNodeImages binds the executor adapter to one approved image target and
 // one Pod identity. The token source is read on each call to allow rotation.
@@ -54,22 +63,15 @@ func brokerTLSClient(origin, caPEM string) (*http.Client, error) {
 
 func NewBrokerNodeImages(origin, cluster, target string, deployment Images, identity ExecutorIdentity, token func() (string, error), client *http.Client) (*BrokerNodeImages, error) {
 	parsed, err := brokerURL(origin)
-	if err != nil || token == nil || client == nil {
-		return nil, errors.New("an HTTPS node image broker origin and token source are required")
-	}
-	if _, err := pinnedImage(target); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	parsed.Path = NodeImageBrokerPath
 	transport := *client
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if transport.Timeout == 0 {
-		transport.Timeout = 15 * time.Second
-	}
+	transport.Timeout = 15 * time.Second
 	return &BrokerNodeImages{endpoint: parsed.String(), cluster: cluster, identity: identity, target: target, deployment: deployment, token: token, client: &transport}, nil
 }
-
-var _ NodeAgentImages = (*BrokerNodeImages)(nil)
 
 func (a *BrokerNodeImages) Read(ctx context.Context) (NodeAgentTarget, error) {
 	state, err := a.call(ctx, ReadNodeImage)
@@ -133,10 +135,7 @@ func (a *BrokerNodeImages) call(ctx context.Context, action NodeImageAction) (No
 	if err != nil {
 		return NodeImageResult{}, err
 	}
-	payload, err := json.Marshal(nodeImageRequest{Cluster: a.cluster, Executor: a.identity, Action: action})
-	if err != nil {
-		return NodeImageResult{}, err
-	}
+	payload, _ := json.Marshal(nodeImageRequest{Cluster: a.cluster, Executor: a.identity, Action: action})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return NodeImageResult{}, err
@@ -148,23 +147,22 @@ func (a *BrokerNodeImages) call(ctx context.Context, action NodeImageAction) (No
 		return NodeImageResult{}, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK {
-		switch response.StatusCode {
-		case http.StatusPreconditionFailed:
-			return NodeImageResult{}, ErrBatchAuthority
-		case http.StatusUnprocessableEntity:
-			return NodeImageResult{}, ErrManagedBaseline
-		case http.StatusUnauthorized:
-			return NodeImageResult{}, ErrUnverifiedExecutor
-		case http.StatusForbidden:
-			return NodeImageResult{}, ErrNodeImageGrant
-		case http.StatusConflict:
-			return NodeImageResult{}, ErrTargetChanged
-		case http.StatusBadGateway, http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusTooManyRequests:
-			return NodeImageResult{}, apierrors.NewGenericServerResponse(response.StatusCode, "POST", schema.GroupResource{}, "", "node image broker temporarily unavailable", 0, false)
-		default:
-			return NodeImageResult{}, fmt.Errorf("node image broker returned HTTP %d", response.StatusCode)
-		}
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusPreconditionFailed:
+		return NodeImageResult{}, ErrBatchAuthority
+	case http.StatusUnprocessableEntity:
+		return NodeImageResult{}, ErrManagedBaseline
+	case http.StatusUnauthorized:
+		return NodeImageResult{}, ErrUnverifiedExecutor
+	case http.StatusForbidden:
+		return NodeImageResult{}, ErrNodeImageGrant
+	case http.StatusConflict:
+		return NodeImageResult{}, ErrTargetChanged
+	case http.StatusBadGateway, http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusTooManyRequests:
+		return NodeImageResult{}, apierrors.NewGenericServerResponse(response.StatusCode, "POST", schema.GroupResource{}, "", "node image broker temporarily unavailable", 0, false)
+	default:
+		return NodeImageResult{}, fmt.Errorf("node image broker returned HTTP %d", response.StatusCode)
 	}
 	var result NodeImageResult
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result); err != nil {

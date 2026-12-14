@@ -12,9 +12,9 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// awaitKeyWindow is how long the peers' agents and gateways take, twice over, to take a new node's key
-// (apps/rlark/astribot/stationidentity PropagationKeyWindow); without Station API's answer a wait ends after it and two
-// keepalives and 15 s more.
+// awaitKeyWindow is twice the time peers' agents and gateways take to pick up a new node's key
+// (apps/rlark/astribot/stationidentity PropagationKeyWindow). Without Station API's answer,
+// waiting stops after this window plus two keepalives and 15s.
 const awaitKeyWindow = 2*(30+10)*time.Second + 2*10*time.Second
 
 // propagation is Station API's answer to a node that waits for its peers (/v1/network/propagation).
@@ -24,8 +24,8 @@ type propagation struct {
 	Failure string          `json:"failure"`
 }
 
-// awaiter waits until a peer the node dials answers its tunnel: it ends when one has shaken hands, and fails when
-// Station API's verdict on the peers' reports says none will.
+// awaiter waits until a dialled peer completes a tunnel handshake, or fails when Station API's
+// verdict on peer reports says none will.
 type awaiter struct {
 	handshakes func() (map[string]time.Time, error)
 	ask        func(state json.RawMessage, handshakes map[string]time.Time) (propagation, error)
@@ -58,7 +58,8 @@ func (a awaiter) run(dialled map[string]bool, keepalive time.Duration) error {
 		answer, err := a.ask(state, mine)
 		switch {
 		case err != nil && a.now().After(fallback):
-			return fmt.Errorf("no peer this machine dials has answered through the tunnel after %s, and Station API cannot say why: %v", a.now().Sub(start).Round(time.Second), err)
+			return fmt.Errorf("no peer this machine dials has answered through the tunnel after %s, "+
+				"and Station API cannot say why: %v", a.now().Sub(start).Round(time.Second), err)
 		case err != nil:
 			answer.Message = "Station API does not answer (" + err.Error() + "); waiting for a handshake"
 		case answer.Failure != "":
@@ -108,15 +109,11 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 			return out, nil
 		},
 		ask: func(state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
-			url, ca, err := stationAPIOf(directory)
-			if err != nil {
-				return propagation{}, err
-			}
 			request := map[string]any{"handshakes": handshakes}
 			if state != nil {
 				request["state"] = state
 			}
-			status, data, err := askStationAPI(url, ca, key, "/v1/network/propagation", request)
+			url, status, data, err := ask(directory, key, "/v1/network/propagation", request)
 			if err != nil {
 				return propagation{}, err
 			}

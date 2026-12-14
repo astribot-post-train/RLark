@@ -1,4 +1,4 @@
-import { copy, type Copy } from "../i18n";
+import { copy, type Copy } from "../i18n.js";
 
 // Our storage strings: the storage types, fields and hints this fork adds, and
 // the page heading that names more than object storage.
@@ -86,4 +86,10 @@ const storageClass = {
 // What our storage pages show: RLark's storage strings with ours.
 export function storageCopy(c: Copy) {
   return { ...c.storageClass, ...storageClass[c === copy.zh ? "zh" : "en"] };
+}
+
+// Our pages carry their zh/en strings inline; this picks the console language's
+// half so a status chain reads as one condition per line, not nested ternaries.
+export function bilingual(zh: boolean) {
+  return (zhText: string, enText: string) => (zh ? zhText : enText);
 }

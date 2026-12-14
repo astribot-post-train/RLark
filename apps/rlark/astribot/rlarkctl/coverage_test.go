@@ -363,6 +363,14 @@ func TestEveryConsoleCallHasACommand(t *testing.T) {
 			return err
 		}
 		for _, call := range consoleCalls(string(source)) {
+			if call == "PUT /api/v1/clusters/{}/{}" {
+				for _, field := range []string{"display-name", "cluster-type", "location"} {
+					if !have["PUT /api/v1/clusters/{}/"+field] {
+						t.Errorf("no command writes cluster field %s", field)
+					}
+				}
+				continue
+			}
 			count++
 			if !have[call] {
 				t.Errorf("%s: no command makes %s: add it to operations()", file, call)

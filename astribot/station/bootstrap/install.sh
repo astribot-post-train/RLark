@@ -26,7 +26,8 @@ modprobe wireguard || fail "the kernel has no wireguard module"
 disk 10
 
 # 0. A machine that is a node already leaves its cluster first (RLARK_MIGRATE,
-#    set by migrate-node.sh). It keeps its container runtime, and with it the
+#    set by migrate-node.sh's Job; whether the site still moves nodes with it is
+#    not verified). It keeps its container runtime, and with it the
 #    images it has, and its WireGuard key, and with that its tunnel address.
 #    A machine that kept the installation of a node that is no more (the
 #    node was removed, or its cluster is gone) has it cleared first; one whose
@@ -40,16 +41,13 @@ if [ -z "${RLARK_MIGRATE:-}" ] && { [ -e /etc/kubernetes/kubelet.conf ] || [ -e 
       fail "this machine is still node $old of the cluster at $(sed -n 's/^ *server: *//p' /etc/kubernetes/kubelet.conf | head -1); remove that node first"
     fi
   fi
-  socket=$(sed -n 's|.*--container-runtime-endpoint=\(unix://[^ "]*\).*|\1|p' /var/lib/kubelet/kubeadm-flags.env 2>/dev/null || true)
-  systemctl stop kubelet 2>/dev/null || true
-  "$B"/bin/kubeadm reset --force ${socket:+--cri-socket "$socket"} > "$B"/reset.log 2>&1 || { tail -20 "$B"/reset.log >&2; fail "kubeadm reset of the installation left on this machine"; }
-  rm -rf /etc/cni/net.d/*
+  kube_reset "$B"/bin/kubeadm "$(sed -n 's|.*--container-runtime-endpoint=unix://\([^ "]*\).*|\1|p' /var/lib/kubelet/kubeadm-flags.env 2>/dev/null)" "$B"/reset.log \
+    "kubeadm reset of the installation left on this machine"
   stamp "cleared the installation of node ${old:-unknown} left on this machine: its cluster has no such node or cannot be reached"
 fi
 if [ -e /etc/kubernetes/kubelet.conf ]; then
   [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || fail "this node is its cluster's control plane: the cluster would end with it. A control plane moves to another machine with its cluster (control-plane, FROM_SNAPSHOT), not into another cluster"
-  SOCKET=$(sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env)
-  [ -S "$SOCKET" ] || fail "cannot find the node's container runtime socket"
+  SOCKET=$(kubelet_socket)
   # While the machine is still a node of its cluster: a kernel without the
   # modules is no reason to leave it.
   kernel
@@ -57,9 +55,7 @@ if [ -e /etc/kubernetes/kubelet.conf ]; then
   # become a node of the new one, it goes back by itself (back_to_old_cluster).
   OLD=$B/old-cluster
   keep_old_cluster
-  systemctl stop kubelet
-  "$B"/bin/kubeadm reset --force --cri-socket "unix://$SOCKET" > "$B"/reset.log 2>&1 || { tail -20 "$B"/reset.log >&2; fail "kubeadm reset"; }
-  rm -rf /etc/cni/net.d/*
+  kube_reset "$B"/bin/kubeadm "$SOCKET" "$B"/reset.log
   KEEP_RUNTIME=1
   stamp "left the old cluster; runtime $SOCKET and its images are kept"
   back_to_old_cluster() {
@@ -67,8 +63,8 @@ if [ -e /etc/kubernetes/kubelet.conf ]; then
     [ $code != 0 ] || return 0
     trap - EXIT
     echo "$(date +%T) the move failed; back to the old cluster" >&2
-    systemctl stop kubelet 2>/dev/null || true
-    [ ! -x /opt/rlark/bin/kubeadm ] || /opt/rlark/bin/kubeadm reset --force --cri-socket "unix://$SOCKET" >/dev/null 2>&1 || true
+    # In a subshell: a reset that fails is reported, and the old cluster comes back all the same.
+    (kube_reset "$B"/bin/kubeadm "$SOCKET" "$B"/reset-back.log "kubeadm reset of the failed join") || true
     restore_old_cluster
     echo "$(date +%T) the old kubelet is started with its old identity; what failed is in $B/install.log" >&2
     exit $code
@@ -160,27 +156,17 @@ JOIN
 # A join that fails half-way leaves files that make the next try fail before it starts: they go with it.
 kubeadm join --config "$B"/join.yaml > "$B"/join.log 2>&1 || { tail -20 "$B"/join.log >&2; kubeadm reset -f --cri-socket unix://$SOCKET >/dev/null 2>&1; fail "kubeadm join"; }
 stamp "joined $JOIN_API_SERVER as $NODE_NAME"
-tries=0
-boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)
-while :; do
-  # Obtain readiness, boot identity and UID from the same Node read. The
-  # original installer is the only process that can attest what it joined.
+boot_id=$(cat /proc/sys/kernel/random/boot_id)
+# Readiness, boot identity and UID from the same Node read: the installer
+# that joined is the only process that can attest what it joined.
+joined_ready() {
   observation=$(kubectl --kubeconfig /etc/kubernetes/kubelet.conf get node "$NODE_NAME" \
-    -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
-  case "$observation" in
-    *" $boot_id True")
-      uid=${observation%% *}
-      if [ -n "$boot_id" ] && [ -n "$uid" ]; then
-        printf 'RLARK_JOIN_NODE_UID %s %s\n' "$NODE_NAME" "$uid"
-      fi
-      break
-      ;;
-    *"  True") break ;;
-  esac
-  tries=$((tries + 1))
-  [ $tries -lt 90 ] || { node_install "$SETTINGS" "not Ready 3 min after its join" || true; fail "the node is registered but not Ready after 3 min: kubectl describe node $NODE_NAME"; }
-  sleep 2
-done
+    -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}{.status.conditions[?(@.type=="Ready")].status}')
+  case "$observation" in *" $boot_id True") ;; *) return 1 ;; esac
+}
+wait_for 90 2 joined_ready ||
+  { node_install "$SETTINGS" "not Ready 3 min after its join" || true; fail "the node is registered but not Ready after 3 min: kubectl describe node $NODE_NAME"; }
+printf 'RLARK_JOIN_NODE_UID %s %s\n' "$NODE_NAME" "${observation%% *}"
 stamp "node Ready"
 node_install "$SETTINGS" ok
 rm -rf "$B"/images "$B"/join.yaml

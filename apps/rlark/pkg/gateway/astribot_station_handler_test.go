@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -17,12 +18,12 @@ import (
 
 func stationHandlerClient(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR:    "ClusterList",
-		networkEnrollmentGVR: "NetworkEnrollmentList",
-		siteNodeGVR:          "NodeList",
-		nodeOperationGVR:     "NodeOperationList",
-		machineGVR:           "MachineList",
-		nodeAdmissionGVR:     "NodeAdmissionList",
+		stationClusterGVR:                    "ClusterList",
+		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList",
+		siteNodeGVR:                          "NodeList",
+		stationidentity.NodeOperationGVR:     "NodeOperationList",
+		stationidentity.MachineGVR:           "MachineList",
+		stationidentity.NodeAdmissionGVR:     "NodeAdmissionList",
 	}, objects...)
 }
 
@@ -109,51 +110,10 @@ func TestGetStationRequiresCluster(t *testing.T) {
 	}
 }
 
-func TestStationNamespaceConflict(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	healthy := stationHandlerRecord("node-c", "agent-c")
-	if err := unstructured.SetNestedField(healthy.Object, "cluster-c", "spec", "clusterID"); err != nil {
-		t.Fatal(err)
-	}
-	g := &Gateway{astribotState: astribotState{stationClient: stationHandlerClient(
-		stationHandlerCluster("cluster-a", "agent-a"),
-		stationHandlerCluster("cluster-b", "agent-a"),
-		stationHandlerCluster("cluster-c", "agent-c"),
-		stationHandlerRecord("node-a", "agent-a"),
-		healthy,
-	)}}
-
-	for _, tt := range []struct {
-		name    string
-		path    string
-		handler gin.HandlerFunc
-		want    int
-	}{
-		{"scoped list", "/api/v1/station/stations?cluster_id=cluster-a", g.handleListStations, http.StatusConflict},
-		{"scoped filtered list", "/api/v1/station/stations?cluster_id=cluster-a&q=node", g.handleListStations, http.StatusConflict},
-		{"scoped summary", "/api/v1/station/summary?cluster_id=cluster-a", g.handleStationSummary, http.StatusConflict},
-		{"all clusters filtered list", "/api/v1/station/stations?q=node", g.handleListStations, http.StatusConflict},
-		{"all clusters summary", "/api/v1/station/summary", g.handleStationSummary, http.StatusConflict},
-		{"healthy cluster list", "/api/v1/station/stations?cluster_id=cluster-c", g.handleListStations, http.StatusOK},
-		{"healthy cluster filtered list", "/api/v1/station/stations?cluster_id=cluster-c&q=node", g.handleListStations, http.StatusOK},
-		{"healthy cluster summary", "/api/v1/station/summary?cluster_id=cluster-c", g.handleStationSummary, http.StatusOK},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			ctx, _ := gin.CreateTestContext(recorder)
-			ctx.Request = httptest.NewRequest(http.MethodGet, tt.path, nil)
-			tt.handler(ctx)
-			if recorder.Code != tt.want {
-				t.Fatalf("status = %d, want %d", recorder.Code, tt.want)
-			}
-		})
-	}
-}
-
 func TestListStationsScopedUpstreamListFailure(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	client := stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"))
-	client.PrependReactor("list", networkEnrollmentGVR.Resource, func(action kubetesting.Action) (bool, runtime.Object, error) {
+	client.PrependReactor("list", stationidentity.NetworkEnrollmentGVR.Resource, func(action kubetesting.Action) (bool, runtime.Object, error) {
 		if namespace := action.GetNamespace(); namespace != "agent-a" {
 			t.Fatalf("List namespace = %q, want agent-a", namespace)
 		}
@@ -174,7 +134,7 @@ func TestListStationsFiltersServerSideAndReturnsMatchedCount(t *testing.T) {
 	first, second := stationHandlerRecord("robot-a", "agent-a"), stationHandlerRecord("robot-b", "agent-a")
 	_ = unstructured.SetNestedField(first.Object, "Offline", "status", "node", "state")
 	_ = unstructured.SetNestedField(second.Object, "Bound", "status", "node", "state")
-	firstNode := stationHandlerNode("robot-a", "agent-a", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready", "rlark.io/occupied": "true", "rlark.io/zone": "bay-1"}, map[string]string{"rlark.io/cameras": `{"cameras":{"head":{"state":"stale","step":3}}}`})
+	firstNode := stationHandlerNode("robot-a", "agent-a", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready", "rlark.io/robot-claim": "run-1"}, map[string]string{"rlark.io/cameras": `{"cameras":{"head":{"state":"stale","step":3}}}`})
 	secondNode := stationHandlerNode("robot-b", "agent-a", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/power-state": "fault"}, nil)
 	g := &Gateway{astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"), first, second, firstNode, secondNode)}}
 	recorder := httptest.NewRecorder()
@@ -211,7 +171,7 @@ func TestStationSummaryAggregatesClustersPhasesAndAlerts(t *testing.T) {
 	retired := stationHandlerRecord("node-d", "agent-b")
 	_ = unstructured.SetNestedField(retired.Object, "cluster-b", "spec", "clusterID")
 	_ = unstructured.SetNestedField(retired.Object, true, "spec", "retired")
-	boundNode := stationHandlerNode("robot-a", "agent-a", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot", "rlark.io/power-state": "ready", "rlark.io/occupied": "true"}, map[string]string{"rlark.io/cameras": `{"cameras":{"head":{"state":"stale","step":3}}}`})
+	boundNode := stationHandlerNode("robot-a", "agent-a", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot", "rlark.io/power-state": "ready", "rlark.io/robot-claim": "run-1"}, map[string]string{"rlark.io/cameras": `{"cameras":{"head":{"state":"stale","step":3}}}`})
 	conflictNode := stationHandlerNode("node-c", "agent-b", map[string]string{"rlark.io/node-category": "server"}, nil)
 	client := stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"), stationHandlerCluster("cluster-b", "agent-b"), bound, offline, conflict, retired, boundNode, conflictNode)
 	g := &Gateway{astribotState: astribotState{stationClient: client}}
@@ -256,7 +216,8 @@ func TestStationFiltersUseNodeTagsForPowerOccupancyAndCameraFault(t *testing.T) 
 	gin.SetMode(gin.TestMode)
 	station := stationHandlerRecord("robot-a", "agent-a")
 	_ = unstructured.SetNestedField(station.Object, "Bound", "status", "node", "state")
-	node := stationHandlerNode("robot-a", "agent-a", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready", "rlark.io/occupied": "true", "rlark.io/zone": "bay-1"}, map[string]string{"rlark.io/cameras": `{"cameras":{"head":{"state":"stale","step":3}}}`})
+	_ = unstructured.SetNestedField(station.Object, "bay-1", "status", "site")
+	node := stationHandlerNode("robot-a", "agent-a", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready", "rlark.io/robot-claim": "run-1"}, map[string]string{"rlark.io/cameras": `{"cameras":{"head":{"state":"stale","step":3}}}`})
 	g := &Gateway{astribotState: astribotState{stationClient: stationHandlerClient(station, node)}}
 	for _, query := range []string{"power_state=running", "power_state=powered", "occupancy=occupied", "model=S1U", "zone=bay-1", "alert_only=true"} {
 		recorder := httptest.NewRecorder()

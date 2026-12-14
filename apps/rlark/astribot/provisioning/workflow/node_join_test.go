@@ -123,8 +123,8 @@ func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...run
 	s := &joinScene{t: t, reach: map[string]bool{}, follow: "10:00:00 loading the installer\n10:00:02 admitted as box in cluster-a\n10:01:00 joined\n" + sshJoinExit + "0"}
 	s.bootstrap = &fakeStationBootstrap{}
 	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		siteNetworkGVR: "SiteNetworkList", nodeAdmissionGVR: "NodeAdmissionList",
-		networkEnrollmentGVR: "NetworkEnrollmentList", nodeOperationGVR: "NodeOperationList", nodeClassGVR: "NodeClassList",
+		stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList",
+		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.NodeOperationGVR: "NodeOperationList", stationidentity.NodeClassGVR: "NodeClassList",
 	}, network)
 	kube := clientset.NewSimpleClientset(rlark...)
 	var serial int
@@ -181,7 +181,7 @@ func (s *joinScene) answer(script string) (string, error) {
 		}
 		s.issued = j.Status.Facts.AdmissionIssuedAt != nil
 		// station-controller's part: the machine redeems and its admission becomes Joined.
-		admissions := s.g.stationClient.Resource(nodeAdmissionGVR).Namespace("agent-a")
+		admissions := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a")
 		admission, err := admissions.Get(context.Background(), "box", metav1.GetOptions{})
 		if err != nil {
 			return "", err
@@ -264,7 +264,7 @@ func readyNode(gpus int64) *rlarkv1alpha1.Node {
 
 func (s *joinScene) enrolled() {
 	s.t.Helper()
-	_, err := s.g.stationClient.Resource(networkEnrollmentGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
+	_, err := s.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment", "metadata": map[string]interface{}{"name": "box", "namespace": "agent-a"},
 		"spec": map[string]interface{}{"clusterID": "cluster-a"}, "status": map[string]interface{}{"phase": "Enrolled", "address": "10.254.240.6", "publicKey": joinKey},
 	}}, metav1.CreateOptions{})
@@ -293,25 +293,25 @@ func TestAMachineThatReachesStationAPIJoinsInStages(t *testing.T) {
 		t.Fatalf("status %+v", j.Status)
 	}
 	for _, name := range []string{stageBundle, stageDeclare, stageTunnel} {
-		if stage := joinStageOf(j, name); stage.State != rlarkv1alpha1.ClusterProvisionStageSkipped || !strings.Contains(stage.Readback, "直接到得了 Station API") {
+		if stage := joinStageOf(j, name); stage.State != rlarkv1alpha1.ClusterProvisionStageSkipped || !strings.Contains(stage.Readback, "reaches Station API directly") {
 			t.Fatalf("stage %s: %+v", name, stage)
 		}
 	}
 	precheck := joinStageOf(j, stagePrecheck).Readback
-	if !strings.Contains(precheck, "root@1.2.3.4:8023，主机密钥 SHA256:box") || !strings.Contains(precheck, "2 × NVIDIA H20") || !strings.Contains(precheck, "10.11.14.128:18443 直接可达") {
+	if !strings.Contains(precheck, "root@1.2.3.4:8023, host key SHA256:box") || !strings.Contains(precheck, "2 × NVIDIA H20") || !strings.Contains(precheck, "10.11.14.128:18443 reached directly") {
 		t.Fatalf("precheck readback %q", precheck)
 	}
-	if install := joinStageOf(j, stageInstall); !strings.Contains(install.Readback, "码由 alice") || !strings.Contains(install.Readback, "rlark-join exit 0；10:01:00 joined") {
+	if install := joinStageOf(j, stageInstall); !strings.Contains(install.Readback, "code issued by alice") || !strings.Contains(install.Readback, "rlark-join exit 0; 10:01:00 joined") {
 		t.Fatalf("install %+v", install)
 	}
-	if ready := joinStageOf(j, stageNodeReady).Readback; !strings.Contains(ready, "Ready，Online") || !strings.Contains(ready, "180 CPU") {
+	if ready := joinStageOf(j, stageNodeReady).Readback; !strings.Contains(ready, "Ready, Online") || !strings.Contains(ready, "180 CPU") {
 		t.Fatalf("node-ready %q", ready)
 	}
-	if station := joinStageOf(j, stageStation).Readback; station != "Enrolled 10.254.240.6；admission Joined" {
+	if station := joinStageOf(j, stageStation).Readback; station != "Enrolled 10.254.240.6; admission Joined" {
 		t.Fatalf("station %q", station)
 	}
 	node, _ := s.g.kubeClient.RlinfV1alpha1().Nodes("cluster-a").Get(context.Background(), "box", metav1.GetOptions{})
-	if node.Labels[acceleratorLabel] != "nvidia" || node.Annotations[gpuModelAnnotation] != "NVIDIA H20" || !strings.Contains(joinStageOf(j, stageGPU).Readback, "2 nvidia.com/gpu 可分配") {
+	if node.Labels[acceleratorLabel] != "nvidia" || node.Annotations[gpuModelAnnotation] != "NVIDIA H20" || !strings.Contains(joinStageOf(j, stageGPU).Readback, "2 nvidia.com/gpu allocatable") {
 		t.Fatalf("gpu: labels %v, annotations %v, %+v", node.Labels, node.Annotations, joinStageOf(j, stageGPU))
 	}
 	line := s.box.scripts("systemd-run --unit=" + sshJoinUnit)
@@ -319,7 +319,7 @@ func TestAMachineThatReachesStationAPIJoinsInStages(t *testing.T) {
 		t.Fatalf("the code's line %q", line)
 	}
 	stored, _ := json.Marshal(j)
-	admission, _ := s.g.stationClient.Resource(nodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
+	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
 	marks, _ := json.Marshal(admission.Object)
 	if strings.Contains(string(stored), joinPassword) || strings.Contains(string(marks), joinPassword) || admission.GetAnnotations()[stationidentity.AdmissionSSHHostKeyAnnotation] != "SHA256:box" {
 		t.Fatalf("the password is kept, or the host key is not: %s %s", stored, marks)
@@ -350,7 +350,7 @@ func TestAMachineWhoseTunnelAnswersIsNotGivenItAgain(t *testing.T) {
 		t.Fatalf("status %+v", j.Status)
 	}
 	for _, name := range []string{stageBundle, stageDeclare, stageTunnel} {
-		if stage := joinStageOf(j, name); stage.State != rlarkv1alpha1.ClusterProvisionStageSkipped || !strings.Contains(stage.Readback, "隧道已经通") {
+		if stage := joinStageOf(j, name); stage.State != rlarkv1alpha1.ClusterProvisionStageSkipped || !strings.Contains(stage.Readback, "tunnel is up") {
 			t.Fatalf("stage %s: %+v", name, stage)
 		}
 	}
@@ -378,7 +378,7 @@ func tunnelScene(t *testing.T, step time.Duration) (*joinScene, func(peers ...ma
 	s := newJoinScene(t, joinNetwork(nil, []interface{}{map[string]interface{}{"clusterID": "cluster-a", "nodeName": "box", "config": boxDocument}}))
 	s.precheck = "bundle=" + sha256Hex(fakeInstaller) + "\n"
 	ctx := context.Background()
-	enrollments := s.g.stationClient.Resource(networkEnrollmentGVR).Namespace("ksyun")
+	enrollments := s.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("ksyun")
 	report := func(peers ...map[string]interface{}) {
 		listed := []interface{}{}
 		for _, peer := range peers {
@@ -436,7 +436,7 @@ func TestTheTunnelIsWaitedForOnTheEvidenceAndTheInstallersFailureStopsTheJoin(t 
 		t.Fatalf("facts %+v", facts)
 	}
 	tunnel := joinStageOf(j, stageTunnel)
-	for _, want := range []string{"tunnel service started", "rlark-ksyun-gpu/10-0-2-57 拿到密钥", "rlark-ksyun-gpu/10-0-2-57 首次握手", "经隧道应答 200"} {
+	for _, want := range []string{"tunnel service started", "rlark-ksyun-gpu/10-0-2-57 has the key", "rlark-ksyun-gpu/10-0-2-57 first handshake", "answered 200 through the tunnel"} {
 		if !strings.Contains(tunnel.Readback, want) {
 			t.Fatalf("tunnel readback %q lacks %q", tunnel.Readback, want)
 		}
@@ -444,7 +444,7 @@ func TestTheTunnelIsWaitedForOnTheEvidenceAndTheInstallersFailureStopsTheJoin(t 
 	if s.rounds != 4 {
 		t.Fatalf("rounds %d", s.rounds)
 	}
-	admission, _ := s.g.stationClient.Resource(nodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
+	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
 	if !strings.Contains(admission.GetAnnotations()[stationidentity.AdmissionInstallFailureAnnotation], "FAILED: kubeadm join") {
 		t.Fatalf("annotations %v", admission.GetAnnotations())
 	}
@@ -484,7 +484,7 @@ func TestARetryOfInstallFollowsTheUnitThatStillRuns(t *testing.T) {
 	s.enrolled()
 	s.follow = "10:00:00 loading the installer"
 	s.create()
-	if j := s.wait(); j.Status.Stage != stageInstall || !strings.Contains(joinStageOf(j, stageInstall).Message, "没有写下它的结束") {
+	if j := s.wait(); j.Status.Stage != stageInstall || !strings.Contains(joinStageOf(j, stageInstall).Message, "wrote no end") {
 		t.Fatalf("status %+v", j.Status)
 	}
 	if code, _ := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{}`); code != http.StatusBadRequest {
@@ -531,7 +531,7 @@ func TestAnInterruptedJoinIsRetriedFromItsStageAndHoldsItsName(t *testing.T) {
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}
 	s := newJoinScene(t, joinNetwork(nil, nil), j, readyNode(0))
 	s.enrolled()
-	if _, err := s.g.stationClient.Resource(nodeAdmissionGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
+	if _, err := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]interface{}{"name": "box", "namespace": "agent-a"},
 		"spec": map[string]interface{}{"clusterID": "cluster-a", "publicKey": joinKey}, "status": map[string]interface{}{"phase": "Joined"},
 	}}, metav1.CreateOptions{}); err != nil {
@@ -541,7 +541,7 @@ func TestAnInterruptedJoinIsRetriedFromItsStageAndHoldsItsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped, _ := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(context.Background(), "cluster-a.box", metav1.GetOptions{})
-	if stopped.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed || !strings.Contains(joinStageOf(stopped, stageNodeReady).Message, "Gateway 重启") {
+	if stopped.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed || !strings.Contains(joinStageOf(stopped, stageNodeReady).Message, "the Gateway restarted") {
 		t.Fatalf("status %+v", stopped.Status)
 	}
 	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"`+joinPassword+`"}`); code != http.StatusConflict || !strings.Contains(out["error"].(string), "retry it, or clear it") {
@@ -591,8 +591,8 @@ func TestAJoinThatStoppedAtItsTunnelIsCleared(t *testing.T) {
 	if code != http.StatusOK || len(out["steps"].([]any)) != 3 || len(s.box.scripts("rlark-station-gateway.service")) != 1 {
 		t.Fatalf("clear = %d %v", code, out)
 	}
-	network, _ := s.g.provisionNetwork(context.Background())
-	if nodes := network.Nodes(); len(nodes) != 1 || nodes[0].NodeName != "10-0-2-57" {
+	network, _ := s.g.siteNetwork(context.Background())
+	if nodes := network.Spec.Nodes; len(nodes) != 1 || nodes[0].NodeName != "10-0-2-57" {
 		t.Fatalf("nodes %v", nodes)
 	}
 	if _, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(context.Background(), "cluster-a.box", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
@@ -611,10 +611,10 @@ func TestClearingASucceededJoinKeepsItsNode(t *testing.T) {
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}
 	s := newJoinScene(t, joinNetwork(nil, nil), j)
 	code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{}`)
-	if code != http.StatusOK || len(out["steps"].([]any)) != 1 || out["steps"].([]any)[0] != "删掉这条 SSH 入网记录" {
+	if code != http.StatusOK || len(out["steps"].([]any)) != 1 || out["steps"].([]any)[0] != "deleted the record of this SSH join" {
 		t.Fatalf("clear = %d %v", code, out)
 	}
-	operations, err := s.g.stationClient.Resource(nodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
+	operations, err := s.g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
 	if err != nil || len(operations.Items) != 0 {
 		t.Fatalf("node operations %v %v", operations, err)
 	}
@@ -656,7 +656,7 @@ func TestClearInterruptedJoinUsesOriginalUIDOrRefusesLegacyRecord(t *testing.T) 
 			replacement.Status.KubernetesNodeUID = "replacement-native-uid"
 			s := newJoinScene(t, joinNetwork(nil, nil), j, replacement)
 			code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{}`)
-			operations, err := s.g.stationClient.Resource(nodeOperationGVR).Namespace("agent-a").List(context.Background(), metav1.ListOptions{})
+			operations, err := s.g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").List(context.Background(), metav1.ListOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -718,10 +718,14 @@ func TestAbandonUnverifiedJoinOnlyDeletesOwnedUnusedAdmission(t *testing.T) {
 			}
 			s := newJoinScene(t, joinNetwork(nil, nil), j, readyNode(0))
 			ctx := t.Context()
-			admissions := s.g.stationClient.Resource(nodeAdmissionGVR).Namespace("agent-a")
+			admissions := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a")
+			spec := map[string]any{}
+			if scenario.redeemed != "" {
+				spec["redeemedAt"] = scenario.redeemed
+			}
 			admission := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
-				"spec": map[string]any{"redeemedAt": scenario.redeemed},
+				"spec": spec,
 			}}
 			admission.SetName("box")
 			admission.SetNamespace("agent-a")
@@ -737,7 +741,7 @@ func TestAbandonUnverifiedJoinOnlyDeletesOwnedUnusedAdmission(t *testing.T) {
 			if _, err := admissions.Get(ctx, "box", metav1.GetOptions{}); scenario.remove != apierrors.IsNotFound(err) {
 				t.Fatalf("unexpected admission after clear: %v", err)
 			}
-			operations, err := s.g.stationClient.Resource(nodeOperationGVR).Namespace("agent-a").List(ctx, metav1.ListOptions{})
+			operations, err := s.g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").List(ctx, metav1.ListOptions{})
 			if err != nil || len(operations.Items) != 0 {
 				t.Fatalf("unknown identity triggered a native Node removal: %v %v", operations, err)
 			}
@@ -804,7 +808,7 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 			s := newJoinScene(t, joinNetwork([]any{hub}, nil), join)
 			ctx := t.Context()
 			fakeStation := s.g.stationClient.(*dynamicfake.FakeDynamicClient)
-			admissions := fakeStation.Resource(nodeAdmissionGVR).Namespace("agent-a")
+			admissions := fakeStation.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a")
 			admission := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 				"spec": map[string]any{"expiresAt": now.Add(time.Hour).UTC().Format(time.RFC3339)},
@@ -872,8 +876,8 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 			if _, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, join.Name, metav1.GetOptions{}); (replacement && err != nil) || (!replacement && !apierrors.IsNotFound(err)) {
 				t.Fatalf("unexpected remaining join: %v", err)
 			}
-			network, err := s.g.provisionNetwork(ctx)
-			if err != nil || (len(network.Entries("spec", "nodes")) == 1) != replacement {
+			network, err := s.g.siteNetwork(ctx)
+			if err != nil || (len(network.Spec.Nodes) == 1) != replacement {
 				t.Fatalf("unexpected remaining Hub: %v, %v", network, err)
 			}
 		})

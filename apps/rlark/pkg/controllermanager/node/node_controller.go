@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 	"github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/controller"
 	sharedreconcile "github.com/rlinf/rlark/apps/rlark/pkg/reconcile"
@@ -889,7 +890,7 @@ func nodePhase(node *rlarkv1alpha1.Node, connected bool) rlarkv1alpha1.NodePhase
 	if !connected {
 		return rlarkv1alpha1.NodeOffline
 	}
-	if heldByVendor(node) {
+	if stations.HeldByVendor(node) {
 		return rlarkv1alpha1.NodeOnline
 	}
 	if node.Status.KubernetesReady == nil {

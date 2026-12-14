@@ -1,0 +1,164 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// asUnit runs a script of the bundle (command: its path and arguments, given
+// to systemd as they are) as a unit of the host's systemd, its output into
+// logFile, and shows that log: this program runs in a pod of the node, which
+// the script ends (the node leaves its cluster, or its control plane stops).
+// The unit goes on. It is given the settings whose names begin as listed, and no more,
+// each name once (the last value stands): the systemd of Ubuntu 20.04 refuses
+// a unit whose environment names a variable twice (PATH: the container's and
+// ours) or holds a line break (RLARK_CA) with "Invalid environment block".
+func asUnit(unit, logFile string, settings []string, command []string, begin ...string) {
+	arguments := []string{"--unit", unit, "--collect", "--quiet", "--property=StandardOutput=file:" + logFile, "--property=StandardError=inherit"}
+	chosen, order := map[string]string{}, []string{}
+	for _, setting := range settings {
+		name := strings.SplitN(setting, "=", 2)[0]
+		if slices.ContainsFunc(begin, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+			if _, seen := chosen[name]; !seen {
+				order = append(order, name)
+			}
+			chosen[name] = setting
+		}
+	}
+	for _, name := range order {
+		arguments = append(arguments, "--setenv="+chosen[name])
+	}
+	_ = os.Remove(logFile)
+	arguments = append(append(arguments, "/bin/sh"), command...)
+	if output, err := exec.Command("systemd-run", arguments...).CombinedOutput(); err != nil {
+		log.Fatalf("start %s (settings %s): %v: %s", unit, strings.Join(order, " "), err, output)
+	}
+	log.Printf("running as %s.service; its log is %s", unit, logFile)
+	for shown := 0; ; time.Sleep(time.Second) {
+		if data, err := os.ReadFile(logFile); err == nil && len(data) > shown {
+			os.Stdout.Write(data[shown:])
+			shown = len(data)
+		}
+		if state, _ := exec.Command("systemctl", "is-active", unit).Output(); strings.TrimSpace(string(state)) != "active" && strings.TrimSpace(string(state)) != "activating" {
+			return
+		}
+	}
+}
+
+func copyTree(from, to string) error {
+	return filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(to, strings.TrimPrefix(path, from))
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0755)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		source, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer source.Close()
+		temporary := target + ".new"
+		destination, err := os.OpenFile(temporary, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(destination, source); err != nil {
+			destination.Close()
+			return err
+		}
+		if err := destination.Close(); err != nil {
+			return err
+		}
+		if err := os.Rename(temporary, target); err != nil {
+			return fmt.Errorf("replace %s: %w", target, err)
+		}
+		return nil
+	})
+}
+
+// onHost is the other use of the image: a script of the bundle that needs
+// nothing from Station API runs as a host process. upgrade.sh, from a Job
+// pinned to a node, takes that node's Kubernetes one minor version up;
+// control-plane.sh makes the machine a cluster's control plane; volumes.sh
+// moves a node's data into its volumes.
+func onHost(script string, arguments ...string) {
+	enterHost()
+	settings := append(os.Environ(), "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	// From a Job on the node (RLARK_DETACH): the script ends the Job's own pod.
+	if os.Getenv("RLARK_DETACH") != "" {
+		name := strings.TrimSuffix(script, ".sh")
+		asUnit("rlark-"+name, stage+"/"+name+".log", settings, append([]string{stage + "/" + script}, arguments...),
+			"CONTROL_PLANE_", "POD_", "SERVICE_", "FROM_", "SUCCESSOR", "ETCD_", "SYSTEM_RESERVED_", "NODE_NAME", "NODE_VOLUMES", "TUNNEL_INTERFACE", "PATH")
+		return
+	}
+	runOnHost(script, settings, arguments...)
+}
+
+// enterHost puts the bundle and this program on the host, where the image
+// started it, and enters the host's filesystem there. The scripts call this
+// program again on the host (kubelet-overrides, snapshot-fetch, cert-sans).
+func enterHost() {
+	if !onMachine() {
+		log.Print("copying the bundle to the host")
+		if err := copyTree("/bundle", hostRoot+stage); err != nil {
+			log.Fatalf("copy the bundle: %v", err)
+		}
+		self, err := os.ReadFile("/station-bootstrap")
+		if err != nil {
+			log.Fatal(err)
+		}
+		// In its place by a rename: the file may be running (the snapshot service
+		// of a control plane that was handed over).
+		if err := os.WriteFile(hostRoot+stage+"/station-bootstrap.new", self, 0755); err != nil {
+			log.Fatal(err)
+		}
+		if err := os.Rename(hostRoot+stage+"/station-bootstrap.new", hostRoot+stage+"/station-bootstrap"); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if err := syscall.Chroot(hostRoot); err != nil {
+		log.Fatalf("enter the host filesystem (the container must be privileged, with --pid=host): %v", err)
+	}
+	if err := os.Chdir(stage); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// onMachine says whether this program was started on the machine itself,
+// from the bundle as it was unpacked there (the installer's tar, sent over
+// SSH), not as the entry point of the installer image: the bundle then lies
+// where it belongs already.
+func onMachine() bool {
+	self, err := os.Executable()
+	return err == nil && filepath.Dir(self) == stage
+}
+
+// runOnHost runs a script of the bundle as a process of the host. After the
+// chroot this program sees the host's files but is still in its container's
+// namespaces; kubeadm reads the mount table to find the cgroup hierarchy, so
+// the script is started through the host's nsenter (util-linux) in the
+// namespaces of PID 1. util-linux puts nsenter in /usr/bin on Debian, Ubuntu
+// and RHEL alike; a host without it fails here instead of running kubeadm in
+// the container's namespaces.
+func runOnHost(script string, settings []string, arguments ...string) {
+	run := exec.Command("/usr/bin/nsenter", append([]string{"-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh", stage + "/" + script}, arguments...)...)
+	run.Stdout, run.Stderr, run.Env = os.Stdout, os.Stderr, settings
+	if err := run.Run(); err != nil {
+		log.Fatalf("%s: %v", strings.TrimSuffix(script, ".sh"), err)
+	}
+}

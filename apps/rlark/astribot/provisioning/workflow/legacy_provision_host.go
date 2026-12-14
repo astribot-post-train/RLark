@@ -3,11 +3,11 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -55,12 +55,17 @@ func (g *Service) requireLegacyProvisionReceipts(ctx context.Context, p *rlark.C
 			return reject("a historical provision credential has no ownership receipt")
 		}
 	}
-	network, err := stationidentity.ReadSiteNetwork(ctx, g.stationClient)
-	if err != nil {
-		return err
-	}
-	if present, _ := legacyProvisionNetwork(p, network); present && network.GetAnnotations()[siteProvisionAnnotation(p.Name)] == "" {
-		return reject("the historical site declaration has no ownership receipt")
-	}
 	return nil
 }
+
+const lockHostMarker = `
+install -d /var/lib/rlark
+exec 8>"$marker.lock"
+flock -x 8
+`
+
+const readHostClusterUID = `
+native_cluster_uid() {
+  timeout 15 ` + provisioning.BootstrapDir + `/bin/kubectl --kubeconfig /etc/kubernetes/admin.conf get namespace kube-system -o jsonpath='{.metadata.uid}'
+}
+`

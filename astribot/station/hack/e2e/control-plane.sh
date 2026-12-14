@@ -1,9 +1,9 @@
 #!/bin/bash
 # Isolated run of "this machine becomes the control plane of a cluster"
-# (bootstrap/control-plane.sh) in the shape of the site's first use of it: a
-# robot cluster whose control plane is on a robot gets a new one on a
-# workstation that is a worker of the office cluster; the robots move over;
-# later the control plane moves on to a server, from a snapshot.
+# (bootstrap/control-plane.sh) in the shape of the site's use of it: a
+# workstation that is a worker of the office cluster becomes the control plane
+# of a robot cluster, whose robots join it with the installer; later the
+# control plane moves on to a server, from a snapshot.
 #
 # The machines are containers with systemd and a containerd (a node image
 # with Kubernetes taken out), never more than three at a time:
@@ -11,34 +11,31 @@
 #   ws       the workstation: a worker of the office cluster whose tunnel a pod
 #            runs, with a process and a container outside Kubernetes that must
 #            never restart, and a kubelet setting of its own
-#   robot1   control plane of the old robot cluster, built by hand: binaries in
-#            /opt/robot-kubernetes, the machine's own containerd, no endpoint name
-#   robot2   worker of the old robot cluster
+#   robot1   a robot's computer, a worker of the robot cluster
+#   robot2   likewise
 #   server   the machine the control plane moves to at the end
 # There is no management plane here. hack/e2e/stationstub answers the
 # installer's redeem call, and this script does what station-controller and
 # the agents do for the tunnel: it writes each machine's WireGuard document
 # from the keys it has seen. The tunnels are real WireGuard interfaces in the
 # machines' network namespaces. migrate-node.sh needs the management plane and
-# is not run: its Job is, with install.sh's migrate path on the node.
+# is not run: its Job is (move), with install.sh's migrate path on the node.
 #
 #   control-plane.sh bundle             the installer of VERSION with the control plane's images and Calico
 #   control-plane.sh up                 stub, office (control plane), ws (its worker, tunnel by a pod, see workstation)
 #   control-plane.sh robot_cp ws        run the mode on ws for the robot cluster ("robot_cp ws undo" takes it back)
-#   control-plane.sh old                robot1 + robot2: the old robot cluster
-#   control-plane.sh move NODE          a robot from the old cluster to the one of ws (BREAK=yes: a join that fails)
-#   control-plane.sh reinstall robot1   out of the old cluster, wiped, installed as a worker
+#   control-plane.sh robots [CP]        robot1 + robot2 join the robot cluster whose control plane is CP (ws)
+#   control-plane.sh move NODE          a robot from the cluster of ws to the office one (BREAK=yes: a join that fails)
 #   control-plane.sh server             the control plane from ws to a new machine, from a snapshot
 #   control-plane.sh takeover [A [B]]   the control plane moves with its cluster from A to B, a worker of it, while
 #                                       both run (handover, FROM_SNAPSHOT, undo); "takeover_back" stops halfway and goes back
-#   control-plane.sh workstation_shape  ws as the site's workstation is a node (package kubelet, swap on)
 #   control-plane.sh refusals NODE      what the mode refuses before it changes anything
 #   control-plane.sh addresses NODE     where an address of the machine's own network is held: nowhere
 #   control-plane.sh relocate           ws is carried to another network and boots there
 #   control-plane.sh reboot NODE        a machine restarts; its calico-node comes back by itself
 #   control-plane.sh vip NODE...        the API's Service address from a robot's host network
 #   control-plane.sh down
-# Functions are run by name; cp-rehearsal/NOTES.md has the order they were run in.
+# Functions are run by name.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../../.." && pwd)
@@ -60,12 +57,12 @@ declare -A IP=([office]=172.18.0.$((B+1)) [ws]=172.18.0.$((B+5)) [robot1]=172.18
 ROBOT_INNER=192.168.0.10
 [[ ! -e $D/ip-ws ]] || IP[ws]=$(cat "$D/ip-ws")
 declare -A TUN=([office]=10.254.240.1 [ws]=10.254.240.5 [robot1]=10.254.240.3 [robot2]=10.254.240.4 [server]=10.254.240.9)
+. "$HERE/../lib.sh"
 now() { date +%s.%N; }
 since() { printf '%.1f s' "$(echo "$(now) - $1" | bc)"; }
-stamp() { echo "$(date +%T) $*"; }
 on() { local node=$1; shift; docker exec -i "$P-$node" "$@"; }
 # k NODE ...: kubectl as the administrator of the cluster whose control plane NODE is.
-k() { local node=$1; shift; on "$node" env PATH=/opt/rlark/bin:/opt/robot-kubernetes/bin:/usr/bin:/bin kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
+k() { local node=$1; shift; on "$node" env PATH=/opt/rlark/bin:/usr/bin:/bin kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
 exists() { docker inspect "$P-$1" >/dev/null 2>&1; }
 
 bundle() {
@@ -179,7 +176,7 @@ admit() {
     until [[ -s $D/stub/redeem/$code.key ]]; do sleep 0.5; done
     cp "$D/stub/redeem/$code.key" "$D/keys/$node"
     tunnels
-    token=${BAD_TOKEN:-$(on "$cp" env PATH=/opt/rlark/bin:/opt/robot-kubernetes/bin:/usr/bin:/bin kubeadm token create --ttl 30m)}
+    token=${BAD_TOKEN:-$(on "$cp" env PATH=/opt/rlark/bin:/usr/bin:/bin kubeadm token create --ttl 30m)}
     hash=sha256:$(on "$cp" cat /etc/kubernetes/pki/ca.crt | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | sha256sum | cut -d' ' -f1)
     cat > "$D/stub/answers/$code.json.part" <<ANSWER
 {"state":"ready","cluster_id":"cpr","node_name":"$node","tunnel_address":"${TUN[$node]}","config":$(cat "$D/tunnel-$node.json"),
@@ -281,104 +278,43 @@ probe() {
   on "$1" bash -c "lost=0; for i in \$(seq $4); do timeout 1 bash -c 'echo > /dev/tcp/$2/$3' 2>&1 | grep -q -v refused && lost=\$((lost+1)); sleep 1; done; echo \"tunnel probe $1 -> $2: \$lost of $4 lost\""
 }
 
-# old: the old robot cluster, made by hand the way the robot's was: robot1
-# with Kubernetes in /opt/robot-kubernetes on the machine's own containerd,
-# joined to by address; robot2 a worker with the installer's layout. Both
-# with a static pod that stands for the device layer.
-calico() { # pod subnet
-  sed -e "s#veth_mtu: \"0\"#veth_mtu: \"1360\"#" \
-      -e "s#^\( *\)- name: CALICO_IPV4POOL_IPIP#\1- name: IP_AUTODETECTION_METHOD\n\1  value: \"interface=st-wg0\"\n\1- name: CALICO_IPV4POOL_CIDR\n\1  value: \"$1\"\n\1- name: FELIX_IGNORELOOSERPF\n\1  value: \"true\"\n&#" "$CALICO"
-}
-static_pod() {
-  on "$1" sh -c 'mkdir -p /etc/kubernetes/manifests && cat > /etc/kubernetes/manifests/witness.yaml' <<POD
-apiVersion: v1
-kind: Pod
-metadata: {name: witness, namespace: default}
-spec:
-  hostNetwork: true
-  containers: [{name: witness, image: $(cat "$D/images/pause.ref"), imagePullPolicy: Never}]
-POD
-}
-old() {
-  machine robot1; robot_shape robot1; first_tunnel robot1
-  on robot1 mkdir -p /opt/robot-kubernetes/bin /opt/cni/bin
-  for binary in kubeadm kubelet kubectl; do on robot1 sh -c "cat > /opt/robot-kubernetes/bin/$binary && chmod 755 /opt/robot-kubernetes/bin/$binary" < "$KUBE_DIR/$VERSION/$binary"; done
-  docker cp "${CNI_BIN:-/opt/cni/bin}/." $P-robot1:/opt/cni/bin/
-  for archive in node.tar control-plane/control-plane.tar calico.tar; do on robot1 ctr -n k8s.io images import - < "$D/images/$archive" >/dev/null; done
-  on robot1 sh -ec '
-    cat > /etc/systemd/system/robot-tunnel.service <<UNIT
-[Service]
-ExecStart=/opt/rlark/bin/station-gateway --config /etc/rlark/station/bootstrap.json --computed-config /run/station-network/config.json --prune-routes
-ExecStartPre=/bin/mkdir -p /run/station-network
-Restart=always
-[Install]
-WantedBy=multi-user.target
-UNIT
-    cat > /etc/systemd/system/kubelet.service <<UNIT
-[Unit]
-Description=kubelet, set up by hand
-[Service]
-EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
-ExecStart=/opt/robot-kubernetes/bin/kubelet --bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf --config=/var/lib/kubelet/config.yaml --fail-swap-on=false \$KUBELET_KUBEADM_ARGS
-Restart=always
-[Install]
-WantedBy=multi-user.target
-UNIT
-    systemctl daemon-reload; systemctl enable --now robot-tunnel kubelet >/dev/null 2>&1
-    until ip -4 addr show dev st-wg0 2>/dev/null | grep -q inet; do sleep 0.5; done
-    PATH=/opt/robot-kubernetes/bin:$PATH kubeadm init --kubernetes-version '"$VERSION"' --apiserver-advertise-address '"${TUN[robot1]}"' --node-name robot1 \
-      --pod-network-cidr 10.242.0.0/16 --service-cidr 10.243.0.0/16 --cri-socket unix:///run/containerd/containerd.sock \
-      --ignore-preflight-errors=Swap,FileExisting-conntrack,FileExisting-socat > /var/log/kubeadm-init.log 2>&1
-    sed -i "s/\"\$/ --node-ip='"${TUN[robot1]}"'\"/" /var/lib/kubelet/kubeadm-flags.env; systemctl restart kubelet'
-  calico 10.242.0.0/16 | k robot1 apply -f - >/dev/null
-  static_pod robot1
-  machine robot2; robot_shape robot2
-  LABELS=rlark.io/node-category=robot,rlark.io/robot-id=robot2 TAINTS=rlark.io/node-category=robot:NoSchedule worker robot2 robot1 "${TUN[robot1]}:6443"
-  static_pod robot2
-  k robot1 wait --for=condition=Ready node --all --timeout=180s
-  k robot1 create deployment marker --image="$(cat "$D/images/pause.ref")" || true
-  k robot1 get nodes -o wide; k robot1 get pods -A -o wide | grep -E 'witness|marker'
+# robots [CONTROL_PLANE]: robot1 and robot2, robots' computers on the network,
+# join the robot cluster as workers with the installer.
+robots() {
+  local cp=${1:-ws} node
+  for node in robot1 robot2; do
+    machine "$node"; robot_shape "$node"
+    LABELS=rlark.io/node-category=robot,rlark.io/robot-id=$node TAINTS=rlark.io/node-category=robot:NoSchedule worker "$node" "$cp" "$ROBOT:6443"
+  done
+  k "$cp" wait --for=condition=Ready node --all --timeout=180s
+  k "$cp" get nodes -o wide
 }
 
-# move NODE: a robot leaves the old cluster for the one whose control plane
-# is ws: the Job of migrate-node.sh, in the old cluster, runs the installer on
-# the node. BREAK=yes gives it a join token that is none: the join fails and
-# the node must be back in the old cluster by itself.
-move() { # NODE [FROM [TO [API]]]
-  local node=$1 from=${2:-robot1} to=${3:-ws} api=${4:-$ROBOT:6443} code t0 runtime
-  runtime=$(on "$node" sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env)
-  on "$node" sh -c "\$(command -v ctr || echo /opt/rlark-containerd/bin/ctr) -a $runtime -n k8s.io images import -" < "$D/installer.tar" >/dev/null
+# import_images NODE: the image archive on standard input into the runtime of
+# NODE's kubelet, found as the installer finds it (bootstrap/lib.sh).
+import_images() { on "$1" sh -c '. /var/lib/rlark/bootstrap/lib.sh; SOCKET=$(kubelet_socket); "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io images import - >/dev/null'; }
+
+# move NODE [FROM [TO [API]]]: a robot leaves the cluster whose control plane is
+# FROM (ws) for the one of TO (office): the Job of migrate-node.sh, in its
+# cluster, runs the installer on the node. BREAK=yes gives it a join token that
+# is none: the join fails and the node must be back in its cluster by itself.
+move() {
+  local node=$1 from=${2:-ws} to=${3:-office} api=${4:-$OFFICE:6443} code t0
+  import_images "$node" < "$D/installer.tar"
   code=$(LABELS=rlark.io/node-category=robot,rlark.io/robot-id=$node TAINTS=rlark.io/node-category=robot:NoSchedule \
     BAD_TOKEN=${BREAK:+abcdef.0123456789abcdef} admit "$node" "$to" "$api")
   k "$from" -n kube-system delete job "node-migrate-$node" --ignore-not-found >/dev/null
   on "$node" sh -c 'rm -f /var/lib/rlark/bootstrap/install.log'
   t0=$(now)
-  k "$from" apply -f - >/dev/null <<JOB
-apiVersion: batch/v1
-kind: Job
-metadata: {name: node-migrate-$node, namespace: kube-system}
-spec:
-  backoffLimit: 0
-  template:
-    spec:
-      nodeName: $node
-      hostNetwork: true
-      hostPID: true
-      restartPolicy: Never
-      tolerations: [{operator: Exists}]
-      containers:
-      - name: migrate
-        image: $INSTALLER
-        imagePullPolicy: IfNotPresent
-        securityContext: {privileged: true}
-        env:
-        - {name: RLARK_SERVER, value: "https://$P-station-api:18443"}
-        - {name: RLARK_CODE, value: "$code"}
-        - {name: RLARK_MIGRATE, value: "node"}
-        - name: RLARK_CA
-          value: |
-$(sed 's/^/            /' "$D/pki/ca.crt")
-JOB
+  from_cluster() { k "$from" "$@"; }
+  IMAGE=$INSTALLER node_job from_cluster "node-migrate-$node" "$node" rlark-node-migrate migrate <<ENV
+- {name: RLARK_SERVER, value: "https://$P-station-api:18443"}
+- {name: RLARK_CODE, value: "$code"}
+- {name: RLARK_MIGRATE, value: "node"}
+- name: RLARK_CA
+  value: |
+$(sed 's/^/    /' "$D/pki/ca.crt")
+ENV
   stamp "$node: the move is running on the node"
   until on "$node" sh -c '! systemctl is-active -q rlark-node-migrate && grep -q -E "^Done|old kubelet is started" /var/lib/rlark/bootstrap/install.log' 2>/dev/null; do sleep 2; done
   on "$node" cat /var/lib/rlark/bootstrap/install.log | sed 's/^/    /'
@@ -391,77 +327,6 @@ JOB
 # here an interface with that address, the default route with it as source,
 # and the translation on the way out. Set again on every boot, as a machine's
 # network configuration is.
-# reinstall NODE [CONTROL_PLANE [API]]: the old cluster's control plane, once
-# its other nodes have moved. A control plane does not move into another
-# cluster: its cluster is ended on it by hand, and the machine joins as any
-# machine that was never a node does.
-reinstall() {
-  local node=$1
-  on "$node" sh -c 'systemctl stop kubelet; PATH=/opt/robot-kubernetes/bin:$PATH kubeadm reset --force >/dev/null 2>&1; rm -rf /etc/kubernetes /var/lib/kubelet /var/lib/etcd /etc/cni/net.d/* /etc/systemd/system/kubelet.service /etc/systemd/system/kubelet.service.d; systemctl daemon-reload'
-  LABELS=rlark.io/node-category=robot,rlark.io/robot-id=$node TAINTS=rlark.io/node-category=robot:NoSchedule worker "$node" "${2:-ws}" "${3:-$ROBOT:6443}"
-}
-# robot_real NODE: a worker of the old cluster as the site's second robot is
-# one (11-13): containerd and ctr outside the PATH, a kubelet set up by hand
-# with no kubeadm beside it and no --config-dir, and the robots' node profile:
-# a drop-in that repeats the start line with --config-dir and runs the profile
-# before every start, the static CPU manager, and a profile program whose
-# "install" reads the running kubelet (so it fails while there is none).
-robot_real() {
-  local node=$1
-  on "$node" sh -c 'cat > /opt/robot-kubernetes-kubelet' < "$KUBE_DIR/$VERSION/kubelet"
-  on "$node" bash -ec '
-    mkdir -p /opt/rlark-containerd/bin /opt/robot-kubernetes/bin /usr/local/sbin /etc/kubernetes/kubelet.conf.d
-    install -m 755 /opt/robot-kubernetes-kubelet /opt/robot-kubernetes/bin/kubelet && rm /opt/robot-kubernetes-kubelet
-    systemctl stop kubelet
-    systemctl disable --now containerd >/dev/null 2>&1
-    for binary in containerd ctr; do mv "$(command -v $binary)" /opt/rlark-containerd/bin/; done
-    sed -i "s#^ExecStart=.*containerd #ExecStart=/opt/rlark-containerd/bin/containerd #" /etc/systemd/system/containerd-fleet.service
-    rm -f /opt/rlark/bin/kubeadm /opt/rlark/bin/kubelet /etc/systemd/system/kubelet.service.d/zz-rlark.conf /etc/kubernetes/kubelet.conf.d/*
-    cat > /etc/systemd/system/kubelet.service <<UNIT
-[Unit]
-Description=Robot Kubernetes kubelet
-After=network-online.target containerd-fleet.service
-[Service]
-Environment="KUBELET_KUBECONFIG_ARGS=--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf"
-Environment="KUBELET_CONFIG_ARGS=--config=/var/lib/kubelet/config.yaml"
-EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
-ExecStart=/opt/robot-kubernetes/bin/kubelet \$KUBELET_KUBECONFIG_ARGS \$KUBELET_CONFIG_ARGS \$KUBELET_KUBEADM_ARGS
-Restart=always
-RestartSec=10
-[Install]
-WantedBy=multi-user.target
-UNIT
-    cat > /etc/systemd/system/kubelet.service.d/fleet-cpu.conf <<UNIT
-[Service]
-ExecStartPre=/usr/local/sbin/fleet-node-profile kubelet
-ExecStart=
-ExecStart=/opt/robot-kubernetes/bin/kubelet \$KUBELET_KUBECONFIG_ARGS \$KUBELET_CONFIG_ARGS \$KUBELET_KUBEADM_ARGS --config-dir=/etc/kubernetes/kubelet.conf.d
-UNIT
-    printf "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nfailSwapOn: false\ncpuManagerPolicy: static\nreservedSystemCPUs: \"0-1\"\ncpuManagerPolicyOptions:\n  strict-cpu-reservation: \"true\"\n" > /etc/kubernetes/kubelet.conf.d/50-fleet-node-profile.conf
-    cat > /usr/local/sbin/fleet-node-profile <<"PROFILE"
-#!/bin/bash
-set -Eeuo pipefail
-state=/var/lib/kubelet/cpu_manager_state
-configured() { sha256sum < /etc/kubernetes/kubelet.conf.d/50-fleet-node-profile.conf; }
-case $1 in
-  install) tr "\0" "\n" < "/proc/$(systemctl show -p MainPID --value kubelet)/cmdline" > /dev/null ;;
-  kubelet)
-    if ! grep -q "\"policyName\":\"static\"" $state 2>/dev/null || [[ $(configured) != "$(cat $state.profile 2>/dev/null)" ]]; then rm -f $state; fi
-    configured > $state.profile ;;
-esac
-PROFILE
-    chmod 755 /usr/local/sbin/fleet-node-profile
-    systemctl daemon-reload; systemctl restart containerd-fleet; systemctl start kubelet'
-  sleep 20
-  robot_real_state "$node"
-}
-robot_real_state() {
-  on "$1" sh -c 'echo "kubelet: $(tr "\0" " " < /proc/$(systemctl show -p MainPID --value kubelet)/cmdline)"
-    echo "CPU manager: $(cat /var/lib/kubelet/cpu_manager_state)"
-    echo "drop-ins: $(ls /etc/systemd/system/kubelet.service.d /etc/kubernetes/kubelet.conf.d | xargs)"
-    echo "in the PATH: containerd $(command -v containerd || echo no), kubeadm $(command -v kubeadm || echo no)"
-    echo "modules at boot: $(cat /etc/modules-load.d/rlark.conf 2>/dev/null | xargs)"'
-}
 robot_shape() {
   on "$1" sh -c 'cat > /usr/local/sbin/robot-network && chmod 755 /usr/local/sbin/robot-network' <<SHAPE
 #!/bin/sh
@@ -471,37 +336,8 @@ until ip -4 route show default | grep -q via; do sleep 0.2; done
 ip route replace default via \$(ip -4 route show default | awk '{print \$3; exit}') dev eth0 src $ROBOT_INNER
 iptables -t nat -C POSTROUTING -o eth0 -s $ROBOT_INNER -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o eth0 -s $ROBOT_INNER -j MASQUERADE
 SHAPE
-  on "$1" sh -c 'printf "[Unit]\nBefore=rlark-station-gateway.service robot-tunnel.service kubelet.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/usr/local/sbin/robot-network\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/robot-network.service
+  on "$1" sh -c 'printf "[Unit]\nBefore=rlark-station-gateway.service kubelet.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/usr/local/sbin/robot-network\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/robot-network.service
     systemctl daemon-reload; systemctl enable --now robot-network >/dev/null 2>&1; ip -4 route show default'
-}
-
-# workstation_shape: ws as the site's workstation is a node: the kubelet of a
-# package in /usr/bin with the package's unit and drop-in, which read no
-# drop-in directory; swap on and allowed in the node's own kubelet
-# configuration; registered by its hostname at the address of its network.
-workstation_shape() {
-  on ws sh -ec '
-    systemctl stop kubelet
-    mv /opt/rlark/bin/kubelet /opt/rlark/bin/kubeadm /opt/rlark/bin/kubectl /usr/bin/
-    rm -f /etc/systemd/system/kubelet.service /etc/systemd/system/kubelet.service.d/zz-rlark.conf /etc/kubernetes/kubelet.conf.d/*
-    mkdir -p /usr/lib/systemd/system/kubelet.service.d
-    printf "[Unit]\nDescription=kubelet: The Kubernetes Node Agent\nWants=network-online.target\nAfter=network-online.target\n[Service]\nExecStart=/usr/bin/kubelet\nRestart=always\nStartLimitInterval=0\nRestartSec=10\n[Install]\nWantedBy=multi-user.target\n" > /usr/lib/systemd/system/kubelet.service
-    cat > /usr/lib/systemd/system/kubelet.service.d/10-kubeadm.conf <<UNIT
-[Service]
-Environment="KUBELET_KUBECONFIG_ARGS=--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf"
-Environment="KUBELET_CONFIG_ARGS=--config=/var/lib/kubelet/config.yaml"
-EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
-EnvironmentFile=-/etc/default/kubelet
-ExecStart=
-ExecStart=/usr/bin/kubelet \$KUBELET_KUBECONFIG_ARGS \$KUBELET_CONFIG_ARGS \$KUBELET_KUBEADM_ARGS \$KUBELET_EXTRA_ARGS
-UNIT
-    sed -i -e "/^failSwapOn:/d" -e "/^memorySwap:/,/^  swapBehavior:/d" /var/lib/kubelet/config.yaml
-    printf "failSwapOn: false\nmemorySwap:\n  swapBehavior: NoSwap\n" >> /var/lib/kubelet/config.yaml
-    sed -i -e "s/ --node-ip=[^ \"]*//" -e "s/ --node-labels=[^ \"]*//" /var/lib/kubelet/kubeadm-flags.env
-    systemctl daemon-reload; systemctl enable kubelet >/dev/null 2>&1; systemctl start kubelet'
-  until [[ $(k office get node ws -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}') == "${IP[ws]}" ]]; do sleep 1; done
-  k office wait --for=condition=Ready node ws --timeout=120s >/dev/null
-  on ws sh -c 'systemctl show kubelet -p ExecStart --value | sed -n "s/.*argv\[\]=\([^;]*\);.*/kubelet: \1/p"; grep -c . /proc/swaps | sed "s/^/swap lines: /"'
 }
 
 # refusals NODE: what the mode says no to before it changes anything; the
@@ -539,7 +375,7 @@ addresses() {
     for c in /etc/kubernetes/pki/*.crt /etc/kubernetes/pki/etcd/*.crt; do echo "$(openssl x509 -in $c -noout -fingerprint -sha256 | cut -d= -f2 | cut -c1-23) $c"; done
     grep -h "server:" /etc/kubernetes/*.conf | sort | uniq -c
     grep -h -E "advertise|listen-(client|peer)|initial-cluster=" /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/manifests/kube-apiserver.yaml'
-  k "$node" -n kube-system exec "etcd-$node" -- etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key member list
+  on "$node" sh -c '. /var/lib/rlark/bootstrap/lib.sh; PATH=/opt/rlark/bin:$PATH etcdctl "$1" member list' - "$node"
   k "$node" get endpoints kubernetes -o jsonpath='{"kubernetes endpoints: "}{.subsets[*].addresses[*].ip}{"\n"}'
   k "$node" -n kube-system get configmap kubernetes-services-endpoint -o jsonpath='{"calico reaches the API at: "}{.data.KUBERNETES_SERVICE_HOST}:{.data.KUBERNETES_SERVICE_PORT}{"\n"}'
   k "$node" get nodes -o wide
@@ -592,7 +428,7 @@ vip() {
   for node in "$@"; do
     echo "$node: robot0 $(on "$node" sh -c "ip -4 -o addr show dev robot0 | awk '{print \$4}'"), default route: $(on "$node" ip -4 route show default)"
     echo "$node host -> https://10.243.0.1:443/version: $(on "$node" curl -sk -m 5 -o /dev/null -w '%{http_code} in %{time_total}s' https://10.243.0.1:443/version || echo FAILED)"
-    on "$node" sh -c 'ctr -a $(sed -n "s/.*--container-runtime-endpoint=unix:\/\/\([^ \"]*\).*/\1/p" /var/lib/kubelet/kubeadm-flags.env) -n k8s.io images import - >/dev/null' < <(docker save --platform linux/amd64 busybox:1.36)
+    import_images "$node" < <(docker save --platform linux/amd64 busybox:1.36)
     k ws delete pod "vip-$node" --ignore-not-found --wait >/dev/null
     k ws apply -f - >/dev/null <<POD
 apiVersion: v1
@@ -621,6 +457,7 @@ POD
 # certificates stay as they are.
 server() {
   local t0
+  exists robot1 || robots ws
   on ws systemctl start rlark-etcd-snapshot
   k ws get nodes -o wide
   on robot1 sh -c 'sha256sum /etc/kubernetes/kubelet.conf /var/lib/kubelet/pki/kubelet-client-current.pem' > "$D/robot1-before"
@@ -661,6 +498,7 @@ api_outage() {
 # snapshot directory is on storage both have (a person carries it, on a site).
 takeover_to() {
   local from=$1 to=$2 t0
+  exists robot1 || robots "$from"
   exists "$to" || { machine "$to"; worker "$to" "$from" "$ROBOT:6443"; k "$from" wait --for=condition=Ready "node/$to" --timeout=180s; }
   cluster_state "$from" > "$D/state-before"
   for robot in robot1 robot2; do on $robot sh -c 'sha256sum /etc/kubernetes/kubelet.conf /var/lib/kubelet/pki/kubelet-client-current.pem; crictl ps -q 2>/dev/null | sort | sha256sum' > "$D/$robot-before"; done
@@ -726,7 +564,7 @@ case "\$*" in
 *"get sitenetwork default"*) echo '{"spec":{"names":[{"name":"$ROBOT","address":"'\$(cat $D/name-address)'"},{"name":"$OFFICE","address":"${TUN[office]}"}]}}' ;;
 *"patch sitenetwork default"*) python3 -c 'import json,sys; print(next(n["address"] for n in json.load(sys.stdin)["spec"]["names"] if n["name"] == sys.argv[1]))' $ROBOT > $D/name-address
   for node in ${!TUN[*]}; do [[ \$(bash $0 tun \$node) != \$(cat $D/name-address) ]] || echo \$node > $D/robot-cp; done; bash $0 tunnels ;;
-*) exec docker exec -i -e PATH=/opt/rlark/bin:/opt/robot-kubernetes/bin:/usr/bin:/bin $P-robot2 kubectl --kubeconfig /root/admin.conf "\$@" ;;
+*) exec docker exec -i -e PATH=/opt/rlark/bin:/usr/bin:/bin $P-robot2 kubectl --kubeconfig /root/admin.conf "\$@" ;;
 esac
 TOOL
   chmod 755 "$D/tool/kubectl"; echo "${TUN[$from]}" > "$D/name-address"

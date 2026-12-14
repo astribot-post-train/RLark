@@ -10,6 +10,7 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -24,7 +25,7 @@ func TestRobotModelListCountsReferencesAndDeleteBlocksThenAllows(t *testing.T) {
 	class := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeClass", "metadata": map[string]interface{}{"name": "s1u"}, "spec": map[string]interface{}{"model": "s1u"}}}
 	node := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "rlinf.io/v1alpha1", "kind": "Node", "metadata": map[string]interface{}{"name": "robot-01", "namespace": "agent-a", "labels": map[string]interface{}{"rlark.io/robot-model": "s1u"}}}}
 	admission := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]interface{}{"name": "robot-01", "namespace": "agent-a"}, "spec": map[string]interface{}{"machine": map[string]interface{}{"category": "Robot", "model": "s1u"}}}}
-	listKinds := map[schema.GroupVersionResource]string{stations.RobotModelsResource: "RobotModelList", nodeClassGVR: "NodeClassList", siteNodeGVR: "NodeList", networkEnrollmentGVR: "NetworkEnrollmentList", machineGVR: "MachineList", nodeAdmissionGVR: "NodeAdmissionList"}
+	listKinds := map[schema.GroupVersionResource]string{stations.RobotModelsResource: "RobotModelList", stationidentity.NodeClassGVR: "NodeClassList", siteNodeGVR: "NodeList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList"}
 	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, model, class, node, admission)
 	joins := clientset.NewSimpleClientset(&rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.robot-01", Annotations: map[string]string{workflow.NodeJoinModelAnnotation: "s1u"}}})
 	gateway := &Gateway{kubeClient: joins, astribotState: astribotState{stationClient: station}}
@@ -57,13 +58,13 @@ func TestRobotModelListCountsReferencesAndDeleteBlocksThenAllows(t *testing.T) {
 	if err := station.Resource(siteNodeGVR).Namespace("agent-a").Delete(t.Context(), "robot-01", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := station.Resource(nodeAdmissionGVR).Namespace("agent-a").Delete(t.Context(), "robot-01", metav1.DeleteOptions{}); err != nil {
+	if err := station.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Delete(t.Context(), "robot-01", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := joins.RlinfV1alpha1().NodeJoins().Delete(t.Context(), "cluster-a.robot-01", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := station.Resource(nodeClassGVR).Delete(t.Context(), "s1u", metav1.DeleteOptions{}); err != nil {
+	if err := station.Resource(stationidentity.NodeClassGVR).Delete(t.Context(), "s1u", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if response := delete(); response.Code != http.StatusNoContent {

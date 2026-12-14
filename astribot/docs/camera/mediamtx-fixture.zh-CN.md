@@ -31,7 +31,7 @@ Control API smoke 测试验证 Basic 认证、拒绝 reader 和 publisher 凭证
 
 2026-11-27 的测试返回 HTTP `201`、`ID=856ae823-befe-40a4-b83a-457c6963e1e5` 和 `Location=/demo-agent/demo-node/front/whep/79cadae1-177c-4f4b-a3b8-16fad3a3791b`。两个 UUID 按预期不同。带凭证的 WHEP `DELETE` 返回 HTTP `200`；无凭证探测也返回 `200`，确认 Location UUID secret 是原生删除 capability。
 
-Gateway 预期的 Control API 配置项为 `RLARK_CAMERA_WHEP_CONTROL_ORIGIN`、`RLARK_CAMERA_WHEP_CONTROL_USER` 和 `RLARK_CAMERA_WHEP_CONTROL_PASSWORD`。本夹具独立验证上游 endpoint 与凭证，不增加也不声称 Gateway 已实现这些配置。
+Gateway 的 Control API 配置为 `RLARK_CAMERA_WHEP_CONTROL_ORIGIN`，以及 `RLARK_CAMERA_CREDENTIAL_FILE` 所指凭据文件中的 `controlUser` 和 `controlPassword`。本夹具独立于 Gateway 验证上游 endpoint 与凭证。
 
 ## v1.21.4 契约记录
 

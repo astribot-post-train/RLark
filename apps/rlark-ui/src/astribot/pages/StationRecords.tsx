@@ -26,6 +26,50 @@ const operationStatusClass = (phase?: string) =>
       ? "status-failed"
       : "status-pending";
 
+const emptyOpsLabels = {
+  loading: ["正在加载…", "Loading…"],
+  empty: ["该集群没有操作记录", "No operations for this cluster"],
+} as const;
+
+const clearBtnLabels = {
+  pending: ["清理中…", "Clearing…"],
+  idle: ["清掉重来", "Start over"],
+} as const;
+
+async function pollNodeOperation(
+  name: string,
+  clusterID: string,
+  options: {
+    terminalPhases: readonly string[];
+    intervalMs: number;
+    maxAttempts: number;
+    signal?: AbortSignal;
+    onUpdate?: (op: NodeOperation) => void;
+    onError?: (err: unknown) => void;
+  },
+): Promise<NodeOperation | undefined> {
+  let latest: NodeOperation | undefined;
+  for (let attempt = 0; attempt < options.maxAttempts; attempt++) {
+    if (options.signal?.aborted) return latest;
+    if (attempt > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, options.intervalMs));
+      if (options.signal?.aborted) return latest;
+    }
+    try {
+      latest = await stationsApi.getNodeOperation(name, clusterID, options.signal);
+      options.onUpdate?.(latest);
+      if (options.terminalPhases.includes(latest.status?.phase ?? "")) return latest;
+    } catch (reason) {
+      if (options.onError) {
+        if (!options.signal?.aborted) options.onError(reason);
+      } else {
+        throw reason;
+      }
+    }
+  }
+  return latest;
+}
+
 // The node operations of one cluster (joins and removals), each opened in a drawer that follows it while it runs.
 export function NodeOperations({
   clusterID,
@@ -64,40 +108,20 @@ export function NodeOperations({
   useEffect(() => {
     if (!shownName) return;
     const controller = new AbortController();
-    let timer = 0;
-    let left = 60;
-    const poll = async () => {
-      try {
-        const operation = await stationsApi.getNodeOperation(
-          shownName,
-          clusterID,
-          controller.signal,
-        );
-        setShown((current) =>
-          current?.metadata.name === shownName ? operation : current,
-        );
+    void pollNodeOperation(shownName, clusterID, {
+      terminalPhases: ["Succeeded", "Failed"],
+      intervalMs: 3000,
+      maxAttempts: 60,
+      signal: controller.signal,
+      onUpdate: (operation) => {
+        setShown((current) => (current?.metadata.name === shownName ? operation : current));
         setOperations((current) =>
-          current.map((item) =>
-            item.metadata.name === shownName ? operation : item,
-          ),
+          current.map((item) => (item.metadata.name === shownName ? operation : item)),
         );
-        if (
-          operation.status?.phase === "Succeeded" ||
-          operation.status?.phase === "Failed"
-        )
-          return;
-      } catch (reason) {
-        if (!controller.signal.aborted)
-          setShownError((reason as Error).message);
-      }
-      if (--left > 0 && !controller.signal.aborted)
-        timer = window.setTimeout(poll, 3000);
-    };
-    void poll();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
+      },
+      onError: (reason) => setShownError((reason as Error).message),
+    });
+    return () => controller.abort();
   }, [shownName, clusterID]);
 
   return (
@@ -123,13 +147,7 @@ export function NodeOperations({
         )}
         {operations.length === 0 ? (
           <small className="muted">
-            {loading
-              ? zh
-                ? "正在加载…"
-                : "Loading…"
-              : zh
-                ? "该集群没有操作记录"
-                : "No operations for this cluster"}
+            {emptyOpsLabels[loading ? "loading" : "empty"][zh ? 0 : 1]}
           </small>
         ) : (
           <div className="station-operation-history-list">
@@ -324,22 +342,19 @@ export function AdmissionRecords({
         : `Clear the unfinished join of ${admission.node_name}?\n\nA Node of the name in its cluster is removed; otherwise its site node record is retired and this admission deleted, freeing its key and tunnel address. Then give out a new code or join it by SSH. If the installer still runs on the machine, wait for it to stop or stop it there first.`,
       zh ? "清掉" : "Clear",
       async () => {
-        let operation = await selfHealApi.removeNode(
+        const started = await selfHealApi.removeNode(
           admission.cluster_id,
           admission.node_name,
           `restart-${admission.node_name}-${Date.now().toString(36)}`,
         );
-        while (
-          !["Succeeded", "Blocked", "Failed"].includes(
-            operation.status?.phase ?? "",
-          )
-        ) {
-          await new Promise((resolve) => window.setTimeout(resolve, 2000));
-          operation = await stationsApi.getNodeOperation(
-            operation.metadata.name,
-            admission.cluster_id,
-          );
-        }
+        const operation =
+          ["Succeeded", "Blocked", "Failed"].includes(started.status?.phase ?? "")
+            ? started
+            : (await pollNodeOperation(started.metadata.name, admission.cluster_id, {
+                terminalPhases: ["Succeeded", "Blocked", "Failed"],
+                intervalMs: 2000,
+                maxAttempts: 90,
+              })) ?? started;
         const condition = operation.status?.conditions?.find(
           (item) => item.type === "Progressing",
         );
@@ -424,13 +439,9 @@ export function AdmissionRecords({
                             })
                           }
                         >
-                          {admission.join_phase === "Failed"
-                            ? zh
-                              ? `SSH 入网：停在 ${stage}`
-                              : `SSH join: stopped at ${stage}`
-                            : zh
-                              ? `SSH 入网：${stage}`
-                              : `SSH join: ${stage}`}
+                          {(admission.join_phase === "Failed"
+                            ? [`SSH 入网：停在 ${stage}`, `SSH join: stopped at ${stage}`]
+                            : [`SSH 入网：${stage}`, `SSH join: ${stage}`])[zh ? 0 : 1]}
                         </button>
                       )}
                   </td>
@@ -515,13 +526,7 @@ export function AdmissionRecords({
                         onClick={() => void restart(admission)}
                         disabled={!!pending}
                       >
-                        {pending === admission.node_name
-                          ? zh
-                            ? "清理中…"
-                            : "Clearing…"
-                          : zh
-                            ? "清掉重来"
-                            : "Start over"}
+                        {clearBtnLabels[pending === admission.node_name ? "pending" : "idle"][zh ? 0 : 1]}
                       </button>
                     )}
                   </td>

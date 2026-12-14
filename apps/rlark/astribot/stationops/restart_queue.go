@@ -3,7 +3,6 @@ package stationops
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -26,69 +25,15 @@ type restartReservation struct {
 	At      time.Time `json:"at"`
 }
 
-func (q RestartQueue) Submit(ctx context.Context, command Command) (bool, error) {
-	if q.Commands.Commands == nil || q.Reservations == nil || q.Members == nil {
-		return false, errors.New("restart queue is unavailable")
-	}
-	name := commandName(Request{Target: command.Target}) + "-restart"
+func (q RestartQueue) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {
 	found, err := q.Commands.recorded(ctx, command)
 	if err != nil || found {
 		return false, err
 	}
-	next := restartReservation{Command: command, At: time.Now().UTC()}
-	payload, err := json.Marshal(next)
-	if err != nil {
-		return false, err
-	}
+	next := restartReservation{Command: command, At: at}
 	err = retry.OnError(retry.DefaultBackoff, func(err error) bool {
 		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
-	}, func() error {
-		current, err := q.Reservations.Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			node, err := q.currentNode(ctx, command)
-			if err != nil {
-				return err
-			}
-			if marker := node.Labels[stationLabelPrefix+"restart"]; marker != "" &&
-				node.Labels[stationLabelPrefix+"restart-uid"] == command.NodeUID &&
-				node.Labels["station.rlark.io/operator-restart-completed"] != marker &&
-				node.Labels["station.rlark.io/operator-restart-expired"] != marker {
-				return ErrConflict
-			}
-			_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Data:       map[string]string{"reservation": string(payload)},
-			}, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		var previous restartReservation
-		if json.Unmarshal([]byte(current.Data["reservation"]), &previous) != nil ||
-			previous.At.IsZero() || previous.Command.Target != command.Target || !previous.Command.Request.valid() {
-			return ErrConflict
-		}
-		if previous.Command == command {
-			// A retry can finish publishing the command after a partial failure.
-			// An old retry cannot publish fresh motion intent.
-			if time.Since(previous.At) >= 5*time.Second {
-				return ErrConflict
-			}
-			next.At = previous.At
-			return nil
-		}
-		released, err := q.released(ctx, previous)
-		if err != nil {
-			return err
-		}
-		if !released {
-			return ErrConflict
-		}
-		current.Data["reservation"] = string(payload)
-		_, err = q.Reservations.Update(ctx, current, metav1.UpdateOptions{})
-		return err
-	})
+	}, func() error { return q.reserve(ctx, &next) })
 	if err != nil {
 		// A racing retry may have already completed the original publish.
 		if found, check := q.Commands.recorded(ctx, command); found || check != nil {
@@ -96,16 +41,67 @@ func (q RestartQueue) Submit(ctx context.Context, command Command) (bool, error)
 		}
 		return false, err
 	}
-	return q.Commands.submitAt(ctx, command, next.At)
+	return q.Commands.Submit(ctx, command, next.At)
+}
+
+// reserve writes next as its Node's reservation, or takes the time of the same command's earlier one.
+func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) error {
+	command := next.Command
+	name := commandName(Request{Target: command.Target}) + "-restart"
+	payload, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	current, err := q.Reservations.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		node, err := q.currentNode(ctx, command)
+		if err != nil {
+			return err
+		}
+		if marker := node.Labels[stationLabelPrefix+"restart"]; marker != "" &&
+			node.Labels[stationLabelPrefix+"restart-uid"] == command.NodeUID &&
+			node.Labels[restartCompletedLabel] != marker && node.Labels[restartExpiredLabel] != marker {
+			return ErrConflict
+		}
+		_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Data:       map[string]string{"reservation": string(payload)},
+		}, metav1.CreateOptions{})
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	var previous restartReservation
+	if json.Unmarshal([]byte(current.Data["reservation"]), &previous) != nil ||
+		previous.At.IsZero() || previous.Command.Target != command.Target || !previous.Command.Request.valid() {
+		return ErrConflict
+	}
+	if previous.Command == command {
+		// A retry can finish publishing the command after a partial failure.
+		// An old retry cannot publish fresh motion intent.
+		if time.Since(previous.At) >= 5*time.Second {
+			return ErrConflict
+		}
+		next.At = previous.At
+		return nil
+	}
+	released, err := q.released(ctx, previous)
+	if err != nil {
+		return err
+	}
+	if !released {
+		return ErrConflict
+	}
+	current.Data["reservation"] = string(payload)
+	_, err = q.Reservations.Update(ctx, current, metav1.UpdateOptions{})
+	return err
 }
 
 func (q RestartQueue) currentNode(ctx context.Context, cmd Command) (*corev1.Node, error) {
 	member, err := q.Members.MemberClient(ctx, cmd.ClusterID)
 	if err != nil {
 		return nil, err
-	}
-	if member == nil {
-		return nil, errors.New("restart member client is unavailable")
 	}
 	robot := MemberRobot{Nodes: member.CoreV1().Nodes(), Name: cmd.Name}
 	node, err := robot.read(ctx)
@@ -126,8 +122,7 @@ func (q RestartQueue) released(ctx context.Context, previous restartReservation)
 	}
 	token := restartToken(cmd.NodeUID, cmd.ID)
 	labels := node.Labels
-	if labels["station.rlark.io/operator-restart-completed"] == token ||
-		labels["station.rlark.io/operator-restart-expired"] == token {
+	if labels[restartCompletedLabel] == token || labels[restartExpiredLabel] == token {
 		return true, nil
 	}
 	// Allow recovery after a reservation that never reached the Node. The

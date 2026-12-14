@@ -56,15 +56,6 @@ export function validateDiscovery(
   return "";
 }
 
-export function isSiteNetworkConflict(error: unknown) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    error.status === 409
-  );
-}
-
 // The site whose SiteNetwork entry lists the cluster; "" when no site lists it.
 // Discovery is reported per site, so a cluster's machines are that site's.
 export function siteOfCluster(

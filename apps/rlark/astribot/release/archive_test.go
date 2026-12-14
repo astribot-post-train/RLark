@@ -12,13 +12,15 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
 // The installer's archive of a platform: an index by its digest with that platform's manifest only, a single image
 // only when it is of the platform, each named as a Pod names it; every blob as the registry holds it.
 func TestTheInstallersArchiveHoldsThePlatformsImagesByTheirNames(t *testing.T) {
 	ctx := context.Background()
-	held := &registry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
+	held := &fakeRegistry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
 	server := httptest.NewServer(held)
 	defer server.Close()
 	client, err := NewRegistryClient(ctx, "registry.rlark.internal:5443", RegistryAccess{Address: server.URL}, nil)
@@ -30,13 +32,13 @@ func TestTheInstallersArchiveHoldsThePlatformsImagesByTheirNames(t *testing.T) {
 		config, layer := fmt.Sprintf(`{"architecture":%q,"os":"linux"}`, architecture), "a layer of "+repository+" "+architecture
 		held.data[digest(config)], held.data[digest(layer)] = []byte(config), []byte(layer)
 		manifest := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":{"digest":%q,"size":%d},"layers":[{"digest":%q,"size":%d}]}`,
-			ociImage, digest(config), len(config), digest(layer), len(layer))
+			registry.MediaTypeOCIManifest, digest(config), len(config), digest(layer), len(layer))
 		held.manifests["/v2/"+repository+"/manifests/"+digest(manifest)] = manifest
 		return manifest
 	}
 	amd64, arm64 := image("rlark/busybox", "amd64"), image("rlark/busybox", "arm64")
 	index := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[{"mediaType":%q,"digest":%q,"size":%d,"platform":{"architecture":"amd64","os":"linux"}},{"mediaType":%q,"digest":%q,"size":%d,"platform":{"architecture":"arm64","os":"linux","variant":"v8"}}]}`,
-		ociIndex, ociImage, digest(amd64), len(amd64), ociImage, digest(arm64), len(arm64))
+		registry.MediaTypeOCIIndex, registry.MediaTypeOCIManifest, digest(amd64), len(amd64), registry.MediaTypeOCIManifest, digest(arm64), len(arm64))
 	held.manifests["/v2/rlark/busybox/manifests/"+digest(index)] = index
 	single := image("rlark/registry", "amd64")
 	busybox := "registry.rlark.internal:5443/rlark/busybox@" + digest(index)

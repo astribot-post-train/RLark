@@ -10,10 +10,10 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -94,15 +94,9 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 			return reconcile.Result{}, err
 		}
 	}
-	node := &unstructured.Unstructured{}
-	node.SetGroupVersionKind(rlarkNodeGVK)
-	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: admission.Name}, node); apierrors.IsNotFound(err) {
-		node.SetNamespace(namespace)
-		node.SetName(admission.Name)
-		node.SetLabels(maps.Clone(admission.Spec.Labels))
-		if err := unstructured.SetNestedField(node.Object, true, "spec", "unschedulable"); err != nil {
-			return reconcile.Result{}, err
-		}
+	node := managementNode(namespace, admission.Name)
+	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
+		node.Labels, node.Spec.Unschedulable = maps.Clone(admission.Spec.Labels), true
 		if err := r.Client.Create(ctx, node); err != nil {
 			return reconcile.Result{}, fmt.Errorf("create the management Node of held robot %s: %w", admission.Name, err)
 		}
@@ -110,7 +104,7 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		return reconcile.Result{}, fmt.Errorf("read the management Node of held robot %s: %w", admission.Name, err)
 	}
 	// A Node an agent has reported is the agent's.
-	if uid, _, _ := unstructured.NestedString(node.Object, "status", "kubernetesNodeUID"); uid != "" {
+	if node.Status.KubernetesNodeUID != "" {
 		return reconcile.Result{RequeueAfter: heldPeriod}, nil
 	}
 	// The console groups nodes by the management plane's annotation.
@@ -121,7 +115,7 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		}
 	}
 	wanted := []any{map[string]any{"type": "InternalIP", "address": address}}
-	if addresses, _, _ := unstructured.NestedSlice(node.Object, "status", "addresses"); len(addresses) != 1 || addresses[0].(map[string]any)["address"] != address {
+	if addresses := node.Status.Addresses; len(addresses) != 1 || addresses[0].Address != address {
 		patch, _ := json.Marshal(map[string]any{"status": map[string]any{"addresses": wanted}})
 		if err := r.Client.Status().Patch(ctx, node, client.RawPatch(types.MergePatchType, patch)); err != nil {
 			return reconcile.Result{}, fmt.Errorf("write the address of held robot %s: %w", admission.Name, err)
@@ -182,9 +176,7 @@ func (r *HeldRobotReconciler) report(ctx context.Context, admission *stationv1al
 		}
 	}
 	// The interface is its configuration's, which only the network's answer has.
-	var config struct {
-		Interface string `json:"interface"`
-	}
+	var config network.NodeConfig
 	_ = json.Unmarshal([]byte(cmp.Or(enrollment.Status.Config, admission.Status.Config)), &config)
 	now := metav1.NewTime(r.Now())
 	observation := &stationv1alpha1.NodeObservation{ReportedAt: now, NodeUID: nodeUID, Agent: stationv1alpha1.AgentProgram{Digest: r.Digest}}

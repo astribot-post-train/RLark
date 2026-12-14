@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
 func writeTar(t *testing.T, commit string, files map[string]string) string {
@@ -166,8 +168,8 @@ func TestReadTree(t *testing.T) {
 	}
 }
 
-// registry is as much of a registry as copies, installers and the trees pushed need.
-type registry struct {
+// fakeRegistry is as much of a registry as copies, installers and the trees pushed need.
+type fakeRegistry struct {
 	mu     sync.Mutex
 	upload []byte
 	// lose is how many chunks are not answered: the first not taken, later ones taken (an uplink that drops them).
@@ -181,7 +183,7 @@ type registry struct {
 	manifests map[string]string
 }
 
-func (r *registry) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+func (r *fakeRegistry) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	path := request.URL.Path
@@ -269,7 +271,7 @@ func (r *registry) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 // The registry is reached where the environment says, by the CA it names, or by an address that asks for none (an
 // http:// entry on the site's tunnel).
 func TestNewRecordsTakesTheEnvironmentsRegistry(t *testing.T) {
-	served := &registry{blobs: map[string]bool{}, linked: map[string]bool{}, manifests: map[string]string{}}
+	served := &fakeRegistry{blobs: map[string]bool{}, linked: map[string]bool{}, manifests: map[string]string{}}
 	server := httptest.NewTLSServer(served)
 	defer server.Close()
 	dir := t.TempDir()
@@ -283,7 +285,7 @@ func TestNewRecordsTakesTheEnvironmentsRegistry(t *testing.T) {
 		t.Errorf("%v %v", held, err)
 	}
 
-	plain := httptest.NewServer(&registry{blobs: map[string]bool{}, linked: map[string]bool{}, manifests: map[string]string{}})
+	plain := httptest.NewServer(&fakeRegistry{blobs: map[string]bool{}, linked: map[string]bool{}, manifests: map[string]string{}})
 	defer plain.Close()
 	open, err := NewRegistryClient(context.Background(), "registry.rlark.internal:5443", RegistryAccess{Address: plain.URL}, nil)
 	if err != nil {
@@ -302,7 +304,7 @@ func TestNewRecordsTakesTheEnvironmentsRegistry(t *testing.T) {
 // A commit is pushed as its tree, tagged by the commit and annotated with it and its branch; what is no git archive
 // is not pushed.
 func TestSourcePush(t *testing.T) {
-	served := &registry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
+	served := &fakeRegistry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
 	server := httptest.NewServer(served)
 	defer server.Close()
 	client, err := NewRegistryClient(context.Background(), "", RegistryAccess{Address: server.URL}, nil)
@@ -326,7 +328,7 @@ func TestSourcePush(t *testing.T) {
 
 // A blob of megabytes goes up in chunks, each its own request, and arrives whole under its digest.
 func TestABlobGoesUpInChunks(t *testing.T) {
-	served := &registry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
+	served := &fakeRegistry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
 	server := httptest.NewServer(served)
 	defer server.Close()
 	client, err := NewRegistryClient(context.Background(), "registry.rlark.internal:5443", RegistryAccess{Address: server.URL}, nil)
@@ -356,7 +358,7 @@ func TestABlobGoesUpInChunks(t *testing.T) {
 
 // A tree goes up in layers; a commit that changes a file sends the layer it is in, and its layers hold the tree whole.
 func TestATreeGoesUpInLayers(t *testing.T) {
-	served := &registry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
+	served := &fakeRegistry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
 	server := httptest.NewServer(served)
 	defer server.Close()
 	client, err := NewRegistryClient(context.Background(), "", RegistryAccess{Address: server.URL}, nil)
@@ -430,10 +432,10 @@ func TestATreeGoesUpInLayers(t *testing.T) {
 // site's registry.
 func TestImagesAreCopiedIntoTheSitesRegistry(t *testing.T) {
 	ctx := context.Background()
-	registries := map[string]*registry{}
+	registries := map[string]*fakeRegistry{}
 	reach := map[string]*RegistryClient{}
 	for _, name := range []string{"source", "site"} {
-		registries[name] = &registry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
+		registries[name] = &fakeRegistry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
 		server := httptest.NewServer(registries[name])
 		defer server.Close()
 		client, err := NewRegistryClient(ctx, "registry.rlark.internal:5443", RegistryAccess{Address: server.URL}, nil)
@@ -449,9 +451,9 @@ func TestImagesAreCopiedIntoTheSitesRegistry(t *testing.T) {
 		source.data[digest(blob)] = blob
 	}
 	image := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":%q,"size":%d},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":%q,"size":%d}]}`,
-		ociImage, digest(config), len(config), digest(layer), len(layer))
+		registry.MediaTypeOCIManifest, digest(config), len(config), digest(layer), len(layer))
 	index := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[{"mediaType":%q,"digest":%q,"size":%d,"platform":{"architecture":"amd64","os":"linux"}}]}`,
-		ociIndex, ociImage, digest([]byte(image)), len(image))
+		registry.MediaTypeOCIIndex, registry.MediaTypeOCIManifest, digest([]byte(image)), len(image))
 	source.manifests["/v2/rlark/agent/manifests/"+digest([]byte(image))] = image
 	source.manifests["/v2/rlark/agent/manifests/"+digest([]byte(index))] = index
 

@@ -14,7 +14,7 @@
 
 ## HTTP API
 
-- `POST /api/iam/login` 和 `POST /api/v1/auth/login` 接收 `{ "username": "...", "password": "..." }`，返回不透明 token、角色、过期时间和不含密码哈希的用户 DTO。
+- `POST /api/iam/login` 接收 `{ "username": "...", "password": "..." }`，返回不透明 token、角色、过期时间和不含密码哈希的用户 DTO。
 - `/api/iam/logout`、`/api/iam/me`、`/api/iam/password`、`/api/iam/sessions`、`/api/iam/sessions/revoke-others` 提供当前用户的会话和资料操作。撤销其他会话时会保留当前请求所用会话。
 - `GET /api/iam/session` 对带有会话（cookie 或 Bearer）的请求返回该会话的 token、角色和用户，应答带 `Cache-Control: no-store`：只有 cookie、没有 token 的控制台标签页用它重新进入。
 - `/api/iam/users` 和 `/api/iam/audit` 仅管理员可访问。重置密码会撤销目标用户的全部会话。

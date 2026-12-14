@@ -49,35 +49,21 @@ func keepFinished(task *rlarkv1alpha1.Task) host.LifecycleDecision {
 func perNodeInstances(instances agentruntime.InstanceSnapshot) []rlarkv1alpha1.TaskInstanceStatus {
 	result := make([]rlarkv1alpha1.TaskInstanceStatus, 0, len(instances.Instances))
 	for _, instance := range instances.Instances {
-		status := rlarkv1alpha1.TaskInstanceStatus{Name: instance.Name, Phase: rlarkv1alpha1.TaskInstancePending}
-		ready, nodeReady, waiting := false, true, ""
-		for _, condition := range instance.Conditions {
-			switch {
-			case condition.Scope == "node" && condition.Reason == "NotReady":
-				nodeReady = false
-			case condition.Scope == "node":
-				status.Node = condition.Subject
-			case condition.Scope == "image" && condition.Subject == "main":
-				status.Image = condition.Message
-			case condition.Scope == "instance" && condition.Reason == "Ready":
-				ready = true
-			case condition.Scope == "container" && waiting == "":
-				waiting = condition.Reason
-			}
-		}
+		state := raykubernetes.ReadInstanceState(instance)
+		status := rlarkv1alpha1.TaskInstanceStatus{Name: instance.Name, Phase: rlarkv1alpha1.TaskInstancePending, Node: state.Node, Image: state.Image}
 		single := agentruntime.InstanceSnapshot{Instances: []agentruntime.Instance{instance}}
 		if failure, found := raykubernetes.InstanceFailureMessage(single); found {
 			status.Phase, status.Message = rlarkv1alpha1.TaskInstanceFailed, failure
-		} else if ready && instance.Phase == agentruntime.InstancePhase(corev1.PodRunning) {
+		} else if state.Ready && instance.Phase == agentruntime.InstancePhase(corev1.PodRunning) {
 			status.Phase = rlarkv1alpha1.TaskInstanceRunning
 		} else if reason, found := raykubernetes.PendingReason(single); found {
 			status.Message = reason
-		} else if waiting != "" {
-			status.Message = waiting
+		} else if state.Waiting != "" {
+			status.Message = state.Waiting
 		} else if instance.Phase == agentruntime.InstancePhase(corev1.PodRunning) {
 			status.Message = "not ready"
 		}
-		if !nodeReady {
+		if !state.NodeReady {
 			status.Message = "node not ready"
 		}
 		result = append(result, status)

@@ -1,0 +1,384 @@
+/* ---------- surfaces ---------- */
+#root .panel,
+#root .table-panel,
+#root .metric-card,
+#root .storage-overview-card,
+#root .form-section,
+#root .cluster-enrollment-card,
+#root .storage-create-form .form-section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: none;
+  color: var(--ink);
+}
+
+#root .panel-title h3 {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+#root .panel-title span,
+#root .metric-card > small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#root .metric-label {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+#root .metric-value-row strong {
+  font-size: 32px;
+  letter-spacing: -0.03em;
+}
+
+#root .storage-overview-card > span {
+  border-radius: 9px;
+}
+
+/* ---------- tables ---------- */
+#root table {
+  font-size: 13px;
+}
+
+#root th {
+  height: 50px;
+  padding: 0 16px;
+  background: color-mix(in srgb, var(--panel-2) 55%, var(--panel));
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+#root td {
+  height: 64px;
+  padding: 0 16px;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+}
+
+#root tbody tr:hover {
+  background: color-mix(in srgb, var(--panel-2) 35%, transparent);
+}
+
+#root .table-primary strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .table-primary small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#root .jobs-table-panel th:last-child,
+#root .jobs-table-panel td:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--panel);
+  box-shadow: -1px 0 0 var(--line);
+}
+
+#root .jobs-table-panel th:last-child {
+  background: color-mix(in srgb, var(--panel-2) 55%, var(--panel));
+}
+
+#root .jobs-table-panel tbody tr:hover td:last-child {
+  background: color-mix(in srgb, var(--panel-2) 35%, var(--panel));
+}
+
+#root .jobs-table-panel {
+  overflow-x: auto;
+}
+
+#root .row-icon {
+  background: var(--panel-2);
+  border-radius: 8px;
+}
+
+/* ---------- status ---------- */
+#root .status {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+}
+
+#root .status-running,
+#root .status-online,
+#root .status-succeeded {
+  color: var(--green-ink);
+  background: var(--green-soft);
+  border-color: color-mix(in srgb, var(--green) 24%, var(--line));
+}
+
+#root .status-failed,
+#root .status-offline {
+  color: var(--red-ink, var(--danger));
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--red) 24%, var(--line));
+}
+
+#root .status-pending,
+#root .status-stopping,
+#root .status-deleting {
+  color: var(--amber-ink);
+  background: var(--amber-bg);
+  border-color: color-mix(in srgb, var(--orange) 26%, var(--line));
+}
+
+#root .status-stopped {
+  color: var(--muted);
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+
+#root .role-chip {
+  font-size: 12px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+/* ---------- forms ---------- */
+#root .storage-create-form input:not([type="checkbox"]),
+#root .storage-create-form select,
+#root .storage-create-form textarea,
+#root .modal-body input,
+#root .modal-body select,
+#root .modal-body textarea,
+#root .placement-field input,
+#root .placement-field select {
+  background: var(--sunken);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: none;
+}
+
+/* The frame is the search box; its input is only text on it. */
+#root .search-field {
+  background: var(--panel);
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+
+#root .search-field input {
+  height: 38px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+#root .storage-create-form label,
+#root .admin-node-managed-field label {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root .storage-create-form input:focus,
+#root .storage-create-form select:focus,
+#root .search-field:focus-within,
+#root .modal-body input:focus,
+#root .modal-body select:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
+}
+
+#root .storage-create-form {
+  background: var(--canvas);
+}
+
+#root .form-section > strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+#root .muted {
+  color: var(--muted);
+}
+
+/* ---------- overlays ---------- */
+#root .modal,
+#root .addon-drawer {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+
+#root .modal-head h2 {
+  color: var(--ink);
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+#root .modal-body label {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+#root .modal-backdrop {
+  background: rgba(20, 20, 19, 0.38);
+}
+
+#root .topbar-popover,
+#root .tooltip,
+#root .toast {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+/* ---------- login ---------- */
+#root .admin-login-page {
+  background: var(--canvas);
+}
+
+#root .admin-login-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  backdrop-filter: none;
+}
+
+#root .admin-login-card h2 {
+  color: var(--ink);
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+#root .admin-login-field label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .admin-login-field input {
+  background: var(--sunken);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+#root .admin-login-field input:focus {
+  background: var(--sunken);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
+}
+
+/* ---------- dark surfaces with literal light colors ---------- */
+#root .theme-dark .topbar {
+  background: color-mix(in srgb, var(--canvas) 94%, transparent);
+}
+
+#root .theme-dark .segmented-control,
+#root .theme-dark .cluster-picker,
+#root .theme-dark .secondary-button,
+#root .theme-dark .icon-button {
+  background: var(--panel);
+  color: var(--ink-2);
+}
+
+#root .theme-dark .icon-button:hover,
+#root .theme-dark .secondary-button:hover,
+#root .theme-dark .cluster-picker:hover {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+
+#root .theme-dark .primary-button {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #1a1a18;
+}
+
+#root .theme-dark .sidebar nav button:hover,
+#root .theme-dark .sidebar-bottom > button:hover {
+  background: var(--panel-2);
+}
+
+#root .theme-dark .sidebar nav button.active,
+#root .theme-dark .nav-children button.active,
+#root .theme-dark .segmented-control button.active {
+  background: var(--blue-bg);
+  color: #e7fff8;
+}
+
+#root .theme-dark .sidebar nav button.active::before,
+#root .theme-dark .nav-children button.active::before {
+  background: var(--blue);
+}
+
+#root .theme-dark th {
+  background: var(--panel-2);
+}
+
+#root .theme-dark tbody tr:hover {
+  background: color-mix(in srgb, var(--panel-2) 55%, transparent);
+}
+
+#root .theme-dark .storage-create-form input:not([type="checkbox"]),
+#root .theme-dark .storage-create-form select,
+#root .theme-dark .storage-create-form textarea,
+#root .theme-dark .modal-body input,
+#root .theme-dark .modal-body select,
+#root .theme-dark .modal-body textarea {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+#root .theme-dark .admin-login-field input {
+  background: var(--sunken);
+}
+
+#root .theme-dark .modal-backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+#root .theme-dark .admin-dashboard-metric,
+#root .theme-dark .admin-dashboard-panel {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: none;
+}
+
+#root .theme-dark .admin-action-grid button {
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+
+#root .theme-dark .admin-action-grid button:hover {
+  background: color-mix(in srgb, var(--panel-2) 78%, var(--canvas));
+}
+
+#root .theme-dark .overview-map-stats button,
+#root .theme-dark .overview-city-summary button {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+
+#root .theme-dark .overview-map-stats button:hover,
+#root .theme-dark .overview-city-summary button:hover {
+  background: color-mix(in srgb, var(--panel-2) 78%, var(--canvas));
+}
+
+#root .theme-dark .overview-cross-region {
+  background: color-mix(in srgb, var(--blue-bg) 55%, var(--panel));
+  border-color: color-mix(in srgb, var(--blue) 22%, var(--line));
+}

@@ -1,6 +1,10 @@
 package iam
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/authorization"
+)
 
 func TestPermissionMatrix(t *testing.T) {
 	cases := []struct {
@@ -52,8 +56,8 @@ func TestPermissionMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.role)+" "+tc.method+" "+tc.path, func(t *testing.T) {
-			if got := allowed(tc.role, tc.method, tc.path); got != tc.want {
-				t.Fatalf("allowed()=%v, want %v", got, tc.want)
+			if got := authorization.AllowsAPI(string(tc.role), tc.method, tc.path); got != tc.want {
+				t.Fatalf("AllowsAPI()=%v, want %v", got, tc.want)
 			}
 		})
 	}

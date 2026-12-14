@@ -19,12 +19,9 @@ var ErrNodeDrainBlocked = errors.New("node drain blocked")
 // DrainWorker performs one retryable drain pass against an exact Node instance.
 // It never bypasses a disruption budget or deletes a Pod directly.
 func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, uid types.UID) (bool, error) {
-	node, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+	node, err := exactNode(ctx, client, name, uid, "read node")
 	if err != nil {
-		return false, fmt.Errorf("read node: %w", err)
-	}
-	if node.UID != uid || node.DeletionTimestamp != nil {
-		return false, ErrNodeIdentityChanged
+		return false, err
 	}
 	if _, controlPlane := node.Labels["node-role.kubernetes.io/control-plane"]; controlPlane {
 		return false, fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
@@ -39,11 +36,16 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, 
 	if err != nil {
 		return false, fmt.Errorf("list node pods: %w", err)
 	}
+	// Fake clients do not enforce field selectors; this also defends against
+	// an unexpected API response before requesting an eviction.
+	skipped := func(pod *corev1.Pod) bool {
+		return pod.Spec.NodeName != name || isDaemonOrMirrorPod(pod) || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	}
 	// Check every candidate before evicting any of them so an obvious blocker
 	// cannot leave the node partially drained.
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if pod.Spec.NodeName != name || isDaemonOrMirrorPod(pod) || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+		if skipped(pod) {
 			continue
 		}
 		// Local emptyDir data goes with the node being removed.
@@ -54,21 +56,15 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, 
 	pending := false
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		// Fake clients do not enforce field selectors; this also defends against
-		// an unexpected API response before requesting an eviction.
-		if pod.Spec.NodeName != name || isDaemonOrMirrorPod(pod) || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+		if skipped(pod) {
 			continue
 		}
 		pending = true
 		if pod.DeletionTimestamp != nil {
 			continue
 		}
-		current, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, fmt.Errorf("recheck node before eviction: %w", err)
-		}
-		if current.UID != uid || current.DeletionTimestamp != nil {
-			return false, ErrNodeIdentityChanged
+		if _, err := exactNode(ctx, client, name, uid, "recheck node before eviction"); err != nil {
+			return false, err
 		}
 		eviction := &policyv1.Eviction{ObjectMeta: metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace}, DeleteOptions: &metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &pod.UID}}}
 		if err := client.PolicyV1().Evictions(pod.Namespace).Evict(ctx, eviction); err != nil && !apierrors.IsNotFound(err) {
@@ -76,6 +72,19 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, 
 		}
 	}
 	return !pending, nil
+}
+
+// exactNode reads the Node of the name, which must be the instance of the UID
+// and not going; what names the read in its error.
+func exactNode(ctx context.Context, client kubernetes.Interface, name string, uid types.UID, what string) (*corev1.Node, error) {
+	node, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if node.UID != uid || node.DeletionTimestamp != nil {
+		return nil, ErrNodeIdentityChanged
+	}
+	return node, nil
 }
 
 func hasController(pod *corev1.Pod) bool {
@@ -105,12 +114,9 @@ func isDaemonOrMirrorPod(pod *corev1.Pod) bool {
 // and their local data go with the machine. DaemonSet pods stay until the Node
 // is deleted, when Kubernetes collects them.
 func ForceDrainWorker(ctx context.Context, client kubernetes.Interface, name string, uid types.UID) (bool, error) {
-	node, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+	node, err := exactNode(ctx, client, name, uid, "read node")
 	if err != nil {
-		return false, fmt.Errorf("read node: %w", err)
-	}
-	if node.UID != uid || node.DeletionTimestamp != nil {
-		return false, ErrNodeIdentityChanged
+		return false, err
 	}
 	if !node.Spec.Unschedulable {
 		node.Spec.Unschedulable = true

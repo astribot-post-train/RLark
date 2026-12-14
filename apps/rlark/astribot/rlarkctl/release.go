@@ -4,6 +4,7 @@ package rlarkctl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -43,9 +44,18 @@ func clients(config *rest.Config) (kubernetes.Interface, dynamic.Interface, erro
 	return core, dynamicClient, err
 }
 
-// managementClients are the management plane's clients as the environment's kubeconfig (the release's identity)
-// reaches it.
-func managementClients(environment release.Environment) (kubernetes.Interface, dynamic.Interface, error) {
+// managementClients are the environment file's and its management plane's clients.
+func managementClients(environmentPath string) (release.Environment, kubernetes.Interface, dynamic.Interface, error) {
+	environment, _, err := release.LoadEnvironment(environmentPath)
+	if err != nil {
+		return environment, nil, nil, err
+	}
+	core, dynamicClient, err := planeClients(environment)
+	return environment, core, dynamicClient, err
+}
+
+// planeClients are the management plane's clients, as the environment's kubeconfig (the release's identity) reaches it.
+func planeClients(environment release.Environment) (kubernetes.Interface, dynamic.Interface, error) {
 	config, err := clientcmd.BuildConfigFromFlags("", environment.Management.Kubeconfig)
 	if err != nil {
 		return nil, nil, err
@@ -55,7 +65,7 @@ func managementClients(environment release.Environment) (kubernetes.Interface, d
 
 // site reaches the environment as its file says, from the management machine.
 func site(ctx context.Context, environment release.Environment) (*release.Site, error) {
-	core, management, err := managementClients(environment)
+	core, management, err := planeClients(environment)
 	if err != nil {
 		return nil, err
 	}
@@ -119,37 +129,8 @@ the command that takes the site back. --dry-run prints what each stage would cha
 			if run.Site, err = site(cmd.Context(), environment); err != nil {
 				return err
 			}
-			if toPath != "" {
-				data, err := os.ReadFile(toPath)
-				if err != nil {
-					return err
-				}
-				if err := json.Unmarshal(data, &run.Desired); err != nil {
-					return fmt.Errorf("%s: %w", toPath, err)
-				}
-				run.Name = "to-" + strings.TrimSuffix(filepath.Base(toPath), ".json")
-			} else {
-				installed, err := run.Site.Installed(cmd.Context())
-				if err != nil {
-					return err
-				}
-				run.Desired = environment.Desired(rel, installed)
-				run.Images = environment.SiteImages(rel)
-				run.Name = rel.Name
-				if !back {
-					tree, err := release.ReadTree(treePath)
-					if err != nil {
-						return err
-					}
-					if tree.Commit != rel.Source.RLark {
-						return fmt.Errorf("%s is the tree of %s; release %s is built from %s", treePath, tree.Commit, rel.Name, rel.Source.RLark)
-					}
-					run.Tree = &tree
-					run.Desired.Compose = environment.Compose(tree, rel)
-					if run.Desired.Record, err = release.CurrentRelease(environment, rel, tree); err != nil {
-						return err
-					}
-				}
+			if err := setDesired(cmd.Context(), run, environment, rel, toPath, treePath); err != nil {
+				return err
 			}
 			cmd.SilenceUsage = true
 			return run.Apply(cmd.Context())
@@ -168,6 +149,43 @@ the command that takes the site back. --dry-run prints what each stage would cha
 	return cmd
 }
 
+// setDesired is where the run takes the site: a state recorded before (toPath), or the release over what is installed
+// with, going forward, the definitions of the release's RLark tree.
+func setDesired(ctx context.Context, run *release.Run, environment release.Environment, rel release.Release, toPath, treePath string) error {
+	if toPath != "" {
+		data, err := os.ReadFile(toPath)
+		if err != nil {
+			return err
+		}
+		run.Name = "to-" + strings.TrimSuffix(filepath.Base(toPath), ".json")
+		if err := json.Unmarshal(data, &run.Desired); err != nil {
+			return fmt.Errorf("%s: %w", toPath, err)
+		}
+		return nil
+	}
+	installed, err := run.Site.Installed(ctx)
+	if err != nil {
+		return err
+	}
+	run.Desired = environment.Desired(rel, installed)
+	run.Images = environment.SiteImages(rel)
+	run.Name = rel.Name
+	if run.Back {
+		return nil
+	}
+	tree, err := release.ReadTree(treePath)
+	if err != nil {
+		return err
+	}
+	if tree.Commit != rel.Source.RLark {
+		return fmt.Errorf("%s is the tree of %s; release %s is built from %s", treePath, tree.Commit, rel.Name, rel.Source.RLark)
+	}
+	run.Tree = &tree
+	run.Desired.Compose = environment.Compose(tree, rel)
+	run.Desired.Record, err = release.CurrentRelease(environment, rel, tree)
+	return err
+}
+
 func credentialCommand() *cobra.Command {
 	var environmentPath, cluster, kubeconfig, treePath string
 	cmd := &cobra.Command{
@@ -180,15 +198,11 @@ its server where the administrator reaches the API: at the address the SiteNetwo
 (cp.<…>.rlark.internal), where they declare it, verified as that name. The Gateway does the same for a cluster it makes.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			environment, _, err := release.LoadEnvironment(environmentPath)
-			if err != nil {
-				return err
-			}
 			tree, err := release.ReadTree(treePath)
 			if err != nil {
 				return err
 			}
-			managementCore, managementDynamic, err := managementClients(environment)
+			_, managementCore, managementDynamic, err := managementClients(environmentPath)
 			if err != nil {
 				return err
 			}
@@ -354,11 +368,7 @@ other way (--to site), which finds its digest.`,
 			if to != "source" && to != "site" {
 				return fmt.Errorf("--to is source or site, not %q", to)
 			}
-			environment, _, err := release.LoadEnvironment(environmentPath)
-			if err != nil {
-				return err
-			}
-			core, _, err := managementClients(environment)
+			environment, core, _, err := managementClients(environmentPath)
 			if err != nil {
 				return err
 			}
@@ -427,10 +437,7 @@ before it pulls anything. An image that is not of the platform is not in the arc
 			}
 			cmd.SilenceUsage = true
 			held, err := client.Archive(cmd.Context(), file, images, platform)
-			if closed := file.Close(); err == nil {
-				err = closed
-			}
-			if err != nil {
+			if err = errors.Join(err, file.Close()); err != nil {
 				_ = os.Remove(output)
 				return err
 			}
@@ -495,11 +502,7 @@ reaches the cluster; the reader's token is read there and given to kubectl in a 
 ends. No administrator's kubeconfig is kept on the machine for it.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			environment, _, err := release.LoadEnvironment(environmentPath)
-			if err != nil {
-				return err
-			}
-			core, _, err := managementClients(environment)
+			_, core, _, err := managementClients(environmentPath)
 			if err != nil {
 				return err
 			}

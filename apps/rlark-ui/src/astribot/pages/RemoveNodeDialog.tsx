@@ -26,7 +26,7 @@ import {
   removalWorkloadPreview,
   verifiedNodeUID,
 } from "../lib/nodeRemoval";
-import { seenTime, unseenMachineOf } from "../lib/siteNodeDisplay";
+import { seenTime, unseenMachineOf } from "../lib/machine";
 import "./RemoveNodeDialog.css";
 
 interface RemovalTarget {

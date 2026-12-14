@@ -1,5 +1,4 @@
 import { stationHasNodeUIDConflict } from "../lib/nodeRemoval";
-import { type KeyboardEvent } from "react";
 import { AlertTriangle, ChevronDown, Fingerprint, KeyRound, ListFilter, Power } from "lucide-react";
 import type { ClusterSummary } from "../../types";
 import type { StationItem } from "../api";
@@ -12,11 +11,19 @@ import { cameraCells, publishedCameras, type CameraView } from "../lib/cameras";
 import { nodeSelfLink } from "../lib/nodeNetwork";
 import { admissionLabels, conditionView, stationDeleteReason } from "../lib/stationDrawer";
 import { stationNetworkState, stationPhase, stationPhaseLabel, stationRecoveryHint, stationStatusClass, shortUID } from "../lib/stationDisplay";
-import {
-  admissionStateClass, isRobotNode, robotMaintenanceLabel, robotMaintenanceState,
-  robotPowerDesired, robotPowerState, robotPowerStateClass, robotPowerStateLabel, robotRepair, robotRepairStepLabel, robotSelfCheckLabel,
-  robotSelfCheckState, type NodeAdmission, type RobotPowerAction, type SiteNode,
-} from "../lib/siteNodeDisplay";
+import {admissionStateClass, type NodeAdmission, type SiteNode} from "../lib/siteNodeDisplay";
+import {type RobotPowerAction} from "../lib/robotPower.js";
+import {robotSelfCheckState} from "../lib/robotPower.js";
+import {robotSelfCheckLabel} from "../lib/robotPower.js";
+import {robotRepairStepLabel} from "../lib/robotPower.js";
+import {robotRepair} from "../lib/robotPower.js";
+import {robotPowerStateLabel} from "../lib/robotPower.js";
+import {robotPowerStateClass} from "../lib/robotPower.js";
+import {robotPowerState} from "../lib/robotPower.js";
+import {robotPowerDesired} from "../lib/robotPower.js";
+import {robotMaintenanceState} from "../lib/robotPower.js";
+import {robotMaintenanceLabel} from "../lib/robotPower.js";
+import {isRobotNode} from "../lib/robotPower.js";
 import { CopyValue, DetailField, NetworkBadge } from "./StationFields";
 import { StationBodyStatePanel } from "./StationBodyStatePanel";
 import { StationRunningImages } from "./StationRunningImages";
@@ -25,12 +32,10 @@ export interface StationPower {
   press: (action: RobotPowerAction, label: string) => void;
 }
 
-// The one open station, under its card row: identity, network and admission, conditions, then a robot's power and
-// cameras. It is rendered by the page rather than inside the card so it spans the row and never stretches the cards
-// above it. All facts that the card already shows stay on the card; this panel adds the rest.
+// The open station inside StationDetailDialog: identity, network, admission, conditions, robot power and cameras.
 export function StationDetailPanel({
   station, cluster, siteNode, admission, hasNode, labels, powerNote, repairNote, siteDataState, refreshError, now, zh,
-  power, deleting, admissionPending, onDismiss, onDelete, onReissue, onRevoke, onRefresh, onZoom, cameraActive = true,
+  power, deleting, admissionPending, onDismiss, onDelete, onReissue, onRevoke, onRefresh, onZoom, cameraActive,
 }: {
   station: StationItem;
   cluster?: ClusterSummary;
@@ -48,15 +53,14 @@ export function StationDetailPanel({
   power: StationPower;
   deleting: boolean;
   admissionPending: "reissue" | "revoke" | "";
-  // Present only inside the detail dialog: the panel then renders the dialog's close button in its action row.
-  onDismiss?: () => void;
+  onDismiss: () => void;
   onDelete: () => void;
   onReissue: () => void;
   onRevoke: () => void;
   onRefresh: () => void;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
   // False while the camera zoom dialog owns the picture: the wall pauses its loops and resumes on return.
-  cameraActive?: boolean;
+  cameraActive: boolean;
 }) {
   const phase = stationPhase(station);
   const retired = phase === "Retired";
@@ -83,19 +87,14 @@ export function StationDetailPanel({
   const cameraIssues = robot ? cameraList.filter((cell) => cell.present !== false && (cell.tone === "failed" || cell.tone === "pending" || Boolean(cell.note) || Boolean(cell.advice))) : [];
   const conflictUID = station.status?.observation?.nodeUID;
 
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || !onDismiss) return;
-    event.preventDefault();
-    onDismiss();
-  };
-
   const reissueDisabled = !cluster || admissionPending === "reissue" || deleting;
   const revokeDisabled = !cluster || !admission || admissionPending === "revoke" || deleting;
   const deleteDisabled = Boolean(deleteReason) || deleting || Boolean(admissionPending);
-  const reissueReason = !cluster ? (zh ? "集群未确定。" : "The cluster is unresolved.") : "";
-  const revokeReason = !cluster ? (zh ? "集群未确定。" : "The cluster is unresolved.") : !admission ? (zh ? "该节点没有入网记录。" : "This node has no admission record.") : "";
+  const unresolvedCluster = zh ? "集群未确定。" : "The cluster is unresolved.";
+  const reissueReason = !cluster ? unresolvedCluster : "";
+  const revokeReason = !cluster ? unresolvedCluster : !admission ? (zh ? "该节点没有入网记录。" : "This node has no admission record.") : "";
 
-  return <section id={detailsID} className="station-detail-panel" aria-labelledby={titleID} onKeyDown={onKeyDown}>
+  return <section id={detailsID} className="station-detail-panel" aria-labelledby={titleID}>
     <header className="station-detail-head">
       <div className="station-detail-title">
         <span className="station-detail-eyebrow">{zh ? "节点详情" : "Node details"}</span>
@@ -114,7 +113,7 @@ export function StationDetailPanel({
           <button type="button" className="secondary-button" disabled={reissueDisabled} aria-describedby={reissueReason ? `${detailsID}-reissue-reason` : undefined} onClick={onReissue}>{admissionPending === "reissue" ? (zh ? "重发中…" : "Reissuing…") : (zh ? "重发入网码" : "Reissue code")}</button>
           <button type="button" className="secondary-button" disabled={revokeDisabled} aria-describedby={revokeReason ? `${detailsID}-revoke-reason` : undefined} onClick={onRevoke}>{admissionPending === "revoke" ? (zh ? "作废中…" : "Revoking…") : (zh ? "作废入网码" : "Revoke code")}</button>
           <button type="button" className="secondary-button danger" disabled={deleteDisabled} aria-describedby={deleteReason ? deleteReasonID : undefined} onClick={onDelete}>{deleting ? (zh ? "删除中…" : "Deleting…") : (uidConflict ? (zh ? "清除旧登记" : "Clear stale enrollment") : (zh ? "删除记录" : "Delete record"))}</button>
-          {onDismiss && <button type="button" className="secondary-button station-detail-dismiss" onClick={onDismiss} aria-label={zh ? "关闭详情" : "Close details"} title={zh ? "关闭详情" : "Close details"}>×</button>}
+          <button type="button" className="secondary-button station-detail-dismiss" onClick={onDismiss} aria-label={zh ? "关闭详情" : "Close details"} title={zh ? "关闭详情" : "Close details"}>×</button>
         </div>
         {reissueReason && <small id={`${detailsID}-reissue-reason`} className="station-detail-reason">{reissueReason}</small>}
         {revokeReason && <small id={`${detailsID}-revoke-reason`} className="station-detail-reason">{revokeReason}</small>}

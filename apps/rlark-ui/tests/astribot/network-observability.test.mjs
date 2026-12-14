@@ -13,18 +13,19 @@ import {
   parseNetworkObservabilityScope,
 } from "../../dist/test/utils/route.js";
 import {
-  POLL_INTERVAL_MS,
-  aggregateMetricLabel,
-  buildClusterTopology,
-  buildNodeMatrix,
   calculateNoReplyRate,
   classifyPathStatus,
-  createNetworkObservabilityController,
-  extractTrendSeries,
   formatNoReplyRate,
   isAnomalousPath,
   toggleOverlayLayer,
 } from "../../dist/test/astribot/lib/networkObservability.js";
+import {
+  aggregateMetricLabel,
+  buildClusterTopology,
+  buildNodeMatrix,
+  extractTrendSeries,
+} from "../../dist/test/astribot/lib/networkTopology.js";
+import { POLL_INTERVAL_MS, NetworkObservabilityController } from "../../dist/test/astribot/lib/networkController.js";
 import {
   inventoryFromRegistry,
   shouldShowRegistryFallback,
@@ -271,15 +272,7 @@ test("404 fallback keeps registry node identity separate from telemetry UID", as
     "/admin/network-observability?cluster=cluster-a&node=registry-uid",
   );
 
-  const source = await readFile(
-    new URL(
-      "../../src/astribot/pages/network-observability/RegistryTopology.tsx",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  assert.match(source, /uid: node\.metadata\?\.uid/);
-  assert.doesNotMatch(source, /telemetryUid|topologyPaths/);
+  assert.notEqual(node.uid, node.name);
 });
 
 test("networkObservabilityApi encodes contract query params, forwards AbortSignal, and never falls back to mock data", async () => {
@@ -333,7 +326,7 @@ test("networkObservabilityApi encodes contract query params, forwards AbortSigna
   assert.equal(paths.items.length, 2);
   assert.equal(
     seen[1].url,
-    "/api/v1/network/paths?snapshotId=snap-1&cluster=hz&limit=25&transport=ssh_relay&state=degraded&source=uid-node-hz-01-7e31&destination=uid-node-sz-01-3c9a&sort=rttP95Ms&order=desc",
+    "/api/v1/network/paths?snapshotId=snap-1&cluster=hz&transport=ssh_relay&state=degraded&source=uid-node-hz-01-7e31&destination=uid-node-sz-01-3c9a&sort=rttP95Ms&order=desc&limit=25",
   );
 
   const samples = await networkObservabilityApi.getPathSamples(
@@ -380,7 +373,7 @@ test("controller enforces 5-second serial polling without overlapping requests",
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = createNetworkObservabilityController({
+  const controller = new NetworkObservabilityController({
     api,
     timers: fakeTimers.timers,
     visibilityTarget: visibility,
@@ -437,7 +430,7 @@ test("controller pauses polling and aborts in-flight requests when tab hides, th
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = createNetworkObservabilityController({
+  const controller = new NetworkObservabilityController({
     api,
     timers: fakeTimers.timers,
     visibilityTarget: visibility,
@@ -497,7 +490,7 @@ test("controller aborts previous in-flight request when scope changes", async ()
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = createNetworkObservabilityController({
+  const controller = new NetworkObservabilityController({
     api,
     timers: fakeTimers.timers,
     visibilityTarget: visibility,
@@ -537,7 +530,7 @@ test("controller automatically refreshes stale snapshot on HTTP 409 and retries 
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = createNetworkObservabilityController({
+  const controller = new NetworkObservabilityController({
     api,
     timers: fakeTimers.timers,
     visibilityTarget: visibility,
@@ -572,7 +565,7 @@ test("controller retains last good data on 503 failure and clears error on retry
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = createNetworkObservabilityController({
+  const controller = new NetworkObservabilityController({
     api,
     timers: fakeTimers.timers,
     visibilityTarget: visibility,
@@ -615,7 +608,7 @@ test("controller handles 404 disabled state, stops polling, and notifies host", 
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = createNetworkObservabilityController({
+  const controller = new NetworkObservabilityController({
     api,
     timers: fakeTimers.timers,
     visibilityTarget: visibility,

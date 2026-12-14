@@ -209,10 +209,6 @@ func (s *PostgresStore) DeleteSession(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM astribot_iam_sessions WHERE id=?`, id)
 	return err
 }
-func (s *PostgresStore) DeleteUserSessions(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM astribot_iam_sessions WHERE user_id=?`, id)
-	return err
-}
 func (s *PostgresStore) ListSessions(ctx context.Context, userID, currentID string) ([]SessionView, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id,created_at,last_seen_at,expires_at,user_agent,ip,revoked_at FROM astribot_iam_sessions WHERE user_id=? ORDER BY created_at DESC`, userID)
 	if err != nil {

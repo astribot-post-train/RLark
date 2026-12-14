@@ -68,7 +68,7 @@ func nodeAdmissionGateway(objects ...runtime.Object) (*Gateway, *fakeStationBoot
 			"uplink": map[string]interface{}{"setup": map[string]interface{}{"addon": "s1u-robot", "path": "uplink.sh"}}},
 	}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", nodeAdmissionGVR: "NodeAdmissionList", siteNetworkGVR: "SiteNetworkList",
+		stationClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.SiteNetworkGVR: "SiteNetworkList",
 	}, append([]runtime.Object{stationHandlerCluster("cluster-a", "agent-a"), network, class}, objects...)...)
 	bootstrap := &fakeStationBootstrap{}
 	return &Gateway{astribotState: astribotState{stationClient: client, stationBootstrap: bootstrap}, kubeClient: clientset.NewSimpleClientset()}, bootstrap
@@ -87,7 +87,7 @@ func nodeAdmissionCall(t *testing.T, handler gin.HandlerFunc, method, path, name
 
 func storedAdmission(t *testing.T, g *Gateway, name string) *unstructured.Unstructured {
 	t.Helper()
-	object, err := g.stationClient.Resource(nodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), name, metav1.GetOptions{})
+	object, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), name, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,13 +244,13 @@ func TestRevokeEndsAnOpenCode(t *testing.T) {
 func TestIssueNodeAdmissionForADeclaredKeyRedeemsThroughTheTunnel(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	g, _ := nodeAdmissionGateway()
-	network, err := g.stationClient.Resource(siteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
+	network, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = unstructured.SetNestedSlice(network.Object, []interface{}{map[string]interface{}{
 		"clusterID": "cluster-a", "nodeName": "gpu-2", "role": "Hub", "address": "10.254.240.40", "publicKey": strings.Repeat("A", 43) + "="}}, "spec", "nodes")
-	if _, err := g.stationClient.Resource(siteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
+	if _, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	for node, address := range map[string]string{"gpu-2": "10.254.240.1:18443", "gpu-3": "10.11.14.128:18443"} {

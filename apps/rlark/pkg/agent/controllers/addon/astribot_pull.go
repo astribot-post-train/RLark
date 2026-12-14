@@ -17,10 +17,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -34,10 +34,8 @@ import (
 )
 
 const (
-	// AddonGenerationAnnotation records the management Addon's generation (its spec revision) a local
-	// resource was rendered from. Its resourceVersion is not used: every status write changes it, and an
-	// update of a Deployment's annotations moves the Deployment's generation, so the two kept each other
-	// moving and the Addon never read as ready.
+	// AddonGenerationAnnotation records the Addon generation a local resource was rendered from. Not its
+	// resourceVersion: every status write moves that, so the Addon would never read as ready.
 	AddonGenerationAnnotation = "rlark.io/addon-generation"
 	// NotReadyMessageAnnotation on an Addon workload names, in the operator's words, what it means when the
 	// workload is not ready ("site cache unavailable"); the Addon's status message starts with it.
@@ -50,25 +48,11 @@ func addonGeneration(mgmtAddon *rlarkv1alpha1.Addon) string {
 
 var errAddonCleanupPending = errors.New("addon resource deletion pending")
 
-// cleanupPossible refuses a cleanup that could not tell this Addon's resources from another's of its name.
-func (r *pullReconciler) cleanupPossible(mgmtAddon *rlarkv1alpha1.Addon) error {
-	if r.c.LocalKubeClient == nil {
-		return errors.New("local Kubernetes client unavailable during addon cleanup")
-	}
-	if mgmtAddon.UID == "" {
-		return errors.New("cannot clean up addon without UID")
-	}
-	return nil
-}
-
 // deleteOwned deletes one listed resource of the Addon as it was listed (one relabelled or replaced since is
 // not deleted), and sets pending when a deletion was asked for: the cleanup is done once a pass finds nothing.
 func (r *pullReconciler) deleteOwned(ctx context.Context, item client.Object, pending *error) error {
 	uid := item.GetUID()
 	version := item.GetResourceVersion()
-	if uid == "" || version == "" {
-		return fmt.Errorf("addon resource %s/%s has no UID or resourceVersion", item.GetNamespace(), item.GetName())
-	}
 	if err := r.c.LocalKubeClient.Delete(ctx, item, client.Preconditions{UID: &uid, ResourceVersion: &version}); err != nil {
 		if client.IgnoreNotFound(err) == nil {
 			return nil
@@ -95,11 +79,9 @@ func (r *pullReconciler) preparer(ctx context.Context) func(*unstructured.Unstru
 	}
 }
 
-// rollDaemonSet makes an Addon's DaemonSet one whose Pods RLark replaces (package rollout): a node that is off
-// does not hold the other nodes back, and one node goes first. The policy is the template's rlark.io/rollout
-// annotation, with the maxUnavailable of the template's own rolling update where the annotation has none. A
-// template that says OnDelete without the annotation keeps its Pods until someone replaces them
-// (csi-driver-rclone keeps a node's mounts that way).
+// rollDaemonSet hands an Addon's DaemonSet to RLark's rollout (package rollout) so a node that is off does not
+// hold the others back. The policy is the rlark.io/rollout annotation, else the template's maxUnavailable; an
+// OnDelete template without the annotation keeps its Pods (csi-driver-rclone keeps a node's mounts that way).
 func rollDaemonSet(obj *unstructured.Unstructured) error {
 	if obj.GroupVersionKind() != appsv1.SchemeGroupVersion.WithKind("DaemonSet") {
 		return nil
@@ -124,54 +106,14 @@ func rollDaemonSet(obj *unstructured.Unstructured) error {
 	return unstructured.SetNestedMap(obj.Object, map[string]interface{}{"type": string(appsv1.OnDeleteDaemonSetStrategyType)}, "spec", "updateStrategy")
 }
 
-// rolledDaemonSetWaitingOn names what a DaemonSet RLark rolls still waits for among the nodes that are Ready: a
-// Pod of the old template (unless it waits for its node to be idle, which is as asked) or one that is not ready.
-// A node that is off is not waited for.
-func (r *pullReconciler) rolledDaemonSetWaitingOn(ctx context.Context, ds *appsv1.DaemonSet) (string, error) {
-	policy, err := rlarkv1alpha1.ParseRolloutPolicy(ds.Annotations[rlarkv1alpha1.RolloutAnnotation])
-	if err != nil {
-		return "", err
-	}
-	pods := &corev1.PodList{}
-	if err := r.c.LocalKubeClient.List(ctx, pods, client.InNamespace(ds.Namespace), client.MatchingLabels(ds.Spec.Selector.MatchLabels)); err != nil {
-		return "", err
-	}
-	var waiting []string
-	for _, pod := range pods.Items {
-		node := &corev1.Node{}
-		if err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node); err != nil {
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			return "", err
-		}
-		if !slices.ContainsFunc(node.Status.Conditions, func(c corev1.NodeCondition) bool {
-			return c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue
-		}) {
-			continue
-		}
-		switch outdated := pod.Labels["pod-template-generation"] != ds.Annotations[appsv1.DeprecatedTemplateGeneration]; {
-		case !podReady(&pod):
-			waiting = append(waiting, fmt.Sprintf("%s (%s)", pod.Spec.NodeName, podWaitReason(&pod, node)))
-		case outdated && !(policy.WhenIdle && !rollout.Idle(node)):
-			waiting = append(waiting, fmt.Sprintf("%s (to be updated)", pod.Spec.NodeName))
-		}
-	}
-	sort.Strings(waiting)
-	return strings.Join(waiting, ", "), nil
-}
-
 var errPackageMissing = errors.New("PackageMissing")
 
 // renderedPrefix names the Secret that keeps an Addon's rendering in the cluster.
 const renderedPrefix = "addon-rendered-"
 
-// rendered returns the Addon's manifests as they were rendered for its current revision (its generation: its
-// version and values). They are rendered once per revision, from the Package of the Addon's name and version
-// that the control plane published to this cluster's management namespace, and kept in a Secret of the cluster;
-// every later reconciliation applies what is kept. So an Addon's workloads change when the Addon does, and not
-// when the agent is replaced by one that would render the same Addon differently or that knows other versions.
-// A revision whose Package is not there is errPackageMissing, and nothing is rendered in its place.
+// rendered returns the Addon's manifests for its current generation, rendered once from its published Package
+// and kept in a Secret, so its workloads change when the Addon does and not when a newer agent would render it
+// differently. A generation whose Package is not there is errPackageMissing.
 func (r *pullReconciler) rendered(ctx context.Context, mgmtAddon *rlarkv1alpha1.Addon) ([]addons.Manifest, error) {
 	generation := addonGeneration(mgmtAddon)
 	kept := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: renderedPrefix + mgmtAddon.Name, Namespace: apis.Namespace}}
@@ -260,13 +202,12 @@ func (r *pullReconciler) injectImagePullSecrets(ctx context.Context, obj *unstru
 	return unstructured.SetNestedSlice(obj.Object, secrets, "spec", "template", "spec", "imagePullSecrets")
 }
 
-// alreadyApplied says whether existing, the live object of obj's name, needs no update: it was applied from this
-// revision of the Addon and the fields the Addon specifies are still as rendered (the annotation identifies the
-// revision, but does not prove that the live fields still match it). An object of another Addon instance is
-// never adopted. obj keeps the live image pull credentials while the workload's Pods are all ready.
+// alreadyApplied says whether existing needs no update: applied from this Addon revision with the specified
+// fields still as rendered (the revision annotation alone does not prove that). Another instance's object is
+// never adopted; obj keeps the live image pull credentials while the workload's Pods are all ready.
 func alreadyApplied(obj, existing *unstructured.Unstructured, mgmtAddon *rlarkv1alpha1.Addon) (bool, error) {
-	labels := existing.GetLabels()
-	if labels[addons.LabelAddonName] != mgmtAddon.Name || labels[addons.LabelAddonUID] != string(mgmtAddon.UID) || mgmtAddon.UID == "" {
+	owner := existing.GetLabels()
+	if owner[addons.LabelAddonName] != mgmtAddon.Name || owner[addons.LabelAddonUID] != string(mgmtAddon.UID) {
 		return false, fmt.Errorf("ownership conflict for %s/%s", obj.GetKind(), client.ObjectKeyFromObject(obj))
 	}
 	sameGeneration := existing.GetAnnotations()[AddonGenerationAnnotation] == addonGeneration(mgmtAddon)
@@ -292,35 +233,12 @@ func alreadyApplied(obj, existing *unstructured.Unstructured, mgmtAddon *rlarkv1
 // desiredFieldsMatch ignores server-defaulted fields absent from the rendered
 // object, while detecting changes to fields the Addon explicitly specifies.
 func desiredFieldsMatch(desired, existing *unstructured.Unstructured) bool {
-	// Kubernetes consumes Secret.stringData on write and returns only base64
-	// data on read. Compare its canonical representation to avoid update loops.
-	if desired.GetKind() == "Secret" {
+	// Kubernetes consumes Secret.stringData on write and returns only base64 data on read: compare what it becomes.
+	if stringData, found, _ := unstructured.NestedStringMap(desired.Object, "stringData"); found && desired.GetKind() == "Secret" {
 		desired = desired.DeepCopy()
-		if raw, exists := desired.Object["stringData"]; exists {
-			data, found, err := unstructured.NestedMap(desired.Object, "data")
-			if err != nil {
-				return false
-			}
-			if !found {
-				data = map[string]interface{}{}
-			}
-			if raw != nil {
-				values, ok := raw.(map[string]interface{})
-				if !ok {
-					return false
-				}
-				for k, v := range values {
-					value, ok := v.(string)
-					if !ok {
-						return false
-					}
-					data[k] = base64.StdEncoding.EncodeToString([]byte(value))
-				}
-			}
-			delete(desired.Object, "stringData")
-			if len(data) > 0 {
-				desired.Object["data"] = data
-			}
+		delete(desired.Object, "stringData")
+		for key, value := range stringData {
+			_ = unstructured.SetNestedField(desired.Object, base64.StdEncoding.EncodeToString([]byte(value)), "data", key)
 		}
 	}
 	for k, v := range desired.Object {
@@ -392,13 +310,7 @@ func (r *pullReconciler) replacePodsOnUnselectedNodes(ctx context.Context, mgmtA
 			if err := r.c.LocalKubeClient.Get(ctx, types.NamespacedName{Name: pod.Spec.NodeName}, node); client.IgnoreNotFound(err) != nil {
 				return err
 			}
-			matches := true
-			for k, v := range selector {
-				if node.Labels[k] != v {
-					matches = false
-				}
-			}
-			if matches {
+			if labels.SelectorFromSet(selector).Matches(labels.Set(node.Labels)) {
 				continue
 			}
 			log.FromContext(ctx).Info("replacing a Pod on a node its selector no longer matches", "pod", pod.Name, "node", pod.Spec.NodeName)
@@ -439,21 +351,29 @@ func (r *pullReconciler) daemonSetNotReady(ctx context.Context, ds *appsv1.Daemo
 		return fmt.Sprintf("DaemonSet %s: no nodes scheduled", ds.Name), nil
 	}
 	if rollout.Rolled(ds) {
-		waiting, err := r.rolledDaemonSetWaitingOn(ctx, ds)
-		if err != nil || waiting == "" {
+		policy, err := rlarkv1alpha1.ParseRolloutPolicy(ds.Annotations[rlarkv1alpha1.RolloutAnnotation])
+		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("DaemonSet %s: waiting on %s", ds.Name, waiting), nil
+		waiting, err := r.daemonSetWaitingOn(ctx, ds, &policy)
+		if err != nil || len(waiting) == 0 {
+			return "", err
+		}
+		return fmt.Sprintf("DaemonSet %s: waiting on %s", ds.Name, strings.Join(waiting, ", ")), nil
 	}
 	// Under OnDelete the Pods take a new template only when someone replaces them (csi-driver-rclone keeps
 	// a node's mounts that way), so not-yet-updated Pods are what was asked for, not an unfinished rollout.
 	rolling := ds.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType
 	if (rolling && ds.Status.UpdatedNumberScheduled < ds.Status.DesiredNumberScheduled) || ds.Status.NumberReady < ds.Status.DesiredNumberScheduled {
-		waiting, err := r.daemonSetWaitingOn(ctx, ds)
+		waiting, err := r.daemonSetWaitingOn(ctx, ds, nil)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("DaemonSet %s: %d/%d ready%s", ds.Name, ds.Status.NumberReady, ds.Status.DesiredNumberScheduled, waiting), nil
+		message := fmt.Sprintf("DaemonSet %s: %d/%d ready", ds.Name, ds.Status.NumberReady, ds.Status.DesiredNumberScheduled)
+		if len(waiting) > 0 {
+			message += "; waiting on " + strings.Join(waiting, ", ")
+		}
+		return message, nil
 	}
 	return "", nil
 }
@@ -489,46 +409,52 @@ func (r *pullReconciler) podState(ctx context.Context, namespace string, selecto
 }
 
 func (r *pullReconciler) lastLogLine(ctx context.Context, pod *corev1.Pod, container string) string {
-	if r.c.LocalKubeConfig == nil {
-		return ""
-	}
-	clientset, err := kubernetes.NewForConfig(r.c.LocalKubeConfig)
-	if err != nil {
-		return ""
-	}
 	tail := int64(1)
-	raw, err := clientset.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Container: container, TailLines: &tail}).DoRaw(ctx)
+	raw, err := r.logs.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Container: container, TailLines: &tail}).DoRaw(ctx)
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(raw))
 }
 
-// daemonSetWaitingOn names the nodes whose Pod of ds is not ready, each with
-// why: a node that is down shows as such, so a page tells "waiting for a node
-// that is off" from "an image that does not pull".
-func (r *pullReconciler) daemonSetWaitingOn(ctx context.Context, ds *appsv1.DaemonSet) (string, error) {
+// daemonSetWaitingOn names, sorted, the nodes a DaemonSet waits for and why. Without a rollout policy every Pod
+// that is not ready counts. One RLark rolls waits only on Ready nodes: for a Pod not ready, or of the old template
+// once its node is idle if the policy asks for that.
+func (r *pullReconciler) daemonSetWaitingOn(ctx context.Context, ds *appsv1.DaemonSet, policy *rlarkv1alpha1.RolloutPolicy) ([]string, error) {
 	pods := &corev1.PodList{}
 	if err := r.c.LocalKubeClient.List(ctx, pods, client.InNamespace(ds.Namespace), client.MatchingLabels(ds.Spec.Selector.MatchLabels)); err != nil {
-		return "", err
+		return nil, err
 	}
 	var waiting []string
 	for _, pod := range pods.Items {
-		if podReady(&pod) {
+		ready := podReady(&pod)
+		outdated := policy != nil && pod.Labels["pod-template-generation"] != ds.Annotations[appsv1.DeprecatedTemplateGeneration]
+		if ready && !outdated {
 			continue
 		}
 		node := &corev1.Node{}
-		if err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node); err != nil {
-			waiting = append(waiting, fmt.Sprintf("%s (node not found)", pod.Spec.NodeName))
+		err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node)
+		if policy == nil {
+			reason := "node not found"
+			if err == nil {
+				reason = podWaitReason(&pod, node)
+			}
+			waiting = append(waiting, fmt.Sprintf("%s (%s)", pod.Spec.NodeName, reason))
 			continue
 		}
-		waiting = append(waiting, fmt.Sprintf("%s (%s)", pod.Spec.NodeName, podWaitReason(&pod, node)))
-	}
-	if len(waiting) == 0 {
-		return "", nil
+		switch {
+		case err != nil && !apierrors.IsNotFound(err):
+			return nil, err
+		case err != nil || !rollout.NodeReady(node):
+			// A rolled DaemonSet does not wait on a node that is gone or off.
+		case !ready:
+			waiting = append(waiting, fmt.Sprintf("%s (%s)", pod.Spec.NodeName, podWaitReason(&pod, node)))
+		case !policy.WhenIdle || rollout.Idle(node):
+			waiting = append(waiting, pod.Spec.NodeName+" (to be updated)")
+		}
 	}
 	sort.Strings(waiting)
-	return "; waiting on " + strings.Join(waiting, ", "), nil
+	return waiting, nil
 }
 
 func podReady(pod *corev1.Pod) bool {

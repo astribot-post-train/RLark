@@ -1,139 +1,155 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import {
-  CheckCircle2,
-  Circle,
-  ChevronDown,
-  ChevronUp,
-  CircleX,
-  LoaderCircle,
-  X,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { CheckCircle2, ChevronDown, ChevronUp, CircleX, LoaderCircle, X } from "lucide-react";
 import { selfHealApi, stationsApi, type NodeOperation } from "../api";
 import {
+  durationLabel,
   latestRemovalOperation,
   removalAppliesToNode,
   removalFailureMessage,
   removalIsActive,
-  removalLooksStuck,
-  removalNoProgressMs,
   removalNextPollDelayMs,
   removalOperationKey,
   removalOutcome,
   removalRequestID,
-  removalStageLabel,
   removalStageProgress,
   removalStages,
-  removalStagesDone,
+  removalStuckState,
   parseStoredRemovals,
-  type StoredRemoval,
 } from "../lib/nodeRemoval";
-import { RemovalOperationDrawer } from "./RemovalOperationDrawer";
-import {
-  RemovalProgressContext,
-  type RemovalEntry,
-  type RemovalNotification,
-} from "./removalProgressContext";
+import { RemovalOperationDrawer, RemovalStageStepper } from "./RemovalOperationDrawer";
+import { bilingual } from "../i18n";
+import { RemovalProgressContext, type RemovalEntry, type RemovalNotification } from "./removalProgressContext";
 import "./RemovalProgress.css";
 
 const STORAGE_KEY = "rlark-node-removals-v1";
 
-function readStored(): StoredRemoval[] {
+function elapsed(startedAt: number): string {
+  const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+const keyOf = (entry: RemovalEntry) => removalOperationKey(entry.clusterID, entry.nodeName);
+const without = (entries: RemovalEntry[], key: string) => entries.filter((entry) => keyOf(entry) !== key);
+const dropNotification = (key: string) => (notifications: RemovalNotification[]) =>
+  notifications.filter((item) => item.key !== key);
+
+function useRemovalPoller(
+  clusterIDs: string[],
+  entriesRef: MutableRefObject<RemovalEntry[]>,
+  mergeOperation: (clusterID: string, operation: NodeOperation) => void,
+  save: (next: RemovalEntry[]) => void,
+  nodeRevision: number,
+  pollRevision: number,
+) {
+  const failedPolls = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    const timers = new Map<string, number>();
+    const poll = async (clusterID: string) => {
+      const again = (delay: number) => timers.set(clusterID, window.setTimeout(() => void poll(clusterID), delay));
+      if (controller.signal.aborted) return;
+      if (document.hidden) { again(1000); return; }
+      try {
+        const { items } = await stationsApi.listNodeOperations(clusterID, controller.signal);
+        failedPolls.current[clusterID] = 0;
+        const relevant = items.filter((item) => item.spec.action === "Remove");
+        for (const name of new Set(relevant.map((item) => item.spec.nodeName))) {
+          const latest = latestRemovalOperation(relevant, name);
+          if (latest) mergeOperation(clusterID, latest);
+        }
+        // A stored operation the list no longer has was deleted: forget it.
+        const returnedNames = new Set(relevant.map((item) => item.metadata.name));
+        const current = entriesRef.current;
+        const unresolved = current.filter(
+          (entry) => entry.clusterID === clusterID && !entry.operation && entry.operationName && !returnedNames.has(entry.operationName),
+        );
+        if (unresolved.length) save(current.filter((entry) => !unresolved.includes(entry)));
+      } catch {
+        if (!controller.signal.aborted) failedPolls.current[clusterID] = (failedPolls.current[clusterID] ?? 0) + 1;
+      }
+      if (controller.signal.aborted) return;
+      const failures = failedPolls.current[clusterID];
+      const pending = entriesRef.current.some(
+        (entry) => entry.clusterID === clusterID && (!entry.operation || removalIsActive(entry.operation)),
+      );
+      if (failures || pending) again(failures ? removalNextPollDelayMs(failures) : 3000);
+    };
+    clusterIDs.forEach((clusterID) => void poll(clusterID));
+    return () => {
+      controller.abort();
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
+  }, [clusterIDs, entriesRef, mergeOperation, nodeRevision, pollRevision, save]);
+}
+
+function persistRemovals(next: RemovalEntry[]) {
   try {
-    return parseStoredRemovals(sessionStorage.getItem(STORAGE_KEY));
+    const stored = next.map(({ clusterID, nodeName, operation, operationName, attempt, startedAt }) => ({
+      clusterID, nodeName, operationName: operation?.metadata.name ?? operationName ?? "", attempt, startedAt,
+    }));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored.slice(-10)));
+  } catch {
+    /* Storage can be unavailable in private browsing. */
+  }
+}
+
+function useRemovalNotifications(zh: boolean) {
+  const [completionRevision, setCompletionRevision] = useState(0);
+  const [notifications, setNotifications] = useState<RemovalNotification[]>([]);
+  const finished = useRef(new Set<string>());
+
+  const notifyTerminal = useCallback(
+    (key: string, nodeName: string, operation: NodeOperation, existing?: RemovalEntry) => {
+      const outcome = removalOutcome(operation);
+      const operationKey = `${key}:${operation.metadata.name}`;
+      // Notify on a transition this session saw, or on a terminal operation created just now,
+      // not on historical Blocked operations loaded when the page opens.
+      const transitioned = !!existing?.operation && removalIsActive(existing.operation);
+      const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
+      const justCreated = Number.isFinite(createdAt) && Date.now() - createdAt < 60_000;
+      if (outcome === "active" || (!transitioned && !justCreated) || finished.current.has(operationKey)) return;
+      finished.current.add(operationKey);
+      const succeeded = outcome === "succeeded";
+      const message = succeeded ? bilingual(zh)(`${nodeName} 已删除`, `${nodeName} was removed`) : removalFailureMessage(operation);
+      setNotifications((current) => [...dropNotification(key)(current), { key, outcome, message }]);
+      if (succeeded) {
+        setCompletionRevision((revision) => revision + 1);
+        window.setTimeout(() => setNotifications(dropNotification(key)), 6000);
+      }
+    },
+    [zh],
+  );
+
+  const resetNotification = useCallback((key: string, operationName?: string) => {
+    setNotifications(dropNotification(key));
+    if (operationName) finished.current.delete(`${key}:${operationName}`);
+  }, []);
+
+  return { completionRevision, notifications, setNotifications, notifyTerminal, resetNotification };
+}
+
+function readStoredRemovals(): RemovalEntry[] {
+  try {
+    return parseStoredRemovals(sessionStorage.getItem(STORAGE_KEY)).map((entry) => ({ ...entry, nodeUID: "" }));
   } catch {
     return [];
   }
 }
 
-function elapsed(startedAt: number): string {
-  const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-  return seconds < 60
-    ? `${seconds}s`
-    : `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s`;
-}
-
-function durationLabel(milliseconds: number, zh: boolean): string {
-  const totalMinutes = Math.floor(milliseconds / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (zh)
-    return hours ? `${hours} 小时 ${minutes} 分钟` : `${totalMinutes} 分钟`;
-  return hours ? `${hours}h ${minutes}m` : `${totalMinutes}m`;
-}
-
-// Owns node-removal operations for the authenticated administrator shell.
-export function RemovalProgressProvider({
-  children,
-  zh,
-  compact = false,
-}: {
-  children: ReactNode;
-  zh: boolean;
-  compact?: boolean;
-}) {
-  const [entries, setEntries] = useState<RemovalEntry[]>(() =>
-    readStored().map((entry) => ({ ...entry, nodeUID: "" })),
-  );
+function useRemovalStore(zh: boolean) {
+  const [entries, setEntries] = useState<RemovalEntry[]>(readStoredRemovals);
   const entriesRef = useRef(entries);
-  const [clusterIDs, setClusterIDs] = useState<string[]>(() => [
-    ...new Set(readStored().map((entry) => entry.clusterID)),
-  ]);
-  const nodeInstances = useRef<
-    Record<string, Record<string, { uid?: string; creationTimestamp?: string }>>
-  >({});
+  const [clusterIDs, setClusterIDs] = useState<string[]>(() => [...new Set(entries.map((entry) => entry.clusterID))]);
+  // Creation time of each listed node, by cluster and name.
+  const nodeCreations = useRef<Record<string, Record<string, string | undefined>>>({});
   const [nodeRevision, setNodeRevision] = useState(0);
-  const [drawerKey, setDrawerKey] = useState<string>();
-  const [collapsed, setCollapsed] = useState(compact);
-  // The task card follows the administrator across admin pages. Away from
-  // the node list it starts collapsed so it does not cover a form or a
-  // drawer's fixed footer; the header still shows the stage and a stall.
-  useEffect(() => {
-    if (compact) setCollapsed(true);
-  }, [compact]);
-  const [completionRevision, setCompletionRevision] = useState(0);
   const [pollRevision, setPollRevision] = useState(0);
-  const [notifications, setNotifications] = useState<RemovalNotification[]>([]);
-  const controllers = useRef(new Set<AbortController>());
-  const failedPolls = useRef<Record<string, number>>({});
-  const finished = useRef(new Set<string>());
+  const { completionRevision, notifications, setNotifications, notifyTerminal, resetNotification } = useRemovalNotifications(zh);
 
   const save = useCallback((next: RemovalEntry[]) => {
     entriesRef.current = next;
     setEntries(next);
-    try {
-      sessionStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(
-          next
-            .map(
-              ({
-                clusterID,
-                nodeName,
-                operation,
-                operationName,
-                attempt,
-                startedAt,
-              }) => ({
-                clusterID,
-                nodeName,
-                operationName: operation?.metadata.name ?? operationName ?? "",
-                attempt,
-                startedAt,
-              }),
-            )
-            .slice(-10),
-        ),
-      );
-    } catch {
-      /* Storage can be unavailable in private browsing. */
-    }
+    persistRemovals(next);
   }, []);
 
   const mergeOperation = useCallback(
@@ -141,553 +157,212 @@ export function RemovalProgressProvider({
       if (operation.spec.action !== "Remove") return;
       const nodeName = operation.spec.nodeName;
       const key = removalOperationKey(clusterID, nodeName);
-      const node = nodeInstances.current[clusterID]?.[nodeName];
-      if (
-        !removalAppliesToNode(operation, node?.uid, node?.creationTimestamp)
-      ) {
-        save(
-          entriesRef.current.filter(
-            (entry) =>
-              removalOperationKey(entry.clusterID, entry.nodeName) !== key,
-          ),
-        );
+      if (!removalAppliesToNode(operation, undefined, nodeCreations.current[clusterID]?.[nodeName])) {
+        save(without(entriesRef.current, key));
         return;
       }
-      const outcome = removalOutcome(operation);
-      const operationKey = `${key}:${operation.metadata.name}`;
-      const current = entriesRef.current;
-      const existing = current.find(
-        (entry) => removalOperationKey(entry.clusterID, entry.nodeName) === key,
-      );
-      // Notify on a transition this session saw, or on a terminal operation
-      // created just now. A historical Blocked operation loaded from the list
-      // must not raise a toast every time the page opens.
-      const transitioned =
-        !!existing?.operation && removalIsActive(existing.operation);
+      const existing = entriesRef.current.find((entry) => keyOf(entry) === key);
+      notifyTerminal(key, nodeName, operation, existing);
       const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
-      const justCreated =
-        Number.isFinite(createdAt) && Date.now() - createdAt < 60_000;
-      const notify = transitioned || justCreated;
-      if (
-        outcome === "succeeded" &&
-        notify &&
-        !finished.current.has(operationKey)
-      ) {
-        finished.current.add(operationKey);
-        setCompletionRevision((revision) => revision + 1);
-        setNotifications((current) => [
-          ...current.filter((item) => item.key !== key),
-          {
-            key,
-            outcome,
-            message: zh ? `${nodeName} 已删除` : `${nodeName} was removed`,
-          },
-        ]);
-        window.setTimeout(
-          () =>
-            setNotifications((current) =>
-              current.filter((item) => item.key !== key),
-            ),
-          6000,
-        );
-      }
-      if (
-        outcome === "failed" &&
-        notify &&
-        !finished.current.has(operationKey)
-      ) {
-        finished.current.add(operationKey);
-        setNotifications((current) => [
-          ...current.filter((item) => item.key !== key),
-          { key, outcome, message: removalFailureMessage(operation) },
-        ]);
-      }
-      const nextEntry: RemovalEntry = {
-        clusterID,
-        nodeName,
+      save([...without(entriesRef.current, key), {
+        clusterID, nodeName,
         nodeUID: operation.spec.nodeUID ?? existing?.nodeUID ?? "",
         attempt: existing?.attempt ?? 0,
-        startedAt:
-          existing?.startedAt ??
-          (Date.parse(operation.metadata.creationTimestamp ?? "") ||
-            Date.now()),
+        startedAt: existing?.startedAt ?? (createdAt || Date.now()),
         operation,
         operationName: operation.metadata.name,
-      };
-      save([
-        ...current.filter(
-          (entry) =>
-            removalOperationKey(entry.clusterID, entry.nodeName) !== key,
-        ),
-        nextEntry,
-      ]);
+      }]);
     },
-    [save, zh],
+    [notifyTerminal, save],
   );
-
-  useEffect(() => {
-    const stored = readStored();
-    if (!stored.length) return;
-    save(stored.map((item) => ({ ...item, nodeUID: "" })));
-    // Hydrate once when the provider mounts.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const registerClusters = useCallback((ids: string[]) => {
-    setClusterIDs((current) => [
-      ...new Set([...current, ...ids.filter(Boolean)]),
-    ]);
+    setClusterIDs((current) => [...new Set([...current, ...ids])]);
   }, []);
 
-  const registerNodes = useCallback(
-    (
-      clusterID: string,
-      nodes: Array<{ name: string; uid?: string; creationTimestamp?: string }>,
-    ) => {
-      const next = Object.fromEntries(
-        nodes.map((node) => [
-          node.name,
-          { uid: node.uid, creationTimestamp: node.creationTimestamp },
-        ]),
-      );
-      const previous = nodeInstances.current[clusterID] ?? {};
-      const previousNames = Object.keys(previous);
-      const nextNames = Object.keys(next);
-      const unchanged =
-        previousNames.length === nextNames.length &&
-        nextNames.every(
-          (name) =>
-            previous[name]?.uid === next[name]?.uid &&
-            previous[name]?.creationTimestamp === next[name]?.creationTimestamp,
-        );
-      if (unchanged) return;
-      nodeInstances.current = { ...nodeInstances.current, [clusterID]: next };
-      setNodeRevision((revision) => revision + 1);
-    },
-    [],
-  );
+  const registerNodes = useCallback((clusterID: string, nodes: Array<{ name: string; creationTimestamp?: string }>) => {
+    const previous = nodeCreations.current[clusterID] ?? {};
+    if (Object.keys(previous).length === nodes.length && nodes.every((node) => previous[node.name] === node.creationTimestamp)) return;
+    nodeCreations.current = { ...nodeCreations.current, [clusterID]: Object.fromEntries(nodes.map((node) => [node.name, node.creationTimestamp])) };
+    setNodeRevision((revision) => revision + 1);
+  }, []);
 
-  const entryFor = useCallback(
-    (clusterID: string, nodeName: string) =>
-      entries.find(
-        (entry) => entry.clusterID === clusterID && entry.nodeName === nodeName,
-      ),
-    [entries],
-  );
-
+  // A retry after a terminal failure is a new attempt with a new request ID;
+  // otherwise the same attempt is resubmitted and the server dedupes it.
   const submit = useCallback(
-    async (input: {
-      clusterID: string;
-      nodeName: string;
-      nodeUID: string;
-      attempt: number;
-      startedAt: number;
-    }) => {
-      const { clusterID, nodeName, nodeUID, attempt, startedAt } = input;
-      const requestID = removalRequestID(clusterID, nodeName, nodeUID, attempt);
+    async (clusterID: string, nodeName: string, nodeUID: string) => {
       const key = removalOperationKey(clusterID, nodeName);
+      const existing = entriesRef.current.find((entry) => keyOf(entry) === key);
+      const attempt = (existing?.attempt ?? 0) + Number(!!existing?.operation && removalOutcome(existing.operation) === "failed");
+      const requestID = removalRequestID(clusterID, nodeName, nodeUID, attempt);
       setPollRevision((revision) => revision + 1);
-      setNotifications((current) => current.filter((item) => item.key !== key));
-      const provisional: RemovalEntry = {
-        clusterID,
-        nodeName,
-        nodeUID,
-        attempt,
-        startedAt,
-      };
-      finished.current.delete(
-        `${key}:${entriesRef.current.find((entry) => removalOperationKey(entry.clusterID, entry.nodeName) === key)?.operation?.metadata.name ?? ""}`,
-      );
-      save([
-        ...entriesRef.current.filter(
-          (entry) =>
-            removalOperationKey(entry.clusterID, entry.nodeName) !== key,
-        ),
-        provisional,
-      ]);
+      resetNotification(key, existing?.operation?.metadata.name);
+      const provisional: RemovalEntry = { clusterID, nodeName, nodeUID, attempt, startedAt: Date.now() };
+      save([...without(entriesRef.current, key), provisional]);
       try {
-        const operation = await selfHealApi.removeNode(
-          clusterID,
-          nodeName,
-          requestID,
-          nodeUID || undefined,
-        );
-        mergeOperation(clusterID, operation);
+        mergeOperation(clusterID, await selfHealApi.removeNode(clusterID, nodeName, requestID, nodeUID || undefined));
       } catch (reason) {
-        const message = (reason as Error).message;
-        save([
-          ...entriesRef.current.filter(
-            (entry) =>
-              removalOperationKey(entry.clusterID, entry.nodeName) !== key,
-          ),
-          { ...provisional, error: message },
-        ]);
-        // Keep the same attempt and request ID. The next list poll resolves an uncertain POST.
+        save([...without(entriesRef.current, key), { ...provisional, error: (reason as Error).message }]);
         throw reason;
       }
     },
-    [mergeOperation, save],
+    [mergeOperation, resetNotification, save],
   );
 
-  const start = useCallback(
-    async (input: { clusterID: string; nodeName: string; nodeUID: string }) => {
-      const existing = entryFor(input.clusterID, input.nodeName);
-      if (existing?.operation && removalIsActive(existing.operation)) {
-        setDrawerKey(removalOperationKey(input.clusterID, input.nodeName));
-        return;
-      }
-      const attempt =
-        existing?.operation &&
-        (existing.operation.status?.phase === "Failed" ||
-          existing.operation.status?.phase === "Blocked")
-          ? existing.attempt + 1
-          : (existing?.attempt ?? 0);
-      await submit({ ...input, attempt, startedAt: Date.now() });
-    },
-    [entryFor, submit],
-  );
+  const dismiss = useCallback((clusterID: string, nodeName: string) => {
+    const key = removalOperationKey(clusterID, nodeName);
+    save(without(entriesRef.current, key));
+    resetNotification(key);
+  }, [resetNotification, save]);
 
-  const retry = useCallback(
-    async (clusterID: string, nodeName: string) => {
-      const entry = entryFor(clusterID, nodeName);
-      if (!entry) return;
-      const terminalFailure =
-        entry.operation?.status?.phase === "Failed" ||
-        entry.operation?.status?.phase === "Blocked";
-      await submit({
-        clusterID,
-        nodeName,
-        nodeUID: entry.nodeUID || entry.operation?.spec.nodeUID || "",
-        attempt: terminalFailure ? entry.attempt + 1 : entry.attempt,
-        startedAt: Date.now(),
-      });
-    },
-    [entryFor, submit],
-  );
+  useRemovalPoller(clusterIDs, entriesRef, mergeOperation, save, nodeRevision, pollRevision);
 
-  const dismiss = useCallback(
-    (clusterID: string, nodeName: string) => {
-      const key = removalOperationKey(clusterID, nodeName);
-      save(
-        entriesRef.current.filter(
-          (entry) =>
-            removalOperationKey(entry.clusterID, entry.nodeName) !== key,
-        ),
-      );
-      setNotifications((current) => current.filter((item) => item.key !== key));
-    },
-    [save],
-  );
+  return { entries, completionRevision, notifications, setNotifications, registerClusters, registerNodes, submit, dismiss };
+}
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const activeControllers = controllers.current;
-    activeControllers.add(controller);
-    const timers = new Map<string, number>();
-    const poll = async (clusterID: string) => {
-      if (controller.signal.aborted || document.hidden) {
-        if (!controller.signal.aborted)
-          timers.set(
-            clusterID,
-            window.setTimeout(() => void poll(clusterID), 1000),
-          );
-        return;
-      }
-      try {
-        const { items } = await stationsApi.listNodeOperations(
-          clusterID,
-          controller.signal,
-        );
-        failedPolls.current[clusterID] = 0;
-        const relevant = items.filter((item) => item.spec.action === "Remove");
-        for (const name of new Set(
-          relevant.map((item) => item.spec.nodeName),
-        )) {
-          const latest = latestRemovalOperation(relevant, name);
-          if (latest) mergeOperation(clusterID, latest);
-        }
-        const returnedNames = new Set(
-          relevant.map((item) => item.metadata.name),
-        );
-        const current = entriesRef.current;
-        const unresolved = current.filter(
-          (entry) =>
-            entry.clusterID === clusterID &&
-            !entry.operation &&
-            entry.operationName &&
-            !returnedNames.has(entry.operationName),
-        );
-        if (unresolved.length)
-          save(current.filter((entry) => !unresolved.includes(entry)));
-      } catch {
-        if (!controller.signal.aborted)
-          failedPolls.current[clusterID] =
-            (failedPolls.current[clusterID] ?? 0) + 1;
-      }
-      if (
-        !controller.signal.aborted &&
-        (failedPolls.current[clusterID] ||
-          entriesRef.current.some(
-            (entry) =>
-              entry.clusterID === clusterID &&
-              (!entry.operation || removalIsActive(entry.operation)),
-          ))
-      ) {
-        const delay = failedPolls.current[clusterID]
-          ? removalNextPollDelayMs(failedPolls.current[clusterID])
-          : 3000;
-        timers.set(
-          clusterID,
-          window.setTimeout(() => void poll(clusterID), delay),
-        );
-      }
-    };
-    clusterIDs.forEach((clusterID) => void poll(clusterID));
-    return () => {
-      controller.abort();
-      activeControllers.delete(controller);
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
-  }, [clusterIDs, mergeOperation, nodeRevision, pollRevision, save]);
+// Owns node-removal operations for the authenticated administrator shell.
+export function RemovalProgressProvider({ children, zh, compact = false }: { children: ReactNode; zh: boolean; compact?: boolean }) {
+  const { entries, completionRevision, notifications, setNotifications, registerClusters, registerNodes, submit, dismiss } = useRemovalStore(zh);
+  const [drawerKey, setDrawerKey] = useState<string>();
+  const [collapsed, setCollapsed] = useState(compact);
+  // Away from the node list the task card starts collapsed so it does not cover a form or drawer footer.
+  useEffect(() => { if (compact) setCollapsed(true); }, [compact]);
 
-  useEffect(
-    () => () => controllers.current.forEach((controller) => controller.abort()),
-    [],
-  );
-
-  const activeEntries = useMemo(
-    () =>
-      entries.filter(
-        (entry) => !entry.operation || removalIsActive(entry.operation),
-      ),
+  const entryFor = useCallback(
+    (clusterID: string, nodeName: string) => entries.find((entry) => entry.clusterID === clusterID && entry.nodeName === nodeName),
     [entries],
   );
+  const start = useCallback(async (input: { clusterID: string; nodeName: string; nodeUID: string }) => {
+    const existing = entryFor(input.clusterID, input.nodeName);
+    if (existing?.operation && removalIsActive(existing.operation)) {
+      setDrawerKey(removalOperationKey(input.clusterID, input.nodeName));
+      return;
+    }
+    await submit(input.clusterID, input.nodeName, input.nodeUID);
+  }, [entryFor, submit]);
+  const retry = useCallback(async (clusterID: string, nodeName: string) => {
+    const entry = entryFor(clusterID, nodeName);
+    if (entry) await submit(clusterID, nodeName, entry.nodeUID || entry.operation?.spec.nodeUID || "");
+  }, [entryFor, submit]);
+
   const value = useMemo(
     () => ({
-      entries,
-      entryFor,
-      registerClusters,
-      registerNodes,
-      start,
-      retry,
-      openDrawer: (clusterID: string, nodeName: string) =>
-        setDrawerKey(removalOperationKey(clusterID, nodeName)),
-      closeDrawer: () => setDrawerKey(undefined),
-      dismiss,
-      completionRevision,
-      notifications,
-      drawerKey,
-      zh,
+      entries, entryFor, registerClusters, registerNodes, start, retry, completionRevision,
+      openDrawer: (clusterID: string, nodeName: string) => setDrawerKey(removalOperationKey(clusterID, nodeName)),
     }),
-    [
-      entries,
-      entryFor,
-      registerClusters,
-      registerNodes,
-      start,
-      retry,
-      dismiss,
-      completionRevision,
-      notifications,
-      drawerKey,
-      zh,
-    ],
+    [entries, entryFor, registerClusters, registerNodes, start, retry, completionRevision],
   );
-  const visibleNotification = notifications[notifications.length - 1];
-  const drawerEntry = drawerKey
-    ? entries.find(
-        (entry) =>
-          removalOperationKey(entry.clusterID, entry.nodeName) === drawerKey,
-      )
-    : undefined;
+  const toast = notifications[notifications.length - 1];
+  const toastEntry = toast && entries.find((entry) => keyOf(entry) === toast.key);
+  const drawerEntry = entries.find((entry) => keyOf(entry) === drawerKey);
   const primary =
-    activeEntries[0] ??
-    entries.find(
-      (entry) =>
-        entry.operation?.status?.phase === "Failed" ||
-        entry.operation?.status?.phase === "Blocked",
-    );
-  const currentStage = primary?.operation?.status?.stage;
-  const primaryOutcome = primary?.operation
-    ? removalOutcome(primary.operation)
-    : "active";
-  const primaryStuck =
-    !!primary?.operation && removalLooksStuck(primary.operation);
-  const noProgressMs = primary?.operation
-    ? removalNoProgressMs(primary.operation)
-    : undefined;
+    entries.find((entry) => !entry.operation || removalIsActive(entry.operation)) ??
+    entries.find((entry) => entry.operation && removalOutcome(entry.operation) === "failed");
 
   return (
     <RemovalProgressContext.Provider value={value}>
       {children}
       {primary && (
-        <section
-          className={`removal-task-card${collapsed ? " is-collapsed" : ""}`}
-          aria-label={zh ? "节点删除任务" : "Node removal task"}
-        >
-          <header>
-            <span className="removal-task-icon">
-              {primaryOutcome === "succeeded" ? (
-                <CheckCircle2 size={17} />
-              ) : primaryOutcome === "failed" ? (
-                <CircleX size={17} />
-              ) : (
-                <LoaderCircle size={17} />
-              )}
-            </span>
-            <div>
-              <strong>
-                {primaryOutcome === "succeeded"
-                  ? zh
-                    ? `${primary.nodeName} 已删除`
-                    : `${primary.nodeName} was removed`
-                  : primaryOutcome === "failed"
-                    ? zh
-                      ? `${primary.nodeName} 删除失败`
-                      : `${primary.nodeName} removal failed`
-                    : zh
-                      ? `正在删除 ${primary.nodeName}`
-                      : `Removing ${primary.nodeName}`}
-              </strong>
-              <small>
-                {removalStageLabel(currentStage ?? "Preflight", zh)} ·{" "}
-                {zh ? "已用" : "Elapsed"} {elapsed(primary.startedAt)}
-              </small>
-              {primaryStuck &&
-                primary.operation &&
-                noProgressMs !== undefined && (
-                  <small className="removal-stuck-inline">
-                    {zh
-                      ? `长时间无进展 · 已用 ${durationLabel(noProgressMs, true)} · 最后完成阶段：${removalStageLabel(primary.operation.status?.stage ?? "Preflight", true)}`
-                      : `No progress for ${durationLabel(noProgressMs, false)} · Last completed stage: ${removalStageLabel(primary.operation.status?.stage ?? "Preflight", false)}`}
-                  </small>
-                )}
-            </div>
-            <button
-              className="icon-button"
-              type="button"
-              aria-label={
-                collapsed ? (zh ? "展开" : "Expand") : zh ? "收起" : "Collapse"
-              }
-              onClick={() => setCollapsed(!collapsed)}
-            >
-              {collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-            </button>
-          </header>
-          {!collapsed && (
-            <>
-              <div className="removal-task-progress">
-                <i
-                  style={{ width: `${removalStageProgress(currentStage)}%` }}
-                />
-              </div>
-              <ol>
-                {removalStages.map((stage, index) => (
-                  <li
-                    className={
-                      index < removalStagesDone(currentStage) ? "is-done" : ""
-                    }
-                    key={stage}
-                  >
-                    {index < removalStagesDone(currentStage) ? (
-                      <CheckCircle2 size={13} />
-                    ) : (
-                      <Circle size={13} />
-                    )}
-                    {removalStageLabel(stage, zh)}
-                  </li>
-                ))}
-              </ol>
-              {primaryStuck && (
-                <div className="removal-stuck-callout" role="status">
-                  {zh
-                    ? "成员集群或机器可能不可达；操作仍在服务端等待。"
-                    : "The member cluster or machine may be unreachable. The operation is still waiting on the server."}
-                </div>
-              )}
-              <footer>
-                <span>
-                  {zh
-                    ? `阶段 ${Math.min(removalStagesDone(currentStage) + 1, removalStages.length)}/7`
-                    : `Stage ${Math.min(removalStagesDone(currentStage) + 1, removalStages.length)}/7`}
-                </span>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() =>
-                    setDrawerKey(
-                      removalOperationKey(primary.clusterID, primary.nodeName),
-                    )
-                  }
-                >
-                  {zh ? "查看详情" : "View details"}
-                </button>
-              </footer>
-            </>
-          )}
-        </section>
+        <RemovalTaskCard entry={primary} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} onOpen={() => setDrawerKey(keyOf(primary))} zh={zh} />
       )}
-      {visibleNotification && (
-        <div
-          className={`removal-toast ${visibleNotification.outcome}${primary ? " has-task-card" : ""}`}
-          role="alert"
-        >
-          <span>{visibleNotification.message}</span>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => {
-              const entry = entries.find(
-                (item) =>
-                  removalOperationKey(item.clusterID, item.nodeName) ===
-                  visibleNotification.key,
-              );
-              if (entry) setDrawerKey(visibleNotification.key);
-            }}
-          >
-            {zh ? "查看" : "View"}
-          </button>
-          {visibleNotification.outcome === "failed" && (
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={() => {
-                const entry = entries.find(
-                  (item) =>
-                    removalOperationKey(item.clusterID, item.nodeName) ===
-                    visibleNotification.key,
-                );
-                if (entry) void retry(entry.clusterID, entry.nodeName);
-              }}
-            >
-              {zh ? "重试" : "Retry"}
-            </button>
-          )}
-          <button
-            className="icon-button"
-            aria-label={zh ? "关闭提示" : "Dismiss notification"}
-            type="button"
-            onClick={() =>
-              setNotifications((current) =>
-                current.filter((item) => item.key !== visibleNotification.key),
-              )
-            }
-          >
-            <X size={14} />
-          </button>
-        </div>
+      {toast && (
+        <RemovalToast
+          toast={toast} hasTaskCard={Boolean(primary)} zh={zh}
+          onView={() => toastEntry && setDrawerKey(toast.key)}
+          onRetry={() => toastEntry && void retry(toastEntry.clusterID, toastEntry.nodeName)}
+          onDismiss={() => setNotifications(dropNotification(toast.key))}
+        />
       )}
       {drawerEntry && (
         <RemovalOperationDrawer
           entry={drawerEntry}
           onClose={() => setDrawerKey(undefined)}
-          onRetry={() =>
-            void retry(drawerEntry.clusterID, drawerEntry.nodeName)
-          }
+          onRetry={() => void retry(drawerEntry.clusterID, drawerEntry.nodeName)}
           onDismiss={() => dismiss(drawerEntry.clusterID, drawerEntry.nodeName)}
           zh={zh}
         />
       )}
     </RemovalProgressContext.Provider>
+  );
+}
+
+function RemovalToast({ toast, hasTaskCard, zh, onView, onRetry, onDismiss }: {
+  toast: RemovalNotification; hasTaskCard: boolean; zh: boolean;
+  onView: () => void; onRetry: () => void; onDismiss: () => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div className={`removal-toast ${toast.outcome}${hasTaskCard ? " has-task-card" : ""}`} role="alert">
+      <span>{toast.message}</span>
+      <button className="secondary-button" type="button" onClick={onView}>{t("查看", "View")}</button>
+      {toast.outcome === "failed" && (
+        <button className="secondary-button" type="button" onClick={onRetry}>{t("重试", "Retry")}</button>
+      )}
+      <button className="icon-button" aria-label={t("关闭提示", "Dismiss notification")} type="button" onClick={onDismiss}>
+        <X size={14} />
+      </button>
+    </div>
+  );
+}
+
+// The floating card for the removal the administrator most needs to see:
+// the first running one, else the first that failed.
+function RemovalTaskCard({ entry, collapsed, onToggle, onOpen, zh }: {
+  entry: RemovalEntry;
+  collapsed: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  const { operation, nodeName } = entry;
+  const { stage, stageLabel, done, stuck, noProgressMs } = removalStuckState(operation, zh);
+  const outcome = operation ? removalOutcome(operation) : "active";
+  const title = {
+    succeeded: t(`${nodeName} 已删除`, `${nodeName} was removed`),
+    failed: t(`${nodeName} 删除失败`, `${nodeName} removal failed`),
+    active: t(`正在删除 ${nodeName}`, `Removing ${nodeName}`),
+  };
+  return (
+    <section className={`removal-task-card${collapsed ? " is-collapsed" : ""}`} aria-label={t("节点删除任务", "Node removal task")}>
+      <header>
+        <span className="removal-task-icon">
+          {outcome === "succeeded" ? <CheckCircle2 size={17} /> : outcome === "failed" ? <CircleX size={17} /> : <LoaderCircle size={17} />}
+        </span>
+        <div>
+          <strong>{title[outcome]}</strong>
+          <small>{stageLabel} · {t("已用", "Elapsed")} {elapsed(entry.startedAt)}</small>
+          {stuck && (
+            <small className="removal-stuck-inline">
+              {t(
+                `长时间无进展 · 已用 ${durationLabel(noProgressMs, true)} · 最后完成阶段：${stageLabel}`,
+                `No progress for ${durationLabel(noProgressMs, false)} · Last completed stage: ${stageLabel}`,
+              )}
+            </small>
+          )}
+        </div>
+        <button className="icon-button" type="button" aria-label={collapsed ? t("展开", "Expand") : t("收起", "Collapse")} onClick={onToggle}>
+          {collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+        </button>
+      </header>
+      {!collapsed && (
+        <>
+          <div className="removal-task-progress"><i style={{ width: `${removalStageProgress(stage)}%` }} /></div>
+          <RemovalStageStepper done={done} iconSize={13} zh={zh} />
+          {stuck && (
+            <div className="removal-stuck-callout" role="status">
+              {t(
+                "成员集群或机器可能不可达；操作仍在服务端等待。",
+                "The member cluster or machine may be unreachable. The operation is still waiting on the server.",
+              )}
+            </div>
+          )}
+          <footer>
+            <span>{t("阶段", "Stage")} {Math.min(done + 1, removalStages.length)}/{removalStages.length}</span>
+            <button className="secondary-button" type="button" onClick={onOpen}>{t("查看详情", "View details")}</button>
+          </footer>
+        </>
+      )}
+    </section>
   );
 }

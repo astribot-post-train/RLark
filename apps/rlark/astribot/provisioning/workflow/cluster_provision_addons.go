@@ -19,7 +19,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 )
@@ -47,10 +46,8 @@ func (g *Service) installProvisionAddon(ctx context.Context, cluster string, rel
 	if !found {
 		return "", fmt.Errorf("the release %s has no Addon %s", release.Name, addon.name)
 	}
-	values := maps.Clone(brought.Values)
-	if values == nil {
-		values = map[string]string{}
-	}
+	values := map[string]string{}
+	maps.Copy(values, brought.Values)
 	maps.Copy(values, addon.sited)
 	// The catalog moves on between releases: a fix of an Addon is in it before a release states it.
 	version := brought.Version
@@ -136,11 +133,7 @@ func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		readback = append(readback, done)
 	}
 	if len(facts.GPUs) > 0 {
-		want := int64(0)
-		for _, gpu := range facts.GPUs {
-			want += int64(gpu.Count)
-		}
-		got, err := r.g.nodeGPUs(ctx, p.Name, facts.NodeName, want)
+		got, err := r.g.nodeGPUs(ctx, p.Name, facts.NodeName, facts.GPUs)
 		readback = append(readback, fmt.Sprintf("%s nvidia.com/gpu %d", facts.NodeName, got))
 		if err != nil {
 			return strings.Join(readback, "; "), err
@@ -182,8 +175,11 @@ func (g *Service) markGPUNode(ctx context.Context, cluster, name string, gpus []
 }
 
 // nodeGPUs waits until the node offers the GPUs the machine has.
-func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, want int64) (int64, error) {
-	var got int64
+func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rlarkv1alpha1.ClusterProvisionGPU) (int64, error) {
+	var got, want int64
+	for _, gpu := range gpus {
+		want += int64(gpu.Count)
+	}
 	for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
 		node, err := g.kubeClient.RlinfV1alpha1().Nodes(cluster).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
@@ -223,28 +219,20 @@ func (r *provisionRun) siteCache(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	}
 	host, _, _ := net.SplitHostPort(release.Registry)
 	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, err := r.g.provisionNetwork(ctx)
+		network, err := r.g.siteNetwork(ctx)
 		if err != nil {
 			return err
 		}
-		sites, _, _ := unstructured.NestedSlice(network.Object.Object, "spec", "sites")
-		for _, raw := range sites {
-			site, _ := raw.(map[string]interface{})
-			if site["name"] != p.Spec.Site {
-				continue
-			}
-			names, _, _ := unstructured.NestedSlice(site, "names")
-			for _, rawName := range names {
-				if name, _ := rawName.(map[string]interface{}); name["name"] == host {
-					name["address"] = facts.PrivateAddress
+		for i := range network.Spec.Sites {
+			if site := &network.Spec.Sites[i]; site.Name == p.Spec.Site {
+				for j := range site.Names {
+					if site.Names[j].Name == host {
+						site.Names[j].Address = facts.PrivateAddress
+					}
 				}
 			}
-			site["names"] = names
 		}
-		if err := unstructured.SetNestedSlice(network.Object.Object, sites, "spec", "sites"); err != nil {
-			return err
-		}
-		_, err = r.g.stationClient.Resource(siteNetworkGVR).Namespace("station-system").Update(ctx, network.Object, metav1.UpdateOptions{})
+		_, err = r.g.updateSiteNetwork(ctx, network)
 		return err
 	})
 	if err != nil {
@@ -277,26 +265,9 @@ func (g *Service) addClusterToSiteStorage(ctx context.Context, cluster string) (
 	return "storages " + strings.Join(added, ", "), nil
 }
 
-// accept runs a small Job on the new cluster's node and reads what it printed: the GPUs it was given, or its
-// host's name. Its image is the release's cluster-check. The Job is deleted once its output is read.
-func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	if err := r.g.checkProvisionCluster(ctx, p, types.UID(p.Annotations[provisionClusterReceipt])); err != nil {
-		return "", err
-	}
-	release, err := r.g.currentRelease(ctx)
-	if err != nil {
-		return "", err
-	}
-	image := release.Images["cluster-check"]
-	if image == "" {
-		return "", fmt.Errorf("the release %s states no image cluster-check (a shell, and the C library NVIDIA's tools need) to check a new cluster with", release.Name)
-	}
-	facts := p.Status.Facts
-	name := "check-" + provisionAgentID(p.Name)
-	jobs := r.g.kubeClient.RlinfV1alpha1().Jobs()
-	if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-		return "", err
-	}
+// checkJob is the Job that checks a new cluster on its node: it prints the node's GPUs, or its host name on a
+// machine without; want is what its output must hold.
+func checkJob(name, image string, facts rlarkv1alpha1.ClusterProvisionFacts) (*rlarkv1alpha1.Job, string) {
 	run, want := "hostname; sleep infinity", facts.NodeName
 	container := corev1.Container{Name: "main", Image: image, ImagePullPolicy: corev1.PullIfNotPresent}
 	if len(facts.GPUs) > 0 {
@@ -322,6 +293,30 @@ func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 			}}},
 		},
 	}
+	return job, want
+}
+
+// accept runs a small Job on the new cluster's node and reads what it printed: the GPUs it was given, or its
+// host's name. Its image is the release's cluster-check. The Job is deleted once its output is read.
+func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+	if err := r.g.checkProvisionCluster(ctx, p, types.UID(p.Annotations[provisionClusterReceipt])); err != nil {
+		return "", err
+	}
+	release, err := r.g.currentRelease(ctx)
+	if err != nil {
+		return "", err
+	}
+	image := release.Images["cluster-check"]
+	if image == "" {
+		return "", fmt.Errorf("the release %s states no image cluster-check (a shell, and the C library NVIDIA's tools need) to check a new cluster with", release.Name)
+	}
+	facts := p.Status.Facts
+	name := "check-" + provisionAgentID(p.Name)
+	jobs := r.g.kubeClient.RlinfV1alpha1().Jobs()
+	if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return "", err
+	}
+	job, want := checkJob(name, image, facts)
 	tenant.SetIdentity(job, tenant.DefaultID, p.Spec.RequestedBy)
 	if _, err := jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return "", fmt.Errorf("submit the check Job: %w", err)

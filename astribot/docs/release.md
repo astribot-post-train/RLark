@@ -136,6 +136,10 @@ addons:
 
 - `rlark-station-system`：办公室集群里的 `rlark-station-nas-forwarder`（station-forwarder，`imagePullPolicy: Never` 的手装镜像，只放 `10.254.240.4` 到 NAS 的 445）。删掉 Pod 不动它装的 iptables 规则（它从不删自己的规则），所以在新的转发生效前 196 照常能挂 NAS；声明了 `forward` 之后，cailiang 的网关删掉这些带注释 `rlark-station-forwarder-v1` 的规则。机器上的 `/var/lib/rlark-station-forwarder/` 和容器运行时里的镜像 `docker.io/library/rlark-station-forwarder` 不再有人用，留着无害，节点重装时没了。
 
+## 发布不删的旧授权
+
+`station-controller` 在管理面原有两个 ClusterRole，现在合并成 `station-controller-management`（权限是原来两者的并集）。`crds-rbac` 阶段只 apply、不删，所以带这次合并的发布上线后，在管理面删一次旧的同名 ClusterRoleBinding 和 ClusterRole：`kubectl --kubeconfig <kcp 管理员 kubeconfig> delete clusterrolebinding,clusterrole station-node-operation-management`。删之前留着无害，只是多出一份重复的授权。
+
 ## 上线
 
 在管理机上，以 root，在 `astribot/release/` 下：

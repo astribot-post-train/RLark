@@ -38,7 +38,7 @@ export interface SiteNodeLinks {
 }
 
 // site-nodes clock: Off is further off than max_offset_ms, Unknown is not measured now (reason). A clock more than
-// one phc2sys sets is Unknown with a reason that starts with "contested" (astribot/station/controller/clock.go).
+// one phc2sys sets is Unknown with a reason that starts with "Contested" (astribot/station/controller/clock.go).
 export interface NodeClock {
   state: "Aligned" | "Off" | "Unknown";
   since: string;
@@ -58,7 +58,7 @@ function clockOffset(ms: number): string {
 
 export function nodeClockContested(clock: NodeClock): boolean {
   return (
-    clock.state === "Unknown" && (clock.reason ?? "").startsWith("contested")
+    clock.state === "Unknown" && (clock.reason ?? "").startsWith("Contested")
   );
 }
 
@@ -109,8 +109,8 @@ export function nodeNetworkKey(node: CRDNode): string {
   return `${node.metadata.namespace ?? ""}/${node.metadata.name}`;
 }
 
-// The S1U's vendor page, through the console's nginx (port 5141, rlark-ui.nginx.conf): opened at the robot's own
-// node address its script dials 192.168.0.10, which only the robot's own network reaches. undefined for other nodes.
+// The S1U's vendor page, proxied by the console's nginx at the robot's node address, because the page's script dials
+// a fixed address only the robot's own network reaches. undefined for other nodes.
 export function vendorPageURL(node: CRDNode): string | undefined {
   const address = nodeNetworkModel(node).addresses[0]?.address;
   return node.metadata.labels?.["rlark.io/robot-model"] === "s1u" && address
@@ -118,10 +118,14 @@ export function vendorPageURL(node: CRDNode): string | undefined {
     : undefined;
 }
 
+// The address a node is reached at: its InternalIP, else the first it reports; "" for none.
+export function nodePrimaryAddress(node: CRDNode): string {
+  const addresses = node.status?.addresses ?? [];
+  return (addresses.find((item) => item.type === "InternalIP") ?? addresses[0])?.address ?? "";
+}
+
 export function nodeNetworkModel(node: CRDNode, network?: NodeNetworkDisplay) {
-  const primary =
-    node.status?.addresses?.find((item) => item.type === "InternalIP")
-      ?.address ?? node.status?.addresses?.[0]?.address;
+  const primary = nodePrimaryAddress(node);
   const addresses: Array<{
     kind: "node" | "wg";
     address: string;
@@ -154,29 +158,26 @@ export function nodeNetworkSearchText(
     .join(" ");
 }
 
+// The states a list row names, worst first, with what it says of the hubs in each.
+const linkProblems: [SiteNodeLink["state"], (hubs: string) => [zh: string, en: string]][] = [
+  ["Silent", (hubs) => [`${hubs} 收不到它的包`, `Nothing arrives at ${hubs}`]],
+  ["Unanswered", (hubs) => [`请求到了 ${hubs}，回包回不来`, `Requests reach ${hubs}, answers do not get back`]],
+  ["Unknown", (hubs) => [`${hubs} 没有近况`, `No current report from ${hubs}`]],
+];
+
 // One short line for a list row: the worst state first, the Hubs it names.
 export function nodeLinkLine(site: SiteNodeLinks, zh: boolean): string {
-  const hubs = (state: SiteNodeLink["state"]) =>
-    site.links
+  const language = zh ? 0 : 1;
+  if (!site.online) return ["心跳中断", "Heartbeat lost"][language];
+  for (const [state, line] of linkProblems) {
+    const hubs = site.links
       .filter((link) => link.state === state)
       .map((link) => link.hub.split("/")[1] ?? link.hub)
       .join(zh ? "、" : ", ");
-  if (!site.online) return zh ? "心跳中断" : "Heartbeat lost";
-  const silent = hubs("Silent");
-  if (silent)
-    return zh ? `${silent} 收不到它的包` : `Nothing arrives at ${silent}`;
-  const unanswered = hubs("Unanswered");
-  if (unanswered)
-    return zh
-      ? `请求到了 ${unanswered}，回包回不来`
-      : `Requests reach ${unanswered}, answers do not get back`;
-  const unknown = hubs("Unknown");
-  if (unknown)
-    return zh ? `${unknown} 没有近况` : `No current report from ${unknown}`;
-  if (!site.links.length) return zh ? "在线" : "Online";
-  return zh
-    ? `${site.links.length} 个 Hub 都已连通`
-    : `Connected to all ${site.links.length} hubs`;
+    if (hubs) return line(hubs)[language];
+  }
+  const count = site.links.length;
+  return (count ? [`${count} 个 Hub 都已连通`, `Connected to all ${count} hubs`] : ["在线", "Online"])[language];
 }
 
 // Station API alone writes the record, as typed JSON.
@@ -215,6 +216,10 @@ export function nodeNeedsPerson(site: SiteNodeLinks): boolean {
   );
 }
 
+export function nodeSelfTone(site: SiteNodeLinks): "down" | "connected" {
+  return site.self?.state === "down" || nodeNeedsPerson(site) ? "down" : "connected";
+}
+
 // One short line of what the node did of itself: down since when and its last step, or when it recovered and after
 // how long; "" for nothing to say. The record reaches RLark only once the node is back, so whether a person must
 // restart it now comes from the hubs' links and the owner it last reported; a past outage nothing restarted is marked.
@@ -228,29 +233,18 @@ export function nodeSelfLine(site: SiteNodeLinks, zh: boolean): string {
   const unowned = newest
     .slice(0, lastDown < 0 ? undefined : lastDown)
     .some((action) => action.step === "unowned");
-  const mark = person
-    ? ` · ${person}`
-    : unowned
-      ? zh
-        ? " · 未自动重启"
-        : " · not restarted automatically"
-      : "";
-  if (link.state === "down")
-    return `${zh ? "断网自 " : "Down since "}${nodeSelfTime(link.since)} · ${zh ? "最近：" : "last: "}${nodeSelfStep(newest[0].step, zh)}${mark}`;
+  const language = zh ? 0 : 1;
+  const mark = person ? ` · ${person}` : unowned ? [" · 未自动重启", " · not restarted automatically"][language] : "";
+  if (link.state === "down") {
+    const since = nodeSelfTime(link.since);
+    const last = nodeSelfStep(newest[0].step, zh);
+    return [`断网自 ${since} · 最近：${last}`, `Down since ${since} · last: ${last}`][language] + mark;
+  }
   const recovered = newest.find((action) => action.step === "recovered");
-  if (!recovered)
-    return `${zh ? "通 自 " : "Up since "}${nodeSelfTime(link.since)}`;
-  const down = newest.find(
-    (action) => action.step === "down" && action.at <= recovered.at,
-  );
-  const minutes = down
-    ? Math.max(1, Math.round((recovered.at - down.at) / 60))
-    : undefined;
-  const after =
-    minutes === undefined
-      ? ""
-      : zh
-        ? `（断 ${minutes} 分钟）`
-        : ` after ${minutes} min`;
-  return `${zh ? `${nodeSelfTime(recovered.at)} 恢复` : `Recovered ${nodeSelfTime(recovered.at)}`}${after}${mark}`;
+  if (!recovered) return [`通 自 ${nodeSelfTime(link.since)}`, `Up since ${nodeSelfTime(link.since)}`][language];
+  const down = newest.find((action) => action.step === "down" && action.at <= recovered.at);
+  const minutes = down && Math.max(1, Math.round((recovered.at - down.at) / 60));
+  const after = minutes ? [`（断 ${minutes} 分钟）`, ` after ${minutes} min`][language] : "";
+  const at = nodeSelfTime(recovered.at);
+  return [`${at} 恢复`, `Recovered ${at}`][language] + after + mark;
 }

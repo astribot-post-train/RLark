@@ -7,12 +7,9 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// together runs the parts of an agent until the first of them stops, then
-// stops the others. An agent is all of its parts: when one gives up (its first
-// watches of the management plane did not sync in time, say), the agent that
-// went on with the rest held its lease, reported its heartbeat and did nothing
-// else, for as long as nobody restarted it. Now the process ends, and whatever
-// keeps it (its Deployment or DaemonSet) starts it anew.
+// together runs the parts of an agent until the first of them stops, then stops the others: an agent left
+// running without one part (its first watches did not sync, say) would hold its lease and do nothing. The process
+// ends instead, and its Deployment or DaemonSet starts it anew.
 type together struct {
 	eg   *errgroup.Group
 	ctx  context.Context

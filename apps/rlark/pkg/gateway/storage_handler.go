@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
@@ -33,7 +34,7 @@ type StorageClassData struct {
 	TenantID         string   `json:"tenantID"`
 	CreatedBy        string   `json:"createdBy,omitempty"`
 	CreatedAt        string   `json:"createdAt"`
-	storageconfig.SpecialClassView
+	storageconfig.ClassView
 }
 
 // Provider 定义存储提供商信息.
@@ -67,20 +68,20 @@ func (g *Gateway) listStorageClass(c *gin.Context) {
 				continue
 			}
 		}
-		view, err := storageconfig.DescribeSpecialClass(id, stored)
+		view, err := storageconfig.DescribeClass(id, stored)
 		if err != nil {
 			respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid storage mount policy")
 			return
 		}
 		accessKeyID := ""
-		if stored.Type == storageconfig.TypeS3 {
+		if stored.Type == storageref.TypeS3 {
 			accessKeyID = storageconfig.MaskAccessKeyID(stored.AccessKeyID)
 		}
 		data[stored.Name] = &StorageClassData{
 			Name: stored.Name, Description: stored.Description, StorageClassName: id, Clusters: clusters,
 			Provider: stored.Provider, Endpoint: stored.Endpoint, Bucket: stored.Bucket, Region: stored.Region, PathStyle: stored.PathStyle,
 			AccessKeyId: accessKeyID, TenantID: tenant.IDOf(&secrets[i]), CreatedBy: secrets[i].Annotations[tenant.CreatedByAnnotation], CreatedAt: secrets[i].CreationTimestamp.UTC().Format(time.RFC3339),
-			SpecialClassView: view,
+			ClassView: view,
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": data, "success": true})
@@ -280,7 +281,7 @@ func (g *Gateway) getStorageClient(ctx context.Context, name string) (*storage.C
 	if err != nil {
 		return nil, fmt.Errorf("decode storage class declaration: %w", err)
 	}
-	if stored.Type != storageconfig.TypeS3 {
+	if stored.Type != storageref.TypeS3 {
 		return nil, errStorageBrowsingUnsupported
 	}
 	config := storage.DefaultConfig()

@@ -51,8 +51,8 @@ test("each camera's badge follows its state and the step its recovery is at", ()
 
 test("ages and the Gateway's paths", () => {
   assert.equal(cameraAge(null, true), "—");
-  assert.equal(cameraAge(0.123, false), "0.1 s ago");
-  assert.equal(cameraAge(95.6, true), "96 秒前");
+  assert.equal(cameraAge(0.123, false), "0.1s ago");
+  assert.equal(cameraAge(95.6, true), "1 分钟前");
   assert.equal(camerasPath("s1u-03-x86", "rlark-robot"), "/api/v1/rlinf.io/v1alpha1/nodes/s1u-03-x86/cameras?namespace=rlark-robot");
   assert.equal(cameraFramePath("s1u-03-x86", "rlark-robot", "wrist_left"),
     "/api/v1/rlinf.io/v1alpha1/nodes/s1u-03-x86/cameras/wrist_left.jpg?namespace=rlark-robot");

@@ -143,24 +143,12 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 		last = row
 		timeouts += p.TimeoutCount
 		successes += len(p.RTTMicroseconds)
-		// Legacy windows timed setup and exchange together.
-		if len(p.ConnectMicroseconds) != 0 {
-			rtts = append(rtts, p.RTTMicroseconds...)
-			connectTimes = append(connectTimes, p.ConnectMicroseconds...)
-		}
-		if len(p.Outcomes) > 0 {
-			outcomes = append(outcomes, p.Outcomes...)
-			for _, outcome := range p.Outcomes {
-				if outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected {
-					disconnects++
-				}
-			}
-		} else {
-			for range p.TimeoutCount {
-				outcomes = append(outcomes, observability.ProbeTimedOut)
-			}
-			for range p.RTTMicroseconds {
-				outcomes = append(outcomes, observability.ProbeSucceeded)
+		rtts = append(rtts, p.RTTMicroseconds...)
+		connectTimes = append(connectTimes, p.ConnectMicroseconds...)
+		outcomes = append(outcomes, p.Outcomes...)
+		for _, outcome := range p.Outcomes {
+			if outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected {
+				disconnects++
 			}
 		}
 	}
@@ -203,9 +191,9 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 	recentFailure := slices.ContainsFunc(outcomes[max(0, len(outcomes)-2):], func(outcome observability.ProbeOutcome) bool {
 		return outcome == observability.ProbeTimedOut || outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected
 	})
-	if (recentFailure && float64(timeouts+disconnects)/float64(settled) >= .2) || (result.P95 != nil && *result.P95 >= 150) {
+	if noReply := recentFailure && float64(timeouts+disconnects)/float64(settled) >= .2; noReply || (result.P95 != nil && *result.P95 >= 150) {
 		degraded := "high_rtt"
-		if recentFailure && float64(timeouts+disconnects)/float64(settled) >= .2 {
+		if noReply {
 			degraded = "no_reply_rate"
 		}
 		return result, "degraded", &degraded

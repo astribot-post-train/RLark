@@ -76,14 +76,14 @@
   white-space: nowrap;
 }
 
-.cluster-kubernetes-version {
-  font-family: var(--mono, monospace);
-  font-size: 12px;
-}
-
 .cluster-control-plane small {
   color: var(--muted);
   font-family: var(--mono, monospace);
+}
+
+.cluster-kubernetes-version {
+  font-family: var(--mono, monospace);
+  font-size: 12px;
 }
 
 .cluster-detail-hero-actions {
@@ -95,4 +95,17 @@
 .cluster-detail-identity .real-name {
   display: block;
   margin-bottom: 6px;
+}
+
+.cluster-form-error {
+  margin-bottom: 12px;
+}
+
+.cluster-rename-modal {
+  max-width: 480px;
+}
+
+.cluster-field-hint {
+  display: block;
+  margin-top: 4px;
 }

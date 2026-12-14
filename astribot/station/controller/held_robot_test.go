@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -29,14 +29,14 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = stationv1alpha1.AddToScheme(scheme)
 	_ = coordinationv1.AddToScheme(scheme)
+	_ = rlarkv1alpha1.AddToScheme(scheme)
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-314"},
 		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", nodeCategoryKey: "robot", RobotHolderLabel: RobotHeldVendor}, PublicKey: "a2V5",
 			Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"}},
 		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed, Config: `{"interface":"st-wg0"}`, Address: "10.254.240.12"}}
 	pending := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-114"},
 		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
-	status := &unstructured.Unstructured{}
-	status.SetGroupVersionKind(rlarkNodeGVK)
+	status := &rlarkv1alpha1.Node{}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status, &stationv1alpha1.NetworkEnrollment{}).WithObjects(admission, pending).Build()
 	answers, now := true, time.Now().Truncate(time.Second)
 	r := &HeldRobotReconciler{Client: c, Reader: c, Answers: func(_ context.Context, address string) bool { return answers && address == "10.254.240.12" }, Now: func() time.Time { return now }, Digest: "d"}
@@ -49,14 +49,12 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 		return result
 	}
 	run("s1u-314")
-	node := &unstructured.Unstructured{}
-	node.SetGroupVersionKind(rlarkNodeGVK)
+	node := &rlarkv1alpha1.Node{}
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "robots", Name: "s1u-314"}, node); err != nil {
 		t.Fatal(err)
 	}
-	addresses, _, _ := unstructured.NestedSlice(node.Object, "status", "addresses")
-	if blocked, _, _ := unstructured.NestedBool(node.Object, "spec", "unschedulable"); !blocked || node.GetLabels()["rlark.io/robot-model"] != "s1u" || node.GetAnnotations()[nodeCategoryKey] != "robot" || len(addresses) != 1 {
-		t.Fatalf("the Node of a held robot: %v", node.Object)
+	if !node.Spec.Unschedulable || node.Labels["rlark.io/robot-model"] != "s1u" || node.Annotations[nodeCategoryKey] != "robot" || len(node.Status.Addresses) != 1 {
+		t.Fatalf("the Node of a held robot: %+v", node)
 	}
 	lease := &coordinationv1.Lease{}
 	renewed := func() time.Time {
@@ -147,14 +145,14 @@ func TestAHeldRobotThatAnswersAgainHasItsOwedHandoverDone(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = stationv1alpha1.AddToScheme(scheme)
 	_ = coordinationv1.AddToScheme(scheme)
+	_ = rlarkv1alpha1.AddToScheme(scheme)
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-093", Annotations: map[string]string{HandoverOwedAnnotation: "2026-12-08T07:00:00Z"}},
 		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}, PublicKey: "a2V5"},
 		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionJoined, Address: "10.254.240.48"}}
 	machine := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: "machines", Name: "lab-093"},
 		Spec:   stationv1alpha1.MachineSpec{Admit: &stationv1alpha1.MachineAdmit{ClusterID: "robots", Holder: RobotHeldVendor, Offline: true, RequestedBy: "alice"}},
 		Status: stationv1alpha1.MachineStatus{NodeName: "s1u-093", ClusterID: "robots"}}
-	status := &unstructured.Unstructured{}
-	status.SetGroupVersionKind(rlarkNodeGVK)
+	status := &rlarkv1alpha1.Node{}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status, &stationv1alpha1.NetworkEnrollment{}, machine).WithObjects(admission, machine).Build()
 	answers := false
 	r := &HeldRobotReconciler{Client: c, Reader: c, Machines: "machines", Answers: func(context.Context, string) bool { return answers }, Now: time.Now, Digest: "d"}

@@ -36,6 +36,16 @@ function stationMapPaths(
   );
 }
 
+const tabLabels = {
+  global: ["全局拓扑", "Global topology"],
+  station: ["节点路径", "Node paths"],
+} as const;
+
+const emptyMapLabels = {
+  loaded: ["暂无可展示的 Station 节点", "No Station nodes to display"],
+  loading: ["加载 Station 上报…", "Loading Station reports…"],
+} as const;
+
 export function StationTelemetry({
   zh,
   paused,
@@ -143,7 +153,7 @@ export function StationTelemetry({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [paused, cluster, node, scope]);
+  }, [paused, cluster, node]);
 
   const overview = useMemo(
     () =>
@@ -160,7 +170,6 @@ export function StationTelemetry({
     [clusters, overview.nodes],
   );
   const inventory = overview.scoped;
-  const stationPaths = snapshot?.paths;
   const rows = useMemo(
     () => stationMapPaths(snapshot?.paths ?? [], overview, cluster, node),
     [snapshot, overview, cluster, node],
@@ -221,13 +230,7 @@ export function StationTelemetry({
                 document.getElementById(`${tabID}-${next}-tab`)?.focus();
               }}
             >
-              {view === "global"
-                ? zh
-                  ? "全局拓扑"
-                  : "Global topology"
-                : zh
-                  ? "节点路径"
-                  : "Node paths"}
+              {tabLabels[view][zh ? 0 : 1]}
             </button>
           ))}
         </div>
@@ -241,7 +244,7 @@ export function StationTelemetry({
         {rows.length > 0 || inventory.length > 0 ? (
           <StationMap
             paths={rows}
-            stationPaths={stationPaths ?? rows}
+            stationPaths={snapshot?.paths ?? []}
             members={overview.nodes}
             history={
               snapshot?.scope === scope ? snapshot.linkHistory : undefined
@@ -255,13 +258,7 @@ export function StationTelemetry({
           />
         ) : (
           <p className="station-muted" role="status">
-            {snapshot || failed
-              ? zh
-                ? "暂无可展示的 Station 节点"
-                : "No Station nodes to display"
-              : zh
-                ? "加载 Station 上报…"
-                : "Loading Station reports…"}
+            {emptyMapLabels[snapshot || failed ? "loaded" : "loading"][zh ? 0 : 1]}
           </p>
         )}
       </div>

@@ -21,7 +21,7 @@ images:
   # nvcr.io/nvidia/cloud-native/k8s-rdma-shared-dev-plugin v1.5.2 (linux/amd64).
   rdma-device-plugin: registry.rlark.internal:5443/mirror/k8s-rdma-shared-dev-plugin@sha256:c5c4992a49ae17b62770707c320174170a3cd92f484e69bdda26f447f514a625
   # csi-driver-rclone's images as every live cluster runs them (KS3's rclone v0.2.0-ks3.3): a cluster the Gateway makes
-  # had none and pulled the catalog's defaults from Docker Hub, which a cloud in China does not reach (Baidu, 11-18).
+  # had none and pulled the catalog's defaults from Docker Hub, which a cloud in China does not reach.
   csi-rclone: registry.rlark.internal:5443/csi-rclone/csi-driver-rclone@sha256:4909777afbfaa6df954861fe757a929a35f1fc73a477b5f771349b9d2d988d70
   csi-provisioner: registry.rlark.internal:5443/csi-rclone/csi-provisioner@sha256:da2f5c41881009b963c121d3605c68ad9127490f2c209a849b4eb26074b0038b
   csi-livenessprobe: registry.rlark.internal:5443/csi-rclone/livenessprobe@sha256:7fe80915b3cb9fb1d09dbd300a0682cafa8ab93947cd3ddc3e15a8250621bf24

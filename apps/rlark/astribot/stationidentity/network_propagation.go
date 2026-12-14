@@ -7,9 +7,9 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -29,54 +29,9 @@ const (
 	PropagationLongest = 15 * time.Minute
 )
 
-// DeclaredKeys indexes the nodes the SiteNetwork declares with their key (a new site's machines, which have their
-// tunnel before they redeem a code) by that key, as "<cluster>/<node>". It is read again as KeyIndex lists.
-type DeclaredKeys struct {
-	Client dynamic.Interface
-	Now    func() time.Time
-
-	mu    sync.Mutex
-	names map[string]string
-	read  time.Time
-}
-
-func (x *DeclaredKeys) Lookup(ctx context.Context, keys ...string) (map[string]string, error) {
-	now := clock(x.Now)
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	age := now.Sub(x.read)
-	for _, key := range keys {
-		if x.names[key] == "" && age > 5*time.Second {
-			age = time.Minute
-		}
-	}
-	if age <= 30*time.Second {
-		return x.names, nil
-	}
-	network, err := x.Client.Resource(siteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return nil, err
-	}
-	x.names, x.read = map[string]string{}, now
-	if network != nil {
-		nodes, _, _ := unstructured.NestedSlice(network.Object, "spec", "nodes")
-		for _, raw := range nodes {
-			entry, _ := raw.(map[string]interface{})
-			key, _ := entry["publicKey"].(string)
-			cluster, _ := entry["clusterID"].(string)
-			node, _ := entry["nodeName"].(string)
-			if key != "" {
-				x.names[key] = cluster + "/" + node
-			}
-		}
-	}
-	return x.names, nil
-}
-
 // memberName is how a node is named among its peers' observations: "<cluster>/<name>" of its enrollment or admission.
 func memberName(object *unstructured.Unstructured) string {
-	cluster, _, _ := unstructured.NestedString(object.Object, "spec", "clusterID")
-	return cluster + "/" + object.GetName()
+	return nestedString(object, "spec", "clusterID") + "/" + object.GetName()
 }
 
 // PeerPropagation is what one peer a new node dials reports of the node: whether the peer's tunnel holds the node's
@@ -118,36 +73,39 @@ func Propagation(ctx context.Context, client dynamic.Interface, enrolled *KeyInd
 	}
 	peers := make([]PeerPropagation, 0, len(keys))
 	for _, key := range keys {
-		peer := PeerPropagation{Name: "key " + key[:min(8, len(key))], PublicKey: key}
-		if member := members[key]; member != nil {
-			peer.Name = memberName(member)
-			// The index is up to 30 s old; the peer's report is read now.
-			observation, err := client.Resource(networkEnrollmentGVR).Namespace(member.GetNamespace()).Get(ctx, member.GetName(), metav1.GetOptions{})
-			if err != nil && !apierrors.IsNotFound(err) {
-				return nil, 0, fmt.Errorf("read the observation of %s: %w", peer.Name, err)
-			}
-			if err == nil {
-				if reported, _, _ := unstructured.NestedString(observation.Object, "status", "observation", "reportedAt"); reported != "" {
-					if at, err := time.Parse(time.RFC3339Nano, reported); err == nil {
-						peer.ObservedAt = &at
-					}
-				}
-				seen, _, _ := unstructured.NestedSlice(observation.Object, "status", "observation", "wireguard", "peers")
-				for _, raw := range seen {
-					entry, _ := raw.(map[string]interface{})
-					if entry["name"] != self {
-						continue
-					}
+		peers = append(peers, PeerPropagation{Name: "key " + key[:min(8, len(key))], PublicKey: key})
+		peer, member := &peers[len(peers)-1], members[key]
+		if member == nil {
+			continue
+		}
+		peer.Name = memberName(member)
+		// The index is up to 30 s old; the peer's report is read now.
+		observation, err := client.Resource(NetworkEnrollmentGVR).Namespace(member.GetNamespace()).Get(ctx, member.GetName(), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, 0, fmt.Errorf("read the observation of %s: %w", peer.Name, err)
+		}
+		obs := typed[v1alpha1.NetworkEnrollment](observation.Object).Status.Observation
+		if obs == nil {
+			continue
+		}
+		if !obs.ReportedAt.IsZero() {
+			at := obs.ReportedAt.Time
+			peer.ObservedAt = &at
+		}
+		if obs.Wireguard != nil {
+			for _, entry := range obs.Wireguard.Peers {
+				if entry.Name == self {
 					peer.HasKey = true
-					if handshake, _ := entry["latestHandshake"].(string); handshake != "" {
-						if at, err := time.Parse(time.RFC3339Nano, handshake); err == nil {
-							peer.Handshake = &at
-						}
+					if entry.LatestHandshake != nil {
+						at := entry.LatestHandshake.Time
+						peer.Handshake = &at
 					}
 				}
 			}
 		}
-		peers = append(peers, peer)
 	}
 	return peers, keepalive, nil
 }
@@ -202,25 +160,25 @@ func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshak
 			lastKeyed = at
 		}
 	}
-	message := fmt.Sprintf("peer 拿到密钥 %d/%d", len(keyed), fresh)
+	message := fmt.Sprintf(msgPeersKeyed, len(keyed), fresh)
 	if len(missing) > 0 {
-		message += "（等 " + strings.Join(missing, ", ") + "）"
+		message += fmt.Sprintf(msgPeersWaiting, strings.Join(missing, ", "))
 	}
 	if len(shaken) > 0 {
-		message += "；握手：" + strings.Join(shaken, ", ")
+		message += fmt.Sprintf(msgPeersShaken, strings.Join(shaken, ", "))
 	} else {
-		message += "；还没有握手"
+		message += msgPeersNotShaken
 	}
 	if len(silent) > 0 {
-		message += "；无报告：" + strings.Join(silent, ", ")
+		message += fmt.Sprintf(msgPeersSilent, strings.Join(silent, ", "))
 	}
 	switch {
 	case len(missing) > 0 && now.Sub(state.Since) > PropagationKeyWindow:
-		return message, fmt.Errorf("%s 在 %s 内没有取走新节点的文档（看它的 station-agent / station-gateway）：%s", strings.Join(missing, ", "), PropagationKeyWindow, message)
+		return message, fmt.Errorf(msgKeyNotTaken, strings.Join(missing, ", "), PropagationKeyWindow, message)
 	case fresh > 0 && len(missing) == 0 && len(shaken) == 0 && now.Sub(lastKeyed) > 2*keepalive+15*time.Second:
-		return message, fmt.Errorf("peer 已有密钥但没有握手：UDP %s 没到这台机器（安全组 / 转发）：%s", endpoint, message)
+		return message, fmt.Errorf(msgNoHandshake, endpoint, message)
 	case fresh == 0 && len(shaken) == 0 && now.Sub(state.Since) > PropagationLongest:
-		return message, fmt.Errorf("%s 内没有一个 peer 有新的报告，也没有握手：%s", PropagationLongest, message)
+		return message, fmt.Errorf(msgNoPeerReported, PropagationLongest, message)
 	}
 	return message, nil
 }
@@ -249,8 +207,7 @@ func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "no document for this key")
 		return
 	}
-	document, _, _ := unstructured.NestedString(holder.Object, "status", "config")
-	peers, keepalive, err := Propagation(r.Context(), d.Client, d.Enrolled, memberName(holder), document)
+	peers, keepalive, err := Propagation(r.Context(), d.Client, d.Enrolled, memberName(holder), nestedString(holder, "status", "config"))
 	if err != nil {
 		log.Printf("network propagation: %v", err)
 		writeError(w, http.StatusServiceUnavailable, "the peers' observations are unavailable")

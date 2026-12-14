@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { siteNetworkApi, type SiteNetworkSpec } from "../api";
+import { bilingual } from "../i18n";
 import { useAction } from "./useAction";
 
 // The hubs the Internet reaches, and which of them carry the traffic of machines that join by a public code: one is
@@ -11,6 +12,7 @@ export function PublicRelays({
   zh: boolean;
   disabled: boolean;
 }) {
+  const t = bilingual(zh);
   const [spec, setSpec] = useState<SiteNetworkSpec>();
   const { pending, error, run } = useAction();
   const load = useCallback(() => siteNetworkApi.spec().then(setSpec), []);
@@ -38,12 +40,13 @@ export function PublicRelays({
   return (
     <section className="site-network-context">
       <h4 className="site-network-group-title">
-        {zh ? "公网枢纽的转发" : "Relaying at public hubs"}
+        {t("公网枢纽的转发", "Relaying at public hubs")}
       </h4>
       <p className="site-network-group-desc">
-        {zh
-          ? "只能上公网的机器用入网码加入时，由勾上的枢纽转发到管理面；至少要有一个。"
-          : "Machines on the Internet that join by a code reach the management plane through a ticked hub; one is needed."}
+        {t(
+          "只能上公网的机器用入网码加入时，由勾上的枢纽转发到管理面；至少要有一个。",
+          "Machines on the Internet that join by a code reach the management plane through a ticked hub; one is needed.",
+        )}
       </p>
       {error && (
         <div className="site-network-error" role="alert">

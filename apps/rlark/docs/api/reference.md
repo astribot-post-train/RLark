@@ -43,14 +43,15 @@ or RTSPS endpoint. Kubernetes expands `$(NODE_NAME)` in
 `S1U_CAMERA_RTSP_PREFIX`, and the video container appends the camera view.
 In the robot cluster's `rlark-system` namespace, supply `source-key` in that
 Secret for `S1U_CAMERA_SOURCE_KEY`. The Gateway sends the matching
-`RLARK_CAMERA_SOURCE_KEY` (at least 32 bytes) to the Addon in
+`sourceKey` of its camera credential file (at least 32 bytes) to the Addon in
 `X-RLark-Camera-Source-Key`.
 
 To enable the Gateway for the trial, configure the private
 `RLARK_CAMERA_WHEP_ORIGIN` and `RLARK_CAMERA_WHEP_CONTROL_ORIGIN`. For the
 production Compose deployment, store `readerUser`, `readerPassword`,
 `controlUser`, `controlPassword`, and `sourceKey` in the protected
-`camera-credentials.json` file mounted in the Gateway identity directory.
+`camera-credentials.json` file mounted in the Gateway identity directory and
+named by `RLARK_CAMERA_CREDENTIAL_FILE`.
 Gateway reads the credentials from that file without placing them in its
 environment. Keep reader and Control API usernames separate. The playback
 entry point returns HTTP 503 until startup reconciliation succeeds.

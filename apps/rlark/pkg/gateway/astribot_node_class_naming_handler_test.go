@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -18,7 +19,7 @@ func TestTheNamingOfAClassIsReplacedAndTheRestStays(t *testing.T) {
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeClass", "metadata": map[string]interface{}{"name": "s1u"},
 		"spec": map[string]interface{}{"naming": map[string]interface{}{"nodeName": "s1u-%02d-x86", "labels": map[string]interface{}{"old": "%d"}}, "addons": []interface{}{"s1u-robot"}},
 	}}
-	g := &Gateway{astribotState: astribotState{stationClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{nodeClassGVR: "NodeClassList"}, class)}}
+	g := &Gateway{astribotState: astribotState{stationClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.NodeClassGVR: "NodeClassList"}, class)}}
 	const path = "/api/v1/station/node-classes/s1u/naming"
 	status, body := nodeAdmissionCall(t, g.handleSetNodeClassNaming, "PUT", path, "s1u", `{"nodeName":"s1u-%03d","bodySerial":{"file":"/etc/robot.yaml","key":"serial_number"}}`)
 	var naming map[string]interface{}
@@ -26,7 +27,7 @@ func TestTheNamingOfAClassIsReplacedAndTheRestStays(t *testing.T) {
 	if status != 200 || naming["nodeName"] != "s1u-%03d" || naming["labels"] != nil || naming["bodySerial"] == nil {
 		t.Fatalf("set: %d %s", status, body)
 	}
-	stored, err := g.stationClient.Resource(nodeClassGVR).Get(t.Context(), "s1u", metav1.GetOptions{})
+	stored, err := g.stationClient.Resource(stationidentity.NodeClassGVR).Get(t.Context(), "s1u", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

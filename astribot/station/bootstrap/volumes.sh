@@ -14,10 +14,9 @@ set -eu
 . /var/lib/rlark/bootstrap/lib.sh
 export PATH=/opt/rlark/bin:$PATH
 NODE=${NODE_NAME:-$(hostname | tr '[:upper:]' '[:lower:]')}
-SOCKET=$(sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env)
-[ -S "$SOCKET" ] || fail "cannot find the node's container runtime socket"
+SOCKET=$(kubelet_socket)
 CTR=$(ctr_of "$SOCKET")
-RUNTIME=$(ps -o unit= -p "$(ss -Hxlp | awk -v s="$(readlink -f "$SOCKET")" '$5 == s' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')")
+RUNTIME=$(ps -o unit= -p "$(socket_pid "$SOCKET")")
 annotate() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf annotate node "$NODE" --overwrite "rlark.io/node-volumes=$1" >/dev/null 2>&1 || true; }
 # The Job that started this has ended: the node says how it went.
 trap '[ $? = 0 ] || annotate failed' EXIT
@@ -33,17 +32,16 @@ stop() {
   systemctl stop "$RUNTIME"
   stamp "node stopped: kubelet, $(echo "$RUNTIME" | sed 's/.service$//') and its containers"
 }
+# ready_since TIME: the node's kubelet has reported it Ready since TIME.
+ready_since() {
+  [ "$(kubectl --kubeconfig /etc/kubernetes/kubelet.conf get node "$NODE" -o jsonpath='{range .status.conditions[?(@.type=="Ready")]}{.status} {.lastHeartbeatTime}{end}' |
+    awk -v since="$1" '$1 == "True" && $2 >= since')" ]
+}
 # start: the runtime and the kubelet, until the node reports Ready anew.
 start() {
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   systemctl start "$RUNTIME" kubelet
-  tries=0
-  until [ "$(kubectl --kubeconfig /etc/kubernetes/kubelet.conf get node "$NODE" -o jsonpath='{range .status.conditions[?(@.type=="Ready")]}{.status} {.lastHeartbeatTime}{end}' 2>/dev/null |
-    awk -v since="$since" '$1 == "True" && $2 >= since')" ]; do
-    tries=$((tries + 1))
-    [ $tries -lt 150 ] || fail "the node is not Ready 5 min after its kubelet started: journalctl -u kubelet"
-    sleep 2
-  done
+  retry 150 2 "the node is not Ready 5 min after its kubelet started: journalctl -u kubelet" ready_since "$since"
   stamp "node Ready"
 }
 

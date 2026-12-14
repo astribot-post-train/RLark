@@ -1,14 +1,13 @@
-"""Run both public proxies on loopback with a local nginx binary or its release image."""
+"""Run the console's internal and public servers on loopback with a local nginx binary or its release image."""
 
 from contextlib import ExitStack
-from http.client import HTTPConnection, HTTPSConnection
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import queue
 import socket
-import ssl
 import subprocess
 import tempfile
 import threading
@@ -122,7 +121,7 @@ class PublicProxyTest(unittest.TestCase):
             "STATION_OPERATOR_URL": stub("guest", cls.calls, stack),
             "NGINX_LOCAL_RESOLVERS": "127.0.0.1",
         }
-        cls.inner_port, cls.public_port, cls.outer_port = port(), port(), port()
+        cls.inner_port, cls.public_port = port(), port()
         binary = os.environ.get("NGINX_BINARY")
         prefix = str(directory) if binary else "/harness"
         command = [binary] if binary else [
@@ -131,11 +130,6 @@ class PublicProxyTest(unittest.TestCase):
             "--entrypoint", "nginx",
             "nginx:1.29.1",
         ]
-        subprocess.run([
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-            "-days", "1", "-subj", "/CN=localhost",
-            "-keyout", str(directory / "key.pem"), "-out", str(directory / "cert.pem"),
-        ], check=True, capture_output=True)
         assets = directory / "assets"
         assets.mkdir()
         (assets / "console.js").write_text("console bundle")
@@ -169,31 +163,25 @@ class PublicProxyTest(unittest.TestCase):
             '<link rel="stylesheet" href="/assets/console.css">'
         )
         (directory / "login.html").write_text('login')
-        outer = (RELEASE / "rlark-public-prefix.nginx.conf.draft").read_text()
-        outer = outer.replace("10.254.240.1:18081", f"127.0.0.1:{cls.public_port}")
-        outer = outer.replace("listen 443 ssl;", f"""listen 127.0.0.1:{cls.outer_port} ssl;
-        ssl_certificate {prefix}/cert.pem;
-        ssl_certificate_key {prefix}/key.pem;""")
-        # Both production listeners run in one Nginx process. The outer proxy remains separate.
-        for name, config in [("internal", internal + "\n" + public_server), ("outer", outer)]:
-            (directory / f"{name}.conf").write_text(
-                f"error_log stderr; pid {prefix}/{name}.pid;\n"
-                f"events {{}}\nhttp {{ include /etc/nginx/mime.types; access_log off;\n{config}\n}}"
-            )
-            args = ["-c", f"{prefix}/{name}.conf", "-g", "daemon off;"]
-            subprocess.run(command + args + ["-t"], check=True)
-            # Use an explicit name so cleanup stops the Docker server process.
-            if binary:
-                proc = subprocess.Popen(command + args)
-                stack.callback(proc.wait, 10)
-                stack.callback(proc.terminate)
-            else:
-                container = f"rlark-proxy-{uuid4().hex}"
-                proc = subprocess.Popen(command[:3] + ["--name", container] + command[3:] + args)
-                stack.callback(proc.wait, 10)
-                stack.callback(subprocess.run, ["docker", "stop", "-t", "1", container],
-                               stdout=subprocess.DEVNULL, check=True)
-            cls.wait_for_listener(cls.public_port if name == "internal" else cls.outer_port, proc)
+        # Both listeners run in one Nginx process, as in the image.
+        (directory / "nginx.conf").write_text(
+            f"error_log stderr; pid {prefix}/nginx.pid;\n"
+            f"events {{}}\nhttp {{ include /etc/nginx/mime.types; access_log off;\n{internal}\n{public_server}\n}}"
+        )
+        args = ["-c", f"{prefix}/nginx.conf", "-g", "daemon off;"]
+        subprocess.run(command + args + ["-t"], check=True)
+        # Use an explicit name so cleanup stops the Docker server process.
+        if binary:
+            proc = subprocess.Popen(command + args)
+            stack.callback(proc.wait, 10)
+            stack.callback(proc.terminate)
+        else:
+            container = f"rlark-proxy-{uuid4().hex}"
+            proc = subprocess.Popen(command[:3] + ["--name", container] + command[3:] + args)
+            stack.callback(proc.wait, 10)
+            stack.callback(subprocess.run, ["docker", "stop", "-t", "1", container],
+                           stdout=subprocess.DEVNULL, check=True)
+        cls.wait_for_listener(cls.public_port, proc)
 
     @staticmethod
     def wait_for_listener(address_port, proc):
@@ -206,15 +194,10 @@ class PublicProxyTest(unittest.TestCase):
                 time.sleep(0.05)
         raise RuntimeError(f"nginx failed to listen on loopback port {address_port}")
 
-    def request(self, method, path, *, inner=False, **headers):
-        host = f"localhost:{self.outer_port}"
-        if inner:
-            conn = HTTPConnection("127.0.0.1", self.inner_port if inner == "internal" else self.public_port, timeout=3)
-        else:
-            conn = HTTPSConnection("127.0.0.1", self.outer_port, timeout=3,
-                                   context=ssl._create_unverified_context())
+    def request(self, method, path, *, internal=False, **headers):
+        conn = HTTPConnection("127.0.0.1", self.inner_port if internal else self.public_port, timeout=3)
         self.addCleanup(conn.close)
-        request_headers = {"Host": host, **headers}
+        request_headers = {"Host": f"localhost:{self.public_port}", **headers}
         body = b'{"test":true}' if method in {"POST", "PUT", "PATCH"} else None
         if body:
             request_headers["Content-Type"] = "application/json"
@@ -231,26 +214,26 @@ class PublicProxyTest(unittest.TestCase):
     def credentials(self, role="admin"):
         return {
             "Authorization": f"Bearer {role}",
-            "Origin": f"https://localhost:{self.outer_port}",
+            "Origin": f"https://localhost:{self.public_port}",
             "Sec-Fetch-Site": "same-origin",
         }
 
     def test_internal_and_public_listeners_keep_their_paths_and_auth(self):
-        status, _, calls = self.request("GET", "/", inner="internal", Cookie="astribot_session=admin")
+        status, _, calls = self.request("GET", "/", internal=True, Cookie="astribot_session=admin")
         self.assertEqual(status, 200)
         self.assertEqual(calls[0][3]["X-Original-URI"], "/")
-        status, _, calls = self.request("GET", "/rlark/", inner=True)
+        status, _, calls = self.request("GET", "/rlark/")
         self.assertEqual(status, 302)
         self.assertEqual(self.last_headers.get("Location"), "/rlark/login?next=/rlark/")
-        status, _, _ = self.request("GET", "/rlark/", inner=True, Cookie="astribot_session=admin")
+        status, _, _ = self.request("GET", "/rlark/", Cookie="astribot_session=admin")
         self.assertEqual(status, 404)
-        status, _, _ = self.request("GET", "/rlark/login", inner=True)
+        status, _, _ = self.request("GET", "/rlark/login")
         self.assertEqual(status, 200)
         public_config = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
         self.assertIn("Path=/rlark/;", public_config)
         self.assertIn("proxy_cookie_path / /rlark/;", public_config)
         self.assertNotIn('Path=/; Max-Age=', public_config)
-        self.assertEqual(self.request("GET", "/", inner=True, Cookie="astribot_session=admin")[0], 404)
+        self.assertEqual(self.request("GET", "/", Cookie="astribot_session=admin")[0], 404)
 
     def test_administrator_page(self):
         status, body, calls = self.request("GET", PAGE, Cookie="astribot_session=admin")
@@ -267,13 +250,13 @@ class PublicProxyTest(unittest.TestCase):
         for path in ("/rlark/admin", "/rlark/admin/"):
             for method in ("GET", "HEAD"):
                 with self.subTest(path=path, method=method):
-                    status, _, calls = self.request(method, path, inner="public")
+                    status, _, calls = self.request(method, path)
                     self.assertEqual(status, 302)
                     self.assertEqual(self.last_headers.get("Location"), "/rlark/admin/stations")
                     self.assertEqual(calls, [])
             for method in ("POST", "PUT", "PATCH", "DELETE"):
                 with self.subTest(path=path, method=method):
-                    status, _, calls = self.request(method, path, inner="public", **self.credentials())
+                    status, _, calls = self.request(method, path, **self.credentials())
                     self.assertEqual(status, 405)
                     self.assertEqual(calls, [])
 
@@ -330,7 +313,7 @@ class PublicProxyTest(unittest.TestCase):
                 self.assertEqual(status, expected)
                 self.assertEqual(calls, [])
 
-    def test_denies_other_methods_paths_and_noncanonical_uris_at_both_layers(self):
+    def test_denies_other_methods_paths_and_noncanonical_uris(self):
         denied = [
             ("PATCH", NODE), ("GET", RESTART), ("DELETE", RESTART),
             ("POST", GET_ROUTES[0]), ("POST", f"{STATION}/machines/admit"),
@@ -359,35 +342,33 @@ class PublicProxyTest(unittest.TestCase):
             ("POST", RESTART.replace("/station-1/", "/x/../station-1/")),
             ("POST", RESTART.replace("/station-1/", "/station-1%252f")),
         ]
-        for inner in (False, True):
-            for method, path in denied:
-                with self.subTest(inner=inner, method=method, path=path):
-                    status, _, calls = self.request(method, path, inner=inner, **self.credentials())
-                    self.assertEqual(status, 404)
-                    self.assertEqual(calls, [])
+        for method, path in denied:
+            with self.subTest(method=method, path=path):
+                status, _, calls = self.request(method, path, **self.credentials())
+                self.assertEqual(status, 404)
+                self.assertEqual(calls, [])
 
     def test_jobs_and_iam_documents_use_admin_admit_and_login_redirect(self):
         pages = (("/rlark/admin/jobs", "/admin/jobs"), ("/rlark/admin/iam", "/admin/iam"))
         for path, original in pages:
-            for inner in (False, True):
-                for method in ("GET", "HEAD"):
-                    with self.subTest(path=path, method=method, inner=inner):
-                        status, body, calls = self.request(method, path, inner=inner, Cookie="astribot_session=admin")
-                        self.assertEqual(status, 200)
-                        if method == "GET":
-                            self.assertIn(b'content="/rlark"', body)
-                        self.assertEqual(calls[0][:3], ("iam", "GET", "/internal/admin/admit"))
-                        self.assertEqual(calls[0][3]["X-Original-URI"], original)
-                        self.assertEqual(calls[0][3]["X-Original-Method"], method)
-                        self.assertEqual([call[0] for call in calls], ["iam"])
-                status, _, calls = self.request("GET", path, inner=inner)
-                self.assertEqual(status, 302)
-                self.assertEqual(self.last_headers.get("Location"), f"/rlark/login?next={path}")
-                self.assertEqual([call[0] for call in calls], ["iam"])
-                for method in ("POST", "PUT", "PATCH", "DELETE"):
-                    status, _, calls = self.request(method, path, inner=inner, **self.credentials())
-                    self.assertEqual(status, 403)
-                    self.assertEqual(calls, [])
+            for method in ("GET", "HEAD"):
+                with self.subTest(path=path, method=method):
+                    status, body, calls = self.request(method, path, Cookie="astribot_session=admin")
+                    self.assertEqual(status, 200)
+                    if method == "GET":
+                        self.assertIn(b'content="/rlark"', body)
+                    self.assertEqual(calls[0][:3], ("iam", "GET", "/internal/admin/admit"))
+                    self.assertEqual(calls[0][3]["X-Original-URI"], original)
+                    self.assertEqual(calls[0][3]["X-Original-Method"], method)
+                    self.assertEqual([call[0] for call in calls], ["iam"])
+            status, _, calls = self.request("GET", path)
+            self.assertEqual(status, 302)
+            self.assertEqual(self.last_headers.get("Location"), f"/rlark/login?next={path}")
+            self.assertEqual([call[0] for call in calls], ["iam"])
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                status, _, calls = self.request(method, path, **self.credentials())
+                self.assertEqual(status, 403)
+                self.assertEqual(calls, [])
 
     def test_iam_admin_reads_reach_iam_and_not_the_gateway(self):
         reads = (
@@ -397,23 +378,22 @@ class PublicProxyTest(unittest.TestCase):
             "/rlark/api/iam/audit",
         )
         for path in reads:
-            for inner in (False, True):
-                with self.subTest(path=path, inner=inner):
-                    status, _, calls = self.request(
-                        "GET", path, inner=inner,
-                        Cookie="astribot_session=admin",
-                        Authorization="Bearer admin",
-                        **{"X-IAM-User": "spoof", "X-Original-URI": "/ignored"},
-                    )
-                    self.assertEqual(status, 200)
-                    admit, upstream = calls
-                    self.assertEqual(admit[:3], ("iam", "GET", "/internal/admin/admit"))
-                    self.assertEqual(admit[3]["X-Original-URI"], path.removeprefix("/rlark"))
-                    self.assertEqual(upstream[:3], ("iam", "GET", path.removeprefix("/rlark")))
-                    self.assertIn("astribot_session=admin", upstream[3].get("Cookie", ""))
-                    self.assertEqual(upstream[3].get("Authorization"), "Bearer admin")
-                    self.assertNotIn("X-IAM-User", upstream[3])
-                    self.assertNotEqual(upstream[3].get("Authorization"), "Bearer gateway-admin")
+            with self.subTest(path=path):
+                status, _, calls = self.request(
+                    "GET", path,
+                    Cookie="astribot_session=admin",
+                    Authorization="Bearer admin",
+                    **{"X-IAM-User": "spoof", "X-Original-URI": "/ignored"},
+                )
+                self.assertEqual(status, 200)
+                admit, upstream = calls
+                self.assertEqual(admit[:3], ("iam", "GET", "/internal/admin/admit"))
+                self.assertEqual(admit[3]["X-Original-URI"], path.removeprefix("/rlark"))
+                self.assertEqual(upstream[:3], ("iam", "GET", path.removeprefix("/rlark")))
+                self.assertIn("astribot_session=admin", upstream[3].get("Cookie", ""))
+                self.assertEqual(upstream[3].get("Authorization"), "Bearer admin")
+                self.assertNotIn("X-IAM-User", upstream[3])
+                self.assertNotEqual(upstream[3].get("Authorization"), "Bearer gateway-admin")
                 for role in ("guest", "operator", "viewer"):
                     status, _, calls = self.request("GET", path, **self.credentials(role))
                     self.assertEqual(status, 403)
@@ -422,14 +402,13 @@ class PublicProxyTest(unittest.TestCase):
                 self.assertEqual(status, 401)
                 self.assertEqual([call[2] for call in calls], ["/internal/admin/admit"])
                 for method in ("POST", "PUT", "PATCH", "DELETE", "HEAD"):
-                    for layer in (False, True):
-                        status, _, calls = self.request(method, path, inner=layer, **self.credentials())
-                        if method == "HEAD":
-                            self.assertEqual(status, 200)
-                            self.assertEqual(calls[1][2], path.removeprefix("/rlark"))
-                        else:
-                            self.assertEqual(status, 403)
-                            self.assertEqual(calls, [])
+                    status, _, calls = self.request(method, path, **self.credentials())
+                    if method == "HEAD":
+                        self.assertEqual(status, 200)
+                        self.assertEqual(calls[1][2], path.removeprefix("/rlark"))
+                    else:
+                        self.assertEqual(status, 403)
+                        self.assertEqual(calls, [])
 
     def test_session_station_and_camera_paths_stay(self):
         status, _, calls = self.request("GET", "/rlark/api/iam/session", Cookie="astribot_session=operator")
@@ -460,16 +439,15 @@ class PublicProxyTest(unittest.TestCase):
                 self.assertEqual(guest[3]["Authorization"], "Bearer gateway-guest")
 
     def test_station_page_assets_load_for_guest_and_administrator_on_each_listener(self):
-        listeners = ("internal", True, False)
-        for listener in listeners:
-            with self.subTest(listener=listener):
+        for internal in (True, False):
+            with self.subTest(internal=internal):
                 for role, script, stylesheet in (
                     ("guest", "operator.js", "operator.css"),
                     ("admin", "console.js", "console.css"),
                 ):
                     credentials = self.credentials(role)
                     status, body, _ = self.request(
-                        "GET", "/rlark/admin/stations", inner=listener, **credentials
+                        "GET", "/rlark/admin/stations", internal=internal, **credentials
                     )
                     self.assertEqual(status, 200)
                     self.assertIn(f'/rlark/assets/{script}'.encode(), body)
@@ -480,14 +458,14 @@ class PublicProxyTest(unittest.TestCase):
                         (stylesheet, "text/css"),
                     ):
                         status, body, _ = self.request(
-                            "GET", f"/rlark/assets/{asset}", inner=listener, **credentials
+                            "GET", f"/rlark/assets/{asset}", internal=internal, **credentials
                         )
                         self.assertEqual(status, 200)
                         self.assertEqual(self.last_headers.get("Content-Type"), content_type)
                         self.assertIn(b"bundle" if asset.endswith(".js") else b"styles", body)
 
                 status, _, _ = self.request(
-                    "GET", "/rlark/assets/operator.js", inner=listener
+                    "GET", "/rlark/assets/operator.js", internal=internal
                 )
                 self.assertEqual(status, 302)
                 self.assertEqual(
@@ -495,7 +473,7 @@ class PublicProxyTest(unittest.TestCase):
                     "/rlark/login?next=/rlark/assets/operator.js",
                 )
 
-                status, _, _ = self.request("GET", "/rlark/admin/stations", inner=listener)
+                status, _, _ = self.request("GET", "/rlark/admin/stations", internal=internal)
                 self.assertEqual(status, 302)
                 self.assertEqual(
                     self.last_headers.get("Location"),
@@ -504,13 +482,13 @@ class PublicProxyTest(unittest.TestCase):
 
                 guest = self.credentials("guest")
                 status, _, _ = self.request(
-                    "GET", "/rlark/admin/iam", inner=listener, **guest
+                    "GET", "/rlark/admin/iam", internal=internal, **guest
                 )
                 self.assertIn(status, (302, 403))
                 if status == 302:
                     self.assertEqual(self.last_headers.get("Location"), "/rlark/")
-                if listener != "internal":
-                    status, _, _ = self.request("GET", PAGE, inner=listener, **guest)
+                if not internal:
+                    status, _, _ = self.request("GET", PAGE, internal=internal, **guest)
                     self.assertEqual(status, 403)
 
 

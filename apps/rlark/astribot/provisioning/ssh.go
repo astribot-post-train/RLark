@@ -16,64 +16,41 @@ import (
 type provisionSSH struct {
 	client       *ssh.Client
 	user         string
-	password     []byte
 	sudoPassword []byte
 }
 
 // DialMachine logs in and checks the account may use sudo.
 func DialMachine(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password []byte, hostKey string) (Machine, string, error) {
-	client, shown, dialErr := nodessh.Dial(ctx, machine.Address, int(machine.Port), machine.User, hostKey, password)
-	if dialErr != nil {
-		return nil, "", dialErr
-	}
-	if sudoErr := nodessh.CheckSudo(client, machine.User, password); sudoErr != nil {
-		_ = client.Close()
-		return nil, "", sudoErr
-	}
-	return &provisionSSH{client: client, user: machine.User, password: password, sudoPassword: password}, shown, nil
+	client, shown, err := nodessh.DialPinned(ctx, machine.Address, int(machine.Port), machine.User, hostKey, "", password)
+	return withSudo(client, shown, err, machine.User, password)
 }
 
-// DialMachinePinned verifies a pinned host identity and permits the configured relay fallback.
-func DialMachinePinned(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm string, relayEndpoint, relayToken string) (Machine, string, error) {
-	client, shown, dialErr := nodessh.DialPinned(ctx, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, password)
-	if dialErr != nil && dialErr.Reason == nodessh.Unreachable && ctx.Err() == nil && relayEndpoint != "" && relayToken != "" {
-		return DialMachineRelay(ctx, machine, password, sudoPassword, hostKey, hostKeyAlgorithm, relayEndpoint, relayToken)
-	}
-	if dialErr != nil {
-		return nil, "", dialErr
-	}
-	if len(sudoPassword) == 0 {
-		sudoPassword = password
-	}
-	if sudoErr := nodessh.CheckSudo(client, machine.User, sudoPassword); sudoErr != nil {
-		_ = client.Close()
-		return nil, "", sudoErr
-	}
-	return &provisionSSH{client: client, user: machine.User, password: sudoPassword, sudoPassword: sudoPassword}, shown, nil
+// DialMachinePinned logs in to a host that must show the pinned key.
+func DialMachinePinned(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm string) (Machine, string, error) {
+	client, shown, err := nodessh.DialPinned(ctx, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, password)
+	return withSudo(client, shown, err, machine.User, sudoPassword)
 }
 
 // DialMachineRelay reaches the same pinned host through an authorized relay.
 func DialMachineRelay(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm, relayEndpoint, relayToken string) (Machine, string, error) {
-	client, shown, dialErr := nodessh.DialRelay(ctx, relayEndpoint, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, relayToken, password)
+	client, shown, err := nodessh.DialRelay(ctx, relayEndpoint, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, relayToken, password)
+	return withSudo(client, shown, err, machine.User, sudoPassword)
+}
+
+// withSudo finishes a login: the account must be able to use sudo with sudoPassword.
+func withSudo(client *ssh.Client, shown string, dialErr *nodessh.Error, user string, sudoPassword []byte) (Machine, string, error) {
 	if dialErr != nil {
 		return nil, "", dialErr
 	}
-	if len(sudoPassword) == 0 {
-		sudoPassword = password
-	}
-	if sudoErr := nodessh.CheckSudo(client, machine.User, sudoPassword); sudoErr != nil {
+	if err := nodessh.CheckSudo(client, user, sudoPassword); err != nil {
 		_ = client.Close()
-		return nil, "", sudoErr
+		return nil, "", err
 	}
-	return &provisionSSH{client: client, user: machine.User, password: sudoPassword, sudoPassword: sudoPassword}, shown, nil
+	return &provisionSSH{client: client, user: user, sudoPassword: sudoPassword}, shown, nil
 }
 
 func (m *provisionSSH) Run(_ context.Context, script string, stdin io.Reader, line func(string)) (string, error) {
-	sudoPassword := m.sudoPassword
-	if len(sudoPassword) == 0 {
-		sudoPassword = m.password
-	}
-	input := nodessh.SudoInput(sudoPassword)
+	input := nodessh.SudoInput(m.sudoPassword)
 	defer clear(input)
 	var out strings.Builder
 	err := nodessh.Follow(m.client, nodessh.Sudo(m.user)+"sh -c "+nodessh.Quote(script)+" 2>&1", nodessh.SudoStdin(m.user, input, stdin), func(text string) {

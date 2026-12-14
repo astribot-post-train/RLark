@@ -63,10 +63,7 @@ func WriteProbeReady(w io.Writer, connected bool) error {
 	if connected {
 		frame[len(probeReadyPrefix)] = probeTargetReady
 	}
-	n, err := w.Write(frame[:])
-	if err == nil && n != len(frame) {
-		err = io.ErrShortWrite
-	}
+	_, err := w.Write(frame[:])
 	return err
 }
 
@@ -95,10 +92,8 @@ func ExchangeProbe(conn net.Conn) error {
 	if _, err := rand.Read(sent[len(probePrefix):]); err != nil {
 		return err
 	}
-	if n, err := conn.Write(sent[:]); err != nil {
+	if _, err := conn.Write(sent[:]); err != nil {
 		return err
-	} else if n != len(sent) {
-		return io.ErrShortWrite
 	}
 	if _, err := io.ReadFull(conn, received[:]); err != nil {
 		return err

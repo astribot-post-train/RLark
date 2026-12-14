@@ -1,9 +1,13 @@
 package storageconfig
 
-import "strings"
+import (
+	"strings"
 
-// SpecialClassView is the public projection of mount settings and profiles.
-type SpecialClassView struct {
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
+)
+
+// ClassView is the public projection of a storage's mount settings and profiles.
+type ClassView struct {
 	Type                    string            `json:"type"`
 	MountEndpoint           string            `json:"mount_endpoint,omitempty"`
 	ClusterMountEndpoints   map[string]string `json:"cluster_mount_endpoints,omitempty"`
@@ -26,27 +30,27 @@ type SpecialClassView struct {
 	DefaultProfile string            `json:"default_profile"`
 }
 
-func DescribeSpecialClass(id string, stored StoredClass) (SpecialClassView, error) {
-	var entry SpecialClassView
+func DescribeClass(id string, stored StoredClass) (ClassView, error) {
+	var entry ClassView
 	entry.Type, entry.MountEndpoint, entry.Prefix, entry.VFSCacheMode = stored.Type, stored.MountEndpoint, stored.Prefix, EffectiveVFSCacheMode(stored.VFSCacheMode)
 	entry.Host, entry.Share, entry.SubPath, entry.Username, entry.Domain = stored.Host, stored.Share, stored.SubPath, stored.Username, stored.Domain
 	entry.Path, entry.FSType, entry.ClusterMountEndpoints = stored.Path, stored.FSType, stored.ClusterMountEndpoints
 	view, err := View(id, stored)
 	if err != nil {
-		return SpecialClassView{}, err
+		return ClassView{}, err
 	}
 	entry.Profiles, entry.DefaultProfile = view.StorageClasses, view.DefaultProfile
-	if stored.Type != TypeS3 {
+	if stored.Type != storageref.TypeS3 {
 		return entry, nil
 	}
 	entry.MountProfile = stored.MountProfile
 	if entry.MountProfile == "" {
-		entry.MountProfile = "default"
+		entry.MountProfile = storageref.ProfileDefault
 	}
 	entry.MountOptions = append([]string{}, stored.MountOptions...)
 	entry.EffectiveMountOptions, entry.EffectiveBackendOptions, _, err = ResolveS3MountOptions(stored.MountProfile, stored.VFSCacheMode, stored.MountOptions)
 	if err != nil {
-		return SpecialClassView{}, err
+		return ClassView{}, err
 	}
 	return entry, nil
 }

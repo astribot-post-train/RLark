@@ -3,7 +3,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApiError } from "../dist/test/api.js";
-import { displayNameApi } from "../dist/test/astribot/api.js";
+import { displayNameApi, putClusterField } from "../dist/test/astribot/api.js";
 import { ClusterName } from "../dist/test/astribot/components/ClusterName.js";
 import { NodeName } from "../dist/test/astribot/components/NodeName.js";
 import { astribotMockRoute, withMockDisplayName } from "../dist/test/astribot/mockBackend.js";
@@ -13,7 +13,6 @@ import {
   displayNameMessage,
   displayNameRefusal,
   nodeLabel,
-  nodeSearchNames,
 } from "../dist/test/astribot/lib/displayName.js";
 
 const node = (name, displayName, namespace = "rlark-baidu-gpu") => ({
@@ -44,11 +43,6 @@ test("a namespace shows as its cluster's name, and as itself when no single clus
   assert.equal(clusterLabel([baidu], "rlark-other"), "rlark-other");
   assert.equal(clusterLabel([baidu, { ...baidu, id: "twin", name: "twin" }], "rlark-baidu-gpu"), "rlark-baidu-gpu");
   assert.equal(clusterLabel([{ ...baidu, agentNamespaceConflict: true }], "rlark-baidu-gpu"), "rlark-baidu-gpu");
-});
-
-test("a node is found by its display name, its Kubernetes name and its cluster's name", () => {
-  const searchable = nodeSearchNames(node("instance-gt4l6j5v-1", "百度GPU-1"), "百度GPU").toLowerCase();
-  for (const query of ["百度gpu-1", "gt4l6j5v", "rlark-baidu-gpu", "百度gpu"]) assert.ok(searchable.includes(query), query);
 });
 
 test("a new display name follows the Gateway's rule: format first, then uniqueness against names and display names", () => {
@@ -82,7 +76,7 @@ test("display names are set through their own endpoints, keyed by the real names
       headers: { "Content-Type": "application/json" },
     });
   };
-  assert.deepEqual(await displayNameApi.cluster("rlark-baidu-gpu", "百度GPU"), { id: "rlark-baidu-gpu" });
+  assert.deepEqual(await putClusterField("rlark-baidu-gpu", "display-name", { displayName: "百度GPU" }), { id: "rlark-baidu-gpu" });
   await displayNameApi.node("instance-gt4l6j5v-1", "rlark-baidu-gpu", "");
   assert.deepEqual(calls, [
     { input: "/api/v1/clusters/rlark-baidu-gpu/display-name", method: "PUT", body: JSON.stringify({ displayName: "百度GPU" }) },
@@ -115,14 +109,14 @@ test("the mock refuses a display name as the Gateway does, and the console says 
     return displayNameRefusal(error);
   };
 
-  assert.equal((await displayNameApi.cluster(east, "训练A")).name, "训练A");
-  const usedCluster = await refused(() => displayNameApi.cluster(north, "训练A"));
+  assert.equal((await putClusterField(east, "display-name", { displayName: "训练A" })).name, "训练A");
+  const usedCluster = await refused(() => putClusterField(north, "display-name", { displayName: "训练A" }));
   assert.deepEqual(usedCluster, { status: 409, usedBy: east });
   assert.equal(displayNameMessage(usedCluster, "cluster", true), `该名称已被集群 ${east} 使用（作为显示名或 ID）`);
-  const badCluster = await refused(() => displayNameApi.cluster(north, "bad name"));
+  const badCluster = await refused(() => putClusterField(north, "display-name", { displayName: "bad name" }));
   assert.equal(badCluster.status, 400);
   assert.equal(displayNameMessage(badCluster, "cluster", false), "Invalid name: at most 64 Chinese/English letters, digits, -, _ and .");
-  assert.equal((await displayNameApi.cluster(east, "")).name, east);
+  assert.equal((await putClusterField(east, "display-name", { displayName: "" })).name, east);
 
   assert.equal((await displayNameApi.node("gpu-cloud-01", east, "GPU-1")).spec.displayName, "GPU-1");
   const usedNode = await refused(() => displayNameApi.node("gpu-cloud-03", east, "GPU-1"));

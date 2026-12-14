@@ -22,11 +22,9 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// stationAPI is station-api.json, the file beside the service's own
-// configuration that says where this node asks for its document: Station
-// API's address, and the file beside it that holds the CA of its certificate.
-// The installer lays both on a new machine, the keeper on every machine its
-// pod runs on.
+// stationAPI is station-api.json beside the service's configuration: Station
+// API's address and the file beside it that holds its CA. The installer lays
+// both on a new machine, the keeper on every machine its pod runs on.
 type stationAPI struct {
 	URL string `json:"url"`
 	CA  string `json:"ca"`
@@ -66,7 +64,6 @@ func stationAPIOf(directory string) (string, []byte, error) {
 // to the same request with the proof of the key, the answer. It returns the
 // status and the body of the answer.
 func askStationAPI(url string, ca []byte, key wgtypes.Key, path string, request map[string]any) (int, []byte, error) {
-	api := stationAPI{URL: url}
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(ca)
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
@@ -76,9 +73,9 @@ func askStationAPI(url string, ca []byte, key wgtypes.Key, path string, request 
 	request["public_key"] = key.PublicKey().String()
 	for range 2 {
 		body, _ := json.Marshal(request)
-		response, err := client.Post(strings.TrimRight(api.URL, "/")+path, "application/json", bytes.NewReader(body))
+		response, err := client.Post(strings.TrimRight(url, "/")+path, "application/json", bytes.NewReader(body))
 		askedAPI.Lock()
-		askedAPI.url = api.URL
+		askedAPI.url = url
 		if err == nil {
 			askedAPI.reached = time.Now()
 		}
@@ -89,7 +86,8 @@ func askStationAPI(url string, ca []byte, key wgtypes.Key, path string, request 
 		data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		response.Body.Close()
 		if err != nil {
-			return response.StatusCode, nil, fmt.Errorf("Station API at %s answered %d and what cannot be read: %v", api.URL, response.StatusCode, err)
+			return response.StatusCode, nil, fmt.Errorf("Station API at %s answered %d and what cannot be read: %v",
+				url, response.StatusCode, err)
 		}
 		if response.StatusCode != http.StatusUnauthorized {
 			return response.StatusCode, data, nil
@@ -102,39 +100,41 @@ func askStationAPI(url string, ca []byte, key wgtypes.Key, path string, request 
 		challenge, _ := base64.StdEncoding.DecodeString(answer.Challenge)
 		serverKey, _ := base64.StdEncoding.DecodeString(answer.ServerKey)
 		public, err := ecdh.X25519().NewPublicKey(serverKey)
-		if err != nil {
-			return response.StatusCode, nil, fmt.Errorf("Station API at %s gave no key to prove this node's to: %v", api.URL, err)
+		var shared []byte
+		if err == nil {
+			shared, err = private.ECDH(public)
 		}
-		shared, err := private.ECDH(public)
 		if err != nil {
-			return response.StatusCode, nil, fmt.Errorf("Station API at %s gave no key to prove this node's to: %v", api.URL, err)
+			return response.StatusCode, nil, fmt.Errorf("Station API at %s gave no key to prove this node's to: %v", url, err)
 		}
 		mac := hmac.New(sha256.New, shared)
 		mac.Write([]byte(documentProofLabel))
 		mac.Write(challenge)
 		request["challenge"], request["proof"] = answer.Challenge, base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	}
-	return http.StatusUnauthorized, nil, fmt.Errorf("Station API at %s did not take the proof of this node's key", api.URL)
+	return http.StatusUnauthorized, nil, fmt.Errorf("Station API at %s did not take the proof of this node's key", url)
 }
 
-// ownDocument asks Station API for this node's document with the node's own
-// identity, its WireGuard key, and stores it where the agent container
-// stores the same document, when it is another than the one there. The
-// agent's pod needs the kubelet, and the kubelet the control plane's name,
-// which is in the document: a node whose pod was not running when its
-// control plane moved would otherwise look for it where it was, for good.
-// It returns what there is to say of the round; nothing without the file.
-func ownDocument(directory string, key wgtypes.Key, computed string) string {
+// ask is askStationAPI at the address station-api.json of the directory
+// names; it returns that address too, for what the caller says.
+func ask(directory string, key wgtypes.Key, path string, request map[string]any) (string, int, []byte, error) {
 	url, ca, err := stationAPIOf(directory)
-	if errors.Is(err, errNoStationAPI) {
-		return ""
+	if err != nil {
+		return url, 0, nil, err
 	}
-	var status int
-	var data []byte
-	if err == nil {
-		status, data, err = askStationAPI(url, ca, key, "/v1/network/document", map[string]any{})
-	}
+	status, data, err := askStationAPI(url, ca, key, path, request)
+	return url, status, data, err
+}
+
+// ownDocument asks Station API for this node's document under its WireGuard
+// key and stores it where the agent container does: the agent's pod needs the
+// kubelet, which needs the control plane's name from the document. It returns
+// what there is to say of the round; nothing without station-api.json.
+func ownDocument(directory string, key wgtypes.Key, computed string) string {
+	url, status, data, err := ask(directory, key, "/v1/network/document", map[string]any{})
 	switch {
+	case errors.Is(err, errNoStationAPI):
+		return ""
 	case err != nil:
 		return err.Error()
 	case status == http.StatusNotFound:
@@ -161,9 +161,9 @@ func ownDocument(directory string, key wgtypes.Key, computed string) string {
 	return "has the document of Station API at " + url + ": " + answer.ConfigHash
 }
 
-// reportLink gives Station API this node's link record (link.json at path) when it is another than the one RLark
-// last took (sent), and returns the one RLark has now and what there is to say ("": nothing new). The record goes
-// without rlark, when Station API last answered: that changes with every answer, the rest only with the tunnel.
+// reportLink posts link.json to Station API when it differs from sent, returning the latest sent
+// bytes and a status message ("" if unchanged). The rlark timestamp is stripped since it changes
+// on every response, whereas the rest only changes with the tunnel.
 func reportLink(directory string, key wgtypes.Key, path string, sent []byte) ([]byte, string) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -181,15 +181,10 @@ func reportLink(directory string, key wgtypes.Key, path string, sent []byte) ([]
 	if bytes.Equal(data, sent) {
 		return sent, ""
 	}
-	url, ca, err := stationAPIOf(directory)
-	if errors.Is(err, errNoStationAPI) {
-		return sent, ""
-	}
-	var status int
-	if err == nil {
-		status, _, err = askStationAPI(url, ca, key, "/v1/network/link", map[string]any{"link": json.RawMessage(data)})
-	}
+	url, status, _, err := ask(directory, key, "/v1/network/link", map[string]any{"link": json.RawMessage(data)})
 	switch {
+	case errors.Is(err, errNoStationAPI):
+		return sent, ""
 	case err != nil:
 		return sent, err.Error()
 	case status != http.StatusNoContent:

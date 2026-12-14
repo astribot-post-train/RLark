@@ -17,23 +17,14 @@ import (
 	"time"
 )
 
-// keeper keeps the station-gateway a machine runs as a service of its own
-// (rlark-station-gateway.service, put there once by the installer) at the
-// version of the image this program was started from. It runs in the node's
-// station-agent-host pod, so the image of that DaemonSet is the declaration
-// for every such node of the cluster at once.
-//
-// Replacing the program does not touch the tunnel: the device and its sessions
-// are the kernel's, the service only reconciles them. The service is told to
-// end and its unit (Restart=always) starts the new file. While a new program
-// is on trial the file .trial stands beside it; a program that does not stay
-// up and reconcile within the wait is replaced by the one before it
-// (.previous), and that version is not tried again on this node (.rejected).
-// A machine that restarts during a trial takes the program before it back by
-// itself, before the service starts: the tunnel may be the only way to the
-// cluster, so nothing of the cluster can be needed for that. The restart may
-// have had nothing to do with the program, so the version is tried once more
-// (.interrupted) and rejected when its trial is cut short a second time.
+// keeper keeps the machine's own station-gateway service at the version of
+// the image of the station-agent-host DaemonSet it runs in. Replacing the
+// program does not touch the tunnel (the device is the kernel's); the unit
+// (Restart=always) starts the new file. A new program on trial (.trial) that
+// does not stay up and reconcile within the wait is replaced by the one
+// before it (.previous) and not tried again (.rejected). A machine restarted
+// during a trial takes the old program back by itself (trialGuard): the
+// tunnel may be its only way to the cluster.
 type keeper struct {
 	self        string // this program's own file
 	target      string // the machine's program as this container sees it
@@ -158,17 +149,25 @@ func (k *keeper) reconciling() bool {
 	return err == nil && k.now().Sub(observed.ModTime()) < time.Minute
 }
 
-// guard is the unit's drop-in: a machine that starts with a trial of an
-// earlier boot standing takes the program before it back, and rejects the
-// version if that has happened to it before. The trial's file stays under
-// another name as the record. systemd reads the drop-in at boot; this boot's
-// trials are the keeper's.
+// trialGuard is the unit's drop-in, read by systemd at boot: a trial of an
+// earlier boot gives way to the program before it. The first trial a restart
+// cuts short is tried again (.interrupted), the second is the version's last
+// (.rejected). This boot's trials are the keeper's.
+const trialGuard = `# Written by station-gateway --keep-host-program (station-agent-host).
+[Service]
+ExecStartPre=/bin/sh -c '\
+  p=%s; \
+  [ -e $$p.trial ] || exit 0; \
+  [ "$$(cut -d" " -f2 $$p.trial)" != "$$(cat /proc/sys/kernel/random/boot_id)" ] || exit 0; \
+  d=$$(cut -d" " -f1 $$p.trial); \
+  cp -p $$p.previous $$p.back && mv $$p.back $$p || exit 1; \
+  if [ "$$(cat $$p.interrupted 2>/dev/null)" = "$$d" ]; \
+    then echo $$d > $$p.rejected; else echo $$d > $$p.interrupted; fi; \
+  mv $$p.trial $$p.trial-of-an-earlier-boot'
+`
+
 func (k *keeper) guard() error {
-	content := "# Written by station-gateway --keep-host-program (station-agent-host).\n[Service]\n" +
-		"ExecStartPre=/bin/sh -c 'p=" + k.name + `; [ -e $$p.trial ] || exit 0; [ "$$(cut -d" " -f2 $$p.trial)" != "$$(cat /proc/sys/kernel/random/boot_id)" ] || exit 0; ` +
-		`d=$$(cut -d" " -f1 $$p.trial); cp -p $$p.previous $$p.back && mv $$p.back $$p || exit 1; ` +
-		// The first trial a restart cuts short is tried again; the second is the version's last.
-		`if [ "$$(cat $$p.interrupted 2>/dev/null)" = "$$d" ]; then echo $$d > $$p.rejected; else echo $$d > $$p.interrupted; fi; mv $$p.trial $$p.trial-of-an-earlier-boot'` + "\n"
+	content := fmt.Sprintf(trialGuard, k.name)
 	path := filepath.Join(k.dropIn, "10-trial.conf")
 	if had, _ := os.ReadFile(path); string(had) == content {
 		return nil
@@ -176,11 +175,9 @@ func (k *keeper) guard() error {
 	return replaceFile(path, strings.NewReader(content), 0644)
 }
 
-// lay keeps station-api.json and the CA it names in the directory of the
-// service's configuration, from what this pod was given: a machine installed
-// before the service asked for its own document, or whose Station API has
-// another address or CA since, gets them with the DaemonSet. The CA is there
-// before the file that names it.
+// lay keeps station-api.json and its CA (written first) beside the service's
+// configuration, from what this pod was given, so a machine installed earlier
+// or whose Station API moved gets them with the DaemonSet.
 func (k *keeper) lay() error {
 	ca, err := os.ReadFile(k.apiCA)
 	if err != nil {
@@ -227,8 +224,8 @@ func (k *keeper) settledState() error {
 	if err != nil {
 		return err
 	}
-	for _, current := range processes {
-		if current {
+	for _, running := range processes {
+		if running {
 			return nil
 		}
 	}
@@ -244,7 +241,6 @@ func (k *keeper) pass() (string, error) {
 	trialPath, previous := k.target+".trial", k.target+".previous"
 	trial, _ := os.ReadFile(trialPath)
 	trial = append(bytes.Fields(trial), nil)[0]
-	judged := true
 	switch {
 	case string(trial) == own:
 		// A trial this program began and did not see the end of.
@@ -274,35 +270,8 @@ func (k *keeper) pass() (string, error) {
 			}
 			return "kept, waiting for the service to start it", nil
 		}
-		if err = k.guard(); err != nil {
-			return "", err
-		}
-		// A program that is not running cannot be made worse, and its
-		// successor cannot be judged by what the machine does without it.
-		processes, err := k.running()
+		judged, err := k.begin(own)
 		if err != nil {
-			return "", err
-		}
-		judged = len(processes) > 0 && k.reconciling()
-		program, err := os.Open(k.target)
-		if err != nil {
-			return "", err
-		}
-		err = replaceFile(previous, program, 0755)
-		program.Close()
-		if err != nil {
-			return "", err
-		}
-		if judged {
-			boot, err := os.ReadFile(filepath.Join(k.proc, "sys/kernel/random/boot_id"))
-			if err != nil {
-				return "", err
-			}
-			if err = replaceFile(trialPath, strings.NewReader(own+" "+strings.TrimSpace(string(boot))+"\n"), 0644); err != nil {
-				return "", err
-			}
-		}
-		if err = k.put(k.self); err != nil {
 			return "", err
 		}
 		if !judged {
@@ -324,6 +293,40 @@ func (k *keeper) pass() (string, error) {
 	os.Remove(k.target + ".interrupted")
 	os.Remove(k.target + ".trial-of-an-earlier-boot")
 	return "replaced", os.Remove(trialPath)
+}
+
+// begin puts this program in place of the machine's, the one before it kept
+// as .previous, and on trial when it can be judged: a program that is not
+// running cannot be made worse, and its successor cannot be judged by what
+// the machine does without it.
+func (k *keeper) begin(own string) (bool, error) {
+	if err := k.guard(); err != nil {
+		return false, err
+	}
+	processes, err := k.running()
+	if err != nil {
+		return false, err
+	}
+	judged := len(processes) > 0 && k.reconciling()
+	program, err := os.Open(k.target)
+	if err != nil {
+		return false, err
+	}
+	err = replaceFile(k.target+".previous", program, 0755)
+	program.Close()
+	if err != nil {
+		return false, err
+	}
+	if judged {
+		boot, err := os.ReadFile(filepath.Join(k.proc, "sys/kernel/random/boot_id"))
+		if err != nil {
+			return false, err
+		}
+		if err = replaceFile(k.target+".trial", strings.NewReader(own+" "+strings.TrimSpace(string(boot))+"\n"), 0644); err != nil {
+			return false, err
+		}
+	}
+	return judged, k.put(k.self)
 }
 
 // settled waits for one process of the new file that stays up and reconciles,

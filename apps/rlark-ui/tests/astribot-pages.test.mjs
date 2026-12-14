@@ -7,7 +7,6 @@ import test from "node:test";
 
 const ours = {
   "pages/ClusterManagement.tsx": "astribot/pages/ClusterManagement.tsx",
-  "pages/Clusters.tsx": "astribot/pages/Clusters.tsx",
   "pages/Storage.tsx": "astribot/pages/Storage.tsx",
   "components/NodeResourceBrowser.tsx": "astribot/components/NodeResourceBrowser.tsx",
 };
@@ -27,19 +26,26 @@ const copies = new URL("../dist/astribot-pages/", import.meta.url);
 await mkdir(copies, { recursive: true });
 for (const name of officialTests) {
   let source = await readFile(new URL(`${name}.test.mjs`, import.meta.url), "utf8");
-  for (const [official, own] of Object.entries(ours)) source = source.replaceAll(official, own);
+  for (const [official, own] of Object.entries(ours)) {
+    if (name === "refresh-feedback" && official === "pages/Storage.tsx") continue;
+    source = source.replaceAll(official, own);
+  }
   const copy = new URL(`${name}.mjs`, copies);
   await writeFile(copy, source.replaceAll('"../', '"../../').replaceAll("`../", "`../../").replaceAll('"./', '"../../tests/'));
   await import(copy.href);
 }
 
-// clipboard.test.mjs fixes the official import path of copyText, so what it
-// asks of the node page is asked of ours here.
-test("our node page copies the SSH command through copyText and shows it copied only when that worked", async () => {
+test("our Clusters page delegates to the official page rather than forking it", async () => {
   const source = await readFile(new URL("../src/astribot/pages/Clusters.tsx", import.meta.url), "utf8");
+  assert.match(source, /from "\.\.\/\.\.\/pages\/Clusters"/);
   assert.doesNotMatch(source, /navigator\.clipboard/);
-  assert.match(source, /import \{ copyText \} from "\.\.\/\.\.\/utils\/clipboard"/);
-  assert.equal(source.match(/if \(!\(await copyText\(sshCommand\)\)\) return;/g)?.length, 2);
+});
+
+test("our Storage page masks its table on refresh and re-exports the official files browser", async () => {
+  const source = await readFile(new URL("../src/astribot/pages/Storage.tsx", import.meta.url), "utf8");
+  assert.match(source, /storage-class-table-panel refreshable-region/);
+  assert.match(source, /label=\{zh \? "正在刷新存储类列表"/);
+  assert.match(source, /export \{ StorageClassFilesPage \} from "\.\.\/\.\.\/pages\/Storage"/);
 });
 
 test("the consoles mount our pages in place of the official ones", async () => {

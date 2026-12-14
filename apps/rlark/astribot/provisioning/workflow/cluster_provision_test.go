@@ -16,9 +16,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
@@ -27,6 +30,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -114,7 +118,7 @@ func provisionGateway(t *testing.T, network *unstructured.Unstructured, objects 
 	g := &Service{
 		kubeClient: clientset.NewSimpleClientset(objects...),
 		rawClient:  kubefake.NewSimpleClientset(provisionTestRecord()),
-		stationClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{siteNetworkGVR: "SiteNetworkList", nodeAdmissionGVR: "NodeAdmissionList", networkEnrollmentGVR: "NetworkEnrollmentList"}, network,
+		stationClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, network,
 			// A robot that joined by a code holds its tunnel address on its admission, not in the SiteNetwork.
 			&unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 				"metadata": map[string]interface{}{"name": "s1u-01-x86", "namespace": "rlark-local-dev-gpu"}, "status": map[string]interface{}{"address": "10.254.240.4"}}}),
@@ -138,8 +142,9 @@ func TestChooseSubnetsTakesTheFirstPairFreeOfEveryNetwork(t *testing.T) {
 }
 
 func TestAllocateTakesTheLowestFreeAddressAfterTheManagementMachine(t *testing.T) {
-	network := provisioning.Network{Object: provisionTestNetwork()}
-	address, err := network.AllocateAddress([]string{"10.254.240.4"})
+	network := &stationv1alpha1.SiteNetwork{}
+	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(provisionTestNetwork().Object, network)
+	address, err := provisioning.AllocateAddress(network, []string{"10.254.240.4"})
 	if err != nil || address != "10.254.240.5" {
 		t.Fatalf("address = %s %v, want 10.254.240.5 (.1 is the management machine; .2 a name, .3 a node, .4 another provision)", address, err)
 	}
@@ -152,7 +157,7 @@ func TestPrecheckReadsTheMachineAndRefusesWhatIsMissing(t *testing.T) {
 		"gpu=NVIDIA RTX PRO 6000", "gpu=NVIDIA RTX PRO 6000", "diskfree=" + "800000000000", "address=192.168.0.10",
 		"route=192.168.0.0/24", "route=192.168.0.10/24", "route=127.0.0.1/8",
 	}, "\n")}}
-	run := &provisionRun{g: g, machine: machine}
+	run := testProvisionRun(g, machine)
 	p := &rlarkv1alpha1.ClusterProvision{}
 	readback, err := run.precheck(context.Background(), p)
 	if err == nil || !strings.Contains(err.Error(), "wireguard") {
@@ -176,7 +181,7 @@ func TestBundleStreamsStationAPIsInstallerAndChecksWhatTheMachineHolds(t *testin
 	key := strings.Repeat("k", 43) + "="
 	ca := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
 	machine := &fakeMachine{answers: map[string]string{"installer.tar.new": "sha256=" + sha256Hex(fakeInstaller) + "\npublickey=" + key + "\nca=" + base64Std(ca)}}
-	run := &provisionRun{g: g, machine: machine}
+	run := testProvisionRun(g, machine)
 	p := &rlarkv1alpha1.ClusterProvision{}
 	if _, err := run.bundle(context.Background(), p); err != nil {
 		t.Fatal(err)
@@ -209,7 +214,7 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	fixture := provisionTestNetwork(map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "bd-gpu-1", "config": "{}"})
 	fixture.SetUID("network-uid")
 	g := provisionGateway(t, fixture)
-	run := &provisionRun{g: g}
+	run := testProvisionRun(g, nil)
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision-uid"},
 		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 8023, User: "root", TunnelEndpoint: "1.2.3.4:8100"}},
@@ -228,34 +233,31 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	if !strings.Contains(readback, "status.declared") {
 		t.Fatalf("readback = %q", readback)
 	}
-	network, _ := g.provisionNetwork(context.Background())
-	if network.NameAddress(facts.ControlPlaneName) != "10.254.240.5" || network.NameAddress("rlark-server") != "10.254.240.1" || network.SiteOf("rlark-baidu-gpu") != "baidu" || network.SiteOf("rlark-local-dev-gpu") != "office" {
-		t.Fatalf("names and sites = %v", network.Object.Object["spec"])
+	network, _ := g.siteNetwork(context.Background())
+	if provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) != "10.254.240.5" || provisioning.NameAddress(network.Spec.Names, "rlark-server") != "10.254.240.1" || provisioning.SiteOf(network, "rlark-baidu-gpu") != "baidu" || provisioning.SiteOf(network, "rlark-local-dev-gpu") != "office" {
+		t.Fatalf("names and sites = %v", network.Spec)
 	}
-	sites := network.Entries("spec", "sites")
-	if sites[1]["mesh"] != true {
-		t.Fatalf("the new site %v is not a mesh: its later hubs would not reach the control plane on its first hub's tunnel", sites[1])
+	site := network.Spec.Sites[1]
+	if !site.Mesh {
+		t.Fatalf("the new site %v is not a mesh: its later hubs would not reach the control plane on its first hub's tunnel", site)
 	}
-	if names, _, _ := unstructured.NestedSlice(sites[1], "names"); len(names) != 1 || names[0].(map[string]interface{})["address"] != "10.0.2.57" {
-		t.Fatalf("the new site's registry name = %v, want origin's address", names)
+	if len(site.Names) != 1 || site.Names[0].Address != "10.0.2.57" {
+		t.Fatalf("the new site's registry name = %v, want origin's address", site.Names)
 	}
-	nodes := network.Entries("spec", "nodes")
-	hub := nodes[1]
+	hub := network.Spec.Nodes[1]
 	// Behind one address its cloud forwards UDP 8100 to it: it listens there, other sites dial the address's 8100,
 	// its own site its private address.
-	endpoints := hub["endpoints"].([]interface{})
-	if hub["nodeAddress"] != "192.168.0.10" || hub["publicKey"] != "KEY" || hub["role"] != "Hub" || hub["listenPort"] != int64(8100) || len(endpoints) != 2 ||
-		endpoints[0].(map[string]interface{})["address"] != "1.2.3.4:8100" || endpoints[0].(map[string]interface{})["scope"] != "Public" ||
-		endpoints[1].(map[string]interface{})["address"] != "192.168.0.10:8100" || endpoints[1].(map[string]interface{})["scope"] != "Site" {
+	want := []stationv1alpha1.SiteNetworkEndpoint{{Address: "1.2.3.4:8100", Scope: "Public"}, {Address: "192.168.0.10:8100", Scope: "Site"}}
+	if hub.NodeAddress != "192.168.0.10" || hub.PublicKey != "KEY" || hub.Role != "Hub" || hub.ListenPort != 8100 || !slices.Equal(hub.Endpoints, want) {
 		t.Fatalf("hub = %v", hub)
 	}
 	// Done again, nothing is added twice.
 	if _, err := run.declare(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	network, _ = g.provisionNetwork(context.Background())
-	if len(network.Entries("spec", "nodes")) != 2 || len(network.Entries("spec", "sites")) != 2 || len(network.Entries("spec", "names")) != 4 {
-		t.Fatalf("declared twice: %v", network.Object.Object["spec"])
+	network, _ = g.siteNetwork(context.Background())
+	if len(network.Spec.Nodes) != 2 || len(network.Spec.Sites) != 2 || len(network.Spec.Names) != 4 {
+		t.Fatalf("declared twice: %v", network.Spec)
 	}
 }
 
@@ -277,19 +279,18 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 		}},
 	}
 	for range 2 {
-		if _, err := (&provisionRun{g: g}).declare(context.Background(), p); err != nil {
+		if _, err := (testProvisionRun(g, nil)).declare(context.Background(), p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	network, _ := g.provisionNetwork(context.Background())
-	hub := network.Entries("spec", "nodes")[1]
-	endpoints := hub["endpoints"].([]interface{})
-	if len(endpoints) != 1 || endpoints[0].(map[string]interface{})["scope"] != "Site" || hub["nodeAddress"] != nil {
+	network, _ := g.siteNetwork(context.Background())
+	hub := network.Spec.Nodes[1]
+	if len(hub.Endpoints) != 1 || hub.Endpoints[0].Scope != "Site" || hub.NodeAddress != "" {
 		t.Fatalf("hub = %v", hub)
 	}
-	for _, site := range network.Entries("spec", "sites") {
-		want := map[interface{}]string{"office": "dev", "dev": "office"}[site["name"]]
-		if reaches, _, _ := unstructured.NestedStringSlice(site, "reaches"); len(reaches) != 1 || reaches[0] != want {
+	for _, site := range network.Spec.Sites {
+		want := map[string]string{"office": "dev", "dev": "office"}[site.Name]
+		if len(site.Reaches) != 1 || site.Reaches[0] != want {
 			t.Fatalf("site %v", site)
 		}
 	}
@@ -299,7 +300,7 @@ func TestDeclareRefusesASiteThatIsTaken(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork())
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-office-gpu"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "office"},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "x", PodSubnet: "10.202.0.0/16"}}}
-	if _, err := (&provisionRun{g: g}).declare(context.Background(), p); err == nil || !strings.Contains(err.Error(), "already has a site office") {
+	if _, err := (testProvisionRun(g, nil)).declare(context.Background(), p); err == nil || !strings.Contains(err.Error(), "already has a site office") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -519,9 +520,9 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 		{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]interface{}{"name": "gpu-2", "namespace": "rlark-baidu-gpu"},
 			"spec": map[string]interface{}{"publicKey": "second"}}},
 	} {
-		resource := networkEnrollmentGVR
+		resource := stationidentity.NetworkEnrollmentGVR
 		if object.GetKind() == "NodeAdmission" {
-			resource = nodeAdmissionGVR
+			resource = stationidentity.NodeAdmissionGVR
 		}
 		if _, err := g.stationClient.Resource(resource).Namespace("rlark-baidu-gpu").Create(ctx, object, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
@@ -553,21 +554,21 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	if _, err := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace).Get(ctx, stationmember.SecretName("rlark-baidu-gpu"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("Station's member credential: %v", err)
 	}
-	if left, _ := g.stationClient.Resource(networkEnrollmentGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
+	if left, _ := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
 		t.Fatalf("the cluster's site node records must stay without provenance: %d", len(left.Items))
 	}
-	if left, _ := g.stationClient.Resource(nodeAdmissionGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
+	if left, _ := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
 		t.Fatalf("the cluster's admissions must stay without provenance: %d", len(left.Items))
 	}
-	if _, err := g.stationClient.Resource(nodeAdmissionGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{}); err != nil {
+	if _, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{}); err != nil {
 		t.Fatalf("another cluster's admission must stay: %v", err)
 	}
-	after, err := g.provisionNetwork(ctx)
+	after, err := g.siteNetwork(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.HasSite("baidu") || after.NameAddress("cp.rlark-baidu-gpu.rlark.internal") != "" || len(after.Nodes()) != 1 || !after.HasSite("office") || after.NameAddress(provisioning.OriginName) == "" {
-		t.Fatalf("the SiteNetwork after clearing: %v", after.Object.Object["spec"])
+	if provisioning.HasSite(after, "baidu") || provisioning.NameAddress(after.Spec.Names, "cp.rlark-baidu-gpu.rlark.internal") != "" || len(after.Spec.Nodes) != 1 || !provisioning.HasSite(after, "office") || provisioning.NameAddress(after.Spec.Names, provisioning.OriginName) == "" {
+		t.Fatalf("the SiteNetwork after clearing: %v", after.Spec)
 	}
 	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, "rlark-baidu-gpu", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the record of the making: %v", err)
@@ -721,7 +722,7 @@ func TestHostRollbackRejectsReplacementOrMissingNativeClusterUID(t *testing.T) {
 		t.Run("uid="+uid, func(t *testing.T) {
 			// Run the exact rollback guard with just the Kubernetes read substituted.
 			script := "set -eu\nmarker=" + nodessh.Quote(marker) + "\nnative_cluster_uid() { printf '%s' " +
-				nodessh.Quote(uid) + "; }\n" + strings.TrimPrefix(verifyProvisionHostCluster, readHostClusterUID) + "\necho permitted\n"
+				nodessh.Quote(uid) + "; }\n" + hostScript("verify-provision-host-cluster", hostScriptParams{}) + "\necho permitted\n"
 			out, err := exec.Command("sh", "-c", script).CombinedOutput()
 			if uid == "native-original" {
 				if err != nil || strings.TrimSpace(string(out)) != "permitted" {
@@ -748,7 +749,7 @@ func TestPartialProvisionRollbackRequiresOriginalInstallJournal(t *testing.T) {
 	script := strings.NewReplacer(
 		"/var/lib/rlark/control-plane", journal,
 		"/etc/kubernetes/admin.conf", admin,
-	).Replace(strings.TrimPrefix(verifyProvisionHostCluster, readHostClusterUID))
+	).Replace(hostScript("verify-provision-host-cluster", hostScriptParams{}))
 	for _, owner := range []string{"", "replacement", "original"} {
 		t.Run(owner, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(journal, "provision-uid"), []byte(owner), 0600); err != nil {
@@ -778,5 +779,30 @@ func TestClearKeepsProvisionWhenSiteNetworkReceiptLacksPersistedFacts(t *testing
 	}
 	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(t.Context(), name, metav1.GetOptions{}); err != nil {
 		t.Fatalf("lost provisioning record: %v", err)
+	}
+}
+
+func TestClearSucceedsWhenSiteNetworkIsAbsent(t *testing.T) {
+	const name = "rlark-baidu-gpu"
+	p := &rlarkv1alpha1.ClusterProvision{
+		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "attempt", Annotations: map[string]string{provisionClusterReceipt: "original"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu"},
+	}
+	cluster := &rlarkv1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "original", Annotations: map[string]string{ownership.ProvisionUID: "attempt"}},
+	}
+	g := provisionGateway(t, provisionTestNetwork(), p, cluster)
+	if err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Delete(t.Context(), "default", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("clear=%d %v", code, out)
+	}
+	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("cluster should be deleted: %v", err)
+	}
+	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("provision should be deleted: %v", err)
 	}
 }

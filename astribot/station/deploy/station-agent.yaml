@@ -348,8 +348,8 @@ spec:
           mountPath: /var/run/station-network
       # Keeps the machine's own station-gateway (the service the installer put
       # there) at this image's version: this DaemonSet's image is the version
-      # of every such node, whether or not a Run uses the machine (user 12-10:
-      # RLark waits for no Run), and a version that does not stay up is taken back. The
+      # of every such node, whether or not a Run uses the machine (RLark waits
+      # for no Run), and a version that does not stay up is taken back. The
       # pod is not ready while a new program is on trial or after this version
       # was rejected, so a rollout stops at the first machine that refuses a
       # version; a machine that waits for its turn does not stop it.
@@ -460,7 +460,6 @@ spec:
                 operator: In
                 values:
                 - host
-      hostNetwork: true
       # The gateway-program container ends the machine's service process.
       hostPID: true
       dnsPolicy: Default

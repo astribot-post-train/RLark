@@ -62,15 +62,32 @@ func readRecord(ctx context.Context, core kubernetes.Interface) (map[string]stri
 }
 
 func writeRecord(ctx context.Context, core kubernetes.Interface, record map[string]string) error {
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: RecordNamespace}}
-	if _, err := core.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	current := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: RecordNamespace, Name: RecordName}, Data: record}
+	return createOrUpdate(ctx, core, core.CoreV1().ConfigMaps(RecordNamespace), current)
+}
+
+// writer is a typed client of one kind of object in one namespace.
+type writer[T any] interface {
+	Create(context.Context, T, metav1.CreateOptions) (T, error)
+	Update(context.Context, T, metav1.UpdateOptions) (T, error)
+}
+
+// createOrUpdate writes object through client, its namespace's, which core makes first if it is absent.
+func createOrUpdate[T interface{ GetNamespace() string }](ctx context.Context, core kubernetes.Interface, client writer[T], object T) error {
+	if err := createNamespace(ctx, core, object.GetNamespace()); err != nil {
 		return err
 	}
-	configMaps := core.CoreV1().ConfigMaps(RecordNamespace)
-	current := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: RecordNamespace, Name: RecordName}, Data: record}
-	_, err := configMaps.Create(ctx, current, metav1.CreateOptions{})
+	_, err := client.Create(ctx, object, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
-		_, err = configMaps.Update(ctx, current, metav1.UpdateOptions{})
+		_, err = client.Update(ctx, object, metav1.UpdateOptions{})
+	}
+	return err
+}
+
+func createNamespace(ctx context.Context, core kubernetes.Interface, name string) error {
+	_, err := core.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
 	}
 	return err
 }

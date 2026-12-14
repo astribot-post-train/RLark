@@ -53,6 +53,16 @@ type Upgrader struct {
 	rollbackConfig *types.DeployConfig
 }
 
+func validateUpgradeConfig(cfg *types.DeployConfig, requireStock bool, label string) error {
+	if requireStock && (cfg.Plane != types.PlaneData || cfg.Kubernetes == nil) {
+		return fmt.Errorf("%s requires a Kubernetes data-plane DeployConfig", label)
+	}
+	if err := cfg.ValidateForUpgrade(); err != nil {
+		return fmt.Errorf("validate %s: %w", label, err)
+	}
+	return nil
+}
+
 // NewUpgrader creates a new Upgrader
 func NewUpgrader(config *Config) (*Upgrader, error) {
 	logger := log.GetLogger()
@@ -68,11 +78,8 @@ func NewUpgrader(config *Config) (*Upgrader, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load deploy config: %w", err)
 	}
-	if config.StockDataPlane && (deployConfig.Plane != types.PlaneData || deployConfig.Kubernetes == nil) {
-		return nil, fmt.Errorf("stock upgrade requires a Kubernetes data-plane DeployConfig")
-	}
-	if err := deployConfig.ValidateForUpgrade(); err != nil {
-		return nil, fmt.Errorf("validate deploy config: %w", err)
+	if err := validateUpgradeConfig(deployConfig, config.StockDataPlane, "stock upgrade"); err != nil {
+		return nil, err
 	}
 
 	// rlark-upgrade runs inside a Pod: the kubeconfig path in the deploy config
@@ -86,24 +93,17 @@ func NewUpgrader(config *Config) (*Upgrader, error) {
 	var rollbackConfig *types.DeployConfig
 	if config.StockRollbackConfig != nil {
 		if *config.StockRollbackConfig != "" {
-			rollbackConfig, err = types.ParseDeployConfig([]byte(*config.StockRollbackConfig))
-			if err != nil {
+			if rollbackConfig, err = types.ParseDeployConfig([]byte(*config.StockRollbackConfig)); err != nil {
 				return nil, fmt.Errorf("parse locked stock rollback config: %w", err)
 			}
-			if rollbackConfig.Plane != types.PlaneData || rollbackConfig.Kubernetes == nil {
-				return nil, fmt.Errorf("locked stock rollback requires a Kubernetes data-plane DeployConfig")
-			}
-			if err := rollbackConfig.ValidateForUpgrade(); err != nil {
-				return nil, fmt.Errorf("validate locked stock rollback config: %w", err)
+			if err := validateUpgradeConfig(rollbackConfig, true, "locked stock rollback"); err != nil {
+				return nil, err
 			}
 		}
-	} else {
-		rollbackConfig, err = rlarkadm.LoadDeployConfig(config.RollbackConfigPath)
-		if err != nil {
-			// Rollback config is optional for the upstream installer.
-			logger.Info("rollback config not found, using deploy config as fallback")
-			rollbackConfig = deployConfig
-		}
+	} else if rollbackConfig, err = rlarkadm.LoadDeployConfig(config.RollbackConfigPath); err != nil {
+		// Rollback config is optional for the upstream installer.
+		logger.Info("rollback config not found, using deploy config as fallback")
+		rollbackConfig = deployConfig
 	}
 	if rollbackConfig != nil && rollbackConfig.Kubernetes != nil {
 		rollbackConfig.Kubernetes.Kubeconfig = ""

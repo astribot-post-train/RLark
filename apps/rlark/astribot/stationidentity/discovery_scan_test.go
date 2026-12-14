@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -27,11 +28,11 @@ func TestDiscoveryScanReportsRequireTargetProofAndFinalBatch(t *testing.T) {
 	}
 	factory := "SHA256:" + strings.Repeat("f", 43)
 	class := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": stationGroup + "/" + stationVersion, "kind": "NodeClass", "metadata": map[string]any{"name": "s1u"},
+		"apiVersion": stationv1alpha1.GroupVersion.String(), "kind": "NodeClass", "metadata": map[string]any{"name": "s1u"},
 		"spec": map[string]any{"discovery": map[string]any{"hostKeyFingerprints": []any{factory}}},
 	}}
 	network := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": stationGroup + "/" + stationVersion, "kind": "SiteNetwork",
+		"apiVersion": stationv1alpha1.GroupVersion.String(), "kind": "SiteNetwork",
 		"metadata": map[string]any{"name": "default", "namespace": "station-system"},
 		"spec": map[string]any{"sites": []any{
 			map[string]any{"name": "lab", "discovery": map[string]any{"enabled": true}},
@@ -70,7 +71,7 @@ func TestDiscoveryScanReportsRequireTargetProofAndFinalBatch(t *testing.T) {
 	if response := request(first, report, `,"scan_id":"`+id+`"`+hosts); response.Code != http.StatusOK {
 		t.Fatalf("first batch: %d %s", response.Code, response.Body.String())
 	}
-	observed, err := client.Resource(machineGVR).Namespace("station-system").Get(context.Background(), "lab-48b02d5c9a11", metav1.GetOptions{})
+	observed, err := client.Resource(MachineGVR).Namespace("station-system").Get(context.Background(), "lab-48b02d5c9a11", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

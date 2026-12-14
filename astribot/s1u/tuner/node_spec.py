@@ -1,6 +1,6 @@
-"""The S1U robot node's specification (user 11-13: "任意一台s1u机器人新进来，和之前的都是一样的……百台机器人要完全
-一致"): every item a robot x86 must agree on with every other, who makes it so, and whether this node conforms. The
-node tuner (node_tuner.py) evaluates it every minute and publishes on its Node
+"""The S1U robot node's specification: every item a robot x86 must agree on with every other (a hundred robots alike),
+who makes it so, and whether this node conforms. The node tuner (node_tuner.py) evaluates it every minute and
+publishes on its Node
 
     label       rlark.io/node-conformance             ok | not-ok
     annotation  rlark.io/node-conformance-report      each item that does not hold, with who converges it
@@ -40,7 +40,7 @@ EXPECTED = {
     "registry credentials on the node": ("none", "registry-trust"),
 }
 # What another mechanism converges: (item, mechanism, the Node annotation of what it wants, of whether it holds), the
-# names as each mechanism's owner set them (11-13). It holds when the second reads "ok" or "applied <the first's
+# names as each mechanism's owner set them. It holds when the second reads "ok" or "applied <the first's
 # value>". A mechanism that has not written its pair yet counts as not conforming ("not declared").
 REFERENCES = [
     # The runtime's layout, kubelet's version and arguments, the name servers kubelet gives its Pods: one pass of
@@ -61,8 +61,8 @@ def parse(text):
     return facts
 
 
-def conformance(node, facts, labels, annotations, profile_state, time_source):
-    """(what does not hold, as "item (mechanism): detail"; the annotations of the three fingerprints) of ``node``:
+def conformance(facts, labels, annotations, profile_state, time_source):
+    """(what does not hold, as "item (mechanism): detail"; the annotations of the three fingerprints) of this node:
     ``facts`` as parse gives them, the Node's ``labels`` and ``annotations``, the node profile's state and the site's
     time source ("" where the site has none)."""
     failing = []

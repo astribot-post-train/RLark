@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -32,6 +32,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientscheme.AddToScheme(scheme)
 	_ = stationv1alpha1.AddToScheme(scheme)
+	_ = rlarkv1alpha1.AddToScheme(scheme)
 	addons := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(addons, "s1u-robot", "bootstrap", "handover"), 0o755); err != nil {
 		t.Fatal(err)
@@ -68,15 +69,14 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 			Entry: stationv1alpha1.NodeClassEntry{Port: robot.entry.port(), User: "orin", Password: stationv1alpha1.SecretValue{Secret: "s1u-access", Key: "password"}},
 			Node:  stationv1alpha1.NodeClassHost{Address: "192.168.0.10", Port: robot.node.port(), User: "robot", Password: stationv1alpha1.SecretValue{Secret: "s1u-access", Key: "x86_password"}}}}}
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "s1u-314"}, Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
-	managed := &unstructured.Unstructured{}
-	managed.SetGroupVersionKind(rlarkNodeGVK)
+	managed := &rlarkv1alpha1.Node{}
 	managed.SetNamespace(testNamespace)
 	managed.SetName("s1u-314")
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "return-1", UID: "return-uid"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", ClusterID: "cluster-a", NodeClass: "s1u", Admission: "s1u-314", NodeName: "s1u-314",
 		SSH: &stationv1alpha1.NodeSSHConnection{HostKeyFingerprint: robot.node.fingerprint(), Jump: &stationv1alpha1.NodeSSHHop{Address: "127.0.0.1", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, admission, managed, op, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
 	member := kubernetesfake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-314", UID: "node-uid"}})
-	driver := &InstallerJoinDriver{Reader: management, Writer: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: nodeMemberClients{"cluster-a": member}, AddonsDirs: []string{addons}}
+	driver := &InstallerJoinDriver{Reader: management, Writer: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: nodeMemberClients{"cluster-a": member}, AddonsDirs: []string{addons}, Now: time.Now}
 	holder := func() string {
 		t.Helper()
 		stored := &stationv1alpha1.NodeAdmission{}
@@ -106,7 +106,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 		t.Fatalf("the power wanted of a robot that was not taken: %s", power())
 	}
 	// Another writer of its NodeAdmission got there first: the stage looks again instead of stopping.
-	conflicted := &InstallerJoinDriver{Reader: management, Access: driver.Access, AddonsDirs: driver.AddonsDirs}
+	conflicted := &InstallerJoinDriver{Reader: management, Access: driver.Access, AddonsDirs: driver.AddonsDirs, Now: time.Now}
 	conflicted.Writer = interceptor.NewClient(management, interceptor.Funcs{Update: func(_ context.Context, _ client.WithWatch, object client.Object, _ ...client.UpdateOption) error {
 		return apierrors.NewConflict(schema.GroupResource{Resource: "nodeadmissions"}, object.GetName(), errors.New("modified"))
 	}})

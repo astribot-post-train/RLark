@@ -178,50 +178,20 @@ export default function App({ iamState }: AppProps = {}) {
 
   if (portalView) {
     if (portalView.kind === "error")
-      return (
-        <PortalError
-          lang={lang}
-          reason={portalView.reason}
-          onRetry={retryPortal}
-        />
-      );
-    if (portalView.kind === "pending")
-      return (
-        <PortalStatus
-          message={
-            lang === "zh" ? "正在确认登录状态…" : "Confirming your session…"
-          }
-        />
-      );
-    if (portalView.kind === "home")
-      return (
-        <PortalStatus
-          message={
-            lang === "zh"
-              ? "当前账号没有管理后台权限，正在返回控制台…"
-              : "This account has no admin access. Returning to the console…"
-          }
-        />
-      );
+      return <PortalError lang={lang} reason={portalView.reason} onRetry={retryPortal} />;
+    if (portalView.kind === "pending" || portalView.kind === "home")
+      return <PortalStatus message={PORTAL_COPY[lang][portalView.kind]} />;
   }
   if (isAdmin)
     return (
       <AdminApp
         portalRole={portalView?.kind === "admin" ? "admin" : undefined}
-        portalUserName={
-          portalState?.status === "authenticated"
-            ? portalState.userName
-            : undefined
-        }
+        portalUserName={portalState?.status === "authenticated" ? portalState.userName : undefined}
       />
     );
   if (!loggedIn && !(isTerminal && terminalLoggedIn)) {
     return portalView ? (
-      <PortalStatus
-        message={
-          lang === "zh" ? "正在确认登录状态…" : "Confirming your session…"
-        }
-      />
+      <PortalStatus message={PORTAL_COPY[lang].pending} />
     ) : (
       <UserLogin
         lang={lang}
@@ -514,6 +484,28 @@ export default function App({ iamState }: AppProps = {}) {
   );
 }
 
+const PORTAL_COPY: Record<
+  Lang,
+  { pending: string; home: string; errorTitle: string; errorDesc: string; retry: string; login: string }
+> = {
+  zh: {
+    pending: "正在确认登录状态…",
+    home: "当前账号没有管理后台权限，正在返回控制台…",
+    errorTitle: "无法确认登录状态",
+    errorDesc: "统一登录服务暂时不可用，请重试或前往统一登录页。",
+    retry: "重试",
+    login: "前往统一登录",
+  },
+  en: {
+    pending: "Confirming your session…",
+    home: "This account has no admin access. Returning to the console…",
+    errorTitle: "Unable to confirm your session",
+    errorDesc: "The unified sign-in service is unavailable. Retry, or open the sign-in page.",
+    retry: "Retry",
+    login: "Open unified sign-in",
+  },
+};
+
 const portalScreenStyle: CSSProperties = {
   display: "grid",
   placeItems: "center",
@@ -535,36 +527,15 @@ function PortalStatus({ message }: { message: string }) {
   );
 }
 
-function PortalError({
-  lang,
-  reason,
-  onRetry,
-}: {
-  lang: Lang;
-  reason: string;
-  onRetry: () => void;
-}) {
-  const zh = lang === "zh";
+function PortalError({ lang, reason, onRetry }: { lang: Lang; reason: string; onRetry: () => void }) {
+  const t = PORTAL_COPY[lang];
   return (
-    <div
-      className="portal-status portal-status-error"
-      role="alert"
-      data-reason={reason}
-      style={portalScreenStyle}
-    >
-      <h2>{zh ? "无法确认登录状态" : "Unable to confirm your session"}</h2>
-      <p>
-        {zh
-          ? "统一登录服务暂时不可用，请重试或前往统一登录页。"
-          : "The unified sign-in service is unavailable. Retry, or open the sign-in page."}
-      </p>
+    <div className="portal-status portal-status-error" role="alert" data-reason={reason} style={portalScreenStyle}>
+      <h2>{t.errorTitle}</h2>
+      <p>{t.errorDesc}</p>
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-        <button type="button" className="primary-button" onClick={onRetry}>
-          {zh ? "重试" : "Retry"}
-        </button>
-        <a href={withWebBase("/login")}>
-          {zh ? "前往统一登录" : "Open unified sign-in"}
-        </a>
+        <button type="button" className="primary-button" onClick={onRetry}>{t.retry}</button>
+        <a href={withWebBase("/login")}>{t.login}</a>
       </div>
     </div>
   );

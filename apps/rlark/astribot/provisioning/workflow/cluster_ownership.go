@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
+
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
-	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -17,14 +20,14 @@ import (
 )
 
 const provisionClusterReceipt = "rlark.io/provisioned-cluster-uid"
-const provisionOwnershipOrigin = "rlark.io/provision-ownership-origin"
+
+func clusterBoundToProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision, uid types.UID) bool {
+	return cluster.UID == uid && cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
+}
 
 // Reserve the name before agent registration can create a Cluster independently.
 // A later attempt to reserve the same name needs the same provisioning receipt.
 func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (types.UID, error) {
-	if p.UID == "" {
-		return "", fmt.Errorf("cluster provision %s has no UID", p.Name)
-	}
 	client := g.kubeClient.RlinfV1alpha1().Clusters()
 	cluster, err := client.Get(ctx, p.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) && p.Annotations[provisionClusterReceipt] == "" {
@@ -36,8 +39,7 @@ func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.
 	if err != nil {
 		return "", err
 	}
-	if cluster.UID == "" || cluster.DeletionTimestamp != nil || cluster.Spec.AgentNamespace != p.Name ||
-		cluster.Annotations[ownership.ProvisionUID] != string(p.UID) {
+	if !clusterBoundToProvision(cluster, p, cluster.UID) || cluster.DeletionTimestamp != nil || cluster.Spec.AgentNamespace != p.Name {
 		return "", fmt.Errorf("cluster %s does not belong to this provision", p.Name)
 	}
 	provisions := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
@@ -67,12 +69,56 @@ func (g *Service) checkProvisionCluster(ctx context.Context, p *rlarkv1alpha1.Cl
 	if err != nil {
 		return err
 	}
-	if uid == "" || p.UID == "" || cluster.UID != uid || cluster.DeletionTimestamp != nil ||
-		cluster.Spec.AgentNamespace != p.Name || cluster.Annotations[ownership.ProvisionUID] != string(p.UID) {
+	if !clusterBoundToProvision(cluster, p, uid) || cluster.DeletionTimestamp != nil || cluster.Spec.AgentNamespace != p.Name {
 		return fmt.Errorf("the live Cluster UID is not bound to this provision")
 	}
 	return nil
 }
+
+type provisionCredentialRef struct{ namespace, name string }
+
+func (g *Service) provisionCredentials(name string) map[string]provisionCredentialRef {
+	return map[string]provisionCredentialRef{
+		"station-read":       {stationMemberCredentialNamespace, stationmember.SecretName(name)},
+		"station-operations": {stationOperationCredentialNamespace, stationmember.SecretName(name)},
+		"release":            {release.CredentialNamespace, release.CredentialName(name)},
+		"agent-certificate":  {g.namespace, "rlark-agent-cert-" + provisionAgentID(name)},
+	}
+}
+
+func provisionNetworkReceipt(p *rlarkv1alpha1.ClusterProvision, network *stationv1alpha1.SiteNetwork) (owner, receipt string) {
+	facts := p.Status.Facts
+	return network.Annotations[siteProvisionAnnotation(p.Name)], siteProvisionReceipt(p.UID, network.UID, controlPlaneName(p.Name), facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
+}
+
+// A declaration can be partially removed. Remaining entries must still agree
+// with the provision, and sibling node and site records stay independent.
+func provisionNetworkDeclared(p *rlarkv1alpha1.ClusterProvision, network *stationv1alpha1.SiteNetwork) (present, matches bool) {
+	f := p.Status.Facts
+	matches = true
+	for _, name := range network.Spec.Names {
+		if name.Name == controlPlaneName(p.Name) {
+			present = true
+			matches = matches && f.TunnelAddress != "" && name.Address == f.TunnelAddress
+		}
+	}
+	for _, node := range network.Spec.Nodes {
+		if f.NodeName != "" && node.ClusterID == p.Name && node.NodeName == f.NodeName {
+			present = true
+			matches = matches && f.PublicKey != "" && f.TunnelAddress != "" && node.Address == f.TunnelAddress && node.PublicKey == f.PublicKey
+		}
+	}
+	for _, site := range network.Spec.Sites {
+		if slices.Contains(site.Clusters, p.Name) {
+			present = true
+			matches = matches && p.Spec.Site != "" && site.Name == p.Spec.Site
+		}
+	}
+	return present, matches
+}
+
+// controlPlaneName is the global name of a cluster's control plane in the SiteNetwork.
+func controlPlaneName(cluster string) string { return "cp." + cluster + ".rlark.internal" }
 
 func siteProvisionAnnotation(cluster string) string {
 	// A DNS label can be 63 characters, so hash it into the annotation name.
@@ -84,114 +130,3 @@ func siteProvisionReceipt(provision, network types.UID, name, node, address, key
 	payload, _ := json.Marshal([]string{string(provision), string(network), name, node, address, key, site})
 	return fmt.Sprintf("%x", sha256.Sum256(payload))
 }
-
-const provisionHostMarker = "/var/lib/rlark/cluster-provision.uid"
-
-func claimProvisionHost(uid types.UID) string {
-	return claimHostMarker(provisionHostMarker, uid, provisionHostUnused)
-}
-
-const provisionHostUnused = `[ ! -d /var/lib/rlark/control-plane ] &&
-  [ ! -e /etc/kubernetes/admin.conf ] && [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] &&
-  [ ! -e /etc/systemd/system/rlark-station-gateway.service ] && [ ! -e /etc/rlark/station/bootstrap.json ]`
-
-const joinTunnelHostUnused = `[ ! -e /etc/systemd/system/rlark-station-gateway.service ] &&
-  [ ! -e /etc/rlark/station/bootstrap.json ] && [ ! -e /etc/kubernetes/kubelet.conf ] &&
-  [ ! -e /etc/kubernetes/bootstrap-kubelet.conf ] &&
-  [ ! -e /etc/kubernetes/admin.conf ]`
-
-func claimHostMarker(path string, uid types.UID, unused string) string {
-	return "set -eu\nowner=" + nodessh.Quote(string(uid)) + "\nmarker=" + nodessh.Quote(path) + `
-test -n "$owner"
-install -d /var/lib/rlark
-exec 8>"$marker.lock"
-flock -x 8
-host_unused() {
-  ` + unused + `
-}
-if [ -e "$marker" ]; then
-  saved=$(cat "$marker")
-  case "$saved" in
-    "$owner") ;;
-    *)
-      host_unused || { printf '%s\n' 'reason=installation_artifacts' 'host belongs to another attempt and still has installation artifacts' >&2; exit 1; }
-      rm -f "$marker.cluster" "$marker.node" "$marker.identity"
-      (umask 077; printf '%s\n' "$owner" > "$marker");;
-  esac
-else
-  host_unused || { printf '%s\n' 'reason=installation_artifacts' 'host has installation artifacts without a matching ownership record' >&2; exit 1; }
-  (umask 077; printf '%s\n' "$owner" > "$marker")
-fi
-`
-}
-
-const lockHostMarker = `
-install -d /var/lib/rlark
-exec 8>"$marker.lock"
-flock -x 8
-`
-
-const verifyHostMarker = lockHostMarker + verifyLockedHostMarker
-
-const verifyLockedHostMarker = `
-if [ -f "$marker" ] && [ "$(cat "$marker")" = "cleared-$owner" ]; then
-  echo cleared=yes
-  exit 0
-fi
-if [ ! -f "$marker" ] || [ "$(cat "$marker")" != "$owner" ]; then
-  printf '%s\n' 'reason=ownership_missing' 'host has no matching ownership record' >&2
-  exit 1
-fi
-`
-
-// An attempt can fail before claiming the host. Prove nothing is present
-// before turning that case into an idempotent no-op.
-const allowUnclaimedHostStart = `
-if [ ! -e "$marker" ]; then
-  if `
-const allowUnclaimedHostEnd = `; then
-    echo cleared=yes
-    exit 0
-  fi
-fi
-`
-
-const finishHostCleanup = `
-rm -f "$marker.cluster"
-printf 'cleared-%s\n' "$owner" > "$marker"
-echo cleared=yes
-`
-
-// kube-system supplies a stable UID for the Kubernetes installation on the
-// host. A marker alone can survive an unrelated reinstall on the same machine.
-const readHostClusterUID = `
-native_cluster_uid() {
-  timeout 15 ` + provisioning.BootstrapDir + `/bin/kubectl --kubeconfig /etc/kubernetes/admin.conf get namespace kube-system -o jsonpath='{.metadata.uid}'
-}
-`
-
-func recordProvisionHostCluster(uid types.UID) string {
-	return "set -eu\nowner=" + nodessh.Quote(string(uid)) + "\nmarker=" + provisionHostMarker + "\n" + verifyHostMarker + readHostClusterUID + `
-native=$(native_cluster_uid)
-test -n "$native"
-if [ -e "$marker.cluster" ]; then
-  test "$(cat "$marker.cluster")" = "$native"
-else
-  (umask 077; printf '%s\n' "$native" > "$marker.cluster")
-fi
-`
-}
-
-const verifyProvisionHostCluster = readHostClusterUID + `
-if [ -s "$marker.cluster" ]; then
-  native=$(native_cluster_uid)
-  test -n "$native"
-  test "$native" = "$(cat "$marker.cluster")"
-elif [ -e /etc/kubernetes/admin.conf ] || [ -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || [ -d /var/lib/rlark/control-plane ]; then
-  journal=/var/lib/rlark/control-plane
-  if [ -e "$journal/initialized" ] || [ ! -s "$journal/provision-uid" ] || [ "$(cat "$journal/provision-uid")" != "$owner" ]; then
-    echo 'the control-plane installer journal is not bound to this attempt' >&2
-    exit 1
-  fi
-fi
-`

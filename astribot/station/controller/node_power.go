@@ -9,8 +9,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -42,16 +40,9 @@ type RobotPowerOff struct {
 }
 
 func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	member, err := p.Members.Client(ctx, op.Spec.ClusterID)
+	_, node, err := memberNode(ctx, p.Members, op, "node before power off")
 	if err != nil {
-		return false, fmt.Errorf("connect member cluster: %w", err)
-	}
-	node, err := member.CoreV1().Nodes().Get(ctx, op.Spec.NodeName, metav1.GetOptions{})
-	if err != nil {
-		return false, fmt.Errorf("read node before power off: %w", err)
-	}
-	if string(node.UID) != op.Spec.NodeUID || node.DeletionTimestamp != nil {
-		return false, ErrNodeIdentityChanged
+		return false, err
 	}
 	state, robot := node.Labels[robotPowerStateLabel]
 	switch {
@@ -62,9 +53,8 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	case state == "off":
 		return true, p.note(ctx, op, "powered off")
 	}
-	wanted := &unstructured.Unstructured{}
-	wanted.SetGroupVersionKind(rlarkNodeGVK)
-	if err := p.Management.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.NodeName}, wanted); err != nil && !apierrors.IsNotFound(err) {
+	wanted := managementNode(op.Namespace, op.Spec.NodeName)
+	if err := p.Management.Get(ctx, client.ObjectKeyFromObject(wanted), wanted); err != nil && !apierrors.IsNotFound(err) {
 		return false, fmt.Errorf("read the robot's wanted power: %w", err)
 	} else if err != nil {
 		return false, fmt.Errorf("the management plane has no Node %s to set the robot's power on", op.Spec.NodeName)
@@ -74,11 +64,7 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	if strings.Contains(wanted.GetAnnotations()[robotPowerSetAnnotation], `"by":"removal `+op.Name+` (`) {
 		return false, nil
 	}
-	now := time.Now()
-	if p.Now != nil {
-		now = p.Now()
-	}
-	now = now.UTC()
+	now := p.Now().UTC()
 	record, _ := json.Marshal(map[string]string{"desired": "off", "by": "removal " + op.Name + " (" + op.Spec.RequestedBy + ")", "at": now.Format(time.RFC3339)})
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 		"labels":      map[string]string{robotPowerLabel: fmt.Sprintf("off.%d", now.Unix())},

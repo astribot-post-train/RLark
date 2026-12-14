@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,70 +85,87 @@ func (o *options) podTerminal() *cobra.Command {
 				defer writing.Unlock()
 				return connection.WriteMessage(kind, data)
 			}
-			terminal := int(os.Stdin.Fd())
-			interactive := cmd.InOrStdin() == os.Stdin && term.IsTerminal(terminal)
-			if interactive {
-				before, err := term.MakeRaw(terminal)
+			if cmd.InOrStdin() == os.Stdin && term.IsTerminal(int(os.Stdin.Fd())) {
+				restore, err := interactiveTerminal(send)
 				if err != nil {
 					return err
 				}
-				defer func() {
-					if err := term.Restore(terminal, before); err != nil {
-						result = errors.Join(result, fmt.Errorf("restore terminal: %w", err))
-					}
-				}()
-				resize := func() {
-					if columns, rows, err := term.GetSize(terminal); err == nil {
-						data, _ := json.Marshal(terminalMessage{Type: "resize", Rows: rows, Cols: columns})
-						_ = send(websocket.TextMessage, data)
-					}
-				}
-				resize()
-				resized := make(chan os.Signal, 1)
-				signal.Notify(resized, syscall.SIGWINCH)
-				defer signal.Stop(resized)
-				go func() {
-					for range resized {
-						resize()
-					}
-				}()
+				defer func() { result = errors.Join(result, restore()) }()
 			}
-			go func() {
-				keys := make([]byte, 32<<10)
-				for {
-					n, err := cmd.InOrStdin().Read(keys)
-					if n > 0 && send(websocket.BinaryMessage, keys[:n]) != nil {
-						return
-					}
-					if err != nil {
-						_ = send(websocket.BinaryMessage, []byte("\nexit\n"))
-						return
-					}
-				}
-			}()
-			for {
-				kind, data, err := connection.ReadMessage()
-				if err != nil {
-					var closed *websocket.CloseError
-					if errors.As(err, &closed) && terminalExit.MatchString(closed.Text) {
-						return exitError(closed.Text)
-					}
-					if websocket.IsCloseError(err, websocket.CloseNormalClosure) {
-						return nil
-					}
-					return err
-				}
-				var message terminalMessage
-				if kind == websocket.TextMessage && json.Unmarshal(data, &message) == nil && message.Type == "error" {
-					return exitError(firstOf(message.Message, message.Error))
-				}
-				_, _ = cmd.OutOrStdout().Write(data)
-			}
+			go pumpInput(cmd.InOrStdin(), send)
+			return readTerminal(cmd.OutOrStdout(), connection)
 		},
 	}
 	cmd.Flags().StringVar(&container, "container", "main", "The container")
 	cmd.Flags().StringVar(&command, "command", "/bin/bash", "The shell")
 	return cmd
+}
+
+// interactiveTerminal puts standard input in raw mode and tells the shell the window size, again whenever it changes.
+func interactiveTerminal(send func(int, []byte) error) (restore func() error, err error) {
+	terminal := int(os.Stdin.Fd())
+	before, err := term.MakeRaw(terminal)
+	if err != nil {
+		return nil, err
+	}
+	resize := func() {
+		if columns, rows, err := term.GetSize(terminal); err == nil {
+			data, _ := json.Marshal(terminalMessage{Type: "resize", Rows: rows, Cols: columns})
+			_ = send(websocket.TextMessage, data)
+		}
+	}
+	resize()
+	resized := make(chan os.Signal, 1)
+	signal.Notify(resized, syscall.SIGWINCH)
+	go func() {
+		for range resized {
+			resize()
+		}
+	}()
+	return func() error {
+		signal.Stop(resized)
+		if err := term.Restore(terminal, before); err != nil {
+			return fmt.Errorf("restore terminal: %w", err)
+		}
+		return nil
+	}, nil
+}
+
+// pumpInput types the input into the shell; at its end the shell is told to exit.
+func pumpInput(input io.Reader, send func(int, []byte) error) {
+	keys := make([]byte, 32<<10)
+	for {
+		n, err := input.Read(keys)
+		if n > 0 && send(websocket.BinaryMessage, keys[:n]) != nil {
+			return
+		}
+		if err != nil {
+			_ = send(websocket.BinaryMessage, []byte("\nexit\n"))
+			return
+		}
+	}
+}
+
+// readTerminal writes the shell's output until it ends, and returns how it ended.
+func readTerminal(output io.Writer, connection *websocket.Conn) error {
+	for {
+		kind, data, err := connection.ReadMessage()
+		if err != nil {
+			var closed *websocket.CloseError
+			if errors.As(err, &closed) && terminalExit.MatchString(closed.Text) {
+				return exitError(closed.Text)
+			}
+			if websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+				return nil
+			}
+			return err
+		}
+		var message terminalMessage
+		if kind == websocket.TextMessage && json.Unmarshal(data, &message) == nil && message.Type == "error" {
+			return exitError(cmp.Or(message.Message, message.Error))
+		}
+		_, _ = output.Write(data)
+	}
 }
 
 // nextTransferMessage reads to the next message about a file; content gets the binary frames on the way.
@@ -165,7 +183,7 @@ func nextTransferMessage(connection *websocket.Conn, content io.Writer) (termina
 			}
 		case json.Unmarshal(data, &message) != nil:
 		case message.Type == "error" || message.Error != "":
-			return message, errors.New(firstOf(message.Error, message.Message))
+			return message, errors.New(cmp.Or(message.Error, message.Message))
 		case message.Type != "":
 			return message, nil
 		}

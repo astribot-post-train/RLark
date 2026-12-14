@@ -190,7 +190,8 @@ func TestGuardTakesATrialBackAfterARestartOfTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit, _ := os.ReadFile(filepath.Join(m.k.dropIn, "10-trial.conf"))
-	line := strings.TrimSuffix(strings.SplitN(string(unit), "ExecStartPre=/bin/sh -c '", 2)[1], "'\n")
+	joined := strings.ReplaceAll(string(unit), "\\\n", " ")
+	line := strings.TrimSuffix(strings.SplitN(joined, "ExecStartPre=/bin/sh -c '", 2)[1], "'\n")
 	run := func() {
 		if out, err := exec.Command("/bin/sh", "-c", strings.ReplaceAll(line, "$$", "$")).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)

@@ -2,11 +2,7 @@ import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
 import type { NodeAdmission } from "./siteNodeDisplay.js";
 import { admissionStateLabel } from "./siteNodeDisplay.js";
-import {
-  clusterForStation,
-  formatRelativeTime,
-  stationUptime,
-} from "./stationDisplay.js";
+import { formatRelativeTime, stationUptime } from "./stationDisplay.js";
 import { stationDeletable, stationHasNodeUIDConflict } from "./nodeRemoval.js";
 
 const conditionNames: Record<string, [string, string]> = {
@@ -107,11 +103,4 @@ export function admissionLabels(
     issuer: admission.issued_by || "—",
     expires: admission.expires_at || "—",
   };
-}
-
-export function stationDrawerCluster(
-  clusters: ClusterSummary[],
-  item: StationItem,
-) {
-  return clusterForStation(clusters, item.metadata.namespace);
 }

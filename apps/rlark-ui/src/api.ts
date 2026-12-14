@@ -331,35 +331,17 @@ export interface NetworkObservabilityClient {
 export const networkObservabilityApi: NetworkObservabilityClient = {
   getOverview: (params = {}, options = {}) =>
     requestJson<NetworkOverviewResponse>(
-      withQuery("/api/v1/network/overview", {
-        cluster: params.cluster,
-        node: params.node,
-      }),
+      withQuery("/api/v1/network/overview", { ...params }),
       { signal: options.signal },
     ),
   getPaths: (params, options = {}) =>
     requestJson<NetworkPathsResponse>(
-      withQuery("/api/v1/network/paths", {
-        snapshotId: params.snapshotId,
-        cluster: params.cluster,
-        node: params.node,
-        cursor: params.cursor,
-        limit: params.limit,
-        transport: params.transport || undefined,
-        state: params.state || undefined,
-        source: params.source || undefined,
-        destination: params.destination || undefined,
-        sort: params.sort,
-        order: params.order,
-      }),
+      withQuery("/api/v1/network/paths", { ...params }),
       { signal: options.signal },
     ),
   getPathSamples: (pathId, params, options = {}) =>
     requestJson<NetworkPathSamplesResponse>(
-      withQuery(`/api/v1/network/paths/${encodeURIComponent(pathId)}/samples`, {
-        snapshotId: params.snapshotId,
-        rangeSeconds: params.rangeSeconds,
-      }),
+      withQuery(`/api/v1/network/paths/${encodeURIComponent(pathId)}/samples`, { ...params }),
       { signal: options.signal },
     ),
 };

@@ -66,7 +66,7 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 	store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "job-one", CheckLease: held}
 	nodes := &fakeNodeImages{image: "previous-node-agent"}
 	executor := Executor{
-		Deployments: client.AppsV1().Deployments(Namespace), NodeAgents: nodes, Checkpoints: store,
+		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
 		CheckLease: held, HealthTimeout: 5 * time.Millisecond,
 	}
 	for i := 0; i < 2; i++ {
@@ -108,7 +108,7 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 	store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "job-two", CheckLease: held}
 	nodes := &fakeNodeImages{image: "old-node"}
 	executor := Executor{
-		Deployments: client.AppsV1().Deployments(Namespace), NodeAgents: nodes, Checkpoints: store,
+		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
 		CheckLease: held, HealthTimeout: 3 * time.Second,
 	}
 	if err := executor.Run(t.Context(), target, "", true); err == nil {
@@ -190,7 +190,7 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 				store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "attempt", CheckLease: held}
 				nodes := &fakeNodeImages{image: "old-node"}
 				executor := Executor{
-					Deployments: client.AppsV1().Deployments(Namespace), NodeAgents: nodes,
+					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes,
 					CheckLease: held, Checkpoints: store, HealthTimeout: time.Second,
 				}
 				err := executor.Run(ctx, target, "next-node", true)

@@ -33,52 +33,51 @@ func Run(ctx context.Context, mode string) (bool, int) {
 		}
 		return true, ExitSuccess
 	}
-	if mode != "" && mode != clusterupgrade.DriverStock {
-		if mode != clusterupgrade.ClusterOnlyMode && mode != clusterupgrade.ManagedNodeMode {
-			logger.Error(fmt.Errorf("unrecognized upgrade execution mode"), "invalid configuration")
-			return true, ExitPrecheckFailed
+	switch mode {
+	case "":
+		return false, 0
+	case clusterupgrade.DriverStock:
+		if os.Getenv("RLARK_UPGRADE_STOCK_LOCK") != "1" {
+			return false, 0
 		}
-		data, err := os.ReadFile(utils.GetEnv("DEPLOY_CONFIG", "/etc/rlark/deploy-config.yaml"))
-		if err != nil {
-			logger.Error(err, "read image-only upgrade config")
-			return true, ExitPrecheckFailed
-		}
-		err = clusterupgrade.RunInCluster(ctx, clusterupgrade.JobRequest{
-			JobUID: os.Getenv("RLARK_UPGRADE_JOB_UID"), PodName: os.Getenv("POD_NAME"), PodUID: os.Getenv("POD_UID"),
-			Mode: mode, Cluster: os.Getenv("RLARK_UPGRADE_CLUSTER"), ChildName: os.Getenv("RLARK_UPGRADE_CHILD_NAME"),
-			Deployment: os.Getenv("RLARK_UPGRADE_DEPLOYMENT"), DeployConfig: string(data),
-			AutoRollback: utils.GetEnvBool("AUTO_ROLLBACK", true), HealthTimeout: utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
-		})
-		if err == nil {
-			return true, ExitSuccess
-		}
+	case clusterupgrade.ClusterOnlyMode, clusterupgrade.ManagedNodeMode:
+	default:
+		logger.Error(fmt.Errorf("unrecognized upgrade execution mode"), "invalid configuration")
+		return true, ExitPrecheckFailed
+	}
+	config := &upgrade.Config{
+		StockDataPlane:      true,
+		DeployConfigPath:    utils.GetEnv("DEPLOY_CONFIG", "/etc/rlark/deploy-config.yaml"),
+		AutoRollback:        utils.GetEnvBool("AUTO_ROLLBACK", true),
+		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
+		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
+	}
+	identity := clusterupgrade.ExecutorIdentity{ChildUID: os.Getenv("RLARK_UPGRADE_JOB_UID"), PodName: os.Getenv("POD_NAME"), PodUID: os.Getenv("POD_UID")}
+	if mode == clusterupgrade.DriverStock {
+		return true, runLockedStock(ctx, config, identity)
+	}
+	data, err := os.ReadFile(config.DeployConfigPath)
+	if err != nil {
+		logger.Error(err, "read image-only upgrade config")
+		return true, ExitPrecheckFailed
+	}
+	err = clusterupgrade.RunInCluster(ctx, clusterupgrade.JobRequest{
+		JobUID: identity.ChildUID, PodName: identity.PodName, PodUID: identity.PodUID,
+		Mode: mode, Cluster: os.Getenv("RLARK_UPGRADE_CLUSTER"), ChildName: os.Getenv("RLARK_UPGRADE_CHILD_NAME"),
+		Deployment: os.Getenv("RLARK_UPGRADE_DEPLOYMENT"), DeployConfig: string(data),
+		AutoRollback: config.AutoRollback, HealthTimeout: config.HealthCheckTimeout,
+	})
+	if err != nil {
 		logger.Error(err, "image-only upgrade completed with an error")
 		clusterupgrade.WriteJobDiagnostic(err)
-		switch {
-		case ctx.Err() != nil || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) || errors.Is(err, clusterupgrade.ErrLeaseLost):
+		if isInterrupted(ctx, err) {
 			return true, ExitExecutorInterrupted
-		case errors.Is(err, clusterupgrade.ErrRolledBack):
-			return true, ExitRolledBack
-		case errors.Is(err, clusterupgrade.ErrRollbackFailed):
-			return true, ExitRollbackFailed
-		default:
-			return true, ExitUpgradeFailed
 		}
 	}
-
-	if mode == clusterupgrade.DriverStock && os.Getenv("RLARK_UPGRADE_STOCK_LOCK") == "1" {
-		return true, runLockedStock(ctx, &upgrade.Config{
-			StockDataPlane:      true,
-			DeployConfigPath:    utils.GetEnv("DEPLOY_CONFIG", "/etc/rlark/deploy-config.yaml"),
-			AutoRollback:        utils.GetEnvBool("AUTO_ROLLBACK", true),
-			HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
-			HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
-		})
-	}
-	return false, 0
+	return true, exitCode(err)
 }
 
-func runLockedStock(ctx context.Context, config *upgrade.Config) int {
+func runLockedStock(ctx context.Context, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {
 	logger := log.GetLogger()
 	fromState := os.Getenv("RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE") == "1"
 	var requested []byte
@@ -90,9 +89,7 @@ func runLockedStock(ctx context.Context, config *upgrade.Config) int {
 			return ExitPrecheckFailed
 		}
 	}
-	stock, err := clusterupgrade.HoldStockInCluster(ctx, clusterupgrade.ExecutorIdentity{
-		ChildUID: os.Getenv("RLARK_UPGRADE_JOB_UID"), PodName: os.Getenv("POD_NAME"), PodUID: os.Getenv("POD_UID"),
-	})
+	stock, err := clusterupgrade.HoldStockInCluster(ctx, identity)
 	if err != nil {
 		logger.Error(err, "acquire stock upgrade lease")
 		clusterupgrade.WriteJobDiagnostic(err)
@@ -107,18 +104,30 @@ func runLockedStock(ctx context.Context, config *upgrade.Config) int {
 		config.CheckStockWrite = stock.Check
 		return upgrade.NewUpgrader(config)
 	})
-	if ctx.Err() != nil || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) || errors.Is(err, clusterupgrade.ErrLeaseLost) {
+	// Keep the Lease of an interrupted attempt so its replacement Pod resumes it.
+	if isInterrupted(ctx, err) {
 		stock.RetainForRecovery()
 		return ExitExecutorInterrupted
 	}
 	stock.Release()
 	if err == nil {
 		logger.Info("stock upgrade completed successfully")
-		return ExitSuccess
+	} else {
+		logger.Error(err, "stock upgrade completed with an error")
+		clusterupgrade.WriteJobDiagnostic(err)
 	}
-	logger.Error(err, "stock upgrade completed with an error")
-	clusterupgrade.WriteJobDiagnostic(err)
+	return exitCode(err)
+}
+
+func isInterrupted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) || errors.Is(err, clusterupgrade.ErrLeaseLost)
+}
+
+// exitCode maps a finished executor result onto the Job's Pod failure policy.
+func exitCode(err error) int {
 	switch {
+	case err == nil:
+		return ExitSuccess
 	case errors.Is(err, clusterupgrade.ErrRolledBack):
 		return ExitRolledBack
 	case errors.Is(err, clusterupgrade.ErrRollbackFailed):

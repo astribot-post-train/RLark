@@ -34,7 +34,6 @@ var definitionFiles = []string{
 	"api/config/crd/bases/*.yaml",
 	"astribot/station/config/crd/bases/*.yaml",
 	"astribot/station/deploy/management-rbac.yaml",
-	"astribot/station/deploy/node-operation-management-rbac.yaml",
 }
 
 // memberDefinitionFiles are the files of the tree whose objects every member
@@ -136,74 +135,84 @@ func ReadTree(file string) (Tree, error) {
 			return Tree{}, fmt.Errorf("%s: %w", file, err)
 		}
 		name := header.Name
-		matches := func(pattern string) bool { matched, _ := path.Match(pattern, name); return matched }
-		if header.Typeflag == tar.TypeXGlobalHeader {
+		switch {
+		case header.Typeflag == tar.TypeXGlobalHeader:
 			tree.Commit = header.PAXRecords["comment"]
 			continue
-		}
-		if matches(environmentFiles) {
+		case matched(environmentFiles, name):
 			tree.Environments = append(tree.Environments, strings.TrimSuffix(path.Base(name), ".yaml"))
 			continue
-		}
-		catalog := matches(catalogFiles) || matches(extensionCatalogFiles)
-		definitions, memberDefinitions := slices.ContainsFunc(definitionFiles, matches), slices.ContainsFunc(memberDefinitionFiles, matches)
-		recorded, isRecorded := recordedFiles[name]
-		if name == stockMemberRBACPath {
+		case name == stockMemberRBACPath:
+			// The tree is new enough to bring the stock upgrade executor's RBAC (stock_member.go embeds its own).
 			tree.stockUpgradeBootstrap = true
 			continue
 		}
-		if !catalog && !definitions && !memberDefinitions && !isRecorded && name != pinnedFile && name != composeFile {
-			continue
-		}
-		data, err := io.ReadAll(reader)
-		if err != nil {
+		if err := tree.read(name, reader); err != nil {
 			return Tree{}, err
-		}
-		if isRecorded {
-			tree.Files[recorded] = string(data)
-		}
-		switch {
-		case name == composeFile:
-			tree.Compose = string(data)
-		case catalog:
-			var item struct {
-				Name    string `json:"name"`
-				Version string `json:"version"`
-			}
-			if err := yaml.Unmarshal(data, &item); err != nil {
-				return Tree{}, fmt.Errorf("%s: %w", name, err)
-			}
-			if _, exists := tree.AddonVersions[item.Name]; exists {
-				return Tree{}, fmt.Errorf("%s: duplicate addon %q", name, item.Name)
-			}
-			tree.AddonVersions[item.Name] = item.Version
-		case name == pinnedFile:
-			if err := yaml.UnmarshalStrict(data, &tree.Pinned); err != nil {
-				return Tree{}, fmt.Errorf("%s: %w", name, err)
-			}
-			for component, image := range tree.Pinned.Images {
-				if !strings.Contains(image, "@sha256:") {
-					return Tree{}, fmt.Errorf("%s: image %s is not named by its digest", name, component)
-				}
-			}
-		case definitions || memberDefinitions:
-			parsed, err := ParseDefinitions(name, data)
-			if err != nil {
-				return Tree{}, err
-			}
-			if memberDefinitions {
-				tree.MemberDefinitions = append(tree.MemberDefinitions, parsed...)
-			} else {
-				tree.Definitions = append(tree.Definitions, parsed...)
-			}
 		}
 	}
 	if tree.Commit == "" {
 		return Tree{}, fmt.Errorf("%s has no commit in its header: it is not what `git archive <commit>` writes", file)
 	}
-	identities, err := identityDefinitions()
-	tree.Definitions = append(tree.Definitions, identities...)
-	return tree, err
+	tree.Definitions = append(tree.Definitions, identityDefinitions()...)
+	return tree, nil
+}
+
+func matched(pattern, name string) bool { ok, _ := path.Match(pattern, name); return ok }
+
+// read takes what the tree's file name is to the release: its catalog item, pinned images, compose file, definitions,
+// or a recorded file as it is; other files are skipped.
+func (tree *Tree) read(name string, file io.Reader) error {
+	matches := func(pattern string) bool { return matched(pattern, name) }
+	catalog := matches(catalogFiles) || matches(extensionCatalogFiles)
+	definitions, memberDefinitions := slices.ContainsFunc(definitionFiles, matches), slices.ContainsFunc(memberDefinitionFiles, matches)
+	recorded, isRecorded := recordedFiles[name]
+	if !catalog && !definitions && !memberDefinitions && !isRecorded && name != pinnedFile && name != composeFile {
+		return nil
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	if isRecorded {
+		tree.Files[recorded] = string(data)
+	}
+	switch {
+	case name == composeFile:
+		tree.Compose = string(data)
+	case catalog:
+		var item struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		}
+		if err := yaml.Unmarshal(data, &item); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if _, exists := tree.AddonVersions[item.Name]; exists {
+			return fmt.Errorf("%s: duplicate addon %q", name, item.Name)
+		}
+		tree.AddonVersions[item.Name] = item.Version
+	case name == pinnedFile:
+		if err := yaml.UnmarshalStrict(data, &tree.Pinned); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		for component, image := range tree.Pinned.Images {
+			if !strings.Contains(image, "@sha256:") {
+				return fmt.Errorf("%s: image %s is not named by its digest", name, component)
+			}
+		}
+	case definitions || memberDefinitions:
+		parsed, err := ParseDefinitions(name, data)
+		if err != nil {
+			return err
+		}
+		if memberDefinitions {
+			tree.MemberDefinitions = append(tree.MemberDefinitions, parsed...)
+		} else {
+			tree.Definitions = append(tree.Definitions, parsed...)
+		}
+	}
+	return nil
 }
 
 // ParseDefinitions reads the objects of a file of definitions (YAML documents), each of a kind the release writes.
@@ -220,8 +229,8 @@ func ParseDefinitions(name string, data []byte) ([]*unstructured.Unstructured, e
 		definition := &unstructured.Unstructured{Object: object}
 		if name == releaseMemberRBAC && definition.GetKind() == "Role" &&
 			definition.GetName() == "rlark-release" && definition.GetNamespace() == agentNamespace {
-			// Applying an older release tree must preserve permissions this tool
-			// needs to fence writes and release the member Lease.
+			// A rollback to a tree from before member-rbac.yaml stated the member Lease rules keeps them: this tool
+			// fences its writes and releases the member Lease with them.
 			var role rbacv1.Role
 			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object, &role); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
@@ -283,12 +292,9 @@ func definitionChanges(ctx context.Context, plane dynamic.Interface, definitions
 
 // stated is what a definition states beyond its metadata and status.
 func stated(definition *unstructured.Unstructured) map[string]any {
-	want := map[string]any{}
-	for key, value := range definition.Object {
-		if key != "metadata" && key != "status" {
-			want[key] = value
-		}
-	}
+	want := maps.Clone(definition.Object)
+	delete(want, "metadata")
+	delete(want, "status")
 	return want
 }
 
@@ -376,38 +382,29 @@ func (r Release) Write() (string, error) {
 
 // identityDefinitions are what each of RLark's own clients of the management plane may do there, as this release's
 // rlarkadm states it (identity.RLark): the ClusterRole of its rules and its binding. The release writes them with the
-// CRDs, so a component that comes with new permissions has them before it starts (11-17: a Gateway that makes
-// clusters, without its role for clusterprovisions). The ServiceAccount and its token are rlarkadm identity's, which
-// a release does not touch; Station's are in its management RBAC.
-func identityDefinitions() ([]*unstructured.Unstructured, error) {
+// CRDs, so a component that comes with new permissions has them before it starts. The ServiceAccount and its token
+// are rlarkadm identity's, which a release does not touch; Station's are in its management RBAC.
+func identityDefinitions() []*unstructured.Unstructured {
 	var out []*unstructured.Unstructured
-	add := func(object runtime.Object) error {
-		data, err := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
-		if err != nil {
-			return err
-		}
+	add := func(object runtime.Object) {
+		data, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
 		out = append(out, &unstructured.Unstructured{Object: data})
-		return nil
 	}
 	for _, c := range identity.RLark() {
 		role := c.ClusterRole
 		if c.Rules != nil {
 			role = c.Name
-			if err := add(&rbacv1.ClusterRole{
+			add(&rbacv1.ClusterRole{
 				TypeMeta:   metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole"},
 				ObjectMeta: metav1.ObjectMeta{Name: role}, Rules: c.Rules,
-			}); err != nil {
-				return nil, err
-			}
+			})
 		}
-		if err := add(&rbacv1.ClusterRoleBinding{
+		add(&rbacv1.ClusterRoleBinding{
 			TypeMeta:   metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRoleBinding"},
 			ObjectMeta: metav1.ObjectMeta{Name: c.Name},
 			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
 			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: c.ServiceAccount, Namespace: c.Namespace}},
-		}); err != nil {
-			return nil, err
-		}
+		})
 	}
-	return out, nil
+	return out
 }

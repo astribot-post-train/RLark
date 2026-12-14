@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -17,7 +18,7 @@ func (s *Server) registerHTTPSHandlers(r *gin.Engine) {
 	api := r.Group("/api", s.handleCertCheck)
 	if s.config.NetworkObservability {
 		api.POST("network-telemetry/v1alpha1/certificates", s.handleIssueNetworkCertificate)
-		api.POST("network-telemetry/v1alpha1/batches", s.handleNetworkBatch)
+		api.POST(observability.BatchPath, s.handleNetworkBatch)
 	}
 
 	// Peer connection and proxy endpoints

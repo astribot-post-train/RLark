@@ -15,7 +15,6 @@ stages:
     gate: [{gateways-understand: 3}]
     check: [links-connected]
   - name: b
-    requires: [a]
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -30,8 +29,6 @@ stages:
 
 func TestLoadStagesRefuses(t *testing.T) {
 	for name, c := range map[string]struct{ stages, reason string }{
-		"a requires after it":             {"[{name: a, requires: [b]}, {name: b}]", "requires b"},
-		"an unknown requires":             {"[{name: a, requires: [z]}]", "requires z"},
 		"an unknown check":                {"[{name: a, check: [all-gateways-current]}]", `"all-gateways-current"`},
 		"an unknown gate":                 {"[{name: a, gate: [all-gateways-current]}]", `"all-gateways-current"`},
 		"a level check without its level": {"[{name: a, gate: [gateways-understand]}]", `"gateways-understand"`},

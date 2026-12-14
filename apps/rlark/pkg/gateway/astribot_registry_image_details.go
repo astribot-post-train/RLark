@@ -21,13 +21,8 @@ func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
 	if !ok {
 		return
 	}
-	repository, last := c.Query("repository"), c.Query("last")
-	if !validRegistryRepository(repository) || (last != "" && !registryTagPattern.MatchString(last)) {
-		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid repository or tag cursor")
-		return
-	}
-	browser := g.registryBrowser()
-	tags, next, ok := listRegistryTags(c, browser, credential, repository, last)
+	browser, repository := g.registryBrowser(), c.Query("repository")
+	tags, next, ok := listRegistryTags(c, browser, credential)
 	if !ok {
 		return
 	}

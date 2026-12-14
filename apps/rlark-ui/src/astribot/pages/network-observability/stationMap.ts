@@ -1,13 +1,16 @@
+import type { KeyboardEvent } from "react";
 import {
   stationLinkRates,
   type StationTelemetryPath,
 } from "../../lib/stationTelemetry.js";
 import type { StationMember } from "../../lib/stationOverview.js";
 import { stationTrendWindowMs } from "../../lib/stationTrends.js";
-import { layoutTopologyLabels } from "../../lib/networkObservability.js";
 
-export type StationMapFilter = "all" | "same" | "cross" | "alerts";
+import {layoutTopologyLabels} from "../../lib/networkTopology.js";
+
 export type StationMapTone = "good" | "down" | "partial" | "stale" | "unknown";
+
+export const probeFailedLabel = ["探测失败", "Probe failed"] as const;
 
 export const stationLinkStatuses = {
   down: ["全部探测失败", "All probes failed"],
@@ -16,6 +19,38 @@ export const stationLinkStatuses = {
   stale: ["上报过期", "Stale report"],
   unknown: ["无探测结果", "No probe result"],
 } as const satisfies Record<StationMapTone, readonly [string, string]>;
+
+export function onActivateKey<T extends Element>(
+  action: (event: KeyboardEvent<T>) => void,
+) {
+  return (event: KeyboardEvent<T>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      action(event);
+    }
+  };
+}
+
+export function formatByteRate(
+  value: number | undefined,
+  zh: boolean,
+): string {
+  if (value === undefined) return "—";
+  const units = [
+    ["GiB", 1024 ** 3],
+    ["MiB", 1024 ** 2],
+    ["KiB", 1024],
+    ["B", 1],
+  ] as const;
+  const [unit, scale] = units.find(([, factor]) => value >= factor) ?? units[3];
+  return `${(value / scale).toLocaleString(zh ? "zh-CN" : "en", { maximumFractionDigits: 1 })} ${unit}/s`;
+}
+
+export function pathRttMs(path: StationTelemetryPath): number | undefined {
+  return !path.stale && path.connected && path.responseUs !== undefined
+    ? path.responseUs / 1000
+    : undefined;
+}
 
 export function stationLinkPriority(tone: StationMapTone): number {
   return { down: 0, partial: 1, stale: 2, unknown: 3, good: 4 }[tone];
@@ -43,29 +78,15 @@ export function stationLinkTone(paths: StationTelemetryPath[]): StationMapTone {
   return observations.includes("good") ? "good" : "unknown";
 }
 
-export function stationMapMatches(
-  path: StationTelemetryPath,
-  filter: StationMapFilter,
-): boolean {
-  return (
-    filter === "all" ||
-    (filter === "alerts"
-      ? ["down", "stale"].includes(stationMapTone(path))
-      : path.scope === filter)
-  );
-}
-
-type Vertex = {
+export type StationMapVertex = {
   id: string;
-  label: string;
-  cluster?: string;
   members: string[];
   localPaths: number;
   x: number;
   y: number;
   top: boolean;
 };
-type Edge = {
+export type StationMapEdge = {
   id: string;
   from: string;
   to: string;
@@ -75,6 +96,8 @@ type Edge = {
   label: { x: number; y: number };
   anchor: { x: number; y: number };
 };
+type Vertex = StationMapVertex;
+type Edge = StationMapEdge;
 export const stationCard = { width: 200, height: 94 };
 export const stationLinkLabel = { width: 224, height: 56 };
 
@@ -116,9 +139,8 @@ export function stationLinkMetrics(
   const endpointSites = new Map<string, string>();
   let maxRttMs: number | undefined;
   for (const path of paths) {
-    if (!path.stale && path.connected && path.responseUs !== undefined) {
-      maxRttMs = Math.max(maxRttMs ?? 0, path.responseUs / 1000);
-    }
+    const rttMs = pathRttMs(path);
+    if (rttMs !== undefined) maxRttMs = Math.max(maxRttMs ?? 0, rttMs);
     const { from, to } = stationLinkEndpoints(path, sites);
     endpointSites.set(path.source, from);
     endpointSites.set(path.destination, to);
@@ -144,7 +166,7 @@ export function stationDisplayDirection<
     ? { ...values, inbound: values.outbound, outbound: values.inbound }
     : values;
 }
-export function stationSiteKey(path: StationTelemetryPath): string {
+function stationSiteKey(path: StationTelemetryPath): string {
   return path.sourceSite
     ? `site:${path.sourceSite}`
     : `cluster:${path.sourceCluster}`;
@@ -166,9 +188,7 @@ function stationLinkEndpoints(
       : peerCluster
         ? `cluster:${peerCluster}`
         : "peer",
-    fromSite,
-    toSite,
-    peerCluster,
+    hasPeerCluster: peerCluster !== undefined,
   };
 }
 
@@ -270,15 +290,12 @@ export function stationSiteNetwork(
   );
   const directions = new Map<string, SiteFlow>();
   for (const path of observed) {
-    const { source, destination, responseUs } = path;
+    const { source, destination } = path;
     directions.set(JSON.stringify([source, destination]), {
       source,
       destination,
       tone: stationMapTone(path),
-      rttMs:
-        !path.stale && path.connected && responseUs !== undefined
-          ? responseUs / 1000
-          : undefined,
+      rttMs: pathRttMs(path),
     });
   }
   for (const { source, destination, rate } of stationTrafficDirections(
@@ -454,62 +471,31 @@ export function recordStationLinkHistory(
 
 export function buildStationMap(
   paths: StationTelemetryPath[],
-  focus: string,
-  filter: StationMapFilter,
   inventory: StationMember[] = [],
 ) {
   const vertices = new Map<string, Vertex>();
   const links = new Map<string, Edge>();
-  const add = (id: string, label: string, member: string, cluster?: string) => {
+  const add = (id: string, member: string) => {
     let vertex = vertices.get(id);
     if (!vertex) {
-      vertex = {
-        id,
-        label,
-        cluster,
-        members: [],
-        localPaths: 0,
-        x: 0,
-        y: 0,
-        top: false,
-      };
+      vertex = { id, members: [], localPaths: 0, x: 0, y: 0, top: false };
       vertices.set(id, vertex);
     }
     if (member && !vertex.members.includes(member)) vertex.members.push(member);
   };
   const sitesByMember = new Map(inventory.map(({ id, site }) => [id, site]));
-  if (!focus) {
-    for (const member of inventory)
-      add(`site:${member.site}`, member.site, member.id);
-  }
+  for (const member of inventory) add(`site:${member.site}`, member.id);
   for (const path of paths) {
-    if (focus && path.source !== focus && path.destination !== focus) continue;
-    const {
-      from: sourceSite,
-      to: peerSite,
-      fromSite,
-      toSite,
-      peerCluster,
-    } = stationLinkEndpoints(path, sitesByMember);
-    const from = focus ? path.source : sourceSite;
-    const to = focus ? path.destination : peerSite;
-    add(
-      from,
-      focus ? path.sourceNode : fromSite || path.sourceCluster,
-      path.source,
-      focus ? path.sourceCluster : undefined,
+    const { from, to, hasPeerCluster } = stationLinkEndpoints(
+      path,
+      sitesByMember,
     );
-    if (filter !== "alerts" && !stationMapMatches(path, filter)) continue;
+    add(from, path.source);
     if (from === to) {
-      if (stationMapMatches(path, filter)) vertices.get(from)!.localPaths++;
+      vertices.get(from)!.localPaths++;
       continue;
     }
-    add(
-      to,
-      focus ? path.destination.split("/").at(-1)! : toSite || peerCluster || "",
-      peerCluster !== undefined ? path.destination : "",
-      focus ? peerCluster : undefined,
-    );
+    add(to, hasPeerCluster ? path.destination : "");
     const [a, b] = [from, to].sort();
     const id = JSON.stringify([a, b]);
     let link = links.get(id);
@@ -530,13 +516,10 @@ export function buildStationMap(
   }
   const cards = [...vertices.values()].sort((a, b) => a.id.localeCompare(b.id));
   const edges = [...links.values()]
-    .filter((edge) => {
-      edge.tone = stationLinkTone(edge.paths);
-      return filter !== "alerts" || stationLinkNeedsAttention(edge.tone);
-    })
+    .map((edge) => ({ ...edge, tone: stationLinkTone(edge.paths) }))
     .sort((a, b) => a.id.localeCompare(b.id));
   const layout =
-    !focus && cards.length <= 6
+    cards.length <= 6
       ? layoutSiteMap(cards, edges, vertices)
       : layoutNodeMap(cards, edges, vertices);
   return { cards, edges, ...layout };

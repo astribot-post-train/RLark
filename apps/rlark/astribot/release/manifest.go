@@ -190,10 +190,8 @@ func (r Release) render(values map[string]string) (map[string]string, error) {
 // STATION_API_BOOTSTRAP_URL and STATION_BOOTSTRAP_DIR its station's, STATION_INSTALLER the release's installer for it
 // and ADDONS its addonCatalog.
 func (e Environment) Compose(tree Tree, r Release) *ComposeFile {
-	variables := maps.Clone(e.ControlPlane.Variables)
-	if variables == nil {
-		variables = map[string]string{}
-	}
+	variables := map[string]string{}
+	maps.Copy(variables, e.ControlPlane.Variables)
 	variables["STATION_API_BOOTSTRAP_URL"], variables["STATION_BOOTSTRAP_DIR"] = e.Station.BootstrapURL, e.Station.BootstrapDir
 	variables[installerVariable], variables["ADDONS"] = r.Images["installer-"+e.Name], e.AddonCatalog
 	return &ComposeFile{File: tree.Compose, Variables: variables}
@@ -241,13 +239,10 @@ func (e Environment) Desired(r Release, clusters map[string][]string) State {
 		}
 		for _, addon := range append(slices.Collect(maps.Keys(e.Addons[name])), installed...) {
 			if brought, inRelease := r.Addons[addon]; inRelease {
-				values := maps.Clone(e.Addons[name][addon])
 				rendered, _ := r.render(brought.Values)
-				if values == nil {
-					values = rendered
-				} else {
-					maps.Copy(values, rendered)
-				}
+				values := map[string]string{}
+				maps.Copy(values, e.Addons[name][addon])
+				maps.Copy(values, rendered)
 				desired.Addons[addon] = AddonState{Version: brought.Version, Values: values}
 			}
 		}

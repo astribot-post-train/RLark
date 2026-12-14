@@ -203,43 +203,46 @@ metadata:
   name: station-controller-management
 rules:
 - apiGroups: ["rlinf.io"]
-  resources: ["clusters", "nodes"]
+  resources: ["clusters", "nodejoins"]
   verbs: ["get", "list", "watch"]
-- apiGroups: ["station.rlark.io"]
-  resources: ["sitenetworks", "networkenrollments", "nodeadmissions", "nodeclasses"]
-  verbs: ["get", "list", "watch"]
-- apiGroups: ["rlinf.io"]
-  resources: ["nodejoins"]
-  verbs: ["get", "list", "watch"]
-- apiGroups: ["station.rlark.io"]
-  resources: ["robotmodels"]
-  verbs: ["get", "list", "watch"]
-- apiGroups: ["station.rlark.io"]
-  resources: ["machines"]
-  verbs: ["delete"]
-# A node's record passes to the Node a new admission let in under its name; that of a robot its vendor holds is
-# made here (HeldRobotReconciler).
-- apiGroups: ["station.rlark.io"]
-  resources: ["networkenrollments"]
-  verbs: ["create", "patch"]
-# The nodes of a NodeClass follow what the class declares now; an admission
-# says what RLark put right of the machine's earlier node by itself.
-- apiGroups: ["station.rlark.io"]
-  resources: ["nodeadmissions"]
-  verbs: ["update", "patch"]
-# The Node of a robot its vendor holds, which no agent reports, and its heartbeat (HeldRobotReconciler).
+# The Node of a robot its vendor holds, which no agent reports, and its heartbeat (HeldRobotReconciler);
+# a removal powers a robot off on its management Node and deletes that Node once the member Node is gone.
 - apiGroups: ["rlinf.io"]
   resources: ["nodes"]
-  verbs: ["patch", "create"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
 - apiGroups: ["rlinf.io"]
   resources: ["nodes/status"]
   verbs: ["patch"]
-- apiGroups: ["coordination.k8s.io"]
-  resources: ["leases"]
-  verbs: ["get", "create", "update"]
+- apiGroups: ["station.rlark.io"]
+  resources: ["sitenetworks", "nodeclasses", "robotmodels"]
+  verbs: ["get", "list", "watch"]
+# A node's record passes to the Node a new admission let in under its name; that of a robot its vendor holds is
+# made here (HeldRobotReconciler); a removed node's record is deleted once the node is gone.
+- apiGroups: ["station.rlark.io"]
+  resources: ["networkenrollments"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+# The nodes of a NodeClass follow what the class declares now; an admission says what RLark put right of the
+# machine's earlier node by itself. A Machine an administrator admitted gets its NodeAdmission and the
+# NodeOperation that joins it; removing a name whose join never made a node clears its admission.
+- apiGroups: ["station.rlark.io"]
+  resources: ["nodeadmissions"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["station.rlark.io"]
+  resources: ["nodeoperations"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+# The join gives the admission its code and writes down the entry device's new host key.
+- apiGroups: ["station.rlark.io"]
+  resources: ["machines"]
+  verbs: ["get", "list", "watch", "delete"]
+- apiGroups: ["station.rlark.io"]
+  resources: ["machines/status", "nodeoperations/status"]
+  verbs: ["get", "patch"]
 - apiGroups: ["station.rlark.io"]
   resources: ["sitenetworks/status", "networkenrollments/status", "nodeadmissions/status"]
   verbs: ["get", "update", "patch"]
+- apiGroups: ["coordination.k8s.io"]
+  resources: ["leases"]
+  verbs: ["get", "create", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -303,4 +306,62 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: station-api
+  namespace: station-system
+---
+# The member clusters' credentials station-controller keeps for node operations.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: station-operation-member-credentials
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-node-operation-member-credentials
+  namespace: station-operation-member-credentials
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["get", "list", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-node-operation-member-credentials
+  namespace: station-operation-member-credentials
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: station-node-operation-member-credentials
+subjects:
+- kind: ServiceAccount
+  name: station-controller
+  namespace: station-system
+---
+# The passwords of the NodeClasses (NodeClass, access.entry.password and
+# access.node.password): values of secrets kept in RLark, whose declarations
+# are Secrets of RLark's namespace of the management plane
+# (--rlark-secrets-namespace). Read for every login and never written.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: station-node-class-accounts
+  namespace: default
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: station-node-class-accounts
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: station-node-class-accounts
+subjects:
+- kind: ServiceAccount
+  name: station-controller
   namespace: station-system

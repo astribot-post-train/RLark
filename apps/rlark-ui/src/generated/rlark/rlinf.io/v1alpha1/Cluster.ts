@@ -62,19 +62,19 @@ export interface ICluster {
       };
       /**
        * Rollout is how the node Agents are replaced when their DaemonSet changes. Absent, the defaults of
-       * RolloutPolicy: one node first, then a tenth of the ready nodes at a time.
+       * RolloutPolicy: every ready node at once.
        */
       "rollout"?: {
         /**
          * Canary is how many nodes get the new Pod first. Until that many new Pods
          * are available (ready for the DaemonSet's minReadySeconds), no other node
-         * is touched, so a template that does not work stops there. Defaults to 1.
+         * is touched, so a template that does not work stops there. Defaults to none.
          */
         "canary"?: number;
         /**
          * MaxUnavailable bounds how many ready nodes may be without an available
          * Pod at once after the canary: a number, or a percentage of the ready
-         * nodes rounded up. Defaults to 10%.
+         * nodes rounded up. Defaults to 100%.
          */
         "maxUnavailable"?: number | string;
         /**

@@ -15,6 +15,7 @@ const nodeLinks = await readFile(new URL("../src/astribot/components/NodeLinks.t
 const cardsStyles = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");
 const stationsStyles = await readFile(new URL("../src/astribot/pages/Stations.css", import.meta.url), "utf8");
 const power = await readFile(new URL("../src/astribot/components/useRobotPower.ts", import.meta.url), "utf8");
+const trackedRequests = await readFile(new URL("../src/astribot/components/useTrackedRequests.ts", import.meta.url), "utf8");
 const controls = await readFile(new URL("../src/astribot/components/RobotControls.tsx", import.meta.url), "utf8");
 const robotPose = await readFile(new URL("../src/astribot/components/useRobotPose.ts", import.meta.url), "utf8");
 const table = await readFile(new URL("../src/astribot/pages/StationsTableView.tsx", import.meta.url), "utf8");
@@ -23,6 +24,7 @@ const restartLib = await readFile(new URL("../src/astribot/lib/nodeRestart.ts", 
 const stationDisplay = await readFile(new URL("../src/astribot/lib/stationDisplay.ts", import.meta.url), "utf8");
 const stationsApi = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 const rejoinLib = await readFile(new URL("../src/astribot/lib/robotRejoin.ts", import.meta.url), "utf8");
+const rejoinHook = await readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8");
 
 test("the site-node page keeps the toolbar and groups robot clusters apart in a bounded column", () => {
   assert.match(page, /<StationsSharedView/);
@@ -156,7 +158,7 @@ test("a power request reports sending, acceptance and the robot's own observatio
   assert.match(cardsStyles, /station-tile-request/);
   // Per-robot request state in the hook, followed on the Node source the page already uses, not a refresh loop.
   assert.match(power, /export interface RobotPowerRequest/);
-  assert.match(power, /const \[requests, setRequests\]/);
+  assert.match(trackedRequests, /const \[requests, setRequests\]/);
   assert.match(power, /const OBSERVE_INTERVAL_MS = 500;/);
   assert.match(power, /await confirmInPage\(/);
   assert.match(power, /ACTION_WINDOW_MS/);
@@ -169,12 +171,13 @@ test("a power request reports sending, acceptance and the robot's own observatio
   // The page-level toast still reports the Gateway's answer.
   assert.match(page, /stations-power-toast/);
   assert.match(page, /power\.activeLabel/);
-  assert.match(page, /power\.failed/);
-  assert.match(page, /power\.clear/);
+  assert.match(page, /state=\{power\}/);
+  assert.match(page, /state\.failed/);
+  assert.match(page, /state\.clear/);
   assert.match(page, /showMessage=\{false\}/);
-  assert.match(power, /const \[activeLabel/);
-  assert.match(power, /const \[failed/);
-  assert.match(power, /const clear =/);
+  assert.match(trackedRequests, /const \[activeLabel/);
+  assert.match(trackedRequests, /const \[failed/);
+  assert.match(trackedRequests, /const clear =/);
   assert.match(power, /failures\.length > 0/);
   assert.match(controls, /showMessage/);
   assert.match(cardsStyles, /stations-power-toast/);
@@ -218,14 +221,14 @@ test("the detail panel uses the full row for identity, network and conditions", 
   assert.match(panel, /CopyValue/);
   assert.match(panel, /stationDeleteReason/);
   assert.match(panel, /aria-describedby/);
-  assert.match(panel, /onKeyDown/);
-  assert.match(panel, /event\.key !== "Escape"/);
+  // The native dialog closes on Escape; the panel no longer duplicates an onKeyDown Escape handler.
+  assert.match(dialogShell, /addEventListener\("close"/);
   // The title is focused by the dialog after showModal; the panel must not try earlier, when nothing inside
   // the not-yet-open dialog can hold focus (that left focus on the section itself).
   assert.match(panel, /data-detail-title tabIndex=\{-1\}/);
   assert.doesNotMatch(panel, /titleRef|useEffect\(\(\) => \{\s*\/\/ Keep the keyboard focus/);
   assert.match(dialogShell, /showModal\(\)/);
-  assert.match(page, /detail\.closedBy = zoom \? "none" : "closerequest"/);
+  assert.match(dialogShell, /querySelector\("\.station-camera-dialog\[open\]"\)/);
   assert.match(dialogShell, /querySelector<HTMLElement>\("\[data-detail-title\]"\)\?\.focus\(\{ preventScroll: true \}\)/);
   // The identity-verification note is a muted line unless it is a mismatch, which stays an alert like it is on
   // the tile and the inventory row.
@@ -243,8 +246,8 @@ test("the detail panel uses the full row for identity, network and conditions", 
 
 test("station details use equal-width columns and stack on narrow dialogs", () => {
   assert.match(cardsStyles, /\.station-detail-columns\s*\{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
-  assert.match(cardsStyles, /@container \(width < 960px\)\s*\{\s*\.stations-page \.station-detail-columns\s*\{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(cardsStyles, /@container \(width < 640px\)\s*\{\s*\.stations-page \.station-detail-columns\s*\{ grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(cardsStyles, /@container \(width < 960px\)\s*\{[^@]*\.stations-page \.station-detail-columns\s*\{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(cardsStyles, /@container \(width < 640px\)\s*\{[^@]*\.stations-page \.station-detail-columns[^{]*\{ grid-template-columns: minmax\(0, 1fr\)/);
 });
 
 test("Hub links show a collapsed summary below the station detail columns", () => {
@@ -432,7 +435,7 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
   assert.match(page, /method: "machines"/);
   assert.match(page, /manual: \(\) => manualRobotRejoin\(item\)/);
   // Explaining a robot still does not open SSH or delete a record. Submitting a joined robot uses the rejoin API.
-  const robotRejoinBody = page.slice(page.indexOf("const explainRobotRejoin"), page.indexOf("// A whole-machine restart"));
+  const robotRejoinBody = rejoinHook.slice(rejoinHook.indexOf("const explainRobotRejoin"));
   assert.ok(robotRejoinBody);
   assert.doesNotMatch(robotRejoinBody, /nodeJoinsApi|nodeAdmissionsApi|selfHealApi/);
   assert.match(robotRejoinBody, /machinesApi\.rejoin/);
@@ -457,7 +460,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.doesNotMatch(page, /robot-restart/);
   assert.doesNotMatch(page, /wake-on-lan|WakeOnLan/i);
   // A read that passed the outstanding check pins the write: 409 asks for a re-check and is never retried.
-  assert.match(restartHook, /resourceVersion = node\.metadata\?\.resourceVersion/);
+  assert.match(restartHook, /resourceVersion = node\.metadata\.resourceVersion/);
   assert.match(restartHook, /requestRestart\(\s*target\.node,\s*target\.namespace,\s*requestID,\s*resourceVersion,\s*target\.nodeUID,?\s*\)/);
   assert.match(restartHook, /ApiError/);
   assert.match(restartHook, /status === 409/);
@@ -484,8 +487,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(cardsStyles, /station-tile-action-group\.is-restart/);
   // The page-level toast reports the Gateway's answer, like the power one.
   assert.match(page, /restart\.activeLabel/);
-  assert.match(page, /restart\.failed/);
-  assert.match(page, /restart\.clear/);
+  assert.match(page, /state=\{restart\}/);
 });
 
 test("restart records tell submitted, waiting, restarting, done and failed apart", async () => {
@@ -583,10 +585,11 @@ test("the batch drawer shows failed robots and forwards retry and dismiss", asyn
 
 test("the offline recovery line explains the robot boundary and keeps an explicit manual entry", () => {
   // The page assesses from data it already holds and never starts a Server SSH NodeJoin for a robot.
-  assert.match(page, /assessRobotRejoin\(\{/);
-  assert.match(page, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{assessment\.message\}` \}\)\)/);
+  assert.match(rejoinHook, /assessRobotRejoin\(\{/);
+  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{assessment\.message\}` \}\)\)/);
   assert.match(page, /onJoin\(undefined, \{ \.\.\.\(cluster \? \{ clusterID: cluster\.id \} : \{\}\), method: "machines" \}\)/);
   assert.doesNotMatch(page, /nodeJoinsApi/);
+  assert.doesNotMatch(rejoinHook, /nodeJoinsApi/);
   // The card reports the assessment and only then offers the manual entry; the primary button never navigates.
   assert.match(card, /rejoin: StationRejoinControl/);
   assert.match(card, /aria-live="polite"/);

@@ -3,11 +3,11 @@ import test from "node:test";
 
 import {
   defaultClusterName,
-  newClusterProblem,
   provisionView,
   stageNeedsPassword,
   tunnelEndpointProblem,
 } from "../dist/test/astribot/lib/clusterProvision.js";
+import { newClusterProblem } from "../dist/test/astribot/lib/newClusterForm.js";
 
 const form = { clusterType: "gpu", site: "baidu", cluster: "", address: "1.2.3.4", port: "22", user: "root", password: "p", tunnelEndpoint: "" };
 

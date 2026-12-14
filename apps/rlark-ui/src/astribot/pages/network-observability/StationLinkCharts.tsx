@@ -80,13 +80,9 @@ function LinkHistory({
       </header>
       {!tracks.length ? (
         <p className="station-history-empty">
-          {hasReading
-            ? zh
-              ? "等待下一次有效采样"
-              : "Waiting for the next valid sample"
-            : zh
-              ? "暂无有效采样"
-              : "No valid samples yet"}
+          {(hasReading
+            ? ["等待下一次有效采样", "Waiting for the next valid sample"]
+            : ["暂无有效采样", "No valid samples yet"])[zh ? 0 : 1]}
         </p>
       ) : (
         <>
@@ -194,25 +190,14 @@ export function StationLinkTrends({
 }) {
   const id = useId();
   const [selection, setSelection] = useState({ link: "", time: "" });
+  const rankLink = (link: Link) => {
+    const pts = history?.get(link.id)?.points ?? [];
+    if (pts.some((p) => p.traffic !== undefined && p.maxRttMs !== undefined)) return 2;
+    return pts.some((p) => p.traffic !== undefined || p.maxRttMs !== undefined) ? 1 : 0;
+  };
   const active =
     links.find((link) => link.id === selected) ??
-    links.find(({ id }) =>
-      history
-        ?.get(id)
-        ?.points.some(
-          (point) =>
-            point.traffic !== undefined && point.maxRttMs !== undefined,
-        ),
-    ) ??
-    links.find(({ id }) =>
-      history
-        ?.get(id)
-        ?.points.some(
-          (point) =>
-            point.traffic !== undefined || point.maxRttMs !== undefined,
-        ),
-    ) ??
-    links[0];
+    links.reduce<Link | undefined>((best, link) => (!best || rankLink(link) > rankLink(best) ? link : best), undefined);
   if (!active) return null;
   const samples = (history?.get(active.id)?.points ?? []).map((point) =>
     stationDisplayDirection(point, active.reverse),

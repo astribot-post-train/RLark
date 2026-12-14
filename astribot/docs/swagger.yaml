@@ -829,7 +829,6 @@ paths:
                 node_class: {type: string, description: Robot NodeClass profile; required for machines no class recognises}
                 machine_type: {type: string, enum: [Robot], description: Server machines must use NodeJoin}
                 machine_model: {type: string, description: RobotModel for the selected Robot profile}
-                model: {type: string, description: Compatibility alias for machine_model}
                 labels: {type: object, additionalProperties: {type: string}, description: "Replace, for these machines, the values of labels their class declares"}
       responses:
         '200':

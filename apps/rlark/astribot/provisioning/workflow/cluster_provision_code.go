@@ -70,7 +70,7 @@ func (g *Service) handedOver(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 // awaitCodeMachine waits for the machine of the code to have become the control plane: as long as the code is open,
 // and once it is redeemed as long as the machine takes. It stops when no code is open any more.
 func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	admissions := r.g.stationClient.Resource(nodeAdmissionGVR).Namespace(p.Name)
+	admissions := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(p.Name)
 	for noCode := time.Now(); ; time.Sleep(codeWait) {
 		secret, err := r.g.handedOver(ctx, p)
 		if err == nil {
@@ -134,7 +134,7 @@ func (g *Service) forgetControlPlane(ctx context.Context, cluster string) error 
 
 // withdrawCode takes away the admission of a making by a code, which is the making's own, and what its machine handed over.
 func (g *Service) withdrawCode(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) error {
-	admissions := g.stationClient.Resource(nodeAdmissionGVR).Namespace(p.Name)
+	admissions := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(p.Name)
 	admission, err := admissions.Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
 	if err == nil && admission.GetAnnotations()[ownership.ProvisionUID] == string(p.UID) {
 		uid := admission.GetUID()

@@ -39,17 +39,12 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Err.Error() }
 
-// Dial logs in with the password (also as the answer to every
+// DialPinned logs in with the password (also as the answer to every
 // keyboard-interactive question) and answers the SHA256 fingerprint of the
 // host key the machine showed. With hostKey empty the machine is not known
 // before and its key is accepted; with it, a machine that shows another key
-// is refused before anything is sent to authenticate.
-func Dial(ctx context.Context, address string, port int, user, hostKey string, password []byte) (*ssh.Client, string, *Error) {
-	return DialPinned(ctx, address, port, user, hostKey, "", password)
-}
-
-// DialPinned also verifies the negotiated host-key algorithm when one was
-// recorded during discovery.
+// is refused before anything is sent to authenticate. A non-empty
+// hostKeyAlgorithm, recorded during discovery, must match the negotiated one.
 func DialPinned(ctx context.Context, address string, port int, user, hostKey, hostKeyAlgorithm string, password []byte) (*ssh.Client, string, *Error) {
 	target := net.JoinHostPort(address, strconv.Itoa(port))
 	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
@@ -88,7 +83,11 @@ func DialRelay(ctx context.Context, relayEndpoint, address string, port int, use
 		return nil, "", &Error{Unreachable, fmt.Errorf("write site relay request: %v", err)}
 	}
 	reader := bufio.NewReaderSize(conn, 1)
-	line, err := readLineLimited(reader, 256)
+	// The handshake deadline bounds the read; the length only rejects garbage.
+	line, err := reader.ReadString('\n')
+	if err == nil && len(line) > 256 {
+		err = errors.New("relay response exceeded its limit")
+	}
 	if err != nil {
 		_ = conn.Close()
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
@@ -172,20 +171,6 @@ func isNetworkFailure(err error) bool {
 	}
 	var networkError net.Error
 	return errors.As(err, &networkError)
-}
-
-func readLineLimited(reader *bufio.Reader, limit int) (string, error) {
-	if limit < 0 {
-		return "", errors.New("relay response exceeded its limit")
-	}
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		return line, err
-	}
-	if len(line) > limit {
-		return "", errors.New("relay response exceeded its limit")
-	}
-	return line, nil
 }
 
 // Run runs a command and answers what it printed, both streams.

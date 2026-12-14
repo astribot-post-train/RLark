@@ -30,7 +30,7 @@ func main() {
 	cmd.Flags().StringVar(&config.APIURL, "api-url", os.Getenv("STATION_API_URL"), "Trusted Station API HTTPS origin")
 	cmd.Flags().StringVar(&config.ClusterID, "cluster-id", os.Getenv("STATION_CLUSTER_ID"), "Registered RLark Cluster object name")
 	cmd.Flags().StringVar(&config.TokenFile, "token-file", "/var/run/secrets/station/token", "Projected Pod-bound ServiceAccount token path")
-	cmd.Flags().StringVar(&config.CAFile, "ca-file", os.Getenv("STATION_API_CA_FILE"), "Optional PEM CA bundle mounted by Kubernetes Secret")
+	cmd.Flags().StringVar(&config.CAFile, "ca-file", os.Getenv("STATION_API_CA_FILE"), "PEM CA bundle of Station API, mounted by Kubernetes Secret")
 	cmd.Flags().DurationVar(&config.Interval, "interval", 30*time.Second, "Observation interval")
 	cmd.Flags().DurationVar(&config.RequestLimit, "request-timeout", 10*time.Second, "Maximum time for one API request")
 	cmd.Flags().StringVar(&config.ProbeAddress, "probe-address", ":8081", "Health and readiness listener address")

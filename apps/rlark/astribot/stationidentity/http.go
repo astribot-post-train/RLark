@@ -3,19 +3,18 @@
 package stationidentity
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"mime"
 	"net"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -30,6 +29,8 @@ var (
 // IdentityReader resolves fresh, server-side evidence from a registered cluster.
 type IdentityReader interface {
 	Authenticate(context.Context, string) (Evidence, error)
+	// CurrentNodeUID is the UID of the Node of the name now: a historical heartbeat is not proof that it still exists.
+	CurrentNodeUID(context.Context, string) (string, error)
 }
 
 // ClusterRegistry resolves a caller-supplied routing hint only to a trusted,
@@ -212,11 +213,11 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	if err := validateObservation(req.Observation, clock(a.Now)); err != nil {
-		fmt.Fprintf(os.Stderr, "observation of %s/%s rejected: %v\n", req.ClusterID, e.NodeName, err)
+		log.Printf("observation of %s/%s rejected: %v", req.ClusterID, e.NodeName, err)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if a.ObservationLimiter != nil && !a.ObservationLimiter.Allow(e, clock(a.Now)) {
+	if !a.ObservationLimiter.Allow(e, clock(a.Now)) {
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, "observation rate limit exceeded")
 		return
@@ -272,22 +273,29 @@ const (
 // peers by public key and names none: the name a peer is stored under is the
 // member the server finds enrolled with that key.
 type wireguardObservation struct {
-	Interface string   `json:"interface"`
-	PublicKey string   `json:"publicKey,omitempty"`
-	Addresses []string `json:"addresses,omitempty"`
-	Peers     []struct {
-		PublicKey       string     `json:"publicKey"`
-		LatestHandshake *time.Time `json:"latestHandshake,omitempty"`
-		ReceivedBytes   int64      `json:"receivedBytes,omitempty"`
-		SentBytes       int64      `json:"sentBytes,omitempty"`
-	} `json:"peers,omitempty"`
+	Interface string          `json:"interface"`
+	PublicKey string          `json:"publicKey,omitempty"`
+	Addresses []string        `json:"addresses,omitempty"`
+	Peers     []wireguardPeer `json:"peers,omitempty"`
+}
+
+type wireguardPeer struct {
+	PublicKey string `json:"publicKey"`
+	wireguardTraffic
+}
+
+// wireguardTraffic is what a peer of a node's tunnel has seen, as reported and as stored.
+type wireguardTraffic struct {
+	LatestHandshake *time.Time `json:"latestHandshake,omitempty"`
+	ReceivedBytes   int64      `json:"receivedBytes,omitempty"`
+	SentBytes       int64      `json:"sentBytes,omitempty"`
 }
 
 // A handshake carries the node's clock, which may run ahead of the server's;
 // one further ahead than a minute is not a time the node observed.
 func validateWireguardObservation(raw json.RawMessage, now time.Time) error {
 	var observation wireguardObservation
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&observation); err != nil {
 		return errors.New("invalid WireGuard observation")

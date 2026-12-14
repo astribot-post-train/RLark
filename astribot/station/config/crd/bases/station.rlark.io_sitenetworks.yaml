@@ -304,7 +304,7 @@ spec:
                         includeUnclassified:
                           description: |-
                             IncludeUnclassified opts this site into credential-free SSH candidate
-                            discovery. Release A controllers keep the field absent in Hub documents.
+                            discovery.
                           type: boolean
                         intervalSeconds:
                           default: 30

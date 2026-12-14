@@ -29,10 +29,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-const (
-	networkBatchPath = "/api/network-telemetry/v1alpha1/batches"
-)
-
 type networkAdmission struct {
 	global  *rate.Limiter
 	sources [256]*rate.Limiter
@@ -98,7 +94,7 @@ func (s *Server) networkRegistrations(ctx context.Context) (map[string]networkCl
 			continue
 		}
 		claims[cluster.Spec.AgentNamespace]++
-		if !cluster.Spec.Delisted && cluster.Spec.AgentNamespace != "" && cluster.UID != "" {
+		if !cluster.Spec.Delisted && cluster.Spec.AgentNamespace != "" {
 			registrations[cluster.Name] = networkClusterRegistration{cluster.Spec.AgentNamespace, string(cluster.UID)}
 		}
 	}
@@ -112,14 +108,14 @@ func (s *Server) networkRegistrations(ctx context.Context) (map[string]networkCl
 
 // A missing or replaced instance is a permanent rejection for that reference.
 func (s *Server) verifyNetworkNodes(ctx context.Context, refs map[observability.NodeRef]struct{}) (map[observability.NodeRef]networkClusterRegistration, error) {
-	before, err := s.networkRegistrations(ctx)
+	registrations, err := s.networkRegistrations(ctx)
 	if err != nil {
 		return nil, err
 	}
 	valid := make(map[observability.NodeRef]networkClusterRegistration, len(refs))
 	client := s.rlarkClient.RlinfV1alpha1()
 	for ref := range refs {
-		registration, exists := before[ref.ClusterID]
+		registration, exists := registrations[ref.ClusterID]
 		if !exists {
 			continue
 		}
@@ -132,15 +128,6 @@ func (s *Server) verifyNetworkNodes(ctx context.Context, refs map[observability.
 		}
 		if string(node.UID) == ref.UID && node.DeletionTimestamp.IsZero() {
 			valid[ref] = registration
-		}
-	}
-	after, err := s.networkRegistrations(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for ref, registration := range valid {
-		if registration != after[ref.ClusterID] {
-			delete(valid, ref)
 		}
 	}
 	return valid, nil
@@ -188,7 +175,7 @@ func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
 		return
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil || serial.Sign() == 0 || len(s.ca) == 0 {
+	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "certificate signing unavailable"})
 		return
 	}

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -51,7 +52,7 @@ type networkOverviewResponse struct {
 
 func (g *Gateway) networkInventory(ctx context.Context, c *gin.Context) (networkInventory, error) {
 	inventory := networkInventory{Clusters: []networkClusterRef{}, Nodes: []networkNode{}}
-	clusterList, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
+	clusters, err := g.registeredClusters(ctx)
 	if err != nil {
 		return inventory, err
 	}
@@ -59,27 +60,16 @@ func (g *Gateway) networkInventory(ctx context.Context, c *gin.Context) (network
 	if err != nil {
 		return inventory, err
 	}
-	if len(clusterList.Items) > 512 || len(nodeRows) > 2000 {
+	if len(clusters) > 512 || len(nodeRows) > 2000 {
 		return inventory, fmt.Errorf("registered inventory exceeds network preview capacity")
 	}
-	owners := make(map[string]string, len(clusterList.Items))
-	claims := make(map[string]int, len(clusterList.Items))
-	for _, cluster := range clusterList.Items {
-		if cluster.DeletionTimestamp.IsZero() {
-			claims[cluster.Spec.AgentNamespace]++
-		}
-	}
-	for _, cluster := range clusterList.Items {
-		namespace := cluster.Spec.AgentNamespace
-		if !cluster.DeletionTimestamp.IsZero() || cluster.Spec.Delisted || namespace == "" || claims[namespace] != 1 {
+	owners := make(map[string]string, len(clusters))
+	for _, cluster := range clusters {
+		if !cluster.DeletionTimestamp.IsZero() || cluster.Spec.Delisted {
 			continue
 		}
-		name := cluster.Spec.DisplayName
-		if name == "" {
-			name = cluster.Name
-		}
-		owners[namespace] = cluster.Name
-		inventory.Clusters = append(inventory.Clusters, networkClusterRef{ID: cluster.Name, Name: name})
+		owners[cluster.Spec.AgentNamespace] = cluster.Name
+		inventory.Clusters = append(inventory.Clusters, networkClusterRef{ID: cluster.Name, Name: cmp.Or(cluster.Spec.DisplayName, cluster.Name)})
 	}
 	for _, node := range nodeRows {
 		cluster, exists := owners[node.Namespace]
@@ -104,7 +94,7 @@ func networkUnavailable(c *gin.Context, err error) {
 }
 
 func (g *Gateway) getNetworkOverview(c *gin.Context) {
-	if g.dbClient == nil || g.kubeClient == nil {
+	if g.dbClient == nil {
 		respondError(c, http.StatusNotFound, CodeNotConfigured, "network observability is not configured")
 		return
 	}

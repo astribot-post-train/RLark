@@ -18,13 +18,8 @@ import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
 import { useAction } from "../components/useAction";
-import {
-  defaultClusterName,
-  newClusterProblem,
-  provisionView,
-  type ClusterProvision,
-  type NewClusterForm,
-} from "../lib/clusterProvision";
+import {defaultClusterName, provisionView, type ClusterProvision, type NewClusterForm} from "../lib/clusterProvision";
+import {newClusterProblem} from "../lib/newClusterForm.js";
 import {
   firstNewClusterProblem,
   newClusterFieldProblems,
@@ -144,22 +139,8 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
     let active = true;
     const poll = async () => {
       if (document.visibilityState !== "visible") return;
-      const latest = await clusterProvisionsApi
-        .list()
-        .catch((reason: unknown) => {
-          if (active) setLoadError((reason as Error).message);
-          return undefined;
-        });
+      const latest = await refresh();
       if (!active) return;
-      if (latest) {
-        setProvisions(latest);
-        setLoadError("");
-        setSelected((value) =>
-          value && latest.some((item) => item.metadata?.name === value)
-            ? value
-            : (latest[0]?.metadata?.name ?? ""),
-        );
-      }
       const selectedProvision =
         latest?.find((item) => item.metadata?.name === selected) ?? latest?.[0];
       if (document.visibilityState === "visible") {
@@ -180,7 +161,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [selected]);
+  }, [refresh, selected]);
 
   const update = (key: NewClusterField, value: string) =>
     setForm((currentForm) => ({ ...currentForm, [key]: value }));
@@ -199,7 +180,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
       });
       setForm(emptyForm);
       setSubmitted(false);
-      setSelected(made.metadata?.name ?? "");
       await refresh();
       setSelected(made.metadata?.name ?? "");
     });
@@ -214,34 +194,52 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
       helper?: string;
       full?: boolean;
       value?: string;
+      reveal?: boolean;
     } = {},
   ) => {
     const errorID = `new-cluster-${key}-error`;
+    const control = (
+      <input
+        ref={(element) => {
+          refs.current[key] = element;
+        }}
+        type={options.reveal ? (showPassword ? "text" : "password") : (options.type ?? "text")}
+        value={options.value ?? form[key]}
+        placeholder={placeholder || undefined}
+        autoComplete={key === "password" ? "new-password" : "off"}
+        onChange={(event) => update(key, event.target.value)}
+        aria-invalid={!!fieldProblems[key]}
+        aria-describedby={
+          [
+            options.helper ? `${errorID}-help` : "",
+            fieldProblems[key] ? errorID : "",
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined
+        }
+      />
+    );
     return (
       <label
         key={key}
         className={`new-cluster-field${options.full ? " is-full" : ""}`}
       >
         <span>{label}</span>
-        <input
-          ref={(element) => {
-            refs.current[key] = element;
-          }}
-          type={options.type ?? "text"}
-          value={options.value ?? form[key]}
-          placeholder={placeholder}
-          autoComplete={key === "password" ? "new-password" : "off"}
-          onChange={(event) => update(key, event.target.value)}
-          aria-invalid={!!fieldProblems[key]}
-          aria-describedby={
-            [
-              options.helper ? `${errorID}-help` : "",
-              fieldProblems[key] ? errorID : "",
-            ]
-              .filter(Boolean)
-              .join(" ") || undefined
-          }
-        />
+        {options.reveal ? (
+          <span className="new-cluster-password">
+            {control}
+            <button
+              type="button"
+              className="new-cluster-password-toggle"
+              aria-label={showPassword ? (zh ? "隐藏密码" : "Hide password") : (zh ? "显示密码" : "Show password")}
+              onClick={() => setShowPassword((value) => !value)}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </span>
+        ) : (
+          control
+        )}
         {options.helper && (
           <small id={`${errorID}-help`} className="new-cluster-helper">
             {options.helper}
@@ -456,60 +454,12 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
                 )}
                 {input("port", zh ? "SSH 端口" : "SSH port", "22")}
                 {input("user", zh ? "SSH 账号" : "SSH account", "root")}
-                <label className="new-cluster-field">
-                  <span>{zh ? "SSH 密码" : "SSH password"}</span>
-                  <span className="new-cluster-password">
-                    <input
-                      ref={(element) => {
-                        refs.current.password = element;
-                      }}
-                      type={showPassword ? "text" : "password"}
-                      value={form.password}
-                      autoComplete="new-password"
-                      onChange={(event) =>
-                        update("password", event.target.value)
-                      }
-                      aria-invalid={!!fieldProblems.password}
-                      aria-describedby={
-                        fieldProblems.password
-                          ? "new-cluster-password-error new-cluster-password-help"
-                          : "new-cluster-password-help"
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="new-cluster-password-toggle"
-                      aria-label={
-                        showPassword
-                          ? zh
-                            ? "隐藏密码"
-                            : "Hide password"
-                          : zh
-                            ? "显示密码"
-                            : "Show password"
-                      }
-                      onClick={() => setShowPassword((value) => !value)}
-                    >
-                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </span>
-                  <small
-                    id="new-cluster-password-help"
-                    className="new-cluster-helper"
-                  >
-                    {zh
-                      ? "口令仅用于本次 SSH 操作，不会保存。"
-                      : "Used for this SSH operation only and never saved."}
-                  </small>
-                  {fieldProblems.password && (
-                    <small
-                      className="field-error"
-                      id="new-cluster-password-error"
-                    >
-                      {fieldProblems.password}
-                    </small>
-                  )}
-                </label>
+                {input("password", zh ? "SSH 密码" : "SSH password", "", {
+                  reveal: true,
+                  helper: zh
+                    ? "口令仅用于本次 SSH 操作，不会保存。"
+                    : "Used for this SSH operation only and never saved.",
+                })}
               </div>
             )}
             {error && (
@@ -724,15 +674,13 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
                   </button>
                 </div>
               )}
-              {issued?.admission.cluster_id === current.metadata?.name &&
-                issued && (
-                  <IssuedJoinCode key={issued.code} issued={issued} zh={zh} />
-                )}
+              {issued && issued.admission.cluster_id === current.metadata?.name && (
+                <IssuedJoinCode key={issued.code} issued={issued} zh={zh} />
+              )}
               {view.phase === "Failed" && (
                 <p className="new-cluster-failure">
-                  {zh
-                    ? `失败阶段：${view.stages.find((stage) => stage.name === current.status?.stage)?.label ?? current.status?.stage ?? "—"}`
-                    : `Failed stage: ${view.stages.find((stage) => stage.name === current.status?.stage)?.label ?? current.status?.stage ?? "—"}`}
+                  {zh ? "失败阶段：" : "Failed stage: "}
+                  {view.stages.find((stage) => stage.name === current.status?.stage)?.label ?? current.status?.stage ?? "—"}
                   {progress.failedStage && ` · ${progress.failedStage}`}
                 </p>
               )}

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -47,11 +48,11 @@ func ClassFromSecret(secret *v1.Secret) (string, StoredClass, error) {
 	if stored.Version != DeclarationVersion {
 		return "", StoredClass{}, fmt.Errorf("unsupported storage class version %q", stored.Version)
 	}
-	if stored.Type = NormalizeType(stored.Type); stored.Type != TypeS3 {
+	if stored.Type = NormalizeType(stored.Type); stored.Type != storageref.TypeS3 {
 		return id, stored, nil
 	}
-	// 读取历史记录时把 provider 的展示名改写为 canonical 取值, 并按该 provider
-	// 实际支持的寻址方式修正 path_style, 使旧记录与新写入的记录行为一致.
+	// A record stored before writes were canonicalised may carry a provider's
+	// display name and a path_style the provider does not support.
 	if provider, ok := storage.LookupProvider(stored.Provider); ok {
 		stored.Provider = provider.Value
 		stored.PathStyle = storage.EffectivePathStyle(provider.Value, stored.PathStyle)
@@ -124,10 +125,6 @@ func UpdateClass(ctx context.Context, client kubernetes.Interface, identity *v1.
 
 // DeleteClass removes the exact declaration selected by the caller.
 func DeleteClass(ctx context.Context, client kubernetes.Interface, identity *v1.Secret) error {
-	return deleteSecret(ctx, client, identity)
-}
-
-func deleteSecret(ctx context.Context, client kubernetes.Interface, identity *v1.Secret) error {
 	options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{}}
 	if identity.UID != "" {
 		options.Preconditions.UID = &identity.UID
@@ -149,41 +146,9 @@ func AddClusterToSiteClasses(ctx context.Context, client kubernetes.Interface, n
 	for i := range secrets {
 		identity := &secrets[i]
 		var included string
-		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			current, err := client.CoreV1().Secrets(namespace).Get(ctx, identity.Name, metav1.GetOptions{})
-			if errors.IsNotFound(err) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if current.UID != identity.UID || current.DeletionTimestamp != nil {
-				return nil
-			}
-			id, stored, err := ClassFromSecret(current)
-			if err != nil || stored.Type != TypeS3 {
-				return nil
-			}
-			if !slices.Contains(stored.Clusters, cluster) {
-				if slices.ContainsFunc(others, func(other string) bool { return !slices.Contains(stored.Clusters, other) }) {
-					return nil
-				}
-				stored.Clusters = append(stored.Clusters, cluster)
-				if stored.MountEndpoint != "" && stored.MountEndpoint != stored.Endpoint {
-					if stored.ClusterMountEndpoints == nil {
-						stored.ClusterMountEndpoints = map[string]string{}
-					}
-					stored.ClusterMountEndpoints[cluster] = stored.Endpoint
-				}
-				if err := UpdateClass(ctx, client, current, stored); err != nil {
-					return err
-				}
-			}
-			if err := SyncEndpointSecrets(ctx, client, namespace, id, &stored, current); err != nil {
-				return err
-			}
-			included = stored.Name
-			return nil
+		err := retry.RetryOnConflict(retry.DefaultRetry, func() (err error) {
+			included, err = addClusterToClass(ctx, client, namespace, cluster, others, identity)
+			return err
 		})
 		if err != nil {
 			return nil, fmt.Errorf("give storage declaration %s to %s: %w", identity.Name, cluster, err)
@@ -193,6 +158,45 @@ func AddClusterToSiteClasses(ctx context.Context, client kubernetes.Interface, n
 		}
 	}
 	return added, nil
+}
+
+// addClusterToClass re-reads one declaration and, when it is an S3 class every
+// other cluster already uses, adds cluster to it and syncs its endpoints. It
+// returns the storage name when the class reaches cluster.
+func addClusterToClass(ctx context.Context, client kubernetes.Interface, namespace, cluster string, others []string, identity *v1.Secret) (string, error) {
+	current, err := client.CoreV1().Secrets(namespace).Get(ctx, identity.Name, metav1.GetOptions{})
+	if errors.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if current.UID != identity.UID || current.DeletionTimestamp != nil {
+		return "", nil
+	}
+	id, stored, err := ClassFromSecret(current)
+	if err != nil || stored.Type != storageref.TypeS3 {
+		return "", nil
+	}
+	if !slices.Contains(stored.Clusters, cluster) {
+		if slices.ContainsFunc(others, func(other string) bool { return !slices.Contains(stored.Clusters, other) }) {
+			return "", nil
+		}
+		stored.Clusters = append(stored.Clusters, cluster)
+		if stored.MountEndpoint != "" && stored.MountEndpoint != stored.Endpoint {
+			if stored.ClusterMountEndpoints == nil {
+				stored.ClusterMountEndpoints = map[string]string{}
+			}
+			stored.ClusterMountEndpoints[cluster] = stored.Endpoint
+		}
+		if err := UpdateClass(ctx, client, current, stored); err != nil {
+			return "", err
+		}
+	}
+	if err := SyncEndpointSecrets(ctx, client, namespace, id, &stored, current); err != nil {
+		return "", err
+	}
+	return stored.Name, nil
 }
 
 // RerenderClasses rewrites every storage declaration whose rendered
@@ -222,7 +226,7 @@ func RerenderClasses(ctx context.Context, client kubernetes.Interface, namespace
 		if err := SyncEndpointSecrets(ctx, client, namespace, id, &stored, secret); err != nil {
 			logger.Error(err, "re-render storage endpoint declarations", "storage", stored.Name)
 		}
-		if RenderKey(secret.Data) == RenderKey(rebuilt.Data) {
+		if sameRender(secret.Data, rebuilt.Data) {
 			continue
 		}
 		secret.Data = rebuilt.Data

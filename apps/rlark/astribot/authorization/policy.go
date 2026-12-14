@@ -12,19 +12,25 @@ import (
 //go:embed policy.csv
 var policyData string
 
-var evaluate = compilePolicy(loadPolicy())
+var policies = loadPolicy()
 
 func loadPolicy() [][]string {
 	policies, err := csv.NewReader(strings.NewReader(policyData)).ReadAll()
 	if err != nil {
 		panic("parse Astribot authorization policy: " + err.Error())
 	}
+	seen := make(map[[5]string]struct{}, len(policies))
 	for _, policy := range policies {
 		if len(policy) != 5 || (policy[0] != "api" && policy[0] != "page") ||
 			policy[1] == "" || policy[2] == "" || !strings.HasPrefix(policy[3], "/") ||
 			(policy[4] != "allow" && policy[4] != "deny") {
 			panic("invalid Astribot authorization policy row")
 		}
+		key := [5]string(policy)
+		if _, dup := seen[key]; dup {
+			panic("duplicate Astribot authorization policy row")
+		}
+		seen[key] = struct{}{}
 	}
 	return policies
 }
@@ -72,6 +78,23 @@ func AllowsPage(role, method, decoded string) bool {
 		clean = strings.ToLower(clean)
 	}
 	return evaluate("page", role, method, clean)
+}
+
+// evaluate allows a request when a rule allows it and no matching rule denies it.
+func evaluate(scope, role, method, address string) bool {
+	allowed := false
+	for _, policy := range policies {
+		if scope != policy[0] || !containsWord(role, policy[1]) ||
+			(policy[2] != "*" && !containsWord(method, policy[2])) ||
+			!matchesPath(address, policy[3]) {
+			continue
+		}
+		if policy[4] == "deny" {
+			return false
+		}
+		allowed = true
+	}
+	return allowed
 }
 
 func containsWord(value, choices string) bool {

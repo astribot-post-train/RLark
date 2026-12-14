@@ -37,16 +37,16 @@ export function stationStatusClass(phase: StationPhase) {
   }
 }
 
+const phaseLabels: Record<StationPhase, string> = {
+  Bound: "在线",
+  Offline: "离线",
+  Conflict: "冲突",
+  Retired: "已移除",
+  Unknown: "未上报",
+};
+
 export function stationPhaseLabel(phase: StationPhase, zh: boolean) {
-  return zh
-    ? {
-        Bound: "在线",
-        Offline: "离线",
-        Conflict: "冲突",
-        Retired: "已移除",
-        Unknown: "未上报",
-      }[phase]
-    : phase;
+  return zh ? phaseLabels[phase] : phase;
 }
 
 export type StationNetworkState = "verified" | "failed" | "unknown";
@@ -61,56 +61,51 @@ export function stationNetworkState(item: StationItem): StationNetworkState {
   return "unknown";
 }
 
-// How long since the machine booted: "3 天 3 小时", "1h 30m", "45 分钟".
-export function stationUptime(
-  bootTime: string | undefined,
-  now: number,
-  zh: boolean,
-) {
-  const ms = now - Date.parse(bootTime ?? "");
-  if (!(ms >= 0)) return "—";
-  const minutes = Math.floor(ms / 60000);
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const mins = minutes % 60;
-  if (days > 0)
-    return zh
-      ? `${days} 天${hours ? ` ${hours} 小时` : ""}`
-      : `${days}d${hours ? ` ${hours}h` : ""}`;
-  if (hours > 0)
-    return zh
-      ? `${hours} 小时${mins ? ` ${mins} 分钟` : ""}`
-      : `${hours}h${mins ? ` ${mins}m` : ""}`;
-  return zh ? `${mins} 分钟` : `${mins}m`;
+const durationUnits: [seconds: number, zh: string, en: string][] = [
+  [86400, "天", "d"],
+  [3600, "小时", "h"],
+  [60, "分钟", "m"],
+  [1, "秒", "s"],
+];
+
+// "3 天 3 小时", "1h 30m", "12s": a span in its largest unit and, with parts 2, the next one unless it is zero.
+export function formatDuration(seconds: number, zh: boolean, parts = 1): string {
+  const first = durationUnits.findIndex(([size]) => seconds >= size);
+  let rest = Math.floor(seconds);
+  const shown: string[] = [];
+  for (const [size, zhUnit, enUnit] of durationUnits.slice(first < 0 ? -1 : first).slice(0, parts)) {
+    const count = Math.floor(rest / size);
+    rest -= count * size;
+    if (count || !shown.length) shown.push(zh ? `${count} ${zhUnit}` : `${count}${enUnit}`);
+  }
+  return shown.join(" ");
 }
 
-// "12 秒前", "3h ago": how long ago a time was, for every page of ours; "—" for none.
-export function formatRelativeTime(
-  value: string | undefined,
-  now: number,
-  zh: boolean,
-) {
+// "12 秒前", "3h ago": how long ago, in the largest unit.
+export const formatAgo = (seconds: number, zh: boolean) => formatDuration(seconds, zh) + (zh ? "前" : " ago");
+
+// How long since the machine booted: "3 天 3 小时", "1h 30m", "45 分钟".
+export function stationUptime(bootTime: string | undefined, now: number, zh: boolean) {
+  const ms = now - Date.parse(bootTime ?? "");
+  return ms >= 0 ? formatDuration(ms / 1000, zh, 2) : "—";
+}
+
+// "12 秒前", "3h ago": how long ago a time was, in its largest unit, for every page of ours; "—" for none.
+export function formatRelativeTime(value: string | undefined, now: number, zh: boolean) {
   const time = Date.parse(value ?? "");
-  if (Number.isNaN(time)) return "—";
-  const seconds = Math.max(0, Math.floor((now - time) / 1000));
-  if (seconds < 60) return zh ? `${seconds} 秒前` : `${seconds}s ago`;
-  if (seconds < 3600)
-    return zh
-      ? `${Math.floor(seconds / 60)} 分钟前`
-      : `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400)
-    return zh
-      ? `${Math.floor(seconds / 3600)} 小时前`
-      : `${Math.floor(seconds / 3600)}h ago`;
-  return zh
-    ? `${Math.floor(seconds / 86400)} 天前`
-    : `${Math.floor(seconds / 86400)}d ago`;
+  return Number.isNaN(time) ? "—" : formatAgo(Math.max(0, (now - time) / 1000), zh);
 }
 
 export function shortUID(value: string | undefined) {
   if (!value) return "—";
   return value.length > 13 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
 }
+
+const tunnelStates: Record<StationNetworkState, [string, string]> = {
+  verified: ["已验证", "verified"],
+  failed: ["未通过", "not verified"],
+  unknown: ["未验证", "unverified"],
+};
 
 // The recovery line of a station the plane does not see as Bound: what it last reported, whether the tunnel verified,
 // and the boundary of what a browser-side re-check can do. Re-check re-reads the node and the site network through the
@@ -123,17 +118,7 @@ export function stationRecoveryHint(
 ): string {
   const seen = formatRelativeTime(item.status?.node?.lastSeenTime, now, zh);
   const network = stationNetworkState(item);
-  const link = zh
-    ? ({ verified: "已验证", failed: "未通过", unknown: "未验证" } as const)[
-        network
-      ]
-    : (
-        {
-          verified: "verified",
-          failed: "not verified",
-          unknown: "unverified",
-        } as const
-      )[network];
+  const link = tunnelStates[network][zh ? 0 : 1];
   return zh
     ? `最近上报 ${seen}；隧道${link}。重新检测会重新读取节点与场站网络；若主机和站点链路都不可达，需到现场或走带外接入。`
     : `Last report ${seen}; tunnel ${link}. Re-check reads the node and the site network again; if both the host and its site link are unreachable, someone must go to the machine or use an out-of-band path.`;

@@ -9,17 +9,18 @@ WORKDIR /src
 COPY api/go.mod api/go.sum ./api/
 COPY sdks/execution-go/go.mod sdks/execution-go/go.sum ./sdks/execution-go/
 COPY apps/rlark/go.mod apps/rlark/go.sum ./apps/rlark/
+COPY astribot/station/go.mod astribot/station/go.sum ./astribot/station/
 RUN --mount=type=cache,target=/go/pkg/mod \
     GOMODCACHE=/go/pkg/mod go mod download -C apps/rlark
 COPY api/ ./api/
 COPY sdks/execution-go/ ./sdks/execution-go/
 COPY apps/rlark/ ./apps/rlark/
-COPY astribot/release/casbin/ ./astribot/release/casbin/
+COPY astribot/station/ ./astribot/station/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOMODCACHE=/go/pkg/mod GOCACHE=/root/.cache/go-build \
-    sh -ec 'cd apps/rlark; export GOWORK=/src/astribot/release/casbin/go.work CGO_ENABLED=0 GOOS=linux; \
-    go test -tags=astribot_casbin ./astribot/authorization; \
-    go build -tags=astribot_casbin -o /astribot-iam ./astribot/cmd/astribot-iam'
+    sh -ec 'cd apps/rlark; export CGO_ENABLED=0 GOOS=linux; \
+    go test ./astribot/authorization; \
+    go build -o /astribot-iam ./astribot/cmd/astribot-iam'
 
 FROM ${RUNTIME_BASE_IMAGE}
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

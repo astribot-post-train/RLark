@@ -1,22 +1,24 @@
 package gateway
 
 import (
+	"cmp"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 var (
 	siteNodeGVR           = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "nodes"}
-	networkEnrollmentGVR  = schema.GroupVersionResource{Group: "station.rlark.io", Version: "v1alpha1", Resource: "networkenrollments"}
 	siteNodeRobotLabel    = "rlark.io/robot-id"
 	siteNodeWorkstationID = "rlark.io/workstation-id"
 	siteNodeCameras       = "rlark.io/cameras"
@@ -104,114 +106,117 @@ type siteNodeLink struct {
 	LatestHandshake string `json:"latest_handshake,omitempty"`
 }
 
+func formatMetaTime(t *metav1.Time) string {
+	if t == nil || t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
 // siteNodes is, for one cluster, every unretired site node (NetworkEnrollment) with its RLark Node's labels, by name.
 func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]siteNode, error) {
 	ctx := c.Request.Context()
-	enrollments, err := g.stationClient.Resource(networkEnrollmentGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	enrollments, err := listTyped[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := g.stationClient.Resource(siteNodeGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	nodes, err := listTyped[rlarkv1alpha1.Node](ctx, g.stationClient.Resource(siteNodeGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	labelsOf, camerasOf, linkOf := map[string]map[string]string{}, map[string]string{}, map[string]string{}
-	for i := range nodes.Items {
-		labelsOf[nodes.Items[i].GetName()] = nodes.Items[i].GetLabels()
-		camerasOf[nodes.Items[i].GetName()] = nodes.Items[i].GetAnnotations()[siteNodeCameras]
-		linkOf[nodes.Items[i].GetName()] = nodes.Items[i].GetAnnotations()[rlarkv1alpha1.NodeLinkAnnotation]
-	}
-	admissions, err := g.stationClient.Resource(nodeAdmissionGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	admissions, err := listTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	declared := map[string][2]string{}
-	for i := range admissions.Items {
-		admission := &admissions.Items[i]
-		category, _, _ := unstructured.NestedString(admission.Object, "spec", "machine", "category")
-		model, _, _ := unstructured.NestedString(admission.Object, "spec", "machine", "model")
-		if category == "" {
-			category, _, _ = unstructured.NestedString(admission.Object, "spec", "machine", "type")
-		}
-		declared[admission.GetName()] = [2]string{category, model}
-	}
-	machines, err := g.stationClient.Resource(machineGVR).Namespace(machineNamespace).List(ctx, metav1.ListOptions{})
+	machines, err := listTyped[stationv1alpha1.Machine](ctx, g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	identities, verification := map[string][2]string{}, map[string][2]string{}
-	for i := range machines.Items {
-		machine := &machines.Items[i]
-		cluster, _, _ := unstructured.NestedString(machine.Object, "status", "clusterID")
-		node, _, _ := unstructured.NestedString(machine.Object, "status", "nodeName")
-		if cluster != clusterID || node == "" {
-			continue
-		}
-		category, _, _ := unstructured.NestedString(machine.Object, "status", "observedIdentity", "category")
-		model, _, _ := unstructured.NestedString(machine.Object, "status", "observedIdentity", "model")
-		identities[node] = [2]string{category, model}
-		verified, _, _ := unstructured.NestedString(machine.Object, "status", "identityVerified")
-		reason, _, _ := unstructured.NestedString(machine.Object, "status", "identityReason")
-		verification[node] = [2]string{verified, reason}
+	nodeOf := map[string]*rlarkv1alpha1.Node{}
+	for i := range nodes {
+		nodeOf[nodes[i].Name] = &nodes[i]
 	}
-	results := make([]siteNode, 0, len(enrollments.Items))
-	for i := range enrollments.Items {
-		enrollment := &enrollments.Items[i]
-		if retired, _, _ := unstructured.NestedBool(enrollment.Object, "spec", "retired"); retired {
-			continue
+	admissionOf := map[string]*stationv1alpha1.NodeAdmission{}
+	for i := range admissions {
+		admissionOf[admissions[i].Name] = &admissions[i]
+	}
+	machineOf := map[string]*stationv1alpha1.Machine{}
+	for i := range machines {
+		if machines[i].Status.NodeName != "" && machines[i].Status.ClusterID == clusterID {
+			machineOf[machines[i].Status.NodeName] = &machines[i]
 		}
-		result := siteNode{ClusterID: clusterID, NodeName: enrollment.GetName(), Tunnel: "unknown", RLarkNode: "unknown", Labels: labelsOf[enrollment.GetName()], Cameras: camerasOf[enrollment.GetName()], Link: linkOf[enrollment.GetName()]}
-		result.RobotID, result.WorkstationID = result.Labels[siteNodeRobotLabel], result.Labels[siteNodeWorkstationID]
-		result.DeclaredType, result.DeclaredModel = declared[enrollment.GetName()][0], declared[enrollment.GetName()][1]
-		result.ObservedType, result.ObservedModel = identities[enrollment.GetName()][0], identities[enrollment.GetName()][1]
-		result.IdentityVerified, result.IdentityReason = verification[enrollment.GetName()][0], verification[enrollment.GetName()][1]
-		if result.ObservedType == "" {
-			result.ObservedType, _, _ = unstructured.NestedString(enrollment.Object, "status", "observation", "identity", "category")
+	}
+	results := make([]siteNode, 0, len(enrollments))
+	for i := range enrollments {
+		enrollment := &enrollments[i]
+		if !enrollment.Spec.Retired {
+			results = append(results, siteNodeOf(clusterID, enrollment, nodeOf[enrollment.Name], admissionOf[enrollment.Name], machineOf[enrollment.Name]))
 		}
-		if result.ObservedModel == "" {
-			result.ObservedModel, _, _ = unstructured.NestedString(enrollment.Object, "status", "observation", "identity", "model")
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].NodeName < results[j].NodeName })
+	return results, nil
+}
+
+// siteNodeOf is a site node from its record and, where there are, its RLark Node, its NodeAdmission and its Machine.
+func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment, node *rlarkv1alpha1.Node, admission *stationv1alpha1.NodeAdmission, machine *stationv1alpha1.Machine) siteNode {
+	result := siteNode{
+		ClusterID: clusterID, NodeName: enrollment.Name, NodeUID: enrollment.Spec.NodeUID,
+		Tunnel: "unknown", RLarkNode: "unknown",
+	}
+	if admission != nil && admission.Spec.Machine != nil {
+		result.DeclaredType = string(admission.Spec.Machine.Category)
+		result.DeclaredModel = admission.Spec.Machine.Model
+	}
+	if obs := enrollment.Status.Observation; obs != nil && obs.Identity != nil {
+		result.ObservedType, result.ObservedModel = obs.Identity.Category, obs.Identity.Model
+	}
+	if machine != nil {
+		if obs := machine.Status.ObservedIdentity; obs != nil {
+			result.ObservedType = cmp.Or(obs.Category, result.ObservedType)
+			result.ObservedModel = cmp.Or(obs.Model, result.ObservedModel)
 		}
-		result.NodeUID, _, _ = unstructured.NestedString(enrollment.Object, "spec", "nodeUID")
-		result.Phase, _, _ = unstructured.NestedString(enrollment.Object, "status", "node", "state")
-		result.LastSeenTime, _, _ = unstructured.NestedString(enrollment.Object, "status", "node", "lastSeenTime")
-		result.BootTime, _, _ = unstructured.NestedString(enrollment.Object, "status", "node", "bootTime")
-		result.Reboots, _, _ = unstructured.NestedInt64(enrollment.Object, "status", "node", "reboots")
-		result.Online = result.Phase == "Bound"
-		conditions, _, _ := unstructured.NestedSlice(enrollment.Object, "status", "node", "conditions")
-		for _, raw := range conditions {
-			condition, _ := raw.(map[string]interface{})
-			status, _ := condition["status"].(string)
-			switch condition["type"] {
+		result.IdentityVerified, result.IdentityReason = machine.Status.IdentityVerified, machine.Status.IdentityReason
+	}
+	if node != nil {
+		result.Labels, result.Cameras, result.Link = node.Labels, node.Annotations[siteNodeCameras], node.Annotations[rlarkv1alpha1.NodeLinkAnnotation]
+	}
+	result.RobotID, result.WorkstationID = result.Labels[siteNodeRobotLabel], result.Labels[siteNodeWorkstationID]
+	if n := enrollment.Status.Node; n != nil {
+		result.Phase, result.Reboots = string(n.State), n.Reboots
+		result.LastSeenTime, result.BootTime = formatMetaTime(n.LastSeenTime), formatMetaTime(n.BootTime)
+		result.Online = n.State == stationv1alpha1.NodeStateBound
+		for _, condition := range n.Conditions {
+			status := string(condition.Status)
+			switch condition.Type {
 			case "NetworkVerified":
 				result.Tunnel = map[string]string{"True": "verified", "False": "failed", "Unknown": "unknown"}[status]
 			case "RLarkLinked":
 				result.RLarkNode = map[string]string{"True": "ready", "False": "not-ready", "Unknown": "unknown"}[status]
 			}
 		}
-		if clock, found, _ := unstructured.NestedMap(enrollment.Object, "status", "clock"); found {
-			text := func(key string) string { value, _ := clock[key].(string); return value }
-			micro := func(key string) float64 { value, _ := clock[key].(int64); return float64(value) / 1000 }
-			most, _ := clock["maxOffsetMilliseconds"].(int64)
-			// Passed on for display as station-controller wrote it; no metric is labelled with it.
-			reason := text("reason")
-			result.Clock = &siteNodeClock{State: text("state"), Since: text("since"), Reason: reason, OffsetMS: micro("offsetMicroseconds"), RoundTripMS: micro("roundTripMicroseconds"), MaxOffsetMS: most, MeasuredAt: text("measuredAt")}
-		}
-		// A node without a key is not in the tunnel network.
-		if key, _, _ := unstructured.NestedString(enrollment.Object, "spec", "publicKey"); key != "" {
-			status, _, _ := unstructured.NestedMap(enrollment.Object, "status")
-			text := func(key string) string { value, _ := status[key].(string); return value }
-			result.Network = &siteNodeNetwork{State: text("phase"), Site: text("site"), Role: text("role"), Address: text("address"), TunnelAddress: text("tunnelAddress"), PublicKey: key, LinkSummary: text("linkSummary")}
-			links, _ := status["links"].([]interface{})
-			for _, raw := range links {
-				link, _ := raw.(map[string]interface{})
-				text := func(key string) string { value, _ := link[key].(string); return value }
-				result.Network.Links = append(result.Network.Links, siteNodeLink{Hub: text("hub"), State: text("state"), Since: text("since"), LatestHandshake: text("latestHandshake")})
-			}
-		}
-		results = append(results, result)
 	}
-	sort.Slice(results, func(i, j int) bool { return results[i].NodeName < results[j].NodeName })
-	return results, nil
+	if clock := enrollment.Status.Clock; clock != nil {
+		// Passed on for display as station-controller wrote it; no metric is labelled with it.
+		result.Clock = &siteNodeClock{
+			State: string(clock.State), Since: formatMetaTime(&clock.Since), Reason: clock.Reason,
+			OffsetMS: float64(clock.OffsetMicroseconds) / 1000, RoundTripMS: float64(clock.RoundTripMicroseconds) / 1000,
+			MaxOffsetMS: int64(clock.MaxOffsetMilliseconds), MeasuredAt: formatMetaTime(clock.MeasuredAt),
+		}
+	}
+	// A node without a key is not in the tunnel network.
+	if key := enrollment.Spec.PublicKey; key != "" {
+		st := enrollment.Status
+		result.Network = &siteNodeNetwork{
+			State: string(st.Phase), Site: st.Site, Role: st.Role, Address: st.Address,
+			TunnelAddress: st.TunnelAddress, PublicKey: key, LinkSummary: st.LinkSummary,
+		}
+		for _, link := range st.Links {
+			result.Network.Links = append(result.Network.Links, siteNodeLink{
+				Hub: link.Hub, State: string(link.State), Since: formatMetaTime(&link.Since), LatestHandshake: formatMetaTime(link.LatestHandshake),
+			})
+		}
+	}
+	return result
 }
 
 // siteNodesOfRequest resolves cluster_id and lists that cluster's site nodes.
@@ -222,7 +227,7 @@ func (g *Gateway) siteNodesOfRequest(c *gin.Context) ([]siteNode, bool) {
 	}
 	results, err := g.siteNodes(c, clusterID, namespace)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Station API request failed"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 		return nil, false
 	}
 	c.Header("Cache-Control", "no-store")
@@ -258,7 +263,7 @@ func (g *Gateway) handleGetSiteNode(c *gin.Context) {
 	}
 	index := slices.IndexFunc(results, func(result siteNode) bool { return result.NodeName == c.Param("name") })
 	if index < 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "site node not found"})
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "site node not found")
 		return
 	}
 	c.JSON(http.StatusOK, results[index])

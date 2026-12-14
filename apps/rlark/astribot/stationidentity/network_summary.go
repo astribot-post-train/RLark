@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -19,10 +20,6 @@ type NodeNetworkSummary struct {
 	Interface  string     `json:"interface,omitempty"`
 	Addresses  []string   `json:"addresses,omitempty"`
 	ReportedAt *time.Time `json:"reportedAt,omitempty"`
-}
-
-type currentNodeReader interface {
-	CurrentNodeUID(context.Context, string) (string, error)
 }
 
 type NodeNetworkSummaryReader struct {
@@ -39,11 +36,7 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 	if err != nil {
 		return NodeNetworkSummary{}, err
 	}
-	current, ok := reader.(currentNodeReader)
-	if !ok {
-		return NodeNetworkSummary{}, ErrIdentityUnavailable
-	}
-	nodeUID, err := current.CurrentNodeUID(ctx, nodeName)
+	nodeUID, err := reader.CurrentNodeUID(ctx, nodeName)
 	if err != nil {
 		return NodeNetworkSummary{}, err
 	}
@@ -51,7 +44,7 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 	if err != nil {
 		return NodeNetworkSummary{}, err
 	}
-	enrollment, err := s.Client.Resource(networkEnrollmentGVR).Namespace(namespace).Get(ctx, nodeName, metav1.GetOptions{})
+	enrollment, err := s.Client.Resource(NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, nodeName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return NodeNetworkSummary{State: "unreported"}, nil
 	}
@@ -62,27 +55,23 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 }
 
 // SummaryOf is the summary of a node's record, of the Node of this UID.
-func SummaryOf(enrollment *unstructured.Unstructured, nodeUID string, now time.Time) (NodeNetworkSummary, error) {
-	observation, _, _ := unstructured.NestedMap(enrollment.Object, "status", "observation")
-	recorded, _, _ := unstructured.NestedString(enrollment.Object, "spec", "nodeUID")
-	retired, _, _ := unstructured.NestedBool(enrollment.Object, "spec", "retired")
-	if retired || recorded != nodeUID || observation["nodeUID"] != nodeUID {
+func SummaryOf(object *unstructured.Unstructured, nodeUID string, now time.Time) (NodeNetworkSummary, error) {
+	enrollment := typed[v1alpha1.NetworkEnrollment](object.Object)
+	obs := enrollment.Status.Observation
+	if enrollment.Spec.Retired || enrollment.Spec.NodeUID != nodeUID || obs == nil || obs.NodeUID != nodeUID {
 		return NodeNetworkSummary{State: "unreported"}, nil
 	}
-	reported, _ := observation["reportedAt"].(string)
-	reportedAt, err := time.Parse(time.RFC3339Nano, reported)
-	if err != nil {
+	if obs.ReportedAt.IsZero() {
 		return NodeNetworkSummary{}, errors.New("invalid observation receipt time")
 	}
+	reportedAt := obs.ReportedAt.Time
 	// The summary shows no peers.
-	iface, found, _ := unstructured.NestedString(observation, "wireguard", "interface")
-	if !found {
+	if obs.Wireguard == nil || obs.Wireguard.Interface == "" {
 		return NodeNetworkSummary{State: "unreported", ReportedAt: &reportedAt}, nil
 	}
-	addresses, _, _ := unstructured.NestedStringSlice(observation, "wireguard", "addresses")
 	state := "current"
 	if now.Sub(reportedAt) > 90*time.Second {
 		state = "stale"
 	}
-	return NodeNetworkSummary{State: state, Interface: iface, Addresses: addresses, ReportedAt: &reportedAt}, nil
+	return NodeNetworkSummary{State: state, Interface: obs.Wireguard.Interface, Addresses: obs.Wireguard.Addresses, ReportedAt: &reportedAt}, nil
 }

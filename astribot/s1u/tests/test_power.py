@@ -17,8 +17,13 @@ from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
+import kube  # noqa: E402
 import power  # noqa: E402
+import pose as home_pose  # noqa: E402
+import node_link  # noqa: E402
+import power_service  # noqa: E402
 
 NONE = dict(kind="")  # the node tuner has spoken and no maintenance holds the robot
 
@@ -140,7 +145,7 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     service.keep("powered", "powered")
     service.receive("12000000,13000000")
     path = tmp_path / "s1u-power.sock"
-    server = power.Server(str(path), power.handler(service, power.Pose(service, ("127.0.0.1", 9))))
+    server = power_service.Server(str(path), power_service.handler(service, home_pose.Pose(service, ("127.0.0.1", 9))))
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     class Connection(http.client.HTTPConnection):
@@ -180,7 +185,7 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
 
 
 AWAY = [[0.0] * 3, [0.1] * 4, [0.5] * 7, [0.0], [-0.5] * 7, [0.0], [0.2] * 2]
-AT_HOME = [[0.0] * 3, [0.29, -0.58, 0.0, 0.0], power.HOME[:7], [0.0], power.HOME[7:14], [0.0], [0.0] * 2]
+AT_HOME = [[0.0] * 3, [0.29, -0.58, 0.0, 0.0], home_pose.HOME[:7], [0.0], home_pose.HOME[7:14], [0.0], [0.0] * 2]
 
 
 class Vendor:
@@ -257,14 +262,14 @@ def home(tmp_path, monkeypatch):
     (tmp_path / "in-use").mkdir()
     for name, value in dict(CODES_SECONDS=60.0, QUIET_SECONDS=0.0, PERMIT_SECONDS=0.6, MOVE_SECONDS=2.5,
                             UNMOVED_SECONDS=1.8).items():
-        monkeypatch.setattr(power, name, value)
+        monkeypatch.setattr(power if hasattr(power, name) else home_pose, name, value)
     vendor, service = Vendor(), power.Power(lambda name, value: (True, ""))
     service.receive("12000000,13000000")
-    pose = power.Pose(service, vendor.server.server_address)
+    pose = home_pose.Pose(service, vendor.server.server_address)
     threading.Thread(target=pose.serve, daemon=True).start()
     until(lambda: not pose.moving)  # nothing to stop at its start
     vendor.sent.clear()
-    monkeypatch.setattr(power, "QUIET_SECONDS", 1.6)
+    monkeypatch.setattr(home_pose, "QUIET_SECONDS", 1.6)
     yield service, pose, vendor
     vendor.server.shutdown()
 
@@ -300,7 +305,7 @@ def test_one_press_moves_the_robot_home_and_says_nothing_more_to_the_vendor(home
 
 def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_takes_the_robot(home, tmp_path, monkeypatch):
     service, pose, vendor = home
-    monkeypatch.setattr(power, "POSE_CHECK_SECONDS", 0.3)  # a robot at home is looked at as often as one away
+    monkeypatch.setattr(home_pose, "POSE_CHECK_SECONDS", 0.3)  # a robot at home is looked at as often as one away
     service.changed.clear()
     service.receive("12000000")  # the driver is down: it may not move, and says so
     pose.want("home.1796300000")
@@ -325,8 +330,8 @@ def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_t
 
 def test_a_new_press_is_looked_at_at_once_and_not_held_behind_a_failed_movement(home, monkeypatch):
     service, pose, vendor = home
-    monkeypatch.setattr(power, "POSE_CHECK_SECONDS", 1000.0)
-    monkeypatch.setattr(power, "POSE_AWAY_SECONDS", 1000.0)
+    monkeypatch.setattr(home_pose, "POSE_CHECK_SECONDS", 1000.0)
+    monkeypatch.setattr(home_pose, "POSE_AWAY_SECONDS", 1000.0)
     pose.want("home.1796300000")
     until(lambda: pose.moving, 1.0)
     vendor.step = 0.0  # it does not get there
@@ -341,15 +346,15 @@ def test_a_new_press_is_looked_at_at_once_and_not_held_behind_a_failed_movement(
 
 def test_only_a_movement_that_was_sent_or_a_program_that_keeps_the_control_holds_the_next_try_back(home, monkeypatch):
     service, pose, vendor = home
-    monkeypatch.setattr(power, "POSE_CHECK_SECONDS", 1000.0)
-    monkeypatch.setattr(power, "POSE_AWAY_SECONDS", 1000.0)  # looked at here, once the press is served
+    monkeypatch.setattr(home_pose, "POSE_CHECK_SECONDS", 1000.0)
+    monkeypatch.setattr(home_pose, "POSE_AWAY_SECONDS", 1000.0)  # looked at here, once the press is served
     vendor.source = "PC"
     vendor.answers = dict(set_control_source=dict(suc=False))  # refused before anything moved
     pose.want("home.1796300000")
     until(lambda: pose.report["reason"] == "vendor_failed")
     assert ended(pose) == ("stopped", "vendor_failed") and "pose_running" not in vendor.sent
     assert (pose.state_name, pose.waiting) == ("waiting", "vendor_failed")
-    assert time.monotonic() < pose.retry_after <= time.monotonic() + power.POSE_CHECK_SECONDS  # not every look
+    assert time.monotonic() < pose.retry_after <= time.monotonic() + home_pose.POSE_CHECK_SECONDS  # not every look
     pose.retry_after = 0.0  # its POSE_CHECK_SECONDS are over
     vendor.answers = {}
     monkeypatch.setattr(vendor, "take", lambda message: None)  # a live SDK program keeps the control
@@ -367,7 +372,7 @@ def test_a_press_made_while_a_movement_ran_is_not_held_behind_its_failure(home):
     assert (pose.state_name, pose.retry_after) == ("away", 0.0)
     pose.started_for = "home.2"
     pose.end(types.SimpleNamespace(closed=False), "failed", "not_arrived")
-    assert pose.retry_after > time.monotonic() + power.POSE_CHECK_SECONDS
+    assert pose.retry_after > time.monotonic() + home_pose.POSE_CHECK_SECONDS
 
 
 def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
@@ -426,7 +431,7 @@ def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
 
 def test_a_start_the_vendor_did_not_confirm_is_stopped_and_failed(home, monkeypatch):
     service, pose, vendor = home
-    monkeypatch.setattr(power, "QUIET_SECONDS", 0.6)
+    monkeypatch.setattr(home_pose, "QUIET_SECONDS", 0.6)
     for answer in (dict(suc=False), dict(suc=None), lambda: time.sleep(1.2) or dict(suc=True)):
         vendor.answers = dict(pose_running=answer)
         vendor.sent.clear()
@@ -447,7 +452,7 @@ def test_a_movement_a_blocked_vendor_runs_late_is_stopped_however_long_its_check
     vendor.answers = dict(pose_running=answer, pose_stop=answer)
     press(pose)
     assert ended(pose) == ("failed", "vendor_failed")
-    assert time.monotonic() > blocked_until + power.QUIET_SECONDS
+    assert time.monotonic() > blocked_until + home_pose.QUIET_SECONDS
     time.sleep(0.3)
     assert vendor.parts == AWAY
 
@@ -494,8 +499,8 @@ def test_a_torso_that_is_still_to_move_is_not_home_and_what_does_not_arrive_is_f
     assert pose.moving
     assert ended(pose) == ("arrived", "") and vendor.parts == AT_HOME
     # The head comes to rest a little off HOME (its pitch 0.09 rad at home, 12-02): still arrived; an arm as far off is not.
-    assert max(abs(a - b) / t for a, b, t in zip(power.HOME[:15] + [0.09], power.HOME, power.TOLERANCE)) < 1
-    assert max(abs(a - b) / t for a, b, t in zip([power.HOME[0] + 0.09] + power.HOME[1:], power.HOME, power.TOLERANCE)) > 1
+    assert max(abs(a - b) / t for a, b, t in zip(home_pose.HOME[:15] + [0.09], home_pose.HOME, home_pose.TOLERANCE)) < 1
+    assert max(abs(a - b) / t for a, b, t in zip([home_pose.HOME[0] + 0.09] + home_pose.HOME[1:], home_pose.HOME, home_pose.TOLERANCE)) > 1
     vendor.parts, vendor.step = AWAY, 0.0
     press(pose)
     assert ended(pose) == ("failed", "not_arrived") and "pose_stop" in vendor.sent
@@ -591,7 +596,7 @@ def test_a_press_takes_the_robot_from_its_run_once_and_gives_it_back(home, tmp_p
     assert pose.start(permit["before"], take=True)[0] == 202
     assert ended(pose) == ("arrived", "") and "pose_running" in vendor.sent and (tmp_path / "claim").exists()
     # Wanted home, pressed anew: home once, then the Run takes the robot over again.
-    monkeypatch.setattr(power, "POSE_CHECK_SECONDS", 0.3)
+    monkeypatch.setattr(home_pose, "POSE_CHECK_SECONDS", 0.3)
     device.unlink()
     vendor.parts, vendor.source = AWAY, "PC"
     pose.want("home.1796300000")
@@ -693,7 +698,7 @@ def test_the_service_stops_what_moved_before_it_started_and_as_it_ends(home, mon
     service, _, vendor = home
     vendor.step = 0.005
     vendor.take(dict(msg_id="pose_running", data=dict(pose="home_pose")))  # by a process that was killed
-    pose = power.Pose(service, vendor.server.server_address)
+    pose = home_pose.Pose(service, vendor.server.server_address)
     assert pose.check()[1]["reason"] == "moving" and pose.start(time.monotonic() + 1)[0] == 409
     threading.Thread(target=pose.serve, daemon=True).start()
     assert ended(pose) == ("stopped", "service_restarted") and vendor.parts != AT_HOME
@@ -713,7 +718,7 @@ def test_the_service_stops_what_moved_before_it_started_and_as_it_ends(home, mon
     vendor.answers = dict(pose_stop=lambda: time.sleep(2) or dict(suc=True))
     began = time.monotonic()
     pose.terminate()  # a vendor that does not answer holds the end up for no longer than that
-    assert time.monotonic() - began < power.QUIET_SECONDS + 3.2
+    assert time.monotonic() - began < home_pose.QUIET_SECONDS + 3.2
     vendor.answers = {}
     ended(pose)
 
@@ -735,7 +740,7 @@ def test_nothing_starts_after_a_stop_however_they_interleave(monkeypatch):
                 permits.append(clock[0])
         elif choice < 0.7 and permits:
             issued = dice.choice(permits[-3:])  # also one issued before a stop
-            if pose.start(issued + power.PERMIT_SECONDS)[0] == 202:
+            if pose.start(issued + home_pose.PERMIT_SECONDS)[0] == 202:
                 accepted[0] = issued
                 if not serving[0]:
                     serve()
@@ -778,12 +783,13 @@ def test_nothing_starts_after_a_stop_however_they_interleave(monkeypatch):
     feeds = []
     service = power.Power(lambda name, value: (True, ""))
     service.receive("12000000,13000000")
-    monkeypatch.setattr(power, "Feed", lambda address: feeds.append(Feed(address)) or feeds[-1])
-    monkeypatch.setattr(power, "tell_vendor", tell)
-    monkeypatch.setattr(power, "time", types.SimpleNamespace(
-        monotonic=lambda: clock[0], time=time.time, sleep=sleep, strftime=time.strftime))
-    monkeypatch.setattr(power, "print", lambda *_, **__: None, raising=False)
-    pose = power.Pose(service, None)
+    monkeypatch.setattr(home_pose, "Feed", lambda address: feeds.append(Feed(address)) or feeds[-1])
+    monkeypatch.setattr(home_pose, "tell_vendor", tell)
+    fake_time = types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time, sleep=sleep, strftime=time.strftime)
+    monkeypatch.setattr(power, "time", fake_time)
+    monkeypatch.setattr(home_pose, "time", fake_time)
+    monkeypatch.setattr(home_pose, "print", lambda *_, **__: None, raising=False)
+    pose = home_pose.Pose(service, None)
     monkeypatch.setattr(pose, "refusal", lambda take=False: "")
     pose.moving = False
     while len(stops) < 2000:
@@ -885,7 +891,7 @@ def test_the_end_of_the_drivers_process_is_seen_at_once_and_the_driver_started_o
 
     def watch():
         with pytest.raises(SystemExit):
-            power.watch_driver(service, lambda: driver.pid)
+            power_service.watch_driver(service, lambda: driver.pid)
 
     thread = threading.Thread(target=watch)
     thread.start()
@@ -919,7 +925,7 @@ def test_the_end_of_the_drivers_process_is_seen_at_once_and_the_driver_started_o
 def test_the_drivers_process_is_that_of_the_node_publishing_its_codes(monkeypatch):
     class Master:
         def getSystemState(self, caller):
-            return 1, "", [[["/other", ["/a"]], [power.DRIVER_TOPIC, ["/gone", "/driver"]]], [], []]
+            return 1, "", [[["/other", ["/a"]], [power_service.DRIVER_TOPIC, ["/gone", "/driver"]]], [], []]
 
         def lookupNode(self, caller, name):
             return 1, "", name
@@ -933,8 +939,8 @@ def test_the_drivers_process_is_that_of_the_node_publishing_its_codes(monkeypatc
                 raise ConnectionRefusedError
             return 1, "", 434330
 
-    monkeypatch.setattr(power, "ServerProxy", Node)
-    assert power.driver_process(Master()) == 434330
+    monkeypatch.setattr(power_service, "ServerProxy", Node)
+    assert power_service.driver_process(Master()) == 434330
 
 
 def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
@@ -945,17 +951,17 @@ def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
         close = staticmethod(lambda: None)
 
     monkeypatch.setenv("NODE_NAME", "s1u-114")
-    monkeypatch.setattr(power, "node", lambda query, patch: written.put(patch["labels"][power.STATE]) or Reply)
-    monkeypatch.setattr(power, "vital", lambda target, *args: threading.Thread(target=target, args=args, daemon=True).start())
-    monkeypatch.setattr(power, "maintenance", lambda: NONE)
-    monkeypatch.setattr(power, "LOOK_SECONDS", 60.0)  # nothing is found by looking again
-    monkeypatch.setattr(power, "watch", lambda service: None)
-    service.node.update(labels={power.WANTED: "ready.1"}, annotations={})
+    monkeypatch.setattr(node_link.kube, "patch_node", lambda patch, timeout=10: written.put(patch["labels"][node_link.STATE]))
+    monkeypatch.setattr(node_link, "vital", lambda target, *args: threading.Thread(target=target, args=args, daemon=True).start())
+    monkeypatch.setattr(node_link, "maintenance", lambda: NONE)
+    monkeypatch.setattr(node_link, "LOOK_SECONDS", 60.0)  # nothing is found by looking again
+    monkeypatch.setattr(node_link, "watch", lambda service: None)
+    service.node.update(labels={node_link.WANTED: "ready.1"}, annotations={})
 
 
     def follow():
         with pytest.raises(SystemExit):
-            power.follow(service)
+            node_link.follow(service)
 
     following = threading.Thread(target=follow)
     following.start()
@@ -966,7 +972,7 @@ def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
         states.append(written.get(timeout=2))
     assert vendor.sent == [("driver_command", True)]
     service.changed.clear()
-    service.node["labels"][power.WANTED] = "powered.2"
+    service.node["labels"][node_link.WANTED] = "powered.2"
     service.changed.set()  # what the watch does
     while written.get(timeout=2) != "powered":
         pass
@@ -1288,22 +1294,22 @@ def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_
             files.append(claim())
 
     # A watch that tells the Node, a watch error and a change; the API server away; a watch that tells no claim.
-    watches = iter([told(("ADDED", {power.CLAIM: "run-a", power.WANTED: "off"}), ("ERROR", {}),
+    watches = iter([told(("ADDED", {power.CLAIM: "run-a", node_link.WANTED: "off"}), ("ERROR", {}),
                          ("MODIFIED", {power.CLAIM: "run-b"})), OSError("away"), told(("ADDED", {}))])
 
-    def node(query, patch=None, timeout=10):
-        asked.append((query, timeout))
+    def request(method, path, body=None, timeout=10):
+        asked.append((path, timeout))
         reply = next(watches)  # the last watch is over: StopIteration ends watch()
         if isinstance(reply, OSError):
             raise reply
         return contextlib.nullcontext(reply)
 
-    monkeypatch.setattr(power, "node", node)
-    monkeypatch.setattr(power.time, "sleep", lambda _: files.append(claim()))
-    with pytest.raises(StopIteration):
-        power.watch(service)
+    monkeypatch.setattr(node_link.kube, "request", request)
+    monkeypatch.setattr(node_link.kube.time, "sleep", lambda _: files.append(claim()))
+    with pytest.raises(RuntimeError):
+        node_link.watch(service)
     assert changed.is_set() and files == [dict(holder="run-a"), dict(holder="run-a"), dict(holder="run-b"), dict(holder="run-b"), None]
-    assert asked[0] == ("?watch=true&fieldSelector=metadata.name%3Ds1u-03-x86&timeoutSeconds=30", 35)
+    assert asked[0] == ("/api/v1/nodes?watch=true&fieldSelector=metadata.name%3Ds1u-03-x86&timeoutSeconds=30", 35)
     assert seen == dict(labels={}, annotations={}, uid="member-uid", operator_node=dict(labels={}, uid="member-uid"))
 
 
@@ -1313,17 +1319,17 @@ def test_a_failed_watch_is_tried_again_soon_and_less_often_while_it_keeps_failin
     told = [json.dumps(dict(type="ADDED", object=dict(metadata=dict(labels={}, uid="u")))).encode() + b"\n"]
     watches = iter([OSError("no route"), OSError("reset"), OSError("reset"), told, OSError("reset")])
 
-    def node(query, patch=None, timeout=10):
+    def request(method, path, body=None, timeout=10):
         reply = next(watches)
         if isinstance(reply, OSError):
             raise reply
         return contextlib.nullcontext(reply)
 
     slept = []
-    monkeypatch.setattr(power, "node", node)
-    monkeypatch.setattr(power.time, "sleep", slept.append)
-    with pytest.raises(StopIteration):
-        power.watch(power.Power(lambda name, value: (True, "")))
+    monkeypatch.setattr(node_link.kube, "request", request)
+    monkeypatch.setattr(node_link.kube.time, "sleep", slept.append)
+    with pytest.raises(RuntimeError):
+        node_link.watch(power.Power(lambda name, value: (True, "")))
     assert slept == [0.5, 1.0, 2.0, 0.5]
 
 
@@ -1458,7 +1464,7 @@ def test_station_pose_checks_live_node_uid_before_each_action(tmp_path):
         return current[0]
 
     path = tmp_path / "station-power.sock"
-    server = power.Server(str(path), power.handler(None, pose, read_station_uid=read_uid))
+    server = power_service.Server(str(path), power_service.handler(None, pose, read_station_uid=read_uid))
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
 
@@ -1494,13 +1500,13 @@ def test_station_pose_checks_live_node_uid_before_each_action(tmp_path):
 def test_operator_power_only_changes_current_node_and_respects_newer_legacy_intent(monkeypatch):
     monkeypatch.setattr(power.time, "time", lambda: 20.0)
     labels = {
-        power.OPERATOR_PREFIX + "power": "off.19000",
-        power.OPERATOR_PREFIX + "power-uid": "original",
+        node_link.OPERATOR_PREFIX + "power": "off.19000",
+        node_link.OPERATOR_PREFIX + "power-uid": "original",
     }
-    assert power.operator_power(labels, "original", "ready.18000") == "off.19000"
-    assert power.operator_power(labels, "replacement", "ready.18000") == "ready.18000"
-    assert power.operator_power(labels, "original", "ready.20000") == "ready.20000"
-    assert power.operator_power({}, "original", None) is None  # a fresh robot before its Node was read
+    assert node_link.operator_power(labels, "original", "ready.18000") == "off.19000"
+    assert node_link.operator_power(labels, "replacement", "ready.18000") == "ready.18000"
+    assert node_link.operator_power(labels, "original", "ready.20000") == "ready.20000"
+    assert node_link.operator_power({}, "original", None) is None  # a fresh robot before its Node was read
 
 
 def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
@@ -1508,90 +1514,72 @@ def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
     monkeypatch.setattr(power.time, "time", lambda: 20.0)
     labels = {
         "rlark.io/robot-model": "s1u",
-        power.WANTED: "ready.18000",
-        power.OPERATOR_PREFIX + "power": "off.19000",
-        power.OPERATOR_PREFIX + "power-uid": "original",
+        node_link.WANTED: "ready.18000",
+        node_link.OPERATOR_PREFIX + "power": "off.19000",
+        node_link.OPERATOR_PREFIX + "power-uid": "original",
     }
-    live = {"metadata": {"uid": "replacement", "labels": dict(labels)}}
-
-    def node(path, timeout):
-        assert path == "/fixture" and timeout == 3
-        return io.StringIO(json.dumps(live))
-
-    monkeypatch.setattr(power, "node", node)
-    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") is None
-    live["metadata"]["uid"] = "original"
-    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") == "off.19000"
-    live["metadata"]["labels"]["rlark.io/robot-holder"] = "vendor"
-    assert power.check_operator_power({"labels": labels}, "original", "ready.18000") is None
+    watched = {"uid": "original", "labels": dict(labels)}
+    live = {"uid": "replacement", "labels": dict(labels)}
+    monkeypatch.setattr(node_link.kube, "node_metadata", lambda timeout=10: live)
+    assert node_link.check_operator_power(watched, "ready.18000") is None
+    live["uid"] = "original"
+    assert node_link.check_operator_power(watched, "ready.18000") == "off.19000"
+    live["labels"]["rlark.io/robot-holder"] = "vendor"
+    assert node_link.check_operator_power(watched, "ready.18000") is None
 
 
 def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypatch):
-    import contextlib
-
     monkeypatch.setenv("NODE_NAME", "fixture")
-    monkeypatch.setattr(power.time, "time", lambda: 20.0)
+    monkeypatch.setattr(node_link.time, "time", lambda: 20.0)
     labels = {
         "rlark.io/robot-model": "s1u",
-        power.OPERATOR_PREFIX + "pose": "stop.19000",
-        power.OPERATOR_PREFIX + "pose-uid": "original",
+        node_link.OPERATOR_PREFIX + "pose": "stop.19000",
+        node_link.OPERATOR_PREFIX + "pose-uid": "original",
     }
-    live = {"metadata": {"uid": "replacement", "resourceVersion": "9", "labels": labels, "annotations": {}}}
+    live = {"uid": "replacement", "resourceVersion": "9", "labels": labels, "annotations": {}}
     calls = []
 
     class Pose:
         def stop(self):
             calls.append("stop")
 
-    class Reply:
-        def close(self):
-            pass
+    def patch_node(patch, timeout=10):
+        assert timeout == 3
+        assert patch["uid"] == live["uid"]
+        assert patch["resourceVersion"] == live["resourceVersion"]
+        live["annotations"].update(patch["annotations"])
 
-    def node(path, patch=None, timeout=None):
-        assert path == "/fixture" and timeout == 3
-        if patch is None:
-            return contextlib.nullcontext(io.StringIO(json.dumps(live)))
-        assert patch["uid"] == live["metadata"]["uid"]
-        assert patch["resourceVersion"] == live["metadata"]["resourceVersion"]
-        live["metadata"]["annotations"].update(patch["annotations"])
-        return Reply()
-
-    monkeypatch.setattr(power, "node", node)
-    seen = {"labels": labels, "annotations": {}}
-    power.operator_pose(Pose(), "original", seen)
+    monkeypatch.setattr(node_link.kube, "patch_node", patch_node)
+    node_link.operator_pose(Pose(), live)
     assert not calls
-    live["metadata"]["uid"] = "original"
-    power.operator_pose(Pose(), "original", seen)
-    power.operator_pose(Pose(), "original", seen)
+    live["uid"] = "original"
+    node_link.operator_pose(Pose(), live)
+    node_link.operator_pose(Pose(), live)
     assert calls == ["stop"]
-    assert live["metadata"]["annotations"][power.OPERATOR_POSE_HANDLED] == "stop.19000"
+    assert live["annotations"][node_link.OPERATOR_POSE_HANDLED] == "stop.19000"
 
 
 def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
     monkeypatch.setenv("NODE_NAME", "fixture")
     wall = [1800000000.0]
     tick = [60.0]
-    monkeypatch.setattr(power.time, "time", lambda: wall[0])
-    monkeypatch.setattr(power.time, "monotonic", lambda: tick[0])
-    labels = {"rlark.io/robot-model": "s1u", power.OPERATOR_PREFIX + "hold-uid": "current"}
+    monkeypatch.setattr(node_link.time, "time", lambda: wall[0])
+    monkeypatch.setattr(home_pose.time, "time", lambda: wall[0])
+    monkeypatch.setattr(home_pose.time, "monotonic", lambda: tick[0])
+    labels = {"rlark.io/robot-model": "s1u", node_link.OPERATOR_PREFIX + "hold-uid": "current"}
     md = dict(uid="current", labels=labels, resourceVersion="6", annotations={})
-    seen = dict(md, annotations={})
     calls = []
 
-    class Reply(io.StringIO):
-        pass
-
-    def node(path, patch=None, timeout=None):
-        assert path == "/fixture" and timeout == 1
-        if patch:
-            assert patch["uid"] == "current" and patch["resourceVersion"] == "6"
-            md["annotations"].update(patch["annotations"])
-            return Reply()
-        return Reply(json.dumps({"metadata": md}))
+    def patch_node(patch, timeout=10):
+        assert timeout == 1
+        assert patch["uid"] == "current" and patch["resourceVersion"] == "6"
+        md["annotations"].update(patch["annotations"])
 
     class Pose:
         operator_hold_id, operator_hold_deadline, operator_hold_revision = "", 0, 0
         quiet_until = 0
+        hold = home_pose.Pose.hold
+        renew_hold = home_pose.Pose.renew_hold
 
         def refusal(self):
             return ""
@@ -1604,25 +1592,25 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
             self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = request, deadline, revision
             return 202, {}
 
-    monkeypatch.setattr(power, "node", node)
+    monkeypatch.setattr(node_link.kube, "patch_node", patch_node)
     pose = Pose()
-    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000003000"
-    power.operator_hold(pose, "current", seen)
-    assert calls == ["gesture"] and power.Pose.unwanted(pose) == ""
+    labels[node_link.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000003000"
+    node_link.operator_hold(pose, md)
+    assert calls == ["gesture"] and home_pose.Pose.unwanted(pose) == ""
     tick[0] += 1
-    power.operator_hold(pose, "current", seen)
+    node_link.operator_hold(pose, md)
     assert pose.operator_hold_deadline == 63
     wall[0] += 1
-    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
-    power.operator_hold(pose, "current", seen)
+    labels[node_link.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
+    node_link.operator_hold(pose, md)
     assert pose.operator_hold_deadline == 64
-    labels[power.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000004000"
-    power.operator_hold(pose, "current", seen)
+    labels[node_link.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000004000"
+    node_link.operator_hold(pose, md)
     assert pose.operator_hold_deadline == 64
     tick[0] = 64.1
-    assert power.Pose.unwanted(pose) == "operator_hold_expired"
-    power.operator_hold(pose, "current", seen)
+    assert home_pose.Pose.unwanted(pose) == "operator_hold_expired"
+    node_link.operator_hold(pose, md)
     assert pose.operator_hold_deadline == 0
     pose.operator_hold_id = ""
-    power.operator_hold(pose, "current", seen)
+    node_link.operator_hold(pose, md)
     assert calls == ["gesture"]

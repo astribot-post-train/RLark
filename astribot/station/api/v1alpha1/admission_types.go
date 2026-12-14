@@ -96,7 +96,6 @@ type NodeAdmissionSpec struct {
 
 // Machine is the declared category and model installed on the admitted node.
 type NodeMachine struct {
-	// +kubebuilder:validation:Enum=Robot;Server
 	Category MachineCategory `json:"category"`
 	// +kubebuilder:validation:MaxLength=63
 	Model string `json:"model,omitempty"`

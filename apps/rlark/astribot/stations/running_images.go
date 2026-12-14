@@ -34,20 +34,6 @@ type ObservationRoutes struct {
 	RespondKubeError      func(*gin.Context, string, error)
 }
 
-// ErrorKind describes the failure without coupling station routes to Gateway error codes.
-type ErrorKind int
-
-const (
-	InvalidQuery ErrorKind = iota
-	Conflict
-	NotFound
-	UpstreamUnavailable
-	InvalidRequest
-	InvalidBody
-	Forbidden
-	RobotBusy
-)
-
 func (r ObservationRoutes) Register(admin *gin.RouterGroup) {
 	admin.GET("/:name/running-images", r.runningImages)
 }
@@ -101,43 +87,46 @@ func (r ObservationRoutes) runningImages(c *gin.Context) {
 	if !verifyNode() {
 		return
 	}
+	images, err := r.nodeImages(ctx, agentID, name)
+	if err != nil {
+		upstreamError(err)
+		return
+	}
+	if !verifyNode() {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"items": images})
+}
+
+// nodeImages lists, page by page, the images of the running containers of the node's Pods that have not ended.
+func (r ObservationRoutes) nodeImages(ctx context.Context, agentID, name string) ([]stationRunningImage, error) {
 	query := url.Values{"fieldSelector": {fields.OneTermEqualSelector("spec.nodeName", name).String()}, "limit": {"200"}}
 	images := []stationRunningImage{}
 	for {
 		var page corev1.PodList
 		if _, err := r.ReadMemberObject(ctx, agentID, "/api/v1/pods?"+query.Encode(), &page); err != nil {
-			upstreamError(err)
-			return
+			return nil, err
 		}
 		for _, pod := range page.Items {
-			if pod.Spec.NodeName != name || pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+			if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
 				continue
 			}
-			for _, statuses := range [][]corev1.ContainerStatus{pod.Status.ContainerStatuses, pod.Status.InitContainerStatuses, pod.Status.EphemeralContainerStatuses} {
-				for _, status := range statuses {
-					if status.State.Running != nil {
-						images = append(images, stationRunningImage{pod.Namespace, pod.Name, status.Name, status.Image, status.ImageID})
-					}
+			for _, status := range slices.Concat(pod.Status.ContainerStatuses, pod.Status.InitContainerStatuses, pod.Status.EphemeralContainerStatuses) {
+				if status.State.Running != nil {
+					images = append(images, stationRunningImage{pod.Namespace, pod.Name, status.Name, status.Image, status.ImageID})
 				}
 			}
 		}
 		if page.Continue == "" {
 			break
 		}
-		if page.Continue == query.Get("continue") {
-			upstreamError(fmt.Errorf("member Pod list repeated its continuation token"))
-			return
-		}
 		query.Set("continue", page.Continue)
-	}
-	if !verifyNode() {
-		return
 	}
 	slices.SortFunc(images, func(a, b stationRunningImage) int {
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Pod, b.Pod), cmp.Compare(a.Container, b.Container))
 	})
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"items": images})
+	return images, nil
 }
 
 // ResolveStation verifies the management namespace and the enrollment for an observed node instance.
@@ -193,11 +182,7 @@ func (r ObservationRoutes) ReadMemberObject(ctx context.Context, agentID, path s
 	if err != nil {
 		return 0, err
 	}
-	defer func() {
-		if err := response.Body.Close(); err != nil {
-			log.FromContext(ctx).V(1).Info("Could not close member Kubernetes response body", "error", err)
-		}
-	}()
+	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return response.StatusCode, fmt.Errorf("member Kubernetes API returned HTTP %d", response.StatusCode)
 	}

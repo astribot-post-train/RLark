@@ -13,12 +13,8 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
-// BuildDaemonSet compiles a per-node Task spec into a DaemonSet: one Pod on
-// every node its template's node selector matches. The DaemonSet controller
-// replaces nothing by itself (OnDelete): the cluster Agent deletes an outdated
-// Pod as the rollout policy says (package rollout), and the DaemonSet
-// controller then starts the new one, so a node never runs two instances of
-// the Task at once.
+// BuildDaemonSet compiles a per-node Task spec into an OnDelete DaemonSet: the cluster Agent deletes outdated
+// Pods as the rollout policy says (package rollout), so a node never runs two instances of the Task at once.
 func BuildDaemonSet(task *rlarkv1alpha1.Task, namespace string, spec *rlarkv1alpha1.TaskWorkloadSpec, policy rlarkv1alpha1.RolloutPolicy) *appsv1.DaemonSet {
 	result := &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{

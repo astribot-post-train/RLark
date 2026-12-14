@@ -86,18 +86,15 @@ func CheckRoot(mounts []Mount, hostRoot, node, root, fsType string) (Mount, erro
 	mount, found := covering(mounts, target)
 	nodeRoot := path.Clean(hostRoot)
 	if !found || mount.MountPoint == nodeRoot || mount.MountPoint == "/" {
-		return Mount{}, fmt.Errorf("node %s: %s is not on a mounted file system (it is on the node's root file system)%s", node, root, expecting(fsType))
+		expected := ""
+		if fsType != "" {
+			expected = ", expected " + fsType
+		}
+		return Mount{}, fmt.Errorf("node %s: %s is not on a mounted file system (it is on the node's root file system)%s", node, root, expected)
 	}
 	point := "/" + strings.TrimPrefix(strings.TrimPrefix(mount.MountPoint, nodeRoot), "/")
 	if fsType != "" && mount.FSType != fsType {
 		return Mount{}, fmt.Errorf("node %s: %s is mounted as %s, expected %s", node, point, mount.FSType, fsType)
 	}
 	return mount, nil
-}
-
-func expecting(fsType string) string {
-	if fsType == "" {
-		return ""
-	}
-	return ", expected " + fsType
 }

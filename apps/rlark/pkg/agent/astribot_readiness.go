@@ -19,15 +19,9 @@ const (
 	partNodeServer = "node-server"
 )
 
-// readiness is what the agent's parts say of themselves. The agent is ready
-// when every part it runs has said so. It answers /readyz, and it is what
-// the agent tells the Server on its tunnel, which keeps the heartbeat of a
-// ready agent only: a cluster or node reads Online when its agent is
-// connected and doing its work, not when it is merely connected.
-//
-// It stands where the official Agent has an atomic.Bool (Agent.ready), and
-// Store and Load keep the official calls as they are: there the one who
-// speaks is the node server.
+// readiness is ready once every part the agent runs has said so. It answers /readyz and is sent on the
+// tunnel, so a cluster or node reads Online only when its agent is doing its work, not merely connected.
+// It replaces the official Agent.ready atomic.Bool; Store and Load keep the official calls (the node server).
 type readiness struct {
 	mu      sync.Mutex
 	parts   map[string]bool

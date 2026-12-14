@@ -4,60 +4,62 @@ import (
 	"encoding/json"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 )
+
+// controlFields are the Node labels and annotations only the station routes write, in the order a
+// generic write is checked, with the refusal it gets.
+var controlFields = []struct {
+	annotation   bool
+	key, refused string
+}{
+	{false, RobotPowerLabel, robotPowerRefused},
+	{false, RobotClaimLabel, robotClaimRefused},
+	{true, RobotClaimSetAnnotation, robotClaimRefused},
+	{true, RobotRestartAnnotation, robotRestartRefused},
+	{false, StationMarkLabel, stationMarkRefused},
+	{true, StationMarkAnnotation, stationMarkRefused},
+	{false, StationLabel, stationLabelRefused},
+}
 
 // ControlUpdateConflict reports attempts to change station fields in a Node replacement.
 func ControlUpdateConflict(existing metav1.Object, body []byte) string {
-	labels := existing.GetLabels()
-	if value, _ := robotPowerIn(body); value != labels[RobotPowerLabel] {
-		return robotPowerRefused
-	}
-	annotations := existing.GetAnnotations()
-	if value, _ := robotLabelIn(body, RobotClaimLabel); value != labels[RobotClaimLabel] ||
-		nodeAnnotations(body)[RobotClaimSetAnnotation] != annotations[RobotClaimSetAnnotation] {
-		return robotClaimRefused
-	}
-	if nodeAnnotations(body)[RobotRestartAnnotation] != annotations[RobotRestartAnnotation] {
-		return robotRestartRefused
-	}
-	if value, _ := robotLabelIn(body, StationMarkLabel); value != labels[StationMarkLabel] ||
-		nodeAnnotations(body)[StationMarkAnnotation] != annotations[StationMarkAnnotation] {
-		return stationMarkRefused
-	}
-	if value, _ := robotLabelIn(body, StationLabel); value != labels[StationLabel] {
-		return stationLabelRefused
+	labels, annotations := writtenMetadata(body)
+	for _, field := range controlFields {
+		written, current := labels, existing.GetLabels()
+		if field.annotation {
+			written, current = annotations, existing.GetAnnotations()
+		}
+		if ptr.Deref(written[field.key], "") != current[field.key] {
+			return field.refused
+		}
 	}
 	return ""
 }
 
 // ControlPatchConflict reports station fields named by a generic Node patch.
 func ControlPatchConflict(body []byte) string {
-	if _, named := robotPowerIn(body); named {
-		return robotPowerRefused
-	}
-	_, claimed := robotLabelIn(body, RobotClaimLabel)
-	if _, annotated := nodeAnnotations(body)[RobotClaimSetAnnotation]; claimed || annotated {
-		return robotClaimRefused
-	}
-	if _, annotated := nodeAnnotations(body)[RobotRestartAnnotation]; annotated {
-		return robotRestartRefused
-	}
-	_, marked := robotLabelIn(body, StationMarkLabel)
-	if _, annotated := nodeAnnotations(body)[StationMarkAnnotation]; marked || annotated {
-		return stationMarkRefused
-	}
-	if _, named := robotLabelIn(body, StationLabel); named {
-		return stationLabelRefused
+	labels, annotations := writtenMetadata(body)
+	for _, field := range controlFields {
+		written := labels
+		if field.annotation {
+			written = annotations
+		}
+		if _, named := written[field.key]; named {
+			return field.refused
+		}
 	}
 	return ""
 }
 
-func nodeAnnotations(body []byte) map[string]string {
+// writtenMetadata reads a Node patch's or new object's labels and annotations; a nil value takes the key away.
+func writtenMetadata(body []byte) (labels, annotations map[string]*string) {
 	var object struct {
 		Metadata struct {
-			Annotations map[string]string `json:"annotations"`
+			Labels      map[string]*string `json:"labels"`
+			Annotations map[string]*string `json:"annotations"`
 		} `json:"metadata"`
 	}
 	_ = json.Unmarshal(body, &object)
-	return object.Metadata.Annotations
+	return object.Metadata.Labels, object.Metadata.Annotations
 }

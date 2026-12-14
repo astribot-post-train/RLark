@@ -7,14 +7,9 @@ const (
 	CarrierTypeKubernetesJob       = "rlinf.io/kubernetes-job"
 )
 
-// KubernetesDaemonSetCarrierParametersV1 configures the DaemonSet carrier of a
-// per-node Task: how its instances are replaced when the Task changes, which
-// is the rollout policy of every DaemonSet RLark places (canary,
-// maxUnavailable, whenIdle; see rlarkv1alpha1.RolloutPolicy). An update never
-// starts a second instance on a node before the old one is gone, because
-// per-node instances commonly hold the node's own ports, devices and
-// directories. Use whenIdle for a workload that must not be interrupted while
-// its machine works, such as an agent on a robot.
+// KubernetesDaemonSetCarrierParametersV1 configures how a per-node Task's instances are replaced when it changes
+// (rlarkv1alpha1.RolloutPolicy). An update never starts a second instance on a node before the old one is gone:
+// per-node instances commonly hold the node's ports, devices and directories.
 type KubernetesDaemonSetCarrierParametersV1 struct {
 	rlarkv1alpha1.RolloutPolicy `json:",inline"`
 }

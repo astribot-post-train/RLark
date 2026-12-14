@@ -4,8 +4,8 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
-import * as siteNodeDisplay from "../dist/test/astribot/lib/siteNodeDisplay.js";
-import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, parseStationSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
+import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
+import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
 
 const station = (name, state) => ({
   metadata: { name, namespace: "robots" }, spec: { nodeUID: name },
@@ -14,9 +14,10 @@ const station = (name, state) => ({
 });
 
 const source = readFileSync(new URL("../src/astribot/components/useRobotPower.ts", import.meta.url), "utf8");
+const trackedSource = readFileSync(new URL("../src/astribot/components/useTrackedRequests.ts", import.meta.url), "utf8");
 
 test("robot power mount effect re-enables state updates after StrictMode cleanup", () => {
-  assert.match(source, /useEffect\(\(\) => \{\s*mounted\.current = true;\s*return \(\) => \{\s*mounted\.current = false;/);
+  assert.match(trackedSource, /useEffect\(\(\) => \{\s*mounted\.current = true;\s*return \(\) => \{\s*mounted\.current = false;/);
 });
 
 test("fleet sorting puts severe alerts first with stable name ordering", () => {
@@ -56,9 +57,9 @@ test("virtual windows clamp bounds and retain fixed row geometry", () => {
 
 // The hook outside React: its state slots, its timers on a clock of their own, and the Gateway's setRobotPower.
 function loadPower(setRobotPower, onCoalescedRefresh) {
-  const { outputText } = ts.transpileModule(source, { compilerOptions: {
+  const transpile = (text) => ts.transpileModule(text, { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
-  } });
+  } }).outputText;
   const state = [];
   const hooks = {
     useEffect: (effect) => effect(),
@@ -73,22 +74,26 @@ function loadPower(setRobotPower, onCoalescedRefresh) {
   const clock = { now: 0 };
   let sequence = 0;
   const reads = { individual: 0 };
-  const exports = {};
-  runInNewContext(outputText, {
-    exports, performance: { now: () => clock.now },
-    window: {
-      setTimeout: (callback, delay) => {
-        const timerId = ++sequence;
-        timers.set(timerId, { callback, at: clock.now + delay });
-        return timerId;
-      },
-      clearTimeout: (timerId) => timers.delete(timerId),
+  const window = {
+    setTimeout: (callback, delay) => {
+      const timerId = ++sequence;
+      timers.set(timerId, { callback, at: clock.now + delay });
+      return timerId;
     },
+    clearTimeout: (timerId) => timers.delete(timerId),
+  };
+  const tracked = {};
+  runInNewContext(transpile(trackedSource), { exports: tracked, window, require: () => hooks });
+  const exports = {};
+  runInNewContext(transpile(source), {
+    exports, performance: { now: () => clock.now }, window,
     require(name) {
       if (name === "react") return hooks;
+      if (name === "./useTrackedRequests") return tracked;
       if (name === "../api") return { stationsApi: { setRobotPower } };
+      if (name === "../i18n") return { bilingual: (zh) => (zhText, enText) => (zh ? zhText : enText) };
       if (name === "./ConfirmDialog") return { confirmInPage: async () => true };
-      if (name === "../lib/siteNodeDisplay") return siteNodeDisplay;
+      if (name === "../lib/robotPower") return robotPower;
       if (name === "../lib/robotPose") return robotPose;
       throw new Error(`Unexpected module ${name}`);
     },
@@ -180,7 +185,7 @@ test("a power-off goes out while the power-on before it is unanswered, and stand
 test("fleet summaries use canonical phases and per-cluster counts", () => {
   const ready = { ...station("robot", "ready"), clusterID: "second" };
   const offline = { ...station("offline", "off"), clusterID: "second",
-    status: { node: { state: "offline" } } };
+    status: { node: { state: "Offline" } } };
   const retired = { ...station("removed"), clusterID: "first", labels: {}, spec: { nodeUID: "removed", retired: true } };
   const summary = computeFleetSummary([ready, offline, retired]);
   assert.deepEqual(summary.byPhase, { Bound: 1, Offline: 1, Conflict: 0, Retired: 1, Unknown: 0 });
@@ -190,22 +195,15 @@ test("fleet summaries use canonical phases and per-cluster counts", () => {
     { clusterId: "first", namespace: "robots", total: 1, robots: 0, bound: 0, offline: 0 },
     { clusterId: "second", namespace: "robots", total: 2, robots: 2, bound: 1, offline: 1 },
   ]);
-  const legacy = { ...summary, byPhase: { bound: 1, offline: 1, conflict: 0, retired: 1 } };
-  assert.deepEqual(parseStationSummary(legacy), summary);
   const pendingReport = computeFleetSummary([{ ...station("pending"), status: undefined }]);
   assert.equal(pendingReport.byPhase.Unknown, 1);
-  assert.deepEqual(parseStationSummary(pendingReport), pendingReport);
-  assert.equal(parseStationSummary({ ...legacy, clusters: 2 }), undefined);
-  assert.equal(parseStationSummary({ ...legacy, clusters: [] }), undefined);
-  assert.equal(parseStationSummary({ ...legacy, robots: undefined }), undefined);
-  assert.equal(parseStationSummary({ ...legacy, clusters: [{ clusterId: "first" }] }), undefined);
 });
 
 test("the default view uses locally detected robots when enrollment counts miss them", () => {
   const local = computeFleetSummary(Array.from({ length: 13 }, (_, index) => station(`robot-${index}`, "ready")));
-  const server = parseStationSummary({
+  const server = {
     ...local, robots: 0, otherNodes: 13, clusters: local.clusters.map((cluster) => ({ ...cluster, robots: 0 })),
-  });
+  };
   assert.equal(server.robots, 0);
   assert.equal(defaultViewModeForCount(selectFleetSummary(server, local).robots, null), "table");
   assert.equal(selectFleetSummary(undefined, local), local);

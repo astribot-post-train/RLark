@@ -1,61 +1,32 @@
-"""The robot's clock held to the site's time (user 11-13): a container of the node tuner's Pod (Addon
-s1u-robot), on every S1U robot x86.
+"""The robot's clock held to the site's time, a container of the Addon s1u-robot; the whole description is
+astribot/docs/s1u-robot.md. Standard library only (/usr/bin/python3); privileged for the hardware clock's device, in
+the host's PID namespace.
 
-The vendor has its own time chain, started by its boot scripts and left as it is (but for copies of it, below): ptp4l makes the x86 the PTP
-master of the robot's internal network, phc2sys makes the x86's system clock follow that NIC's hardware clock, and
-the Orin follows over PTP. The chain's root is the NIC's oscillator, which nothing ties to real time: measured 11-12,
-s1u_01 was 1.0 s and s1u_02 0.3 s behind the site. (chrony on the x86 would be a second servo on the system clock
-phc2sys already steers.)
+The vendor's time chain (ptp4l, phc2sys) is left as it is; this trims its root, the NIC's hardware clock phc2sys
+reads: every PERIOD_SECONDS it measures the system clock against the site's time source by SNTP
+(S1U_SITE_TIME_SOURCE) and sets that clock's frequency (a PI servo within LIMIT_PPM, its learned rate kept in SERVO).
+A clock more than LOCKED_SECONDS off is jumped, only while the vendor's driver is stopped; an exchange longer than
+ROUND_TRIP_SECONDS steers only by what is proven beyond half its round trip. While more than one phc2sys writes the
+system clock it is contested: nothing is measured, and the surplus copies are ended once a boot (repair). It also
+answers NTP on the robot's own network for the Orin (serve).
 
-This trims the root: every PERIOD_SECONDS it measures the system clock against the site's time source by SNTP
-(S1U_SITE_TIME_SOURCE, the Addon's parameter timeSource: the site's, not the robot model's; the best
-of a few exchanges) and sets the frequency of the hardware clock phc2sys reads (a
-PI servo, within LIMIT_PPM). The vendor's chain carries the correction to the system clock and to the Orin. It only
-changes the rate: 1 s is made up in about 35 minutes. The rate it has learned is kept on the host's disk (SERVO), so a
-container restarted or a robot whose power was cut comes back at its oscillator's rate rather than hundreds of ppm off,
-and keeps that rate while the site does not answer (retried every RETRY_SECONDS) or answers only over a queued link
-(an exchange longer than ROUND_TRIP_SECONDS is reported as imprecise and steers only by the part of the offset beyond
-half its round trip: a good clock is not pulled after a queue, a clock truly off is still brought back). Stopped (the robot returned to
-its vendor among them), it leaves the hardware clock at its own rate. A jump is made only while the clock is more than
-LOCKED_SECONDS off (past half the round trip) and the vendor's driver is not running (the arms are not under a
-control loop whose time would jump), whether or not a Run holds the robot (user 12-10: RLark's own work waits for no
-Run); only a robot its vendor holds (the mark "vendor" under /run/rlark/in-use) is left to slew. After a power cut the
-first measurement jumps the clock to within a millisecond, and the power service waits for that before it starts the
-driver. For a robot whose driver runs, the node tuner stops the driver for the jump and starts it again (its
-maintenance "clock", tuner/node_tuner.py), taking the robot from the Run that holds it meanwhile. The site's time source is a hub's tunnel address, where its station-gateway serves the hub's
-clock (astribot/station-gateway/sntp.go), usually by a name the site's network declares: the station-gateway keeps it
-in the machine's /etc/hosts, which this container mounts as its own, so every measurement resolves it anew. Without a time source in the profile, or while none answers, it changes
-nothing.
-
-While more than one phc2sys sets the system clock (the vendor's start script has no lock, so two starts of it leave
-two), it saws by tens of ms and any measurement of it is an alias: the state is contested, nothing is measured or
-stepped, and the hardware clock runs at its own rate. Where a jump would be allowed (below: its driver
-stopped), the surplus copies get SIGTERM (repair): of the phc2sys that write the system clock from one NIC, and of
-that NIC's ptp4l, all but one each; nothing else of the vendor's is touched, and no more than once a
-boot (a vendor that starts two again would have its arms lowered again and again). Both that stay are of one run of the script: the one whose output the vendor's ptp_monitor holds open,
-else the newest. The next pass measures again.
-
-The state is on the Node: label rlark.io/clock-state (locked: |offset| + round trip / 2 within LOCKED_SECONDS |
-slewing | imprecise | contested | no_source | unreachable | no_hardware_clock) and annotation rlark.io/clock-report
-(offset_ms, round_trip_ms, frequency_ppm, source, device, at; contested has
-contested, how many phc2sys there are, and surplus, how many copies a repair would end now, in place of offset_ms),
-and in
-/run/rlark/s1u/clock.json on the host, which node_profile.sh status notes.
-
-Standard library only (/usr/bin/python3); privileged for the hardware clock's device, in the host's PID namespace."""
+The state is on the Node: label rlark.io/clock-state (locked | slewing | imprecise | contested | no_source |
+unreachable | no_hardware_clock), annotation rlark.io/clock-report, and in /run/rlark/s1u/clock.json on the host.
+"""
 import ctypes
 import glob
 import json
 import os
 import signal
 import socket
-import ssl
 import struct
+import sys
 import threading
 import time
-import urllib.request
 
-ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # kube.py, beside this directory
+import kube  # noqa: E402
+
 STATE, REPORT = "rlark.io/clock-state", "rlark.io/clock-report"
 PERIOD_SECONDS, RETRY_SECONDS = 16, 2  # a site that answers again is measured within seconds
 LIMIT_PPM = 500.0
@@ -84,15 +55,6 @@ class Timex(ctypes.Structure):
                 ("stabil", ctypes.c_long), ("jitcnt", ctypes.c_long), ("calcnt", ctypes.c_long),
                 ("errcnt", ctypes.c_long), ("stbcnt", ctypes.c_long), ("tai", ctypes.c_int),
                 ("padding", ctypes.c_int * 11)]
-
-
-def api_server():
-    """host:port of the API server as this robot's kubelet reaches it (the node tuner writes it): the cluster's
-    service address answers only once kube-proxy runs again after kubelet started (a takeover), this one at once."""
-    try:
-        return open("/host/api-server").read().strip()
-    except OSError:
-        return "%s:%s" % (os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"])
 
 
 def offset_of(reply, sent, received):
@@ -129,10 +91,8 @@ def measure(source, exchanges=4):
 class Servo:
     """A PI servo on the offset (seconds ahead): the hardware clock's frequency in ppm, within LIMIT_PPM. The gains
     are low and critically damped (0.05 and 0.05 ** 2 / 4 per period): the offset is SNTP's through the site's tunnel,
-    a millisecond or two of noise, and this clock is the grandmaster of the robot's PTP. With linuxptp's gains (0.7,
-    0.3) that noise moved its rate by 100 ppm and more from one period to the next (12-03: -162, -57, -12, +14 ppm
-    in eight minutes on a locked robot), while every robot's vendor monitor said PC 时间同步失败 (12260000) every
-    two minutes."""
+    a millisecond or two of noise, and this clock is the grandmaster of the robot's PTP. With linuxptp's gains that
+    noise moved its rate by 100 ppm from one period to the next, and the vendor's monitor reported 12260000."""
 
     def __init__(self, period=PERIOD_SECONDS, total=0.0):
         self.proportional, self.integral, self.sum = 0.05 / period, 0.05 ** 2 / 4 / period, total
@@ -285,12 +245,7 @@ def untrim():
 
 def publish(node, label, report=None):
     annotations = {} if report is None else {REPORT: json.dumps(report)}
-    request = urllib.request.Request(
-        "https://%s/api/v1/nodes/%s" % (api_server(), node),
-        data=json.dumps({"metadata": {"labels": {STATE: label}, "annotations": annotations}}).encode(),
-        method="PATCH", headers={"Authorization": "Bearer " + open(ACCOUNT + "/token").read(),
-                                 "Content-Type": "application/merge-patch+json"})
-    urllib.request.urlopen(request, context=ssl.create_default_context(cafile=ACCOUNT + "/ca.crt"), timeout=10)
+    kube.request("PATCH", "/api/v1/nodes/" + node, {"metadata": {"labels": {STATE: label}, "annotations": annotations}}).close()
 
 
 def answer(request, received, now):
@@ -316,13 +271,62 @@ def serve(address):
                 server.sendto(answer(request, received, time.time()), client)
 
 
+def handle_contested(chain, device, driver, source, label):
+    """More than one phc2sys writes the system clock: zero the trim, end surplus copies once a boot when idle."""
+    adjust(device, ppm=0.0)
+    repaired = os.path.exists(REPAIRED)
+    ending = [] if repaired else surplus(chain, monitored())
+    if ending and idle(driver):
+        repair(ending)
+        ending = []
+    elif repaired and label != "contested":
+        print("Clock: contested again after this boot's repair: left to the vendor", flush=True)
+    return "contested", dict(contested=len(writers(chain)), surplus=len(ending), frequency_ppm=0.0, source=source,
+                             device=device, at=time.time())
+
+
+def trim_clock(source, driver, device, servo, stepped):
+    """One SNTP measurement and trim (or holdover on unreachable): (state, wait, report, stepped)."""
+    try:
+        offset, round_trip = measure(source)
+    except OSError:
+        adjust(device, ppm=servo.held())  # holdover: a restarted container's clock keeps the learned rate
+        return "unreachable", RETRY_SECONDS, None, stepped
+    # Queued on a busy link the exchange proves only the part of the offset beyond half its round trip:
+    # the servo is steered by that alone (none while within it), and nothing is jumped.
+    if round_trip > ROUND_TRIP_SECONDS:
+        proven = max(0.0, abs(offset) - round_trip / 2)
+        now, ppm = "imprecise", servo.frequency(proven if offset > 0 else -proven)
+    elif abs(offset) - round_trip / 2 > LOCKED_SECONDS and idle(driver):
+        if time.monotonic() - stepped >= SETTLE_SECONDS:
+            adjust(device, step=-offset)
+            stepped = time.monotonic()
+        now, ppm = "slewing", servo.held()
+        print("Stepped %s by %+.4f s (its driver stopped)" % (device, -offset), flush=True)
+    else:
+        ppm = servo.frequency(offset)
+        now = "locked" if abs(offset) + round_trip / 2 <= LOCKED_SECONDS else "slewing"
+        with open(SERVO + ".new", "w") as target:
+            json.dump(dict(sum=servo.sum, at=time.time()), target)
+        os.replace(SERVO + ".new", SERVO)
+    adjust(device, ppm=ppm)
+    report = dict(offset_ms=round(offset * 1e3, 3), round_trip_ms=round(round_trip * 1e3, 3),
+                  frequency_ppm=round(ppm, 2), source=source, device=device, at=time.time())
+    return now, PERIOD_SECONDS, report, stepped
+
+
+def write_clock_report(report, state):
+    """Persist ``report`` with ``state`` to /host/clock.json for the power service and node tuner."""
+    report["state"] = state
+    with open("/host/clock.json.new", "w") as target:
+        json.dump(report, target)
+    os.replace("/host/clock.json.new", "/host/clock.json")
+
+
 def main():
-    lines = (line.split("=", 1) for line in open(os.environ["S1U_NODE_PROFILE"]).read().splitlines()
-             if "=" in line and line[0] != "#")
-    profile = {key: value.strip('"') for key, value in lines}
-    # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too (device_pod.yaml).
-    os.sched_setaffinity(0, {cpu for part in profile["S1U_KUBERNETES_CPUS"].split(",")
-                             for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)})
+    profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
+    # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too.
+    os.sched_setaffinity(0, kube.cpus(profile["S1U_KUBERNETES_CPUS"]))
     source, driver, node = os.environ.get("S1U_SITE_TIME_SOURCE", ""), profile["S1U_VENDOR_DRIVER"], os.environ["NODE_NAME"]
     try:
         servo = Servo(total=json.load(open(SERVO))["sum"])
@@ -343,53 +347,15 @@ def main():
         chain = copies()
         device = hardware_clock([command for _, command in processes()])
         if device and len(writers(chain)) > 1:
-            now = "contested"
-            adjust(device, ppm=0.0)
-            repaired = os.path.exists(REPAIRED)
-            ending = [] if repaired else surplus(chain, monitored())
-            if ending and idle(driver):
-                repair(ending)
-                ending = []
-            elif repaired and label != "contested":
-                print("Clock: contested again after this boot's repair: left to the vendor", flush=True)
-            report = dict(contested=len(writers(chain)), surplus=len(ending), frequency_ppm=0.0, source=source,
-                          device=device, at=time.time())
+            now, report = handle_contested(chain, device, driver, source, label)
         elif not source:
             now = "no_source"
         elif device is None:
             now = "no_hardware_clock"  # the vendor's phc2sys is not up (yet)
         else:
-            try:
-                offset, round_trip = measure(source)
-            except OSError:
-                now, wait = "unreachable", RETRY_SECONDS
-                adjust(device, ppm=servo.held())  # holdover: a restarted container's clock keeps the learned rate
-            else:
-                # Queued on a busy link the exchange proves only the part of the offset beyond half its round trip:
-                # the servo is steered by that alone (none while within it), and nothing is jumped.
-                if round_trip > ROUND_TRIP_SECONDS:
-                    proven = max(0.0, abs(offset) - round_trip / 2)
-                    now, ppm = "imprecise", servo.frequency(proven if offset > 0 else -proven)
-                elif abs(offset) - round_trip / 2 > LOCKED_SECONDS and idle(driver):
-                    if time.monotonic() - stepped >= SETTLE_SECONDS:
-                        adjust(device, step=-offset)
-                        stepped = time.monotonic()
-                    now, ppm = "slewing", servo.held()
-                    print("Stepped %s by %+.4f s (its driver stopped)" % (device, -offset), flush=True)
-                else:
-                    ppm = servo.frequency(offset)
-                    now = "locked" if abs(offset) + round_trip / 2 <= LOCKED_SECONDS else "slewing"
-                    with open(SERVO + ".new", "w") as target:
-                        json.dump(dict(sum=servo.sum, at=time.time()), target)
-                    os.replace(SERVO + ".new", SERVO)
-                adjust(device, ppm=ppm)
-                report = dict(offset_ms=round(offset * 1e3, 3), round_trip_ms=round(round_trip * 1e3, 3),
-                              frequency_ppm=round(ppm, 2), source=source, device=device, at=time.time())
+            now, wait, report, stepped = trim_clock(source, driver, device, servo, stepped)
         if report:
-            report["state"] = now  # for the power service, which waits for a lock before it starts the driver
-            with open("/host/clock.json.new", "w") as target:
-                json.dump(report, target)
-            os.replace("/host/clock.json.new", "/host/clock.json")
+            write_clock_report(report, now)
         if now != label or (report and time.time() - published > 60):
             if now != label:  # one line per change
                 print("Clock: %s %s" % (now, report or ""), flush=True)

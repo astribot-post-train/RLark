@@ -44,7 +44,7 @@ type TargetResolver interface {
 // and request ID as its key. It returns the recorded result on retries and
 // rejects requests whose contents differ from the existing record.
 type Journal interface {
-	Submit(context.Context, Command) (created bool, err error)
+	Submit(context.Context, Command, time.Time) (created bool, err error)
 }
 
 type CommandRoutes struct {
@@ -108,14 +108,14 @@ func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action strin
 	actor, _ := r.Context().Value(actorKey{}).(string)
 	now := time.Now()
 	result := receipt{Request: request, Status: http.StatusServiceUnavailable}
-	if actor == "" || h.Targets == nil || h.Journal == nil {
+	if actor == "" {
 		writeJSON(w, result.Status, result)
 		return
 	}
 	_, err := h.Targets.Resolve(r.Context(), request.Target)
 	if err == nil && action == "hold-begin" {
 		var created bool
-		created, err = h.Journal.Submit(r.Context(), Command{Request: request, Kind: "pose-hold", Actor: actor})
+		created, err = h.Journal.Submit(r.Context(), Command{Request: request, Kind: "pose-hold", Actor: actor}, now.UTC())
 		if err == nil && !created {
 			err = ErrConflict
 		}
@@ -180,7 +180,7 @@ func (request Request) valid() bool {
 func (h CommandRoutes) submit(r *http.Request, request Request, kind, value, namespace string) receipt {
 	result := receipt{Request: request, Status: http.StatusServiceUnavailable, Reason: "station operations unavailable"}
 	actor, _ := r.Context().Value(actorKey{}).(string)
-	if actor == "" || h.Targets == nil || h.Journal == nil {
+	if actor == "" {
 		return result
 	}
 	owner, err := h.Targets.Resolve(r.Context(), request.Target)
@@ -195,10 +195,7 @@ func (h CommandRoutes) submit(r *http.Request, request Request, kind, value, nam
 	if kind == "machine-restart" {
 		journal = h.Restarts
 	}
-	if journal == nil {
-		return result
-	}
-	created, err := journal.Submit(r.Context(), Command{Request: request, Kind: kind, Value: value, Actor: actor})
+	created, err := journal.Submit(r.Context(), Command{Request: request, Kind: kind, Value: value, Actor: actor}, time.Now().UTC())
 	switch {
 	case errors.Is(err, ErrConflict), errors.Is(err, ErrTarget):
 		result.Status, result.Reason = http.StatusConflict, ErrConflict.Error()

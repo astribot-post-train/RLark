@@ -31,7 +31,7 @@ func (m testRegistrations) ResolveNamespace(_ context.Context, namespace string)
 
 type testNodeReadiness struct{ ready bool }
 
-func (r testNodeReadiness) Ready(context.Context, string, string, string) (bool, error) {
+func (r testNodeReadiness) Ready(context.Context, string, string) (bool, error) {
 	return r.ready, nil
 }
 

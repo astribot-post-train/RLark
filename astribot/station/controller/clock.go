@@ -26,8 +26,8 @@ const (
 	ntpUnixEpoch   = 2208988800            // seconds from 1900 to 1970
 )
 
-// clockContestedReason is shown as it is by Fleet (after "RLark 测不到它的时钟："); the console knows it by "contested".
-const clockContestedReason = "contested：不止一个 phc2sys 在改它的系统时钟，测到的偏差不可信；整机重启机器人后恢复"
+// clockContestedReason starts with the code the console knows it by (Contested); Fleet shows it as it is.
+const clockContestedReason = "Contested: more than one phc2sys sets the node's system clock, so its measured offset cannot be trusted; restart the whole robot to recover"
 
 // ClockSample is a clock against this machine's: how far it is ahead, and the round trip of the exchange it is from.
 type ClockSample struct{ Offset, RoundTrip time.Duration }
@@ -72,20 +72,18 @@ func (r *ClockReporter) report(ctx context.Context) error {
 	if err := r.Reader.List(ctx, enrollments); err != nil {
 		return fmt.Errorf("list NetworkEnrollments: %w", err)
 	}
+	measured := func(enrollment *stationv1alpha1.NetworkEnrollment) bool {
+		return !enrollment.Spec.Retired && enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled && enrollment.Status.TunnelAddress != ""
+	}
 	synced := r.Synced()
 	samples, failures := make([]ClockSample, len(enrollments.Items)), make([]error, len(enrollments.Items))
 	var measuring sync.WaitGroup
 	for i := range enrollments.Items {
-		status := enrollments.Items[i].Status
-		if enrollments.Items[i].Spec.Retired || status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || status.TunnelAddress == "" || !synced {
+		if !synced {
 			failures[i] = errors.New("the management plane's own clock is not synchronised")
-			continue
+		} else if address := enrollments.Items[i].Status.TunnelAddress; measured(&enrollments.Items[i]) {
+			measuring.Go(func() { samples[i], failures[i] = r.Measure(ctx, address) })
 		}
-		measuring.Add(1)
-		go func() {
-			defer measuring.Done()
-			samples[i], failures[i] = r.Measure(ctx, status.TunnelAddress)
-		}()
 	}
 	measuring.Wait()
 	if r.misses == nil {
@@ -94,7 +92,7 @@ func (r *ClockReporter) report(ctx context.Context) error {
 	var errs []error
 	for i := range enrollments.Items {
 		enrollment := &enrollments.Items[i]
-		if enrollment.Spec.Retired || enrollment.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || enrollment.Status.TunnelAddress == "" {
+		if !measured(enrollment) {
 			continue
 		}
 		name := client.ObjectKeyFromObject(enrollment)

@@ -84,32 +84,26 @@ func NewKubeconfigNodeReader(source MemberKubeconfigSource) *KubeconfigNodeReade
 
 // Client resolves a verified member API client and refreshes it on credential rotation.
 func (r *KubeconfigNodeReader) Client(ctx context.Context, clusterID string) (kubernetes.Interface, error) {
-	if clusterID == "" {
-		return nil, errors.New("cluster ID is required")
-	}
 	kubeconfig, err := r.source.Kubeconfig(ctx, clusterID)
 	if err != nil {
 		return nil, fmt.Errorf("resolve member Kubernetes credentials: %w", err)
 	}
 	digest := sha256.Sum256(kubeconfig)
 	r.mu.Lock()
-	entry, ok := r.cache[clusterID]
-	if !ok || entry.digest != digest {
-		config, configErr := secureRESTConfigFromKubeconfig(kubeconfig)
-		if configErr != nil {
-			r.mu.Unlock()
-			return nil, fmt.Errorf("member kubeconfig is not supported: %w", configErr)
-		}
-		memberClient, clientErr := kubernetes.NewForConfig(config)
-		if clientErr != nil {
-			r.mu.Unlock()
-			return nil, fmt.Errorf("create member Kubernetes client: %w", clientErr)
-		}
-		entry = cachedMemberClient{digest: digest, client: memberClient}
-		r.cache[clusterID] = entry
+	defer r.mu.Unlock()
+	if entry, ok := r.cache[clusterID]; ok && entry.digest == digest {
+		return entry.client, nil
 	}
-	r.mu.Unlock()
-	return entry.client, nil
+	config, err := secureRESTConfigFromKubeconfig(kubeconfig)
+	if err != nil {
+		return nil, fmt.Errorf("member kubeconfig is not supported: %w", err)
+	}
+	memberClient, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create member Kubernetes client: %w", err)
+	}
+	r.cache[clusterID] = cachedMemberClient{digest: digest, client: memberClient}
+	return memberClient, nil
 }
 
 func secureRESTConfigFromKubeconfig(kubeconfig []byte) (*rest.Config, error) {

@@ -46,36 +46,23 @@ export function removalWorkloadPreview(
   pods: string[],
   limit: number,
 ): { visible: string[]; hiddenCount: number } {
-  const visibleCount = Math.max(0, Math.floor(limit));
-  return {
-    visible: pods.slice(0, visibleCount),
-    hiddenCount: Math.max(0, pods.length - visibleCount),
-  };
+  return { visible: pods.slice(0, limit), hiddenCount: Math.max(0, pods.length - limit) };
 }
 
-// The stages of a removal, as the NodeOperation names them.
-export const removalStages = [
-  "Preflight",
-  "PowerOff",
-  "Drain",
-  "RemovePeer",
-  "Reset",
-  "DeleteNode",
-  "VerifyRemoval",
-];
-
-const stageLabels: Record<string, { zh: string; en: string }> = {
-  Preflight: { zh: "检查", en: "Checking" },
-  PowerOff: { zh: "机器人下电", en: "Powering the robot off" },
-  Drain: { zh: "清空节点", en: "Draining" },
-  RemovePeer: { zh: "移出隧道", en: "Leaving the tunnel" },
-  Reset: { zh: "重置机器", en: "Resetting the machine" },
-  DeleteNode: { zh: "删除节点对象", en: "Deleting the Node" },
-  VerifyRemoval: { zh: "确认已删除", en: "Verifying" },
+const stageLabels: Record<string, [zh: string, en: string]> = {
+  Preflight: ["检查", "Checking"],
+  PowerOff: ["机器人下电", "Powering the robot off"],
+  Drain: ["清空节点", "Draining"],
+  RemovePeer: ["移出隧道", "Leaving the tunnel"],
+  Reset: ["重置机器", "Resetting the machine"],
+  DeleteNode: ["删除节点对象", "Deleting the Node"],
+  VerifyRemoval: ["确认已删除", "Verifying"],
 };
+// The stages of a removal, in the order the NodeOperation goes through them.
+export const removalStages = Object.keys(stageLabels);
 
 export function removalStageLabel(stage: string, zh: boolean): string {
-  return stageLabels[stage]?.[zh ? "zh" : "en"] ?? stage;
+  return stageLabels[stage]?.[zh ? 0 : 1] ?? stage;
 }
 
 // How many stages are done: a NodeOperation names the last one it completed.
@@ -90,12 +77,7 @@ export function removalOutcome(
   operation: NodeOperation,
 ): "active" | "succeeded" | "failed" {
   if (operation.status?.phase === "Succeeded") return "succeeded";
-  if (
-    operation.status?.phase === "Failed" ||
-    operation.status?.phase === "Blocked"
-  )
-    return "failed";
-  return "active";
+  return removalIsActive(operation) ? "active" : "failed";
 }
 
 export function removalIsActive(operation: NodeOperation): boolean {
@@ -221,33 +203,17 @@ export interface StoredRemoval {
   startedAt: number;
 }
 
-export function parseStoredRemovals(
-  value: string | null,
-  now = Date.now(),
-): StoredRemoval[] {
-  if (!value) return [];
+// This page alone writes the records: only their age is checked, and an unreadable value starts afresh.
+export function parseStoredRemovals(value: string | null, now = Date.now()): StoredRemoval[] {
   try {
-    const parsed: unknown = JSON.parse(value);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((entry): entry is StoredRemoval => {
-        if (!entry || typeof entry !== "object") return false;
-        const item = entry as Partial<StoredRemoval>;
-        return (
-          typeof item.clusterID === "string" &&
-          typeof item.nodeName === "string" &&
-          typeof item.operationName === "string" &&
-          Number.isInteger(item.attempt) &&
-          typeof item.startedAt === "number" &&
-          now - item.startedAt <= maxRemovalAgeMs &&
-          now >= item.startedAt
-        );
-      })
+    return (JSON.parse(value ?? "[]") as StoredRemoval[])
+      .filter((item) => now >= item.startedAt && now - item.startedAt <= maxRemovalAgeMs)
       .slice(0, 10);
   } catch {
     return [];
   }
 }
+
 // The site nodes a phase filter shows: every one that was not removed, or those of the phase asked for. A removed
 // node's record is no node of the site: the list leaves it out unless it is asked for.
 export function stationsOfPhase(
@@ -273,6 +239,23 @@ export function stationHasNodeUIDConflict(item: StationItem): boolean {
         condition.reason === "NodeUIDChanged",
     ) === true
   );
+}
+
+export function durationLabel(milliseconds: number, zh: boolean): string {
+  const totalMinutes = Math.floor(milliseconds / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (zh) return hours ? `${hours} 小时 ${minutes} 分钟` : `${totalMinutes} 分钟`;
+  return hours ? `${hours}h ${minutes}m` : `${totalMinutes}m`;
+}
+
+export function removalStuckState(operation: NodeOperation | undefined, zh: boolean) {
+  const stage = operation?.status?.stage;
+  const stageLabel = removalStageLabel(stage ?? "Preflight", zh);
+  const done = removalStagesDone(stage);
+  const stuck = Boolean(operation && removalLooksStuck(operation));
+  const noProgressMs = stuck ? removalNoProgressMs(operation!)! : 0;
+  return { stage, stageLabel, done, stuck, noProgressMs };
 }
 
 export function stationDeletable(item: StationItem, hasNode: boolean): boolean {

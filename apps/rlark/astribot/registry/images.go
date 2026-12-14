@@ -21,11 +21,15 @@ const (
 	registryConfigLimit   = 4 << 20
 )
 
+// The kinds of manifest an image is: an index of per-platform manifests, or one image.
 const (
-	mediaTypeOCIIndex        = "application/vnd.oci.image.index.v1+json"
-	mediaTypeOCIManifest     = "application/vnd.oci.image.manifest.v1+json"
-	mediaTypeDockerList      = "application/vnd.docker.distribution.manifest.list.v2+json"
-	mediaTypeDockerManifest  = "application/vnd.docker.distribution.manifest.v2+json"
+	MediaTypeOCIIndex       = "application/vnd.oci.image.index.v1+json"
+	MediaTypeOCIManifest    = "application/vnd.oci.image.manifest.v1+json"
+	MediaTypeDockerList     = "application/vnd.docker.distribution.manifest.list.v2+json"
+	MediaTypeDockerManifest = "application/vnd.docker.distribution.manifest.v2+json"
+)
+
+const (
 	attestationReferenceType = "vnd.docker.reference.type"
 	attestationManifestType  = "attestation-manifest"
 )
@@ -47,23 +51,27 @@ type TagDetail struct {
 	Error     string   `json:"error,omitempty"`
 }
 
-type registryDescriptor struct {
+// Descriptor is one entry of a manifest: a blob (config, layer) or, in an index, a per-platform manifest.
+type Descriptor struct {
 	MediaType   string            `json:"mediaType"`
 	Digest      string            `json:"digest"`
 	Size        int64             `json:"size"`
-	Annotations map[string]string `json:"annotations"`
-	Platform    *struct {
-		OS           string `json:"os"`
-		Architecture string `json:"architecture"`
-		Variant      string `json:"variant"`
-	} `json:"platform"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+	Platform    *Platform         `json:"platform,omitempty"`
 }
 
-type registryManifestDocument struct {
-	MediaType string               `json:"mediaType"`
-	Config    registryDescriptor   `json:"config"`
-	Layers    []registryDescriptor `json:"layers"`
-	Manifests []registryDescriptor `json:"manifests"`
+type Platform struct {
+	OS           string `json:"os"`
+	Architecture string `json:"architecture"`
+	Variant      string `json:"variant,omitempty"`
+}
+
+// Manifest is an image manifest or an index of them, as far as RLark reads either.
+type Manifest struct {
+	MediaType string       `json:"mediaType"`
+	Config    Descriptor   `json:"config"`
+	Layers    []Descriptor `json:"layers"`
+	Manifests []Descriptor `json:"manifests"`
 }
 
 var digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
@@ -78,7 +86,7 @@ var errRegistryImageUnavailable = errors.New("image metadata unavailable")
 
 // ResolveImageInfo reads a manifest and verifies the config and any selected child digest.
 func ResolveImageInfo(ctx context.Context, read Read, repository string, body []byte, mediaType string) (ImageInfo, error) {
-	var document registryManifestDocument
+	var document Manifest
 	if err := json.Unmarshal(body, &document); err != nil {
 		return ImageInfo{}, errRegistryImageUnavailable
 	}
@@ -86,7 +94,7 @@ func ResolveImageInfo(ctx context.Context, read Read, repository string, body []
 		mediaType = document.MediaType
 	}
 	switch mediaType {
-	case mediaTypeOCIIndex, mediaTypeDockerList:
+	case MediaTypeOCIIndex, MediaTypeDockerList:
 		platforms, chosen := indexPlatforms(document.Manifests)
 		if chosen == nil {
 			return ImageInfo{}, errRegistryImageUnavailable
@@ -95,8 +103,8 @@ func ResolveImageInfo(ctx context.Context, read Read, repository string, body []
 		if err != nil {
 			return ImageInfo{}, err
 		}
-		var child registryManifestDocument
-		if err := json.Unmarshal(childBody, &child); err != nil || (child.MediaType != "" && child.MediaType != mediaTypeOCIManifest && child.MediaType != mediaTypeDockerManifest) {
+		var child Manifest
+		if err := json.Unmarshal(childBody, &child); err != nil || (child.MediaType != "" && child.MediaType != MediaTypeOCIManifest && child.MediaType != MediaTypeDockerManifest) {
 			return ImageInfo{}, errRegistryImageUnavailable
 		}
 		info, err := imageInfoFromManifest(ctx, read, repository, child)
@@ -105,7 +113,7 @@ func ResolveImageInfo(ctx context.Context, read Read, repository string, body []
 		}
 		info.Platforms = platforms
 		return info, nil
-	case mediaTypeOCIManifest, mediaTypeDockerManifest:
+	case MediaTypeOCIManifest, MediaTypeDockerManifest:
 		return imageInfoFromManifest(ctx, read, repository, document)
 	default:
 		return ImageInfo{}, errRegistryImageUnavailable
@@ -114,9 +122,9 @@ func ResolveImageInfo(ctx context.Context, read Read, repository string, body []
 
 // indexPlatforms lists real platforms in an index, skipping attestation
 // entries, and picks linux/amd64 or else the first real platform.
-func indexPlatforms(manifests []registryDescriptor) ([]string, *registryDescriptor) {
+func indexPlatforms(manifests []Descriptor) ([]string, *Descriptor) {
 	var platforms []string
-	var chosen *registryDescriptor
+	var chosen *Descriptor
 	for i := range manifests {
 		entry := &manifests[i]
 		if entry.Platform == nil || entry.Platform.OS == "unknown" || entry.Annotations[attestationReferenceType] == attestationManifestType || !ValidDigest(entry.Digest) {
@@ -138,7 +146,7 @@ func platformName(os, architecture, variant string) string {
 	return name
 }
 
-func imageInfoFromManifest(ctx context.Context, read Read, repository string, manifest registryManifestDocument) (ImageInfo, error) {
+func imageInfoFromManifest(ctx context.Context, read Read, repository string, manifest Manifest) (ImageInfo, error) {
 	if !ValidDigest(manifest.Config.Digest) || manifest.Config.Size < 0 || manifest.Config.Size > registryConfigLimit {
 		return ImageInfo{}, errRegistryImageUnavailable
 	}
@@ -158,7 +166,7 @@ func imageInfoFromManifest(ctx context.Context, read Read, repository string, ma
 		return ImageInfo{}, errRegistryImageUnavailable
 	}
 	body, err := readLimited(response.Body, registryConfigLimit)
-	if err != nil || contentDigest(body) != manifest.Config.Digest {
+	if err != nil || Digest(body) != manifest.Config.Digest {
 		return ImageInfo{}, errRegistryImageUnavailable
 	}
 	var config struct {
@@ -192,12 +200,12 @@ func FetchManifest(ctx context.Context, read Read, repository, reference, expect
 	if err != nil {
 		return nil, "", "", err
 	}
-	digest := contentDigest(body)
+	digest := Digest(body)
 	if reported := response.Header.Get("Docker-Content-Digest"); reported != "" && reported != digest {
 		return nil, "", "", errRegistryImageUnavailable
 	}
 	if expected != "" && expected != digest {
-		return nil, "", "", errRegistryImageUnavailable
+		return nil, "", "", fmt.Errorf("%w: %s@%s: the registry answered a manifest of %s", errRegistryImageUnavailable, repository, reference, digest)
 	}
 	mediaType, _, _ := strings.Cut(response.Header.Get("Content-Type"), ";")
 	return body, strings.TrimSpace(mediaType), digest, nil
@@ -214,7 +222,8 @@ func readLimited(reader io.Reader, limit int64) ([]byte, error) {
 	return body, nil
 }
 
-func contentDigest(body []byte) string {
+// Digest is the sha256 digest content is named by in a registry.
+func Digest(body []byte) string {
 	sum := sha256.Sum256(body)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }

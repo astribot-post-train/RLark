@@ -7,27 +7,13 @@
 # how it goes live). One build at a time: the machine's lock (/var/lib/rlark/release/builds/lock) is taken before the
 # build's directory is laid down and held until run.sh ends, so a build started again while one runs leaves that one
 # alone. FLEET_COMMIT is Fleet's commit in full, whose images Fleet's build Jobs made; a release of RLark alone names
-# the live release's (its source.fleet). BUILD_MEMORY, BUILD_RESERVE, BUILD_CPUS, BUILD_PARALLELISM and BUILD_WAIT set here are
-# run.sh's on the machine. A build takes long: run it where the ssh session is not lost (tmux); its log
-# stays in the build's directory either way.
+# the live release's (its source.fleet). BUILD_MEMORY, BUILD_RESERVE, BUILD_CPUS, BUILD_PARALLELISM, BUILD_WAIT and
+# VITE_STATION_WHEP(_NODES) set here are run.sh's on the machine, which checks them. A build takes long: run it where
+# the ssh session is not lost (tmux); its log stays in the build's directory either way.
 set -euo pipefail
 entry=${ENTRY:-5090}
 VITE_STATION_WHEP=${VITE_STATION_WHEP:-0}
 VITE_STATION_WHEP_NODES=${VITE_STATION_WHEP_NODES:-}
-valid_node_list() {
-  local label='[a-z0-9]([-a-z0-9]*[a-z0-9])?'
-  local node="$label(\.$label)*"
-  [[ $1 =~ ^$node(,$node)*$ ]]
-}
-[[ $VITE_STATION_WHEP == 0 || $VITE_STATION_WHEP == 1 ]] || { echo "VITE_STATION_WHEP must be 0 or 1" >&2; exit 1; }
-if [[ $VITE_STATION_WHEP == 1 ]]; then
-  valid_node_list "$VITE_STATION_WHEP_NODES" || {
-    echo "VITE_STATION_WHEP=1 requires comma-separated Kubernetes node names in VITE_STATION_WHEP_NODES" >&2
-    exit 1
-  }
-else
-  VITE_STATION_WHEP_NODES=
-fi
 cd "$(dirname "$0")/../.."
 if [[ $1 == base ]]; then
   rlark=$(git rev-parse --verify "${2:?the RLark commit}^{commit}")

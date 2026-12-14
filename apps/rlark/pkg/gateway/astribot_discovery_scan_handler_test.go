@@ -62,7 +62,7 @@ func TestDiscoveryScanRequestsAreSiteScopedAndCoalesced(t *testing.T) {
 	}
 	check(http.MethodPost, `{"id":"`+requestID+`"}`, requestID, "Running", 202)
 	check(http.MethodPost, `{"id":"`+nextID+`"}`, requestID, "Running", 202)
-	resource := client.Resource(siteNetworkGVR).Namespace(network.GetNamespace())
+	resource := client.Resource(stationidentity.SiteNetworkGVR).Namespace(network.GetNamespace())
 	stored, err := resource.Get(ctx, network.GetName(), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)

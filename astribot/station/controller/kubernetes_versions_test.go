@@ -3,12 +3,12 @@ package controller
 import (
 	"context"
 	"errors"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"reflect"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/version"
 	fakediscovery "k8s.io/client-go/discovery/fake"
@@ -29,20 +29,11 @@ func (m memberClients) Client(_ context.Context, cluster string) (kubernetes.Int
 }
 
 func TestKubernetesVersionReporterAnnotatesNodes(t *testing.T) {
-	cluster := func(name string) *unstructured.Unstructured {
-		c := &unstructured.Unstructured{}
-		c.SetGroupVersionKind(clusterGVK)
-		c.SetName(name)
-		_ = unstructured.SetNestedField(c.Object, name, "spec", "agentNamespace")
-		return c
+	cluster := func(name string) *rlarkv1alpha1.Cluster {
+		return &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: name}}
 	}
-	node := func(namespace, name string, annotations map[string]string) *unstructured.Unstructured {
-		n := &unstructured.Unstructured{}
-		n.SetGroupVersionKind(rlarkNodeGVK)
-		n.SetNamespace(namespace)
-		n.SetName(name)
-		n.SetAnnotations(annotations)
-		return n
+	node := func(namespace, name string, annotations map[string]string) *rlarkv1alpha1.Node {
+		return &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name, Annotations: annotations}}
 	}
 	memberNode := func(name, kubelet string) *corev1.Node {
 		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: kubelet}}}
@@ -57,13 +48,15 @@ func TestKubernetesVersionReporterAnnotatesNodes(t *testing.T) {
 		if err := c.Get(ctx, client.ObjectKeyFromObject(got), got); err != nil {
 			t.Fatal(err)
 		}
-		return got.GetAnnotations()
+		return got.Annotations
 	}
 	// The robot cluster was upgraded; one robot's kubelet is still the old one and one RLark Node has no member Node.
 	// The cloud cluster cannot be reached: it keeps what was read before and says so.
 	old := map[string]string{KubernetesVersionAnnotation: "v1.33.13", KubeletVersionAnnotation: "v1.33.13"}
 	patches := 0
-	management := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(
+	scheme := runtime.NewScheme()
+	_ = rlarkv1alpha1.AddToScheme(scheme)
+	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		cluster("rlark-robot-s1u-01"), cluster("rlark-ksyun-gpu"),
 		node("rlark-robot-s1u-01", "alexfu", old), node("rlark-robot-s1u-01", "s1u-01-x86", old), node("rlark-robot-s1u-01", "s1u-03-x86", nil),
 		node("rlark-ksyun-gpu", "10-0-2-57", old),

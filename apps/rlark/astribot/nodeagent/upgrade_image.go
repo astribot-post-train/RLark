@@ -7,7 +7,11 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
+
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 )
 
 // ErrImageDeclarationChanged is terminal for the current attempt. A concurrent
@@ -31,22 +35,17 @@ type clusterImages interface {
 // snapshot, then updates only spec.nodeAgents.image. The Kubernetes
 // resourceVersion on the object fences changes between the read and write.
 func ChangeDeclaredImage(ctx context.Context, clusters clusterImages, change ImageChange, checkLease func(context.Context) error) error {
-	if change.Cluster == "" || change.UID == "" || change.From == "" || change.To == "" || checkLease == nil {
-		return fmt.Errorf("incomplete node Agent image change")
-	}
 	cluster, err := clusters.Get(ctx, change.Cluster, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
-	enabled, _, err := unstructured.NestedBool(cluster.Object, "spec", "nodeAgents", "enabled")
-	if err != nil {
-		return fmt.Errorf("read node Agent enablement: %w", err)
+	var typed rlarkv1alpha1.Cluster
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(cluster.Object, &typed); err != nil {
+		return fmt.Errorf("decode Cluster %s: %w", change.Cluster, err)
 	}
-	image, _, err := unstructured.NestedString(cluster.Object, "spec", "nodeAgents", "image")
-	if err != nil {
-		return fmt.Errorf("read node Agent image: %w", err)
-	}
-	if cluster.GetUID() != change.UID || cluster.GetResourceVersion() == "" || cluster.GetDeletionTimestamp() != nil || !enabled || (image != change.From && image != change.To) {
+	declared := ptr.Deref(typed.Spec.NodeAgents, rlarkv1alpha1.ClusterNodeAgents{})
+	image := declared.Image
+	if typed.UID != change.UID || typed.DeletionTimestamp != nil || !declared.Enabled || (image != change.From && image != change.To) {
 		return fmt.Errorf("cluster %s: %w", change.Cluster, ErrImageDeclarationChanged)
 	}
 	if err := checkLease(ctx); err != nil {

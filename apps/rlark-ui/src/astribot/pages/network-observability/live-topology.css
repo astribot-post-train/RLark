@@ -302,12 +302,6 @@
   }
 }
 
-.network-observability-page .registry-collection {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 @media (max-width: 480px) {
   .network-observability-page .live-topo-readout,
   .network-observability-page .live-topo-metrics {

@@ -1,0 +1,118 @@
+package rlarkctl
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+)
+
+// nodeRemove removes nodes from their clusters like the console's dialog does. It first lists the pods that will stop,
+// and targets the node UID that the Station record verified.
+func (o *options) nodeRemove(list operation) *cobra.Command {
+	var clusterID string
+	var noWait bool
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use: "remove <name...>", Short: "Remove nodes from their clusters and wait: power off (a robot), drain, leave the tunnel, reset, delete",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			listed := url.Values{}
+			if clusterID != "" {
+				namespace, err := c.clusterNamespace(ctx, clusterID)
+				if err != nil {
+					return err
+				}
+				listed.Set("namespace", namespace)
+			}
+			targets, err := o.pick(ctx, c, list, listed, args)
+			if err != nil {
+				return err
+			}
+			pods, err := c.rows(ctx, crds+"pods")
+			if err != nil {
+				return err
+			}
+			var removals []removal
+			what := "Remove:"
+			for _, target := range targets {
+				r, said, err := c.removalOf(ctx, target, clusterID, listed.Get("namespace"), pods)
+				if err != nil {
+					return err
+				}
+				removals = append(removals, r)
+				what += said
+			}
+			if err := o.confirm(cmd, what+"\nA robot is powered off first (the arms come down); the machines are reset."); err != nil {
+				return err
+			}
+			return inTurn(removals, func(r removal) error {
+				body := map[string]string{"cluster_id": r.cluster, "request_id": "remove-" + uuid.NewString(), "action": "Remove", "node_name": r.name}
+				if r.uid != "" {
+					body["node_uid"] = r.uid
+				}
+				operation, err := c.call(ctx, http.MethodPost, "/api/v1/station/node-operations", body)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), r.name, text(operation, "metadata.name"))
+				if noWait {
+					return nil
+				}
+				path := withQuery("/api/v1/station/node-operations/"+url.PathEscape(text(operation, "metadata.name")), url.Values{"cluster_id": {r.cluster}})
+				return c.follow(cmd, waitFor{field: "status.phase", done: nodeOpDone, failed: nodeOpBad}, path, nil, timeout)
+			})
+		},
+	}
+	o.selectFlag(cmd)
+	cmd.Flags().StringVar(&clusterID, "cluster-id", "", "The nodes' cluster (default: the Node's; needed for a name RLark has no Node of)")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Ask for it only")
+	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long each may take")
+	return cmd
+}
+
+// removal is a node to remove, with its cluster and the UID its Station record verified ("" when none did).
+type removal struct {
+	picked
+	cluster, uid string
+}
+
+// removalOf finds the cluster and verified UID of the node to remove, and describes it and the pods its removal stops.
+// clusterID and namespace are used when given; otherwise they are looked up from the Node.
+func (c *client) removalOf(ctx context.Context, target picked, clusterID, namespace string, pods []any) (removal, string, error) {
+	r := removal{picked: target, cluster: clusterID}
+	if clusterID == "" {
+		place, err := c.place(ctx, target.name, target.namespace, "")
+		if err != nil {
+			return r, "", err
+		}
+		r.cluster, namespace = place["@cluster"], place["@namespace"]
+	}
+	answer, err := c.list(ctx, "/api/v1/station/stations", url.Values{"cluster_id": {r.cluster}})
+	if err != nil {
+		return r, "", err
+	}
+	records, _ := items(answer)
+	records, _ = selected(records, []string{"metadata.name=" + r.name, "metadata.namespace=" + namespace, "spec.retired!=true", "status.node.state!=Conflict"})
+	if len(records) == 1 {
+		r.uid = text(records[0], "spec.nodeUID")
+	}
+	said := "\n  " + r.name + " of " + r.cluster
+	if r.uid == "" {
+		said += " (by its name: RLark has no verified instance of it)"
+	}
+	running, _ := selected(pods, []string{"status.node=" + r.name, "metadata.namespace=" + namespace, "status.phase!=Succeeded", "status.phase!=Failed"})
+	for _, pod := range running {
+		said += "\n    stops " + cmp.Or(text(pod, "spec.taskName"), text(pod, "metadata.name"))
+	}
+	return r, said, nil
+}

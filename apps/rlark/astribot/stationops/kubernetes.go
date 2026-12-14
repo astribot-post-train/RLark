@@ -15,13 +15,15 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 var (
@@ -41,57 +43,33 @@ type KubernetesTargets struct {
 	Scope      coreclient.ConfigMapInterface
 }
 
-func text(obj *unstructured.Unstructured, path ...string) string {
-	value, _, _ := unstructured.NestedString(obj.Object, path...)
-	return value
+func fromUnstructured[T any](obj *unstructured.Unstructured) (T, error) {
+	var out T
+	err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &out)
+	return out, err
 }
 
 func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, error) {
-	if k.Management == nil || k.Members == nil {
-		return "", errors.New("station target clients unavailable")
-	}
-	scope, err := ReadMemberScope(ctx, k.Scope)
+	members, err := k.members(ctx)
 	if err != nil {
 		return "", err
 	}
-	clusters, err := k.Management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return "", fmt.Errorf("list station clusters: %w", err)
-	}
-	if clusters.GetContinue() != "" {
-		return "", errors.New("station cluster ownership list is incomplete")
-	}
-	index := slices.IndexFunc(clusters.Items, func(item unstructured.Unstructured) bool {
-		return item.GetName() == target.ClusterID
-	})
+	index := slices.IndexFunc(members, func(m member) bool { return m.ID == target.ClusterID })
 	if index < 0 {
 		return "", ErrTarget
 	}
-	cluster := &clusters.Items[index]
-	if !scope.Allows(cluster.GetName(), string(cluster.GetUID())) {
-		return "", ErrTarget
-	}
-	namespace := text(cluster, "spec", "agentNamespace")
-	delisted, _, err := unstructured.NestedBool(cluster.Object, "spec", "delisted")
-	if err != nil || namespace == "" || delisted || cluster.GetDeletionTimestamp() != nil {
-		return "", ErrTarget
-	}
-	for i := range clusters.Items {
-		if i != index && text(&clusters.Items[i], "spec", "agentNamespace") == namespace {
-			return "", ErrTarget
-		}
-	}
-	enrollment, err := k.Management.Resource(enrollmentGVR).Namespace(namespace).Get(ctx, target.Name, metav1.GetOptions{})
+	namespace := members[index].Namespace
+	raw, err := k.Management.Resource(enrollmentGVR).Namespace(namespace).Get(ctx, target.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return "", ErrTarget
 	}
 	if err != nil {
 		return "", fmt.Errorf("read station enrollment: %w", err)
 	}
-	retired, _, err := unstructured.NestedBool(enrollment.Object, "spec", "retired")
-	if err != nil || retired || enrollment.GetDeletionTimestamp() != nil ||
-		text(enrollment, "status", "phase") != "Enrolled" ||
-		text(enrollment, "spec", "clusterID") != target.ClusterID || text(enrollment, "spec", "nodeUID") != target.NodeUID {
+	enrollment, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
+	if err != nil || enrollment.Spec.Retired || enrollment.DeletionTimestamp != nil ||
+		enrollment.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled ||
+		enrollment.Spec.ClusterID != target.ClusterID || enrollment.Spec.NodeUID != target.NodeUID {
 		return "", ErrTarget
 	}
 	member, err := k.Members.MemberClient(ctx, target.ClusterID)
@@ -101,9 +79,6 @@ func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, 
 	if err != nil {
 		return "", fmt.Errorf("open registered member: %w", err)
 	}
-	if member == nil {
-		return "", errors.New("member client unavailable")
-	}
 	node, err := member.CoreV1().Nodes().Get(ctx, target.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return "", ErrTarget
@@ -111,12 +86,52 @@ func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, 
 	if err != nil {
 		return "", fmt.Errorf("read current member node: %w", err)
 	}
-	if node.Name != target.Name || string(node.UID) != target.NodeUID || node.DeletionTimestamp != nil ||
-		!strings.EqualFold(node.Labels["rlark.io/robot-model"], "s1u") ||
-		node.Labels[stations.RobotHolderLabel] == stations.RobotHeldVendor {
+	if node.Name != target.Name || string(node.UID) != target.NodeUID || !operableS1U(node) {
 		return "", ErrTarget
 	}
 	return namespace, nil
+}
+
+// members are the registered clusters in scope whose agent namespace is theirs alone, by ID.
+func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
+	scope, err := ReadMemberScope(ctx, k.Scope)
+	if err != nil {
+		return nil, err
+	}
+	clusters, err := k.Management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list station clusters: %w", err)
+	}
+	if clusters.GetContinue() != "" {
+		return nil, errors.New("station cluster ownership list is incomplete")
+	}
+	decoded := make([]rlarkv1alpha1.Cluster, 0, len(clusters.Items))
+	owners := make(map[string]int, len(clusters.Items))
+	for i := range clusters.Items {
+		cluster, err := fromUnstructured[rlarkv1alpha1.Cluster](&clusters.Items[i])
+		if err != nil {
+			continue
+		}
+		decoded = append(decoded, cluster)
+		owners[cluster.Spec.AgentNamespace]++
+	}
+	result := make([]member, 0, len(decoded))
+	for _, cluster := range decoded {
+		namespace := cluster.Spec.AgentNamespace
+		if namespace == "" || owners[namespace] != 1 || cluster.Spec.Delisted || cluster.DeletionTimestamp != nil {
+			continue
+		}
+		if !scope.Allows(cluster.Name, string(cluster.UID)) {
+			continue
+		}
+		name := cluster.Spec.DisplayName
+		if name == "" {
+			name = cluster.Name
+		}
+		result = append(result, member{ID: cluster.Name, Name: name, Namespace: namespace})
+	}
+	slices.SortFunc(result, func(a, b member) int { return strings.Compare(a.ID, b.ID) })
+	return result, nil
 }
 
 type KubernetesJournal struct {
@@ -133,14 +148,7 @@ func commandName(request Request) string {
 	return "station-command-" + hex.EncodeToString(sum[:])
 }
 
-func (j KubernetesJournal) Submit(ctx context.Context, command Command) (bool, error) {
-	return j.submitAt(ctx, command, time.Now().UTC())
-}
-
-func (j KubernetesJournal) submitAt(ctx context.Context, command Command, at time.Time) (bool, error) {
-	if j.Commands == nil {
-		return false, errors.New("station command journal unavailable")
-	}
+func (j KubernetesJournal) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {
 	content, err := json.Marshal(command)
 	if err != nil {
 		return false, err

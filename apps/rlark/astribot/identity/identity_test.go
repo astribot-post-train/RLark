@@ -186,7 +186,7 @@ func TestBindingToAnExistingRole(t *testing.T) {
 func TestSecretsStore(t *testing.T) {
 	ctx := context.Background()
 	cluster := fake.NewClientset()
-	store := Secrets{Client: cluster, Namespace: "rlark-system", Name: func(c Component) string { return c.Name + "-kcp" }}
+	store := Secrets{Client: cluster, Namespace: "rlark-system"}
 	for _, token := range []string{"one", "two"} {
 		if err := store.Put(ctx, gateway, &Credential{Kubeconfig: []byte("kc"), Token: []byte(token)}); err != nil {
 			t.Fatal(err)

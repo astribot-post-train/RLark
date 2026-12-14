@@ -38,7 +38,7 @@ type agentCertWithPullSecretsResponse struct {
 // is stored, and adds the cluster's image registry credentials.
 func (g *Gateway) respondAgentCertStored(c *gin.Context, cert signAgentCertResponse) {
 	logger := log.FromContext(c.Request.Context())
-	if err := g.storeOwnedAgentCertSecret(c.Request.Context(), cert.ClusterID, []byte(cert.CACert), []byte(cert.AgentCert), []byte(cert.AgentKey)); err != nil {
+	if err := g.storeProvisionAgentCertSecret(c.Request.Context(), cert.ClusterID, []byte(cert.CACert), []byte(cert.AgentCert), []byte(cert.AgentKey), ""); err != nil {
 		logger.Error(err, "failed to store agent cert secret")
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to persist agent certificate")
 		return
@@ -54,16 +54,10 @@ func (g *Gateway) respondAgentCertStored(c *gin.Context, cert signAgentCertRespo
 	c.JSON(http.StatusOK, agentCertWithPullSecretsResponse{signAgentCertResponse: cert, ImagePullSecrets: pullSecrets})
 }
 
-// storeOwnedAgentCertSecret creates the cluster's agent certificate Secret, or replaces the certificate in the one
-// that is already this cluster's; a Secret of that name which is not is left alone and reported.
-func (g *Gateway) storeOwnedAgentCertSecret(ctx context.Context, clusterID string, caCert, agentCert, agentKey []byte) error {
-	return g.storeProvisionAgentCertSecret(ctx, clusterID, caCert, agentCert, agentKey, "")
-}
-
+// storeProvisionAgentCertSecret creates the cluster's agent certificate Secret, or replaces the certificate in the one
+// that is already this cluster's; a Secret of that name which is not is left alone and reported. A provision's
+// certificate (provisionUID) is written as that provision's credential.
 func (g *Gateway) storeProvisionAgentCertSecret(ctx context.Context, clusterID string, caCert, agentCert, agentKey []byte, provisionUID types.UID) error {
-	if g.rawClient == nil {
-		return fmt.Errorf("raw kubernetes client not initialized")
-	}
 	secretName := "rlark-agent-cert-" + clusterID
 	namespace := g.managementNamespace()
 	secret := &corev1.Secret{

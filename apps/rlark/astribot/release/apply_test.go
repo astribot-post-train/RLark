@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -86,7 +87,7 @@ type fakeSite struct {
 
 var listKinds = map[schema.GroupVersionResource]string{
 	clusterGVR: "ClusterList", nodeGVR: "NodeList", addonGVR: "AddonList", siteNetworkGVR: "SiteNetworkList",
-	enrollmentGVR: "NetworkEnrollmentList", leaseGVR: "LeaseList",
+	enrollmentGVR: "NetworkEnrollmentList",
 	{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}: "CustomResourceDefinitionList",
 }
 
@@ -296,7 +297,7 @@ func (s *fakeSite) Images(context.Context) (map[string]string, error) {
 
 // fakeHash is a service's definition by compose and its image (every value counts for every service).
 func fakeHash(compose ComposeFile, service, image string) string {
-	return fileDigest(fmt.Sprint(compose.File, compose.Variables, service, image))[7:23]
+	return registry.Digest([]byte(fmt.Sprint(compose.File, compose.Variables, service, image)))[7:23]
 }
 
 func (s *fakeSite) Configs(context.Context) (map[string]string, error) {
@@ -336,7 +337,7 @@ func (s *fakeSite) Set(_ context.Context, service, image string) error {
 }
 
 // installerSum is the SHA-256 of an installer by its artifact.
-func installerSum(artifact string) string { return fileDigest(artifact)[7:] }
+func installerSum(artifact string) string { return registry.Digest([]byte(artifact))[7:] }
 
 func (s *fakeSite) Put(_ context.Context, artifact string) (string, error) {
 	s.put = append(s.put, artifact)
@@ -804,9 +805,9 @@ func TestOneRunAtATime(t *testing.T) {
 	s := newFakeSite(t)
 	_, environment, release := writeFiles(t)
 	desired := environment.Desired(release, testClusters)
-	lease := object("coordination.k8s.io/v1", "Lease", leaseNamespace, leaseName, map[string]any{"spec": map[string]any{
-		"holderIdentity": "someone else", "renewTime": time.Now().UTC().Format(time.RFC3339Nano), "leaseDurationSeconds": int64(leaseSeconds)}})
-	if _, err := s.management.Resource(leaseGVR).Namespace(leaseNamespace).Create(context.Background(), lease, metav1.CreateOptions{}); err != nil {
+	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: leaseNamespace, Name: leaseName}, Spec: coordinationv1.LeaseSpec{
+		HolderIdentity: ptr.To("someone else"), RenewTime: ptr.To(metav1.NowMicro()), LeaseDurationSeconds: ptr.To(int32(leaseSeconds))}}
+	if _, err := s.mcore.CoordinationV1().Leases(leaseNamespace).Create(context.Background(), lease, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer

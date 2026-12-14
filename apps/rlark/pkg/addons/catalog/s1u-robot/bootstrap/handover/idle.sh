@@ -36,8 +36,7 @@ if running; then
   # As the page's own switch does it: the VR driver (on the Orin), then the teleoperation.
   vendor vr_start_vr_driver false
   vendor vr_start_teleop_driver false
-  # The program goes on after the page's messages and after SIGINT; SIGTERM ends it at once (measured on the site's
-  # VR robots, 12-03 and 12-04).
+  # The program goes on after the page's messages and after SIGINT; SIGTERM ends it at once.
   n=0
   while running && [ $n -lt 30 ]; do
     case $n in 5) pkill -TERM -f '[v]r_control_main[.]py' || true ;; 25) pkill -KILL -f '[v]r_control_main[.]py' || true ;; esac

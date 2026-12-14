@@ -1,3 +1,5 @@
+import { parseAnnotation } from "./annotation.js";
+
 // The VR headsets on a robot's Orin, as s1u-robot's orin container publishes them (Node annotation rlark.io/vr). A state
 // to show only: nothing about the robot's use depends on it.
 export interface VRHeadset { serial: string; name: string; usb: string; browser: boolean | null; devtools: boolean | null }
@@ -6,12 +8,8 @@ export interface VRKey { role: "prompt" | "site"; public: string; fingerprint: s
 export interface RobotVR { state: string; headsets: VRHeadset[]; keys: VRKey[] }
 
 export function parseRobotVR(raw: string | undefined): RobotVR | null {
-  try {
-    const vr = JSON.parse(raw ?? "null") as RobotVR | null;
-    return vr && Array.isArray(vr.headsets) ? vr : null;
-  } catch {
-    return null;
-  }
+  const vr = parseAnnotation<RobotVR | null>(raw, null);
+  return vr && Array.isArray(vr.headsets) ? vr : null;
 }
 
 // One headset as people at the robot read it: usable, or what keeps it from use.

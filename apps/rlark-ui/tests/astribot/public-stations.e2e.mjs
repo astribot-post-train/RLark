@@ -120,15 +120,14 @@ before(async () => {
   await new Promise((resolve) => reserved.close(resolve));
   origin = `http://127.0.0.1:${port}`;
   directory = await mkdtemp(join(tmpdir(), "rlark-public-stations-"));
-  const template = await readFile(
-    new URL(
-      "../../../../astribot/release/rlark-ui.web-base.nginx.conf",
-      import.meta.url,
-    ),
-    "utf8",
-  );
+  const release = new URL("../../../../astribot/release/", import.meta.url);
+  // The public server with the maps it shares with the internal one, without the internal servers.
+  const internal = await readFile(new URL("rlark-ui.nginx.conf", release), "utf8");
+  const template =
+    internal.slice(0, internal.indexOf("server {")) +
+    (await readFile(new URL("rlark-ui.public-server.nginx.conf", release), "utf8"));
   const config = template
-    .replace("listen 80;", `listen 127.0.0.1:${port};`)
+    .replace("listen 18081;", `listen 127.0.0.1:${port};`)
     .replaceAll("${NGINX_LOCAL_RESOLVERS}", "127.0.0.1")
     .replaceAll("${ASTRIBOT_IAM_URL}", `http://127.0.0.1:${iam.address().port}`)
     .replaceAll(

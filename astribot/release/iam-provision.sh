@@ -3,7 +3,6 @@ set -euo pipefail
 
 : "${R:?set R to the runtime directory from controlPlane.variables.R}"
 
-gateway_url=${ASTRIBOT_IAM_GATEWAY_URL:-http://127.0.0.1:19000}
 management_kubeconfig=${KUBECONFIG:-$R/identity/rlark-release/kubeconfig}
 iam_dir=$R/iam
 tokens_file=$iam_dir/upstream-tokens.json
@@ -45,64 +44,39 @@ if [[ ${1:-} == --submission-keys-only ]]; then
 	exit 0
 fi
 
-if [[ ${1:-} == --rotate-upstream-tokens ]]; then
-	force_rotate=true
-else
-	force_rotate=false
-fi
 namespace=${RLARK_MANAGEMENT_NAMESPACE:-default}
 accounts=('astribot-iam-admin admin admin' 'astribot-iam-operator operator operator' 'astribot-iam-user user user')
-declare -A old_exists old_digest
+declare -A old_digest
 
-# Snapshot every old object before generating or applying any replacement.
+# Snapshot every old object before generating or applying any replacement; an
+# absent Secret leaves an empty snapshot and an empty digest.
 for entry in "${accounts[@]}"; do
 	read -r name role token_key <<<"$entry"
-	secret_name="rlark-service-account-$name"
-	if kubectl --kubeconfig "$management_kubeconfig" -n "$namespace" get secret "$secret_name" -o json \
-		>"$work_dir/$name.old.json" 2>"$work_dir/$name.get-error"; then
-		old_exists[$name]=true
-		if ! jq -e '.data["token-sha256"] | strings' "$work_dir/$name.old.json" >/dev/null; then
-			printf 'Existing service account %s has no token-sha256 digest; refusing to continue.\n' "$name" >&2
-			exit 1
-		fi
-		if ! old_digest[$name]=$(jq -r '.data["token-sha256"]' "$work_dir/$name.old.json" | base64 --decode 2>"$work_dir/$name.decode-error"); then
-			printf 'Could not decode token-sha256 for service account %s.\n' "$name" >&2
-			cat "$work_dir/$name.decode-error" >&2
-			exit 1
-		fi
-	else
-		if ! grep -Fqi 'Error from server (NotFound): secrets' "$work_dir/$name.get-error"; then
-			printf 'Could not read Gateway service account %s in namespace %s.\n' "$name" "$namespace" >&2
-			cat "$work_dir/$name.get-error" >&2
-			exit 1
-		fi
-		old_exists[$name]=false
-		old_digest[$name]=""
-		rm -f "$work_dir/$name.old.json"
+	kubectl --kubeconfig "$management_kubeconfig" -n "$namespace" get secret --ignore-not-found "rlark-service-account-$name" -o json \
+		>"$work_dir/$name.old.json"
+	old_digest[$name]=""
+	if [[ -s $work_dir/$name.old.json ]]; then
+		old_digest[$name]=$(jq -er '.data["token-sha256"]' "$work_dir/$name.old.json" | base64 --decode)
 	fi
 done
 
-if [[ -L $tokens_file || -e $tokens_file ]]; then
-	if [[ -L $tokens_file || ! -f $tokens_file || $(stat -c '%a' "$tokens_file") != 600 ]] ||
-		! jq -e '(.admin | type == "string" and length > 0) and (.operator | type == "string" and length > 0) and (.user | type == "string" and length > 0)' "$tokens_file" >/dev/null; then
+if [[ -e $tokens_file || -L $tokens_file ]]; then
+	if [[ -L $tokens_file || $(stat -c '%a' "$tokens_file") != 600 ]] ||
+		! jq -e '[.admin, .operator, .user] | all(type == "string" and length > 0)' "$tokens_file" >/dev/null; then
 		printf 'Existing IAM upstream token file is invalid or has unsafe permissions; refusing to rotate.\n' >&2
 		exit 1
 	fi
-fi
-
-if [[ $force_rotate == false && -f $tokens_file ]]; then
-	all_tokens_match=true
-	for entry in "${accounts[@]}"; do
-		read -r name role token_key <<<"$entry"
-		token=$(jq -r --arg key "$token_key" '.[$key]' "$tokens_file")
-		expected_digest=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f1)
-		if [[ ${old_exists[$name]} != true || ${old_digest[$name]} != "$expected_digest" ]]; then
-			all_tokens_match=false
+	if [[ ${1:-} != --rotate-upstream-tokens ]]; then
+		matching=0
+		for entry in "${accounts[@]}"; do
+			read -r name role token_key <<<"$entry"
+			digest=$(jq -j --arg key "$token_key" '.[$key]' "$tokens_file" | sha256sum | cut -d ' ' -f1)
+			[[ ${old_digest[$name]} == "$digest" ]] && matching=$((matching + 1))
+		done
+		if ((matching == ${#accounts[@]})); then
+			printf 'IAM upstream tokens are already provisioned. Use --rotate-upstream-tokens to rotate them.\n'
+			exit 0
 		fi
-	done
-	if [[ $all_tokens_match == true ]]; then
-		printf 'IAM upstream tokens are already provisioned. Use --rotate-upstream-tokens to rotate them.\n'
-		exit 0
 	fi
 fi
 
@@ -115,7 +89,7 @@ for entry in "${accounts[@]}"; do
 	digest=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f1)
 	printf '%s' "$token" >"$work_dir/token-$token_key"
 	chmod 600 "$work_dir/token-$token_key"
-	if [[ ${old_exists[$name]} == true ]]; then
+	if [[ -s $work_dir/$name.old.json ]]; then
 		jq --arg digest "$digest" '.data["token-sha256"] = ($digest | @base64)' "$work_dir/$name.old.json" >"$work_dir/$name.json"
 	else
 		jq -n --arg name "$name" --arg role "$role" --arg digest "$digest" --arg namespace "$namespace" \
@@ -135,7 +109,7 @@ for entry in "${accounts[@]}"; do
 	printf 'Could not provision Gateway service account %s in namespace %s; restoring prior Secret state.\n' "$name" "$namespace" >&2
 	rollback_failed=false
 	for rollback_name in "${attempted[@]}"; do
-		if [[ ${old_exists[$rollback_name]} == true ]]; then
+		if [[ -s $work_dir/$rollback_name.old.json ]]; then
 			if ! kubectl --kubeconfig "$management_kubeconfig" apply -f "$work_dir/$rollback_name.old.json" >/dev/null; then
 				printf 'Failed to restore prior Secret %s.\n' "$rollback_name" >&2
 				rollback_failed=true

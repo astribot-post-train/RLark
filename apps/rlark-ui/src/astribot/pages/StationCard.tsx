@@ -7,10 +7,12 @@ import { NodeName, type NodeRef } from "../components/NodeName";
 import { RobotPoseButton, RobotPoseStatus, RobotStopButton } from "../components/RobotControls";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { RobotRollCall } from "../components/RobotRollCall";
-import type { Machine } from "../lib/siteNodeDisplay";
+
+import type {Machine} from "../lib/machine.js";
 import type { RobotPowerRequest } from "../components/useRobotPower";
-import { cameraMediaScheduler, cameraWhepScheduler } from "../lib/cameraMediaScheduler";
+import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import { useCameraClock } from "../components/useCameraClock";
+import { useStationWhep } from "../components/useStationWhep";
 import {
   cameraCells,
   cameraFramePath,
@@ -27,8 +29,7 @@ import {
 } from "../lib/cameras";
 import { robotVersions } from "../lib/robotVersions";
 import {
-  cameraTransportPlan, phaseAfterWhepFailure, startScheduledStationWhepPreview, stationWhepEnabled, whepRetryBlocked,
-  type WhepUiPhase,
+  cameraTransportPlan, stationWhepEnabled, whepRetryBlocked,
 } from "../lib/cameraWhep";
 import { cameraFrames, sameCameraFrame } from "../lib/cameraStream";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/robotRejoinTask";
@@ -38,12 +39,22 @@ import {
   outstandingRestartText, restartProgressText,
   type NodeRestartObservation, type NodeRestartOutstanding, type NodeRestartProgress,
 } from "../lib/nodeRestart";
-import {
-  admissionStateClass, admissionStateLabel, machineModel, robotMaintenanceLabel, robotMaintenanceState,
-  robotPowerActionBlocked, robotPowerActionTiming, robotPowerActionWait, robotPowerDesired, robotPowerState,
-  robotPowerCodes, robotPowerStateNote, robotRepair, robotRepairTag, robotSelfCheckFailures, robotSelfCheckLabel,
-  robotSelfCheckState, type NodeAdmission, type RobotPowerAction, type SiteNode,
-} from "../lib/siteNodeDisplay";
+import {admissionStateClass, admissionStateLabel, machineModel, type NodeAdmission, type SiteNode} from "../lib/siteNodeDisplay";
+import {type RobotPowerAction} from "../lib/robotPower.js";
+import {robotSelfCheckState} from "../lib/robotPower.js";
+import {robotSelfCheckLabel} from "../lib/robotPower.js";
+import {robotSelfCheckFailures} from "../lib/robotPower.js";
+import {robotRepairTag} from "../lib/robotPower.js";
+import {robotRepair} from "../lib/robotPower.js";
+import {robotPowerStateNote} from "../lib/robotPower.js";
+import {robotPowerCodes} from "../lib/robotPower.js";
+import {robotPowerState} from "../lib/robotPower.js";
+import {robotPowerDesired} from "../lib/robotPower.js";
+import {robotPowerActionWait} from "../lib/robotPower.js";
+import {robotPowerActionTiming} from "../lib/robotPower.js";
+import {robotPowerActionBlocked} from "../lib/robotPower.js";
+import {robotMaintenanceState} from "../lib/robotPower.js";
+import {robotMaintenanceLabel} from "../lib/robotPower.js";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import { vendorPageURL } from "../lib/nodeNetwork";
 import { vendorCodesLabel } from "../lib/vendorCodes";
@@ -108,13 +119,20 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
   const [foreground, setForeground] = useState(!document.hidden);
   const [liveGranted, setLiveGranted] = useState(false);
   const whepOn = allowWhep && stationWhepEnabled(node);
-  const [whepGranted, setWhepGranted] = useState(false);
-  const [whepPhase, setWhepPhase] = useState<WhepUiPhase>("off");
   const whepVideo = useRef<HTMLVideoElement>(null);
-  const whepBlock = useRef<WhepUiPhase>("off");
   const leaseID = `${monitor ? "wall" : "card"}:${namespace}/${node}`;
   const previewActive = visible && foreground && !expanded && online;
   const wantsLive = mediaActive && previewActive && liveEnabled && streamView !== undefined;
+  const { granted: whepGranted, phase: whepPhase } = useStationWhep(whepVideo, {
+    leaseID,
+    priority: "card",
+    node,
+    namespace,
+    view: streamView,
+    fps,
+    nodeUID,
+    enabled: whepOn && wantsLive,
+  });
   // JPEG/MJPEG stays as it is when the flag is off. With WHEP on, MJPEG starts
   // only after a technical failure and only when this scheduler grants a slot.
   const whepQueued = whepOn && previewActive && streamView !== undefined && !whepGranted
@@ -147,45 +165,6 @@ export function CameraWall({ cells, node, namespace, zh, online, expanded = fals
     const release = cameraMediaScheduler.acquire(leaseID, "card", setLiveGranted);
     return release;
   }, [leaseID, wantsLive, whepOn, whepPhase]);
-
-  useEffect(() => {
-    whepBlock.current = "off";
-  }, [node, namespace, streamView]);
-
-  useEffect(() => {
-    if (!whepOn || !wantsLive) return;
-    return cameraWhepScheduler.acquire(leaseID, "card", setWhepGranted);
-  }, [leaseID, whepOn, wantsLive]);
-
-  // One peer connection for this preview. The flag gates the POST; cleanup
-  // DELETEs the same-origin session and closes the peer on every exit.
-  useEffect(() => {
-    if (!whepOn || !wantsLive || !whepGranted || !streamView) return;
-    if (whepRetryBlocked(whepBlock.current)) {
-      setWhepPhase(whepBlock.current);
-      return;
-    }
-    const video = whepVideo.current;
-    if (!video) return;
-    setWhepPhase("connecting");
-    const preview = startScheduledStationWhepPreview({
-      enabled: true,
-      streamPath: cameraStreamPath(node, namespace, streamView, fps, nodeUID),
-      namespace,
-      origin: window.location.origin,
-      request,
-      video,
-      onPlaying: () => setWhepPhase("playing"),
-      onFailure: (failure) => {
-        const phase = phaseAfterWhepFailure(failure);
-        if (phase === "unauthorized") whepBlock.current = phase;
-        setWhepPhase(phase);
-      },
-    });
-    return () => {
-      void preview.stop();
-    };
-  }, [whepOn, wantsLive, whepGranted, node, namespace, streamView, fps, nodeUID]);
 
   const pin = () => {
     for (const activeID of cameraMediaScheduler.getStats().activeIds) {

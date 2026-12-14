@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
+import { nodeNetworkKey } from "../lib/nodeNetwork";
 
 const FLUSH_MS = 50;
 const RECONNECT_MS = 1000;
@@ -34,10 +35,7 @@ export function useNodeEvents(
       while (!abort.signal.aborted) {
         try {
           await stationsApi.followNodes(({ type, node }) => {
-            pending.set(
-              `${node.metadata.namespace ?? ""}/${node.metadata.name}`,
-              type === "DELETED" ? null : node,
-            );
+            pending.set(nodeNetworkKey(node), type === "DELETED" ? null : node);
             timer ||= window.setTimeout(flush, FLUSH_MS);
           }, abort.signal);
         } catch {

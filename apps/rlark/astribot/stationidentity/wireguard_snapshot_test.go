@@ -59,7 +59,7 @@ func TestAgentForwardsWhatTheGatewayStates(t *testing.T) {
 	now := time.Date(2026, 11, 14, 1, 2, 10, 0, time.UTC)
 	path := filepath.Join(t.TempDir(), "wireguard.json")
 	agent, err := newAgent(AgentConfig{APIURL: "https://station-api", ClusterID: "cluster", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 5 * time.Second, WireguardObservationFile: path},
-		func(string) ([]byte, error) { return []byte("token"), nil }, func() time.Time { return now })
+		readTokenOrCA, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,12 @@ func TestAgentForwardsWhatTheGatewayStates(t *testing.T) {
 }
 
 func TestAgentStatesTheFileItWasStartedFrom(t *testing.T) {
-	agent, err := NewAgent(AgentConfig{APIURL: "https://station-api", ClusterID: "cluster", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 5 * time.Second})
+	ca, _ := readTokenOrCA("ca")
+	caFile := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(caFile, ca, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := NewAgent(AgentConfig{APIURL: "https://station-api", ClusterID: "cluster", TokenFile: "token", CAFile: caFile, Interval: 30 * time.Second, RequestLimit: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

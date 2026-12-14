@@ -13,12 +13,23 @@ import type {
 import type { StationTelemetryPath } from "../../lib/stationTelemetry";
 import type { StationNodeSelection } from "./StationMap";
 import {
+  probeFailedLabel,
   stationLinkStatuses,
   stationSiteFlowPage,
   stationSiteFlowPageSize,
   stationSiteNetwork,
 } from "./stationMap";
 import "./station-site-network.css";
+
+const directionTitles = {
+  outbound: ["出站 · 发往", "Outbound to"],
+  inbound: ["入站 · 来自", "Inbound from"],
+} as const;
+
+const emptyFlowLabels = {
+  filtered: ["没有匹配的对端。", "No matching peers."],
+  none: ["暂无此方向的观测。", "No observations in this direction."],
+} as const;
 
 export function StationSiteNetwork({
   site,
@@ -45,7 +56,7 @@ export function StationSiteNetwork({
   formatRate: (value: number, zh: boolean) => string;
   formatRtt: (value: number) => string;
 }) {
-  const id = headingID;
+  const lang = zh ? 0 : 1;
   const [activeID, setActiveID] = useState("");
   const [query, setQuery] = useState("");
   const [peerQuery, setPeerQuery] = useState("");
@@ -69,10 +80,10 @@ export function StationSiteNetwork({
   const noSample = zh ? "无样本" : "No sample";
 
   return (
-    <section className="station-site-network" aria-labelledby={id}>
+    <section className="station-site-network" aria-labelledby={headingID}>
       <header className="station-site-heading">
         <div>
-          <h3 id={id} tabIndex={-1}>
+          <h3 id={headingID} tabIndex={-1}>
             {labels.site(site)}
           </h3>
           <p>
@@ -94,9 +105,9 @@ export function StationSiteNetwork({
         <div className="station-site-workspace">
           <section
             className="station-site-roster"
-            aria-labelledby={`${id}-nodes`}
+            aria-labelledby={`${headingID}-nodes`}
           >
-            <h4 id={`${id}-nodes`}>{zh ? "节点分布" : "Site nodes"}</h4>
+            <h4 id={`${headingID}-nodes`}>{zh ? "节点分布" : "Site nodes"}</h4>
             <input
               type="search"
               aria-label={zh ? "筛选站内节点" : "Filter site nodes"}
@@ -147,7 +158,7 @@ export function StationSiteNetwork({
           </section>
           <section
             className="station-site-inspector"
-            aria-labelledby={`${id}-active`}
+            aria-labelledby={`${headingID}-active`}
           >
             {(peerQuery ||
               Math.max(active.inbound.length, active.outbound.length) >
@@ -167,7 +178,7 @@ export function StationSiteNetwork({
             )}
             <div className="station-site-flow-origin">
               <span>{zh ? "节点流向" : "Node traffic"}</span>
-              <h4 id={`${id}-active`}>
+              <h4 id={`${headingID}-active`}>
                 {active.isRelay ? (
                   <Network size={16} aria-hidden="true" />
                 ) : (
@@ -179,13 +190,7 @@ export function StationSiteNetwork({
             <div className="station-site-directions">
               {(["inbound", "outbound"] as const).map((direction) => {
                 const outgoing = direction === "outbound";
-                const title = outgoing
-                  ? zh
-                    ? "出站 · 发往"
-                    : "Outbound to"
-                  : zh
-                    ? "入站 · 来自"
-                    : "Inbound from";
+                const title = directionTitles[direction][lang];
                 const flows = active[direction];
                 const { visible, total, page, lastPage, start } =
                   stationSiteFlowPage(
@@ -199,9 +204,9 @@ export function StationSiteNetwork({
                     key={direction}
                     data-direction={direction}
                     className="station-site-direction"
-                    aria-labelledby={`${id}-${direction}`}
+                    aria-labelledby={`${headingID}-${direction}`}
                   >
-                    <h5 id={`${id}-${direction}`}>
+                    <h5 id={`${headingID}-${direction}`}>
                       {title}
                       <span>
                         {peerQuery.trim()
@@ -216,22 +221,16 @@ export function StationSiteNetwork({
                             const peerID = outgoing ? destination : source;
                             const peer = members.get(peerID);
                             const name = peer?.node ?? peerID;
-                            const location = peer
-                              ? peer.site === site
-                                ? zh
-                                  ? "站内"
-                                  : "On-site"
-                                : labels.site(peer.site)
-                              : zh
-                                ? "对端站点未解析"
-                                : "Unresolved peer site";
+                            const location = !peer
+                              ? (zh ? "对端站点未解析" : "Unresolved peer site")
+                              : peer.site === site
+                                ? (zh ? "站内" : "On-site")
+                                : labels.site(peer.site);
                             const status =
                               tone === "down"
-                                ? zh
-                                  ? "探测失败"
-                                  : "Probe failed"
+                                ? probeFailedLabel[lang]
                                 : tone === "stale"
-                                  ? stationLinkStatuses.stale[zh ? 0 : 1]
+                                  ? stationLinkStatuses.stale[lang]
                                   : noSample;
                             const endpoint = (
                               <>
@@ -292,15 +291,7 @@ export function StationSiteNetwork({
                         )}
                       </ul>
                     ) : (
-                      <p>
-                        {flows.length
-                          ? zh
-                            ? "没有匹配的对端。"
-                            : "No matching peers."
-                          : zh
-                            ? "暂无此方向的观测。"
-                            : "No observations in this direction."}
-                      </p>
+                      <p>{emptyFlowLabels[flows.length ? "filtered" : "none"][lang]}</p>
                     )}
                     {lastPage > 0 && (
                       <nav

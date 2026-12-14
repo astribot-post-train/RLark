@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
+
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
@@ -19,8 +20,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 )
 
@@ -111,41 +112,8 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	if err != nil {
 		return "", err
 	}
-	agentID := provisionAgentID(p.Name)
-	_, _, caPEM, err := r.g.hooks.GetKCPAdminCerts()
-	if err != nil {
-		return "", fmt.Errorf("read the management plane's CA: %w", err)
-	}
-	certPEM, keyPEM, err := r.g.hooks.SignCertViaServer(agentID)
-	if err != nil {
-		return "", fmt.Errorf("sign the agent's certificate: %w", err)
-	}
-	if err := r.g.hooks.StoreProvisionAgentCertSecret(ctx, agentID, caPEM, []byte(certPEM), []byte(keyPEM), p.UID); err != nil {
+	if err := r.g.installAgent(ctx, admin, rel, p); err != nil {
 		return "", err
-	}
-	pulls, err := r.g.hooks.ImagePullSecretsOf(ctx, agentID)
-	if err != nil {
-		return "", fmt.Errorf("read the cluster's image registry credentials: %w", err)
-	}
-	if !slices.ContainsFunc(pulls, func(s registry.ImagePullSecret) bool { return registryOf(s.DockerConfigJSON) == rel.Registry }) {
-		return "", fmt.Errorf("no image registry credential for %s is given to %s: include it in the credential's cluster selection", rel.Registry, agentID)
-	}
-	credentials := make([]rlarkadmtypes.ImagePullCredential, 0, len(pulls))
-	for _, pull := range pulls {
-		credentials = append(credentials, rlarkadmtypes.ImagePullCredential{Name: pull.Name, DockerConfigJSON: pull.DockerConfigJSON})
-	}
-	err = rlarkadm.InstallTo(ctx, admin, &rlarkadmtypes.DeployConfig{
-		Plane:               rlarkadmtypes.PlaneData,
-		ControlPlaneAddress: r.g.serverAddress,
-		Cert:                &rlarkadmtypes.CertConfig{CACert: string(caPEM), AgentCert: certPEM, AgentKey: keyPEM},
-		Kubernetes: &rlarkadmtypes.KubernetesEnv{
-			AgentImage: rel.Images["cluster-agent"], Image: rel.Images["tools"],
-			ImagePullPolicy:       "IfNotPresent",
-			AstribotKubernetesEnv: rlarkadmtypes.AstribotKubernetesEnv{ImagePullCredentials: credentials},
-		},
-	})
-	if err != nil {
-		return "", fmt.Errorf("install the cluster agent: %w", err)
 	}
 	// The agent reports in; its nodes, and so the Cluster, are online once their node agents run, which are the
 	// Cluster's declaration.
@@ -154,19 +122,7 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	}); err != nil {
 		return "the agent is installed", err
 	}
-	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		cluster, err := r.g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if cluster.UID != clusterUID || cluster.DeletionTimestamp != nil {
-			return fmt.Errorf("the provisioned Cluster was replaced")
-		}
-		cluster.Spec.NodeAgents = &rlarkv1alpha1.ClusterNodeAgents{Enabled: true, Image: rel.Images["node-agent"]}
-		metav1.SetMetaDataLabel(&cluster.ObjectMeta, provisioning.ClusterTypeLabel, p.Labels[provisioning.ClusterTypeLabel])
-		_, err = r.g.kubeClient.RlinfV1alpha1().Clusters().Update(ctx, cluster, metav1.UpdateOptions{})
-		return err
-	}); err != nil {
+	if err := r.g.declareNodeAgents(ctx, p, clusterUID, rel.Images["node-agent"]); err != nil {
 		return "the agent reports in", fmt.Errorf("declare the node agents and the cluster's type: %w", err)
 	}
 	m, err := stationmember.New(admin)
@@ -193,6 +149,77 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 		return readback, fmt.Errorf("the release's credential: %w", err)
 	}
 	return readback + "; the release's credential stored (" + release.CredentialNamespace + "/" + release.CredentialName(p.Name) + ")", nil
+}
+
+// registryPullSecrets returns all pull secrets delivered to agentID and the name of the one for relRegistry.
+func (g *Service) registryPullSecrets(ctx context.Context, agentID, relRegistry string) ([]registry.ImagePullSecret, string, error) {
+	pulls, err := g.hooks.ImagePullSecretsOf(ctx, agentID)
+	if err != nil {
+		return nil, "", fmt.Errorf("read the cluster's image registry credentials: %w", err)
+	}
+	for _, s := range pulls {
+		if registryOf(s.DockerConfigJSON) == relRegistry {
+			return pulls, s.Name, nil
+		}
+	}
+	return nil, "", fmt.Errorf("no image registry credential for %s is given to %s: include it in the credential's cluster selection", relRegistry, agentID)
+}
+
+// installAgent installs the cluster's agent with a certificate of its own and the release's images, pulled with the
+// registry credentials RLark gives the cluster.
+func (g *Service) installAgent(ctx context.Context, admin *rest.Config, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision) error {
+	agentID := provisionAgentID(p.Name)
+	_, _, caPEM, err := g.hooks.GetKCPAdminCerts()
+	if err != nil {
+		return fmt.Errorf("read the management plane's CA: %w", err)
+	}
+	certPEM, keyPEM, err := g.hooks.SignCertViaServer(agentID)
+	if err != nil {
+		return fmt.Errorf("sign the agent's certificate: %w", err)
+	}
+	if err := g.hooks.StoreProvisionAgentCertSecret(ctx, agentID, caPEM, []byte(certPEM), []byte(keyPEM), p.UID); err != nil {
+		return err
+	}
+	pulls, _, err := g.registryPullSecrets(ctx, agentID, rel.Registry)
+	if err != nil {
+		return err
+	}
+	credentials := make([]rlarkadmtypes.ImagePullCredential, 0, len(pulls))
+	for _, pull := range pulls {
+		credentials = append(credentials, rlarkadmtypes.ImagePullCredential{Name: pull.Name, DockerConfigJSON: pull.DockerConfigJSON})
+	}
+	err = rlarkadm.InstallTo(ctx, admin, &rlarkadmtypes.DeployConfig{
+		Plane:               rlarkadmtypes.PlaneData,
+		ControlPlaneAddress: g.serverAddress,
+		Cert:                &rlarkadmtypes.CertConfig{CACert: string(caPEM), AgentCert: certPEM, AgentKey: keyPEM},
+		Kubernetes: &rlarkadmtypes.KubernetesEnv{
+			AgentImage: rel.Images["cluster-agent"], Image: rel.Images["tools"],
+			ImagePullPolicy:       "IfNotPresent",
+			AstribotKubernetesEnv: rlarkadmtypes.AstribotKubernetesEnv{ImagePullCredentials: credentials},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("install the cluster agent: %w", err)
+	}
+	return nil
+}
+
+// declareNodeAgents turns on the provisioned Cluster's node agents and labels its type, if it is still the Cluster
+// this making reserved.
+func (g *Service) declareNodeAgents(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, clusterUID types.UID, image string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if cluster.UID != clusterUID || cluster.DeletionTimestamp != nil {
+			return fmt.Errorf("the provisioned Cluster was replaced")
+		}
+		cluster.Spec.NodeAgents = &rlarkv1alpha1.ClusterNodeAgents{Enabled: true, Image: image}
+		metav1.SetMetaDataLabel(&cluster.ObjectMeta, provisioning.ClusterTypeLabel, p.Labels[provisioning.ClusterTypeLabel])
+		_, err = g.kubeClient.RlinfV1alpha1().Clusters().Update(ctx, cluster, metav1.UpdateOptions{})
+		return err
+	})
 }
 
 // waitCluster waits until the Cluster's status is what reached tells, which what names.
@@ -234,19 +261,9 @@ func (r *provisionRun) station(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 		return "", fmt.Errorf("read Station API's CA: %w", err)
 	}
 	// The image registry credential RLark delivers into station-system, for the release's registry.
-	pulls, err := r.g.hooks.ImagePullSecretsOf(ctx, provisionAgentID(p.Name))
+	_, pull, err := r.g.registryPullSecrets(ctx, provisionAgentID(p.Name), release.Registry)
 	if err != nil {
 		return "", err
-	}
-	pull := ""
-	for _, s := range pulls {
-		if registryOf(s.DockerConfigJSON) == release.Registry {
-			pull = s.Name
-			break
-		}
-	}
-	if pull == "" {
-		return "", fmt.Errorf("no image registry credential for %s is given to the cluster", release.Registry)
 	}
 	m, err := stationmember.New(admin)
 	if err != nil {
@@ -268,22 +285,29 @@ func (r *provisionRun) station(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 		return "member credentials stored", err
 	}
 	readback := "member credentials stored; " + host
-	phase := ""
+	enrolled, err := r.g.awaitControlPlaneEnrolled(ctx, p.Name, facts.NodeName)
+	return readback + enrolled, err
+}
+
+// awaitControlPlaneEnrolled waits until the control plane's node has enrolled with the network, and then forgets its
+// bootstrap credential (forgetControlPlane).
+func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node string) (string, error) {
+	var phase stationv1alpha1.NetworkEnrollmentPhase
 	for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
-		enrollment, err := r.g.stationClient.Resource(networkEnrollmentGVR).Namespace(p.Name).Get(ctx, facts.NodeName, metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return readback, err
+		enrollment, err := g.networkEnrollment(ctx, cluster, node)
+		if err != nil {
+			return "", err
 		}
 		if enrollment != nil {
-			phase, _, _ = unstructured.NestedString(enrollment.Object, "status", "phase")
+			phase = enrollment.Status.Phase
 		}
-		network, err := r.g.provisionNetwork(ctx)
+		network, err := g.siteNetwork(ctx)
 		if err != nil {
-			return readback, err
+			return "", err
 		}
-		if phase == "Enrolled" && network.Declared(p.Name, facts.NodeName) == "" {
-			return readback + "; " + facts.NodeName + " Enrolled", r.g.forgetControlPlane(ctx, p.Name)
+		if phase == stationv1alpha1.NetworkEnrollmentEnrolled && provisioning.Declared(network, cluster, node) == "" {
+			return "; " + node + " Enrolled", g.forgetControlPlane(ctx, cluster)
 		}
 	}
-	return readback, fmt.Errorf("the network enrollment of %s is %q after 5 min (station-agent-host's log says why)", facts.NodeName, phase)
+	return "", fmt.Errorf("the network enrollment of %s is %q after 5 min (station-agent-host's log says why)", node, phase)
 }

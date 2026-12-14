@@ -6,16 +6,14 @@ import type {
 } from "../api";
 import type { ClusterSummary } from "../../types";
 import { clusterForStation, stationPhase } from "./stationDisplay.js";
-import {
-  isRobotNode,
-  machineModel,
-  robotMaintenanceState,
-  robotPowerState,
-  robotRepair,
-  robotPowerCodes,
-  robotSelfCheckFailures,
-  robotSelfCheckState,
-} from "./siteNodeDisplay.js";
+import {machineModel} from "./siteNodeDisplay.js";
+import {robotSelfCheckState} from "./robotPower.js";
+import {robotSelfCheckFailures} from "./robotPower.js";
+import {robotPowerCodes} from "./robotPower.js";
+import {robotRepair} from "./robotPower.js";
+import {robotPowerState} from "./robotPower.js";
+import {robotMaintenanceState} from "./robotPower.js";
+import {isRobotNode} from "./robotPower.js";
 import { robotPoseDesired } from "./robotPose.js";
 import { vendorCodesLabel } from "./vendorCodes.js";
 import { cameraCells, publishedCameras } from "./cameras.js";
@@ -453,6 +451,55 @@ export function computeFleetSummary(
       a.clusterId.localeCompare(b.clusterId),
     ),
   };
+}
+
+export type SummaryFilter =
+  | ""
+  | "robots"
+  | "allClear"
+  | "alerts"
+  | "vendor"
+  | "driver"
+  | "powered"
+  | "off"
+  | "home"
+  | "notHome"
+  | "calling"
+  | "camera"
+  | "occupied"
+  | "free"
+  | "offline";
+
+export function matchesSummaryFilter(
+  meta: StationFleetMeta,
+  phase: string,
+  filter: SummaryFilter,
+  isRobot?: boolean,
+): boolean {
+  switch (filter) {
+    case "robots": return Boolean(isRobot);
+    case "allClear": return meta.allClear;
+    case "alerts": return meta.alertSeverity > 0;
+    case "vendor": return meta.vendorHeld;
+    case "driver": return meta.driverReady;
+    case "powered": return meta.powerBucket === "powered";
+    case "off": return meta.powerBucket === "off";
+    case "home": return meta.home;
+    case "notHome": return meta.notHome;
+    case "calling": return meta.calling;
+    case "camera": return meta.cameraFault;
+    case "occupied": return meta.occupied;
+    case "free": return Boolean(meta.model) && !meta.occupied;
+    case "offline": return phase === "Offline";
+    default: return true;
+  }
+}
+
+export function stationCameraCells(item: FleetStation, zh: boolean) {
+  return cameraCells(
+    publishedCameras(item.site?.cameras ?? item.annotations?.["rlark.io/cameras"]),
+    zh,
+  );
 }
 
 export function computeVirtualWindow({

@@ -25,7 +25,7 @@ test("machines of a multi-select take one class and a number each", async () => 
 });
 
 test("join-code robot model choices are loaded from the RobotModel API", async () => {
-  const page = await read("../src/astribot/pages/JoinNode.tsx");
+  const page = await read("../src/astribot/pages/JoinCode.tsx");
   assert.match(page, /robotModelsApi\.list\(\)/);
   assert.match(page, /robotModels\.map/);
   assert.match(page, /node_class: form\.nodeClass, machine: \{ category: "Robot" as const, model \}/);

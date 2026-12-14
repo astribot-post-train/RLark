@@ -15,10 +15,7 @@ if [[ $* == *"get secret"* ]]; then
     printf 'error: unable to connect to server\n' >&2
     exit 1
   fi
-  if [[ ! -f "$MOCK_SECRET_DIR/$name.json" ]]; then
-    printf 'Error from server (NotFound): secrets "%s" not found\n' "$name" >&2
-    exit 1
-  fi
+  [[ -f "$MOCK_SECRET_DIR/$name.json" ]] || exit 0
   if [[ ${MOCK_DECODE_FAIL:-} == "$name" ]]; then
     jq '.data["token-sha256"] = "%%%"' "$MOCK_SECRET_DIR/$name.json"
   else

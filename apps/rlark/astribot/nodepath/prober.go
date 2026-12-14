@@ -119,10 +119,6 @@ type Prober struct {
 	last map[string]string
 }
 
-type probedStorage struct {
-	id, root, fsType string
-}
-
 // Run probes until ctx ends. A failed probe is retried at the next tick.
 func (p *Prober) Run(ctx context.Context, interval time.Duration, logf func(string, ...any)) {
 	ticker := time.NewTicker(interval)
@@ -145,13 +141,12 @@ func (p *Prober) Probe(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list StorageClasses: %w", err)
 	}
-	storages := map[string]probedStorage{}
+	storages := map[string]struct{ root, fsType string }{}
 	for _, class := range classes.Items {
 		if class.Provisioner != Name {
 			continue
 		}
-		id := class.Labels[StorageIDLabel]
-		storages[id] = probedStorage{id: id, root: class.Parameters[ParameterRoot], fsType: class.Parameters[ParameterFSType]}
+		storages[class.Labels[StorageIDLabel]] = struct{ root, fsType string }{class.Parameters[ParameterRoot], class.Parameters[ParameterFSType]}
 	}
 	mounts, err := p.Mounts()
 	if err != nil {

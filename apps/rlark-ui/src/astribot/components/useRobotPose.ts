@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { ApiError } from "../../api";
 import { stationsApi } from "../api";
 import { robotPoseView, type PoseAsk } from "../lib/robotPose";
-import { robotPowerNote, type ControlledRobot } from "../lib/siteNodeDisplay";
+import { robotPowerNote, type ControlledRobot } from "../lib/robotPower";
 
 const STOP_TIMEOUT_MS = 7000;
 

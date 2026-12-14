@@ -17,11 +17,8 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -43,17 +40,21 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	}
 	data, err := json.Marshal(grant)
 	require.NoError(t, err)
-	cluster := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster",
-		"metadata": map[string]any{"name": "lab", "uid": string(grant.ClusterUID), "resourceVersion": "1"},
-		"spec":     map[string]any{"nodeAgents": map[string]any{"enabled": true, "image": grant.Before, "nodeSelector": map[string]any{"robot": "true"}}},
-	}}
-	cluster.SetAnnotations(map[string]string{DriverAnnotation: DriverImageOnly, NodeImageGrantAnnotation: string(data), "unrelated": "preserve"})
-	gvr := schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
+	cluster := &rlark.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "lab", UID: grant.ClusterUID,
+			Annotations: map[string]string{DriverAnnotation: DriverImageOnly, NodeImageGrantAnnotation: string(data), "unrelated": "preserve"}},
+		Spec: rlark.ClusterSpec{NodeAgents: &rlark.ClusterNodeAgents{Enabled: true, Image: grant.Before, NodeSelector: map[string]string{"robot": "true"}}},
+	}
 	other := cluster.DeepCopy()
-	other.SetName("other")
-	other.SetUID("other-uid")
-	clusters := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), cluster, other).Resource(gvr)
+	other.Name, other.UID = "other", "other-uid"
+	scheme := runtime.NewScheme()
+	require.NoError(t, rlark.AddToScheme(scheme))
+	clusters := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, other).Build()
+	readCluster := func() *rlark.Cluster {
+		current := &rlark.Cluster{}
+		require.NoError(t, clusters.Get(ctx, runtimeclient.ObjectKey{Name: "lab"}, current))
+		return current
+	}
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: Namespace, Name: JobName(id.ChildUID), UID: "local-job", Labels: map[string]string{ChildUIDLabel: id.ChildUID}}}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: Namespace, Name: id.PodName, UID: types.UID(id.PodUID),
@@ -90,9 +91,9 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 		}
 		return true, review, nil
 	})
-	broker := NodeImageBroker{Clusters: clusters, Member: func(_ context.Context, name string, uid types.UID) (kubernetes.Interface, error) {
-		require.Equal(t, cluster.GetName(), name)
-		require.Equal(t, cluster.GetUID(), uid)
+	broker := NodeImageBroker{Management: clusters, Member: func(_ context.Context, name string, uid types.UID) (kubernetes.Interface, error) {
+		require.Equal(t, cluster.Name, name)
+		require.Equal(t, cluster.UID, uid)
 		return member, nil
 	}}
 	server := httptest.NewTLSServer(broker)
@@ -129,10 +130,9 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 
 	require.NoError(t, client.CompareAndSet(ctx, snap, grant.Target, grant.Before, true))
 	require.ErrorIs(t, client.CompareAndSet(ctx, snap, grant.Before, grant.Target, false), ErrNodeImageGrant)
-	current, err := clusters.Get(ctx, "lab", metav1.GetOptions{})
-	require.NoError(t, err)
-	require.Equal(t, cluster.Object["spec"], current.Object["spec"], "rollback preserves Cluster fields")
-	require.Equal(t, "preserve", current.GetAnnotations()["unrelated"])
+	current := readCluster()
+	require.Equal(t, cluster.Spec, current.Spec, "rollback preserves Cluster fields")
+	require.Equal(t, "preserve", current.Annotations["unrelated"])
 	replayGrant, err := currentNodeImageGrant(current, id)
 	require.NoError(t, err)
 	require.Equal(t, NodeImageRolledBack, replayGrant.Phase)
@@ -149,20 +149,14 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	lease.Spec.HolderIdentity = ptr.To("upgrade-job/" + id.ChildUID)
 	_, err = member.CoordinationV1().Leases(Namespace).Update(ctx, lease, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	current, err = clusters.Get(ctx, "lab", metav1.GetOptions{})
-	require.NoError(t, err)
-	annotations := current.GetAnnotations()
-	delete(annotations, NodeImageGrantAnnotation)
-	annotations[ManagedBatchAnnotation] = "enabled"
-	current.SetAnnotations(annotations)
-	require.NoError(t, unstructured.SetNestedField(current.Object, "lab", "spec", "agentNamespace"))
-	_, err = clusters.Update(ctx, current, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	current = readCluster()
+	delete(current.Annotations, NodeImageGrantAnnotation)
+	current.Annotations[ManagedBatchAnnotation] = "enabled"
+	current.Spec.AgentNamespace = "lab"
+	require.NoError(t, clusters.Update(ctx, current))
 	ds.Spec.Template.Spec.Containers[0].Image = grant.Before
 	_, err = member.AppsV1().DaemonSets(Namespace).Update(ctx, ds, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	scheme := runtime.NewScheme()
-	require.NoError(t, rlark.AddToScheme(scheme))
 	deployConfig := "apiVersion: rlark.io/v1alpha1\nkind: DeployConfig\nplane: data\nkubernetes:\n  agent-image: " +
 		grant.Deployment.Agent + "\n  image: " + grant.Deployment.Tools + "\n  node-agent-image: " + grant.Target + "\n"
 	parent := &rlark.UpgradeJob{
@@ -201,9 +195,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, NodeImageApproved, result.Phase)
 	require.Equal(t, grant.Before, result.Before)
-	persisted, err := clusters.Get(ctx, "lab", metav1.GetOptions{})
-	require.NoError(t, err)
-	record, err := currentNodeImageGrant(persisted, id)
+	record, err := currentNodeImageGrant(readCluster(), id)
 	require.NoError(t, err)
 	require.Equal(t, grant.DaemonSetUID, record.DaemonSetUID)
 	require.Equal(t, grant.Target, record.Target)

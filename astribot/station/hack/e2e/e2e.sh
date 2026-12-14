@@ -133,7 +133,7 @@ plane_base() {
   until mgmt get namespace default >/dev/null 2>&1; do sleep 1; done
   # Every client of the management plane has an identity of its own (kcp writes its administrator's credential
   # anew at every start): Station's permissions as Station declares them, the credentials as rlarkadm issues them.
-  mgmt apply -f "$REPO/astribot/station/deploy/management-rbac.yaml" -f "$REPO/astribot/station/deploy/node-operation-management-rbac.yaml" >/dev/null
+  mgmt apply -f "$REPO/astribot/station/deploy/management-rbac.yaml" >/dev/null
   (cd "$REPO/apps/rlark" && GOWORK=off go build -o "$D/rlarkadm" ./cmd/rlarkadm)
   "$D/rlarkadm" identity issue --kcp-kubeconfig "$D/kcp.kubeconfig" --output-dir "$D/identity" --station >/dev/null
   # Station's images run as a user of their own, who reads the credentials docker hands it from this machine's files.
@@ -149,8 +149,7 @@ plane() {
   echo "plane: management plane at $D/kcp.kubeconfig, members at $D/<cluster>.kubeconfig"
 }
 
-# site_network declares the three sites the way the live site of 2026-11-12 is
-# declared: an office with two hubs that mesh (the second on a reported
+# site_network declares the three sites the way a live site is declared: an office with two hubs that mesh (the second on a reported
 # address), a lab with a leaf, a cloud site with two hubs that reach each other
 # on their own "VPC" addresses and are dialled on another one.
 # Addresses are from 198.18.0.0/15 (reserved for benchmarking): nothing on a

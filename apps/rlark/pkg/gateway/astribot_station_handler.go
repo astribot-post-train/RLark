@@ -1,8 +1,13 @@
 package gateway
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,11 +17,12 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
-)
 
-var stationClusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+)
 
 // pageOptions is a list request's page: limit (1 to 500, else the default) and continue. On a bad limit it has
 // answered.
@@ -24,7 +30,7 @@ func pageOptions(c *gin.Context, limit int64) (metav1.ListOptions, bool) {
 	if raw := c.Query("limit"); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || parsed < 1 || parsed > 500 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 500"})
+			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "limit must be between 1 and 500")
 			return metav1.ListOptions{}, false
 		}
 		limit = parsed
@@ -32,45 +38,26 @@ func pageOptions(c *gin.Context, limit int64) (metav1.ListOptions, bool) {
 	return metav1.ListOptions{Limit: limit, Continue: c.Query("continue")}, true
 }
 
-// clusterNamespace reads the required cluster_id of the request and its Cluster's namespace. On failure it has
-// answered.
-func (g *Gateway) clusterNamespace(c *gin.Context) (clusterID, namespace string, ok bool) {
-	clusterID = c.Query("cluster_id")
-	if clusterID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id is required"})
-		return "", "", false
-	}
-	namespace, err := g.stationNamespace(c, clusterID)
-	return clusterID, namespace, err == nil
-}
-
 // handleListStations answers GET /api/v1/station/stations: the site nodes (NetworkEnrollments) of one cluster, or of
-// all without cluster_id, each without its network document.
+// all without cluster_id, each without its network document. A filter or sort reads them all (handleFilteredStations).
 func (g *Gateway) handleListStations(c *gin.Context) {
-	if hasStationQuery(c) {
-		g.handleFilteredStations(c)
-		return
+	for _, key := range []string{"q", "phase", "model", "zone", "power_state", "occupancy", "alert_only", "sort"} {
+		if _, ok := c.GetQuery(key); ok {
+			g.handleFilteredStations(c)
+			return
+		}
 	}
 	options, ok := pageOptions(c, 200)
 	if !ok {
 		return
 	}
-	resource := g.stationClient.Resource(networkEnrollmentGVR)
-	var scope dynamic.ResourceInterface = resource
-	if clusterID := c.Query("cluster_id"); clusterID != "" {
-		clusters, ok := g.stationQueryClusters(c)
-		if !ok {
-			return
-		}
-		namespace, ok := clusters.namespace(c, clusterID)
-		if !ok {
-			return
-		}
-		scope = resource.Namespace(namespace)
+	scope, ok := g.stationScope(c)
+	if !ok {
+		return
 	}
 	records, err := scope.List(c.Request.Context(), options)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Station API request failed"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 		return
 	}
 	for i := range records.Items {
@@ -79,20 +66,11 @@ func (g *Gateway) handleListStations(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": records.Items, "continue": records.GetContinue()})
 }
 
-func hasStationQuery(c *gin.Context) bool {
-	for _, key := range []string{"q", "phase", "model", "zone", "power_state", "occupancy", "alert_only", "sort"} {
-		if _, ok := c.GetQuery(key); ok {
-			return true
-		}
-	}
-	return false
-}
-
-func listAllStations(c *gin.Context, resource dynamic.ResourceInterface) ([]unstructured.Unstructured, error) {
+func listAllStations(ctx context.Context, resource dynamic.ResourceInterface) ([]unstructured.Unstructured, error) {
 	var all []unstructured.Unstructured
 	continueToken := ""
 	for {
-		page, err := resource.List(c.Request.Context(), metav1.ListOptions{Limit: 500, Continue: continueToken})
+		page, err := resource.List(ctx, metav1.ListOptions{Limit: 500, Continue: continueToken})
 		if err != nil {
 			return nil, err
 		}
@@ -104,73 +82,52 @@ func listAllStations(c *gin.Context, resource dynamic.ResourceInterface) ([]unst
 	}
 }
 
-func stationText(record *unstructured.Unstructured, paths ...[]string) string {
-	parts := []string{record.GetName(), record.GetNamespace()}
-	for _, path := range paths {
-		value, _, _ := unstructured.NestedString(record.Object, path...)
-		parts = append(parts, value)
+// stationAlertSeverity is 3 for a fault, an emergency stop or a failed self-check, 2 for a node that is offline or in
+// conflict, 1 for a camera fault or maintenance, else 0.
+func stationAlertSeverity(record *stationv1alpha1.NetworkEnrollment) int {
+	labels := record.Labels
+	var state stationv1alpha1.NodeState
+	if record.Status.Node != nil {
+		state = record.Status.Node.State
 	}
-	return strings.ToLower(strings.Join(parts, " "))
-}
-
-func stationAlert(record *unstructured.Unstructured) bool {
-	return stationAlertSeverity(record) > 0
-}
-
-func stationAlertSeverity(record *unstructured.Unstructured) int {
-	labels, annotations := stationNodeLabels(record), stationNodeAnnotations(record)
-	state, _, _ := unstructured.NestedString(record.Object, "status", "node", "state")
 	selfCheckFailed := labels["rlark.io/self-check-state"] == "failed" || stationConditionFalse(record, "SelfCheck")
-	power := labels["rlark.io/power-state"]
+	power := labels[stations.RobotPowerStateLabel]
 	if power == "fault" || power == "estop" || selfCheckFailed {
 		return 3
 	}
-	if state == "Conflict" || state == "Offline" {
+	if state == stationv1alpha1.NodeStateConflict || state == stationv1alpha1.NodeStateOffline {
 		return 2
 	}
-	if stationCameraFault(labels, annotations) || labels["rlark.io/maintenance-state"] != "" && labels["rlark.io/maintenance-state"] != "none" {
+	if stationCameraFault(record.Annotations) || labels["rlark.io/maintenance-state"] != "" && labels["rlark.io/maintenance-state"] != "none" {
 		return 1
 	}
 	return 0
 }
 
-func stationPhase(record *unstructured.Unstructured) string {
-	retired, _, _ := unstructured.NestedBool(record.Object, "spec", "retired")
-	if retired {
+func stationPhase(record *stationv1alpha1.NetworkEnrollment) string {
+	if record.Spec.Retired {
 		return "Retired"
 	}
-	phase, _, _ := unstructured.NestedString(record.Object, "status", "node", "state")
-	if phase == "Bound" || phase == "Offline" || phase == "Conflict" || phase == "Retired" {
-		return phase
+	if record.Status.Node != nil {
+		switch record.Status.Node.State {
+		case stationv1alpha1.NodeStateBound, stationv1alpha1.NodeStateOffline, stationv1alpha1.NodeStateConflict, stationv1alpha1.NodeStateRetired:
+			return string(record.Status.Node.State)
+		}
 	}
 	return "Unknown"
 }
 
-func stationNodeLabels(record *unstructured.Unstructured) map[string]string {
-	labels, _, _ := unstructured.NestedStringMap(record.Object, "metadata", "labels")
-	return labels
-}
-
-func stationNodeAnnotations(record *unstructured.Unstructured) map[string]string {
-	annotations, _, _ := unstructured.NestedStringMap(record.Object, "metadata", "annotations")
-	return annotations
-}
-
-func stationConditionFalse(record *unstructured.Unstructured, conditionType string) bool {
-	conditions, _, _ := unstructured.NestedSlice(record.Object, "status", "node", "conditions")
-	for _, value := range conditions {
-		condition, ok := value.(map[string]interface{})
-		if ok && condition["type"] == conditionType && condition["status"] == "False" {
-			return true
-		}
+func stationConditionFalse(record *stationv1alpha1.NetworkEnrollment, conditionType string) bool {
+	if record.Status.Node == nil {
+		return false
 	}
-	return false
+	return slices.ContainsFunc(record.Status.Node.Conditions, func(condition metav1.Condition) bool {
+		return condition.Type == conditionType && condition.Status == metav1.ConditionFalse
+	})
 }
 
-func stationCameraFault(labels, annotations map[string]string) bool {
-	if labels["rlark.io/camera-fault"] != "" || annotations["rlark.io/camera-fault"] != "" {
-		return true
-	}
+// stationCameraFault is whether the robot's camera service reports a camera stale or absent outside its start-up steps.
+func stationCameraFault(annotations map[string]string) bool {
 	var report struct {
 		Cameras map[string]struct {
 			State string `json:"state"`
@@ -188,438 +145,322 @@ func stationCameraFault(labels, annotations map[string]string) bool {
 	return false
 }
 
-func stationMetaModel(record *unstructured.Unstructured) string {
-	labels := stationNodeLabels(record)
-	if labels["rlark.io/robot-model"] != "" {
-		return labels["rlark.io/robot-model"]
+func stationMetaModel(record *stationv1alpha1.NetworkEnrollment) string {
+	observed := ""
+	if obs := record.Status.Observation; obs != nil && obs.Identity != nil {
+		observed = obs.Identity.Model
 	}
-	if labels["rlark.io/node-category"] != "" {
-		return labels["rlark.io/node-category"]
-	}
-	for _, path := range [][]string{{"status", "site", "declared_model"}, {"status", "site", "observed_model"}, {"status", "site", "declared_type"}, {"status", "site", "observed_type"}, {"status", "observation", "identity", "model"}} {
-		value, _, _ := unstructured.NestedString(record.Object, path...)
-		if value != "" {
-			return value
-		}
-	}
-	return ""
+	return cmp.Or(record.Labels["rlark.io/robot-model"], record.Labels["rlark.io/node-category"], observed)
 }
 
-func stationZone(record *unstructured.Unstructured) string {
-	labels := stationNodeLabels(record)
-	for _, value := range []string{stationNestedString(record, "status", "site", "zone"), stationNestedString(record, "status", "site", "name"), stationNestedString(record, "status", "site"), labels["site.rlark.io/zone"], labels["rlark.io/zone"]} {
-		if value != "" {
-			return value
-		}
+// stationScope is the NetworkEnrollments of the request's cluster_id, or of every cluster without one. On failure it
+// has answered.
+func (g *Gateway) stationScope(c *gin.Context) (dynamic.ResourceInterface, bool) {
+	resource := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR)
+	clusterID := c.Query("cluster_id")
+	if clusterID == "" {
+		return resource, true
 	}
-	return ""
+	namespace, err := g.stationNamespace(c, clusterID)
+	return resource.Namespace(namespace), err == nil
 }
 
-func stationNestedString(record *unstructured.Unstructured, fields ...string) string {
-	value, _, _ := unstructured.NestedString(record.Object, fields...)
-	return value
-}
-
-type stationQueryClusters struct {
-	namespaces map[string]string
-	owners     map[string]string // An empty owner marks a namespace claimed by multiple clusters.
-	names      map[string]string
-}
-
-func (g *Gateway) stationQueryClusters(c *gin.Context) (stationQueryClusters, bool) {
-	clusters, err := listAllStations(c, g.stationClient.Resource(stationClusterGVR))
-	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Cluster API request failed"})
-		return stationQueryClusters{}, false
-	}
-	index := stationQueryClusters{
-		namespaces: make(map[string]string, len(clusters)),
-		owners:     make(map[string]string, len(clusters)),
-		names:      make(map[string]string, len(clusters)),
-	}
-	for i := range clusters {
-		cluster := &clusters[i]
-		id := cluster.GetName()
-		namespace := stationNestedString(cluster, "spec", "agentNamespace")
-		index.namespaces[id] = namespace
-		if namespace == "" {
-			continue
-		}
-		if _, exists := index.owners[namespace]; exists {
-			index.owners[namespace] = ""
-			delete(index.names, namespace)
-			continue
-		}
-		index.owners[namespace] = id
-		name := stationNestedString(cluster, "spec", "displayName")
-		if name == "" {
-			name = id
-		}
-		index.names[namespace] = name
-	}
-	return index, true
-}
-
-func (index stationQueryClusters) namespace(c *gin.Context, clusterID string) (string, bool) {
-	namespace, exists := index.namespaces[clusterID]
-	if !exists {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Cluster not found"})
-		return "", false
-	}
-	if namespace == "" || index.owners[namespace] != clusterID {
-		c.JSON(http.StatusConflict, gin.H{"error": "Cluster namespace mapping is invalid or ambiguous"})
-		return "", false
-	}
-	return namespace, true
-}
-
-func enrichStationNodes(c *gin.Context, client dynamic.Interface, items []unstructured.Unstructured) error {
+// enrichStationNodes gives each record the labels, annotations and conditions of its RLark Node of the same name: the
+// Node's win, and the labels the Node observed on its Kubernetes Node only fill in.
+func enrichStationNodes(c *gin.Context, client dynamic.Interface, items []stationv1alpha1.NetworkEnrollment) error {
 	namespaces := map[string]bool{}
 	for i := range items {
-		namespaces[items[i].GetNamespace()] = true
+		namespaces[items[i].Namespace] = true
 	}
+	nodes := map[string]rlarkv1alpha1.Node{}
 	for namespace := range namespaces {
-		list, err := listAllStations(c, client.Resource(siteNodeGVR).Namespace(namespace))
+		raw, err := listAllStations(c.Request.Context(), client.Resource(siteNodeGVR).Namespace(namespace))
 		if err != nil {
 			return err
 		}
-		byName := make(map[string]unstructured.Unstructured, len(list))
-		for i := range list {
-			byName[list[i].GetName()] = list[i]
+		list, err := listFromUnstructured[rlarkv1alpha1.Node](raw)
+		if err != nil {
+			return err
 		}
-		for i := range items {
-			if items[i].GetNamespace() != namespace {
-				continue
+		for _, node := range list {
+			nodes[namespace+"/"+node.Name] = node
+		}
+	}
+	for i := range items {
+		item := &items[i]
+		node, ok := nodes[item.Namespace+"/"+item.Name]
+		if !ok {
+			continue
+		}
+		labels := map[string]string{}
+		maps.Copy(labels, node.Status.ObservedNodeLabels)
+		maps.Copy(labels, item.Labels)
+		maps.Copy(labels, node.Labels)
+		item.Labels = labels
+		annotations := map[string]string{}
+		maps.Copy(annotations, item.Annotations)
+		maps.Copy(annotations, node.Annotations)
+		item.Annotations = annotations
+		if len(node.Status.Conditions) > 0 {
+			if item.Status.Node == nil {
+				item.Status.Node = &stationv1alpha1.NetworkEnrollmentNode{}
 			}
-			name, _, _ := unstructured.NestedString(items[i].Object, "status", "nodeName")
-			if name == "" {
-				name, _, _ = unstructured.NestedString(items[i].Object, "spec", "nodeName")
+			byType := map[string]metav1.Condition{}
+			for _, condition := range append(item.Status.Node.Conditions, node.Status.Conditions...) {
+				byType[condition.Type] = condition
 			}
-			if name == "" {
-				name = items[i].GetName()
-			}
-			node, ok := byName[name]
-			if !ok {
-				continue
-			}
-			labels := map[string]string{}
-			for key, value := range items[i].GetLabels() {
-				labels[key] = value
-			}
-			for key, value := range node.GetLabels() {
-				labels[key] = value
-			}
-			if observed, _, _ := unstructured.NestedStringMap(node.Object, "status", "observedNodeLabels"); len(observed) > 0 {
-				for key, value := range observed {
-					if _, exists := labels[key]; !exists {
-						labels[key] = value
-					}
-				}
-			}
-			annotations := map[string]string{}
-			for key, value := range items[i].GetAnnotations() {
-				annotations[key] = value
-			}
-			for key, value := range node.GetAnnotations() {
-				annotations[key] = value
-			}
-			if len(labels) > 0 {
-				_ = unstructured.SetNestedStringMap(items[i].Object, labels, "metadata", "labels")
-			}
-			if len(annotations) > 0 {
-				_ = unstructured.SetNestedStringMap(items[i].Object, annotations, "metadata", "annotations")
-			}
-			if conditions, found, _ := unstructured.NestedSlice(node.Object, "status", "conditions"); found {
-				stationConditions, _, _ := unstructured.NestedSlice(items[i].Object, "status", "node", "conditions")
-				byType := make(map[string]interface{}, len(stationConditions)+len(conditions))
-				for _, condition := range stationConditions {
-					if object, ok := condition.(map[string]interface{}); ok {
-						if kind, ok := object["type"].(string); ok {
-							byType[kind] = condition
-						}
-					}
-				}
-				for _, condition := range conditions {
-					if object, ok := condition.(map[string]interface{}); ok {
-						if kind, ok := object["type"].(string); ok {
-							byType[kind] = condition
-						}
-					}
-				}
-				merged := make([]interface{}, 0, len(byType))
-				for _, condition := range byType {
-					merged = append(merged, condition)
-				}
-				_ = unstructured.SetNestedSlice(items[i].Object, merged, "status", "node", "conditions")
-			}
+			item.Status.Node.Conditions = slices.Collect(maps.Values(byType))
 		}
 	}
 	return nil
 }
 
-func (g *Gateway) stationRecords(c *gin.Context) ([]unstructured.Unstructured, map[string]string, bool) {
-	clusters, ok := g.stationQueryClusters(c)
+// stationRecords is every record of the request's scope, enriched, and the clusters' names by namespace. On failure it
+// has answered.
+func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrollment, map[string]string, bool) {
+	scope, ok := g.stationScope(c)
 	if !ok {
 		return nil, nil, false
 	}
-	resource := g.stationClient.Resource(networkEnrollmentGVR)
-	var scope dynamic.ResourceInterface = resource
-	if clusterID := c.Query("cluster_id"); clusterID != "" {
-		namespace, ok := clusters.namespace(c, clusterID)
-		if !ok {
-			return nil, nil, false
-		}
-		scope = resource.Namespace(namespace)
-	}
-	items, err := listAllStations(c, scope)
+	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Station API request failed"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Cluster API request failed")
 		return nil, nil, false
 	}
-	for i := range items {
-		if owner, known := clusters.owners[items[i].GetNamespace()]; known && owner == "" {
-			c.JSON(http.StatusConflict, gin.H{"error": "Station records belong to an ambiguous cluster namespace"})
-			return nil, nil, false
+	names := map[string]string{}
+	for _, cluster := range clusters {
+		names[cluster.Spec.AgentNamespace] = cmp.Or(cluster.Spec.DisplayName, cluster.Name)
+	}
+	raw, err := listAllStations(c.Request.Context(), scope)
+	var items []stationv1alpha1.NetworkEnrollment
+	if err == nil {
+		items, err = listFromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
+	}
+	if err == nil {
+		err = enrichStationNodes(c, g.stationClient, items)
+	}
+	if err != nil {
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+		return nil, nil, false
+	}
+	return items, names, true
+}
+
+// stationFilter is what GET /api/v1/station/stations?q=&phase=&model=&zone=&power_state=&occupancy=&alert_only= keeps.
+type stationFilter struct {
+	query, model, zone, power, occupancy string
+	phases                               map[string]bool
+	alertOnly                            bool
+}
+
+// parseStationFilter reads the filter and sort of the request. On a bad value it has answered.
+func parseStationFilter(c *gin.Context) (filter stationFilter, sortBy string, ok bool) {
+	query := func(key string) string { return strings.ToLower(strings.TrimSpace(c.Query(key))) }
+	for key, allowed := range map[string][]string{"power_state": {"running", "powered", "off", "alert"}, "occupancy": {"occupied", "idle"}, "sort": {"alert", "name", "heartbeat"}} {
+		if value := query(key); value != "" && !slices.Contains(allowed, value) {
+			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid "+key)
+			return filter, "", false
 		}
 	}
-	if err := enrichStationNodes(c, g.stationClient, items); err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Station API request failed"})
-		return nil, nil, false
+	filter = stationFilter{query: query("q"), model: query("model"), zone: query("zone"), power: query("power_state"), occupancy: query("occupancy"),
+		phases: map[string]bool{}, alertOnly: query("alert_only") == "true" || query("alert_only") == "1"}
+	for _, phase := range strings.Split(query("phase"), ",") {
+		if phase == "" {
+			continue
+		}
+		if !slices.Contains([]string{"bound", "offline", "conflict", "retired"}, phase) {
+			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid phase")
+			return filter, "", false
+		}
+		filter.phases[phase] = true
 	}
-	return items, clusters.names, true
+	return filter, query("sort"), true
+}
+
+func (filter stationFilter) matches(item *stationv1alpha1.NetworkEnrollment, clusterName string) bool {
+	labels := item.Labels
+	model, zone := strings.ToLower(stationMetaModel(item)), strings.ToLower(item.Status.Site)
+	text := strings.ToLower(strings.Join([]string{item.Name, item.Namespace, item.Spec.NodeUID,
+		item.Spec.SystemUUID, item.Annotations["rlark.io/display-name"], labels["rlark.io/station-mark"],
+		model, zone, clusterName}, " "))
+	if !strings.Contains(text, filter.query) || !strings.Contains(model, filter.model) || !strings.Contains(zone, filter.zone) {
+		return false
+	}
+	if len(filter.phases) > 0 && !filter.phases[strings.ToLower(stationPhase(item))] {
+		return false
+	}
+	severity := stationAlertSeverity(item)
+	if filter.alertOnly && severity == 0 {
+		return false
+	}
+	if filter.occupancy != "" && (filter.occupancy == "occupied") != (labels[stations.RobotClaimLabel] != "") {
+		return false
+	}
+	power := labels[stations.RobotPowerStateLabel]
+	switch filter.power {
+	case "alert":
+		return severity >= 3
+	case "off":
+		return power == "off"
+	case "running":
+		return power == "ready"
+	case "powered":
+		return power == "powered" || power == "ready"
+	}
+	return true
+}
+
+func stationLastSeen(record *stationv1alpha1.NetworkEnrollment) string {
+	if record.Status.Node == nil {
+		return ""
+	}
+	return formatMetaTime(record.Status.Node.LastSeenTime)
+}
+
+// sortStations orders by name, or by alert severity (the default) or latest heartbeat and then by cluster and name.
+func sortStations(items []stationv1alpha1.NetworkEnrollment, sortBy string, clusterNames map[string]string) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := &items[i], &items[j]
+		switch sortBy {
+		case "name":
+			return a.Name < b.Name
+		case "heartbeat":
+			if x, y := stationLastSeen(a), stationLastSeen(b); x != y {
+				return x > y
+			}
+		default:
+			if x, y := stationAlertSeverity(a), stationAlertSeverity(b); x != y {
+				return x > y
+			}
+		}
+		if x, y := clusterNames[a.Namespace], clusterNames[b.Namespace]; x != y {
+			return x < y
+		}
+		return a.Name < b.Name
+	})
 }
 
 func (g *Gateway) handleFilteredStations(c *gin.Context) {
-	phaseFilter := strings.ToLower(strings.TrimSpace(c.Query("phase")))
-	for _, phase := range strings.Split(phaseFilter, ",") {
-		if phase != "" && phase != "bound" && phase != "offline" && phase != "conflict" && phase != "retired" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid phase"})
-			return
-		}
-	}
-	powerFilter := strings.ToLower(strings.TrimSpace(c.Query("power_state")))
-	if powerFilter != "" && powerFilter != "running" && powerFilter != "powered" && powerFilter != "off" && powerFilter != "alert" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid power_state"})
+	filter, sortBy, ok := parseStationFilter(c)
+	if !ok {
 		return
 	}
-	occupancyFilter := strings.ToLower(strings.TrimSpace(c.Query("occupancy")))
-	if occupancyFilter != "" && occupancyFilter != "occupied" && occupancyFilter != "idle" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid occupancy"})
+	options, ok := pageOptions(c, 200)
+	if !ok {
 		return
 	}
-	sortFilter := strings.ToLower(strings.TrimSpace(c.Query("sort")))
-	if sortFilter != "" && sortFilter != "alert" && sortFilter != "name" && sortFilter != "heartbeat" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid sort"})
+	offset, err := strconv.Atoi(cmp.Or(options.Continue, "0"))
+	if err != nil || offset < 0 {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid continue")
 		return
-	}
-	limit := int64(200)
-	if raw := c.Query("limit"); raw != "" {
-		n, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || n < 1 || n > 500 {
-			c.JSON(400, gin.H{"error": "limit must be between 1 and 500"})
-			return
-		}
-		limit = n
 	}
 	items, clusterNames, ok := g.stationRecords(c)
 	if !ok {
 		return
 	}
-	query := strings.ToLower(strings.TrimSpace(c.Query("q")))
-	model := strings.ToLower(c.Query("model"))
-	zone := strings.ToLower(c.Query("zone"))
-	phases := map[string]bool{}
-	for _, phase := range strings.Split(phaseFilter, ",") {
-		if phase != "" {
-			phases[phase] = true
-		}
-	}
-	matched := make([]unstructured.Unstructured, 0, len(items))
-	for _, item := range items {
-		phase := stationPhase(&item)
-		modelValue := stationMetaModel(&item)
-		zoneValue := stationZone(&item)
-		if query != "" && !strings.Contains(stationText(&item, []string{"spec", "nodeUID"}, []string{"spec", "systemUUID"}, []string{"metadata", "annotations", "rlark.io/display-name"}, []string{"metadata", "labels", "rlark.io/station-mark"}, []string{"status", "site", "declared_model"}, []string{"status", "site", "observed_model"}, []string{"status", "site", "declared_type"}, []string{"status", "site", "observed_type"}), query) && !strings.Contains(strings.ToLower(modelValue+" "+zoneValue+" "+clusterNames[item.GetNamespace()]), query) {
-			continue
-		}
-		if model != "" && !strings.Contains(strings.ToLower(modelValue), model) {
-			continue
-		}
-		if zone != "" && !strings.Contains(strings.ToLower(zoneValue), zone) {
-			continue
-		}
-		if len(phases) > 0 && !phases[strings.ToLower(phase)] {
-			continue
-		}
-		if strings.EqualFold(c.Query("alert_only"), "true") || c.Query("alert_only") == "1" {
-			if !stationAlert(&item) {
-				continue
-			}
-		}
-		if powerFilter != "" {
-			power := stationNodeLabels(&item)["rlark.io/power-state"]
-			switch powerFilter {
-			case "alert":
-				if stationAlertSeverity(&item) < 3 {
-					continue
-				}
-			case "off":
-				if power != "off" {
-					continue
-				}
-			case "running":
-				if power != "ready" {
-					continue
-				}
-			case "powered":
-				if power != "powered" && power != "ready" {
-					continue
-				}
-			}
-		}
-		if occupancyFilter != "" {
-			labels, annotations := stationNodeLabels(&item), stationNodeAnnotations(&item)
-			occupied := labels["rlark.io/occupied"] == "true" || labels["rlark.io/occupancy"] == "occupied" || annotations["rlark.io/occupancy"] == "occupied"
-			if occupancyFilter == "occupied" && !occupied || occupancyFilter == "idle" && occupied {
-				continue
-			}
-		}
-		matched = append(matched, item)
-	}
-	switch sortFilter {
-	case "name":
-		sort.SliceStable(matched, func(i, j int) bool {
-			return matched[i].GetName() < matched[j].GetName()
-		})
-	case "", "alert":
-		sort.SliceStable(matched, func(i, j int) bool {
-			a, b := stationAlertSeverity(&matched[i]), stationAlertSeverity(&matched[j])
-			if a != b {
-				return a > b
-			}
-			clusterA, clusterB := clusterNames[matched[i].GetNamespace()], clusterNames[matched[j].GetNamespace()]
-			if clusterA != clusterB {
-				return clusterA < clusterB
-			}
-			return matched[i].GetName() < matched[j].GetName()
-		})
-	case "heartbeat":
-		sort.SliceStable(matched, func(i, j int) bool {
-			a, _, _ := unstructured.NestedString(matched[i].Object, "status", "node", "lastSeenTime")
-			b, _, _ := unstructured.NestedString(matched[j].Object, "status", "node", "lastSeenTime")
-			if a != b {
-				return a > b
-			}
-			clusterA, clusterB := clusterNames[matched[i].GetNamespace()], clusterNames[matched[j].GetNamespace()]
-			if clusterA != clusterB {
-				return clusterA < clusterB
-			}
-			return matched[i].GetName() < matched[j].GetName()
-		})
-	}
-	offset := int64(0)
-	if raw := c.Query("continue"); raw != "" {
-		n, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || n < 0 {
-			c.JSON(400, gin.H{"error": "invalid continue"})
-			return
-		}
-		offset = n
-	}
-	start := min(int(offset), len(matched))
-	end := min(start+int(limit), len(matched))
-	out := matched[start:end]
-	for i := range out {
-		unstructured.RemoveNestedField(out[i].Object, "status", "config")
+	matched := slices.DeleteFunc(items, func(item stationv1alpha1.NetworkEnrollment) bool {
+		return !filter.matches(&item, clusterNames[item.Namespace])
+	})
+	sortStations(matched, sortBy, clusterNames)
+	start := min(offset, len(matched))
+	end := min(start+int(options.Limit), len(matched))
+	for i := start; i < end; i++ {
+		matched[i].Status.Config = ""
 	}
 	next := ""
 	if end < len(matched) {
 		next = strconv.Itoa(end)
 	}
-	c.JSON(200, gin.H{"items": out, "continue": next, "totalMatched": len(matched)})
+	c.JSON(http.StatusOK, gin.H{"items": matched[start:end], "continue": next, "totalMatched": len(matched)})
 }
 
+type stationClusterSummary struct {
+	ClusterID   string `json:"clusterId"`
+	Namespace   string `json:"namespace"`
+	Total       int    `json:"total"`
+	Robots      int    `json:"robots"`
+	Bound       int    `json:"bound"`
+	Offline     int    `json:"offline"`
+	Conflict    int    `json:"conflict"`
+	Alerts      int    `json:"alerts"`
+	DriverReady int    `json:"driverReady"`
+	CameraFault int    `json:"cameraFault"`
+	Occupied    int    `json:"occupied"`
+}
+
+// add counts one site node of the cluster.
+func (cluster *stationClusterSummary) add(item *stationv1alpha1.NetworkEnrollment) {
+	labels, phase := item.Labels, stationPhase(item)
+	cluster.Total++
+	if labels["rlark.io/robot-model"] != "" || labels["rlark.io/node-category"] == "robot" {
+		cluster.Robots++
+	}
+	switch phase {
+	case "Bound":
+		cluster.Bound++
+	case "Offline":
+		cluster.Offline++
+	case "Conflict":
+		cluster.Conflict++
+	}
+	if stationAlertSeverity(item) > 0 {
+		cluster.Alerts++
+	}
+	if labels[stations.RobotPowerStateLabel] == "ready" {
+		cluster.DriverReady++
+	}
+	if stationCameraFault(item.Annotations) {
+		cluster.CameraFault++
+	}
+	if labels[stations.RobotClaimLabel] != "" {
+		cluster.Occupied++
+	}
+}
+
+type stationSummary struct {
+	Total       int                     `json:"total"`
+	Robots      int                     `json:"robots"`
+	OtherNodes  int                     `json:"otherNodes"`
+	ByPhase     map[string]int          `json:"byPhase"`
+	Alerts      int                     `json:"alerts"`
+	DriverReady int                     `json:"driverReady"`
+	CameraFault int                     `json:"cameraFault"`
+	Occupied    int                     `json:"occupied"`
+	Clusters    []stationClusterSummary `json:"clusters"`
+	GeneratedAt string                  `json:"generatedAt"`
+}
+
+// handleStationSummary answers GET /api/v1/station/summary: the counts of the site nodes in all and by cluster.
 func (g *Gateway) handleStationSummary(c *gin.Context) {
 	items, _, ok := g.stationRecords(c)
 	if !ok {
 		return
 	}
-	type clusterSummary struct {
-		ClusterID   string `json:"clusterId"`
-		Namespace   string `json:"namespace"`
-		Total       int    `json:"total"`
-		Robots      int    `json:"robots"`
-		Bound       int    `json:"bound"`
-		Offline     int    `json:"offline"`
-		Conflict    int    `json:"conflict"`
-		Alerts      int    `json:"alerts"`
-		DriverReady int    `json:"driverReady"`
-		CameraFault int    `json:"cameraFault"`
-	}
-	byCluster := map[string]*clusterSummary{}
-	summary := gin.H{"total": len(items), "robots": 0, "otherNodes": 0, "byPhase": gin.H{"Bound": 0, "Offline": 0, "Conflict": 0, "Retired": 0, "Unknown": 0}, "alerts": 0, "driverReady": 0, "cameraFault": 0, "occupied": 0}
-	robots, alerts, drivers, camera, occupied := 0, 0, 0, 0, 0
+	summary := stationSummary{Total: len(items), ByPhase: map[string]int{"Bound": 0, "Offline": 0, "Conflict": 0, "Retired": 0, "Unknown": 0},
+		Clusters: []stationClusterSummary{}, GeneratedAt: time.Now().UTC().Format(time.RFC3339)}
+	byCluster := map[string]*stationClusterSummary{}
 	for i := range items {
-		it := &items[i]
-		cid, _, _ := unstructured.NestedString(it.Object, "spec", "clusterID")
-		cs := byCluster[cid]
-		if cs == nil {
-			cs = &clusterSummary{ClusterID: cid, Namespace: it.GetNamespace()}
-			byCluster[cid] = cs
+		item := &items[i]
+		clusterID := item.Spec.ClusterID
+		cluster := byCluster[clusterID]
+		if cluster == nil {
+			cluster = &stationClusterSummary{ClusterID: clusterID, Namespace: item.Namespace}
+			byCluster[clusterID] = cluster
 		}
-		cs.Total++
-		labels, annotations := stationNodeLabels(it), stationNodeAnnotations(it)
-		robot := labels["rlark.io/robot-model"] != "" || labels["rlark.io/node-category"] == "robot"
-		if robot {
-			robots++
-			cs.Robots++
-		}
-		phase := stationPhase(it)
-		phaseMap := summary["byPhase"].(gin.H)
-		phaseMap[phase] = phaseMap[phase].(int) + 1
-		switch phase {
-		case "Bound":
-			cs.Bound++
-		case "Offline":
-			cs.Offline++
-		case "Conflict":
-			cs.Conflict++
-		}
-		if stationAlert(it) {
-			alerts++
-			cs.Alerts++
-		}
-		if labels["rlark.io/power-state"] == "ready" {
-			drivers++
-			cs.DriverReady++
-		}
-		if stationCameraFault(labels, annotations) {
-			camera++
-			cs.CameraFault++
-		}
-		if labels["rlark.io/occupied"] == "true" || labels["rlark.io/occupancy"] == "occupied" || annotations["rlark.io/occupancy"] == "occupied" {
-			occupied++
-		}
+		cluster.add(item)
+		summary.ByPhase[stationPhase(item)]++
 	}
-	clusters := make([]clusterSummary, 0, len(byCluster))
-	for _, v := range byCluster {
-		clusters = append(clusters, *v)
+	for _, cluster := range byCluster {
+		summary.Robots += cluster.Robots
+		summary.Alerts += cluster.Alerts
+		summary.DriverReady += cluster.DriverReady
+		summary.CameraFault += cluster.CameraFault
+		summary.Occupied += cluster.Occupied
+		summary.Clusters = append(summary.Clusters, *cluster)
 	}
-	sort.Slice(clusters, func(i, j int) bool { return clusters[i].ClusterID < clusters[j].ClusterID })
-	for _, it := range items {
-		labels := stationNodeLabels(&it)
-		if labels["rlark.io/robot-model"] == "" && labels["rlark.io/node-category"] != "robot" {
-			summary["otherNodes"] = summary["otherNodes"].(int) + 1
-		}
-	}
-	summary["robots"] = robots
-	summary["alerts"] = alerts
-	summary["driverReady"] = drivers
-	summary["cameraFault"] = camera
-	summary["occupied"] = occupied
-	summary["clusters"] = clusters
-	summary["generatedAt"] = time.Now().UTC().Format(time.RFC3339)
-	c.JSON(200, summary)
+	summary.OtherNodes = summary.Total - summary.Robots
+	sort.Slice(summary.Clusters, func(i, j int) bool { return summary.Clusters[i].ClusterID < summary.Clusters[j].ClusterID })
+	c.JSON(http.StatusOK, summary)
 }
 
 // handleGetStation answers GET /api/v1/station/stations/:name?cluster_id=: one site node, without its network
@@ -629,33 +470,15 @@ func (g *Gateway) handleGetStation(c *gin.Context) {
 	if !ok {
 		return
 	}
-	record, err := g.stationClient.Resource(networkEnrollmentGVR).Namespace(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	record, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "site node not found"})
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "site node not found")
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Station API request failed"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 		return
 	}
 	unstructured.RemoveNestedField(record.Object, "status", "config")
 	c.JSON(http.StatusOK, record.Object)
-}
-
-func (g *Gateway) stationNamespace(c *gin.Context, clusterID string) (string, error) {
-	cluster, err := g.stationClient.Resource(stationClusterGVR).Get(c.Request.Context(), clusterID, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Cluster not found"})
-		return "", err
-	}
-	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Cluster API request failed"})
-		return "", err
-	}
-	namespace, _, _ := unstructured.NestedString(cluster.Object, "spec", "agentNamespace")
-	if namespace == "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "Cluster namespace mapping is invalid"})
-		return "", apierrors.NewBadRequest("invalid Cluster namespace mapping")
-	}
-	return namespace, nil
 }

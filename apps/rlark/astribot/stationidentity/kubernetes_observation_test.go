@@ -28,9 +28,9 @@ func (m observationNamespaceMap) ResolveObservationNamespace(_ context.Context, 
 func testDynamicClient(objects ...runtime.Object) *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		rlarkClusterGVR:      "ClusterList",
-		networkEnrollmentGVR: "NetworkEnrollmentList",
-		nodeAdmissionGVR:     "NodeAdmissionList",
-		siteNetworkGVR:       "SiteNetworkList",
+		NetworkEnrollmentGVR: "NetworkEnrollmentList",
+		NodeAdmissionGVR:     "NodeAdmissionList",
+		SiteNetworkGVR:       "SiteNetworkList",
 	}, objects...)
 }
 
@@ -56,7 +56,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 		Gateway:   &GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     AgentProgram{Digest: strings.Repeat("cd", 32)},
 	}
-	resource := client.Resource(networkEnrollmentGVR).Namespace("agent-a")
+	resource := client.Resource(NetworkEnrollmentGVR).Namespace("agent-a")
 	store := func(e Evidence, o Observation) map[string]interface{} {
 		t.Helper()
 		if err := sink.Store(context.Background(), e, o); err != nil {
@@ -177,7 +177,7 @@ func TestObservationPeersAreStoredUnderTheMemberEnrolledWithTheirKey(t *testing.
 			}},
 		}},
 	)
-	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Enrolled: EnrolledKeys(client), Admitted: AdmittedKeys(client), Declared: &DeclaredKeys{Client: client}}
+	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Enrolled: EnrolledKeys(client), Admitted: AdmittedKeys(client), Declared: DeclaredNodeKeys(client)}
 	e := validEvidence()
 	e.ClusterID = "cluster-a"
 	e.NodeName = "hub"
@@ -186,7 +186,7 @@ func TestObservationPeersAreStoredUnderTheMemberEnrolledWithTheirKey(t *testing.
 		if err := sink.Store(context.Background(), e, Observation{Wireguard: json.RawMessage(wireguard)}); err != nil {
 			t.Fatal(err)
 		}
-		stored, err := client.Resource(networkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
+		stored, err := client.Resource(NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -227,7 +227,7 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 	first, second := "bGVhZi1rZXktbGVhZi1rZXktbGVhZi1rZXktbGVhZi0=", "bW92ZWQta2V5LW1vdmVkLWtleS1tb3ZlZC1rZXktbW8="
 	client := testDynamicClient(enrollment("first", first))
 	clock := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
-	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Now: func() time.Time { return clock }, Enrolled: EnrolledKeys(client), Admitted: AdmittedKeys(client), Declared: &DeclaredKeys{Client: client}}
+	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Now: func() time.Time { return clock }, Enrolled: EnrolledKeys(client), Admitted: AdmittedKeys(client), Declared: DeclaredNodeKeys(client)}
 	sink.Enrolled.Now, sink.Admitted.Now, sink.Declared.Now = sink.Now, sink.Now, sink.Now
 	e := validEvidence()
 	e.ClusterID = "cluster-a"
@@ -248,7 +248,7 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 				lists++
 			}
 		}
-		stored, err := client.Resource(networkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
+		stored, err := client.Resource(NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,7 +262,7 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 	if lists, names := report(time.Second, first); lists != 1 || names != "robot-01/first " {
 		t.Fatalf("first reports: %d lists, %q", lists, names)
 	}
-	if _, err := client.Resource(networkEnrollmentGVR).Namespace("agent-robot").Create(context.Background(), enrollment("second", second), metav1.CreateOptions{}); err != nil {
+	if _, err := client.Resource(NetworkEnrollmentGVR).Namespace("agent-robot").Create(context.Background(), enrollment("second", second), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if lists, names := report(time.Second, first, second); lists != 1 || names != "robot-01/first " {

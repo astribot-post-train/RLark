@@ -12,6 +12,16 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -21,18 +31,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	clientscheme "k8s.io/client-go/kubernetes/scheme"
-	"math/big"
-	"os"
-	"path/filepath"
-	"reflect"
-	"regexp"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/yaml"
-	"strings"
-	"testing"
-	"time"
 )
 
 type installMembers struct{ member kubernetes.Interface }
@@ -102,7 +104,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	_ = stationv1alpha1.AddToScheme(scheme)
 	robot := newInstallRobot(t)
 	robot.observation = "operation=old-install\nunit=inactive\nresult=0\ncertificate=" + kubeletCertificate(t, "s1u-02-x86") + "\nfailed=\n"
-	class := &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: "s1u"}, Spec: stationv1alpha1.NodeClassSpec{Kind: stationv1alpha1.NodeClassKindRobot, Model: "s1u", Access: &stationv1alpha1.NodeClassAccess{
+	class := &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: "s1u"}, Spec: stationv1alpha1.NodeClassSpec{Kind: stationv1alpha1.MachineCategoryRobot, Model: "s1u", Access: &stationv1alpha1.NodeClassAccess{
 		Entry: stationv1alpha1.NodeClassEntry{Port: robot.entry.port(), User: "orin", Password: stationv1alpha1.SecretValue{Secret: "s1u-access", Key: "password"}},
 		Node:  stationv1alpha1.NodeClassHost{Address: "192.168.0.10", Port: 22, User: "robot", Password: stationv1alpha1.SecretValue{Secret: "s1u-access", Key: "x86_password"}}}}}
 	accounts := rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})
@@ -118,12 +120,12 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission, enrollment).Build()
 	member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: op.Spec.NodeName, UID: types.UID("node-uid")}})
-	driver := &InstallerJoinDriver{Reader: management, Writer: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: installMembers{member}}
+	driver := &InstallerJoinDriver{Reader: management, Writer: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: installMembers{member}, Now: time.Now}
 
 	if done, uid, err := driver.Execute(ctx, op, "Preflight"); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("rejoin with original identity: done=%v uid=%q err=%v", done, uid, err)
 	}
-	if len(robot.nodeScripts) != 1 || !strings.Contains(robot.nodeScripts[0], "/run/station-network/config.json") || !strings.Contains(robot.nodeScripts[0], "systemctl restart rlark-station-gateway") {
+	if len(robot.nodeScripts) != 1 || robot.nodeScripts[0] != config || !slices.ContainsFunc(robot.commands, func(command string) bool { return strings.Contains(command, "systemctl restart rlark-station-gateway") }) {
 		t.Fatalf("rejoin should restore only the existing computed tunnel document: %q", robot.nodeScripts)
 	}
 	for _, script := range robot.nodeScripts {
@@ -175,7 +177,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	if err := statusClient.Get(ctx, client.ObjectKeyFromObject(failedOperation), failedStored); err != nil {
 		t.Fatal(err)
 	}
-	if failedStored.Status.Phase != "Blocked" || len(failedStored.Status.Conditions) != 1 || failedStored.Status.Conditions[0].Reason != "RejoinStateUnavailable" || !strings.Contains(failedStored.Status.Conditions[0].Message, "WireGuard identity is invalid") {
+	if failedStored.Status.Phase != "Blocked" || len(failedStored.Status.Conditions) != 1 || failedStored.Status.Conditions[0].Reason != "RejoinStateUnavailable" || !strings.Contains(failedStored.Status.Conditions[0].Message, "WireGuard identity does not match") {
 		t.Fatalf("the failure must be pollable and specific: %+v", failedStored.Status)
 	}
 	robot.node.run = func(command string, stdin []byte) (string, uint32) {
@@ -228,7 +230,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission).Build()
 	member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid"}})
 	driver := &InstallerJoinDriver{Reader: c, Writer: c, Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member},
-		BundleFile: filepath.Join(directory, "installer.tar"), AddonsDirs: []string{filepath.Join(directory, "no-such-directory"), filepath.Join(directory, "addons")}, StationAPI: "https://10.11.14.128:18443", CAFile: filepath.Join(directory, "ca.crt")}
+		BundleFile: filepath.Join(directory, "installer.tar"), AddonsDirs: []string{filepath.Join(directory, "no-such-directory"), filepath.Join(directory, "addons")}, StationAPI: "https://10.11.14.128:18443", CAFile: filepath.Join(directory, "ca.crt"), Now: time.Now}
 	stage := func(name string) (bool, string, error) { return driver.Execute(ctx, op, name) }
 
 	if done, _, err := stage("Preflight"); !done || err != nil {
@@ -381,7 +383,7 @@ func TestInstallerJoinNamesARefusedAccount(t *testing.T) {
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint(),
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(class, accounts, op).Build()
-	executor := &NodeLifecycleExecutor{Installer: &InstallerJoinDriver{Reader: c, Writer: c, Access: NodeClassAccess{Reader: c, Namespace: "default"}}}
+	executor := &NodeLifecycleExecutor{Installer: &InstallerJoinDriver{Reader: c, Writer: c, Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}}
 	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: {ClusterID: "cluster-a", Namespace: testNamespace}}, executor)
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "join"}}); !errors.Is(err, ErrSSHCredentialRejected) {
 		t.Fatalf("a node that refuses the class's account: %v", err)

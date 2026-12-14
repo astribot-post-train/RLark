@@ -11,7 +11,7 @@
 #   TO_NODE  a worker of the cluster, at the installer's Kubernetes version
 #   IMAGE    the installer image, present on both machines or pullable there
 # Environment: KCP (management kubeconfig), PULL_SECRET and JOB_NAMESPACE
-# (kube-system), TIMEOUT (seconds from the handover to all nodes Ready; 600).
+# (lib.sh), TIMEOUT (seconds from the handover to all nodes Ready; 600).
 # Afterwards the old machine keeps everything it had, stopped: once the
 # cluster is seen to be well, "IMAGE control-plane undo" there removes it.
 # Back, before that: give the name back (SiteNetwork, names), "control-plane
@@ -19,11 +19,9 @@
 set -euo pipefail
 : "${KCP:=/home/server/rl/management/runtime/kcp-admin.kubeconfig}"
 K=$1 TO=$2 IMAGE=$3
+. "$(dirname "$0")/lib.sh"
 k() { kubectl --kubeconfig "$K" "$@"; }
 mgmt() { kubectl --kubeconfig "$KCP" "$@"; }
-stamp() { echo "$(date +%T) $*"; }
-NS=${JOB_NAMESPACE:-kube-system}
-pull=; [[ -z ${PULL_SECRET:-} ]] || pull="imagePullSecrets: [{name: $PULL_SECRET}]"
 
 from=$(k get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
 address() { k get node "$1" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'; }
@@ -34,50 +32,31 @@ name=$(setting controlPlaneEndpoint) name=${name%:*} pods=$(setting podSubnet) s
 nodes=$(k get nodes -o name | grep -v -x "node/$from")
 stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
 
-job() { # NAME NODE ARGUMENTS ENV...
-  local job=$1 node=$2 arguments=$3; shift 3
-  k -n "$NS" delete job "$job" --ignore-not-found >/dev/null
-  k apply -f - >/dev/null <<JOB
-apiVersion: batch/v1
-kind: Job
-metadata: {name: $job, namespace: $NS}
-spec:
-  backoffLimit: 0
-  ttlSecondsAfterFinished: 86400
-  template:
-    spec:
-      nodeName: "$node"
-      hostNetwork: true
-      hostPID: true
-      restartPolicy: Never
-      tolerations: [{operator: Exists}]
-      $pull
-      containers:
-      - name: control-plane
-        image: $IMAGE
-        imagePullPolicy: IfNotPresent
-        securityContext: {privileged: true}
-        args: [$arguments]
-        env:
-        - {name: RLARK_DETACH, value: "yes"}
-$(for pair in "$@"; do echo "        - {name: ${pair%%=*}, value: \"${pair#*=}\"}"; done)
-JOB
-}
 # The new one first: it waits for the snapshot, then for the name.
-job "control-plane-to-$TO" "$TO" control-plane "CONTROL_PLANE_NAME=$name" "POD_SUBNET=$pods" "SERVICE_SUBNET=$services" "FROM_CONTROL_PLANE=$old"
+k -n "$NS" delete job "control-plane-to-$TO" --ignore-not-found >/dev/null
+node_job k "control-plane-to-$TO" "$TO" rlark-control-plane control-plane control-plane <<ENV
+- {name: RLARK_DETACH, value: "yes"}
+- {name: CONTROL_PLANE_NAME, value: "$name"}
+- {name: POD_SUBNET, value: "$pods"}
+- {name: SERVICE_SUBNET, value: "$services"}
+- {name: FROM_CONTROL_PLANE, value: "$old"}
+ENV
 k -n "$NS" wait --for=jsonpath='{.status.phase}'=Running pod -l "job-name=control-plane-to-$TO" --timeout=180s >/dev/null
 # The old one is not waited for: its Job's first act is to stop the API this would ask.
-job "control-plane-from-$from" "$from" 'control-plane, handover' "SUCCESSOR=$TO"
+k -n "$NS" delete job "control-plane-from-$from" --ignore-not-found >/dev/null
+node_job k "control-plane-from-$from" "$from" rlark-control-plane control-plane control-plane handover <<ENV
+- {name: RLARK_DETACH, value: "yes"}
+- {name: SUCCESSOR, value: "$TO"}
+ENV
 started=$(date +%s)
 stamp "$from hands over; $TO waits for its snapshot"
-while k get --raw /readyz >/dev/null 2>&1; do sleep 1; done
+while api_ready k; do sleep 1; done
 stamp "the API at $from has stopped; the site network is told that $name is $new"
 index=$(mgmt -n station-system get sitenetwork default -o jsonpath='{range .spec.names[*]}{.name}{"\n"}{end}' | grep -n -x "$name" | cut -d: -f1)
 mgmt -n station-system patch sitenetwork default --type=json -p "[{\"op\": \"replace\", \"path\": \"/spec/names/$((index - 1))/address\", \"value\": \"$new\"}]" >/dev/null
-until k get --raw /readyz >/dev/null 2>&1 && k wait --for=condition=Ready "node/$TO" $nodes --timeout=10s >/dev/null 2>&1; do
-  (( $(date +%s) - started < ${TIMEOUT:-600} )) || { echo "the nodes are not Ready under $TO after ${TIMEOUT:-600} s. On $TO: /var/lib/rlark/bootstrap/control-plane.log. Back: give $name the address $old again, \"control-plane resume\" on $from, \"control-plane undo\" on $TO" >&2; exit 1; }
-  sleep 2
-done
+nodes_ready() { api_ready k && k wait --for=condition=Ready "node/$TO" $nodes --timeout=10s; }
+wait_seconds $(( started + ${TIMEOUT:-600} - $(date +%s) )) nodes_ready ||
+  fail "the nodes are not Ready under $TO after ${TIMEOUT:-600} s. On $TO: /var/lib/rlark/bootstrap/control-plane.log. Back: give $name the address $old again, \"control-plane resume\" on $from, \"control-plane undo\" on $TO"
 stamp "the nodes are Ready under $TO $(( $(date +%s) - started )) s after the handover began"
 k get nodes -o wide
 echo "$from keeps what it had, stopped. When the cluster is seen to be well: \"$IMAGE control-plane undo\" on $from."

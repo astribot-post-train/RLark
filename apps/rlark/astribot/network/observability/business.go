@@ -110,17 +110,22 @@ func (c *BusinessCollector) ConfigureProbeOnly(route Route) {
 	c.paths[route].businessConfigured = false
 }
 
+// window is a route's window of the current batch, from start to end.
+func (c *BusinessCollector) window(route Route, path *businessPath, start, end time.Time) Window {
+	return Window{
+		Sequence: c.sequence, Destination: path.destination, DestinationNamespace: route.Namespace, RouteID: route.ID,
+		Transport: route.Transport, Start: start, End: end,
+		BusinessConfigured: path.businessConfigured, ProbeConfigured: path.probeConfigured,
+	}
+}
+
 func (c *BusinessCollector) announceRoutes(now time.Time) Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sequence++
 	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
 	for route, path := range c.paths {
-		batch.Windows = append(batch.Windows, Window{
-			Sequence: c.sequence, Destination: path.destination, DestinationNamespace: route.Namespace,
-			RouteID: route.ID, Transport: route.Transport, Start: now.Add(-time.Microsecond), End: now,
-			BusinessConfigured: path.businessConfigured, ProbeConfigured: path.probeConfigured,
-		})
+		batch.Windows = append(batch.Windows, c.window(route, path, now.Add(-time.Microsecond), now))
 	}
 	return batch
 }
@@ -132,21 +137,16 @@ func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
 	for route, path := range c.paths {
 		if duration := now.Sub(c.start); duration > 0 && duration <= time.Minute {
-			var observed *BusinessWindow
+			window := c.window(route, path, c.start.UTC(), now.UTC())
 			if path.businessConfigured {
 				sample := path.bytes
-				observed = &sample
+				window.Business = &sample
 			}
-			var probe *ProbeWindow
 			if len(path.probe.Outcomes) > 0 {
 				settled := path.probe
-				probe = &settled
+				window.Probe = &settled
 			}
-			batch.Windows = append(batch.Windows, Window{
-				Sequence: c.sequence, Destination: path.destination, DestinationNamespace: route.Namespace, RouteID: route.ID,
-				Transport: route.Transport, Start: c.start.UTC(), End: now.UTC(), BusinessConfigured: path.businessConfigured, Business: observed,
-				ProbeConfigured: path.probeConfigured, Probe: probe,
-			})
+			batch.Windows = append(batch.Windows, window)
 		}
 		path.bytes = BusinessWindow{}
 		path.probe = ProbeWindow{}

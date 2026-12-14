@@ -67,7 +67,9 @@ func TestStockRecoveryRequiresOriginalAttemptAndBaseline(t *testing.T) {
 				Data:       data,
 			})
 			stock := &LockedStock{Context: ctx, Check: func(context.Context) error { return nil },
-				state: member.CoreV1().ConfigMaps(Namespace), childUID: "child", jobUID: "job", podUID: "pod-1", image: "next"}
+				state: member.CoreV1().ConfigMaps(Namespace), childUID: "child", jobUID: "job", podUID: "pod-1", image: "next",
+				beforeMutation:    func(context.Context) error { return nil },
+				previousJobExited: func(context.Context, stockCheckpoint) (bool, error) { return false, nil }}
 			err := stock.Run("target", false, tt.autoRollback, func(_, _ string) (StockOperations, error) {
 				return stockTestOperations{upgrade: func(context.Context) error { return ErrExecutorInterrupted }}, nil
 			})
@@ -116,7 +118,8 @@ func TestStockRestartsAnInterruptedFirstUpgradeOnlyWithProvenTarget(t *testing.T
 		ObjectMeta: metav1.ObjectMeta{Namespace: Namespace, Name: StockStateName, UID: "state"},
 	})
 	stock := &LockedStock{Context: ctx, Check: func(context.Context) error { return nil },
-		state: member.CoreV1().ConfigMaps(Namespace), childUID: "first", jobUID: "original-job", podUID: "pod-1", image: "next"}
+		state: member.CoreV1().ConfigMaps(Namespace), childUID: "first", jobUID: "original-job", podUID: "pod-1", image: "next",
+		beforeMutation: func(context.Context) error { return nil }}
 	err := stock.Run("target", false, true, func(_, _ string) (StockOperations, error) {
 		return stockTestOperations{upgrade: func(context.Context) error { return ErrExecutorInterrupted }}, nil
 	})

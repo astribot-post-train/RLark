@@ -72,9 +72,6 @@ func ScopeRecord(all bool, members map[string]string) (*corev1.ConfigMap, error)
 }
 
 func ReadMemberScope(ctx context.Context, configs coreclient.ConfigMapInterface) (MemberScope, error) {
-	if configs == nil {
-		return MemberScope{}, errors.New("station operator scope store unavailable")
-	}
 	record, err := configs.Get(ctx, ScopeName, metav1.GetOptions{})
 	if err != nil {
 		return MemberScope{}, fmt.Errorf("read station operator scope: %w", err)

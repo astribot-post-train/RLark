@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Check, Copy as CopyIcon } from "lucide-react";
 import { copyText } from "../../utils/clipboard.js";
+import { bilingual } from "../i18n.js";
 
 // The copy button of our own pages: a text button that says "Copied" for a
 // moment, or with iconOnly an icon that turns into a check.
 export function CopyButton({
   value,
   zh,
-  label = zh ? "复制" : "Copy",
+  label,
   className,
   iconOnly = false,
 }: {
@@ -17,8 +18,10 @@ export function CopyButton({
   className?: string;
   iconOnly?: boolean;
 }) {
+  const t = bilingual(zh);
+  const text = label ?? t("复制", "Copy");
   const [copied, setCopied] = useState(false);
-  const shown = copied ? (zh ? "已复制" : "Copied") : label;
+  const shown = copied ? t("已复制", "Copied") : text;
   return (
     <button
       type="button"
@@ -28,7 +31,7 @@ export function CopyButton({
           ? `icon-button${copied ? " copy-confirmed" : ""}`
           : "secondary-button")
       }
-      aria-label={iconOnly ? label : undefined}
+      aria-label={iconOnly ? text : undefined}
       title={iconOnly ? shown : undefined}
       onClick={(event) => {
         event.stopPropagation();

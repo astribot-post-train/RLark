@@ -3,17 +3,15 @@ package rlarkctl
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +19,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
-	"sigs.k8s.io/yaml"
 )
 
 // options are the flags every API command has.
@@ -106,33 +103,6 @@ func (o *options) confirm(cmd *cobra.Command, what string) error {
 	return nil
 }
 
-// parameter is one entry of an operation's query, fields or secrets.
-type parameter struct {
-	path, kind, value  string
-	required, fromFile bool
-}
-
-func (p parameter) flag() string {
-	parts := segments(p.path)
-	name := regexp.MustCompile(`([a-z0-9])([A-Z])`).ReplaceAllString(parts[len(parts)-1], "$1-$2")
-	if p.fromFile {
-		name += "-file"
-	}
-	return strings.ToLower(strings.ReplaceAll(name, "_", "-"))
-}
-
-func parameters(spec string) []parameter {
-	var list []parameter
-	for _, entry := range strings.Fields(spec) {
-		p := parameter{kind: "string"}
-		entry, p.value, _ = strings.Cut(entry, "=")
-		entry, p.required = strings.CutSuffix(entry, "!")
-		p.path, p.kind, _ = strings.Cut(entry, ":")
-		list = append(list, p)
-	}
-	return list
-}
-
 // clusterNamespace is the management namespace of a cluster's Nodes.
 func (c *client) clusterNamespace(ctx context.Context, cluster string) (string, error) {
 	rows, err := c.rows(ctx, "/api/v1/clusters")
@@ -202,11 +172,7 @@ func (p picked) String() string { return p.name }
 func inTurn[T fmt.Stringer](targets []T, do func(T) error) error {
 	var failed error
 	for _, target := range targets {
-		err := do(target)
-		if err != nil && len(targets) > 1 {
-			err = fmt.Errorf("%s: %w", target, err)
-		}
-		failed = errors.Join(failed, err)
+		failed = errors.Join(failed, named(targets, target, do(target)))
 	}
 	return failed
 }
@@ -221,15 +187,18 @@ func atOnce[T fmt.Stringer](cmd *cobra.Command, targets []T, do func(T) error) e
 	var group sync.WaitGroup
 	failures := make([]error, len(targets))
 	for i, target := range targets {
-		group.Go(func() {
-			failures[i] = do(target)
-			if failures[i] != nil && len(targets) > 1 {
-				failures[i] = fmt.Errorf("%s: %w", target, failures[i])
-			}
-		})
+		group.Go(func() { failures[i] = named(targets, target, do(target)) })
 	}
 	group.Wait()
 	return errors.Join(failures...)
+}
+
+// named says which target failed when there are several.
+func named[T fmt.Stringer](targets []T, target T, err error) error {
+	if err == nil || len(targets) == 1 {
+		return err
+	}
+	return fmt.Errorf("%s: %w", target, err)
 }
 
 type lockedWriter struct {
@@ -336,67 +305,7 @@ func (o *options) command(op, list operation) *cobra.Command {
 	if op.columns != "" {
 		o.selectFlag(cmd)
 	}
-	flags := cmd.Flags()
-	query, fields, secrets := parameters(op.query), parameters(op.fields), parameters(op.secrets)
-	values := map[string]*string{}
-	define := func(p parameter, usage string) {
-		value := p.value
-		if strings.HasPrefix(value, "@") {
-			usage, value = usage+" (default: the Node's)", ""
-		}
-		values[p.flag()] = flags.String(p.flag(), value, usage)
-	}
-	for _, p := range query {
-		define(p, "Query parameter "+p.path)
-		if p.required {
-			_ = cmd.MarkFlagRequired(p.flag())
-		}
-	}
-	for _, p := range fields {
-		usage := "Body field " + p.path
-		switch p.kind {
-		case "list":
-			usage += " (a,b,…)"
-		case "map":
-			usage += " (key=value,…)"
-		case "number", "bool":
-			usage += " (" + p.kind + ")"
-		}
-		if p.required {
-			usage += ", required here or in the body"
-		}
-		define(p, usage)
-	}
-	for i, p := range secrets {
-		p.path, p.required = strings.CutSuffix(p.path, "?")
-		p.required, p.fromFile = !p.required, true
-		secrets[i] = p
-		define(p, "A file with "+p.path+secretUsage(p.required))
-	}
-	var data, file, out string
-	if op.fields != "" || op.takesBody {
-		flags.StringVarP(&data, "data", "d", "", "The body, JSON or YAML; the flags' fields are put into it")
-		flags.StringVarP(&file, "file", "f", "", "A file with the body, JSON or YAML (-: standard input)")
-		cmd.MarkFlagsMutuallyExclusive("data", "file")
-	}
-	if op.takesBody {
-		cmd.MarkFlagsOneRequired("data", "file")
-	}
-	if op.sealed || op.raw {
-		flags.StringVar(&out, "out", "", "The file the answer goes to (-: the terminal)")
-	}
-	if op.sealed {
-		_ = cmd.MarkFlagRequired("out")
-	}
-	var all bool
-	if op.allOf != "" {
-		flags.BoolVar(&all, "all", false, "Every cluster there is, instead of naming them")
-	}
-	var follow bool
-	var timeout time.Duration
-	if op.wait != nil {
-		waitFlags(cmd, &follow, &timeout)
-	}
+	f := defineFlags(cmd, op)
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -404,86 +313,31 @@ func (o *options) command(op, list operation) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		body, err := readBody(cmd, data, file)
+		var filling []string
+		if op.fill != nil {
+			args, filling = args[:len(named)], args[len(named):]
+		}
+		body, err := f.body(cmd, c, op, filling)
 		if err != nil {
 			return err
 		}
-		if op.fill != nil {
-			filled, err := op.fill(args[len(named):])
-			if err != nil {
-				return err
-			}
-			body = merge(body, filled)
-			args = args[:len(named)]
-		}
-		for _, p := range fields {
-			set := flags.Changed(p.flag())
-			if set || *values[p.flag()] != "" && lookup(body, p.path) == nil {
-				value, err := fieldValue(p.kind, *values[p.flag()])
-				if err != nil {
-					return fmt.Errorf("--%s: %w", p.flag(), err)
-				}
-				body = put(body, p.path, value)
-			}
-			if p.required && lookup(body, p.path) == nil {
-				return fmt.Errorf("--%s is required", p.flag())
-			}
-		}
-		for _, p := range secrets {
-			if lookup(body, p.path) != nil {
-				continue
-			}
-			value, err := readSecret(cmd, p, *values[p.flag()])
-			if err != nil {
-				return err
-			}
-			if value != "" {
-				body = put(body, p.path, value)
-			}
-		}
-		if op.allOf != "" {
-			if body, err = c.everyCluster(ctx, body, op.allOf, all); err != nil {
-				return err
-			}
-		}
-		in := invocation{operation: op, cmd: cmd, c: c, query: query, values: values, body: body, out: out, follow: follow, timeout: timeout}
-		targets := []picked{{}}
-		if many {
-			// The list is asked for with what the two have in common, such as the cluster.
-			listed := url.Values{}
-			for _, p := range parameters(list.query) {
-				if value, ok := values[p.flag()]; ok && *value != "" && strings.Contains(op.query, p.path) {
-					listed.Set(p.path, *value)
-				}
-			}
-			if targets, err = o.pick(ctx, c, list, listed, args[len(named)-1:]); err != nil {
-				return err
-			}
-			args = args[:len(named)-1]
-		}
-		argumentsOf := func(target picked) map[string]string {
-			arguments := map[string]string{"now": time.Now().UTC().Format(time.RFC3339), "id": uuid.NewString()}
-			given := args
-			if many {
-				given = append(slices.Clone(args), target.name)
-			}
-			for i, name := range named {
-				arguments[name] = given[i]
-			}
-			return arguments
+		targets, fixed, err := o.targetsOf(ctx, c, list, f, op.query, len(named), many, args)
+		if err != nil {
+			return err
 		}
 		if own, ok := decode([]byte(op.body)).(map[string]any); ok {
-			if field := disagreement(own, body, argumentsOf(targets[0])); field != "" {
+			if field := disagreement(own, body, argumentsOf(named, fixed, targets[0])); field != "" {
 				return fmt.Errorf("the body's %s is not what the command says", field)
 			}
 		}
+		in := invocation{operation: op, commandFlags: f, cmd: cmd, c: c, body: body}
 		if op.method != "GET" && op.unasked == "" {
-			if err := o.confirm(cmd, in.question(append(words[:2:2], args...), targets)); err != nil {
+			if err := o.confirm(cmd, in.question(append(words[:2:2], fixed...), targets)); err != nil {
 				return err
 			}
 		}
-		do := func(target picked) error { return o.request(in, argumentsOf(target), target.namespace) }
-		if strings.HasPrefix(words[0], "robot") { // a site's robots are set together; the rest one at a time
+		do := func(target picked) error { return o.request(in, argumentsOf(named, fixed, target), target.namespace) }
+		if op.together {
 			return atOnce(cmd, targets, do)
 		}
 		return inTurn(targets, do)
@@ -491,24 +345,43 @@ func (o *options) command(op, list operation) *cobra.Command {
 	return cmd
 }
 
-func secretUsage(required bool) string {
-	if required {
-		return " (else it is asked for at the terminal)"
+// targetsOf splits the arguments into those fixed for every target and the targets: with <name...> the last
+// arguments or the rows --select picks, otherwise one target. The list is asked for with what the two commands have in
+// common, such as the cluster.
+func (o *options) targetsOf(ctx context.Context, c *client, list operation, f *commandFlags, query string, named int, many bool, args []string) ([]picked, []string, error) {
+	if !many {
+		return []picked{{}}, args, nil
 	}
-	return ""
+	listed := url.Values{}
+	for _, p := range parameters(list.query) {
+		if value, ok := f.values[p.flag()]; ok && *value != "" && strings.Contains(query, p.path) {
+			listed.Set(p.path, *value)
+		}
+	}
+	targets, err := o.pick(ctx, c, list, listed, args[named-1:])
+	return targets, args[:named-1], err
+}
+
+// argumentsOf are the names a target fills into the path and body, with a fresh time and id.
+func argumentsOf(named, fixed []string, target picked) map[string]string {
+	arguments := map[string]string{"now": time.Now().UTC().Format(time.RFC3339), "id": uuid.NewString()}
+	given := fixed
+	if len(fixed) < len(named) {
+		given = append(slices.Clone(fixed), target.name)
+	}
+	for i, name := range named {
+		arguments[name] = given[i]
+	}
+	return arguments
 }
 
 // invocation is an operation with what its command line says, before its arguments.
 type invocation struct {
 	operation
-	cmd     *cobra.Command
-	c       *client
-	query   []parameter
-	values  map[string]*string
-	body    map[string]any
-	out     string
-	follow  bool
-	timeout time.Duration
+	*commandFlags
+	cmd  *cobra.Command
+	c    *client
+	body map[string]any
 }
 
 // given is a flag's value; "" of a flag the operation does not have.
@@ -524,7 +397,7 @@ func (in invocation) question(command []string, targets []picked) string {
 	what := in.short
 	for _, target := range targets {
 		what += "\n  " + strings.TrimSpace(strings.Join(command, " ")+" "+target.shown)
-		for _, p := range in.query {
+		for _, p := range in.queryFlags {
 			if value := in.given(p.flag()); value != "" {
 				what += " --" + p.flag() + " " + value
 			}
@@ -532,7 +405,7 @@ func (in invocation) question(command []string, targets []picked) string {
 	}
 	if in.body != nil {
 		body := in.body
-		for _, hidden := range append(parameters(strings.ReplaceAll(in.secrets, "?", "")), parameters(in.private)...) {
+		for _, hidden := range append(in.secretFlags, parameters(in.private)...) {
 			if lookup(body, hidden.path) != nil {
 				body = put(body, hidden.path, "(not shown)")
 			}
@@ -543,48 +416,6 @@ func (in invocation) question(command []string, targets []picked) string {
 	return strings.TrimSpace(what + "\n" + in.note)
 }
 
-// disagreement is a field of what the command itself sends (an id it makes up excepted) that body has otherwise: the
-// object asked about would not be the one acted on.
-func disagreement(own, body map[string]any, arguments map[string]string) string {
-	for key, value := range own {
-		given, there := body[key]
-		text, isText := value.(string)
-		if !there || isText && strings.Contains(text, "{id}") {
-			continue
-		}
-		if inner, ok := value.(map[string]any); ok {
-			if object, ok := given.(map[string]any); !ok {
-				return key
-			} else if field := disagreement(inner, object, arguments); field != "" {
-				return key + "." + field
-			}
-		} else if given != fillTexts(value, arguments) {
-			return key
-		}
-	}
-	return ""
-}
-
-// everyCluster keeps an empty list of clusters, which the server takes for all of them, from being sent: all names
-// them, so that they are asked about and no others are meant.
-func (c *client) everyCluster(ctx context.Context, body map[string]any, path string, all bool) (map[string]any, error) {
-	named, _ := lookup(body, path).([]any)
-	if all == (len(named) > 0) {
-		return nil, errors.New("name the clusters, or give --all")
-	}
-	if !all {
-		return body, nil
-	}
-	rows, err := c.rows(ctx, "/api/v1/clusters")
-	if err == nil && len(rows) == 0 {
-		err = errors.New("there are no clusters")
-	}
-	for _, row := range rows {
-		named = append(named, text(row, "id"))
-	}
-	return put(body, path, named), err
-}
-
 // request does an operation once; namespace is that of the row --select found.
 func (o *options) request(in invocation, arguments map[string]string, namespace string) error {
 	op, cmd, c, body := in.operation, in.cmd, in.c, in.body
@@ -592,12 +423,12 @@ func (o *options) request(in invocation, arguments map[string]string, namespace 
 	address := fillPath(op.path, func(name string) string { return arguments[name] })
 	parameters := url.Values{}
 	var place map[string]string
-	for _, p := range in.query {
+	for _, p := range in.queryFlags {
 		value := in.given(p.flag())
 		if value == "" && strings.HasPrefix(p.value, "@") {
 			if place == nil {
 				var err error
-				if place, err = c.place(ctx, arguments["name"], firstOf(in.given("namespace"), namespace), in.given("cluster-id")); err != nil {
+				if place, err = c.place(ctx, arguments["name"], cmp.Or(in.given("namespace"), namespace), in.given("cluster-id")); err != nil {
 					return err
 				}
 			}
@@ -648,7 +479,7 @@ func (o *options) request(in invocation, arguments map[string]string, namespace 
 		if field, ok := strings.CutPrefix(name, "."); ok {
 			return text(answer, field)
 		}
-		return firstOf(arguments[name], text(body, name))
+		return cmp.Or(arguments[name], text(body, name))
 	})
 	return c.follow(cmd, *op.wait, path, answer, in.timeout)
 }
@@ -687,189 +518,4 @@ func (o *options) printAnswer(cmd *cobra.Command, op operation, answer any) erro
 		return nil
 	}
 	return printValue(cmd.OutOrStdout(), answer, o.output)
-}
-
-var placeholder = regexp.MustCompile(`\{([^}]+)\}`)
-
-// fillPath puts values into a path's {name}; a {name...} keeps its slashes, which the console's proxy wants as they are.
-func fillPath(path string, value func(string) string) string {
-	return placeholder.ReplaceAllStringFunc(path, func(hole string) string {
-		name, whole := strings.CutSuffix(strings.Trim(hole, "{}"), "...")
-		parts := []string{value(name)}
-		if whole {
-			parts = strings.Split(parts[0], "/")
-		}
-		for i, part := range parts {
-			parts[i] = url.PathEscape(part)
-		}
-		return strings.Join(parts, "/")
-	})
-}
-
-// fillTexts puts arguments into the texts of a body.
-func fillTexts(value any, arguments map[string]string) any {
-	switch value := value.(type) {
-	case string:
-		return placeholder.ReplaceAllStringFunc(value, func(hole string) string { return arguments[strings.Trim(hole, "{}")] })
-	case map[string]any:
-		for key := range value {
-			value[key] = fillTexts(value[key], arguments)
-		}
-	case []any:
-		for i := range value {
-			value[i] = fillTexts(value[i], arguments)
-		}
-	}
-	return value
-}
-
-// merge puts over's members into base, object by object.
-func merge(base, over map[string]any) map[string]any {
-	if base == nil {
-		return over
-	}
-	merged := maps.Clone(base)
-	for key, value := range over {
-		inner, isObject := value.(map[string]any)
-		into, both := merged[key].(map[string]any)
-		if isObject && both {
-			value = merge(into, inner)
-		}
-		merged[key] = value
-	}
-	return merged
-}
-
-func put(body map[string]any, path string, value any) map[string]any {
-	parts := segments(path)
-	for _, part := range slices.Backward(parts) {
-		value = map[string]any{part: value}
-	}
-	return merge(body, value.(map[string]any))
-}
-
-func fieldValue(kind, value string) (any, error) {
-	switch kind {
-	case "number":
-		if _, err := strconv.ParseFloat(value, 64); err != nil {
-			return nil, err
-		}
-		return json.Number(value), nil
-	case "bool":
-		return strconv.ParseBool(value)
-	case "list":
-		list := []any{}
-		for _, part := range strings.Split(value, ",") {
-			if part != "" {
-				list = append(list, part)
-			}
-		}
-		return list, nil
-	case "map":
-		set := map[string]any{}
-		if strings.HasPrefix(value, "{") {
-			return set, json.Unmarshal([]byte(value), &set)
-		}
-		for _, part := range strings.Split(value, ",") {
-			key, val, ok := strings.Cut(part, "=")
-			if !ok {
-				return nil, fmt.Errorf("%q is not key=value", part)
-			}
-			set[key] = val
-		}
-		return set, nil
-	}
-	return value, nil
-}
-
-func readBody(cmd *cobra.Command, data, file string) (map[string]any, error) {
-	if data == "" && file == "" {
-		if cmd.Flags().Changed("data") || cmd.Flags().Changed("file") {
-			return nil, errors.New("the body is empty")
-		}
-		return nil, nil
-	}
-	raw := []byte(data)
-	var err error
-	if file == "-" {
-		raw, err = io.ReadAll(cmd.InOrStdin())
-	} else if file != "" {
-		raw, err = os.ReadFile(file)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if raw, err = yaml.YAMLToJSON(raw); err != nil {
-		return nil, err
-	}
-	body, ok := decode(raw).(map[string]any)
-	if !ok {
-		return nil, errors.New("the body is not an object")
-	}
-	return body, nil
-}
-
-func readSecret(cmd *cobra.Command, p parameter, file string) (string, error) {
-	if file != "" {
-		data, err := os.ReadFile(file)
-		return strings.TrimRight(string(data), "\r\n"), err
-	}
-	if !p.required {
-		return "", nil
-	}
-	return askSecret(cmd, p.path, "--"+p.flag())
-}
-
-// askSecret reads what is typed without showing it.
-func askSecret(cmd *cobra.Command, name, instead string) (string, error) {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return "", fmt.Errorf("%s is typed at a terminal, or comes from %s", name, instead)
-	}
-	fmt.Fprint(cmd.ErrOrStderr(), name+": ")
-	typed, err := term.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Fprintln(cmd.ErrOrStderr())
-	return string(typed), err
-}
-
-// answerRoom is more than any answer with a secret takes.
-const answerRoom = 64 << 10
-
-// writeOut writes what get gets to a new file only its owner reads, or with - or no --out to the output. The file is
-// made before the request, and with once, of an answer that is not given again, so is the room for it: what cannot be
-// kept is not asked for.
-func writeOut(cmd *cobra.Command, out string, once bool, get func() (io.ReadCloser, error)) error {
-	if out == "" && cmd.Flags().Changed("out") {
-		return errors.New("--out names no file (-: the terminal)")
-	}
-	if out == "" || out == "-" {
-		from, err := get()
-		if err != nil {
-			return err
-		}
-		defer from.Close()
-		_, err = io.Copy(cmd.OutOrStdout(), from)
-		return err
-	}
-	file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	var from io.ReadCloser
-	if once {
-		_, err = file.Write(make([]byte, answerRoom))
-		_, atStart := file.Seek(0, io.SeekStart)
-		err = errors.Join(err, file.Sync(), atStart)
-	}
-	if err == nil {
-		from, err = get()
-	}
-	if err != nil {
-		return errors.Join(err, file.Close(), os.Remove(out))
-	}
-	defer from.Close()
-	written, err := io.Copy(file, from)
-	if once {
-		err = errors.Join(err, file.Truncate(written))
-	}
-	return errors.Join(err, file.Close())
 }

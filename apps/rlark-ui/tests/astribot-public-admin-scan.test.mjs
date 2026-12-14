@@ -6,11 +6,16 @@ import { ApiError } from "../dist/test/api.js";
 import { siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
 import { parseAdminRoute } from "../dist/test/utils/route.js";
 
-const prefixNginx = await readFile(new URL("../../../astribot/release/rlark-ui.web-base.nginx.conf", import.meta.url), "utf8");
+const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const stations = await readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8");
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
 const holder = await readFile(new URL("../src/astribot/components/RobotHolderSwitch.tsx", import.meta.url), "utf8");
-const guest = await readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8");
+const guest = (await Promise.all([
+  readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/useOperatorCommands.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
+])).join("\n");
 const scan = await readFile(new URL("../src/astribot/components/DiscoveryScan.tsx", import.meta.url), "utf8");
 const settings = await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8");
 const apiSource = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
@@ -30,9 +35,9 @@ test("a direct open and refresh of scan settings stay on the administrator route
   t.after(() => delete globalThis.document);
   assert.deepEqual(parseAdminRoute("/rlark/admin/stations/network"), { page: "stations", sub: "network" });
   assert.deepEqual(parseAdminRoute("/rlark/admin/stations/network/"), { page: "stations", sub: "network" });
-  assert.match(prefixNginx, /location = \/rlark\/admin\/stations\/network \{/);
-  assert.match(prefixNginx, /auth_request \/_iam_admin_page;/);
-  assert.match(prefixNginx, /try_files \/index\.html =404;/);
+  assert.ok(publicNginx.includes("location ~ ^/rlark/admin/(stations/network|jobs|iam)$ {"));
+  assert.match(publicNginx, /auth_request \/_iam_admin_page;/);
+  assert.match(publicNginx, /try_files \/index\.html =404;/);
   assert.match(settings, /role="tablist"/);
   assert.match(settings, /selectSite/);
   assert.match(settings, /设置已保存/);
@@ -139,7 +144,7 @@ test("public inventory remains metadata-only and does not watch management Nodes
 });
 
 test("admin scan and robot endpoints are in the method-and-path allowlist", () => {
-  const allowlist = prefixNginx.match(/map "\$request_method:\$uri" \$public_admin_access \{[\s\S]*?\n\}/)?.[0];
+  const allowlist = publicNginx.match(/map "\$request_method:\$uri" \$public_admin_access \{[\s\S]*?\n\}/)?.[0];
   assert.ok(allowlist);
   for (const route of [
     "GET:/rlark/api/v1/station/site-network(/spec)?",
@@ -151,13 +156,13 @@ test("admin scan and robot endpoints are in the method-and-path allowlist", () =
     "robot-pose|robot-call|robot-call-mute|robot-holder",
     "machine-restart",
   ]) assert.ok(allowlist.includes(route), route);
-  assert.match(prefixNginx, /location \/rlark\/api\/ \{[\s\S]*?auth_request \/_iam_admin_api;/);
-  assert.match(prefixNginx, /if \(\$public_admin_access = ""\) \{ return 404; \}/);
-  assert.match(prefixNginx, /if \(\$public_admin_bearer = 0\) \{ return 401; \}/);
-  assert.match(prefixNginx, /if \(\$public_admin_origin = 0\) \{ return 403; \}/);
-  assert.match(prefixNginx, /map \$public_admin_token \$public_admin_gateway/);
-  assert.match(prefixNginx, /proxy_pass \$public_admin_gateway\$rlark_upstream;/);
-  assert.doesNotMatch(prefixNginx, /node-events/);
+  assert.match(publicNginx, /location \/rlark\/api\/ \{[\s\S]*?auth_request \/_iam_admin_api;/);
+  assert.match(publicNginx, /if \(\$public_admin_access = ""\) \{ return 404; \}/);
+  assert.match(publicNginx, /if \(\$public_admin_bearer = 0\) \{ return 401; \}/);
+  assert.match(publicNginx, /if \(\$public_admin_origin = 0\) \{ return 403; \}/);
+  assert.match(publicNginx, /map \$public_admin_token \$public_admin_gateway/);
+  assert.match(publicNginx, /proxy_pass \$public_admin_gateway\$rlark_upstream;/);
+  assert.doesNotMatch(publicNginx, /node-events/);
 });
 
 test("guest and station-operator cannot see or call administrator operations", () => {

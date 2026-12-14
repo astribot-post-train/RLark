@@ -5,10 +5,10 @@ import type { Copy } from "../../i18n";
 import type { StationItem } from "../api";
 import { CAMERA_FPS_OPTIONS, type CameraFps } from "../lib/cameras";
 import { CAMERA_STREAMS_PER_VIEWER, LIVE_STREAM_CHOICES, type LiveStreamChoice } from "../lib/cameraLiveSettings";
-import type { FleetOccupancyFilter, FleetPowerFilter, FleetSortKey, FleetViewMode } from "../lib/stationFleet";
+import type { FleetOccupancyFilter, FleetPowerFilter, FleetSortKey, FleetViewMode, SummaryFilter } from "../lib/stationFleet";
 import { FleetPagination } from "./CameraWallView";
 
-export type SummaryFilter = "" | "robots" | "allClear" | "alerts" | "vendor" | "driver" | "powered" | "off" | "home" | "notHome" | "calling" | "camera" | "occupied" | "free" | "offline";
+export type { SummaryFilter };
 
 // A plain grid of tiles or rows: the open detail is a dialog, so nothing is inserted between the grid children
 // and no measured row grouping is needed any more.

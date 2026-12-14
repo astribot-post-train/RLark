@@ -1,4 +1,5 @@
 import type { CRDNode } from "../../types.js";
+import { nodePrimaryAddress } from "./nodeNetwork.js";
 import {
   getNodeAllLabels,
   isControlPlaneLabels,
@@ -23,18 +24,10 @@ export function controlPlanesOf(
         node.metadata.namespace === namespace &&
         isControlPlaneLabels(getNodeAllLabels(node)),
     )
-    .map((node) => {
-      const addresses = node.status?.addresses ?? [];
-      const address =
-        (
-          addresses.find((item) => item.type === "InternalIP") ??
-          addresses.find((item) => item.type !== "Hostname")
-        )?.address ?? "";
-      return {
-        name: node.metadata.name,
-        displayName: node.spec.displayName,
-        address,
-      };
-    })
+    .map((node) => ({
+      name: node.metadata.name,
+      displayName: node.spec.displayName,
+      address: nodePrimaryAddress(node),
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }

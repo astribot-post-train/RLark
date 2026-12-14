@@ -3,6 +3,15 @@ import { CircleCheck, CircleHelp, CircleX } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
 import type { StationNetworkState } from "../lib/stationDisplay";
 
+const networkBadges: Record<
+  StationNetworkState,
+  { icon: typeof CircleCheck; label: readonly [string, string] }
+> = {
+  verified: { icon: CircleCheck, label: ["已验证", "Verified"] },
+  failed: { icon: CircleX, label: ["探测失败", "Probe failed"] },
+  unknown: { icon: CircleHelp, label: ["未知", "Unknown"] },
+};
+
 export function NetworkBadge({
   state,
   zh,
@@ -10,28 +19,11 @@ export function NetworkBadge({
   state: StationNetworkState;
   zh: boolean;
 }) {
-  const Icon =
-    state === "verified"
-      ? CircleCheck
-      : state === "failed"
-        ? CircleX
-        : CircleHelp;
-  const label =
-    state === "verified"
-      ? zh
-        ? "已验证"
-        : "Verified"
-      : state === "failed"
-        ? zh
-          ? "探测失败"
-          : "Probe failed"
-        : zh
-          ? "未知"
-          : "Unknown";
+  const { icon: Icon, label } = networkBadges[state];
   return (
     <span className={`station-network station-network-${state}`}>
       <Icon size={14} aria-hidden="true" />
-      {label}
+      {label[zh ? 0 : 1]}
     </span>
   );
 }

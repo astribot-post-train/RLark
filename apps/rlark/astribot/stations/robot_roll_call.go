@@ -52,20 +52,14 @@ func (r ControlRoutes) runRollCall(ctx context.Context, action, id string, robot
 	if reason != "" {
 		return poseAnswer{status: status, Reason: reason}
 	}
-	if r.ValidateRobot == nil || r.ValidateMemberRobot == nil {
-		return poseAnswer{status: http.StatusServiceUnavailable, Reason: "robot_identity_unavailable"}
-	}
 	if err := r.ValidateRobot(ctx, node, robot.NodeUID); err != nil {
 		status, reason := kubeFailure(err)
 		return poseAnswer{status: status, Reason: reason}
 	}
 	request := map[string]any{"action": action, "request_id": id, "node_uid": robot.NodeUID}
 	if action == "roll_call" {
-		if node.Labels[RobotHolderLabel] != RobotHeldRLark {
-			return poseAnswer{status: http.StatusConflict, Reason: "held_by_vendor"}
-		}
-		if _, found := node.Labels[RobotPowerStateLabel]; !found {
-			return poseAnswer{status: http.StatusConflict, Reason: "no_power_service"}
+		if status, reason := undriven(node); reason != "" {
+			return poseAnswer{status: status, Reason: reason}
 		}
 		// Use the registered robot number. A caller cannot choose text for the speaker.
 		number := node.Labels["rlark.io/robot-id"]

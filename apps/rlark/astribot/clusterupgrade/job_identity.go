@@ -28,33 +28,26 @@ type ExecutorIdentity struct {
 	ChildUID, ChildName, PodName, PodUID string
 }
 
-func readExecutor(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity) (*corev1.Pod, error) {
-	return readOwnedExecutor(ctx, member, identity, JobName(identity.ChildUID), JobServiceAccount)
-}
-
-func readOwnedExecutor(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity, name, account string) (*corev1.Pod, error) {
-	pod, _, err := readOwnedExecutorJob(ctx, member, identity, name, account)
-	return pod, err
+func readExecutor(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity) (*corev1.Pod, *batchv1.Job, error) {
+	return readOwnedExecutorJob(ctx, member, identity, JobName(identity.ChildUID), JobServiceAccount)
 }
 
 func readOwnedExecutorJob(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity, name, account string) (*corev1.Pod, *batchv1.Job, error) {
-	if identity.ChildUID == "" || identity.PodName == "" || identity.PodUID == "" {
-		return nil, nil, ErrUnverifiedExecutor
-	}
 	pod, err := member.CoreV1().Pods(Namespace).Get(ctx, identity.PodName, metav1.GetOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
 	owner := metav1.GetControllerOf(pod)
-	if pod.DeletionTimestamp != nil || string(pod.UID) != identity.PodUID || pod.Spec.ServiceAccountName != account ||
-		owner == nil || owner.Kind != "Job" || owner.APIVersion != batchv1.SchemeGroupVersion.String() || owner.Name != name {
+	livePod := pod.DeletionTimestamp == nil && string(pod.UID) == identity.PodUID && pod.Spec.ServiceAccountName == account
+	ownedByJob := owner != nil && owner.Kind == "Job" && owner.APIVersion == batchv1.SchemeGroupVersion.String() && owner.Name == name
+	if !livePod || !ownedByJob {
 		return nil, nil, ErrUnverifiedExecutor
 	}
 	job, err := member.BatchV1().Jobs(Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
-	if job.DeletionTimestamp != nil || job.UID == "" || job.UID != owner.UID || job.Labels[ChildUIDLabel] != identity.ChildUID {
+	if job.DeletionTimestamp != nil || job.UID != owner.UID || job.Labels[ChildUIDLabel] != identity.ChildUID {
 		return nil, nil, ErrUnverifiedExecutor
 	}
 	return pod, job, nil
@@ -76,13 +69,8 @@ func executorImage(pod *corev1.Pod) string {
 // VerifyExecutor authenticates the projected Pod-bound token on the intended
 // member API, then rechecks the Pod's owner, the approved executor digest and
 // the Lease. A legacy unbound ServiceAccount token cannot pass this check.
+// The broker handler has already required a token and a complete identity.
 func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, approvedImage string, identity ExecutorIdentity) error {
-	if token == "" || identity.PodUID == "" || identity.PodName == "" || identity.ChildUID == "" {
-		return ErrUnverifiedExecutor
-	}
-	if _, err := pinnedImage(approvedImage); err != nil {
-		return ErrUnverifiedExecutor
-	}
 	review, err := member.AuthenticationV1().TokenReviews().Create(ctx, &authv1.TokenReview{
 		Spec: authv1.TokenReviewSpec{Token: token, Audiences: []string{BrokerAudience}},
 	}, metav1.CreateOptions{})
@@ -92,12 +80,13 @@ func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, app
 	status := review.Status
 	podNames := status.User.Extra["authentication.kubernetes.io/pod-name"]
 	podUIDs := status.User.Extra["authentication.kubernetes.io/pod-uid"]
-	if !status.Authenticated || status.Error != "" || !slices.Contains(status.Audiences, BrokerAudience) ||
-		status.User.Username != "system:serviceaccount:"+Namespace+":"+JobServiceAccount ||
-		len(podNames) != 1 || podNames[0] != identity.PodName || len(podUIDs) != 1 || podUIDs[0] != identity.PodUID {
+	authenticated := status.Authenticated && status.Error == "" && slices.Contains(status.Audiences, BrokerAudience)
+	executorAccount := status.User.Username == "system:serviceaccount:"+Namespace+":"+JobServiceAccount
+	boundToPod := slices.Equal(podNames, authv1.ExtraValue{identity.PodName}) && slices.Equal(podUIDs, authv1.ExtraValue{identity.PodUID})
+	if !authenticated || !executorAccount || !boundToPod {
 		return ErrUnverifiedExecutor
 	}
-	pod, err := readExecutor(ctx, member, identity)
+	pod, _, err := readExecutor(ctx, member, identity)
 	if err != nil {
 		return err
 	}
@@ -113,7 +102,8 @@ func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, app
 	err = guard.Check(ctx)
 	var conflict *LeaseConflict
 	if errors.As(err, &conflict) && conflict.Holder == guard.holder {
-		// Continue to recognize an already running, pre-Job-UID executor.
+		// Kept while a member may still run an executor from before Job UIDs
+		// were part of its Lease identity ("pod/uid" annotation).
 		guard.executor = identity.PodName + "/" + identity.PodUID
 		return guard.Check(ctx)
 	}

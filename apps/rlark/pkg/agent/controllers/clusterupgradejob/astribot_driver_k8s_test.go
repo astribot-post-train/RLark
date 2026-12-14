@@ -275,7 +275,7 @@ func TestImageJobWaitsForReplacementAfterFailedPod(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := &rlarkv1alpha1.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{Name: "upgrade", UID: "child"}}
-	child.Status.JobName = imageOnlyJobName(child)
+	child.Status.JobName = clusterupgrade.JobName(string(child.UID))
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: child.Status.JobName, Namespace: StateStoreNamespace,
 			Labels: map[string]string{clusterupgrade.ChildUIDLabel: string(child.UID)}},

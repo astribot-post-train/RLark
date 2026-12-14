@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
@@ -38,11 +36,7 @@ nothing that is as it should be.`,
 			if err != nil {
 				return err
 			}
-			managementClient, err := kubernetes.NewForConfig(managementConfig)
-			if err != nil {
-				return err
-			}
-			managementDynamic, err := dynamic.NewForConfig(managementConfig)
+			managementClient, managementDynamic, err := clients(managementConfig)
 			if err != nil {
 				return err
 			}

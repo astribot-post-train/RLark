@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strings"
+	"slices"
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -53,7 +53,7 @@ func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
 	if op.Spec.Action == "Return" && op.Annotations[robotOfflineOperation] != "" {
 		return []string{"Preflight", "Drain", "DeleteNode", "Hold"}, true
 	}
-	if op.Spec.Action == "Join" && strings.HasPrefix(op.Spec.RequestID, "rejoin-") {
+	if isRejoin(op) {
 		return []string{"Preflight", "VerifyNode", "VerifyRLark"}, true
 	}
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldVendor {
@@ -100,14 +100,7 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	}
 	next := 0
 	if op.Status.Stage != "" {
-		found := false
-		for i, stage := range stages {
-			if stage == op.Status.Stage {
-				next, found = i+1, true
-				break
-			}
-		}
-		if !found {
+		if next = slices.Index(stages, op.Status.Stage) + 1; next == 0 {
 			return reconcile.Result{}, errors.New("unknown node operation stage")
 		}
 	}
@@ -133,13 +126,8 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 		if ctx.Err() != nil {
 			return reconcile.Result{}, ctx.Err()
 		}
-		updated := op.DeepCopy()
-		updated.Status.Phase = "Blocked"
-		updated.Status.ObservedGeneration = op.Generation
-		reason, message := nodeOperationFailureCondition(stages[next], err)
-		apimeta.SetStatusCondition(&updated.Status.Conditions, metav1.Condition{Type: "Progressing", Status: metav1.ConditionFalse, Reason: reason, Message: message, ObservedGeneration: op.Generation})
-		if patchErr := r.client.Status().Patch(ctx, updated, client.MergeFromWithOptions(op, client.MergeFromWithOptimisticLock{})); patchErr != nil {
-			return reconcile.Result{}, fmt.Errorf("record node operation failure: %w", patchErr)
+		if patchErr := r.block(ctx, op, stages[next], err); patchErr != nil {
+			return reconcile.Result{}, patchErr
 		}
 		return reconcile.Result{}, fmt.Errorf("node operation %s: %w", stages[next], err)
 	}
@@ -149,20 +137,38 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	if !done {
 		return reconcile.Result{RequeueAfter: 5 * time.Second}, nil
 	}
-	if op.Spec.NodeUID != "" && uid != "" && op.Spec.NodeUID != uid {
-		return reconcile.Result{}, ErrNodeIdentityChanged
-	}
-	if op.Status.NodeUID != "" && uid != "" && op.Status.NodeUID != uid {
+	if uid != "" && (op.Spec.NodeUID != "" && op.Spec.NodeUID != uid || op.Status.NodeUID != "" && op.Status.NodeUID != uid) {
 		return reconcile.Result{}, ErrNodeIdentityChanged
 	}
 	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stages[next],
 		"seconds", time.Since(op.CreationTimestamp.Time).Round(100*time.Millisecond).Seconds())
+	if err := r.recordStage(ctx, op, target, stages[next], uid); err != nil {
+		return reconcile.Result{}, err
+	}
+	return reconcile.Result{Requeue: true}, nil
+}
+
+// block stops the operation at stage with why.
+func (r *NodeOperationReconciler) block(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string, failure error) error {
+	updated := op.DeepCopy()
+	updated.Status.Phase = "Blocked"
+	updated.Status.ObservedGeneration = op.Generation
+	reason, message := nodeOperationFailureCondition(stage, failure)
+	apimeta.SetStatusCondition(&updated.Status.Conditions, metav1.Condition{Type: "Progressing", Status: metav1.ConditionFalse, Reason: reason, Message: message, ObservedGeneration: op.Generation})
+	if err := r.client.Status().Patch(ctx, updated, client.MergeFromWithOptions(op, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("record node operation failure: %w", err)
+	}
+	return nil
+}
+
+// recordStage says on the operation that stage is done, and the node's UID it found.
+func (r *NodeOperationReconciler) recordStage(ctx context.Context, op, target *stationv1alpha1.NodeOperation, stage, uid string) error {
 	// A stage may write to the operation (Resume records what the robot said): its status goes on top of that.
 	updated := target.DeepCopy()
 	updated.Status.Phase = "Running"
-	updated.Status.Stage = stages[next]
+	updated.Status.Stage = stage
 	updated.Status.ObservedGeneration = op.Generation
-	message := "Verified node operation stage " + stages[next]
+	message := "Verified node operation stage " + stage
 	if target.Spec.Action == "Remove" && target.Spec.NodeUID == "" && uid == "" {
 		message += ": the node is not in its cluster; what RLark keeps of " + op.Spec.NodeName + " is cleared"
 	}
@@ -171,28 +177,18 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 		updated.Status.NodeUID = uid
 	}
 	if err := r.client.Status().Patch(ctx, updated, client.MergeFromWithOptions(target, client.MergeFromWithOptimisticLock{})); err != nil {
-		return reconcile.Result{}, fmt.Errorf("record node operation stage: %w", err)
+		return fmt.Errorf("record node operation stage: %w", err)
 	}
-	return reconcile.Result{Requeue: true}, nil
-}
-
-// removalStageUsesMemberAPI reports whether a removal stage waits on the
-// member cluster API. A Join's own stages use SSH instead.
-func removalStageUsesMemberAPI(stage string) bool {
-	switch stage {
-	case "Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode", "VerifyRemoval":
-		return true
-	default:
-		return false
-	}
+	return nil
 }
 
 // memberClusterUnreachable separates a member API that cannot be reached from
 // a stage that failed for another reason. Without this distinction the
 // operation message would send an administrator to controller logs while the
 // real cause is an offline cluster or an API endpoint on the node itself.
+// The removal stages wait on the member API; a Join's own stages use SSH.
 func memberClusterUnreachable(stage string, err error) bool {
-	if !removalStageUsesMemberAPI(stage) {
+	if !slices.Contains(nodeOperationStages["Remove"], stage) {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

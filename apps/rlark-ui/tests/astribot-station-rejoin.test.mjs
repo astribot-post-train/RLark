@@ -5,6 +5,7 @@ import test from "node:test";
 import { assessRobotRejoin } from "../dist/test/astribot/lib/robotRejoin.js";
 
 const page = await readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8");
+const rejoinHook = await readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8");
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
 const api = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 const joinNode = await readFile(new URL("../src/astribot/pages/JoinNode.tsx", import.meta.url), "utf8");
@@ -74,11 +75,12 @@ test("a code still waiting or expired points at reissue, not at an automatic com
 });
 
 test("the card's Rejoin submits a joined robot and never navigates; the manual entry is Add node's machine workspace", () => {
-  assert.match(page, /assessRobotRejoin\(\{/);
-  assert.match(page, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{assessment\.message\}` \}\)\)/);
+  assert.match(rejoinHook, /assessRobotRejoin\(\{/);
+  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{assessment\.message\}` \}\)\)/);
   assert.match(page, /const manualRobotRejoin = \(item: StationItem\) =>/);
   assert.match(page, /onJoin\(undefined, \{ \.\.\.\(cluster \? \{ clusterID: cluster\.id \} : \{\}\), method: "machines" \}\)/);
   assert.doesNotMatch(page, /nodeJoinsApi/);
+  assert.doesNotMatch(rejoinHook, /nodeJoinsApi/);
   assert.doesNotMatch(api, /retryStored/);
   assert.match(api, /\/api\/v1\/station\/machines\/\$\{encodeURIComponent\(name\)\}\/rejoin/);
   assert.match(card, /onClick=\{rejoin\.press\}/);
@@ -86,13 +88,13 @@ test("the card's Rejoin submits a joined robot and never navigates; the manual e
   assert.match(card, /\(rejoin\.notice \|\| rejoin\.task\?\.alert\) && <button[\s\S]*?station-tile-rejoin-manual/);
   assert.match(card, /disabled=\{recheck\.pending \|\| rejoin\.pending\}/);
   assert.match(card, /station-tile-rejoin-status/);
-  assert.match(page, /machinesApi\.rejoin/);
-  assert.match(page, /stationsApi\.getNodeOperation/);
-  const submit = page.slice(page.indexOf("const submitRobotRejoin"), page.indexOf("const manualRobotRejoin"));
+  assert.match(rejoinHook, /machinesApi\.rejoin/);
+  assert.match(rejoinHook, /stationsApi\.getNodeOperation/);
+  const submit = rejoinHook.slice(rejoinHook.indexOf("const submitRobotRejoin"));
   assert.doesNotMatch(submit, /window\.confirm/);
   assert.match(submit, /signal/);
-  assert.match(page, /clearInterval\(timer\)/);
-  assert.match(page, /controller\.abort\(\)/);
+  assert.match(rejoinHook, /clearInterval\(timer\)/);
+  assert.match(rejoinHook, /controller\.abort\(\)/);
 });
 
 test("the add-node page honours the machine-workspace target without pre-filling SSH", () => {

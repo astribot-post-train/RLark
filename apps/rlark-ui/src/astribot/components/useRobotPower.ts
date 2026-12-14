@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { stationsApi } from "../api";
+import { bilingual } from "../i18n";
 import type { CRDNode } from "../../types";
 import { confirmInPage } from "./ConfirmDialog";
+import { useTrackedRequests } from "./useTrackedRequests";
 import { robotReasonLabel } from "../lib/robotPose";
 import {
   robotPowerNote,
   robotPowerState,
   type RobotPowerAction,
   type RobotPowerDesired,
-} from "../lib/siteNodeDisplay";
+} from "../lib/robotPower";
 
 // The desired power of robots' Nodes, which the Addon's power service converges on: one request for all, recorded by
 // the Gateway with who made it. Of two requests for a robot the later one stands (the Gateway's "superseded"). onChanged
@@ -76,286 +78,140 @@ type RobotPowerOptions = {
   onCoalescedRefresh?: () => Promise<RobotPowerNodes>;
 };
 
-const batchState = (
-  ask: RobotPowerAsk,
-  items: RobotPowerBatchItem[],
-): RobotPowerBatchState => {
-  const count = (status: RobotPowerBatchItem["status"]) =>
-    items.filter((item) => item.status === status).length;
-  return {
-    ...ask,
-    total: items.length,
-    succeeded: count("succeeded"),
-    failed: count("failed"),
-    running: count("running"),
-    items,
-  };
+const batchState = (ask: RobotPowerAsk, items: RobotPowerBatchItem[]): RobotPowerBatchState => {
+  const count = (status: RobotPowerBatchItem["status"]) => items.filter((item) => item.status === status).length;
+  return { ...ask, total: items.length, succeeded: count("succeeded"), failed: count("failed"), running: count("running"), items };
 };
 
-export function useRobotPower(
-  zh: boolean,
-  onChanged?: () => unknown,
-  watch?: RobotPowerWatch,
-  options: RobotPowerOptions = {},
+type Tracked = ReturnType<typeof useTrackedRequests<RobotPowerRequest, number>>;
+
+// Reads the robot's own report on the page's existing Node source until it matches what was requested, the window
+// closes, or a newer request supersedes this one.
+function observePower(
+  tracked: Tracked,
+  observer: RobotPowerWatch["observe"],
+  options: RobotPowerOptions,
+  generation: number,
+  ask: RobotPowerAsk,
+  targets: RobotPowerTarget[],
 ) {
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState("");
-  const [activeLabel, setActiveLabel] = useState("");
-  const [failed, setFailed] = useState(false);
-  const [requests, setRequests] = useState<Record<string, RobotPowerRequest>>(
-    {},
-  );
+  const { generations, mounted, schedule, linger, update: updateRequest } = tracked;
+  const deadline = performance.now() + ACTION_WINDOW_MS[ask.action];
+  const unresolved = new Set(targets.map((target) => target.key));
+  const waiting = new Map<string, string>();
+  const coalesced = (robots: number) => robots > OBSERVE_BY_NAME && options.onCoalescedRefresh;
+  const pace = (robots: number) => (coalesced(robots) ? OBSERVE_LIST_INTERVAL_MS : OBSERVE_INTERVAL_MS);
+  const owns = (target: RobotPowerTarget) => generations.current.get(target.key) === generation;
+  const step = async () => {
+    if (!mounted.current) return;
+    const live = targets.filter((target) => unresolved.has(target.key) && owns(target));
+    if (!live.length) return;
+    let nodes: RobotPowerNodes = {};
+    try {
+      nodes = coalesced(live.length) ? await options.onCoalescedRefresh!() : await observer(live);
+    } catch {
+      // An unreadable sample is not a failed device action; the bounded series tries again.
+    }
+    if (!mounted.current) return;
+    for (const target of live) {
+      if (!owns(target)) { unresolved.delete(target.key); continue; }
+      const node = nodes[target.key];
+      if (!node) continue;
+      const waitingReason = robotPowerNote(node.metadata.annotations?.["rlark.io/power"]).waiting;
+      if (waitingReason) waiting.set(target.key, waitingReason);
+      if (robotPowerState(node.metadata.labels) === ask.desired) {
+        unresolved.delete(target.key);
+        updateRequest(target.key, generation, { phase: "observed", waiting: undefined, error: undefined });
+        linger(target.key, generation);
+      } else {
+        updateRequest(target.key, generation, { phase: "accepted", waiting: waitingReason || undefined });
+      }
+    }
+    if (!unresolved.size) return;
+    if (performance.now() >= deadline) {
+      for (const target of live.filter((target) => unresolved.has(target.key) && owns(target))) {
+        updateRequest(target.key, generation, { phase: "unconfirmed", waiting: waiting.get(target.key) || undefined });
+      }
+      return;
+    }
+    schedule(step, pace(unresolved.size));
+  };
+  schedule(step, pace(targets.length));
+}
+
+export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: RobotPowerWatch, options: RobotPowerOptions = {}) {
+  const t = bilingual(zh);
+  const tracked = useTrackedRequests<RobotPowerRequest, number>(OBSERVED_LINGER_MS);
+  const { generations, mounted, report, update: updateRequest } = tracked;
   const [batch, setBatch] = useState<RobotPowerBatchState | null>(null);
   const watchRef = useRef(watch);
   watchRef.current = watch;
-  const timers = useRef<number[]>([]);
-  // A request id per robot: a newer request makes an older observation stop touching that robot's state.
-  const generations = useRef(new Map<string, number>());
   const sequence = useRef(0);
-  const mounted = useRef(true);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      timers.current.forEach((timer) => window.clearTimeout(timer));
-      timers.current = [];
-    };
-  }, []);
-
-  const updateRequest = (
-    key: string,
-    generation: number,
-    patch: Partial<RobotPowerRequest>,
-  ) => {
-    if (!mounted.current || generations.current.get(key) !== generation) return;
-    setRequests((current) =>
-      current[key]
-        ? { ...current, [key]: { ...current[key], ...patch } }
-        : current,
-    );
-  };
-
-  const schedule = (callback: () => void, delay: number) => {
-    const timer = window.setTimeout(callback, delay);
-    timers.current.push(timer);
-    return timer;
-  };
-
-  const linger = (key: string, generation: number) => {
-    schedule(() => {
-      if (!mounted.current || generations.current.get(key) !== generation)
-        return;
-      setRequests((current) => {
-        if (!current[key]) return current;
-        const next = { ...current };
-        delete next[key];
-        return next;
-      });
-    }, OBSERVED_LINGER_MS);
-  };
-
-  // Reads the robot's own report on the page's existing Node source until it matches what was requested, the window
-  // closes, or a newer request supersedes this one. The button is not kept disabled meanwhile: a newer request simply
-  // replaces the desired state.
-  const observe = (
-    generation: number,
-    ask: RobotPowerAsk,
-    targets: RobotPowerTarget[],
-  ) => {
-    const observer = watchRef.current?.observe;
-    if (!observer || !targets.length) return;
-    const deadline = performance.now() + ACTION_WINDOW_MS[ask.action];
-    const unresolved = new Set(targets.map((target) => target.key));
-    const waiting = new Map<string, string>();
-    const pace = (robots: number) =>
-      robots > OBSERVE_BY_NAME && options.onCoalescedRefresh
-        ? OBSERVE_LIST_INTERVAL_MS
-        : OBSERVE_INTERVAL_MS;
-    const step = async () => {
-      if (!mounted.current) return;
-      const live = targets.filter(
-        (target) =>
-          unresolved.has(target.key) &&
-          generations.current.get(target.key) === generation,
-      );
-      if (!live.length) return;
-      let nodes: RobotPowerNodes = {};
-      try {
-        nodes =
-          live.length > OBSERVE_BY_NAME && options.onCoalescedRefresh
-            ? await options.onCoalescedRefresh()
-            : await observer(live);
-      } catch {
-        // An unreadable sample is not a failed device action; the bounded series tries again.
-      }
-      if (!mounted.current) return;
-      for (const target of live) {
-        if (generations.current.get(target.key) !== generation) {
-          unresolved.delete(target.key);
-          continue;
-        }
-        const node = nodes[target.key];
-        if (!node) continue;
-        const waitingReason = robotPowerNote(
-          node.metadata.annotations?.["rlark.io/power"],
-        ).waiting;
-        if (waitingReason) waiting.set(target.key, waitingReason);
-        if (robotPowerState(node.metadata.labels) === ask.desired) {
-          unresolved.delete(target.key);
-          updateRequest(target.key, generation, {
-            phase: "observed",
-            waiting: undefined,
-            error: undefined,
-          });
-          linger(target.key, generation);
-        } else {
-          updateRequest(target.key, generation, {
-            phase: "accepted",
-            waiting: waitingReason || undefined,
-          });
-        }
-      }
-      if (!unresolved.size) return;
-      if (performance.now() >= deadline) {
-        for (const target of live) {
-          if (
-            unresolved.has(target.key) &&
-            generations.current.get(target.key) === generation
-          ) {
-            updateRequest(target.key, generation, {
-              phase: "unconfirmed",
-              waiting: waiting.get(target.key) || undefined,
-            });
-          }
-        }
-        return;
-      }
-      schedule(step, pace(unresolved.size));
-    };
-    schedule(step, pace(targets.length));
-  };
 
   const set = async (targets: RobotPowerTarget[], ask: RobotPowerAsk) => {
     if (!targets.length) return;
     const { desired, action, label } = ask;
-    const names = targets.map((entry) => entry.node).join(zh ? "、" : ", ");
-    if (
-      !(await confirmInPage(
-        zh
-          ? `${label}：${names}\n\n请确认这些机器人周围安全、现场有人守着急停。`
-          : `${label}: ${names}\n\nMake sure the robots' surroundings are safe and someone is at their emergency stops.`,
-        label,
-        zh,
-      ))
-    )
-      return;
+    const names = targets.map((entry) => entry.node).join(t("、", ", "));
+    const question = t(
+      `${label}：${names}\n\n请确认这些机器人周围安全、现场有人守着急停。`,
+      `${label}: ${names}\n\nMake sure the robots' surroundings are safe and someone is at their emergency stops.`,
+    );
+    if (!(await confirmInPage(question, label, zh))) return;
     const generation = ++sequence.current;
-    setPending(true);
-    setActiveLabel(label);
-    setMessage("");
-    setFailed(false);
-    for (const target of targets)
-      generations.current.set(target.key, generation);
+    tracked.begin(label);
+    for (const target of targets) generations.current.set(target.key, generation);
     const startedAt = performance.now();
-    setRequests((current) => ({
+    tracked.setRequests((current) => ({
       ...current,
       ...Object.fromEntries(
-        targets.map(({ key }): [string, RobotPowerRequest] => [
-          key,
-          { key, label, action, desired, phase: "sending", startedAt },
-        ]),
+        targets.map(({ key }): [string, RobotPowerRequest] => [key, { key, label, action, desired, phase: "sending", startedAt }]),
       ),
     }));
-    setBatch(
-      batchState(
-        ask,
-        targets.map((target) => ({ ...target, status: "running" })),
-      ),
-    );
+    setBatch(batchState(ask, targets.map((target) => ({ ...target, status: "running" }))));
     const answers = await stationsApi
-      .setRobotPower(
-        targets.map((target) => ({
-          namespace: target.namespace,
-          name: target.node,
-        })),
-        desired,
-      )
-      .catch((error) =>
-        targets.map(() => ({ status: 0, reason: (error as Error).message })),
-      );
+      .setRobotPower(targets.map((target) => ({ namespace: target.namespace, name: target.node })), desired)
+      .catch((error) => targets.map(() => ({ status: 0, reason: (error as Error).message })));
     const items = targets.map((target, index): RobotPowerBatchItem =>
       answers[index].status === 200
         ? { ...target, status: "succeeded" }
-        : {
-            ...target,
-            status: "failed",
-            error: robotReasonLabel(answers[index].reason, zh),
-          },
+        : { ...target, status: "failed", error: robotReasonLabel(answers[index].reason, zh) },
     );
-    for (const item of items)
-      updateRequest(
-        item.key,
-        generation,
-        item.status === "succeeded"
-          ? { phase: "accepted" }
-          : { phase: "failed", error: item.error },
-      );
+    for (const item of items) {
+      updateRequest(item.key, generation, item.status === "succeeded" ? { phase: "accepted" } : { phase: "failed", error: item.error });
+    }
     if (!mounted.current) return;
-    observe(
-      generation,
-      ask,
-      items.filter((item) => item.status === "succeeded"),
-    );
+    const succeeded = items.filter((item) => item.status === "succeeded");
+    if (watchRef.current?.observe && succeeded.length) {
+      observePower(tracked, watchRef.current.observe, options, generation, ask, succeeded);
+    }
     // The page's own message and progress are the latest request's; each robot's is its card's.
     if (generation === sequence.current) {
-      const failures = items
-        .filter((item) => item.status === "failed")
-        .map((item) => `${item.node}: ${item.error}`);
+      const failures = items.filter((item) => item.status === "failed").map((item) => `${item.node}: ${item.error}`);
       setBatch(batchState(ask, items));
-      setFailed(failures.length > 0);
-      setMessage(
+      report(
         failures.length
           ? failures.join("; ")
           : watchRef.current?.observe
-            ? zh
-              ? `已受理（${label}，${targets.length} 台）。卡片先显示「已受理」，观测到机器人真实状态后变为「已生效」；限时内没跟上的原因见节点注解 rlark.io/power 的 waiting。`
-              : `Accepted (${label}, ${targets.length}). The cards show "Accepted" until the robots' own report confirms the state, then "Applied"; why one does not follow in time is in its Node's annotation rlark.io/power (waiting).`
-            : zh
-              ? `期望状态已改（${label}，${targets.length} 台），机器人马上跟上；没跟上的原因见节点注解 rlark.io/power 的 waiting。`
-              : `Desired state set (${label}, ${targets.length}); the robots follow at once. Why one does not is in its Node's annotation rlark.io/power (waiting).`,
+            ? t(
+                `已受理（${label}，${targets.length} 台）。卡片先显示「已受理」，观测到机器人真实状态后变为「已生效」；限时内没跟上的原因见节点注解 rlark.io/power 的 waiting。`,
+                `Accepted (${label}, ${targets.length}). The cards show "Accepted" until the robots' own report confirms the state, then "Applied"; why one does not follow in time is in its Node's annotation rlark.io/power (waiting).`,
+              )
+            : t(
+                `期望状态已改（${label}，${targets.length} 台），机器人马上跟上；没跟上的原因见节点注解 rlark.io/power 的 waiting。`,
+                `Desired state set (${label}, ${targets.length}); the robots follow at once. Why one does not is in its Node's annotation rlark.io/power (waiting).`,
+              ),
+        failures.length > 0,
       );
-      setPending(false);
+      tracked.setPending(false);
     }
     await onChanged?.();
   };
   const retryFailed = async () => {
-    if (batch)
-      await set(
-        batch.items
-          .filter((item) => item.status === "failed")
-          .map(({ key, node, namespace }) => ({ key, node, namespace })),
-        batch,
-      );
+    if (!batch) return;
+    const failed = batch.items.filter((item) => item.status === "failed");
+    await set(failed.map(({ key, node, namespace }) => ({ key, node, namespace })), batch);
   };
-  const dismissBatch = () => setBatch(null);
-  const clear = () => {
-    setMessage("");
-    setFailed(false);
-    setActiveLabel("");
-  };
-  return {
-    pending,
-    message,
-    activeLabel,
-    failed,
-    requests,
-    set,
-    clear,
-    batch,
-    retryFailed,
-    dismissBatch,
-  };
+  return { ...tracked.view, set, batch, retryFailed, dismissBatch: () => setBatch(null) };
 }
 
 export type RobotPower = ReturnType<typeof useRobotPower>;

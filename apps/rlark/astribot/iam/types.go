@@ -59,7 +59,6 @@ type Store interface {
 	CreateSession(context.Context, Session) error
 	GetSession(context.Context, string, time.Time) (Session, User, error)
 	DeleteSession(context.Context, string) error
-	DeleteUserSessions(context.Context, string) error
 	ListSessions(context.Context, string, string) ([]SessionView, error)
 	DeleteOtherSessions(context.Context, string, string) error
 	DeleteExpiredSessions(context.Context, time.Time) error

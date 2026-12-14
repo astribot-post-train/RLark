@@ -154,7 +154,7 @@ export function fitLabel(
   maxWidth: number,
   fontSize: number,
 ): string {
-  if (maxWidth <= 0 || fontSize < LIVE_MIN_FONT) return "";
+  if (maxWidth <= 0) return "";
   if (textWidth(text, fontSize) <= maxWidth) return text;
   const ellipsis = "…";
   if (textWidth(ellipsis, fontSize) > maxWidth) return "";
@@ -240,7 +240,7 @@ export function layoutLiveTopology(
   const clusterMaxWidth = DESKTOP_SCENE_WIDTH - MARGIN * 2;
 
   for (const id of order) {
-    const list = members.get(id) ?? [];
+    const list = members.get(id)!;
     const size = clusterSize(list.length, clusterMaxWidth);
     if (
       cursorX > MARGIN &&
@@ -262,26 +262,14 @@ export function layoutLiveTopology(
       y: cursorY,
       width: size.width,
       height: size.height,
-      nodes: [],
+      nodes: placeNodes(
+        cursorX,
+        cursorY,
+        id,
+        list.map((node) => ({ uid: node.uid, name: node.name || node.uid })),
+        size,
+      ),
     };
-    list.forEach((node, index) => {
-      const col = index % size.cols;
-      const row = Math.floor(index / size.cols);
-      cluster.nodes.push({
-        uid: node.uid,
-        name: node.name || node.uid,
-        label: fitLabel(
-          node.name || node.uid,
-          size.nodeW - LABEL_INSET,
-          LIVE_NODE_FONT,
-        ),
-        clusterId: id,
-        x: cluster.x + CLUSTER_PAD_X + col * (size.nodeW + size.gapX),
-        y: cluster.y + CLUSTER_PAD_TOP + row * (size.nodeH + size.gapY),
-        width: size.nodeW,
-        height: size.nodeH,
-      });
-    });
     placed.push(cluster);
     rowHeight = Math.max(rowHeight, size.height);
     cursorX += size.width + CLUSTER_GAP;
@@ -575,32 +563,9 @@ export function layoutRegistry(inventory: ManagementInventory): RegistryScene {
         y: cursorY,
         width: item.size.width,
         height: item.size.height,
-        nodes: [],
-        agents: [],
+        nodes: placeNodes(cursorX, cursorY, item.group.id, item.group.nodes, item.size),
+        agents: item.group.nodes.map((node) => node.agent),
       };
-      item.group.nodes.forEach((node, nodeIndex) => {
-        const col = nodeIndex % item.size.cols;
-        const nodeRow = Math.floor(nodeIndex / item.size.cols);
-        placed.nodes.push({
-          uid: node.uid,
-          name: node.name,
-          label: fitLabel(
-            node.name,
-            item.size.nodeW - LABEL_INSET,
-            LIVE_NODE_FONT,
-          ),
-          clusterId: item.group.id,
-          x:
-            placed.x + CLUSTER_PAD_X + col * (item.size.nodeW + item.size.gapX),
-          y:
-            placed.y +
-            CLUSTER_PAD_TOP +
-            nodeRow * (item.size.nodeH + item.size.gapY),
-          width: item.size.nodeW,
-          height: item.size.nodeH,
-        });
-        placed.agents.push(node.agent);
-      });
       groups.push(placed);
       rowIndex.set(placed.id, index);
       rowHeight = Math.max(rowHeight, item.size.height);
@@ -614,7 +579,7 @@ export function layoutRegistry(inventory: ManagementInventory): RegistryScene {
   const rightChannel = width - 12;
   let lowerOrdinal = 0;
   const wires = groups.map((group) => {
-    const index = rowIndex.get(group.id) ?? 0;
+    const index = rowIndex.get(group.id)!;
     const channel =
       index === 0
         ? leftChannel
@@ -638,6 +603,29 @@ export function layoutRegistry(inventory: ManagementInventory): RegistryScene {
   };
 }
 
+function placeNodes(
+  clusterX: number,
+  clusterY: number,
+  clusterId: string,
+  list: ReadonlyArray<{ uid: string; name: string }>,
+  size: ReturnType<typeof clusterSize>,
+): PlacedNode[] {
+  return list.map((node, index) => {
+    const col = index % size.cols;
+    const row = Math.floor(index / size.cols);
+    return {
+      uid: node.uid,
+      name: node.name,
+      label: fitLabel(node.name, size.nodeW - LABEL_INSET, LIVE_NODE_FONT),
+      clusterId,
+      x: clusterX + CLUSTER_PAD_X + col * (size.nodeW + size.gapX),
+      y: clusterY + CLUSTER_PAD_TOP + row * (size.nodeH + size.gapY),
+      width: size.nodeW,
+      height: size.nodeH,
+    };
+  });
+}
+
 function agentState(status: string | undefined): AgentLinkState {
   if (status === "True") return "connected";
   if (status === "False") return "disconnected";
@@ -645,7 +633,7 @@ function agentState(status: string | undefined): AgentLinkState {
 }
 
 function nonzero(value: number | null | undefined): boolean {
-  return typeof value === "number" && Number.isFinite(value) && value !== 0;
+  return typeof value === "number" && value !== 0;
 }
 
 function nodeMetrics(count: number): {
@@ -729,33 +717,29 @@ interface Point {
   y: number;
 }
 
-function anchor(from: Rect, toward: Rect): Point {
+function anchor(from: Rect, toward: Rect): Point & { horizontal: boolean } {
   const cx = from.x + from.width / 2;
   const cy = from.y + from.height / 2;
-  const tx = toward.x + toward.width / 2;
-  const ty = toward.y + toward.height / 2;
-  const dx = tx - cx;
-  const dy = ty - cy;
+  const dx = toward.x + toward.width / 2 - cx;
+  const dy = toward.y + toward.height / 2 - cy;
   if (Math.abs(dx) >= Math.abs(dy)) {
     return {
       x: Math.round(dx >= 0 ? from.x + from.width : from.x),
       y: Math.round(cy),
+      horizontal: true,
     };
   }
   return {
     x: Math.round(cx),
     y: Math.round(dy >= 0 ? from.y + from.height : from.y),
+    horizontal: false,
   };
 }
 
 function edgePort(from: Rect, toward: Rect, sign: number): Point {
   const point = anchor(from, toward);
   const shift = sign * 12;
-  const cx = from.x + from.width / 2;
-  const cy = from.y + from.height / 2;
-  const tx = toward.x + toward.width / 2;
-  const ty = toward.y + toward.height / 2;
-  if (Math.abs(tx - cx) >= Math.abs(ty - cy)) {
+  if (point.horizontal) {
     return {
       x: point.x,
       y: clamp(point.y + shift, from.y + 8, from.y + from.height - 8),

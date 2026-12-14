@@ -20,7 +20,7 @@ func TestAgentReportsProbePortConflictBeforeReporting(t *testing.T) {
 	}
 	defer listener.Close()
 	config := AgentConfig{APIURL: "https://station-api", ClusterID: "cluster", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: time.Second, ProbeAddress: listener.Addr().String()}
-	agent, err := newAgent(config, func(string) ([]byte, error) { return []byte("token"), nil }, time.Now)
+	agent, err := newAgent(config, readTokenOrCA, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestParseBootTime(t *testing.T) {
 }
 
 func TestAgentDoesNotReportWhenObservationCollectionFails(t *testing.T) {
-	agent, err := newAgent(AgentConfig{APIURL: "https://station-api", ClusterID: "cluster", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 5 * time.Second}, func(string) ([]byte, error) { return []byte("token"), nil }, time.Now)
+	agent, err := newAgent(AgentConfig{APIURL: "https://station-api", ClusterID: "cluster", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 5 * time.Second}, readTokenOrCA, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,12 +118,12 @@ func TestAgentDoesNotReportWhenObservationCollectionFails(t *testing.T) {
 
 func TestAgentRejectsInvalidConfigAndResponse(t *testing.T) {
 	base := AgentConfig{APIURL: "http://station-api", ClusterID: "cluster", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 5 * time.Second}
-	if _, err := newAgent(base, func(string) ([]byte, error) { return []byte("token"), nil }, time.Now); err == nil {
+	if _, err := newAgent(base, readTokenOrCA, time.Now); err == nil {
 		t.Fatal("accepted non-HTTPS endpoint")
 	}
 	base.APIURL = "https://station-api"
 	base.ProbeAddress = ":18082"
-	agent, err := newAgent(base, func(string) ([]byte, error) { return []byte("token"), nil }, time.Now)
+	agent, err := newAgent(base, readTokenOrCA, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestAgentDoesNotFollowRedirectsWithProjectedToken(t *testing.T) {
 
 func TestAgentProbeReadinessTracksRecentSuccessfulReport(t *testing.T) {
 	now := time.Unix(100, 0)
-	agent, err := newAgent(AgentConfig{APIURL: "https://station-api", ClusterID: "cluster", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 5 * time.Second}, func(string) ([]byte, error) { return []byte("token"), nil }, func() time.Time { return now })
+	agent, err := newAgent(AgentConfig{APIURL: "https://station-api", ClusterID: "cluster", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 5 * time.Second}, readTokenOrCA, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,4 +187,14 @@ func TestAgentProbeReadinessTracksRecentSuccessfulReport(t *testing.T) {
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("stale readiness=%d", response.Code)
 	}
+}
+
+// readTokenOrCA answers the projected token for "token" and a CA for any other file.
+func readTokenOrCA(path string) ([]byte, error) {
+	if path == "token" {
+		return []byte("token"), nil
+	}
+	server := httptest.NewTLSServer(nil)
+	defer server.Close()
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), nil
 }

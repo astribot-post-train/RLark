@@ -21,11 +21,6 @@
   border-radius: 12px;
 }
 
-.registry-browser-panel .table-panel table {
-  width: 100%;
-  min-width: 480px;
-}
-
 .registry-tag-previews {
   display: flex;
   flex-wrap: wrap;
@@ -140,6 +135,7 @@
 }
 
 .registry-browser-panel .table-panel .registry-table {
+  width: 100%;
   min-width: 880px;
 }
 

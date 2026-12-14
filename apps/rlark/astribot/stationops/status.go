@@ -75,22 +75,26 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "operation status unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		state = "queued"
-		switch delivery {
-		case ExecutionRefused:
-			state = "refused"
-		case ExecutionSucceeded:
-			state = "delivered"
-		}
-		window := time.Minute
-		if command.Kind == "machine-restart" {
-			window = 5 * time.Minute
-		}
-		if state != "refused" && time.Since(issued) > window {
-			state = "observation-timeout"
-		}
+		state = deliveredOperation(command, issued, delivery)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"state": state})
+}
+
+// deliveredOperation is the state of a command the device has not reported on yet.
+func deliveredOperation(command Command, issued time.Time, delivery ExecutionState) string {
+	window := time.Minute
+	if command.Kind == "machine-restart" {
+		window = 5 * time.Minute
+	}
+	switch {
+	case delivery == ExecutionRefused:
+		return "refused"
+	case time.Since(issued) > window:
+		return "observation-timeout"
+	case delivery == ExecutionSucceeded:
+		return "delivered"
+	}
+	return "queued"
 }
 
 func observedOperation(command Command, issued time.Time, node *corev1.Node) string {
@@ -101,10 +105,10 @@ func observedOperation(command Command, issued time.Time, node *corev1.Node) str
 		}
 	case "machine-restart":
 		token := restartToken(command.NodeUID, command.ID)
-		if node.Labels["station.rlark.io/operator-restart-completed"] == token {
+		if node.Labels[restartCompletedLabel] == token {
 			return "completed"
 		}
-		if node.Labels["station.rlark.io/operator-restart-expired"] == token {
+		if node.Labels[restartExpiredLabel] == token {
 			return "expired"
 		}
 	case "pose-hold":

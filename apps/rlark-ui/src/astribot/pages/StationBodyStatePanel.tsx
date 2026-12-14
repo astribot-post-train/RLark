@@ -4,6 +4,19 @@ import { stationsApi } from "../api";
 import { partLabel, type StationBodyState } from "../lib/bodyCapabilities";
 import "./StationBodyStatePanel.css";
 
+const SAMPLE_STATUS_LABELS: Record<string, [string, string]> = {
+  live: ["实时", "Live"],
+  stale: ["已过期", "Stale"],
+};
+
+const BODY_STATE_MESSAGES: Record<string, [string, string]> = {
+  unsupported: [
+    "该型号或硬件变体暂无本体观测配置",
+    "Body observation is unavailable for this model or variant",
+  ],
+  unavailable: ["本体采集器未就绪", "Body observer is not ready"],
+};
+
 function SampleStatus({
   state,
   age,
@@ -13,18 +26,8 @@ function SampleStatus({
   age?: number;
   zh: boolean;
 }) {
-  const label =
-    state === "live"
-      ? zh
-        ? "实时"
-        : "Live"
-      : state === "stale"
-        ? zh
-          ? "已过期"
-          : "Stale"
-        : zh
-          ? "待上报"
-          : "Waiting";
+  const [zhLabel, enLabel] = SAMPLE_STATUS_LABELS[state ?? ""] ?? ["待上报", "Waiting"];
+  const label = zh ? zhLabel : enLabel;
   const detail =
     age === undefined
       ? undefined
@@ -152,17 +155,10 @@ export function StationBodyStatePanel({
               ? zh
                 ? "暂时无法读取本体状态"
                 : "Body state is temporarily unavailable"
-              : data?.state === "unsupported"
-                ? zh
-                  ? "该型号或硬件变体暂无本体观测配置"
-                  : "Body observation is unavailable for this model or variant"
-                : data?.state === "unavailable"
-                  ? zh
-                    ? "本体采集器未就绪"
-                    : "Body observer is not ready"
-                  : zh
-                    ? "正在读取本体状态…"
-                    : "Reading body state…"}
+              : (BODY_STATE_MESSAGES[data?.state ?? ""] ?? [
+                  "正在读取本体状态…",
+                  "Reading body state…",
+                ])[zh ? 0 : 1]}
           </p>
         ) : (
           <>

@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 	"net/http"
-	"net/http/pprof"
+	_ "net/http/pprof"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -33,15 +33,8 @@ func (a *Agent) metricsRouter() http.Handler {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.GET("/metrics", gin.WrapH(promhttp.HandlerFor(ctrlmetrics.Registry, promhttp.HandlerOpts{})))
-	r.GET("/debug/pprof/", gin.WrapF(pprof.Index))
-	r.GET("/debug/pprof/cmdline", gin.WrapF(pprof.Cmdline))
-	r.GET("/debug/pprof/profile", gin.WrapF(pprof.Profile))
-	r.POST("/debug/pprof/symbol", gin.WrapF(pprof.Symbol))
-	r.GET("/debug/pprof/symbol", gin.WrapF(pprof.Symbol))
-	r.GET("/debug/pprof/trace", gin.WrapF(pprof.Trace))
-	r.GET("/debug/pprof/:profile", func(ctx *gin.Context) {
-		pprof.Handler(ctx.Param("profile")).ServeHTTP(ctx.Writer, ctx.Request)
-	})
+	// net/http/pprof registers its handlers on DefaultServeMux.
+	r.Any("/debug/pprof/*profile", gin.WrapH(http.DefaultServeMux))
 	return r
 }
 

@@ -3,7 +3,6 @@ package stationidentity
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -20,6 +20,43 @@ const (
 	stationGroup   = "station.rlark.io"
 	stationVersion = "v1alpha1"
 )
+
+// nestedString is the string at fields of object, "" when there is none.
+func nestedString(object *unstructured.Unstructured, fields ...string) string {
+	value, _, _ := unstructured.NestedString(object.Object, fields...)
+	return value
+}
+
+// typed reads one of our own objects (or lists) into its API type. The API server has checked the object against
+// the schema made from that type, so it converts.
+func typed[T any](object map[string]interface{}) *T {
+	var value T
+	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(object, &value)
+	return &value
+}
+
+// untyped is a typed object as the dynamic client writes it.
+func untyped(object any) *unstructured.Unstructured {
+	content, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
+	return &unstructured.Unstructured{Object: content}
+}
+
+// timestamp is t as the API writes it, "" when there is none.
+func timestamp(t *metav1.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func setAnnotation(object metav1.Object, key, value string) {
+	annotations := object.GetAnnotations()
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	annotations[key] = value
+	object.SetAnnotations(annotations)
+}
 
 var rlarkClusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
 
@@ -76,54 +113,18 @@ func (s *KubernetesObservationSink) Store(ctx context.Context, evidence Evidence
 	if err != nil {
 		return fmt.Errorf("resolve observation namespace: %w", err)
 	}
-	// A node tells its peers by public key. What is stored is the member each
-	// key is enrolled as, or the node a redeemed admission or the SiteNetwork
-	// gives it to before it enrolls (that a peer reports such a key says its
-	// tunnel has taken the new node's document); another key is not stored.
-	var wireguard wireguardObservation
+	// The observation was validated at the entry (validateObservation).
+	var wireguard *wireguardObservation
 	if len(observation.Wireguard) > 0 {
-		if err := json.Unmarshal(observation.Wireguard, &wireguard); err != nil {
-			return errors.New("wireguard observation must be a JSON object")
-		}
+		_ = json.Unmarshal(observation.Wireguard, &wireguard)
 	}
-	members := map[string]string{}
-	if len(wireguard.Peers) > 0 {
-		keys := make([]string, len(wireguard.Peers))
-		for i, peer := range wireguard.Peers {
-			keys[i] = peer.PublicKey
-		}
-		enrolled, err := s.Enrolled.Lookup(ctx, keys...)
-		if err != nil {
-			return fmt.Errorf("list NetworkEnrollments: %w", err)
-		}
-		admitted, err := s.Admitted.Lookup(ctx, keys...)
-		if err != nil {
-			return fmt.Errorf("list NodeAdmissions: %w", err)
-		}
-		declared, err := s.Declared.Lookup(ctx, keys...)
-		if err != nil {
-			return fmt.Errorf("read the SiteNetwork: %w", err)
-		}
-		for _, key := range keys {
-			switch {
-			case enrolled[key] != nil:
-				members[key] = memberName(enrolled[key])
-			case admitted[key] != nil:
-				members[key] = memberName(admitted[key])
-			case declared[key] != "":
-				members[key] = declared[key]
-			}
-		}
-	}
-	status, err := observationStatus(evidence, observation, members, clock(s.Now))
+	members, err := s.peerMembers(ctx, wireguard)
 	if err != nil {
-		return fmt.Errorf("encode observation: %w", err)
+		return err
 	}
-	patch, err := json.Marshal(map[string]interface{}{"status": map[string]interface{}{"observation": status}})
-	if err != nil {
-		return fmt.Errorf("encode the observation patch: %w", err)
-	}
-	resource := s.Client.Resource(networkEnrollmentGVR).Namespace(namespace)
+	status := observationStatus(evidence, observation, wireguard, members, clock(s.Now))
+	patch, _ := json.Marshal(map[string]interface{}{"status": map[string]interface{}{"observation": status}})
+	resource := s.Client.Resource(NetworkEnrollmentGVR).Namespace(namespace)
 	_, err = resource.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
 	if apierrors.IsNotFound(err) {
 		// The node's first report: the record is of the Node that was verified.
@@ -143,8 +144,46 @@ func (s *KubernetesObservationSink) Store(ctx context.Context, evidence Evidence
 	return nil
 }
 
-func observationStatus(evidence Evidence, observation Observation, members map[string]string, receivedAt time.Time) (map[string]interface{}, error) {
+// peerMembers names the peers a node reports by public key. What is stored is the member each key is enrolled as,
+// or the node a redeemed admission or the SiteNetwork gives it to before it enrolls (that a peer reports such a key
+// says its tunnel has taken the new node's document); another key is not stored.
+func (s *KubernetesObservationSink) peerMembers(ctx context.Context, wireguard *wireguardObservation) (map[string]string, error) {
+	members := map[string]string{}
+	if wireguard == nil || len(wireguard.Peers) == 0 {
+		return members, nil
+	}
+	keys := make([]string, len(wireguard.Peers))
+	for i, peer := range wireguard.Peers {
+		keys[i] = peer.PublicKey
+	}
+	enrolled, err := s.Enrolled.Lookup(ctx, keys...)
+	if err != nil {
+		return nil, fmt.Errorf("list NetworkEnrollments: %w", err)
+	}
+	admitted, err := s.Admitted.Lookup(ctx, keys...)
+	if err != nil {
+		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
+	}
+	declared, err := s.Declared.Lookup(ctx, keys...)
+	if err != nil {
+		return nil, fmt.Errorf("read the SiteNetwork: %w", err)
+	}
+	for _, key := range keys {
+		switch {
+		case enrolled[key] != nil:
+			members[key] = memberName(enrolled[key])
+		case admitted[key] != nil:
+			members[key] = memberName(admitted[key])
+		case declared[key] != "":
+			members[key] = declared[key]
+		}
+	}
+	return members, nil
+}
+
+func observationStatus(evidence Evidence, observation Observation, wireguard *wireguardObservation, members map[string]string, receivedAt time.Time) map[string]interface{} {
 	// A merge patch keeps what it does not name: what this report lacks is written as null.
+	info := evidence.NodeInfo
 	status := map[string]interface{}{
 		"reportedAt": receivedAt.UTC().Format(time.RFC3339Nano),
 		"nodeUID":    evidence.NodeUID,
@@ -158,31 +197,29 @@ func observationStatus(evidence Evidence, observation Observation, members map[s
 		// pressure from a report stored before pressures were.
 		"pressures": append([]string{}, evidence.NodePressures...),
 		"identity":  observedNodeIdentity(evidence, receivedAt),
-		"hardware":  observedNodeHardware(evidence),
+		"hardware":  map[string]interface{}{"architecture": info.Architecture, "osImage": info.OSImage, "kernelVersion": info.KernelVersion},
 	}
 	if observation.BootTime != nil {
 		status["bootTime"] = observation.BootTime.UTC().Format(time.RFC3339Nano)
 	}
-	if len(observation.Wireguard) > 0 {
-		var wireguard map[string]interface{}
-		if err := json.Unmarshal(observation.Wireguard, &wireguard); err != nil || wireguard == nil {
-			return nil, errors.New("wireguard observation must be a JSON object")
+	if wireguard != nil {
+		// The peers are stored by member name, and always written: a merge patch keeps what it does not name.
+		type namedPeer struct {
+			Name string `json:"name"`
+			wireguardTraffic
 		}
-		// The list is always written: a merge patch keeps what it does not name.
-		reported, _ := wireguard["peers"].([]interface{})
-		peers := make([]interface{}, 0, len(reported))
-		for _, entry := range reported {
-			peer := entry.(map[string]interface{})
-			if name := members[peer["publicKey"].(string)]; name != "" {
-				delete(peer, "publicKey")
-				peer["name"] = name
-				peers = append(peers, peer)
+		peers := make([]namedPeer, 0, len(wireguard.Peers))
+		for _, peer := range wireguard.Peers {
+			if name := members[peer.PublicKey]; name != "" {
+				peers = append(peers, namedPeer{name, peer.wireguardTraffic})
 			}
 		}
-		wireguard["peers"] = peers
-		status["wireguard"] = wireguard
+		status["wireguard"] = struct {
+			wireguardObservation
+			Peers []namedPeer `json:"peers"`
+		}{*wireguard, peers}
 	}
-	return status, nil
+	return status
 }
 
 func observedNodeIdentity(evidence Evidence, receivedAt time.Time) map[string]interface{} {
@@ -195,6 +232,8 @@ func observedNodeIdentity(evidence Evidence, receivedAt time.Time) map[string]in
 		category = "Server"
 	}
 	model := labels["station.rlark.io/machine-model"]
+	// Nodes labelled before station.rlark.io/machine-type existed carry only
+	// rlark.io/robot-model or rlark.io/node-category.
 	if category == "" {
 		if legacyModel := labels["rlark.io/robot-model"]; legacyModel != "" || labels["rlark.io/node-category"] == "robot" {
 			category = "Robot"
@@ -211,12 +250,5 @@ func observedNodeIdentity(evidence Evidence, receivedAt time.Time) map[string]in
 	return map[string]interface{}{
 		"category": category, "model": model, "source": "node-labels",
 		"reportedAt": receivedAt.UTC().Format(time.RFC3339Nano),
-	}
-}
-
-func observedNodeHardware(evidence Evidence) map[string]interface{} {
-	info := evidence.NodeInfo
-	return map[string]interface{}{
-		"architecture": info.Architecture, "osImage": info.OSImage, "kernelVersion": info.KernelVersion,
 	}
 }

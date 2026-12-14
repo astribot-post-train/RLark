@@ -13,15 +13,10 @@
 }
 
 .station-site-heading button {
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
   padding: 6px 9px;
-  border: 1px solid var(--station-map-border);
   border-radius: 6px;
-  background: var(--station-map-card);
   color: var(--station-map-muted);
-  font: inherit;
 }
 
 .station-site-heading h3 {
@@ -327,9 +322,6 @@ button.station-site-endpoint:hover {
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid var(--station-map-border);
-  border-radius: 5px;
-  background: var(--station-map-card);
   color: var(--station-map-text);
 }
 

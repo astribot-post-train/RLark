@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
@@ -23,9 +24,7 @@ import (
 func smbTestRequest() CreateStorageClassRequest {
 	return CreateStorageClassRequest{
 		Name: "nas-post-train", Description: "local nas", Clusters: []string{"rlark-cluster-a"},
-		SpecialClassRequest: storageconfig.SpecialClassRequest{
-			Type: "smb", Host: "10.11.5.12", Share: "post-train_group", SubPath: "/RL/", Username: "user", Password: "p@ss=word", Domain: "ad.example.com",
-		},
+		Type: "smb", Host: "10.11.5.12", Share: "post-train_group", SubPath: "/RL/", Username: "user", Password: "p@ss=word", Domain: "ad.example.com",
 	}
 }
 
@@ -81,7 +80,7 @@ func stubStorageValidation(t *testing.T) *storedStorageClass {
 func TestBuildSMBStorageClassRendersRcloneSMBRemote(t *testing.T) {
 	stored, err := storageconfig.NormalizeClass(smbTestRequest())
 	require.NoError(t, err)
-	assert.Equal(t, storageconfig.TypeSMB, stored.Type)
+	assert.Equal(t, storageref.TypeSMB, stored.Type)
 	assert.Equal(t, "RL", stored.SubPath)
 	assert.Empty(t, stored.Provider)
 	assert.Empty(t, stored.Bucket)
@@ -208,7 +207,7 @@ func TestCreateSMBStorageClass(t *testing.T) {
 		"host": "10.11.5.12", "share": "post-train_group", "sub_path": "RL", "username": "user", "password": "secret",
 	})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	assert.Equal(t, storageconfig.TypeSMB, validated.Type)
+	assert.Equal(t, storageref.TypeSMB, validated.Type)
 	assert.Equal(t, "10.11.5.12", validated.Host)
 
 	secret, err := storageconfig.ClassSecretByName(context.Background(), gateway.rawClient, "management", "nas-post-train")
@@ -294,5 +293,5 @@ func TestStorageClassFromSecretDefaultsLegacyRecordsToS3(t *testing.T) {
 	}
 	_, decoded, err := storageconfig.ClassFromSecret(secret)
 	require.NoError(t, err)
-	assert.Equal(t, storageconfig.TypeS3, decoded.Type)
+	assert.Equal(t, storageref.TypeS3, decoded.Type)
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	rlarkfake "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/controller"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -213,8 +215,8 @@ func loopbackStationClient() (*dynamicfake.FakeDynamicClient, error) {
 		"spec": map[string]any{"displayName": "S02"}, "status": map[string]any{"phase": "Offline"},
 	}}
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", machineGVR: "MachineList", nodeAdmissionGVR: "NodeAdmissionList", nodeClassGVR: "NodeClassList",
-		robotModelGVR: "RobotModelList", nodeOperationGVR: "NodeOperationList", networkEnrollmentGVR: "NetworkEnrollmentList", siteNodeGVR: "NodeList",
+		stationClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList",
+		stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", siteNodeGVR: "NodeList",
 	}, cluster, machine, admission, class, model, enrollment, memberNode), nil
 }
 
@@ -235,7 +237,7 @@ func loopbackReconcilers(mode string, delay time.Duration) (client.Client, *cont
 	}
 	machine := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Name: rejoinFixtureMachine, Namespace: machineNamespace, Generation: 1},
 		Spec: stationv1alpha1.MachineSpec{Site: "shenzhen", NodeClass: rejoinFixtureModel, Source: "Discovery", Admit: &stationv1alpha1.MachineAdmit{
-			ClusterID: rejoinFixtureCluster, Type: stationv1alpha1.MachineTypeRobot, NodeClass: rejoinFixtureModel, Model: rejoinFixtureModel,
+			ClusterID: rejoinFixtureCluster, Type: stationv1alpha1.MachineCategoryRobot, NodeClass: rejoinFixtureModel, Model: rejoinFixtureModel,
 			RequestedBy: "fixture-admin", RequestedAt: metav1.Now(),
 		}},
 		Status: stationv1alpha1.MachineStatus{Phase: stationv1alpha1.MachineJoined, Serial: rejoinFixtureSerial,
@@ -243,7 +245,7 @@ func loopbackReconcilers(mode string, delay time.Duration) (client.Client, *cont
 			Entry: stationv1alpha1.MachineEntry{Address: "192.168.31.56", Port: 22, HostKeyFingerprint: "SHA256:entry", HostKeyAlgorithm: "ssh-ed25519"}},
 	}
 	class := &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: rejoinFixtureModel}, Spec: stationv1alpha1.NodeClassSpec{
-		Kind: stationv1alpha1.NodeClassKindRobot, Model: rejoinFixtureModel,
+		Kind: stationv1alpha1.MachineCategoryRobot, Model: rejoinFixtureModel,
 		Naming: &stationv1alpha1.NodeClassNaming{NodeName: "s1u-%02d-x86"},
 		Access: &stationv1alpha1.NodeClassAccess{Entry: stationv1alpha1.NodeClassEntry{Port: 22, User: "orin", Password: stationv1alpha1.SecretValue{Secret: "fixture", Key: "entry"}},
 			Node: stationv1alpha1.NodeClassHost{Address: "192.168.0.10", Port: 22, User: "robot", Password: stationv1alpha1.SecretValue{Secret: "fixture", Key: "node"}}},
@@ -282,7 +284,7 @@ func loopbackReconcile(ctx context.Context, stationClient *dynamicfake.FakeDynam
 
 func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, controllerClient client.Client,
 	machineReconciler *controller.MachineReconciler, operationReconciler *controller.NodeOperationReconciler, terminalRequestID string) (bool, string) {
-	dynamicMachine, err := stationClient.Resource(machineGVR).Namespace(machineNamespace).Get(ctx, rejoinFixtureMachine, metav1.GetOptions{})
+	dynamicMachine, err := stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(ctx, rejoinFixtureMachine, metav1.GetOptions{})
 	if err != nil {
 		return false, ""
 	}
@@ -330,7 +332,7 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 			}
 		}
 	}
-	current, err := stationClient.Resource(nodeOperationGVR).Namespace(rejoinFixtureNamespace).Get(ctx, rejoinOperationName(rejoinFixtureNode, rejoinRequestID), metav1.GetOptions{})
+	current, err := stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoinFixtureNamespace).Get(ctx, rejoinOperationName(rejoinFixtureNode, rejoinRequestID), metav1.GetOptions{})
 	if err == nil {
 		phase, _, _ := unstructured.NestedString(current.Object, "status", "phase")
 		if phase == "Succeeded" || phase == "Failed" || phase == "Blocked" {
@@ -341,7 +343,7 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 }
 
 func syncMachineStatus(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, machine *stationv1alpha1.Machine) {
-	current, err := stationClient.Resource(machineGVR).Namespace(machineNamespace).Get(ctx, machine.Name, metav1.GetOptions{})
+	current, err := stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(ctx, machine.Name, metav1.GetOptions{})
 	if err != nil {
 		return
 	}
@@ -354,11 +356,11 @@ func syncMachineStatus(ctx context.Context, stationClient *dynamicfake.FakeDynam
 		return
 	}
 	current.Object["status"] = status
-	_, _ = stationClient.Resource(machineGVR).Namespace(machineNamespace).Update(ctx, current, metav1.UpdateOptions{})
+	_, _ = stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(ctx, current, metav1.UpdateOptions{})
 }
 
 func syncOperation(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, operation *stationv1alpha1.NodeOperation) {
-	resource := stationClient.Resource(nodeOperationGVR).Namespace(operation.Namespace)
+	resource := stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(operation.Namespace)
 	encoded, err := runtime.DefaultUnstructuredConverter.ToUnstructured(operation)
 	if err != nil {
 		return

@@ -19,31 +19,19 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// The node looks for RLark itself, whether or not RLark still sees it: every
-// 30 s it asks Station API for its own document (ownDocument), and every pass
-// it reads the handshake of the peer its way to Station API runs through.
-// The tunnel is down when that peer has not answered for handshakeAge (a node
-// that has no station-api.json: when no peer it dials has): a hub that is not
-// on the way to RLark is that hub's matter. Station API unanswered over a
-// tunnel that answers is the control plane's matter, not this node's: it is
-// recorded and nothing is done, or a control plane that restarts would
-// restart every robot of the site. A node whose tunnel is down works its way up, once each per outage: its uplink
-// taken up again when it has lost its address or its route to the hub (the
-// network manager renews the lease or puts the static address and routes
-// back; an uplink that has both is left alone, a GPU node's among them, whose
-// training would feel it), the WireGuard device made anew (another socket and
-// port, every session from scratch), and last a restart of the machine. The
-// restart is asked for, not done: link.json says so, and what owns the
-// machine's restart does it when it can do it safely (s1u-robot's tuner: the
-// driver stopped, the arms let sink, the motors off, then the whole robot).
-// The owner declares itself in restart-owner beside link.json. A machine
-// without one (a workstation, a GPU node) is not asked of and not restarted,
-// and the record says a person restarts it: a node cut off cannot be drained,
-// nothing marks the RLark Tasks it runs as a use, and a workstation may hold
-// its site's control plane. While a restart did not
-// bring the tunnel back for good, the next waits twice as long as the one
-// before it, so a site whose own network is gone does not keep its robots
-// restarting.
+// The node heals its own tunnel, whether or not RLark still sees it. The
+// tunnel is down when the peer on the way to Station API (else every peer the
+// node dials) has not answered for handshakeAge; Station API silent over a
+// tunnel that answers is only recorded, or a restarting control plane would
+// restart every robot of the site. A down tunnel is worked up once per
+// outage: the uplink taken up again when it lost its address or route (left
+// alone otherwise, so a GPU node's training does not feel it), the WireGuard
+// device made anew, and last a restart of the machine. The restart is asked
+// for in link.json, never done: what restart-owner beside it names does it
+// safely (s1u-robot's tuner); a machine without an owner is restarted by a
+// person. Each restart that did not bring the tunnel back for good doubles
+// the wait before the next, so a site whose network is gone does not keep
+// its robots restarting.
 const (
 	healTunnelAfter  = time.Minute
 	healRestartAfter = 3 * time.Minute
@@ -212,24 +200,9 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 			answered = answered || watched[p.PublicKey] && !p.LastHandshakeTime.IsZero() && now.Sub(p.LastHandshakeTime) < handshakeAge
 		}
 	}
-	// The uplink is whole when the hub has a route through a link that has
-	// an IPv4 address; whole and answered, it is the one remembered.
-	keepUplink := ""
-	if routes, err := netlink.RouteGet(dialled[0]); err == nil && len(routes) > 0 {
-		if l, err := netlink.LinkByIndex(routes[0].LinkIndex); err == nil {
-			if addresses, err := netlink.AddrList(l, netlink.FAMILY_V4); err == nil && len(addresses) > 0 {
-				keepUplink = fmt.Sprintf("%s has its address and a route to %s", l.Attrs().Name, dialled[0])
-				if answered {
-					h.Uplink = l.Attrs().Name
-				}
-			}
-		}
-	}
-	if _, err := os.Stat(vendorMark); keepUplink == "" && err == nil {
-		// Taking the uplink down and up moves the machine's own network (a
-		// robot's x86 and its Orin talk over it): not under its vendor. A Run
-		// that uses it is no reason (user 12-10: RLark waits for no Run).
-		keepUplink = "the vendor holds the machine"
+	keepUplink, whole := uplinkState(dialled[0])
+	if whole != "" && answered {
+		h.Uplink = whole // whole and answered, it is the one remembered
 	}
 	declared, _ := os.ReadFile(filepath.Join(filepath.Dir(h.path), "restart-owner"))
 	h.RestartOwner = string(bytes.TrimSpace(declared))
@@ -245,8 +218,10 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 		if h.Restart != nil {
 			id = h.Restart.ID + 1
 		}
-		h.Restart = &restartRequest{ID: id, At: now.Unix(), Why: fmt.Sprintf("the tunnel has not answered since %s", time.Unix(h.Since, 0).UTC().Format(time.RFC3339))}
-		h.record(now, step, fmt.Sprintf("restart %d asked of %s (the next no sooner than %s later)", id, h.RestartOwner, h.restartWait()))
+		since := time.Unix(h.Since, 0).UTC().Format(time.RFC3339)
+		h.Restart = &restartRequest{ID: id, At: now.Unix(), Why: "the tunnel has not answered since " + since}
+		h.record(now, step, fmt.Sprintf("restart %d asked of %s (the next no sooner than %s later)",
+			id, h.RestartOwner, h.restartWait()))
 	}
 	if step != "" {
 		h.Done = append(h.Done, step)
@@ -258,6 +233,27 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 	if err != nil {
 		log.Printf("link: keep %s: %v", h.path, err)
 	}
+}
+
+// uplinkState says why the uplink is to be kept as it is ("" when it is not)
+// and names the uplink when it is whole: the hub has a route through a link
+// that has an IPv4 address.
+func uplinkState(hub net.IP) (keepUplink, whole string) {
+	if routes, err := netlink.RouteGet(hub); err == nil && len(routes) > 0 {
+		if uplink, err := netlink.LinkByIndex(routes[0].LinkIndex); err == nil {
+			addresses, err := netlink.AddrList(uplink, netlink.FAMILY_V4)
+			if name := uplink.Attrs().Name; err == nil && len(addresses) > 0 {
+				return fmt.Sprintf("%s has its address and a route to %s", name, hub), name
+			}
+		}
+	}
+	if _, err := os.Stat(vendorMark); err == nil {
+		// Taking the uplink down and up moves the machine's own network (a
+		// robot's x86 and its Orin talk over it): not under its vendor. A Run
+		// that uses the machine is no reason: RLark's repairs wait for no Run.
+		return "the vendor holds the machine", ""
+	}
+	return "", ""
 }
 
 // askedAPI is what the node's own asking (askStationAPI) last saw: Station

@@ -1,5 +1,5 @@
 import type { Copy } from "../../i18n";
-import { storageCopy } from "../i18n";
+import { bilingual, storageCopy } from "../i18n";
 import type { StorageClassFormState } from "../lib/storageClass";
 
 type SmbStorageFormFields = Pick<
@@ -22,6 +22,7 @@ export function SmbStorageFields({
   onChange: (patch: Partial<SmbStorageFormFields>) => void;
 }) {
   const s = storageCopy(c);
+  const t = bilingual(zh);
   return (
     <div className="form-section">
       <strong>{s.connection}</strong>
@@ -49,9 +50,7 @@ export function SmbStorageFields({
           <input
             value={value.sub_path}
             onChange={(e) => onChange({ sub_path: e.target.value })}
-            placeholder={
-              zh ? "可选，例如 team/data" : "Optional, e.g. team/data"
-            }
+            placeholder={t("可选，例如 team/data", "Optional, e.g. team/data")}
           />
         </label>
         <label>
@@ -59,11 +58,7 @@ export function SmbStorageFields({
           <input
             value={value.domain}
             onChange={(e) => onChange({ domain: e.target.value })}
-            placeholder={
-              zh
-                ? "可选，例如 corp.example.com"
-                : "Optional, e.g. corp.example.com"
-            }
+            placeholder={t("可选，例如 corp.example.com", "Optional, e.g. corp.example.com")}
           />
         </label>
         <label>
@@ -83,13 +78,7 @@ export function SmbStorageFields({
             autoComplete="new-password"
             value={value.password}
             onChange={(e) => onChange({ password: e.target.value })}
-            placeholder={
-              isEdit
-                ? zh
-                  ? "留空则保持原密码"
-                  : "Leave blank to keep the existing password"
-                : "••••••••••••"
-            }
+            placeholder={isEdit ? t("留空则保持原密码", "Leave blank to keep the existing password") : "••••••••••••"}
           />
         </label>
       </div>

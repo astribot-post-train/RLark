@@ -13,7 +13,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -65,7 +64,7 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	if err := r.Reader.List(ctx, &admissions); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list the NodeAdmissions of NodeClass %s: %w", class.Name, err)
 	}
-	if kind, _ := effectiveNodeClassIdentity(&class); kind == string(stationv1alpha1.NodeClassKindRobot) {
+	if kind, _ := effectiveNodeClassIdentity(&class); kind == string(stationv1alpha1.MachineCategoryRobot) {
 		if err := r.giveStations(ctx, &class, admissions.Items); err != nil {
 			return reconcile.Result{}, err
 		}
@@ -95,9 +94,8 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 				return reconcile.Result{}, fmt.Errorf("bring NodeAdmission %s/%s to NodeClass %s: %w", admission.Namespace, admission.Name, class.Name, err)
 			}
 		}
-		node := &unstructured.Unstructured{}
-		node.SetGroupVersionKind(rlarkNodeGVK)
-		if err := r.Reader.Get(ctx, client.ObjectKey{Namespace: admission.Spec.ClusterID, Name: admission.Name}, node); apierrors.IsNotFound(err) {
+		node := managementNode(admission.Spec.ClusterID, admission.Name)
+		if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
 			continue // the machine has not joined yet
 		} else if err != nil {
 			return reconcile.Result{}, fmt.Errorf("read RLark Node %s/%s: %w", admission.Spec.ClusterID, admission.Name, err)
@@ -115,9 +113,8 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 			}
 		}
 		change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
-		displayName, _, _ := unstructured.NestedString(node.Object, "spec", "displayName")
 		number, dup, numbered := namedNumber(&class, admission.Name)
-		if numbered && class.Spec.Naming.DisplayName != "" && displayName == "" {
+		if numbered && class.Spec.Naming.DisplayName != "" && node.Spec.DisplayName == "" {
 			shown := fmt.Sprintf(class.Spec.Naming.DisplayName, number)
 			if dup > 1 {
 				shown = fmt.Sprintf("%s/%d", shown, dup)

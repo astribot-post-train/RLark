@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"golang.org/x/time/rate"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -30,7 +31,7 @@ func (e *testEnroller) Enroll(_ context.Context, _ Evidence, request NetworkEnro
 func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
 	enroller := &testEnroller{answer: NetworkEnrollmentAnswer{State: "enrolled", Address: "10.254.240.6", Config: json.RawMessage(`{"interface":"st-wg0"}`), ConfigHash: "h"}}
-	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": reader}}, Enrollments: enroller}
+	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": reader}}, Enrollments: enroller, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
 	body := `{"cluster_id":"c","public_key":"` + testPublicKey + `","addresses":["10.11.13.192"]}`
 
 	w := apiRequest(api, http.MethodPost, "/v1/network/enrollments", body, "token")
@@ -66,11 +67,11 @@ func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T
 }
 
 func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T) {
-	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{networkEnrollmentGVR: "NetworkEnrollmentList"})
+	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{NetworkEnrollmentGVR: "NetworkEnrollmentList"})
 	enroller := &KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"c": "agent-c"}}
 	evidence := validEvidence()
 	request := NetworkEnrollmentRequest{PublicKey: testPublicKey, Addresses: []string{"10.11.13.192"}, ObservedSource: "10.11.13.192"}
-	resource := client.Resource(networkEnrollmentGVR).Namespace("agent-c")
+	resource := client.Resource(NetworkEnrollmentGVR).Namespace("agent-c")
 
 	// The node's first report makes its record; until then there is nothing to enroll.
 	if _, err := enroller.Enroll(context.Background(), evidence, request); !errors.Is(err, ErrNodeNotRecorded) {

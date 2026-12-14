@@ -173,7 +173,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 |---|---|---|
 | `tuner` | `s1u/tuner/` | 宿主机符合节点规格（宿主机线程让出设备层的核、CPU 和内存预留、kubelet CPU 管理、调频、调度参数，关掉 NoMachine 的自动更新：它的下载常年占一个核）；需要时重启 kubelet（维护，不等 Run 放手：电源容器先扣下 Run 的认领、等设备层放掉会话，做完还回去）；发布自检结果 |
 | `orin` | `s1u/orin/` | 经机器人内网维护 Orin：上网单元、相机 USB 规则（Orbbec `2bc5`、RealSense `8086`）和按序列号的单路相机 USB 复位、adb 密钥、`orinPayloads` 载荷 |
-| `power` | `s1u/device/power.py` | 电源对账（下面）；把占用镜像到宿主机文件 |
+| `power` | `s1u/device/power_service.py`（`power.py`、`pose.py`、`node_link.py`） | 电源对账（下面）；把占用镜像到宿主机文件 |
 | `video` | `s1u/device/cameras.py` | 机器人相机的唯一出口和看护：一直订阅本机体的各路相机，只读 HTTP（端口 18891），没画面的相机按阶梯自动恢复（下面） |
 | `clock` | `s1u/clock/` | 把 x86 和 Orin 对到站点时间源（`timeSource`） |
 | `device`、`station` | `deviceImage`（Fleet 的镜像）的 `/device/start`、`--station` | 设备层、机器人上常驻的 Station。声明了 `deviceImage` 才有 |
@@ -199,7 +199,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 | Orin 主机密钥 | 标签 `s1u.rlark.io/orin-state`；密钥变了由人把注解 `s1u.rlark.io/orin-host-key-confirm` 设成新指纹 |
 | 重启机器人 | 节点标签 `rlark.io/restart-request` 设一个新值（同一个值只做一次），作为一次维护做（`reboot` 是 `never` 也做；节点只差 kubelet 重启时只重启 kubelet，别的规格不符时拒绝）；结果在注解 `rlark.io/restart-request-state` |
 | 无人下电 | 参数 `powerOff`：`unattended`（默认）tuner 自己下电再重启；`attended` 电机带电的要等人在 RLark 上下电 |
-| 分批 | 维护按节点标签 `rlark.io/rollout-wave`（整数，没有的是最后一批）分批，同时进行的台数不超过参数 `rolloutParallel`；进度在标签 `rlark.io/rollout-state`、注解 `rlark.io/rollout` |
+| 放行 | 参数 `rollout`：`all`（默认）所有机器人一起做维护，`paused` 都不做；进度在标签 `rlark.io/rollout-state`、注解 `rlark.io/rollout` |
 
 端口（都在主机网络上）：
 

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"net/http"
 	"slices"
 	"sort"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"

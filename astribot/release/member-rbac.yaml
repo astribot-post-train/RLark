@@ -35,33 +35,19 @@ kind: ClusterRole
 metadata:
   name: rlark-release
 rules:
-- apiGroups: [""]
-  resources: ["pods", "nodes"]
-  verbs: ["get", "list"]
-- apiGroups: [""]
-  resources: ["namespaces", "serviceaccounts"]
-  verbs: ["get", "list", "create", "update", "patch"]
+- {apiGroups: [""], resources: ["pods", "nodes"], verbs: ["get", "list"]}
+- {apiGroups: [""], resources: ["namespaces", "serviceaccounts"], verbs: ["get", "list", "create", "update", "patch"]}
 # The namespaces a release removes (release.RetiredNamespaces) and no other.
-- apiGroups: [""]
-  resources: ["namespaces"]
-  resourceNames: ["rlark-station-system"]
-  verbs: ["delete"]
-- apiGroups: ["rbac.authorization.k8s.io"]
-  resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
-  verbs: ["get", "list", "create", "update", "patch", "escalate", "bind"]
+- {apiGroups: [""], resources: ["namespaces"], resourceNames: ["rlark-station-system"], verbs: ["delete"]}
+- {apiGroups: ["rbac.authorization.k8s.io"], resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"], verbs: ["get", "list", "create", "update", "patch", "escalate", "bind"]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: rlark-release
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: rlark-release
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rlark-release}
 subjects:
-- kind: ServiceAccount
-  name: rlark-release
-  namespace: rlark-system
+- {kind: ServiceAccount, name: rlark-release, namespace: rlark-system}
 ---
 # The cluster agent and the node agents (rlark-system), and its own token, which this file states.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -70,50 +56,25 @@ metadata:
   name: rlark-release
   namespace: rlark-system
 rules:
-- apiGroups: ["apps"]
-  resources: ["deployments", "daemonsets"]
-  verbs: ["get", "list", "update"]
-- apiGroups: ["batch"]
-  resources: ["jobs"]
-  verbs: ["get", "list"]
-- apiGroups: [""]
-  resources: ["configmaps"]
-  resourceNames: ["rlark-agent-upgrade-policy", "rlark-state"]
-  verbs: ["get", "update"]
-- apiGroups: [""]
-  resources: ["configmaps"]
-  verbs: ["create"]
-- apiGroups: ["coordination.k8s.io"]
-  resources: ["leases"]
-  resourceNames: ["rlark-agent-upgrade"]
-  verbs: ["get", "update"]
+- {apiGroups: ["apps"], resources: ["deployments", "daemonsets"], verbs: ["get", "list", "update"]}
+- {apiGroups: ["batch"], resources: ["jobs"], verbs: ["get", "list"]}
+- {apiGroups: [""], resources: ["configmaps"], resourceNames: ["rlark-agent-upgrade-policy", "rlark-state"], verbs: ["get", "update"]}
+- {apiGroups: [""], resources: ["configmaps"], verbs: ["create"]}
+- {apiGroups: ["coordination.k8s.io"], resources: ["leases"], resourceNames: ["rlark-agent-upgrade"], verbs: ["get", "update"]}
 # RBAC cannot restrict resourceNames on create. This Role is namespace-scoped.
-- apiGroups: ["coordination.k8s.io"]
-  resources: ["leases"]
-  verbs: ["create"]
-- apiGroups: [""]
-  resources: ["secrets"]
-  resourceNames: ["rlark-release-token"]
-  verbs: ["get", "update", "patch"]
+- {apiGroups: ["coordination.k8s.io"], resources: ["leases"], verbs: ["create"]}
+- {apiGroups: [""], resources: ["secrets"], resourceNames: ["rlark-release-token"], verbs: ["get", "update", "patch"]}
 # A short-lived token of the cluster's reader, which rlarkctl release kubectl runs kubectl with.
-- apiGroups: [""]
-  resources: ["serviceaccounts/token"]
-  resourceNames: ["rlark-reader"]
-  verbs: ["create"]
+- {apiGroups: [""], resources: ["serviceaccounts/token"], resourceNames: ["rlark-reader"], verbs: ["create"]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: rlark-release
   namespace: rlark-system
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: rlark-release
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rlark-release}
 subjects:
-- kind: ServiceAccount
-  name: rlark-release
-  namespace: rlark-system
+- {kind: ServiceAccount, name: rlark-release, namespace: rlark-system}
 ---
 # Station's DaemonSets (station-system).
 apiVersion: rbac.authorization.k8s.io/v1
@@ -122,23 +83,16 @@ metadata:
   name: rlark-release
   namespace: station-system
 rules:
-- apiGroups: ["apps"]
-  resources: ["daemonsets"]
-  verbs: ["get", "list", "update"]
+- {apiGroups: ["apps"], resources: ["daemonsets"], verbs: ["get", "list", "update"]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: rlark-release
   namespace: station-system
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: rlark-release
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rlark-release}
 subjects:
-- kind: ServiceAccount
-  name: rlark-release
-  namespace: rlark-system
+- {kind: ServiceAccount, name: rlark-release, namespace: rlark-system}
 ---
 # The cluster's reader, rlark-system/rlark-reader: what runs in the cluster, read and nothing written, for whoever
 # looks at the site (rlarkctl release kubectl). Kubernetes' own view (every namespace's workloads, their logs and
@@ -153,39 +107,23 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: rlark-reader-view
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: view
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
 subjects:
-- kind: ServiceAccount
-  name: rlark-reader
-  namespace: rlark-system
+- {kind: ServiceAccount, name: rlark-reader, namespace: rlark-system}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: rlark-reader
 rules:
-- apiGroups: [""]
-  resources: ["nodes", "persistentvolumes"]
-  verbs: ["get", "list", "watch"]
-- apiGroups: ["storage.k8s.io"]
-  resources: ["storageclasses", "csidrivers", "csinodes", "volumeattachments"]
-  verbs: ["get", "list", "watch"]
-- apiGroups: ["metrics.k8s.io"]
-  resources: ["nodes", "pods"]
-  verbs: ["get", "list"]
+- {apiGroups: [""], resources: ["nodes", "persistentvolumes"], verbs: ["get", "list", "watch"]}
+- {apiGroups: ["storage.k8s.io"], resources: ["storageclasses", "csidrivers", "csinodes", "volumeattachments"], verbs: ["get", "list", "watch"]}
+- {apiGroups: ["metrics.k8s.io"], resources: ["nodes", "pods"], verbs: ["get", "list"]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: rlark-reader
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: rlark-reader
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rlark-reader}
 subjects:
-- kind: ServiceAccount
-  name: rlark-reader
-  namespace: rlark-system
+- {kind: ServiceAccount, name: rlark-reader, namespace: rlark-system}

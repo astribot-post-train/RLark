@@ -48,38 +48,50 @@ type KubernetesClusterRegistry struct {
 	cache map[string]memberClientEntry
 }
 
-func NewKubernetesClusterRegistry(management dynamic.Interface, core kubernetes.Interface, credentialsNamespace string, factory MemberClientFactory) *KubernetesClusterRegistry {
-	if factory == nil {
-		factory = newMemberKubernetesClient
-	}
+func NewKubernetesClusterRegistry(management dynamic.Interface, core kubernetes.Interface, credentialsNamespace string) *KubernetesClusterRegistry {
 	return &KubernetesClusterRegistry{
 		Management: management, Core: core, CredentialsNS: credentialsNamespace,
-		NewMemberClient: factory, cache: make(map[string]memberClientEntry),
+		NewMemberClient: newMemberKubernetesClient, cache: make(map[string]memberClientEntry),
 	}
 }
 
 func (r *KubernetesClusterRegistry) Reader(ctx context.Context, clusterID string) (IdentityReader, error) {
+	reader, err := r.registered(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	return reader, nil
+}
+
+// MemberClient returns the client of a registered cluster.
+func (r *KubernetesClusterRegistry) MemberClient(ctx context.Context, clusterID string) (kubernetes.Interface, error) {
+	reader, err := r.registered(ctx, clusterID)
+	return reader.client, err
+}
+
+// registered is the cluster's registration and the client its credential Secret makes.
+func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID string) (registeredReader, error) {
 	cluster, err := r.Management.Resource(rlarkClusterGVR).Get(ctx, clusterID, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil, ErrClusterNotRegistered
+		return registeredReader{}, ErrClusterNotRegistered
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read registered Cluster: %w", err)
+		return registeredReader{}, fmt.Errorf("read registered Cluster: %w", err)
 	}
 	if delisted, _, _ := unstructured.NestedBool(cluster.Object, "spec", "delisted"); delisted {
-		return nil, ErrClusterNotRegistered
+		return registeredReader{}, ErrClusterNotRegistered
 	}
 
 	secretName := stationmember.SecretName(clusterID)
 	secret, err := r.Core.CoreV1().Secrets(r.CredentialsNS).Get(ctx, secretName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil, ErrClusterNotRegistered
+		return registeredReader{}, ErrClusterNotRegistered
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read member credential Secret: %w", err)
+		return registeredReader{}, fmt.Errorf("read member credential Secret: %w", err)
 	}
 	if secret.Annotations[memberClusterIDKey] != clusterID {
-		return nil, errors.New("member credential Secret ownership mismatch")
+		return registeredReader{}, errors.New("member credential Secret ownership mismatch")
 	}
 	data := secret.Data
 	kubeconfig := data[memberKubeconfigKey]
@@ -89,7 +101,7 @@ func (r *KubernetesClusterRegistry) Reader(ctx context.Context, clusterID string
 		Audience: string(data[memberAudience]),
 	}
 	if len(kubeconfig) == 0 || reg.Namespace == "" || reg.ServiceAccount == "" || reg.ServiceAccountUID == "" || reg.Audience == "" {
-		return nil, errors.New("member credential Secret is incomplete")
+		return registeredReader{}, errors.New("member credential Secret is incomplete")
 	}
 	digest := sha256.Sum256(kubeconfig)
 	r.mu.Lock()
@@ -98,22 +110,13 @@ func (r *KubernetesClusterRegistry) Reader(ctx context.Context, clusterID string
 		memberClient, createErr := r.NewMemberClient(append([]byte(nil), kubeconfig...))
 		if createErr != nil {
 			r.mu.Unlock()
-			return nil, fmt.Errorf("create registered member client: %w", createErr)
+			return registeredReader{}, fmt.Errorf("create registered member client: %w", createErr)
 		}
 		entry = memberClientEntry{digest: digest, client: memberClient}
 		r.cache[clusterID] = entry
 	}
 	r.mu.Unlock()
 	return registeredReader{registration: reg, client: entry.client}, nil
-}
-
-// MemberClient returns the client of a registered cluster.
-func (r *KubernetesClusterRegistry) MemberClient(ctx context.Context, clusterID string) (kubernetes.Interface, error) {
-	reader, err := r.Reader(ctx, clusterID)
-	if err != nil {
-		return nil, err
-	}
-	return reader.(registeredReader).client, nil
 }
 
 func newMemberKubernetesClient(kubeconfig []byte) (kubernetes.Interface, error) {

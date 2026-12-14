@@ -25,7 +25,8 @@ type peerObservation struct {
 func observedPeers(device *wgtypes.Device) []peerObservation {
 	peers := make([]peerObservation, 0, len(device.Peers))
 	for _, peer := range device.Peers {
-		observed := peerObservation{PublicKey: peer.PublicKey.String(), ReceivedBytes: peer.ReceiveBytes, SentBytes: peer.TransmitBytes}
+		observed := peerObservation{PublicKey: peer.PublicKey.String(),
+			ReceivedBytes: peer.ReceiveBytes, SentBytes: peer.TransmitBytes}
 		if !peer.LastHandshakeTime.IsZero() {
 			handshake := peer.LastHandshakeTime.UTC()
 			observed.LatestHandshake = &handshake
@@ -50,34 +51,21 @@ type observation struct {
 	Peers     []peerObservation `json:"peers"`
 }
 
-// publishObservation writes this program's digest and document level, the
-// interface, its public key, its addresses and, for every peer,
-// its public key, the time of its last handshake and the bytes received from
-// and sent to it. It never includes the device's keys, a preshared key, an
-// endpoint or allowed addresses.
-func publishObservation(path string, data []byte, now time.Time, program string) error {
-	d, err := parse(data)
-	if err != nil {
-		return err
-	}
+// publishObservation writes the observation of the interface. It never
+// includes a private or preshared key, an endpoint or allowed addresses.
+func publishObservation(path string, d *desired, now time.Time, program string) error {
 	link, err := netlink.LinkByName(d.Interface)
 	if err != nil {
 		return err
 	}
-	if link.Type() != "wireguard" || link.Attrs().Alias != owner {
-		return fmt.Errorf("interface is not owned by station gateway")
-	}
-	deviceClient, err := wgctrl.New()
+	client, err := wgctrl.New()
 	if err != nil {
 		return fmt.Errorf("open wireguard device: %w", err)
 	}
-	device, err := deviceClient.Device(d.Interface)
-	closeErr := deviceClient.Close()
+	defer client.Close()
+	device, err := client.Device(d.Interface)
 	if err != nil {
 		return fmt.Errorf("read wireguard public key: %w", err)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close wireguard device client: %w", closeErr)
 	}
 	addresses, err := netlink.AddrList(link, netlink.FAMILY_ALL)
 	if err != nil {
@@ -90,7 +78,8 @@ func publishObservation(path string, data []byte, now time.Time, program string)
 		}
 	}
 	sort.Strings(values)
-	observed := observation{ObservedAt: now.UTC(), Interface: d.Interface, PublicKey: device.PublicKey.String(), Addresses: values, Peers: observedPeers(device)}
+	observed := observation{ObservedAt: now.UTC(), Interface: d.Interface, PublicKey: device.PublicKey.String(),
+		Addresses: values, Peers: observedPeers(device)}
 	observed.Gateway.DocumentLevel, observed.Gateway.Digest = documentLevel, program
 	content, err := json.Marshal(observed)
 	if err != nil {
@@ -99,6 +88,9 @@ func publishObservation(path string, data []byte, now time.Time, program string)
 	return replaceFile(path, bytes.NewReader(content), 0644)
 }
 
+// peerStatus differs from peerObservation on purpose: its field names are the
+// --status contract that station bootstrap (control-plane.sh) and the
+// provisioning node-join workflow read.
 type peerStatus struct {
 	PublicKey     string     `json:"publicKey"`
 	LastHandshake *time.Time `json:"lastHandshake"`
@@ -109,16 +101,8 @@ type peerStatus struct {
 // writeStatus deliberately projects only non-secret operational fields.
 func writeStatus(w io.Writer, device *wgtypes.Device) error {
 	peers := make([]peerStatus, 0, len(device.Peers))
-	for _, peer := range device.Peers {
-		var handshake *time.Time
-		if !peer.LastHandshakeTime.IsZero() {
-			value := peer.LastHandshakeTime.UTC()
-			handshake = &value
-		}
-		peers = append(peers, peerStatus{
-			PublicKey: peer.PublicKey.String(), LastHandshake: handshake,
-			ReceiveBytes: peer.ReceiveBytes, TransmitBytes: peer.TransmitBytes,
-		})
+	for _, p := range observedPeers(device) {
+		peers = append(peers, peerStatus{p.PublicKey, p.LatestHandshake, p.ReceivedBytes, p.SentBytes})
 	}
 	return json.NewEncoder(w).Encode(struct {
 		Interface string       `json:"interface"`

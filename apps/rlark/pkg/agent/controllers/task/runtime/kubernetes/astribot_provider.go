@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	kubernetesobjects "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/compatibility/kubernetes/kubernetesobjects"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/fault"
 	agentruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/runtime"
@@ -48,26 +49,19 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 			continue
 		}
 		*objectsForRevision = append(*objectsForRevision, &node)
-		state := instanceNode{notReady: true}
+		state := instanceNode{notReady: !rollout.NodeReady(&node)}
 		if value, reported := node.Annotations[rlarkv1alpha1.NodeInUseAnnotation]; !reported {
 			state.inUse = "not reported"
 		} else {
 			state.inUse = value
-		}
-		for _, condition := range node.Status.Conditions {
-			if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
-				state.notReady = false
-			}
 		}
 		nodes[name] = state
 	}
 	return nodes, nil
 }
 
-// perNodeConditions are what a per-node Task reports for each instance besides the official conditions: its node's
-// state, the template generation it was made from (the DaemonSet controller's pod-template-generation label, which
-// tells an updated instance from an old one), its readiness and its containers' images. Like the official node
-// condition they travel as conditions, so the runtime-neutral Instance and its transport need no Kubernetes fields.
+// perNodeConditions add a per-node instance's node state, template generation (tells updated from old), readiness
+// and images. They travel as conditions so the runtime-neutral Instance needs no Kubernetes fields.
 func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.InstanceCondition {
 	var conditions []agentruntime.InstanceCondition
 	if node.notReady {
@@ -90,16 +84,9 @@ func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.Instan
 	return conditions
 }
 
-// keepPlatformAdditions is the official normalization of the Pod defaults the API server fills in
-// (preserveObservedPodDefaults), with what the platform adds kept as the workload has it. What the platform adds is
-// not a reason to replace ready Pods: the image of its containers (the cluster Agent's --image) and the image
-// registry credentials the Agent gives by image name (a credential that comes to match, or is deleted). They stay
-// while the Task is the one the workload was written for (canonicalGeneration) and all its Pods are ready; the rest
-// of the template is as desired, so drift is repaired. Whether the template otherwise equals the desired one is not
-// asked: the API server fills in more defaults than the normalization knows, so it never does. A Task that changed
-// takes the platform's current ones, and so does a workload with a Pod that is not ready, which may be waiting for
-// the very credential or image. A run-once Task's Job has no template to update: Kubernetes never changes one, and
-// its Pods run as they were made.
+// keepPlatformAdditions keeps platform-added images and pull credentials as the workload has them while the Task is
+// unchanged and all Pods are ready, so they never replace ready Pods; a changed Task or a Pod not ready (maybe
+// waiting for that very image) takes the current ones. A Job has no template to update.
 func keepPlatformAdditions(current, desired client.Object, canonicalGeneration bool) {
 	currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
 	if desiredTemplate == nil {

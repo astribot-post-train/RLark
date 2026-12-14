@@ -52,16 +52,9 @@ func nodeReady(node *corev1.Node) bool {
 // Reset is done once the kubelet has stopped reporting: after the reset pod
 // has run, or at once on a node whose kubelet was gone before.
 func (r InClusterNodeReset) Reset(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	member, err := r.Members.Client(ctx, op.Spec.ClusterID)
+	member, node, err := memberNode(ctx, r.Members, op, "node before reset")
 	if err != nil {
-		return false, fmt.Errorf("connect member cluster: %w", err)
-	}
-	node, err := member.CoreV1().Nodes().Get(ctx, op.Spec.NodeName, metav1.GetOptions{})
-	if err != nil {
-		return false, fmt.Errorf("read node before reset: %w", err)
-	}
-	if string(node.UID) != op.Spec.NodeUID || node.DeletionTimestamp != nil {
-		return false, ErrNodeIdentityChanged
+		return false, err
 	}
 	pods := member.CoreV1().Pods(nodeResetNamespace)
 	pod, err := pods.Get(ctx, nodeResetPodName(op), metav1.GetOptions{})

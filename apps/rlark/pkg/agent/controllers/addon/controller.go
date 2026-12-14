@@ -1,6 +1,8 @@
 package addon
 
 import (
+	"k8s.io/client-go/kubernetes"
+
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/base"
 )
@@ -34,7 +36,7 @@ func (c *Controller) KubernetesResource() base.KubernetesResource {
 
 // AsPullReconciler is an exported method.
 func (c *Controller) AsPullReconciler() base.KubernetesReconciler {
-	return &pullReconciler{c: c}
+	return &pullReconciler{c: c, logs: kubernetes.NewForConfigOrDie(c.LocalKubeConfig)}
 }
 
 // AsKubePushReconcilers is an exported method.

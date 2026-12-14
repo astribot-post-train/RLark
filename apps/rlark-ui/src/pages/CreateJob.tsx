@@ -71,7 +71,6 @@ import {
   type Job,
   type JobType,
 } from "../data";
-import { mockStorageClasses } from "../astribot/mockBackend";
 import type { Copy } from "../i18n";
 import type { RoleResource } from "../types";
 import type { JobTag } from "../data";
@@ -497,14 +496,7 @@ export function CreateJobModal({
       setStorageClasses(storageClassList);
     } catch (e) {
       console.warn("Failed to fetch storage classes:", e);
-      setStorageClasses(
-        mockStorageClasses.map(({ id, name, description, bucket }) => ({
-          id,
-          name,
-          description,
-          bucket,
-        })),
-      );
+      setStorageClasses([]);
     } finally {
       setStorageClassLoading(false);
       setStorageClassFetched(true);

@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -78,34 +76,13 @@ func NewAgent(config AgentConfig) (*Agent, error) {
 }
 
 func newAgent(config AgentConfig, read func(string) ([]byte, error), now func() time.Time) (*Agent, error) {
-	if config.ProbeAddress == "" {
-		config.ProbeAddress = ":8081"
-	}
 	// The Pod's token goes to Station API over verified TLS only.
 	if parsed, err := url.Parse(config.APIURL); err != nil || parsed.Scheme != "https" || parsed.Host == "" || config.ClusterID == "" || config.TokenFile == "" {
 		return nil, errors.New("an HTTPS Station API URL, the cluster ID and the projected token path are required")
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
-	if config.CAFile != "" {
-		pem, err := read(config.CAFile)
-		if err != nil {
-			return nil, errors.New("read Station API CA bundle")
-		}
-		roots, err := x509.SystemCertPool()
-		if err != nil || roots == nil {
-			roots = x509.NewCertPool()
-		}
-		if !roots.AppendCertsFromPEM(pem) {
-			return nil, errors.New("Station API CA bundle contains no certificate")
-		}
-		transport.TLSClientConfig.RootCAs = roots
-	}
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   config.RequestLimit,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("Station API redirects are not allowed")
-		},
+	client, err := newStationHTTPClient(read, config.CAFile, config.RequestLimit)
+	if err != nil {
+		return nil, err
 	}
 	agent := &Agent{config: config, client: client, read: read, now: now, observe: collectSystemObservation}
 	agent.post = agent.send
@@ -195,10 +172,7 @@ func (a *Agent) Report(ctx context.Context) error {
 			a.mu.Unlock()
 		}()
 	}
-	body, err := json.Marshal(observationRequest{ClusterID: a.config.ClusterID, Observation: observation})
-	if err != nil {
-		return err
-	}
+	body, _ := json.Marshal(observationRequest{ClusterID: a.config.ClusterID, Observation: observation})
 	status, reply, err := a.post(ctx, "/v1/observations", body)
 	if err != nil {
 		return err
@@ -238,12 +212,11 @@ func readWireguardSnapshot(path string, now time.Time) (json.RawMessage, *Gatewa
 	if dec.Decode(&snapshot) != nil {
 		return nil, nil
 	}
-	var extra any
-	if dec.Decode(&extra) != io.EOF || snapshot.Gateway == nil || snapshot.ObservedAt.IsZero() || snapshot.ObservedAt.After(now.Add(5*time.Second)) || now.Sub(snapshot.ObservedAt) > 30*time.Second {
+	if snapshot.Gateway == nil || snapshot.ObservedAt.IsZero() || snapshot.ObservedAt.After(now.Add(5*time.Second)) || now.Sub(snapshot.ObservedAt) > 30*time.Second {
 		return nil, nil
 	}
-	raw, err := json.Marshal(snapshot.wireguardObservation)
-	if err != nil || validateWireguardObservation(raw, now) != nil {
+	raw, _ := json.Marshal(snapshot.wireguardObservation)
+	if validateWireguardObservation(raw, now) != nil {
 		return nil, nil
 	}
 	return raw, snapshot.Gateway

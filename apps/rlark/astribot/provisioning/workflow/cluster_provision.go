@@ -2,26 +2,19 @@ package workflow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 )
 
-// A cluster is made from one machine in stages (astribot/docs/install-join.md). Each stage does its work,
-// reads back what it did and writes both into the ClusterProvision's status before the next starts; a stage that
-// fails stops the making there, and a retry goes on from it. Every stage can be done again: it first looks at
-// what the machine and the objects already are.
+// The stages of a cluster's making from one machine.
 const (
 	stagePrecheck     = "precheck"
 	stageBundle       = "bundle"
@@ -41,44 +34,19 @@ func provisionNeedsMachine(stage string) bool {
 	return slices.Index(provisionStages, stage) <= slices.Index(provisionStages, stageStation)
 }
 
-// provisionRun is one making of a cluster, from the stage it starts at to the last or to the one that fails. The
-// password is held here only, and cleared when the run ends.
+// provisionRun is one making of a cluster, recorded in its ClusterProvision.
 type provisionRun struct {
-	g        *Service
-	name     string
-	password []byte
-
-	machine provisioning.Machine
+	*stagedRun
+	// p is the ClusterProvision as the stage that runs read it.
+	p *rlarkv1alpha1.ClusterProvision
 	// admin reaches the new cluster's API with its administrator's credential, read from the machine.
 	admin *rest.Config
-	// progress is the latest line of a long stage, written into the status now and then.
-	progress     string
-	progressSent time.Time
 }
 
-// stagedRuns are the makings of clusters, or the joins of machines, in progress, by name: one at a time for each.
-type stagedRuns struct {
-	mu      sync.Mutex
-	running map[string]bool
-}
-
-func (r *stagedRuns) start(name string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.running == nil {
-		r.running = map[string]bool{}
-	}
-	if r.running[name] {
-		return false
-	}
-	r.running[name] = true
-	return true
-}
-
-func (r *stagedRuns) end(name string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.running, name)
+func (g *Service) newProvisionRun(name string, password []byte) *provisionRun {
+	r := &provisionRun{stagedRun: &stagedRun{g: g, kind: "clusterProvision", name: name, runs: &g.provisions, password: password}}
+	r.record = r
+	return r
 }
 
 // provisionAgentID is the agent's id of a cluster: its name without the namespace prefix.
@@ -93,22 +61,16 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list cluster provisions: %w", err)
 	}
-	for i := range provisions.Items {
-		p := &provisions.Items[i]
-		if p.Status.Phase != rlarkv1alpha1.ClusterProvisionRunning {
-			continue
-		}
-		stage := p.Status.Stage
+	for _, p := range provisions.Items {
+		switch {
+		case p.Status.Phase != rlarkv1alpha1.ClusterProvisionRunning:
 		// A machine that joins by a code is waited for, for days if it must be; nothing of it runs in the Gateway.
-		if p.Spec.Machine == nil && stage == stageControlPlane {
-			g.startProvision(ctx, p.Name, "", stage)
-			continue
-		}
-		if err := g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-			status.Phase = rlarkv1alpha1.ClusterProvisionFailed
-			setStage(&status.Stages, &status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageFailed, "", "the Gateway restarted during this stage; retry goes on from it")
-		}); err != nil {
-			return err
+		case p.Spec.Machine == nil && p.Status.Stage == stageControlPlane:
+			g.newProvisionRun(p.Name, nil).start(ctx, p.Status.Stage)
+		default:
+			if err := g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) { interruptedStage(provisionBook(status)) }); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -128,32 +90,13 @@ func (g *Service) writeProvisionStatus(ctx context.Context, name string, change 
 	})
 }
 
-// setStage records where one stage of stages stands, and makes it the current one.
-func setStage(stages *[]rlarkv1alpha1.ClusterProvisionStage, current *string, name string, state rlarkv1alpha1.ClusterProvisionStageState, readback, message string) {
-	now := metav1.Now()
-	i := slices.IndexFunc(*stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool { return s.Name == name })
-	if i < 0 {
-		*stages = append(*stages, rlarkv1alpha1.ClusterProvisionStage{Name: name})
-		i = len(*stages) - 1
-	}
-	stage := &(*stages)[i]
-	stage.State, stage.Message = state, message
-	switch state {
-	case rlarkv1alpha1.ClusterProvisionStageRunning:
-		stage.StartedAt, stage.FinishedAt, stage.Readback = &now, nil, ""
-	case rlarkv1alpha1.ClusterProvisionStageDone, rlarkv1alpha1.ClusterProvisionStageSkipped, rlarkv1alpha1.ClusterProvisionStageFailed:
-		stage.FinishedAt, stage.Readback = &now, readback
-	}
-	*current = name
+func provisionBook(status *rlarkv1alpha1.ClusterProvisionStatus) stageBook {
+	return stageBook{phase: &status.Phase, stage: &status.Stage, stages: &status.Stages}
 }
 
 // newProvisionStatus is the status of a making that has not started: every stage pending.
 func newProvisionStatus() rlarkv1alpha1.ClusterProvisionStatus {
-	status := rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: provisionStages[0]}
-	for _, name := range provisionStages {
-		status.Stages = append(status.Stages, rlarkv1alpha1.ClusterProvisionStage{Name: name, State: rlarkv1alpha1.ClusterProvisionStagePending})
-	}
-	return status
+	return rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: provisionStages[0], Stages: pendingStages(provisionStages)}
 }
 
 // provisionStageFuncs are the stages' work. Each returns what it read back; it records what it found or chose in
@@ -169,78 +112,29 @@ var provisionStageFuncs = map[string]func(*provisionRun, context.Context, *rlark
 	stageAccept:       (*provisionRun).accept,
 }
 
-// run makes the cluster from stage on. It is started by the request, with a context of its own.
-func (r *provisionRun) run(ctx context.Context, from string) {
-	logger := log.FromContext(ctx).WithValues("clusterProvision", r.name)
-	defer r.g.provisions.end(r.name)
-	defer clear(r.password)
-	defer func() {
-		if r.machine != nil {
-			_ = r.machine.Close()
-		}
-	}()
-	for _, stage := range provisionStages[slices.Index(provisionStages, from):] {
-		if err := r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-			status.Phase = rlarkv1alpha1.ClusterProvisionRunning
-			setStage(&status.Stages, &status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
-		}); err != nil {
-			logger.Error(err, "write the stage's start", "stage", stage)
-			return
-		}
-		p, err := r.g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, r.name, metav1.GetOptions{})
-		if err != nil {
-			logger.Error(err, "read the cluster provision", "stage", stage)
-			return
-		}
-		r.progress = ""
-		readback, err := provisionStageFuncs[stage](r, ctx, p)
-		facts := p.Status.Facts
-		if writeErr := r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-			status.Facts = facts
-			if err != nil {
-				status.Phase = rlarkv1alpha1.ClusterProvisionFailed
-				setStage(&status.Stages, &status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageFailed, readback, err.Error())
-				return
-			}
-			setStage(&status.Stages, &status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageDone, readback, "")
-			if stage == provisionStages[len(provisionStages)-1] {
-				status.Phase = rlarkv1alpha1.ClusterProvisionSucceeded
-			}
-		}); writeErr != nil {
-			logger.Error(writeErr, "write the stage's end", "stage", stage)
-			return
-		}
-		if err != nil {
-			logger.Info("cluster provision stopped", "stage", stage, "reason", err.Error())
-			return
-		}
-		logger.Info("cluster provision stage done", "stage", stage, "readback", readback)
-	}
-}
+func (r *provisionRun) stages() []string { return provisionStages }
 
-// line takes one line of a long stage's progress; the latest is written into the stage's message at most every
-// few seconds.
-func (r *provisionRun) line(ctx context.Context, stage, text string) {
-	r.progress = text
-	if time.Since(r.progressSent) < 5*time.Second {
-		return
-	}
-	r.progressSent = time.Now()
-	_ = r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-		if i := slices.IndexFunc(status.Stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool { return s.Name == stage }); i >= 0 {
-			status.Stages[i].Message = text
+func (r *provisionRun) writeStatus(ctx context.Context, withFacts bool, change func(stageBook)) error {
+	return r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
+		if withFacts {
+			status.Facts = r.p.Status.Facts
 		}
+		change(provisionBook(status))
 	})
 }
 
-// needMachine logs in to the machine, once in a run. The host must show the key it showed the first time.
-func (r *provisionRun) needMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (provisioning.Machine, error) {
-	if r.machine != nil {
-		return r.machine, nil
-	}
-	if len(r.password) == 0 {
-		return nil, errors.New("this stage logs in to the machine: retry with its SSH password")
-	}
+func (r *provisionRun) read(ctx context.Context) (err error) {
+	r.p, err = r.g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, r.name, metav1.GetOptions{})
+	return err
+}
+
+func (r *provisionRun) runStage(ctx context.Context, stage string) (string, error) {
+	return provisionStageFuncs[stage](r, ctx, r.p)
+}
+
+// dial logs in to the machine; the host must show the key it showed the first time, which the first login records.
+func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
+	p := r.p
 	machine, hostKey, err := r.g.provisionDial(ctx, *p.Spec.Machine, r.password, p.Status.HostKey)
 	if err != nil {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
@@ -252,6 +146,8 @@ func (r *provisionRun) needMachine(ctx context.Context, p *rlarkv1alpha1.Cluster
 		}
 		p.Status.HostKey = hostKey
 	}
-	r.machine = machine
 	return machine, nil
 }
+
+// audit: a making's stages are in its own status and the Gateway's log, with no audit trail of their own.
+func (r *provisionRun) audit(context.Context, string, string) {}

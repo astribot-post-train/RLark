@@ -41,11 +41,11 @@ func TestMemberLeaseOnKubernetesAPI(t *testing.T) {
 	if _, err := leases.Create(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	first, held, err := Acquire(ctx, leases, "upgrade-job/one", "pod-one", nil)
+	first, held, err := Acquire(ctx, leases, "upgrade-job/one", "pod-one", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = Acquire(ctx, leases, "rlarkctl-release/two", "run-two", nil)
+	_, _, err = Acquire(ctx, leases, "rlarkctl-release/two", "run-two", neverExited)
 	var conflict *LeaseConflict
 	if !errors.As(err, &conflict) || conflict.Holder != "upgrade-job/one" {
 		t.Fatalf("concurrent release got %v", err)
@@ -56,7 +56,7 @@ func TestMemberLeaseOnKubernetesAPI(t *testing.T) {
 	if err := first.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
-	second, held, err := Acquire(ctx, leases, "rlarkctl-release/two", "run-two", nil)
+	second, held, err := Acquire(ctx, leases, "rlarkctl-release/two", "run-two", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestMemberLeaseOnKubernetesAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stale, staleWork, err := Acquire(ctx, leases, "rlarkctl-release/stale", "stale", nil)
+	stale, staleWork, err := Acquire(ctx, leases, "rlarkctl-release/stale", "stale", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestMemberLeaseOnKubernetesAPI(t *testing.T) {
 	if _, err := leases.Update(ctx, record, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	takeover, takeoverWork, err := Acquire(ctx, leases, "upgrade-job/recovery", "recovery/pod-uid", nil)
+	takeover, takeoverWork, err := Acquire(ctx, leases, "upgrade-job/recovery", "recovery/pod-uid", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}

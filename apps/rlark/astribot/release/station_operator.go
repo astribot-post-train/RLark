@@ -10,32 +10,38 @@ import (
 	"strings"
 	"time"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/util/retry"
 )
 
 const operatorNS = "station-operator"
 const operatorPolicyName = "station-operator-node-intents"
 
+// operatorRoles are the station operator's identities in each member, and operatorVerifiers what proves each holds
+// exactly its permissions there.
+var (
+	operatorRoles     = []string{"reader", "writer"}
+	operatorVerifiers = map[string]func(context.Context, kubernetes.Interface) error{"reader": verifyOperatorReader, "writer": verifyOperatorWriter}
+)
+
 func BootstrapStationOperatorManagement(ctx context.Context, management dynamic.Interface, tree Tree) error {
 	return applyStationOperator(ctx, management, tree, "station-operator-management", "management")
 }
 
 func applyStationOperator(ctx context.Context, client dynamic.Interface, tree Tree, file, location string) error {
-	if tree.Commit == "" || tree.Files[file] == "" {
+	if tree.Files[file] == "" {
 		return fmt.Errorf("the release archive must contain %s", file)
 	}
 	definitions, err := ParseDefinitions(file, []byte(tree.Files[file]))
@@ -48,53 +54,75 @@ func applyStationOperator(ctx context.Context, client dynamic.Interface, tree Tr
 // BootstrapStationOperatorMember prepares policy before issuing any writer
 // credential. The existing release credential identifies the expected cluster.
 func BootstrapStationOperatorMember(ctx context.Context, inventory dynamic.Interface, management kubernetes.Interface, cluster string, admin *rest.Config, tree Tree) error {
-	registeredCluster, err := inventory.Resource(clusterGVR).Get(ctx, cluster, metav1.GetOptions{})
+	trusted, err := verifyMemberIdentity(ctx, inventory, management, cluster, admin)
 	if err != nil {
 		return err
 	}
-	delisted, _, err := unstructured.NestedBool(registeredCluster.Object, "spec", "delisted")
-	if err != nil || delisted || registeredCluster.GetDeletionTimestamp() != nil {
-		return errors.New("station operator credentials require an active registered member")
-	}
-	reg, err := management.CoreV1().Secrets(CredentialNamespace).Get(ctx, CredentialName(cluster), metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-	if reg.Labels[ClusterLabel] != cluster {
-		return errors.New("member release credential ownership does not match the requested cluster")
-	}
-	trusted, err := clientcmd.RESTConfigFromKubeConfig(reg.Data[credentialKey])
-	if err != nil {
-		return err
-	}
-	if trusted.Insecure || !strings.HasPrefix(trusted.Host, "https://") || len(trusted.CAData) == 0 {
-		return errors.New("registered member credential requires HTTPS with an explicit CA")
-	}
-	member, err := kubernetes.NewForConfig(admin)
-	if err != nil {
-		return err
-	}
-	registered, err := kubernetes.NewForConfig(trusted)
-	if err != nil {
-		return err
-	}
-	expected, err := registered.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-	actual, err := member.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-	if expected.UID == "" || expected.UID != actual.UID {
-		return errors.New("administrator kubeconfig is for a different member cluster")
-	}
-
 	for _, file := range []string{"station-operator-member", "station-operator-admission", "station-operator-writer"} {
 		if tree.Files[file] == "" {
 			return fmt.Errorf("the release archive must contain %s", file)
 		}
 	}
+	member, err := kubernetes.NewForConfig(admin)
+	if err != nil {
+		return err
+	}
+	if err := applyOperatorPolicy(ctx, member, admin, cluster, tree); err != nil {
+		return err
+	}
+	for _, role := range operatorRoles {
+		if err := publishOperatorCredential(ctx, member, management, trusted, cluster, role); err != nil {
+			return fmt.Errorf("cluster %s %s identity: %w", cluster, role, err)
+		}
+	}
+	return nil
+}
+
+// verifyMemberIdentity checks that admin reaches the cluster the release's own credential for it does, an active
+// registered member, and returns that credential's config.
+func verifyMemberIdentity(ctx context.Context, inventory dynamic.Interface, management kubernetes.Interface, cluster string, admin *rest.Config) (*rest.Config, error) {
+	registered, err := readCluster(ctx, inventory, cluster)
+	if err != nil {
+		return nil, err
+	}
+	if registered.Spec.Delisted || registered.DeletionTimestamp != nil {
+		return nil, errors.New("station operator credentials require an active registered member")
+	}
+	reg, err := management.CoreV1().Secrets(CredentialNamespace).Get(ctx, CredentialName(cluster), metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if reg.Labels[ClusterLabel] != cluster {
+		return nil, errors.New("member release credential ownership does not match the requested cluster")
+	}
+	trusted, err := clientcmd.RESTConfigFromKubeConfig(reg.Data[credentialKey])
+	if err != nil {
+		return nil, err
+	}
+	if trusted.Insecure || !strings.HasPrefix(trusted.Host, "https://") || len(trusted.CAData) == 0 {
+		return nil, errors.New("registered member credential requires HTTPS with an explicit CA")
+	}
+	var uids []types.UID
+	for _, config := range []*rest.Config{trusted, admin} {
+		client, err := kubernetes.NewForConfig(config)
+		if err != nil {
+			return nil, err
+		}
+		namespace, err := client.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		uids = append(uids, namespace.UID)
+	}
+	if uids[0] != uids[1] {
+		return nil, errors.New("administrator kubeconfig is for a different member cluster")
+	}
+	return trusted, nil
+}
+
+// applyOperatorPolicy writes the member RBAC and admission policy, and grants the writer only once the policy is
+// type-checked and a dry run as the writer shows it enforced.
+func applyOperatorPolicy(ctx context.Context, member kubernetes.Interface, admin *rest.Config, cluster string, tree Tree) error {
 	definitions, err := dynamic.NewForConfig(admin)
 	if err != nil {
 		return err
@@ -137,12 +165,6 @@ func BootstrapStationOperatorMember(ctx context.Context, inventory dynamic.Inter
 		return verifyErr == nil, nil
 	}); err != nil {
 		return fmt.Errorf("cluster %s: credentials were not published: %w", cluster, errors.Join(err, verifyErr))
-	}
-
-	for _, role := range []string{"reader", "writer"} {
-		if err := publishOperatorCredential(ctx, member, management, trusted, cluster, role); err != nil {
-			return fmt.Errorf("cluster %s %s identity: %w", cluster, role, err)
-		}
 	}
 	return nil
 }
@@ -198,31 +220,11 @@ func publishOperatorCredential(ctx context.Context, member, management kubernete
 	if err != nil {
 		return err
 	}
-	tokens, err := identity.Tokens(ctx, member, component)
+	token, err := operatorToken(ctx, member, component, account)
 	if err != nil {
 		return err
 	}
-	var token *corev1.Secret
-	for i := len(tokens) - 1; i >= 0; i-- {
-		item := &tokens[i]
-		if item.Type == corev1.SecretTypeServiceAccountToken &&
-			item.Annotations[corev1.ServiceAccountNameKey] == role &&
-			item.Annotations[corev1.ServiceAccountUIDKey] == string(account.UID) && len(item.Data[identity.TokenKey]) != 0 {
-			token = item
-			break
-		}
-	}
-	if token == nil {
-		token, err = identity.NewToken(ctx, member, component)
-		if err != nil {
-			return err
-		}
-	}
-	config := clientcmdapi.NewConfig()
-	config.Clusters[cluster] = &clientcmdapi.Cluster{Server: trusted.Host, TLSServerName: trusted.ServerName, CertificateAuthorityData: trusted.CAData}
-	config.AuthInfos[role] = &clientcmdapi.AuthInfo{Token: string(token.Data[identity.TokenKey])}
-	config.Contexts[cluster] = &clientcmdapi.Context{Cluster: cluster, AuthInfo: role}
-	config.CurrentContext = cluster
+	config := kubeconfigFor(cluster, trusted.Host, trusted.ServerName, trusted.CAData, role, string(token.Data[identity.TokenKey]))
 	clientConfig, err := clientcmd.NewDefaultClientConfig(*config, nil).ClientConfig()
 	if err != nil {
 		return err
@@ -231,11 +233,7 @@ func publishOperatorCredential(ctx context.Context, member, management kubernete
 	if err != nil {
 		return err
 	}
-	if role == "writer" {
-		if err := verifyOperatorWriter(ctx, actual); err != nil {
-			return err
-		}
-	} else if err := verifyOperatorReader(ctx, actual); err != nil {
+	if err := operatorVerifiers[role](ctx, actual); err != nil {
 		return err
 	}
 
@@ -271,6 +269,23 @@ func publishOperatorCredential(ctx context.Context, member, management kubernete
 	})
 }
 
+// operatorToken is the newest token Secret of the role's current ServiceAccount, or a new one.
+func operatorToken(ctx context.Context, member kubernetes.Interface, component identity.Component, account *corev1.ServiceAccount) (*corev1.Secret, error) {
+	tokens, err := identity.Tokens(ctx, member, component)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(tokens) - 1; i >= 0; i-- {
+		item := &tokens[i]
+		if item.Type == corev1.SecretTypeServiceAccountToken &&
+			item.Annotations[corev1.ServiceAccountNameKey] == component.ServiceAccount &&
+			item.Annotations[corev1.ServiceAccountUIDKey] == string(account.UID) && len(item.Data[identity.TokenKey]) != 0 {
+			return item, nil
+		}
+	}
+	return identity.NewToken(ctx, member, component)
+}
+
 func verifyOperatorReader(ctx context.Context, client kubernetes.Interface) error {
 	nodes := client.CoreV1().Nodes()
 	list, err := nodes.List(ctx, metav1.ListOptions{Limit: 1})
@@ -297,15 +312,14 @@ func SetStationOperatorScope(ctx context.Context, management dynamic.Interface, 
 		if _, duplicate := members[id]; duplicate {
 			return fmt.Errorf("duplicate station operator member %q", id)
 		}
-		cluster, err := management.Resource(clusterGVR).Get(ctx, id, metav1.GetOptions{})
+		cluster, err := readCluster(ctx, management, id)
 		if err != nil {
 			return fmt.Errorf("read station operator member %q: %w", id, err)
 		}
-		delisted, _, err := unstructured.NestedBool(cluster.Object, "spec", "delisted")
-		if err != nil || delisted || cluster.GetDeletionTimestamp() != nil || cluster.GetUID() == "" {
+		if cluster.Spec.Delisted || cluster.DeletionTimestamp != nil {
 			return fmt.Errorf("station operator member %q must be an active registration", id)
 		}
-		members[id] = string(cluster.GetUID())
+		members[id] = string(cluster.UID)
 	}
 	record, err := stationops.ScopeRecord(all, members)
 	if err != nil {
@@ -330,22 +344,14 @@ func verifyStationOperatorMembers(ctx context.Context, management dynamic.Interf
 	if err != nil {
 		return err
 	}
-	clusters, err := management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
+	clusters, err := list[rlark.Cluster](ctx, management.Resource(clusterGVR))
 	if err != nil {
 		return err
 	}
-	if clusters.GetContinue() != "" {
-		return errors.New("station operator preflight received an incomplete membership list")
-	}
 	var active []string
-	for i := range clusters.Items {
-		item := &clusters.Items[i]
-		delisted, _, err := unstructured.NestedBool(item.Object, "spec", "delisted")
-		if err != nil {
-			return err
-		}
-		if !delisted && item.GetDeletionTimestamp() == nil && scope.Allows(item.GetName(), string(item.GetUID())) {
-			active = append(active, item.GetName())
+	for name, cluster := range clusters {
+		if !cluster.Spec.Delisted && cluster.DeletionTimestamp == nil && scope.Allows(name, string(cluster.UID)) {
+			active = append(active, name)
 		}
 	}
 	if count := scope.SelectedCount(); count != 0 && len(active) != count {
@@ -356,7 +362,7 @@ func verifyStationOperatorMembers(ctx context.Context, management dynamic.Interf
 	}
 	sort.Strings(active)
 	for _, cluster := range active {
-		for _, role := range []string{"reader", "writer"} {
+		for _, role := range operatorRoles {
 			secret, err := core.CoreV1().Secrets("station-operator-"+role+"-credentials").Get(ctx, stationmember.SecretName(cluster), metav1.GetOptions{})
 			if err != nil {
 				return fmt.Errorf("cluster %s %s: %w", cluster, role, err)
@@ -375,11 +381,7 @@ func verifyStationOperatorMembers(ctx context.Context, management dynamic.Interf
 			if err != nil {
 				return err
 			}
-			verify := verifyOperatorReader
-			if role == "writer" {
-				verify = verifyOperatorWriter
-			}
-			if err := verify(ctx, member); err != nil {
+			if err := operatorVerifiers[role](ctx, member); err != nil {
 				return fmt.Errorf("cluster %s %s: %w", cluster, role, err)
 			}
 		}

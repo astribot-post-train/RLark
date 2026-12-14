@@ -18,12 +18,10 @@ var (
 	ErrPublishedOtherwise = errors.New("published with other content")
 )
 
-// Publish makes the Package of name at version (the catalog's current one when version is empty) available to
-// the cluster whose management namespace packages are in, and returns the item's description. A cluster's
-// agent renders an Addon from its published Package and from nothing else, so it is published before the Addon
-// is written; whoever writes an Addon (the Gateway, the release command) publishes it so. The Package comes
-// from the catalog; a version the catalog no longer holds is still what was published to the cluster when the
-// Addon was installed, and stays usable there. An item's content at a version does not change.
+// Publish makes the Package of name at version (the catalog's current one when version is empty) available to the
+// cluster whose management namespace packages are in, and returns the item's description. Whoever writes an Addon
+// publishes it first, since the agent renders only from it. A version the catalog no longer holds stays usable
+// where it was published.
 func Publish(ctx context.Context, packages corev1client.ConfigMapInterface, cluster, name, version string) (ItemMeta, error) {
 	item, inCatalog := Catalog.GetVersion(name, version)
 	if !inCatalog {

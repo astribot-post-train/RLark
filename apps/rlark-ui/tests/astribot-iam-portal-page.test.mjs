@@ -9,6 +9,7 @@ const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "ut
 const adminAppSource = await readFile(new URL("../src/admin/AdminApp.tsx", import.meta.url), "utf8");
 const userLoginSource = await readFile(new URL("../src/pages/Login.tsx", import.meta.url), "utf8");
 const iamPageSource = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
+const iamLoginSource = await readFile(new URL("../src/astribot/iam/IAMLogin.tsx", import.meta.url), "utf8");
 
 function startLoginPage(fetch, language = "zh-CN") {
   const elements = new Map();
@@ -28,7 +29,7 @@ function startLoginPage(fetch, language = "zh-CN") {
   const document = { documentElement: { lang: "zh-CN" }, getElementById };
   const script = login.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
-  runInNewContext(script, { document, navigator: { language }, fetch });
+  runInNewContext(script, { document, navigator: { language }, fetch, window: { location: { pathname: "/login", search: "" } } });
   return { document, getElementById };
 }
 
@@ -69,10 +70,13 @@ test("the sign-in heading uses the short label in both languages", () => {
   assert.equal(get("t").textContent, "Sign in");
 });
 
-const readNextSource = login.match(/function readNext\(\) \{[\s\S]*?\n  \}/)?.[0];
-assert.ok(readNextSource, "login.html defines readNext()");
-const readNext = (search) =>
-  new Function("window", `"use strict"; ${readNextSource}; return readNext();`)({ location: { search } });
+const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var show)/)?.[0];
+assert.ok(pathSource, "login.html defines root, readNext() and landingPath()");
+const loginPaths = (search = "") =>
+  new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({
+    location: { pathname: "/login", search },
+  });
+const readNext = (search) => loginPaths(search).readNext();
 
 test("the address a redirect carries is read back whole", () => {
   // nginx: next=$request_uri, as the browser wrote it.
@@ -105,9 +109,7 @@ test("the way back is a path of this origin only", () => {
   }
 });
 
-const landingSource = login.match(/function landingPath\(next, role\) \{[\s\S]*?\n  \}/)?.[0];
-assert.ok(landingSource, "login.html defines landingPath()");
-const landingPath = new Function(`"use strict"; ${landingSource}; return landingPath;`)();
+const { landingPath } = loginPaths();
 
 test("the successful sign-in uses the IAM role to choose the default console", () => {
   assert.match(login, /window\.location\.replace\(landingPath\(readNext\(\), o\.role\)\);/);
@@ -167,9 +169,8 @@ test("every startup state is answered before a native form can be rendered", () 
   );
   assert.match(appSource, /const portalView = portalState\s+\? resolvePortalView\(portalState, window\.location\.pathname\)/);
   // The three states that must not reach a form each return their own screen.
-  assert.match(appSource, /if \(portalView\.kind === "error"\)\s+return \(\s+<PortalError/);
-  assert.match(appSource, /if \(portalView\.kind === "pending"\)\s+return \(\s+<PortalStatus/);
-  assert.match(appSource, /if \(portalView\.kind === "home"\)\s+return \(\s+<PortalStatus/);
+  assert.match(appSource, /if \(portalView\.kind === "error"\)\s+return <PortalError/);
+  assert.match(appSource, /if \(portalView\.kind === "pending" \|\| portalView\.kind === "home"\)\s+return <PortalStatus/);
   // A role without admin access is sent home once, never to AdminLogin.
   assert.match(appSource, /const target = portalView \? portalHomeRedirect\(portalView\) : undefined;/);
   assert.match(appSource, /window\.location\.replace\(target\)/);
@@ -196,9 +197,9 @@ test("both native forms switch themselves off in the portal build", () => {
 
 test("the IAM page never mounts its own credentials form behind the portal", () => {
   // A 403, a 5xx or an unreachable IAM renders the retry screen instead of the form.
-  assert.match(iamPageSource, /if \(iamPortalEnabled\(\)\) return renderPortalSession\(\);/);
-  assert.match(iamPageSource, /iamPortalEnabled\(\) \? renderPortalSession\(\) : renderLogin\(\)/);
-  assert.equal(iamPageSource.match(/<section className="iam-login-screen"/g)?.length, 1);
+  assert.match(iamLoginSource, /if \(iamPortalEnabled\(\)\) return <IAMPortalSession zh=\{zh\} onRetry=\{onRetry\} \/>;/);
+  assert.match(iamPageSource, /iamPortalEnabled\(\) \? \(\s*<IAMPortalSession/);
+  assert.equal(iamLoginSource.match(/<section className="iam-login-screen"/g)?.length, 1);
 });
 
 test("the release proxy refuses the native credentials endpoint", () => {

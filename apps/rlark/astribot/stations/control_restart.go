@@ -6,8 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -47,17 +46,11 @@ func (r ControlRoutes) restart(c *gin.Context) {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters")
 		return
 	}
-	ctx, name, namespace, actor := c.Request.Context(), c.Param("name"), c.Query("namespace"), r.Actor(c)
-	for attempt := 0; ; attempt++ {
-		existing, err := r.GetNode(ctx, namespace, name)
-		if err != nil {
-			r.RespondKubeError(c, err.Error(), err)
-			return
-		}
-		node := existing
+	actor := r.Actor(c)
+	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) *nodeWrite {
 		if mark := node.GetLabels()[StationMarkLabel]; mark != "" {
 			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the station is marked "+mark, map[string]any{"mark": mark})
-			return
+			return nil
 		}
 		if claim, held := robotClaimOf(node); !held || claim.Holder != request.Holder || claim.By != actor && !r.IsOperator(c) {
 			var current any
@@ -65,30 +58,17 @@ func (r ControlRoutes) restart(c *gin.Context) {
 				current = claim
 			}
 			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the robot is not held by "+request.Holder+" for "+actor, map[string]any{"current": current})
-			return
+			return nil
 		}
 		var previous RobotRestart
 		_ = json.Unmarshal([]byte(node.GetAnnotations()[RobotRestartAnnotation]), &previous)
 		if previous.ID == request.RequestID && previous.Holder == request.Holder {
 			c.JSON(http.StatusOK, previous)
-			return
+			return nil
 		}
 		restart := RobotRestart{ID: request.RequestID, Level: request.Level, Holder: request.Holder, By: actor, At: time.Now().UTC().Truncate(time.Second)}
 		record, _ := json.Marshal(restart)
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-			"resourceVersion": node.GetResourceVersion(), "annotations": map[string]string{RobotRestartAnnotation: string(record)},
-		}})
-		_, err = r.PatchNode(ctx, namespace, name, patch)
-		if apierrors.IsConflict(err) && attempt == 0 {
-			continue
-		}
-		log.FromContext(ctx).WithName("audit").Info("robot restart", "actor", actor, "namespace", namespace, "node", name,
-			"holder", restart.Holder, "level", restart.Level, "id", restart.ID, "set", err == nil)
-		if err != nil {
-			r.RespondWriteError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, restart)
-		return
-	}
+		return &nodeWrite{metadata: map[string]any{"annotations": map[string]string{RobotRestartAnnotation: string(record)}},
+			reply: restart, audit: []any{"holder", restart.Holder, "level", restart.Level, "id", restart.ID}}
+	})
 }

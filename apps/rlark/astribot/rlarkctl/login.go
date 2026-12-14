@@ -2,6 +2,7 @@ package rlarkctl
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,28 +39,23 @@ with the address in the config file, readable by its owner only: RLARKCTL_CONFIG
 user's configuration directory.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			stored, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			address := strings.TrimRight(firstOf(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
 			var session config
 			if t.tokenFile != "" {
-				data, err := os.ReadFile(t.tokenFile)
-				if err != nil {
-					return err
-				}
-				session = config{URL: address, Token: strings.TrimSpace(string(data))}
-				c, err := newClient(address, session.Token)
+				c, err := t.client()
 				if err != nil {
 					return err
 				}
 				if _, err := c.call(cmd.Context(), "GET", "/api/v1/clusters", nil); err != nil {
 					return err
 				}
+				session = config{URL: c.base.String(), Token: c.token}
 			} else {
 				if !term.IsTerminal(int(os.Stdin.Fd())) {
 					return errors.New("the user and the password are typed at a terminal; a program uses --token-file")
+				}
+				stored, err := loadConfig()
+				if err != nil {
+					return err
 				}
 				fmt.Fprint(cmd.ErrOrStderr(), "user: ")
 				user, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -70,6 +66,7 @@ user's configuration directory.`,
 				if err != nil {
 					return err
 				}
+				address := strings.TrimRight(cmp.Or(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
 				if session, err = signIn(cmd.Context(), address, strings.TrimSpace(user), password); err != nil {
 					return err
 				}
@@ -86,7 +83,7 @@ user's configuration directory.`,
 }
 
 func logoutCommand() *cobra.Command {
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use: "logout", Short: "End the session and forget its token", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			stored, err := loadConfig()
@@ -110,5 +107,4 @@ func logoutCommand() *cobra.Command {
 			return ended
 		},
 	}
-	return cmd
 }

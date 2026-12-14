@@ -85,12 +85,9 @@ func credentialPullSecrets(cfg *types.DeployConfig) []corev1.LocalObjectReferenc
 	return secrets
 }
 
-// placeClusterAgent makes the cluster Agent's Deployment the site's. The cluster Agent rewrites what it renders
-// from its own flags (the node Agent DaemonSet, Task sidecars); an old and a new one side by side during a rolling
-// update would flip those back and forth, so it is recreated. It reaches the management plane the way its node
-// does: in the node's network, by the names the site gives the node (its /etc/hosts, which a host-network Pod is
-// started with), through the node's tunnel. It goes to the control plane where the cluster has one in sight, the
-// machine of the site that is always there, and is the first node a new cluster has.
+// placeClusterAgent recreates the cluster Agent instead of rolling it: old and new side by side would flip what it
+// renders from its flags back and forth. It uses the node's network (its /etc/hosts and tunnel) to reach the
+// management plane, and runs on the control plane, the site machine that is always there.
 func placeClusterAgent(dep *appsv1.Deployment, c *types.Component) {
 	if c.Name != constants.ComponentAgent {
 		return

@@ -40,9 +40,6 @@ type Executor struct {
 }
 
 func (e Executor) Execute(ctx context.Context, command Command) (ExecutionState, error) {
-	if e.Robot == nil || e.Journal == nil {
-		return ExecutionRefused, errors.New("station executor is not configured")
-	}
 	if !command.Request.valid() || command.Actor == "" || e.ClusterID != command.ClusterID || e.NodeName != command.Name {
 		return ExecutionRefused, ErrTarget
 	}

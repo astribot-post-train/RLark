@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -24,65 +25,98 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// KeyIndex is the objects of one kind by the WireGuard public key in their
-// status, as last listed. Every node asks every 30 s, so the objects are
-// listed once for all of them: again after 30 s, or after 5 s when a key is
-// asked for that the list does not have, which is how a node that has just
-// enrolled looks.
-type KeyIndex struct {
-	Client   dynamic.Interface
-	Resource schema.GroupVersionResource
-	// Keep says which objects speak for their key (an enrollment that was
-	// rejected leaves its key behind).
-	Keep func(*unstructured.Unstructured) bool
+// keyCache is a map by WireGuard public key, as last listed. Every node asks
+// every 30 s, so it is listed once for all of them: again after 30 s, or after
+// 5 s when a key is asked for that the map does not have, which is how a node
+// that has just enrolled looks.
+type keyCache[V any] struct {
+	list func(context.Context) (map[string]V, error)
 	Now  func() time.Time
 
-	mu      sync.Mutex
-	objects map[string]*unstructured.Unstructured
-	listed  time.Time
+	mu     sync.Mutex
+	byKey  map[string]V
+	listed time.Time
 }
 
-// EnrolledKeys indexes the NetworkEnrollments that are Enrolled.
-func EnrolledKeys(client dynamic.Interface) *KeyIndex {
-	return &KeyIndex{Client: client, Resource: networkEnrollmentGVR, Keep: func(enrollment *unstructured.Unstructured) bool {
-		phase, _, _ := unstructured.NestedString(enrollment.Object, "status", "phase")
-		return phase == "Enrolled"
-	}}
-}
+// KeyIndex is the objects of one kind by the key in their status; DeclaredKeys
+// the nodes the SiteNetwork declares with their key (a new site's machines,
+// which have their tunnel before they redeem a code), as "<cluster>/<node>".
+type (
+	KeyIndex     = keyCache[*unstructured.Unstructured]
+	DeclaredKeys = keyCache[string]
+)
 
-// AdmittedKeys indexes the NodeAdmissions that hold a document: those of
-// machines that have redeemed their code and have not enrolled yet.
-func AdmittedKeys(client dynamic.Interface) *KeyIndex {
-	return &KeyIndex{Client: client, Resource: nodeAdmissionGVR, Keep: func(admission *unstructured.Unstructured) bool {
-		config, _, _ := unstructured.NestedString(admission.Object, "status", "config")
-		return config != ""
-	}}
-}
-
-// Lookup returns the objects by key. The map is not written to again.
-func (x *KeyIndex) Lookup(ctx context.Context, keys ...string) (map[string]*unstructured.Unstructured, error) {
+// Lookup returns the map by key. The map is not written to again.
+func (x *keyCache[V]) Lookup(ctx context.Context, keys ...string) (map[string]V, error) {
 	now := clock(x.Now)
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	age := now.Sub(x.listed)
 	for _, key := range keys {
-		if x.objects[key] == nil && age > 5*time.Second {
+		if _, found := x.byKey[key]; !found && age > 5*time.Second {
 			age = time.Minute
 		}
 	}
 	if age > 30*time.Second {
-		list, err := x.Client.Resource(x.Resource).List(ctx, metav1.ListOptions{})
+		byKey, err := x.list(ctx)
 		if err != nil {
 			return nil, err
 		}
-		x.objects, x.listed = map[string]*unstructured.Unstructured{}, now
+		x.byKey, x.listed = byKey, now
+	}
+	return x.byKey, nil
+}
+
+// objectsByKey indexes the objects keep says speak for their key (an
+// enrollment that was rejected leaves its key behind).
+func objectsByKey(client dynamic.Interface, resource schema.GroupVersionResource, keep func(*unstructured.Unstructured) bool) *KeyIndex {
+	return &KeyIndex{list: func(ctx context.Context) (map[string]*unstructured.Unstructured, error) {
+		list, err := client.Resource(resource).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		objects := map[string]*unstructured.Unstructured{}
 		for i := range list.Items {
-			if key, _, _ := unstructured.NestedString(list.Items[i].Object, "status", "publicKey"); x.Keep(&list.Items[i]) {
-				x.objects[key] = &list.Items[i]
+			if keep(&list.Items[i]) {
+				objects[nestedString(&list.Items[i], "status", "publicKey")] = &list.Items[i]
 			}
 		}
-	}
-	return x.objects, nil
+		return objects, nil
+	}}
+}
+
+// EnrolledKeys indexes the NetworkEnrollments that are Enrolled.
+func EnrolledKeys(client dynamic.Interface) *KeyIndex {
+	return objectsByKey(client, NetworkEnrollmentGVR, isEnrolled)
+}
+
+func isEnrolled(enrollment *unstructured.Unstructured) bool {
+	return nestedString(enrollment, "status", "phase") == "Enrolled"
+}
+
+// AdmittedKeys indexes the NodeAdmissions that hold a document: those of
+// machines that have redeemed their code and have not enrolled yet.
+func AdmittedKeys(client dynamic.Interface) *KeyIndex {
+	return objectsByKey(client, NodeAdmissionGVR, func(admission *unstructured.Unstructured) bool {
+		return nestedString(admission, "status", "config") != ""
+	})
+}
+
+// DeclaredNodeKeys indexes the nodes the SiteNetwork declares with their key.
+func DeclaredNodeKeys(client dynamic.Interface) *DeclaredKeys {
+	return &DeclaredKeys{list: func(ctx context.Context) (map[string]string, error) {
+		network, err := ReadSiteNetwork(ctx, client)
+		if err != nil {
+			return nil, err
+		}
+		names := map[string]string{}
+		for _, node := range typed[v1alpha1.SiteNetwork](network.Object).Spec.Nodes {
+			if node.PublicKey != "" {
+				names[node.PublicKey] = node.ClusterID + "/" + node.NodeName
+			}
+		}
+		return names, nil
+	}}
 }
 
 // NetworkDocuments serves a node its own configuration document for the
@@ -109,10 +143,10 @@ type NetworkDocuments struct {
 	secret [32]byte
 }
 
-func NewNetworkDocuments(client dynamic.Interface, enrolled *KeyIndex) (*NetworkDocuments, error) {
+func NewNetworkDocuments(client dynamic.Interface, enrolled *KeyIndex) *NetworkDocuments {
 	d := &NetworkDocuments{Client: client, Enrolled: enrolled, Admitted: AdmittedKeys(client)}
-	_, err := rand.Read(d.secret[:])
-	return d, err
+	_, _ = rand.Read(d.secret[:]) // crypto/rand does not fail
+	return d
 }
 
 const (
@@ -163,10 +197,7 @@ func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest
 		// challenge of another process: the node starts over with this one.
 		challenge = binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
 		challenge = append(challenge, make([]byte, 16)...)
-		if _, err := rand.Read(challenge[8:]); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "no challenge can be made")
-			return false
-		}
+		_, _ = rand.Read(challenge[8:])
 		writeJSON(w, http.StatusUnauthorized, map[string]string{
 			"challenge":  base64.StdEncoding.EncodeToString(challenge),
 			"server_key": base64.StdEncoding.EncodeToString(d.serverKey(challenge, publicKey).PublicKey().Bytes()),
@@ -200,11 +231,7 @@ func (d *NetworkDocuments) document(ctx context.Context, key string) (config, ha
 	if holder == nil || err != nil {
 		return "", "", err
 	}
-	config, _, _ = unstructured.NestedString(holder.Object, "status", "config")
-	hash, _, _ = unstructured.NestedString(holder.Object, "status", "configHash")
-	if config != "" && !json.Valid([]byte(config)) {
-		return "", "", errors.New("the stored document of " + holder.GetNamespace() + "/" + holder.GetName() + " is not JSON")
-	}
+	config, hash = nestedString(holder, "status", "config"), nestedString(holder, "status", "configHash")
 	if config == "" {
 		return config, hash, nil
 	}
@@ -222,23 +249,13 @@ func (d *NetworkDocuments) withGatewayRelayToken(ctx context.Context, holder *un
 	if raw := payload["discovery"]; len(raw) == 0 || json.Unmarshal(raw, &discovery) != nil {
 		return config, hash, nil
 	}
-	// includeUnclassified is part of the level-3 wire contract and is always
-	// emitted there, even when false. Its presence keeps Release A documents
-	// at level 2 while Station API can enrich Release B Hub responses.
-	if _, levelThree := discovery["includeUnclassified"]; !levelThree {
-		return config, hash, nil
-	}
 	delete(discovery, "relayToken")
-	role, _, _ := unstructured.NestedString(holder.Object, "status", "role")
-	site, _, _ := unstructured.NestedString(holder.Object, "status", "site")
-	if holder.GetKind() == "NetworkEnrollment" && role == "Hub" && site != "" {
+	site := nestedString(holder, "status", "site")
+	if holder.GetKind() == "NetworkEnrollment" && nestedString(holder, "status", "role") == "Hub" && site != "" {
 		secrets := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 		secret, err := d.Client.Resource(secrets).Namespace("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
 		if err == nil {
-			encoded, _, _ := unstructured.NestedString(secret.Object, "data", "token")
-			token, decodeErr := base64.StdEncoding.DecodeString(encoded)
-			random, tokenErr := base64.StdEncoding.DecodeString(string(token))
-			if decodeErr == nil && tokenErr == nil && len(random) == 32 && base64.StdEncoding.EncodeToString(random) == string(token) {
+			if token, err := base64.StdEncoding.DecodeString(nestedString(secret, "data", "token")); err == nil && len(token) > 0 {
 				discovery["relayToken"], _ = json.Marshal(string(token))
 			}
 		} else if !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
@@ -264,12 +281,12 @@ func (d *NetworkDocuments) holder(ctx context.Context, key string) (*unstructure
 	}
 	holder := enrolled[key]
 	if holder != nil {
-		holder, err = d.Client.Resource(networkEnrollmentGVR).Namespace(holder.GetNamespace()).Get(ctx, holder.GetName(), metav1.GetOptions{})
+		holder, err = d.Client.Resource(NetworkEnrollmentGVR).Namespace(holder.GetNamespace()).Get(ctx, holder.GetName(), metav1.GetOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, err
 		}
 	}
-	if holder == nil || err != nil || !d.Enrolled.Keep(holder) {
+	if holder == nil || err != nil || !isEnrolled(holder) {
 		admitted, err := d.Admitted.Lookup(ctx, key)
 		if err != nil {
 			return nil, err
@@ -279,7 +296,7 @@ func (d *NetworkDocuments) holder(ctx context.Context, key string) (*unstructure
 		}
 	}
 	// The key may have left the object since it was listed.
-	if held, _, _ := unstructured.NestedString(holder.Object, "status", "publicKey"); held != key {
+	if nestedString(holder, "status", "publicKey") != key {
 		return nil, nil
 	}
 	return holder, nil

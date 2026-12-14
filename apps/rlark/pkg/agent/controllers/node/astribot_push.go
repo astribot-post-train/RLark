@@ -12,26 +12,25 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
 
-const (
-	nodeRobotLabelPrefix = "rlark.io/robot-"
-	// A node's place in a rolling change of its machine (an integer, earlier
-	// waves first) and a request that the whole machine restart (an id; the
-	// machine reports what became of it in an annotation of its own).
-	nodeRolloutWaveLabel    = "rlark.io/rollout-wave"
-	nodeRestartRequestLabel = "rlark.io/restart-request"
-	// The accelerator a node has (nvidia): the management plane declares it, and the nvidia-gpu Addon selects by it
-	// (the Gateway's new cluster labels its GPU machine so; a node never labels itself).
-	nodeAcceleratorLabel = "rlark.io/accelerator"
-	// The robot Station a node stands at (336): given at its admission, changed through the Gateway.
-	nodeStationLabel = "rlark.io/station"
-)
+// nodeRobotLabelPrefix: a robot's identity (rlark.io/robot-model, -body, -id) and what people ask of it (call-mute, pose).
+const nodeRobotLabelPrefix = "rlark.io/robot-"
 
-// downwardNodeAnnotations are the management Node's annotations the node itself acts on: the manual locate call
-// (the Gateway's PUT nodes/{name}/robot-call), the restart its claim holder asked for (POST nodes/{name}/robot-restart),
-// which the robot's power service runs, and its Station's mark with its reason, which that service serves to its
-// device layer for its lamp. All three are the management plane's (isSiteOwnedNodeAnnotation), so none goes back up.
-// The robot-* labels (call-mute, pose) come down by isSiteOwnedNodeLabel's prefix instead.
-var downwardNodeAnnotations = []string{"rlark.io/robot-call", "rlark.io/robot-restart", "rlark.io/station-mark-set"}
+// stationMarkSetAnnotation is a Station's mark of a node with its reason, which the robot's power service serves
+// to its device layer for its lamp.
+const stationMarkSetAnnotation = "rlark.io/station-mark-set"
+
+// managementNodeLabels are declared on the management Node besides the robot-* ones: a node's place in a rolling
+// change of its machine and a request that the whole machine restart, its accelerator (the nvidia-gpu Addon selects
+// by it), the robot Station it stands at and that Station's mark of it.
+var managementNodeLabels = map[string]bool{
+	"rlark.io/rollout-wave": true, "rlark.io/restart-request": true, "rlark.io/accelerator": true,
+	"rlark.io/station": true, "rlark.io/station-mark": true,
+}
+
+// downwardNodeAnnotations are the management Node's annotations the node itself acts on: the manual locate call,
+// the restart its claim holder asked for (run by the robot's power service) and its Station's mark. All are the
+// management plane's (isSiteOwnedNodeAnnotation), so none goes back up.
+var downwardNodeAnnotations = []string{"rlark.io/robot-call", "rlark.io/robot-restart", stationMarkSetAnnotation}
 
 // pullManagementAnnotations puts downwardNodeAnnotations of the management Node on the local Node, and answers
 // whether it changed it.
@@ -74,11 +73,9 @@ func SetManagementOwnedLabels(entries []string) error {
 	return nil
 }
 
-// isSiteOwnedNodeLabel: a robot's identity (rlark.io/robot-model, -body, -id) is declared on its management Node
-// like the node's category, and so are what people ask of a node through the management plane (its rollout wave
-// and a restart), its accelerator, and the labels the site names.
+// isSiteOwnedNodeLabel: the labels declared on the management Node, like the node's category, and those the site names.
 func isSiteOwnedNodeLabel(key string) bool {
-	if strings.HasPrefix(key, nodeRobotLabelPrefix) || key == nodeRolloutWaveLabel || key == nodeRestartRequestLabel || key == nodeAcceleratorLabel || key == "rlark.io/station-mark" || key == nodeStationLabel {
+	if strings.HasPrefix(key, nodeRobotLabelPrefix) || managementNodeLabels[key] {
 		return true
 	}
 	for _, entry := range siteOwnedLabels {
@@ -93,7 +90,7 @@ func isSiteOwnedNodeLabel(key string) bool {
 // and the node's link record, which Station API writes from what the node's station-gateway reports.
 func isSiteOwnedNodeAnnotation(key string) bool {
 	// Every category tag an administrator sets (rlark.io/node-category-<category>), the ones added here too.
-	return strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-") || strings.HasPrefix(key, nodeRobotLabelPrefix) || key == "rlark.io/station-mark-set" || key == rlarkv1alpha1.NodeLinkAnnotation
+	return strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-") || strings.HasPrefix(key, nodeRobotLabelPrefix) || key == stationMarkSetAnnotation || key == rlarkv1alpha1.NodeLinkAnnotation
 }
 
 // nodeReport is one report of a node onto its management Node, written as a merge patch of only the fields the

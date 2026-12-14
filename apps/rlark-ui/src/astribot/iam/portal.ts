@@ -4,8 +4,9 @@ import {
   UNAUTHORIZED_EVENT,
 } from "../../api.js";
 import { stripWebBase, withWebBase } from "../lib/webBase.js";
+import { bilingual } from "../i18n.js";
+import { tokenKey } from "./api.js";
 
-const tokenKey = "rlark-auth-token";
 const sessionPath = "/api/iam/session";
 const logoutPath = "/api/iam/logout";
 const signOutLabel = /退出|sign\s*out|log\s*out/i;
@@ -100,34 +101,70 @@ function isSignOutButton(target: unknown): boolean {
   return Boolean(button && signOutLabel.test(button.textContent ?? ""));
 }
 
-function storeSession(session: PortalSession): void {
-  const admin = session.role === "admin";
-  const role = admin ? "admin" : "user";
+export function persistNativeSession(
+  token: string,
+  role: string,
+  username: string,
+): void {
+  const admin = role === "admin";
   clearAuthSession();
-  storeAuthSession(session.token as string, role);
+  storeAuthSession(token, admin ? "admin" : "user");
   sessionStorage.setItem(admin ? "rlark-admin-auth" : "rlark-user-auth", "1");
   sessionStorage.setItem(
     admin ? "rlark-admin-user-name" : "rlark-user-name",
+    username,
+  );
+}
+
+function storeSession(session: PortalSession): void {
+  persistNativeSession(
+    session.token as string,
+    session.role as string,
     session.user?.username as string,
   );
 }
 
-function requestSignal(): { signal: AbortSignal; dispose(): void } {
-  if (typeof AbortSignal.timeout === "function") {
-    return { signal: AbortSignal.timeout(requestTimeoutMs), dispose: () => {} };
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
-  return { signal: controller.signal, dispose: () => clearTimeout(timer) };
+function leaveMessage(destination: "portal" | "console" | "sign-out"): string {
+  const t = bilingual(navigator.language.toLowerCase().startsWith("zh"));
+  if (destination === "sign-out") return t("正在退出登录…", "Signing out…");
+  if (destination === "console") return t("正在前往控制台…", "Opening the console…");
+  return t("正在前往登录页…", "Redirecting to sign in…");
 }
 
-function leaveMessage(destination: "portal" | "console" | "sign-out"): string {
-  const language = typeof navigator === "undefined" ? "en" : navigator.language;
-  const zh = language.toLowerCase().startsWith("zh");
-  if (destination === "sign-out") return zh ? "正在退出登录…" : "Signing out…";
-  if (destination === "console")
-    return zh ? "正在前往控制台…" : "Opening the console…";
-  return zh ? "正在前往登录页…" : "Redirecting to sign in…";
+async function fetchPortalSession(host: PortalHost): Promise<PortalAuthState> {
+  let response: Response;
+  try {
+    response = await host.fetch(withWebBase(sessionPath), {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(requestTimeoutMs),
+    });
+  } catch {
+    return { status: "error", reason: "unreachable" };
+  }
+
+  if (response.status === 401) {
+    clearAuthSession();
+    return { status: "unauthenticated" };
+  }
+  if (!response.ok) return { status: "error", reason: `http_${response.status}` };
+
+  let session: PortalSession;
+  try {
+    session = (await response.json()) as PortalSession;
+  } catch {
+    return { status: "error", reason: "incomplete" };
+  }
+  if (typeof session.token === "string" && session.token && typeof session.user?.username === "string") {
+    storeSession(session);
+    return {
+      status: "authenticated",
+      role: session.role === "admin" ? "admin" : "user",
+      userName: session.user.username,
+    };
+  }
+  return { status: "error", reason: "incomplete" };
 }
 
 export function createIamPortal(host: PortalHost) {
@@ -140,66 +177,19 @@ export function createIamPortal(host: PortalHost) {
     return true;
   }
 
-  function leave(path: string, broadcast = false): Promise<void> {
-    if (!beginDeparture(leaveMessage("portal"))) return Promise.resolve();
+  function leave(path: string): void {
+    if (!beginDeparture(leaveMessage("portal"))) return;
     clearAuthSession();
-    if (broadcast) host.broadcastLogout();
     host.location.replace(portalPath(path));
-    return Promise.resolve();
-  }
-
-  async function checkSession(): Promise<PortalAuthState> {
-    const timeout = requestSignal();
-    let response: Response;
-    try {
-      response = await host.fetch(withWebBase(sessionPath), {
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-        signal: timeout.signal,
-      });
-    } catch {
-      return { status: "error", reason: "unreachable" };
-    } finally {
-      timeout.dispose();
-    }
-
-    if (response.status === 401) {
-      clearAuthSession();
-      return { status: "unauthenticated" };
-    }
-    if (!response.ok) {
-      return { status: "error", reason: `http_${response.status}` };
-    }
-
-    let session: PortalSession;
-    try {
-      session = (await response.json()) as PortalSession;
-    } catch {
-      return { status: "error", reason: "incomplete" };
-    }
-    if (
-      typeof session.token === "string" &&
-      session.token &&
-      typeof session.user?.username === "string"
-    ) {
-      storeSession(session);
-      return {
-        status: "authenticated",
-        role: session.role === "admin" ? "admin" : "user",
-        userName: session.user.username,
-      };
-    }
-    return { status: "error", reason: "incomplete" };
   }
 
   async function refresh(): Promise<PortalAuthState> {
     if (leaving) return { status: "unauthenticated" };
-    const state = await checkSession();
+    const state = await fetchPortalSession(host);
     if (leaving) return state;
     const here = stripWebBase(host.location.pathname);
     if (state.status === "unauthenticated") {
-      void leave(addressPath(host.location));
+      leave(addressPath(host.location));
     } else if (
       state.status === "authenticated" &&
       state.role === "admin" &&
@@ -215,19 +205,17 @@ export function createIamPortal(host: PortalHost) {
   async function signOut(path: string): Promise<void> {
     if (!beginDeparture(leaveMessage("sign-out"))) return;
     const token = sessionStorage.getItem(tokenKey);
-    const timeout = requestSignal();
     try {
       await host.fetch(withWebBase(logoutPath), {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
-        signal: timeout.signal,
+        signal: AbortSignal.timeout(requestTimeoutMs),
       });
     } catch {
       // Navigation still clears the browser session when IAM cannot confirm logout.
     } finally {
-      timeout.dispose();
       clearAuthSession();
       host.broadcastLogout();
       host.location.replace(portalPath(path));
@@ -244,7 +232,7 @@ export function createIamPortal(host: PortalHost) {
     });
     host.intercept(UNAUTHORIZED_EVENT, (event) => {
       event.stopImmediatePropagation();
-      void leave(addressPath(host.location));
+      leave(addressPath(host.location));
     });
     host.onNativeSignIn(() => {
       if (sessionStorage.getItem(tokenKey)) {
@@ -252,26 +240,22 @@ export function createIamPortal(host: PortalHost) {
         host.location.replace(withWebBase("/"));
         return;
       }
-      void leave(addressPath(host.location));
+      leave(addressPath(host.location));
     });
     host.onPageShow((persisted) => {
       if (persisted) void refresh();
     });
-    host.onLogoutBroadcast(() => void leave(addressPath(host.location)));
+    host.onLogoutBroadcast(() => leave(addressPath(host.location)));
   }
 
   return {
     signOut,
-    returnToPortal(path: string): Promise<void> {
-      return leave(path);
-    },
+    returnToPortal: leave,
     enter(): Promise<PortalAuthState> {
       keepNativeSignInOut();
       return refresh();
     },
-    retry(): Promise<PortalAuthState> {
-      return refresh();
-    },
+    retry: refresh,
   };
 }
 
@@ -319,11 +303,7 @@ function browserHost(): PortalHost {
         for (const record of records) {
           for (const node of record.addedNodes) {
             if (!(node instanceof Element)) continue;
-            if (
-              !node.matches(nativeSignIn) &&
-              !node.querySelector(nativeSignIn)
-            )
-              continue;
+            if (!node.matches(nativeSignIn) && !node.querySelector(nativeSignIn)) continue;
             callback();
             return;
           }
@@ -347,8 +327,8 @@ function browserHost(): PortalHost {
 // A built console that talks to a backend is only ever served behind Astribot IAM
 // (astribot/release/rlark-ui.nginx.conf gates every page and refuses native login), so
 // it never offers RLark's own sign-in; only the dev server and the mock backend keep it.
-// A build flag could be forgotten and was: the native pages came back at / and /admin.
-// Node (the tests) has no import.meta.env; Vite inlines PROD.
+// Decided from the build itself, not a flag that could be forgotten. Node (the tests)
+// has no import.meta.env; Vite inlines PROD.
 const portalBuild =
   import.meta.env !== undefined &&
   import.meta.env.PROD &&
@@ -364,20 +344,24 @@ function iamPortal(): IamPortal {
   return portal;
 }
 
+function onPortal<T>(
+  use: (portal: IamPortal) => T | Promise<T>,
+): Promise<T | undefined> {
+  return Promise.resolve(portalBuild ? use(iamPortal()) : undefined);
+}
+
 export function enterIamPortal(): Promise<PortalAuthState | undefined> {
-  return iamPortalEnabled() ? iamPortal().enter() : Promise.resolve(undefined);
+  return onPortal((portal) => portal.enter());
 }
 
 export function retryIamSession(): Promise<PortalAuthState | undefined> {
-  return iamPortalEnabled() ? iamPortal().retry() : Promise.resolve(undefined);
+  return onPortal((portal) => portal.retry());
 }
 
 export function signOutOfConsole(path: string): Promise<void> {
-  return iamPortalEnabled() ? iamPortal().signOut(path) : Promise.resolve();
+  return onPortal((portal) => portal.signOut(path));
 }
 
 export function returnToPortal(path: string): Promise<void> {
-  return iamPortalEnabled()
-    ? iamPortal().returnToPortal(path)
-    : Promise.resolve();
+  return onPortal((portal) => portal.returnToPortal(path));
 }

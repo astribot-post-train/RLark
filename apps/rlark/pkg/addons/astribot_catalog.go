@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,20 +38,10 @@ func Published(item, name string) (data []byte, builtIn bool, err error) {
 	return data, true, err
 }
 
-// CatalogDirEnv names a directory of catalog items that are not compiled in.
-// Each item is a subdirectory holding addon.yaml and its manifest templates,
-// either in manifests/ or beside addon.yaml (the shape of a mounted
-// ConfigMap, whose keys cannot contain a slash). The directory is read again
-// when it is asked for and the last reading is older than a few seconds, so
-// an item added to it is offered without rebuilding or restarting anything.
-//
-// An item is a name at a version. The directory may hold further versions of
-// a built-in item, and several of one name; what it may not hold is other
-// content for a name and version that is built in.
-//
-// The catalog is the control plane's. A cluster's agent renders an Addon from
-// the Package of its name and version that the control plane published to
-// the cluster (see Package), not from a catalog of its own.
+// CatalogDirEnv names a directory of catalog items that are not compiled in: each a subdirectory holding addon.yaml
+// and its manifest templates, in manifests/ or beside addon.yaml (a mounted ConfigMap's keys cannot hold a slash).
+// It is reread every few seconds, so an added item is offered without a restart. It may hold further versions of
+// a built-in item, but not other content for a built-in name and version.
 const CatalogDirEnv = "RLARK_ADDON_CATALOG_DIR"
 
 // ItemParameter is a parameter of a catalog item: the official description and what our catalog adds to it.
@@ -96,23 +87,10 @@ func (a *Item) Meta() ItemMeta {
 	return a.meta
 }
 
-// Render renders the item's manifests as the official embeddedAddon.Render does its own, and checks the values of
-// csi-driver-rclone that end in a selector or in a field with fixed options. The official one reads only the
-// files of the build by directory, so the two cannot share code: TestItemsRenderAsTheOfficialRegistryDoes holds
-// this one to it.
+// Render renders the item's manifests as the official embeddedAddon.Render does its own, and checks that a value
+// with fixed options is one of them and a node selector is label=value. The official one reads only the files of
+// the build, so the two cannot share code: TestItemsRenderAsTheOfficialRegistryDoes holds this one to it.
 func (a *Item) Render(values map[string]string, namespace string, addonName string, addonUID string) ([]Manifest, error) {
-	if a.meta.Name == "csi-driver-rclone" {
-		for _, name := range []string{"nodeSelector", "controllerNodeSelector"} {
-			value := values[name]
-			if value == "" {
-				continue
-			}
-			parts := strings.Split(value, "=")
-			if len(parts) != 2 || len(validation.IsQualifiedName(parts[0])) != 0 || len(validation.IsValidLabelValue(parts[1])) != 0 {
-				return nil, fmt.Errorf("parameter %s must be a valid label=value selector", name)
-			}
-		}
-	}
 	renderValues := make(map[string]interface{})
 	for _, p := range a.meta.Parameters {
 		v, ok := values[p.Name]
@@ -122,16 +100,17 @@ func (a *Item) Render(values map[string]string, namespace string, addonName stri
 		if v == "" && p.Required {
 			return nil, fmt.Errorf("parameter %s is required", p.Name)
 		}
-		renderValues[p.Name] = v
-		if a.meta.Name == "csi-driver-rclone" && (p.Name == "nodeUpdateStrategy" || p.Name == "nodeImagePullPolicy") {
-			valid := false
-			for _, option := range p.Options {
-				valid = valid || v == option
-			}
-			if !valid {
-				return nil, fmt.Errorf("parameter %s must be one of %v", p.Name, p.Options)
+		if len(p.Options) > 0 && !slices.Contains(p.Options, v) {
+			return nil, fmt.Errorf("parameter %s must be one of %v", p.Name, p.Options)
+		}
+		selectorParameter := strings.HasSuffix(strings.ToLower(p.Name), "nodeselector")
+		if v != "" && selectorParameter {
+			key, label, _ := strings.Cut(v, "=")
+			if strings.Count(v, "=") != 1 || len(validation.IsQualifiedName(key)) != 0 || len(validation.IsValidLabelValue(label)) != 0 {
+				return nil, fmt.Errorf("parameter %s must be a valid label=value selector", p.Name)
 			}
 		}
+		renderValues[p.Name] = v
 	}
 
 	data := struct {

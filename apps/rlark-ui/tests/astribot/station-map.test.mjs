@@ -42,8 +42,8 @@ const paths = [
   row("a/02", "c/01", "Office", "Lab", { stale: true }),
 ];
 
-test("groups physical peers, preserves directed samples and filters alert edges", () => {
-  const map = buildStationMap(paths, "", "all");
+test("groups physical peers and preserves directed samples", () => {
+  const map = buildStationMap(paths);
   assert.deepEqual(
     map.cards.map((card) => card.id),
     ["site:Cloud", "site:Lab", "site:Office"],
@@ -56,20 +56,14 @@ test("groups physical peers, preserves directed samples and filters alert edges"
   assert.equal(shared.tone, "partial");
   assert.equal(shared.paths[0].source, "a/01");
   assert.equal(shared.paths[1].source, "b/01");
-  const alerts = buildStationMap(paths, "", "alerts").edges;
-  assert.equal(alerts.length, 2);
-  assert.equal(alerts.find(({ id }) => id === shared.id).tone, "partial");
-  assert.equal(alerts.find(({ id }) => id === shared.id).paths.length, 2);
-  assert.equal(buildStationMap(paths, "", "same").edges.length, 0);
 });
 
-test("drills into node links and places labels clear of device cards", () => {
-  const scene = buildStationMap(paths, "a/01", "all");
-  assert.deepEqual(
-    scene.cards.map((card) => card.id),
-    ["a/01", "a/02", "b/01"],
-  );
-  assert.equal(scene.edges.length, 2);
+test("uses the two-row layout for more than six sites and places labels clear of cards", () => {
+  const sites = ["A", "B", "C", "D", "E", "F", "G"];
+  const wide = sites.slice(1).map((site, i) => row("a/01", `s${i}/01`, "A", site));
+  const scene = buildStationMap(wide);
+  assert.equal(scene.cards.length, 7);
+  assert.equal(scene.edges.length, 6);
   for (const edge of scene.edges) {
     assert.match(edge.d, /^M [\d.]+ [\d.]+ V [\d.]+ H [\d.]+ V [\d.]+$/);
     for (const card of scene.cards) {
@@ -97,7 +91,7 @@ test("keeps enrolled sites visible and displays the dominant site with a wide li
     member("c/01", "Lab"),
     member("d/01", "Isolated"),
   ];
-  const map = buildStationMap(paths, "", "all", inventory);
+  const map = buildStationMap(paths, inventory);
   const office = map.cards.find(({ id }) => id === "site:Office");
   const east = map.cards.filter(({ id }) => id !== "site:Office");
   assert.ok(map.width >= 1000 && map.height >= 500);
@@ -108,9 +102,6 @@ test("keeps enrolled sites visible and displays the dominant site with a wide li
   assert.ok(
     !map.edges.some(({ to, from }) => [to, from].includes("site:Isolated")),
   );
-  const filtered = buildStationMap(paths, "", "same", inventory);
-  assert.equal(filtered.cards.length, 4);
-  assert.equal(filtered.edges.length, 0);
   for (const edge of map.edges) {
     for (const card of map.cards) {
       assert.ok(
@@ -215,7 +206,7 @@ test("site trends preserve sampled values, skip repeated reports, and leave a ga
     sentDelta: 600,
     sampleSeconds: 30,
   });
-  const [edge] = buildStationMap([report], "", "all").edges;
+  const [edge] = buildStationMap([report]).edges;
   const first = recordStationLinkHistory(undefined, [report], [], now);
   assert.deepEqual(first.get(edge.id).points, [
     { time: now, traffic: 20, outbound: undefined, inbound: 20, maxRttMs: 2.4 },
@@ -315,7 +306,7 @@ test("lists all enrolled nodes on the selected sites and mirrors each measured r
     { id: "b/02", site: "Cloud", node: "idle" },
     { id: "a/09", site: "Other", node: "elsewhere" },
   ];
-  const [edge] = buildStationMap([a, b, c], "", "all", inventory).edges;
+  const [edge] = buildStationMap([a, b, c], inventory).edges;
   const [cloud, office] = stationLinkDistribution(edge, inventory);
   assert.deepEqual(
     cloud.nodes.map(({ id, outbound, inbound }) => [id, outbound, inbound]),

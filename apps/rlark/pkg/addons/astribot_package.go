@@ -9,14 +9,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// A Package is one catalog item at one version, as files: addon.yaml and its
-// manifest templates. The control plane publishes the Package of every Addon
-// it installs or updates to the Addon's cluster, as an immutable ConfigMap in
-// the cluster's management namespace; the cluster's agent renders the Addon
-// from it. So what an Addon's workloads are made from is the Addon's own name
-// and version, whatever build the agent or the control plane is: replacing
-// either changes no Addon. A name at a version has one content for ever; other
-// content is another version.
+// A Package is one catalog item at one version, as files: addon.yaml and its manifest templates. The control plane
+// publishes it to the Addon's cluster as an immutable ConfigMap, and the agent renders the Addon from it, so
+// replacing the agent or the control plane changes no Addon. A name at a version has one content for ever.
 type Package struct {
 	Name    string
 	Version string

@@ -10,28 +10,17 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/user"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/utils/ptr"
 )
 
 // Run is one convergence of a site to a desired state.
@@ -115,87 +104,52 @@ func (r *Run) Plan(ctx context.Context, current State) ([]Change, error) {
 	return all, nil
 }
 
+// changes are what the stage changes: read from the site, or the difference of the state with the desired one.
 func (r *Run) changes(ctx context.Context, stage string, current State) ([]Change, error) {
-	switch stage {
-	case "station-agents":
-		changes := Changes(stage, current, r.Desired)
-		if r.Tree == nil {
-			return changes, nil
-		}
-		for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
-			retired, err := r.retired(ctx, cluster)
-			if err != nil {
-				return nil, err
-			}
-			for _, name := range retired {
-				changes = append(changes, Change{Stage: stage, What: cluster + " namespace " + name, From: "present"})
-			}
-			for _, name := range StationDaemonSets {
-				has, made, err := r.stationDaemonSet(ctx, cluster, name)
-				if err != nil {
-					return nil, err
-				}
-				if has == nil {
-					continue
-				}
-				// What the cluster's API server makes of it, so that what it fills in is no difference.
-				served, err := r.Site.Members[cluster].AppsV1().DaemonSets(stationNamespace).Update(ctx, made, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
-				if err != nil {
-					return nil, fmt.Errorf("cluster %s: DaemonSet %s as the tree states it: %w", cluster, name, err)
-				}
-				for _, differs := range differences(stationDaemonSetView(has), stationDaemonSetView(served), true) {
-					// The images and the pull account are the lines above.
-					if !strings.HasSuffix(differs.path, "].image") && !strings.Contains(differs.path, ".imagePullSecrets") {
-						changes = append(changes, Change{Stage: stage, What: cluster + " DaemonSet " + name + " " + differs.path, From: differs.from, To: differs.to})
-					}
-				}
-			}
-		}
-		return changes, nil
-	case "images":
-		missing, err := r.missingImages(ctx)
-		if err != nil {
-			return nil, err
-		}
-		var changes []Change
-		for _, image := range missing {
-			changes = append(changes, Change{Stage: stage, What: "site registry " + image.repository, To: image.digest})
-		}
-		return changes, nil
-	case "crds-rbac":
-		if r.Tree == nil {
-			return nil, nil
-		}
-		changes, err := definitionChanges(ctx, r.Site.Management, r.Tree.Definitions, "", r.Tree.Commit)
-		if err != nil {
-			return nil, err
-		}
-		for _, cluster := range slices.Sorted(maps.Keys(r.Site.MemberDefinitions)) {
-			member, err := definitionChanges(ctx, r.Site.MemberDefinitions[cluster], r.Tree.MemberDefinitions, cluster, r.Tree.Commit)
-			if err != nil {
-				return nil, err
-			}
-			changes = append(changes, member...)
-		}
-		return changes, nil
-	case stockUpgradeStage:
-		var changes []Change
-		for _, name := range slices.Sorted(maps.Keys(r.Site.MemberDefinitions)) {
-			member, err := r.stockChanges(ctx, name)
-			if err != nil {
-				return nil, err
-			}
-			changes = append(changes, member...)
-		}
-		return changes, nil
-	case "gateway", "station-api", "controller", "server", "console":
-		desired, err := r.planeDesired(ctx, current)
-		if err != nil {
-			return nil, err
-		}
-		return Changes(stage, current, desired), nil
+	kind := stageKinds[stage]
+	if kind.changes != nil {
+		return kind.changes(r, ctx, current)
 	}
-	return Changes(stage, current, r.Desired), nil
+	desired := r.Desired
+	if len(kind.services) > 0 {
+		var err error
+		if desired, err = r.planeDesired(ctx, current); err != nil {
+			return nil, err
+		}
+	}
+	return Changes(stage, current, desired), nil
+}
+
+// imageChanges are the run's images the site's registry lacks.
+func (r *Run) imageChanges(ctx context.Context, _ State) ([]Change, error) {
+	missing, err := r.missingImages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var changes []Change
+	for _, image := range missing {
+		changes = append(changes, Change{Stage: "images", What: "site registry " + image.repository, To: image.digest})
+	}
+	return changes, nil
+}
+
+// treeDefinitionChanges are the tree's definitions the management plane and each member cluster do not hold as stated.
+func (r *Run) treeDefinitionChanges(ctx context.Context, _ State) ([]Change, error) {
+	if r.Tree == nil {
+		return nil, nil
+	}
+	changes, err := definitionChanges(ctx, r.Site.Management, r.Tree.Definitions, "", r.Tree.Commit)
+	if err != nil {
+		return nil, err
+	}
+	for _, cluster := range slices.Sorted(maps.Keys(r.Site.MemberDefinitions)) {
+		member, err := definitionChanges(ctx, r.Site.MemberDefinitions[cluster], r.Tree.MemberDefinitions, cluster, r.Tree.Commit)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, member...)
+	}
+	return changes, nil
 }
 
 // planeDesired is the desired state with the control plane's definitions: the hash of each service's definition by
@@ -258,7 +212,7 @@ func (r *Run) Apply(ctx context.Context) error {
 	for _, change := range plan {
 		r.log.printf("  %s", change)
 	}
-	if err := r.outOfService(ctx); err != nil {
+	if err := r.printOutOfService(ctx); err != nil {
 		return err
 	}
 	if r.DryRun {
@@ -301,25 +255,11 @@ func (r *Run) applyLocked(ctx context.Context) error {
 		return err
 	}
 
-	stamp := time.Now().UTC().Format("20060102-150405")
-	if err := os.MkdirAll(r.Site.Environment.State, 0o700); err != nil {
-		return err
-	}
-	before := filepath.Join(r.Site.Environment.State, stamp+"-before.json")
-	data, err := json.MarshalIndent(current, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(before, data, 0o600); err != nil {
-		return err
-	}
-	record, err := os.Create(filepath.Join(r.Site.Environment.State, stamp+"-"+r.Name+".log"))
+	before, record, err := r.recordBefore(current)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = record.Close() }()
-	r.log.record = bufio.NewWriter(record)
-	r.log.printf("the state before is recorded in %s", before)
 
 	baseline, err := Read(ctx, r.Site.Management, time.Now())
 	if err != nil {
@@ -352,6 +292,29 @@ func (r *Run) applyLocked(ctx context.Context) error {
 		r.log.printf("release %s: every stage done, delisted and left out: %v", r.Name, r.Site.Delisted)
 	}
 	return r.record(ctx, current)
+}
+
+// recordBefore writes the state before the run, which a run back is taken to, and opens the run's log beside it.
+func (r *Run) recordBefore(current State) (string, *os.File, error) {
+	stamp := time.Now().UTC().Format("20060102-150405")
+	if err := os.MkdirAll(r.Site.Environment.State, 0o700); err != nil {
+		return "", nil, err
+	}
+	before := filepath.Join(r.Site.Environment.State, stamp+"-before.json")
+	data, err := json.MarshalIndent(current, "", "  ")
+	if err != nil {
+		return "", nil, err
+	}
+	if err := os.WriteFile(before, data, 0o600); err != nil {
+		return "", nil, err
+	}
+	record, err := os.Create(filepath.Join(r.Site.Environment.State, stamp+"-"+r.Name+".log"))
+	if err != nil {
+		return "", nil, err
+	}
+	r.log.record = bufio.NewWriter(record)
+	r.log.printf("the state before is recorded in %s", before)
+	return before, record, nil
 }
 
 // record writes the record of the release the site now runs (CurrentRelease), which a run without a tree does not
@@ -388,7 +351,7 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 		r.log.printf("%s", change)
 		return true
 	})
-	if stage.Name != "prewarm" && len(changes) == 0 {
+	if !stageKinds[stage.Name].always && len(changes) == 0 {
 		// As stated is not yet done: a run that stopped here left what it wrote, which may not have come up.
 		reading, err := r.settled(ctx, stage, baseline)
 		if err == nil && reading == "" {
@@ -414,7 +377,6 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 	if err := r.act(ctx, stage.Name, current); err != nil {
 		return err
 	}
-
 	// A reading that fails (a component this stage started anew is not answering yet) is read again.
 	if err := r.wait(ctx, stage.Name, r.Timeout*time.Duration(max(stage.TimeoutFactor, 1)), func() (string, error) {
 		reading, err := r.settled(ctx, stage, baseline)
@@ -425,21 +387,26 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 	}); err != nil {
 		return err
 	}
+	return r.checkRecreated(ctx, stage, current, podsBefore, started)
+}
 
-	podsAfter, err := r.Site.Pods(ctx)
+// checkRecreated logs the Pods the stage made anew since before and fails for any whose owner the stage does not
+// replace.
+func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, before map[string]string, started time.Time) error {
+	after, err := r.Site.Pods(ctx)
 	if err != nil {
 		return err
 	}
 	recreated := map[string]int{}
-	for uid, owner := range podsAfter {
-		if _, was := podsBefore[uid]; !was {
+	for uid, owner := range after {
+		if _, was := before[uid]; !was {
 			recreated[owner]++
 		}
 	}
 	// The cluster agents' Deployments are named as each was when it was installed.
 	recreates := slices.Clone(stage.Recreates)
-	for _, cluster := range current.Clusters {
-		if stage.Name == "cluster-agents" {
+	if stage.Name == "cluster-agents" {
+		for _, cluster := range current.Clusters {
 			recreates = append(recreates, agentNamespace+"/"+cluster.AgentDeployment)
 		}
 	}
@@ -458,232 +425,82 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 	return nil
 }
 
-// act changes what the stage changes, nothing else.
+// act changes what the stage changes, nothing else: its own writes, then the control plane's services it starts anew.
 func (r *Run) act(ctx context.Context, stage string, current State) error {
-	site, desired := r.Site, r.Desired
-	switch stage {
-	case "images":
-		missing, err := r.missingImages(ctx)
-		if err != nil {
+	kind := stageKinds[stage]
+	if kind.act != nil {
+		if err := kind.act(r, ctx, current); err != nil {
 			return err
 		}
-		for _, image := range missing {
-			if _, err := site.Registry.Copy(ctx, site.SiteRegistry, image.repository, image.digest, image.repository, ""); err != nil {
-				return fmt.Errorf("%s@%s: %w", image.repository, image.digest, err)
-			}
-			r.log.printf("images: %s@%s copied into the site's registry", image.repository, short(image.digest))
-		}
-	case "prewarm":
-		// The control plane's images are pulled onto its machine, by the names it pulls them by: one that is not
-		// there stops the run before anything changes.
-		for _, service := range slices.Sorted(maps.Keys(desired.ControlPlane)) {
-			if image := desired.ControlPlane[service]; !samePlaneImage(current.ControlPlane[service], image) {
-				if err := site.Plane.Pull(ctx, image); err != nil {
-					return fmt.Errorf("%s: %w (the image is to be where the control plane's machine pulls it, environment controlPlane.images)", service, err)
-				}
-				r.log.printf("prewarm: %s pulled onto the control plane's machine", short(image))
-			}
-		}
-	case "crds-rbac":
-		if err := applyDefinitions(ctx, site.Management, r.Tree.Definitions, "", nil); err != nil {
-			return err
-		}
-		for _, cluster := range slices.Sorted(maps.Keys(site.MemberDefinitions)) {
-			if err := applyDefinitions(ctx, site.MemberDefinitions[cluster], r.Tree.MemberDefinitions, cluster, func(ctx context.Context) error { return r.checkMemberLease(ctx, cluster) }); err != nil {
-				return err
-			}
-		}
+	}
+	if len(kind.services) == 0 {
 		return nil
-	case stockUpgradeStage:
-		for _, cluster := range slices.Sorted(maps.Keys(site.MemberDefinitions)) {
-			if r.stockDeferred[cluster] != "" {
-				continue
-			}
-			if err := r.initializeStockMember(ctx, cluster); err != nil {
-				var busy *stockDeferredError
-				if errors.As(err, &busy) {
-					r.log.printf("%s", r.deferStockMember(cluster, busy.Error()))
-					continue
-				}
-				return fmt.Errorf("cluster %s: initialize stock upgrade: %w", cluster, err)
-			}
-		}
+	}
+	return r.setPlane(ctx, current, kind.services...)
+}
+
+// operatorPreflight verifies, before the console starts with a station operator signing key, that every member
+// authorizes the station operator.
+func (r *Run) operatorPreflight(ctx context.Context, current State) error {
+	if compose := cmp.Or(r.Desired.Compose, current.Compose); compose == nil || compose.Variables["STATION_OPERATOR_SIGNING_KEY"] == "" {
 		return nil
-	case "gateway":
-		return r.setPlane(ctx, current, "rlark-gateway")
-	case "station-api":
-		// The installer first: Station API, and its controller after it, start with the one their definition names.
-		installer := cmp.Or(desired.Compose, current.Compose).Variables[installerVariable]
-		var err error
-		if r.installerSum, err = site.Station.Put(ctx, installer); err != nil {
-			return fmt.Errorf("lay down the installer %s: %w", short(installer), err)
+	}
+	if err := verifyStationOperatorMembers(ctx, r.Site.Management, r.Site.Core); err != nil {
+		return fmt.Errorf("station operator authorization preflight: %w", err)
+	}
+	return nil
+}
+
+func (r *Run) copyImages(ctx context.Context, _ State) error {
+	missing, err := r.missingImages(ctx)
+	if err != nil {
+		return err
+	}
+	for _, image := range missing {
+		if _, err := r.Site.Registry.Copy(ctx, r.Site.SiteRegistry, image.repository, image.digest, image.repository, ""); err != nil {
+			return fmt.Errorf("%s@%s: %w", image.repository, image.digest, err)
 		}
-		r.log.printf("station-api: installer %s, SHA-256 %s", short(installer), r.installerSum)
-		return r.setPlane(ctx, current, stationAPI)
-	case "controller":
-		return r.setPlane(ctx, current, stationController)
-	case "cluster-agents":
-		for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
-			deployment, err := setAgent(ctx, site.Members[name], desired.Clusters[name], func(ctx context.Context) error { return r.checkMemberLease(ctx, name) })
-			if err != nil {
-				return fmt.Errorf("cluster %s: %w", name, err)
+		r.log.printf("images: %s@%s copied into the site's registry", image.repository, short(image.digest))
+	}
+	return nil
+}
+
+// prewarm pulls the control plane's images onto its machine, by the names it pulls them by: one that is not there
+// stops the run before anything changes.
+func (r *Run) prewarm(ctx context.Context, current State) error {
+	for _, service := range slices.Sorted(maps.Keys(r.Desired.ControlPlane)) {
+		if image := r.Desired.ControlPlane[service]; !samePlaneImage(current.ControlPlane[service], image) {
+			if err := r.Site.Plane.Pull(ctx, image); err != nil {
+				return fmt.Errorf("%s: %w (the image is to be where the control plane's machine pulls it, environment controlPlane.images)", service, err)
 			}
-			// One cluster at a time: the next only once this one's agent is ready.
-			if err := r.wait(ctx, stage+": cluster "+name, r.Timeout, func() (string, error) {
-				return deploymentSettled(ctx, site.Members[name], agentNamespace, deployment, desired.Clusters[name].Agent)
-			}); err != nil {
-				return fmt.Errorf("cluster %s: %w", name, err)
-			}
-		}
-	case "node-agents":
-		for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
-			if err := r.setNodeAgentImage(ctx, name, current.Clusters[name], desired.Clusters[name].NodeAgent); err != nil {
-				return err
-			}
-		}
-	case "station-agents":
-		for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
-			if r.Tree != nil {
-				retired, err := r.retired(ctx, name)
-				if err != nil {
-					return fmt.Errorf("cluster %s: %w", name, err)
-				}
-				for _, namespace := range retired {
-					if err := r.checkMemberLease(ctx, name); err != nil {
-						return err
-					}
-					if err := site.Members[name].CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-						return fmt.Errorf("cluster %s: namespace %s: %w", name, namespace, err)
-					}
-				}
-			}
-			for _, daemonSet := range StationDaemonSets {
-				// The DaemonSet's controller writes its status meanwhile: a write that conflicts reads it anew.
-				if err := r.retryWrite(ctx, func() error {
-					has, made, err := r.stationDaemonSet(ctx, name, daemonSet)
-					if err != nil || has == nil {
-						return err
-					}
-					if err := r.checkMemberLease(ctx, name); err != nil {
-						return err
-					}
-					_, err = site.Members[name].AppsV1().DaemonSets(stationNamespace).Update(ctx, made, metav1.UpdateOptions{})
-					return err
-				}); err != nil {
-					return fmt.Errorf("cluster %s: %w", name, err)
-				}
-			}
-		}
-	case "server":
-		return r.setPlane(ctx, current, "rlark-server", "rlark-controller-manager")
-	case "console":
-		if compose := cmp.Or(desired.Compose, current.Compose); compose != nil && compose.Variables["STATION_OPERATOR_SIGNING_KEY"] != "" {
-			if err := verifyStationOperatorMembers(ctx, site.Management, site.Core); err != nil {
-				return fmt.Errorf("station operator authorization preflight: %w", err)
-			}
-		}
-		return r.setPlane(ctx, current, "astribot-iam", "rlark-ui")
-	case "addons":
-		for _, cluster := range slices.Sorted(maps.Keys(desired.Clusters)) {
-			for _, name := range addonOrder(desired.Clusters[cluster].Addons, r.Desired) {
-				was, installed := current.Clusters[cluster].Addons[name]
-				want := Merged(was, desired.Clusters[cluster].Addons[name])
-				if installed && was.Version == want.Version && maps.Equal(was.Values, want.Values) {
-					continue
-				}
-				if err := r.retryWrite(ctx, func() error {
-					if err := r.checkMemberLease(ctx, cluster); err != nil {
-						return err
-					}
-					return site.PutAddon(ctx, cluster, name, want, !installed)
-				}); err != nil {
-					return err
-				}
-				if was.Version != want.Version {
-					if r.addonVersions == nil {
-						r.addonVersions = map[string]string{}
-					}
-					r.addonVersions[cluster+"/"+name] = want.Version
-				}
-				// An Addon others pull through (a site's cache) is ready before the next is written.
-				if err := r.wait(ctx, stage+": "+cluster+"/"+name, r.Timeout, func() (string, error) { return r.addonSettled(ctx, cluster, name) }); err != nil {
-					return fmt.Errorf("%s/%s: %w", cluster, name, err)
-				}
-			}
+			r.log.printf("prewarm: %s pulled onto the control plane's machine", short(image))
 		}
 	}
 	return nil
 }
 
-// addonOrder is the order Addons are written in: one a release says comes
-// after another is written after it.
-func addonOrder(installed map[string]AddonState, desired State) []string {
-	names := slices.Sorted(maps.Keys(installed))
-	var ordered []string
-	placed := map[string]bool{}
-	for len(ordered) < len(names) {
-		for _, name := range names {
-			if placed[name] || slices.ContainsFunc(desired.AddonsAfter[name], func(before string) bool { _, has := installed[before]; return has && !placed[before] }) {
-				continue
-			}
-			placed[name] = true
-			ordered = append(ordered, name)
+func (r *Run) applyTreeDefinitions(ctx context.Context, _ State) error {
+	if err := applyDefinitions(ctx, r.Site.Management, r.Tree.Definitions, "", nil); err != nil {
+		return err
+	}
+	for _, cluster := range slices.Sorted(maps.Keys(r.Site.MemberDefinitions)) {
+		if err := applyDefinitions(ctx, r.Site.MemberDefinitions[cluster], r.Tree.MemberDefinitions, cluster, r.memberLease(cluster)); err != nil {
+			return err
 		}
 	}
-	return ordered
+	return nil
 }
 
-func (r *Run) setNodeAgentImage(ctx context.Context, name string, current ClusterState, target string) error {
-	if current.NodeAgent == target {
-		return nil
+// layInstaller lays down the installer before Station API starts: it, and its controller after it, start with the one
+// their definition names.
+func (r *Run) layInstaller(ctx context.Context, current State) error {
+	installer := cmp.Or(r.Desired.Compose, current.Compose).Variables[installerVariable]
+	var err error
+	if r.installerSum, err = r.Site.Station.Put(ctx, installer); err != nil {
+		return fmt.Errorf("lay down the installer %s: %w", short(installer), err)
 	}
-	guard := r.memberGuards[name]
-	if guard == nil {
-		return fmt.Errorf("missing member release lease for %s", name)
-	}
-	clusters := r.Site.Management.Resource(clusterGVR)
-	if current.nodeAgentsEnabled && current.NodeAgent != "" {
-		change := nodeagent.ImageChange{Cluster: name, UID: current.clusterUID, From: current.NodeAgent, To: target}
-		return r.retryWrite(ctx, func() error {
-			return nodeagent.ChangeDeclaredImage(ctx, clusters, change, guard.Check)
-		})
-	}
-
-	// Preserve release bootstrap for clusters without an enabled declaration.
-	// An image-only upgrade never takes this path.
-	return r.retryWrite(ctx, func() error {
-		object, err := clusters.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		declared, _, err := unstructured.NestedMap(object.Object, "spec", "nodeAgents")
-		if err != nil {
-			return err
-		}
-		image, _ := declared["image"].(string)
-		enabled, _ := declared["enabled"].(bool)
-		if object.GetUID() != current.clusterUID || object.GetDeletionTimestamp() != nil {
-			return fmt.Errorf("cluster %s: %w", name, nodeagent.ErrImageDeclarationChanged)
-		}
-		if enabled && image == target {
-			return guard.Check(ctx)
-		}
-		if image != current.NodeAgent || enabled != current.nodeAgentsEnabled {
-			return fmt.Errorf("cluster %s: %w", name, nodeagent.ErrImageDeclarationChanged)
-		}
-		if declared == nil {
-			declared = map[string]any{}
-		}
-		declared["enabled"], declared["image"] = true, target
-		if err := unstructured.SetNestedMap(object.Object, declared, "spec", "nodeAgents"); err != nil {
-			return err
-		}
-		if err := guard.Check(ctx); err != nil {
-			return err
-		}
-		_, err = clusters.Update(ctx, object, metav1.UpdateOptions{})
-		return err
-	})
+	r.log.printf("station-api: installer %s, SHA-256 %s", short(installer), r.installerSum)
+	return nil
 }
 
 // retryWrite writes until the management plane takes it: a write that conflicts with another (the object
@@ -734,10 +551,10 @@ func (r *Run) wait(ctx context.Context, what string, timeout time.Duration, read
 // settled reads back what the stage changed and runs its checks; it says
 // what is not yet so, nothing when everything is.
 func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (string, error) {
-	site, desired := r.Site, r.Desired
+	kind := stageKinds[stage.Name]
 	var left []string
-	if stage.Name != "prewarm" {
-		current, err := site.Read(ctx)
+	if !kind.always {
+		current, err := r.Site.Read(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -751,65 +568,18 @@ func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (stri
 			}
 		}
 	}
-	switch stage.Name {
-	case "station-api", "controller":
-		service := map[string]string{"station-api": stationAPI, "controller": stationController}[stage.Name]
-		if err := site.Station.Ready(ctx, service); err != nil {
-			return service + ": " + err.Error(), nil
+	if kind.left != nil {
+		readings, err := kind.left(r, ctx, baseline)
+		if err != nil {
+			return "", err
 		}
-		if stage.Name == "station-api" && r.installerSum != "" {
-			served, err := site.Station.Served(ctx)
-			if err != nil {
-				return "Station API: " + err.Error(), nil
-			}
-			if served != r.installerSum {
-				return fmt.Sprintf("Station API serves an installer of SHA-256 %s, not %s", served[:12], r.installerSum[:12]), nil
-			}
-		}
-	case "node-agents", "station-agents":
-		for _, cluster := range slices.Sorted(maps.Keys(desired.Clusters)) {
-			want := desired.Clusters[cluster]
-			daemonSets := map[string]map[string]string{nodeAgentDaemon: {"": want.NodeAgent}}
-			namespace := agentNamespace
-			if stage.Name == "station-agents" {
-				namespace, daemonSets = stationNamespace, map[string]map[string]string{}
-				for _, name := range StationDaemonSets {
-					daemonSets[name] = map[string]string{"station-agent": want.StationAgent, "wireguard": want.StationWireguard}
-				}
-			}
-			for _, name := range slices.Sorted(maps.Keys(daemonSets)) {
-				reading, err := daemonSetSettled(ctx, site.Members[cluster], namespace, name, daemonSets[name])
-				if err != nil {
-					return "", err
-				}
-				if reading != "" {
-					left = append(left, cluster+" "+reading)
-				}
-			}
-		}
-	case "addons":
-		for _, cluster := range slices.Sorted(maps.Keys(desired.Clusters)) {
-			for _, name := range slices.Sorted(maps.Keys(desired.Clusters[cluster].Addons)) {
-				// One that was not Ready before the run (some sit in Installing on a
-				// good day) is not waited for.
-				if was, found := baseline.Addons[cluster+"/"+name]; found && was.Phase != "Ready" {
-					continue
-				}
-				reading, err := r.addonSettled(ctx, cluster, name)
-				if err != nil {
-					return "", err
-				}
-				if reading != "" {
-					left = append(left, cluster+"/"+name+": "+reading)
-				}
-			}
-		}
+		left = append(left, readings...)
 	}
 	if len(left) > 0 {
 		return strings.Join(left, "; "), nil
 	}
 
-	snapshot, err := Read(ctx, site.Management, time.Now())
+	snapshot, err := Read(ctx, r.Site.Management, time.Now())
 	if err != nil {
 		return "", err
 	}
@@ -821,30 +591,34 @@ func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (stri
 	return strings.Join(left, "; "), nil
 }
 
-func (r *Run) addonSettled(ctx context.Context, cluster, name string) (string, error) {
-	managed, err := r.Site.cluster(ctx, cluster)
+// stationAPIReady is what keeps Station API from being ready and from serving the installer this run laid down.
+func (r *Run) stationAPIReady(ctx context.Context, _ Snapshot) ([]string, error) {
+	if err := r.Site.Station.Ready(ctx, stationAPI); err != nil {
+		return []string{stationAPI + ": " + err.Error()}, nil
+	}
+	if r.installerSum == "" {
+		return nil, nil
+	}
+	served, err := r.Site.Station.Served(ctx)
 	if err != nil {
-		return "", err
+		return []string{"Station API: " + err.Error()}, nil
 	}
-	object, err := r.Site.Management.Resource(addonGVR).Namespace(managed.Spec.AgentNamespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return "", err
+	if served != r.installerSum {
+		return []string{fmt.Sprintf("Station API serves an installer of SHA-256 %s, not %s", served[:12], r.installerSum[:12])}, nil
 	}
-	var addon managedAddon
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &addon); err != nil {
-		return "", err
-	}
-	switch {
-	case addon.Status.ObservedGeneration < addon.Metadata.Generation:
-		return fmt.Sprintf("generation %d not yet observed (%d)", addon.Metadata.Generation, addon.Status.ObservedGeneration), nil
-	case addon.Status.Phase != "Ready":
-		return fmt.Sprintf("%s %s", addon.Status.Phase, addon.Status.Message), nil
-	}
-	return "", nil
+	return nil, nil
 }
 
-// outOfService prints the nodes the run leaves out of its reading back (outOfService).
-func (r *Run) outOfService(ctx context.Context) error {
+// controllerReady is what keeps Station's controller from being ready.
+func (r *Run) controllerReady(ctx context.Context, _ Snapshot) ([]string, error) {
+	if err := r.Site.Station.Ready(ctx, stationController); err != nil {
+		return []string{stationController + ": " + err.Error()}, nil
+	}
+	return nil, nil
+}
+
+// printOutOfService prints the nodes the run leaves out of its reading back (outOfService).
+func (r *Run) printOutOfService(ctx context.Context) error {
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		nodes, err := r.Site.Members[cluster].CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 		if err != nil {
@@ -857,225 +631,6 @@ func (r *Run) outOfService(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// outOfService: why a node is out of service, "" when it is in. A cordoned node is one taken out of service; one
-// that is not Ready keeps what it has until it is back. Neither holds a DaemonSet's rollout up.
-func outOfService(node corev1.Node) string {
-	if node.Spec.Unschedulable {
-		return "cordoned"
-	}
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
-			return ""
-		}
-	}
-	return "not Ready"
-}
-
-// agentReadyPort is where the cluster agent answers /readyz.
-const agentReadyPort = 10382
-
-// The cluster agent's metrics and pprof, on its node's loopback only (it runs on the host network), and the memory
-// it may hold: past the limit the agent is restarted instead of starving the node's workloads.
-const (
-	agentMetricsAddress = "127.0.0.1:10381"
-	agentMemoryLimit    = "4Gi"
-	agentMemoryRequest  = "256Mi"
-)
-
-// agentShape is what setAgent states of the agent besides its images, as Read reads it back.
-var agentShape = fmt.Sprintf("memory limit %s, metrics %s", agentMemoryLimit, agentMetricsAddress)
-
-// setAgent gives the cluster agent its image, the tools it hands to Tasks, its readiness probe and its shape. The
-// agent is one Pod on its node's network: the one before goes before the next comes, or the two want the same ports.
-// It returns the agent's Deployment's name.
-func setAgent(ctx context.Context, member kubernetes.Interface, want ClusterState, check func(context.Context) error) (string, error) {
-	deployment, at, err := clusterAgent(ctx, member)
-	if err != nil {
-		return "", err
-	}
-	container := &deployment.Spec.Template.Spec.Containers[at]
-	container.Image = want.Agent
-	metrics := false
-	for i, arg := range container.Args {
-		switch {
-		case strings.HasPrefix(arg, "--image="):
-			container.Args[i] = "--image=" + want.Tools
-		case arg == "--image" && i+1 < len(container.Args):
-			container.Args[i+1] = want.Tools
-		case strings.HasPrefix(arg, "--metrics-bind-address="):
-			container.Args[i], metrics = "--metrics-bind-address="+agentMetricsAddress, true
-		case arg == "--metrics-bind-address" && i+1 < len(container.Args):
-			container.Args[i+1], metrics = agentMetricsAddress, true
-		}
-	}
-	if !metrics {
-		container.Args = append(container.Args, "--metrics-bind-address="+agentMetricsAddress)
-	}
-	container.Resources.Requests = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryRequest)}
-	container.Resources.Limits = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryLimit)}
-	container.ReadinessProbe = &corev1.Probe{
-		ProbeHandler:  corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(agentReadyPort)}},
-		PeriodSeconds: 5, TimeoutSeconds: 3, FailureThreshold: 3,
-	}
-	if deployment.Spec.Template.Spec.HostNetwork {
-		deployment.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
-	}
-	if err := check(ctx); err != nil {
-		return "", err
-	}
-	_, err = member.AppsV1().Deployments(agentNamespace).Update(ctx, deployment, metav1.UpdateOptions{})
-	return deployment.Name, err
-}
-
-// stationDaemonSet is one of Station's DaemonSets as a cluster has it and as the run makes it; neither where the
-// cluster does not run it. A run with a tree makes it what the tree's station-agent.yaml states, the whole spec but
-// the selector (which a DaemonSet keeps), with the release's images: the template and the binaries it starts are one
-// commit's and are written at once. A run without one (going back, or to a record) sets its images only. Either
-// hands its rollout to the cluster agent (OnDelete, rlark.io/rollout).
-func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, made *appsv1.DaemonSet, err error) {
-	has, err = r.Site.Members[cluster].AppsV1().DaemonSets(stationNamespace).Get(ctx, name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	want := r.Desired.Clusters[cluster]
-	made = has.DeepCopy()
-	if r.Tree != nil {
-		stated, err := stationDaemonSet(r.Tree.Files["station-agent.yaml"], name, want)
-		if err != nil {
-			return nil, nil, err
-		}
-		made.Spec = stated.Spec
-		made.Spec.Selector = has.Spec.Selector
-	}
-	for i, container := range made.Spec.Template.Spec.Containers {
-		if image, ours := stationContainers[container.Name]; ours {
-			made.Spec.Template.Spec.Containers[i].Image = image(want)
-		}
-	}
-	// The cluster's account of the site's registry is the one it pulls with, and no other; none stated leaves it.
-	made.Spec.Template.Spec.ImagePullSecrets = has.Spec.Template.Spec.ImagePullSecrets
-	if want.StationPullSecret != "" {
-		made.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: want.StationPullSecret}}
-	}
-	made.Spec.UpdateStrategy = appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType}
-	if _, set := made.Annotations[rolloutAnnotation]; !set {
-		metav1.SetMetaDataAnnotation(&made.ObjectMeta, rolloutAnnotation, "{}")
-	}
-	return has, made, nil
-}
-
-// retired lists the RetiredNamespaces the cluster still has and is not removing already.
-func (r *Run) retired(ctx context.Context, cluster string) ([]string, error) {
-	var present []string
-	for _, name := range RetiredNamespaces {
-		namespace, err := r.Site.Members[cluster].CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) || err == nil && namespace.DeletionTimestamp != nil {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("cluster %s: namespace %s: %w", cluster, name, err)
-		}
-		present = append(present, name)
-	}
-	return present, nil
-}
-
-// stationDaemonSetView is what a run compares of a Station DaemonSet, as JSON has it.
-func stationDaemonSetView(daemonSet *appsv1.DaemonSet) any {
-	return jsonValue(map[string]any{"metadata": map[string]any{"annotations": map[string]string{rolloutAnnotation: daemonSet.Annotations[rolloutAnnotation]}}, "spec": daemonSet.Spec})
-}
-
-// deploymentSettled: every replica is of the current template, runs image
-// and is ready.
-func deploymentSettled(ctx context.Context, member kubernetes.Interface, namespace, name, image string) (string, error) {
-	deployment, err := member.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return "", err
-	}
-	status, replicas := deployment.Status, ptr.Deref(deployment.Spec.Replicas, 1)
-	switch {
-	case !slices.ContainsFunc(deployment.Spec.Template.Spec.Containers, func(container corev1.Container) bool { return container.Image == image }):
-		return fmt.Sprintf("%s/%s does not run %s", namespace, name, short(image)), nil
-	case status.ObservedGeneration < deployment.Generation:
-		return fmt.Sprintf("%s/%s: generation %d not yet observed", namespace, name, deployment.Generation), nil
-	case status.UpdatedReplicas != replicas || status.Replicas != replicas || status.ReadyReplicas != replicas:
-		return fmt.Sprintf("%s/%s: %d of %d replicas updated, %d ready, %d in all", namespace, name, status.UpdatedReplicas, replicas, status.ReadyReplicas, status.Replicas), nil
-	}
-	return "", nil
-}
-
-// daemonSetSettled: on every node in service the DaemonSet's Pod is of its current template, runs the images
-// (container name -> image; "" is every container) and is ready. A node out of service (cordoned, not Ready, or
-// gone) holds nobody up, nor does a Pod left on one: such a Pod is never confirmed gone.
-func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespace, name string, images map[string]string) (string, error) {
-	daemonSet, err := member.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err) && name == nodeAgentDaemon:
-		return "the node agents' DaemonSet is not there", nil
-	case apierrors.IsNotFound(err):
-		// One of Station's the cluster does not run.
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if daemonSet.Status.ObservedGeneration < daemonSet.Generation {
-		return fmt.Sprintf("%s/%s: generation %d not yet observed", namespace, name, daemonSet.Generation), nil
-	}
-	selector, err := metav1.LabelSelectorAsSelector(daemonSet.Spec.Selector)
-	if err != nil {
-		return "", err
-	}
-	pods, err := member.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
-	if err != nil {
-		return "", err
-	}
-	nodes, err := member.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return "", err
-	}
-	inService := map[string]bool{}
-	for _, node := range nodes.Items {
-		inService[node.Name] = outOfService(node) == ""
-	}
-	var behind []string
-	for _, pod := range pods.Items {
-		if !inService[pod.Spec.NodeName] {
-			continue
-		}
-		// The DaemonSet controller's own marks, which the cluster agent's rollout replaces Pods by.
-		current := podReady(pod) && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
-		for _, container := range pod.Spec.Containers {
-			if image, named := images[container.Name]; named || images[""] != "" {
-				if !named {
-					image = images[""]
-				}
-				current = current && container.Image == image
-			}
-		}
-		if !current {
-			behind = append(behind, pod.Spec.NodeName)
-		}
-	}
-	if len(behind) > 0 {
-		slices.Sort(behind)
-		return fmt.Sprintf("%s/%s not yet replaced and ready on %s", namespace, name, strings.Join(behind, ", ")), nil
-	}
-	return "", nil
-}
-
-func podReady(pod corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }
 
 // siteImage is an image of the release by its repository in the registry and its digest.
@@ -1102,120 +657,17 @@ func (r *Run) missingImages(ctx context.Context) ([]siteImage, error) {
 	return missing, nil
 }
 
-var leaseGVR = schema.GroupVersionResource{Group: "coordination.k8s.io", Version: "v1", Resource: "leases"}
-
-const (
-	leaseNamespace = "default"
-	leaseName      = "rlark-release"
-	leaseSeconds   = 300
-)
-
-// hold takes the site's release lease for the run and renews it while the
-// run goes on: two people never change one site at once. A lease nobody
-// renewed for its duration is taken over.
-func (r *Run) hold(ctx context.Context) (context.Context, func(), error) {
-	leases := r.Site.Management.Resource(leaseGVR).Namespace(leaseNamespace)
-	me, _ := os.Hostname()
-	if account, err := user.Current(); err == nil {
-		me = account.Username + "@" + me
-	}
-	holder := fmt.Sprintf("%s %s %s", me, r.Name, uuid.NewString())
-	write := func(ctx context.Context, renewing bool) error {
-		now := time.Now().UTC().Format("2006-01-02T15:04:05.000000Z07:00")
-		current, err := leases.Get(ctx, leaseName, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) && !renewing {
-			lease := &unstructured.Unstructured{Object: map[string]any{
-				"apiVersion": "coordination.k8s.io/v1", "kind": "Lease",
-				"metadata": map[string]any{"name": leaseName, "namespace": leaseNamespace},
-				"spec":     map[string]any{"holderIdentity": holder, "leaseDurationSeconds": int64(leaseSeconds), "acquireTime": now, "renewTime": now},
-			}}
-			_, err = leases.Create(ctx, lease, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		other, _, _ := unstructured.NestedString(current.Object, "spec", "holderIdentity")
-		renewed, _, _ := unstructured.NestedString(current.Object, "spec", "renewTime")
-		if renewing && other != holder {
-			return fmt.Errorf("%w: %q", errSiteLeaseReplaced, other)
-		}
-		if other != "" && other != holder {
-			at, _ := time.Parse(time.RFC3339Nano, renewed)
-			if time.Since(at) < leaseSeconds*time.Second {
-				return fmt.Errorf("the site's release is held by %q (renewed %s); one run at a time", other, renewed)
-			}
-		}
-		if other != holder {
-			_ = unstructured.SetNestedField(current.Object, now, "spec", "acquireTime")
-		}
-		_ = unstructured.SetNestedField(current.Object, holder, "spec", "holderIdentity")
-		_ = unstructured.SetNestedField(current.Object, now, "spec", "renewTime")
-		_ = unstructured.SetNestedField(current.Object, int64(leaseSeconds), "spec", "leaseDurationSeconds")
-		_, err = leases.Update(ctx, current, metav1.UpdateOptions{})
-		return err
-	}
-	started := time.Now()
-	if err := write(ctx, false); err != nil {
-		return ctx, nil, err
-	}
-	renewing, stop := context.WithCancelCause(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if err := renewSiteLease(renewing, started, leaseSeconds*time.Second, 5*time.Second, func(call context.Context) error {
-			return write(call, true)
-		}); err != nil {
-			stop(err)
-		}
-	}()
-
-	return renewing, func() {
-		stop(context.Canceled)
-		<-done
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		current, err := leases.Get(cleanup, leaseName, metav1.GetOptions{})
-		if err != nil {
-			return
-		}
-		if other, _, _ := unstructured.NestedString(current.Object, "spec", "holderIdentity"); other == holder {
-			_ = leases.Delete(cleanup, leaseName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{
-				UID: ptr.To(current.GetUID()), ResourceVersion: ptr.To(current.GetResourceVersion()),
-			}})
-		}
-	}, nil
+// logTo writes every line to out with the time of day, and to the record.
+type logTo struct {
+	out    io.Writer
+	record *bufio.Writer
 }
 
-var errSiteLeaseReplaced = errors.New("site release lease was taken by another holder")
-
-// renewSiteLease retries bounded API failures while the last confirmed renewal
-// is still valid. Loss of the observed holder fences the release immediately.
-func renewSiteLease(ctx context.Context, started time.Time, duration, retryDelay time.Duration, renew func(context.Context) error) error {
-	expires := started.Add(duration)
-	timer := time.NewTimer(max(0, time.Until(started.Add(duration/5))))
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-timer.C:
-		}
-		at := time.Now()
-		if !at.Before(expires) {
-			return errors.New("the site release lease expired")
-		}
-		call, cancel := context.WithTimeout(ctx, min(10*time.Second, time.Until(expires)))
-		err := renew(call)
-		cancel()
-		if err == nil {
-			expires = at.Add(duration)
-			timer.Reset(max(0, time.Until(at.Add(duration/5))))
-			continue
-		}
-		if errors.Is(err, errSiteLeaseReplaced) || apierrors.IsNotFound(err) || time.Until(expires) <= 0 {
-			return fmt.Errorf("the site release lease was not renewed: %w", err)
-		}
-		timer.Reset(min(retryDelay, time.Until(expires)))
+func (l logTo) printf(format string, args ...any) {
+	line := time.Now().Format("15:04:05") + " " + fmt.Sprintf(format, args...) + "\n"
+	_, _ = io.WriteString(l.out, line)
+	if l.record != nil {
+		_, _ = l.record.WriteString(line)
+		_ = l.record.Flush()
 	}
 }

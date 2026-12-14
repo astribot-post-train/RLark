@@ -4,6 +4,7 @@ package gateway
 // storage types, and the functions the official flow calls at the places it has to branch.
 
 import (
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -96,4 +97,16 @@ func (g *Gateway) storageDeclarationWritten(c *gin.Context, identity *v1.Secret,
 		return false
 	}
 	return true
+}
+
+// errStorageBrowsingUnsupported is returned for storage types without an
+// object API in the gateway (SMB is only mounted by the CSI driver).
+var errStorageBrowsingUnsupported = stderrors.New("storage class type does not support file browsing")
+
+func respondStorageClientError(c *gin.Context, err error) {
+	if stderrors.Is(err, errStorageBrowsingUnsupported) {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
+		return
+	}
+	respondError(c, http.StatusInternalServerError, CodeUpstreamUnavailable, err.Error())
 }

@@ -43,8 +43,6 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	return Authenticate(ctx, r.client, r.registration, token)
 }
 
-// CurrentNodeUID rechecks the member Node on each query. A historical
-// heartbeat is not proof that a Node still exists.
 func (r registeredReader) CurrentNodeUID(ctx context.Context, nodeName string) (string, error) {
 	node, err := r.client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
 	if err != nil {
@@ -72,27 +70,18 @@ func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registra
 	}
 	pod, err := client.CoreV1().Pods(reg.Namespace).Get(ctx, names[0], metav1.GetOptions{})
 	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return Evidence{}, fmt.Errorf("%w: read bound Pod: %w", ErrIdentityUnavailable, err)
-		}
-		return Evidence{}, fmt.Errorf("read bound pod: %w", err)
+		return Evidence{}, readError("bound Pod", err)
 	}
 	if pod.Spec.NodeName == "" {
 		return Evidence{}, errors.New("pod has no assigned node")
 	}
 	sa, err := client.CoreV1().ServiceAccounts(reg.Namespace).Get(ctx, reg.ServiceAccount, metav1.GetOptions{})
 	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return Evidence{}, fmt.Errorf("%w: read registered ServiceAccount: %w", ErrIdentityUnavailable, err)
-		}
-		return Evidence{}, fmt.Errorf("read service account: %w", err)
+		return Evidence{}, readError("registered ServiceAccount", err)
 	}
 	node, err := client.CoreV1().Nodes().Get(ctx, pod.Spec.NodeName, metav1.GetOptions{})
 	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return Evidence{}, fmt.Errorf("%w: read bound Node: %w", ErrIdentityUnavailable, err)
-		}
-		return Evidence{}, fmt.Errorf("read node: %w", err)
+		return Evidence{}, readError("bound Node", err)
 	}
 	if string(sa.UID) != reg.ServiceAccountUID || pod.Spec.ServiceAccountName != reg.ServiceAccount || string(pod.UID) != uids[0] || node.UID == "" ||
 		!slices.Contains(review.Status.Audiences, reg.Audience) ||
@@ -109,4 +98,13 @@ func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registra
 		}
 	}
 	return e, nil
+}
+
+// readError is a failed read of what vouches for a token: a missing object denies the token, any other failure
+// leaves it unverified.
+func readError(what string, err error) error {
+	if apierrors.IsNotFound(err) {
+		return fmt.Errorf("read %s: %w", what, err)
+	}
+	return fmt.Errorf("%w: read %s: %w", ErrIdentityUnavailable, what, err)
 }

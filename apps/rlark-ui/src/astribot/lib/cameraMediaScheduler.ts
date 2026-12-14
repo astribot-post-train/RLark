@@ -14,10 +14,8 @@ const priorityRank: Record<StreamPriority, number> = {
   dialog: 2,
 };
 
-export function createCameraMediaScheduler(
-  options: { maxLiveStreams?: number } = {},
-) {
-  let maxLiveStreams = Math.max(0, Math.floor(options.maxLiveStreams ?? 3));
+export function createCameraMediaScheduler(options: { maxLiveStreams: number }) {
+  let maxLiveStreams = options.maxLiveStreams;
   let sequence = 0;
   const entries = new Map<string, Entry>();
 
@@ -100,9 +98,6 @@ export function createCameraMediaScheduler(
   };
 }
 
-export const cameraMediaScheduler = createCameraMediaScheduler();
-
-// Leave one of the Gateway's four per-viewer slots available during peer handover.
-export const cameraWhepScheduler = createCameraMediaScheduler({
-  maxLiveStreams: 3,
-});
+// Three live streams each: WHEP leaves one of the Gateway's four per-viewer slots free during peer handover.
+export const cameraMediaScheduler = createCameraMediaScheduler({ maxLiveStreams: 3 });
+export const cameraWhepScheduler = createCameraMediaScheduler({ maxLiveStreams: 3 });

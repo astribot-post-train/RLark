@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"golang.org/x/crypto/ssh"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -46,24 +46,16 @@ const (
 // ErrVendorBusy stops a handover the vendor's software, or a user of the robot, does not let go for.
 var ErrVendorBusy = errors.New("the vendor's software has the robot")
 
-func (d *InstallerJoinDriver) handover(class *stationv1alpha1.NodeClass, name string) (string, error) {
+// runHandover runs a handover script and answers the values it prints. A script that says what is in the way is an error.
+func (d *InstallerJoinDriver) runHandover(ctx context.Context, class *stationv1alpha1.NodeClass, machine *ssh.Client, sudo []byte, name, before string) (map[string]string, error) {
 	if class.Spec.Uplink == nil {
-		return "", fmt.Errorf("%w: NodeClass %s names no Addon that hands its robots over", ErrNodeStageUnavailable, class.Name)
+		return nil, fmt.Errorf("%w: NodeClass %s names no Addon that hands its robots over", ErrNodeStageUnavailable, class.Name)
 	}
 	script, err := d.published(class.Spec.Uplink.Setup.Addon, handoverDirectory+name)
 	if err != nil {
-		return "", fmt.Errorf("read %s of addon %s: %w", handoverDirectory+name, class.Spec.Uplink.Setup.Addon, err)
+		return nil, fmt.Errorf("read %s of addon %s: %w", handoverDirectory+name, class.Spec.Uplink.Setup.Addon, err)
 	}
-	return string(script), nil
-}
-
-// runHandover runs a handover script and answers the values it prints. A script that says what is in the way is an error.
-func (d *InstallerJoinDriver) runHandover(ctx context.Context, class *stationv1alpha1.NodeClass, machine *ssh.Client, sudo []byte, name, before string) (map[string]string, error) {
-	script, err := d.handover(class, name)
-	if err != nil {
-		return nil, err
-	}
-	output, err := RunNodeSudoScript(ctx, machine, before+script, sudo)
+	output, err := RunNodeSudoScript(ctx, machine, before+string(script), sudo)
 	if err != nil {
 		return nil, fmt.Errorf("run %s on the machine: %w", name, err)
 	}
@@ -105,18 +97,14 @@ func (d *InstallerJoinDriver) take(ctx context.Context, op *stationv1alpha1.Node
 		return "", err
 	}
 	log.FromContext(ctx).Info("the vendor's software let go", "robot", op.Spec.NodeName, "took", said["took"])
-	now := d.now().UTC()
+	now := d.Now().UTC()
 	power = fmt.Sprintf("%s.%d", said["power"], now.Unix())
 	record, _ := json.Marshal(map[string]string{"desired": said["power"], "by": "takeover (" + op.Spec.RequestedBy + ")", "at": now.Format(time.RFC3339)})
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 		"labels":      map[string]string{robotPowerLabel: power},
 		"annotations": map[string]string{robotPowerSetAnnotation: string(record)}}})
-	managed := &unstructured.Unstructured{}
-	managed.SetGroupVersionKind(rlarkNodeGVK)
-	managed.SetNamespace(op.Namespace)
-	managed.SetName(op.Spec.NodeName)
 	// No management Node yet (joined for RLark straight away): s1u-robot's power service wants it ready.
-	if err := d.Writer.Patch(ctx, managed, client.RawPatch(types.MergePatchType, patch)); err != nil && !apierrors.IsNotFound(err) {
+	if err := d.Writer.Patch(ctx, managementNode(op.Namespace, op.Spec.NodeName), client.RawPatch(types.MergePatchType, patch)); err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("write the power the robot is wanted at: %w", err)
 	}
 	return power, setRobotHolder(ctx, d.Reader, d.Writer, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, RobotHeldRLark, false)
@@ -224,24 +212,13 @@ func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1
 	}()
 	// An entry device that answers does so well within entryHeadStart; one that left its address takes the relay's
 	// whole timeout to say so, so the tunnel is tried beside it from then on, and the first login is used.
-	pending, tunnel := 1, false
-	viaTunnel := func() {
-		if !tunnel {
-			tunnel, pending = true, pending+1
-			go func() {
-				entry := entryConfig(class, accounts, at)
-				node, sudo, err := d.dialNodeTunnel(ctx, op, class, accounts, at, &entry)
-				results <- dialed{node, sudo, entry, err}
-			}()
-		}
-	}
 	headStart := time.NewTimer(entryHeadStart)
 	defer headStart.Stop()
 	var failed error
-	for pending > 0 {
+	tunnel := false
+	for pending := 1; pending > 0; {
 		select {
 		case <-headStart.C:
-			viaTunnel()
 		case got := <-results:
 			pending--
 			if got.err == nil {
@@ -254,13 +231,21 @@ func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1
 				}(pending)
 				return got.node, got.sudo, got.entry, nil
 			}
-			if failed == nil || !errors.Is(got.err, ErrSSHJumpUnreachable) {
+			unreachable := errors.Is(got.err, ErrSSHJumpUnreachable)
+			if failed == nil || !unreachable {
 				failed = got.err // the entry device's own refusal says more than a dead route
 			}
-			if !errors.Is(got.err, ErrSSHJumpUnreachable) && !tunnel {
+			if !unreachable && !tunnel {
 				return nil, nil, NodeSSHConfig{}, got.err
 			}
-			viaTunnel()
+		}
+		if !tunnel {
+			tunnel, pending = true, pending+1
+			go func() {
+				entry := entryConfig(class, accounts, at)
+				node, sudo, err := d.dialNodeTunnel(ctx, op, class, accounts, at, &entry)
+				results <- dialed{node, sudo, entry, err}
+			}()
 		}
 	}
 	return nil, nil, NodeSSHConfig{}, failed
@@ -306,7 +291,7 @@ func (d *InstallerJoinDriver) hold(ctx context.Context, op *stationv1alpha1.Node
 	name := types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}
 	err := setRobotHolder(ctx, d.Reader, d.Writer, name, RobotHeldVendor, true)
 	if err == nil {
-		err = setHandoverOwed(ctx, d.Reader, d.Writer, name, op.Annotations[robotOfflineOperation] != "", d.now())
+		err = setHandoverOwed(ctx, d.Reader, d.Writer, name, op.Annotations[robotOfflineOperation] != "", d.Now())
 	}
 	if apierrors.IsConflict(err) {
 		return false, "", nil
@@ -332,6 +317,41 @@ func setHandoverOwed(ctx context.Context, reader client.Reader, writer client.Wr
 	}
 	if err := writer.Update(ctx, admission); err != nil {
 		return fmt.Errorf("write the owed handover of %s: %w", name.Name, err)
+	}
+	return nil
+}
+
+// setRobotHolder writes who holds a robot on its NodeAdmission, as one of the
+// machine's own labels, and whether it has its node's components kept.
+func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, holder string, kept bool) error {
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := reader.Get(ctx, name, admission); err != nil {
+		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
+	}
+	if admission.Spec.Labels[RobotHolderLabel] == holder && (holder == RobotHeldRLark || kept == (admission.Annotations[RobotKeptAnnotation] != "")) {
+		return nil
+	}
+	if admission.Spec.Labels == nil {
+		admission.Spec.Labels = map[string]string{}
+	}
+	if admission.Annotations == nil {
+		admission.Annotations = map[string]string{}
+	}
+	admission.Spec.Labels[RobotHolderLabel] = holder
+	// A takeover that stops on its way is asked for again with them: they go only when they are found gone.
+	if kept {
+		admission.Annotations[RobotKeptAnnotation] = "true"
+	} else if holder == RobotHeldVendor {
+		delete(admission.Annotations, RobotKeptAnnotation)
+	}
+	own := strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
+	if !slices.Contains(own, RobotHolderLabel) {
+		own = append(own, RobotHolderLabel)
+	}
+	slices.Sort(own)
+	admission.Annotations[machineLabelsAnnotation] = strings.Join(own, ",")
+	if err := writer.Update(ctx, admission); err != nil {
+		return fmt.Errorf("write the holder of %s: %w", name.Name, err)
 	}
 	return nil
 }

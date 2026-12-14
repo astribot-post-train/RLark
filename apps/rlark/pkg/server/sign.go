@@ -179,7 +179,7 @@ func (s *Server) handleCertCheck(ctx *gin.Context) {
 		clientCert := ctx.Request.TLS.PeerCertificates[0]
 		meta, _ = cert.GetX509CertMeta(clientCert)
 		if meta[apis.MetaCertRole] == observability.CertificateRole {
-			if ctx.FullPath() != networkBatchPath || ctx.Request.Method != http.MethodPost {
+			if ctx.FullPath() != "/api/"+observability.BatchPath || ctx.Request.Method != http.MethodPost {
 				ctx.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate is scoped to telemetry intake"})
 				return
 			}

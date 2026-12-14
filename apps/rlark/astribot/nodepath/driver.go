@@ -27,6 +27,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -225,10 +226,5 @@ func (LinuxMounter) Unmount(target string) error { return unix.Unmount(target, 0
 
 // mountedAt reports whether something is mounted exactly at target.
 func mountedAt(mounts []Mount, target string) bool {
-	for _, mount := range mounts {
-		if mount.MountPoint == target {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(mounts, func(mount Mount) bool { return mount.MountPoint == target })
 }

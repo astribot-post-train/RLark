@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	apps "k8s.io/client-go/kubernetes/typed/apps/v1"
@@ -63,52 +62,17 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 		return fmt.Errorf("load upgrade checkpoint: %w", err)
 	}
 	if !exists {
-		if err := e.CheckLease(ctx); err != nil {
+		if checkpoint, err = e.newCheckpoint(ctx, target, nodeImage); err != nil {
 			return err
 		}
-		deployment, err := ReadDeploymentTarget(ctx, e.Deployments)
-		if err != nil {
-			return err
-		}
-		if e.ExpectedDeployment != "" && e.ExpectedDeployment != deployment.Name {
-			return ErrTargetChanged
-		}
-		nodes, err := e.NodeAgents.Read(ctx)
-		if err != nil {
-			return err
-		}
-		if (nodes.ClusterUID == "") != (nodeImage == "") {
-			return errors.New("an explicit node Agent target is required exactly when managed node Agents are present")
-		}
-		checkpoint = Checkpoint{Deployment: deployment, Target: target, NodeImage: nodeImage, NodeAgent: nodes}
-		if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
-			return fmt.Errorf("persist upgrade checkpoint: %w", err)
-		}
-	} else if checkpoint.Target != target || checkpoint.NodeImage != nodeImage || (e.ExpectedDeployment != "" && checkpoint.Deployment.Name != e.ExpectedDeployment) {
+	} else if checkpoint.Target != target || checkpoint.NodeImage != nodeImage || checkpoint.Deployment.Name != e.ExpectedDeployment {
 		return errors.New("upgrade request differs from the persisted checkpoint")
 	}
-	if checkpoint.RollingBack {
+	switch {
+	case checkpoint.RollingBack:
 		return e.rollback(ctx, checkpoint, nil)
-	}
-
-	if checkpoint.Completed {
-		deployment, err := e.Deployments.Get(ctx, checkpoint.Deployment.Name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		ready, err := DeploymentAtTarget(deployment, checkpoint.Deployment, target)
-		if err != nil {
-			return err
-		}
-		if !ready {
-			return ErrTargetChanged
-		}
-		if checkpoint.NodeAgent.ClusterUID != "" {
-			health, cancel := context.WithTimeout(ctx, e.HealthTimeout)
-			defer cancel()
-			return e.NodeAgents.WaitReady(health, checkpoint.NodeAgent, checkpoint.NodeImage)
-		}
-		return nil
+	case checkpoint.Completed:
+		return e.verifyCompleted(ctx, checkpoint)
 	}
 	err = e.apply(ctx, checkpoint, checkpoint.Deployment.Before, target, checkpoint.NodeAgent.Before, checkpoint.NodeImage, false)
 	if err == nil {
@@ -139,6 +103,54 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 	return e.rollback(ctx, checkpoint, err)
 }
 
+// newCheckpoint records the live baseline before the first write.
+func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage string) (Checkpoint, error) {
+	if err := e.CheckLease(ctx); err != nil {
+		return Checkpoint{}, err
+	}
+	deployment, err := ReadDeploymentTarget(ctx, e.Deployments)
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	if e.ExpectedDeployment != deployment.Name {
+		return Checkpoint{}, ErrTargetChanged
+	}
+	nodes, err := e.NodeAgents.Read(ctx)
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	if (nodes.ClusterUID == "") != (nodeImage == "") {
+		return Checkpoint{}, errors.New("an explicit node Agent target is required exactly when managed node Agents are present")
+	}
+	checkpoint := Checkpoint{Deployment: deployment, Target: target, NodeImage: nodeImage, NodeAgent: nodes}
+	if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
+		return Checkpoint{}, fmt.Errorf("persist upgrade checkpoint: %w", err)
+	}
+	return checkpoint, nil
+}
+
+// verifyCompleted lets a replacement Pod confirm a recorded completion
+// without writing again.
+func (e Executor) verifyCompleted(ctx context.Context, checkpoint Checkpoint) error {
+	deployment, err := e.Deployments.Get(ctx, checkpoint.Deployment.Name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	ready, err := DeploymentAtTarget(deployment, checkpoint.Deployment, checkpoint.Target)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return ErrTargetChanged
+	}
+	if checkpoint.NodeAgent.ClusterUID == "" {
+		return nil
+	}
+	health, cancel := context.WithTimeout(ctx, e.HealthTimeout)
+	defer cancel()
+	return e.NodeAgents.WaitReady(health, checkpoint.NodeAgent, checkpoint.NodeImage)
+}
+
 func (e Executor) saveCheckpoint(ctx context.Context, checkpoint Checkpoint) error {
 	return retryMemberAPI(ctx, func(call context.Context) error { return e.Checkpoints.Save(call, checkpoint) })
 }
@@ -153,14 +165,17 @@ func (e Executor) rollback(ctx context.Context, checkpoint Checkpoint, upgradeEr
 func (e Executor) apply(ctx context.Context, checkpoint Checkpoint, from, to Images, oldNodeImage, nodeImage string, rollback bool) error {
 	// Restore the managed declaration before waiting for the Deployment.
 	// A degraded cluster Agent must not prevent the second image rollback.
-	var nodeRollbackErr error
-	if rollback && checkpoint.NodeAgent.ClusterUID != "" {
-		nodeRollbackErr = retryMemberAPI(ctx, func(call context.Context) error {
+	setNodeImage := func(ctx context.Context) error {
+		return retryMemberAPI(ctx, func(call context.Context) error {
 			if err := e.CheckLease(call); err != nil {
 				return err
 			}
-			return e.NodeAgents.CompareAndSet(call, checkpoint.NodeAgent, oldNodeImage, nodeImage, true)
+			return e.NodeAgents.CompareAndSet(call, checkpoint.NodeAgent, oldNodeImage, nodeImage, rollback)
 		})
+	}
+	var nodeRollbackErr error
+	if rollback && checkpoint.NodeAgent.ClusterUID != "" {
+		nodeRollbackErr = setNodeImage(ctx)
 	}
 	if err := retryMemberAPI(ctx, func(call context.Context) error {
 		return WriteDeploymentImages(call, e.Deployments, checkpoint.Deployment, from, to, e.CheckLease)
@@ -192,31 +207,9 @@ func (e Executor) apply(ctx context.Context, checkpoint Checkpoint, from, to Ima
 		return nil
 	}
 	if !rollback {
-		if err := retryMemberAPI(health, func(call context.Context) error {
-			if err := e.CheckLease(call); err != nil {
-				return err
-			}
-			return e.NodeAgents.CompareAndSet(call, checkpoint.NodeAgent, oldNodeImage, nodeImage, false)
-		}); err != nil {
+		if err := setNodeImage(health); err != nil {
 			return err
 		}
 	}
 	return e.NodeAgents.WaitReady(health, checkpoint.NodeAgent, nodeImage)
-}
-
-// DeploymentAtTarget checks the original workload identity, image pair, and rollout status.
-func DeploymentAtTarget(deployment *appsv1.Deployment, target DeploymentTarget, images Images) (bool, error) {
-	if deployment.UID != target.UID || deployment.DeletionTimestamp != nil {
-		return false, ErrTargetChanged
-	}
-	for _, container := range deployment.Spec.Template.Spec.Containers {
-		if container.Name == target.Container {
-			_, tools, ok := argument(container.Args, "--image", "")
-			if !ok || (Images{Agent: container.Image, Tools: tools}) != images {
-				return false, ErrTargetChanged
-			}
-			return DeploymentReady(deployment), nil
-		}
-	}
-	return false, ErrTargetChanged
 }

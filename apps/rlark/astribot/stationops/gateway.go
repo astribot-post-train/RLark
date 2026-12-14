@@ -24,10 +24,6 @@ func NewGateway(key ed25519.PublicKey, routes http.Handler) *Gateway {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if g.routes == nil {
-		http.Error(w, "station gateway is unavailable", http.StatusServiceUnavailable)
-		return
-	}
 	scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !strings.EqualFold(scheme, "Bearer") || !ok || raw == "" || strings.ContainsAny(raw, " \t\r\n") {
 		http.Error(w, "station credential required", http.StatusUnauthorized)

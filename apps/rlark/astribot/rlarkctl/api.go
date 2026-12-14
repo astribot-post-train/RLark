@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,7 +14,7 @@ import (
 
 // apiCommand reaches every route of the API, the ones without a command too.
 func (o *options) apiCommand() *cobra.Command {
-	var data, contentType, out string
+	var data, file, contentType, out string
 	var query []string
 	cmd := &cobra.Command{
 		Use: "api <METHOD> <path>", Short: "Make any request of the API", Args: cobra.ExactArgs(2),
@@ -42,21 +41,18 @@ indented at the end of it with -o json and converted with -o yaml. Every method 
 				return fmt.Errorf("give the query in the path or with -q, not both")
 			}
 			var body io.Reader
-			if data != "" {
-				raw := []byte(data)
-				switch {
-				case data == "@-":
-					raw, err = io.ReadAll(cmd.InOrStdin())
-				case strings.HasPrefix(data, "@"):
-					raw, err = os.ReadFile(data[1:])
+			if data != "" || file != "" {
+				var raw []byte
+				if path, ok := strings.CutPrefix(data, "@"); ok {
+					raw, err = readFile(cmd, path)
+				} else {
+					raw, err = readRaw(cmd, data, file)
+				}
+				if err == nil && contentType == "application/json" {
+					raw, err = yaml.YAMLToJSON(raw)
 				}
 				if err != nil {
 					return err
-				}
-				if contentType == "application/json" {
-					if raw, err = yaml.YAMLToJSON(raw); err != nil {
-						return err
-					}
 				}
 				body = bytes.NewReader(raw)
 			} else {
@@ -81,13 +77,7 @@ indented at the end of it with -o json and converted with -o yaml. Every method 
 				if err != nil {
 					return nil, err
 				}
-				if o.output == "yaml" {
-					raw, err = yaml.JSONToYAML(raw)
-				} else {
-					var indented bytes.Buffer
-					err = json.Indent(&indented, raw, "", "  ")
-					raw = append(indented.Bytes(), '\n')
-				}
+				raw, err = convertAnswer(raw, o.output)
 				return io.NopCloser(bytes.NewReader(raw)), err
 			})
 		},
@@ -95,8 +85,20 @@ indented at the end of it with -o json and converted with -o yaml. Every method 
 	o.flags(cmd)
 	cmd.PersistentFlags().Lookup("output").Usage = "As it comes, or json or yaml"
 	cmd.Flags().StringVarP(&data, "data", "d", "", "The body: JSON or YAML, @file, or @- for standard input")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "A file with the body, JSON or YAML (-: standard input)")
+	cmd.MarkFlagsMutuallyExclusive("data", "file")
 	cmd.Flags().StringArrayVarP(&query, "query", "q", nil, "A parameter of the query, key=value (repeatable)")
 	cmd.Flags().StringVar(&contentType, "content-type", "application/json", "The body's type; one of another type is sent as it is")
 	cmd.Flags().StringVar(&out, "out", "", "A new file for the answer, readable by its owner only")
 	return cmd
+}
+
+// convertAnswer keeps the server's own JSON, only indented (-o json) or converted (-o yaml), so the key order holds.
+func convertAnswer(raw []byte, output string) ([]byte, error) {
+	if output == "yaml" {
+		return yaml.JSONToYAML(raw)
+	}
+	var indented bytes.Buffer
+	err := json.Indent(&indented, raw, "", "  ")
+	return append(indented.Bytes(), '\n'), err
 }

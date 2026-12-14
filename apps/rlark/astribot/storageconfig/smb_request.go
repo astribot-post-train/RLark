@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 )
 
 // validateSMBReachable only proves the SMB port accepts connections; the
@@ -23,11 +25,12 @@ func validateSMBReachable(ctx context.Context, host, port string) error {
 	return conn.Close()
 }
 
-// NormalizeType maps an omitted type to s3 for backward compatibility.
+// NormalizeType maps an omitted type to s3: requests may omit it, and records
+// stored before storages had types carry none.
 func NormalizeType(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if value == "" {
-		return TypeS3
+		return storageref.TypeS3
 	}
 	return value
 }
@@ -53,31 +56,31 @@ func cleanSMBPath(field, value string, allowNested bool) (string, error) {
 	return value, nil
 }
 
-func normalizeSMBFields(req ClassRequest, stored *StoredClass) error {
+func normalizeSMBStorage(req ClassRequest, stored StoredClass) (StoredClass, error) {
 	host := strings.TrimSpace(req.Host)
 	host = strings.TrimPrefix(strings.TrimPrefix(host, "smb://"), "//")
 	if !smbHostPattern.MatchString(host) {
-		return fmt.Errorf("invalid smb host %q: use a hostname or IP without scheme, port or path", req.Host)
+		return StoredClass{}, fmt.Errorf("invalid smb host %q: use a hostname or IP without scheme, port or path", req.Host)
 	}
 	share, err := cleanSMBPath("share", req.Share, false)
 	if err != nil {
-		return err
+		return StoredClass{}, err
 	}
 	subPath, err := cleanSMBPath("sub_path", req.SubPath, true)
 	if err != nil {
-		return err
+		return StoredClass{}, err
 	}
 	for _, field := range []struct{ name, value string }{
 		{"username", req.Username}, {"password", req.Password}, {"domain", req.Domain},
 	} {
 		if strings.ContainsAny(field.value, "\r\n") {
-			return fmt.Errorf("%s must not contain line breaks", field.name)
+			return StoredClass{}, fmt.Errorf("%s must not contain line breaks", field.name)
 		}
 	}
-	stored.Type = TypeSMB
+	stored.Type = storageref.TypeSMB
 	stored.Host, stored.Share, stored.SubPath = host, share, subPath
 	stored.Username = strings.TrimSpace(req.Username)
 	stored.Password = req.Password
 	stored.Domain = strings.TrimSpace(req.Domain)
-	return nil
+	return stored, nil
 }

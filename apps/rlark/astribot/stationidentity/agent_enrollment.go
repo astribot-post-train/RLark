@@ -38,10 +38,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	if address := a.localAddress(); address != "" {
 		request.Addresses = []string{address}
 	}
-	body, err := json.Marshal(request)
-	if err != nil {
-		return "", err
-	}
+	body, _ := json.Marshal(request)
 	status, data, err := a.post(ctx, "/v1/network/enrollments", body)
 	if err != nil {
 		return "", err

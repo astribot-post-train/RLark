@@ -32,10 +32,8 @@ spec:
         'station.rlark.io/operator-command-restart-expires']
   validations:
     - expression: >-
-        'rlark.io/robot-model' in variables.oldLabels &&
-        variables.oldLabels['rlark.io/robot-model'] == 's1u' &&
-        (!('rlark.io/robot-holder' in variables.oldLabels) ||
-        variables.oldLabels['rlark.io/robot-holder'] != 'vendor') &&
+        variables.oldLabels[?'rlark.io/robot-model'] == optional.of('s1u') &&
+        variables.oldLabels[?'rlark.io/robot-holder'] != optional.of('vendor') &&
         !has(oldObject.metadata.deletionTimestamp)
       message: station intent targets must be live S1U robots operated by RLark
     - expression: >-

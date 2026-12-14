@@ -90,7 +90,9 @@ test("a queued WHEP preview stays snapshot-only until its grant", async () => {
 
   const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
   const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
+  const whepHook = await readFile(new URL("../src/astribot/components/useStationWhep.ts", import.meta.url), "utf8");
   assert.match(card, /!whepGranted/);
-  assert.match(card, /!whepOn \|\| !wantsLive \|\| !whepGranted \|\| !streamView/);
-  assert.match(dialog, /!whepOn \|\| !foreground \|\| !whepGranted/);
+  assert.match(card, /useStationWhep\(whepVideo/);
+  assert.match(dialog, /useStationWhep\(whepVideo/);
+  assert.match(whepHook, /if \(!enabled \|\| !granted \|\| !view\) return/);
 });

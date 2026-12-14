@@ -53,40 +53,40 @@ func IsRobotCameraView(view string) bool {
 	return slices.Contains(robotCameraViews, view)
 }
 
-// robotCameraPath is the camera service's path of a request (with the queries a stream takes: fps, scale, kbps),
-// and whether it is one of the robot's: /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, /cameras/wall.jpg,
-// /cameras/wall/stream.
-func robotCameraPath(c *gin.Context) (string, bool) {
-	camera := c.Param("camera")
-	if camera == "" {
+// RobotCameraPath is the camera service's path of a route's camera segment, and whether it is one of the
+// robot's: /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, /cameras/wall.jpg, /cameras/wall/stream.
+func RobotCameraPath(camera string, stream bool) (string, bool) {
+	switch {
+	case camera == "":
 		return "/cameras", true
+	case stream:
+		return "/cameras/" + camera + "/stream", camera == "wall" || IsRobotCameraView(camera)
 	}
-	if !strings.HasSuffix(c.FullPath(), "/stream") {
-		view, image := strings.CutSuffix(camera, ".jpg")
-		return "/cameras/" + camera, image && (view == "wall" || IsRobotCameraView(view))
-	}
-	path, query := "/cameras/"+camera+"/stream", url.Values{}
-	for _, name := range []string{"fps", "scale", "kbps"} {
-		if value := c.Query(name); value != "" {
-			query.Set(name, value)
-		}
-	}
-	if len(query) > 0 {
-		path += "?" + query.Encode()
-	}
-	return path, camera == "wall" || IsRobotCameraView(camera)
+	view, image := strings.CutSuffix(camera, ".jpg")
+	return "/cameras/" + camera, image && (view == "wall" || IsRobotCameraView(view))
 }
 
 // cameras answers GET /api/v1/rlinf.io/v1alpha1/nodes/{name}/cameras[/…]: what the robot's camera
 // service answers (its state, a view's newest JPEG or its stream, the wall), passed on as it comes, a stream part by
 // part, or over a WebSocket frame by frame (openCameraViewer). Anyone signed in may look, as anyone may claim a robot.
 func (r CameraRoutes) cameras(c *gin.Context) {
-	path, ok := robotCameraPath(c)
+	stream := strings.HasSuffix(c.FullPath(), "/stream")
+	path, ok := RobotCameraPath(c.Param("camera"), stream)
 	if !ok {
 		r.RespondError(c, http.StatusNotFound, NotFound, "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, /cameras/wall.jpg and /cameras/wall/stream; the views are "+strings.Join(robotCameraViews, ", "))
 		return
 	}
-	if r.AdmitStream != nil && strings.HasSuffix(c.FullPath(), "/stream") {
+	// A stream passes on the queries it takes.
+	query := url.Values{}
+	for _, name := range []string{"fps", "scale", "kbps"} {
+		if value := c.Query(name); stream && value != "" {
+			query.Set(name, value)
+		}
+	}
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	if stream {
 		release, admitted := r.AdmitStream(c)
 		if !admitted {
 			return
@@ -98,7 +98,7 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 		return
 	}
 	var viewer *cameraViewer
-	if strings.HasSuffix(c.FullPath(), "/stream") && websocket.IsWebSocketUpgrade(c.Request) {
+	if stream && websocket.IsWebSocketUpgrade(c.Request) {
 		// From here a refusal is the WebSocket's close, and the requests to the cluster end with the viewer.
 		if viewer, ok = openCameraViewer(c); !ok {
 			return
@@ -119,27 +119,37 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 	}
 	defer func() { _ = answer.Body.Close() }()
 	if answer.StatusCode != http.StatusOK {
-		// The camera service's {"detail"}, or the API server's Status {"message"} when it does not reach the Pod.
-		var refused struct{ Detail, Message string }
-		body, _ := io.ReadAll(io.LimitReader(answer.Body, 4096))
-		_ = json.Unmarshal(body, &refused)
-		message := cmp.Or(refused.Detail, refused.Message, strings.TrimSpace(string(body)))
-		switch answer.StatusCode {
-		case http.StatusBadRequest:
-			r.RespondError(c, answer.StatusCode, InvalidRequest, message)
-		case http.StatusNotFound:
-			r.RespondError(c, answer.StatusCode, NotFound, message)
-		case http.StatusServiceUnavailable:
-			r.RespondError(c, answer.StatusCode, UpstreamUnavailable, message)
-		default:
-			r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf("the robot's cameras: HTTP %d: %s", answer.StatusCode, message))
-		}
+		status, kind, message := cameraRefusal(answer)
+		r.RespondError(c, status, kind, message)
 		return
 	}
 	if viewer != nil {
 		viewer.relay(answer.Body)
 		return
 	}
+	relayCameraAnswer(c, answer)
+}
+
+// cameraRefusal maps the camera service's refusal to the Gateway's: its {"detail"}, or the API server's Status
+// {"message"} when it does not reach the Pod.
+func cameraRefusal(answer *http.Response) (int, ErrorKind, string) {
+	var refused struct{ Detail, Message string }
+	body, _ := io.ReadAll(io.LimitReader(answer.Body, 4096))
+	_ = json.Unmarshal(body, &refused)
+	message := cmp.Or(refused.Detail, refused.Message, strings.TrimSpace(string(body)))
+	switch answer.StatusCode {
+	case http.StatusBadRequest:
+		return answer.StatusCode, InvalidRequest, message
+	case http.StatusNotFound:
+		return answer.StatusCode, NotFound, message
+	case http.StatusServiceUnavailable:
+		return answer.StatusCode, UpstreamUnavailable, message
+	}
+	return http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf("the robot's cameras: HTTP %d: %s", answer.StatusCode, message)
+}
+
+// relayCameraAnswer passes the camera service's answer on as it comes, a stream part by part.
+func relayCameraAnswer(c *gin.Context, answer *http.Response) {
 	for _, header := range []string{"Content-Type", "Content-Length", "X-Age-Seconds"} {
 		if value := answer.Header.Get(header); value != "" {
 			c.Header(header, value)

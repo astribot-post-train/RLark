@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/controller"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -19,6 +20,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/tools/clientcmd"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -69,8 +71,11 @@ func main() {
 	utilruntime.Must(corev1.AddToScheme(scheme))
 	utilruntime.Must(coordinationv1.AddToScheme(scheme))
 	utilruntime.Must(stationv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(rlarkv1alpha1.AddToScheme(scheme))
 	manager, err := ctrl.NewManager(config, ctrl.Options{
-		Scheme:                  scheme,
+		Scheme: scheme,
+		// RLark's Nodes and Clusters are read as they are now, without keeping all of them in memory.
+		Client:                  client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&rlarkv1alpha1.Node{}, &rlarkv1alpha1.Cluster{}}}},
 		Metrics:                 metricsserver.Options{BindAddress: metricsAddress},
 		HealthProbeBindAddress:  probeAddress,
 		LeaderElection:          true,
@@ -94,19 +99,18 @@ func main() {
 	executor := &controller.NodeLifecycleExecutor{
 		Members:         members,
 		ResetDriver:     controller.InClusterNodeReset{Members: members},
-		Power:           controller.RobotPowerOff{Members: members, Management: writer},
+		Power:           controller.RobotPowerOff{Members: members, Management: writer, Now: time.Now},
 		Management:      writer,
 		PeerCleaner:     peerCleaner,
 		JoinedReadiness: controller.StationJoinedReadiness{Reader: reader, Nodes: readiness},
-		RemovalReady:    peerCleaner.Check,
 		Installer: &controller.InstallerJoinDriver{Reader: reader, Writer: writer, Access: access, Members: members,
-			BundleFile: installerBundle, AddonsDirs: []string{builtInAddonsDirectory, addonsDirectory}, StationAPI: stationAPIBootstrapURL, CAFile: stationAPICAFile},
+			BundleFile: installerBundle, AddonsDirs: []string{builtInAddonsDirectory, addonsDirectory}, StationAPI: stationAPIBootstrapURL, CAFile: stationAPICAFile, Now: time.Now},
 	}
 	operations := controller.NewNodeOperationReconciler(writer, reader, registration, executor)
 	// Every robot of a site changes hands at once (a whole site is asked together): each operation is its own machine.
 	operations.Concurrency = 128
 	must((&controller.MachineReconciler{Client: writer, Reader: reader, Inspector: controller.SSHMachineInspector{Access: access},
-		Clusters: registration, Namespace: networkNamespace}).SetupWithManager(manager), "register Machine reconciler")
+		Clusters: registration, Namespace: networkNamespace, Now: time.Now}).SetupWithManager(manager), "register Machine reconciler")
 	must(operations.SetupWithManager(manager), "register node operation reconciler")
 	must((&controller.NodeClassReconciler{Client: writer, Reader: reader}).SetupWithManager(manager), "register NodeClass reconciler")
 	must((&controller.HeldRobotReconciler{Client: writer, Reader: reader, Machines: networkNamespace, Answers: controller.AnswersSSH, Now: time.Now, Digest: programDigest()}).SetupWithManager(manager), "register held robot reconciler")

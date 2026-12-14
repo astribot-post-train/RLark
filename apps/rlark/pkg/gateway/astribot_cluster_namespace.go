@@ -1,0 +1,89 @@
+package gateway
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+)
+
+// A Cluster's nodes and site records live in its agent namespace (spec.agentNamespace). The CRD requires it and
+// provisioning names it after the Cluster, so each namespace belongs to exactly one Cluster.
+
+var stationClusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
+
+func fromUnstructured[T any](obj *unstructured.Unstructured) (T, error) {
+	var out T
+	err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &out)
+	return out, err
+}
+
+func listFromUnstructured[T any](items []unstructured.Unstructured) ([]T, error) {
+	out := make([]T, len(items))
+	for i := range items {
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(items[i].Object, &out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func getTyped[T any](ctx context.Context, resource dynamic.ResourceInterface, name string) (T, error) {
+	var zero T
+	raw, err := resource.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return zero, err
+	}
+	return fromUnstructured[T](raw)
+}
+
+func listTyped[T any](ctx context.Context, resource dynamic.ResourceInterface, opts metav1.ListOptions) ([]T, error) {
+	list, err := resource.List(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return listFromUnstructured[T](list.Items)
+}
+
+// registeredClusters is every Cluster.
+func (g *Gateway) registeredClusters(ctx context.Context) ([]rlarkv1alpha1.Cluster, error) {
+	list, err := listAllStations(ctx, g.stationClient.Resource(stationClusterGVR))
+	if err != nil {
+		return nil, err
+	}
+	return listFromUnstructured[rlarkv1alpha1.Cluster](list)
+}
+
+// stationNamespace is the agent namespace of the Cluster clusterID. On failure it has answered.
+func (g *Gateway) stationNamespace(c *gin.Context, clusterID string) (string, error) {
+	cluster, err := getTyped[rlarkv1alpha1.Cluster](c.Request.Context(), g.stationClient.Resource(stationClusterGVR), clusterID)
+	if apierrors.IsNotFound(err) {
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "Cluster not found")
+		return "", err
+	}
+	if err != nil {
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Cluster API request failed")
+		return "", err
+	}
+	return cluster.Spec.AgentNamespace, nil
+}
+
+// clusterNamespace reads the required cluster_id of the request and its Cluster's namespace. On failure it has
+// answered.
+func (g *Gateway) clusterNamespace(c *gin.Context) (clusterID, namespace string, ok bool) {
+	clusterID = c.Query("cluster_id")
+	if clusterID == "" {
+		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "cluster_id is required")
+		return "", "", false
+	}
+	namespace, err := g.stationNamespace(c, clusterID)
+	return clusterID, namespace, err == nil
+}

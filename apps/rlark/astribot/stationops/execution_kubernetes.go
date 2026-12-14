@@ -23,9 +23,6 @@ func executionName(request Request) string {
 }
 
 func (j KubernetesExecutionJournal) Lookup(ctx context.Context, request Request) (ExecutionState, error) {
-	if j.Results == nil {
-		return "", errors.New("station execution journal unavailable")
-	}
 	result, err := j.Results.Get(ctx, executionName(request), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return ExecutionPending, nil
@@ -37,9 +34,6 @@ func (j KubernetesExecutionJournal) Lookup(ctx context.Context, request Request)
 }
 
 func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) (ExecutionState, bool, error) {
-	if j.Results == nil {
-		return "", false, errors.New("station execution journal unavailable")
-	}
 	data, err := json.Marshal(request)
 	if err != nil {
 		return "", false, err
@@ -62,7 +56,7 @@ func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) 
 }
 
 func (j KubernetesExecutionJournal) Finish(ctx context.Context, request Request, state ExecutionState) error {
-	if j.Results == nil || state != ExecutionSucceeded && state != ExecutionRefused {
+	if state != ExecutionSucceeded && state != ExecutionRefused {
 		return errors.New("invalid station execution finish")
 	}
 	result, err := j.Results.Get(ctx, executionName(request), metav1.GetOptions{})

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 const (
@@ -68,13 +70,13 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 		},
 		PatchNode: func(ctx context.Context, ns, name string, patch []byte) (*rlarkv1alpha1.Node, error) {
 			result, err := nodes.patch(ctx, ns, name, patch)
-			if result == nil || err != nil {
+			if err != nil {
 				return nil, err
 			}
 			return result.(*rlarkv1alpha1.Node), nil
 		},
 		Admissions: func(ns string) dynamic.ResourceInterface {
-			return g.stationClient.Resource(nodeAdmissionGVR).Namespace(ns)
+			return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(ns)
 		},
 		AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 			return g.authorizeTenantObjectByName(c, "nodes", ns, name)
@@ -109,24 +111,21 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 		node.Labels["rlark.io/robot-model"] == "" {
 		return conflict()
 	}
-	if g.stationClient == nil {
-		return apierrors.NewServiceUnavailable("station identity is unavailable")
-	}
-	record, err := g.stationClient.Resource(networkEnrollmentGVR).Namespace(node.Namespace).Get(ctx, node.Name, metav1.GetOptions{})
+	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(node.Namespace), node.Name)
 	if err != nil {
 		return err
 	}
-	phase := stationPhase(record)
-	clusterID := stationNestedString(record, "spec", "clusterID")
-	if stationNestedString(record, "spec", "nodeUID") != uid || record.GetDeletionTimestamp() != nil ||
+	phase := stationPhase(&record)
+	clusterID := record.Spec.ClusterID
+	if record.Spec.NodeUID != uid || record.GetDeletionTimestamp() != nil ||
 		phase == "Retired" || phase == "Conflict" || len(validation.IsDNS1123Subdomain(clusterID)) != 0 {
 		return conflict()
 	}
-	cluster, err := g.stationClient.Resource(stationClusterGVR).Get(ctx, clusterID, metav1.GetOptions{})
+	cluster, err := getTyped[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), clusterID)
 	if err != nil {
 		return err
 	}
-	if cluster.GetDeletionTimestamp() != nil || stationNestedString(cluster, "spec", "agentNamespace") != node.Namespace {
+	if cluster.GetDeletionTimestamp() != nil || cluster.Spec.AgentNamespace != node.Namespace {
 		return conflict()
 	}
 	return nil

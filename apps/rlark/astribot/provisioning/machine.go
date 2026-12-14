@@ -139,7 +139,7 @@ func DescribeGPUs(gpus []rlarkv1alpha1.ClusterProvisionGPU) string {
 func BundleScript(registry, expect string) string {
 	return `set -eu
 D=` + BootstrapDir + `
-install -d /var/lib/rlark /opt/rlark/bin /etc/rlark/station
+install -d /var/lib/rlark
 cat > /var/lib/rlark/installer.tar.new
 sum=$(sha256sum /var/lib/rlark/installer.tar.new | cut -d' ' -f1)
 echo "sha256=$sum"

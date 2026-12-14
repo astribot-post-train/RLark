@@ -18,11 +18,14 @@ import {
   type CameraView,
 } from "../lib/cameras";
 import type { LiveStreamChoice } from "../lib/cameraLiveSettings";
-import { robotPowerAfter, robotPowerDesired, type RobotPowerAction } from "../lib/siteNodeDisplay";
+
+import {type RobotPowerAction} from "../lib/robotPower.js";
+import {robotPowerDesired} from "../lib/robotPower.js";
+import {robotPowerAfter} from "../lib/robotPower.js";
 import { stationPhase } from "../lib/stationDisplay";
 import {
-  computeFleetSummary, extractStationMeta, filterAndSortFleetItems,
-  type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode, type StationFleetMeta,
+  computeFleetSummary, extractStationMeta, filterAndSortFleetItems, matchesSummaryFilter,
+  type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode,
 } from "../lib/stationFleet";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
 import { CameraWallView, FleetPagination, WALL_PAGE_SIZE } from "../pages/CameraWallView";
@@ -110,24 +113,6 @@ const bound = (station: StationItem) => (station as RobotStation).status?.node?.
 const guestSelectable = (station: StationItem) => bound(station) && (station as RobotStation).status?.node?.controlsReady === true;
 const guestHoldReady = (station: RobotStation) => bound(station) && station.status?.node?.holdReady === true;
 const guestRestartReady = (station: RobotStation) => bound(station) && station.status?.node?.restartReady === true;
-
-function matchesSummaryFilter(meta: StationFleetMeta, phase: string, filter: SummaryFilter): boolean {
-  switch (filter) {
-    case "allClear": return meta.allClear;
-    case "alerts": return meta.alertSeverity > 0;
-    case "driver": return meta.driverReady;
-    case "powered": return meta.powerBucket === "powered";
-    case "off": return meta.powerBucket === "off";
-    case "home": return meta.home;
-    case "notHome": return meta.notHome;
-    case "calling": return meta.calling;
-    case "camera": return meta.cameraFault;
-    case "occupied": return meta.occupied;
-    case "free": return Boolean(meta.model) && !meta.occupied;
-    case "offline": return phase === "Offline";
-    default: return true;
-  }
-}
 
 // The wall shows the head camera alone; a robot that is not bound shows its tile without asking for a frame.
 function guestPictureCells(station: RobotStation, ask: boolean): CameraCell[] {

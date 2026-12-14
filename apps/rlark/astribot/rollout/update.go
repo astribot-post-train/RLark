@@ -36,36 +36,19 @@ const templateGenerationLabel = "pod-template-generation"
 // DaemonSet is looked at again this often.
 const pendingInterval = 30 * time.Second
 
-// Updater replaces the Pods of every DaemonSet RLark places: node Agents,
-// per-node Tasks, the DaemonSets of Addons, the Station components. Such a
-// DaemonSet carries rlark.io/rollout and replaces nothing by itself
-// (OnDelete); the Updater deletes an outdated Pod and the DaemonSet
-// controller starts the new one.
+// Updater replaces the Pods of every DaemonSet RLark places (rlark.io/rollout, OnDelete): it deletes an outdated
+// Pod and the DaemonSet controller starts the new one. Only Ready nodes count: the controller's own rolling update
+// waits on a Pod of a node that is off, which held every other node's update; here that Pod waits for its node.
 //
-// Only nodes that are Ready count. The DaemonSet controller's own rolling
-// update counts the Pod of a node that is off as unavailable, deletes it, and
-// waits for a deletion no kubelet is there to carry out: one such node held
-// every other node's update. Here that Pod is neither deleted nor counted,
-// and is replaced when its node is back.
+// Every ready node is replaced at once unless the policy names a canary (whose new Pods must be available before any
+// other is touched) or a maxUnavailable bound; with whenIdle a Pod is replaced only on a node not in use.
 //
-// By default every ready node is replaced at once. A policy may name a canary:
-// the first nodes to get a new template, and until their new Pods are
-// available no other is touched. After it, as many are replaced at once as
-// the policy's maxUnavailable leaves among the ready nodes; a new Pod that does
-// not become available uses up the bound like any other. With whenIdle a Pod is replaced only on a node
-// that reports it is not in use.
-//
-// A Pod is deleted only once its node holds the new template's images. Until
-// then a pull Pod stands on the node: the template's images with
-// IfNotPresent, the template's pull secrets and network, and a command that
-// does not exist, so kubelet pulls them as it will for the new Pod, and starts
-// nothing. The old Pod runs meanwhile: a template whose Pods do not pull
-// (imagePullPolicy Never), or whose node reaches its registry only through the
-// old Pod (a Station's tunnel), is replaced on a node that has what the new
-// Pod runs. A pull that fails keeps the old Pod; its pull Pod says why.
+// A Pod is deleted only once its node holds the new template's images: until then a pull Pod (the template's images,
+// pull secrets and network, a command that does not exist) has kubelet pull them while the old Pod runs, so a node
+// that reaches its registry only through the old Pod (a Station's tunnel) is not left without either.
 type Updater struct {
 	Local client.Client
-	// Now is the clock a Pod's minReadySeconds are read against.
+	// Now is the clock a Pod's minReadySeconds are read against (time.Now).
 	Now func() time.Time
 }
 
@@ -82,7 +65,7 @@ func (u *Updater) Setup(localManager ctrl.Manager) error {
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(u.daemonSets), builder.WithPredicates(predicate.Funcs{
 			UpdateFunc: func(e event.UpdateEvent) bool {
 				before, after := e.ObjectOld.(*corev1.Node), e.ObjectNew.(*corev1.Node)
-				return Idle(before) != Idle(after) || nodeReady(before) != nodeReady(after)
+				return Idle(before) != Idle(after) || NodeReady(before) != NodeReady(after)
 			},
 		})).
 		Complete(u)
@@ -96,10 +79,7 @@ func Rolled(daemonSet *appsv1.DaemonSet) bool {
 
 // Roll makes daemonSet one whose Pods RLark replaces as policy says.
 func Roll(daemonSet *appsv1.DaemonSet, policy rlarkv1alpha1.RolloutPolicy) {
-	if daemonSet.Annotations == nil {
-		daemonSet.Annotations = map[string]string{}
-	}
-	daemonSet.Annotations[rlarkv1alpha1.RolloutAnnotation] = policy.Annotation()
+	metav1.SetMetaDataAnnotation(&daemonSet.ObjectMeta, rlarkv1alpha1.RolloutAnnotation, policy.Annotation())
 	daemonSet.Spec.UpdateStrategy = appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType}
 }
 
@@ -110,7 +90,7 @@ func Idle(node *corev1.Node) bool {
 	return reported && value == ""
 }
 
-func nodeReady(node *corev1.Node) bool {
+func NodeReady(node *corev1.Node) bool {
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady {
 			return condition.Status == corev1.ConditionTrue
@@ -149,7 +129,6 @@ func (u *Updater) daemonSets(ctx context.Context, _ client.Object) []reconcile.R
 
 // Reconcile deletes the outdated Pods of one DaemonSet that may be replaced now.
 func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (reconcile.Result, error) {
-	logger := log.FromContext(ctx).WithValues("daemonset", request.NamespacedName)
 	var daemonSet appsv1.DaemonSet
 	if err := u.Local.Get(ctx, request.NamespacedName, &daemonSet); err != nil {
 		return reconcile.Result{}, client.IgnoreNotFound(err)
@@ -170,110 +149,135 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 	if err := u.Local.List(ctx, &pods, client.InNamespace(daemonSet.Namespace), client.MatchingLabels(daemonSet.Spec.Selector.MatchLabels)); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list the DaemonSet's Pods: %w", err)
 	}
-	now := time.Now()
-	if u.Now != nil {
-		now = u.Now()
-	}
 	generation := daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
-	nodes := map[string]*corev1.Node{}
-	var broken, replaceable []*corev1.Pod
-	// Among the Pods on ready nodes: readyNodes of them in all, updated that
-	// run the current template and are available, inFlight that are on their
-	// way to it (being deleted, or new and not available yet), held that are
-	// outdated, do not run, and are on a node in use.
-	owned, readyNodes, updated, inFlight, held, outdated := 0, 0, 0, 0, 0, 0
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		if !metav1.IsControlledBy(pod, &daemonSet) {
-			continue
-		}
-		owned++
-		node, found := nodes[pod.Spec.NodeName]
-		if !found {
-			node = &corev1.Node{}
-			if err := u.Local.Get(ctx, types.NamespacedName{Name: pod.Spec.NodeName}, node); err != nil {
-				if !apierrors.IsNotFound(err) {
-					return reconcile.Result{}, fmt.Errorf("get node %s: %w", pod.Spec.NodeName, err)
-				}
-				node = nil
-			}
-			nodes[pod.Spec.NodeName] = node
-		}
-		old := pod.Labels[templateGenerationLabel] != generation
-		if old {
-			outdated++
-		}
-		if node == nil || !nodeReady(node) {
-			continue
-		}
-		readyNodes++
-		available := podAvailable(pod, daemonSet.Spec.MinReadySeconds, now)
-		switch {
-		case !old && available:
-			updated++
-		case !old || pod.DeletionTimestamp != nil:
-			inFlight++
-		case available:
-			if !policy.WhenIdle || Idle(node) {
-				replaceable = append(replaceable, pod)
-			}
-		default:
-			// The old template, and not running anyway.
-			if !policy.WhenIdle || Idle(node) {
-				broken = append(broken, pod)
-			} else {
-				held++
-			}
-		}
-	}
-	pulls, err := u.pulls(ctx, &daemonSet, outdated > 0)
+	c, err := u.census(ctx, &daemonSet, pods.Items, policy, generation)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	if outdated == 0 {
+	pulls, err := u.pulls(ctx, &daemonSet, c.outdated > 0)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if c.outdated == 0 {
 		return reconcile.Result{}, nil
 	}
 	// A node whose Pod was deleted and is not started again yet has no Pod to
 	// count, but is as much on its way as one being replaced.
-	if missing := int(daemonSet.Status.DesiredNumberScheduled) - owned; missing > 0 {
-		inFlight += missing
+	if missing := int(daemonSet.Status.DesiredNumberScheduled) - c.owned; missing > 0 {
+		c.inFlight += missing
 	}
-	sort.Slice(replaceable, func(i, j int) bool { return replaceable[i].Spec.NodeName < replaceable[j].Spec.NodeName })
-	var replace []*corev1.Pod
-	if canary := policy.CanaryNodes(); updated < canary {
-		// The canary is a Pod that ran: one that did not run before says
-		// nothing of the new template when it does not run after.
-		candidates := append(replaceable, broken...)
-		replace = candidates[:max(0, min(canary-updated-inFlight, len(candidates)))]
-	} else {
-		bound, err := policy.Unavailable(readyNodes)
-		if err != nil {
-			return reconcile.Result{}, reconcile.TerminalError(fmt.Errorf("read maxUnavailable: %w", err))
-		}
-		// An outdated Pod that does not run anyway costs nothing to replace;
-		// the ones that do run go within what the bound leaves.
-		replace = append(broken, replaceable[:max(0, min(bound-inFlight-held-len(broken), len(replaceable)))]...)
+	replace, err := c.toReplace(policy)
+	if err != nil {
+		return reconcile.Result{}, reconcile.TerminalError(err)
 	}
 	for _, pod := range replace {
-		pull := pulls[pod.Spec.NodeName]
-		if waiting, err := u.pulled(ctx, &daemonSet, nodes[pod.Spec.NodeName], pull); err != nil || waiting != "" {
-			if err != nil {
-				return reconcile.Result{}, err
-			}
-			logger.Info("the node does not hold the new template's images yet", "node", pod.Spec.NodeName, "pull", waiting)
-			continue
-		}
-		if err := u.Local.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); client.IgnoreNotFound(err) != nil {
-			return reconcile.Result{}, fmt.Errorf("delete outdated Pod %s: %w", pod.Name, err)
-		}
-		logger.Info("replacing an outdated Pod", "pod", pod.Name, "node", pod.Spec.NodeName, "templateGeneration", generation, "updated", updated, "readyNodes", readyNodes)
-		if pull != nil {
-			if err := u.Local.Delete(ctx, pull); client.IgnoreNotFound(err) != nil {
-				return reconcile.Result{}, fmt.Errorf("delete pull Pod %s: %w", pull.Name, err)
-			}
+		if err := u.replace(ctx, &daemonSet, pod, c, pulls[pod.Spec.NodeName], generation); err != nil {
+			return reconcile.Result{}, err
 		}
 	}
 	return reconcile.Result{RequeueAfter: pendingInterval}, nil
+}
+
+// replace deletes an outdated Pod, and the Pod that pulled the new template's images on its node, once the node
+// holds them.
+func (u *Updater) replace(ctx context.Context, daemonSet *appsv1.DaemonSet, pod *corev1.Pod, c podCensus, pull *corev1.Pod, generation string) error {
+	logger := log.FromContext(ctx).WithValues("daemonset", client.ObjectKeyFromObject(daemonSet))
+	waiting, err := u.pulled(ctx, daemonSet, c.nodes[pod.Spec.NodeName], pull)
+	if err != nil {
+		return err
+	}
+	if waiting != "" {
+		logger.Info("the node does not hold the new template's images yet", "node", pod.Spec.NodeName, "pull", waiting)
+		return nil
+	}
+	if err := u.Local.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("delete outdated Pod %s: %w", pod.Name, err)
+	}
+	logger.Info("replacing an outdated Pod", "pod", pod.Name, "node", pod.Spec.NodeName, "templateGeneration", generation, "updated", c.updated, "readyNodes", c.readyNodes)
+	if pull == nil {
+		return nil
+	}
+	if err := u.Local.Delete(ctx, pull); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("delete pull Pod %s: %w", pull.Name, err)
+	}
+	return nil
+}
+
+// podCensus is a DaemonSet's Pods as Reconcile counts them. Among the Pods on ready nodes: readyNodes of them in
+// all, updated that run the current template and are available, inFlight that are on their way to it (being deleted,
+// or new and not available yet), held that are outdated, do not run, and are on a node in use. replaceable are the
+// outdated ones that run and broken those that do not, on nodes where they may be replaced now.
+type podCensus struct {
+	owned, readyNodes, updated, inFlight, held, outdated int
+	broken, replaceable                                  []*corev1.Pod
+	// nodes are the nodes of the Pods by name; nil for one that is gone.
+	nodes map[string]*corev1.Node
+}
+
+func (u *Updater) census(ctx context.Context, daemonSet *appsv1.DaemonSet, pods []corev1.Pod, policy rlarkv1alpha1.RolloutPolicy, generation string) (podCensus, error) {
+	c := podCensus{nodes: map[string]*corev1.Node{}}
+	now := u.Now()
+	for i := range pods {
+		pod := &pods[i]
+		if !metav1.IsControlledBy(pod, daemonSet) {
+			continue
+		}
+		c.owned++
+		node, found := c.nodes[pod.Spec.NodeName]
+		if !found {
+			node = &corev1.Node{}
+			if err := u.Local.Get(ctx, types.NamespacedName{Name: pod.Spec.NodeName}, node); err != nil {
+				if !apierrors.IsNotFound(err) {
+					return podCensus{}, fmt.Errorf("get node %s: %w", pod.Spec.NodeName, err)
+				}
+				node = nil
+			}
+			c.nodes[pod.Spec.NodeName] = node
+		}
+		old := pod.Labels[templateGenerationLabel] != generation
+		if old {
+			c.outdated++
+		}
+		if node == nil || !NodeReady(node) {
+			continue
+		}
+		c.readyNodes++
+		available, mayReplace := podAvailable(pod, daemonSet.Spec.MinReadySeconds, now), !policy.WhenIdle || Idle(node)
+		switch {
+		case !old && available:
+			c.updated++
+		case !old || pod.DeletionTimestamp != nil:
+			c.inFlight++
+		case available:
+			if mayReplace {
+				c.replaceable = append(c.replaceable, pod)
+			}
+		case mayReplace:
+			// The old template, and not running anyway.
+			c.broken = append(c.broken, pod)
+		default:
+			c.held++
+		}
+	}
+	return c, nil
+}
+
+// toReplace are the outdated Pods to replace now: the canary's first, then as many as the policy's bound leaves.
+func (c podCensus) toReplace(policy rlarkv1alpha1.RolloutPolicy) ([]*corev1.Pod, error) {
+	sort.Slice(c.replaceable, func(i, j int) bool { return c.replaceable[i].Spec.NodeName < c.replaceable[j].Spec.NodeName })
+	if canary := policy.CanaryNodes(); c.updated < canary {
+		// The canary is a Pod that ran: one that did not run before says
+		// nothing of the new template when it does not run after.
+		candidates := append(c.replaceable, c.broken...)
+		return candidates[:max(0, min(canary-c.updated-c.inFlight, len(candidates)))], nil
+	}
+	bound, err := policy.Unavailable(c.readyNodes)
+	if err != nil {
+		return nil, fmt.Errorf("read maxUnavailable: %w", err)
+	}
+	// An outdated Pod that does not run anyway costs nothing to replace;
+	// the ones that do run go within what the bound leaves.
+	return append(c.broken, c.replaceable[:max(0, min(bound-c.inFlight-c.held-len(c.broken), len(c.replaceable)))]...), nil
 }
 
 // The labels of a pull Pod: the DaemonSet it pulls for and the template generation whose images it pulls.
@@ -358,15 +362,15 @@ func (u *Updater) pulled(ctx context.Context, daemonSet *appsv1.DaemonSet, node 
 
 // pullPod is a Pod on node that has kubelet pull images as daemonSet's Pods pull them, and runs nothing.
 func pullPod(daemonSet *appsv1.DaemonSet, node string, images []string) *corev1.Pod {
-	template := daemonSet.Spec.Template.Spec
+	template, generation := daemonSet.Spec.Template.Spec, daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
 	containers := make([]corev1.Container, 0, len(images))
 	for i, image := range images {
 		containers = append(containers, corev1.Container{Name: fmt.Sprintf("image-%d", i), Image: image, ImagePullPolicy: corev1.PullIfNotPresent, Command: []string{pullOnly}})
 	}
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: daemonSet.Name + "-pull" + daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration] + "-" + node, Namespace: daemonSet.Namespace,
-			Labels:          map[string]string{PullForLabel: daemonSet.Name, pullTemplateLabel: daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]},
+			Name: daemonSet.Name + "-pull" + generation + "-" + node, Namespace: daemonSet.Namespace,
+			Labels:          map[string]string{PullForLabel: daemonSet.Name, pullTemplateLabel: generation},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "DaemonSet", Name: daemonSet.Name, UID: daemonSet.UID}},
 		},
 		Spec: corev1.PodSpec{

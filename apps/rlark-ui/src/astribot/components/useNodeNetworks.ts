@@ -5,6 +5,7 @@ import { siteNodesApi } from "../api";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { forEachLimited } from "../lib/forEachLimited";
 import {
+  nodeNetworkKey,
   nodeSelfLink,
   type NodeNetworkDisplay,
   type SiteNodeLinks,
@@ -25,16 +26,14 @@ export function useNodeNetworks(nodes: CRDNode[]) {
     {},
   );
   const keys = useMemo(
-    () =>
-      JSON.stringify(
-        nodes
-          .map((node) => [node.metadata.namespace ?? "", node.metadata.name])
-          .sort(),
-      ),
+    () => JSON.stringify(nodes.map(nodeNetworkKey).sort()),
     [nodes],
   );
   useEffect(() => {
-    const targets = JSON.parse(keys) as Array<[string, string]>;
+    const targets = (JSON.parse(keys) as string[]).map((key) => {
+      const slash = key.indexOf("/");
+      return [key, key.slice(0, slash), key.slice(slash + 1)] as const;
+    });
     const controller = new AbortController();
     const { signal } = controller;
     let timer = 0;
@@ -44,9 +43,9 @@ export function useNodeNetworks(nodes: CRDNode[]) {
         clusterForStation(clusters, namespace)?.id;
       const next: Record<string, NodeNetworkDisplay> = {};
       const sites: Record<string, SiteNodeLinks> = {};
-      const read = async ([namespace, name]: [string, string]) => {
+      const read = async ([key, namespace, name]: readonly [string, string, string]) => {
         const clusterID = clusterOf(namespace);
-        next[`${namespace}/${name}`] = clusterID
+        next[key] = clusterID
           ? await requestJson<Summary>(
               withQuery(`/api/v1/node-networks/${encodeURIComponent(name)}`, {
                 cluster_id: clusterID,
@@ -68,7 +67,7 @@ export function useNodeNetworks(nodes: CRDNode[]) {
           .list(clusterID, signal)
           .catch(() => ({ items: [] }));
         for (const item of items)
-          sites[`${namespace}/${item.node_name}`] = {
+          sites[nodeNetworkKey({ metadata: { namespace, name: item.node_name } } as CRDNode)] = {
             online: item.online,
             links: item.network?.links ?? [],
             summary: item.network?.link_summary ?? "",
@@ -78,7 +77,7 @@ export function useNodeNetworks(nodes: CRDNode[]) {
       };
       await Promise.all([
         forEachLimited(targets, 6, signal, read),
-        ...[...new Set(targets.map(([namespace]) => namespace))].map(readSites),
+        ...[...new Set(targets.map(([, namespace]) => namespace))].map(readSites),
       ]);
       for (const [key, site] of Object.entries(sites))
         next[key] = { ...next[key], site };

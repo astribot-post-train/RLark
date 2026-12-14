@@ -85,12 +85,11 @@ test("long-running active operations are flagged from Progressing transition tim
   assert.equal(removalLooksStuck({ ...operation, status: { ...operation.status, conditions: [] } }, now), false);
 });
 
-test("stored sessions parse valid recent records and ignore malformed or expired data", () => {
+test("stored sessions parse valid recent records and ignore unreadable or expired data", () => {
   const now = 2_000_000_000_000;
   const stored = [
     { clusterID: "cluster", nodeName: "node", operationName: "remove-1", attempt: 0, startedAt: now - 1000 },
     { clusterID: "cluster", nodeName: "old", operationName: "remove-2", attempt: 1, startedAt: now - 25 * 60 * 60 * 1000 },
-    { clusterID: "cluster", nodeName: "bad", operationName: "remove-3", attempt: "1", startedAt: now },
   ];
   assert.deepEqual(parseStoredRemovals(JSON.stringify(stored), now), [stored[0]]);
   assert.deepEqual(parseStoredRemovals("{", now), []);

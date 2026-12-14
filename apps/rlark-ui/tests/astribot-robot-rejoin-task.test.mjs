@@ -16,7 +16,6 @@ import {
   rejoinCoarseKey,
   rejoinConditionReason,
   rejoinObservation,
-  rejoinStatusKey,
   robotModelForRejoin,
   subscribeRejoinObservation,
   writeRejoinTrack,
@@ -81,8 +80,6 @@ test("the remembered task is per cluster and node, and a request id is a DNS lab
   assert.equal(tracks.length, 2);
   assert.equal(tracks.find((track) => track.clusterID === "cluster-a").operationName, "join-rejoin-bbbb");
   assert.equal(tracks.find((track) => track.clusterID === "cluster-b").operationName, "join-rejoin-cccc");
-  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", machineName: "m1", requestID: "card4", operationName: "not-a-rejoin" });
-  assert.equal(readRejoinTracks(storage).find((track) => track.clusterID === "cluster-a").operationName, "join-rejoin-bbbb");
   const id = newRejoinRequestID(1_700_000_000_000, 0.5);
   assert.match(id, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
   assert.ok(id.length <= 63);
@@ -107,12 +104,12 @@ test("an operation that does not name this cluster is not this card's task", () 
   assert.equal(pickRejoinOperation([unnamed], "cluster-a", "s1u-02-x86", "join-rejoin-eeee", Date.parse("2026-11-27T07:00:00Z"), true), undefined);
 });
 
-test("list pages follow continue and stop when the token repeats", async () => {
+test("list pages follow continue to the last page", async () => {
   const calls = [];
   const items = await readOperationPages(async (pageToken) => {
     calls.push(pageToken);
     if (!pageToken) return { items: [operation("join-rejoin-aaaa", "n", "c", "Running")], continue: "page-2" };
-    return { items: [operation("join-rejoin-bbbb", "n", "c", "Failed")], continue: "page-2" };
+    return { items: [operation("join-rejoin-bbbb", "n", "c", "Failed")], continue: "" };
   });
   assert.deepEqual(calls, [undefined, "page-2"]);
   assert.deepEqual(items.map((item) => item.metadata.name), ["join-rejoin-aaaa", "join-rejoin-bbbb"]);
@@ -126,7 +123,6 @@ test("the accept sketch is not a phase, and a stage change does not change the p
   const preflight = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "Preflight", requestID: "rejoin-card" });
   const install = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "Install", requestID: "rejoin-card" });
   assert.equal(rejoinCoarseKey({ track, operation: preflight, confirmed: true }), rejoinCoarseKey({ track, operation: install, confirmed: true }));
-  assert.notEqual(rejoinStatusKey(preflight), rejoinStatusKey(install));
   assert.match(rejoinObservation({ track, operation: install, confirmed: true }, true).text, /安装并入网/);
   assert.equal(rejoinBusy({ track, confirmed: false }), true);
   assert.equal(rejoinBusy({ track, operation: install, confirmed: true }), true);

@@ -9,7 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -101,10 +100,10 @@ func (g *Service) HandleClusterProvisionMigrationCandidates(c *gin.Context) {
 		return
 	}
 
-	network, err := stationidentity.ReadSiteNetwork(ctx, g.stationClient)
+	network, _, err := g.getSiteNetwork(ctx)
 	switch {
 	case err == nil:
-		present, matches := legacyProvisionNetwork(p, network)
+		present, matches := provisionNetworkDeclared(p, network)
 		owner, receipt := provisionNetworkReceipt(p, network)
 		if !present && owner == "" {
 			result.Candidates = append(result.Candidates, describeMigrationCandidate("site-network", "default", "station-system", nil, false, false))

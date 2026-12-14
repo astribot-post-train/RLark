@@ -59,7 +59,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		}
 	}
 	reader := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).Build()
-	req := JobRequest{JobUID: childUID, PodName: pod.Name, PodUID: "wrong", Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
+	req := JobRequest{JobUID: childUID, Mode: ClusterOnlyMode, PodName: pod.Name, PodUID: "wrong", Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
 	if err := runImageJob(t.Context(), members, reader, req); err == nil {
 		t.Fatal("Job with wrong Pod UID was accepted")
 	}
@@ -221,7 +221,7 @@ func TestVanishedUpgradePodUsesOriginalJobEvidence(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			member := fake.NewClientset(test.objects...)
-			ok, err := executorExited(t.Context(), member, "upgrade-job/child", test.executor, test.holder, test.job)
+			ok, err := ExecutorExited(t.Context(), member, "upgrade-job/child", test.executor, test.holder, test.job)
 			if err != nil || ok != test.want {
 				t.Fatalf("allowed = %v, err = %v", ok, err)
 			}

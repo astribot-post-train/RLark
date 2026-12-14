@@ -5,11 +5,9 @@ import (
 	"errors"
 )
 
-// The tunnel says whether the agent is ready (readiness.announce), and the
-// Server keeps the heartbeat of a ready agent only. The agent connects before
-// it is ready (the Server makes the agent's namespace and permissions when it
-// connects, and the first watches need them), and connects anew whenever its
-// readiness changes: a session that ends for that reason ends with errReadinessChanged.
+// The agent connects before it is ready (the Server makes its namespace and permissions on connect, which
+// the first watches need) and reconnects whenever its readiness changes, since the Server keeps the
+// heartbeat of a ready agent only; such a session ends with errReadinessChanged.
 var errReadinessChanged = errors.New("the agent's readiness changed")
 
 // closeWhenChanged ends a session when the agent's readiness changes or the

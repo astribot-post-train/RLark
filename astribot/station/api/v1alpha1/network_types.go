@@ -114,7 +114,7 @@ type SiteNetworkSite struct {
 	// of its own: machines of one build, each behind a device of its own
 	// that has the same address on every one of them (a robot's computer
 	// behind the robot's router), are declared once.
-	LeafUplink *SiteNetworkLeafUplink `json:"leafUplink,omitempty"`
+	LeafUplink *SiteNetworkUplink `json:"leafUplink,omitempty"`
 	// LeavesLocalOnly restricts leaves of this site to Site-scoped endpoints
 	// (their own site and reaches), never Public endpoints: leaves reach remote
 	// sites through the site's relay instead of dialling out over the internet.
@@ -224,13 +224,6 @@ type SiteNetworkUplink struct {
 	Gateway string `json:"gateway"`
 }
 
-// SiteNetworkLeafUplink is the uplink every leaf of a site has. What makes
-// the device at Gateway let a new leaf out belongs to the leaf's kind of
-// machine (NodeClass, uplink).
-type SiteNetworkLeafUplink struct {
-	SiteNetworkUplink `json:",inline"`
-}
-
 // SiteNetworkDiscovery has the hubs of a site look, on the site's own
 // network, for machines that are not nodes yet: hosts whose SSH host key is
 // one a NodeClass declares as its factory's. A hub reads the key and asks for
@@ -256,7 +249,7 @@ type SiteNetworkDiscovery struct {
 	// +kubebuilder:default=30
 	IntervalSeconds int32 `json:"intervalSeconds,omitempty"`
 	// IncludeUnclassified opts this site into credential-free SSH candidate
-	// discovery. Release A controllers keep the field absent in Hub documents.
+	// discovery.
 	IncludeUnclassified bool `json:"includeUnclassified,omitempty"`
 	// SSHPorts are extra ports probed for hosts without a class fingerprint.
 	// An empty value means the default port 22 when the feature is enabled.

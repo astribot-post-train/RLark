@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -38,7 +39,7 @@ func TestDeleteStationDeletesARecordNoNodeStandsOn(t *testing.T) {
 		if recorder.Code != want {
 			t.Fatalf("%s = %d, want %d", name, recorder.Code, want)
 		}
-		_, err := client.Resource(networkEnrollmentGVR).Namespace("agent-a").Get(t.Context(), name, metav1.GetOptions{})
+		_, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Get(t.Context(), name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) != (want == http.StatusOK) {
 			t.Fatalf("%s after the request: %v", name, err)
 		}
@@ -103,7 +104,7 @@ func TestForgetConflictDeletesOnlySelectedEnrollment(t *testing.T) {
 	if got := call("enrollment-old", false); got != http.StatusOK {
 		t.Fatalf("idempotent retry: %d", got)
 	}
-	resource := client.Resource(networkEnrollmentGVR).Namespace("agent-a")
+	resource := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a")
 	newEnrollment := old.DeepCopy()
 	newEnrollment.SetUID("enrollment-new")
 	if _, err := resource.Create(t.Context(), newEnrollment, metav1.CreateOptions{}); err != nil {

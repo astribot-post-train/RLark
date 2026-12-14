@@ -1,5 +1,6 @@
 """Bounded H.264 publisher for the S1U camera Addon."""
 
+import contextlib
 import os
 import re
 import select
@@ -10,12 +11,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 
 def encoder_command(destination, fps):
-    target = urlsplit(destination)
-    if target.scheme not in ("rtsp", "rtsps") or not target.hostname or not target.path.strip("/"):
-        raise ValueError("an RTSP publisher needs a configured host and stream path")
-    if not 1 <= fps <= 10:
-        raise ValueError("the H.264 substream supports 1 through 10 FPS")
-
+    """FFmpeg's command; ``destination`` was validated by publisher_path."""
     return [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
         "-f", "image2pipe", "-framerate", str(fps), "-c:v", "mjpeg", "-i", "pipe:0",
@@ -43,6 +39,25 @@ def publisher_path(destination_prefix, node):
     return prefix
 
 
+def write_frame(descriptor, poll, jpeg, deadline, lease_active):
+    """Write one JPEG to FFmpeg's non-blocking stdin; returns None on success or an exit reason."""
+    remaining = memoryview(jpeg)
+    while remaining:
+        if not lease_active():
+            return "lease_expired"
+        if time.monotonic() >= deadline:
+            return "encoder_stalled"
+        if not poll.poll(100):
+            continue
+        try:
+            remaining = remaining[os.write(descriptor, remaining):]
+        except BlockingIOError:
+            continue
+        except BrokenPipeError:
+            return "encoder_exited"
+    return None
+
+
 def publish(camera_frame, destination, fps, lease_active):
     """Forward fresh JPEGs until the lease expires or the source stops.
 
@@ -66,44 +81,25 @@ def publish(camera_frame, destination, fps, lease_active):
                 return "encoder_exited"
             began = time.monotonic()
             jpeg, age, sequence = camera_frame()
-            if jpeg and age is not None and age < 5 and sequence != previous:
-                remaining = memoryview(jpeg)
-                deadline = began + 2
-                while remaining:
-                    if not lease_active():
-                        return "lease_expired"
-                    if time.monotonic() >= deadline:
-                        return "encoder_stalled"
-                    if not poll.poll(100):
-                        continue
-                    try:
-                        remaining = remaining[os.write(descriptor, remaining):]
-                    except BlockingIOError:
-                        continue
-                    except BrokenPipeError:
-                        return "encoder_exited"
-                previous = sequence
-                last_frame = time.monotonic()
+            fresh = jpeg and age is not None and age < 5 and sequence != previous
+            failed = write_frame(descriptor, poll, jpeg, began + 2, lease_active) if fresh else None
+            if failed:
+                return failed
+            if fresh:
+                previous, last_frame = sequence, time.monotonic()
             elif began - last_frame >= 5:
                 return "source_stale"
             time.sleep(max(0, 1 / fps - (time.monotonic() - began)))
         return "lease_expired"
     finally:
-        try:
+        with contextlib.suppress(OSError):  # an encoder that died has no pipe to flush into
             process.stdin.close()
-        finally:
-            try:
-                process.terminate()
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-                process.wait()
+        process.terminate()
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 class SourceLease:
@@ -112,8 +108,8 @@ class SourceLease:
     def __init__(self, frame, destination_prefix, node, fps=8, username="", password=""):
         self.frame = frame
         target = urlsplit(destination_prefix.rstrip("/"))
-        if bool(username) != bool(password) or (username and (target.username or target.password)):
-            raise ValueError("RTSP credentials must be a username/password pair outside the URL")
+        if username and (target.username or target.password):
+            raise ValueError("RTSP credentials must be outside the URL")
         if username:
             netloc = "%s:%s@%s" % (quote(username, safe=""), quote(password, safe=""), target.netloc)
             target = target._replace(netloc=netloc)

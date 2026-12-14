@@ -396,8 +396,8 @@ spec:
                       Pressures are the DiskPressure, MemoryPressure and PIDPressure
                       conditions that are True on the member Node, read by station-api when
                       it verified the report. The list is written with every report, so an
-                      empty one says the Node is under none and a missing one that the report
-                      was stored by a station-api from before the field.
+                      empty one says the Node is under none and a missing one that the
+                      report says nothing of pressure.
                     items:
                       enum:
                       - DiskPressure
@@ -446,8 +446,9 @@ spec:
                     format: date-time
                     type: string
                   systemUUID:
-                    description: SystemUUID is evidence only and must not be used
-                      to authorize a binding.
+                    description: |-
+                      SystemUUID tells the record's machine joined again (reinstalled) from
+                      another machine; the Node's cluster membership is what authorizes it.
                     type: string
                   wireguard:
                     properties:

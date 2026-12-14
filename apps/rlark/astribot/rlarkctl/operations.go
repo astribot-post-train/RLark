@@ -46,6 +46,8 @@ type operation struct {
 	columns, only string
 	// wait is how --wait follows what the request started.
 	wait *waitFor
+	// together: the targets are asked for all at once (a site's robots are set together), not one after another.
+	together bool
 }
 
 // waitFor reads a path ({arg}, {flag} and {.field} of the answer filled in) until field has one of done, or of failed.
@@ -146,10 +148,10 @@ func operations() []operation {
 		{use: "robot release <name>", method: remove, path: nodes + "/{name}/robot-claim", short: "Release a robot's claim", query: "namespace=@namespace holder force reason", note: "The Run that holds it loses the robot."},
 		{use: "robot restart-driver <name>", method: post, path: nodes + "/{name}/robot-restart", short: "Restart the driver (or motors and driver) for the Run that holds the robot", query: "namespace=@namespace", body: `{"request_id":"ctl-{id}"}`, fields: "level=driver holder!", note: "The robot's driver stops; the arms come down."},
 		{use: "robot machine-restart <name>", method: post, path: nodes + "/{name}/machine-restart", short: "Queue a UID-bound restart with the station operator role", query: "namespace!", fields: "cluster_id! node_uid! request_id!", note: "The station records the request before the device evaluates its maintenance checks."},
-		{use: "robot mark <name...>", method: put, path: nodes + "/{name}/station-mark", short: "Mark a robot for repair or disable it; --mark= clears", query: "namespace=@namespace", fields: "mark! reason holder", note: "A mark takes the robot from the Run that holds it, and no Run can claim it until the mark is cleared."},
-		{use: "robot call <name...>", method: put, path: nodes + "/{name}/robot-call", short: "Toggle a robot's locate call (red lamp, with voice unless call-mute)", query: "namespace=@namespace", fields: "active!:bool"},
-		{use: "robot call-mute <name...>", method: put, path: nodes + "/{name}/robot-call-mute", short: "Mute or unmute the voice of a robot's calls, manual and repair", query: "namespace=@namespace", fields: "muted!:bool"},
-		{use: "robot pose <name...>", method: put, path: nodes + "/{name}/robot-pose", short: "Keep a robot at its home pose while idle and ready (--desired=home); --desired= clears", query: "namespace=@namespace", fields: "desired!"},
+		{use: "robot mark <name...>", method: put, path: nodes + "/{name}/station-mark", short: "Mark a robot for repair or disable it; --mark= clears", query: "namespace=@namespace", fields: "mark! reason holder", note: "A mark takes the robot from the Run that holds it, and no Run can claim it until the mark is cleared.", together: true},
+		{use: "robot call <name...>", method: put, path: nodes + "/{name}/robot-call", short: "Toggle a robot's locate call (red lamp, with voice unless call-mute)", query: "namespace=@namespace", fields: "active!:bool", together: true},
+		{use: "robot call-mute <name...>", method: put, path: nodes + "/{name}/robot-call-mute", short: "Mute or unmute the voice of a robot's calls, manual and repair", query: "namespace=@namespace", fields: "muted!:bool", together: true},
+		{use: "robot pose <name...>", method: put, path: nodes + "/{name}/robot-pose", short: "Keep a robot at its home pose while idle and ready (--desired=home); --desired= clears", query: "namespace=@namespace", fields: "desired!", together: true},
 		{use: "robot roll-call-status <name> <namespace> <node_uid>", method: post, path: crds + "robots/pose", short: "Read a robot's latest roll call", body: `{"action":"roll_call_status","request_id":"","robots":[{"name":"{name}","namespace":"{namespace}","node_uid":"{node_uid}"}]}`, unasked: "only reads status"},
 		{use: "robot stop-roll-call <name> <namespace> <node_uid> <request_id>", method: post, path: crds + "robots/pose", short: "End a specific robot roll call", body: `{"action":"roll_call_stop","request_id":"{request_id}","robots":[{"name":"{name}","namespace":"{namespace}","node_uid":"{node_uid}"}]}`, unasked: "only ends the identified operation"},
 		{use: "robot station <name> <station>", method: put, path: nodes + "/{name}/station", short: "Set the station number a robot stands at", query: "namespace=@namespace", body: `{"station":"{station}"}`},
@@ -217,7 +219,7 @@ func operations() []operation {
 		{use: "nodeclass set-access <name>", method: put, path: "/api/v1/station/node-classes/{name}/access", short: "Enter a class's passwords", secrets: "node_password sudo_password?", note: "They take the place of the stored ones."},
 		{use: "nodeclass naming <name>", method: put, path: "/api/v1/station/node-classes/{name}/naming", short: "Set how a class's machines are named", fields: "nodeName! displayName labels:map bodySerial", note: "What is not given goes from the naming. Nodes that have a name keep it."},
 		{use: "robotmodel list", method: get, path: "/api/v1/station/robot-models", short: "List robot models", columns: "NAME=name DISPLAY=displayName VENDOR=vendor REFERENCES=references"},
-		{use: "robotmodel delete <name...>", method: remove, path: "/api/v1/station/robot-models/{name}", short: "Delete a model nothing refers to"},
+		{use: "robotmodel delete <name...>", method: remove, path: "/api/v1/station/robot-models/{name}", short: "Delete a model nothing refers to", together: true},
 
 		{use: "network get", method: get, path: "/api/v1/station/site-network", short: "The site network: sites, members, what cannot be reached"},
 		{use: "network spec", method: get, path: "/api/v1/station/site-network/spec", short: "What is declared of the site network"},
@@ -306,16 +308,18 @@ func operations() []operation {
 		{use: "systemconfig api-reference", method: get, path: "/api/v1/api-reference", short: "The API as the console's reference page shows it"},
 	}
 	// What every one of these resources has.
-	for _, resource := range []struct{ group, columns, note string }{
-		{"job", "", "The Job and its record go."},
-		{"task", "NAME=metadata.name NAMESPACE=metadata.namespace JOB=metadata.labels[rlinf.io/job] PHASE=status.phase NODE=status.observedNode", "Its workers end."},
-		{"workflow", "NAME=metadata.name PHASE=status.phase SUSPENDED=spec.suspended CREATED=metadata.creationTimestamp", "The Workflow and its Jobs go."},
-		{"domain", "NAME=metadata.name CIDR=spec.cidr PHASE=status.phase CREATED=metadata.creationTimestamp", "Jobs can no longer use it."},
+	for _, resource := range []struct {
+		group, query, columns, note, createNote string
+		noCreate                                bool
+		createWait                              *waitFor
+	}{
+		{group: "job", note: "The Job and its record go.", createNote: "An archived job of the same name is replaced.",
+			createWait: &waitFor{path: crds + "jobs/{.metadata.name}", field: "status.phase", done: jobSettled.done, failed: jobSettled.failed, fresh: ofGeneration}},
+		{group: "task", query: "namespace!", columns: "NAME=metadata.name NAMESPACE=metadata.namespace JOB=metadata.labels[rlinf.io/job] PHASE=status.phase NODE=status.observedNode", note: "Its workers end."},
+		{group: "workflow", columns: "NAME=metadata.name PHASE=status.phase SUSPENDED=spec.suspended CREATED=metadata.creationTimestamp", note: "The Workflow and its Jobs go.", createNote: "An archived workflow of the same name is replaced."},
+		{group: "domain", columns: "NAME=metadata.name CIDR=spec.cidr PHASE=status.phase CREATED=metadata.creationTimestamp", note: "Jobs can no longer use it.", noCreate: true},
 	} {
-		path, query := crds+resource.group+"s", ""
-		if resource.group == "task" {
-			query = "namespace!"
-		}
+		path, query := crds+resource.group+"s", resource.query
 		one := path + "/{name}"
 		if resource.columns != "" {
 			ops = append(ops, operation{use: resource.group + " list", method: get, path: path, short: "List " + resource.group + "s", query: "namespace labelSelector fieldSelector limit", columns: resource.columns})
@@ -324,15 +328,8 @@ func operations() []operation {
 			operation{use: resource.group + " replace <name>", method: put, path: one, short: "Replace a " + resource.group + " (--file, of get -o json)", query: query, takesBody: true, note: "The stored " + resource.group + " becomes the file's."},
 			operation{use: resource.group + " patch <name...>", method: patch, path: one, short: "Patch a " + resource.group + " (--data, a merge patch)", query: query, takesBody: true, note: patched},
 			operation{use: resource.group + " delete <name...>", method: remove, path: one, short: "Delete a " + resource.group, query: query, note: resource.note})
-		if resource.group != "domain" {
-			create := operation{use: resource.group + " create", method: post, path: path, short: "Create a " + resource.group + " (--file)", query: query, takesBody: true}
-			if resource.group == "job" || resource.group == "workflow" {
-				create.note = "An archived " + resource.group + " of the same name is replaced."
-			}
-			if resource.group == "job" {
-				create.wait = &waitFor{path: crds + "jobs/{.metadata.name}", field: "status.phase", done: jobSettled.done, failed: jobSettled.failed, fresh: ofGeneration}
-			}
-			ops = append(ops, create)
+		if !resource.noCreate {
+			ops = append(ops, operation{use: resource.group + " create", method: post, path: path, short: "Create a " + resource.group + " (--file)", query: query, takesBody: true, note: resource.createNote, wait: resource.createWait})
 		}
 	}
 	return ops

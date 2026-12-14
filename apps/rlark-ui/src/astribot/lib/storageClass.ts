@@ -60,15 +60,6 @@ export type StorageClassFormState = {
   description: string;
 };
 
-function stringMap(value: unknown): Record<string, string> {
-  if (!value || typeof value !== "object") return {};
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string",
-    ),
-  );
-}
-
 /** The request body the form submits: only the fields of its type. */
 export function storageClassPayload(form: StorageClassFormState) {
   const base = {
@@ -94,24 +85,21 @@ export function storageClassPayload(form: StorageClassFormState) {
       password: form.password,
       domain: form.domain,
     };
-  const {
-    path: _path,
-    fs_type: _fsType,
-    host: _host,
-    share: _share,
-    sub_path: _subPath,
-    username: _username,
-    password: _password,
-    domain: _domain,
-    ...s3
-  } = form;
   return {
-    ...s3,
     ...base,
     type: "s3" as const,
-    mount_options: form.mount_options
-      .map((line) => line.trim())
-      .filter(Boolean),
+    provider: form.provider,
+    endpoint: form.endpoint,
+    mount_endpoint: form.mount_endpoint,
+    prefix: form.prefix,
+    vfs_cache_mode: form.vfs_cache_mode,
+    mount_profile: form.mount_profile,
+    region: form.region,
+    bucket: form.bucket,
+    access_key_id: form.access_key_id,
+    access_key_secret: form.access_key_secret,
+    path_style: form.path_style,
+    mount_options: form.mount_options.map((line) => line.trim()).filter(Boolean),
     // Only clusters the storage has, and only those given an address.
     cluster_mount_endpoints: Object.fromEntries(
       Object.entries(form.cluster_mount_endpoints)
@@ -123,48 +111,32 @@ export function storageClassPayload(form: StorageClassFormState) {
   };
 }
 
-export function normalizeStorageClass(raw: any): StorageClass {
-  const name = raw?.name ?? raw?.id ?? "";
+// A list entry as the Gateway sends it (storage_handler.go StorageClassData): core fields have no omitempty,
+// while id/namespace and type-specific fork fields may be omitted.
+export function normalizeStorageClass(raw: StorageClass): StorageClass {
   return {
-    id: raw?.id ?? name,
-    name,
-    namespace: raw?.namespace ?? "default",
-    clusters: Array.isArray(raw?.clusters) ? raw.clusters : [],
-    type: raw?.type ?? "s3",
-    provider: (raw?.provider ?? "") as StorageProvider,
-    endpoint: raw?.endpoint ?? "",
-    mount_endpoint: raw?.mount_endpoint ?? "",
-    cluster_mount_endpoints: stringMap(raw?.cluster_mount_endpoints),
-    profiles: stringMap(raw?.profiles),
-    default_profile: raw?.default_profile ?? "default",
-    path: raw?.path ?? "",
-    fs_type: raw?.fs_type ?? "",
-    prefix: raw?.prefix ?? "",
-    vfs_cache_mode: raw?.vfs_cache_mode === "off" ? "off" : "writes",
-    mount_profile:
-      raw?.mount_profile === "read" || raw?.mount_profile === "archive"
-        ? raw.mount_profile
-        : "default",
-    mount_options: Array.isArray(raw?.mount_options)
-      ? raw.mount_options.filter(
-          (item: unknown): item is string => typeof item === "string",
-        )
-      : [],
-    effective_mount_options: Array.isArray(raw?.effective_mount_options)
-      ? raw.effective_mount_options
-      : [],
-    effective_backend_options: raw?.effective_backend_options ?? {},
-    region: raw?.region ?? "",
-    bucket: raw?.bucket ?? "",
-    accessKeyId: raw?.accessKeyId ?? raw?.access_key_id ?? "",
-    pathStyle: Boolean(raw?.pathStyle ?? raw?.path_style),
-    host: raw?.host ?? "",
-    share: raw?.share ?? "",
-    subPath: raw?.subPath ?? "",
-    username: raw?.username ?? "",
-    domain: raw?.domain ?? "",
-    description: raw?.description ?? "",
-    createdAt: raw?.createdAt ?? raw?.created_at ?? "",
+    ...raw,
+    id: raw.id ?? raw.name,
+    namespace: raw.namespace ?? "default",
+    clusters: raw.clusters ?? [],
+    type: raw.type ?? "s3",
+    mount_endpoint: raw.mount_endpoint ?? "",
+    cluster_mount_endpoints: raw.cluster_mount_endpoints ?? {},
+    profiles: raw.profiles ?? {},
+    default_profile: raw.default_profile ?? "default",
+    path: raw.path ?? "",
+    fs_type: raw.fs_type ?? "",
+    prefix: raw.prefix ?? "",
+    vfs_cache_mode: raw.vfs_cache_mode === "off" ? "off" : "writes",
+    mount_profile: raw.mount_profile ?? "default",
+    mount_options: raw.mount_options ?? [],
+    effective_mount_options: raw.effective_mount_options ?? [],
+    effective_backend_options: raw.effective_backend_options ?? {},
+    host: raw.host ?? "",
+    share: raw.share ?? "",
+    subPath: raw.subPath ?? "",
+    username: raw.username ?? "",
+    domain: raw.domain ?? "",
   };
 }
 

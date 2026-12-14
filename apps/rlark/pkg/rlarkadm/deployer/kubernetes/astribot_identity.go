@@ -57,7 +57,7 @@ func issueKCPIdentities(ctx context.Context, kubeconfig string, clientset *kuber
 		return err
 	}
 
-	store := identity.Secrets{Client: clientset, Namespace: constants.Namespace, Name: identity.RLarkSecretName}
+	store := identity.Secrets{Client: clientset, Namespace: constants.Namespace}
 	for _, c := range identity.RLark() {
 		cred, err := identity.Issue(ctx, kcp, c, server, kcpConfig.CAData)
 		if err != nil {

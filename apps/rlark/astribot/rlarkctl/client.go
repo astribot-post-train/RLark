@@ -2,6 +2,7 @@ package rlarkctl
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,32 +99,22 @@ func (t *target) client() (*client, error) {
 	if err != nil {
 		return nil, err
 	}
-	address := strings.TrimRight(firstOf(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
+	address := strings.TrimRight(cmp.Or(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
 	if address == "" {
 		return nil, errors.New("no address: rlarkctl login --url http://<console>, or --url")
 	}
-	token := os.Getenv("RLARKCTL_TOKEN")
+	var token string
 	if t.tokenFile != "" {
 		data, err := os.ReadFile(t.tokenFile)
 		if err != nil {
 			return nil, err
 		}
 		token = strings.TrimSpace(string(data))
-	}
-	// The login's token is for the address logged in to only.
-	if token == "" && address == strings.TrimRight(stored.URL, "/") {
+	} else if token = os.Getenv("RLARKCTL_TOKEN"); token == "" && address == strings.TrimRight(stored.URL, "/") {
+		// The login's token is for the address logged in to only.
 		token = stored.Token
 	}
 	return newClient(address, token)
-}
-
-func firstOf(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // client calls the console's API with a token.
@@ -189,29 +180,9 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 		return nil, err
 	}
 	if method != http.MethodGet && strings.HasSuffix(path.Clean(target.Path), "/robots/pose") {
-		if body == nil {
-			return nil, errMotion
-		}
-		data, err := io.ReadAll(body)
-		if err != nil {
+		if body, err = poseBody(body); err != nil {
 			return nil, err
 		}
-		var pose struct {
-			Action string `json:"action"`
-			Robots []struct {
-				Namespace string `json:"namespace"`
-				Name      string `json:"name"`
-				NodeUID   string `json:"node_uid,omitempty"`
-			} `json:"robots"`
-			RequestID string `json:"request_id,omitempty"`
-		}
-		if json.Unmarshal(data, &pose) != nil ||
-			pose.Action != "stop" && pose.Action != "roll_call_status" && pose.Action != "roll_call_stop" {
-			return nil, errMotion
-		}
-		// Forward only the parsed read or stop, since duplicate fields might otherwise select another action.
-		data, _ = json.Marshal(pose)
-		body = bytes.NewReader(data)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
@@ -230,6 +201,11 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 	if response.StatusCode/100 == 2 {
 		return response, nil
 	}
+	return nil, answerError(response)
+}
+
+// answerError is a failed answer's error: the error or message its JSON body names, else the body's text.
+func answerError(response *http.Response) error {
 	defer response.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
 	message := strings.TrimSpace(string(data))
@@ -242,9 +218,36 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 		}
 	}
 	if response.StatusCode == http.StatusUnauthorized {
-		message = firstOf(message, "not signed in") + " (rlarkctl login)"
+		message = cmp.Or(message, "not signed in") + " (rlarkctl login)"
 	}
-	return nil, &apiError{response.StatusCode, firstOf(message, response.Status)}
+	return &apiError{response.StatusCode, cmp.Or(message, response.Status)}
+}
+
+// poseBody lets through only a pose request that reads a roll call or stops: nothing here starts a movement.
+func poseBody(body io.Reader) (io.Reader, error) {
+	if body == nil {
+		return nil, errMotion
+	}
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return nil, err
+	}
+	var pose struct {
+		Action string `json:"action"`
+		Robots []struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+			NodeUID   string `json:"node_uid,omitempty"`
+		} `json:"robots"`
+		RequestID string `json:"request_id,omitempty"`
+	}
+	if json.Unmarshal(data, &pose) != nil ||
+		pose.Action != "stop" && pose.Action != "roll_call_status" && pose.Action != "roll_call_stop" {
+		return nil, errMotion
+	}
+	// Forward only the parsed read or stop, since duplicate fields might otherwise select another action.
+	data, _ = json.Marshal(pose)
+	return bytes.NewReader(data), nil
 }
 
 // call sends body as JSON (nil: none) and decodes the answer: JSON, or its text when it is not.

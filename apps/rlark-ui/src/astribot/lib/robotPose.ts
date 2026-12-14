@@ -4,7 +4,7 @@ import {
   robotPowerState,
   type ControlledRobot,
   type RobotPoseReport,
-} from "./siteNodeDisplay.js";
+} from "./robotPower.js";
 
 // What this page asked of a robot last. status is the Gateway's for the robot, 0 while it has not answered; reportedAt is
 // the robot's report at the time, so that a later one is known by being another one (no clocks are compared).
@@ -111,24 +111,40 @@ const reasons: Record<string, [string, string]> = {
   ],
 };
 
+const texts = {
+  moving: ["移动中", "Moving"],
+  stopping: ["停止中", "Stopping"],
+  arrived: ["已到位", "At home"],
+  stopped: ["已停止", "Stopped"],
+  starting: ["起动中…", "Starting…"],
+  startUnknown: ["起动结果不明，可能在动", "Unknown whether it started: it may be moving"],
+  notStarted: ["没有起动：", "Not started: "],
+  stopPending: ["停止中…", "Stopping…"],
+  stopUnconfirmed: ["停止未确认，按急停", "Stop unconfirmed: press the emergency stop"],
+  stateUnknown: ["状态不明，按急停", "Unknown state: press the emergency stop"],
+  selfCollision: ["：会自碰，先把手臂拖开", ": it would collide with itself; drag its arms apart first"],
+} satisfies Record<string, [zh: string, en: string]>;
+const text = (key: keyof typeof texts, zh: boolean) => texts[key][zh ? 0 : 1];
+// Why home cannot be pressed, by power state; any other state has not been reported.
+const homeBlockedTexts: Record<string, [zh: string, en: string]> = {
+  off: ["电源未上电，先上电", "Power it on first"],
+  powered: ["驱动没在跑，先启动驱动", "Start the driver first"],
+  estop: ["急停已按下", "The emergency stop is pressed"],
+  unknown: ["读不到电源状态，厂商监控没有应答", "The power state is unreadable; the vendor's monitor does not answer"],
+  unreported: ["电源状态未上报", "The power state has not been reported"],
+};
+const parenthesized = (why: string, zh: boolean) => (why ? (zh ? `（${why}）` : ` (${why})`) : "");
+
 // A reason the Gateway or the power service gave, "<kind>" or "<kind>: <why>", in words.
 export function robotReasonLabel(reason: string, zh: boolean): string {
   const [kind, ...rest] = reason.split(": ");
   const known = reasons[kind];
   if (!known) return reason;
+  const detail = rest.join(": ");
   // A fault's codes in words, but for a self-collision, which says below what to do about it.
-  const why =
-    kind === "fault" && !rest.join(": ").includes(SELF_COLLISION)
-      ? vendorCodesLabel(rest.join(": "), zh)
-      : rest.join(": ");
-  const text =
-    known[zh ? 0 : 1] + (why ? (zh ? `（${why}）` : ` (${why})`) : "");
-  return why.includes(SELF_COLLISION)
-    ? text +
-        (zh
-          ? "：会自碰，先把手臂拖开"
-          : ": it would collide with itself; drag its arms apart first")
-    : text;
+  const collides = detail.includes(SELF_COLLISION);
+  const why = kind === "fault" && !collides ? vendorCodesLabel(detail, zh) : detail;
+  return known[zh ? 0 : 1] + parenthesized(why, zh) + (collides ? text("selfCollision", zh) : "");
 }
 
 const inMotion = (report: RobotPoseReport) =>
@@ -138,17 +154,12 @@ function reportView(report: RobotPoseReport, zh: boolean): PoseView {
   const reason = robotReasonLabel(report.reason, zh);
   switch (report.phase) {
     case "moving":
-      return { text: zh ? "移动中" : "Moving", tone: "moving", moving: true };
     case "stopping":
-      return { text: zh ? "停止中" : "Stopping", tone: "moving", moving: true };
+      return { text: text(report.phase, zh), tone: "moving", moving: true };
     case "arrived":
-      return { text: zh ? "已到位" : "At home", tone: "done", moving: false };
+      return { text: text("arrived", zh), tone: "done", moving: false };
     case "stopped":
-      return {
-        text: zh ? `已停止（${reason}）` : `Stopped (${reason})`,
-        tone: "done",
-        moving: false,
-      };
+      return { text: text("stopped", zh) + parenthesized(reason, zh), tone: "done", moving: false };
     default:
       return report.reason === "not_stopped"
         ? { text: reason, tone: "emergency", moving: true }
@@ -174,47 +185,16 @@ export function poseView(
       : undefined;
   const since = report && report.at !== ask?.reportedAt;
   if (ask?.action === "home" && !since) {
-    if (ask.status === 0)
-      return {
-        text: zh ? "起动中…" : "Starting…",
-        tone: "moving",
-        moving: true,
-      };
-    if (ask.status === 202)
-      return { text: zh ? "移动中" : "Moving", tone: "moving", moving: true };
-    if (ask.status === 504)
-      return {
-        text: zh
-          ? "起动结果不明，可能在动"
-          : "Unknown whether it started: it may be moving",
-        tone: "emergency",
-        moving: true,
-      };
+    if (ask.status === 0) return { text: text("starting", zh), tone: "moving", moving: true };
+    if (ask.status === 202) return { text: text("moving", zh), tone: "moving", moving: true };
+    if (ask.status === 504) return { text: text("startUnknown", zh), tone: "emergency", moving: true };
     if (!told?.moving && now - ask.at < REPORT_SHOWN_SECONDS * 1000)
-      return {
-        text: `${zh ? "没有起动：" : "Not started: "}${robotReasonLabel(ask.reason, zh)}`,
-        tone: "alert",
-        moving: false,
-      };
+      return { text: text("notStarted", zh) + robotReasonLabel(ask.reason, zh), tone: "alert", moving: false };
   }
-  if (
-    ask?.action === "stop" &&
-    ask.status !== 200 &&
-    !(since && !inMotion(report))
-  ) {
-    if (ask.status === 0)
-      return {
-        text: zh ? "停止中…" : "Stopping…",
-        tone: "moving",
-        moving: ask.moving,
-      };
-    return {
-      text: zh
-        ? "停止未确认，按急停"
-        : "Stop unconfirmed: press the emergency stop",
-      tone: "emergency",
-      moving: ask.moving,
-    };
+  if (ask?.action === "stop" && ask.status !== 200 && !(since && !inMotion(report))) {
+    return ask.status === 0
+      ? { text: text("stopPending", zh), tone: "moving", moving: ask.moving }
+      : { text: text("stopUnconfirmed", zh), tone: "emergency", moving: ask.moving };
   }
   return told;
 }
@@ -234,13 +214,7 @@ export function robotPoseView(
   if (seen.get(robot.key)?.mark !== mark)
     seen.set(robot.key, { mark, at: now });
   return view?.tone === "moving" && now - seen.get(robot.key)!.at > STALE_MS
-    ? {
-        text: zh
-          ? "状态不明，按急停"
-          : "Unknown state: press the emergency stop",
-        tone: "emergency",
-        moving: true,
-      }
+    ? { text: text("stateUnknown", zh), tone: "emergency", moving: true }
     : view;
 }
 
@@ -252,27 +226,9 @@ export function homeBlocked(
 ): string {
   const state = robotPowerState(robot.labels);
   if (view?.moving) return view.text;
-  switch (state) {
-    case "ready":
-      return "";
-    case "off":
-      return zh ? "电源未上电，先上电" : "Power it on first";
-    case "powered":
-      return zh ? "驱动没在跑，先启动驱动" : "Start the driver first";
-    case "estop":
-      return zh ? "急停已按下" : "The emergency stop is pressed";
-    case "fault":
-      return robotReasonLabel(
-        `fault: ${robotPowerNote(robot.powerNote).errors?.join(",") ?? ""}`,
-        zh,
-      );
-    case "unknown":
-      return zh
-        ? "读不到电源状态，厂商监控没有应答"
-        : "The power state is unreadable; the vendor's monitor does not answer";
-    default:
-      return zh ? "电源状态未上报" : "The power state has not been reported";
-  }
+  if (state === "ready") return "";
+  if (state === "fault") return robotReasonLabel(`fault: ${robotPowerNote(robot.powerNote).errors?.join(",") ?? ""}`, zh);
+  return (homeBlockedTexts[state] ?? homeBlockedTexts.unreported)[zh ? 0 : 1];
 }
 
 // The desired pose on a robot Node: "home" for rlark.io/robot-pose "home.<when>" (each press a new value), "" for any.
@@ -296,67 +252,27 @@ export function desiredPoseView(
   zh: boolean,
 ): DesiredPoseView | undefined {
   if (!robotPoseDesired(labels)) return undefined;
-  let waiting = "";
-  try {
-    waiting =
-      (JSON.parse(power ?? "{}") as { pose_waiting?: string | null })
-        .pose_waiting ?? "";
-  } catch {
-    /* not reported yet */
-  }
+  const waiting = robotPowerNote(power).pose_waiting ?? "";
   const why = robotReasonLabel(waiting, zh);
-  switch (labels?.["rlark.io/pose-state"]) {
-    case "home":
-      return {
-        short: zh ? "已回位" : "Home",
-        text: zh ? "已回位" : "At home",
-        home: true,
-      };
-    case "moving":
-      return {
-        short: zh ? "回位中" : "Homing",
-        text: zh ? "正在回位" : "Moving home",
-        home: false,
-      };
-    case "waiting":
-      return {
-        short: zh ? "未回位" : "Not home",
-        text: zh
-          ? `未回位：${why}；条件满足后自动回位`
-          : `Not home: ${why}; it homes once it may`,
-        home: false,
-      };
-    case "away":
-      return {
-        short: zh ? "未回位" : "Not home",
-        text: zh
-          ? `回位没到位：${why}；30 秒后自动重试`
-          : `Did not get home: ${why}; tried again in 30 s`,
-        home: false,
-      };
-    case "released":
-      if (waiting === "claimed" || waiting === "in_use")
-        return {
-          short: zh ? "Run 占用中" : "Run has it",
-          text: zh
-            ? "Run 占用中，已退出期望回位；再点“期望回位”会打断 Run 回位一次"
-            : "A Run has the robot and it left its desired home; press Want home again to interrupt the Run and home it once",
-          home: false,
-        };
-      return {
-        short: zh ? "已退出期望" : "Left",
-        text: zh
-          ? `已退出期望回位：${why}。再点“期望回位”恢复`
-          : `Left its desired home: ${why}. Press Want home again to resume`,
-        home: false,
-      };
-    default:
-      return {
-        short: zh ? "等待上报" : "No report",
-        text: zh
-          ? "期望回位，机器人还没上报回位状态"
-          : "Wanted home; the robot has not reported its pose yet",
-        home: false,
-      };
-  }
+  const state = labels?.["rlark.io/pose-state"] ?? "";
+  type Pair = [zh: string, en: string];
+  const views: Record<string, [short: Pair, text: Pair]> = {
+    home: [["已回位", "Home"], ["已回位", "At home"]],
+    moving: [["回位中", "Homing"], ["正在回位", "Moving home"]],
+    waiting: [["未回位", "Not home"], [`未回位：${why}；条件满足后自动回位`, `Not home: ${why}; it homes once it may`]],
+    away: [["未回位", "Not home"], [`回位没到位：${why}；30 秒后自动重试`, `Did not get home: ${why}; tried again in 30 s`]],
+    released:
+      waiting === "claimed" || waiting === "in_use"
+        ? [
+            ["Run 占用中", "Run has it"],
+            [
+              "Run 占用中，已退出期望回位；再点“期望回位”会打断 Run 回位一次",
+              "A Run has the robot and it left its desired home; press Want home again to interrupt the Run and home it once",
+            ],
+          ]
+        : [["已退出期望", "Left"], [`已退出期望回位：${why}。再点“期望回位”恢复`, `Left its desired home: ${why}. Press Want home again to resume`]],
+  };
+  const [short, text] = views[state] ?? [["等待上报", "No report"], ["期望回位，机器人还没上报回位状态", "Wanted home; the robot has not reported its pose yet"]];
+  const index = zh ? 0 : 1;
+  return { short: short[index], text: text[index], home: state === "home" };
 }

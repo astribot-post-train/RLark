@@ -16,7 +16,7 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
-	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -100,8 +100,8 @@ func TestNodeJoinDialUsesDirectBeforeRelayAndFallsBackOnlyWhenUnreachable(t *tes
 		called <- struct{}{}
 		_ = conn.Close()
 	}()
-	machine := rlarkv1alpha1.ClusterProvisionMachine{Address: direct.Addr().(*net.TCPAddr).IP.String(), Port: int32(direct.Addr().(*net.TCPAddr).Port), User: "root"}
-	connected, _, err := provisioning.DialMachinePinned(context.Background(), machine, []byte("login-password"), []byte("sudo-password"), key, signer.PublicKey().Type(), relay.Addr().String(), "relay-secret")
+	addr := direct.Addr().(*net.TCPAddr)
+	connected, _, err := relayGateway(relay.Addr().String()).dialNodeJoinMachine(context.Background(), scannedJoin(addr, "root", key, signer.PublicKey().Type()), []byte("login-password"), []byte("sudo-password"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,42 +111,25 @@ func TestNodeJoinDialUsesDirectBeforeRelayAndFallsBackOnlyWhenUnreachable(t *tes
 		t.Fatal("relay was called after a successful direct SSH login")
 	case <-time.After(100 * time.Millisecond):
 	}
-	_ = direct.Close()
+}
 
-	server, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = server.Close() }()
-	request := make(chan string, 1)
-	go func() {
-		conn, err := server.Accept()
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		reader := bufio.NewReaderSize(conn, 1)
-		line, _ := reader.ReadString('\n')
-		request <- line
-		_, _ = io.WriteString(conn, "ok\n")
-		serveSSHOnConn(conn, signer)
-	}()
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedTarget := closed.Addr().(*net.TCPAddr)
-	_ = closed.Close()
-	machine = rlarkv1alpha1.ClusterProvisionMachine{Address: closedTarget.IP.String(), Port: int32(closedTarget.Port), User: "root"}
-	connected, _, err = provisioning.DialMachinePinned(context.Background(), machine, []byte("login-password"), []byte("sudo-password"), key, signer.PublicKey().Type(), server.Addr().String(), "relay-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = connected.Close()
-	got := <-request
-	if got != "gateway relay-secret "+machine.Address+":"+stringPort(machine.Port)+"\n" || strings.Contains(got, "login-password") || strings.Contains(got, "sudo-password") {
-		t.Fatalf("unexpected relay request %q", got)
-	}
+// relayGateway is a Service whose scanned Machine candidate-1 is relayed by via.
+func relayGateway(via string) *Service {
+	machineObject := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "station.rlark.io/v1alpha1", "kind": "Machine",
+		"metadata": map[string]interface{}{"name": "candidate-1", "namespace": machineNamespace},
+		"spec":     map[string]interface{}{"site": "office"},
+		"status":   map[string]interface{}{"entry": map[string]interface{}{"via": via}},
+	}}
+	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.MachineGVR: "MachineList"}, machineObject)
+	raw := kubefake.NewSimpleClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "station-relay-token-office", Namespace: "default"}, Data: map[string][]byte{"token": []byte("site-secret-token")}})
+	return &Service{kubeClient: clientset.NewSimpleClientset(), rawClient: raw, stationClient: station}
+}
+
+// scannedJoin is a join of the scanned Machine candidate-1 at addr, pinned to key.
+func scannedJoin(addr *net.TCPAddr, user, key, algorithm string) *rlarkv1alpha1.NodeJoin {
+	annotations := map[string]string{nodeJoinMachineAnnotation: "candidate-1", nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm, nodeJoinTypeAnnotation: "Server"}
+	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}
 }
 
 func serveSSHOnConn(conn net.Conn, signer ssh.Signer) {
@@ -203,7 +186,7 @@ func TestNodeJoinHostKeyMismatchDoesNotFallBack(t *testing.T) {
 		}
 	}()
 	addr := target.Addr().(*net.TCPAddr)
-	_, _, err = provisioning.DialMachinePinned(context.Background(), rlarkv1alpha1.ClusterProvisionMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: "root"}, []byte("login"), []byte("sudo"), "SHA256:wrong", "", relay.Addr().String(), "relay-secret")
+	_, _, err = relayGateway(relay.Addr().String()).dialNodeJoinMachine(context.Background(), scannedJoin(addr, "root", "SHA256:wrong", ""), []byte("login"), []byte("sudo"))
 	var failure *nodessh.Error
 	if !errors.As(err, &failure) || failure.Reason != nodessh.HostKeyChanged {
 		t.Fatalf("expected pinned host-key refusal, got %v", err)
@@ -222,7 +205,7 @@ func TestScannedNodeJoinReadsItsSiteRelayAndRunsCommandsOverIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = listener.Close() }()
-	const relayToken = "site-secret-token"
+	const relayToken = "site-secret-token" // relayGateway's
 	requestLine := make(chan string, 1)
 	go func() {
 		conn, err := listener.Accept()
@@ -243,19 +226,7 @@ func TestScannedNodeJoinReadsItsSiteRelayAndRunsCommandsOverIt(t *testing.T) {
 	target := closedTarget.Addr().(*net.TCPAddr)
 	address, port := target.IP.String(), int32(target.Port)
 	_ = closedTarget.Close()
-	entryKey := ssh.FingerprintSHA256(signer.PublicKey())
-	machineObject := &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "station.rlark.io/v1alpha1", "kind": "Machine",
-		"metadata": map[string]interface{}{"name": "candidate-1", "namespace": machineNamespace},
-		"spec":     map[string]interface{}{"site": "office"},
-		"status":   map[string]interface{}{"entry": map[string]interface{}{"via": listener.Addr().String()}},
-	}}
-	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{machineGVR: "MachineList"}, machineObject)
-	raw := kubefake.NewSimpleClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "station-relay-token-office", Namespace: "default"}, Data: map[string][]byte{"token": []byte(relayToken)}})
-	annotations := map[string]string{nodeJoinMachineAnnotation: "candidate-1", nodeJoinHostKeyAnnotation: entryKey, nodeJoinHostKeyAlgorithmAnnotation: signer.PublicKey().Type(), nodeJoinTypeAnnotation: "Server"}
-	gateway := &Service{kubeClient: clientset.NewSimpleClientset(), rawClient: raw, stationClient: station}
-	join := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: address, Port: port, User: "root"}}}
-	connected, _, err := gateway.dialNodeJoinMachine(context.Background(), join, []byte("login-password"), []byte("sudo-password"))
+	connected, _, err := relayGateway(listener.Addr().String()).dialNodeJoinMachine(context.Background(), scannedJoin(target, "root", ssh.FingerprintSHA256(signer.PublicKey()), signer.PublicKey().Type()), []byte("login-password"), []byte("sudo-password"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,12 +309,12 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 				}
 			}()
 			addr := listener.Addr().(*net.TCPAddr)
-			_, _, err = provisioning.DialMachinePinned(context.Background(), rlarkv1alpha1.ClusterProvisionMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: "ops"}, []byte("login"), []byte("wrong-sudo"), ssh.FingerprintSHA256(signer.PublicKey()), signer.PublicKey().Type(), relay.Addr().String(), "relay-secret")
+			_, _, err = relayGateway(relay.Addr().String()).dialNodeJoinMachine(context.Background(), scannedJoin(addr, "ops", ssh.FingerprintSHA256(signer.PublicKey()), signer.PublicKey().Type()), []byte("login"), []byte("wrong-sudo"))
 			var failure *nodessh.Error
 			if !errors.As(err, &failure) || failure.Reason != test.expectedReason {
 				t.Fatalf("expected %s, got %v", test.expectedReason, err)
 			}
-			if strings.Contains(err.Error(), "relay-secret") {
+			if strings.Contains(err.Error(), "site-secret-token") {
 				t.Fatal("relay token appeared in the returned error")
 			}
 			select {
@@ -356,14 +327,11 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 }
 
 func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
-	annotations, err := nodeJoinAnnotations(createNodeJoinRequest{MachineName: "candidate-1", MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
-	if err != nil {
-		t.Fatal(err)
-	}
+	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineName: "candidate-1", MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
 	for key, value := range map[string]string{
 		nodeJoinMachineAnnotation: "candidate-1", nodeJoinTypeAnnotation: "Server", NodeJoinModelAnnotation: "x86-v2",
 		nodeJoinHostKeyAnnotation: "SHA256:pinned", nodeJoinHostKeyAlgorithmAnnotation: "ssh-ed25519",
-		nodeJoinInstallLabelsAnnotation: `{"rlark.io/node-category":"server"}`, nodeJoinNetworkRoleAnnotation: "Hub", nodeJoinReasonAnnotation: "SSH",
+		nodeJoinInstallLabelsAnnotation: `{"rlark.io/node-category":"server"}`, nodeJoinReasonAnnotation: "SSH",
 	} {
 		if annotations[key] != value {
 			t.Errorf("annotation %s = %q, want %q", key, annotations[key], value)

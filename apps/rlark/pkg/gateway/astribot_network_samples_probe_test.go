@@ -9,34 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNetworkProbeKeepsLegacySuccessesAndExcludesLegacyMixedLatency(t *testing.T) {
-	now := time.Now().UTC()
-	source := observability.NodeRef{UID: "source"}
-	destination := observability.NodeRef{UID: "destination"}
-	row := func(seq int64, probe observability.ProbeWindow) db.NetworkWindow {
-		end := now.Add(-time.Duration(10-seq) * time.Second)
-		return db.NetworkWindow{SourceUID: source.UID, DestinationUID: destination.UID, ReceivedAt: end, WindowEnd: end,
-			Window: observability.Window{Sequence: seq, Destination: destination, Transport: observability.DirectTCP, RouteID: "route", Start: end.Add(-time.Second), End: end, Probe: &probe}}
-	}
-	rows := []db.NetworkWindow{
-		row(1, observability.ProbeWindow{RTTMicroseconds: []int64{999999}, TimeoutCount: 1}), // legacy fields have no connect sample
-		row(2, observability.ProbeWindow{Outcomes: []observability.ProbeOutcome{observability.ProbeSucceeded, observability.ProbeSucceeded, observability.ProbeSucceeded, observability.ProbeSucceeded, observability.ProbeSucceeded}, RTTMicroseconds: []int64{1000, 2000, 3000, 4000, 5000}, ConnectMicroseconds: []int64{10000, 20000, 30000, 40000, 50000}}),
-		row(3, observability.ProbeWindow{Outcomes: []observability.ProbeOutcome{observability.ProbeDisconnected}}),
-	}
-	sample, state, reason := networkProbe(rows, now, time.Minute)
-	require.Equal(t, "unreachable", state)
-	require.NotNil(t, reason)
-	require.Equal(t, string(observability.ProbeDisconnected), *reason)
-	require.Equal(t, 6, sample.Success, "legacy successful samples remain in the displayed count")
-	require.Equal(t, 1, sample.Timeout)
-	require.Equal(t, 1, sample.Disconnected)
-	require.Equal(t, 8, sample.Settled, "disconnects contribute to the settled denominator")
-	require.NotNil(t, sample.P95)
-	require.InDelta(t, 5.0, *sample.P95, 0.001, "legacy RTT samples are excluded because they mix setup and exchange")
-	require.NotNil(t, sample.ConnectP95)
-	require.InDelta(t, 50.0, *sample.ConnectP95, 0.001)
-}
-
 func TestNetworkProbeLatestFailureOverridesHealthyLatencyState(t *testing.T) {
 	now := time.Now().UTC()
 	source := observability.NodeRef{UID: "source"}

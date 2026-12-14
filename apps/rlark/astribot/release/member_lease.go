@@ -22,57 +22,50 @@ import (
 func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) {
 	work, stop := context.WithCancelCause(ctx)
 	runID := uuid.NewString()
-	members := maps.Clone(r.Desired.Clusters)
-	if members == nil {
-		members = map[string]ClusterState{}
-	}
+	members := map[string]ClusterState{}
+	maps.Copy(members, r.Desired.Clusters)
 	// A release with a tree may also update shared member RBAC.
 	if r.Tree != nil {
 		for cluster := range r.Site.Members {
 			members[cluster] = r.Desired.Clusters[cluster]
 		}
 	}
-	var guards []*clusterupgrade.Guard
 	r.memberGuards = make(map[string]*clusterupgrade.Guard, len(members))
 	release := func() {
 		stop(context.Canceled)
 		defer clear(r.memberGuards)
-		for _, guard := range slices.Backward(guards) {
+		// In the reverse of the order they were taken (sorted by cluster).
+		for _, name := range slices.Backward(slices.Sorted(maps.Keys(r.memberGuards))) {
 			call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			if err := guard.Release(call); err != nil {
+			if err := r.memberGuards[name].Release(call); err != nil {
 				r.log.printf("could not release member upgrade lease: %v", err)
 			}
 			cancel()
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(members)) {
-		member, ok := r.Site.Members[name]
-		if !ok {
-			release()
-			return ctx, nil, fmt.Errorf("member credentials unavailable for %s", name)
-		}
+		member := r.Site.Members[name]
 		if err := prepareMemberLease(work, member); err != nil {
 			release()
 			return ctx, nil, fmt.Errorf("cluster %s: prepare member release lease: %w", name, err)
 		}
 		leases := member.CoordinationV1().Leases(clusterupgrade.Namespace)
 		guard, held, err := clusterupgrade.Acquire(work, leases, "rlarkctl-release/"+runID, runID, func(ctx context.Context, holder, executor string) (bool, error) {
-			return clusterupgrade.PreviousUpgradeExecutorExited(ctx, member, holder, executor)
+			return clusterupgrade.ExecutorExited(ctx, member, holder, executor, "", "")
 		})
 		if err != nil {
 			release()
 			return ctx, nil, fmt.Errorf("cluster %s: %w", name, err)
 		}
-		guards = append(guards, guard)
 		r.memberGuards[name] = guard
 		context.AfterFunc(held, func() { stop(context.Cause(held)) })
 	}
 	return work, release, nil
 }
 
-// prepareMemberLease runs under the site lock, before any member workload
-// writes. Old release identities can update this Role using their existing
-// RBAC delegation. The member Job never bootstraps or grants itself access.
+// prepareMemberLease runs under the site lock, before any member write: it creates the member Lease, first adding the
+// lease rules to the rlark-release Role of a member whose Role predates them in member-rbac.yaml (the identity may
+// update its own Role by delegation). The member Job never grants itself access.
 func prepareMemberLease(ctx context.Context, member kubernetes.Interface) error {
 	namespace := clusterupgrade.Namespace
 	leases := member.CoordinationV1().Leases(namespace)
@@ -125,6 +118,11 @@ func (r *Run) checkMemberLease(ctx context.Context, name string) error {
 		return fmt.Errorf("cluster %s: %w", name, err)
 	}
 	return nil
+}
+
+// memberLease checks before each write into cluster that the run still holds its member lease.
+func (r *Run) memberLease(cluster string) func(context.Context) error {
+	return func(ctx context.Context) error { return r.checkMemberLease(ctx, cluster) }
 }
 
 func addMemberLeaseRules(role *rbacv1.Role) {

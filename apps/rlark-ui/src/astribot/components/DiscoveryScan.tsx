@@ -3,26 +3,12 @@ import { Radar } from "lucide-react";
 import { ApiError } from "../../api";
 import { useAutoRefresh } from "../../hooks";
 import { siteNetworkApi, type SiteDiscoveryScan } from "../api";
+import { bilingual } from "../i18n";
 import "./DiscoveryScan.css";
-
-function newScanID() {
-  // The management console may be served over HTTP, where randomUUID is unavailable.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20),
-  ].join("-");
-}
+import { randomUUID } from "../lib/randomUUID";
 
 export function useDiscoveryScan(site: string, zh: boolean) {
+  const t = bilingual(zh);
   const [scan, setScan] = useState<SiteDiscoveryScan | null>();
   const [starting, setStarting] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -31,13 +17,10 @@ export function useDiscoveryScan(site: string, zh: boolean) {
   const writing = useRef(false);
   const requestID = useRef<string | undefined>(undefined);
 
-  useEffect(
-    () => () => {
-      read.current?.abort();
-      read.current = null;
-    },
-    [],
-  );
+  useEffect(() => () => {
+    read.current?.abort();
+    read.current = null;
+  }, []);
   useAutoRefresh(
     async () => {
       if (!site || writing.current || read.current) return;
@@ -54,10 +37,7 @@ export function useDiscoveryScan(site: string, zh: boolean) {
           }
         }
       } catch {
-        if (!controller.signal.aborted)
-          setLoadError(
-            zh ? "读取扫描状态失败。" : "Could not load scan status.",
-          );
+        if (!controller.signal.aborted) setLoadError(t("读取扫描状态失败。", "Could not load scan status."));
       } finally {
         if (read.current === controller) read.current = null;
       }
@@ -73,7 +53,7 @@ export function useDiscoveryScan(site: string, zh: boolean) {
     read.current = null;
     setStarting(true);
     setStartError("");
-    const id = requestID.current ?? newScanID();
+    const id = requestID.current ?? randomUUID();
     requestID.current = id;
     try {
       setScan(await siteNetworkApi.startScan(site, id));
@@ -82,16 +62,17 @@ export function useDiscoveryScan(site: string, zh: boolean) {
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 409) {
         setStartError(
-          zh
-            ? "站点还没有可扫描的 Hub。请检查扫描设置，等待配置下发后重试。"
-            : "No Hub is ready to scan. Check the site settings and retry after they apply.",
+          t(
+            "站点还没有可扫描的 Hub。请检查扫描设置，等待配置下发后重试。",
+            "No Hub is ready to scan. Check the site settings and retry after they apply.",
+          ),
         );
       } else {
         const detail = reason instanceof Error ? reason.message : "";
         setStartError(
           detail
-            ? (zh ? `发起扫描失败：${detail}` : `Could not start the scan: ${detail}`)
-            : (zh ? "发起扫描失败，请重试。" : "Could not start the scan. Try again."),
+            ? t(`发起扫描失败：${detail}`, `Could not start the scan: ${detail}`)
+            : t("发起扫描失败，请重试。", "Could not start the scan. Try again."),
         );
       }
     } finally {
@@ -103,15 +84,7 @@ export function useDiscoveryScan(site: string, zh: boolean) {
   return { scan, starting, start, error: startError || loadError };
 }
 
-export function DiscoveryScanControl({
-  zh,
-  scan,
-  starting,
-  start,
-  error,
-  disabledReason,
-  variant = "primary",
-}: {
+export function DiscoveryScanControl({ zh, scan, starting, start, error, disabledReason, variant = "primary" }: {
   zh: boolean;
   scan: SiteDiscoveryScan | null | undefined;
   starting: boolean;
@@ -120,65 +93,28 @@ export function DiscoveryScanControl({
   disabledReason?: string;
   variant?: "primary" | "secondary";
 }) {
+  const t = bilingual(zh);
   const running = starting || scan?.phase === "Running";
-  let detail = disabledReason;
-  if (!detail && scan) {
+  const scanDetail = (scan: SiteDiscoveryScan) => {
     const completed = `${scan.completed}/${scan.total} Hub`;
-    const time = new Date(scan.startedAt).toLocaleString(
-      zh ? "zh-CN" : "en-GB",
-      { hour12: false },
-    );
-    switch (scan.phase) {
-      case "Running":
-        detail = zh ? `${completed} 已返回结果` : `${completed} reported`;
-        break;
-      case "Succeeded":
-        detail = zh ? `上次扫描 ${time}` : `Last scan ${time}`;
-        break;
-      case "Failed":
-        detail = zh
-          ? `${scan.failed} 个 Hub 扫描失败，可重试。`
-          : `${scan.failed} Hub scan(s) failed. Try again.`;
-        break;
-      case "TimedOut":
-        detail = zh
-          ? `扫描超时，${completed} 已返回结果。`
-          : `Scan timed out. ${completed} reported.`;
-        break;
-    }
-  }
+    const time = new Date(scan.startedAt).toLocaleString(t("zh-CN", "en-GB"), { hour12: false });
+    return {
+      Running: t(`${completed} 已返回结果`, `${completed} reported`),
+      Succeeded: t(`上次扫描 ${time}`, `Last scan ${time}`),
+      Failed: t(`${scan.failed} 个 Hub 扫描失败，可重试。`, `${scan.failed} Hub scan(s) failed. Try again.`),
+      TimedOut: t(`扫描超时，${completed} 已返回结果。`, `Scan timed out. ${completed} reported.`),
+    }[scan.phase];
+  };
+  const detail = disabledReason || (scan && scanDetail(scan));
   const buttonClass = `${variant === "secondary" ? "secondary-button" : "primary-button"} station-discovery-btn${running ? " is-running" : ""}`;
   return (
     <div className="station-discovery-control">
-      <button
-        type="button"
-        className={buttonClass}
-        disabled={running || Boolean(disabledReason)}
-        onClick={() => void start()}
-      >
-        <Radar
-          size={15}
-          className="station-discovery-icon"
-          aria-hidden="true"
-        />
-        {running
-          ? zh
-            ? "扫描中…"
-            : "Scanning…"
-          : zh
-            ? "开始扫描"
-            : "Start scan"}
+      <button type="button" className={buttonClass} disabled={running || Boolean(disabledReason)} onClick={() => void start()}>
+        <Radar size={15} className="station-discovery-icon" aria-hidden="true" />
+        {running ? t("扫描中…", "Scanning…") : t("开始扫描", "Start scan")}
       </button>
-      {detail && (
-        <small className="station-discovery-detail" role="status">
-          {detail}
-        </small>
-      )}
-      {error && (
-        <small className="station-discovery-error" role="alert">
-          {error}
-        </small>
-      )}
+      {detail && <small className="station-discovery-detail" role="status">{detail}</small>}
+      {error && <small className="station-discovery-error" role="alert">{error}</small>}
     </div>
   );
 }

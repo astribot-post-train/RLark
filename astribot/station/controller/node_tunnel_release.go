@@ -75,16 +75,8 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 		if op.Spec.NodeUID == "" || err == nil && enrollment.Spec.NodeUID != op.Spec.NodeUID {
 			return false, ErrNodeIdentityChanged
 		}
-		member, err := s.Members.Client(ctx, op.Spec.ClusterID)
-		if err != nil {
+		if _, _, err := memberNode(ctx, s.Members, op, "member node for peer cleanup"); err != nil {
 			return false, err
-		}
-		node, err := member.CoreV1().Nodes().Get(ctx, op.Spec.NodeName, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		if string(node.UID) != op.Spec.NodeUID || node.DeletionTimestamp != nil {
-			return false, ErrNodeIdentityChanged
 		}
 	}
 	// A name with no Node in its cluster: the record of it is of no live node.
@@ -140,16 +132,9 @@ const (
 // selects it) and is done when no pod of it is left on the node. A node
 // whose tunnel is a host service (station.rlark.io/network=host) has none.
 func (s StationTunnelRelease) stopNetworkPod(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	member, err := s.Members.Client(ctx, op.Spec.ClusterID)
+	member, node, err := memberNode(ctx, s.Members, op, "member node for peer cleanup")
 	if err != nil {
-		return false, fmt.Errorf("connect member cluster: %w", err)
-	}
-	node, err := member.CoreV1().Nodes().Get(ctx, op.Spec.NodeName, metav1.GetOptions{})
-	if err != nil {
-		return false, fmt.Errorf("read member node for peer cleanup: %w", err)
-	}
-	if string(node.UID) != op.Spec.NodeUID || node.DeletionTimestamp != nil {
-		return false, ErrNodeIdentityChanged
+		return false, err
 	}
 	if node.Labels[stationNetworkLabel] == "enabled" {
 		delete(node.Labels, stationNetworkLabel)

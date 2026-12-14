@@ -3,36 +3,39 @@ import test from "node:test";
 import {
   admissionStateClass,
   admissionStateLabel,
+  keyFingerprint,
+  machineModel,
+  parseLabelLines,
+  parseTaintLines,
+  sshJoinFailure,
+  robotIDOfNode,
+} from "../dist/test/astribot/lib/siteNodeDisplay.js";
+import {
   classPasswordLabel,
   hasRegisteredRobotClass,
-  isRobotNode,
-  keyFingerprint,
   machineClassAccess,
   machineLabelChoices,
-  machineModel,
   machineNotTickable,
   machineReach,
   machineStateLabel,
-  parseLabelLines,
-  parseTaintLines,
+  unseenMachineOf,
+  unjoinedMachines,
+} from "../dist/test/astribot/lib/machine.js";
+import {
+  isRobotNode,
   robotPowerActionBlocked,
   robotPowerActionTiming,
   robotPowerActionWait,
   robotPowerAfter,
   robotPowerStateNote,
   robotPowerNote,
-  unseenMachineOf,
   robotPowerDesired,
   robotPowerState,
   robotPowerStateClass,
   robotPowerStateLabel,
   robotSelfCheckLabel,
   robotSelfCheckState,
-  s1uRobotLabels,
-  sshJoinFailure,
-  unjoinedMachines,
-  robotIDOfNode,
-} from "../dist/test/astribot/lib/siteNodeDisplay.js";
+} from "../dist/test/astribot/lib/robotPower.js";
 
 test("a WireGuard key shows as the beginning wg show prints", () => {
   assert.equal(keyFingerprint("hG3m0e1yZr0u8m5h2a+4yR8Hn0Lz3pQkV2c7xW9eJ1s="), "hG3m0e1yZr…");
@@ -55,7 +58,7 @@ test("entry reachability applies only to robot machines with a registered NodeCl
 });
 
 test("label and taint lines are read one per line and a bad line is named", () => {
-  assert.deepEqual(parseLabelLines(s1uRobotLabels("s1u-09")).labels, {
+  assert.deepEqual(parseLabelLines("rlark.io/node-category=robot\nrlark.io/robot-model=s1u\nrlark.io/robot-body=s1u\nrlark.io/robot-id=s1u-09").labels, {
     "rlark.io/node-category": "robot", "rlark.io/robot-model": "s1u", "rlark.io/robot-body": "s1u", "rlark.io/robot-id": "s1u-09",
   });
   assert.equal(parseLabelLines("a=b\n\nnovalue").error, "novalue");

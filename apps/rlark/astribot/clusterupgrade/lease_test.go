@@ -17,17 +17,17 @@ func TestMemberUpgradeLeaseExcludesWritersOnlyOnSameCluster(t *testing.T) {
 	object := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace}}
 	first := fake.NewClientset(object.DeepCopy()).CoordinationV1().Leases(Namespace)
 	second := fake.NewClientset(object.DeepCopy()).CoordinationV1().Leases(Namespace)
-	guard, work, err := Acquire(ctx, first, "upgrade-job/one", "pod-one", nil)
+	guard, work, err := Acquire(ctx, first, "upgrade-job/one", "pod-one", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = guard.Release(context.Background()) })
-	_, _, err = Acquire(ctx, first, "rlarkctl-release/one", "run-one", nil)
+	_, _, err = Acquire(ctx, first, "rlarkctl-release/one", "run-one", neverExited)
 	var conflict *LeaseConflict
 	if !errors.As(err, &conflict) || conflict.Holder != "upgrade-job/one" {
 		t.Fatalf("holder was not reported: %v", err)
 	}
-	other, _, err := Acquire(ctx, second, "upgrade-job/two", "pod-two", nil)
+	other, _, err := Acquire(ctx, second, "upgrade-job/two", "pod-two", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestExpiredMemberUpgradeLeaseNeedsExitEvidence(t *testing.T) {
 		},
 	}
 	leases := fake.NewClientset(object).CoordinationV1().Leases(Namespace)
-	if guard, _, err := Acquire(ctx, leases, "upgrade-job/new", "new-pod", nil); err == nil {
+	if guard, _, err := Acquire(ctx, leases, "upgrade-job/new", "new-pod", neverExited); err == nil {
 		_ = guard.Release(ctx)
 		t.Fatal("expiry was treated as evidence of exit")
 	}
@@ -70,7 +70,7 @@ func TestExpiredMemberUpgradeLeaseNeedsExitEvidence(t *testing.T) {
 func TestExpiredReleaseLeaseCanBeRecoveredAndFencesOriginalWriter(t *testing.T) {
 	ctx := t.Context()
 	leases := fake.NewClientset(&coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace}}).CoordinationV1().Leases(Namespace)
-	first, work, err := Acquire(ctx, leases, "rlarkctl-release/old", "old", nil)
+	first, work, err := Acquire(ctx, leases, "rlarkctl-release/old", "old", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestExpiredReleaseLeaseCanBeRecoveredAndFencesOriginalWriter(t *testing.T) 
 	if err := first.Check(work); err == nil {
 		t.Fatal("expired CLI can still write")
 	}
-	next, nextWork, err := Acquire(ctx, leases, "upgrade-job/next", "pod/uid", nil)
+	next, nextWork, err := Acquire(ctx, leases, "upgrade-job/next", "pod/uid", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,3 +99,5 @@ func TestExpiredReleaseLeaseCanBeRecoveredAndFencesOriginalWriter(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+func neverExited(context.Context, string, string) (bool, error) { return false, nil }

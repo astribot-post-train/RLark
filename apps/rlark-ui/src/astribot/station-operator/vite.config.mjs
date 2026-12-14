@@ -2,11 +2,8 @@ import { resolve } from "node:path";
 import { defineConfig, mergeConfig } from "vite";
 import consoleConfig from "../../../vite.config.ts";
 
-export default defineConfig(async (options) => {
-  const base = await (typeof consoleConfig === "function"
-    ? consoleConfig(options)
-    : consoleConfig);
-  return mergeConfig(base, {
+export default defineConfig((options) =>
+  mergeConfig(consoleConfig(options), {
     base: "./",
     experimental: {
       // HTML is served at virtual routes. JS and CSS resolve their
@@ -22,5 +19,5 @@ export default defineConfig(async (options) => {
         },
       },
     },
-  });
-});
+  }),
+);

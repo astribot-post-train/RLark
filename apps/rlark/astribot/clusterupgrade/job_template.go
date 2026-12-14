@@ -19,18 +19,9 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 	executor := &pod.Containers[0]
 	pod.ServiceAccountName = JobServiceAccount
 	executor.VolumeMounts[0].ReadOnly = true
-	mode := ClusterOnlyMode
-	if policy.Mode == ManagedNodeMode {
-		mode = ManagedNodeMode
-	}
-	executor.Env = append(executor.Env,
-		corev1.EnvVar{Name: "RLARK_UPGRADE_MODE", Value: mode},
-		corev1.EnvVar{Name: "RLARK_UPGRADE_JOB_UID", Value: childUID},
-		corev1.EnvVar{Name: "RLARK_UPGRADE_DEPLOYMENT", Value: policy.Deployment},
-		corev1.EnvVar{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
-		corev1.EnvVar{Name: "POD_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
-	)
-	if mode != ManagedNodeMode {
+	executor.Env = append(executor.Env, podIdentityEnv(policy.Mode, childUID)...)
+	executor.Env = append(executor.Env, corev1.EnvVar{Name: "RLARK_UPGRADE_DEPLOYMENT", Value: policy.Deployment})
+	if policy.Mode != ManagedNodeMode {
 		return
 	}
 	const volume = "node-image-broker-token"
@@ -62,15 +53,20 @@ func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool
 		job.Spec.ActiveDeadlineSeconds = ptr.To(original + original/2 + 2*executorHandoffSeconds)
 	}
 	container := &job.Spec.Template.Spec.Containers[0]
-	container.Env = append(container.Env,
-		corev1.EnvVar{Name: "RLARK_UPGRADE_MODE", Value: DriverStock},
-		corev1.EnvVar{Name: "RLARK_UPGRADE_STOCK_LOCK", Value: "1"},
-		corev1.EnvVar{Name: "RLARK_UPGRADE_JOB_UID", Value: childUID},
-		corev1.EnvVar{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
-		corev1.EnvVar{Name: "POD_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
-	)
+	container.Env = append(container.Env, podIdentityEnv(DriverStock, childUID)...)
+	container.Env = append(container.Env, corev1.EnvVar{Name: "RLARK_UPGRADE_STOCK_LOCK", Value: "1"})
 	if useStateConfig {
 		container.Env = append(container.Env, corev1.EnvVar{Name: "RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE", Value: "1"})
+	}
+}
+
+// podIdentityEnv is what an executor needs to verify its own Pod and Job.
+func podIdentityEnv(mode, childUID string) []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "RLARK_UPGRADE_MODE", Value: mode},
+		{Name: "RLARK_UPGRADE_JOB_UID", Value: childUID},
+		{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
+		{Name: "POD_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
 	}
 }
 

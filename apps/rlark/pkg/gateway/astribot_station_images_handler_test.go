@@ -61,9 +61,7 @@ func TestStationRunningImages(t *testing.T) {
 						}}}
 					switch r.URL.Query().Get("continue") {
 					case "":
-						otherNode := *pod.DeepCopy()
-						otherNode.Spec.NodeName = "another-node"
-						_ = json.NewEncoder(w).Encode(corev1.PodList{ListMeta: metav1.ListMeta{Continue: "next"}, Items: []corev1.Pod{pod, otherNode}})
+						_ = json.NewEncoder(w).Encode(corev1.PodList{ListMeta: metav1.ListMeta{Continue: "next"}, Items: []corev1.Pod{pod}})
 					case "next":
 						pod.Namespace, pod.Name = "bench", "capture"
 						pod.Status.ContainerStatuses = nil
@@ -90,7 +88,7 @@ func TestStationRunningImages(t *testing.T) {
 			}
 			router := gin.New()
 			router.Use(func(c *gin.Context) { c.Set(authRoleKey, tc.role) })
-			g.registerStationObservation(router.Group("/api/v1/station/stations", requireAdmin()))
+			g.stationObservation().Register(router.Group("/api/v1/station/stations", requireAdmin()))
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path+tc.uid, nil))
 			require.Equal(t, tc.wantStatus, response.Code, response.Body.String())

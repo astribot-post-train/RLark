@@ -46,7 +46,7 @@ func (r *pullReconciler) newDriver(ctx context.Context, job *rlarkv1alpha1.Clust
 		// A running Job already selected its mode. Read its outcome even
 		// when the member's policy was changed or temporarily unavailable.
 		switch job.Status.JobName {
-		case imageOnlyJobName(job):
+		case clusterupgrade.JobName(string(job.UID)):
 			driver.policy = &clusterupgrade.JobPolicy{}
 		case clusterupgrade.LockedStockJobName(string(job.UID)):
 			driver.policy = &clusterupgrade.JobPolicy{Mode: clusterupgrade.DriverStock}
@@ -57,22 +57,20 @@ func (r *pullReconciler) newDriver(ctx context.Context, job *rlarkv1alpha1.Clust
 	if err != nil {
 		return nil, err
 	}
-	if policy == nil || policy.Mode == clusterupgrade.DriverStock {
+	stock := policy == nil || policy.Mode == clusterupgrade.DriverStock
+	targetUID := job.Annotations[clusterupgrade.ChildClusterUIDAnnotation]
+	if stock || targetUID != "" {
 		var cluster rlarkv1alpha1.Cluster
 		if err := r.c.ManagementClient.Get(ctx, client.ObjectKey{Name: r.c.ManagementNamespace}, &cluster); err != nil {
-			return nil, fmt.Errorf("verify stock upgrade eligibility: %w", err)
+			return nil, fmt.Errorf("verify upgrade cluster: %w", err)
 		}
-		if err := clusterupgrade.ValidateStockTarget(cluster); err != nil {
-			return nil, err
+		if stock {
+			if err := clusterupgrade.ValidateStockTarget(cluster); err != nil {
+				return nil, err
+			}
 		}
-	}
-	if targetUID := job.Annotations[clusterupgrade.ChildClusterUIDAnnotation]; targetUID != "" {
-		var cluster rlarkv1alpha1.Cluster
-		if err := r.c.ManagementClient.Get(ctx, client.ObjectKey{Name: r.c.ManagementNamespace}, &cluster); err != nil {
-			return nil, fmt.Errorf("verify managed upgrade cluster: %w", err)
-		}
-		if policy == nil || policy.Mode != clusterupgrade.ManagedNodeMode || targetUID != string(cluster.UID) ||
-			cluster.Annotations[clusterupgrade.ManagedBatchAnnotation] != "enabled" {
+		if targetUID != "" && (policy == nil || policy.Mode != clusterupgrade.ManagedNodeMode ||
+			targetUID != string(cluster.UID) || cluster.Annotations[clusterupgrade.ManagedBatchAnnotation] != "enabled") {
 			return nil, fmt.Errorf("managed upgrade policy or cluster identity does not match the approved child")
 		}
 	}

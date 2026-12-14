@@ -14,67 +14,29 @@ import {
 } from "./mockStations.js";
 
 // The demo storages: RLark's two and an SMB share.
+const storage = (fields: Partial<StorageClass> & Pick<StorageClass, "id" | "type" | "description" | "createdAt">): StorageClass => ({
+  name: fields.id,
+  namespace: "default",
+  clusters: ["cloud-east-a"],
+  provider: "",
+  endpoint: "",
+  region: "",
+  bucket: "",
+  accessKeyId: "",
+  pathStyle: false,
+  host: "",
+  share: "",
+  subPath: "",
+  username: "",
+  domain: "",
+  ...fields,
+});
+const s3 = { type: "s3" as const, accessKeyId: "mock-access-key" };
+
 export const mockStorageClasses: StorageClass[] = [
-  {
-    id: "training-datasets",
-    name: "training-datasets",
-    namespace: "default",
-    clusters: ["cloud-east-a"],
-    type: "s3",
-    provider: "MinIO",
-    endpoint: "https://minio.mock.local",
-    region: "local",
-    bucket: "rlark-training",
-    accessKeyId: "mock-access-key",
-    pathStyle: true,
-    host: "",
-    share: "",
-    subPath: "",
-    username: "",
-    domain: "",
-    description: "用于训练数据集的 Mock 对象存储",
-    createdAt: "2026-08-01T08:00:00Z",
-  },
-  {
-    id: "evaluation-results",
-    name: "evaluation-results",
-    namespace: "default",
-    clusters: ["cloud-east-a"],
-    type: "s3",
-    provider: "AWS S3",
-    endpoint: "https://s3.mock.local",
-    region: "cn-east-1",
-    bucket: "rlark-evaluation",
-    accessKeyId: "mock-access-key",
-    pathStyle: false,
-    host: "",
-    share: "",
-    subPath: "",
-    username: "",
-    domain: "",
-    description: "用于评估产物的 Mock 对象存储",
-    createdAt: "2026-08-02T08:00:00Z",
-  },
-  {
-    id: "lab-nas",
-    name: "lab-nas",
-    namespace: "default",
-    clusters: ["cloud-east-a"],
-    type: "smb",
-    provider: "",
-    endpoint: "",
-    region: "",
-    bucket: "",
-    accessKeyId: "",
-    pathStyle: false,
-    host: "10.0.0.10",
-    share: "shared",
-    subPath: "datasets",
-    username: "mock-user",
-    domain: "",
-    description: "用于共享数据集的 Mock SMB 存储",
-    createdAt: "2026-08-03T08:00:00Z",
-  },
+  storage({ ...s3, id: "training-datasets", provider: "MinIO", endpoint: "https://minio.mock.local", region: "local", bucket: "rlark-training", pathStyle: true, description: "用于训练数据集的 Mock 对象存储", createdAt: "2026-08-01T08:00:00Z" }),
+  storage({ ...s3, id: "evaluation-results", provider: "AWS S3", endpoint: "https://s3.mock.local", region: "cn-east-1", bucket: "rlark-evaluation", description: "用于评估产物的 Mock 对象存储", createdAt: "2026-08-02T08:00:00Z" }),
+  storage({ id: "lab-nas", type: "smb", host: "10.0.0.10", share: "shared", subPath: "datasets", username: "mock-user", description: "用于共享数据集的 Mock SMB 存储", createdAt: "2026-08-03T08:00:00Z" }),
 ];
 
 // The fields of our storages in a created or updated one, from the request body.
@@ -89,7 +51,7 @@ export function mockStorageFields(payload: Record<string, any>) {
     vfs_cache_mode: payload.vfs_cache_mode === "off" ? "off" : "writes",
     host: payload.host || "",
     share: payload.share || "",
-    subPath: payload.sub_path || payload.subPath || "",
+    subPath: payload.sub_path || "",
     username: payload.username || "",
     domain: payload.domain || "",
   };
@@ -161,7 +123,7 @@ const mockSiteNetwork = {
         enabled: false,
         ranges: ["10.11.12.0/22"],
         intervalSeconds: 30,
-        from: { clusterID: "rlark-local-dev-gpu", nodeName: "cailiang" },
+        from: { clusterID: "rlark-local-dev-gpu", nodeName: "office-hub-1" },
       },
     },
     {
@@ -171,40 +133,16 @@ const mockSiteNetwork = {
         enabled: true,
         ranges: ["192.168.31.0/24", "10.11.12.0/22"],
         intervalSeconds: 30,
-        from: { clusterID: "rlark-local-dev-gpu", nodeName: "cailiang" },
+        from: { clusterID: "rlark-local-dev-gpu", nodeName: "office-hub-1" },
       },
     },
     { name: "ksyun", clusters: ["rlark-ksyun-gpu"] },
   ],
   members: [
-    {
-      clusterID: "rlark-local-dev-gpu",
-      nodeName: "cailiang",
-      role: "Hub",
-      site: "office",
-      address: "10.254.240.1",
-    },
-    {
-      clusterID: "rlark-local-dev-gpu",
-      nodeName: "wendychen",
-      role: "Hub",
-      site: "office",
-      address: "10.254.240.6",
-    },
-    {
-      clusterID: "rlark-robot-s1u-01",
-      nodeName: "alexfu",
-      role: "Hub",
-      site: "lab",
-      address: "10.254.240.5",
-    },
-    {
-      clusterID: "rlark-ksyun-gpu",
-      nodeName: "10-0-2-57",
-      role: "Hub",
-      site: "ksyun",
-      address: "10.254.240.2",
-    },
+    { clusterID: "rlark-local-dev-gpu", nodeName: "office-hub-1", role: "Hub", site: "office", address: "10.254.240.1" },
+    { clusterID: "rlark-local-dev-gpu", nodeName: "office-hub-2", role: "Hub", site: "office", address: "10.254.240.6" },
+    { clusterID: "rlark-robot-s1u-01", nodeName: "lab-hub", role: "Hub", site: "lab", address: "10.254.240.5" },
+    { clusterID: "rlark-ksyun-gpu", nodeName: "10-0-2-57", role: "Hub", site: "ksyun", address: "10.254.240.2" },
   ],
   nodeClasses: [
     {
@@ -252,79 +190,33 @@ type MockRejoinOp = {
   fail: boolean;
 };
 
-function readMockRejoinOps(): Map<string, MockRejoinOp> {
-  const map = new Map<string, MockRejoinOp>();
-  if (typeof sessionStorage === "undefined") return map;
+// A corrupt record starts the mock afresh; the unit tests load this module without a sessionStorage at all.
+function storedMockRejoinOps(): MockRejoinOp[] {
   try {
-    const parsed = JSON.parse(
-      sessionStorage.getItem(MOCK_REJOIN_KEY) ?? "[]",
-    ) as unknown;
-    if (!Array.isArray(parsed)) return map;
-    for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
-      const op = item as Partial<MockRejoinOp>;
-      if (
-        typeof op.name !== "string" ||
-        typeof op.requestID !== "string" ||
-        typeof op.clusterID !== "string" ||
-        typeof op.nodeName !== "string" ||
-        typeof op.startedAt !== "number"
-      )
-        continue;
-      map.set(op.name, {
-        name: op.name,
-        clusterID: op.clusterID,
-        nodeName: op.nodeName,
-        requestID: op.requestID,
-        startedAt: op.startedAt,
-        fail: Boolean(op.fail),
-      });
-    }
+    return JSON.parse(sessionStorage.getItem(MOCK_REJOIN_KEY) ?? "[]");
   } catch {
-    // A broken demo record is ignored; the card then has nothing to restore.
+    return [];
   }
-  return map;
 }
+const mockRejoinOps = new Map(storedMockRejoinOps().map((op) => [op.name, op]));
 
-function rememberMockRejoinOps() {
-  if (typeof sessionStorage === "undefined") return;
-  sessionStorage.setItem(
-    MOCK_REJOIN_KEY,
-    JSON.stringify([...mockRejoinOps.values()]),
-  );
-}
-
-const mockRejoinOps = readMockRejoinOps();
+// The phase and stage a simulated rejoin has reached after so many milliseconds.
+const mockRejoinTimeline: [number, "Pending" | "Running" | "Succeeded" | "Failed", string][] = [
+  [5500, "Succeeded", "VerifyAddons"],
+  [3500, "Running", "Install"],
+  [1500, "Running", "Preflight"],
+  [0, "Pending", ""],
+];
 
 function mockRejoinView(op: MockRejoinOp) {
   const elapsed = Date.now() - op.startedAt;
-  let phase: "Pending" | "Running" | "Succeeded" | "Failed" = "Pending";
-  let stage = "";
-  const conditions: {
-    type: string;
-    status: string;
-    reason?: string;
-    message?: string;
-  }[] = [];
-  if (op.fail && elapsed >= 2000) {
-    phase = "Failed";
-    stage = "Preflight";
-    conditions.push({
-      type: "Failed",
-      status: "False",
-      reason: "EntryUnreachable",
-      message: "mock: the entry device did not answer",
-    });
-  } else if (elapsed >= 5500) {
-    phase = "Succeeded";
-    stage = "VerifyAddons";
-  } else if (elapsed >= 3500) {
-    phase = "Running";
-    stage = "Install";
-  } else if (elapsed >= 1500) {
-    phase = "Running";
-    stage = "Preflight";
-  }
+  const failed = op.fail && elapsed >= 2000;
+  const [, phase, stage] = failed
+    ? ([0, "Failed", "Preflight"] as const)
+    : mockRejoinTimeline.find(([after]) => elapsed >= after)!;
+  const conditions = failed
+    ? [{ type: "Failed", status: "False", reason: "EntryUnreachable", message: "mock: the entry device did not answer" }]
+    : [];
   return {
     apiVersion: "station.rlark.io/v1alpha1",
     kind: "NodeOperation",
@@ -347,6 +239,21 @@ function mockRejoinView(op: MockRejoinOp) {
   };
 }
 
+// The one Machine the demo lists: the offline robot whose rejoin is simulated above.
+const mockRejoinMachine = {
+  name: "machine-s1u-02",
+  site: "shenzhen",
+  node_class: "s1u",
+  machine_type: "Robot",
+  machine_model: "s1u",
+  source: "mock",
+  phase: "Joined",
+  cluster_id: mockStationClusterNames.robot,
+  node_name: "s1u-02-x86",
+  admissible: false,
+  joining: false,
+};
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -354,13 +261,9 @@ const json = (body: unknown, status = 200) =>
   });
 
 const refusal = (error: { status: number; message: string }) =>
-  json(
-    {
-      code: error.status === 409 ? "RESOURCE_CONFLICT" : "INVALID_REQUEST",
-      message: error.message,
-    },
-    error.status,
-  );
+  json({ code: error.status === 409 ? "RESOURCE_CONFLICT" : "INVALID_REQUEST", message: error.message }, error.status);
+const conflict = (message: string) => refusal({ status: 409, message });
+const notFound = (message = "not found") => json({ code: "RESOURCE_NOT_FOUND", message }, 404);
 
 // The mock's state these routes read and change.
 export interface MockState {
@@ -369,31 +272,17 @@ export interface MockState {
   imageRegistries: Array<{ id: string }>;
 }
 
-// The answer to a request on one of our routes; undefined for RLark's own.
-export async function astribotMockRoute(
-  method: string,
-  path: string,
-  request: Request,
-  state: MockState,
-) {
-  if (method === "GET" && path === "/api/v1/station/site-network")
-    return json(mockSiteNetwork);
-  const scanRoute = path.match(
-    /^\/api\/v1\/station\/site-network\/sites\/([^/]+)\/scan$/,
-  );
+type Route = (method: string, path: string, request: Request, state: MockState) => Promise<Response | undefined>;
+
+const siteNetworkRoute: Route = async (method, path, request) => {
+  if (method === "GET" && path === "/api/v1/station/site-network") return json(mockSiteNetwork);
+  const scanRoute = path.match(/^\/api\/v1\/station\/site-network\/sites\/([^/]+)\/scan$/);
   if (scanRoute && (method === "GET" || method === "POST")) {
     const siteName = decodeURIComponent(scanRoute[1]);
     const site = mockSiteNetwork.sites.find((item) => item.name === siteName);
-    if (!site)
-      return json(
-        { code: "RESOURCE_NOT_FOUND", message: "site not found" },
-        404,
-      );
+    if (!site) return notFound("site not found");
     const current = mockDiscoveryScans.get(siteName);
-    if (
-      current?.phase === "Running" &&
-      Date.now() - Date.parse(current.startedAt) > 2500
-    ) {
+    if (current?.phase === "Running" && Date.now() - Date.parse(current.startedAt) > 2500) {
       current.phase = "Succeeded";
       current.completed = current.total;
     }
@@ -401,72 +290,48 @@ export async function astribotMockRoute(
     const { id } = await request.json();
     if (current && (current.id === id || current.phase === "Running"))
       return json(current, current.phase === "Running" ? 202 : 200);
-    if (!site.discovery?.enabled)
-      return json(
-        { code: "RESOURCE_CONFLICT", message: "Save scan settings first." },
-        409,
-      );
-    const total = mockSiteNetwork.members.filter(
-      (member) => member.site === siteName && member.role === "Hub",
-    ).length;
-    const scan: SiteDiscoveryScan = {
-      id,
-      startedAt: new Date().toISOString(),
-      phase: "Running",
-      total,
-      completed: 0,
-      failed: 0,
-    };
+    if (!site.discovery?.enabled) return conflict("Save scan settings first.");
+    const total = mockSiteNetwork.members.filter((member) => member.site === siteName && member.role === "Hub").length;
+    const scan: SiteDiscoveryScan = { id, startedAt: new Date().toISOString(), phase: "Running", total, completed: 0, failed: 0 };
     mockDiscoveryScans.set(siteName, scan);
     return json(scan, 202);
   }
-  const discoveryRoute = path.match(
-    /^\/api\/v1\/station\/site-network\/sites\/([^/]+)\/discovery$/,
-  );
+  const discoveryRoute = path.match(/^\/api\/v1\/station\/site-network\/sites\/([^/]+)\/discovery$/);
   if (method === "PUT" && discoveryRoute) {
     const body = await request.json();
-    if (body.resourceVersion !== mockSiteNetwork.resourceVersion)
-      return json(
-        {
-          code: "RESOURCE_CONFLICT",
-          message: "The site network changed meanwhile.",
-        },
-        409,
-      );
-    const siteName = decodeURIComponent(discoveryRoute[1]);
-    const site = mockSiteNetwork.sites.find((item) => item.name === siteName);
-    if (!site)
-      return json(
-        { code: "RESOURCE_NOT_FOUND", message: "site not found" },
-        404,
-      );
+    if (body.resourceVersion !== mockSiteNetwork.resourceVersion) return conflict("The site network changed meanwhile.");
+    const site = mockSiteNetwork.sites.find((item) => item.name === decodeURIComponent(discoveryRoute[1]));
+    if (!site) return notFound("site not found");
     site.discovery = body.discovery;
     mockSiteNetwork.resourceVersion = `mock-rv-${Number(mockSiteNetwork.resourceVersion.split("-").at(-1)) + 1}`;
     mockSiteNetwork.generation += 1;
     mockSiteNetwork.status.observedGeneration = mockSiteNetwork.generation;
     return json(mockSiteNetwork);
   }
-  // The site-node page's fixtures: the same shapes the Gateway serves, so the real cards and detail render.
-  const query = new URL(request.url).searchParams;
-  // The page also reads each station's management Node by name for its power and restart records. The demo has no
-  // such Node objects, so a station's own record answers as one: its bound UID, and one restart that moves from
-  // requested to done. A patch carries the resourceVersion of the read that passed the request check, so a 409 is
-  // reproduced for a second writer.
-  const stationNodeRoute = path.match(
-    /^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)$/,
-  );
-  const stationOfNode = stationNodeRoute
-    ? mockStations.find(
-        (item) =>
-          item.metadata.name === decodeURIComponent(stationNodeRoute[1]),
-      )
-    : undefined;
-  if (stationNodeRoute && stationOfNode) {
-    const name = stationOfNode.metadata.name;
-    const restart = mockRestartRequests.get(name);
-    const elapsed = restart ? Date.now() - restart.startedAt : 0;
-    const annotations: Record<string, string> = {};
-    if (restart && elapsed >= 20000) {
+};
+
+// The page also reads each station's management Node by name for its power and restart records. The demo has no
+// such Node objects, so a station's own record answers as one: its bound UID, and one restart that moves from
+// requested to done. A patch carries the resourceVersion of the read that passed the request check, so a 409 is
+// reproduced for a second writer.
+const stationNodeRoute: Route = async (method, path, request) => {
+  const route = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)$/);
+  const station = route && mockStations.find((item) => item.metadata.name === decodeURIComponent(route[1]));
+  if (!station) return;
+  const name = station.metadata.name;
+  const restart = mockRestartRequests.get(name);
+  const elapsed = restart ? Date.now() - restart.startedAt : 0;
+  const annotations: Record<string, string> = {};
+  if (restart && elapsed >= 5000) {
+    const acting = elapsed >= 20000;
+    annotations["rlark.io/maintenance"] = JSON.stringify({
+      kind: "host",
+      of: `request ${restart.requestID}`,
+      state: acting ? "acting" : "waiting",
+      why: acting ? "mock: rebooting the robot" : "mock: waiting for the robot to be idle",
+      since: restart.startedAt / 1000,
+    });
+    if (acting)
       annotations["rlark.io/restart-request-state"] = JSON.stringify({
         kind: "host",
         profile: restart.requestID,
@@ -475,140 +340,46 @@ export async function astribotMockRoute(
         at: restart.startedAt / 1000,
         done: new Date(restart.startedAt + 15000).toISOString(),
       });
-      annotations["rlark.io/maintenance"] = JSON.stringify({
-        kind: "host",
-        of: `request ${restart.requestID}`,
-        state: "acting",
-        why: "mock: rebooting the robot",
-        since: restart.startedAt / 1000,
-      });
-    } else if (restart && elapsed >= 5000) {
-      annotations["rlark.io/maintenance"] = JSON.stringify({
-        kind: "host",
-        of: `request ${restart.requestID}`,
-        state: "waiting",
-        why: "mock: waiting for the robot to be idle",
-        since: restart.startedAt / 1000,
-      });
-    }
-    const node = {
-      apiVersion: "rlinf.io/v1alpha1",
-      kind: "Node",
-      metadata: {
-        name,
-        namespace: stationOfNode.metadata.namespace,
-        labels: restart
-          ? { "rlark.io/restart-request": restart.requestID }
-          : {},
-        annotations,
-        resourceVersion: restart ? `mock-${restart.startedAt}` : "mock-0",
-      },
-      spec: {},
-      status: {
-        phase: "Running",
-        kubernetesNodeUID: stationOfNode.spec.nodeUID,
-      },
-    };
-    if (method === "GET") return json(node);
-    if (method === "PATCH") {
-      const body = await request.json();
-      const resourceVersion = body?.metadata?.resourceVersion;
-      if (
-        resourceVersion !== undefined &&
-        resourceVersion !== node.metadata.resourceVersion
-      ) {
-        return json(
-          {
-            code: "RESOURCE_CONFLICT",
-            message: "The Node changed before this write.",
-          },
-          409,
-        );
-      }
-      const requestID = body?.metadata?.labels?.["rlark.io/restart-request"];
-      if (requestID)
-        mockRestartRequests.set(name, { requestID, startedAt: Date.now() });
-      return json(node);
-    }
   }
-  if (method === "GET" && path === "/api/v1/station/stations")
-    return json({ items: mockStations });
-  if (method === "GET" && path === "/api/v1/site-nodes") {
-    const cluster = query.get("cluster_id");
-    return json({
-      items: mockSiteNodes.filter(
-        (node) => !cluster || node.cluster_id === cluster,
-      ),
-    });
-  }
-  if (method === "GET" && path === "/api/v1/station/node-admissions") {
-    const cluster = query.get("cluster_id");
-    return json({
-      items: mockAdmissions.filter(
-        (item) => !cluster || item.cluster_id === cluster,
-      ),
-    });
-  }
-  if (method === "GET" && path === "/api/v1/station/machines") {
-    return json({
-      items: [
-        {
-          name: "machine-s1u-02",
-          site: "shenzhen",
-          node_class: "s1u",
-          machine_type: "Robot",
-          machine_model: "s1u",
-          source: "mock",
-          phase: "Joined",
-          cluster_id: mockStationClusterNames.robot,
-          node_name: "s1u-02-x86",
-          admissible: false,
-          joining: false,
-        },
-      ],
-      classes: {},
-    });
-  }
-  const rejoinRoute = path.match(
-    /^\/api\/v1\/station\/machines\/([^/]+)\/rejoin$/,
-  );
-  if (method === "POST" && rejoinRoute) {
-    const machineName = decodeURIComponent(rejoinRoute[1]);
-    if (machineName !== "machine-s1u-02")
-      return json(
-        { code: "MACHINE_NOT_FOUND", error: "machine not found" },
-        404,
-      );
-    const body = (await request.json()) as {
-      cluster_id?: string;
-      request_id?: string;
-    };
+  const node = {
+    apiVersion: "rlinf.io/v1alpha1",
+    kind: "Node",
+    metadata: {
+      name,
+      namespace: station.metadata.namespace,
+      labels: restart ? { "rlark.io/restart-request": restart.requestID } : {},
+      annotations,
+      resourceVersion: restart ? `mock-${restart.startedAt}` : "mock-0",
+    },
+    spec: {},
+    status: { phase: "Running", kubernetesNodeUID: station.spec.nodeUID },
+  };
+  if (method === "GET") return json(node);
+  if (method !== "PATCH") return;
+  const body = await request.json();
+  const resourceVersion = body?.metadata?.resourceVersion;
+  if (resourceVersion !== undefined && resourceVersion !== node.metadata.resourceVersion)
+    return conflict("The Node changed before this write.");
+  const requestID = body?.metadata?.labels?.["rlark.io/restart-request"];
+  if (requestID) mockRestartRequests.set(name, { requestID, startedAt: Date.now() });
+  return json(node);
+};
+
+const rejoinRoute: Route = async (method, path, request) => {
+  const rejoin = path.match(/^\/api\/v1\/station\/machines\/([^/]+)\/rejoin$/);
+  if (method === "POST" && rejoin) {
+    if (decodeURIComponent(rejoin[1]) !== "machine-s1u-02")
+      return json({ code: "MACHINE_NOT_FOUND", error: "machine not found" }, 404);
+    const body = (await request.json()) as { cluster_id?: string; request_id?: string };
     const clusterID = body.cluster_id ?? "";
     const requestID = body.request_id ?? "";
     if (!requestID || clusterID !== mockStationClusterNames.robot)
-      return json(
-        {
-          code: "MACHINE_NOT_JOINED",
-          error: "machine is not joined to the requested cluster",
-        },
-        409,
-      );
-    const same = [...mockRejoinOps.values()].find(
-      (op) => op.requestID === requestID,
-    );
+      return json({ code: "MACHINE_NOT_JOINED", error: "machine is not joined to the requested cluster" }, 409);
+    const ops = [...mockRejoinOps.values()];
+    const same = ops.find((op) => op.requestID === requestID);
     if (same) return json({ data: mockRejoinView(same) }, 202);
-    const active = [...mockRejoinOps.values()].find((op) => {
-      const phase = mockRejoinView(op).status.phase;
-      return phase !== "Succeeded" && phase !== "Failed";
-    });
-    if (active)
-      return json(
-        {
-          code: "REJOIN_IN_PROGRESS",
-          error: "another rejoin request is active",
-        },
-        409,
-      );
+    const active = ops.some((op) => !["Succeeded", "Failed"].includes(mockRejoinView(op).status.phase));
+    if (active) return json({ code: "REJOIN_IN_PROGRESS", error: "another rejoin request is active" }, 409);
     const op = {
       name: `join-rejoin-${requestID.slice(0, 24)}`,
       clusterID,
@@ -618,149 +389,108 @@ export async function astribotMockRoute(
       fail: requestID.includes("fail"),
     };
     mockRejoinOps.set(op.name, op);
-    rememberMockRejoinOps();
+    sessionStorage.setItem(MOCK_REJOIN_KEY, JSON.stringify([...mockRejoinOps.values()]));
     return json({ data: mockRejoinView(op) }, 202);
   }
-  if (method === "GET" && path === "/api/v1/station/node-operations") {
-    const cluster = query.get("cluster_id");
+  const cluster = new URL(request.url).searchParams.get("cluster_id");
+  if (method === "GET" && path === "/api/v1/station/node-operations")
     return json({
-      items: [...mockRejoinOps.values()]
-        .filter((op) => !cluster || op.clusterID === cluster)
-        .map(mockRejoinView),
+      items: [...mockRejoinOps.values()].filter((op) => !cluster || op.clusterID === cluster).map(mockRejoinView),
     });
-  }
-  const rejoinOperation = path.match(
-    /^\/api\/v1\/station\/node-operations\/([^/]+)$/,
-  );
-  if (method === "GET" && rejoinOperation) {
-    const op = mockRejoinOps.get(decodeURIComponent(rejoinOperation[1]));
-    if (
-      !op ||
-      (query.get("cluster_id") && query.get("cluster_id") !== op.clusterID)
-    )
-      return json({ error: "node operation not found" }, 404);
+  const operation = path.match(/^\/api\/v1\/station\/node-operations\/([^/]+)$/);
+  if (method === "GET" && operation) {
+    const op = mockRejoinOps.get(decodeURIComponent(operation[1]));
+    if (!op || (cluster && cluster !== op.clusterID)) return json({ error: "node operation not found" }, 404);
     return json(mockRejoinView(op));
   }
-  const cameraReport = path.match(
-    /^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)\/cameras$/,
-  );
-  if (method === "GET" && cameraReport)
-    return json(mockStationCameraReport(decodeURIComponent(cameraReport[1])));
-  const cameraFrame = path.match(
-    /^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/cameras\/([^/]+)\.jpg$/,
-  );
+};
+
+// The site-node page's fixtures: the same shapes the Gateway serves, so the real cards and detail render.
+const stationRoute: Route = async (method, path, request) => {
+  const cluster = new URL(request.url).searchParams.get("cluster_id");
+  if (method === "GET" && path === "/api/v1/station/stations") return json({ items: mockStations });
+  if (method === "GET" && path === "/api/v1/site-nodes")
+    return json({ items: mockSiteNodes.filter((node) => !cluster || node.cluster_id === cluster) });
+  if (method === "GET" && path === "/api/v1/station/node-admissions")
+    return json({ items: mockAdmissions.filter((item) => !cluster || item.cluster_id === cluster) });
+  if (method === "GET" && path === "/api/v1/station/machines")
+    return json({ items: [mockRejoinMachine], classes: {} });
+  const cameraReport = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)\/cameras$/);
+  if (method === "GET" && cameraReport) return json(mockStationCameraReport(decodeURIComponent(cameraReport[1])));
+  const cameraFrame = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/cameras\/([^/]+)\.jpg$/);
   if (method === "GET" && cameraFrame)
-    return new Response(mockStationCameraFrame(cameraFrame[1]), {
-      headers: { "Content-Type": "image/svg+xml" },
-    });
-  const admissionAction = path.match(
-    /^\/api\/v1\/station\/node-admissions\/([^/]+)\/(reissue|revoke)$/,
-  );
+    return new Response(mockStationCameraFrame(cameraFrame[1]), { headers: { "Content-Type": "image/svg+xml" } });
+  const admissionAction = path.match(/^\/api\/v1\/station\/node-admissions\/([^/]+)\/(reissue|revoke)$/);
   if (method === "POST" && admissionAction) {
     const name = decodeURIComponent(admissionAction[1]);
-    const cluster = query.get("cluster_id") ?? "";
     if (admissionAction[2] === "revoke")
       return json({
-        admission: {
-          cluster_id: cluster,
-          node_name: name,
-          state: "Expired",
-          expires_at: new Date().toISOString(),
-        },
+        admission: { cluster_id: cluster ?? "", node_name: name, state: "Expired", expires_at: new Date().toISOString() },
       });
     return json({
       node_name: name,
-      cluster_id: cluster,
+      cluster_id: cluster ?? "",
       code: "MOCK-JOIN-CODE",
       expires_at: new Date(Date.now() + 86400_000).toISOString(),
       public_key: "",
       tunnel_address: "",
     });
   }
-  if (method === "DELETE" && /^\/api\/v1\/station\/stations\/[^/]+$/.test(path))
-    return json({});
+  if (method === "DELETE" && /^\/api\/v1\/station\/stations\/[^/]+$/.test(path)) return json({});
   if (path.endsWith("/robots/power") || path.endsWith("/robots/pose")) {
     const { robots, action } = await request.json();
-    return json(
-      robots.map((robot: RobotRef) => ({
-        ...robot,
-        status: action === "home" ? 202 : 200,
-        reason: "",
-      })),
-    );
+    return json(robots.map((robot: RobotRef) => ({ ...robot, status: action === "home" ? 202 : 200, reason: "" })));
   }
-  if (
-    path.startsWith("/api/v1/station/") ||
-    path.startsWith("/api/v1/site-nodes")
-  )
+  if (path.startsWith("/api/v1/station/") || path.startsWith("/api/v1/site-nodes"))
     return json({ error: "Station is unavailable in mock mode" }, 503);
+};
+
+const consoleRoute: Route = async (method, path, request, state) => {
   if (method === "GET" && path === "/api/v1/cluster-provisions")
     return json({ success: true, data: mockClusterProvisions });
-  if (
-    method === "PUT" &&
-    /^\/api\/v1\/clusters\/[^/]+\/display-name$/.test(path)
-  ) {
+  if (method === "PUT" && /^\/api\/v1\/clusters\/[^/]+\/display-name$/.test(path)) {
     const id = decodeURIComponent(path.split("/")[4]);
     const clusters = state.clusterPayload();
-    if (!clusters.some((cluster) => cluster.id === id))
-      return json({ code: "RESOURCE_NOT_FOUND", message: "not found" }, 404);
+    if (!clusters.some((cluster) => cluster.id === id)) return notFound();
     const { displayName = "" } = await request.json();
-    const error = displayNameError(
-      displayName,
-      id,
-      clusters.map((cluster) => ({
-        id: cluster.id,
-        name: cluster.id,
-        displayName: cluster.displayName,
-      })),
-    );
+    const peers = clusters.map((cluster) => ({ id: cluster.id, name: cluster.id, displayName: cluster.displayName }));
+    const error = displayNameError(displayName, id, peers);
     if (error) return refusal(error);
     if (displayName.trim()) clusterDisplayNames.set(id, displayName.trim());
     else clusterDisplayNames.delete(id);
-    return json({
-      data: state.clusterPayload().find((cluster) => cluster.id === id),
-    });
+    return json({ data: state.clusterPayload().find((cluster) => cluster.id === id) });
   }
-  if (
-    method === "PUT" &&
-    /^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/display-name$/.test(path)
-  ) {
+  if (method === "PUT" && /^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/display-name$/.test(path)) {
     const name = decodeURIComponent(path.split("/")[6]);
     const node = state.nodes.find((item) => item.metadata.name === name);
-    if (!node)
-      return json({ code: "RESOURCE_NOT_FOUND", message: "not found" }, 404);
+    if (!node) return notFound();
     const { displayName = "" } = await request.json();
-    const error = displayNameError(
-      displayName,
-      `${node.metadata.namespace}/${name}`,
-      state.nodes.map((item) => ({
-        id: `${item.metadata.namespace}/${item.metadata.name}`,
-        name: item.metadata.name,
-        displayName: item.spec.displayName,
-      })),
-    );
+    const peers = state.nodes.map((item) => ({
+      id: `${item.metadata.namespace}/${item.metadata.name}`,
+      name: item.metadata.name,
+      displayName: item.spec.displayName,
+    }));
+    const error = displayNameError(displayName, `${node.metadata.namespace}/${name}`, peers);
     if (error) return refusal(error);
     node.spec.displayName = displayName.trim() || undefined;
     return json(node);
   }
-  const registry = path.match(
-    /^\/api\/v1\/image-registries\/([^/]+)\/(password|repositories|tags|manifest)$/,
-  );
+  const registry = path.match(/^\/api\/v1\/image-registries\/([^/]+)\/(password|repositories|tags|manifest)$/);
   if (method === "GET" && registry) {
-    if (
-      !state.imageRegistries.some(
-        (item) => item.id === decodeURIComponent(registry[1]),
-      )
-    )
-      return json({ code: "RESOURCE_NOT_FOUND", message: "not found" }, 404);
-    if (registry[2] === "password")
-      return json({ password: "example-password" });
-    if (registry[2] === "manifest")
-      return json({ digest: `sha256:${"a".repeat(64)}` });
-    return json({
-      items: [registry[2] === "tags" ? "demo" : "example/image"],
-      next: "",
-    });
+    if (!state.imageRegistries.some((item) => item.id === decodeURIComponent(registry[1]))) return notFound();
+    if (registry[2] === "password") return json({ password: "example-password" });
+    if (registry[2] === "manifest") return json({ digest: `sha256:${"a".repeat(64)}` });
+    return json({ items: [registry[2] === "tags" ? "demo" : "example/image"], next: "" });
+  }
+};
+
+// The answer to a request on one of our routes; undefined for RLark's own. Order matters: a station's Node and the
+// rejoin routes answer before the station catch-all that refuses the rest of /api/v1/station/ in mock mode.
+const routes = [siteNetworkRoute, stationNodeRoute, rejoinRoute, stationRoute, consoleRoute];
+export async function astribotMockRoute(method: string, path: string, request: Request, state: MockState) {
+  for (const route of routes) {
+    const response = await route(method, path, request, state);
+    if (response) return response;
   }
   return undefined;
 }

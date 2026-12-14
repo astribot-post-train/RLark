@@ -14,7 +14,7 @@ Set `--submission-signing-key` to a PKCS#8 Ed25519 private key PEM with mode 060
 
 ## HTTP API
 
-- `POST /api/iam/login` and `POST /api/v1/auth/login` accept `{ "username": "...", "password": "..." }` and return an opaque token, role, expiry, and password-free user DTO.
+- `POST /api/iam/login` accepts `{ "username": "...", "password": "..." }` and return an opaque token, role, expiry, and password-free user DTO.
 - `/api/iam/logout`, `/api/iam/me`, `/api/iam/password`, `/api/iam/sessions`, and `/api/iam/sessions/revoke-others` provide current-user session and profile operations. Revoking other sessions preserves the presented session.
 - `GET /api/iam/session` answers the session's token, role, and user to a request that carries the session (cookie or Bearer), `Cache-Control: no-store`: what a console tab that starts with the cookie but without the token calls to enter again.
 - `/api/iam/users` and `/api/iam/audit` are administrator-only. Resetting a password revokes every target session.

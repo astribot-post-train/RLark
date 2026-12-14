@@ -1,4 +1,5 @@
-import { access, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const outputDirectory = resolve(process.argv[2] ?? "dist");
@@ -18,9 +19,7 @@ for (const entryPage of entryPages) {
   }
 
   for (const asset of assets) {
-    try {
-      await access(resolve(outputDirectory, asset.slice(1)));
-    } catch {
+    if (!existsSync(resolve(outputDirectory, asset.slice(1)))) {
       throw new Error(`${entryPage} references missing asset ${asset}`);
     }
   }

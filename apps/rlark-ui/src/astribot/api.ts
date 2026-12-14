@@ -6,13 +6,30 @@ import { ApiError, request, requestJson, withQuery } from "../api.js";
 import { webBase } from "./lib/webBase.js";
 import { nodesApi } from "../backend.js";
 import { withSlashes } from "./lib/slashes.js";
-import type { AdmittedMachine, IssuedNodeAdmission, MachineList, NodeAdmission, NodeClassAccess, RobotPowerDesired, SiteNode } from "./lib/siteNodeDisplay.js";
+import type {IssuedNodeAdmission, NodeAdmission, SiteNode} from "./lib/siteNodeDisplay.js";
+import type {RobotPowerDesired} from "./lib/robotPower.js";
+import type {NodeClassAccess} from "./lib/machine.js";
+import type {MachineList} from "./lib/machine.js";
+import type {AdmittedMachine} from "./lib/machine.js";
 import type { NodeJoin } from "./lib/nodeJoin.js";
 import type { ClusterProvision, NewClusterForm } from "./lib/clusterProvision.js";
 import type { BodyCapabilities, StationBodyState } from "./lib/bodyCapabilities.js";
 import type { CRDNode } from "../types.js";
 import { RESTART_REQUEST_LABEL } from "./lib/nodeRestart.js";
 import { parseStationSummary } from "./lib/stationFleet.js";
+import { bilingual } from "./i18n.js";
+
+// What a failed read of a registry says to the person browsing it.
+export function registryError(error: unknown, zh: boolean): string {
+  const t = bilingual(zh);
+  if (error instanceof ApiError && error.status === 403) {
+    return t("浏览镜像仓库需要管理员权限。", "Registry browsing requires administrator access.");
+  }
+  return t(
+    "读取仓库失败，请检查 Gateway 白名单、网络、证书和仓库认证后重试。",
+    "Cannot read the registry. Check the Gateway allowlist, network, certificate and registry credentials, then retry.",
+  );
+}
 
 interface Condition {
   type: string;
@@ -71,6 +88,10 @@ export interface StationItem {
       lastSeenTime?: string;
       reboots?: number;
       conditions?: Condition[];
+      powerState?: string;
+      controlsReady?: boolean;
+      holdReady?: boolean;
+      restartReady?: boolean;
     };
   };
 }
@@ -132,28 +153,17 @@ export const clusterTypes: { value: ClusterType; zh: string; en: string }[] = [
 ];
 export type WithClusterType = { clusterType?: ClusterType };
 
-export const clusterTypeApi = {
-  // An existing cluster's type (administrator); the answer is the cluster as GET /api/v1/clusters/{id} gives it.
-  async set<T = unknown>(id: string, clusterType: ClusterType) {
-    const response = await requestJson<{ data?: T }>(`/api/v1/clusters/${encodeURIComponent(id)}/cluster-type`, {
-      method: "PUT",
-      body: { clusterType },
-    });
-    return response.data;
-  },
-};
-
-// Where a cluster is: the Cluster's annotation rlark.io/city, which its nodes show unless one names its own place.
-// The answer is the cluster as GET /api/v1/clusters/{id} gives it; an empty location takes it away.
-export const clusterLocationApi = {
-  async set<T = unknown>(id: string, location: string) {
-    const response = await requestJson<{ data?: T }>(`/api/v1/clusters/${encodeURIComponent(id)}/location`, {
-      method: "PUT",
-      body: { location },
-    });
-    return response.data;
-  },
-};
+// An administrator's change to an existing cluster: its display name, its type, or where it is (the Cluster's
+// annotation rlark.io/city, which its nodes show unless one names its own place). An empty value clears it; the
+// answer is the cluster as GET /api/v1/clusters/{id} gives it.
+export async function putClusterField<T = unknown>(
+  id: string,
+  field: "display-name" | "cluster-type" | "location",
+  body: { displayName: string } | { clusterType: ClusterType } | { location: string },
+) {
+  const response = await requestJson<{ data?: T }>(`/api/v1/clusters/${encodeURIComponent(id)}/${field}`, { method: "PUT", body });
+  return response.data;
+}
 
 export const clusterProvisionsApi = {
   async list() {
@@ -214,7 +224,7 @@ export const clusterProvisionsApi = {
   code(name: string, ttlSeconds: number) {
     return requestJson<IssuedNodeAdmission>(`/api/v1/cluster-provisions/${encodeURIComponent(name)}/code`, { method: "POST", body: { ttl_seconds: ttlSeconds } });
   },
-  async retry(name: string, password: string, user: string, sudoPassword = "") {
+  async retry(name: string, password: string, user: string) {
     const response = await requestJson<{ data: ClusterProvision }>(
       `/api/v1/cluster-provisions/${encodeURIComponent(name)}/retry`,
       { method: "POST", body: { password, user: user.trim() } },
@@ -226,12 +236,7 @@ export const clusterProvisionsApi = {
 export const stationsApi = {
   list(query: StationListQuery = {}, signal?: AbortSignal) {
     const { powerState, alertOnly, ...rest } = query;
-    const normalized = Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, value === undefined ? undefined : String(value)]));
-    return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", {
-      ...normalized,
-      power_state: powerState,
-      alert_only: alertOnly === undefined ? undefined : String(alertOnly),
-    }), { signal });
+    return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", { ...rest, power_state: powerState, alert_only: alertOnly }), { signal });
   },
   async summary(clusterId?: string, signal?: AbortSignal): Promise<StationSummary | undefined> {
     const response = await requestJson<unknown>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
@@ -296,6 +301,8 @@ export const stationsApi = {
         method: "POST", body: { request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion },
       });
     }
+    // Unconfirmed production state: internal console (webBase() === "") has not been verified to expose
+    // POST /machine-restart on its Gateway/nginx route, so internal admin keeps the raw Node-label PATCH.
     return nodesApi.patch(node, {
       metadata: {
         labels: { [RESTART_REQUEST_LABEL]: requestID },
@@ -620,25 +627,8 @@ export interface RegistryTagDetailPage {
   next: string;
 }
 
-// What a failed read of a registry says to the person browsing it.
-export function registryError(error: unknown, zh: boolean): string {
-  if (error instanceof ApiError && error.status === 403) {
-    return zh ? "浏览镜像仓库需要管理员权限。" : "Registry browsing requires administrator access.";
-  }
-  return zh
-    ? "读取仓库失败，请检查 Gateway 白名单、网络、证书和仓库认证后重试。"
-    : "Cannot read the registry. Check the Gateway allowlist, network, certificate and registry credentials, then retry.";
-}
-
-// Display names: an empty one clears it; a cluster's ID and a Node's metadata.name never change.
+// A Node's display name: an empty one clears it; its metadata.name never changes.
 export const displayNameApi = {
-  async cluster<T = unknown>(id: string, displayName: string) {
-    const response = await requestJson<{ data?: T }>(`/api/v1/clusters/${encodeURIComponent(id)}/display-name`, {
-      method: "PUT",
-      body: { displayName },
-    });
-    return response.data;
-  },
   node(name: string, namespace: string, displayName: string) {
     return requestJson<CRDNode>(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(name)}/display-name`, { namespace }), {
       method: "PUT",

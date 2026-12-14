@@ -61,7 +61,7 @@ func storageAddonReconciler(t *testing.T, views ...storageref.View) *pullReconci
 }
 
 func TestAddonStorageVolumeResolvesFromTheClusterViews(t *testing.T) {
-	r := storageAddonReconciler(t, storageref.View{Name: "kpfs", Type: storageref.TypeHostPath, StorageClasses: map[string]string{"default": "sc-cccccccccccccccc", "read": "sc-cccccccccccccccc-read"}, NodeSelector: map[string]string{"rlark.io/kpfs": "true"}})
+	r := storageAddonReconciler(t, storageref.View{Name: "kpfs", Type: storageref.TypeHostPath, DefaultProfile: "default", StorageClasses: map[string]string{"default": "sc-cccccccccccccccc", "read": "sc-cccccccccccccccc-read"}, NodeSelector: map[string]string{"rlark.io/kpfs": "true"}})
 	objects, err := parseManifest([]byte(storageAddonManifest))
 	if err != nil {
 		t.Fatal(err)

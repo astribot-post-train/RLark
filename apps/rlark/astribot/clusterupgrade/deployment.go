@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	apps "k8s.io/client-go/kubernetes/typed/apps/v1"
+	"k8s.io/utils/ptr"
 )
 
 // DeploymentTarget identifies the exact workload and the fields an image-only
@@ -37,7 +38,7 @@ func ReadDeploymentTarget(ctx context.Context, deployments apps.DeploymentInterf
 			if _, _, ok := argument(args, "--mode", "cluster"); !ok {
 				continue
 			}
-			if found.Name != "" || deployment.UID == "" || deployment.DeletionTimestamp != nil {
+			if found.Name != "" || deployment.DeletionTimestamp != nil {
 				return DeploymentTarget{}, errors.New("cannot identify exactly one current cluster Agent Deployment")
 			}
 			_, tools, ok := argument(container.Args, "--image", "")
@@ -60,24 +61,13 @@ func WriteDeploymentImages(ctx context.Context, deployments apps.DeploymentInter
 	if err != nil {
 		return err
 	}
-	if deployment.UID != target.UID || deployment.DeletionTimestamp != nil {
-		return ErrTargetChanged
+	selected, index, live, err := liveImages(deployment, target)
+	if err != nil {
+		return err
 	}
-	container := slices.IndexFunc(deployment.Spec.Template.Spec.Containers, func(container corev1.Container) bool {
-		return container.Name == target.Container
-	})
-	if container < 0 {
-		return ErrTargetChanged
-	}
-	selected := &deployment.Spec.Template.Spec.Containers[container]
 	if _, _, ok := argument(slices.Concat(selected.Command, selected.Args), "--mode", "cluster"); !ok {
 		return ErrTargetChanged
 	}
-	index, tools, ok := argument(selected.Args, "--image", "")
-	if !ok {
-		return ErrTargetChanged
-	}
-	live := Images{Agent: selected.Image, Tools: tools}
 	if live == to {
 		return nil
 	}
@@ -97,11 +87,32 @@ func WriteDeploymentImages(ctx context.Context, deployments apps.DeploymentInter
 	return err
 }
 
-func DeploymentReady(deployment *appsv1.Deployment) bool {
-	replicas := int32(1)
-	if deployment.Spec.Replicas != nil {
-		replicas = *deployment.Spec.Replicas
+// liveImages finds the original workload's target container and the image
+// pair it currently declares.
+func liveImages(deployment *appsv1.Deployment, target DeploymentTarget) (*corev1.Container, int, Images, error) {
+	containers := deployment.Spec.Template.Spec.Containers
+	at := slices.IndexFunc(containers, func(container corev1.Container) bool { return container.Name == target.Container })
+	if deployment.UID != target.UID || deployment.DeletionTimestamp != nil || at < 0 {
+		return nil, 0, Images{}, ErrTargetChanged
 	}
+	index, tools, ok := argument(containers[at].Args, "--image", "")
+	if !ok {
+		return nil, 0, Images{}, ErrTargetChanged
+	}
+	return &containers[at], index, Images{Agent: containers[at].Image, Tools: tools}, nil
+}
+
+// DeploymentAtTarget checks the original workload identity, image pair, and rollout status.
+func DeploymentAtTarget(deployment *appsv1.Deployment, target DeploymentTarget, images Images) (bool, error) {
+	_, _, live, err := liveImages(deployment, target)
+	if err != nil || live != images {
+		return false, ErrTargetChanged
+	}
+	return DeploymentReady(deployment), nil
+}
+
+func DeploymentReady(deployment *appsv1.Deployment) bool {
+	replicas := ptr.Deref(deployment.Spec.Replicas, 1)
 	return replicas > 0 && deployment.Status.ObservedGeneration >= deployment.Generation &&
 		deployment.Status.UpdatedReplicas == replicas &&
 		deployment.Status.ReadyReplicas == replicas &&

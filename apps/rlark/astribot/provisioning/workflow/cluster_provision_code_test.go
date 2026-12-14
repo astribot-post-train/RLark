@@ -9,6 +9,7 @@ import (
 
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,12 +37,12 @@ func codeGateway(t *testing.T) *Service {
 	go func() {
 		defer close(done)
 		for ; ctx.Err() == nil; time.Sleep(5 * time.Millisecond) {
-			list, _ := g.stationClient.Resource(nodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").List(ctx, metav1.ListOptions{})
+			list, _ := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").List(ctx, metav1.ListOptions{})
 			for i := range list.Items {
 				item := &list.Items[i]
 				if config, _, _ := unstructured.NestedString(item.Object, "status", "joinConfig"); config == "" {
 					_ = unstructured.SetNestedField(item.Object, `{"address":"10.254.240.9/32","mtu":1380,"peers":[{"publicKey":"HUB","endpoint":"203.0.113.7:51820","allowedIPs":["10.254.240.2/32","10.254.240.0/24"],"keepaliveSeconds":25},{"publicKey":"LAN","endpoint":"192.168.60.173:51820","allowedIPs":["10.254.240.3/32"]}]}`, "status", "joinConfig")
-					_, _ = g.stationClient.Resource(nodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").Update(ctx, item, metav1.UpdateOptions{})
+					_, _ = g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").Update(ctx, item, metav1.UpdateOptions{})
 				}
 			}
 		}
@@ -90,11 +91,11 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 		t.Fatalf("create: %d %v", status, body)
 	}
 	p := provisionAt(t, g, stageControlPlane)
-	network, _ := g.provisionNetwork(context.Background())
-	if network.SiteOf(p.Name) != "shenzhen" || network.NameAddress("cp.rlark-shenzhen-gpu.rlark.internal") != p.Status.Facts.TunnelAddress {
-		t.Fatalf("declared: %v", network.Object.Object["spec"])
+	network, _ := g.siteNetwork(context.Background())
+	if provisioning.SiteOf(network, p.Name) != "shenzhen" || provisioning.NameAddress(network.Spec.Names, "cp.rlark-shenzhen-gpu.rlark.internal") != p.Status.Facts.TunnelAddress {
+		t.Fatalf("declared: %v", network.Spec)
 	}
-	for _, node := range network.Nodes() {
+	for _, node := range network.Spec.Nodes {
 		if node.ClusterID == p.Name {
 			t.Fatalf("the machine is no hub: %+v", node)
 		}
@@ -117,7 +118,7 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 	if strings.Contains(string(script), "LAN") {
 		t.Errorf("a hub with a private endpoint is not dialled from the Internet:\n%s", script)
 	}
-	admission, _ := g.stationClient.Resource(nodeAdmissionGVR).Namespace(p.Name).Get(context.Background(), "desk", metav1.GetOptions{})
+	admission, _ := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(p.Name).Get(context.Background(), "desk", metav1.GetOptions{})
 	spec := admission.Object["spec"].(map[string]interface{})
 	if spec["address"] != p.Status.Facts.TunnelAddress || spec["controlPlane"].(map[string]interface{})["podSubnet"] != p.Status.Facts.PodSubnet || len(spec["joinKey"].(string)) != 44 {
 		t.Fatalf("admission: %v", spec)
@@ -157,7 +158,7 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions/rlark-shenzhen-gpu/code", "", ``); status != 201 {
 		t.Fatalf("code: %d %v", status, body)
 	}
-	admissions := g.stationClient.Resource(nodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
+	admissions := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
 	expire := func() {
 		admission, _ := admissions.Get(context.Background(), "desk", metav1.GetOptions{})
 		_ = unstructured.SetNestedField(admission.Object, "2020-01-01T00:00:00Z", "spec", "expiresAt")

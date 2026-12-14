@@ -21,7 +21,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 ## 内网与公网路径
 
-公网 `36.103.180.169:443` 监听器的完整配置以 [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf) 为准，重新部署 443 时使用该文件。该配置由 2026-12-09 22:59 上线前的回滚基线与当次部署的导航页配置块重建，其 SHA-256 与该次上线的 devlog 记录一致。`fleet-5090-public-home.nginx.conf` 只是现网完整配置中的导航页配置块，不能单独用于部署。`rlark-fleet-retired-entry.nginx.conf`、`render-fleet-retired-edge.py` 和 `rlark-fleet-public.Caddyfile` 是共享 HTTPS 入口功能的候选配置，尚未作为完整配置部署，也不代表 443 现网配置。特别是 `rlark-fleet-retired-entry.nginx.conf` 会让根路径返回 404，与现网导航页不同。
+公网 `36.103.180.169:443` 监听器的完整配置以 [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf) 为准，重新部署 443 时使用该文件。该配置由 2026-12-09 22:59 上线前的回滚基线与当次部署的导航页配置块重建，其 SHA-256 与该次上线的 devlog 记录一致。`rlark-fleet-public.Caddyfile` 是共享 HTTPS 入口功能的候选配置，不代表 443 现网配置。
 
 两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网服务器在 `/` 和 `/rlark/` 提供完整控制台，继续支持已有根路径书签，并保留 `:5141` 机器人厂商页面。VPN 公网服务器监听容器端口 `18081`，仅发布到 VPN 地址 `10.254.240.1:18081`。公网监听复用相同静态资源和显式页面/API 白名单，内网监听保持现有策略。两个入口共用一次 Vite 构建产物。公网代理为授权后的 HTML 资源引用添加路径前缀并设置浏览器路径前缀。懒加载模块和 CSS 相对于已加载资源解析依赖。浏览器路由、API、WebSocket 和登录重定向都保留在 `/rlark/` 下。公网服务器会拒绝匿名和普通用户访问管理员页面及 API。公网 IAM 会话 Cookie 保留 `Path=/rlark/`，内网会话继续使用根路径，以兼容 Fleet 入口。办公室 `:20005` 监听器在 `/fleet/` 提供 Fleet，并在 `/rlark/login` 提供 RLark 登录页；`fleet_office_session` 使用 `Path=/`，代理不会转发同域另一个端口上的 `astribot_session`。上线后核对运行镜像 ID，并保留先前镜像和启动配置用于回滚。
 
@@ -35,20 +35,18 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 相机状态、头部、躯干和双腕的 JPEG 与 WebSocket 流同样按 IAM 选择上游，只允许读取。公网管理员卡片使用场站清单里的相机报告和 WebSocket 流。机器人操作员卡片在机器人在线时显示这四路的 JPEG 抽帧，即使场站清单没有相机报告；报告标明没有的那一路不请求。操作员不因此获得管理员的扫描、占用切换、厂商页面、呼叫或重新接入。
 
-`/rlark/` 下不在页面和 API 白名单中的地址均为 404。这包括管理控制台、IAM 用户管理、原生 `/api/v1/auth/login`、升级任务、系统配置、证书、`GET /api/v1/robot-ssh`、Pod 终端，以及 5141 端口上的厂商页面。51821 端口和内网站点注册保持原样。`astribot/release/rlark-public-prefix.nginx.conf.draft` 是给外层代理的未应用 location 清单。不要把该代理指到 Fleet，也不要在那里去掉 `/rlark`。
+`/rlark/` 下不在页面和 API 白名单中的地址均为 404。这包括管理控制台、IAM 用户管理、原生 `/api/v1/auth/login`、升级任务、系统配置、证书、`GET /api/v1/robot-ssh`、Pod 终端，以及 5141 端口上的厂商页面。51821 端口和内网站点注册保持原样。
 
 ## 授权策略
 
-Astribot 发布版 IAM 使用 Casbin 执行内嵌的 `apps/rlark/astribot/authorization/policy.csv`，为管理员、操作员和只读用户校验控制台页面和经过 IAM 的业务请求。Gateway 继续执行自己的授权和资源校验。已有账号、会话和角色分配继续存放在 PostgreSQL。
+Astribot IAM 执行内嵌的 `apps/rlark/astribot/authorization/policy.csv`，为管理员、操作员和只读用户校验控制台页面和经过 IAM 的业务请求。Gateway 继续执行自己的授权和资源校验。已有账号、会话和角色分配继续存放在 PostgreSQL。
 
-启用后，`robot-operator` 只可打开 `/admin/stations`，访问其他控制台页面会跳回场站页。它可以读取当前已注册成员集群中已入网的场站节点、机器人本体状态、相机快照和实时视频。写操作限于电源与驱动状态、按住回位与停止请求，以及单台整机重启。IAM 和独立场站网关均执行同一份 Casbin 策略。
+启用后，`robot-operator` 只可打开 `/admin/stations`，访问其他控制台页面会跳回场站页。它可以读取当前已注册成员集群中已入网的场站节点、机器人本体状态、相机快照和实时视频。写操作限于电源与驱动状态、按住回位与停止请求，以及单台整机重启。IAM 和独立场站网关均执行同一份策略。
 
-调整 HTTP 方法、路径和角色时评审策略文件。无匹配规则时拒绝，显式拒绝优先。常规构建通过 Go 执行同一份策略。在仓库根目录运行以下命令，验证发布版使用的 Casbin 执行器。
+调整 HTTP 方法、路径和角色时评审策略文件。无匹配规则时拒绝，显式拒绝优先。在仓库根目录运行以下命令验证策略。
 
 ```bash
-repo=$(pwd)
-GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
-  ./astribot/authorization ./astribot/iam
+go -C apps/rlark test ./astribot/authorization ./astribot/iam
 ```
 
 ### 机器人操作员部署与验收
@@ -60,7 +58,7 @@ GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astri
 3. 启动独立服务前，建立网关、分发器和发布共用的不可变成员范围。名单将成员名称绑定到当前管理面 Cluster UID。在准备好的发布目录中执行以下命令，并替换实际的环境、候选归档和灰度成员 ID。
 
    ```bash
-   rlarkctl release station-operator scope -e environments/live.yaml --tree /var/tmp/rlark-candidate.tar --member rlark-robot-s1u-01
+   rlarkctl release station-operator scope -e environments/live.yaml --member rlark-robot-s1u-01
    ```
 
    首次设定范围时，可重复传入 `--member` 纳入其他已验证成员。全量发布时用 `--all`，不传成员名单。使用成员名单时，控制台发布校验名单中每个活跃成员的读写凭据与准入策略。仅开放给单个测试账号时设置 `STATION_OPERATOR_CANARY_USER_ID`，开放给所有已经分配机器人操作员角色的账号时留空。网关对场站清单做范围过滤，并拒绝访问范围外的成员；分发器在交付指令和续租时再次校验。成员同名重建后，需要用新的 Cluster UID 重新授权。范围配置丢失或无效时，场站读取和指令交付停止。相同范围可以重复提交。变更范围时，先关闭 IAM 角色准入、停止两个独立服务并等待在途设备操作结束，再通过管理面配置流程替换不可变范围，重新验证准入并启动独立服务，最后重新启用 IAM。
@@ -75,9 +73,7 @@ HTTP 202 表示已写入不可修改的指令记录或已续期回位。控制�
 相机墙每页最多十二路，以每秒三帧播放有时长上限的 MJPEG 流。重连会重新核验会话与当前 Node UID。验收应确认断网后不会继续续期，同名替换节点不会收到旧动作或展示旧视频。
 
 ```bash
-repo=$(pwd)
-GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
-  ./astribot/authorization ./astribot/iam ./astribot/stationops
+go -C apps/rlark test ./astribot/authorization ./astribot/iam ./astribot/stationops
 ```
 
 ## 组件与文件

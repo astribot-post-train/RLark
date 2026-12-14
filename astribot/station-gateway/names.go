@@ -11,14 +11,10 @@ import (
 // owns. Nothing else writes lines with it.
 const namesMarker = " # rlark names"
 
-// writeNames makes the marked lines of the hosts file the given names, none
-// when there are none, and leaves every other line alone. The file keeps its
-// place: it is opened by its path every time, so a file that something else
-// put there under that name is followed, and it is written over from its
-// start and cut to the new length afterwards, so that no failure in between
-// leaves it empty. Host-network pods get a copy of the file when their
-// containers start; what must follow a changed address is started again by
-// whoever changes it.
+// writeNames makes the marked lines of the hosts file the given names and
+// leaves every other line alone. The file is written in place (over from its
+// start, then cut), so a file bind-mounted at the path is followed and no
+// failure in between leaves it empty.
 func writeNames(path string, names []hostName) error {
 	current, err := os.ReadFile(path)
 	if err != nil {

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 type testRegistry struct {
@@ -62,7 +64,7 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
 	sink := &testObservationSink{}
 	now := time.Unix(2000, 0)
-	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": reader}}, Observations: sink, Now: func() time.Time { return now }}
+	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": reader}}, Observations: sink, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: func() time.Time { return now }}
 	body := `{"cluster_id":"c","observation":{` + testAgent + `,"wireguard":{"interface":"st-wg0"},"probes":[{"target":"nas:445","ok":true}]}}`
 	if w := apiRequest(api, http.MethodPost, "/v1/observations", body, ""); w.Code != 401 {
 		t.Fatalf("missing auth status=%d", w.Code)
@@ -216,7 +218,7 @@ func TestProgramObservationValidation(t *testing.T) {
 			t.Errorf("%s: error = %v, want valid = %v", name, err, tc.valid)
 		}
 	}
-	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, Observations: &testObservationSink{}}
+	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, Observations: &testObservationSink{}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}}
 	if w := apiRequest(api, http.MethodPost, "/v1/observations", `{"cluster_id":"c","observation":{"gateway":{"documentLevel":1,"digest":"`+digest+`","image":"x"}}}`, "token"); w.Code != http.StatusBadRequest {
 		t.Fatalf("a field the gateway does not state was accepted: %d", w.Code)
 	}
@@ -229,6 +231,10 @@ type fakeReader struct {
 
 func (f *fakeReader) Authenticate(context.Context, string) (Evidence, error) {
 	return f.evidence, f.err
+}
+
+func (f *fakeReader) CurrentNodeUID(context.Context, string) (string, error) {
+	return f.evidence.NodeUID, f.err
 }
 
 func validEvidence() Evidence {

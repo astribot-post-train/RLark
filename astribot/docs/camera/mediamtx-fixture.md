@@ -31,7 +31,7 @@ The Control API smoke test verifies Basic authentication, rejects reader and pub
 
 The run on 2026-11-27 returned HTTP `201`, `ID=856ae823-befe-40a4-b83a-457c6963e1e5`, and `Location=/demo-agent/demo-node/front/whep/79cadae1-177c-4f4b-a3b8-16fad3a3791b`. The two UUID values differed as expected. The authorized WHEP `DELETE` returned HTTP `200`; the unauthenticated credential probe also returned `200`, confirming that the Location UUID secret is the native deletion capability.
 
-The intended Gateway configuration names for the Control API are `RLARK_CAMERA_WHEP_CONTROL_ORIGIN`, `RLARK_CAMERA_WHEP_CONTROL_USER`, and `RLARK_CAMERA_WHEP_CONTROL_PASSWORD`. This fixture validates the upstream endpoint and credentials independently. It does not add or claim implementation of Gateway configuration.
+The Gateway configures the Control API with `RLARK_CAMERA_WHEP_CONTROL_ORIGIN` and the `controlUser` and `controlPassword` of the credential file `RLARK_CAMERA_CREDENTIAL_FILE` names. This fixture validates the upstream endpoint and credentials independently of the Gateway.
 
 ## Recorded v1.21.4 contract
 

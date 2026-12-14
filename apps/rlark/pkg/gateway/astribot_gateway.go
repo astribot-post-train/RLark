@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/pflag"
@@ -24,7 +25,7 @@ type astribotState struct {
 	networkSummary   nodeNetworkSummaryClient
 	stationBootstrap workflow.Bootstrap
 
-	// registryHTTPClient overrides the registry browsing client (tests).
+	// registryHTTPClient browses registries: no proxy, no redirects.
 	registryHTTPClient *http.Client
 
 	// registryImages caches image metadata (registryImageInfo) by registry, repository and manifest digest: a
@@ -61,7 +62,11 @@ func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
 // setupAstribot is NewGateway's part for our state.
 func (g *Gateway) setupAstribot() {
 	g.registryImages = lru.New(registryImageCacheEntries)
-	g.cameraStreams = cameraStreamLimiter{perUser: make(map[string]int)}
+	g.registryHTTPClient = &http.Client{
+		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // initAstribot is init's part for our clients, right after the Kubernetes clients.
@@ -158,7 +163,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	{
 		station.GET("", g.handleListStations)
 		station.GET("/:name", g.handleGetStation)
-		g.registerStationObservation(station)
+		g.stationObservation().Register(station)
 		station.GET("/:name/body-state", g.handleStationBodyState)
 		station.DELETE("/:name", g.handleDeleteStation)
 		station.DELETE("/:name/conflict", g.handleForgetConflictingStation)

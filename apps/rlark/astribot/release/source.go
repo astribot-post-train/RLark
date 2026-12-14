@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
 // The trees Fleet's build Jobs build are not fetched from GitHub, which the cloud's build node does not reach: Fleet's
@@ -20,8 +22,7 @@ import (
 //
 // A tree goes up in layers, its directories' (sourceLayerSize each at most, a directory larger split by the next
 // level), each a reproducible tar (its entries by name, dated 0, owned by 0) gzipped: a layer the repository holds
-// is not uploaded again, so a commit that changes a few files sends the layers they are in (the office's uplink is
-// ~150 KB/s).
+// is not uploaded again, so a commit that changes a few files sends only the layers they are in over a slow uplink.
 const (
 	sourceArtifact  = "application/vnd.rlark.source.v1"
 	sourceLayer     = "application/vnd.rlark.source.tree.v1.tar+gzip"
@@ -86,7 +87,7 @@ func (r *RegistryClient) PushSource(ctx context.Context, repository, branch stri
 	}
 	manifest, err := json.Marshal(map[string]any{
 		"schemaVersion": 2,
-		"mediaType":     ociImage,
+		"mediaType":     registry.MediaTypeOCIManifest,
 		"artifactType":  sourceArtifact,
 		"config":        map[string]any{"mediaType": "application/vnd.oci.empty.v1+json", "digest": configDigest, "size": len(config)},
 		"layers":        layers,
@@ -95,7 +96,7 @@ func (r *RegistryClient) PushSource(ctx context.Context, repository, branch stri
 	if err != nil {
 		return "", err
 	}
-	return commit, r.putManifest(ctx, repository, commit, ociImage, manifest)
+	return commit, r.putManifest(ctx, repository, commit, registry.MediaTypeOCIManifest, manifest)
 }
 
 // splitTree groups the entries below depth: all of them when they are small enough, each directory's otherwise, and

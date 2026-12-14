@@ -6,7 +6,7 @@ import {
   type Machine,
   type MachineList,
   type NodeClassAccess,
-} from "./siteNodeDisplay.js";
+} from "./machine.js";
 
 // The steps of a ticked machine's join: station-controller logs in to read it and gives it its node name (the
 // Machine is Admitted), then the NodeOperation that joins it goes through its stages
@@ -34,20 +34,16 @@ const shownFor = 24 * 60 * 60 * 1000;
 // The problems of a machine that is not admitted yet which go away by themselves, and how often RLark tries again:
 // one the machine does not answer, every 5 minutes; a fault of the site's hub or of the login, after a wait that
 // grows to about 16 minutes (station-controller's retry).
+const retryEveryFive: [string, string] = ["RLark 每 5 分钟再试", "RLark tries again every 5 minutes"];
+const retryBackingOff: [string, string] = [
+  "RLark 自动再试，间隔逐渐拉长到约 16 分钟",
+  "RLark tries again, waiting longer each time, up to about 16 minutes",
+];
 const passing: Record<string, [string, string]> = {
-  EntryUnreachable: [
-    "RLark 每 5 分钟再试",
-    "RLark tries again every 5 minutes",
-  ],
-  NodeUnreachable: ["RLark 每 5 分钟再试", "RLark tries again every 5 minutes"],
-  HubUnreachable: [
-    "RLark 自动再试，间隔逐渐拉长到约 16 分钟",
-    "RLark tries again, waiting longer each time, up to about 16 minutes",
-  ],
-  InspectFailed: [
-    "RLark 自动再试，间隔逐渐拉长到约 16 分钟",
-    "RLark tries again, waiting longer each time, up to about 16 minutes",
-  ],
+  EntryUnreachable: retryEveryFive,
+  NodeUnreachable: retryEveryFive,
+  HubUnreachable: retryBackingOff,
+  InspectFailed: retryBackingOff,
 };
 
 export type MachineJoinState = "joined" | "running" | "failed";
@@ -79,74 +75,43 @@ function stepsDone(machine: Machine): number {
   );
 }
 
+// Who cannot reach a stopped machine, by its problem, with when it was last seen.
+const unreachable: Record<string, (seen: string) => [zh: string, en: string]> = {
+  EntryUnreachable: (seen) => [`Hub 连不到这台机器，上次看到是 ${seen}`, `The hub cannot reach the machine, last seen ${seen}`],
+  HubUnreachable: (seen) => [`场地的 Hub 不应答，上次看到这台机器是 ${seen}`, `The site's hub does not answer; the machine was last seen ${seen}`],
+  NodeUnreachable: () => ["Orin 通，后面的 x86 不应答", "The entry device answers, the computer behind it does not"],
+};
+
 // Why a machine stopped, in words: who cannot reach it and since when, or its problem and what RLark said.
 function cause(machine: Machine, now: number, zh: boolean): string {
-  const seen = seenTime(machine.last_seen, now);
-  switch (machine.problem) {
-    case "EntryUnreachable":
-      return zh
-        ? `Hub 连不到这台机器，上次看到是 ${seen}`
-        : `The hub cannot reach the machine, last seen ${seen}`;
-    case "HubUnreachable":
-      return zh
-        ? `场地的 Hub 不应答，上次看到这台机器是 ${seen}`
-        : `The site's hub does not answer; the machine was last seen ${seen}`;
-    case "NodeUnreachable":
-      return zh
-        ? "Orin 通，后面的 x86 不应答"
-        : "The entry device answers, the computer behind it does not";
-  }
+  const language = zh ? 0 : 1;
+  const unreached = unreachable[machine.problem ?? ""];
+  if (unreached) return unreached(seenTime(machine.last_seen, now))[language];
   const label = machineStateLabel(machine, zh);
-  return machine.message
-    ? `${label}${zh ? "：" : ": "}${machine.message}`
-    : label;
+  return machine.message ? label + ["：", ": "][language] + machine.message : label;
 }
 
 function row(machine: Machine, now: number, zh: boolean): MachineJoinRow {
+  const language = zh ? 0 : 1;
   const done = stepsDone(machine);
   if (machine.phase === "Joined") {
-    return {
-      machine,
-      state: "joined",
-      done,
-      text: zh
-        ? `已加入，节点 ${machine.node_name ?? ""}`
-        : `Joined as ${machine.node_name ?? ""}`,
-    };
+    const node = machine.node_name ?? "";
+    return { machine, state: "joined", done, text: [`已加入，节点 ${node}`, `Joined as ${node}`][language] };
   }
   const step = machineJoinSteps[Math.min(done, machineJoinSteps.length - 1)];
   const at = `${Math.min(done + 1, machineJoinSteps.length)}/${machineJoinSteps.length}`;
   if (machine.problem) {
     const why = cause(machine, now, zh);
-    if (machine.phase === "Admitted") {
-      return {
-        machine,
-        state: "failed",
-        done,
-        text: zh
-          ? `停在第 ${at} 步「${step.zh}」：${why}。勾选它再点加入，重新入网`
-          : `Stopped at step ${at}, ${step.en}: ${why}. Tick it and add it again to join it anew`,
-      };
-    }
     const again = passing[machine.problem];
-    return {
-      machine,
-      state: "failed",
-      done,
-      text: again ? `${why}${zh ? "；" : "; "}${again[zh ? 0 : 1]}` : why,
-    };
+    const text =
+      machine.phase === "Admitted"
+        ? [`停在第 ${at} 步「${step.zh}」：${why}。勾选它再点加入，重新入网`, `Stopped at step ${at}, ${step.en}: ${why}. Tick it and add it again to join it anew`][language]
+        : again ? why + ["；", "; "][language] + again[language] : why;
+    return { machine, state: "failed", done, text };
   }
-  const unseen = machineUnseen(machine, now)
-    ? zh
-      ? `（${unseenFor(machine.last_seen, now, zh)}）`
-      : ` (${unseenFor(machine.last_seen, now, zh)})`
-    : "";
-  return {
-    machine,
-    state: "running",
-    done,
-    text: (zh ? `第 ${at} 步：${step.zh}` : `Step ${at}: ${step.en}`) + unseen,
-  };
+  const unseen = machineUnseen(machine, now) ? unseenFor(machine.last_seen, now, zh) : "";
+  const shown = unseen && [`（${unseen}）`, ` (${unseen})`][language];
+  return { machine, state: "running", done, text: [`第 ${at} 步：${step.zh}`, `Step ${at}: ${step.en}`][language] + shown };
 }
 
 const order: Record<MachineJoinState, number> = {
@@ -197,15 +162,6 @@ export function machineJoinProgress(
     running: count("running"),
     failed: count("failed"),
   };
-}
-
-export function machineJoinSummary(
-  progress: MachineJoinProgress,
-  zh: boolean,
-): string {
-  return zh
-    ? `已加入 ${progress.joined} / 共 ${progress.total} 台，进行中 ${progress.running} 台，失败 ${progress.failed} 台`
-    : `${progress.joined} of ${progress.total} joined, ${progress.running} under way, ${progress.failed} stopped`;
 }
 
 // The passwords a join needs are the class's, one set for every machine of it. The dialog groups the selected

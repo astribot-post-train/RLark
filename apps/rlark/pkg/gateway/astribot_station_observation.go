@@ -7,12 +7,9 @@ import (
 	"net/url"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
-
-func (g *Gateway) registerStationObservation(admin *gin.RouterGroup) {
-	g.stationObservation().Register(admin)
-}
 
 // stationObservation is how the routes that read a station's member cluster reach it: its running images and
 // its body state.
@@ -20,7 +17,7 @@ func (g *Gateway) stationObservation() stations.ObservationRoutes {
 	return stations.ObservationRoutes{
 		StationClient:    g.stationClient,
 		Clusters:         stationClusterGVR,
-		Enrollments:      networkEnrollmentGVR,
+		Enrollments:      stationidentity.NetworkEnrollmentGVR,
 		ClusterNamespace: g.clusterNamespace,
 		ReadMember:       g.readStationMember,
 		RespondKubeError: respondKubeError,

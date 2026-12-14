@@ -279,28 +279,14 @@ func (g *gpus) binds(indices []int, devDir string) ([][2]string, error) {
 		if gpuDevice.MatchString(name) && !slices.Contains(own, name) {
 			continue
 		}
-		host, placeholder := filepath.Join(g.dev, name), filepath.Join(devDir, name)
-		switch {
-		case entry.Type()&fs.ModeSymlink != 0:
-			// Links such as /dev/fd -> /proc/self/fd are copied, not bound:
-			// they must resolve inside the container.
-			target, err := os.Readlink(host)
-			if err == nil {
-				err = os.Symlink(target, placeholder)
-			}
-			if err != nil {
-				return nil, err
-			}
-			continue
-		case entry.IsDir():
-			err = os.Mkdir(placeholder, 0o755)
-		default:
-			err = os.WriteFile(placeholder, nil, 0o644)
-		}
+		host := filepath.Join(g.dev, name)
+		bind, err := devPlaceholder(entry, host, filepath.Join(devDir, name))
 		if err != nil {
 			return nil, err
 		}
-		binds = append(binds, [2]string{host, "/dev/" + name})
+		if bind {
+			binds = append(binds, [2]string{host, "/dev/" + name})
+		}
 	}
 	if len(indices) == 0 {
 		return binds, nil
@@ -311,15 +297,42 @@ func (g *gpus) binds(indices []int, devDir string) ([][2]string, error) {
 	if err := os.MkdirAll(procDir, 0o755); err != nil {
 		return nil, err
 	}
-	binds = append(binds, [2]string{procDir, "/proc/driver/nvidia/gpus"})
-	entries, err = os.ReadDir(g.proc)
-	if err != nil {
+	if err := g.copyGPUInformation(indices, procDir); err != nil {
 		return nil, err
+	}
+	return append(binds, [2]string{procDir, "/proc/driver/nvidia/gpus"}), nil
+}
+
+// devPlaceholder creates the placeholder of one /dev entry, to be bound over
+// with the host's entry when bind is true.
+func devPlaceholder(entry fs.DirEntry, host, placeholder string) (bind bool, err error) {
+	switch {
+	case entry.Type()&fs.ModeSymlink != 0:
+		// Links such as /dev/fd -> /proc/self/fd are copied, not bound:
+		// they must resolve inside the container.
+		target, err := os.Readlink(host)
+		if err != nil {
+			return false, err
+		}
+		return false, os.Symlink(target, placeholder)
+	case entry.IsDir():
+		return true, os.Mkdir(placeholder, 0o755)
+	}
+	return true, os.WriteFile(placeholder, nil, 0o644)
+}
+
+// copyGPUInformation copies the driver's description of the GPUs in indices
+// into procDir. Copied, not bound: the entries are static, and their names
+// (PCI addresses) hold colons, which proot's -b splits on.
+func (g *gpus) copyGPUInformation(indices []int, procDir string) error {
+	entries, err := os.ReadDir(g.proc)
+	if err != nil {
+		return err
 	}
 	for _, entry := range entries {
 		information, err := os.ReadFile(filepath.Join(g.proc, entry.Name(), "information"))
 		if err != nil {
-			return nil, err
+			return err
 		}
 		m := deviceMinor.FindSubmatch(information)
 		if m == nil {
@@ -328,11 +341,9 @@ func (g *gpus) binds(indices []int, devDir string) ([][2]string, error) {
 		if index, _ := strconv.Atoi(string(m[1])); !slices.Contains(indices, index) {
 			continue
 		}
-		// Copied, not bound: the entries are the driver's static description,
-		// and their names (PCI addresses) hold colons, which proot's -b splits on.
 		if err := os.CopyFS(filepath.Join(procDir, entry.Name()), os.DirFS(filepath.Join(g.proc, entry.Name()))); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return binds, nil
+	return nil
 }

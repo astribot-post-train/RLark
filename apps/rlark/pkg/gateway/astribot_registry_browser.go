@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -54,15 +53,7 @@ func (g *Gateway) registryCredential(c *gin.Context) (storedImageRegistryCredent
 }
 
 func (g *Gateway) registryBrowser() *registryBrowser {
-	client := g.registryHTTPClient
-	if client == nil {
-		client = &http.Client{
-			Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
-			Timeout:       15 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-		}
-	}
-	return &registryBrowser{allowed: g.config.RegistryBrowseAllowedHosts, client: client}
+	return &registryBrowser{allowed: g.config.RegistryBrowseAllowedHosts, client: g.registryHTTPClient}
 }
 
 func (browser *registryBrowser) request(ctx context.Context, credential storedImageRegistryCredential, method, path string, query url.Values) (*http.Response, error) {
@@ -127,42 +118,14 @@ func (g *Gateway) handleRegistryRepositories(c *gin.Context) {
 	if !ok {
 		return
 	}
-	last := c.Query("last")
-	if last != "" && !validRegistryRepository(last) {
+	if last := c.Query("last"); last != "" && !validRegistryRepository(last) {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid repository cursor")
 		return
 	}
-	query := url.Values{"n": {registryBrowsePageSize}}
-	if last != "" {
-		query.Set("last", last)
+	repositories, next, ok := readRegistryPage(c, g.registryBrowser(), credential, "/v2/_catalog", "repositories", "catalog", validRegistryRepository, false)
+	if ok {
+		c.JSON(http.StatusOK, gin.H{"items": repositories, "next": next})
 	}
-	response, err := g.registryBrowser().request(c.Request.Context(), credential, http.MethodGet, "/v2/_catalog", query)
-	if !registryBrowseResponse(c, response, err) {
-		return
-	}
-	defer response.Body.Close()
-	var data struct {
-		Repositories *[]string `json:"repositories"`
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data); err != nil || data.Repositories == nil || len(*data.Repositories) > 50 {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry catalog response")
-		return
-	}
-	for _, repository := range *data.Repositories {
-		if !validRegistryRepository(repository) {
-			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry catalog response")
-			return
-		}
-	}
-	next := ""
-	if strings.Contains(response.Header.Get("Link"), `rel="next"`) {
-		if len(*data.Repositories) == 0 || (*data.Repositories)[len(*data.Repositories)-1] == last {
-			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry catalog cursor")
-			return
-		}
-		next = (*data.Repositories)[len(*data.Repositories)-1]
-	}
-	c.JSON(http.StatusOK, gin.H{"items": *data.Repositories, "next": next})
 }
 
 func (g *Gateway) handleRegistryTags(c *gin.Context) {
@@ -170,28 +133,39 @@ func (g *Gateway) handleRegistryTags(c *gin.Context) {
 	if !ok {
 		return
 	}
+	tags, next, ok := listRegistryTags(c, g.registryBrowser(), credential)
+	if ok {
+		c.JSON(http.StatusOK, gin.H{"items": tags, "next": next})
+	}
+}
+
+// listRegistryTags reads one validated tag page of the request's repository after its last. On failure it has
+// answered.
+func listRegistryTags(c *gin.Context, browser *registryBrowser, credential storedImageRegistryCredential) ([]string, string, bool) {
 	repository, last := c.Query("repository"), c.Query("last")
 	if !validRegistryRepository(repository) || (last != "" && !registryTagPattern.MatchString(last)) {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid repository or tag cursor")
-		return
+		return nil, "", false
 	}
-	tags, next, ok := listRegistryTags(c, g.registryBrowser(), credential, repository, last)
-	if !ok {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"items": tags, "next": next})
+	return readRegistryPage(c, browser, credential, "/v2/"+repository+"/tags/list", "tags", "tags", registryTagPattern.MatchString, true)
 }
 
-// listRegistryTags reads one validated tag page. On failure it writes the
-// error response and returns false.
-func listRegistryTags(c *gin.Context, browser *registryBrowser, credential storedImageRegistryCredential, repository, last string) ([]string, string, bool) {
+// readRegistryPage reads one page of a registry list (the catalog's repositories or a repository's tags) after the
+// request's last: at most 50 valid names, and the last of them as the next cursor where the registry says there is
+// more. A list that may be absent reads a 404 or a null list as empty: a repository whose images were only pushed by
+// digest has no tags. On failure it has answered.
+func readRegistryPage(c *gin.Context, browser *registryBrowser, credential storedImageRegistryCredential, path, key, what string, valid func(string) bool, mayBeAbsent bool) ([]string, string, bool) {
+	invalid := func(part string) ([]string, string, bool) {
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry "+what+" "+part)
+		return nil, "", false
+	}
+	last := c.Query("last")
 	query := url.Values{"n": {registryBrowsePageSize}}
 	if last != "" {
 		query.Set("last", last)
 	}
-	response, err := browser.request(c.Request.Context(), credential, http.MethodGet, "/v2/"+repository+"/tags/list", query)
-	// A repository the catalog lists whose images were only pushed by digest has no tags: the registry answers 404.
-	if err == nil && response.StatusCode == http.StatusNotFound {
+	response, err := browser.request(c.Request.Context(), credential, http.MethodGet, path, query)
+	if mayBeAbsent && err == nil && response.StatusCode == http.StatusNotFound {
 		response.Body.Close()
 		return []string{}, "", true
 	}
@@ -199,32 +173,31 @@ func listRegistryTags(c *gin.Context, browser *registryBrowser, credential store
 		return nil, "", false
 	}
 	defer response.Body.Close()
-	var data struct {
-		Tags json.RawMessage `json:"tags"`
+	var data map[string]json.RawMessage
+	if json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data) != nil {
+		return invalid("response")
 	}
-	var tags []string
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data); err != nil || len(data.Tags) == 0 || json.Unmarshal(data.Tags, &tags) != nil || len(tags) > 50 {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry tags response")
-		return nil, "", false
+	var names []string
+	if raw, found := data[key]; !found || json.Unmarshal(raw, &names) != nil {
+		return invalid("response")
 	}
-	for _, tag := range tags {
-		if !registryTagPattern.MatchString(tag) {
-			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry tags response")
-			return nil, "", false
-		}
+	if names == nil && !mayBeAbsent {
+		return invalid("response")
+	}
+	if len(names) > 50 || slices.ContainsFunc(names, func(name string) bool { return !valid(name) }) {
+		return invalid("response")
 	}
 	next := ""
 	if strings.Contains(response.Header.Get("Link"), `rel="next"`) {
-		if len(tags) == 0 || tags[len(tags)-1] == last {
-			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry tags cursor")
-			return nil, "", false
+		if len(names) == 0 || names[len(names)-1] == last {
+			return invalid("cursor")
 		}
-		next = tags[len(tags)-1]
+		next = names[len(names)-1]
 	}
-	if tags == nil {
-		tags = []string{}
+	if names == nil {
+		names = []string{}
 	}
-	return tags, next, true
+	return names, next, true
 }
 
 func (g *Gateway) handleRegistryManifest(c *gin.Context) {

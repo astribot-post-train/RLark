@@ -1,16 +1,20 @@
 package rlarkctl
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 )
 
@@ -179,7 +183,7 @@ func table(w io.Writer, rows []any, columns string) {
 	for _, row := range rows {
 		for _, path := range paths {
 			cell := strings.Join(strings.Fields(text(row, path)), " ")
-			fmt.Fprint(tab, firstOf(cell, "-"), "\t")
+			fmt.Fprint(tab, cmp.Or(cell, "-"), "\t")
 		}
 		fmt.Fprintln(tab)
 	}
@@ -203,4 +207,47 @@ func printValue(w io.Writer, value any, format string) error {
 	}
 	_, err = fmt.Fprintln(w, strings.TrimRight(string(data), "\n"))
 	return err
+}
+
+// answerRoom is more than any answer with a secret takes.
+const answerRoom = 64 << 10
+
+// writeOut writes what get gets to a new file only its owner reads, or with - or no --out to the output. The file is
+// made before the request, and with once, of an answer that is not given again, so is the room for it: what cannot be
+// kept is not asked for.
+func writeOut(cmd *cobra.Command, out string, once bool, get func() (io.ReadCloser, error)) error {
+	if out == "" && cmd.Flags().Changed("out") {
+		return errors.New("--out names no file (-: the terminal)")
+	}
+	if out == "" || out == "-" {
+		from, err := get()
+		if err != nil {
+			return err
+		}
+		defer from.Close()
+		_, err = io.Copy(cmd.OutOrStdout(), from)
+		return err
+	}
+	file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	var from io.ReadCloser
+	if once {
+		_, err = file.Write(make([]byte, answerRoom))
+		_, atStart := file.Seek(0, io.SeekStart)
+		err = errors.Join(err, file.Sync(), atStart)
+	}
+	if err == nil {
+		from, err = get()
+	}
+	if err != nil {
+		return errors.Join(err, file.Close(), os.Remove(out))
+	}
+	defer from.Close()
+	written, err := io.Copy(file, from)
+	if once {
+		err = errors.Join(err, file.Truncate(written))
+	}
+	return errors.Join(err, file.Close())
 }

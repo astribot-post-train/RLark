@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -205,7 +206,7 @@ func (o *options) addonConfigure() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			address := fillPath("/api/v1/clusters/{0}/addons/{1}", func(n string) string { return args[int(n[0]-'0')] })
+			address := "/api/v1/clusters/" + url.PathEscape(args[0]) + "/addons/" + url.PathEscape(args[1])
 			installed, err := c.call(cmd.Context(), http.MethodGet, address, nil)
 			if err != nil {
 				return err
@@ -219,7 +220,7 @@ func (o *options) addonConfigure() *cobra.Command {
 				}
 				set = changed.(map[string]any)
 			}
-			body := map[string]any{"addonName": text(installed, "data.spec.addonName"), "version": firstOf(version, text(installed, "data.spec.version")), "values": merge(kept, set)}
+			body := map[string]any{"addonName": text(installed, "data.spec.addonName"), "version": cmp.Or(version, text(installed, "data.spec.version")), "values": merge(kept, set)}
 			if err := o.confirm(cmd, fmt.Sprintf("Configure %s of %s: version %s to %s, values %v", args[1], args[0], text(installed, "data.spec.version"), body["version"], values)); err != nil {
 				return err
 			}

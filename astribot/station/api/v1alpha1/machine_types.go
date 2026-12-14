@@ -29,8 +29,8 @@ type MachineSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	Site string `json:"site"`
-	// NodeClass is the legacy class hint. Empty means Station API observed a
-	// host that no registered class fingerprint identifies.
+	// NodeClass is the class whose factory key Station API saw the host
+	// show. Empty means no registered class fingerprint identifies it.
 	// +optional
 	// +kubebuilder:validation:MaxLength=63
 	NodeClass string `json:"nodeClass,omitempty"`
@@ -54,10 +54,9 @@ type MachineAdmit struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	ClusterID string `json:"clusterID"`
-	// Type is the operator's selected onboarding path. Empty retains the
-	// legacy interpretation: a class-backed machine is a Robot.
-	// +kubebuilder:validation:Enum=Robot;Server
-	Type MachineType `json:"type,omitempty"`
+	// Type is the operator's selected onboarding path. Empty means a
+	// class-backed machine is a Robot.
+	Type MachineCategory `json:"type,omitempty"`
 	// NodeClass is the class selected at admission. Empty uses spec.nodeClass.
 	// +kubebuilder:validation:MaxLength=63
 	NodeClass string `json:"nodeClass,omitempty"`
@@ -210,7 +209,7 @@ type MachineEntry struct {
 	MAC string `json:"mac,omitempty"`
 	// +kubebuilder:validation:MaxLength=50
 	HostKeyFingerprint string `json:"hostKeyFingerprint,omitempty"`
-	// Port is the SSH port where the Hub saw the host. Zero is a legacy value.
+	// Port is the SSH port where the Hub saw the host; zero when it did not say.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535
 	Port int32 `json:"port,omitempty"`
@@ -229,14 +228,6 @@ type MachineEntry struct {
 	// +kubebuilder:validation:MaxLength=36
 	DiscoveryScanID string `json:"discoveryScanID,omitempty"`
 }
-
-// +kubebuilder:validation:Enum=Robot;Server
-type MachineType string
-
-const (
-	MachineTypeRobot  MachineType = "Robot"
-	MachineTypeServer MachineType = "Server"
-)
 
 // MachineIdentity is what an authenticated node observed of its own type.
 type MachineIdentity struct {

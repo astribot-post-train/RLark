@@ -21,7 +21,7 @@ Host `192.168.60.173` is the office console. On that host only, `/fleet` redirec
 
 ## Internal and public paths
 
-The complete configuration for the public `36.103.180.169:443` listener is [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf). Use that file when redeploying 443. Its live configuration was reconstructed from the pre-deployment rollback baseline plus the navigation-page block deployed at 2026-12-09 22:59, and its SHA-256 matches that deployment's devlog record. `fleet-5090-public-home.nginx.conf` is only the navigation-page block within the complete live configuration and is not deployable by itself. `rlark-fleet-retired-entry.nginx.conf`, `render-fleet-retired-edge.py`, and `rlark-fleet-public.Caddyfile` are candidate configurations for the shared HTTPS entry feature. They have not been deployed as a complete configuration and do not describe the live 443 listener. In particular, `rlark-fleet-retired-entry.nginx.conf` makes the root path return 404, unlike the live navigation page.
+The complete configuration for the public `36.103.180.169:443` listener is [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf). Use that file when redeploying 443. Its live configuration was reconstructed from the pre-deployment rollback baseline plus the navigation-page block deployed at 2026-12-09 22:59, and its SHA-256 matches that deployment's devlog record. `rlark-fleet-public.Caddyfile` is a candidate configuration for the shared HTTPS entry feature and does not describe the live 443 listener.
 
 Deploy the same immutable `rlark-ui` image digest for both entries. Its internal server serves the full console at `/` and `/rlark/`, keeps existing root-path bookmarks working, and retains the vendor machine UI on `:5141`. Its VPN-facing server listens on container port `18081`, published at `10.254.240.1:18081` on the VPN interface. The public listener uses the same image assets and explicit page and API allowlists while the internal listener retains its existing policy. One Vite build supplies both paths. The public proxy prefixes the authorized HTML shell's asset references and sets its browser base. Lazy chunks and CSS resolve dependencies relative to the loaded asset. Browser routing, API calls, WebSocket URLs and login redirects stay under `/rlark/`. The public server denies anonymous and ordinary-user access to administrator-only pages and APIs. The public IAM session cookie retains `Path=/rlark/`; the internal session remains root-scoped for Fleet entry. The office listener at `:20005` exposes Fleet under `/fleet/` and the RLark login page at `/rlark/login`; its `fleet_office_session` cookie uses `Path=/`, and the proxy does not forward a same-domain `astribot_session`. Compare the running image ID after rollout and retain the previous image and startup configuration for rollback.
 
@@ -35,20 +35,18 @@ The public administrator station page reads the paginated inventory without fetc
 
 The same IAM-selected upstream serves read-only camera status, JPEGs and WebSocket streams for head, torso and both wrists. A public administrator card uses its inventory camera report and the WebSocket stream. A robot-operator card shows JPEG snapshots of those four views for a bound robot even when the station list has no camera report. A view the report marks missing is not requested. The operator does not gain the administrator's scan, holder, vendor page, call or rejoin.
 
-Anything outside the page and API allowlists under `/rlark/` is 404. This includes the management console, IAM user administration, native `/api/v1/auth/login`, upgrade jobs, system configuration, certificates, `GET /api/v1/robot-ssh`, pod terminals, and the vendor page on port 5141. Port 51821 and the internal station registration stay as they are. `astribot/release/rlark-public-prefix.nginx.conf.draft` is an unapplied location list for an outer proxy. Do not point that proxy at Fleet and do not strip `/rlark` there.
+Anything outside the page and API allowlists under `/rlark/` is 404. This includes the management console, IAM user administration, native `/api/v1/auth/login`, upgrade jobs, system configuration, certificates, `GET /api/v1/robot-ssh`, pod terminals, and the vendor page on port 5141. Port 51821 and the internal station registration stay as they are.
 
 ## Authorization policy
 
-The Astribot IAM release binary uses Casbin to evaluate the embedded `apps/rlark/astribot/authorization/policy.csv` for the administrator, operator and viewer roles. This policy covers console pages and IAM-admitted business requests. The Gateway keeps its own authorization and resource validation. Existing accounts, sessions and role assignments remain in PostgreSQL.
+The Astribot IAM evaluates the embedded `apps/rlark/astribot/authorization/policy.csv` for the administrator, operator and viewer roles. This policy covers console pages and IAM-admitted business requests. The Gateway keeps its own authorization and resource validation. Existing accounts, sessions and role assignments remain in PostgreSQL.
 
-When enabled, the `robot-operator` role opens `/admin/stations` and is redirected there from other console pages. It can read enrolled station nodes in currently registered member clusters, robot body state, and camera snapshots or live video. Its writes are power and driver state, hold-to-home and stop requests, and single-machine restart. IAM and the dedicated station gateway both enforce the same Casbin policy.
+When enabled, the `robot-operator` role opens `/admin/stations` and is redirected there from other console pages. It can read enrolled station nodes in currently registered member clusters, robot body state, and camera snapshots or live video. Its writes are power and driver state, hold-to-home and stop requests, and single-machine restart. IAM and the dedicated station gateway both enforce the same policy.
 
-Review changes to HTTP methods, paths and roles in the policy file. Requests with no match are denied and explicit denials take precedence. Standard builds evaluate the same policy in Go. Run the Casbin release evaluator tests from the repository root.
+Review changes to HTTP methods, paths and roles in the policy file. Requests with no match are denied and explicit denials take precedence. Run the policy tests from the repository root.
 
 ```bash
-repo=$(pwd)
-GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
-  ./astribot/authorization ./astribot/iam
+go -C apps/rlark test ./astribot/authorization ./astribot/iam
 ```
 
 ### Station operator deployment and verification
@@ -60,7 +58,7 @@ The station gateway serves the separate station console. Nginx routes only autho
 3. Create the shared, immutable member scope before starting the companion services. The selected list binds each name to its current management Cluster UID. Run the following from the prepared release directory, substituting your environment, candidate archive, and selected member ID.
 
    ```bash
-   rlarkctl release station-operator scope -e environments/live.yaml --tree /var/tmp/rlark-candidate.tar --member rlark-robot-s1u-01
+   rlarkctl release station-operator scope -e environments/live.yaml --member rlark-robot-s1u-01
    ```
 
    Repeat `--member` to add other verified members to the same initial scope. Use `--all` instead of member flags for an all-member rollout. For a selected scope, the console release checks the reader and writer credentials plus admission behavior for each selected active registration. Set `STATION_OPERATOR_CANARY_USER_ID` when limiting sign-in to one test account. Leave it unset for all accounts already assigned the Robot Operator role. The gateway filters inventory and rejects out-of-scope access. The dispatcher rechecks scope before delivering commands or renewing holds. Recreated clusters with the same name must be authorized with their current UID. A missing or invalid scope disables station reads and command delivery. Repeating the same scope command is safe. To change a scope, first disable station-operator IAM admission, stop both companion services, and let in-flight device actions settle. Then have the management configuration process replace the immutable scope, repeat the admission checks, and restart the companions before enabling IAM again.
@@ -75,9 +73,7 @@ Hold-to-home applies to one robot at a time. A press reserves the gesture, and t
 The camera wall plays bounded MJPEG connections at three frames per second, up to twelve tiles per page. Each reconnect authenticates and verifies the current Node UID again. Verify a lost network connection stops renewing a hold and that a replaced node sees neither the old motion nor the old video.
 
 ```bash
-repo=$(pwd)
-GOWORK="$repo/astribot/release/casbin/go.work" go -C apps/rlark test -tags=astribot_casbin \
-  ./astribot/authorization ./astribot/iam ./astribot/stationops
+go -C apps/rlark test ./astribot/authorization ./astribot/iam ./astribot/stationops
 ```
 
 ## Components and files

@@ -36,13 +36,13 @@ Gateway 为每个读者向机器人端点
 地址。Kubernetes 在 `S1U_CAMERA_RTSP_PREFIX` 中展开 `$(NODE_NAME)`，
 video 容器会在末尾附加相机视角。机器人集群的 `rlark-system` 命名空间下，
 该 Secret 的 `source-key` 提供 `S1U_CAMERA_SOURCE_KEY`。Gateway 通过
-`X-RLark-Camera-Source-Key` 向 Addon 发送相同的 `RLARK_CAMERA_SOURCE_KEY`，
-密钥至少 32 字节。
+`X-RLark-Camera-Source-Key` 向 Addon 发送相同的密钥，即其相机凭据文件中的
+`sourceKey`，至少 32 字节。
 
 在 Gateway 端启用试点还需配置私有 `RLARK_CAMERA_WHEP_ORIGIN` 和
 `RLARK_CAMERA_WHEP_CONTROL_ORIGIN`。生产 Compose 部署将 `readerUser`、
 `readerPassword`、`controlUser`、`controlPassword` 和 `sourceKey` 保存于 Gateway
-身份目录中的受保护 `camera-credentials.json` 文件。Gateway 从该文件读取凭据，
+身份目录中的受保护 `camera-credentials.json` 文件（由 `RLARK_CAMERA_CREDENTIAL_FILE` 指定）。Gateway 从该文件读取凭据，
 不会将其放入进程环境。reader 和 Control API 必须使用不同用户名。启动清理成功前，
 播放入口返回 HTTP 503。
 

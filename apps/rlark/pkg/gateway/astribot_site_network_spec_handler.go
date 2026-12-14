@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -43,10 +44,6 @@ func (g *Gateway) handleGetSiteNetworkSpec(c *gin.Context) {
 		respondKubeError(c, "SiteNetwork request failed", err)
 		return
 	}
-	if network.GetName() == "" {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "SiteNetwork not found")
-		return
-	}
 	c.JSON(http.StatusOK, siteNetworkListsOf(network))
 }
 
@@ -65,10 +62,6 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 	network, err := g.siteNetwork(ctx)
 	if err != nil {
 		respondKubeError(c, "SiteNetwork request failed", err)
-		return
-	}
-	if network.GetName() == "" {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "SiteNetwork not found")
 		return
 	}
 	var changed []string
@@ -91,7 +84,7 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 	// The write is refused unless the object is still the one the caller read, and a field the schema does not have is
 	// refused rather than dropped.
 	network.SetResourceVersion(request.ResourceVersion)
-	updated, err := g.stationClient.Resource(siteNetworkGVR).Namespace("station-system").Update(ctx, network, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
+	updated, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Update(ctx, network, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
 	switch {
 	case apierrors.IsConflict(err):
 		respondError(c, http.StatusConflict, CodeResourceConflict, "the SiteNetwork changed meanwhile; reload and try again")

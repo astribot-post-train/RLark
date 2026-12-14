@@ -26,13 +26,8 @@ type StoredClass struct {
 	Bucket      string   `json:"bucket"`
 	Region      string   `json:"region"`
 	PathStyle   bool     `json:"path_style"`
-	MountSettings
-}
-
-// MountSettings is embedded in StoredClass. Every field is
-// optional, so the record stays on version v1.
-type MountSettings struct {
-	// Type is "s3", "smb" or "host-path". A record without it is "s3".
+	// The fields below are optional, so the record stays on version v1.
+	// Type is "s3", "smb" or "hostpath"; a record without it is "s3".
 	Type          string `json:"type,omitempty"`
 	MountEndpoint string `json:"mount_endpoint,omitempty"`
 	// ClusterMountEndpoints gives a cluster its own mount endpoint, for

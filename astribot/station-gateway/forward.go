@@ -53,7 +53,8 @@ func egressOf(destination netip.Prefix, tunnel string) (egress, error) {
 	}
 	source, ok := netip.AddrFromSlice(routes[0].Src.To4())
 	if link.Attrs().Name == tunnel || !ok {
-		return egress{}, fmt.Errorf("forwarded network %s is routed through %s from %v, not through a network of this node", destination, link.Attrs().Name, routes[0].Src)
+		return egress{}, fmt.Errorf("forwarded network %s is routed through %s from %v, not through a network of this node",
+			destination, link.Attrs().Name, routes[0].Src)
 	}
 	return egress{link: link.Attrs().Name, source: source}, nil
 }
@@ -64,10 +65,13 @@ func forwardRules(forwards []forward, ways []egress, tunnel string) (filter, nat
 		way := ways[i]
 		destination := netip.MustParsePrefix(f.Destination).Masked().String()
 		for _, source := range f.Sources {
-			filter = append(filter, fmt.Sprintf("-A %s -s %s/32 -d %s -i %s -o %s -j ACCEPT", forwardChain, source, destination, tunnel, way.link))
-			nat = append(nat, fmt.Sprintf("-A %s -s %s/32 -d %s -o %s -j SNAT --to-source %s", snatChain, source, destination, way.link, way.source))
+			filter = append(filter, fmt.Sprintf("-A %s -s %s/32 -d %s -i %s -o %s -j ACCEPT",
+				forwardChain, source, destination, tunnel, way.link))
+			nat = append(nat, fmt.Sprintf("-A %s -s %s/32 -d %s -o %s -j SNAT --to-source %s",
+				snatChain, source, destination, way.link, way.source))
 		}
-		filter = append(filter, fmt.Sprintf("-A %s -s %s -i %s -o %s -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT", forwardChain, destination, way.link, tunnel))
+		filter = append(filter, fmt.Sprintf("-A %s -s %s -i %s -o %s -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+			forwardChain, destination, way.link, tunnel))
 	}
 	return filter, nat
 }

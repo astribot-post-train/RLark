@@ -102,7 +102,7 @@ func TestAgentProbesEveryConfiguredPeerThroughTheTunnel(t *testing.T) {
 	agent, err := newAgent(AgentConfig{
 		APIURL: "https://station.example", ClusterID: "c", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 2 * time.Second,
 		ProbeAddress: ":18082", NetworkConfigFile: target,
-	}, func(string) ([]byte, error) { return []byte("token"), nil }, time.Now)
+	}, readTokenOrCA, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestAgentReportsWithoutWaitingForPeerProbes(t *testing.T) {
 	agent, err := newAgent(AgentConfig{
 		APIURL: "https://station.example", ClusterID: "c", TokenFile: "token", Interval: 30 * time.Second, RequestLimit: 2 * time.Second,
 		ProbeAddress: ":18082", NetworkConfigFile: target,
-	}, func(string) ([]byte, error) { return []byte("token"), nil }, time.Now)
+	}, readTokenOrCA, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

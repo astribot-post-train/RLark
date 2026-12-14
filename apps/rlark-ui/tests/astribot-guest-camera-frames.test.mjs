@@ -6,7 +6,11 @@ import { cameraCells, cameraFramePath, guestSnapshotCells } from "../dist/test/a
 
 const jpeg = await readFile(new URL("./astribot/fixtures/guest-frame-320x240.jpg", import.meta.url));
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
-const operator = await readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8");
+const operator = (await Promise.all([
+  readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
+])).join("\n");
 const wall = await readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8");
 
 const camera = (fields) => ({
@@ -79,7 +83,6 @@ async function fetchFrame(port, path, role) {
 }
 
 test("the guest card is wired to snapshots and the administrator card is not narrowed", () => {
-  assert.match(operator, /mediaActive=\{allowCameraFetch\}/);
   assert.match(operator, /liveEnabled=\{cardLive && Boolean\(cameraReport\)\}/);
   assert.match(operator, /liveEnabled=\{false\}/);
   assert.match(operator, /allowWhep=\{false\}/);

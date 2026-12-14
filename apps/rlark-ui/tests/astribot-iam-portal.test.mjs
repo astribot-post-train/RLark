@@ -297,37 +297,6 @@ for (const [name, logoutResult] of [
   });
 }
 
-test("without AbortSignal.timeout the AbortController fallback times out and cleans its timer", async () => {
-  const originalTimeout = AbortSignal.timeout;
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalClearTimeout = globalThis.clearTimeout;
-  let cleared = false;
-  try {
-    AbortSignal.timeout = undefined;
-    globalThis.setTimeout = (callback) => { callback(); return 17; };
-    globalThis.clearTimeout = (timer) => { cleared = timer === 17; };
-    const tab = consoleTab({
-      stored: { "rlark-auth-token": "session-token" },
-      session: adminSession(),
-      fetchOverride: async (url, init) => {
-        if (url === "/api/iam/logout") {
-          assert.equal(init.signal.aborted, true);
-          throw new DOMException("Aborted", "AbortError");
-        }
-        return new Response(JSON.stringify(adminSession()), { status: 200 });
-      },
-    });
-    await tab.portal.enter();
-    await tab.portal.signOut("/");
-    assert.equal(cleared, true);
-    assert.deepEqual(tab.navigations, ["/login?next=%2F"]);
-  } finally {
-    AbortSignal.timeout = originalTimeout;
-    globalThis.setTimeout = originalSetTimeout;
-    globalThis.clearTimeout = originalClearTimeout;
-  }
-});
-
 test("native sign-out is intercepted before the native click listener", async () => {
   const tab = consoleTab({
     stored: { "rlark-auth-token": "session-token" },
@@ -441,28 +410,26 @@ test("the console renders only after the portal lets it", async () => {
   const page = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
   assert.match(page, /if \(iamPortalEnabled\(\)\) \{\s+await signOutOfConsole\(addressPath\(window\.location\)\);/);
   assert.match(page, /void returnToPortal\(addressPath\(window\.location\)\)/);
-  assert.match(page, /!isMockMode && !sessionChecked \? <div className="iam-state" role="status"/);
+  assert.match(page, /!session\.sessionChecked \? <div className="iam-state" role="status"/);
 });
 
 test("the IAM page keeps its credentials form out of the portal build", async () => {
   const page = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
-  const portal = await readFile(new URL("../src/astribot/iam/portal.ts", import.meta.url), "utf8");
+  const login = await readFile(new URL("../src/astribot/iam/IAMLogin.tsx", import.meta.url), "utf8");
 
-  // renderLogin() refuses to build the form behind the portal, whatever
+  // IAMLogin refuses to build the form behind the portal, whatever
   // /api/iam/me answered (403, 5xx or a network failure).
-  assert.match(page, /const renderLogin = \(\) => \{\s+\/\/[^\n]*\n\s+if \(iamPortalEnabled\(\)\) return renderPortalSession\(\);/);
+  assert.match(login, /if \(iamPortalEnabled\(\)\) return <IAMPortalSession zh=\{zh\} onRetry=\{onRetry\} \/>;/);
   // The failed-session screen offers a retry and the portal entrance.
-  assert.match(page, /const renderPortalSession = \(\) => \(\s+<div className="iam-state iam-portal-state" role="alert">/);
-  assert.match(page, /<button type="button" onClick=\{retrySession\}>\{text\(zh, "retry"\)\}<\/button>/);
-  assert.match(page, /<a href=\{withWebBase\("\/login"\)\}>/);
+  assert.match(login, /<div className="iam-state iam-portal-state" role="alert">/);
+  assert.match(login, /<button type="button" onClick=\{onRetry\}>\{text\(zh, "retry"\)\}<\/button>/);
+  assert.match(login, /<a href=\{withWebBase\("\/login"\)\}>\{text\(zh, "openUnifiedSignIn"\)\}<\/a>/);
   // A signed-out visit is rendered by the gate alone.
-  assert.match(page, /const renderSessionGate = \(\) => \(iamPortalEnabled\(\) \? renderPortalSession\(\) : renderLogin\(\)\);/);
-  assert.match(page, /: renderSessionGate\(\)\}/);
+  assert.match(page, /const gate = iamPortalEnabled\(\) \? \(\s*<IAMPortalSession/);
+  assert.match(page, /: gate\}/);
   // Retrying re-reads the IAM identity behind the page.
   assert.match(page, /const retrySession = \(\) => \{\s+setApiError\(""\);\s+setSessionChecked\(false\);\s+setSessionAttempt\(\(attempt\) => attempt \+ 1\);/);
   assert.match(page, /\}, \[sessionAttempt\]\);/);
-  // The observation net watches both native forms.
-  assert.match(portal, /const nativeSignIn = "\.admin-login-page, \.iam-login-screen";/);
 });
 
 test("the overview and admin account menus use the authenticated IAM username", async () => {

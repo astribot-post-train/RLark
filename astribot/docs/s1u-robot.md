@@ -1,0 +1,175 @@
+# The S1U robot Addon's services
+
+The programs of the Addon `s1u-robot` (`astribot/s1u/`) keep a short contract in their module docstrings. This page
+summarizes their current behaviour, contracts, and node profile settings; the code is the authority where the two differ.
+
+## Power, pose, and Node link (`device/power_service.py`, `power.py`, `pose.py`, `node_link.py`, `threads.py`)
+
+Exposes the vendor's three control actions (`std_srvs/SetBool` on the vendor's system monitor) as a Unix-socket service
+(`S1U_SERVICE_SOCKET`) on every S1U x86, speaking ROS Noetic to `S1U_ROS_IP_ADDRESS`:
+
+- `power_command`: motors on/off
+- `driver_command`: `astribot_driver` start/stop
+- `reboot_command`: motors off, Orin restarted, then x86 restarted
+
+Safety checks live here because the vendor services return immediately without checking: the driver starts only on
+powered motors; motors power off only after `S1U_DRIVER_STOP_SECONDS` since the driver was last seen running (so the
+arms sink slowly first); motors power on again no sooner than `POWER_OFF_SECONDS` after going off. Operations never wait
+for a Run holding or using the robot: lowering the desired state, a repair step, a maintenance lease, or a home/roll-call
+command withholds the Run's claim from `/run/rlark/s1u/claim` so the device layer releases its session, acts, and
+restores the claim afterward.
+
+### Endpoints (Unix socket)
+
+- `GET /power`: vendor state (`monitor`, `powered`, `driver`, `emergency_stop`, `ready`, `errors`, `warnings`,
+  `power_level`, `driver_level`, `power_wait_s`, `driver_stop_wait_s`), `restart`, `desired`, `waiting`, `station`,
+  `station_mark`, `calling`, `call_voice`, `call_reason`.
+- `POST /power`: `{"action": "power_on"|"power_off"|"driver_on"|"driver_off"|"restart"|"bring_up"|"shut_down", "force": false, "reason": "..."}`.
+  Returns `200`, `400`, `409 {reason, state}`, `503` (vendor service failed), or `504` (`bring_up`/`shut_down` timed out).
+- `POST /pose` and `POST /station/pose` (with `node_uid`): home movement (`check` returning `{before}`, `start` with
+  `before`, `stop`) and roll-call actions (`roll_call`, `roll_call_check`, `roll_call_status`, `roll_call_stop`).
+  `Pose` drives the vendor control process on port `5143`, stops on any refusal, lost control/joints, or timeout, and
+  enforces a quiet period after every stop.
+
+### Node labels and annotations
+
+- `rlark.io/robot-power`: desired state (`off | powered | ready`, optional `.timestamp`); defaults to `ready`.
+- `rlark.io/power-desired`: desired state in force (becomes `ready` when a Run uses the robot via `bring_up`).
+- `rlark.io/power-state`: `off | powered | ready | estop | fault | unknown`.
+- `rlark.io/power`: JSON `{desired, used_by_a_run, state, waiting, recovered, errors, warnings, restart, pose, pose_waiting, roll_call}`.
+- `rlark.io/robot-claim`: active Run holder, mirrored to `/run/rlark/s1u/claim`.
+- `rlark.io/robot-restart` / `rlark.io/power.restart`: Run-requested driver or power restart, run once per `(id, holder)`.
+- `station.rlark.io/operator-command-*`: one-shot operator power, hold-to-move, and pose-stop commands validated against
+  the watched Node UID and guarded by `resourceVersion`-conditional patches.
+
+### Convergence
+
+`Power.converge` runs on every state/Node change and every `LOOK_SECONDS`:
+
+- Steps up automatically when desired is `powered`/`ready` and no estop/fault is active, using `pidfd` on the driver
+  process to detect exits immediately and exponential backoff on failures.
+- Steps down only on a lowering of desired state or under a held maintenance lease (`/run/rlark/s1u/maintenance`).
+- Waits for the node tuner's first lease file after boot before powering on a robot.
+
+## Cameras (`device/cameras.py`, `device/camera_recovery.py`, `device/camera_rtsp.py`, `device/body_observer.py`)
+
+Subscribes raw (`rospy.AnyMsg`) to `/astribot_camera/<camera>/color_compress/compressed` for each view of the robot's
+body (`rlark.io/robot-body`, `bodies.json`) and serves read-only HTTP on `S1U_NODE_ADDRESS:18891`:
+
+- `GET /cameras`: overall state, per-view state/fps/age/ladder status/USB location, and `clock` sample.
+- `GET /cameras/<view>.jpg`, `/cameras/<view>/stream?fps=N&scale=S&kbps=K`: raw JPEG or multipart stream (decoded only
+  when `scale > 1` or for the wall).
+- `GET /cameras/wall.jpg`, `/cameras/wall/stream?fps=N`: 256×144 2×2 grid of the four views.
+- `GET /body-state`: read-only body observer snapshot (`body_observer.py`).
+- `PUT`/`DELETE /cameras/<view>/h264-lease/<reader>`: authenticated H.264 RTSP publisher lease (`camera_rtsp.py`).
+
+### Health and recovery ladder
+
+Each camera is `ok | slow | stale | absent`. If all cameras go silent simultaneously, `revive` asks the vendor monitor
+to start the camera driver once. Cameras down for `SETTLE_SECONDS` climb `Recovery` (after `GRACE_SECONDS` at startup):
+
+1. Restart the vendor camera driver (`/astribot_system_monitor/camera_control_command` False, 2 s, True) up to `RESTARTS`
+   times with backoff; slow cameras get this step at most once per hour.
+2. Ask the `orin` container over the shared directory (`S1U_CAMERA_DIRECTORY`) to reset the camera's USB device (and
+   repower empty/wedged hub ports if needed), then restart the driver once more.
+3. Mark the camera `stuck`, request Orin diagnostics (`CameraStuck` Event), and hand off to the repair pipeline. Cameras
+   that stall again within `HEALTHY_SECONDS` of a USB reset are marked `stuck` immediately.
+
+Stuck cameras leave stuck after streaming for `HEALTHY_SECONDS` or moving to a different USB port; while stuck, their
+driver or USB port is retried once per hour. Node state: label `rlark.io/camera-state` (`ok | recovering | degraded | stuck`)
+and annotation `rlark.io/cameras`.
+
+## Repair pipeline (`device/repair.py`)
+
+Runs inside the power service to recover faults that camera recovery and power convergence did not clear:
+`camera` (`camera-state=stuck`), `self-check` (`self-check-state=failed`), `hardware` (vendor error codes), `control`
+(control process unresponsive), `limit` (joint past limit in driver log), and `driver` (driver failed to stay up).
+
+Steps run once in order: `limit` (only for joint-limit faults: temporarily widen limit, home, restore config), `driver`,
+`power`, `reboot`, and `call` (red lamp and voice until cleared or acknowledged). Each step verifies after
+`MIN_VERIFY_SECONDS`..`VERIFY_SECONDS` (`REBOOT_VERIFY_SECONDS` after reboot). Steps wait only for maintenance leases
+or emergency stop, never for a Run. Robots not desired `ready` skip physical steps and go straight to `call`.
+
+Node state: label `rlark.io/repair-state` (`idle | acting | verifying | waiting | repaired | called | acknowledged`),
+annotation `rlark.io/repair`, per-step Events, and `S1U_REPAIR_LOG` on the host.
+
+## Clock (`clock/clock.py`)
+
+Keeps the vendor's PTP time chain (`ptp4l` + `phc2sys`) tied to the site's SNTP source (`S1U_SITE_TIME_SOURCE`) by
+trimming the NIC's hardware clock via `clock_adjtime` with a critically damped PI servo (`±500 ppm`, learned integral
+persisted in `/state/clock-servo.json`).
+
+- Exchanges slower than `ROUND_TRIP_SECONDS` are reported as `imprecise` and steer only by the offset proven beyond half
+  the round trip.
+- Offsets larger than `LOCKED_SECONDS` (past half the round trip) are stepped directly when the vendor driver is stopped
+  and the robot is not marked `vendor` in `/run/rlark/in-use`.
+- If multiple `phc2sys` writers exist (`contested`), trimming is zeroed and surplus `phc2sys`/`ptp4l` copies are ended
+  with `SIGTERM` once per boot when idle.
+- Serves NTP on `S1U_ROS_IP_ADDRESS:123` for the Orin's startup clock sync.
+- Resets the hardware clock frequency to `0 ppm` on `SIGTERM` or when `S1U_NODE_WANTED=removed`.
+
+Node state: label `rlark.io/clock-state` (`locked | slewing | imprecise | contested | no_source | unreachable | no_hardware_clock`),
+annotation `rlark.io/clock-report`, and `/run/rlark/s1u/clock.json`.
+
+## Orin keeper (`orin/orin.py`, `orin_cameras.py`, `orin_vr.py`, `orin_facts.sh`)
+
+Reconciles the robot's Orin every minute over SSH (`S1U_ORIN_IP_ADDRESS`) using the site secret at `/orin-access`
+(`ssh_key`, `password`, optional `adb_key`):
+
+- Trusts the Orin's SSH host key on first use and stores it on the Node (`s1u.rlark.io/orin-host-key`, cached in
+  `/state/orin_trust.json`); a changed key halts reconciliation until confirmed (`s1u.rlark.io/orin-host-key-confirm`)
+  or rotated by RLark (`rlark.io/entry-host-key`).
+- Ensures `s1u-orin-uplink.service` (NAT/forwarding for the x86, also exported by `orin.py --uplink-setup`), NTP
+  `/etc/hosts` entries, camera udev rules, operator SSH keys, and the site `adb_key`; stops `S1U_ORIN_STOPPED` and
+  comments out its launcher line; restarts `ptp4l`/`phc2sys` if missing.
+- Places declared `orinPayloads` under `~/rl/<name>.<version>` and switches symlinks only when `/run/rlark/s1u/rollout`
+  allows it; checks each payload's `install status` every pass.
+- Handles camera USB reset, hub port repower, and diagnostics (`orin_cameras.py`) over `/camera`, and probes VR headsets
+  over the existing adb server socket (`orin_vr.py`, publishing `rlark.io/vr-state` and `rlark.io/vr`).
+
+Node state: label `s1u.rlark.io/orin-state` (`ok | updating | no_access | unreachable | login_failed | identity_changed | payload_down | time_chain_down | failed | removing | removed`)
+and annotation `s1u.rlark.io/orin`.
+
+## Node tuner (`tuner/node_tuner.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
+
+Copies `node_profile.sh`, `node_profile.env`, `boot_report.py`, and `bodies.json` to `/run/rlark/s1u`, runs `install`
+once and `apply`/`status` every minute inside the host namespaces via `nsenter`, and publishes:
+
+- Profile state: label `rlark.io/node-profile-state` (`ok | drift | kubelet-restart-required | removed`) and annotation
+  `rlark.io/node-profile-report`.
+- Conformance and identity (`node_spec.py`): `rlark.io/node-conformance`, `rlark.io/node-conformance-report`, model/site/body
+  fingerprints, `rlark.io/node-facts`, `rlark.io/node-spec`, `rlark.io/body-serial`, `s1u.rlark.io/body-parameters`,
+  `rlark.io/images`, `rlark.io/ssh-keys`, `rlark.io/boot-report`, `rlark.io/self-check-state`, and `rlark.io/self-check`.
+- Writes `/run/rlark/s1u/robot.json` (and `roll-call.json`) once the host CPUs follow the profile, starting the device layer.
+- Coordinates one maintenance at a time via `/run/rlark/s1u/maintenance` (lowering the robot to `CEILING[kind]`):
+  kubelet restart (`S1U_NODE_REBOOT=idle`), manual or operator restart (`rlark.io/restart-request`,
+  `station.rlark.io/operator-command-restart`), Orin payload switch, clock jump/repair, and offline `relink` reboot
+  requests from `station-gateway`. `S1U_NODE_ROLLOUT=paused` pauses non-requested/non-clock maintenance (`all` applies to
+  every robot at once).
+
+## Node profile (`tuner/node_profile.env`)
+
+- `S1U_VENDOR_REALTIME_CPUS=3-5`: vendor-isolated CPUs (`isolcpus`) for EtherCAT `SCHED_FIFO` threads.
+- `S1U_SDK_CPUS=6-9`, `S1U_SDK_PRIORITY=50`: dedicated P-cores for the SDK realtime threads (below driver priority 99).
+- `S1U_HOST_CPUS=0-2,16-19`: non-realtime vendor and host services, leaving headroom so the driver's main loop never
+  misses its heartbeat.
+- `S1U_SYSTEM_CPU_SHARES=8192`, `S1U_VENDOR_CPU_SHARES=8192`, `S1U_SESSION_CPU_SHARES=64`: cgroup CPU shares prioritizing
+  system and vendor units over interactive desktop/login sessions.
+- `S1U_SCHEDULER_PERIOD_NS=6000000`, `S1U_SCHEDULER_SLICE_NS=750000`, `S1U_SCHEDULER_WAKEUP_NS=1000000`: CFS latency
+  tunables with `HRTICK` so normal-priority driver threads holding controller locks are not preempted past the 20 ms
+  heartbeat limit.
+- `S1U_DEVICE_CPUS=10-15`, `S1U_KUBERNETES_CPUS=16-19`: static CPU manager split between the device layer Pod and
+  Kubernetes/system Pods.
+- `S1U_KUBERNETES_MEMORY_MIB=6144`, `S1U_EVICTION_MEMORY_MIB=512`: Pod memory ceiling and kubelet eviction headroom
+  above the kernel OOM killer.
+- `S1U_DRIVER_STOP_SECONDS=15`: minimum delay between stopping the driver and cutting motor power so the arms sink safely.
+- `S1U_CPU_GOVERNOR=powersave`: uniform governor across all cores under the package TDP limit.
+- `S1U_ROS_IP_ADDRESS=192.168.0.10`, `S1U_ORIN_IP_ADDRESS=192.168.0.11`, `S1U_ORIN_USER=astribot`: internal robot network
+  and Orin account.
+- `S1U_ORIN_NTP_NAMES`, `S1U_ORIN_CLIENTS`: NTP names redirected to the x86 on the Orin, and x86 accounts whose
+  `known_hosts` track the Orin's host keys.
+- `S1U_ORIN_STOPPED`, `S1U_ORIN_STOPPED_LAUNCHER`: vendor LED script stopped on the Orin to prevent leaked ROS nodes.
+- `S1U_SITE_GATEWAY`, `S1U_IMAGE_REGISTRY`: site-local DNS names for management plane and image registry.
+- `S1U_DISK_FREE_PERCENT=20`, `S1U_IMAGE_GC_HIGH_PERCENT=75`, `S1U_IMAGE_GC_LOW_PERCENT=65`,
+  `S1U_IMAGE_GC_MAXIMUM_AGE=168h`: disk headroom and kubelet image GC thresholds.
+- `S1U_LOCAL_PORTS=33334-33337,41001`: reserved local ports kept out of the ephemeral outgoing range.

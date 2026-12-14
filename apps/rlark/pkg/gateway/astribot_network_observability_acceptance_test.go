@@ -55,6 +55,7 @@ func TestNetworkObservabilityRoutesShareCapturedSnapshot(t *testing.T) {
 		jwtSigningKey: []byte("01234567890123456789012345678901"),
 		kubeClient:    versionedfake.NewSimpleClientset(cluster, node(source), node(destination)),
 		dbClient:      database,
+		astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster(clusterID, "agents-a"))},
 	}
 	token, _, err := gateway.issueJWT("acceptance-admin", "admin")
 	require.NoError(t, err)

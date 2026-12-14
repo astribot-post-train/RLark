@@ -3,11 +3,13 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -40,7 +42,7 @@ func TestTheStationIsTheAdmissionsOwnLabelAndUniqueInTheCluster(t *testing.T) {
 		}}
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		nodeAdmissionGVR: "NodeAdmissionList",
+		stationidentity.NodeAdmissionGVR: "NodeAdmissionList",
 	}, admission("s1u-01-x86", ""), admission("s1u-02-x86", "S02"))
 	g := &Gateway{astribotState: astribotState{stationClient: client}, accessors: map[string]*resourceAccessor{"nodes": {
 		get: func(_ context.Context, _, name string, _ metav1.GetOptions) (any, error) { return nodes[name], nil },
@@ -90,7 +92,7 @@ func TestTheStationIsTheAdmissionsOwnLabelAndUniqueInTheCluster(t *testing.T) {
 	if response := put(`{"station":"336"}`); response.Code != 200 || nodes["s1u-01-x86"].Labels[stations.StationLabel] != "336" {
 		t.Fatalf("set 336: %d %s", response.Code, response.Body)
 	}
-	stored, err := client.Resource(nodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "s1u-01-x86", metav1.GetOptions{})
+	stored, err := client.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "s1u-01-x86", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

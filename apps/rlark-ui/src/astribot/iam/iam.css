@@ -206,10 +206,8 @@
 .iam-profile-session-copy > small { color: var(--iam-muted); font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .iam-session-state { color: var(--iam-success); font-size: 12px; white-space: nowrap; }
 .iam-session-state.is-revoked { color: var(--iam-muted); }
-.iam-profile-guidance { color: var(--iam-muted); font-size: 13px; }
 .iam-profile-card .iam-card-heading p { font-size: 13px; }
 .iam-security-status-row .iam-profile-status { color: var(--iam-ink); border-color: var(--iam-line); }
-.iam-hero-password-note > span svg { flex: none; }
 .iam-profile-session-list > p { font-size: 12px; }
 .iam-profile-activity { grid-column: 1 / -1; gap: 14px; }
 .iam-profile-activity-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
@@ -226,7 +224,6 @@
 .iam-facts > div { min-width: 0; display: grid; gap: 4px; }
 .iam-facts dt { color: var(--iam-muted); font-size: 10px; }
 .iam-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
-.iam-number { font-size: 19px !important; font-variant-numeric: tabular-nums; }
 .iam-card-heading { display: flex; align-items: flex-start; gap: 10px; }
 .iam-card-heading > div { min-width: 0; }
 .iam-card-heading h2 { margin: 1px 0 3px; }
@@ -252,7 +249,6 @@
 .iam-session-row strong { font-size: 10px; font-weight: 600; }
 .iam-session-row small { color: var(--iam-muted); font-size: 9px; }
 .iam-session-row em { color: var(--iam-muted); font-size: 9px; font-style: normal; }
-.iam-text-button { min-height: 32px !important; padding-inline: 7px !important; border-color: transparent !important; background: transparent !important; color: var(--iam-accent) !important; }
 
 /* Login overlay */
 .iam-login-screen { position: fixed; z-index: 1200; inset: 0; width: 100vw; height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(420px, .84fr); overflow: auto; background: var(--iam-panel); }
@@ -380,7 +376,6 @@
   .iam-table:not(.iam-compare-table) tbody td::before { content: attr(data-label); color: var(--iam-muted); font-size: 9px; }
   .iam-table:not(.iam-compare-table) tbody td:first-child { grid-column: 1 / -1; }
   .iam-users-table tbody td:last-child { grid-column: 1 / -1; }
-  .iam-table:not(.iam-compare-table) tbody tr.iam-audit-expanded { display: block; }
   .iam-stats { gap: 7px; }
   .iam-stat { gap: 8px; padding: 10px; }
   .iam-stat-icon { width: 31px; height: 31px; }

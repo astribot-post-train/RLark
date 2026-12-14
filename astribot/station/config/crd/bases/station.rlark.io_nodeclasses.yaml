@@ -187,16 +187,12 @@ spec:
                     x-kubernetes-list-type: set
                 type: object
               kind:
-                allOf:
-                - enum:
-                  - Robot
-                  - Server
-                - enum:
-                  - Robot
-                  - Server
                 description: |-
-                  Kind is the onboarding category. Empty preserves existing class behavior
-                  and is inferred from the legacy robot labels.
+                  Kind is the onboarding category. Empty is inferred from the class's
+                  rlark.io/node-category and rlark.io/robot-model labels.
+                enum:
+                - Robot
+                - Server
                 type: string
               labels:
                 additionalProperties:
@@ -212,8 +208,8 @@ spec:
                 type: object
               model:
                 description: |-
-                  Model references RobotModel.metadata.name. Legacy classes may omit it
-                  and infer a model from rlark.io/robot-model.
+                  Model references RobotModel.metadata.name. Empty is inferred from the
+                  rlark.io/robot-model label.
                 maxLength: 63
                 type: string
               naming:

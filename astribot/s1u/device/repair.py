@@ -1,50 +1,17 @@
-"""The robot's repair pipeline (user 12-02): what the cameras' own ladder (cameras.py) and the power convergence
-(power.py) did not bring back is repaired step by step, each step recorded with what the robot showed at it, and the
-site called once no step helped. It runs inside the power service, which holds the driver and the motors.
+"""The robot's repair pipeline, run inside the power service, which holds the driver and the motors: what the cameras'
+ladder (cameras.py) and the power convergence (power.py) did not bring back is repaired step by step, each step
+recorded with what the robot showed at it, and the site called once no step helped; the whole description is
+astribot/docs/s1u-robot.md.
 
-A fault is, from the Node as watched (power.watch: a change is seen within a moment):
-    camera     rlark.io/camera-state stuck: the cameras' ladder (driver restarts, the USB reset) gave up on one
-    self-check rlark.io/self-check-state failed, while the cameras' ladder is not still at work (camera-state
-               recovering): the device layer's check of joints, grippers, driver, cameras
-    hardware   the vendor's codes of level 2 other than power.WARNINGS (power.Power.summary() fault)
-    control    the vendor's control process does not answer while the robot is wanted home (CONTROL_GONE): the reboot
-               is its first step
-    limit      the driver ended on a joint past its limit (Power.past_limit, read from the driver's error log): no
-               restart or power cycle moves it back, the limit step is its first
-    driver     the power convergence started the driver DRIVER_ATTEMPTS times and it never stayed up (DRIVER_DOWN, an
-               EtherCAT timeout that only a power cycle clears): the power step is its first, starting it again being
-               what did not help
-The steps, each tried once, in order, from the driver step (or from the one after the step that last repaired the robot,
-when the fault comes back within REPEAT_SECONDS):
-    limit      (only for a joint past its limit, user 12-10) that joint's limit widened LIMIT_SLACK past where it
-               stands in the vendor's controller config, the driver started, the robot moved home, the config put back
-               (also when this service restarts under it) and the driver started anew under it
-    driver     the robot's driver stopped (the arms sink for S1U_DRIVER_STOP_SECONDS), started, the camera driver
-               restarted
-    power      the driver stopped, the motors off for POWER_OFF_SECONDS, on, the driver started, the camera driver
-               restarted
-    reboot     the driver and motors down, then the vendor's 重启 (the Orin, then this x86): the USB of every camera
-               is powered anew. The first step when every camera given up is off the Orin's USB or cannot be
-               restarted for the Orin's vendor service (BEYOND_DRIVER) and nothing else is wrong
-    call       the robot calls for someone (GET /power "calling", the red lamp and the voice) until the fault is gone or a
-               person ends the call at RLark (its call button pressed on and off): then it is quiet, the fault still
-               marked (acknowledged) until it is gone
-After each step the fault is looked at again once the cameras had MIN_VERIFY_SECONDS to come back and the self-check
-has run since the step, at the latest after VERIFY_SECONDS (REBOOT_VERIFY_SECONDS for a reboot): gone, the robot is
-repaired; still there, the next step.
-
-The robot is only touched while no maintenance holds it and its emergency stop is not pressed: otherwise the pipeline
-waits and says why. A Run that holds it is no reason to wait (user 12-10: RLark's own work waits for no Run): a step
-takes the robot from the Run (its claim withheld), waits for the device layer to end its session, and gives it back
-after. A self-check
-that failed while the robot could not be touched (an emergency stop fails its powered items) must run again before a
-step is taken for it alone. A robot not wanted ready (powered off at RLark) gets no driver, power or reboot step: it
-calls at once.
-
-What happened is the Node's annotation rlark.io/repair ({phase, cause, steps: [{step, at, ended_at, result, evidence}],
-waiting, history: the last pipelines in brief}) and label rlark.io/repair-state (idle | acting | verifying | waiting |
-repaired | called | acknowledged), an Event for each step, and every pipeline that ended (its fault gone, a call's
-too), in full, a line of S1U_REPAIR_LOG on the host (the last HISTORY_LINES), kept through reboots.
+A fault (fault): a stuck camera, a failed self-check, the vendor's error codes, its control process gone while the
+robot is wanted home, a driver that does not stay up, or a joint past its limit. The STEPS, each tried once, from the
+driver step (from the one after the step that last repaired the robot when the fault is back within REPEAT_SECONDS;
+the cause decides a later first step): limit, driver, power, reboot, call. After each step the fault is judged again
+once the cameras and the self-check had their time (settled). The robot is touched only while no maintenance holds it
+and its emergency stop is not pressed; a Run that holds it is taken from it meanwhile. A robot not wanted ready calls
+at once. What happened is the Node's annotation rlark.io/repair and label rlark.io/repair-state (idle | acting |
+verifying | waiting | repaired | called | acknowledged), an Event for each step, and every pipeline that ended a line
+of the host's log (the last HISTORY_LINES).
 """
 import json
 import math
@@ -72,7 +39,7 @@ STATE, ANNOTATION = "rlark.io/repair-state", "rlark.io/repair"
 # (cameras.NO_DEVICE, NO_SERVICE): neither the robot's driver nor its motors bring such a camera back.
 BEYOND_DRIVER = ("Orin 的 USB 上没有这路相机", "相机驱动重启不了")
 # The vendor's control process (power.CONTROL_PORT), which every movement goes through, not answering while the robot is
-# wanted home: a restart of the driver does not bring it back (12-04, s1u-054), the vendor's restart of the robot does.
+# wanted home: a restart of the driver does not bring it back, the vendor's restart of the robot does.
 CONTROL_GONE = "the vendor's control process does not answer"
 DRIVER_DOWN = "the driver does not stay up"
 DRIVER_ATTEMPTS = 3
@@ -80,10 +47,7 @@ DRIVER_ATTEMPTS = 3
 
 def beyond_driver(annotations):
     """Whether every camera the ladder gave up is BEYOND_DRIVER."""
-    try:
-        cameras = json.loads(annotations.get("rlark.io/cameras", "{}")).get("cameras", {}).values()
-    except ValueError:
-        return False
+    cameras = json.loads(annotations.get("rlark.io/cameras", "{}")).get("cameras", {}).values()
     stuck = [camera for camera in cameras if camera.get("step") == 3 and camera.get("state") != "ok"]
     return bool(stuck) and all((camera.get("last_result") or "").startswith(BEYOND_DRIVER) for camera in stuck)
 
@@ -91,13 +55,9 @@ def beyond_driver(annotations):
 def evidence(power, annotations):
     """What the robot shows now, for the record of a step: the cameras that are not ok, the self-check's failures,
     the vendor's error codes."""
-    found = {}
-    try:
-        cameras = json.loads(annotations.get("rlark.io/cameras", "{}")).get("cameras", {})
-        found["cameras"] = {view: {key: camera.get(key) for key in ("state", "last_result", "diagnosis")}
-                            for view, camera in cameras.items() if camera.get("state") != "ok"}
-    except ValueError:
-        pass
+    cameras = json.loads(annotations.get("rlark.io/cameras", "{}")).get("cameras", {})
+    found = dict(cameras={view: {key: camera.get(key) for key in ("state", "last_result", "diagnosis")}
+                          for view, camera in cameras.items() if camera.get("state") != "ok"})
     try:
         found["self_check"] = json.loads(annotations.get("rlark.io/self-check", "{}")).get("failed", [])
     except ValueError:
@@ -137,7 +97,7 @@ def put_back():
 
 def bring_back(power, sleep):
     """The joint past its limit moved back (the limit step): the driver refuses to start with it there, and no restart
-    or power cycle moves it (s1u-313 12-10: a wrist 0.08 past its 0.78)."""
+    or power cycle moves it."""
     part, joint, position = power.past_limit
     path = VENDOR_CONFIG / ("%s.yaml" % part)
     text = path.read_text()
@@ -246,8 +206,8 @@ class Repair:
         phase = self.now["phase"]
         if phase in ("idle", "repaired") and cause:
             first = self.last[0] + 1 if self.last and self.wall() - self.last[1] < REPEAT_SECONDS else STEPS.index("driver")
-            # Stopping the driver and the motors takes the cameras that work away and brings no such camera back
-            # (12-03: ten robots, the working cameras of some reset and called faulty for it): the reboot at once.
+            # Stopping the driver and the motors takes the cameras that work away and brings no such camera back: the
+            # reboot at once.
             if "hardware errors" not in cause and (beyond_driver(annotations) or cause == CONTROL_GONE):
                 first = max(first, STEPS.index("reboot"))
             if cause == DRIVER_DOWN:
@@ -343,9 +303,8 @@ class Repair:
     def end(self, phase, labels, annotations):
         if self.now["steps"]:
             repaired_by = self.now["steps"][-1]["step"]
-            # A fault gone while the site was called (a fault code that comes and goes, s1u-291 12-03) is no
-            # repair: back within REPEAT_SECONDS it is called again at once, and the driver, the motors and the
-            # robot are not cycled every half hour for a fault none of them repairs.
+            # A fault gone while the site was called (a fault code that comes and goes) is no repair: back within
+            # REPEAT_SECONDS it is called again at once, not cycled every half hour by steps that do not repair it.
             self.last = (STEPS.index(repaired_by) - 1 if repaired_by == "call" else STEPS.index(repaired_by), self.wall())
             self.event("Repaired", "after %s: %s" % (repaired_by, self.now["cause"]), "Normal")
         self.now["phase"] = phase

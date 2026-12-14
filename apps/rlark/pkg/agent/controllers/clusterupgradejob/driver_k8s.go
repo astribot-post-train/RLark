@@ -95,31 +95,22 @@ func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alp
 	return clusterupgrade.VerifyManagedNodeCompletion(&cluster, &daemonSet, job, checkpoint), nil
 }
 
-func imageOnlyJobName(job *rlarkv1alpha1.ClusterUpgradeJob) string {
-	return clusterupgrade.JobName(string(job.UID))
-}
-
-func ownsImageOnlyJob(child *rlarkv1alpha1.ClusterUpgradeJob, job *batchv1.Job) bool {
-	return child.UID != "" && job.Name == imageOnlyJobName(child) &&
-		job.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID) &&
-		job.Spec.Template.Spec.ServiceAccountName == clusterupgrade.JobServiceAccount
-}
-
 func (d *K8sDriver) ownsAttempt(child *rlarkv1alpha1.ClusterUpgradeJob, job *batchv1.Job) bool {
-	if d.policy.Mode == clusterupgrade.DriverStock {
-		return child.UID != "" && job.Name == d.attemptName(child) &&
-			job.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID) &&
-			job.Spec.Template.Spec.ServiceAccountName == clusterupgrade.StockJobServiceAccount
+	sa := clusterupgrade.JobServiceAccount
+	if d.OwnsStockState() {
+		sa = clusterupgrade.StockJobServiceAccount
 	}
-	return ownsImageOnlyJob(child, job)
+	return child.UID != "" && job.Name == d.attemptName(child) &&
+		job.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID) &&
+		job.Spec.Template.Spec.ServiceAccountName == sa
 }
 
 func (d *K8sDriver) attemptName(job *rlarkv1alpha1.ClusterUpgradeJob) string {
-	if d.policy != nil && d.policy.Mode == clusterupgrade.DriverStock {
+	if d.OwnsStockState() {
 		return clusterupgrade.LockedStockJobName(string(job.UID))
 	}
 	if d.policy != nil {
-		return imageOnlyJobName(job)
+		return clusterupgrade.JobName(string(job.UID))
 	}
 	return "upgrade-" + job.Name
 }

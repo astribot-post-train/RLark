@@ -82,6 +82,8 @@ set -eu
 . /var/lib/rlark/bootstrap/lib.sh
 export PATH="/opt/rlark/bin:$PATH"
 S=/var/lib/rlark/control-plane K=/etc/kubernetes
+# Where the snapshot of the control plane handed over to this node is put.
+HANDOVER=/var/lib/rlark/control-plane-handover
 OLD=$S/old-cluster
 changed=
 : "${WORKLOADS:=no}" "${TUNNEL_INTERFACE:=st-wg0}" "${POD_MTU:=1360}" "${ETCD_SNAPSHOT_DIR:=/var/backups/rlark-etcd}" "${ETCD_SNAPSHOT_KEEP:=14}"
@@ -91,25 +93,20 @@ adm() { kubectl --kubeconfig $K/admin.conf "$@"; }
 # The cluster the machine is a node of, asked as its kubelet.
 old() { "$B/bin/kubectl" --kubeconfig $K/kubelet.conf "$@"; }
 initialized() { [ -e "$S/initialized" ]; }
-# The name this machine has as a node now: its kubelet's, else the hostname.
-node_name() {
-  sed -n 's/.*--hostname-override=\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env 2>/dev/null | grep . || hostname | tr '[:upper:]' '[:lower:]'
-}
 node=$(node_name)
 NODE_NAME=${NODE_NAME:-$node}
 kubelet=$(systemctl show kubelet -p ExecStart --value 2>/dev/null | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p')
 # cpu request, cpu limit, memory request and limit (Mi) of the four static
 # pods: enough for a site of a hundred nodes, and no more than a workstation
 # can give beside its desktop. The API server's watch caches grow when a whole
-# site changes hands at once (every Node deleted and made again): at 2 GiB it
-# was killed at each handover of 45 robots and every operation stalled.
+# site changes hands at once (every Node deleted and made again).
 RESOURCES='kube-apiserver 250m 2 1024 6144
 etcd 100m 1 384 1536
 kube-controller-manager 100m 1 192 1024
 kube-scheduler 50m 500m 96 512'
 
 tunnel_address() {
-  ip -4 -o addr show dev "$TUNNEL_INTERFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep . && return 0
+  tunnel_ip | grep . && return 0
   for document in /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
     # The machine's own is the one with a prefix length; the names' have none.
     [ -s "$document" ] || continue
@@ -139,239 +136,125 @@ unanswered() {
 same_cluster() {
   [ -n "${FROM_SNAPSHOT:-}" ] && [ -e $K/pki/ca.crt ] && tar -xOf "$FROM_SNAPSHOT/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt
 }
-# held: the control plane's static pods are taken from the kubelet, or given
-# back. What was running is ended either way: nothing of a control plane
-# that is handed over goes on beside the one that takes its place.
-ports_closed() { for port in "$@"; do [ -z "$(ss -Hltn "sport = :$port")" ] || return 1; done; }
-handover() {
-  initialized || fail "this machine is not a control plane made by this installer"
-  [ ! -e "$S/handed-over" ] || { echo "Nothing to do: handed over $(cat "$S/handed-over"). The last snapshot is in $(cat "$S/snapshot-dir")."; exit 0; }
-  SOCKET=$(cat "$S/socket")
-  install -d "$S/held"
-  # No more writes: the API, and what writes through it. etcd answers on.
-  for component in kube-apiserver kube-controller-manager kube-scheduler; do [ ! -e $K/manifests/$component.yaml ] || mv $K/manifests/$component.yaml "$S/held/"; done
-  tries=0
-  until ports_closed 6443; do tries=$((tries + 1)); [ $tries -lt 90 ] || fail "the API server has not stopped after 3 min: journalctl -u kubelet"; sleep 2; done
-  stamp "the API is stopped: nothing is written any more"
-  /opt/rlark/bin/rlark-etcd-snapshot > "$S/last-snapshot" || fail "the last etcd snapshot: $(cat "$S/last-snapshot")"
-  systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
-  [ ! -e $K/manifests/etcd.yaml ] || mv $K/manifests/etcd.yaml "$S/held/"
-  tries=0
-  until ports_closed 2379; do tries=$((tries + 1)); [ $tries -lt 90 ] || fail "etcd has not stopped after 3 min: journalctl -u kubelet"; sleep 2; done
-  # The node's other pods end too: the cluster starts them where it goes on.
-  systemctl disable --now kubelet >/dev/null 2>&1
-  CTR=$(ctr_of "$SOCKET")
-  for task in $("$CTR" -a "$SOCKET" -n k8s.io tasks ls -q); do "$CTR" -a "$SOCKET" -n k8s.io tasks kill -s SIGKILL "$task" >/dev/null 2>&1 || true; done
-  date '+%F %T' > "$S/handed-over"
-  stamp "handed over. The last snapshot: $(cat "$S/last-snapshot")"
-  address=$(tunnel_address | head -1)
-  if [ -n "${SUCCESSOR:-}" ]; then
-    printf '[Unit]\nDescription=The last snapshot of this control plane, for the node %s that takes over\nAfter=rlark-station-gateway.service\n[Service]\nExecStart=%s snapshot-serve %s:6444 %s %s %s\nRestart=always\nRestartSec=2\n[Install]\nWantedBy=multi-user.target\n' \
-      "$SUCCESSOR" "$B/station-bootstrap" "$address" "$SUCCESSOR" "$(cat "$S/snapshot-dir")" $K/pki > /etc/systemd/system/rlark-control-plane-handover.service
-    systemctl daemon-reload
-    systemctl enable --now rlark-control-plane-handover >/dev/null 2>&1 || fail "the snapshot is not served: journalctl -u rlark-control-plane-handover"
-    echo "Done. Next: run the installer on $SUCCESSOR with FROM_CONTROL_PLANE=$address, and give $(cat "$S/name") the tunnel address of $SUCCESSOR in the site network (SiteNetwork, names). This machine keeps everything until \"control-plane undo\"; \"control-plane resume\" takes up here again."
-  else
-    echo "Done. Next: carry $(cat "$S/snapshot-dir") (the snapshots and pki.tar; root only) to the machine that takes over, give $(cat "$S/name") its tunnel address in the site network (SiteNetwork, names), and run the installer there with FROM_SNAPSHOT. This machine keeps everything until \"control-plane undo\"; \"control-plane resume\" takes up here again."
-  fi
-}
-resume() {
-  [ -e "$S/handed-over" ] || fail "this control plane was not handed over"
-  name=$(cat "$S/name")
-  [ -z "$(named_elsewhere)" ] || fail "the site network gives $(cat "$S/name") to another machine ($(named_elsewhere)): the nodes look for the control plane there. Give the name back first (SiteNetwork, names)"
-  systemctl disable --now rlark-control-plane-handover >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/rlark-control-plane-handover.service
-  mv "$S"/held/*.yaml $K/manifests/
-  systemctl enable --now kubelet >/dev/null 2>&1
-  systemctl enable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
-  rm -f "$S/handed-over"
-  tries=0
-  until adm get --raw /readyz >/dev/null 2>&1; do tries=$((tries + 1)); [ $tries -lt 150 ] || fail "the API does not answer after 5 min: journalctl -u kubelet"; sleep 2; done
-  stamp "the control plane is running again, as it was when it was handed over"
-  echo "Done."
-}
-
-undo() {
-  [ -e "$S/left" ] || [ -e "$S/init-started" ] || { stamp "no control plane was made on this machine by this installer: nothing to undo"; exit 0; }
-  SOCKET=$(cat "$S/socket")
-  keep=/var/backups/rlark-control-plane/removed-$(date +%Y%m%d%H%M%S)
-  name=$(cat "$S/name" 2>/dev/null || true)
-  # Its nodes have their control plane elsewhere when this one was handed
-  # over, or when the site network gives the name to another machine.
-  if initialized && [ ! -e "$S/handed-over" ] && [ -z "$(named_elsewhere)" ]; then
-    NODE_NAME=$(sed -n 's/.* node=//p' "$S/cluster")
-    adm get --raw /readyz >/dev/null 2>&1 || fail "the API of this control plane does not answer, so it cannot be seen whether other nodes are in its cluster: start it first (systemctl start kubelet)"
-    others=$(adm get nodes -o name | grep -v "^node/$NODE_NAME\$" | tr '\n' ' ')
-    [ -z "$others" ] || fail "other nodes are in this cluster ($others): they would be left without a control plane. Move them to another cluster first"
-  fi
-  install -d -m 700 "$keep"
-  if initialized && [ -e "$S/handed-over" ]; then
-    (umask 077 && tar -cpf "$keep/etc-kubernetes.tar" -C / etc/kubernetes)
-    # A machine that was the cluster's control plane has no place to go back to.
-    rm -rf "$OLD"
-    stamp "kept in $keep: /etc/kubernetes; the last snapshot is in $(cat "$S/snapshot-dir")"
-  elif initialized; then
-    NODE_NAME=$(sed -n 's/.* node=//p' "$S/cluster")
-    adm -n kube-system exec "etcd-$NODE_NAME" -- etcdctl --endpoints https://127.0.0.1:2379 --cacert $K/pki/etcd/ca.crt --cert $K/pki/etcd/server.crt --key $K/pki/etcd/server.key \
-      snapshot save /var/lib/etcd/rlark-snapshot-removed.db >/dev/null 2>&1 || fail "etcd snapshot"
-    mv /var/lib/etcd/rlark-snapshot-removed.db "$keep/etcd-snapshot.db"
-    (umask 077 && tar -cpf "$keep/etc-kubernetes.tar" -C / etc/kubernetes)
-    stamp "kept in $keep: /etc/kubernetes and a last snapshot of etcd"
-  fi
-  systemctl disable --now rlark-control-plane-handover >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/rlark-control-plane-handover.service
-  systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/rlark-etcd-snapshot.timer /etc/systemd/system/rlark-etcd-snapshot.service /opt/rlark/bin/rlark-etcd-snapshot
-  systemctl stop kubelet 2>/dev/null || true
-  "$B/bin/kubeadm" reset --force --cri-socket "unix://$SOCKET" > "$keep/reset.log" 2>&1 || { tail -20 "$keep/reset.log" >&2; fail "kubeadm reset"; }
-  rm -rf /etc/cni/net.d/*
-  rm -f $K/kubelet.conf.d/20-rlark-control-plane.conf
-  hosts_name "" ""
-  stamp "the control plane is removed"
-  if [ -d "$OLD" ]; then
-    restore_old_cluster
-    node=$(node_name)
-    tries=0
-    until old uncordon "$node" >/dev/null 2>&1; do
-      tries=$((tries + 1))
-      [ $tries -lt 60 ] || fail "the old kubelet is started with its old identity, but its cluster did not let it uncordon $node in 2 min: kubectl uncordon $node there"
-      sleep 2
-    done
-    stamp "back in the cluster this machine had left, as $node, schedulable"
-  else
-    systemctl disable kubelet >/dev/null 2>&1 || true
-    systemctl daemon-reload
-  fi
-  rm -rf "$S"
-  echo "Done."
-}
-case ${1:-} in
-""|check) ;;
-undo) undo; exit 0 ;;
-handover) handover; exit 0 ;;
-resume) resume; exit 0 ;;
-*) fail "the arguments are check, undo, handover and resume" ;;
-esac
-
 # --- Pre-flight: every refusal comes before anything is changed.
-[ "$(id -u)" = 0 ] || fail "this must run as root"
-[ -n "$name" ] || fail "CONTROL_PLANE_NAME is required: the name every node reaches the control plane at, cp.<cluster-id>.rlark.internal. It goes into the certificates and into every node's kubeconfig, and is what lets the control plane move to another machine later"
-{ echo "$name" | grep -q -E '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' && echo "$name" | grep -q '[a-z]'; } ||
-  fail "CONTROL_PLANE_NAME=$name is not a name. An address is not accepted: a control plane that is known by an address cannot move without every node's certificates and kubeconfig changing"
-[ -n "${POD_SUBNET:-}" ] && [ -n "${SERVICE_SUBNET:-}" ] || fail "POD_SUBNET and SERVICE_SUBNET are required: the cluster's pod and Service networks, which no other cluster of the site may use"
-# The control plane that was handed over to this node gives it its last
-# snapshot and the cluster's keys, for this node's kubelet certificate. It may
-# be asked before it is handed over: this waits.
-HANDOVER=/var/lib/rlark/control-plane-handover
-if [ -n "${FROM_CONTROL_PLANE:-}" ] && ! initialized; then
-  FROM_SNAPSHOT=$HANDOVER
-  tries=0
-  until [ -e $HANDOVER/pki.tar ] || "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"; do
-    tries=$((tries + 1))
-    [ $tries -lt 120 ] || fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min ($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with SUCCESSOR=$node)"
-    sleep 5
-  done
-fi
-[ ! -e $K/manifests/kube-apiserver.yaml ] || [ -e "$S/init-started" ] ||
-  fail "this machine is the control plane of a cluster already ($(sed -n 's/^ *server: //p' $K/admin.conf 2>/dev/null)): that cluster ends when it leaves, which is not this command's to decide"
-if [ -e $K/kubelet.conf ]; then
-  have=$("$kubelet" --version | awk '{print $2}')
-  [ "$have" = "$VERSION" ] || fail "this machine's kubelet is $have and this installer's Kubernetes is $VERSION. Upgrade the node in its cluster to $VERSION first (upgrade-cluster.sh), or use the installer of $have"
-fi
-ADDRESS=$(tunnel_address | head -1) || true
-[ -n "$ADDRESS" ] || fail "this machine has no address in the site tunnel: $TUNNEL_INTERFACE has none, and neither /var/lib/station/wg/last-applied.json nor /etc/rlark/station/bootstrap.json holds a tunnel configuration. The nodes reach the control plane through the tunnel: enroll the machine in the site network first"
-modprobe wireguard || fail "the kernel has no wireguard module"
-initialized || disk
-systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || [ -e /var/lib/station/wg/last-applied.json ] || [ -e /etc/rlark/station/bootstrap.json ] ||
-  fail "the tunnel on $TUNNEL_INTERFACE is run by a pod of the cluster this machine would leave, and its configuration is not kept on the machine (/var/lib/station/wg/last-applied.json): the tunnel would not come back after a reboot"
-# A tunnel that is up already is asked now; one this installer starts, when it has.
-! ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 || ! unanswered ||
-  fail "no peer of the site tunnel that this machine dials has answered it on $TUNNEL_INTERFACE: no node would reach a control plane here. $B/bin/station-gateway --config $(tunnel_document) --status"
-# The node a control plane was handed over to does not wait to be named: the
-# other nodes learn the name's new address from their agents, whom Station
-# API knows by asking their cluster's API, and that is this machine now.
-elsewhere=$(named_elsewhere)
-[ -n "${FROM_CONTROL_PLANE:-}" ] || [ -z "$elsewhere" ] || fail "the site network gives $name another address than this machine's $ADDRESS ($elsewhere): every other node would look for the control plane there. Change the SiteNetwork (names) first"
-# The addresses the machine has in the networks it stands in: nothing of the
-# control plane may hold one (the last step looks).
-machine_addresses() {
-  ip -4 -o addr show | awk -v tunnel="$TUNNEL_INTERFACE" '$2 != "lo" && $2 != tunnel && $2 != "tunl0" && $2 != "vxlan.calico" && $2 !~ /^cali/ {print $4}' | cut -d/ -f1
+preflight_settings() {
+  [ "$(id -u)" = 0 ] || fail "this must run as root"
+  [ -n "$name" ] || fail "CONTROL_PLANE_NAME is required: the name every node reaches the control plane at, cp.<cluster-id>.rlark.internal. It goes into the certificates and into every node's kubeconfig, and is what lets the control plane move to another machine later"
+  { echo "$name" | grep -q -E '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' && echo "$name" | grep -q '[a-z]'; } ||
+    fail "CONTROL_PLANE_NAME=$name is not a name. An address is not accepted: a control plane that is known by an address cannot move without every node's certificates and kubeconfig changing"
+  [ -n "${POD_SUBNET:-}" ] && [ -n "${SERVICE_SUBNET:-}" ] || fail "POD_SUBNET and SERVICE_SUBNET are required: the cluster's pod and Service networks, which no other cluster of the site may use"
+  # The control plane that was handed over to this node gives it its last
+  # snapshot and the cluster's keys, for this node's kubelet certificate. It may
+  # be asked before it is handed over: this waits.
+  if [ -n "${FROM_CONTROL_PLANE:-}" ] && ! initialized; then
+    FROM_SNAPSHOT=$HANDOVER
+    fetched() { [ -e $HANDOVER/pki.tar ] || "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"; }
+    wait_for 120 5 fetched ||
+      fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min ($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with SUCCESSOR=$node)"
+  fi
+  [ ! -e $K/manifests/kube-apiserver.yaml ] || [ -e "$S/init-started" ] ||
+    fail "this machine is the control plane of a cluster already ($(sed -n 's/^ *server: //p' $K/admin.conf 2>/dev/null)): that cluster ends when it leaves, which is not this command's to decide"
+  if [ -e $K/kubelet.conf ]; then
+    have=$("$kubelet" --version | awk '{print $2}')
+    [ "$have" = "$VERSION" ] || fail "this machine's kubelet is $have and this installer's Kubernetes is $VERSION. Upgrade the node in its cluster to $VERSION first (upgrade-cluster.sh), or use the installer of $have"
+  fi
+  ADDRESS=$(tunnel_address | head -1) || true
+  [ -n "$ADDRESS" ] || fail "this machine has no address in the site tunnel: $TUNNEL_INTERFACE has none, and neither /var/lib/station/wg/last-applied.json nor /etc/rlark/station/bootstrap.json holds a tunnel configuration. The nodes reach the control plane through the tunnel: enroll the machine in the site network first"
+  modprobe wireguard || fail "the kernel has no wireguard module"
+  initialized || disk
+  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || [ -e /var/lib/station/wg/last-applied.json ] || [ -e /etc/rlark/station/bootstrap.json ] ||
+    fail "the tunnel on $TUNNEL_INTERFACE is run by a pod of the cluster this machine would leave, and its configuration is not kept on the machine (/var/lib/station/wg/last-applied.json): the tunnel would not come back after a reboot"
+  # A tunnel that is up already is asked now; one this installer starts, when it has.
+  ! ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 || ! unanswered ||
+    fail "no peer of the site tunnel that this machine dials has answered it on $TUNNEL_INTERFACE: no node would reach a control plane here. $B/bin/station-gateway --config $(tunnel_document) --status"
+  # The node a control plane was handed over to does not wait to be named: the
+  # other nodes learn the name's new address from their agents, whom Station
+  # API knows by asking their cluster's API, and that is this machine now.
+  elsewhere=$(named_elsewhere)
+  [ -n "${FROM_CONTROL_PLANE:-}" ] || [ -z "$elsewhere" ] || fail "the site network gives $name another address than this machine's $ADDRESS ($elsewhere): every other node would look for the control plane there. Change the SiteNetwork (names) first"
 }
 
 # Memory. The control plane's share is bounded twice: each component by its
 # limit, and all pods together by what is not reserved for the system (the
 # kubelet enforces it on their common cgroup). Pods get no swap.
-total=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
-available=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
-cpus=$(nproc)
-need=$(( $(echo "$RESOURCES" | awk '{sum += $5} END {print sum}') + 1024 ))
-if [ "$WORKLOADS" = yes ]; then
-  : "${SYSTEM_RESERVED_MEMORY:=$(( total > 131072 ? 16384 : total / 8 ))Mi}" "${SYSTEM_RESERVED_CPU:=$(( cpus > 16 ? 4 : cpus / 4 ))}"
-else
-  : "${SYSTEM_RESERVED_MEMORY:=$(( total > 8192 ? total - 8192 : 0 ))Mi}" "${SYSTEM_RESERVED_CPU:=$(( cpus > 8 ? cpus - 4 : cpus / 2 ))}"
-fi
-case $SYSTEM_RESERVED_MEMORY in
-*Gi) reserved=$(( ${SYSTEM_RESERVED_MEMORY%Gi} * 1024 )) ;;
-*Mi) reserved=${SYSTEM_RESERVED_MEMORY%Mi} ;;
-*) fail "SYSTEM_RESERVED_MEMORY=$SYSTEM_RESERVED_MEMORY: give it in Gi or Mi" ;;
-esac
-[ $(( total - reserved )) -ge $need ] ||
-  fail "reserving $SYSTEM_RESERVED_MEMORY for the system leaves Kubernetes $(( total - reserved )) Mi of this machine's $total Mi, and the control plane may use $need Mi (the limits of its four components and 1 Gi for the cluster's own pods). Reserve less (SYSTEM_RESERVED_MEMORY), or use a machine with more memory"
-initialized || [ "$available" -ge $need ] ||
-  fail "only $available Mi of this machine's memory are available now (MemAvailable; swap is not counted, pods get none), and the control plane may use $need Mi: what runs on the machine already would pay for it. Free memory, then run this again"
-
-if ! initialized; then
-  [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] || fail "/var/lib has less than 10 GiB free: etcd and the images need them"
-  if [ ! -e "$S/init-started" ]; then
-    # (A worker of the cluster it takes over has that cluster's pod routes.)
-    same_cluster || [ -e "$S/took-over" ] || for subnet in "$POD_SUBNET" "$SERVICE_SUBNET"; do
-      routes=$( { ip -4 route show root "$subnet"; ip -4 route show match "$subnet"; } | grep -v -E '^default |proto bird' | sort -u | tr '\n' ';')
-      [ -z "$routes" ] || fail "$subnet is in use on this machine's networks already ($routes): the cluster's pod and Service networks must be free"
-    done
-    for port in 6443 2379 2380 10257 10259; do
-      [ -z "$(ss -Hltn "sport = :$port")" ] ||
-        fail "port $port is in use on this machine ($(ss -Hltnp "sport = :$port" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)); the control plane needs it"
-    done
-    [ -z "$(ls -A /var/lib/etcd 2>/dev/null)" ] || fail "/var/lib/etcd holds data that this installer did not put there; move it away"
+preflight_resources() {
+  total=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
+  available=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
+  cpus=$(nproc)
+  need=$(( $(echo "$RESOURCES" | awk '{sum += $5} END {print sum}') + 1024 ))
+  if [ "$WORKLOADS" = yes ]; then
+    : "${SYSTEM_RESERVED_MEMORY:=$(( total > 131072 ? 16384 : total / 8 ))Mi}" "${SYSTEM_RESERVED_CPU:=$(( cpus > 16 ? 4 : cpus / 4 ))}"
+  else
+    : "${SYSTEM_RESERVED_MEMORY:=$(( total > 8192 ? total - 8192 : 0 ))Mi}" "${SYSTEM_RESERVED_CPU:=$(( cpus > 8 ? cpus - 4 : cpus / 2 ))}"
   fi
-  if [ -n "${FROM_SNAPSHOT:-}" ]; then
-    snapshot=$(ls -1t "$FROM_SNAPSHOT"/etcd-*.db 2>/dev/null | head -1)
-    [ -n "$snapshot" ] && [ -e "$FROM_SNAPSHOT/pki.tar" ] || fail "FROM_SNAPSHOT=$FROM_SNAPSHOT holds no etcd-*.db with a pki.tar: it is the directory another control plane's snapshot service writes"
-  fi
-else
-  [ "$(cat "$S/cluster")" = "name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET address=$ADDRESS node=$NODE_NAME" ] ||
-    fail "this machine is a control plane already, made with: $(cat "$S/cluster"). Its name, networks, address and node name are not changed by running this again"
-fi
-at=$ETCD_SNAPSHOT_DIR
-until [ -e "$at" ]; do at=$(dirname "$at"); done
-[ -d "$at" ] && [ -w "$at" ] || fail "ETCD_SNAPSHOT_DIR=$ETCD_SNAPSHOT_DIR cannot be written"
+  case $SYSTEM_RESERVED_MEMORY in
+  *Gi) reserved=$(( ${SYSTEM_RESERVED_MEMORY%Gi} * 1024 )) ;;
+  *Mi) reserved=${SYSTEM_RESERVED_MEMORY%Mi} ;;
+  *) fail "SYSTEM_RESERVED_MEMORY=$SYSTEM_RESERVED_MEMORY: give it in Gi or Mi" ;;
+  esac
+  [ $(( total - reserved )) -ge $need ] ||
+    fail "reserving $SYSTEM_RESERVED_MEMORY for the system leaves Kubernetes $(( total - reserved )) Mi of this machine's $total Mi, and the control plane may use $need Mi (the limits of its four components and 1 Gi for the cluster's own pods). Reserve less (SYSTEM_RESERVED_MEMORY), or use a machine with more memory"
+  initialized || [ "$available" -ge $need ] ||
+    fail "only $available Mi of this machine's memory are available now (MemAvailable; swap is not counted, pods get none), and the control plane may use $need Mi: what runs on the machine already would pay for it. Free memory, then run this again"
+}
 
-# The runtime: the one the machine's kubelet has, or one of its own. After a
-# reboot the control plane comes back only if the runtime does.
-if [ -e "$S/socket" ]; then
-  SOCKET=$(cat "$S/socket")
-elif [ -e $K/kubelet.conf ]; then
-  SOCKET=$(sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env)
-  [ -S "$SOCKET" ] || fail "cannot find the node's container runtime socket"
-  unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(ss -Hxlp | awk -v s="$(readlink -f "$SOCKET")" '$5 == s' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')/cgroup" | head -1)
-  systemctl is-enabled "$unit" >/dev/null 2>&1 || fail "the container runtime of this node ($SOCKET, ${unit:-not a service}) is not started at boot: after a reboot the control plane would not come back. systemctl enable $unit"
-  same_cluster || old get node "$node" >/dev/null 2>&1 ||
-    fail "the cluster this machine is a node of does not answer its kubelet ($(sed -n 's/^ *server: //p' $K/kubelet.conf)): the node cannot be drained there. Nothing was changed"
-fi
-stamp "pre-flight passed: $NODE_NAME becomes the control plane at $name ($ADDRESS, Kubernetes $VERSION); the system keeps $SYSTEM_RESERVED_MEMORY and $SYSTEM_RESERVED_CPU CPUs; swap ($(awk 'NR > 1 {sum += $3} END {print int(sum / 1048576)}' /proc/swaps) Gi) stays as it is and pods get none"
-if [ "${1:-}" = check ]; then
-  if initialized; then echo "Checked only: nothing was changed. This machine is the control plane at $name."
-  elif [ -e $K/kubelet.conf ]; then echo "Checked only: nothing was changed. This machine would leave the cluster it is a node of ($(sed -n 's/^ *server: //p' $K/kubelet.conf)) and become the control plane at $name."
-  else echo "Checked only: nothing was changed. This machine can become the control plane at $name."
+preflight_machine() {
+  if ! initialized; then
+    [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] || fail "/var/lib has less than 10 GiB free: etcd and the images need them"
+    if [ ! -e "$S/init-started" ]; then
+      # (A worker of the cluster it takes over has that cluster's pod routes.)
+      same_cluster || [ -e "$S/took-over" ] || for subnet in "$POD_SUBNET" "$SERVICE_SUBNET"; do
+        routes=$( { ip -4 route show root "$subnet"; ip -4 route show match "$subnet"; } | grep -v -E '^default |proto bird' | sort -u | tr '\n' ';')
+        [ -z "$routes" ] || fail "$subnet is in use on this machine's networks already ($routes): the cluster's pod and Service networks must be free"
+      done
+      for port in 6443 2379 2380 10257 10259; do
+        [ -z "$(ss -Hltn "sport = :$port")" ] ||
+          fail "port $port is in use on this machine ($(ss -Hltnp "sport = :$port" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)); the control plane needs it"
+      done
+      [ -z "$(ls -A /var/lib/etcd 2>/dev/null)" ] || fail "/var/lib/etcd holds data that this installer did not put there; move it away"
+    fi
+    if [ -n "${FROM_SNAPSHOT:-}" ]; then
+      snapshot=$(ls -1t "$FROM_SNAPSHOT"/etcd-*.db 2>/dev/null | head -1)
+      [ -n "$snapshot" ] && [ -e "$FROM_SNAPSHOT/pki.tar" ] || fail "FROM_SNAPSHOT=$FROM_SNAPSHOT holds no etcd-*.db with a pki.tar: it is the directory another control plane's snapshot service writes"
+    fi
+  else
+    [ "$(cat "$S/cluster")" = "name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET address=$ADDRESS node=$NODE_NAME" ] ||
+      fail "this machine is a control plane already, made with: $(cat "$S/cluster"). Its name, networks, address and node name are not changed by running this again"
   fi
-  exit 0
-fi
-install -d "$S" "$ETCD_SNAPSHOT_DIR"
-echo "$name" > "$S/name"
-echo "$ETCD_SNAPSHOT_DIR" > "$S/snapshot-dir"
+  at=$ETCD_SNAPSHOT_DIR
+  until [ -e "$at" ]; do at=$(dirname "$at"); done
+  [ -d "$at" ] && [ -w "$at" ] || fail "ETCD_SNAPSHOT_DIR=$ETCD_SNAPSHOT_DIR cannot be written"
 
-# --- leave
-if { [ -e $K/kubelet.conf ] && [ ! -e "$S/init-started" ]; } || [ -e "$S/leaving" ]; then
+  # The runtime: the one the machine's kubelet has, or one of its own. After a
+  # reboot the control plane comes back only if the runtime does.
+  if [ -e "$S/socket" ]; then
+    SOCKET=$(cat "$S/socket")
+  elif [ -e $K/kubelet.conf ]; then
+    SOCKET=$(kubelet_socket)
+    unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$SOCKET")/cgroup" | head -1)
+    systemctl is-enabled "$unit" >/dev/null 2>&1 || fail "the container runtime of this node ($SOCKET, ${unit:-not a service}) is not started at boot: after a reboot the control plane would not come back. systemctl enable $unit"
+    same_cluster || old get node "$node" >/dev/null 2>&1 ||
+      fail "the cluster this machine is a node of does not answer its kubelet ($(sed -n 's/^ *server: //p' $K/kubelet.conf)): the node cannot be drained there. Nothing was changed"
+  fi
+}
+
+preflight_passed() {
+  stamp "pre-flight passed: $NODE_NAME becomes the control plane at $name ($ADDRESS, Kubernetes $VERSION); the system keeps $SYSTEM_RESERVED_MEMORY and $SYSTEM_RESERVED_CPU CPUs; swap ($(awk 'NR > 1 {sum += $3} END {print int(sum / 1048576)}' /proc/swaps) Gi) stays as it is and pods get none"
+  if [ "${1:-}" = check ]; then
+    if initialized; then echo "Checked only: nothing was changed. This machine is the control plane at $name."
+    elif [ -e $K/kubelet.conf ]; then echo "Checked only: nothing was changed. This machine would leave the cluster it is a node of ($(sed -n 's/^ *server: //p' $K/kubelet.conf)) and become the control plane at $name."
+    else echo "Checked only: nothing was changed. This machine can become the control plane at $name."
+    fi
+    exit 0
+  fi
+}
+
+# --- leave: a node of another cluster is drained there and leaves it. This
+# serves a machine that is a worker of one cluster and becomes the control plane
+# of another (a workstation of the office cluster taking a robot cluster's), and
+# the takeover of its own cluster's control plane (same_cluster).
+leave() {
+  { [ -e $K/kubelet.conf ] && [ ! -e "$S/init-started" ]; } || [ -e "$S/leaving" ] || return 0
   if [ ! -e "$S/leaving" ] && same_cluster; then
     # A worker of the cluster whose control plane it becomes: that control
     # plane is handed over and answers nobody, and the node and its pods are
@@ -398,90 +281,78 @@ if { [ -e $K/kubelet.conf ] && [ ! -e "$S/init-started" ]; } || [ -e "$S/leaving
       printf '{"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"%s","namespace":"%s"}}' "$pod" "$namespace" |
         old create --raw "/api/v1/namespaces/$namespace/pods/$pod/eviction" -f - >/dev/null 2>&1 || true
     done
-    tries=0
-    until [ -z "$(pods)" ] || [ $tries -ge 60 ]; do tries=$((tries + 1)); sleep 2; done
+    drained() { [ -z "$(pods)" ]; }
+    wait_for 60 2 drained || true
     stamp "$node is cordoned and drained in its cluster; $(pods | grep -c . || true) pods would not leave"
     keep_old_cluster
     touch "$S/leaving"
   fi
-  systemctl stop kubelet
   kubeadm=$(cat "$S/old-bin")/kubeadm
   [ -x "$kubeadm" ] || kubeadm=$B/bin/kubeadm
-  "$kubeadm" reset --force --cri-socket "unix://$SOCKET" > "$S/reset.log" 2>&1 || { tail -20 "$S/reset.log" >&2; fail "kubeadm reset"; }
-  rm -rf /etc/cni/net.d/*
+  kube_reset "$kubeadm" "$SOCKET" "$S/reset.log"
   date > "$S/left"
   rm -f "$S/leaving"
   changed=left
   [ ! -e "$S/took-over" ] || stamp "no longer a worker of its cluster, whose control plane it takes over; runtime $SOCKET and its images are kept"
   [ -e "$S/took-over" ] || stamp "left the old cluster; runtime $SOCKET and its images are kept. Its Node object $node stays there, cordoned, until an administrator of that cluster removes it (kubectl delete node $node); undo needs it gone only if the name is given to another machine"
-fi
+}
 
 # --- tunnel, runtime, kubelet
-install -d /opt/rlark/bin /opt/cni/bin
-for binary in "$B"/bin/*; do
-  cmp -s "$binary" "/opt/rlark/bin/$(basename "$binary")" || { install -m 755 "$binary" /opt/rlark/bin/; changed=binaries; }
-done
-[ ! -d "$B/cni" ] || cp -n "$B"/cni/* /opt/cni/bin/
-tunnel_service
-"$B/bin/station-gateway" --config "$(tunnel_document)" --await-peers ||
-  fail "no peer of the site tunnel that this machine dials has answered it: no node would reach a control plane here. station-gateway --config $(tunnel_document) --status"
-[ "$(ip -4 -o addr show dev "$TUNNEL_INTERFACE" | awk '{print $4}' | cut -d/ -f1)" = "$ADDRESS" ] || fail "the tunnel service is running, but $TUNNEL_INTERFACE does not hold $ADDRESS: journalctl -u rlark-station-gateway"
-kernel
-volumes
-[ -e "$S/socket" ] || { own_runtime; echo "$SOCKET" > "$S/socket"; }
-registry
-if [ "$(cat "$S/images" 2>/dev/null)" != "$(cat "$B/tag")" ]; then
-  import_images "$B/images"
-  import_images "$B/images/control-plane"
-  cat "$B/tag" > "$S/images"
-  changed=images
-  stamp "tunnel up ($ADDRESS on $TUNNEL_INTERFACE, a host service); the images of $VERSION are in the runtime at $SOCKET"
-fi
-kubelet_unit
-preflight=$(cgroup_v1 "$VERSION")
-cat > "$B/20-rlark-control-plane.conf" <<CONF
+runtime_and_kubelet() {
+  install -d /opt/rlark/bin /opt/cni/bin
+  for binary in "$B"/bin/*; do
+    cmp -s "$binary" "/opt/rlark/bin/$(basename "$binary")" || { install -m 755 "$binary" /opt/rlark/bin/; changed=binaries; }
+  done
+  [ ! -d "$B/cni" ] || cp -n "$B"/cni/* /opt/cni/bin/
+  tunnel_service
+  "$B/bin/station-gateway" --config "$(tunnel_document)" --await-peers ||
+    fail "no peer of the site tunnel that this machine dials has answered it: no node would reach a control plane here. station-gateway --config $(tunnel_document) --status"
+  [ "$(tunnel_ip)" = "$ADDRESS" ] || fail "the tunnel service is running, but $TUNNEL_INTERFACE does not hold $ADDRESS: journalctl -u rlark-station-gateway"
+  kernel
+  volumes
+  [ -e "$S/socket" ] || { own_runtime; echo "$SOCKET" > "$S/socket"; }
+  registry
+  if [ "$(cat "$S/images" 2>/dev/null)" != "$(cat "$B/tag")" ]; then
+    import_images "$B/images"
+    import_images "$B/images/control-plane"
+    cat "$B/tag" > "$S/images"
+    changed=images
+    stamp "tunnel up ($ADDRESS on $TUNNEL_INTERFACE, a host service); the images of $VERSION are in the runtime at $SOCKET"
+  fi
+  kubelet_unit
+  preflight=$(cgroup_v1 "$VERSION")
+  cat > "$B/20-rlark-control-plane.conf" <<CONF
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 systemReserved:
   cpu: "$SYSTEM_RESERVED_CPU"
   memory: $SYSTEM_RESERVED_MEMORY
 CONF
-if ! cmp -s "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf; then
-  cp "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf
-  changed=reservation
-fi
-# A kubelet that is running reads its unit and its drop-ins when it starts.
-case $changed in kubelet|reservation) ! initialized || systemctl restart kubelet ;; esac
-hosts_name "$ADDRESS" "$name"
-tries=0
-# (This machine's own line is the first; the site's line below it may still
-# say the machine the control plane was handed over from.)
-until [ "$(getent hosts "$name" | awk 'NR == 1 {print $1}')" = "$ADDRESS" ]; do
-  tries=$((tries + 1))
-  [ $tries -lt 30 ] || fail "$name does not resolve to $ADDRESS on this machine ($(getent hosts "$name" || echo "not at all")): /etc/hosts, journalctl -u rlark-station-gateway"
-  sleep 1
-done
-
-# --- init
-if ! initialized; then
-  if [ -e "$S/init-started" ]; then
-    stamp "an earlier run stopped inside kubeadm init: starting it over"
-    systemctl stop kubelet 2>/dev/null || true
-    kubeadm reset --force --cri-socket "unix://$SOCKET" > "$S/reset.log" 2>&1 || { tail -20 "$S/reset.log" >&2; fail "kubeadm reset"; }
-    rm -rf /etc/cni/net.d/*
+  if ! cmp -s "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf; then
+    cp "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf
+    changed=reservation
   fi
+  # A kubelet that is running reads its unit and its drop-ins when it starts.
+  case $changed in kubelet|reservation) ! initialized || systemctl restart kubelet ;; esac
+  hosts_name "$ADDRESS" "$name"
+  # (This machine's own line is the first; the site's line below it may still
+  # say the machine the control plane was handed over from.)
+  resolves_here() { [ "$(getent hosts "$name" | awk 'NR == 1 {print $1}')" = "$ADDRESS" ]; }
+  wait_for 30 1 resolves_here ||
+    fail "$name does not resolve to $ADDRESS on this machine ($(getent hosts "$name" || echo "not at all")): /etc/hosts, journalctl -u rlark-station-gateway"
+}
+
+# kubeadm_config: kubeadm's configuration and patches (the components' resources,
+# this node's own kubelet settings). The node is reached at the name and its
+# tunnel address only: an address of the machine's own network in a certificate
+# or in etcd's URLs would tie the control plane to that network.
+kubeadm_config() {
   rm -rf "$S/patches" && install -d "$S/patches"
   echo "$RESOURCES" | while read -r component cpu cpus_limit memory memory_limit; do
     printf 'spec:\n  containers:\n  - name: %s\n    resources:\n      requests: {cpu: %s, memory: %sMi}\n      limits: {cpu: "%s", memory: %sMi}\n' \
       "$component" "$cpu" "$memory" "$cpus_limit" "$memory_limit" > "$S/patches/$component+strategic.yaml"
   done
   [ ! -s "$S/kubelet-overrides.yaml" ] || cp "$S/kubelet-overrides.yaml" "$S/patches/kubeletconfiguration+merge.yaml"
-  # The node is reached at the name and at its tunnel address, and at
-  # nothing else: the API server advertises the tunnel address, etcd listens
-  # on it, advertises it and is a member at it, and the certificates name
-  # these two and the node. kubeadm verifies etcd's certificate for the
-  # address etcd advertises on every upgrade; an address of the machine's own
-  # network in any of this would tie the control plane to that network.
   cat > "$S/kubeadm.yaml" <<KUBEADM
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
@@ -512,6 +383,16 @@ etcd:
     serverCertSANs: ["$name", "$ADDRESS"]
     peerCertSANs: ["$name", "$ADDRESS"]
 KUBEADM
+}
+
+# --- kubeadm_init
+kubeadm_init() {
+  initialized && return 0
+  if [ -e "$S/init-started" ]; then
+    stamp "an earlier run stopped inside kubeadm init: starting it over"
+    kube_reset kubeadm "$SOCKET" "$S/reset.log"
+  fi
+  kubeadm_config
   touch "$S/init-started"
   if [ -n "${FROM_SNAPSHOT:-}" ]; then
     # The cluster's own CAs and service-account keys: every node's kubelet
@@ -537,67 +418,65 @@ KUBEADM
   date > "$S/initialized"
   changed=init
   stamp "kubeadm init done: the API answers at https://$name:6443"
-fi
-tries=0
-until adm get --raw /readyz >/dev/null 2>&1; do
-  tries=$((tries + 1))
-  [ $tries -lt 150 ] || fail "the API does not answer at https://$name:6443 after 5 min: journalctl -u kubelet"
-  sleep 2
-done
-rm -rf "$HANDOVER"
-if [ -e "$S/from-snapshot" ]; then
-  # The snapshot's other control-plane nodes are none any more: etcd is this
-  # one member. A machine among them that should stay in the cluster is
-  # installed as a worker. kube-proxy reaches the API at the name, which its
-  # pods resolve with the copy of /etc/hosts they were started with.
-  for other in $(adm get nodes -l node-role.kubernetes.io/control-plane -o name | grep -v "^node/$NODE_NAME\$" || true); do
-    adm delete "$other" --wait=false >/dev/null
-    stamp "${other#node/} was the control plane this one replaces: its Node object is removed"
-  done
-  # the name got another address, and they were started with a copy of the
-  # node's /etc/hosts: started again, they read the file as it is now.
-  [ "$changed" != init ] || adm -n kube-system rollout restart daemonset kube-proxy calico-node >/dev/null
-fi
+}
+
+# The API answers; a control plane made from a snapshot drops the ones it replaces.
+api_up() {
+  retry 150 2 "the API does not answer at https://$name:6443 after 5 min: journalctl -u kubelet" adm get --raw /readyz
+  rm -rf "$HANDOVER"
+  if [ -e "$S/from-snapshot" ]; then
+    # The snapshot's other control-plane nodes are none any more: etcd is this
+    # one member. A machine among them that should stay in the cluster is
+    # installed as a worker. kube-proxy reaches the API at the name, which its
+    # pods resolve with the copy of /etc/hosts they were started with.
+    for other in $(adm get nodes -l node-role.kubernetes.io/control-plane -o name | grep -v "^node/$NODE_NAME\$" || true); do
+      adm delete "$other" --wait=false >/dev/null
+      stamp "${other#node/} was the control plane this one replaces: its Node object is removed"
+    done
+    # the name got another address, and they were started with a copy of the
+    # node's /etc/hosts: started again, they read the file as it is now.
+    [ "$changed" != init ] || adm -n kube-system rollout restart daemonset kube-proxy calico-node >/dev/null
+  fi
+}
 
 # --- the cluster's own pieces: every manifest of the bundle, in name order.
 # Calico is the project's manifest, set here to this cluster: the nodes find
 # each other at their tunnel addresses, and a pod's MTU fits into the tunnel.
-install -d "$S/manifests"
-# calico-node and the CNI plugin reach the API at the name, as the kubelet
-# and kube-proxy do. Through the Service address, a node's packets would leave
-# with the source address of its default route, and robots all have the same.
-printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: kubernetes-services-endpoint, namespace: kube-system}\ndata: {KUBERNETES_SERVICE_HOST: "%s", KUBERNETES_SERVICE_PORT: "6443"}\n' "$name" > "$S/manifests/00-api-endpoint.yaml"
-adm apply -f "$S/manifests/00-api-endpoint.yaml" > "$S/apply.log" 2>&1 || { tail -20 "$S/apply.log" >&2; fail "apply the API endpoint of the CNI"; }
-# A manifest is applied when it is not the one this machine applied last.
-for manifest in "$B"/manifests/*.yaml; do
-  [ -e "$manifest" ] || continue
-  applied=$S/manifests/$(basename "$manifest")
-  rendered=$applied.new
-  if [ "$(basename "$manifest")" = calico.yaml ]; then
-    sed -e "s#veth_mtu: \"0\"#veth_mtu: \"$POD_MTU\"#" \
-      -e "s#^\( *\)- name: CALICO_IPV4POOL_IPIP#\1- name: IP_AUTODETECTION_METHOD\n\1  value: \"interface=$TUNNEL_INTERFACE\"\n\1- name: CALICO_IPV4POOL_CIDR\n\1  value: \"$POD_SUBNET\"\n\1- name: FELIX_IGNORELOOSERPF\n\1  value: \"true\"\n&#" \
-      "$manifest" > "$rendered"
-  else
-    cp "$manifest" "$rendered"
-  fi
-  if ! cmp -s "$rendered" "$applied"; then
-    adm apply -f "$rendered" > "$S/apply.log" 2>&1 || { tail -20 "$S/apply.log" >&2; fail "apply $(basename "$manifest")"; }
-    mv "$rendered" "$applied"
-    changed=manifests
-    stamp "applied $(basename "$manifest")"
-  fi
-  rm -f "$rendered"
-done
-tries=0
-until [ "$(adm get node "$NODE_NAME" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; do
-  tries=$((tries + 1))
-  [ $tries -lt 150 ] || fail "the node is not Ready after 5 min: kubectl --kubeconfig $K/admin.conf describe node $NODE_NAME"
-  sleep 2
-done
+manifests() {
+  install -d "$S/manifests"
+  # calico-node and the CNI plugin reach the API at the name, as the kubelet
+  # and kube-proxy do. Through the Service address, a node's packets would leave
+  # with the source address of its default route, and robots all have the same.
+  printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: kubernetes-services-endpoint, namespace: kube-system}\ndata: {KUBERNETES_SERVICE_HOST: "%s", KUBERNETES_SERVICE_PORT: "6443"}\n' "$name" > "$S/manifests/00-api-endpoint.yaml"
+  adm apply -f "$S/manifests/00-api-endpoint.yaml" > "$S/apply.log" 2>&1 || { tail -20 "$S/apply.log" >&2; fail "apply the API endpoint of the CNI"; }
+  # A manifest is applied when it is not the one this machine applied last.
+  for manifest in "$B"/manifests/*.yaml; do
+    [ -e "$manifest" ] || continue
+    applied=$S/manifests/$(basename "$manifest")
+    rendered=$applied.new
+    if [ "$(basename "$manifest")" = calico.yaml ]; then
+      sed -e "s#veth_mtu: \"0\"#veth_mtu: \"$POD_MTU\"#" \
+        -e "s#^\( *\)- name: CALICO_IPV4POOL_IPIP#\1- name: IP_AUTODETECTION_METHOD\n\1  value: \"interface=$TUNNEL_INTERFACE\"\n\1- name: CALICO_IPV4POOL_CIDR\n\1  value: \"$POD_SUBNET\"\n\1- name: FELIX_IGNORELOOSERPF\n\1  value: \"true\"\n&#" \
+        "$manifest" > "$rendered"
+    else
+      cp "$manifest" "$rendered"
+    fi
+    if ! cmp -s "$rendered" "$applied"; then
+      adm apply -f "$rendered" > "$S/apply.log" 2>&1 || { tail -20 "$S/apply.log" >&2; fail "apply $(basename "$manifest")"; }
+      mv "$rendered" "$applied"
+      changed=manifests
+      stamp "applied $(basename "$manifest")"
+    fi
+    rm -f "$rendered"
+  done
+  node_ready() { [ "$(adm get node "$NODE_NAME" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; }
+  retry 150 2 "the node is not Ready after 5 min: kubectl --kubeconfig $K/admin.conf describe node $NODE_NAME" node_ready
+}
 
 # --- a snapshot of etcd every day, and the keys a control plane is rebuilt
 # from beside it (FROM_SNAPSHOT on the machine that takes this one's place).
-cat > "$B/rlark-etcd-snapshot" <<SNAPSHOT
+snapshots() {
+  cat > "$B/rlark-etcd-snapshot" <<SNAPSHOT
 #!/bin/sh
 # Written by control-plane.sh. A snapshot of this control plane's etcd into
 # $ETCD_SNAPSHOT_DIR and, beside it, the cluster's CAs and service-account
@@ -620,59 +499,88 @@ mv "$ETCD_SNAPSHOT_DIR/pki.tar.part" "$ETCD_SNAPSHOT_DIR/pki.tar"
 ls -1t "$ETCD_SNAPSHOT_DIR"/etcd-*.db | tail -n +$(( ETCD_SNAPSHOT_KEEP + 1 )) | xargs -r rm -f
 echo "etcd-\$at.db \$(du -h "$ETCD_SNAPSHOT_DIR/etcd-\$at.db" | cut -f1)"
 SNAPSHOT
-printf '[Unit]\nDescription=etcd snapshot of this control plane into %s\n[Service]\nType=oneshot\nExecStart=/opt/rlark/bin/rlark-etcd-snapshot\n' "$ETCD_SNAPSHOT_DIR" > "$B/rlark-etcd-snapshot.service"
-# Persistent: a machine that was off at four takes the snapshot when it is on again.
-printf '[Unit]\nDescription=Daily etcd snapshot of this control plane\n[Timer]\nOnCalendar=*-*-* 04:00:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$B/rlark-etcd-snapshot.timer"
-if ! cmp -s "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot || ! cmp -s "$B/rlark-etcd-snapshot.service" /etc/systemd/system/rlark-etcd-snapshot.service ||
-  ! cmp -s "$B/rlark-etcd-snapshot.timer" /etc/systemd/system/rlark-etcd-snapshot.timer || ! systemctl is-enabled rlark-etcd-snapshot.timer >/dev/null 2>&1; then
-  install -m 755 "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot
-  cp "$B/rlark-etcd-snapshot.service" "$B/rlark-etcd-snapshot.timer" /etc/systemd/system/
-  systemctl daemon-reload
-  systemctl enable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
-  systemctl start rlark-etcd-snapshot.service || fail "the first etcd snapshot: journalctl -u rlark-etcd-snapshot"
-  changed=snapshots
-  stamp "etcd snapshot every day at 04:00 into $ETCD_SNAPSHOT_DIR; the first: $(ls -1t "$ETCD_SNAPSHOT_DIR"/etcd-*.db | head -1)"
-fi
+  printf '[Unit]\nDescription=etcd snapshot of this control plane into %s\n[Service]\nType=oneshot\nExecStart=/opt/rlark/bin/rlark-etcd-snapshot\n' "$ETCD_SNAPSHOT_DIR" > "$B/rlark-etcd-snapshot.service"
+  # Persistent: a machine that was off at four takes the snapshot when it is on again.
+  printf '[Unit]\nDescription=Daily etcd snapshot of this control plane\n[Timer]\nOnCalendar=*-*-* 04:00:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$B/rlark-etcd-snapshot.timer"
+  if ! cmp -s "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot || ! cmp -s "$B/rlark-etcd-snapshot.service" /etc/systemd/system/rlark-etcd-snapshot.service ||
+    ! cmp -s "$B/rlark-etcd-snapshot.timer" /etc/systemd/system/rlark-etcd-snapshot.timer || ! systemctl is-enabled rlark-etcd-snapshot.timer >/dev/null 2>&1; then
+    install -m 755 "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot
+    cp "$B/rlark-etcd-snapshot.service" "$B/rlark-etcd-snapshot.timer" /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
+    systemctl start rlark-etcd-snapshot.service || fail "the first etcd snapshot: journalctl -u rlark-etcd-snapshot"
+    changed=snapshots
+    stamp "etcd snapshot every day at 04:00 into $ETCD_SNAPSHOT_DIR; the first: $(ls -1t "$ETCD_SNAPSHOT_DIR"/etcd-*.db | head -1)"
+  fi
+}
 
 # --- addresses: what would tie this control plane to the network the machine
-# stands in now.
-held=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
-objects=$( { cat $K/*.conf $K/manifests/*.yaml /var/lib/kubelet/kubeadm-flags.env
-  adm -n kube-system get configmap kubeadm-config kube-proxy kubernetes-services-endpoint -o yaml
-  adm -n kube-public get configmap cluster-info -o yaml
-  adm get endpoints kubernetes -o yaml
-  adm get node "$NODE_NAME" -o jsonpath='{.status.addresses}'
-  adm -n kube-system exec "etcd-$NODE_NAME" -- etcdctl --endpoints https://127.0.0.1:2379 --cacert $K/pki/etcd/ca.crt --cert $K/pki/etcd/server.crt --key $K/pki/etcd/server.key member list; } 2>&1)
-for address in $(machine_addresses); do
-  ! echo "$objects" | grep -q -w -F "$address" || held="$held
+# stands in now, the addresses it has there (machine_addresses).
+machine_addresses() {
+  ip -4 -o addr show | awk -v tunnel="$TUNNEL_INTERFACE" '$2 != "lo" && $2 != tunnel && $2 != "tunl0" && $2 != "vxlan.calico" && $2 !~ /^cali/ {print $4}' | cut -d/ -f1
+}
+addresses() {
+  held=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
+  objects=$( { cat $K/*.conf $K/manifests/*.yaml /var/lib/kubelet/kubeadm-flags.env
+    adm -n kube-system get configmap kubeadm-config kube-proxy kubernetes-services-endpoint -o yaml
+    adm -n kube-public get configmap cluster-info -o yaml
+    adm get endpoints kubernetes -o yaml
+    adm get node "$NODE_NAME" -o jsonpath='{.status.addresses}'
+    etcdctl "$NODE_NAME" member list; } 2>&1)
+  for address in $(machine_addresses); do
+    ! echo "$objects" | grep -q -w -F "$address" || held="$held
 a kubeconfig, a static pod, etcd's members or an object of the cluster holds $address"
-done
-[ -z "$held" ] || fail "this control plane holds an address of the network the machine stands in, and would not survive the machine's move to another:
+  done
+  [ -z "$held" ] || fail "this control plane holds an address of the network the machine stands in, and would not survive the machine's move to another:
 $held"
+}
 
-# --- annotations
-SETTINGS="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU reserved=$SYSTEM_RESERVED_CPU/$SYSTEM_RESERVED_MEMORY workloads=$WORKLOADS snapshots=$ETCD_SNAPSHOT_DIR/$ETCD_SNAPSHOT_KEEP"
-spec=$(cat "$B/tag").$(printf '%s' "$SETTINGS" | sha256sum | cut -c1-12)
-if [ "$(kubectl --kubeconfig $K/kubelet.conf get node "$NODE_NAME" -o jsonpath='{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')" != "$spec ok" ]; then
-  node_install "$SETTINGS" ok
-  changed=annotations
-fi
-# The cluster's agent registers with the management plane the nodes that
-# carry this label; a control plane is one of them. Not its category: a
-# node class's addons choose their nodes by that.
-if [ "$(adm get node "$NODE_NAME" -o jsonpath='{.metadata.labels.rlark\.io/enabled}')" != true ]; then
-  adm label node "$NODE_NAME" --overwrite rlark.io/enabled=true >/dev/null
-  changed=label
-fi
-# kubeadm taints a control plane; a machine that runs its cluster's work has it taken off, and one that does not keeps it.
-tainted=$(adm get node "$NODE_NAME" -o jsonpath='{.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}')
-if [ "$WORKLOADS" = yes ] && [ -n "$tainted" ]; then
-  adm taint node "$NODE_NAME" node-role.kubernetes.io/control-plane- >/dev/null
-  changed=taint
-elif [ "$WORKLOADS" != yes ] && [ -z "$tainted" ]; then
-  adm taint node "$NODE_NAME" node-role.kubernetes.io/control-plane:NoSchedule >/dev/null
-  changed=taint
-fi
+# --- annotations, the rlark.io/enabled label and the control-plane taint
+annotations() {
+  SETTINGS="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU reserved=$SYSTEM_RESERVED_CPU/$SYSTEM_RESERVED_MEMORY workloads=$WORKLOADS snapshots=$ETCD_SNAPSHOT_DIR/$ETCD_SNAPSHOT_KEEP"
+  spec=$(cat "$B/tag").$(printf '%s' "$SETTINGS" | sha256sum | cut -c1-12)
+  if [ "$(kubectl --kubeconfig $K/kubelet.conf get node "$NODE_NAME" -o jsonpath='{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')" != "$spec ok" ]; then
+    node_install "$SETTINGS" ok
+    changed=annotations
+  fi
+  # The cluster's agent registers with the management plane the nodes that
+  # carry this label; a control plane is one of them. Not its category: a
+  # node class's addons choose their nodes by that.
+  if [ "$(adm get node "$NODE_NAME" -o jsonpath='{.metadata.labels.rlark\.io/enabled}')" != true ]; then
+    adm label node "$NODE_NAME" --overwrite rlark.io/enabled=true >/dev/null
+    changed=label
+  fi
+  # kubeadm taints a control plane; a machine that runs its cluster's work has it taken off, and one that does not keeps it.
+  tainted=$(adm get node "$NODE_NAME" -o jsonpath='{.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}')
+  if [ "$WORKLOADS" = yes ] && [ -n "$tainted" ]; then
+    adm taint node "$NODE_NAME" node-role.kubernetes.io/control-plane- >/dev/null
+    changed=taint
+  elif [ "$WORKLOADS" != yes ] && [ -z "$tainted" ]; then
+    adm taint node "$NODE_NAME" node-role.kubernetes.io/control-plane:NoSchedule >/dev/null
+    changed=taint
+  fi
+}
+
+case ${1:-} in
+""|check) ;;
+undo|handover|resume) . "$B/control-plane-lifecycle.sh"; "$1"; exit 0 ;;
+*) fail "the arguments are check, undo, handover and resume" ;;
+esac
+preflight_settings
+preflight_resources
+preflight_machine
+preflight_passed "${1:-}"
+install -d "$S" "$ETCD_SNAPSHOT_DIR"
+echo "$name" > "$S/name"
+echo "$ETCD_SNAPSHOT_DIR" > "$S/snapshot-dir"
+leave
+runtime_and_kubelet
+kubeadm_init
+api_up
+manifests
+snapshots
+addresses
+annotations
 rm -rf "$B/images"
 if [ -z "$changed" ]; then
   echo "Nothing to do: this machine is the control plane at https://$name:6443 (Kubernetes $VERSION, node $NODE_NAME, installed from $spec). Nothing was changed."

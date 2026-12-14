@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -79,26 +80,16 @@ type Observation struct {
 	Pressures []string `json:"pressures"`
 }
 
-// The objects as far as they are read. Station's API types are in a module
-// of their own that this one does not import.
+// Station's objects as far as they are read: its API types are in a module of their own that this one does not import.
 type (
-	clusterObject struct {
-		Spec struct {
-			AgentNamespace string `json:"agentNamespace"`
-		} `json:"spec"`
-		Status struct {
-			Phase string `json:"phase"`
-		} `json:"status"`
-	}
-	nodeObject struct {
-		Status struct {
-			Phase string `json:"phase"`
-		} `json:"status"`
-	}
-	addonObject struct {
-		Status Addon `json:"status"`
-	}
 	siteNetworkObject struct {
+		Spec struct {
+			// Names are the site's DNS names and the address each resolves to.
+			Names []struct {
+				Name    string `json:"name"`
+				Address string `json:"address"`
+			} `json:"names"`
+		} `json:"spec"`
 		Status struct {
 			Members     int32              `json:"members"`
 			Unreachable []string           `json:"unreachable"`
@@ -154,55 +145,63 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 		Unreachable:    network.Status.Unreachable,
 	}
 
-	clusters, err := list[clusterObject](ctx, client.Resource(clusterGVR))
+	clusters, err := list[rlark.Cluster](ctx, client.Resource(clusterGVR))
 	if err != nil {
 		return Snapshot{}, err
 	}
 	for clusterID, cluster := range clusters {
-		snapshot.Clusters[clusterID] = cluster.Status.Phase
+		snapshot.Clusters[clusterID] = string(cluster.Status.Phase)
 		namespace := cluster.Spec.AgentNamespace
 
-		nodes, err := list[nodeObject](ctx, client.Resource(nodeGVR).Namespace(namespace))
+		nodes, err := list[rlark.Node](ctx, client.Resource(nodeGVR).Namespace(namespace))
 		if err != nil {
 			return Snapshot{}, err
 		}
 		for name, node := range nodes {
-			snapshot.Nodes[clusterID+"/"+name] = node.Status.Phase
+			snapshot.Nodes[clusterID+"/"+name] = string(node.Status.Phase)
 		}
 
-		addons, err := list[addonObject](ctx, client.Resource(addonGVR).Namespace(namespace))
+		addons, err := list[rlark.Addon](ctx, client.Resource(addonGVR).Namespace(namespace))
 		if err != nil {
 			return Snapshot{}, err
 		}
 		for name, addon := range addons {
-			snapshot.Addons[clusterID+"/"+name] = addon.Status
+			snapshot.Addons[clusterID+"/"+name] = Addon{Phase: string(addon.Status.Phase), Version: addon.Status.Version}
 		}
 
-		enrollments, err := list[enrollmentObject](ctx, client.Resource(enrollmentGVR).Namespace(namespace))
-		if err != nil {
+		if err := snapshot.readEnrollments(ctx, client.Resource(enrollmentGVR).Namespace(namespace), clusterID, now); err != nil {
 			return Snapshot{}, err
-		}
-		for name, enrollment := range enrollments {
-			status := enrollment.Status
-			slices.Sort(status.Problems)
-			entry := Enrollment{Phase: status.Phase, ConfigHash: status.ConfigHash, Problems: status.Problems}
-			if len(status.Links) > 0 {
-				entry.Links = map[string]string{}
-			}
-			for _, link := range status.Links {
-				entry.Links[link.Hub] = link.State
-			}
-			snapshot.Enrollments[clusterID+"/"+name] = entry
-			if observation := status.Observation; observation != nil {
-				slices.Sort(observation.Pressures)
-				snapshot.Observations[clusterID+"/"+name] = Observation{
-					ReportedAt: observation.ReportedAt.UTC(), Fresh: now.Sub(observation.ReportedAt.Time) <= ObservationFresh,
-					GatewayLevel: observation.Gateway.DocumentLevel, Pressures: observation.Pressures,
-				}
-			}
 		}
 	}
 	return snapshot, nil
+}
+
+// readEnrollments reads a cluster's enrollments and the last observation of each node.
+func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.ResourceInterface, clusterID string, now time.Time) error {
+	enrollments, err := list[enrollmentObject](ctx, resource)
+	if err != nil {
+		return err
+	}
+	for name, enrollment := range enrollments {
+		status := enrollment.Status
+		slices.Sort(status.Problems)
+		entry := Enrollment{Phase: status.Phase, ConfigHash: status.ConfigHash, Problems: status.Problems}
+		if len(status.Links) > 0 {
+			entry.Links = map[string]string{}
+		}
+		for _, link := range status.Links {
+			entry.Links[link.Hub] = link.State
+		}
+		snapshot.Enrollments[clusterID+"/"+name] = entry
+		if observation := status.Observation; observation != nil {
+			slices.Sort(observation.Pressures)
+			snapshot.Observations[clusterID+"/"+name] = Observation{
+				ReportedAt: observation.ReportedAt.UTC(), Fresh: now.Sub(observation.ReportedAt.Time) <= ObservationFresh,
+				GatewayLevel: observation.Gateway.DocumentLevel, Pressures: observation.Pressures,
+			}
+		}
+	}
+	return nil
 }
 
 func list[T any](ctx context.Context, resource dynamic.ResourceInterface) (map[string]T, error) {

@@ -73,7 +73,7 @@ class Robot:
             self.now += 1.0
             for view in self.sending:
                 for _ in range(self.rate[view]):
-                    self.cameras.receive(view, b"frame")
+                    self.cameras.receive(view, bytes(12))
             self.cameras.sample(self.now)
             self.recovery.tick(self.now)
 
@@ -562,7 +562,7 @@ def test_camera_source_lease_authentication_concurrency_and_expiry(tmp_path, mon
     cameras_ = cameras.Cameras(BODIES["s1u_observer"], clock=lambda: clock.now)
     raw, jpeg = message()
     cameras_.receive("head", raw)
-    source = camera_rtsp.SourceLease(cameras_.publisher_frame, "rtsps://media.internal/robot/s1u-01/", "s1u-01")
+    source = camera_rtsp.SourceLease(cameras_.jpeg, "rtsps://media.internal/robot/s1u-01/", "s1u-01")
     with camera_http(tmp_path, source_lease=source, source_key=key) as (_, port):
         first, second = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
 
@@ -625,8 +625,6 @@ def test_rtsp_source_credentials_are_separate_from_the_url_prefix():
     )
     assert source.destination_prefix == "rtsp://pilot-publisher:p%40ss%20word@media.internal/robot-agent/s1u-01"
     assert source.path == "/robot-agent/s1u-01"
-    with pytest.raises(ValueError, match="username/password pair"):
-        camera_rtsp.SourceLease(lambda view: None, "rtsp://media.internal/robot/s1u-01", "s1u-01", username="publisher")
     with pytest.raises(ValueError, match="outside the URL"):
         camera_rtsp.SourceLease(lambda view: None, "rtsp://publisher:password@media.internal/robot/s1u-01", "s1u-01", username="publisher", password="password")
 
@@ -768,11 +766,11 @@ def test_a_camera_driver_that_is_gone_is_started_at_once_and_once_for_each_time(
             sys.exit()
         robot.now += passed
         for view in sending:
-            robot.cameras.receive(view, b"frame")
+            robot.cameras.receive(view, bytes(12))
 
     monkeypatch.setattr(cameras.time, "sleep", look)
     for view in cameras.VIEWS:
-        robot.cameras.receive(view, b"frame")
+        robot.cameras.receive(view, bytes(12))
     with pytest.raises(SystemExit):
         cameras.revive(robot.cameras, start, lambda *event: told.append(event[0]))
     assert started == [0.7, 0.8, 6.5] and told == ["CameraDriverStart"] * 2

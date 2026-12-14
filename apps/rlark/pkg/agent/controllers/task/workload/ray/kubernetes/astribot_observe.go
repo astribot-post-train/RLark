@@ -11,15 +11,38 @@ import (
 	agentruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/runtime"
 )
 
-// DaemonSetStatusPhase projects a per-node Task's DaemonSet and its instances.
-// Only instances on Ready nodes count: the Task is Running when each of them
-// runs the current template and is ready, which holds when there are none as
-// well, and Pending while one is still being updated, started or keeps
-// failing. An instance on a node that is switched off or still joining is
-// listed in the Task's instances but does not hold the Task back, and no
-// instance ever fails it: the DaemonSet keeps restarting a failing one. Where
-// the Task updates only on idle nodes, an instance of the old version that
-// runs on a node in use does not hold it back either.
+// InstanceState is what a per-node Task's instance reports through its conditions (perNodeConditions).
+type InstanceState struct {
+	Node, Image, Revision, Waiting string
+	NodeReady, NodeInUse, Ready    bool
+}
+
+// ReadInstanceState reads an instance's conditions; Waiting is the reason of the first container that waits.
+func ReadInstanceState(instance agentruntime.Instance) InstanceState {
+	state := InstanceState{NodeReady: true}
+	for _, condition := range instance.Conditions {
+		switch {
+		case condition.Scope == "node" && condition.Reason == "NotReady":
+			state.NodeReady = false
+		case condition.Scope == "node":
+			state.Node, state.NodeInUse = condition.Subject, state.NodeInUse || condition.Reason == "InUse"
+		case condition.Scope == "revision":
+			state.Revision = condition.Message
+		case condition.Scope == "image" && condition.Subject == "main":
+			state.Image = condition.Message
+		case condition.Scope == "instance" && condition.Reason == "Ready":
+			state.Ready = true
+		case condition.Scope == "container" && state.Waiting == "":
+			state.Waiting = condition.Reason
+		}
+	}
+	return state
+}
+
+// DaemonSetStatusPhase projects a per-node Task's DaemonSet and its instances. Only instances on Ready nodes
+// count: the Task is Running when each runs the current template and is ready, Pending while one is updated,
+// started or keeps failing; the DaemonSet keeps restarting a failing one, so none fails the Task. Where the Task
+// updates only on idle nodes, an old instance on a node in use does not hold it back.
 func DaemonSetStatusPhase(daemonSet *appsv1.DaemonSet, instances agentruntime.InstanceSnapshot) (rlarkv1alpha1.TaskPhase, string) {
 	if daemonSet.Status.ObservedGeneration < daemonSet.Generation {
 		return rlarkv1alpha1.TaskPhasePending, ""
@@ -30,20 +53,8 @@ func DaemonSetStatusPhase(daemonSet *appsv1.DaemonSet, instances agentruntime.In
 	whenIdle := rollout.WhenIdle
 	counted, current, offline, waiting := 0, 0, 0, 0
 	for _, instance := range instances.Instances {
-		nodeReady, nodeInUse, updated, ready := true, false, false, false
-		for _, condition := range instance.Conditions {
-			switch {
-			case condition.Scope == "node" && condition.Reason == "NotReady":
-				nodeReady = false
-			case condition.Scope == "node" && condition.Reason == "InUse":
-				nodeInUse = true
-			case condition.Scope == "revision":
-				updated = condition.Message == generation
-			case condition.Scope == "instance" && condition.Reason == "Ready":
-				ready = true
-			}
-		}
-		if !nodeReady {
+		state := ReadInstanceState(instance)
+		if !state.NodeReady {
 			offline++
 			continue
 		}
@@ -52,9 +63,9 @@ func DaemonSetStatusPhase(daemonSet *appsv1.DaemonSet, instances agentruntime.In
 		}
 		counted++
 		switch {
-		case updated && ready:
+		case state.Revision == generation && state.Ready:
 			current++
-		case ready && whenIdle && nodeInUse:
+		case state.Ready && whenIdle && state.NodeInUse:
 			// The old version, working on a node that is in use: it is replaced
 			// when the node is idle, which may be hours away, and until then the
 			// Task runs as it should.

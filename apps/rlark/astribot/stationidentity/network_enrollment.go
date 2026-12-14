@@ -8,15 +8,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 )
-
-var networkEnrollmentGVR = schema.GroupVersionResource{Group: stationGroup, Version: stationVersion, Resource: "networkenrollments"}
 
 // NetworkEnrollmentRequest is what a node reports to join the site network.
 // The private key never leaves the node; the public key is not a credential:
@@ -72,7 +70,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 			return
 		}
 	}
-	if a.EnrollmentLimiter != nil && !a.EnrollmentLimiter.Allow(e, clock(a.Now)) {
+	if !a.EnrollmentLimiter.Allow(e, clock(a.Now)) {
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, "enrollment rate limit exceeded")
 		return
@@ -108,7 +106,7 @@ func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidenc
 	if err != nil {
 		return NetworkEnrollmentAnswer{}, fmt.Errorf("resolve enrollment namespace: %w", err)
 	}
-	resource := s.Client.Resource(networkEnrollmentGVR).Namespace(namespace)
+	resource := s.Client.Resource(NetworkEnrollmentGVR).Namespace(namespace)
 	current, err := resource.Get(ctx, evidence.NodeName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
@@ -116,57 +114,35 @@ func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidenc
 	if err != nil {
 		return NetworkEnrollmentAnswer{}, fmt.Errorf("read NetworkEnrollment: %w", err)
 	}
-	spec, _, _ := unstructured.NestedMap(current.Object, "spec")
-	if retired, _ := spec["retired"].(bool); retired || spec["nodeUID"] != evidence.NodeUID {
+	enrollment := typed[v1alpha1.NetworkEnrollment](current.Object)
+	spec, status := &enrollment.Spec, enrollment.Status
+	if spec.Retired || spec.NodeUID != evidence.NodeUID {
 		return NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
 	}
-	addresses := make([]interface{}, len(request.Addresses))
-	for i, address := range request.Addresses {
-		addresses[i] = address
-	}
 	pending := NetworkEnrollmentAnswer{State: "pending", Reason: "waiting for station-controller"}
-	requested := map[string]interface{}{"publicKey": request.PublicKey, "observedSource": request.ObservedSource, "addresses": addresses}
-	if enrollmentRequestText(spec) != enrollmentRequestText(requested) {
+	if spec.PublicKey != request.PublicKey || spec.ObservedSource != request.ObservedSource || !slices.Equal(spec.Addresses, request.Addresses) {
 		// The resourceVersion makes a concurrent writer lose instead of
 		// silently replacing a newer report.
-		for field, value := range requested {
-			spec[field] = value
-		}
-		current.Object["spec"] = spec
-		if _, err := resource.Update(ctx, current, metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
+		spec.PublicKey, spec.ObservedSource, spec.Addresses = request.PublicKey, request.ObservedSource, request.Addresses
+		if _, err := resource.Update(ctx, untyped(enrollment), metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
 			return NetworkEnrollmentAnswer{}, fmt.Errorf("update NetworkEnrollment: %w", err)
 		}
 		return pending, nil
 	}
-	status, _, _ := unstructured.NestedMap(current.Object, "status")
-	observed, _, _ := unstructured.NestedInt64(status, "observedGeneration")
-	if observed != current.GetGeneration() || status["publicKey"] != request.PublicKey {
+	if status.ObservedGeneration != enrollment.Generation || status.PublicKey != request.PublicKey {
 		return pending, nil
 	}
-	text := func(key string) string { value, _ := status[key].(string); return value }
-	answer := NetworkEnrollmentAnswer{Reason: text("reason"), Address: text("address"), TunnelAddress: text("tunnelAddress")}
-	switch text("phase") {
-	case "Enrolled":
+	answer := NetworkEnrollmentAnswer{Reason: status.Reason, Address: status.Address, TunnelAddress: status.TunnelAddress}
+	switch status.Phase {
+	case v1alpha1.NetworkEnrollmentEnrolled:
 		answer.State = "enrolled"
-		if config := text("config"); config != "" {
-			if !json.Valid([]byte(config)) {
-				return NetworkEnrollmentAnswer{}, errors.New("stored network configuration is not JSON")
-			}
-			answer.Config, answer.ConfigHash = json.RawMessage(config), text("configHash")
+		if status.Config != "" {
+			answer.Config, answer.ConfigHash = json.RawMessage(status.Config), status.ConfigHash
 		}
-	case "Rejected":
+	case v1alpha1.NetworkEnrollmentRejected:
 		answer.State = "rejected"
 	default:
 		answer.State = "pending"
 	}
 	return answer, nil
-}
-
-// enrollmentRequestText is what a request writes of a spec, whatever the API
-// server did to empty fields.
-func enrollmentRequestText(spec map[string]interface{}) string {
-	key, _ := spec["publicKey"].(string)
-	source, _ := spec["observedSource"].(string)
-	addresses, _ := spec["addresses"].([]interface{})
-	return key + "|" + source + "|" + fmt.Sprint(addresses...)
 }

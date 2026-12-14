@@ -22,7 +22,7 @@ import { useAutoRefresh } from "../hooks";
 import { formatChinaDateTime } from "../utils/time";
 import { RefreshOverlay } from "../components/shared";
 import { NodeName } from "../astribot/components/NodeName";
-import { heldByVendor } from "../astribot/lib/siteNodeDisplay";
+import { heldByVendor } from "../astribot/lib/robotPower";
 
 type DashboardData = {
   nodes: CRDNode[];

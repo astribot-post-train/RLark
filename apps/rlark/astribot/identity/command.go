@@ -155,36 +155,25 @@ func (o *identityOptions) run(ctx context.Context, act identityAction) error {
 		return err
 	}
 
-	type target struct {
-		components []Component
-		store      Store
-	}
-	var targets []target
+	components, store := RLark(), Store(Dir(o.outputDir))
 	switch {
-	case o.outputDir != "":
-		components := RLark()
-		if o.station {
-			components = append(components, Station()...)
-		}
-		if o.stationOperator {
-			components = StationOperator()
-		}
-		targets = append(targets, target{components, Dir(o.outputDir)})
+	case o.stationOperator:
+		components = StationOperator()
+	case o.station:
+		components = append(components, Station()...)
 	case o.clusterKubeconfig != "":
 		cluster, err := clusterClient(o.clusterKubeconfig)
 		if err != nil {
 			return err
 		}
-		targets = append(targets, target{RLark(), Secrets{Client: cluster, Namespace: o.namespace, Name: RLarkSecretName}})
+		store = Secrets{Client: cluster, Namespace: o.namespace}
 	}
-	for _, t := range targets {
-		for _, c := range t.components {
-			if len(o.only) > 0 && !slices.Contains(o.only, c.Name) {
-				continue
-			}
-			if err := act(ctx, kcp, c, server, config.CAData, t.store); err != nil {
-				return fmt.Errorf("%s: %w", c.Name, err)
-			}
+	for _, c := range components {
+		if len(o.only) > 0 && !slices.Contains(o.only, c.Name) {
+			continue
+		}
+		if err := act(ctx, kcp, c, server, config.CAData, store); err != nil {
+			return fmt.Errorf("%s: %w", c.Name, err)
 		}
 	}
 	return nil

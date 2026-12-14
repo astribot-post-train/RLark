@@ -2,24 +2,15 @@ package clusterupgrade
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"slices"
-	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // ErrExecutorInterrupted is retryable by the same Job. It denotes a Pod
@@ -36,20 +27,25 @@ type JobRequest struct {
 
 // RunInCluster executes the mode approved by the member policy.
 func RunInCluster(ctx context.Context, request JobRequest) error {
+	member, reader, err := inClusterClients()
+	if err != nil {
+		return err
+	}
+	return runImageJob(ctx, member, reader, request)
+}
+
+func inClusterClients() (kubernetes.Interface, client.Reader, error) {
 	config, err := rest.InClusterConfig()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	config.Timeout = 15 * time.Second
-	members, err := kubernetes.NewForConfig(config)
+	member, err := kubernetes.NewForConfig(config)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	reader, err := client.New(config, client.Options{})
-	if err != nil {
-		return err
-	}
-	return runImageJob(ctx, members, reader, request)
+	return member, reader, err
 }
 
 func runImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) (result error) {
@@ -60,210 +56,80 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	if err != nil {
 		return err
 	}
-	mode := request.Mode
-	if mode == "" {
-		mode = ClusterOnlyMode
-	}
-	if policy == nil || policy.Deployment != request.Deployment || policy.Mode != mode {
+	if policy == nil || policy.Deployment != request.Deployment || policy.Mode != request.Mode {
 		return errors.New("no matching image-only upgrade executor policy")
 	}
-	managed := mode == ManagedNodeMode
-	target, nodeImage, err := parseImagePlan(request.DeployConfig, managed)
+	target, nodeImage, err := parseImagePlan(request.DeployConfig, request.Mode == ManagedNodeMode)
 	if err != nil {
 		return err
 	}
 	identity := ExecutorIdentity{ChildUID: request.JobUID, ChildName: request.ChildName, PodName: request.PodName, PodUID: request.PodUID}
-	pod, err := readExecutor(ctx, member, identity)
+	pod, _, err := readExecutor(ctx, member, identity)
 	if err != nil {
 		return err
 	}
 	if err := policy.Validate(ctx, reader, executorImage(pod), request.DeployConfig); err != nil {
 		return err
 	}
-	holder := "upgrade-job/" + request.JobUID
-	jobUID := string(metav1.GetControllerOf(pod).UID)
-	confirmExited := func(ctx context.Context, previousHolder, previous string) (bool, error) {
-		return executorExited(ctx, member, previousHolder, previous, holder, jobUID)
-	}
-	leases := member.CoordinationV1().Leases(Namespace)
-	var guard *Guard
-	var work context.Context
-	if err := wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Duration(executorHandoffSeconds)*time.Second, true, func(call context.Context) (bool, error) {
-		if _, err := readExecutor(call, member, identity); err != nil {
-			if temporaryAPIError(err) {
-				return false, nil
-			}
-			return false, err
-		}
-		// The guard belongs to the Job lifetime, not the polling deadline.
-		guard, work, err = Acquire(ctx, leases, holder, leaseExecutor(pod), confirmExited)
-		var conflict *LeaseConflict
-		if errors.As(err, &conflict) && conflict.Holder == holder {
-			return false, nil
-		}
-		if apierrors.IsConflict(err) || temporaryAPIError(err) {
-			return false, nil
-		}
-		return err == nil, err
-	}); err != nil {
+	lease, err := acquireExecutorLease(ctx, member, identity.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
+		return readExecutor(ctx, member, identity)
+	})
+	if err != nil {
 		return fmt.Errorf("acquire upgrade executor lease: %w", err)
 	}
-	check := func(ctx context.Context) error {
-		// A force-deleted Pod can still have a running process. Before
-		// accepting a write, also require its original live Pod and Job.
-		if _, err := readExecutor(ctx, member, identity); err != nil {
-			if apierrors.IsNotFound(err) || errors.Is(err, ErrUnverifiedExecutor) {
-				return errors.Join(ErrExecutorInterrupted, err)
-			}
-			return err
-		}
-		return guard.Check(ctx)
-	}
 	defer func() {
-		if ctx.Err() != nil || errors.Is(result, ErrExecutorInterrupted) || errors.Is(result, ErrLeaseLost) || errors.Is(context.Cause(work), ErrLeaseLost) {
-			result = errors.Join(result, ErrExecutorInterrupted, context.Cause(work))
-			guard.stopRenewing()
+		leaseLost := errors.Is(result, ErrLeaseLost) || errors.Is(context.Cause(lease.work), ErrLeaseLost)
+		interrupted := ctx.Err() != nil || errors.Is(result, ErrExecutorInterrupted) || leaseLost
+		if interrupted {
+			result = errors.Join(result, ErrExecutorInterrupted, context.Cause(lease.work))
+			lease.guard.stopRenewing()
 			return
 		}
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := guard.Release(cleanup); err != nil {
-			log.FromContext(ctx).Error(err, "release member upgrade lease")
-		}
+		lease.release(ctx, "release member upgrade lease")
 	}()
-	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: request.JobUID, CheckLease: check}
-	var nodes NodeAgentImages = clusterOnlyNodeImages{reader: reader}
-	if managed {
-		if request.Cluster == "" {
-			return errors.New("managed node upgrade requires the member cluster identity")
-		}
-		httpClient, err := brokerTLSClient(policy.BrokerOrigin, policy.BrokerCA)
-		if err != nil {
-			return err
-		}
-		adapter, err := NewBrokerNodeImages(policy.BrokerOrigin, request.Cluster, nodeImage, target, identity, readBrokerToken, httpClient)
-		if err != nil {
-			return err
-		}
-		saved, exists, err := checkpoint.Load(work)
-		if err != nil {
-			return err
-		}
-		if exists {
-			// A replacement Pod must prove the original grant still exists
-			// before it can perform any further Deployment writes.
-			grant, err := adapter.call(work, ReadNodeImage)
-			if err != nil {
-				return err
-			}
-			if !matchesNodeSnapshot(grant, saved.NodeAgent) || (grant.Phase == NodeImageRolledBack && !saved.RollingBack) {
-				return ErrNodeImageGrant
-			}
-		}
-		nodes = adapter
-	} else if err := ValidateClusterOnly(work, reader); err != nil {
-		// Recheck topology after taking the lease, even on checkpoint recovery.
+	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: request.JobUID, CheckLease: lease.check}
+	nodes, err := nodeAgentImages(lease.work, reader, policy, request.Cluster, identity, target, nodeImage, checkpoint)
+	if err != nil {
 		return err
 	}
 	executor := Executor{
 		Deployments: member.AppsV1().Deployments(Namespace), ExpectedDeployment: request.Deployment,
-		HealthTimeout: request.HealthTimeout, Checkpoints: checkpoint, CheckLease: check, NodeAgents: nodes,
+		HealthTimeout: request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.check, NodeAgents: nodes,
 	}
-	return executor.Run(work, target, nodeImage, request.AutoRollback)
+	return executor.Run(lease.work, target, nodeImage, request.AutoRollback)
 }
 
-// The expired Lease keeps the exact old Pod identity. An unrelated operation
-// must also establish that the old Job cannot launch another writer.
-func executorExited(ctx context.Context, member kubernetes.Interface, previousHolder, previous, holder, jobUID string) (bool, error) {
-	parts := strings.Split(previous, "/")
-	child, ok := strings.CutPrefix(previousHolder, "upgrade-job/")
-	if !ok || child == "" || len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" {
-		return false, nil
+// nodeAgentImages returns the node Agent adapter of the policy's mode. It runs
+// under the held Lease, so topology and grants are rechecked on every recovery.
+func nodeAgentImages(ctx context.Context, reader client.Reader, policy *JobPolicy, cluster string, identity ExecutorIdentity, target Images, nodeImage string, checkpoint ConfigMapCheckpoint) (NodeAgentImages, error) {
+	if policy.Mode != ManagedNodeMode {
+		return clusterOnlyNodeImages{reader: reader}, ValidateClusterOnly(ctx, reader)
 	}
-	names := []string{JobName(child), LockedStockJobName(child)}
-	podUID := types.UID(parts[1])
-	var originalJobUID string
-	if len(parts) == 3 {
-		originalJobUID = parts[2]
-		if originalJobUID == "" {
-			return false, nil
-		}
+	if cluster == "" {
+		return nil, errors.New("managed node upgrade requires the member cluster identity")
 	}
-
-	old, err := member.CoreV1().Pods(Namespace).Get(ctx, parts[0], metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return false, err
+	httpClient, err := brokerTLSClient(policy.BrokerOrigin, policy.BrokerCA)
+	if err != nil {
+		return nil, err
 	}
-	if err == nil && old.UID == podUID {
-		owner := metav1.GetControllerOf(old)
-		if owner == nil || !slices.Contains(names, owner.Name) || owner.UID == "" ||
-			owner.Kind != "Job" || owner.APIVersion != batchv1.SchemeGroupVersion.String() ||
-			(originalJobUID != "" && string(owner.UID) != originalJobUID) {
-			return false, nil
-		}
-		if old.Status.Phase != corev1.PodSucceeded && old.Status.Phase != corev1.PodFailed {
-			return false, nil
-		}
-		originalJobUID = string(owner.UID)
-		names = []string{owner.Name}
+	adapter, err := NewBrokerNodeImages(policy.BrokerOrigin, cluster, nodeImage, target, identity, readBrokerToken, httpClient)
+	if err != nil {
+		return nil, err
 	}
-
-	var identified *batchv1.Job
-	for _, name := range names {
-		job, err := member.BatchV1().Jobs(Namespace).Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		if originalJobUID != "" && string(job.UID) != originalJobUID {
-			continue
-		}
-		if originalJobUID == "" {
-			// Legacy holders omitted the Job UID. Only controller accounting
-			// for the exact old Pod UID can bind a missing Pod to this Job.
-			pods := job.Status.UncountedTerminatedPods
-			if pods == nil || (!slices.Contains(pods.Succeeded, podUID) && !slices.Contains(pods.Failed, podUID)) {
-				continue
-			}
-		}
-		if job.UID == "" || job.Labels[ChildUIDLabel] != child || identified != nil {
-			return false, nil
-		}
-		identified = job
+	saved, exists, err := checkpoint.Load(ctx)
+	if err != nil || !exists {
+		return adapter, err
 	}
-	if identified == nil {
-		// A proven original Job UID no longer exists. With a legacy
-		// holder and no UID evidence, keep the Lease untouched.
-		return originalJobUID != "", nil
+	// A replacement Pod must prove the original grant still exists before it
+	// can perform any further Deployment writes.
+	grant, err := adapter.call(ctx, ReadNodeImage)
+	if err != nil {
+		return nil, err
 	}
-	if previousHolder == holder && string(identified.UID) == jobUID && identified.DeletionTimestamp == nil {
-		return true, nil
+	if !matchesNodeSnapshot(grant, saved.NodeAgent) || (grant.Phase == NodeImageRolledBack && !saved.RollingBack) {
+		return nil, ErrNodeImageGrant
 	}
-	return upgradeJobTerminal(identified), nil
-}
-
-func upgradeJobTerminal(job *batchv1.Job) bool {
-	for _, condition := range job.Status.Conditions {
-		if condition.Status == corev1.ConditionTrue && (condition.Type == batchv1.JobComplete || condition.Type == batchv1.JobFailed) {
-			return true
-		}
-	}
-	return false
-}
-
-// PreviousUpgradeExecutorExited allows a release to take over a terminal
-// executor after expiry. A missing Pod also requires proof about its Job.
-func PreviousUpgradeExecutorExited(ctx context.Context, member kubernetes.Interface, holder, executor string) (bool, error) {
-	return executorExited(ctx, member, holder, executor, "", "")
-}
-
-const BrokerTokenMount = "/var/run/rlark-upgrade/broker"
-
-func readBrokerToken() (string, error) {
-	data, err := os.ReadFile(BrokerTokenMount + "/token")
-	return strings.TrimSpace(string(data)), err
+	return adapter, nil
 }
 
 type clusterOnlyNodeImages struct{ reader client.Reader }
@@ -276,30 +142,4 @@ func (clusterOnlyNodeImages) CompareAndSet(context.Context, NodeAgentTarget, str
 }
 func (clusterOnlyNodeImages) WaitReady(context.Context, NodeAgentTarget, string) error {
 	return errors.New("node Agents are outside cluster-only upgrade mode")
-}
-
-func WriteJobDiagnostic(err error) {
-	diagnostic := Diagnostic{Kind: "execution-failed"}
-	var conflict *LeaseConflict
-	var field *FieldError
-	switch {
-	case errors.As(err, &conflict):
-		diagnostic = Diagnostic{Kind: "lock-conflict", Holder: conflict.Holder}
-	case errors.As(err, &field):
-		diagnostic = Diagnostic{Kind: "unsupported-field", Field: field.Field}
-	case errors.Is(err, ErrRollbackFailed) && errors.Is(err, ErrTargetChanged):
-		diagnostic.Kind = "rollback-conflict"
-	case errors.Is(err, ErrRolledBack):
-		diagnostic.Kind = "rollout-failed"
-	case errors.Is(err, ErrBatchAuthority):
-		diagnostic.Kind = "managed-authority"
-	case errors.Is(err, ErrManagedBaseline):
-		diagnostic.Kind = "managed-baseline"
-	case errors.Is(err, ErrStockRecoveryUnverified):
-		diagnostic.Kind = "stock-recovery-unverified"
-	}
-	data, marshalErr := json.Marshal(diagnostic)
-	if marshalErr == nil {
-		_ = os.WriteFile("/dev/termination-log", data, 0o600)
-	}
 }

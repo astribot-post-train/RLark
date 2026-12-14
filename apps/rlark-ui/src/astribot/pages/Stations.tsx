@@ -8,7 +8,7 @@ import { AlertTriangle, Boxes, Check, ChevronDown, House, KeyRound, ListFilter, 
 import { webBase } from "../lib/webBase";
 import { ApiError } from "../../api";
 import { clustersApi, nodesApi } from "../../backend";
-import { machinesApi, nodeAdmissionsApi, selfHealApi, siteNodesApi, stationsApi, type NodeOperation, type StationItem, type StationSummary } from "../api";
+import { nodeAdmissionsApi, selfHealApi, siteNodesApi, stationsApi, type StationItem, type StationSummary } from "../api";
 import { stationDeletable, stationHasNodeUIDConflict, stationsOfPhase } from "../lib/nodeRemoval";
 import { RefreshOverlay } from "../../components/shared";
 import { useAutoRefresh, usePersistentState } from "../../hooks";
@@ -20,19 +20,24 @@ import { NodeName } from "../components/NodeName";
 import { useNodeRestart } from "../components/useNodeRestart";
 import { useNodeEvents } from "../components/useNodeEvents";
 import { useRobotPower } from "../components/useRobotPower";
+import { useRobotRejoin } from "../components/useRobotRejoin";
 import { outstandingRestart, readNodeRestart, restartPhaseLabel } from "../lib/nodeRestart";
 import { nodeLabel } from "../lib/displayName";
-import { clusterForStation, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
+import { clusterForStation, stationPhase } from "../lib/stationDisplay";
 import { type NodeJoinTarget } from "../lib/nodeJoin";
-import { assessRobotRejoin } from "../lib/robotRejoin";
-import { clearRejoinObservations, isRejoinTerminal, isRobotRejoinOperation, machinesForRejoin, newRejoinRequestID, pickRejoinOperation, publishRejoinObservation, readOperationPages, readRejoinTracks, rejoinBusy, rejoinCoarseKey, rejoinObservation, robotModelForRejoin, writeRejoinTrack, type RobotRejoinCardState, type RobotRejoinTrack } from "../lib/robotRejoinTask";
+import { rejoinBusy, rejoinObservation } from "../lib/robotRejoinTask";
 import { isControlPlaneLabels } from "../../utils/nodeVisibility";
-import { admissionStateLabel, controlledRobot, isRobotNode, machineModel, robotPowerAfter, robotPowerDesired, type IssuedNodeAdmission, type NodeAdmission, type RobotPowerAction, type SiteNode } from "../lib/siteNodeDisplay";
+import {admissionStateLabel, machineModel, type IssuedNodeAdmission, type NodeAdmission, type SiteNode} from "../lib/siteNodeDisplay";
+import {type RobotPowerAction} from "../lib/robotPower.js";
+import {robotPowerDesired} from "../lib/robotPower.js";
+import {robotPowerAfter} from "../lib/robotPower.js";
+import {isRobotNode} from "../lib/robotPower.js";
+import {controlledRobot} from "../lib/robotPower.js";
 import { DEFAULT_CAMERA_FPS, cameraCells, publishedCameras, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
 import { LIVE_STREAM_CHOICES, liveStreamLimit, type LiveStreamChoice } from "../lib/cameraLiveSettings";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
-import { computeFleetSummary, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, selectFleetSummary, type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode } from "../lib/stationFleet";
+import { computeFleetSummary, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, matchesSummaryFilter, selectFleetSummary, stationCameraCells, type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode } from "../lib/stationFleet";
 import { CameraWallView, FleetPagination, WALL_PAGE_SIZE } from "./CameraWallView";
 import { StationsTableView } from "./StationsTableView";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";
@@ -78,14 +83,35 @@ function selectionKey(item: StationItem) {
   return `${keyOf(item)}/${item.spec.nodeUID}`;
 }
 
-// How often a non-terminal rejoin is read, and how many misses mean the NodeOperation never appeared.
-const REJOIN_POLL_MS = 2000;
-const REJOIN_MISS_LIMIT = 10;
-
-function rejoinApiCode(reason: unknown): string {
-  if (!(reason instanceof ApiError) || !reason.body || typeof reason.body !== "object" || !("code" in reason.body)) return "";
-  const code = reason.body.code;
-  return typeof code === "string" ? code : "";
+function OperationToast({
+  state,
+  inDialog,
+  pendingTitle,
+  pendingBody,
+  failedTitle,
+  sentTitle,
+  zh,
+}: {
+  state: { pending: boolean; failed: boolean; message: string; clear: () => void };
+  inDialog: boolean;
+  pendingTitle: string;
+  pendingBody: string;
+  failedTitle: string;
+  sentTitle: string;
+  zh: boolean;
+}) {
+  return (
+    <div className={`stations-power-toast${inDialog ? " stations-power-toast-in-dialog" : ""}${state.failed ? " is-error" : ""}`} role={state.failed ? "alert" : "status"}>
+      <span className={`stations-power-toast-icon${state.pending ? " is-pending" : ""}`} aria-hidden="true">
+        {state.pending ? <span className="stations-power-spinner" /> : state.failed ? <AlertTriangle size={16} /> : <Check size={16} />}
+      </span>
+      <div className="stations-power-toast-copy">
+        <strong>{state.pending ? pendingTitle : state.failed ? failedTitle : sentTitle}</strong>
+        <p>{state.pending ? pendingBody : state.message}</p>
+      </div>
+      {!state.pending && <button type="button" className="stations-power-toast-close" onClick={state.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
+    </div>
+  );
 }
 
 export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin: (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void; onModels?: () => void }) {
@@ -268,12 +294,6 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => setNow(Date.now()), [items]);
-  // While the camera zoom dialog is open it owns Escape: the detail dialog must not react to the same key.
-  useEffect(() => {
-    const detail = document.querySelector<HTMLDialogElement>(".station-detail-dialog");
-    if (!detail) return;
-    detail.closedBy = zoom ? "none" : "closerequest";
-  }, [zoom, openKey]);
   useEffect(() => {
     if (!openKey && !zoom) {
       setToastHost(null);
@@ -330,9 +350,11 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   // The restart records a Node carries: its own labels and annotations, as the page's node list has them. Keeping an
   // older request visible is what stops a second, untracked request being queued over it.
   const restartObservationOf = (item: StationItem) => {
-    const node = nodesByKey[`${item.metadata.namespace}/${item.metadata.name}`];
+    const node = nodesByKey[keyOf(item)];
     return readNodeRestart(node?.metadata?.labels, node?.metadata?.annotations);
   };
+  const powerNoteOf = (key: string) =>
+    nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ?? fleetByKey.get(key)?.annotations?.["rlark.io/power"];
 
   const localSummary = useMemo(() => computeFleetSummary(fleet, clusters), [fleet, clusters]);
   const metrics = selectFleetSummary(serverSummary, localSummary);
@@ -363,24 +385,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       .filter((item) => {
         const itemPhase = stationPhase(item);
         if (phase && itemPhase !== phase) return false;
-        const meta = metaByKey.get(keyOf(item))!;
-        switch (summaryFilter) {
-          case "robots": return isRobotPlace(item);
-          case "allClear": return meta.allClear;
-          case "alerts": return meta.alertSeverity > 0;
-          case "driver": return meta.driverReady;
-          case "powered": return meta.powerBucket === "powered";
-          case "off": return meta.powerBucket === "off";
-          case "home": return meta.home;
-          case "notHome": return meta.notHome;
-          case "calling": return meta.calling;
-          case "camera": return meta.cameraFault;
-          case "occupied": return meta.occupied;
-          case "free": return Boolean(meta.model) && !meta.occupied;
-          case "offline": return itemPhase === "Offline";
-          case "vendor": return meta.vendorHeld;
-          default: return true;
-        }
+        return matchesSummaryFilter(metaByKey.get(keyOf(item))!, itemPhase, summaryFilter, isRobotPlace(item));
       });
   }, [fleet, nodesByKey, metaByKey, search, phase, clusterID, model, zone, powerFilter, occupancy, alertOnly, sort, clusters, summaryFilter]);
   const models = [...new Set([...metaByKey.values()].map((meta) => meta.model).filter(Boolean))].sort();
@@ -449,20 +454,32 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     if (muteOverride !== undefined && serverMuted === muteOverride) setMuteOverride(undefined);
   }, [muteOverride, serverMuted]);
   const callsMuted = muteOverride ?? serverMuted;
-  const muteCalls = async () => {
-    const nextMuted = !callsMuted;
-    setMuting(true);
-    setMuteOverride(nextMuted);
-    const results = await Promise.allSettled(heldRobots.map((robot) => stationsApi.setRobotCallMute(robot.node, robot.namespace, nextMuted)));
-    const failed = results.flatMap((result, index) => result.status === "rejected" ? [`${heldRobots[index].node}: ${(result.reason as Error).message}`] : []);
-    setMuting(false);
-    // load() clears the page error first, so the refusals are shown after it starts.
+  const applyToRobots = async (
+    robots: { node: string; namespace: string }[],
+    nextValue: boolean,
+    write: (robot: { node: string; namespace: string }) => Promise<unknown>,
+    setPending: (pending: boolean) => void,
+    setOverride: (value: boolean | undefined) => void,
+  ) => {
+    setPending(true);
+    setOverride(nextValue);
+    const results = await Promise.allSettled(robots.map(write));
+    const failed = results.flatMap((result, index) => result.status === "rejected" ? [`${robots[index].node}: ${(result.reason as Error).message}`] : []);
+    setPending(false);
+    // load() clears the page error first, so refusals are shown after it starts.
     void load();
     if (failed.length) {
-      setMuteOverride(undefined);
+      setOverride(undefined);
       setError(failed.join(zh ? "；" : "; "));
     }
   };
+  const muteCalls = () => applyToRobots(
+    heldRobots,
+    !callsMuted,
+    (robot) => stationsApi.setRobotCallMute(robot.node, robot.namespace, !callsMuted),
+    setMuting,
+    setMuteOverride,
+  );
   // Declarative desired pose (rlark.io/robot-pose=home.<when>) for the chosen robots: they keep homing by themselves whenever
   // idle, so turning it on asks first, as a one-shot home of several robots does.
   // Lit only while every chosen robot is wanted home and none left it (taken over): otherwise a press asks home of all.
@@ -484,33 +501,25 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     const nextHome = !poseDesiredHome;
     const label = zh ? `期望回位：${chosenEntries.length} 台` : `Want home: ${chosenEntries.length} robots`;
     if (nextHome && !await confirmInPage(`${label}\n\n${chosenEntries.map((robot) => robot.node).join(zh ? "、" : ", ")}\n${zh ? "它们空闲时会自己回位，直到取消。" : "They home by themselves whenever idle until this is turned off."}${homeCaution(zh)}`, label, zh, true)) return;
-    setPoseDesiredPending(true);
-    setPoseDesiredOverride(nextHome);
-    const results = await Promise.allSettled(chosenEntries.map((robot) => stationsApi.setRobotPose(robot.node, robot.namespace, nextHome ? "home" : "")));
-    const failed = results.flatMap((result, index) => result.status === "rejected" ? [`${chosenEntries[index].node}: ${(result.reason as Error).message}`] : []);
-    setPoseDesiredPending(false);
-    // load() clears the page error first, so the refusals are shown after it starts.
-    void load();
-    if (failed.length) {
-      setPoseDesiredOverride(undefined);
-      setError(failed.join(zh ? "；" : "; "));
-    }
+    await applyToRobots(
+      chosenEntries,
+      nextHome,
+      (robot) => stationsApi.setRobotPose(robot.node, robot.namespace, nextHome ? "home" : ""),
+      setPoseDesiredPending,
+      setPoseDesiredOverride,
+    );
   };
   const recordAdmissions = clusterID ? admissions.filter((entry) => entry.cluster_id === clusterID) : admissions;
 
   const focusExpander = (item: StationItem) => window.requestAnimationFrame(() => document.getElementById(`station-expand-${item.metadata.namespace}-${item.metadata.name}`)?.focus());
-  const toggleOpen = (item: StationItem) => {
-    const key = keyOf(item);
-    if (openKey === key) {
-      setOpenKey("");
-      focusExpander(item);
-    } else {
-      setOpenKey(key);
-    }
-  };
   const closePanel = (item: StationItem) => {
     setOpenKey("");
     focusExpander(item);
+  };
+  const toggleOpen = (item: StationItem) => {
+    const key = keyOf(item);
+    if (openKey === key) closePanel(item);
+    else setOpenKey(key);
   };
 
   const openZoom = (item: StationItem, view: CameraView, trigger: HTMLElement) => {
@@ -526,7 +535,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   const removeRecord = async (item: StationItem) => {
     const itemCluster = clusterForStation(clusters, item.metadata.namespace);
     const key = keyOf(item);
-    const hasNode = `${item.metadata.namespace}/${item.metadata.name}` in nodesByKey;
+    const hasNode = key in nodesByKey;
     const uidConflict = stationHasNodeUIDConflict(item);
     if (deletePending || !itemCluster || !stationDeletable(item, hasNode) || !await confirmInPage(uidConflict ? (zh ? `清除 ${item.metadata.name} 的旧场站登记？\n\n同名新节点会保留。` : `Clear the old enrollment for ${item.metadata.name}?\n\nThe replacement Node will be preserved.`) : zh
       ? `删除场站节点记录 ${item.metadata.name}（节点 UID ${item.spec.nodeUID.slice(0, 8)}）？\n\n删除后不能恢复；这个名字的节点如果还在上报，会按新机器重新登记。`
@@ -588,147 +597,9 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
   // The public list has no management Node to watch. The write's own status is the receipt.
   const power = useRobotPower(zh, load, publicInventory ? undefined : { observe: observeRobotPower }, publicInventory ? {} : { onCoalescedRefresh: refreshRobotPowerNodes });
   const restart = useNodeRestart(zh, () => load());
-  // A notice is why a click did not submit. A task records the operation name for this cluster and node.
-  // Stage text is published to the card's own subscription; this state changes only when the task, the phase
-  // bucket, or the error changes, so a 2s poll does not re-render the page on an unchanged read.
-  const [rejoinNotice, setRejoinNotice] = useState<Record<string, string>>({});
-  const [rejoinTasks, setRejoinTasks] = useState<Record<string, RobotRejoinCardState>>({});
-  const rejoinTasksRef = useRef(rejoinTasks);
-  rejoinTasksRef.current = rejoinTasks;
-  const zhRef = useRef(zh);
-  zhRef.current = zh;
-  const rejoinMisses = useRef<Record<string, number>>({});
-  const rejoinStop = useRef<AbortController | null>(null);
-  const rejoinActiveKey = Object.entries(rejoinTasks)
-    .filter(([, task]) => Boolean(task.track) && !(task.confirmed && isRejoinTerminal(task.operation?.status?.phase)))
-    .map(([key, task]) => `${key}:${task.track?.operationName}`)
-    .sort()
-    .join("|");
-  const commitRejoin = (key: string, task: RobotRejoinCardState | undefined) => {
-    if (rejoinStop.current?.signal.aborted) return;
-    publishRejoinObservation(key, task ? rejoinObservation(task, zhRef.current) : undefined);
-    if (task && rejoinCoarseKey(rejoinTasksRef.current[key]) === rejoinCoarseKey(task)) return;
-    const next = { ...rejoinTasksRef.current };
-    if (task) next[key] = task;
-    else delete next[key];
-    rejoinTasksRef.current = next;
-    setRejoinTasks(next);
-  };
-  useEffect(() => {
-    const controller = new AbortController();
-    rejoinStop.current = controller;
-    return () => {
-      controller.abort();
-      clearRejoinObservations();
-    };
-  }, []);
-  useEffect(() => {
-    for (const [key, task] of Object.entries(rejoinTasksRef.current)) publishRejoinObservation(key, rejoinObservation(task, zh));
-  }, [zh]);
-  // Discover again whenever the station snapshot settles. The cleanup aborts the reads, so a Strict Mode remount
-  // or a newer snapshot does not apply a stale page. A key that is already submitting or tracking a task is left alone.
-  useEffect(() => {
-    if (siteDataState === "loading" || items.length === 0 || clusters.length === 0) return;
-    const controller = new AbortController();
-    const discover = async () => {
-      const stored = readRejoinTracks(window.sessionStorage);
-      const clusterIDs = new Set<string>();
-      const targets: { key: string; clusterID: string; nodeName: string }[] = [];
-      for (const item of items) {
-        if (!isRobotItem(item) || stationPhase(item) === "Bound" || stationPhase(item) === "Retired") continue;
-        const cluster = clusterForStation(clusters, item.metadata.namespace);
-        if (!cluster) continue;
-        targets.push({ key: keyOf(item), clusterID: cluster.id, nodeName: item.metadata.name });
-        clusterIDs.add(cluster.id);
-      }
-      for (const track of stored) clusterIDs.add(track.clusterID);
-      const byCluster = new Map<string, NodeOperation[]>();
-      await Promise.all([...clusterIDs].map(async (clusterID) => {
-        try {
-          byCluster.set(clusterID, await readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, controller.signal, pageToken)));
-        } catch {
-          byCluster.set(clusterID, []);
-        }
-      }));
-      await Promise.all(stored.map(async (track) => {
-        const known = (byCluster.get(track.clusterID) ?? []).some((operation) => operation.metadata.name === track.operationName);
-        if (known) return;
-        try {
-          const operation = await stationsApi.getNodeOperation(track.operationName, track.clusterID, controller.signal);
-          if (!isRobotRejoinOperation(operation, track.clusterID, track.nodeName) || operation.metadata.name !== track.operationName) return;
-          byCluster.set(track.clusterID, [...(byCluster.get(track.clusterID) ?? []), operation]);
-        } catch {
-          // The list is enough when the named task cannot be read.
-        }
-      }));
-      if (controller.signal.aborted) return;
-      const seenAt = Date.now();
-      for (const target of targets) {
-        const existing = rejoinTasksRef.current[target.key];
-        if (existing?.submitting || existing?.error || existing?.track || existing?.operation) continue;
-        const track = stored.find((item) => item.clusterID === target.clusterID && item.nodeName === target.nodeName);
-        const operation = pickRejoinOperation(byCluster.get(target.clusterID) ?? [], target.clusterID, target.nodeName, track?.operationName, seenAt, Boolean(track));
-        if (!operation) continue;
-        const adopted: RobotRejoinTrack = track && track.operationName === operation.metadata.name ? track : {
-          clusterID: target.clusterID,
-          nodeName: target.nodeName,
-          machineName: track?.machineName ?? "",
-          requestID: operation.spec.requestID ?? "",
-          operationName: operation.metadata.name,
-        };
-        writeRejoinTrack(window.sessionStorage, adopted);
-        commitRejoin(target.key, { track: adopted, operation, confirmed: true });
-      }
-    };
-    void discover();
-    return () => controller.abort();
-    // The latest settled snapshot is what a refresh or a return to the page restores from.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [siteDataState, items, clusters]);
-  useEffect(() => {
-    if (!rejoinActiveKey) return;
-    const controller = new AbortController();
-    let running = false;
-    const tick = async () => {
-      if (running || controller.signal.aborted) return;
-      running = true;
-      try {
-        const active = Object.entries(rejoinTasksRef.current).filter(([, task]) => task.track && !(task.confirmed && isRejoinTerminal(task.operation?.status?.phase)));
-        await Promise.all(active.map(async ([key, task]) => {
-          const track = task.track;
-          if (!track) return;
-          try {
-            const operation = await stationsApi.getNodeOperation(track.operationName, track.clusterID, controller.signal);
-            if (controller.signal.aborted || !isRobotRejoinOperation(operation, track.clusterID, track.nodeName) || operation.metadata.name !== track.operationName) return;
-            rejoinMisses.current[key] = 0;
-            commitRejoin(key, { track, operation, confirmed: true });
-          } catch (reason) {
-            if (controller.signal.aborted || !(reason instanceof ApiError) || reason.status !== 404) return;
-            const count = (rejoinMisses.current[key] ?? 0) + 1;
-            rejoinMisses.current[key] = count;
-            if (count !== REJOIN_MISS_LIMIT) return;
-            const existing = rejoinTasksRef.current[key];
-            if (!existing || existing.track?.operationName !== track.operationName || existing.confirmed) return;
-            const seconds = REJOIN_MISS_LIMIT * REJOIN_POLL_MS / 1000;
-            const error = zhRef.current
-              ? `重接已提交，但 ${seconds} 秒内没有读到 NodeOperation ${track.operationName}。没有把它显示成进行中的阶段。可再试一次，或使用手动重新接入。`
-              : `Rejoin was submitted, but NodeOperation ${track.operationName} was not readable within ${seconds}s. It is not shown as in progress. Try again, or use manual rejoin.`;
-            commitRejoin(key, { ...existing, submitting: false, error });
-          }
-        }));
-      } finally {
-        running = false;
-      }
-    };
-    const timer = window.setInterval(() => void tick(), REJOIN_POLL_MS);
-    void tick();
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
-    // commitRejoin reads the latest tasks and language through refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rejoinActiveKey]);
+  const { rejoinNotice, rejoinTasks, submitRobotRejoin } = useRobotRejoin({
+    items, clusters, siteDataState, now, zh, isRobotItem, siteNodeOf, admissionOf, labelsOf,
+  });
 
   const count = (value: string) => stationsOfPhase(items, value).length;
   const phaseTabs = [
@@ -739,30 +610,31 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     { value: "Retired", label: zh ? "已移除" : "Retired" },
   ];
 
-  const powerToast = <div className={`stations-power-toast${toastHost ? " stations-power-toast-in-dialog" : ""}${power.failed ? " is-error" : ""}`} role={power.failed ? "alert" : "status"}>
-    <span className={`stations-power-toast-icon${power.pending ? " is-pending" : ""}`} aria-hidden="true">{power.pending ? <span className="stations-power-spinner" /> : power.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>
-    <div className="stations-power-toast-copy">
-      <strong>{power.pending ? (zh ? `正在下发：${power.activeLabel || "命令"}` : `Sending: ${power.activeLabel || "command"}`) : power.failed ? (zh ? "操作失败" : "Action failed") : (zh ? "操作已下发" : "Action sent")}</strong>
-      <p>{power.pending ? (zh ? "请稍候，命令正在发送…" : "Sending the command…") : power.message}</p>
-    </div>
-    {!power.pending && <button type="button" className="stations-power-toast-close" onClick={power.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
-  </div>;
-  const restartToast = <div className={`stations-power-toast${toastHost ? " stations-power-toast-in-dialog" : ""}${restart.failed ? " is-error" : ""}`} role={restart.failed ? "alert" : "status"}>
-    <span className={`stations-power-toast-icon${restart.pending ? " is-pending" : ""}`} aria-hidden="true">{restart.pending ? <span className="stations-power-spinner" /> : restart.failed ? <AlertTriangle size={16} /> : <Check size={16} />}</span>
-    <div className="stations-power-toast-copy">
-      <strong>{restart.pending ? (zh ? `正在提交整机重启：${restart.activeLabel || "节点"}` : `Submitting the restart: ${restart.activeLabel || "Node"}`) : restart.failed ? (zh ? "整机重启未提交" : "Restart not submitted") : (zh ? "整机重启已提交" : "Restart submitted")}</strong>
-      <p>{restart.pending ? (zh ? "请稍候，正在确认节点身份并写入重启请求…" : "Confirming the Node's identity and writing the restart request…") : restart.message}</p>
-    </div>
-    {!restart.pending && <button type="button" className="stations-power-toast-close" onClick={restart.clear} aria-label={zh ? "关闭" : "Dismiss"}>×</button>}
-  </div>;
+  const powerToast = <OperationToast
+    state={power}
+    inDialog={Boolean(toastHost)}
+    pendingTitle={zh ? `正在下发：${power.activeLabel || "命令"}` : `Sending: ${power.activeLabel || "command"}`}
+    pendingBody={zh ? "请稍候，命令正在发送…" : "Sending the command…"}
+    failedTitle={zh ? "操作失败" : "Action failed"}
+    sentTitle={zh ? "操作已下发" : "Action sent"}
+    zh={zh}
+  />;
+  const restartToast = <OperationToast
+    state={restart}
+    inDialog={Boolean(toastHost)}
+    pendingTitle={zh ? `正在提交整机重启：${restart.activeLabel || "节点"}` : `Submitting the restart: ${restart.activeLabel || "Node"}`}
+    pendingBody={zh ? "请稍候，正在确认节点身份并写入重启请求…" : "Confirming the Node's identity and writing the restart request…"}
+    failedTitle={zh ? "整机重启未提交" : "Restart not submitted"}
+    sentTitle={zh ? "整机重启已提交" : "Restart submitted"}
+    zh={zh}
+  />;
   const stopAll = <div className="stations-stop-all"><RobotStopButton robots={heldRobots} zh={zh} all /></div>;
   const powerPress = (item: StationItem, action: RobotPowerAction, label: string) => {
     void power.set([{ key: keyOf(item), node: item.metadata.name, namespace: item.metadata.namespace }], { desired: robotPowerAfter(action, robotPowerDesired(labelsOf(item))), action, label });
   };
 
   // The recovery entry of a station the plane does not see as Bound: re-read the node, the site network and the
-  // admissions through the page's own load. It cannot reach a machine and a site link that are both down; that needs
-  // someone at the machine or an out-of-band path, which the card says in its recovery line.
+  // admissions through the page's own load.
   const recheck = async (item: StationItem) => {
     if (recheckKey) return;
     setRecheckKey(keyOf(item));
@@ -774,108 +646,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     }
   };
 
-  const rejoinAssessment = (item: StationItem) => assessRobotRejoin({
-    zh,
-    stationPhase: stationPhase(item),
-    identityVerified: siteNodeOf(item)?.identity_verified,
-    siteDataState,
-    admission: admissionOf(item),
-  });
-
-  // Cases that must not submit (no record, identity conflict, a Server SSH join, a code still waiting) stay on the
-  // card as text. The primary button never opens a page.
-  const explainRobotRejoin = (item: StationItem, key: string) => {
-    const assessment = rejoinAssessment(item);
-    setRejoinNotice((current) => ({ ...current, [key]: `${stationRecoveryHint(item, now, zh)} ${assessment.message}` }));
-  };
-
-  const rejoinErrorText = (reason: unknown) => {
-    if (reason instanceof ApiError && reason.message) return reason.message;
-    return reason instanceof Error && reason.message ? reason.message : (zhRef.current ? "重接请求失败" : "The rejoin request failed");
-  };
-
-  // A joined robot submits one rejoin for its Machine. The POST body is only a name: the card follows the NodeOperation
-  // GET returns. An active task is attached instead of starting a second one. No confirmation and no SSH password.
-  const submitRobotRejoin = (item: StationItem, key: string) => {
-    if (rejoinBusy(rejoinTasksRef.current[key])) return;
-    const assessment = rejoinAssessment(item);
-    if (assessment.kind !== "joined-offline") {
-      explainRobotRejoin(item, key);
-      return;
-    }
-    const cluster = clusterForStation(clusters, item.metadata.namespace);
-    if (!cluster) {
-      setRejoinNotice((existing) => ({ ...existing, [key]: `${stationRecoveryHint(item, now, zh)} ${zh ? "没有唯一的集群记录，没有提交重接。" : "There is no single cluster record, so no rejoin was submitted."}` }));
-      return;
-    }
-    const name = item.metadata.name;
-    const signal = rejoinStop.current?.signal;
-    if (!signal || signal.aborted) return;
-    setRejoinNotice((existing) => {
-      if (!(key in existing)) return existing;
-      const next = { ...existing };
-      delete next[key];
-      return next;
-    });
-    rejoinMisses.current[key] = 0;
-    commitRejoin(key, { submitting: true });
-    const notSubmitted = (message: string) => zhRef.current ? `重接没有提交：${message}` : `Rejoin was not submitted: ${message}`;
-    const attachActive = async () => {
-      const listed = await readOperationPages((pageToken) => stationsApi.listNodeOperations(cluster.id, signal, pageToken));
-      const operation = pickRejoinOperation(listed, cluster.id, name, undefined, Date.now(), false);
-      if (!operation || isRejoinTerminal(operation.status?.phase)) return false;
-      const track: RobotRejoinTrack = { clusterID: cluster.id, nodeName: name, machineName: "", requestID: operation.spec.requestID ?? "", operationName: operation.metadata.name };
-      writeRejoinTrack(window.sessionStorage, track);
-      rejoinMisses.current[key] = 0;
-      commitRejoin(key, { track, operation, confirmed: true });
-      return true;
-    };
-    void (async () => {
-      try {
-        const listed = await machinesApi.list("", signal);
-        if (signal.aborted) return;
-        const matches = machinesForRejoin(listed.items, cluster.id, name);
-        if (matches.length !== 1) {
-          if (matches.length === 0 && await attachActive()) return;
-          const message = matches.length === 0
-            ? (zhRef.current ? "没有找到与此集群和节点匹配的已入网 Machine。" : "No joined Machine matches this cluster and node.")
-            : (zhRef.current ? "有多台 Machine 匹配此集群和节点。" : "More than one Machine matches this cluster and node.");
-          commitRejoin(key, { error: notSubmitted(message) });
-          return;
-        }
-        const machine = matches[0];
-        const requestID = newRejoinRequestID();
-        const model = robotModelForRejoin(labelsOf(item)?.["rlark.io/robot-model"]);
-        const accepted = await machinesApi.rejoin(machine.name, { cluster_id: cluster.id, request_id: requestID, ...(model ? { robot_model: model } : {}) }, signal);
-        if (signal.aborted) return;
-        if (!isRobotRejoinOperation(accepted, cluster.id, name)) {
-          if (await attachActive()) return;
-          commitRejoin(key, { error: notSubmitted(zhRef.current ? "重接响应与此集群或节点不符，没有采用。" : "The rejoin response does not match this cluster or node, so it was not used.") });
-          return;
-        }
-        const track: RobotRejoinTrack = { clusterID: cluster.id, nodeName: name, machineName: machine.name, requestID, operationName: accepted.metadata.name };
-        writeRejoinTrack(window.sessionStorage, track);
-        rejoinMisses.current[key] = 0;
-        // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
-        commitRejoin(key, { track, confirmed: false });
-      } catch (reason) {
-        if (signal.aborted) return;
-        const code = rejoinApiCode(reason);
-        if (code === "REJOIN_IN_PROGRESS" || code === "JOIN_IN_PROGRESS" || code === "MACHINE_NOT_JOINED") {
-          try {
-            if (await attachActive()) return;
-          } catch {
-            // Fall through to the error already returned by the submit.
-          }
-        }
-        commitRejoin(key, { error: notSubmitted(rejoinErrorText(reason)) });
-      }
-    })();
-  };
-
-  // The explicit manual fallback: Add node's machine workspace, with the station's cluster preselected. It never
-  // opens the Server-only SSH form for a robot; the machine row there carries its own problem and the NodeClass
-  // credentials RLark already stores.
+  // The explicit manual fallback: Add node's machine workspace, with the station's cluster preselected.
   const manualRobotRejoin = (item: StationItem) => {
     const cluster = clusterForStation(clusters, item.metadata.namespace);
     onJoin(undefined, { ...(cluster ? { clusterID: cluster.id } : {}), method: "machines" });
@@ -951,7 +722,8 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
     // button is offered only while the plane sees it Bound; the records and a request already in flight stay visible
     // when a reboot takes it Offline for a while, so the card does not forget what is happening. The write re-checks
     // the management Node's identity and reachability.
-    const restartAvailable = stationPhase(item) === "Bound" && !item.spec.retired && machineModel(labels).toLowerCase() === "s1u";
+    const isS1U = !item.spec.retired && machineModel(labels).toLowerCase() === "s1u";
+    const restartAvailable = stationPhase(item) === "Bound" && isS1U;
     const restartBlocked = !local && outstanding
       ? (zh
         ? `节点上已有未完成的重启请求 ${outstanding.request}（${restartPhaseLabel(outstanding.phase, zh)}）${outstanding.why ? `：${outstanding.why}` : ""}。等它结束后再提交新的请求。`
@@ -967,7 +739,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       cameraReport={fleetByKey.get(key)?.annotations?.["rlark.io/cameras"]}
       admission={admissionOf(item)}
       labels={labels}
-      powerNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ?? fleetByKey.get(key)?.annotations?.["rlark.io/power"]}
+      powerNote={powerNoteOf(key)}
       siteDataState={publicInventory && fleetByKey.get(key)?.annotations?.["rlark.io/cameras"] ? "ready" : siteDataState}
       now={now}
       zh={zh}
@@ -976,7 +748,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       fps={fps}
       chosen={chosen.has(selectionKey(item))}
       power={{ pending: power.pending, press: actions.press, request: power.requests[key] }}
-      restart={machineModel(labels).toLowerCase() === "s1u" && !item.spec.retired ? {
+      restart={isS1U ? {
         available: restartAvailable,
         pending: restart.pending && (local ? local.phase === "sending" : restart.activeLabel === item.metadata.name),
         blocked: restartBlocked,
@@ -1012,10 +784,10 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
       cluster={clusterForStation(clusters, item.metadata.namespace)}
       siteNode={siteNodeOf(item)}
       admission={admissionOf(item)}
-      hasNode={`${item.metadata.namespace}/${item.metadata.name}` in nodesByKey}
+      hasNode={key in nodesByKey}
       labels={labelsOf(item)}
-      powerNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ?? fleetByKey.get(key)?.annotations?.["rlark.io/power"]}
-      repairNote={nodesByKey[`${item.metadata.namespace}/${item.metadata.name}`]?.metadata.annotations?.["rlark.io/repair"]}
+      powerNote={powerNoteOf(key)}
+      repairNote={nodesByKey[key]?.metadata.annotations?.["rlark.io/repair"]}
       siteDataState={siteDataState}
       refreshError={actionError?.key === key ? actionError.message : ""}
       now={now}
@@ -1155,7 +927,7 @@ export function StationsPage({ copy: c, onJoin, onModels }: { copy: Copy; onJoin
                 (restart.pending && restart.activeLabel === item.metadata.name))}
               recheckKey={recheckKey} onChoose={choose} onPower={powerPress} onDetails={toggleOpen} onRecheck={(item) => void recheck(item)}
               onRejoin={(item) => submitRobotRejoin(item, keyOf(item))} onPreview={(item, trigger) => {
-                const cells = cameraCells(publishedCameras(item.site?.cameras ?? item.annotations?.["rlark.io/cameras"]), zh);
+                const cells = stationCameraCells(item, zh);
                 const primary = cells.find((cell) => cell.frames && cell.present !== false) ?? cells.find((cell) => cell.present !== false) ?? cells[0];
                 if (primary) openZoom(item, primary.view, trigger);
               }} />

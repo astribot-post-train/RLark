@@ -88,11 +88,8 @@ func documentHolder(kind, namespace, name, phase, key, config string) *unstructu
 
 func testNetworkDocuments(t *testing.T, now *time.Time, objects ...runtime.Object) (*API, *dynamicfake.FakeDynamicClient) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{networkEnrollmentGVR: "NetworkEnrollmentList", nodeAdmissionGVR: "NodeAdmissionList", nodeClassGVR: "NodeClassList", machineGVR: "MachineList", siteNetworkGVR: "SiteNetworkList"}, objects...)
-	documents, err := NewNetworkDocuments(client, EnrolledKeys(client))
-	if err != nil {
-		t.Fatal(err)
-	}
+		map[schema.GroupVersionResource]string{NetworkEnrollmentGVR: "NetworkEnrollmentList", NodeAdmissionGVR: "NodeAdmissionList", NodeClassGVR: "NodeClassList", MachineGVR: "MachineList", SiteNetworkGVR: "SiteNetworkList"}, objects...)
+	documents := NewNetworkDocuments(client, EnrolledKeys(client))
 	clock := func() time.Time { return *now }
 	documents.Now, documents.Enrolled.Now, documents.Admitted.Now = clock, clock, clock
 	// Through the API: the route asks for no token.
@@ -115,7 +112,7 @@ func TestNetworkDocumentIsGivenForAProofOfTheNodesKey(t *testing.T) {
 
 	// The document is the enrollment's of now, not of when the keys were listed.
 	moved := documentHolder("NetworkEnrollment", "farm", "s1u-05-x86", "Enrolled", node.public(), `{"interface":"st-wg0","names":[]}`)
-	if _, err := client.Resource(networkEnrollmentGVR).Namespace("farm").Update(context.Background(), moved, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(NetworkEnrollmentGVR).Namespace("farm").Update(context.Background(), moved, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if status, answer := node.ask(api, challenged.Challenge, node.prove(challenged)); status != http.StatusOK || string(answer.Config) != `{"interface":"st-wg0","names":[]}` {
@@ -183,7 +180,7 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	if got != token {
 		t.Fatalf("Hub relay token %q", got)
 	}
-	stored, err := client.Resource(networkEnrollmentGVR).Namespace("robots").Get(context.Background(), "cp", metav1.GetOptions{})
+	stored, err := client.Resource(NetworkEnrollmentGVR).Namespace("robots").Get(context.Background(), "cp", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,22 +208,6 @@ func TestLeafDocumentDoesNotReceiveRelayToken(t *testing.T) {
 	status, answer := node.ask(api, challenge.Challenge, node.prove(challenge))
 	if status != http.StatusOK || bytes.Contains(answer.Config, []byte(token)) {
 		t.Fatalf("Leaf received relay token: %s", answer.Config)
-	}
-}
-
-func TestReleaseATwoHubDocumentDoesNotReceiveRelayToken(t *testing.T) {
-	now := time.Unix(1_800_000_000, 0)
-	node := newDocumentNode(t)
-	token := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x6b}, 32))
-	hub := documentHolder("NetworkEnrollment", "robots", "cp", "Enrolled", node.public(), `{"discovery":{"ranges":["10.0.0.0/24"]}}`)
-	_ = unstructured.SetNestedField(hub.Object, "Hub", "status", "role")
-	_ = unstructured.SetNestedField(hub.Object, "office", "status", "site")
-	secret := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]interface{}{"namespace": "default", "name": "station-relay-token-office"}, "data": map[string]interface{}{"token": base64.StdEncoding.EncodeToString([]byte(token))}}}
-	api, _ := testNetworkDocuments(t, &now, hub, secret)
-	_, challenge := node.ask(api, "", "")
-	status, answer := node.ask(api, challenge.Challenge, node.prove(challenge))
-	if status != http.StatusOK || bytes.Contains(answer.Config, []byte("relayToken")) || bytes.Contains(answer.Config, []byte(token)) {
-		t.Fatalf("Release A document was enriched: %s", answer.Config)
 	}
 }
 

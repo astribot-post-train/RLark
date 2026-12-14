@@ -44,18 +44,6 @@ export function workerNodeLabel(
   return node ? nodeLabel(node) : worker.node;
 }
 
-// The names a node is found by in a search: its Kubernetes name, its display
-// name, its cluster's namespace and the name that cluster is shown as.
-export function nodeSearchNames(
-  node: {
-    metadata: { name: string; namespace?: string };
-    spec?: { displayName?: string };
-  },
-  clusterName: string,
-) {
-  return `${node.metadata.name} ${node.spec?.displayName ?? ""} ${node.metadata.namespace ?? ""} ${clusterName}`;
-}
-
 export interface NamedObject {
   // What a 409 names the object by: the cluster ID, a Node's namespace/name.
   id: string;

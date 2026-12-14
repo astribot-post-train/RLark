@@ -13,11 +13,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -39,27 +37,14 @@ type Server struct {
 	failures      map[string]failureState
 }
 
-type failureState struct {
-	count int
-	until time.Time
-}
-
-func NewServer(store Store, ttl time.Duration, cookieSecure bool, upstream map[Role]string) *Server {
-	return NewServerWithSubmissionKey(store, ttl, cookieSecure, upstream, nil)
-}
-
-// NewServerWithSubmissionKey enables signed workload attribution when a key is configured.
-func NewServerWithSubmissionKey(store Store, ttl time.Duration, cookieSecure bool, upstream map[Role]string, key ed25519.PrivateKey) *Server {
-	if ttl <= 0 {
-		ttl = 7 * 24 * time.Hour
-	}
+// NewServer serves IAM; a non-nil key enables signed workload attribution.
+func NewServer(store Store, ttl time.Duration, cookieSecure bool, upstream map[Role]string, key ed25519.PrivateKey) *Server {
 	return &Server{store: store, ttl: ttl, cookieSecure: cookieSecure, upstream: upstream, submissionKey: key, failures: map[string]failureState{}}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, map[string]bool{"ok": true}) })
-	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/iam/login", s.handleLogin)
 	mux.HandleFunc("POST /api/iam/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/iam/me", s.handleMe)
@@ -67,16 +52,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/iam/password", s.handlePassword)
 	mux.HandleFunc("GET /api/iam/sessions", s.handleSessions)
 	mux.HandleFunc("POST /api/iam/sessions/revoke-others", s.handleRevokeOthers)
-	mux.HandleFunc("GET /api/iam/users", s.handleUsers)
-	mux.HandleFunc("POST /api/iam/users", s.handleUsers)
-	mux.HandleFunc("PUT /api/iam/users/{id}", s.handleUser)
-	mux.HandleFunc("DELETE /api/iam/users/{id}", s.handleUser)
+	mux.HandleFunc("GET /api/iam/users", s.handleListUsers)
+	mux.HandleFunc("POST /api/iam/users", s.handleCreateUser)
+	mux.HandleFunc("PUT /api/iam/users/{id}", s.handleUpdateUser)
+	mux.HandleFunc("DELETE /api/iam/users/{id}", s.handleDeleteUser)
 	mux.HandleFunc("POST /api/iam/users/{id}/reset-password", s.handleResetPassword)
 	mux.HandleFunc("GET /api/iam/audit", s.handleAudit)
-	mux.HandleFunc("GET /internal/authorize", s.handleAuthorize)
-	mux.HandleFunc("GET /internal/admit", s.handleAdmit)
-	mux.HandleFunc("GET /internal/admin/authorize", s.handleAuthorize)
-	mux.HandleFunc("GET /internal/admin/admit", s.handleAdmit)
+	mux.HandleFunc("GET /internal/authorize", func(w http.ResponseWriter, r *http.Request) { s.handleAuthorize(w, r, false) })
+	mux.HandleFunc("GET /internal/admit", func(w http.ResponseWriter, r *http.Request) { s.handleAdmit(w, r, false) })
+	mux.HandleFunc("GET /internal/admin/authorize", func(w http.ResponseWriter, r *http.Request) { s.handleAuthorize(w, r, true) })
+	mux.HandleFunc("GET /internal/admin/admit", func(w http.ResponseWriter, r *http.Request) { s.handleAdmit(w, r, true) })
 	return securityHeaders(mux)
 }
 
@@ -147,9 +132,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	a, code := s.authenticate(r, true)
-	if code != 0 {
-		writeError(w, code, "unauthorized")
+	a, ok := s.signedIn(w, r, true)
+	if !ok {
 		return
 	}
 	if err := s.store.DeleteSession(r.Context(), a.session.ID); err != nil {
@@ -162,9 +146,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	a, code := s.authenticate(r, false)
-	if code != 0 {
-		writeError(w, code, "unauthorized")
+	a, ok := s.signedIn(w, r, false)
+	if !ok {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"user": publicUser(a.user)})
@@ -174,18 +157,16 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 // in its sessionStorage (a new tab, a bookmark) what it needs to call the API as
 // this session again, so the person is not sent back through the sign-in page.
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
-	a, code := s.authenticate(r, false)
-	if code != 0 {
-		writeError(w, code, "unauthorized")
+	a, ok := s.signedIn(w, r, false)
+	if !ok {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "token": a.token, "role": a.user.Role, "expiresAt": a.session.ExpiresAt, "user": publicUser(a.user)})
 }
 
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
-	a, code := s.authenticate(r, false)
-	if code != 0 {
-		writeError(w, code, "unauthorized")
+	a, ok := s.signedIn(w, r, false)
+	if !ok {
 		return
 	}
 	sessions, err := s.store.ListSessions(r.Context(), a.user.ID, a.session.ID)
@@ -196,9 +177,8 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"sessions": sessions})
 }
 func (s *Server) handleRevokeOthers(w http.ResponseWriter, r *http.Request) {
-	a, code := s.authenticate(r, true)
-	if code != 0 {
-		writeError(w, code, "unauthorized")
+	a, ok := s.signedIn(w, r, true)
+	if !ok {
 		return
 	}
 	if err := s.store.DeleteOtherSessions(r.Context(), a.user.ID, a.session.ID); err != nil {
@@ -210,9 +190,8 @@ func (s *Server) handleRevokeOthers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
-	a, code := s.authenticate(r, true)
-	if code != 0 {
-		writeError(w, code, "unauthorized")
+	a, ok := s.signedIn(w, r, true)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -228,16 +207,11 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "current password is incorrect")
 		return
 	}
-	if len(req.NewPassword) < 8 {
+	if !validPassword(req.NewPassword) {
 		writeError(w, 400, "password must be at least 8 characters")
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), 12)
-	if err != nil {
-		writeError(w, 500, "internal error")
-		return
-	}
-	if err = s.store.SetPassword(r.Context(), a.user.ID, string(hash)); err != nil {
+	if err := s.store.SetPassword(r.Context(), a.user.ID, hashPassword(req.NewPassword)); err != nil {
 		writeError(w, 503, "service unavailable")
 		return
 	}
@@ -246,198 +220,32 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
-	a, code := s.requireAdmin(w, r)
-	if code != 0 {
-		return
-	}
-	if r.Method == http.MethodGet {
-		users, err := s.store.ListUsers(r.Context())
-		if err != nil {
-			writeError(w, 503, "service unavailable")
-			return
-		}
-		out := make([]User, 0, len(users))
-		for _, u := range users {
-			out = append(out, publicUser(u))
-		}
-		writeJSON(w, 200, map[string]any{"users": out, "stationOperatorEnabled": s.isStationOperator(roleRobotOperator)})
-		return
-	}
-	var req struct {
-		Username    string `json:"username"`
-		DisplayName string `json:"displayName"`
-		Role        Role   `json:"role"`
-		Password    string `json:"password"`
-		Disabled    bool   `json:"disabled"`
-	}
-	if decodeJSON(w, r, &req) != nil {
-		writeError(w, 400, "invalid request")
-		return
-	}
-	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
-	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	if !validUsername(req.Username) || req.DisplayName == "" || !s.assignableRole(req.Role) || !validPassword(req.Password) {
-		writeError(w, 400, "invalid user data")
-		return
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), 12)
-	if err != nil {
-		writeError(w, 500, "internal error")
-		return
-	}
-	id, err := newID("u_")
-	if err != nil {
-		writeError(w, 500, "internal error")
-		return
-	}
-	u := User{ID: id, Username: req.Username, DisplayName: req.DisplayName, Role: req.Role, Disabled: req.Disabled, PasswordHash: string(hash)}
-	if err = s.store.CreateUser(r.Context(), u); errors.Is(err, ErrConflict) {
-		s.audit(r, a.user.Username, a.user.ID, "user-create", req.Username, "failure", nil)
-		writeError(w, 409, "username already exists")
-		return
-	} else if err != nil {
-		writeError(w, 503, "service unavailable")
-		return
-	}
-	s.audit(r, a.user.Username, a.user.ID, "user-create", u.Username, "success", nil)
-	u, err = s.store.GetUser(r.Context(), u.ID)
-	if err != nil {
-		writeError(w, 503, "service unavailable")
-		return
-	}
-	writeJSON(w, 201, map[string]any{"user": publicUser(u)})
-}
-
-func (s *Server) handleUser(w http.ResponseWriter, r *http.Request) {
-	a, code := s.requireAdmin(w, r)
-	if code != 0 {
-		return
-	}
-	id := r.PathValue("id")
-	target, err := s.store.GetUser(r.Context(), id)
-	if errors.Is(err, ErrNotFound) {
-		writeError(w, 404, "user not found")
-		return
-	}
-	if err != nil {
-		writeError(w, 503, "service unavailable")
-		return
-	}
-	if r.Method == http.MethodDelete {
-		if target.ID == a.user.ID {
-			writeError(w, 400, "cannot delete the current user")
-			return
-		}
-		if err = s.store.DeleteUser(r.Context(), id); err != nil {
-			writeError(w, 503, "service unavailable")
-			return
-		}
-		s.audit(r, a.user.Username, a.user.ID, "user-delete", target.Username, "success", nil)
-		w.WriteHeader(204)
-		return
-	}
-	var req struct {
-		DisplayName string `json:"displayName"`
-		Role        Role   `json:"role"`
-		Disabled    *bool  `json:"disabled"`
-	}
-	if decodeJSON(w, r, &req) != nil {
-		writeError(w, 400, "invalid request")
-		return
-	}
-	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	if req.DisplayName == "" || !s.assignableRole(req.Role) {
-		writeError(w, 400, "invalid user data")
-		return
-	}
-	disabled := target.Disabled
-	if req.Disabled != nil {
-		disabled = *req.Disabled
-	}
-	if target.ID == a.user.ID && (disabled || req.Role != RoleAdmin) {
-		writeError(w, 400, "cannot disable or demote the current admin")
-		return
-	}
-	wasDisabled := target.Disabled
-	target.DisplayName = req.DisplayName
-	target.Role = req.Role
-	target.Disabled = disabled
-	if err = s.store.UpdateUser(r.Context(), target); err != nil {
-		writeError(w, 503, "service unavailable")
-		return
-	}
-	action := "user-update"
-	if !wasDisabled && disabled {
-		action = "user-disable"
-	} else if wasDisabled && !disabled {
-		action = "user-enable"
-	}
-	s.audit(r, a.user.Username, a.user.ID, action, target.Username, "success", nil)
-	writeJSON(w, 200, map[string]any{"user": publicUser(target)})
-}
-
-func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
-	a, code := s.requireAdmin(w, r)
-	if code != 0 {
-		return
-	}
-	id := r.PathValue("id")
-	target, err := s.store.GetUser(r.Context(), id)
-	if errors.Is(err, ErrNotFound) {
-		writeError(w, 404, "user not found")
-		return
-	}
-	if err != nil {
-		writeError(w, 503, "service unavailable")
-		return
-	}
-	var req struct {
-		NewPassword string `json:"newPassword"`
-	}
-	if decodeJSON(w, r, &req) != nil || !validPassword(req.NewPassword) {
-		writeError(w, 400, "password must be at least 8 characters")
-		return
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), 12)
-	if err != nil {
-		writeError(w, 500, "internal error")
-		return
-	}
-	if err = s.store.SetPassword(r.Context(), id, string(hash)); err != nil {
-		writeError(w, 503, "service unavailable")
-		return
-	}
-	s.audit(r, a.user.Username, a.user.ID, "password-reset", target.Username, "success", nil)
-	w.WriteHeader(204)
-}
-
-func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
-	if _, code := s.requireAdmin(w, r); code != 0 {
-		return
-	}
-	limit := 100
-	if n := r.URL.Query().Get("limit"); n != "" {
-		parsed, err := strconv.Atoi(n)
-		if err != nil || parsed < 1 || parsed > 500 {
-			writeError(w, 400, "limit must be between 1 and 500")
-			return
-		}
-		limit = parsed
-	}
-	events, err := s.store.ListAudit(r.Context(), r.URL.Query().Get("actor"), r.URL.Query().Get("action"), r.URL.Query().Get("result"), limit)
-	if err != nil {
-		writeError(w, 503, "service unavailable")
-		return
-	}
-	writeJSON(w, 200, map[string]any{"events": events})
-}
-
-// originalRequest is what nginx asks about: the method and the address as the
-// browser wrote them (a subrequest's own URI is the internal location's).
-func originalRequest(r *http.Request) (method, uri string, ok bool) {
+// admitSession reads what nginx asks about (the method and the address as the browser wrote them; a subrequest's
+// own URI is the internal location's) and the caller's session, and keeps non-administrators off adminOnly
+// endpoints. Otherwise it answers the request itself and says not ok; audited also records why it refused.
+func (s *Server) admitSession(w http.ResponseWriter, r *http.Request, adminOnly, audited bool) (method, uri string, a authContext, ok bool) {
 	method, uri = r.Header.Get("X-Original-Method"), r.Header.Get("X-Original-URI")
-	return method, uri, method != "" && uri != ""
+	if method == "" || uri == "" {
+		if audited {
+			s.audit(r, "anonymous", "", "authorization", "", "failure", map[string]any{"reason": "missing original request metadata"})
+		}
+		w.WriteHeader(403)
+		return "", "", a, false
+	}
+	a, code := s.authenticate(r, false)
+	if code != 0 {
+		if audited {
+			s.audit(r, "anonymous", "", "authorization", uri, "failure", map[string]any{"method": method})
+		}
+		w.WriteHeader(code)
+		return "", "", a, false
+	}
+	if adminOnly && a.user.Role != RoleAdmin {
+		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method, "reason": "public administrator access required"})
+		w.WriteHeader(http.StatusForbidden)
+		return "", "", a, false
+	}
+	return method, uri, a, true
 }
 
 // handleAuthorize answers for a request nginx routes to the Gateway (its /api/
@@ -445,22 +253,9 @@ func originalRequest(r *http.Request) (method, uri string, ok bool) {
 // then the role's upstream token. nginx picks this endpoint by the location the
 // normalized address matched, so an address written another way (//api/…,
 // /%61pi/…) is judged as the API call it is, never as a page.
-func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
-	method, uri, ok := originalRequest(r)
+func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request, adminOnly bool) {
+	method, uri, a, ok := s.admitSession(w, r, adminOnly, true)
 	if !ok {
-		s.audit(r, "anonymous", "", "authorization", "", "failure", map[string]any{"reason": "missing original request metadata"})
-		w.WriteHeader(403)
-		return
-	}
-	a, code := s.authenticate(r, false)
-	if code != 0 {
-		s.audit(r, "anonymous", "", "authorization", uri, "failure", map[string]any{"method": method})
-		w.WriteHeader(code)
-		return
-	}
-	if r.Pattern == "GET /internal/admin/authorize" && a.user.Role != RoleAdmin {
-		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method, "reason": "public administrator access required"})
-		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	if method != "GET" && method != "HEAD" && r.Header.Get("Authorization") == "" {
@@ -472,12 +267,12 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		s.authorizeStationRequest(w, r, a.user, method, uri)
 		return
 	}
-	if !allowed(a.user.Role, method, uri) {
+	if !authorization.AllowsAPI(string(a.user.Role), method, uri) {
 		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method})
 		w.WriteHeader(403)
 		return
 	}
-	if s.upstream == nil || s.upstream[a.user.Role] == "" {
+	if s.upstream[a.user.Role] == "" {
 		w.WriteHeader(503)
 		return
 	}
@@ -502,20 +297,9 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 // The pages are static and each business call authorizes on its own, so a
 // session is the whole of it; nothing is written through a page. Successful
 // page views are not audited, while role denials are.
-func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request) {
-	method, uri, ok := originalRequest(r)
+func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request, adminOnly bool) {
+	method, uri, a, ok := s.admitSession(w, r, adminOnly, false)
 	if !ok {
-		w.WriteHeader(403)
-		return
-	}
-	a, code := s.authenticate(r, false)
-	if code != 0 {
-		w.WriteHeader(code)
-		return
-	}
-	if r.Pattern == "GET /internal/admin/admit" && a.user.Role != RoleAdmin {
-		s.audit(r, a.user.Username, a.user.ID, "authorization", uri, "denied", map[string]any{"method": method, "reason": "public administrator access required"})
-		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	if method != "GET" && method != "HEAD" {
@@ -533,7 +317,7 @@ func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if !s.assignableRole(a.user.Role) || !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
+	if !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
 		if s.admitsStationOperator(a.user) {
 			w.Header().Set("X-IAM-Page-Redirect", "/admin/stations")
 		}
@@ -578,7 +362,16 @@ func (s *Server) authenticate(r *http.Request, requireBearer bool) (authContext,
 	return authContext{user: user, session: session, token: token}, 0
 }
 
-func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (authContext, int) {
+// signedIn authenticates a console call and answers it when it is not signed in.
+func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, requireBearer bool) (authContext, bool) {
+	a, code := s.authenticate(r, requireBearer)
+	if code != 0 {
+		writeError(w, code, "unauthorized")
+	}
+	return a, code == 0
+}
+
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (authContext, bool) {
 	a, code := s.authenticate(r, true)
 	if code != 0 {
 		message := "unauthorized"
@@ -588,14 +381,14 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (authConte
 			s.audit(r, "anonymous", "", "authorization", r.URL.Path, "denied", nil)
 		}
 		writeError(w, code, message)
-		return authContext{}, code
+		return authContext{}, false
 	}
 	if a.user.Role != RoleAdmin {
 		writeError(w, 403, "forbidden")
 		s.audit(r, a.user.Username, a.user.ID, "authorization", r.URL.Path, "denied", nil)
-		return authContext{}, 403
+		return authContext{}, false
 	}
-	return a, 0
+	return a, true
 }
 
 func (s *Server) audit(r *http.Request, actor, actorID, action, target, result string, detail map[string]any) {
@@ -605,59 +398,6 @@ func (s *Server) audit(r *http.Request, actor, actorID, action, target, result s
 }
 func (s *Server) CleanupExpiredSessions(ctx context.Context) error {
 	return s.store.DeleteExpiredSessions(ctx, time.Now().UTC())
-}
-func (s *Server) limited(username, ip string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := username + "\x00" + ip
-	state := s.failures[key]
-	if _, exists := s.failures[key]; !exists && len(s.failures) >= 10000 {
-		return true
-	}
-	if time.Now().Before(state.until) {
-		return true
-	}
-	if !state.until.IsZero() {
-		delete(s.failures, key)
-	}
-	return false
-}
-func (s *Server) failed(username, ip string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := username + "\x00" + ip
-	if state, exists := s.failures[key]; exists {
-		state.count++
-		if state.count >= 5 {
-			state.count = 0
-			state.until = time.Now().Add(30 * time.Second)
-		}
-		s.failures[key] = state
-		return
-	}
-	if len(s.failures) >= 10000 {
-		now := time.Now()
-		for key, state := range s.failures {
-			if !state.until.IsZero() && !now.Before(state.until) {
-				delete(s.failures, key)
-			}
-		}
-		if len(s.failures) >= 10000 {
-			return
-		}
-	}
-	state := s.failures[key]
-	state.count++
-	if state.count >= 5 {
-		state.count = 0
-		state.until = time.Now().Add(30 * time.Second)
-	}
-	s.failures[key] = state
-}
-func (s *Server) clearFailure(username, ip string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.failures, username+"\x00"+ip)
 }
 func publicUser(u User) User { u.PasswordHash = ""; return u }
 func tokenHash(token string) string {
@@ -681,19 +421,6 @@ func bearer(value string) (string, bool) {
 func validRole(role Role) bool {
 	return role == RoleAdmin || role == RoleOperator || role == RoleViewer
 }
-func validUsername(v string) bool {
-	if len(v) < 3 || len(v) > 32 {
-		return false
-	}
-	for i, c := range v {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || i > 0 && (c == '_' || c == '-')) {
-			return false
-		}
-	}
-	return true
-}
-
-func validPassword(value string) bool { return utf8.RuneCountInString(value) >= 8 && len(value) <= 72 }
 
 // clientIP is the address audit records and the login backoff key on. The
 // service sits behind the console's nginx in every supported deployment, so

@@ -1,55 +1,8 @@
-/* Join Node page: bounded shell matching SiteNetworkSettings, clean method switcher,
-   streamlined scan workspace, balanced forms, and structured operations rail. */
-
-.page-content.join-node-page {
-  display: grid;
-  align-content: start;
-  gap: 16px;
-  width: 100%;
-  max-width: none;
-  min-width: 0;
-  color: var(--ink);
-}
-
-.join-node-page > * {
-  min-width: 0;
-}
-
-/* ---------- header ---------- */
-.join-page-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px 24px;
-  flex-wrap: wrap;
-}
-
-.join-page-head h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 24px;
-  line-height: 1.25;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
+/* Join Node page: method switcher, scan workspace, forms, and operations rail.
+   Shared shell, header, cards, pills, inputs, and disclosures live in styles/forms.css. */
 
 .join-page-head p {
   max-width: 720px;
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.join-page-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.join-page-actions .secondary-button {
-  white-space: nowrap;
 }
 
 /* ---------- cluster context bar ---------- */
@@ -83,26 +36,8 @@
 }
 
 .join-toolbar-field select {
-  appearance: none;
-  -webkit-appearance: none;
   flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
-  height: 40px;
-  padding: 9px 36px 9px 11px;
-  line-height: 20px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background-color: var(--sunken);
-  color: var(--ink);
-  font-size: 13px;
   font-weight: 450;
-  outline: none;
-}
-
-.join-toolbar-field select:focus {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
 }
 
 .join-toolbar-context {
@@ -113,44 +48,15 @@
 }
 
 .join-site-hint {
-  display: inline-flex;
-  align-items: center;
   gap: 7px;
   padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--muted);
   font-size: 12px;
   font-weight: 500;
 }
 
-.join-site-hint i {
+.join-site-hint::before {
   width: 7px;
   height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--soft);
-}
-
-.join-site-hint.is-on {
-  color: var(--green-ink);
-  background: var(--green-soft);
-  border-color: color-mix(in srgb, var(--green) 24%, var(--line));
-}
-
-.join-site-hint.is-on i {
-  background: var(--green);
-}
-
-.join-site-hint.is-warn {
-  color: var(--amber-ink);
-  background: var(--amber-bg);
-  border-color: color-mix(in srgb, var(--orange) 26%, var(--line));
-}
-
-.join-site-hint.is-warn i {
-  background: var(--orange);
 }
 
 .join-inline-link {
@@ -179,29 +85,9 @@
   display: flex;
   align-items: center;
   gap: 11px;
-  min-width: 0;
   min-height: 62px;
   padding: 11px 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
   color: var(--muted);
-  text-align: left;
-  transition:
-    border-color 140ms ease,
-    background 140ms ease;
-}
-
-.join-node-page .join-method-tabs button:hover {
-  border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
-  background: color-mix(in srgb, var(--panel-2) 35%, var(--panel));
-}
-
-.join-node-page .join-method-tabs button[aria-selected="true"] {
-  border-color: var(--blue);
-  background: var(--blue-bg);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 22%, transparent);
 }
 
 .join-node-page .join-method-tabs button:focus-visible,
@@ -212,39 +98,15 @@
 }
 
 .join-node-page .join-method-icon {
-  display: grid;
-  place-items: center;
   width: 34px;
   height: 34px;
-  flex: none;
-  border-radius: 9px;
-  background: var(--panel-2);
-  color: var(--ink-2);
-}
-
-.join-node-page
-  .join-method-tabs
-  button[aria-selected="true"]
-  .join-method-icon {
-  background: var(--panel);
-  color: var(--blue);
 }
 
 .join-node-page .join-method-copy {
-  display: grid;
   gap: 2px;
-  min-width: 0;
-}
-
-.join-node-page .join-method-copy strong {
-  color: var(--ink);
-  font-size: 13.5px;
-  font-weight: 650;
 }
 
 .join-node-page .join-method-copy small {
-  color: var(--muted);
-  font-size: 12px;
   font-weight: 450;
   line-height: 1.4;
 }
@@ -272,15 +134,6 @@
 }
 
 /* ---------- scan discovery workspace ---------- */
-.join-panel {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-}
-
 .join-panel-head {
   display: flex;
   align-items: center;
@@ -349,19 +202,11 @@
 }
 
 .join-class-access-panel > summary {
-  display: flex;
-  align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   padding: 10px 18px;
-  cursor: pointer;
-  list-style: none;
   color: var(--ink-2);
   font-size: 12.5px;
-}
-
-.join-class-access-panel > summary::-webkit-details-marker {
-  display: none;
 }
 
 .join-class-access-panel > summary:hover {
@@ -387,24 +232,11 @@
   margin-left: auto;
 }
 
-.join-chevron {
-  color: var(--muted);
-  transition: transform 150ms ease;
-}
-
-.join-class-access-panel[open] .join-chevron {
-  transform: rotate(180deg);
-}
-
 .join-class-access-body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px 16px;
   padding: 4px 18px 16px;
-}
-
-.join-class-access-panel:not([open]) > .join-class-access-body {
-  display: none;
 }
 
 .join-class-access {
@@ -445,20 +277,9 @@
 }
 
 .join-class-access .form-grid input {
-  width: 100%;
   height: 38px;
   padding: 0 10px;
-  border: 1px solid var(--line-strong);
   border-radius: 9px;
-  background: var(--sunken);
-  color: var(--ink);
-  font-size: 13px;
-  outline: none;
-}
-
-.join-class-access .form-grid input:focus {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
 }
 
 .join-class-access-note {
@@ -562,11 +383,6 @@
   color: var(--muted);
 }
 
-.join-node-page .join-machine-search:focus-within {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
-}
-
 .join-node-page .join-machine-search input {
   width: 100%;
   min-width: 0;
@@ -581,10 +397,10 @@
   color: var(--soft);
 }
 
-.join-add-ssh-btn {
-  height: 36px !important;
-  padding: 0 12px !important;
-  font-size: 12px !important;
+.join-node-page .join-add-ssh-btn.secondary-button {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -735,10 +551,6 @@
   border-color: color-mix(in srgb, var(--green) 28%, var(--line));
   background: var(--green-soft);
   color: var(--green-ink);
-}
-
-.join-machine-kind.is-unknown {
-  color: var(--muted);
 }
 
 .join-machine-location {
@@ -978,10 +790,6 @@
   color: var(--amber-ink);
   background: var(--amber-bg);
 }
-.join-node-page .join-rail-chip.is-success {
-  color: var(--green-ink);
-  background: var(--green-soft);
-}
 
 .join-node-page .join-rail-list {
   display: grid;
@@ -1155,36 +963,15 @@
 }
 
 .join-node-page .join-rail-history > summary {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 11px 16px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 650;
-  cursor: pointer;
-  list-style: none;
-}
-
-.join-node-page .join-rail-history > summary::-webkit-details-marker {
-  display: none;
-}
-.join-node-page .join-rail-history > summary svg {
-  transition: transform 150ms ease;
-}
-.join-node-page .join-rail-history[open] > summary svg {
-  transform: rotate(180deg);
 }
 
 /* ---------- SSH and Join Code panels ---------- */
-.join-method-panel {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-}
-
 .join-method-head {
   display: flex;
   align-items: flex-start;
@@ -1235,10 +1022,6 @@
   gap: 14px 16px;
 }
 
-.join-method-fields.is-two-col {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .join-method-fields > label {
   display: grid;
   align-content: start;
@@ -1247,34 +1030,6 @@
   color: var(--ink-2);
   font-size: 12.5px;
   font-weight: 600;
-}
-
-.join-method-fields input,
-.join-method-fields select {
-  width: 100%;
-  height: 40px;
-  min-width: 0;
-  padding: 0 11px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background-color: var(--sunken);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 400;
-  outline: none;
-}
-
-.join-method-fields select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 9px 36px 9px 11px;
-  line-height: 20px;
-}
-
-.join-method-fields input:focus,
-.join-method-fields select:focus {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
 }
 
 .join-method-fields small {
@@ -1294,13 +1049,8 @@
 
 .join-node-advanced summary {
   color: var(--ink);
-  cursor: pointer;
   font-size: 12.5px;
   font-weight: 650;
-}
-
-.join-node-advanced:not([open]) > :not(summary) {
-  display: none;
 }
 
 .join-form-advanced {
@@ -1310,18 +1060,12 @@
 }
 
 .join-form-advanced > summary {
-  display: flex;
-  align-items: center;
   gap: 11px;
   min-height: 54px;
   padding: 10px 14px;
   border-radius: 11px;
-  list-style: none;
 }
 
-.join-form-advanced > summary::-webkit-details-marker {
-  display: none;
-}
 .join-form-advanced > summary:hover {
   background: var(--sunken);
 }
@@ -1358,16 +1102,6 @@
   color: var(--muted);
   font-size: 11.5px;
   font-weight: 400;
-}
-
-.join-advanced-chevron {
-  flex: 0 0 auto;
-  color: var(--muted);
-  transition: transform 150ms ease;
-}
-
-.join-form-advanced[open] .join-advanced-chevron {
-  transform: rotate(180deg);
 }
 
 .join-advanced-body {
@@ -1437,24 +1171,12 @@
 
 .join-code-advanced-fields textarea {
   box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
   min-height: 78px;
   padding: 9px 11px;
   resize: vertical;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--sunken);
-  color: var(--ink);
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 12px;
   line-height: 1.5;
-}
-
-.join-code-advanced-fields textarea:focus {
-  border-color: var(--blue);
-  outline: none;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
 }
 
 .join-method-actions {
@@ -1819,7 +1541,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .join-method-fields,
-  .join-method-fields.is-two-col,
   .join-form-advanced .join-ssh-advanced-fields,
   .join-form-advanced .join-code-advanced-fields,
   .join-class-access .form-grid {

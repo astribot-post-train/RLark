@@ -35,9 +35,6 @@ func joinInstallCommand(j *rlarkv1alpha1.NodeJoin, command string) string {
 }
 
 func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.NodeJoin, output string) error {
-	if j.UID == "" {
-		return nil
-	}
 	var uid string
 	var currentAttempt bool
 	for _, raw := range strings.Split(output, "\n") {
@@ -88,10 +85,6 @@ func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.Node
 }
 
 func (g *Service) verifyNativeJoinUID(ctx context.Context, j *rlarkv1alpha1.NodeJoin, uid string) error {
-	if g.hooks.ProxyKubeRequest == nil {
-		return fmt.Errorf("member API is unavailable to verify the SSH join's Node UID")
-	}
-
 	var transient error
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 20*time.Second, true, func(call context.Context) (bool, error) {
 		response, err := g.hooks.ProxyKubeRequest(call, http.MethodGet, provisionAgentID(j.Spec.ClusterID), "api/v1/nodes/"+j.Spec.NodeName, nil)

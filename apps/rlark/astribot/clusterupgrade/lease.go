@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -80,9 +79,6 @@ type Guard struct {
 // An expired release CLI is fenced by the renewed Lease. A Job executor also
 // requires confirmExited to independently prove it terminated.
 func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, executor string, confirmExited func(context.Context, string, string) (bool, error)) (*Guard, context.Context, error) {
-	if holder == "" || executor == "" {
-		return nil, ctx, fmt.Errorf("lease holder and executor identity are required")
-	}
 	current, err := leases.Get(ctx, LeaseName, metav1.GetOptions{})
 	if err != nil {
 		return nil, ctx, fmt.Errorf("read member upgrade lease: %w", err)
@@ -91,14 +87,10 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 	previousExecutor := current.Annotations[executorAnnotation]
 	now := time.Now()
 	if previous != "" && (previous != holder || previousExecutor != executor) {
-		if current.Spec.RenewTime == nil || current.Spec.LeaseDurationSeconds == nil ||
-			now.Before(current.Spec.RenewTime.Add(time.Duration(*current.Spec.LeaseDurationSeconds)*time.Second)) {
+		if !leaseLapsed(current, now) {
 			return nil, ctx, &LeaseConflict{Holder: previous}
 		}
-		if !strings.HasPrefix(previous, "rlarkctl-release/") || previous != "rlarkctl-release/"+previousExecutor || previousExecutor == "" {
-			if confirmExited == nil {
-				return nil, ctx, &LeaseConflict{Holder: previous}
-			}
+		if previousExecutor == "" || previous != "rlarkctl-release/"+previousExecutor {
 			exited, err := confirmExited(ctx, previous, previousExecutor)
 			if err != nil {
 				return nil, ctx, fmt.Errorf("cannot verify that %q exited: %w", previous, err)
@@ -143,11 +135,10 @@ func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error)
 	if err != nil {
 		return nil, err
 	}
-	if ptr.Deref(current.Spec.HolderIdentity, "") != g.holder || current.Annotations[executorAnnotation] != g.executor {
+	if !g.owns(current) {
 		return nil, errors.Join(ErrLeaseLost, &LeaseConflict{Holder: ptr.Deref(current.Spec.HolderIdentity, "")})
 	}
-	if current.Spec.RenewTime == nil || current.Spec.LeaseDurationSeconds == nil ||
-		!time.Now().Before(current.Spec.RenewTime.Add(time.Duration(*current.Spec.LeaseDurationSeconds)*time.Second)) {
+	if leaseExpired(current, time.Now()) {
 		return nil, fmt.Errorf("%w: expired", ErrLeaseLost)
 	}
 	return current, nil
@@ -199,27 +190,42 @@ func (g *Guard) renew(ctx context.Context, expires time.Time) {
 	}
 }
 
+func (g *Guard) owns(lease *coordinationv1.Lease) bool {
+	return ptr.Deref(lease.Spec.HolderIdentity, "") == g.holder && lease.Annotations[executorAnnotation] == g.executor
+}
+
 func (g *Guard) update(ctx context.Context, release bool) error {
 	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
-	if ptr.Deref(current.Spec.HolderIdentity, "") != g.holder || current.Annotations[executorAnnotation] != g.executor {
+	if !g.owns(current) {
 		return &LeaseConflict{Holder: ptr.Deref(current.Spec.HolderIdentity, "")}
 	}
-	if release {
+	now := time.Now()
+	switch {
+	case release:
 		current.Spec.HolderIdentity = nil
 		delete(current.Annotations, executorAnnotation)
-	} else {
-		now := time.Now()
-		if current.Spec.RenewTime == nil || current.Spec.LeaseDurationSeconds == nil ||
-			!now.Before(current.Spec.RenewTime.Add(time.Duration(*current.Spec.LeaseDurationSeconds)*time.Second)) {
-			return fmt.Errorf("member upgrade lease expired")
-		}
+	case leaseExpired(current, now):
+		return fmt.Errorf("member upgrade lease expired")
+	default:
 		current.Spec.RenewTime = ptr.To(metav1.NewMicroTime(now))
 	}
 	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
 	return err
+}
+
+// leaseLapsed reports renewal data that is present and past due. Another
+// holder without renewal data is never presumed to have expired.
+func leaseLapsed(lease *coordinationv1.Lease, now time.Time) bool {
+	return lease.Spec.RenewTime != nil && lease.Spec.LeaseDurationSeconds != nil &&
+		!now.Before(lease.Spec.RenewTime.Add(time.Duration(*lease.Spec.LeaseDurationSeconds)*time.Second))
+}
+
+// leaseExpired fails closed for the current holder: missing renewal data counts as expired.
+func leaseExpired(lease *coordinationv1.Lease, now time.Time) bool {
+	return lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil || leaseLapsed(lease, now)
 }
 
 func (g *Guard) stopRenewing() {

@@ -24,14 +24,30 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
 )
 
-// setupAstribotControllers sets up our controllers of the cluster agent: the node Agents, the resident
-// PriorityClass and the rollout of RLark's DaemonSets.
-func (c *clusterAgent) setupAstribotControllers(mm, localManager ctrl.Manager, lm interface{ Add(manager.Runnable) error }, mclient, local client.Client, clusterID, agentType string) error {
+// astribotManagementOptions makes the management manager's options the site's. The agent serves its metrics and
+// probes itself, the same in every mode, so the manager serves none. And the agent may read only its own Cluster
+// (named as its namespace); a list of every Cluster would be refused.
+func astribotManagementOptions(clusterID string, options ctrl.Options) ctrl.Options {
+	options.Metrics = metricsserver.Options{BindAddress: "0"}
+	options.Cache.ByObject = map[client.Object]cache.ByObject{
+		&rlarkv1alpha1.Cluster{}: {Field: fields.OneTermEqualSelector("metadata.name", clusterID)},
+	}
+	return options
+}
+
+// prepareAstribot sets up our controllers of the cluster agent (the node Agents, the resident PriorityClass and
+// the rollout of RLark's DaemonSets) and returns how the managers start. The agent is ready once the first
+// watches of both sides have synced; they are asked for here, before the managers start, so "every informer has
+// synced" cannot be true while a controller has yet to ask for its own.
+func (c *clusterAgent) prepareAstribot(ctx context.Context, mm, localManager ctrl.Manager, lm interface {
+	Start(ctx context.Context) error
+	Add(manager.Runnable) error
+}, mclient, local client.Client, clusterID, agentType string) (func(context.Context) error, error) {
 	// Node Agents connect as this agent does; without its own SSH address they take the Server's
 	// SSH port on the host of --server-address, as rlarkadm renders it.
 	serverURL, err := url.Parse(c.a.config.ClientConfig.ServerAddress)
 	if err != nil {
-		return fmt.Errorf("parse server address: %w", err)
+		return nil, fmt.Errorf("parse server address: %w", err)
 	}
 	sshAddress := cmp.Or(c.a.config.RLarkServerSSHAddress, fmt.Sprintf("client@%s:%d", serverURL.Hostname(), constants.ServerSSHPort))
 	nodeAgents := &nodeagent.Reconciler{
@@ -53,43 +69,13 @@ func (c *clusterAgent) setupAstribotControllers(mm, localManager ctrl.Manager, l
 		},
 	}
 	if err := nodeAgents.Setup(mm, localManager); err != nil {
-		return fmt.Errorf("setup node Agent controller: %w", err)
+		return nil, fmt.Errorf("setup node Agent controller: %w", err)
 	}
-
-	// The PriorityClass per-node resident workloads name, and the rollout of every DaemonSet RLark places.
 	if err := lm.Add(&resident.PriorityClass{Local: local}); err != nil {
-		return fmt.Errorf("setup resident PriorityClass: %w", err)
+		return nil, fmt.Errorf("setup resident PriorityClass: %w", err)
 	}
 	if err := (&rollout.Updater{Local: localManager.GetClient()}).Setup(localManager); err != nil {
-		return fmt.Errorf("setup DaemonSet rollout controller: %w", err)
-	}
-	return nil
-}
-
-// astribotManagementOptions makes the management manager's options the site's. The agent serves its metrics and
-// probes itself, the same in every mode, so the manager serves none. And the agent may read only its own Cluster
-// (named as its namespace); a list of every Cluster would be refused.
-func astribotManagementOptions(clusterID string, options ctrl.Options) ctrl.Options {
-	options.Metrics = metricsserver.Options{BindAddress: "0"}
-	options.Cache.ByObject = map[client.Object]cache.ByObject{
-		&rlarkv1alpha1.Cluster{}: {Field: fields.OneTermEqualSelector("metadata.name", clusterID)},
-	}
-	return options
-}
-
-// prepareAstribot installs site controllers and prepares supervised manager startup.
-//
-// The agent is ready once the first watches of both sides have synced. The
-// watches the controllers hold are asked for here, before the managers
-// start, so that "every informer has synced" cannot be true while a
-// controller has yet to ask for its own. A watch that does not sync in time
-// stops its manager, and with it the agent.
-func (c *clusterAgent) prepareAstribot(ctx context.Context, mm, localManager ctrl.Manager, lm interface {
-	Start(ctx context.Context) error
-	Add(manager.Runnable) error
-}, mclient, local client.Client, clusterID, agentType string) (func(context.Context) error, error) {
-	if err := c.setupAstribotControllers(mm, localManager, lm, mclient, local, clusterID, agentType); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("setup DaemonSet rollout controller: %w", err)
 	}
 	for _, object := range []client.Object{&rlarkv1alpha1.Cluster{}, &rlarkv1alpha1.Task{}, &rlarkv1alpha1.Node{}, &rlarkv1alpha1.Pod{}, &rlarkv1alpha1.Addon{}} {
 		if _, err := mm.GetCache().GetInformer(ctx, object, cache.BlockUntilSynced(false)); err != nil {

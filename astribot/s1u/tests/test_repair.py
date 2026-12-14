@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 import power  # noqa: E402
+import power_service  # noqa: E402
 import repair  # noqa: E402
 
 STUCK = {"rlark.io/camera-state": "stuck", "rlark.io/self-check-state": "failed"}
@@ -75,7 +76,7 @@ def test_a_step_takes_the_robot_from_its_run_and_gives_it_back(tmp_path, monkeyp
     service, pipeline, clock, calls, events = robot(tmp_path)
     service.node.update(labels={power.CLAIM: "run-a"})
     service.mirror()
-    assert power.repair_refusal(service) == ""
+    assert power_service.repair_refusal(service) == ""
     seen = []
     pipeline.sleep = lambda seconds: seen.append((tmp_path / "claim").exists()) or device.unlink(missing_ok=True)
     pipeline.tick(STUCK, CAMERAS)

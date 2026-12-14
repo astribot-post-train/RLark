@@ -1,14 +1,15 @@
 package release
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"k8s.io/apimachinery/pkg/types"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // State is what an environment runs, in the terms a release states it. The command reads it from the site, derives
@@ -40,9 +41,8 @@ type ComposeFile struct {
 }
 
 type ClusterState struct {
-	// Live snapshot identity and mode, excluded from release records.
-	clusterUID        types.UID
-	nodeAgentsEnabled bool
+	// clusterUID is the Cluster the state was read of, which a node agent image change is bound to.
+	clusterUID types.UID
 	// agentShape is the agent's memory limit and metrics address as read; every release states agentShape.
 	agentShape string
 	Agent      string `json:"agent"`
@@ -112,76 +112,84 @@ func changed(stage, what, from, to string, into *[]Change) {
 
 // Changes is what the named stage changes to bring current to desired.
 func Changes(stage string, current, desired State) []Change {
+	kind := stageKinds[stage]
 	var out []Change
-	clusters := slices.Sorted(maps.Keys(desired.Clusters))
-	switch stage {
-	case "gateway":
-		if desired.Compose != nil {
-			changed(stage, "control plane compose file", fileDigest(current.Compose.File), fileDigest(desired.Compose.File), &out)
-			variables := maps.Clone(current.Compose.Variables)
-			maps.Copy(variables, desired.Compose.Variables)
-			for _, key := range slices.Sorted(maps.Keys(variables)) {
-				changed(stage, "control plane "+key, current.Compose.Variables[key], desired.Compose.Variables[key], &out)
-			}
+	if kind.diff != nil {
+		kind.diff(stage, current, desired, &out)
+	}
+	for _, service := range kind.services {
+		changedService(stage, service, current, desired, &out)
+	}
+	return out
+}
+
+// composeChanges are the compose file and values, which the gateway's stage writes whichever service of it a run
+// starts first.
+func composeChanges(stage string, current, desired State, out *[]Change) {
+	if desired.Compose == nil {
+		return
+	}
+	changed(stage, "control plane compose file", registry.Digest([]byte(current.Compose.File)), registry.Digest([]byte(desired.Compose.File)), out)
+	variables := maps.Clone(current.Compose.Variables)
+	maps.Copy(variables, desired.Compose.Variables)
+	for _, key := range slices.Sorted(maps.Keys(variables)) {
+		changed(stage, "control plane "+key, current.Compose.Variables[key], desired.Compose.Variables[key], out)
+	}
+}
+
+func agentChanges(stage string, current, desired State, out *[]Change) {
+	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
+		now, want := current.Clusters[name], desired.Clusters[name]
+		changed(stage, name+" agent", now.Agent, want.Agent, out)
+		changed(stage, name+" agent --image", now.Tools, want.Tools, out)
+		changed(stage, name+" agent shape", now.agentShape, agentShape, out)
+	}
+}
+
+func nodeAgentChanges(stage string, current, desired State, out *[]Change) {
+	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
+		changed(stage, name+" node agents", current.Clusters[name].NodeAgent, desired.Clusters[name].NodeAgent, out)
+	}
+}
+
+// stationAgentDiff are the Station agents' images and pull account. A container the cluster's DaemonSets do not have
+// is not compared: the cluster runs none of it.
+func stationAgentDiff(stage string, current, desired State, out *[]Change) {
+	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
+		now, want := current.Clusters[name], desired.Clusters[name]
+		if now.StationAgent != "" {
+			changed(stage, name+" station-agent", now.StationAgent, want.StationAgent, out)
 		}
-		changedService(stage, "rlark-gateway", current, desired, &out)
-	case "station-api":
-		changedService(stage, stationAPI, current, desired, &out)
-	case "controller":
-		changedService(stage, stationController, current, desired, &out)
-	case "cluster-agents":
-		for _, name := range clusters {
-			now, want := current.Clusters[name], desired.Clusters[name]
-			changed(stage, name+" agent", now.Agent, want.Agent, &out)
-			changed(stage, name+" agent --image", now.Tools, want.Tools, &out)
-			changed(stage, name+" agent shape", now.agentShape, agentShape, &out)
+		if now.StationWireguard != "" {
+			changed(stage, name+" station-wireguard", now.StationWireguard, want.StationWireguard, out)
 		}
-	case "node-agents":
-		for _, name := range clusters {
-			changed(stage, name+" node agents", current.Clusters[name].NodeAgent, desired.Clusters[name].NodeAgent, &out)
+		if now.GatewayProgram != "" {
+			changed(stage, name+" gateway-program", now.GatewayProgram, want.GatewayProgram, out)
 		}
-	case "station-agents":
-		for _, name := range clusters {
-			// A container the cluster's DaemonSets do not have is not compared: the cluster runs none of it.
-			now, want := current.Clusters[name], desired.Clusters[name]
-			if now.StationAgent != "" {
-				changed(stage, name+" station-agent", now.StationAgent, want.StationAgent, &out)
-			}
-			if now.StationWireguard != "" {
-				changed(stage, name+" station-wireguard", now.StationWireguard, want.StationWireguard, &out)
-			}
-			if now.GatewayProgram != "" {
-				changed(stage, name+" gateway-program", now.GatewayProgram, want.GatewayProgram, &out)
-			}
-			if want.StationPullSecret != "" {
-				changed(stage, name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &out)
-			}
+		if want.StationPullSecret != "" {
+			changed(stage, name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, out)
 		}
-	case "server":
-		changedService(stage, "rlark-server", current, desired, &out)
-		changedService(stage, "rlark-controller-manager", current, desired, &out)
-	case "console":
-		changedService(stage, "astribot-iam", current, desired, &out)
-		changedService(stage, "rlark-ui", current, desired, &out)
-	case "addons":
-		for _, name := range clusters {
-			now := current.Clusters[name].Addons
-			for _, addon := range slices.Sorted(maps.Keys(desired.Clusters[name].Addons)) {
-				want := desired.Clusters[name].Addons[addon]
-				was, installed := now[addon]
-				if !installed {
-					out = append(out, Change{Stage: stage, What: name + "/" + addon, To: "install " + want.Version})
-					continue
-				}
-				changed(stage, name+"/"+addon+" version", was.Version, want.Version, &out)
-				// Only the values the release states are its; the others stay as whoever installed the Addon set them.
-				for _, key := range slices.Sorted(maps.Keys(want.Values)) {
-					changed(stage, name+"/"+addon+" "+key, was.Values[key], want.Values[key], &out)
-				}
+	}
+}
+
+// addonChanges are the Addons to install, and the versions and values of those installed. Only the values the
+// release states are its; the others stay as whoever installed the Addon set them.
+func addonChanges(stage string, current, desired State, out *[]Change) {
+	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
+		now := current.Clusters[name].Addons
+		for _, addon := range slices.Sorted(maps.Keys(desired.Clusters[name].Addons)) {
+			want := desired.Clusters[name].Addons[addon]
+			was, installed := now[addon]
+			if !installed {
+				*out = append(*out, Change{Stage: stage, What: name + "/" + addon, To: "install " + want.Version})
+				continue
+			}
+			changed(stage, name+"/"+addon+" version", was.Version, want.Version, out)
+			for _, key := range slices.Sorted(maps.Keys(want.Values)) {
+				changed(stage, name+"/"+addon+" "+key, was.Values[key], want.Values[key], out)
 			}
 		}
 	}
-	return out
 }
 
 // Merged is the Addon as it is to be written: its values as they are, with those stated taking their stated value.
@@ -283,11 +291,6 @@ func changedService(stage, service string, current, desired State, out *[]Change
 	} else if want := desired.ControlPlaneConfig[service]; want != "" {
 		changed(stage, service+" definition", current.ControlPlaneConfig[service], want, out)
 	}
-}
-
-// fileDigest names a file's content in a line.
-func fileDigest(content string) string {
-	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(content)))
 }
 
 // jsonValue is v as encoding/json reads it back: maps of any, slices of any, float64.

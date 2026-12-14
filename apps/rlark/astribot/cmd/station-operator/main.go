@@ -17,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -67,63 +68,46 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	reader := stationidentity.NewKubernetesClusterRegistry(management, core, *readNamespace, nil)
+	reader := stationidentity.NewKubernetesClusterRegistry(management, core, *readNamespace)
 	targets := stationops.KubernetesTargets{
 		Management: management, Members: reader, Scope: core.CoreV1().ConfigMaps(stationops.ScopeNamespace),
 	}
 	commands := core.CoreV1().ConfigMaps(*commandNamespace)
 	holds := core.CoreV1().ConfigMaps(*holdNamespace)
+	results := stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)}
 	if *mode == "dispatcher" {
-		dispatcher := stationops.Dispatcher{
-			Commands: commands, Results: stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)},
-			Targets: targets, Writers: stationidentity.NewKubernetesClusterRegistry(management, core, *writeNamespace, nil),
-		}
-		go func() {
-			ticker := time.NewTicker(500 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				cycle, done := context.WithTimeout(ctx, time.Second)
-				err := dispatcher.DeliverHolds(cycle, holds)
-				done()
-				if err != nil && ctx.Err() == nil {
-					slog.Warn("station hold store not reconciled", "error", err)
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-			}
-		}()
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		for {
-			if err := dispatcher.Once(ctx); err != nil && ctx.Err() == nil {
-				slog.Warn("station dispatcher could not reconcile command journal")
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-			}
-		}
+		runDispatcher(ctx, stationops.Dispatcher{
+			Commands: commands, Results: results, Targets: targets,
+			Writers: stationidentity.NewKubernetesClusterRegistry(management, core, *writeNamespace),
+		}, holds)
+		return nil
 	}
-	key, err := submission.LoadPublicKey(*keyPath)
+	return runGateway(ctx, *address, *keyPath, targets, commands, results, holds, core.CoreV1().ConfigMaps(*restartNamespace))
+}
+
+func runGateway(
+	ctx context.Context,
+	address, keyPath string,
+	targets stationops.KubernetesTargets,
+	commands coreclient.ConfigMapInterface,
+	results stationops.KubernetesExecutionJournal,
+	holds, restarts coreclient.ConfigMapInterface,
+) error {
+	key, err := submission.LoadPublicKey(keyPath)
 	if err != nil {
 		return fmt.Errorf("load dedicated station public key: %w", err)
 	}
 	routes := http.NewServeMux()
 	reads := stationops.ReadRoutes{Targets: targets}
 	reads.Register(routes)
-	stationops.OperationStatus{Reads: reads, Commands: commands,
-		Results: stationops.KubernetesExecutionJournal{Results: core.CoreV1().ConfigMaps(*resultNamespace)}}.Register(routes)
+	stationops.OperationStatus{Reads: reads, Commands: commands, Results: results}.Register(routes)
 	journal := stationops.KubernetesJournal{Commands: commands}
 	stationops.CommandRoutes{
 		Targets: targets, Journal: journal, Holds: stationops.Holds{Records: holds},
-		Restarts: stationops.RestartQueue{Commands: journal, Reservations: core.CoreV1().ConfigMaps(*restartNamespace), Members: reader},
+		Restarts: stationops.RestartQueue{Commands: journal, Reservations: restarts, Members: targets.Members},
 	}.Register(routes)
 	server := http.Server{
-		Addr: *address, Handler: stationops.NewGateway(key, routes),
+		Addr: address, Handler: stationops.NewGateway(key, routes),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 	}
@@ -137,4 +121,38 @@ func run(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// runDispatcher delivers station holds every half second and the command
+// journal every two seconds until ctx ends.
+func runDispatcher(ctx context.Context, dispatcher stationops.Dispatcher, holds coreclient.ConfigMapInterface) {
+	go func() {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			cycle, done := context.WithTimeout(ctx, time.Second)
+			err := dispatcher.DeliverHolds(cycle, holds)
+			done()
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("station hold store not reconciled", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		if err := dispatcher.Once(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("station dispatcher could not reconcile command journal", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

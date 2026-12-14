@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { validateDiscovery, isSiteNetworkConflict, siteDisplay, siteOfCluster } from "../dist/test/astribot/lib/siteNetwork.js";
+import { validateDiscovery, siteDisplay, siteOfCluster } from "../dist/test/astribot/lib/siteNetwork.js";
 import { parseAdminRoute } from "../dist/test/utils/route.js";
 
 const discovery = (ranges = ["192.168.31.0/24"], intervalSeconds = 30) => ({
@@ -26,10 +26,18 @@ test("unclassified discovery ports accept bounded unique ports", () => {
   assert.match(validateDiscovery({ ...discovery(), includeUnclassified: true, sshPorts: [65536] }, false), /unique integers/);
 });
 
+const readSiteSettingsSources = async () =>
+  (await Promise.all([
+    "../src/astribot/pages/SiteNetworkSettings.tsx",
+    "../src/astribot/pages/SiteDiscoveryEditor.tsx",
+    "../src/astribot/pages/NetworkDiagnostics.tsx",
+    "../src/astribot/pages/useSiteInsights.ts",
+  ].map((p) => readFile(new URL(p, import.meta.url), "utf8")))).join("\n");
+
 test("admin stations network subroute parses and page exposes conflict recovery and fixed warnings", async () => {
   assert.deepEqual(parseAdminRoute("/admin/stations/network"), { page: "stations", sub: "network" });
-  const source = await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8");
-  assert.match(source, /isSiteNetworkConflict\(reason\)/);
+  const source = await readSiteSettingsSources();
+  assert.match(source, /reason instanceof ApiError && reason.status === 409/);
   assert.match(source, /includeUnclassified/);
   assert.match(source, /sshPorts/);
   assert.match(source, /已重新加载最新配置/);
@@ -37,8 +45,6 @@ test("admin stations network subroute parses and page exposes conflict recovery 
   assert.match(source, /Hub 直连的私网也会扫描/);
   assert.match(source, /已有 Machine 不会自动删除/);
   assert.match(source, /没有已入网 Hub 的站点不会扫描/);
-  assert.equal(isSiteNetworkConflict({ status: 409 }), true);
-  assert.equal(isSiteNetworkConflict({ status: 403 }), false);
 });
 
 test("a cluster's discovered machines are scoped to the site that lists it", () => {
@@ -54,7 +60,7 @@ test("a cluster's discovered machines are scoped to the site that lists it", () 
 });
 
 test("discovery workbench uses site tabs and a shared scanning rules panel", async () => {
-  const source = await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8");
+  const source = await readSiteSettingsSources();
   assert.match(source, /<div\b[^>]*\bclassName="site-network-sites"[^>]*\brole="tablist"/);
   assert.doesNotMatch(source, /\bsite-network-cards\b/);
 
@@ -83,36 +89,39 @@ test("site labels follow cluster display names without losing their site identit
   assert.equal(siteDisplay({ name: "lab", clusters: ["unknown"] }, names).title, "unknown");
   assert.equal(siteDisplay({ name: "lab", clusters: [] }, names).title, "lab");
 
-  const source = await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8");
+  const source = await readSiteSettingsSources();
   assert.match(source, /<strong title=\{display.title\}>\{display.title\}<\/strong>/);
   assert.match(source, /const active = site.name === selectedSite/);
-  assert.match(source, /<p>\{selectedDisplay.title\}/);
-  assert.match(source, /selectedSiteData.discovery\?\.enabled/);
-  assert.match(source, /<details className="site-network-context"/);
-  assert.match(source, /<details className="site-network-activity">/);
+  assert.match(source, /<p>\s*\{display\.title\}/);
+  assert.match(source, /site\.discovery\?\.enabled/);
+  assert.match(source, /<details[\s\S]*className="site-network-context astribot-disclosure"/);
+  assert.match(source, /<details className="site-network-activity astribot-disclosure">/);
 });
 
 test("the discovery page is one workbench with site activity cards at the bottom", async () => {
-  const source = await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8");
-  const styles = await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.css", import.meta.url), "utf8");
+  const source = await readSiteSettingsSources();
+  const styles = [
+    await readFile(new URL("../src/astribot/styles/forms.css", import.meta.url), "utf8"),
+    await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.css", import.meta.url), "utf8"),
+  ].join("\n");
   assert.ok(!styles.includes("var(--amber)"), "--amber is not defined in production tokens");
-  assert.match(styles, /\.site-network-page\s*\{[^}]*width: 100%[^}]*max-width: none/);
+  assert.match(styles, /\.astribot-form-page\s*\{[^}]*width: 100%[^}]*max-width: none/);
   assert.match(source, /className="site-network-board"/);
   assert.match(source, /className="site-network-sites" role="tablist"/);
-  assert.match(source, /className="site-network-workspace"/);
+  assert.match(source, /className="site-network-workspace astribot-panel-card"/);
   assert.match(source, /className="site-network-bottom"/);
   for (const card of ["最近扫描事件", "站点发现负载", "Astribot 机器人", "查看场站节点"]) assert.match(source, new RegExp(card));
   assert.match(source, /machinesApi\.list\(\)/);
   assert.match(source, /siteNodesApi\.list\(cluster\)/);
   assert.match(styles, /\.site-network-bottom\s*\{[^}]*grid-template-columns/);
-  assert.match(styles, /\.site-network-rules-panel:not\(\[open\]\) > \.site-network-rules\s*[,{]/);
+  assert.match(styles, /\.astribot-disclosure:not\(\[open\]\) > :not\(summary\)\s*\{/);
   assert.match(styles, /\.site-network-sites\s*\{[^}]*repeat\(auto-fit/);
   assert.match(source, /<footer className="site-network-editor-actions">[\s\S]+保存设置/);
-  assert.match(source, /<details className="site-network-diagnostics">[\s\S]+site-network-health/);
-  assert.match(source, /<details className="site-network-advanced"[\s\S]+draft\.includeUnclassified/);
+  assert.match(source, /<details className="site-network-diagnostics astribot-panel-card astribot-disclosure">[\s\S]+site-network-health/);
+  assert.match(source, /<details[\s\S]*className="site-network-advanced astribot-disclosure"[\s\S]+draft\.includeUnclassified/);
   assert.match(source, /已开启[\s\S]+已关闭/);
-  assert.match(source, /<SiteScan key=\{selectedSite\}/);
+  assert.match(source, /<SiteScan key=\{site\.name\}/);
   assert.doesNotMatch(source, /扫描频率|扫描间隔|DiscoveryStale/);
-  assert.match(styles, /\.site-network-field select,\s*\.site-network-range-row input\s*\{[^}]*background-color:/);
-  assert.match(styles, /\.site-network-page\s*\{[^}]*align-content: start/);
+  assert.match(styles, /\.astribot-input-group :is\(input, select, textarea\)\s*\{[^}]*background-color:/);
+  assert.match(styles, /\.astribot-form-page\s*\{[^}]*align-content: start/);
 });

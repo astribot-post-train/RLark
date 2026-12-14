@@ -140,16 +140,6 @@ func (m *memoryStore) DeleteSession(_ context.Context, id string) error {
 	delete(m.sessions, id)
 	return nil
 }
-func (m *memoryStore) DeleteUserSessions(_ context.Context, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for sid, s := range m.sessions {
-		if s.UserID == id {
-			delete(m.sessions, sid)
-		}
-	}
-	return nil
-}
 func (m *memoryStore) ListSessions(_ context.Context, userID, currentID string) ([]SessionView, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -186,7 +176,7 @@ func (m *memoryStore) ListAudit(context.Context, string, string, string, int) ([
 
 func TestLoginOpaqueSessionAndSessionEndpoints(t *testing.T) {
 	store := newMemoryStore()
-	handler := NewServer(store, time.Hour, false, map[Role]string{RoleAdmin: "upstream-secret"}).Handler()
+	handler := NewServer(store, time.Hour, false, map[Role]string{RoleAdmin: "upstream-secret"}, nil).Handler()
 	login := httptest.NewRequest(http.MethodPost, "/api/iam/login", strings.NewReader(`{"username":"ADMIN","password":"astribot"}`))
 	login.RemoteAddr = "192.0.2.5:1234"
 	response := httptest.NewRecorder()
@@ -237,7 +227,7 @@ func TestLoginOpaqueSessionAndSessionEndpoints(t *testing.T) {
 
 func TestSessionRestoresTheTokenOfTheCookie(t *testing.T) {
 	store := newMemoryStore()
-	handler := NewServer(store, time.Hour, false, map[Role]string{RoleAdmin: "upstream-secret"}).Handler()
+	handler := NewServer(store, time.Hour, false, map[Role]string{RoleAdmin: "upstream-secret"}, nil).Handler()
 	login := httptest.NewRequest(http.MethodPost, "/api/iam/login", strings.NewReader(`{"username":"admin","password":"astribot"}`))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, login)
@@ -300,7 +290,7 @@ func TestAdmitRequiresSessionAndRestrictsAdminPages(t *testing.T) {
 	operatorHash, _ := bcrypt.GenerateFromPassword([]byte("operator-pass"), bcrypt.MinCost)
 	store.users["u_operator"] = User{ID: "u_operator", Username: "operator", Role: RoleOperator, PasswordHash: string(operatorHash)}
 	store.byName["operator"] = "u_operator"
-	server := NewServer(store, time.Hour, false, nil)
+	server := NewServer(store, time.Hour, false, nil, nil)
 	now := time.Now().UTC()
 	adminToken, operatorToken := "admin-session", "operator-session"
 	_ = store.CreateSession(context.Background(), Session{ID: tokenHash(adminToken), UserID: "u_admin", ExpiresAt: now.Add(time.Hour)})
@@ -345,8 +335,8 @@ func TestAdmitRequiresSessionAndRestrictsAdminPages(t *testing.T) {
 
 func TestLoginFailureAndExpiredSession(t *testing.T) {
 	store := newMemoryStore()
-	handler := NewServer(store, time.Hour, false, nil).Handler()
-	bad := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+	handler := NewServer(store, time.Hour, false, nil, nil).Handler()
+	bad := httptest.NewRequest(http.MethodPost, "/api/iam/login", strings.NewReader(`{"username":"admin","password":"wrong"}`))
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, bad)
 	if rr.Code != 401 {
@@ -399,9 +389,9 @@ func TestAuthorizeHeadersFailClosedAndMissingTokens(t *testing.T) {
 	operatorHash, _ := bcrypt.GenerateFromPassword([]byte("operator-password"), 12)
 	store.users["u_operator"] = User{ID: "u_operator", Username: "operator", DisplayName: "Operator", Role: RoleOperator, PasswordHash: string(operatorHash)}
 	store.byName["operator"] = "u_operator"
-	server := NewServer(store, time.Hour, false, map[Role]string{RoleAdmin: "gateway-secret"})
+	server := NewServer(store, time.Hour, false, map[Role]string{RoleAdmin: "gateway-secret"}, nil)
 	handler := server.Handler()
-	login := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"astribot"}`))
+	login := httptest.NewRequest(http.MethodPost, "/api/iam/login", strings.NewReader(`{"username":"admin","password":"astribot"}`))
 	loginResponse := httptest.NewRecorder()
 	handler.ServeHTTP(loginResponse, login)
 	var loginBody struct {
@@ -439,7 +429,7 @@ func TestAuthorizeHeadersFailClosedAndMissingTokens(t *testing.T) {
 			t.Errorf("path %q status=%d, want 403", path, response.Code)
 		}
 	}
-	missing := NewServer(store, time.Hour, false, nil).Handler()
+	missing := NewServer(store, time.Hour, false, nil, nil).Handler()
 	missingLogin := httptest.NewRequest(http.MethodPost, "/api/iam/login", strings.NewReader(`{"username":"admin","password":"astribot"}`))
 	missingLoginResponse := httptest.NewRecorder()
 	missing.ServeHTTP(missingLoginResponse, missingLogin)
@@ -470,7 +460,7 @@ func TestAuthorizeSignsWorkloadSubmissionFromSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := NewServerWithSubmissionKey(store, time.Hour, false,
+	handler := NewServer(store, time.Hour, false,
 		map[Role]string{RoleAdmin: "admin-token", RoleOperator: "operator-token", RoleViewer: "viewer-token"}, private).Handler()
 	for _, tc := range []struct {
 		id, username, account, method, resource string
@@ -512,7 +502,7 @@ func TestPagesAreAdmittedAndTheAPIEndpointAuthorizesOnlyCalls(t *testing.T) {
 	operatorHash, _ := bcrypt.GenerateFromPassword([]byte("operator-password"), 12)
 	store.users["u_operator"] = User{ID: "u_operator", Username: "operator", DisplayName: "Operator", Role: RoleOperator, PasswordHash: string(operatorHash)}
 	store.byName["operator"] = "u_operator"
-	handler := NewServer(store, time.Hour, false, map[Role]string{RoleAdmin: "gateway-secret", RoleOperator: "operator-secret"}).Handler()
+	handler := NewServer(store, time.Hour, false, map[Role]string{RoleAdmin: "gateway-secret", RoleOperator: "operator-secret"}, nil).Handler()
 	signIn := func(username, password string) (*http.Cookie, string) {
 		request := httptest.NewRequest(http.MethodPost, "/api/iam/login", strings.NewReader(`{"username":"`+username+`","password":"`+password+`"}`))
 		response := httptest.NewRecorder()
@@ -601,7 +591,7 @@ func TestAuthorizeCameraWHEPOnlyForAdministrators(t *testing.T) {
 	}
 	handler := NewServer(store, time.Hour, false, map[Role]string{
 		RoleAdmin: "admin-token", RoleOperator: "operator-token", RoleViewer: "viewer-token",
-	}).Handler()
+	}, nil).Handler()
 	const camera = "/api/v1/rlinf.io/v1alpha1/nodes/s1u-01/cameras"
 	for _, action := range []struct{ method, path string }{
 		{http.MethodPost, camera + "/head/whep"},

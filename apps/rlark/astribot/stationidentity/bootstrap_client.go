@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -30,7 +31,7 @@ func NewBootstrapClient(bootstrapURL, origin, caFile string) (*BootstrapClient, 
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, errors.New("the Station API HTTPS origin is required to give out join codes")
 	}
-	client, err := newStationHTTPClient(caFile)
+	client, err := newStationHTTPClient(os.ReadFile, caFile, 12*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -77,8 +78,8 @@ func (s *BootstrapClient) Digest(ctx context.Context, path string) (string, erro
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-// Open has no time limit of the client's: the installer is hundreds of MB; ctx ends the stream.
-// Open streams a bootstrap artifact and returns its content length.
+// Open streams a bootstrap artifact and returns its content length. It has no time limit of the client's: the
+// installer is hundreds of MB; ctx ends the stream.
 func (s *BootstrapClient) Open(ctx context.Context, path string) (io.ReadCloser, int64, error) {
 	resp, err := s.get(ctx, path, 0)
 	if err != nil {

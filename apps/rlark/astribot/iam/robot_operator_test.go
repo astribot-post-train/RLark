@@ -22,7 +22,7 @@ func TestStagedRobotOperatorPolicyDoesNotActivateLegacyAccounts(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewServer(store, time.Hour, false, map[Role]string{role: "fixture-upstream"}).Handler()
+	handler := NewServer(store, time.Hour, false, map[Role]string{role: "fixture-upstream"}, nil).Handler()
 	for _, test := range []struct{ endpoint, method, path string }{
 		{"/internal/admit", http.MethodGet, "/admin/stations"},
 		{"/internal/authorize", http.MethodGet, "/api/v1/station/summary"},
@@ -57,7 +57,7 @@ func TestStationOperatorCredentialReachesOnlyDedicatedGateway(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	server := NewServerWithSubmissionKey(store, time.Hour, false, nil, wrongKey)
+	server := NewServer(store, time.Hour, false, nil, wrongKey)
 	if err := server.ConfigureStationOperator(wrongKey); err == nil {
 		t.Fatal("shared workload signing key was accepted")
 	}
@@ -119,7 +119,7 @@ func TestStationOperatorCanaryRejectsOtherExistingSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newMemoryStore()
-	server := NewServer(store, time.Hour, false, nil)
+	server := NewServer(store, time.Hour, false, nil, nil)
 	if err := server.ConfigureStationOperator(private); err != nil {
 		t.Fatal(err)
 	}

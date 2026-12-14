@@ -13,6 +13,7 @@ import (
 
 const (
 	BatchVersion            = "network-observability/v1alpha1"
+	BatchPath               = "network-telemetry/v1alpha1/batches" // under the Server's /api group
 	CertificateRole         = "network-telemetry"
 	CertMetaCluster         = "network-cluster"
 	CertMetaClusterUID      = "network-cluster-uid"

@@ -20,7 +20,7 @@ import (
 func registryDynamic(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		rlarkClusterGVR:      "ClusterList",
-		networkEnrollmentGVR: "NetworkEnrollmentList",
+		NetworkEnrollmentGVR: "NetworkEnrollmentList",
 	}, objects...)
 }
 
@@ -49,13 +49,14 @@ func TestKubernetesClusterRegistryLoadsOnlyOwnedCurrentRegistration(t *testing.T
 	management := registryDynamic(makeCluster("cluster-a", "agent-a", false))
 	core := k8sfake.NewSimpleClientset(memberCredentialSecret("cluster-a", "test-kubeconfig"))
 	factoryCalls := 0
-	registry := NewKubernetesClusterRegistry(management, core, "station-system", func(kubeconfig []byte) (kubernetes.Interface, error) {
+	registry := NewKubernetesClusterRegistry(management, core, "station-system")
+	registry.NewMemberClient = func(kubeconfig []byte) (kubernetes.Interface, error) {
 		factoryCalls++
 		if string(kubeconfig) != "test-kubeconfig" {
 			return nil, errors.New("unexpected kubeconfig")
 		}
 		return k8sfake.NewSimpleClientset(), nil
-	})
+	}
 	for i := 0; i < 2; i++ {
 		reader, err := registry.Reader(context.Background(), "cluster-a")
 		if err != nil {
@@ -92,7 +93,8 @@ func TestKubernetesClusterRegistryFailsClosedOnUnknownDelistedOrMisownedSecret(t
 				secrets = append(secrets, tc.secret)
 			}
 			core := k8sfake.NewSimpleClientset(secrets...)
-			registry := NewKubernetesClusterRegistry(management, core, "station-system", func([]byte) (kubernetes.Interface, error) { return k8sfake.NewSimpleClientset(), nil })
+			registry := NewKubernetesClusterRegistry(management, core, "station-system")
+			registry.NewMemberClient = func([]byte) (kubernetes.Interface, error) { return k8sfake.NewSimpleClientset(), nil }
 			_, err := registry.Reader(context.Background(), "cluster-a")
 			if err == nil || (tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs)) {
 				t.Fatalf("registry error = %v, wantErrIs %v", err, tc.wantErrIs)
@@ -105,10 +107,11 @@ func TestKubernetesClusterRegistryRefreshesClientAfterSecretRotation(t *testing.
 	management := registryDynamic(makeCluster("cluster-a", "agent-a", false))
 	core := k8sfake.NewSimpleClientset(memberCredentialSecret("cluster-a", "first"))
 	factoryCalls := 0
-	registry := NewKubernetesClusterRegistry(management, core, "station-system", func([]byte) (kubernetes.Interface, error) {
+	registry := NewKubernetesClusterRegistry(management, core, "station-system")
+	registry.NewMemberClient = func([]byte) (kubernetes.Interface, error) {
 		factoryCalls++
 		return k8sfake.NewSimpleClientset(), nil
-	})
+	}
 	if _, err := registry.Reader(context.Background(), "cluster-a"); err != nil {
 		t.Fatal(err)
 	}

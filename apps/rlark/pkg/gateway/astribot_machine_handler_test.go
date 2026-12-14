@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,8 +23,10 @@ import (
 
 // handlerMachine is a Machine RLark has read: its entry device let it in and the computer behind it answered.
 func handlerMachine(name, phase, problem, serial string) *unstructured.Unstructured {
+	var n int
+	_, _ = fmt.Sscanf(name[len(name)-2:], "%d", &n)
 	status := map[string]interface{}{"phase": phase, "serial": serial, "inspectedAt": "2027-01-15T07:58:00Z", "nodeHostKeyFingerprint": "SHA256:x86",
-		"entry": map[string]interface{}{"address": "192.168.31.56", "port": int64(22), "hostKeyFingerprint": "SHA256:entry", "hostKeyAlgorithm": "ssh-ed25519", "mac": "48:b0:2d:5c:9a:11", "lastSeen": "2027-01-15T08:00:" + name[len(name)-2:] + "Z"}}
+		"entry": map[string]interface{}{"address": "192.168.31.56", "port": int64(22), "hostKeyFingerprint": "SHA256:entry", "hostKeyAlgorithm": "ssh-ed25519", "mac": "48:b0:2d:5c:9a:11", "lastSeen": fmt.Sprintf("2027-01-15T08:%02d:%02dZ", n/60, n%60)}}
 	if problem != "" {
 		status["problem"] = problem
 	}
@@ -64,11 +67,11 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	const scanID = "d3feca83-fccd-435d-b270-82f6072f27c7"
 	_ = unstructured.SetNestedField(unread.Object, scanID, "status", "entry", "discoveryScanID")
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", nodeAdmissionGVR: "NodeAdmissionList", machineGVR: "MachineList", nodeClassGVR: "NodeClassList", nodeOperationGVR: "NodeOperationList",
+		stationClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.NodeOperationGVR: "NodeOperationList",
 	}, stationHandlerCluster("cluster-a", "agent-a"), class, earlier, blockedJoin, spentJoin,
 		handlerMachine("lab-01", "Discovered", "", "1794925030610"), handlerMachine("lab-02", "Discovered", "CredentialRejected", "1794925029733"),
 		blocked, handlerMachine("lab-04", "Joined", "", "1794925031000"), unread)
-	g := &Gateway{astribotState: astribotState{stationClient: client}}
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 
 	status, body := nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines?phase=Discovered", "", "")
 	var listed struct {
@@ -104,13 +107,13 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	if status != 200 || len(answer.Machines) != 5 || admitted != "lab-01 lab-03 " || !strings.Contains(answer.Machines[4].Error, "no such machine") {
 		t.Fatalf("admit %d: %s", status, body)
 	}
-	stored, _ := client.Resource(machineGVR).Namespace("station-system").Get(context.Background(), "lab-01", metav1.GetOptions{})
+	stored, _ := client.Resource(stationidentity.MachineGVR).Namespace("station-system").Get(context.Background(), "lab-01", metav1.GetOptions{})
 	admit, _, _ := unstructured.NestedMap(stored.Object, "spec", "admit")
 	labels, _, _ := unstructured.NestedStringMap(stored.Object, "spec", "admit", "labels")
 	if admit["clusterID"] != "cluster-a" || admit["requestedBy"] != "alice" || admit["requestedAt"] == nil || admit["number"] != int64(336) || admit["hostKeyFingerprint"] != nil || labels["rlark.io/robot-body"] != "s1u_observer" {
 		t.Fatalf("what was written on the Machine: %v", admit)
 	}
-	refused, _ := client.Resource(machineGVR).Namespace("station-system").Get(context.Background(), "lab-02", metav1.GetOptions{})
+	refused, _ := client.Resource(stationidentity.MachineGVR).Namespace("station-system").Get(context.Background(), "lab-02", metav1.GetOptions{})
 	if _, written, _ := unstructured.NestedMap(refused.Object, "spec", "admit"); written {
 		t.Fatal("a machine that refuses its class's account was admitted")
 	}
@@ -156,10 +159,10 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 		return machine
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", nodeAdmissionGVR: "NodeAdmissionList", machineGVR: "MachineList", nodeClassGVR: "NodeClassList", nodeOperationGVR: "NodeOperationList",
+		stationClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.NodeOperationGVR: "NodeOperationList",
 	}, stationHandlerCluster("cluster-a", "agent-a"), class, other, unclassified("lab-11"), unclassified("lab-12"))
-	g := &Gateway{astribotState: astribotState{stationClient: client}}
-	machines := client.Resource(machineGVR).Namespace("station-system")
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
+	machines := client.Resource(stationidentity.MachineGVR).Namespace("station-system")
 	admit := func(body string) (int, []stations.MachineAdmissionResult) {
 		status, response := nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "", body)
 		var answer struct {
@@ -218,9 +221,9 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	admission := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]any{"name": "s1u-07-x86", "namespace": "agent-a"}, "spec": map[string]any{"clusterID": "cluster-a", "serial": "1794925030888", "nodeClass": "s1u", "machine": map[string]any{"category": "Robot", "model": "legacy-s1u"}}, "status": map[string]any{"phase": "Joined"}}}
 	model := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "RobotModel", "metadata": map[string]any{"name": "s1u"}, "spec": map[string]any{"displayName": "S1U"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", machineGVR: "MachineList", nodeAdmissionGVR: "NodeAdmissionList", nodeClassGVR: "NodeClassList", robotModelGVR: "RobotModelList", nodeOperationGVR: "NodeOperationList",
+		stationClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
 	}, cluster, machine, admission, class, model)
-	g := &Gateway{astribotState: astribotState{stationClient: client}}
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 	body := `{"cluster_id":"cluster-a","request_id":"retry-001","robot_model":"s1u"}`
 	status, modelMismatch := nodeAdmissionCall(t, g.handleRejoinMachine, "POST", "/api/v1/station/machines/lab-88/rejoin", "lab-88", `{"cluster_id":"cluster-a","request_id":"retry-model","robot_model":"other"}`)
 	if status != http.StatusConflict || !strings.Contains(string(modelMismatch), "ROBOT_MODEL_MISMATCH") {
@@ -234,7 +237,7 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	if status != http.StatusAccepted || !strings.Contains(string(again), rejoinOperationName("s1u-07-x86", "retry-001")) {
 		t.Fatalf("replay status=%d response=%s", status, again)
 	}
-	stored, err := client.Resource(nodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), admission.GetName(), metav1.GetOptions{})
+	stored, err := client.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), admission.GetName(), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,42 +245,42 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	if serial != "1794925030888" {
 		t.Fatalf("rejoin changed NodeAdmission serial: %s", serial)
 	}
-	storedMachine, _ := client.Resource(machineGVR).Namespace(machineNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
+	storedMachine, _ := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
 	_ = unstructured.SetNestedField(storedMachine.Object, "Admitted", "status", "phase")
 	_ = unstructured.SetNestedField(storedMachine.Object, "retry-001", "status", "rejoinRequestID")
 	firstOperationName := rejoinOperationName("s1u-07-x86", "retry-001")
 	_ = unstructured.SetNestedField(storedMachine.Object, firstOperationName, "status", "operation")
-	if _, err := client.Resource(machineGVR).Namespace(machineNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	active := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation", "metadata": map[string]any{"name": firstOperationName, "namespace": "agent-a"}, "spec": map[string]any{"action": "Join", "nodeName": "s1u-07-x86", "clusterID": "cluster-a"}, "status": map[string]any{"phase": "Running"}}}
-	if _, err := client.Resource(nodeOperationGVR).Namespace("agent-a").Create(context.Background(), active, metav1.CreateOptions{}); err != nil {
+	if _, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Create(context.Background(), active, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	status, again = nodeAdmissionCall(t, g.handleRejoinMachine, "POST", "/api/v1/station/machines/lab-88/rejoin", "lab-88", body)
 	if status != http.StatusAccepted || !strings.Contains(string(again), `"phase":"Running"`) {
 		t.Fatalf("replay while controller is running status=%d response=%s", status, again)
 	}
-	active, err = client.Resource(nodeOperationGVR).Namespace("agent-a").Get(context.Background(), firstOperationName, metav1.GetOptions{})
+	active, err = client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Get(context.Background(), firstOperationName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	active.Object["status"] = map[string]any{"phase": "Failed"}
-	if _, err := client.Resource(nodeOperationGVR).Namespace("agent-a").Update(context.Background(), active, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Update(context.Background(), active, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	status, retry := nodeAdmissionCall(t, g.handleRejoinMachine, "POST", "/api/v1/station/machines/lab-88/rejoin", "lab-88", `{"cluster_id":"cluster-a","request_id":"retry-002","robot_model":"s1u"}`)
 	if status != http.StatusAccepted || !strings.Contains(string(retry), "join-rejoin-") {
 		t.Fatalf("retry after failed Join status=%d response=%s", status, retry)
 	}
-	storedMachine, _ = client.Resource(machineGVR).Namespace(machineNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
+	storedMachine, _ = client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
 	_ = unstructured.SetNestedField(storedMachine.Object, "retry-002", "status", "rejoinRequestID")
 	_ = unstructured.SetNestedField(storedMachine.Object, rejoinOperationName("s1u-07-x86", "retry-002"), "status", "operation")
-	if _, err := client.Resource(machineGVR).Namespace(machineNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	active = &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation", "metadata": map[string]any{"name": rejoinOperationName("s1u-07-x86", "retry-002"), "namespace": "agent-a"}, "spec": map[string]any{"action": "Join", "nodeName": "s1u-07-x86", "clusterID": "cluster-a"}, "status": map[string]any{"phase": "Running"}}}
-	if _, err := client.Resource(nodeOperationGVR).Namespace("agent-a").Create(context.Background(), active, metav1.CreateOptions{}); err != nil {
+	if _, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Create(context.Background(), active, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	status, conflict := nodeAdmissionCall(t, g.handleRejoinMachine, "POST", "/api/v1/station/machines/lab-88/rejoin", "lab-88", `{"cluster_id":"cluster-a","request_id":"retry-003","robot_model":"s1u"}`)
@@ -299,10 +302,10 @@ func TestMachineRejoinHTTPRoutesReturnAndPollTheCurrentOperation(t *testing.T) {
 	admission := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]any{"name": "s1u-07-x86", "namespace": "agent-a"}, "spec": map[string]any{"clusterID": "cluster-a", "serial": "1794925030888", "nodeClass": "s1u", "machine": map[string]any{"category": "Robot", "model": "s1u"}}, "status": map[string]any{"phase": "Joined"}}}
 	model := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "RobotModel", "metadata": map[string]any{"name": "s1u"}, "spec": map[string]any{"displayName": "S1U"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", machineGVR: "MachineList", nodeAdmissionGVR: "NodeAdmissionList", nodeClassGVR: "NodeClassList", robotModelGVR: "RobotModelList", nodeOperationGVR: "NodeOperationList",
+		stationClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
 	}, cluster, machine, admission, class, model)
 	key := []byte(strings.Repeat("r", 32))
-	g := &Gateway{astribotState: astribotState{stationClient: client}, jwtSigningKey: key}
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}, jwtSigningKey: key}
 	token, _, err := g.issueJWT("fixture-admin", "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +337,7 @@ func TestMachineRejoinHTTPRoutesReturnAndPollTheCurrentOperation(t *testing.T) {
 	operation := &unstructured.Unstructured{Object: accepted.Data}
 	operation.Object["metadata"].(map[string]any)["namespace"] = "agent-a"
 	operation.Object["status"] = map[string]any{"phase": "Failed", "stage": "Preflight", "conditions": []any{map[string]any{"type": "Progressing", "status": "False", "reason": "RejoinStateUnavailable", "message": "local WireGuard identity does not match NodeAdmission"}}}
-	if _, err := client.Resource(nodeOperationGVR).Namespace("agent-a").Create(t.Context(), operation, metav1.CreateOptions{}); err != nil {
+	if _, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Create(t.Context(), operation, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	pollPath := response.Header().Get("Location")
@@ -360,7 +363,7 @@ func TestOnlyAMachineThatIsNotANodeOrJoiningIsForgotten(t *testing.T) {
 		return &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
 			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a", "labels": map[string]interface{}{machineOperationLabel: machine}}, "status": map[string]interface{}{"phase": phase}}}
 	}
-	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{machineGVR: "MachineList", nodeOperationGVR: "NodeOperationList"},
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.MachineGVR: "MachineList", stationidentity.NodeOperationGVR: "NodeOperationList"},
 		admitted("lab-01", "Admitted", "JoinBlocked"), admitted("lab-02", "Joined", ""), admitted("lab-03", "Admitted", "HubUnreachable"), admitted("lab-04", "Discovered", ""),
 		operation("join-lab-01-1", "lab-01", "Blocked"), operation("join-lab-02-1", "lab-02", "Succeeded"), operation("join-lab-03-1", "lab-03", "Running"))
 	nodeJoin := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "lab-01", Labels: map[string]string{machineOperationLabel: "lab-01"}}, Status: rlark.NodeJoinStatus{Phase: "Failed"}}
@@ -371,8 +374,8 @@ func TestOnlyAMachineThatIsNotANodeOrJoiningIsForgotten(t *testing.T) {
 			t.Fatalf("%s: %d %s", name, status, body)
 		}
 	}
-	left, _ := client.Resource(machineGVR).Namespace(machineNamespace).List(context.Background(), metav1.ListOptions{})
-	operations, _ := client.Resource(nodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
+	left, _ := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).List(context.Background(), metav1.ListOptions{})
+	operations, _ := client.Resource(stationidentity.NodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
 	nodeJoins, _ := g.kubeClient.RlinfV1alpha1().NodeJoins().List(context.Background(), metav1.ListOptions{})
 	if len(left.Items) != 3 || len(operations.Items) != 2 || len(nodeJoins.Items) != 0 {
 		t.Fatalf("left %d machines, %d operations, %d node joins", len(left.Items), len(operations.Items), len(nodeJoins.Items))

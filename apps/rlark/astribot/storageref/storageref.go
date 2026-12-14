@@ -24,6 +24,7 @@
 package storageref
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -34,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -80,13 +82,21 @@ type View struct {
 // ViewConfigMapName is the name of a storage's View ConfigMap.
 func ViewConfigMapName(storageClassID string) string { return storageClassID + "-storage" }
 
-// DecodeView reads a View ConfigMap.
-func DecodeView(configMap *corev1.ConfigMap) (View, error) {
-	var view View
-	if err := json.Unmarshal([]byte(configMap.Data[ViewKey]), &view); err != nil {
-		return View{}, fmt.Errorf("decode storage view %s/%s: %w", configMap.Namespace, configMap.Name, err)
+// LoadViews reads the storage Views delivered to a cluster's namespace of the management plane.
+func LoadViews(ctx context.Context, reader client.Reader, namespace string) ([]View, error) {
+	var configMaps corev1.ConfigMapList
+	if err := reader.List(ctx, &configMaps, client.InNamespace(namespace), client.MatchingLabels{ViewLabel: "true"}); err != nil {
+		return nil, fmt.Errorf("list storage views of cluster %q: %w", namespace, err)
 	}
-	return view, nil
+	views := make([]View, 0, len(configMaps.Items))
+	for _, configMap := range configMaps.Items {
+		var view View
+		if err := json.Unmarshal([]byte(configMap.Data[ViewKey]), &view); err != nil {
+			return nil, fmt.Errorf("decode storage view %s/%s: %w", configMap.Namespace, configMap.Name, err)
+		}
+		views = append(views, view)
+	}
+	return views, nil
 }
 
 // Profiles returns the mount profiles a storage of the type supports.
@@ -141,9 +151,6 @@ func Resolve(spec *corev1.PodSpec, views []View, cluster string) error {
 		profile := strings.TrimSpace(volume.CSI.VolumeAttributes[AttributeProfile])
 		if profile == "" {
 			profile = view.DefaultProfile
-		}
-		if profile == "" {
-			profile = ProfileDefault
 		}
 		readOnly := (volume.CSI.ReadOnly != nil && *volume.CSI.ReadOnly) || profile == ProfileRead
 		class, found := view.StorageClasses[profile]

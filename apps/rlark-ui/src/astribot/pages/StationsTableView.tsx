@@ -23,7 +23,7 @@ import {
   robotPowerActionBlocked,
   robotPowerState,
   type RobotPowerAction,
-} from "../lib/siteNodeDisplay";
+} from "../lib/robotPower";
 import "./StationsTableView.css";
 
 const ROW_HEIGHT = 50;
@@ -32,18 +32,9 @@ export const fleetKey = (item: FleetStation) =>
   `${item.metadata.namespace}/${item.metadata.name}`;
 
 export function fleetAlertLabel(meta: StationFleetMeta, zh: boolean) {
-  const detail = meta.alertDetail && `${zh ? "：" : ": "}${meta.alertDetail}`;
-  if (!zh) return meta.alertReason + detail;
-  const labels: Record<string, string> = {
-    "Emergency stop": "急停",
-    "Hardware error": "硬件报错",
-    "Self-check failed": "自检没过",
-    Conflict: "冲突",
-    Offline: "离线",
-    "Camera fault": "相机异常",
-    Maintenance: "维护中",
-  };
-  return (labels[meta.alertReason] ?? meta.alertReason) + detail;
+  const language = zh ? 0 : 1;
+  const detail = meta.alertDetail[language];
+  return meta.alertReason[language] + (detail && `${zh ? "：" : ": "}${detail}`);
 }
 
 const powerActionLabels: [RobotPowerAction, string, string][] = [

@@ -2,6 +2,8 @@ package clusterupgrade
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"regexp"
 )
 
@@ -49,4 +51,28 @@ func PublicMessage(raw string) string {
 		return "rollback stopped because the target changed during the upgrade"
 	}
 	return ""
+}
+
+func WriteJobDiagnostic(err error) {
+	diagnostic := Diagnostic{Kind: "execution-failed"}
+	var conflict *LeaseConflict
+	var field *FieldError
+	switch {
+	case errors.As(err, &conflict):
+		diagnostic = Diagnostic{Kind: "lock-conflict", Holder: conflict.Holder}
+	case errors.As(err, &field):
+		diagnostic = Diagnostic{Kind: "unsupported-field", Field: field.Field}
+	case errors.Is(err, ErrRollbackFailed) && errors.Is(err, ErrTargetChanged):
+		diagnostic.Kind = "rollback-conflict"
+	case errors.Is(err, ErrRolledBack):
+		diagnostic.Kind = "rollout-failed"
+	case errors.Is(err, ErrBatchAuthority):
+		diagnostic.Kind = "managed-authority"
+	case errors.Is(err, ErrManagedBaseline):
+		diagnostic.Kind = "managed-baseline"
+	case errors.Is(err, ErrStockRecoveryUnverified):
+		diagnostic.Kind = "stock-recovery-unverified"
+	}
+	data, _ := json.Marshal(diagnostic)
+	_ = os.WriteFile("/dev/termination-log", data, 0o600)
 }

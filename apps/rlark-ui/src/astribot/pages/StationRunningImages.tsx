@@ -87,13 +87,7 @@ function RunningImageSnapshot({
           onClick={refresh}
           disabled={snapshot.state === "loading"}
         >
-          {snapshot.state === "unavailable"
-            ? zh
-              ? "重试"
-              : "Retry"
-            : zh
-              ? "刷新"
-              : "Refresh"}
+          {(snapshot.state === "unavailable" ? ["重试", "Retry"] : ["刷新", "Refresh"])[zh ? 0 : 1]}
         </button>
       </div>
       {snapshot.state === "loading" && (

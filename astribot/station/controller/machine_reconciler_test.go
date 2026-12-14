@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"reflect"
 	"slices"
 	"strings"
@@ -50,9 +51,7 @@ func machineFixture(t *testing.T, objects ...client.Object) (*MachineReconciler,
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	if err := registerMachineNodeJoinKinds(scheme); err != nil {
-		t.Fatal(err)
-	}
+	_ = rlarkv1alpha1.AddToScheme(scheme)
 	_ = clientscheme.AddToScheme(scheme)
 	class := &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: "s1u"}, Spec: stationv1alpha1.NodeClassSpec{
 		Labels: map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/robot-body": "s1u"}, Taints: []string{"rlark.io/node-category=robot:NoSchedule"},
@@ -63,7 +62,7 @@ func machineFixture(t *testing.T, objects ...client.Object) (*MachineReconciler,
 			Node:  stationv1alpha1.NodeClassHost{Address: "192.168.0.10", Port: 22, User: "robot", Password: stationv1alpha1.SecretValue{Secret: "s1u-access", Key: "x86_password"}}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.Machine{}, &stationv1alpha1.NodeOperation{}).WithObjects(append(objects, class)...).Build()
 	inspections := &machineInspections{seen: map[string]MachineInspection{}, refused: map[string]error{}}
-	return &MachineReconciler{Client: c, Reader: c, Inspector: inspections, Clusters: machineClusters{"robots": "agents-robots"}, Namespace: "station-system"}, c, inspections
+	return &MachineReconciler{Client: c, Reader: c, Inspector: inspections, Clusters: machineClusters{"robots": "agents-robots"}, Namespace: "station-system", Now: time.Now}, c, inspections
 }
 
 func TestUnclassifiedCandidateDoesNotAttemptRobotInspection(t *testing.T) {
@@ -87,16 +86,10 @@ func TestServerMachineProjectsNodeJoinWithoutRobotInspection(t *testing.T) {
 	ctx := context.Background()
 	machine := discoveredMachine(2, false)
 	machine.Spec.NodeClass = ""
-	machine.Spec.Admit = &stationv1alpha1.MachineAdmit{ClusterID: "robots", Type: stationv1alpha1.MachineTypeServer, RequestedBy: "alice", RequestedAt: metav1.Now()}
-	join := &machineNodeJoinResource{TypeMeta: metav1.TypeMeta{APIVersion: machineNodeJoinGV, Kind: "NodeJoin"}, ObjectMeta: metav1.ObjectMeta{
-		Name: "robots.server-02", Labels: map[string]string{MachineNodeJoinLabel: machine.Name},
-		Annotations: map[string]string{"station.rlark.io/machine": machine.Name},
-	}, Status: struct {
-		Phase      string             `json:"phase,omitempty"`
-		Stage      string             `json:"stage,omitempty"`
-		Conditions []metav1.Condition `json:"conditions,omitempty"`
-	}{Phase: "Running", Stage: "Install"}}
-	join.Spec.ClusterID, join.Spec.NodeName = "robots", "server-02"
+	machine.Spec.Admit = &stationv1alpha1.MachineAdmit{ClusterID: "robots", Type: stationv1alpha1.MachineCategoryServer, RequestedBy: "alice", RequestedAt: metav1.Now()}
+	join := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "robots.server-02", Labels: map[string]string{MachineLabel: machine.Name}},
+		Spec:   rlarkv1alpha1.NodeJoinSpec{ClusterID: "robots", NodeName: "server-02"},
+		Status: rlarkv1alpha1.NodeJoinStatus{Phase: "Running", Stage: "Install"}}
 	r, c, inspections := machineFixture(t, machine, join)
 	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
 		t.Fatal(err)
@@ -555,7 +548,7 @@ func TestRejoinOfAMachineNoClassRecognisesUsesTheKeyItWasAdmittedWith(t *testing
 func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testing.T) {
 	ctx := context.Background()
 	machine := discoveredMachine(8, false)
-	machine.Spec.Admit = &stationv1alpha1.MachineAdmit{ClusterID: "robots", Type: stationv1alpha1.MachineTypeRobot, NodeClass: "s1u", Model: "s1u", RequestedBy: "alice", RequestedAt: metav1.Now()}
+	machine.Spec.Admit = &stationv1alpha1.MachineAdmit{ClusterID: "robots", Type: stationv1alpha1.MachineCategoryRobot, NodeClass: "s1u", Model: "s1u", RequestedBy: "alice", RequestedAt: metav1.Now()}
 	machine.Spec.RejoinRequestID = "retry-001"
 	machine.Status.Phase, machine.Status.ClusterID, machine.Status.NodeName, machine.Status.Serial, machine.Status.NodeHostKeyFingerprint = stationv1alpha1.MachineJoined, "robots", "s1u-07-x86", "1794925030610", "SHA256:node"
 	entry := machine.Status.Entry

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,6 +20,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/idlerelay"
 )
 
 // machine is what an admitted machine has outside Kubernetes: the paths the
@@ -124,13 +125,8 @@ func (m *machine) prepareTunnel(ctx context.Context) error {
 // InternalIP, the only one the site's other members reach it at.
 func (m *machine) tunnelAddress(ctx context.Context) (string, error) {
 	for waited := false; ; waited = true {
-		if link, err := net.InterfaceByName(m.cfg.TunnelInterface); err == nil {
-			addresses, _ := link.Addrs()
-			for _, address := range addresses {
-				if network, ok := address.(*net.IPNet); ok && network.IP.To4() != nil {
-					return network.IP.String(), nil
-				}
-			}
+		if address, err := idlerelay.InterfaceAddress(m.cfg.TunnelInterface); err == nil {
+			return address, nil
 		}
 		if !waited {
 			slog.Info("waiting for an address", "interface", m.cfg.TunnelInterface)
@@ -159,8 +155,7 @@ type joinResult struct {
 // join redeems the admission code, as station-bootstrap does, and keeps the
 // answer; a node that holds its client certificate reads what it kept. Until
 // then each start redeems again: the join token lasts half an hour, and
-// Station API gives the same key a fresh one. Station API's CA is fetched
-// unverified and taken only if its digest is the configured one.
+// Station API gives the same key a fresh one.
 func (m *machine) join(ctx context.Context) (joinResult, error) {
 	kept := filepath.Join(m.cfg.StateDirectory, "join.json")
 	var joined joinResult
@@ -174,33 +169,24 @@ func (m *machine) join(ctx context.Context) (joinResult, error) {
 	if m.cfg.AdmissionCode == "" {
 		return joined, fmt.Errorf("the node has no client certificate yet and its config has no admissionCode")
 	}
-	key, err := PublicKey(m.cfg)
+	ca, err := m.stationCA(ctx)
 	if err != nil {
 		return joined, err
 	}
-	request, _ := json.Marshal(map[string]string{"code": m.cfg.AdmissionCode, "public_key": key})
-	unverified := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	var ca []byte
-	for ; ; sleep(ctx, 2*time.Second) {
-		if ctx.Err() != nil {
-			return joined, ctx.Err()
-		}
-		response, err := unverified.Get(m.cfg.StationAPI + "/v1/bootstrap/ca")
-		if err != nil {
-			slog.Warn("fetch Station API's CA", "error", err)
-			continue
-		}
-		ca, err = io.ReadAll(io.LimitReader(response.Body, 1<<20))
-		response.Body.Close()
-		if err != nil || response.StatusCode != http.StatusOK {
-			slog.Warn("fetch Station API's CA", "status", response.StatusCode, "error", err)
-			continue
-		}
-		if sum := sha256.Sum256(ca); hex.EncodeToString(sum[:]) != strings.TrimPrefix(m.cfg.StationAPICAHash, "sha256:") {
-			return joined, fmt.Errorf("Station API's CA at %s is not the one stationAPICAHash names", m.cfg.StationAPI)
-		}
-		break
+	joined, config, err := m.redeemAdmission(ctx, ca)
+	if err != nil {
+		return joined, err
 	}
+	return joined, m.writeJoinState(ca, config, joined)
+}
+
+func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (joinResult, json.RawMessage, error) {
+	var joined joinResult
+	key, err := PublicKey(m.cfg)
+	if err != nil {
+		return joined, nil, err
+	}
+	request, _ := json.Marshal(map[string]string{"code": m.cfg.AdmissionCode, "public_key": key})
 	trusted := x509.NewCertPool()
 	trusted.AppendCertsFromPEM(ca)
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}}}
@@ -215,7 +201,7 @@ func (m *machine) join(ctx context.Context) (joinResult, error) {
 	// answer yet; anything else is a refusal.
 	for said := ""; answer.State != "ready"; sleep(ctx, 2*time.Second) {
 		if ctx.Err() != nil {
-			return joined, ctx.Err()
+			return joined, nil, ctx.Err()
 		}
 		response, err := client.Post(m.cfg.StationAPI+"/v1/bootstrap/redeem", "application/json", bytes.NewReader(request))
 		if err != nil {
@@ -229,7 +215,7 @@ func (m *machine) join(ctx context.Context) (joinResult, error) {
 			break
 		}
 		if !slices.Contains([]int{http.StatusAccepted, http.StatusServiceUnavailable, http.StatusTooManyRequests}, response.StatusCode) {
-			return joined, fmt.Errorf("the admission code was refused (%d): %s", response.StatusCode, body)
+			return joined, nil, fmt.Errorf("the admission code was refused (%d): %s", response.StatusCode, body)
 		}
 		if answer.Reason != said {
 			said = answer.Reason
@@ -238,32 +224,63 @@ func (m *machine) join(ctx context.Context) (joinResult, error) {
 	}
 	joined = answer.joinResult
 	if joined.NodeName != m.cfg.NodeName || joined.ClusterID != m.cfg.ClusterID {
-		return joined, fmt.Errorf("the code admits %s in %s, the config names %s in %s", joined.NodeName, joined.ClusterID, m.cfg.NodeName, m.cfg.ClusterID)
+		return joined, nil, fmt.Errorf("the code admits %s in %s, the config names %s in %s", joined.NodeName, joined.ClusterID, m.cfg.NodeName, m.cfg.ClusterID)
 	}
 	slog.Info("admitted", "node", joined.NodeName, "cluster", joined.ClusterID, "tunnelAddress", joined.TunnelAddress)
+	return joined, answer.Config, nil
+}
 
-	// What station-bootstrap leaves on a machine: the tunnel's document, and
-	// where the tunnel service asks for the next one with the machine's key.
+// writeJoinState writes what station-bootstrap leaves on a machine: the
+// tunnel's document, where the tunnel service asks for the next one, and
+// join.json atomically last.
+func (m *machine) writeJoinState(ca []byte, config json.RawMessage, joined joinResult) error {
 	station := filepath.Join(m.cfg.StateDirectory, "station")
 	pointer, _ := json.Marshal(struct {
 		URL string `json:"url"`
 		CA  string `json:"ca"`
 	}{m.cfg.StationAPI, "ca.crt"})
-	record, _ := json.Marshal(joined)
 	for path, content := range map[string][]byte{
-		filepath.Join(station, "bootstrap.json"):   answer.Config,
+		filepath.Join(station, "bootstrap.json"):   config,
 		filepath.Join(station, "ca.crt"):           ca,
 		filepath.Join(station, "station-api.json"): append(pointer, '\n'),
 	} {
 		if err := os.WriteFile(path, content, 0644); err != nil {
-			return joined, err
+			return err
 		}
 	}
+	kept := filepath.Join(m.cfg.StateDirectory, "join.json")
+	record, _ := json.Marshal(joined)
 	// Last and whole: a join.json that is there is a join that was completed.
 	if err := os.WriteFile(kept+".new", record, 0600); err != nil {
-		return joined, err
+		return err
 	}
-	return joined, os.Rename(kept+".new", kept)
+	return os.Rename(kept+".new", kept)
+}
+
+// stationCA fetches Station API's CA unverified, until it answers, and takes it
+// only if its digest is the configured one.
+func (m *machine) stationCA(ctx context.Context) ([]byte, error) {
+	unverified := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	for ; ; sleep(ctx, 2*time.Second) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		response, err := unverified.Get(m.cfg.StationAPI + "/v1/bootstrap/ca")
+		if err != nil {
+			slog.Warn("fetch Station API's CA", "error", err)
+			continue
+		}
+		ca, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK {
+			slog.Warn("fetch Station API's CA", "status", response.StatusCode, "error", err)
+			continue
+		}
+		if sum := sha256.Sum256(ca); hex.EncodeToString(sum[:]) != strings.TrimPrefix(m.cfg.StationAPICAHash, "sha256:") {
+			return nil, fmt.Errorf("Station API's CA at %s is not the one stationAPICAHash names", m.cfg.StationAPI)
+		}
+		return ca, nil
+	}
 }
 
 // PublicKey is the node's WireGuard public key, created with its private key

@@ -56,15 +56,14 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 		Kind       string `yaml:"kind"`
 		APIVersion string `yaml:"apiVersion"`
 	}
-	if err := yamlv3.Unmarshal([]byte(spec.ConfigPatch), &meta); err != nil {
+	decoder := yamlv3.NewDecoder(strings.NewReader(spec.ConfigPatch))
+	if err := decoder.Decode(&meta); err != nil && err != io.EOF {
 		return BatchPlan{}, errors.New("invalid upgrade configuration YAML")
 	}
 	if meta.Kind != BatchConfigKind && meta.APIVersion != BatchConfigAPIVersion {
 		return plan, nil
 	}
-	decoder := yamlv3.NewDecoder(strings.NewReader(spec.ConfigPatch))
-	var document yamlv3.Node
-	if err := decoder.Decode(&document); err != nil || decoder.Decode(new(yamlv3.Node)) != io.EOF {
+	if decoder.Decode(new(yamlv3.Node)) != io.EOF {
 		return BatchPlan{}, errors.New("BatchDeployConfig must contain exactly one YAML document")
 	}
 	var batch batchConfig
@@ -104,9 +103,10 @@ func (p BatchPlan) ForCluster(cluster rlark.Cluster) (BatchTarget, error) {
 			}
 			return BatchTarget{}, errors.New("managed upgrade requires an Astribot BatchDeployConfig")
 		}
-		if cluster.Annotations[ManagedBatchAnnotation] != "enabled" || cluster.UID == "" || cluster.DeletionTimestamp != nil ||
-			cluster.Spec.AgentNamespace != cluster.Name || len(validation.IsDNS1123Label(cluster.Name)) != 0 ||
-			cluster.Spec.NodeAgents == nil || !cluster.Spec.NodeAgents.Enabled {
+		optedIn := cluster.Annotations[ManagedBatchAnnotation] == "enabled" && cluster.DeletionTimestamp == nil
+		ownNamespace := cluster.Spec.AgentNamespace == cluster.Name && len(validation.IsDNS1123Label(cluster.Name)) == 0
+		nodeAgents := cluster.Spec.NodeAgents != nil && cluster.Spec.NodeAgents.Enabled
+		if !optedIn || !ownNamespace || !nodeAgents {
 			return BatchTarget{}, errors.New("managed batch upgrades are not enabled for this cluster")
 		}
 		if _, err := pinnedImage(cluster.Spec.NodeAgents.Image); err != nil {

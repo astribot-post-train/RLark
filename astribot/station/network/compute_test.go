@@ -407,7 +407,7 @@ func TestDocumentLevelNamesTheDocument(t *testing.T) {
 	walk = func(prefix string, of reflect.Type) {
 		for i := range of.NumField() {
 			name, _, _ := strings.Cut(of.Field(i).Tag.Get("json"), ",")
-			if name == "-" || prefix == "discovery." && DocumentLevel < 3 && slices.Contains([]string{"includeUnclassified", "sshPorts", "relayToken"}, name) {
+			if name == "-" {
 				continue
 			}
 			fields = append(fields, prefix+name)
@@ -417,39 +417,9 @@ func TestDocumentLevelNamesTheDocument(t *testing.T) {
 		}
 	}
 	walk("", reflect.TypeOf(NodeConfig{}))
-	if DocumentLevel >= 3 {
-		// The release-3 discovery fields are serialized by hand (json:"-"),
-		// so the reflection walk cannot see them; they are still part of the
-		// named document at level 3.
-		fields = append(fields, "discovery.includeUnclassified", "discovery.sshPorts")
-	}
 	sort.Strings(fields)
 	if DocumentLevel >= len(levels) || strings.Join(fields, " ") != levels[DocumentLevel] {
 		t.Fatalf("DocumentLevel %d does not name the document: %s", DocumentLevel, strings.Join(fields, " "))
-	}
-}
-
-func TestDiscoveryReleaseAOmitsReleaseBFields(t *testing.T) {
-	d := Discovery{Ranges: []string{"10.0.0.0/24"}, IntervalSeconds: 30, Ports: []int{22}, HostKeys: []string{"known"},
-		IncludeUnclassified: true, SSHPorts: []int{2222}, RelayToken: "secret-token"}
-	data, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{"includeUnclassified", "sshPorts", "relayToken"} {
-		if strings.Contains(string(data), field) {
-			t.Fatalf("Release A document contains %s: %s", field, data)
-		}
-	}
-	d.DiscoveryDocumentLevel = 3
-	data, err = json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{"includeUnclassified", "sshPorts", "relayToken"} {
-		if !strings.Contains(string(data), field) {
-			t.Fatalf("Release B document lacks %s: %s", field, data)
-		}
 	}
 }
 
@@ -477,6 +447,11 @@ func TestOnlyTheHubsOfASiteThatDeclaresDiscoveryLook(t *testing.T) {
 	result, err = Compute(topology, members)
 	if err != nil || result.Configs["robots/cp"].Discovery != nil || len(result.Problems["robots/cp"]) != 1 || !strings.Contains(result.Problems["robots/cp"][0], "office/gone") {
 		t.Fatalf("discovery from a node that is no member: %v %+v %v", err, result.Configs["robots/cp"].Discovery, result.Problems)
+	}
+	// The document's hash (configHash) is taken over its keys in sorted order, as they have always been.
+	every, _ := json.Marshal(Discovery{HostKeys: []string{"k"}, IncludeUnclassified: true, IntervalSeconds: 30, Ports: []int{22}, Ranges: []string{"r"}, RelayFrom: "f", RelayPort: 1, RelayToken: "t", SSHPorts: []int{2}})
+	if string(every) != `{"hostKeys":["k"],"includeUnclassified":true,"intervalSeconds":30,"ports":[22],"ranges":["r"],"relayFrom":"f","relayPort":1,"relayToken":"t","sshPorts":[2]}` {
+		t.Fatalf("discovery document %s", every)
 	}
 }
 

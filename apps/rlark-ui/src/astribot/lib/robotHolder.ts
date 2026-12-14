@@ -1,5 +1,5 @@
 import type { CRDNode } from "../../types";
-import type { Machine } from "./siteNodeDisplay.js";
+import type { Machine } from "./machine.js";
 
 // Who holds a robot (the Node label rlark.io/robot-holder) and who is to (its Machine, which only an administrator
 // reads): a robot passes between its vendor's software and RLark by the Gateway's robot-holder API.
@@ -34,6 +34,13 @@ const giveBack: Record<string, [string, string]> = {
   DeleteNode: ["收尾", "Finishing"],
 };
 
+// What the robot is doing with its holder, by where the change stands: [zh, en] for a takeover (rlark) and a return.
+const holderTexts: Record<RobotHolderState["phase"], Record<RobotHolder, [string, string]>> = {
+  stopped: { rlark: ["接管停住", "Takeover stopped"], vendor: ["归还停住", "Return stopped"] },
+  changing: { rlark: ["接管中", "Taking over"], vendor: ["归还中", "Returning"] },
+  settled: { rlark: ["RLark 使用", "RLark"], vendor: ["已归还厂商", "Held by vendor"] },
+};
+
 export function robotHolderState(
   node: CRDNode,
   machine: Machine | undefined,
@@ -42,38 +49,18 @@ export function robotHolderState(
   const label = node.metadata.labels?.["rlark.io/robot-holder"];
   if (label !== "vendor" && label !== "rlark") return undefined;
   const desired = machine?.holder ?? label;
+  const index = zh ? 0 : 1;
   if (machine?.phase === "Admitted" && machine.problem) {
-    return {
-      holder: label,
-      desired,
-      phase: "stopped",
-      text: `${desired === "rlark" ? (zh ? "接管停住" : "Takeover stopped") : zh ? "归还停住" : "Return stopped"}${machine.message ? (zh ? "：" : ": ") + machine.message.replace("the vendor's software has the robot: ", "") : ""}`,
-    };
+    const why = machine.message?.replace("the vendor's software has the robot: ", "");
+    const text = holderTexts.stopped[desired][index];
+    return { holder: label, desired, phase: "stopped", text: why ? `${text}${zh ? "：" : ": "}${why}` : text };
   }
   if (machine?.phase === "Admitted" || desired !== label) {
-    const step = (desired === "rlark" ? takeover : giveBack)[
-      machine?.join?.stage ?? ""
-    ];
-    return {
-      holder: label,
-      desired,
-      phase: "changing",
-      text: `${desired === "rlark" ? (zh ? "接管中" : "Taking over") : zh ? "归还中" : "Returning"}${step ? " · " + step[zh ? 0 : 1] : ""}`,
-    };
+    const step = (desired === "rlark" ? takeover : giveBack)[machine?.join?.stage ?? ""];
+    const text = holderTexts.changing[desired][index];
+    return { holder: label, desired, phase: "changing", text: step ? `${text} · ${step[index]}` : text };
   }
-  return {
-    holder: label,
-    desired,
-    phase: "settled",
-    text:
-      label === "rlark"
-        ? zh
-          ? "RLark 使用"
-          : "RLark"
-        : zh
-          ? "已归还厂商"
-          : "Held by vendor",
-  };
+  return { holder: label, desired, phase: "settled", text: holderTexts.settled[label][index] };
 }
 
 export function robotHolderConfirm(
@@ -102,19 +89,14 @@ export function robotOfflineReturnConfirm(name: string, zh: boolean): string {
     : `${name} does not answer. Return it offline?\n\nIt leaves RLark and is the vendor's at once; the handover on the robot (RLark's node stopped, the vendor's teleoperation started again) is done by itself once it answers again.`;
 }
 
+const holderRefusals: Record<string, string> = {
+  "the robot is changing hands already": "正在交接中，等它完成",
+  "the robot did not join held by its vendor or by RLark": "没有归属记录，不能交接",
+  "the robot changed meanwhile; try again": "机器人状态刚变了，再试一次",
+  "no robot joined from the list of machines is this node": "机器列表里没有接入的这台机器人",
+};
+
 // The Gateway's refusal of a change of hands (PUT nodes/{name}/robot-holder), in words.
 export function robotHolderRefusal(message: string, zh: boolean): string {
-  if (!zh) return message;
-  return (
-    (
-      {
-        "the robot is changing hands already": "正在交接中，等它完成",
-        "the robot did not join held by its vendor or by RLark":
-          "没有归属记录，不能交接",
-        "the robot changed meanwhile; try again": "机器人状态刚变了，再试一次",
-        "no robot joined from the list of machines is this node":
-          "机器列表里没有接入的这台机器人",
-      } as Record<string, string>
-    )[message] ?? message
-  );
+  return (zh && holderRefusals[message]) || message;
 }

@@ -2,44 +2,36 @@ package storageconfig
 
 import (
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 )
 
 var s3MountOptions = []string{"vfs-cache-mode=writes", "dir-cache-time=5m", "attr-timeout=1m", "poll-interval=5s", "vfs-write-back=1s", "vfs-cache-max-age=10m", "buffer-size=64M", "transfers=8", "checkers=16", "fast-list"}
-
-func s3MountOptionsForCacheMode(mode string) []string {
-	options := slices.Clone(s3MountOptions)
-	if mode == "off" {
-		for i, option := range options {
-			if strings.HasPrefix(option, "vfs-cache-mode=") {
-				options[i] = "vfs-cache-mode=off"
-				break
-			}
-		}
-	}
-	return options
-}
 
 // ResolveS3MountOptions validates and resolves an operator's mount policy.
 // Backend options are rendered into the remote config, not passed as VFS flags.
 func ResolveS3MountOptions(profile, cacheMode string, overrides []string) ([]string, map[string]string, string, error) {
 	options := make(map[string]string)
-	for _, option := range s3MountOptionsForCacheMode(cacheMode) {
+	for _, option := range s3MountOptions {
 		key, value, ok := strings.Cut(option, "=")
 		if !ok {
 			value = "true"
 		}
 		options[key] = value
 	}
+	if cacheMode == "off" {
+		options["vfs-cache-mode"] = "off"
+	}
 	backend := make(map[string]string)
 	switch profile {
-	case "", "default":
+	case "", storageref.ProfileDefault:
 	case "read":
 		options["read-only"] = "true"
 	case "archive":
@@ -79,13 +71,8 @@ func ResolveS3MountOptions(profile, cacheMode string, overrides []string) ([]str
 	if cacheMode != "" && options["vfs-cache-mode"] != cacheMode {
 		return nil, nil, "", fmt.Errorf("vfs_cache_mode conflicts with mount profile/options")
 	}
-	keys := make([]string, 0, len(options))
-	for key := range options {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	result := make([]string, 0, len(keys))
-	for _, key := range keys {
+	result := make([]string, 0, len(options))
+	for _, key := range slices.Sorted(maps.Keys(options)) {
 		result = append(result, key+"="+options[key])
 	}
 	return result, backend, options["vfs-cache-mode"], nil

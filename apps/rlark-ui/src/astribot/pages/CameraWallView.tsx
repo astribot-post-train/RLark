@@ -2,14 +2,12 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import {
-  cameraCells,
-  publishedCameras,
   type CameraCell,
   type CameraFps,
   type CameraMediaClient,
   type CameraView,
 } from "../lib/cameras";
-import type { FleetStation, StationFleetMeta } from "../lib/stationFleet";
+import { stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
 import {
   stationPhase,
   stationPhaseLabel,
@@ -61,7 +59,6 @@ export function FleetPagination({
 type WallFit = {
   videoW: number;
   gridW: number;
-  fits: boolean;
 };
 
 // The scrollport is the stations page, not the window. The picture is a real
@@ -88,18 +85,10 @@ function wallFrameSize(input: {
     input;
   const widthFit = (contentWidth - padX - (columns - 1) * gap) / columns;
   const heightFit = (contentHeight - (rows - 1) * gap) / rows - statusH;
-  let videoW = Math.floor(
-    Math.min(widthFit, (Math.max(1, heightFit) * 16) / 9),
+  return Math.max(
+    1,
+    Math.floor(Math.min(widthFit, (Math.max(1, heightFit) * 16) / 9)),
   );
-  const innerW = contentWidth - padX;
-  const fitsFrame = (width: number) => {
-    const pictureH = (width * 9) / 16;
-    const gridH = rows * (pictureH + statusH) + (rows - 1) * gap;
-    const gridW = columns * width + (columns - 1) * gap;
-    return gridH <= contentHeight + 0.5 && gridW <= innerW + 0.5;
-  };
-  while (videoW > 1 && !fitsFrame(videoW)) videoW -= 1;
-  return Math.max(1, videoW);
 }
 
 function measureWall(wall: HTMLElement): WallFit | null {
@@ -141,7 +130,6 @@ function measureWall(wall: HTMLElement): WallFit | null {
   return {
     videoW,
     gridW: WALL_COLUMNS * videoW + (WALL_COLUMNS - 1) * gap,
-    fits: (videoW * 9) / 16 >= 56,
   };
 }
 
@@ -178,14 +166,7 @@ function WallTile({
 }) {
   const measuredFps = useRef<HTMLSpanElement>(null);
   const phase = stationPhase(item);
-  const cells =
-    cellsFor?.(item) ??
-    cameraCells(
-      publishedCameras(
-        item.site?.cameras ?? item.annotations?.["rlark.io/cameras"],
-      ),
-      zh,
-    );
+  const cells = cellsFor?.(item) ?? stationCameraCells(item, zh);
   const alert = fleetAlertLabel(meta, zh);
   return (
     <article className="stations-wall-tile" data-severity={meta.alertSeverity}>
@@ -259,10 +240,7 @@ export function CameraWallView({
       const next = measureWall(wall);
       if (!next) return;
       setFit((current) =>
-        current &&
-        current.videoW === next.videoW &&
-        current.gridW === next.gridW &&
-        current.fits === next.fits
+        current && current.videoW === next.videoW && current.gridW === next.gridW
           ? current
           : next,
       );
@@ -286,8 +264,6 @@ export function CameraWallView({
       ref={wallRef}
       className="stations-wall"
       aria-label={zh ? "监控墙" : "Camera wall"}
-      data-wall-fits={fit ? String(fit.fits) : undefined}
-      data-wall-video-w={fit?.videoW}
       style={
         fit ? { ["--wall-video" as string]: `${fit.videoW}px` } : undefined
       }
@@ -295,8 +271,6 @@ export function CameraWallView({
       {items.length ? (
         <div
           className="stations-wall-grid"
-          data-wall-video-w={fit?.videoW}
-          data-wall-grid-w={fit?.gridW}
           style={fit ? { width: fit.gridW } : undefined}
         >
           {items

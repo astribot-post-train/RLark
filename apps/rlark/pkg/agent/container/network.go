@@ -242,6 +242,17 @@ func (a *containerNetworkAdapter) resolveNetworkTarget(domainID, host string) (*
 	return domain, v1alpha1.DomainPodInfo{}, nil
 }
 
+func recordDialMetric(business bool, mode string, err error) {
+	if !business {
+		return
+	}
+	status := "success"
+	if err != nil {
+		status = "error"
+	}
+	nodeservermetrics.Metrics().IncDial(mode, status)
+}
+
 // Probe dials pass business=false so dial_total keeps describing business traffic.
 func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1alpha1.DomainPeer, targetPod v1alpha1.DomainPodInfo, domainID string, business bool) (utils.Dial, error) {
 	logger := log.FromContext(ctx)
@@ -252,13 +263,7 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 			var dialer net.Dialer
 			// 直接通过目标 Pod 的 LocalIP 访问其 5700 端口（proxy 端口）
 			conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(targetPod.LocalIP, "5700"))
-			if business {
-				status := "success"
-				if err != nil {
-					status = "error"
-				}
-				nodeservermetrics.Metrics().IncDial("direct", status)
-			}
+			recordDialMetric(business, "direct", err)
 			return a.routedConnection(conn, targetPod, observability.DirectTCP, "direct"), err
 		}, nil
 	}
@@ -280,13 +285,7 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 				PrivateKey:  dpeer.Spec.Key,
 			})
 			conn, err := dialer.DialContext(ctx, "tcp", target)
-			if business {
-				status := "success"
-				if err != nil {
-					status = "error"
-				}
-				nodeservermetrics.Metrics().IncDial("ssh", status)
-			}
+			recordDialMetric(business, "ssh", err)
 			return a.routedConnection(conn, targetPod, observability.SSHRelay, observability.SSHRouteID(a.sshAddr)), err
 		}, nil
 	}
@@ -331,8 +330,7 @@ func exchangeNetworkProbe(ctx context.Context, dial utils.Dial, ip string) obser
 		Scheme: "tcp", Host: net.JoinHostPort(ip, observability.ProbePort),
 		RawQuery: observability.ProbeReadyQuery + "=1",
 	}
-	header := targetURL.String() + "\n"
-	if n, err := io.WriteString(conn, header); err != nil || n != len(header) {
+	if _, err := io.WriteString(conn, targetURL.String()+"\n"); err != nil {
 		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
 	}
 	ready, err := observability.ReadProbeReady(conn)

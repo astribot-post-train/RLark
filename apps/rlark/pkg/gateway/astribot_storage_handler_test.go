@@ -24,7 +24,7 @@ func TestRerenderStorageClassesRewritesOnlyStaleRenders(t *testing.T) {
 	require.NoError(t, err)
 	share, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
 		Name: "share", Clusters: []string{"rlark-cluster-a"},
-		SpecialClassRequest: storageconfig.SpecialClassRequest{Type: "smb", Host: "nas.example.com", Share: "group", Username: "user", Password: "stored-password"},
+		Type: "smb", Host: "nas.example.com", Share: "group", Username: "user", Password: "stored-password",
 	})
 	require.NoError(t, err)
 	stale, err := storageconfig.RenderReplication("management", "sc-0123456789abcdef", object)

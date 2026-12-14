@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -16,14 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
-)
-
-var (
-	nodeAdmissionGVR = schema.GroupVersionResource{Group: "station.rlark.io", Version: "v1alpha1", Resource: "nodeadmissions"}
-	nodeClassGVR     = schema.GroupVersionResource{Group: "station.rlark.io", Version: "v1alpha1", Resource: "nodeclasses"}
-	siteNetworkGVR   = schema.GroupVersionResource{Group: "station.rlark.io", Version: "v1alpha1", Resource: "sitenetworks"}
 )
 
 const (
@@ -41,14 +35,15 @@ func decodeOneJSON(c *gin.Context, limit int64, into any, emptyAllowed bool) boo
 	}
 	var trailing any
 	if err != nil || decoder.Decode(&trailing) != io.EOF {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "the request must be one JSON object of the documented fields"})
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "the request must be one JSON object of the documented fields")
 		return false
 	}
 	return true
 }
 
+// siteNetwork is the SiteNetwork; a missing one is a NotFound error.
 func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
-	return stationidentity.ReadSiteNetwork(ctx, g.stationClient)
+	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
 }
 
 // handleListNodeAdmissions answers GET /api/v1/station/node-admissions?cluster_id=:
@@ -58,9 +53,9 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	if !ok {
 		return
 	}
-	list, err := g.stationClient.Resource(nodeAdmissionGVR).Namespace(namespace).List(c.Request.Context(), metav1.ListOptions{})
+	list, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace).List(c.Request.Context(), metav1.ListOptions{})
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "NodeAdmission request failed"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
 		return
 	}
 	joins, err := workflow.NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)
@@ -87,26 +82,17 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	_, hasLimit := c.GetQuery("limit")
 	_, hasContinue := c.GetQuery("continue")
 	if hasLimit || hasContinue {
-		limit := int64(200)
-		if raw := c.Query("limit"); raw != "" {
-			parsed, parseErr := strconv.ParseInt(raw, 10, 64)
-			if parseErr != nil || parsed < 1 || parsed > 500 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 500"})
-				return
-			}
-			limit = parsed
+		options, ok := pageOptions(c, 200)
+		if !ok {
+			return
 		}
-		offset := int64(0)
-		if raw := c.Query("continue"); raw != "" {
-			parsed, parseErr := strconv.ParseInt(raw, 10, 64)
-			if parseErr != nil || parsed < 0 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid continue"})
-				return
-			}
-			offset = parsed
+		offset, err := strconv.Atoi(cmp.Or(options.Continue, "0"))
+		if err != nil || offset < 0 {
+			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid continue")
+			return
 		}
-		start := min(int(offset), len(items))
-		end := min(start+int(limit), len(items))
+		start := min(offset, len(items))
+		end := min(start+int(options.Limit), len(items))
 		next := ""
 		if end < len(items) {
 			next = strconv.Itoa(end)
@@ -151,17 +137,21 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 
 func (g *Gateway) admissionService() stationidentity.AdmissionService {
 	return stationidentity.AdmissionService{
-		SiteNetwork: g.siteNetwork,
-		Admissions: func(namespace string) dynamic.ResourceInterface {
-			return g.stationClient.Resource(nodeAdmissionGVR).Namespace(namespace)
+		SiteNetwork: func(ctx context.Context) (*unstructured.Unstructured, error) {
+			return stationidentity.ReadSiteNetwork(ctx, g.stationClient)
 		},
-		NodeClasses: g.stationClient.Resource(nodeClassGVR),
+		Admissions: func(namespace string) dynamic.ResourceInterface {
+			return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+		},
+		NodeClasses: g.stationClient.Resource(stationidentity.NodeClassGVR),
 		Bootstrap:   g.stationBootstrap,
 	}
 }
 
 func respondAdmissionError(c *gin.Context, refused *stationidentity.AdmissionError) {
-	c.JSON(refused.Status, gin.H{"error": refused.Error()})
+	code := map[int]string{http.StatusBadRequest: CodeInvalidRequest, http.StatusConflict: CodeResourceConflict,
+		http.StatusBadGateway: CodeUpstreamUnavailable, http.StatusServiceUnavailable: CodeUpstreamUnavailable}[refused.Status]
+	respondError(c, refused.Status, cmp.Or(code, CodeInternalError), refused.Error())
 }
 
 // handleReissueNodeAdmission answers POST /api/v1/station/node-admissions/:name/reissue:
@@ -173,7 +163,7 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 	}
 	ttl, err := stationidentity.JoinCodeTTL(request.TTLSeconds)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
 	admission, resource, ok := g.existingNodeAdmission(c)
@@ -211,14 +201,14 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*unstructured.Unstructu
 	if !ok {
 		return nil, nil, false
 	}
-	resource := g.stationClient.Resource(nodeAdmissionGVR).Namespace(namespace)
+	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
 	admission, err := resource.Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "node admission not found"})
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node admission not found")
 		return nil, nil, false
 	}
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "NodeAdmission request failed"})
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
 		return nil, nil, false
 	}
 	return admission, resource, true

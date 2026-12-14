@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -47,25 +48,17 @@ func StoreDiscoveryScan(network *unstructured.Unstructured, site string, scan Di
 	if err != nil {
 		return err
 	}
-	annotations := network.GetAnnotations()
-	if annotations == nil {
-		annotations = make(map[string]string)
-	}
-	annotations[discoveryScanPrefix+site] = string(value)
-	network.SetAnnotations(annotations)
+	setAnnotation(network, discoveryScanPrefix+site, string(value))
 	return nil
 }
 
 // DiscoveryScanHubSite returns the site of an enrolled Hub with a tunnel.
 func DiscoveryScanHubSite(hub *unstructured.Unstructured) string {
-	role, _, _ := unstructured.NestedString(hub.Object, "status", "role")
-	phase, _, _ := unstructured.NestedString(hub.Object, "status", "phase")
-	tunnel, _, _ := unstructured.NestedString(hub.Object, "status", "tunnelAddress")
-	if role != "Hub" || phase != "Enrolled" || tunnel == "" || hub.GetUID() == "" {
+	status := typed[v1alpha1.NetworkEnrollment](hub.Object).Status
+	if status.Role != "Hub" || status.Phase != v1alpha1.NetworkEnrollmentEnrolled || status.TunnelAddress == "" || hub.GetUID() == "" {
 		return ""
 	}
-	site, _, _ := unstructured.NestedString(hub.Object, "status", "site")
-	return site
+	return status.Site
 }
 
 // DiscoveryScanHubResult is the result recorded by Station API for the given run.
@@ -80,28 +73,19 @@ func (d *NetworkDocuments) pendingDiscoveryScan(ctx context.Context, key string)
 		return DiscoveryScan{}, nil, err
 	}
 	indexed := index[key]
-	hub, err := d.Client.Resource(networkEnrollmentGVR).Namespace(indexed.GetNamespace()).Get(ctx, indexed.GetName(), metav1.GetOptions{})
+	hub, err := d.Client.Resource(NetworkEnrollmentGVR).Namespace(indexed.GetNamespace()).Get(ctx, indexed.GetName(), metav1.GetOptions{})
 	if err != nil {
 		return DiscoveryScan{}, nil, err
 	}
-	currentKey, _, _ := unstructured.NestedString(hub.Object, "status", "publicKey")
 	site := DiscoveryScanHubSite(hub)
-	if site == "" || hub.GetUID() != indexed.GetUID() || currentKey != key {
+	if site == "" || hub.GetUID() != indexed.GetUID() || nestedString(hub, "status", "publicKey") != key {
 		return DiscoveryScan{}, nil, nil
 	}
-	network, err := d.Client.Resource(siteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
+	network, err := ReadSiteNetwork(ctx, d.Client)
 	if err != nil {
 		return DiscoveryScan{}, nil, err
 	}
-	sites, _, _ := unstructured.NestedSlice(network.Object, "spec", "sites")
-	enabled := false
-	for _, raw := range sites {
-		if entry, ok := raw.(map[string]any); ok && entry["name"] == site {
-			enabled, _, _ = unstructured.NestedBool(entry, "discovery", "enabled")
-			break
-		}
-	}
-	if !enabled {
+	if !siteDiscovery(typed[v1alpha1.SiteNetwork](network.Object), site).Enabled {
 		return DiscoveryScan{}, nil, nil
 	}
 	scan, err := DiscoveryScanFor(network, site)
@@ -137,29 +121,23 @@ func (d *NetworkDocuments) ServeDiscoveryScan(w http.ResponseWriter, r *http.Req
 var errDiscoveryHubChanged = errors.New("the discovery Hub enrollment changed")
 
 func (d *NetworkDocuments) finishDiscoveryScan(ctx context.Context, hub *unstructured.Unstructured, key, id string, failed bool) error {
-	enrollments := d.Client.Resource(networkEnrollmentGVR).Namespace(hub.GetNamespace())
+	enrollments := d.Client.Resource(NetworkEnrollmentGVR).Namespace(hub.GetNamespace())
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current, err := enrollments.Get(ctx, hub.GetName(), metav1.GetOptions{})
 		if err != nil {
 			return err
 		}
-		currentKey, _, _ := unstructured.NestedString(current.Object, "status", "publicKey")
-		if current.GetUID() != hub.GetUID() || currentKey != key || DiscoveryScanHubSite(current) != DiscoveryScanHubSite(hub) {
+		if current.GetUID() != hub.GetUID() || nestedString(current, "status", "publicKey") != key || DiscoveryScanHubSite(current) != DiscoveryScanHubSite(hub) {
 			return errDiscoveryHubChanged
 		}
 		if done, _ := DiscoveryScanHubResult(current, id); done {
 			return nil
 		}
-		annotations := current.GetAnnotations()
-		if annotations == nil {
-			annotations = make(map[string]string)
-		}
 		result := ":ok"
 		if failed {
 			result = ":failed"
 		}
-		annotations[discoveryScanResultAnnotation] = id + result
-		current.SetAnnotations(annotations)
+		setAnnotation(current, discoveryScanResultAnnotation, id+result)
 		_, err = enrollments.Update(ctx, current, metav1.UpdateOptions{})
 		return err
 	})

@@ -41,7 +41,7 @@ func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
 			}}}
 			proof, err := g.authorizeLegacyTunnel(t.Context(), box, j)
 			if (err == nil) != tc.want {
-				t.Fatalf("proof = %q, %v", proof, err)
+				t.Fatalf("proof = %+v, %v", proof, err)
 			}
 		})
 	}
@@ -75,8 +75,8 @@ func TestHistoricalTunnelClaimRefusesChangedMarkerOrDocument(t *testing.T) {
 			if err := os.WriteFile(documentPath, []byte(tc.document+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			proof := fmt.Sprintf("%x/%x", sha256.Sum256([]byte(before)), sha256.Sum256([]byte(oldDocument)))
-			script := strings.Replace(claimDetachedTunnel(j, proof), detachedJoinHost, "", 1)
+			params := hostScriptParams{Owner: string(j.UID), MarkerDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(before))), DocumentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(oldDocument)))}
+			script := strings.Replace(hostScript("claim-legacy-tunnel", params), hostScript("detached-join-host", hostScriptParams{}), "", 1)
 			script = strings.NewReplacer(joinTunnelHostMarker, markerPath, legacyTunnelConfig, documentPath, "/var/lib/rlark", dir, "/etc/kubernetes/", dir+"/").Replace(script)
 			out, err := exec.Command("sh", "-c", script).CombinedOutput()
 			if (err == nil) != tc.want {
@@ -113,7 +113,7 @@ func TestResidualWorkerRequiresMatchingJoinIdentityAndResets(t *testing.T) {
 			if err := os.WriteFile(fakeKubeadm, []byte("#!/bin/sh\nrm -f "+kubelet+"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			script := "set -eu\nmarker=" + marker + "\njoin_identity=cluster-a/box\nsystemctl() { :; }\n" + workerJoinIdentity + resetDetachedWorker
+			script := "set -eu\nmarker=" + marker + "\njoin_identity=cluster-a/box\nsystemctl() { :; }\n" + hostScript("worker-identity", hostScriptParams{}) + hostScript("reset-worker", hostScriptParams{})
 			script = strings.NewReplacer("/etc/kubernetes/", dir+"/", "/opt/rlark/bin/kubeadm", fakeKubeadm).Replace(script)
 			out, err := exec.Command("sh", "-c", script).CombinedOutput()
 			if (err == nil) != test.want {
@@ -161,8 +161,8 @@ func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 				}
 			}}}
 			proof, err := g.authorizeLegacyTunnel(t.Context(), box, j)
-			if (err == nil) != test.want || (test.want && !strings.Contains(proof, correct)) {
-				t.Fatalf("proof = %q, %v", proof, err)
+			if (err == nil) != test.want || (test.want && proof.Worker != correct) {
+				t.Fatalf("proof = %+v, %v", proof, err)
 			}
 		})
 	}

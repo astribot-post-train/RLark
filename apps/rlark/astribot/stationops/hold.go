@@ -32,9 +32,6 @@ type Holds struct {
 }
 
 func (h Holds) Update(ctx context.Context, request Request, actor, action string, now time.Time) error {
-	if h.Records == nil {
-		return errors.New("station hold store unavailable")
-	}
 	name := commandName(Request{Target: request.Target}) + "-hold"
 	return retry.OnError(retry.DefaultBackoff, func(err error) bool {
 		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
@@ -95,9 +92,6 @@ func (h Holds) Update(ctx context.Context, request Request, actor, action string
 }
 
 func (d Dispatcher) DeliverHolds(ctx context.Context, records coreclient.ConfigMapInterface) error {
-	if records == nil {
-		return errors.New("station hold reader unavailable")
-	}
 	options := metav1.ListOptions{LabelSelector: holdSelector, Limit: 100}
 	for {
 		items, err := records.List(ctx, options)
@@ -139,9 +133,6 @@ func (d Dispatcher) deliverHold(ctx context.Context, hold Hold) error {
 	member, err := d.Writers.MemberClient(ctx, hold.ClusterID)
 	if err != nil {
 		return err
-	}
-	if member == nil {
-		return errors.New("station member writer unavailable")
 	}
 	robot := MemberRobot{Nodes: member.CoreV1().Nodes(), Name: hold.Name, IssuedAt: time.Now()}
 	// The device checks the deadline itself. Delayed delivery cannot renew it.

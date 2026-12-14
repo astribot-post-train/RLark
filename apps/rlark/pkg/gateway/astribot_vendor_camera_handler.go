@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"fmt"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"io"
 	"net/http"
 	"time"
@@ -9,7 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // vendorCameraURL is where an S1U's Orin, at its address on the site's own network, takes a WebRTC offer.
@@ -41,23 +43,23 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 	if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 		return
 	}
-	machines, err := g.stationClient.Resource(machineGVR).Namespace(machineNamespace).List(ctx, metav1.ListOptions{})
+	machines, err := listTyped[stationv1alpha1.Machine](ctx, g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace), metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
 		return
 	}
 	entry := ""
-	for _, machine := range machines.Items {
-		if node, _, _ := unstructured.NestedString(machine.Object, "status", "nodeName"); node != name {
+	for i := range machines {
+		machine := &machines[i]
+		if machine.Status.NodeName != name {
 			continue
 		}
-		cluster, _, _ := unstructured.NestedString(machine.Object, "status", "clusterID")
-		agent, err := g.stationNamespace(c, cluster)
+		agent, err := g.stationNamespace(c, machine.Status.ClusterID)
 		if err != nil {
 			return
 		}
 		if agent == namespace {
-			entry, _, _ = unstructured.NestedString(machine.Object, "status", "entry", "address")
+			entry = machine.Status.Entry.Address
 		}
 	}
 	if entry == "" {

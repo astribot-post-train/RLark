@@ -19,6 +19,7 @@ RUN sed -i -e 's#http://archive.ubuntu.com/ubuntu/#https://repo.huaweicloud.com/
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
 COPY --from=ffmpeg /doc/ /usr/local/share/doc/ffmpeg/
+COPY astribot/s1u/kube.py /s1u/kube.py
 COPY astribot/s1u/tuner /s1u/tuner
 COPY astribot/s1u/orin /s1u/orin
 COPY astribot/s1u/clock /s1u/clock

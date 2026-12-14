@@ -7,8 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 )
 
 const (
@@ -39,55 +38,33 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "repair and disabled require a reason of up to 1000 bytes")
 		return
 	}
-	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
-	if !r.AuthorizeNode(c, namespace, name) {
+	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
 	actor := r.Actor(c)
-	for attempt := 0; ; attempt++ {
-		existing, err := r.GetNode(ctx, namespace, name)
-		if err != nil {
-			r.RespondKubeError(c, err.Error(), err)
-			return
-		}
-		node := existing
-		labels := node.GetLabels()
-		if labels["rlark.io/robot-id"] == "" {
+	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) *nodeWrite {
+		if node.Labels["rlark.io/robot-id"] == "" {
 			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
-			return
+			return nil
 		}
 		if claim, held := robotClaimOf(node); mark != "" && held && request.Holder != "" && claim.Holder != request.Holder {
 			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the robot is held by "+claim.Holder, map[string]any{"current": claim})
-			return
+			return nil
 		}
 		var previous StationMark
-		_ = json.Unmarshal([]byte(node.GetAnnotations()[StationMarkAnnotation]), &previous)
-		if labels[StationMarkLabel] == mark && (mark == "" || previous.Reason == reason) {
-			c.JSON(http.StatusOK, existing)
-			return
+		_ = json.Unmarshal([]byte(node.Annotations[StationMarkAnnotation]), &previous)
+		if node.Labels[StationMarkLabel] == mark && (mark == "" || previous.Reason == reason) {
+			c.JSON(http.StatusOK, node)
+			return nil
 		}
-		writeLabels := map[string]any{StationMarkLabel: nil}
+		labels := map[string]any{StationMarkLabel: nil}
 		annotations := map[string]any{StationMarkAnnotation: nil}
 		if mark != "" {
 			record, _ := json.Marshal(StationMark{Mark: mark, Reason: reason, By: actor, At: time.Now().UTC()})
-			writeLabels[StationMarkLabel], annotations[StationMarkAnnotation] = mark, string(record)
+			labels[StationMarkLabel], annotations[StationMarkAnnotation] = mark, string(record)
 			// Mark and release are one update, so a racing acquisition cannot leave a marked robot claimed.
-			writeLabels[RobotClaimLabel], annotations[RobotClaimSetAnnotation] = nil, nil
+			labels[RobotClaimLabel], annotations[RobotClaimSetAnnotation] = nil, nil
 		}
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-			"resourceVersion": node.GetResourceVersion(), "labels": writeLabels, "annotations": annotations,
-		}})
-		result, err := r.PatchNode(ctx, namespace, name, patch)
-		if apierrors.IsConflict(err) && attempt == 0 {
-			continue
-		}
-		log.FromContext(ctx).WithName("audit").Info("station mark", "actor", actor,
-			"namespace", namespace, "node", name, "mark", mark, "reason", reason, "set", err == nil)
-		if err != nil {
-			r.RespondWriteError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, result)
-		return
-	}
+		return &nodeWrite{metadata: map[string]any{"labels": labels, "annotations": annotations}, audit: []any{"mark", mark, "reason", reason}}
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -83,3 +84,10 @@ func (f *fakeStationBootstrap) BundleDigest(context.Context) (string, error) {
 
 // fakeInstaller is what the fake Station API serves as the installer.
 const fakeInstaller = "installer bytes"
+
+// testProvisionRun is a making's run that has logged in to machine, if any.
+func testProvisionRun(g *Service, machine provisioning.Machine) *provisionRun {
+	run := g.newProvisionRun("", nil)
+	run.machine = machine
+	return run
+}

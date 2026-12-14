@@ -19,7 +19,7 @@ import (
 func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string, version *string, values map[string]string) bool {
 	meta, status, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version)
 	if err != nil {
-		respondError(c, status, codeForAddonPackage(status), err.Error())
+		respondError(c, status, map[int]string{http.StatusNotFound: CodeResourceNotFound, http.StatusConflict: CodeResourceConflict, http.StatusInternalServerError: CodeInternalError}[status], err.Error())
 		return false
 	}
 	*version = meta.Version
@@ -51,15 +51,4 @@ func (g *Gateway) publishAddonPackage(ctx context.Context, clusterID, name, vers
 		return meta, http.StatusInternalServerError, err
 	}
 	return meta, 0, nil
-}
-
-func codeForAddonPackage(status int) string {
-	switch status {
-	case http.StatusNotFound:
-		return CodeResourceNotFound
-	case http.StatusConflict:
-		return CodeResourceConflict
-	default:
-		return CodeInternalError
-	}
 }

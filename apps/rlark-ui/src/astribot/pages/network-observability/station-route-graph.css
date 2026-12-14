@@ -217,22 +217,6 @@ button.station-graph-node:focus-visible {
 .station-route-graph .station-graph-inspector-hop [data-tone] {
   color: var(--graph-tone);
 }
-.station-table-target {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-.station-table-target:hover,
-.station-table-target[aria-pressed="true"] {
-  color: var(--blue);
-}
-#root .station-node-table .station-destination[data-selected="true"] > tr > th {
-  background: var(--blue-bg);
-}
 @media (max-width: 640px) {
   .station-graph-inspector-hop {
     grid-template-columns: repeat(2, minmax(0, 1fr));

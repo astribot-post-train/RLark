@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -80,75 +79,17 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	if req.TunnelEndpoint == "" {
 		req.TunnelEndpoint = net.JoinHostPort(req.Address, strconv.Itoa(provisioning.TunnelPort))
 	}
-	switch {
-	case !provisioning.ValidClusterType(req.Type):
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "type must be gpu or robot")
-		return
-	case len(validation.IsDNS1123Label(req.Site)) > 0:
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "site must be lower-case letters, digits and -")
-		return
-	case !strings.HasPrefix(req.Cluster, apis.RLarkAgentNamespacePrefix) || len(validation.IsDNS1123Label(req.Cluster)) > 0:
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "cluster must start with "+apis.RLarkAgentNamespacePrefix+" and be lower-case letters, digits and -")
-		return
-	case byCode && (req.Address != "" || req.User != "" || req.Password != ""):
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "give node_name for a machine that joins by a code, or address, user and password for one RLark logs in to")
-		return
-	case byCode && len(validation.IsDNS1123Label(req.NodeName)) > 0:
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "node_name must be lower-case letters, digits and -")
-		return
-	case byCode:
-	case req.Address == "" || strings.ContainsAny(req.Address, " /:@") && net.ParseIP(req.Address) == nil:
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "address must be the machine's IP address or host name")
-		return
-	case req.User == "" || req.Password == "":
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "user and password are required")
-		return
-	case req.Port < 1 || req.Port > 65535:
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "port must be 1-65535")
-		return
-	case !provisioning.ValidTunnelEndpoint(req.TunnelEndpoint):
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "tunnel_endpoint must be an IPv4 ip:port (the address is a host name: give it)")
+	if problem := clusterProvisionRequestProblem(req); problem != "" {
+		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, problem)
 		return
 	}
 	ctx := c.Request.Context()
-	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
-	if left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{}); err == nil {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, fmt.Sprintf("an earlier making of %s is left (%s, at stage %s): retry it, or clear it (POST /api/v1/cluster-provisions/%s/clear) and start over", req.Cluster, left.Status.Phase, left.Status.Stage, req.Cluster))
-		return
-	} else if !apierrors.IsNotFound(err) {
-		g.http.RespondKubeError(c, err.Error(), err)
-		return
-	}
-	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, req.Cluster, metav1.GetOptions{}); err == nil {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "a cluster "+req.Cluster+" already exists")
-		return
-	} else if !apierrors.IsNotFound(err) {
-		g.http.RespondKubeError(c, err.Error(), err)
-		return
-	}
-	network, err := g.provisionNetwork(ctx)
-	if err != nil {
-		g.http.RespondError(c, http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error())
-		return
-	}
-	if network.HasSite(req.Site) || network.SiteOf(req.Cluster) != "" {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "the SiteNetwork already has site "+req.Site+" or cluster "+req.Cluster)
-		return
-	}
-	if _, err := g.currentRelease(ctx); err != nil {
-		g.http.RespondError(c, http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error())
+	if !g.provisionFree(c, req) {
 		return
 	}
 	spec := rlarkv1alpha1.ClusterProvisionSpec{Site: req.Site, NodeName: req.NodeName, RequestedBy: g.http.Actor(c)}
 	status, first := newProvisionStatus(), provisionStages[0]
 	if byCode {
-		if taken, err := g.nodeNameTaken(ctx, req.NodeName); err != nil {
-			g.http.RespondKubeError(c, err.Error(), err)
-			return
-		} else if taken != "" {
-			g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "a node named "+req.NodeName+" is already "+taken)
-			return
-		}
 		// The machine checks itself and brings its installer (the code's line).
 		first = stageDeclare
 		for _, stage := range []string{stagePrecheck, stageBundle} {
@@ -160,7 +101,7 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	}
 	client := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
 	p, err := client.Create(ctx, &rlarkv1alpha1.ClusterProvision{
-		ObjectMeta: metav1.ObjectMeta{Name: req.Cluster, Labels: map[string]string{provisioning.ClusterTypeLabel: req.Type}, Annotations: map[string]string{provisionOwnershipOrigin: "current"}},
+		ObjectMeta: metav1.ObjectMeta{Name: req.Cluster, Labels: map[string]string{provisioning.ClusterTypeLabel: req.Type}},
 		Spec:       spec,
 	}, metav1.CreateOptions{})
 	if err != nil {
@@ -172,8 +113,82 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 		g.http.RespondKubeError(c, "write the cluster provision's status: "+err.Error(), err)
 		return
 	}
-	g.startProvision(ctx, p.Name, req.Password, first)
+	g.newProvisionRun(p.Name, []byte(req.Password)).start(ctx, first)
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": p})
+}
+
+// provisionFree refuses a making whose cluster, site or node name is held: by an earlier making, a cluster, a node
+// or the SiteNetwork. It answers false, having responded, when the making cannot start.
+func (g *Service) provisionFree(c *gin.Context, req createClusterProvisionRequest) bool {
+	ctx := c.Request.Context()
+	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
+	if left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{}); err == nil {
+		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, fmt.Sprintf("an earlier making of %s is left (%s, at stage %s): retry it, or clear it (POST /api/v1/cluster-provisions/%s/clear) and start over", req.Cluster, left.Status.Phase, left.Status.Stage, req.Cluster))
+		return false
+	} else if !apierrors.IsNotFound(err) {
+		g.http.RespondKubeError(c, err.Error(), err)
+		return false
+	}
+	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, req.Cluster, metav1.GetOptions{}); err == nil {
+		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "a cluster "+req.Cluster+" already exists")
+		return false
+	} else if !apierrors.IsNotFound(err) {
+		g.http.RespondKubeError(c, err.Error(), err)
+		return false
+	}
+	network, err := g.siteNetwork(ctx)
+	if err != nil {
+		g.http.RespondError(c, http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error())
+		return false
+	}
+	if provisioning.HasSite(network, req.Site) || provisioning.SiteOf(network, req.Cluster) != "" {
+		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "the SiteNetwork already has site "+req.Site+" or cluster "+req.Cluster)
+		return false
+	}
+	if _, err := g.currentRelease(ctx); err != nil {
+		g.http.RespondError(c, http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error())
+		return false
+	}
+	if req.NodeName == "" {
+		return true
+	}
+	taken, err := g.nodeNameTaken(ctx, req.NodeName)
+	if err != nil {
+		g.http.RespondKubeError(c, err.Error(), err)
+		return false
+	}
+	if taken != "" {
+		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "a node named "+req.NodeName+" is already "+taken)
+	}
+	return taken == ""
+}
+
+// clusterProvisionRequestProblem says what of a new cluster's request is invalid, if anything.
+func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
+	byCode := req.NodeName != ""
+	switch {
+	case !provisioning.ValidClusterType(req.Type):
+		return "type must be gpu or robot"
+	case len(validation.IsDNS1123Label(req.Site)) > 0:
+		return "site must be lower-case letters, digits and -"
+	case !strings.HasPrefix(req.Cluster, apis.RLarkAgentNamespacePrefix) || len(validation.IsDNS1123Label(req.Cluster)) > 0:
+		return "cluster must start with " + apis.RLarkAgentNamespacePrefix + " and be lower-case letters, digits and -"
+	case byCode && (req.Address != "" || req.User != "" || req.Password != ""):
+		return "give node_name for a machine that joins by a code, or address, user and password for one RLark logs in to"
+	case byCode && len(validation.IsDNS1123Label(req.NodeName)) > 0:
+		return "node_name must be lower-case letters, digits and -"
+	case byCode:
+		return ""
+	case req.Address == "" || strings.ContainsAny(req.Address, " /:@") && net.ParseIP(req.Address) == nil:
+		return "address must be the machine's IP address or host name"
+	case req.User == "" || req.Password == "":
+		return "user and password are required"
+	case req.Port < 1 || req.Port > 65535:
+		return "port must be 1-65535"
+	case !provisioning.ValidTunnelEndpoint(req.TunnelEndpoint):
+		return "tunnel_endpoint must be an IPv4 ip:port (the address is a host name: give it)"
+	}
+	return ""
 }
 
 func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
@@ -207,22 +222,9 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 			return
 		}
 	}
-	if !g.startProvision(ctx, p.Name, req.Password, p.Status.Stage) {
+	if !g.newProvisionRun(p.Name, []byte(req.Password)).start(ctx, p.Status.Stage) {
 		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the making of "+p.Name+" is running")
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": p})
-}
-
-// startProvision runs the making in the background, from stage on; false when it already runs.
-func (g *Service) startProvision(ctx context.Context, name, password, stage string) bool {
-	if !g.provisions.start(name) {
-		return false
-	}
-	run := &provisionRun{g: g, name: name}
-	if password != "" {
-		run.password = []byte(password)
-	}
-	go run.run(context.WithoutCancel(ctx), stage)
-	return true
 }

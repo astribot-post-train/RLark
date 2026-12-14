@@ -1,4 +1,5 @@
 import type { CameraView, CamerasReport } from "./cameras";
+import { parseAnnotation } from "./annotation.js";
 
 // What a robot runs, as RLark reads it off the robot: the driver from the vendor's record on the x86 (node_profile.sh
 // facts), the cameras' driver and the head camera's firmware from the Orin (orin.py), and every camera's USB device
@@ -10,21 +11,13 @@ export interface RobotVersions {
   cameras: Partial<Record<CameraView, string>>;
 }
 
-function parse<T>(text: string | undefined): T | undefined {
-  try {
-    return text ? (JSON.parse(text) as T) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 // bcdDevice is binary-coded decimal: "5113" is release 51.13 and "0115" is 1.15, as lsusb shows them.
 export const usbRelease = (bcd: string) => /^[0-9]{4}$/.test(bcd) ? `${Number(bcd.slice(0, 2))}.${bcd.slice(2)}` : bcd;
 
 export function robotVersions(annotations: Record<string, string> | undefined, cameras: CamerasReport | undefined, zh: boolean): RobotVersions {
-  const facts = parse<{ record?: Record<string, string> }>(annotations?.["rlark.io/node-facts"]);
-  const orin = parse<{ versions?: { camera_driver?: string; head_firmware?: string } }>(annotations?.["s1u.rlark.io/orin"]);
-  const images = parse<{ robot?: string; device?: string }>(annotations?.["rlark.io/images"]);
+  const facts = parseAnnotation<{ record?: Record<string, string> } | undefined>(annotations?.["rlark.io/node-facts"], undefined);
+  const orin = parseAnnotation<{ versions?: { camera_driver?: string; head_firmware?: string } } | undefined>(annotations?.["s1u.rlark.io/orin"], undefined);
+  const images = parseAnnotation<{ robot?: string; device?: string } | undefined>(annotations?.["rlark.io/images"], undefined);
   // A digest's first 8 hex digits, as the team names the images it ships.
   const digest = (image?: string) => image?.split("@sha256:")[1]?.slice(0, 8) ?? "";
   const named = [[zh ? "RLark 镜像" : "RLark image", digest(images?.robot)], [zh ? "设备层镜像" : "Device image", digest(images?.device)]];

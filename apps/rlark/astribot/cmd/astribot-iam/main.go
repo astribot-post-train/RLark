@@ -57,7 +57,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("load IAM upstream tokens: %v", err)
 	}
-	iamServer := iam.NewServerWithSubmissionKey(store, *ttl, *cookieSecure, tokens, submissionKey)
+	iamServer := iam.NewServer(store, *ttl, *cookieSecure, tokens, submissionKey)
 	if *stationKeyPath != "" {
 		key, err := submission.LoadPrivateKey(*stationKeyPath)
 		if err != nil {

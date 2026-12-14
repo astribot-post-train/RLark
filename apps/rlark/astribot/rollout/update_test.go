@@ -250,7 +250,7 @@ func TestUpdaterLeavesOtherDaemonSets(t *testing.T) {
 		idle := ""
 		pod := instance("a", "1", true)
 		local := fake.NewClientBuilder().WithScheme(controllers.MgmtScheme).WithObjects(daemonSet, robot("a", true, &idle), pod).Build()
-		if _, err := (&Updater{Local: local}).Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(daemonSet)}); err != nil {
+		if _, err := (&Updater{Local: local, Now: time.Now}).Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(daemonSet)}); err != nil {
 			t.Fatal(err)
 		}
 		if err := local.Get(context.Background(), client.ObjectKeyFromObject(pod), &corev1.Pod{}); err != nil {
@@ -266,7 +266,7 @@ func TestUpdaterWaitsForTheDaemonSetControllerToSeeANewTemplate(t *testing.T) {
 	daemonSet.Generation = 3
 	pod := instance("a", "1", true)
 	local := fake.NewClientBuilder().WithScheme(controllers.MgmtScheme).WithObjects(daemonSet, robot("a", true, &idle), pod).Build()
-	result, err := (&Updater{Local: local}).Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(daemonSet)})
+	result, err := (&Updater{Local: local, Now: time.Now}).Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(daemonSet)})
 	if err != nil || result.RequeueAfter == 0 {
 		t.Fatalf("result=%#v err=%v", result, err)
 	}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How long this boot of the robot x86 took, milestone by milestone (user 11-12: "每次重启都要10分钟太慢了"):
+"""How long this boot of the robot x86 took, milestone by milestone:
 a host service the node profile installs (rlark-s1u-boot-report.service, started early in every boot). It notes the
 second each milestone is first reached, counted from the power button (firmware and boot loader included, as
 systemd measured them), and keeps the result where the node tuner publishes it on the Node (annotation
