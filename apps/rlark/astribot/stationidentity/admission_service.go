@@ -22,10 +22,8 @@ import (
 
 // AdmissionService issues codes for cluster namespaces already resolved by the caller.
 type AdmissionService struct {
-	SiteNetwork func(context.Context) (*unstructured.Unstructured, error)
-	Admissions  func(string) dynamic.ResourceInterface
-	NodeClasses NodeClassReader
-	Bootstrap   AdmissionBootstrap
+	Client    dynamic.Interface
+	Bootstrap AdmissionBootstrap
 }
 
 // AdmissionError carries the admission status and message for HTTP and internal callers.
@@ -64,7 +62,7 @@ func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, 
 	if refused != nil {
 		return IssuedAdmission{}, 0, refused
 	}
-	resource := svc.Admissions(namespace)
+	resource := svc.Client.Resource(NodeAdmissionGVR).Namespace(namespace)
 	existing, err := resource.Get(ctx, request.NodeName, metav1.GetOptions{})
 	var written *unstructured.Unstructured
 	status := http.StatusOK
@@ -162,7 +160,7 @@ func (svc AdmissionService) Revoke(ctx context.Context, actor string, object *un
 // newJoinCodeFor reads what a machine's command is made of (the SiteNetwork, the digest of Station API's
 // bootstrap CA) and makes a code: nothing is admitted unless the command can be made.
 func (svc AdmissionService) newJoinCodeFor(ctx context.Context) (network *v1alpha1.SiteNetwork, caDigest, code, codeHash string, refused *AdmissionError) {
-	object, err := svc.SiteNetwork(ctx)
+	object, err := ReadSiteNetwork(ctx, svc.Client)
 	if err != nil {
 		return nil, "", "", "", refuseAdmission(http.StatusBadGateway, "SiteNetwork request failed")
 	}
@@ -225,7 +223,7 @@ func newJoin(spec *v1alpha1.NodeAdmissionSpec, public bool) (*publicJoin, *Admis
 // joinDocument waits for the document station-controller computes of the tunnel of a public code just given out.
 func (svc AdmissionService) joinDocument(ctx context.Context, written *unstructured.Unstructured) (string, error) {
 	for deadline := time.Now().Add(joinDocumentWait); ; {
-		object, err := svc.Admissions(written.GetNamespace()).Get(ctx, written.GetName(), metav1.GetOptions{})
+		object, err := svc.Client.Resource(NodeAdmissionGVR).Namespace(written.GetNamespace()).Get(ctx, written.GetName(), metav1.GetOptions{})
 		if err != nil {
 			return "", err
 		}
@@ -259,7 +257,7 @@ func (svc AdmissionService) issuedNodeAdmission(ctx context.Context, network *v1
 			"cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt, "public", true)
 		return IssuedAdmission{Admission: view, Code: code, Command: command}, nil
 	}
-	command, err := JoinCommand(ctx, network, view.ClusterID, view.NodeName, view.Site, view.NodeClass, code, caDigest, svc.Bootstrap, svc.NodeClasses)
+	command, err := JoinCommand(ctx, network, view.ClusterID, view.NodeName, view.Site, view.NodeClass, code, caDigest, svc.Bootstrap, svc.Client.Resource(NodeClassGVR))
 	if err != nil {
 		// The admission is written and its code is lost with this answer:
 		// a new code replaces it.

@@ -136,16 +136,7 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 }
 
 func (g *Gateway) admissionService() stationidentity.AdmissionService {
-	return stationidentity.AdmissionService{
-		SiteNetwork: func(ctx context.Context) (*unstructured.Unstructured, error) {
-			return stationidentity.ReadSiteNetwork(ctx, g.stationClient)
-		},
-		Admissions: func(namespace string) dynamic.ResourceInterface {
-			return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
-		},
-		NodeClasses: g.stationClient.Resource(stationidentity.NodeClassGVR),
-		Bootstrap:   g.stationBootstrap,
-	}
+	return stationidentity.AdmissionService{Client: g.stationClient, Bootstrap: g.stationBootstrap}
 }
 
 func respondAdmissionError(c *gin.Context, refused *stationidentity.AdmissionError) {
