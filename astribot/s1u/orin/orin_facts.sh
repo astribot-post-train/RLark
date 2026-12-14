@@ -42,3 +42,4 @@ emit vendor_ros "$(
   printf '; ROS_MASTER_URI in the vendor env: '
   grep -h ROS_MASTER_URI ~/astribot_workspace/*.sh ~/.bashrc 2>/dev/null | head -2 | tr '\n' ' '
 )"
+emit power_mode "$(nvpmodel -q 2>/dev/null | tail -1)"

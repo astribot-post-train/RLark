@@ -120,7 +120,8 @@ Reconciles the robot's Orin every minute over SSH (`S1U_ORIN_IP_ADDRESS`) using 
   `/state/orin_trust.json`); a changed key halts reconciliation until confirmed (`s1u.rlark.io/orin-host-key-confirm`)
   or rotated by RLark (`rlark.io/entry-host-key`).
 - Ensures `s1u-orin-uplink.service` (NAT/forwarding for the x86, also exported by `orin.py --uplink-setup`), NTP
-  `/etc/hosts` entries, camera udev rules, operator SSH keys, and the site `adb_key`; stops `S1U_ORIN_STOPPED` and
+  `/etc/hosts` entries, camera udev rules, the MAXN power mode (`nvpmodel -m 0`, as the camera pipeline runs on the
+  Orin's CPUs), operator SSH keys, and the site `adb_key`; stops `S1U_ORIN_STOPPED` and
   comments out its launcher line; restarts `ptp4l`/`phc2sys` if missing.
 - Places declared `orinPayloads` under `~/rl/<name>.<version>` and switches symlinks only when `/run/rlark/s1u/rollout`
   allows it; checks each payload's `install status` every pass.

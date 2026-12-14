@@ -326,8 +326,8 @@ class Orin:
         return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
 
     def root(self, key, result):
-        """What only root places: the x86's uplink, the units the Addon retires, the cameras' USB rule. The steps
-        taken."""
+        """What only root places: the x86's uplink, the units the Addon retires, the cameras' USB rule, the MAXN power
+        mode. The steps taken."""
         read = self.probe_facts(key)
         result["vendor_ros"] = read.get("vendor_ros", "")
         result["versions"] = dict(camera_driver=read.get("camera_driver", ""), head_firmware=read.get("head_firmware", ""))
@@ -339,7 +339,13 @@ class Orin:
             Path(HOST + "/orin_host_keys").write_text(read["host_keys"].strip(",").replace(",", "\n") + "\n")
         Path(HOST + "/orin_addresses").write_text(read["addresses"] + "\n")
         result["uplink_addresses"] = read["addresses"].split()
+        result["power_mode"] = read.get("power_mode", "")
         steps = []
+        if result["power_mode"] != "0":
+            # The cameras' decode and JPEG encode run on the Orin's CPUs: a lower mode (fewer, slower cores) delays every
+            # image. Mode 0 is MAXN on the AGX Orin; it applies live and nvpmodel keeps it across reboots.
+            steps.append(self.sudo(key, "nvpmodel -m 0"))
+            print("The Orin's power mode set to MAXN (was %r)" % result["power_mode"], flush=True)
         if result["time_chain_down"]:
             # Started as the vendor's script starts them, on the interface towards the x86.
             device = "$(ip route get %s | grep -o 'dev [^ ]*' | cut -d' ' -f2)" % self.robot_address

@@ -1013,7 +1013,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     # On the Orin: placed where it is not, and a unit retired by the Addon is stopped and the uplink started again.
     robot = make_orin(tmp_path, monkeypatch, retired=["fleet-orin-uplink"])
     there = dict(unit=hashlib.sha256(unit.encode()).hexdigest(), active="active", forwarding="1",
-                 addresses="192.168.31.5", retired="fleet-orin-uplink", camera="",
+                 addresses="192.168.31.5", retired="fleet-orin-uplink", camera="", power_mode="2",
                  host_keys="ecdsa-sha2-nistp256 AAAAE2Vj=,ssh-ed25519 AAAAC3Nz,")
     sent = []
 
@@ -1031,6 +1031,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     assert (tmp_path / "orin_addresses").read_text() == "192.168.31.5\n"
     # The Orin's host keys of every kind, for the vendor account's known_hosts on the x86 (node_profile.sh).
     assert (tmp_path / "orin_host_keys").read_text() == "ecdsa-sha2-nistp256 AAAAE2Vj=\nssh-ed25519 AAAAC3Nz\n"
+    assert "sudo nvpmodel -m 0" in sent  # an Orin found in MODE_30W goes to MAXN
     camera = next(line for line in sent if line.startswith("sudo sh -c 'install -m 644 ~astribot/rl/.s1u-camera.rules"))
     assert camera.endswith("|| { rm -f /etc/udev/rules.d/70-s1u-camera.rules; exit 1; }'")  # retried while udev did not take it
     # The cameras of both vendors are the account's: Orbbec's (head, torso) and the wrists' RealSense.
@@ -1042,7 +1043,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     robot.root("KEY", {})
     assert "sudo sh -c 'sh ~astribot/rl/.s1u-orin-uplink.sh'" in sent
     # Nothing to retire, the unit as it is, the rule there: nothing as root.
-    there.update(unit=hashlib.sha256(unit.encode()).hexdigest(), retired="",
+    there.update(unit=hashlib.sha256(unit.encode()).hexdigest(), retired="", power_mode="0",
                  camera='SUBSYSTEM=="usb", ATTR{idVendor}=="2bc5", OWNER="1000", MODE="0660" '
                         'SUBSYSTEM=="usb", ATTR{idVendor}=="8086", OWNER="1000", MODE="0660"')
     sent.clear()
@@ -1052,7 +1053,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     probe = next(line for line in sent if line.startswith("sh -s "))
     asked = subprocess.run(probe.split(), input=(ORIN / "orin_facts.sh").read_text(),
                            capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros"]
+    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
