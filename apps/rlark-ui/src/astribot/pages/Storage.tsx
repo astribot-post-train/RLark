@@ -415,6 +415,60 @@ export function StorageClassesPage({
   );
 }
 
+type DetailRow = [label: string, value: string | undefined, multiline?: boolean];
+
+function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>, zh: boolean) {
+  const basic: DetailRow[] = [[s.provider, storageProviderLabel(storage)]];
+  const connection: DetailRow[] = [];
+  switch (storage.type) {
+    case "hostpath":
+      basic.push([s.hostPath, storage.path || "—"], [s.fsType, storage.fs_type || "—"]);
+      connection.push([zh ? "集群" : "Clusters", storage.clusters.join(", ") || "—"]);
+      break;
+    case "smb":
+      basic.push([s.share, smbLocation(storage)], [s.username, storage.username || "—"]);
+      connection.push([s.host, storage.host || "—"], [s.domain, storage.domain || "—"]);
+      break;
+    case "s3": {
+      basic.push([s.bucket, storage.bucket], [s.region, storage.region || "—"]);
+      connection.push(
+        [s.endpoint, storage.endpoint || "—"],
+        [s.mountEndpoint, storage.mount_endpoint || storage.endpoint || "—"],
+      );
+      const endpoints = Object.entries(storage.cluster_mount_endpoints ?? {});
+      if (endpoints.length) {
+        connection.push([s.clusterEndpoints, endpoints.map(([id, url]) => `${id}: ${url}`).join("\n"), true]);
+      }
+      const options = [
+        ...(storage.effective_mount_options ?? []),
+        ...Object.entries(storage.effective_backend_options ?? {}).map(([key, value]) => `${key}=${value}`),
+      ];
+      connection.push(
+        [s.pathStyle, storage.pathStyle ? (zh ? "启用" : "Enabled") : (zh ? "禁用" : "Disabled")],
+        [s.prefix, storage.prefix || "—"],
+        [s.vfsCacheMode, storage.vfs_cache_mode],
+        [zh ? "挂载配置" : "Mount profile", storage.mount_profile],
+        [zh ? "生效选项（新挂载）" : "Effective options (new mounts)", options.join("\n"), true],
+      );
+      break;
+    }
+  }
+  basic.push([s.createdAt, storage.createdAt || "—"]);
+  connection.push([s.description, storage.description || "—"]);
+  const profiles = Object.entries(storage.profiles ?? {})
+    .map(([name, value]) => `${name}${name === storage.default_profile ? " *" : ""}: ${value}`)
+    .join("\n");
+  const usage: DetailRow[] = [
+    [s.profiles, profiles || (storage.type === "hostpath" ? "default, read" : "—"), true],
+    ["YAML", storageVolumeExample(storage.name), true],
+  ];
+  return [
+    { icon: Database, title: s.basicInfo, hint: zh ? "存储资源的归属与基础配置" : "Ownership and base configuration", rows: basic },
+    { icon: Link2, title: s.connection, hint: zh ? "访问端点与连接方式" : "Endpoint and connection mode", rows: connection },
+    { icon: HardDrive, title: s.usage, hint: s.usageHint, rows: usage },
+  ];
+}
+
 export function StorageClassDetailPage({
   copy: c,
   storageClass,
@@ -453,187 +507,20 @@ export function StorageClassDetailPage({
         </div>
       </div>
       <div className="node-detail-body storage-detail-layout">
-        <section className="node-detail-section storage-detail-panel">
-          <span className="node-detail-label">
-            <Database size={15} />
-            {s.basicInfo}
-          </span>
-          <p className="storage-detail-section-copy">
-            {zh
-              ? "存储资源的归属与基础配置"
-              : "Ownership and base configuration"}
-          </p>
-          <div className="node-detail-grid storage-detail-info-grid">
-            <div>
-              <span className="muted">{s.provider}</span>
-              <strong>{storageProviderLabel(storageClass)}</strong>
+        {storageDetails(storageClass, s, zh).map(({ icon: Icon, title, hint, rows }) => (
+          <section key={title} className="node-detail-section storage-detail-panel">
+            <span className="node-detail-label"><Icon size={15} />{title}</span>
+            <p className="storage-detail-section-copy">{hint}</p>
+            <div className="node-detail-grid storage-detail-info-grid">
+              {rows.map(([label, value, multiline]) => (
+                <div key={label}>
+                  <span className="muted">{label}</span>
+                  {multiline ? <pre>{value}</pre> : <strong>{value}</strong>}
+                </div>
+              ))}
             </div>
-            {storageClass.type === "hostpath" ? (
-              <>
-                <div>
-                  <span className="muted">{s.hostPath}</span>
-                  <strong>{storageClass.path || "—"}</strong>
-                </div>
-                <div>
-                  <span className="muted">{s.fsType}</span>
-                  <strong>{storageClass.fs_type || "—"}</strong>
-                </div>
-              </>
-            ) : storageClass.type === "smb" ? (
-              <>
-                <div>
-                  <span className="muted">{s.share}</span>
-                  <strong>{smbLocation(storageClass)}</strong>
-                </div>
-                <div>
-                  <span className="muted">{s.username}</span>
-                  <strong>{storageClass.username || "—"}</strong>
-                </div>
-              </>
-            ) : (
-              <>
-                <div>
-                  <span className="muted">{s.bucket}</span>
-                  <strong>{storageClass.bucket}</strong>
-                </div>
-                <div>
-                  <span className="muted">{s.region}</span>
-                  <strong>{storageClass.region || "—"}</strong>
-                </div>
-              </>
-            )}
-            <div>
-              <span className="muted">{s.createdAt}</span>
-              <strong>{storageClass.createdAt || "—"}</strong>
-            </div>
-          </div>
-        </section>
-        <section className="node-detail-section storage-detail-panel">
-          <span className="node-detail-label">
-            <Link2 size={15} />
-            {s.connection}
-          </span>
-          <p className="storage-detail-section-copy">
-            {zh ? "访问端点与连接方式" : "Endpoint and connection mode"}
-          </p>
-          <div className="node-detail-grid storage-detail-info-grid">
-            {storageClass.type === "hostpath" ? (
-              <div>
-                <span className="muted">{zh ? "集群" : "Clusters"}</span>
-                <strong>{storageClass.clusters.join(", ") || "—"}</strong>
-              </div>
-            ) : storageClass.type === "smb" ? (
-              <>
-                <div>
-                  <span className="muted">{s.host}</span>
-                  <strong>{storageClass.host || "—"}</strong>
-                </div>
-                <div>
-                  <span className="muted">{s.domain}</span>
-                  <strong>{storageClass.domain || "—"}</strong>
-                </div>
-              </>
-            ) : (
-              <>
-                <div>
-                  <span className="muted">{s.endpoint}</span>
-                  <strong>{storageClass.endpoint || "—"}</strong>
-                </div>
-                <div>
-                  <span className="muted">{s.mountEndpoint}</span>
-                  <strong>
-                    {storageClass.mount_endpoint ||
-                      storageClass.endpoint ||
-                      "—"}
-                  </strong>
-                </div>
-                {Object.entries(storageClass.cluster_mount_endpoints ?? {})
-                  .length > 0 && (
-                  <div>
-                    <span className="muted">{s.clusterEndpoints}</span>
-                    <pre>
-                      {Object.entries(
-                        storageClass.cluster_mount_endpoints ?? {},
-                      )
-                        .map(([cluster, endpoint]) => `${cluster}: ${endpoint}`)
-                        .join("\n")}
-                    </pre>
-                  </div>
-                )}
-                <div>
-                  <span className="muted">{s.pathStyle}</span>
-                  <strong>
-                    {storageClass.pathStyle
-                      ? zh
-                        ? "启用"
-                        : "Enabled"
-                      : zh
-                        ? "禁用"
-                        : "Disabled"}
-                  </strong>
-                </div>
-                <div>
-                  <span className="muted">{s.prefix}</span>
-                  <strong>{storageClass.prefix || "—"}</strong>
-                </div>
-                <div>
-                  <span className="muted">{s.vfsCacheMode}</span>
-                  <strong>{storageClass.vfs_cache_mode}</strong>
-                </div>
-                <div>
-                  <span className="muted">
-                    {zh ? "挂载配置" : "Mount profile"}
-                  </span>
-                  <strong>{storageClass.mount_profile}</strong>
-                </div>
-                <div>
-                  <span className="muted">
-                    {zh
-                      ? "生效选项（新挂载）"
-                      : "Effective options (new mounts)"}
-                  </span>
-                  <pre>
-                    {[
-                      ...(storageClass.effective_mount_options || []),
-                      ...Object.entries(
-                        storageClass.effective_backend_options || {},
-                      ).map(([key, value]) => `${key}=${value}`),
-                    ].join("\n")}
-                  </pre>
-                </div>
-              </>
-            )}
-            <div>
-              <span className="muted">{s.description}</span>
-              <strong>{storageClass.description || "—"}</strong>
-            </div>
-          </div>
-        </section>
-        <section className="node-detail-section storage-detail-panel">
-          <span className="node-detail-label">
-            <HardDrive size={15} />
-            {s.usage}
-          </span>
-          <p className="storage-detail-section-copy">{s.usageHint}</p>
-          <div className="node-detail-grid storage-detail-info-grid">
-            <div>
-              <span className="muted">{s.profiles}</span>
-              <pre>
-                {Object.entries(storageClass.profiles ?? {})
-                  .map(
-                    ([profile, className]) =>
-                      `${profile}${profile === storageClass.default_profile ? " *" : ""}: ${className}`,
-                  )
-                  .join("\n") ||
-                  (storageClass.type === "hostpath" ? "default, read" : "—")}
-              </pre>
-            </div>
-            <div>
-              <span className="muted">YAML</span>
-              <pre>{storageVolumeExample(storageClass.name)}</pre>
-            </div>
-          </div>
-        </section>
+          </section>
+        ))}
       </div>
     </div>
   );
