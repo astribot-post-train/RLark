@@ -1,40 +1,19 @@
 import "../components/nodeNetwork.css";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { Boxes, KeyRound, ListFilter } from "lucide-react";
-import { usePersistentState } from "../../hooks";
 import type { Copy } from "../../i18n";
 import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
-import { useConfirmHost } from "../components/ConfirmDialog";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { useRobotMachines } from "../components/useRobotMachines";
 import { bilingual } from "../i18n";
-import {
-  DEFAULT_CAMERA_FPS,
-  cameraCells,
-  publishedCameras,
-  type CameraCell,
-  type CameraFps,
-  type CameraView,
-} from "../lib/cameras";
-import {
-  LIVE_STREAM_CHOICES,
-  liveStreamLimit,
-  type LiveStreamChoice,
-} from "../lib/cameraLiveSettings";
-import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
+import type { CameraView } from "../lib/cameras";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import { stationsOfPhase } from "../lib/nodeRemoval";
 import { outstandingRestart } from "../lib/nodeRestart";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
-import {
-  defaultViewModeForCount,
-  type FleetOccupancyFilter,
-  type FleetPowerFilter,
-  type FleetSortKey,
-  type FleetViewMode,
-} from "../lib/stationFleet";
+import type { FleetViewMode } from "../lib/stationFleet";
 import { webBase } from "../lib/webBase";
 import { FleetPagination } from "./CameraWallView";
 import type { StationCardVariant } from "./StationCard";
@@ -51,7 +30,7 @@ import {
   StationsBodyContent,
   StationsSelectionBar,
 } from "./StationsBodyParts";
-import { StationsSharedView, type SummaryFilter } from "./StationsSharedView";
+import { StationsSharedView } from "./StationsSharedView";
 import { useStationActions } from "./useStationActions";
 import { useStationFleet } from "./useStationFleet";
 import {
@@ -62,20 +41,10 @@ import {
   useStationAdmissions,
   useStationsData,
 } from "./useStationsData";
+import { useStationsViewState, useStationsViewSync } from "./useStationsViewState";
 import "./Stations.css";
 import "./StationsCards.css";
 import "../components/controlPlaneBadge.css";
-
-const VIEW_STORAGE_KEY = "rlark.stations.view";
-
-function savedViewMode(): FleetViewMode | null {
-  try {
-    const mode = localStorage.getItem(VIEW_STORAGE_KEY);
-    return mode === "table" || mode === "cards" || mode === "wall" ? mode : null;
-  } catch {
-    return null;
-  }
-}
 
 export function StationsPage({
   copy: c,
@@ -90,217 +59,116 @@ export function StationsPage({
   const t = bilingual(zh);
   const publicInventory = webBase() === "/rlark";
 
-  const [clusterID, setClusterID] = useState("");
-  const [phase, setPhase] = useState("");
-  const [search, setSearch] = useState("");
-  const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("");
-  const [alertOnly, setAlertOnly] = useState(false);
-  const [model, setModel] = useState("");
-  const [zone, setZone] = useState("");
-  const [powerFilter, setPowerFilter] = useState<FleetPowerFilter>("all");
-  const [occupancy, setOccupancy] = useState<FleetOccupancyFilter>("all");
-  const [sort, setSort] = useState<FleetSortKey>("name");
-  const [savedView, setSavedView] = useState<FleetViewMode | null>(savedViewMode);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [cardPage, setCardPage] = useState(1);
-  const [cardPageSize, setCardPageSize] = useState(48);
-  const [cardLive, setCardLive] = useState(true);
-  const [storedLiveStreams, setLiveStreams] = usePersistentState<LiveStreamChoice>(
-    "rlark.stations.liveStreams",
-    "all",
-  );
-  const liveStreams: LiveStreamChoice = (
-    LIVE_STREAM_CHOICES as readonly (number | "all")[]
-  ).includes(storedLiveStreams)
-    ? storedLiveStreams
-    : "all";
-  const [fps, setFps] = usePersistentState<CameraFps>(
-    "rlark.stations.cameraFps",
-    DEFAULT_CAMERA_FPS,
-  );
-  const [wallKeys, setWallKeys] = useState<Set<string>>(new Set());
-  const [wallPage, setWallPage] = useState(1);
-  const [showAdmissions, setShowAdmissions] = useState(false);
-  const [showNodeOperations, setShowNodeOperations] = useState(false);
-  const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [openKey, setOpenKey] = useState("");
-  const [zoom, setZoom] = useState<{
-    item: StationItem;
-    view: CameraView;
-    cell?: CameraCell;
-    trigger: HTMLElement;
-  }>();
-  const [toastHost, setToastHost] = useState<HTMLElement | null>(null);
-  const confirmHost = useConfirmHost();
-  const stopHost = confirmHost ?? toastHost;
+  const { filters, viewState, selection, overlays: overlayState } = useStationsViewState();
+  const data = useStationsData({ clusterID: filters.clusterID, publicInventory, zh });
 
-  const {
-    items,
-    clusters,
-    nodesByKey,
-    setNodesByKey,
-    serverSummary,
-    siteNodes,
-    siteDataState,
-    loading,
-    refreshing,
-    setRefreshing,
-    error,
-    setError,
-    now,
-    load,
-    nodeAt,
-    nodeOf,
-    siteNodeOf,
-  } = useStationsData({ clusterID, publicInventory, zh });
-
-  const detailItem = openKey ? items.find((item) => keyOf(item) === openKey) : undefined;
+  const detailItem = overlayState.openKey
+    ? data.items.find((item) => keyOf(item) === overlayState.openKey)
+    : undefined;
   const detailsID = detailItem
     ? `station-details-${detailItem.metadata.namespace}-${detailItem.metadata.name}`
     : "";
   const detailClusterID =
-    detailItem && clusterForStation(clusters, detailItem.metadata.namespace)?.id;
-  const admissionsScope = showAdmissions ? "*" : detailClusterID || "";
-
-  const { admissions, admissionsLoading, admissionError, admissionsByKey } = useStationAdmissions({
-    clusters,
-    clusterID,
-    admissionsScope,
+    detailItem && clusterForStation(data.clusters, detailItem.metadata.namespace)?.id;
+  const admissions = useStationAdmissions({
+    clusters: data.clusters,
+    clusterID: filters.clusterID,
+    admissionsScope: overlayState.showAdmissions ? "*" : detailClusterID || "",
   });
-
-  useEffect(() => {
-    if (!openKey && !zoom) {
-      setToastHost(null);
-      return;
-    }
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setToastHost(
-          document.querySelector(
-            ".station-detail-dialog[open] > .station-toast-host, .station-camera-dialog[open] .station-toast-host",
-          ),
-        );
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-    };
-  }, [openKey, zoom]);
 
   const admissionOf = (item: StationItem) =>
-    admissionsByKey.get(
-      `${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`,
+    admissions.admissionsByKey.get(
+      `${clusterForStation(data.clusters, item.metadata.namespace)?.id}/${item.metadata.name}`,
     );
-  const holderMachines = useRobotMachines(!publicInventory && items.length > 0).machines;
+  const holderMachines = useRobotMachines(!publicInventory && data.items.length > 0).machines;
 
-  const {
-    places,
-    fleetByKey,
-    metaByKey,
-    labelsOf,
-    isRobotItem,
-    isRobotPlace,
-    isHolderItem,
-    restartObservationOf,
-    powerNoteOf,
-    metrics,
-    robotCount,
-    visible,
-    models,
-    zones,
-    orderedClusters,
-    groups,
-    unfolded,
-    cardPages,
-    currentCardPage,
-    cardKeys,
-    visibleRobots,
-    wallItems,
-    wallPages,
-    currentWallPage,
-    holderItems,
-    chosenItems,
-    entries,
-    heldRobots,
-    chosenEntries,
-  } = useStationFleet({
-    items,
-    clusters,
-    nodesByKey,
-    siteNodes,
-    admissionsByKey,
+  const fleet = useStationFleet({
+    items: data.items,
+    clusters: data.clusters,
+    nodesByKey: data.nodesByKey,
+    siteNodes: data.siteNodes,
+    admissionsByKey: admissions.admissionsByKey,
     holderMachines,
-    serverSummary,
+    serverSummary: data.serverSummary,
     publicInventory,
-    clusterID,
-    phase,
-    search,
-    summaryFilter,
-    alertOnly,
-    model,
-    zone,
-    powerFilter,
-    occupancy,
-    sort,
-    collapsed,
-    cardPage,
-    cardPageSize,
-    wallKeys,
-    wallPage,
-    chosen,
+    clusterID: filters.clusterID,
+    phase: filters.phase,
+    search: filters.search,
+    summaryFilter: filters.summaryFilter,
+    alertOnly: filters.alertOnly,
+    model: filters.model,
+    zone: filters.zone,
+    powerFilter: filters.powerFilter,
+    occupancy: filters.occupancy,
+    sort: filters.sort,
+    collapsed: viewState.collapsed,
+    cardPage: viewState.cardPage,
+    cardPageSize: viewState.cardPageSize,
+    wallKeys: viewState.wallKeys,
+    wallPage: viewState.wallPage,
+    chosen: selection.chosen,
   });
 
-  const [initialView, setInitialView] = useState<FleetViewMode>();
-  const view = savedView ?? initialView ?? defaultViewModeForCount(robotCount, null);
-  useEffect(() => {
-    if (!loading && siteDataState !== "loading" && !initialView) {
-      setInitialView(defaultViewModeForCount(robotCount, null));
-    }
-  }, [loading, siteDataState, initialView, robotCount]);
-  const changeView = (mode: FleetViewMode) => {
-    setSavedView(mode);
-    try {
-      localStorage.setItem(VIEW_STORAGE_KEY, mode);
-    } catch {
-      /* The current view is still available. */
-    }
-  };
+  const view = useStationsViewSync({
+    loading: data.loading,
+    siteDataState: data.siteDataState,
+    robotCount: fleet.robotCount,
+    savedView: viewState.savedView,
+    initialView: viewState.initialView,
+    setInitialView: viewState.setInitialView,
+    liveStreams: viewState.liveStreams,
+    unfolded: fleet.unfolded,
+    cardKeys: fleet.cardKeys,
+    isRobotPlace: fleet.isRobotPlace,
+  });
 
-  const liveLimit = liveStreamLimit(
-    liveStreams,
-    unfolded.filter((item) => cardKeys.has(keyOf(item)) && isRobotPlace(item)).length,
-  );
-  useLayoutEffect(() => {
-    if (view !== "wall") cameraMediaScheduler.setMaxLiveStreams(liveLimit);
-  }, [view, liveLimit]);
-  useEffect(() => {
-    setCardPage(1);
-    setWallPage(1);
-  }, [phase, search, model, zone, powerFilter, occupancy, alertOnly, sort, clusterID, summaryFilter]);
+  const toggles = useRobotFleetToggles({
+    heldRobots: fleet.heldRobots,
+    chosenEntries: fleet.chosenEntries,
+    nodesByKey: data.nodesByKey,
+    zh,
+    load: data.load,
+    setError: data.setError,
+  });
 
-  const choose = useCallback((item: StationItem, checked: boolean) => {
-    setChosen((current) => {
-      const next = new Set(current);
-      if (checked) next.add(selectionKey(item));
-      else next.delete(selectionKey(item));
-      return next;
+  const actions = useStationActions({
+    items: data.items,
+    clusters: data.clusters,
+    nodesByKey: data.nodesByKey,
+    setNodesByKey: data.setNodesByKey,
+    siteDataState: data.siteDataState,
+    publicInventory,
+    now: data.now,
+    zh,
+    load: data.load,
+    setError: data.setError,
+    onJoin,
+    isRobotItem: fleet.isRobotItem,
+    siteNodeOf: data.siteNodeOf,
+    admissionOf,
+    labelsOf: fleet.labelsOf,
+  });
+
+  const openZoom = (item: StationItem, cameraView: CameraView, trigger: HTMLElement) =>
+    overlayState.openZoom(item, cameraView, trigger, {
+      siteNode: data.siteNodeOf(item),
+      cameraAnnotation: fleet.fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"],
+      zh,
+      camerasAvailable: publicInventory || data.siteDataState !== "unavailable",
     });
-  }, []);
 
   const holderNode = (item: StationItem): CRDNode =>
     ({
-      ...nodesByKey[keyOf(item)],
+      ...data.nodesByKey[keyOf(item)],
       metadata: {
-        ...nodesByKey[keyOf(item)]?.metadata,
+        ...data.nodesByKey[keyOf(item)]?.metadata,
         name: item.metadata.name,
         namespace: item.metadata.namespace,
-        labels: labelsOf(item),
+        labels: fleet.labelsOf(item),
       },
     }) as CRDNode;
   const holderSwitch = (item: StationItem) =>
-    isHolderItem(item) ? (
+    fleet.isHolderItem(item) ? (
       <RobotHolderSwitch
         node={holderNode(item)}
         machine={holderMachines[item.metadata.name]}
@@ -308,141 +176,78 @@ export function StationsPage({
       />
     ) : null;
 
-  const {
-    muting,
-    callsMuted,
-    muteCalls,
-    poseDesiredPending,
-    poseDesiredHome,
-    notHome,
-    toggleDesiredPose,
-  } = useRobotFleetToggles({ heldRobots, chosenEntries, nodesByKey, zh, load, setError });
-  const recordAdmissions = clusterID
-    ? admissions.filter((entry) => entry.cluster_id === clusterID)
-    : admissions;
-
-  const focusExpander = (item: StationItem) =>
-    window.requestAnimationFrame(() =>
-      document.getElementById(`station-expand-${item.metadata.namespace}-${item.metadata.name}`)?.focus(),
-    );
-  const closePanel = (item: StationItem) => {
-    setOpenKey("");
-    focusExpander(item);
-  };
-  const toggleOpen = (item: StationItem) => {
-    const key = keyOf(item);
-    if (openKey === key) closePanel(item);
-    else setOpenKey(key);
-  };
-  const openZoom = (item: StationItem, cameraView: CameraView, trigger: HTMLElement) => {
-    const cells = cameraCells(
-      publishedCameras(
-        siteNodeOf(item)?.cameras ?? fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"],
-      ),
-      zh,
-      publicInventory || siteDataState !== "unavailable",
-    );
-    setZoom({ item, view: cameraView, cell: cells.find((cell) => cell.view === cameraView), trigger });
-  };
-  const closeZoom = () => {
-    const trigger = zoom?.trigger;
-    setZoom(undefined);
-    window.requestAnimationFrame(() => trigger?.focus());
-  };
-
-  const {
-    deletePending,
-    admissionPending,
-    actionError,
-    setActionError,
-    recheckKey,
-    power,
-    restart,
-    rejoinNotice,
-    rejoinTasks,
-    submitRobotRejoin,
-    removeRecord,
-    actAdmission,
-    powerPress,
-    recheck,
-    manualRobotRejoin,
-    restartPress,
-  } = useStationActions({
-    items,
-    clusters,
-    nodesByKey,
-    setNodesByKey,
-    siteDataState,
-    publicInventory,
-    now,
-    zh,
-    load,
-    setError,
-    onJoin,
-    isRobotItem,
-    siteNodeOf,
-    admissionOf,
-    labelsOf,
+  const cardHandlers = useRef({
+    powerPress: actions.powerPress,
+    restartPress: actions.restartPress,
+    recheck: actions.recheck,
+    toggleOpen: overlayState.toggleOpen,
+    openZoom,
   });
-
-  const cardHandlers = useRef({ powerPress, restartPress, recheck, toggleOpen, openZoom });
-  cardHandlers.current = { powerPress, restartPress, recheck, toggleOpen, openZoom };
+  cardHandlers.current = {
+    powerPress: actions.powerPress,
+    restartPress: actions.restartPress,
+    recheck: actions.recheck,
+    toggleOpen: overlayState.toggleOpen,
+    openZoom,
+  };
   const cardActions = useMemo(
     () =>
       new Map(
-        places.map((item): [string, StationCardActions] => [
+        fleet.places.map((item): [string, StationCardActions] => [
           keyOf(item),
           {
             press: (action, label) => cardHandlers.current.powerPress(item, action, label),
             start: () => void cardHandlers.current.restartPress(item),
             run: () => void cardHandlers.current.recheck(item),
             onToggle: () => cardHandlers.current.toggleOpen(item),
-            onChoose: (checked) => choose(item, checked),
+            onChoose: (checked) => selection.choose(item, checked),
             onZoom: (camera, trigger) => cardHandlers.current.openZoom(item, camera, trigger),
           },
         ]),
       ),
-    [places, choose],
+    [fleet.places, selection.choose],
   );
 
   const renderCard = (item: StationItem, variant: StationCardVariant) => {
     const key = keyOf(item);
+    const cameraReport = fleet.fleetByKey.get(key)?.annotations?.["rlark.io/cameras"];
     return (
       <StationCardItem
         key={key}
         item={item}
         variant={variant}
         holderMachine={holderMachines[item.metadata.name]}
-        cluster={clusterForStation(clusters, item.metadata.namespace)}
-        node={nodeOf(item)}
-        siteNode={siteNodeOf(item)}
-        cameraReport={fleetByKey.get(key)?.annotations?.["rlark.io/cameras"]}
+        cluster={clusterForStation(data.clusters, item.metadata.namespace)}
+        node={data.nodeOf(item)}
+        siteNode={data.siteNodeOf(item)}
+        cameraReport={cameraReport}
         admission={admissionOf(item)}
-        labels={labelsOf(item)}
-        powerNote={powerNoteOf(key)}
-        siteDataState={
-          publicInventory && fleetByKey.get(key)?.annotations?.["rlark.io/cameras"]
-            ? "ready"
-            : siteDataState
-        }
-        now={now}
-        zh={zh}
-        expanded={openKey === key}
-        liveEnabled={cardLive}
-        fps={fps}
-        chosen={chosen.has(selectionKey(item))}
+        labels={fleet.labelsOf(item)}
+        powerNote={fleet.powerNoteOf(key)}
+        display={{
+          siteDataState: publicInventory && cameraReport ? "ready" : data.siteDataState,
+          now: data.now,
+          zh,
+          expanded: overlayState.openKey === key,
+          liveEnabled: viewState.cardLive,
+          fps: viewState.fps,
+          chosen: selection.chosen.has(selectionKey(item)),
+        }}
         actions={cardActions.get(key)!}
-        powerPending={power.pending}
-        powerRequest={power.requests[key]}
-        restartPending={restart.pending}
-        restartActiveLabel={restart.activeLabel}
-        restartRequest={restart.requests[key]}
-        restartObservation={restartObservationOf(item)}
-        recheckPending={recheckKey === key}
-        rejoinNotice={rejoinNotice[key]}
-        rejoinTask={rejoinTasks[key]}
-        onSubmitRejoin={() => submitRobotRejoin(item, key)}
-        onManualRejoin={() => manualRobotRejoin(item)}
+        power={{ pending: actions.power.pending, request: actions.power.requests[key] }}
+        restart={{
+          pending: actions.restart.pending,
+          activeLabel: actions.restart.activeLabel,
+          request: actions.restart.requests[key],
+          observation: fleet.restartObservationOf(item),
+        }}
+        recheckPending={actions.recheckKey === key}
+        rejoin={{
+          notice: actions.rejoinNotice[key],
+          task: actions.rejoinTasks[key],
+          onSubmit: () => actions.submitRobotRejoin(item, key),
+          onManual: () => actions.manualRobotRejoin(item),
+        }}
       />
     );
   };
@@ -453,23 +258,34 @@ export function StationsPage({
       <StationInventoryRow
         key={key}
         item={item}
-        cluster={clusterForStation(clusters, item.metadata.namespace)}
-        node={nodeOf(item)}
-        siteNode={siteNodeOf(item)}
+        cluster={clusterForStation(data.clusters, item.metadata.namespace)}
+        node={data.nodeOf(item)}
+        siteNode={data.siteNodeOf(item)}
         admission={admissionOf(item)}
-        showAdmissions={showAdmissions}
-        admissionsLoading={admissionsLoading}
-        isHolder={isHolderItem(item)}
-        chosen={chosen.has(selectionKey(item))}
-        expanded={openKey === key}
+        admissions={{ show: overlayState.showAdmissions, loading: admissions.admissionsLoading }}
+        state={{
+          isHolder: fleet.isHolderItem(item),
+          chosen: selection.chosen.has(selectionKey(item)),
+          expanded: overlayState.openKey === key,
+          now: data.now,
+          zh,
+        }}
         holderSwitch={holderSwitch(item)}
-        now={now}
-        zh={zh}
-        onChoose={(checked) => choose(item, checked)}
-        onToggle={() => toggleOpen(item)}
+        onChoose={(checked) => selection.choose(item, checked)}
+        onToggle={() => overlayState.toggleOpen(item)}
       />
     );
   };
+
+  const groupProps = (group: FleetGroup) => ({
+    name: group.name,
+    online: group.online,
+    total: group.items.length,
+    alerts: group.alerts,
+    collapsed: viewState.collapsed.has(group.id),
+    onToggle: () => viewState.toggleGroup(group.id),
+    zh,
+  });
 
   const phaseTabs = [
     { value: "", label: t("全部", "All") },
@@ -483,60 +299,50 @@ export function StationsPage({
     ["cards", t("卡片", "Cards")],
     ["wall", t("监控墙", "Camera wall")],
   ];
-  const kpis = buildStationKpis(metaByKey, metrics, robotCount, zh);
-  const toggleGroup = (id: string) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-    setCardPage(1);
-  };
-  const groupProps = (group: FleetGroup) => ({
-    name: group.name,
-    online: group.online,
-    total: group.items.length,
-    alerts: group.alerts,
-    collapsed: collapsed.has(group.id),
-    onToggle: () => toggleGroup(group.id),
-    zh,
-  });
+  const recordAdmissions = filters.clusterID
+    ? admissions.admissions.filter((entry) => entry.cluster_id === filters.clusterID)
+    : admissions.admissions;
 
   const overlays = (
     <StationOverlays
-      zoom={zoom}
-      detailItem={detailItem}
-      detailsID={detailsID}
-      clusters={clusters}
-      nodesByKey={nodesByKey}
-      siteDataState={siteDataState}
-      actionError={actionError}
-      deletePending={deletePending}
-      admissionPending={admissionPending}
-      heldRobots={heldRobots}
-      power={power}
-      restart={restart}
-      fps={fps}
-      now={now}
-      zh={zh}
-      toastHost={toastHost}
-      stopHost={stopHost}
-      siteNodeOf={siteNodeOf}
-      admissionOf={admissionOf}
-      labelsOf={labelsOf}
-      powerNoteOf={powerNoteOf}
-      onDismissZoom={closeZoom}
-      onClosePanel={closePanel}
-      onPowerPress={powerPress}
-      onDelete={(item) => void removeRecord(item)}
-      onReissue={(item) => void actAdmission(item, "reissue")}
-      onRevoke={(item) => void actAdmission(item, "revoke")}
-      onRefresh={() => {
-        setActionError(undefined);
-        void load();
+      overlay={{
+        zoom: overlayState.zoom,
+        detailItem,
+        detailsID,
+        toastHost: overlayState.toastHost,
+        stopHost: overlayState.stopHost,
+        onDismissZoom: overlayState.closeZoom,
+        onClosePanel: overlayState.closePanel,
+        onOpenZoom: openZoom,
       }}
-      onOpenZoom={openZoom}
+      data={{
+        clusters: data.clusters,
+        nodesByKey: data.nodesByKey,
+        siteDataState: data.siteDataState,
+        heldRobots: fleet.heldRobots,
+        fps: viewState.fps,
+        now: data.now,
+        zh,
+        siteNodeOf: data.siteNodeOf,
+        admissionOf,
+        labelsOf: fleet.labelsOf,
+        powerNoteOf: fleet.powerNoteOf,
+      }}
+      actions={{
+        actionError: actions.actionError,
+        deletePending: actions.deletePending,
+        admissionPending: actions.admissionPending,
+        power: actions.power,
+        restart: actions.restart,
+        onPowerPress: actions.powerPress,
+        onDelete: (item) => void actions.removeRecord(item),
+        onReissue: (item) => void actions.actAdmission(item, "reissue"),
+        onRevoke: (item) => void actions.actAdmission(item, "revoke"),
+        onRefresh: () => {
+          actions.setActionError(undefined);
+          void data.load();
+        },
+      }}
     />
   );
 
@@ -547,48 +353,51 @@ export function StationsPage({
       zh={zh}
       copy={c}
       phase={{
-        value: phase,
+        value: filters.phase,
         tabs: phaseTabs,
-        count: (value) => stationsOfPhase(items, value).length,
-        onChange: setPhase,
+        count: (value) => stationsOfPhase(data.items, value).length,
+        onChange: filters.setPhase,
       }}
       view={{
         mode: view,
-        onChange: changeView,
+        onChange: viewState.changeView,
         modes,
-        cardPageSize,
-        onCardPageSize: (size) => { setCardPageSize(size); setCardPage(1); },
-        cardLive,
-        onCardLive: setCardLive,
-        liveStreams,
-        onLiveStreams: setLiveStreams,
-        fps,
-        onFps: setFps,
-        cardPage: currentCardPage,
-        cardPages,
-        onCardPage: setCardPage,
+        cardPageSize: viewState.cardPageSize,
+        onCardPageSize: (size) => {
+          viewState.setCardPageSize(size);
+          viewState.setCardPage(1);
+        },
+        cardLive: viewState.cardLive,
+        onCardLive: viewState.setCardLive,
+        liveStreams: viewState.liveStreams,
+        onLiveStreams: viewState.setLiveStreams,
+        fps: viewState.fps,
+        onFps: viewState.setFps,
+        cardPage: fleet.currentCardPage,
+        cardPages: fleet.cardPages,
+        onCardPage: viewState.setCardPage,
       }}
       toolbar={{
-        search,
-        onSearch: setSearch,
-        searchCount: visible.length,
+        search: filters.search,
+        onSearch: filters.setSearch,
+        searchCount: fleet.visible.length,
         onRefresh: async () => {
-          if (refreshing) return;
-          setRefreshing(true);
-          await load();
+          if (data.refreshing) return;
+          data.setRefreshing(true);
+          await data.load();
         },
-        refreshing,
-        clusters: orderedClusters,
-        clusterID,
-        onCluster: setClusterID,
+        refreshing: data.refreshing,
+        clusters: fleet.orderedClusters,
+        clusterID: filters.clusterID,
+        onCluster: filters.setClusterID,
         extras: (
           <>
             <button
               type="button"
               className="secondary-button station-operation-history"
-              onClick={() => setShowNodeOperations((value) => !value)}
-              disabled={!clusterID}
-              aria-expanded={showNodeOperations}
+              onClick={() => overlayState.setShowNodeOperations((value) => !value)}
+              disabled={!filters.clusterID}
+              aria-expanded={overlayState.showNodeOperations}
             >
               <ListFilter size={15} />
               {t("节点操作", "Node operations")}
@@ -601,48 +410,61 @@ export function StationsPage({
               type="button"
               className="primary-button station-join-code"
               onClick={() => onJoin()}
-              disabled={!clusters.length}
+              disabled={!data.clusters.length}
             >
               <KeyRound size={15} />
               {t("加入节点", "Add node")}
             </button>
           </>
         ),
-        below: showNodeOperations && clusterID && (
-          <NodeOperations key={clusterID} clusterID={clusterID} zh={zh} nodeAt={nodeAt} />
+        below: overlayState.showNodeOperations && filters.clusterID && (
+          <NodeOperations
+            key={filters.clusterID}
+            clusterID={filters.clusterID}
+            zh={zh}
+            nodeAt={data.nodeAt}
+          />
         ),
       }}
-      error={error}
+      error={data.error}
       filters={{
-        kpis,
-        summary: summaryFilter,
-        onSummary: (id) => setSummaryFilter(id === summaryFilter ? "" : id),
-        alertOnly,
-        onAlertOnly: setAlertOnly,
-        models,
-        model,
-        onModel: setModel,
-        zones,
-        zone,
-        onZone: setZone,
-        power: powerFilter,
-        onPower: setPowerFilter,
-        occupancy,
-        onOccupancy: setOccupancy,
-        sort,
-        onSort: setSort,
+        kpis: buildStationKpis(fleet.metaByKey, fleet.metrics, fleet.robotCount, zh),
+        summary: filters.summaryFilter,
+        onSummary: (id) => filters.setSummaryFilter(id === filters.summaryFilter ? "" : id),
+        alertOnly: filters.alertOnly,
+        onAlertOnly: filters.setAlertOnly,
+        models: fleet.models,
+        model: filters.model,
+        onModel: filters.setModel,
+        zones: fleet.zones,
+        zone: filters.zone,
+        onZone: filters.setZone,
+        power: filters.powerFilter,
+        onPower: filters.setPowerFilter,
+        occupancy: filters.occupancy,
+        onOccupancy: filters.setOccupancy,
+        sort: filters.sort,
+        onSort: filters.setSort,
         wallControls: view === "wall" && (
           <div className="stations-wall-controls">
-            {wallKeys.size > 0 && (
+            {viewState.wallKeys.size > 0 && (
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => { setWallKeys(new Set()); setWallPage(1); }}
+                onClick={() => {
+                  viewState.setWallKeys(new Set());
+                  viewState.setWallPage(1);
+                }}
               >
                 {t("显示全部机器人", "Show all robots")}
               </button>
             )}
-            <FleetPagination page={currentWallPage} pageCount={wallPages} zh={zh} onPage={setWallPage} />
+            <FleetPagination
+              page={fleet.currentWallPage}
+              pageCount={fleet.wallPages}
+              zh={zh}
+              onPage={viewState.setWallPage}
+            />
           </div>
         ),
       }}
@@ -651,85 +473,100 @@ export function StationsPage({
           <StationsSelectionBar
             view={view}
             zh={zh}
-            holderItems={holderItems}
-            holderNode={holderNode}
-            chosen={chosen}
-            entries={entries}
-            chosenEntries={chosenEntries}
-            heldRobots={heldRobots}
-            power={power}
-            poseDesiredHome={poseDesiredHome}
-            poseDesiredPending={poseDesiredPending}
-            notHome={notHome}
-            callsMuted={callsMuted}
-            muting={muting}
-            groups={groups}
-            groupProps={groupProps}
-            onChoose={choose}
-            onSelectVisible={() =>
-              setChosen((current) => new Set([...current, ...visibleRobots.map(selectionKey)]))
-            }
-            onClearChosen={() => setChosen(new Set())}
-            onAddToWall={() => {
-              setWallKeys((current) => new Set([...current, ...chosenItems.map(selectionKey)]));
-              changeView("wall");
+            fleet={{
+              holderItems: fleet.holderItems,
+              holderNode,
+              entries: fleet.entries,
+              chosenEntries: fleet.chosenEntries,
+              heldRobots: fleet.heldRobots,
             }}
-            onToggleDesiredPose={() => void toggleDesiredPose()}
-            onMuteCalls={() => void muteCalls()}
+            power={actions.power}
+            toggles={{
+              poseDesiredHome: toggles.poseDesiredHome,
+              poseDesiredPending: toggles.poseDesiredPending,
+              notHome: toggles.notHome,
+              callsMuted: toggles.callsMuted,
+              muting: toggles.muting,
+              onToggleDesiredPose: () => void toggles.toggleDesiredPose(),
+              onMuteCalls: () => void toggles.muteCalls(),
+            }}
+            selection={{
+              chosen: selection.chosen,
+              onChoose: selection.choose,
+              onSelectVisible: () =>
+                selection.setChosen(
+                  (current) => new Set([...current, ...fleet.visibleRobots.map(selectionKey)]),
+                ),
+              onClearChosen: () => selection.setChosen(new Set()),
+              onAddToWall: () => {
+                viewState.setWallKeys(
+                  (current) => new Set([...current, ...fleet.chosenItems.map(selectionKey)]),
+                );
+                viewState.changeView("wall");
+              },
+            }}
+            groups={fleet.groups}
+            groupProps={groupProps}
           />
         )
       }
     >
       <StationsBodyContent
-        loading={loading}
-        refreshing={refreshing}
-        itemsCount={items.length}
-        view={view}
-        wallItems={wallItems}
-        visible={visible}
-        unfolded={unfolded}
-        metaByKey={metaByKey}
-        nodesByKey={nodesByKey}
-        chosen={chosen}
-        groups={groups}
-        cardKeys={cardKeys}
-        collapsed={collapsed}
-        fps={fps}
-        currentWallPage={currentWallPage}
-        now={now}
-        zh={zh}
-        recheckKey={recheckKey}
-        labelsOf={labelsOf}
-        isRobotItem={isRobotItem}
-        isRobotPlace={isRobotPlace}
-        isHolderItem={isHolderItem}
-        holderSwitch={holderSwitch}
-        restartBusy={(item) =>
-          Boolean(
-            outstandingRestart(restartObservationOf(item)) ||
-              (restart.pending && restart.activeLabel === item.metadata.name),
-          )
-        }
-        groupProps={groupProps}
+        status={{
+          loading: data.loading,
+          refreshing: data.refreshing,
+          itemsCount: data.items.length,
+          now: data.now,
+          zh,
+        }}
+        view={{
+          mode: view,
+          fps: viewState.fps,
+          currentWallPage: fleet.currentWallPage,
+          collapsed: viewState.collapsed,
+          groupProps,
+        }}
+        fleet={{
+          wallItems: fleet.wallItems,
+          visible: fleet.visible,
+          unfolded: fleet.unfolded,
+          metaByKey: fleet.metaByKey,
+          nodesByKey: data.nodesByKey,
+          groups: fleet.groups,
+          cardKeys: fleet.cardKeys,
+          labelsOf: fleet.labelsOf,
+          isRobotItem: fleet.isRobotItem,
+          isRobotPlace: fleet.isRobotPlace,
+          isHolderItem: fleet.isHolderItem,
+          holderSwitch,
+        }}
+        selection={{ chosen: selection.chosen, onChoose: selection.choose }}
+        actions={{
+          recheckKey: actions.recheckKey,
+          restartBusy: (item) =>
+            Boolean(
+              outstandingRestart(fleet.restartObservationOf(item)) ||
+                (actions.restart.pending && actions.restart.activeLabel === item.metadata.name),
+            ),
+          onPower: actions.powerPress,
+          onDetails: overlayState.toggleOpen,
+          onRecheck: (item) => void actions.recheck(item),
+          onRejoin: (item) => actions.submitRobotRejoin(item, keyOf(item)),
+          onOpenZoom: openZoom,
+        }}
         renderCard={renderCard}
         renderRow={renderRow}
-        onChoose={choose}
-        onPower={powerPress}
-        onDetails={toggleOpen}
-        onRecheck={(item) => void recheck(item)}
-        onRejoin={(item) => submitRobotRejoin(item, keyOf(item))}
-        onOpenZoom={openZoom}
       />
       <StationsAdmissionsSection
-        showAdmissions={showAdmissions}
-        admissionsLoading={admissionsLoading}
+        showAdmissions={overlayState.showAdmissions}
+        admissionsLoading={admissions.admissionsLoading}
         recordAdmissions={recordAdmissions}
-        clusters={clusters}
-        admissionError={admissionError}
+        clusters={data.clusters}
+        admissionError={admissions.admissionError}
         zh={zh}
-        onToggle={() => setShowAdmissions(!showAdmissions)}
+        onToggle={() => overlayState.setShowAdmissions(!overlayState.showAdmissions)}
         onJoin={onJoin}
-        onChanged={() => load()}
+        onChanged={() => data.load()}
       />
     </StationsSharedView>
   );

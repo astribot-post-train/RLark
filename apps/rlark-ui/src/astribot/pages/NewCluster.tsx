@@ -21,11 +21,11 @@ import {
 import {
   firstNewClusterProblem,
   newClusterFieldProblems,
+  newClusterProblem,
   newClusterSummary,
   provisionProgress,
   type NewClusterField,
 } from "../lib/newClusterForm";
-import { newClusterProblem } from "../lib/newClusterForm.js";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import {
   NewClusterActionButtons,

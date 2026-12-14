@@ -4,6 +4,7 @@ import test from "node:test";
 
 const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
@@ -73,7 +74,7 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
 
 test("one station opens at a time and its detail opens as a dialog", () => {
   assert.match(page, /const \[openKey, setOpenKey\] = useState\(""\)/);
-  assert.match(page, /expanded=\{openKey === key\}/);
+  assert.match(page, /expanded:\s*overlayState\.openKey === key/);
   assert.match(page, /aria-expanded=\{expanded\}/);
   assert.match(page, /const toggleOpen =/);
   assert.match(page, /const closePanel =/);
@@ -83,7 +84,7 @@ test("one station opens at a time and its detail opens as a dialog", () => {
   assert.doesNotMatch(page, /defaultsApplied|toggledKeys|openKeys/);
   // The detail renders once, in a native dialog from the page, not inside the grid rows.
   assert.match(page, /<StationDetailDialog/);
-  assert.match(page, /const detailItem = openKey \? items\.find/);
+  assert.match(page, /const detailItem = overlayState\.openKey\s*\?\s*data\.items\.find/);
   assert.doesNotMatch(page, /useGridColumns|opened && renderPanel/);
   assert.match(card, /aria-haspopup="dialog"/);
   assert.match(page, /aria-haspopup="dialog"/);
@@ -333,7 +334,7 @@ test("one rate and one live-stream maximum are set on the page, not on a picture
   for (const picture of [card, dialog]) assert.doesNotMatch(picture, /<select/);
   assert.match(page, /<CameraPreviewDialog[\s\S]*?fps=\{fps\}/);
   assert.match(page, /<CameraWallView[\s\S]*?fps=\{fps\}/);
-  assert.match(page, /liveEnabled=\{cardLive\}\s*fps=\{fps\}/);
+  assert.match(page, /liveEnabled:\s*viewState\.cardLive,\s*fps:\s*viewState\.fps/);
 });
 
 test("changing the rate restarts the card's single stream at the new fps", () => {
@@ -427,7 +428,7 @@ test("an offline robot offers a bounded re-check and says where the browser stop
   assert.match(page, /const \[recheckKey, setRecheckKey\] = useState\(""\)/);
   assert.match(page, /const recheck = async \(item: StationItem\)/);
   assert.match(page, /await load\(\);\s*\} finally \{\s*setRecheckKey\(""\);/);
-  assert.match(page, /recheckPending=\{recheckKey === key\}/);
+  assert.match(page, /recheckPending=\{actions\.recheckKey === key\}/);
   assert.match(page, /recheck=\{\{ pending: recheckPending, run: actions\.run \}\}/);
   // The open detail repeats the note and offers the same re-read.
   assert.match(panel, /stationRecoveryHint\(station, now, zh\)/);
@@ -451,7 +452,7 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
   assert.match(page, /const manualRobotRejoin = \(item: StationItem\) =>/);
   assert.match(page, /clusterForStation\(clusters, item\.metadata\.namespace\)/);
   assert.match(page, /method: "machines"/);
-  assert.match(page, /onManualRejoin=\{\(\) => manualRobotRejoin\(item\)\}/);
+  assert.match(page, /onManual:\s*\(\) => actions\.manualRobotRejoin\(item\)/);
   // Explaining a robot still does not open SSH or delete a record. Submitting a joined robot uses the rejoin API.
   const robotRejoinBody = rejoinHook.slice(rejoinHook.indexOf("const explainRobotRejoin"));
   assert.ok(robotRejoinBody);
@@ -488,7 +489,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(restartHook, /readable && !restartUIDMatches\(target\.nodeUID, observedUID\)/);
   // An older, untracked request on the Node is visible and blocks a second submission.
   assert.match(restartLib, /export function outstandingRestart/);
-  assert.match(page, /outstandingRestart\(restartObservation\)/);
+  assert.match(page, /outstandingRestart\(restart\.observation\)/);
   assert.match(page, /restartBlocked/);
   assert.match(page, /restart\.requests\[key\]/);
   // The card shows the state and the control group; the request is followed on the Node by name on a bounded series.
@@ -556,7 +557,7 @@ test("fleet views share KPI filters and select across all loaded pages", () => {
   assert.match(page, /localStorage\.setItem\(VIEW_STORAGE_KEY, mode\)/);
   assert.match(page, /visibleRobots\.map\(selectionKey\)/);
   assert.match(page, /while \(next\)/);
-  assert.match(page, /const admissionsScope = showAdmissions \? "\*" : detailClusterID/);
+  assert.match(page, /admissionsScope:\s*overlayState\.showAdmissions \? "\*" : detailClusterID/);
 });
 
 test("only virtual rows mount and live connections use shared view budgets and dialog priority", async () => {

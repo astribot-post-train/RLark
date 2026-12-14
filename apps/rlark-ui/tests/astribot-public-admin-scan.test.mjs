@@ -9,6 +9,7 @@ import { parseAdminRoute } from "../dist/test/utils/route.js";
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
@@ -136,7 +137,7 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /limit: "200"/);
   assert.match(stations, /while \(next\)/);
   assert.match(stations, /publicInventory\s*\?\s*\{\s*metadata:\s*item\.metadata\s*\}/);
-  assert.match(stations, /useRobotMachines\(!publicInventory && items\.length > 0\)/);
+  assert.match(stations, /useRobotMachines\(!publicInventory && data\.items\.length > 0\)/);
   assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower \}/);
   assert.match(stations, /useNodeEvents\([\s\S]*?\),\s*!publicInventory,?\s*\)/);
   assert.match(stations, /fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);

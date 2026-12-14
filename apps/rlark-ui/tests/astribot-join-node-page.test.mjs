@@ -20,6 +20,7 @@ const styles = [
 const dialog = (await Promise.all([
   readFile(new URL("../src/astribot/pages/JoinMachinesDialog.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/JoinMachinesFields.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useJoinMachinesSubmit.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const dialogStyles = await readFile(new URL("../src/astribot/pages/JoinMachinesDialog.css", import.meta.url), "utf8");
 
@@ -90,9 +91,9 @@ test("rejoin opens the node's existing SSH record, or starts its form with the m
 test("the password dialog writes class credentials before admitting", () => {
   assert.match(dialog, /role="dialog"/);
   assert.match(dialog, /aria-modal="true"/);
-  assert.match(dialog, /joinCredentialGroups\(machines\.map\(/);
+  assert.match(dialog, /joinCredentialGroups\(\s*machines\s*\.map\(/);
   assert.match(dialog, /joinCredentialProblem\(groups, credentials, zh\)/);
-  assert.ok(dialog.indexOf("!canSubmitMachines()") < dialog.indexOf("machinesApi.setClassAccess"), "stale selection is rejected before writing credentials");
+  assert.ok(dialog.indexOf("!canSubmitMachines") < dialog.indexOf("machinesApi.setClassAccess"), "stale selection is rejected before writing credentials");
   assert.ok(dialog.indexOf("machinesApi.setClassAccess") < dialog.indexOf("machinesApi.admit"), "credentials are written before admit");
   assert.match(dialog, /node_password: typed\.password/);
   assert.match(dialog, /cluster_id: clusterID/);

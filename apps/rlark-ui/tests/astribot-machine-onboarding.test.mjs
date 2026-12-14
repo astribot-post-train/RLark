@@ -8,6 +8,7 @@ test("scanned onboarding selects Robot or Server and uses the scanned identity f
   const dialog = [
     await read("../src/astribot/pages/JoinMachinesDialog.tsx"),
     await read("../src/astribot/pages/JoinMachinesFields.tsx"),
+    await read("../src/astribot/pages/useJoinMachinesSubmit.ts"),
   ].join("\n");
   assert.match(dialog, /value="Robot"/);
   assert.match(dialog, /value="Server"/);
@@ -23,6 +24,7 @@ test("machines of a multi-select take one class and a number each", async () => 
   const dialog = [
     await read("../src/astribot/pages/JoinMachinesDialog.tsx"),
     await read("../src/astribot/pages/JoinMachinesFields.tsx"),
+    await read("../src/astribot/pages/useJoinMachinesSubmit.ts"),
   ].join("\n");
   assert.match(dialog, /machineType === "Robot" && \(unclassified \|\| machines\.length === 1\)/);
   assert.match(dialog, /number: Number\(numbers\[name\]\)/);

@@ -107,14 +107,9 @@ export function StationInventoryRow({
   node,
   siteNode,
   admission,
-  showAdmissions,
-  admissionsLoading,
-  isHolder,
-  chosen,
-  expanded,
+  admissions,
+  state,
   holderSwitch,
-  now,
-  zh,
   onChoose,
   onToggle,
 }: {
@@ -123,17 +118,13 @@ export function StationInventoryRow({
   node: { metadata: { name: string; annotations?: Record<string, string> } };
   siteNode?: SiteNode;
   admission?: NodeAdmission;
-  showAdmissions: boolean;
-  admissionsLoading: boolean;
-  isHolder: boolean;
-  chosen: boolean;
-  expanded: boolean;
+  admissions: { show: boolean; loading: boolean };
+  state: { isHolder: boolean; chosen: boolean; expanded: boolean; now: number; zh: boolean };
   holderSwitch: ReactNode;
-  now: number;
-  zh: boolean;
   onChoose: (checked: boolean) => void;
   onToggle: () => void;
 }) {
+  const { isHolder, chosen, expanded, now, zh } = state;
   const t = bilingual(zh);
   const facts = stationFacts(item, cluster, now, zh);
   const phase = stationPhase(item);
@@ -167,7 +158,7 @@ export function StationInventoryRow({
             ) : null}
             {admission ? (
               <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span>
-            ) : showAdmissions && !admissionsLoading ? (
+            ) : admissions.show && !admissions.loading ? (
               <span>{t("未用入网码", "No code")}</span>
             ) : null}{" "}
             <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>
@@ -215,25 +206,12 @@ export function StationCardItem({
   admission,
   labels,
   powerNote,
-  siteDataState,
-  now,
-  zh,
-  expanded,
-  liveEnabled,
-  fps,
-  chosen,
+  display,
   actions,
-  powerPending,
-  powerRequest,
-  restartPending,
-  restartActiveLabel,
-  restartRequest,
-  restartObservation,
+  power,
+  restart,
   recheckPending,
-  rejoinNotice,
-  rejoinTask,
-  onSubmitRejoin,
-  onManualRejoin,
+  rejoin,
 }: {
   item: StationItem;
   variant: StationCardVariant;
@@ -245,35 +223,44 @@ export function StationCardItem({
   admission?: NodeAdmission;
   labels?: Record<string, string>;
   powerNote?: string;
-  siteDataState: "loading" | "ready" | "unavailable";
-  now: number;
-  zh: boolean;
-  expanded: boolean;
-  liveEnabled: boolean;
-  fps: CameraFps;
-  chosen: boolean;
+  display: {
+    siteDataState: "loading" | "ready" | "unavailable";
+    now: number;
+    zh: boolean;
+    expanded: boolean;
+    liveEnabled: boolean;
+    fps: CameraFps;
+    chosen: boolean;
+  };
   actions: StationCardActions;
-  powerPending: boolean;
-  powerRequest?: ComponentProps<typeof StationCard>["power"]["request"];
-  restartPending: boolean;
-  restartActiveLabel: string;
-  restartRequest?: NodeRestartRequest;
-  restartObservation: NodeRestartObservation;
+  power: {
+    pending: boolean;
+    request?: ComponentProps<typeof StationCard>["power"]["request"];
+  };
+  restart: {
+    pending: boolean;
+    activeLabel: string;
+    request?: NodeRestartRequest;
+    observation: NodeRestartObservation;
+  };
   recheckPending: boolean;
-  rejoinNotice?: string;
-  rejoinTask?: RobotRejoinCardState;
-  onSubmitRejoin: () => void;
-  onManualRejoin: () => void;
+  rejoin: {
+    notice?: string;
+    task?: RobotRejoinCardState;
+    onSubmit: () => void;
+    onManual: () => void;
+  };
 }) {
+  const { siteDataState, now, zh, expanded, liveEnabled, fps, chosen } = display;
   const t = bilingual(zh);
   const key = keyOf(item);
-  const rejoinPending = rejoinBusy(rejoinTask);
-  const rejoinCard = rejoinTask ? rejoinObservation(rejoinTask, zh) : undefined;
-  const outstanding = outstandingRestart(restartObservation);
+  const rejoinPending = rejoinBusy(rejoin.task);
+  const rejoinCard = rejoin.task ? rejoinObservation(rejoin.task, zh) : undefined;
+  const outstanding = outstandingRestart(restart.observation);
   const isS1U = !item.spec.retired && machineModel(labels).toLowerCase() === "s1u";
   const restartAvailable = stationPhase(item) === "Bound" && isS1U;
   const restartBlocked =
-    !restartRequest && outstanding
+    !restart.request && outstanding
       ? t(
           `节点上已有未完成的重启请求 ${outstanding.request}（${restartPhaseLabel(outstanding.phase, zh)}）${outstanding.why ? `：${outstanding.why}` : ""}。等它结束后再提交新的请求。`,
           `The Node already carries an unfinished restart request ${outstanding.request} (${restartPhaseLabel(outstanding.phase, zh)})${outstanding.why ? `: ${outstanding.why}` : ""}. Wait for it to finish before asking again.`,
@@ -298,20 +285,20 @@ export function StationCardItem({
       liveEnabled={liveEnabled}
       fps={fps}
       chosen={chosen}
-      power={{ pending: powerPending, press: actions.press, request: powerRequest }}
+      power={{ pending: power.pending, press: actions.press, request: power.request }}
       restart={
         isS1U
           ? {
               available: restartAvailable,
               pending:
-                restartPending &&
-                (restartRequest
-                  ? restartRequest.phase === "sending"
-                  : restartActiveLabel === item.metadata.name),
+                restart.pending &&
+                (restart.request
+                  ? restart.request.phase === "sending"
+                  : restart.activeLabel === item.metadata.name),
               blocked: restartBlocked,
-              request: restartRequest,
-              outstanding: restartRequest ? undefined : outstanding,
-              observation: restartObservation,
+              request: restart.request,
+              outstanding: restart.request ? undefined : outstanding,
+              observation: restart.observation,
               start: actions.start,
             }
           : undefined
@@ -319,15 +306,15 @@ export function StationCardItem({
       recheck={{ pending: recheckPending, run: actions.run }}
       rejoin={{
         liveKey: key,
-        notice: rejoinNotice,
+        notice: rejoin.notice,
         pending: rejoinPending,
         task: rejoinCard,
         reason: t(
           "已入网的机器人按原 Machine 与 NodeClass 配置提交重接，不输入 SSH 口令。其他情况只说明原因并给出人工入口，不会新建记录。",
           "A robot that already joined submits a rejoin with its Machine and NodeClass configuration, and no SSH password. Any other case only explains why and offers the manual entry. No record is created.",
         ),
-        press: onSubmitRejoin,
-        manual: onManualRejoin,
+        press: rejoin.onSubmit,
+        manual: rejoin.onManual,
       }}
       variant={variant}
       onToggle={actions.onToggle}

@@ -33,66 +33,49 @@ import { StationsTableView } from "./StationsTableView";
 import { keyOf, selectionKey, type FleetRobotEntry } from "./useStationsData";
 
 export function StationOverlays({
-  zoom,
-  detailItem,
-  detailsID,
-  clusters,
-  nodesByKey,
-  siteDataState,
-  actionError,
-  deletePending,
-  admissionPending,
-  heldRobots,
-  power,
-  restart,
-  fps,
-  now,
-  zh,
-  toastHost,
-  stopHost,
-  siteNodeOf,
-  admissionOf,
-  labelsOf,
-  powerNoteOf,
-  onDismissZoom,
-  onClosePanel,
-  onPowerPress,
-  onDelete,
-  onReissue,
-  onRevoke,
-  onRefresh,
-  onOpenZoom,
+  overlay,
+  data,
+  actions,
 }: {
-  zoom?: { item: StationItem; view: CameraView; cell?: CameraCell; trigger: HTMLElement };
-  detailItem?: StationItem;
-  detailsID: string;
-  clusters: ClusterSummary[];
-  nodesByKey: Record<string, CRDNode>;
-  siteDataState: "loading" | "ready" | "unavailable";
-  actionError?: { key: string; message: string };
-  deletePending: string;
-  admissionPending?: { key: string; kind: "reissue" | "revoke" };
-  heldRobots: FleetRobotEntry[];
-  power: ReturnType<typeof useRobotPower>;
-  restart: ReturnType<typeof useNodeRestart>;
-  fps: CameraFps;
-  now: number;
-  zh: boolean;
-  toastHost: HTMLElement | null;
-  stopHost: HTMLElement | null;
-  siteNodeOf: (item: StationItem) => SiteNode | undefined;
-  admissionOf: (item: StationItem) => NodeAdmission | undefined;
-  labelsOf: (item: StationItem) => Record<string, string> | undefined;
-  powerNoteOf: (key: string) => string | undefined;
-  onDismissZoom: () => void;
-  onClosePanel: (item: StationItem) => void;
-  onPowerPress: ComponentProps<typeof StationsTableView>["onPower"];
-  onDelete: (item: StationItem) => void;
-  onReissue: (item: StationItem) => void;
-  onRevoke: (item: StationItem) => void;
-  onRefresh: () => void;
-  onOpenZoom: (item: StationItem, view: CameraView, trigger: HTMLElement) => void;
+  overlay: {
+    zoom?: { item: StationItem; view: CameraView; cell?: CameraCell; trigger: HTMLElement };
+    detailItem?: StationItem;
+    detailsID: string;
+    toastHost: HTMLElement | null;
+    stopHost: HTMLElement | null;
+    onDismissZoom: () => void;
+    onClosePanel: (item: StationItem) => void;
+    onOpenZoom: (item: StationItem, view: CameraView, trigger: HTMLElement) => void;
+  };
+  data: {
+    clusters: ClusterSummary[];
+    nodesByKey: Record<string, CRDNode>;
+    siteDataState: "loading" | "ready" | "unavailable";
+    heldRobots: FleetRobotEntry[];
+    fps: CameraFps;
+    now: number;
+    zh: boolean;
+    siteNodeOf: (item: StationItem) => SiteNode | undefined;
+    admissionOf: (item: StationItem) => NodeAdmission | undefined;
+    labelsOf: (item: StationItem) => Record<string, string> | undefined;
+    powerNoteOf: (key: string) => string | undefined;
+  };
+  actions: {
+    actionError?: { key: string; message: string };
+    deletePending: string;
+    admissionPending?: { key: string; kind: "reissue" | "revoke" };
+    power: ReturnType<typeof useRobotPower>;
+    restart: ReturnType<typeof useNodeRestart>;
+    onPowerPress: ComponentProps<typeof StationsTableView>["onPower"];
+    onDelete: (item: StationItem) => void;
+    onReissue: (item: StationItem) => void;
+    onRevoke: (item: StationItem) => void;
+    onRefresh: () => void;
+  };
 }) {
+  const { zoom, detailItem, detailsID, toastHost, stopHost, onDismissZoom, onClosePanel, onOpenZoom } = overlay;
+  const { clusters, nodesByKey, siteDataState, heldRobots, fps, now, zh, siteNodeOf, admissionOf, labelsOf, powerNoteOf } = data;
+  const { actionError, deletePending, admissionPending, power, restart, onPowerPress, onDelete, onReissue, onRevoke, onRefresh } = actions;
   const t = bilingual(zh);
   const powerToast = (
     <OperationToast
@@ -202,50 +185,45 @@ export function StationOverlays({
 export function StationsSelectionBar({
   view,
   zh,
-  holderItems,
-  holderNode,
-  chosen,
-  entries,
-  chosenEntries,
-  heldRobots,
+  fleet,
   power,
-  poseDesiredHome,
-  poseDesiredPending,
-  notHome,
-  callsMuted,
-  muting,
+  toggles,
+  selection,
   groups,
   groupProps,
-  onChoose,
-  onSelectVisible,
-  onClearChosen,
-  onAddToWall,
-  onToggleDesiredPose,
-  onMuteCalls,
 }: {
   view: FleetViewMode;
   zh: boolean;
-  holderItems: FleetStation[];
-  holderNode: (item: StationItem) => CRDNode;
-  chosen: Set<string>;
-  entries: FleetRobotEntry[];
-  chosenEntries: FleetRobotEntry[];
-  heldRobots: FleetRobotEntry[];
+  fleet: {
+    holderItems: FleetStation[];
+    holderNode: (item: StationItem) => CRDNode;
+    entries: FleetRobotEntry[];
+    chosenEntries: FleetRobotEntry[];
+    heldRobots: FleetRobotEntry[];
+  };
   power: ReturnType<typeof useRobotPower>;
-  poseDesiredHome: boolean;
-  poseDesiredPending: boolean;
-  notHome: string[];
-  callsMuted: boolean;
-  muting: boolean;
+  toggles: {
+    poseDesiredHome: boolean;
+    poseDesiredPending: boolean;
+    notHome: string[];
+    callsMuted: boolean;
+    muting: boolean;
+    onToggleDesiredPose: () => void;
+    onMuteCalls: () => void;
+  };
+  selection: {
+    chosen: Set<string>;
+    onChoose: (item: StationItem, checked: boolean) => void;
+    onSelectVisible: () => void;
+    onClearChosen: () => void;
+    onAddToWall: () => void;
+  };
   groups: Map<string, FleetGroup>;
   groupProps: (group: FleetGroup) => Parameters<typeof StationGroupToggle>[0];
-  onChoose: (item: StationItem, checked: boolean) => void;
-  onSelectVisible: () => void;
-  onClearChosen: () => void;
-  onAddToWall: () => void;
-  onToggleDesiredPose: () => void;
-  onMuteCalls: () => void;
 }) {
+  const { holderItems, holderNode, entries, chosenEntries, heldRobots } = fleet;
+  const { poseDesiredHome, poseDesiredPending, notHome, callsMuted, muting, onToggleDesiredPose, onMuteCalls } = toggles;
+  const { chosen, onChoose, onSelectVisible, onClearChosen, onAddToWall } = selection;
   const t = bilingual(zh);
   const poseTitle = t(
     `把选中的机器人设为期望回位：空闲且驱动在跑时自动回位，没到位会重试；外部控制或 Run 接手后退出，再按一次恢复（Run 占用中时打断它回位一次）。点亮时再点取消。${homeCaution(zh)}`,
@@ -417,79 +395,81 @@ export function StationsAdmissionsSection({
 }
 
 export function StationsBodyContent({
-  loading,
-  refreshing,
-  itemsCount,
+  status,
   view,
-  wallItems,
-  visible,
-  unfolded,
-  metaByKey,
-  nodesByKey,
-  chosen,
-  groups,
-  cardKeys,
-  collapsed,
-  fps,
-  currentWallPage,
-  now,
-  zh,
-  recheckKey,
-  labelsOf,
-  isRobotItem,
-  isRobotPlace,
-  isHolderItem,
-  holderSwitch,
-  restartBusy,
-  groupProps,
+  fleet,
+  selection,
+  actions,
   renderCard,
   renderRow,
-  onChoose,
-  onPower,
-  onDetails,
-  onRecheck,
-  onRejoin,
-  onOpenZoom,
 }: {
-  loading: boolean;
-  refreshing: boolean;
-  itemsCount: number;
-  view: FleetViewMode;
-  wallItems: FleetStation[];
-  visible: FleetStation[];
-  unfolded: FleetStation[];
-  metaByKey: Map<string, StationFleetMeta>;
-  nodesByKey: Record<string, CRDNode>;
-  chosen: Set<string>;
-  groups: Map<string, FleetGroup>;
-  cardKeys: Set<string>;
-  collapsed: Set<string>;
-  fps: CameraFps;
-  currentWallPage: number;
-  now: number;
-  zh: boolean;
-  recheckKey: string;
-  labelsOf: (item: StationItem) => Record<string, string> | undefined;
-  isRobotItem: (item: StationItem) => boolean;
-  isRobotPlace: (item: StationItem) => boolean;
-  isHolderItem: (item: StationItem) => boolean;
-  holderSwitch: (item: StationItem) => ReactNode;
-  restartBusy: (item: StationItem) => boolean;
-  groupProps: (group: FleetGroup) => Parameters<typeof StationGroupToggle>[0];
+  status: {
+    loading: boolean;
+    refreshing: boolean;
+    itemsCount: number;
+    now: number;
+    zh: boolean;
+  };
+  view: {
+    mode: FleetViewMode;
+    fps: CameraFps;
+    currentWallPage: number;
+    collapsed: Set<string>;
+    groupProps: (group: FleetGroup) => Parameters<typeof StationGroupToggle>[0];
+  };
+  fleet: {
+    wallItems: FleetStation[];
+    visible: FleetStation[];
+    unfolded: FleetStation[];
+    metaByKey: Map<string, StationFleetMeta>;
+    nodesByKey: Record<string, CRDNode>;
+    groups: Map<string, FleetGroup>;
+    cardKeys: Set<string>;
+    labelsOf: (item: StationItem) => Record<string, string> | undefined;
+    isRobotItem: (item: StationItem) => boolean;
+    isRobotPlace: (item: StationItem) => boolean;
+    isHolderItem: (item: StationItem) => boolean;
+    holderSwitch: (item: StationItem) => ReactNode;
+  };
+  selection: {
+    chosen: Set<string>;
+    onChoose: (item: StationItem, checked: boolean) => void;
+  };
+  actions: {
+    recheckKey: string;
+    restartBusy: (item: StationItem) => boolean;
+    onPower: ComponentProps<typeof StationsTableView>["onPower"];
+    onDetails: (item: StationItem) => void;
+    onRecheck: (item: StationItem) => void;
+    onRejoin: (item: StationItem) => void;
+    onOpenZoom: (item: StationItem, view: CameraView, trigger: HTMLElement) => void;
+  };
   renderCard: (item: StationItem, variant: StationCardVariant) => ReactNode;
   renderRow: (item: StationItem) => ReactNode;
-  onChoose: (item: StationItem, checked: boolean) => void;
-  onPower: ComponentProps<typeof StationsTableView>["onPower"];
-  onDetails: (item: StationItem) => void;
-  onRecheck: (item: StationItem) => void;
-  onRejoin: (item: StationItem) => void;
-  onOpenZoom: (item: StationItem, view: CameraView, trigger: HTMLElement) => void;
 }) {
+  const { loading, refreshing, itemsCount, now, zh } = status;
+  const { mode, fps, currentWallPage, collapsed, groupProps } = view;
+  const {
+    wallItems,
+    visible,
+    unfolded,
+    metaByKey,
+    nodesByKey,
+    groups,
+    cardKeys,
+    labelsOf,
+    isRobotItem,
+    isRobotPlace,
+    isHolderItem,
+    holderSwitch,
+  } = fleet;
+  const { chosen, onChoose } = selection;
+  const { recheckKey, restartBusy, onPower, onDetails, onRecheck, onRejoin, onOpenZoom } = actions;
   const t = bilingual(zh);
   let body: ReactNode;
   if (loading && itemsCount === 0) {
     body = <div className="stations-state muted">{t("正在加载…", "Loading…")}</div>;
-  } else if (view === "wall") {
+  } else if (mode === "wall") {
     body = (
       <CameraWallView
         items={wallItems}
@@ -504,7 +484,7 @@ export function StationsBodyContent({
     body = (
       <div className="stations-state muted">{t("没有匹配的场站节点", "No matching site nodes")}</div>
     );
-  } else if (view === "table") {
+  } else if (mode === "table") {
     const tableChosen = new Set(
       visible
         .filter((item) => (isRobotItem(item) || isHolderItem(item)) && chosen.has(selectionKey(item)))

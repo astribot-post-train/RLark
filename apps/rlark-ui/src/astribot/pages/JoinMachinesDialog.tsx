@@ -1,21 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { KeyRound, X } from "lucide-react";
-import { ApiError } from "../../api";
 import { overlayContainer } from "../../utils/overlayContainer";
-import { machinesApi, nodeJoinsApi, robotModelsApi, type RobotModelItem } from "../api";
+import { robotModelsApi, type RobotModelItem } from "../api";
 import { trapFocus, useNodeDialog } from "../components/dialogKeyboard";
-import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
-import type { AdmittedMachine, Machine, MachineList } from "../lib/machine";
+import type { Machine, MachineList } from "../lib/machine";
+import { joinCredentialGroups, type JoinCredentialInput } from "../lib/machineJoin";
 import {
-  joinCredentialGroups,
-  joinCredentialProblem,
-  joinNumberProblem,
-  type JoinCredentialInput,
-} from "../lib/machineJoin";
-import { sshJoinFailure } from "../lib/siteNodeDisplay";
-import {
+  JoinMachinesFeedback,
   RobotClassCredentials,
   RobotProfileFields,
   SelectedMachinesList,
@@ -23,6 +16,7 @@ import {
   type MachineKindChoice,
   type ServerForm,
 } from "./JoinMachinesFields";
+import { useJoinMachinesSubmit } from "./useJoinMachinesSubmit";
 import "./JoinMachinesDialog.css";
 
 // Confirms the batch before admitting it: one password block per NodeClass, because every machine of a class logs in
@@ -53,8 +47,6 @@ export function JoinMachinesDialog({
 }) {
   const t = bilingual(zh);
   const [credentials, setCredentials] = useState<Record<string, JoinCredentialInput>>({});
-  const [answers, setAnswers] = useState<AdmittedMachine[]>([]);
-  const [problem, setProblem] = useState("");
   const [machineType, setMachineType] = useState<MachineKindChoice>(() =>
     machines.every((machine) => machine.machine_type === "Robot")
       ? "Robot"
@@ -72,9 +64,6 @@ export function JoinMachinesDialog({
     sudo: "",
     nodeName: "",
   });
-  const [offerCode, setOfferCode] = useState(false);
-  const [relayRetrying, setRelayRetrying] = useState(false);
-  const { pending, error: actionError, setError, run } = useAction();
   const passwordRef = useRef<HTMLInputElement>(null);
 
   const robotClasses = Object.entries(classes).filter(
@@ -83,10 +72,15 @@ export function JoinMachinesDialog({
   const selectedClass = classes[nodeClass];
   // A machine no class recognises joins under the selected one.
   const unclassified = machines.some((machine) => !machine.node_class);
-  const groups = joinCredentialGroups(machines.map((machine) => ({
-    ...machine,
-    node_class: machine.node_class || nodeClass,
-  })).filter((machine) => machine.node_class), classes);
+  const groups = joinCredentialGroups(
+    machines
+      .map((machine) => ({
+        ...machine,
+        node_class: machine.node_class || nodeClass,
+      }))
+      .filter((machine) => machine.node_class),
+    classes,
+  );
   const selectedMachine = machines.length === 1 ? machines[0] : undefined;
   const model =
     selectedClass?.model ||
@@ -97,18 +91,43 @@ export function JoinMachinesDialog({
   const observedModel = selectedMachine?.observed_identity?.model;
   const observedModelKnown = !observedModel || models.some((item) => item.name === observedModel);
 
+  const {
+    pending,
+    actionError,
+    setError,
+    problem,
+    setProblem,
+    answers,
+    offerCode,
+    relayRetrying,
+    submit,
+  } = useJoinMachinesSubmit({
+    zh,
+    clusterID,
+    machines,
+    labels,
+    machineType,
+    selectedMachine,
+    unclassified,
+    nodeClass,
+    selectedRobotModel,
+    groups,
+    credentials,
+    numbers,
+    server,
+    setServer,
+    canSubmitMachines,
+    onJoined,
+    onClose,
+  });
+
   useEffect(() => {
     void robotModelsApi.list().then((result) => setModels(result.items)).catch(() => setModels([]));
   }, []);
-  useEffect(() => {
-    setRelayRetrying(false);
-    if (!pending || machineType !== "Server") return;
-    const timer = window.setTimeout(() => setRelayRetrying(true), 10000);
-    return () => window.clearTimeout(timer);
-  }, [pending, machineType]);
-
   useNodeDialog(onClose, pending);
-  useEffect(() => { passwordRef.current?.focus(); }, []);
+  useEffect(() => {
+    passwordRef.current?.focus();
+  }, []);
 
   const update = (name: string, patch: Partial<JoinCredentialInput>) => {
     setCredentials((current) => ({
@@ -119,126 +138,6 @@ export function JoinMachinesDialog({
     setError("");
   };
 
-  const validateSubmit = (): string => {
-    if (!canSubmitMachines()) {
-      return t(
-        "所选机器的发现记录已过期或已不可加入。请返回列表重新选择。",
-        "A selected machine is no longer recently seen or joinable. Return to the list and select again.",
-      );
-    }
-    if (machineType === "Unknown") {
-      return t("请选择机器人或普通服务器。", "Choose Robot or Server.");
-    }
-    if (machineType === "Server") {
-      if (
-        !selectedMachine ||
-        !server.user.trim() ||
-        !server.password ||
-        !selectedMachine.host_key ||
-        !selectedMachine.host_key_algorithm
-      ) {
-        return t(
-          "单独选择一台带有已扫描 SSH 主机密钥的机器，并填写账号和口令。",
-          "Select one machine with a scanned SSH host key and enter its account and password.",
-        );
-      }
-      return "";
-    }
-    if ((unclassified || machines.length === 1) && (!nodeClass || !selectedRobotModel)) {
-      return t("请选择机器人配置和型号。", "Select a robot class profile and model.");
-    }
-    if (unclassified && machines.some((m) => m.node_class && m.node_class !== nodeClass)) {
-      return t(
-        "所选机器里有别的机型，请分开加入。",
-        "Some selected machines are of another class. Join them separately.",
-      );
-    }
-    const found = joinNumberProblem(numbers, zh) || joinCredentialProblem(groups, credentials, zh);
-    if (found) return found;
-    if (machines.some((machine) => machine.machine_type === "Server")) {
-      return t(
-        "请按类型筛选后单独加入机器人或服务器。",
-        "Filter by type and submit Robot and Server candidates separately.",
-      );
-    }
-    return "";
-  };
-
-  const submitServerJoin = async () => {
-    if (!selectedMachine?.host_key || !selectedMachine.host_key_algorithm) return;
-    try {
-      await nodeJoinsApi.create({
-        cluster_id: clusterID,
-        machine_name: selectedMachine.name,
-        machine_type: "Server",
-        ...(selectedMachine.machine_model ? { machine_model: selectedMachine.machine_model } : {}),
-        address: selectedMachine.address ?? "",
-        port: selectedMachine.port ?? 22,
-        host_key: selectedMachine.host_key,
-        host_key_algorithm: selectedMachine.host_key_algorithm,
-        user: server.user.trim(),
-        password: server.password,
-        ...(server.sudo ? { sudo_password: server.sudo } : {}),
-        ...(server.nodeName.trim() ? { node_name: server.nodeName.trim() } : {}),
-      });
-      await onJoined();
-      onClose();
-    } catch (reason) {
-      const reasonName =
-        reason instanceof ApiError
-          ? (reason.body as { reason?: string } | undefined)?.reason
-          : undefined;
-      if (reasonName && ["Unreachable", "RelayUnavailable", "RelayRejected"].includes(reasonName)) {
-        setOfferCode(true);
-      }
-      throw new Error(sshJoinFailure(reasonName, (reason as Error).message, zh));
-    } finally {
-      setServer((current) => ({ ...current, password: "", sudo: "" }));
-    }
-  };
-
-  const submitRobotJoin = async () => {
-    for (const group of groups) {
-      const typed = credentials[group.name];
-      if (!typed?.password.trim()) continue;
-      await machinesApi.setClassAccess(group.name, {
-        node_password: typed.password,
-        ...(typed.sudo.trim() ? { sudo_password: typed.sudo } : {}),
-      });
-    }
-    const result = await machinesApi.admit({
-      cluster_id: clusterID,
-      machines: machines.map(({ name }) => ({
-        name,
-        ...(numbers[name]?.trim() ? { number: Number(numbers[name]) } : {}),
-      })),
-      machine_type: "Robot",
-      ...(nodeClass ? { node_class: nodeClass } : {}),
-      ...(selectedRobotModel ? { machine_model: selectedRobotModel } : {}),
-      ...(Object.keys(labels).length ? { labels } : {}),
-    });
-    setAnswers(result.machines);
-    await onJoined();
-    if (result.machines.every((answer) => answer.admitted)) onClose();
-  };
-
-  const submit = () => {
-    if (pending) return;
-    const validationError = validateSubmit();
-    if (validationError) {
-      setProblem(validationError);
-      return;
-    }
-    setProblem("");
-    setAnswers([]);
-    setOfferCode(false);
-    void run(machineType === "Server" ? submitServerJoin : submitRobotJoin);
-  };
-
-  const machineLabel = (name: string) => {
-    const machine = machines.find((item) => item.name === name);
-    return machine?.serial || machine?.address || name;
-  };
   const submitDisabled =
     pending || machineType === "Unknown" || (machineType === "Robot" && groups.length === 0);
 
@@ -351,61 +250,16 @@ export function JoinMachinesDialog({
             />
           )}
 
-          {machineType === "Robot" && (
-            <div className="join-machines-note">
-              <KeyRound size={15} />
-              <span>
-                {t(
-                  "口令保存为该机型的凭据；RLark 只显示是否已录入，不显示内容。下次同机型可留空。",
-                  "The password is saved as the class credential. RLark only shows whether it is stored, never its value. Later joins of the class can leave it empty.",
-                )}
-              </span>
-            </div>
-          )}
-          {machineType === "Server" && (
-            <div className="join-machines-note">
-              <KeyRound size={15} />
-              <span>
-                {t(
-                  "SSH 口令仅用于此次远程入网，RLark 不会保存。",
-                  "The SSH password is used for this join only and is not stored.",
-                )}
-              </span>
-            </div>
-          )}
-
-          {problem && (
-            <div className="join-machines-error" role="alert">
-              {problem}
-            </div>
-          )}
-          {actionError && (
-            <div className="join-machines-error" role="alert">
-              {actionError}
-            </div>
-          )}
-          {offerCode && (
-            <button type="button" className="secondary-button" onClick={onUseCode}>
-              {t("改用入网码", "Use a join code")}
-            </button>
-          )}
-          {answers.some((answer) => !answer.admitted) && (
-            <div className="join-machines-results" role="alert">
-              <strong>{t("部分机器没有提交成功", "Some machines were not admitted")}</strong>
-              {answers
-                .filter((answer) => !answer.admitted)
-                .map((answer) => (
-                  <span key={answer.name}>
-                    <b>{machineLabel(answer.name)}</b>：{answer.error}
-                  </span>
-                ))}
-            </div>
-          )}
-          {answers.length > 0 && answers.every((answer) => answer.admitted) && (
-            <div className="join-machines-success" role="status">
-              {t("已提交，入网在服务端继续。", "Submitted. The join continues on the server.")}
-            </div>
-          )}
+          <JoinMachinesFeedback
+            machineType={machineType}
+            machines={machines}
+            problem={problem}
+            actionError={actionError}
+            offerCode={offerCode}
+            answers={answers}
+            zh={zh}
+            onUseCode={onUseCode}
+          />
         </div>
 
         <footer className="join-machines-foot">

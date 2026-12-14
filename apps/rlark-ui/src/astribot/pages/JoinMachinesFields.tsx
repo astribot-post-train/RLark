@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import { KeyRound, ShieldCheck } from "lucide-react";
 import type { RobotModelItem } from "../api";
 import { bilingual } from "../i18n";
-import type { Machine, MachineList } from "../lib/machine";
+import type { AdmittedMachine, Machine, MachineList } from "../lib/machine";
 import type { joinCredentialGroups, JoinCredentialInput } from "../lib/machineJoin";
 
 export type MachineKindChoice = "Robot" | "Server" | "Unknown";
@@ -334,6 +334,90 @@ export function RobotClassCredentials({
           </section>
         );
       })}
+    </>
+  );
+}
+
+export function JoinMachinesFeedback({
+  machineType,
+  machines,
+  problem,
+  actionError,
+  offerCode,
+  answers,
+  zh,
+  onUseCode,
+}: {
+  machineType: MachineKindChoice;
+  machines: Machine[];
+  problem: string;
+  actionError: string;
+  offerCode: boolean;
+  answers: AdmittedMachine[];
+  zh: boolean;
+  onUseCode: () => void;
+}) {
+  const t = bilingual(zh);
+  const machineLabel = (name: string) => {
+    const machine = machines.find((item) => item.name === name);
+    return machine?.serial || machine?.address || name;
+  };
+  return (
+    <>
+      {machineType === "Robot" && (
+        <div className="join-machines-note">
+          <KeyRound size={15} />
+          <span>
+            {t(
+              "口令保存为该机型的凭据；RLark 只显示是否已录入，不显示内容。下次同机型可留空。",
+              "The password is saved as the class credential. RLark only shows whether it is stored, never its value. Later joins of the class can leave it empty.",
+            )}
+          </span>
+        </div>
+      )}
+      {machineType === "Server" && (
+        <div className="join-machines-note">
+          <KeyRound size={15} />
+          <span>
+            {t(
+              "SSH 口令仅用于此次远程入网，RLark 不会保存。",
+              "The SSH password is used for this join only and is not stored.",
+            )}
+          </span>
+        </div>
+      )}
+      {problem && (
+        <div className="join-machines-error" role="alert">
+          {problem}
+        </div>
+      )}
+      {actionError && (
+        <div className="join-machines-error" role="alert">
+          {actionError}
+        </div>
+      )}
+      {offerCode && (
+        <button type="button" className="secondary-button" onClick={onUseCode}>
+          {t("改用入网码", "Use a join code")}
+        </button>
+      )}
+      {answers.some((answer) => !answer.admitted) && (
+        <div className="join-machines-results" role="alert">
+          <strong>{t("部分机器没有提交成功", "Some machines were not admitted")}</strong>
+          {answers
+            .filter((answer) => !answer.admitted)
+            .map((answer) => (
+              <span key={answer.name}>
+                <b>{machineLabel(answer.name)}</b>：{answer.error}
+              </span>
+            ))}
+        </div>
+      )}
+      {answers.length > 0 && answers.every((answer) => answer.admitted) && (
+        <div className="join-machines-success" role="status">
+          {t("已提交，入网在服务端继续。", "Submitted. The join continues on the server.")}
+        </div>
+      )}
     </>
   );
 }
