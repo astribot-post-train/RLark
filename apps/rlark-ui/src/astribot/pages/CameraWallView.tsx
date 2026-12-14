@@ -13,7 +13,7 @@ import {
   stationPhaseLabel,
   stationStatusClass,
 } from "../lib/stationDisplay";
-import { CameraWall } from "./StationCard";
+import { CameraWall } from "./CameraWall";
 import { fleetAlertLabel, fleetKey } from "./StationsTableView";
 
 export function FleetPagination({

@@ -884,7 +884,7 @@ test("unmute and metadata dimensions are not a frame until current video data is
 });
 
 test("the card and dialog gate WHEP on the flag and keep the JPEG stream path", async () => {
-  const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
+  const card = await readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8");
   const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
   const hook = await readFile(new URL("../src/astribot/components/useStationWhep.ts", import.meta.url), "utf8");
   assert.match(card, /stationWhepEnabled\(node\)/);

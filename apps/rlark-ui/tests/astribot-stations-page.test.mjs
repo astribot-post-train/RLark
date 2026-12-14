@@ -9,7 +9,9 @@ const operator = (await Promise.all([
 ])).join("\n");
 // The frame the administrator's page shares with the robot operator's page.
 const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
-const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
+const card = (await Promise.all(["CameraWall", "StationCard"].map(name =>
+  readFile(new URL(`../src/astribot/pages/${name}.tsx`, import.meta.url), "utf8"),
+))).join("\n");
 const panel = await readFile(new URL("../src/astribot/pages/StationDetailPanel.tsx", import.meta.url), "utf8");
 const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
 const dialogShell = await readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8");
@@ -354,9 +356,10 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
   assert.match(card, /rate === null \? \(zh \? "抽帧" : "Snapshots"\) : `\$\{zh \? "实测" : "Measured"\} \$\{rate\.toFixed\(1\)\} FPS`/);
   assert.match(card, /label\.textContent = snapshots \? \(zh \? "抽帧" : "Snapshots"\) : ""/);
-  assert.match(card, /const clear = \(\) => \{[\s\S]*?showMeasuredFps\(null\)/);
-  assert.match(card, /const disconnect = \(\) => \{[\s\S]*?showMeasuredFps\(null\)/);
-  assert.match(card, /connection = undefined;\s*distinct = 0;\s*measuredAt = 0;\s*showMeasuredFps\(null\)/);
+  assert.match(card, /const clear = \(\) => \{[\s\S]*?resetRate\(\)/);
+  assert.match(card, /const disconnect = \(\) => \{[\s\S]*?resetRate\(\)/);
+  assert.match(card, /connection = undefined;\s*resetRate\(\)/);
+  assert.match(card, /const resetRate = \(\) => \{\s*distinct = 0;\s*measuredAt = 0;\s*showMeasuredFps\(null\)/);
   // The dialog keeps its own measured rate, apart from the card's.
   assert.match(dialog, /station-preview-actual-fps/);
 });
