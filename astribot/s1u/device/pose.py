@@ -160,7 +160,9 @@ class Pose:
             return "restarting"
         if self.power.repairing not in ("", "limit"):  # the limit step moves the robot home itself
             return "repairing"
-        if not take and power.CLAIM_FILE.exists():
+        # The Node's claim too: the claim file is withheld while RLark takes the robot (a maintenance's lease), and
+        # a movement started as that lease ends would run under the Run's robot before the file is written back.
+        if not take and (power.CLAIM_FILE.exists() or self.power.node.get("labels", {}).get(power.CLAIM)):
             return "claimed"
         if not take and power.marks():
             return "in_use"

@@ -409,6 +409,10 @@ def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
         refused(reason)
         assert pose.start(permit)[1]["reason"] == reason
         (tmp_path / path).unlink()
+    # The Node's claim while its file is withheld (RLark took the robot for a maintenance's lease).
+    service.node["labels"] = {power.CLAIM: "run-1"}
+    refused("claimed")
+    service.node["labels"] = {}
     for source in ("DARG", "WEB_DRAG", "JOYSTICK", "VR_CONTROL"):
         vendor.source = source
         refused("control_source: " + source)
