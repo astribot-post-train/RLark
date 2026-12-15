@@ -46,3 +46,9 @@ emit vendor_ros "$(
 emit power_mode "$(sed -n 's/^pmode://p' /var/lib/nvpmodel/status 2>/dev/null)"
 # The camera library's md5 and the head's (camera id 9) configuration file (camera_timestamps.py).
 emit camera_library "$(d=~/astribot_workspace/astribot_device_driver/astribot_camera_abs/astribot_camera; md5sum < $d/lib/libastribot_camera_lib.so 2>/dev/null | cut -c1-32; sed -n '/^ *- id: 9$/,/config_file/ s/^ *config_file: *"\(.*\)"/\1/p' $d/config/camera_config/camera_config.yaml 2>/dev/null)"
+# The vendor's accessory monitor (it serves the camera driver's start and stop): registered with the x86's master or
+# not, its process's age and the Orin's uptime in seconds (-1: no process).
+emit accessory_monitor "$(
+  python3 -c "import socket, sys, xmlrpc.client; socket.setdefaulttimeout(3); print('registered' if xmlrpc.client.ServerProxy(sys.argv[1]).lookupService('/rlark', sys.argv[2])[0] == 1 else 'unregistered', end='')" "http://$robot_address:11311" /astribot_system_monitor/camera_control_command 2>/dev/null || printf 'unreached'
+  printf ' %s %s' "$(ps -o etimes= -p "$(pgrep -f '^python3 .*acc_system_monitor.py' | head -1)" 2>/dev/null | tr -d ' ' | grep . || echo -1)" "$(cut -d. -f1 /proc/uptime)"
+)"

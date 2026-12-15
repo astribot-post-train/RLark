@@ -361,6 +361,20 @@ class Orin:
             for name in result["time_chain_down"].split():
                 steps.append(self.sudo(key, "sh -c \"setsid nohup %s > /tmp/s1u-%s.log 2>&1 < /dev/null &\"" % (commands[name], name)))
             print("The Orin's time chain started: %s" % result["time_chain_down"], flush=True)
+        # The vendor starts its accessory monitor once, when the Orin boots and the x86's master answers: an x86 that
+        # restarts alone leaves it running but unknown to the new master, and the camera driver can no longer be
+        # started. Given a minute (or ten after boot) to register itself, it is started again as the vendor starts it.
+        monitor, age, uptime = (read.get("accessory_monitor") or "unreached -1 0").split()
+        if monitor == "unregistered" and (int(age) >= 60 or int(age) < 0 and int(uptime) >= 600):
+            steps.append(self.ssh(key, (
+                "pkill -f '^python3 .*acc_system_monitor.py'; cd ~/astribot_workspace/astribot_scripts && setsid bash -c "
+                "'export ROS_MASTER_URI=http://{1}:11311 ROS_IP={0} ROS_HOSTNAME={0} ASTRIBOT_ROS=1 "
+                "ASTRIBOT_ROS_INSTALL_PATH=/opt/ros/noetic ASTRIBOT_CAMERA_INFO_PATH=/etc/config/camera_info.json "
+                "ASTRIBOT_CAMERA_INSTALL_PATH=$HOME/astribot_workspace/astribot_device_driver/astribot_camera_abs; "
+                "source /opt/ros/noetic/setup.sh; exec python3 acc_system_monitor.py' > /tmp/s1u-accessory-monitor.log "
+                "2>&1 < /dev/null &").format(self.address, self.robot_address)))
+            print("The vendor's accessory monitor started again: unknown to the x86's master (process age %ss)" % age,
+                  flush=True)
         placed = (read["unit"] == hashlib.sha256((HERE / UPLINK).read_bytes()).hexdigest()
                   and read["active"] == "active" and read["forwarding"] == "1")
         if not placed or read["retired"]:

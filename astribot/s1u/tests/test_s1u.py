@@ -1068,7 +1068,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     probe = next(line for line in sent if line.startswith("sh -s "))
     asked = subprocess.run(probe.split(), input=(ORIN / "orin_facts.sh").read_text(),
                            capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library"]
+    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library", "accessory_monitor"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
@@ -1852,6 +1852,28 @@ def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, fact,
     result = {}
     robot.root("KEY", result)
     assert result["camera_timestamps"] == state
+
+
+@pytest.mark.parametrize("fact, restarted", [
+    ("unregistered 3600 90000", True),  # running, but unknown to a master that restarted after it
+    ("unregistered -1 900", True),  # gone, and the vendor's autostart long past
+    ("unregistered 20 90000", False),  # just started: given time to register
+    ("unregistered -1 120", False),  # the Orin just booted: the vendor's autostart starts it
+    ("registered 3600 90000", False),
+    ("unreached -1 90000", False),  # no master to register with
+])
+def test_the_vendors_accessory_monitor_is_started_again_when_the_master_does_not_know_it(tmp_path, monkeypatch, fact, restarted):
+    robot = make_orin(tmp_path, monkeypatch)
+    there = dict(unit="", active="", forwarding="", addresses="", retired="", camera="", accessory_monitor=fact)
+    sent = []
+    monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: sent.append(remote) or done(
+        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
+    monkeypatch.setattr(robot, "sudo", lambda key, remote: done())
+    robot.root("KEY", {})
+    started = [remote for remote in sent if "acc_system_monitor.py" in remote]
+    assert bool(started) == restarted
+    if restarted:
+        assert "ROS_MASTER_URI=http://192.168.0.10:11311 ROS_IP=192.168.0.11" in started[0]
 
 
 def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monkeypatch):
