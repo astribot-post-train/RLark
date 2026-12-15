@@ -348,9 +348,10 @@ class Orin:
         result["uplink_addresses"] = read["addresses"].split()
         result["power_mode"] = read.get("power_mode", "")
         library, _, head = read.get("camera_library", "").partition(" ")
-        result["camera_timestamps"] = ("patched" if (library, head) == (camera_timestamps.PATCHED, camera_timestamps.HEAD_COLOR)
-                                       else "vendor" if library in (camera_timestamps.VENDOR, camera_timestamps.PATCHED)
-                                       else "unknown library %s" % library)
+        result["camera_timestamps"] = (
+            "patched" if library in camera_timestamps.PATCHED and head == camera_timestamps.HEAD_COLOR
+            else "vendor" if library in camera_timestamps.BUILDS or library in camera_timestamps.PATCHED
+            else "unknown library %s" % library)
         steps = []
         if result["time_chain_down"]:
             # Started as the vendor's script starts them, on the interface towards the x86.
@@ -410,9 +411,9 @@ class Orin:
             else:
                 with open(CAMERA_SWITCH, "w") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
-                    steps.append(self.ssh(key, "python3 - apply %s %s" % (self.address, self.robot_address),
-                                          Path(camera_timestamps.__file__).read_bytes()))
-                print("The camera library patched and the head on its color stream; camera driver restarted", flush=True)
+                    steps.append(self.ssh(key, "python3 - apply", Path(camera_timestamps.__file__).read_bytes()))
+                print("The camera library patched and the head on its color stream; the camera container starts the "
+                      "driver", flush=True)
         for name, (version, archive) in self.payloads.items():
             running = on[name] or "none"
             directory = "~/rl/%s.%s" % (name, version)
