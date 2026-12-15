@@ -22,3 +22,5 @@ kubectl --kubeconfig ~/.kube/robot-s1u-01.yaml get nodes -o json > "$work/member
 rlarkctl node list --namespace rlark-robot-s1u-01 -o json > "$work/management.json"
 python3 astribot/addons/monitoring/targets.py astribot/addons/monitoring/office.json "$work/member.json" "$work/management.json"
 ```
+
+Sample age starts at the successful scrape timestamp. A failing latest scrape suppresses the node.

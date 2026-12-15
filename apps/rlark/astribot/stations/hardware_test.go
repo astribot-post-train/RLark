@@ -77,3 +77,9 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 	body = vector(stamp, cpu)
 	require.Contains(t, read("", 200), `"cpu":42`)
 }
+
+func TestHardwareScrapeTimestamp(t *testing.T) {
+	// Comparisons replace sample timestamps with the evaluation time.
+	require.Contains(t, hardwareQuery, `timestamp(up{job="hardware"}) and (up{job="hardware"} == 1)`)
+	require.NotContains(t, hardwareQuery, `timestamp(up{job="hardware"} == 1)`)
+}

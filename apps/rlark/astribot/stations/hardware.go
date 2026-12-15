@@ -19,7 +19,7 @@ import (
 // No PromQL, upstream path or target address is supplied by a caller.
 // Use the last actual scrape timestamp, not the instant query evaluation time.
 const hardwareQuery = `
-label_replace(timestamp(up{job="hardware"} == 1),"field","sample","","")
+label_replace(timestamp(up{job="hardware"}) and (up{job="hardware"} == 1),"field","sample","","")
 or label_replace(100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{job="hardware",mode="idle"}[1m]))),"field","cpu","","")
 or label_replace(100*(1-node_memory_MemAvailable_bytes{job="hardware"}/node_memory_MemTotal_bytes{job="hardware"}),"field","memory","","")
 or label_replace(100*(1-node_filesystem_free_bytes{job="hardware",mountpoint="/"}/node_filesystem_size_bytes{job="hardware",mountpoint="/"}),"field","systemDisk","","")

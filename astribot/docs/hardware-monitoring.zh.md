@@ -23,3 +23,5 @@ kubectl --kubeconfig ~/.kube/robot-s1u-01.yaml get nodes -o json > "$work/member
 rlarkctl node list --namespace rlark-robot-s1u-01 -o json > "$work/management.json"
 python3 astribot/addons/monitoring/targets.py astribot/addons/monitoring/office.json "$work/member.json" "$work/management.json"
 ```
+
+样本年龄从最近一次成功抓取的时间算起。最新抓取失败的节点不返回。
