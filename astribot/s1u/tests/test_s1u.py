@@ -1830,7 +1830,7 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
     assert not [line for line in sent if line.startswith("python3")]
     (tmp_path / "rollout").write_text("allowed\n")
     assert robot.place("KEY", [], result) == ""
-    assert "python3 - apply 192.168.0.11 192.168.0.10" in sent and locked == [True]
+    assert "python3 - apply" in sent and locked == [True]
     sent.clear()
     result["camera_timestamps"] = "patched"
     robot.place("KEY", [], result)
@@ -1856,30 +1856,44 @@ def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, fact,
 
 def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monkeypatch):
     import camera_timestamps as patch
-    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(patch, "LIBRARY", tmp_path / "lib.so")
     monkeypatch.setattr(patch, "CONFIG", tmp_path / "camera_config.yaml")
     monkeypatch.setattr(patch, "KEPT", tmp_path / "kept")
-    vendor = bytearray(0x32e6a0 + 0x100)
-    for offset, before, _ in patch.PATCH:
-        vendor[offset:offset + len(before) // 2] = bytes.fromhex(before)
+    stopped, started = [], []
+    monkeypatch.setattr(patch, "stop", lambda: stopped.append(True))
+    monkeypatch.setattr(patch.subprocess, "run", lambda *arguments, **options: None)
+    monkeypatch.setattr(patch.subprocess, "Popen", lambda command, **options: started.append(options["env"]["ROS_IP"]))
+    # A build: the receive-time call at 0x100, the code segment ending at 0x1f0 and zero padding after it.
+    vendor = bytearray(0x400)
+    struct.pack_into("<QQ", vendor, 0x60, 0x1f0, 0x1f0)
+    vendor[0x100:0x108] = patch.CALL
     patched = bytearray(vendor)
-    for offset, _, after in patch.PATCH:
-        patched[offset:offset + len(after) // 2] = bytes.fromhex(after)
-    monkeypatch.setattr(patch, "VENDOR", hashlib.md5(vendor).hexdigest())
-    monkeypatch.setattr(patch, "PATCHED", hashlib.md5(patched).hexdigest())
+    struct.pack_into("<QQ", patched, 0x60, 0x200 + len(patch.ROUTINE), 0x200 + len(patch.ROUTINE))
+    patched[0x100:0x108] = bytes.fromhex("40000094000080d2")  # bl 0x200; mov x0, #0
+    patched[0x200:0x200 + len(patch.ROUTINE)] = patch.ROUTINE
+    monkeypatch.setattr(patch, "BUILDS", {hashlib.md5(vendor).hexdigest(): (0x100, 0x200, hashlib.md5(patched).hexdigest())})
+    monkeypatch.setattr(patch, "PATCHED", {hashlib.md5(patched).hexdigest()})
     config = '- id: 9\n  config_file: "head_depth_camera.yaml"\n#  config_file: "head_depth_camera_depth.yaml"\n'
     patch.LIBRARY.write_bytes(vendor)
     patch.CONFIG.write_text(config)
     patch.apply()
     assert patch.LIBRARY.read_bytes() == patched and '"head_depth_camera_color.yaml"' in patch.CONFIG.read_text()
-    patch.apply()  # again: nothing changes, the vendor's files kept once
+    # The driver stopped and the head reset before the files change; nothing here starts it (the camera container does).
+    assert stopped == [True] and not started
+    patch.apply()  # again: the vendor's files kept once
     assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == vendor
     assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
-    patch.restore()
-    assert patch.LIBRARY.read_bytes() == vendor and patch.CONFIG.read_text() == config
-    # Another vendor release: left as it is.
+    patch.restore("192.168.0.11", "192.168.0.10")
+    assert patch.LIBRARY.read_bytes() == vendor and patch.CONFIG.read_text() == config and started == ["192.168.0.11"]
+    # A release the table does not know, or one laid out otherwise than its build says: left as it is.
     patch.LIBRARY.write_bytes(b"other")
     with pytest.raises(SystemExit):
         patch.apply()
     assert patch.LIBRARY.read_bytes() == b"other" and patch.CONFIG.read_text() == config
+    moved = bytearray(vendor)
+    moved[0x100:0x108] = bytes(8)
+    monkeypatch.setattr(patch, "BUILDS", {hashlib.md5(moved).hexdigest(): (0x100, 0x200, "")})
+    patch.LIBRARY.write_bytes(moved)
+    with pytest.raises(SystemExit):
+        patch.apply()
+    assert patch.LIBRARY.read_bytes() == moved
