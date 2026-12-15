@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {namespace: rlark-system, name: hw-scrape-only}
+spec:
+  podSelector: {matchLabels: {app: hardware-exporter}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: hardware-prometheus}}}]
+      ports: [{port: 9100, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {namespace: rlark-system, name: hw-query-only}
+spec:
+  podSelector: {matchLabels: {app: hardware-prometheus}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ipBlock: {cidr: 10.254.240.1/32}}]
+      ports: [{port: 9090, protocol: TCP}]

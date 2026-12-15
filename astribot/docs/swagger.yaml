@@ -3,6 +3,37 @@
 # （同名的映射递归合并，其余以本文件为准），再跑官方的路由与引用检查。
 # 证书吊销接口 POST /api/v1/certificates/revoke 要求管理员，并要求 Server 持久化吊销记录。
 paths:
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/hardware-summary:
+    get:
+      tags: [Nodes]
+      summary: Current host utilization (Fleet dashboard service or administrator)
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+        - {name: namespace, in: query, required: true, schema: {type: string}}
+        - {name: peers, in: query, schema: {type: string}, description: Up to 99 additional comma-separated node names in this same namespace}
+      responses:
+        '200':
+          description: Last successful scrape up to 120 seconds old. Nodes without a matching live instance are omitted. Percentages may be null.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nodes:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        member_uid: {type: string}
+                        management_uid: {type: string}
+                        observed_at: {type: number, description: Unix seconds}
+                        cpu: {type: number, nullable: true}
+                        memory: {type: number, nullable: true}
+                        systemDisk: {type: number, nullable: true}
+        '400': {description: Invalid namespace or names}
+        '403': {description: Missing service or node access}
+        '404': {description: Node not found}
+        '503': {description: Hardware data unavailable}
   /api/v1/certificates/revoke:
     post:
       summary: Persist certificate revocation (administrator only)

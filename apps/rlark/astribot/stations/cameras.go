@@ -38,6 +38,7 @@ type CameraRoutes struct {
 
 // Register mounts camera routes and applies the operator guard to station logs.
 func (r CameraRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
+	nodes.GET("/:name/hardware-summary", requireOperator, r.hardwareSummary)
 	nodes.GET("/:name/station-logs", requireOperator, r.stationLogs)
 	nodes.GET("/:name/cameras", r.cameras)
 	nodes.GET("/:name/cameras/:camera", r.cameras)

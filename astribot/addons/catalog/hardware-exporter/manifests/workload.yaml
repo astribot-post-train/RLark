@@ -1,0 +1,76 @@
+{{ range $entry := splitList ";" .Values.targets }}
+{{ $parts := splitList ":" $entry }}
+{{ $node := index $parts 0 }}
+{{ $uid := index $parts 1 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: rlark-system
+  name: {{ printf "hw-%s" $node | printf "%q" }}
+spec:
+  selector:
+    app: hardware-exporter
+    hardware-instance: {{ printf "%q" $uid }}
+  ports: [{name: metrics, port: 9100, targetPort: 9100}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  namespace: rlark-system
+  name: {{ printf "hw-%s" $node | printf "%q" }}
+spec:
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 1}
+  selector:
+    matchLabels: {app: hardware-exporter, hardware-node: {{ printf "%q" $node }}}
+  template:
+    metadata:
+      labels:
+        app: hardware-exporter
+        hardware-node: {{ printf "%q" $node }}
+        hardware-instance: {{ printf "%q" $uid }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: {type: RuntimeDefault}
+      nodeSelector: {kubernetes.io/arch: amd64, kubernetes.io/os: linux}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchFields:
+                  - {key: metadata.name, operator: In, values: [{{ printf "%q" $node }}]}
+      containers:
+        - name: exporter
+          image: docker.io/prom/node-exporter@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 100m, memory: 128Mi}
+          args:
+            - --collector.disable-defaults
+            - --collector.cpu
+            - --collector.meminfo
+            - --collector.filesystem
+            - --collector.filesystem.mount-points-exclude=^/.+
+            - --path.procfs=/host/proc
+            - --path.rootfs=/host/root-probe
+            - --web.disable-exporter-metrics
+          readinessProbe:
+            httpGet: {path: /, port: 9100}
+            periodSeconds: 15
+          volumeMounts:
+            - {name: stat, mountPath: /host/proc/stat, readOnly: true}
+            - {name: memory, mountPath: /host/proc/meminfo, readOnly: true}
+            - {name: mounts, mountPath: /host/proc/1/mountinfo, readOnly: true}
+            - {name: probe, mountPath: /host/root-probe, readOnly: true}
+      volumes:
+        - {name: stat, hostPath: {path: /proc/stat, type: File}}
+        - {name: memory, hostPath: {path: /proc/meminfo, type: File}}
+        - {name: mounts, hostPath: {path: /proc/1/mountinfo, type: File}}
+        - {name: probe, hostPath: {path: /etc/hostname, type: File}}
+{{ end }}
