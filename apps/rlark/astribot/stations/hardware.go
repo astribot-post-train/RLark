@@ -18,20 +18,28 @@ import (
 
 // No PromQL, upstream path or target address is supplied by a caller.
 // Use the last actual scrape timestamp, not the instant query evaluation time.
+const hostTemperature = `max without(zone,type)(node_thermal_zone_temp{job="hardware",type="x86_pkg_temp"})`
+const hostCpu = `100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{job="hardware",mode="idle"}[1m])))`
+const hostMemory = `100*(1-node_memory_MemAvailable_bytes{job="hardware"}/node_memory_MemTotal_bytes{job="hardware"})`
+const hostSystemDisk = `100*(1-node_filesystem_free_bytes{job="hardware",mountpoint="/"}/node_filesystem_size_bytes{job="hardware",mountpoint="/"})`
 const hardwareQuery = `
 label_replace(timestamp(up{job="hardware"}) and (up{job="hardware"} == 1),"field","sample","","")
-or label_replace(100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{job="hardware",mode="idle"}[1m]))),"field","cpu","","")
-or label_replace(100*(1-node_memory_MemAvailable_bytes{job="hardware"}/node_memory_MemTotal_bytes{job="hardware"}),"field","memory","","")
-or label_replace(100*(1-node_filesystem_free_bytes{job="hardware",mountpoint="/"}/node_filesystem_size_bytes{job="hardware",mountpoint="/"}),"field","systemDisk","","")
+or label_replace(clamp(100*(1-rate(node_cpu_seconds_total{job="hardware",mode="idle"}[1m])),0,100),"field","core","","")
+or label_replace(` + hostTemperature + `,"field","temperature","","")
+or label_replace(` + hostCpu + `,"field","cpu","","")
+or label_replace(` + hostMemory + `,"field","memory","","")
+or label_replace(` + hostSystemDisk + `,"field","systemDisk","","")
 `
 
 type hardwareReading struct {
-	Member     string   `json:"member_uid"`
-	Management string   `json:"management_uid"`
-	Observed   float64  `json:"observed_at"`
-	CPU        *float64 `json:"cpu"`
-	Memory     *float64 `json:"memory"`
-	Disk       *float64 `json:"systemDisk"`
+	Member      string          `json:"member_uid"`
+	Management  string          `json:"management_uid"`
+	Observed    float64         `json:"observed_at"`
+	Temperature *float64        `json:"temperature"`
+	Cores       map[int]float64 `json:"cores,omitempty"`
+	CPU         *float64        `json:"cpu"`
+	Memory      *float64        `json:"memory"`
+	Disk        *float64        `json:"systemDisk"`
 }
 
 type instantVector struct {
@@ -69,10 +77,20 @@ func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[
 			row = &hardwareReading{Member: m["member_uid"], Management: m["management_uid"]}
 			rows[node] = row
 		}
-		if seen[node+"/"+field] || row.Member != m["member_uid"] || row.Management != m["management_uid"] {
+		key := node + "/" + field
+		core := 0
+		if field == "core" {
+			id, err := strconv.Atoi(m["cpu"])
+			if err != nil || id < 0 || id > 4095 || strconv.Itoa(id) != m["cpu"] {
+				continue
+			}
+			core = id
+			key += "/" + m["cpu"]
+		}
+		if seen[key] || row.Member != m["member_uid"] || row.Management != m["management_uid"] {
 			return nil, fmt.Errorf("ambiguous sample")
 		}
-		seen[node+"/"+field] = true
+		seen[key] = true
 		var raw string
 		if err := json.Unmarshal(sample.Value[1], &raw); err != nil {
 			return nil, fmt.Errorf("decode hardware value: %w", err)
@@ -81,12 +99,19 @@ func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[
 		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
 			continue
 		}
-		if field != "sample" && value > 100 {
+		if field != "sample" && !validHardwareValue(field, value) {
 			continue
 		}
 		switch field {
 		case "sample":
 			row.Observed = value
+		case "temperature":
+			row.Temperature = &value
+		case "core":
+			if row.Cores == nil {
+				row.Cores = make(map[int]float64)
+			}
+			row.Cores[core] = value
 		case "cpu":
 			row.CPU = &value
 		case "memory":
@@ -152,7 +177,8 @@ func (r CameraRoutes) hardwareSummary(c *gin.Context) {
 		unavailable()
 		return
 	}
-	const limit = 256 << 10
+	// Per-CPU labels push even 41 twenty-thread hosts past 256 KiB.
+	const limit = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || len(data) > limit {
 		unavailable()

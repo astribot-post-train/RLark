@@ -54,6 +54,7 @@ spec:
           args:
             - --collector.disable-defaults
             - --collector.cpu
+            - --collector.thermal_zone
             - --collector.meminfo
             - --collector.filesystem
             - --collector.filesystem.mount-points-exclude=^/.+

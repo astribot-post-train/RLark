@@ -20,8 +20,8 @@ data:
               management_uid: {{ index $parts 2 | printf "%q" }}
 {{ end }}
         metric_relabel_configs:
-          - source_labels: [__name__,mode]
-            regex: 'node_cpu_seconds_total;idle|node_memory_Mem(Available|Total)_bytes;|node_filesystem_(size|free|avail)_bytes;'
+          - source_labels: [__name__,mode,type]
+            regex: 'node_cpu_seconds_total;idle;|node_memory_Mem(Available|Total)_bytes;;|node_filesystem_(size|free|avail)_bytes;;|node_thermal_zone_temp;;x86_pkg_temp'
             action: keep
           - regex: 'device|fstype|device_error'
             action: labeldrop
@@ -44,6 +44,7 @@ spec:
     metadata:
       labels: {app: hardware-prometheus}
       annotations:
+        monitoring.astribot.com/config-version: "2"
         monitoring.astribot.com/targets: {{ .Values.targets | printf "%q" }}
     spec:
       automountServiceAccountToken: false

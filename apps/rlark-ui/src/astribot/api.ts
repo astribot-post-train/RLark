@@ -632,3 +632,30 @@ export const robotSSHApi = {
     return (await request(withQuery("/api/v1/robot-ssh", { format }), { signal })).text();
   },
 };
+
+export type HostMetric = "cpu" | "temperature" | "memory" | "systemDisk";
+export type HostSummary = Record<HostMetric, number | null> & {
+  member_uid: string;
+  observed_at: number;
+  cores?: Record<string, number>;
+};
+export type HostHistory = {
+  member_uid: string;
+  start: number;
+  step: number;
+  values: (number | null)[];
+};
+
+export function readHost(node: string, namespace: string, signal: AbortSignal) {
+  return requestJson<{ nodes: Record<string, HostSummary> }>(
+    withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/hardware-summary`, { namespace }),
+    { signal },
+  );
+}
+
+export function readTrend(node: string, namespace: string, metric: HostMetric, hours: number, signal: AbortSignal) {
+  return requestJson<HostHistory>(
+    withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/hardware-history`, { namespace, metric, hours }),
+    { signal },
+  );
+}

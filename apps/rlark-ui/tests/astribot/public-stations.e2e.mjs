@@ -56,6 +56,9 @@ before(async () => {
           }),
         );
     }
+    if (request.url === "/internal/admin/authorize" && role === "admin") {
+      return response.writeHead(204, { "X-IAM-Upstream": "upstream-admin", "X-IAM-User": "fixture-admin" }).end();
+    }
     if (request.url === "/internal/admit") {
       const headers =
         role === "guest" ? { "X-IAM-Route": "station-operator" } : {};
@@ -80,6 +83,16 @@ before(async () => {
   for (const role of Object.keys(roles)) {
     upstreams[role] = await listen((request, response) => {
       const url = new URL(request.url, "http://fixture");
+      if (role === "admin" && request.headers.authorization === "Bearer upstream-admin" &&
+          url.pathname.includes("/hardware-") && url.searchParams.get("namespace") === "fixture-nodes") {
+        const node = url.pathname.split("/").at(-2);
+        const sample = { member_uid: node, observed_at: Date.now()/1000, cpu: 18, temperature: 75, memory: 21, systemDisk: 40,
+          cores: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i, i*4])) };
+        const history = { member_uid: node, start: 1735689600, step: 300, values: [15,24,null,36,17] };
+        return response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(
+          url.pathname.endsWith("/hardware-summary") ? { nodes: { [node]: sample } } : history,
+        ));
+      }
       const continuation = url.searchParams.get("continue");
       upstreamRequests.push({
         role,
@@ -98,7 +111,7 @@ before(async () => {
       }
       const name = `${role}-${revisions[role]}-${continuation ? "second" : "first"}`;
       const item = {
-        metadata: { name, namespace: "fixture-nodes" },
+        metadata: { name, namespace: "fixture-nodes", labels: role === "admin" ? { "rlark.io/robot-model": "s1u" } : {} },
         spec: { clusterID: "fixture-cluster", nodeUID: name },
         status: {
           phase: "Enrolled",
@@ -362,4 +375,29 @@ test("internal admin stations still consume Node events", async (t) => {
     .getByText(node.spec.displayName, { exact: true })
     .first()
     .waitFor();
+});
+
+test("Fleet hardware link opens the matching admin dialog and switches metrics", async (t) => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  await context.addCookies([{ name: "astribot_session", value: "admin", url: origin }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(6500);
+  const node = `admin-${revisions.admin}-first`;
+  await page.goto(origin + pagePath + "?hardware=fixture-nodes%2F" + node);
+  const dialog = page.locator("dialog[open] .station-host");
+  await dialog.getByText("75.0°C").waitFor();
+  assert.equal(await dialog.locator("progress").count(), 20);
+  const request = page.waitForRequest(r => r.url().includes("/hardware-history?") &&
+    new URL(r.url()).searchParams.get("metric") === "temperature");
+  await dialog.getByText("75.0°C").click();
+  assert.equal(new URL((await request).url()).searchParams.get("hours"), "24");
+  await dialog.locator("output").filter({ hasText: "17.0°C" }).waitFor();
+  const next = page.waitForRequest(r => r.url().includes("/hardware-history?") &&
+    new URL(r.url()).searchParams.get("hours") === "6");
+  await dialog.getByRole("button", { name: /^6 / }).click();
+  await next;
+  await page.keyboard.press("Escape");
+  await page.waitForURL(origin + pagePath);
+  assert.equal(new URL(page.url()).searchParams.has("hardware"), false);
 });

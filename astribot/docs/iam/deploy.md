@@ -165,3 +165,5 @@ The control plane PostgreSQL's regular backups already cover the three `astribot
 - IAM does not change RLark's tenancy/ownership model; users of the same role see the same business resources as before.
 - The Gateway machine API remains accessible to authorized service accounts on port 19000.
 - No SSO/OIDC yet; failed sign-ins back off per account+IP (5 failures lock for 30 seconds).
+
+The public station detail exposes GET hardware-summary and hardware-history under the node path through administrator IAM authorization. The history query accepts fixed fields only. Guest station access is unchanged.

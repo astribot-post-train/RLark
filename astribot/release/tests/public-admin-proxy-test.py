@@ -24,6 +24,8 @@ NODE = f"{GROUP}/nodes/station-1"
 SCAN = f"{STATION}/site-network/sites/site-a/scan"
 RESTART = f"{NODE}/machine-restart?namespace=agent"
 GET_ROUTES = [
+    f"{NODE}/hardware-summary?namespace=agent",
+    f"{NODE}/hardware-history?namespace=agent&metric=cpu&hours=24",
     f"{API}/clusters",
     f"{API}/site-nodes?cluster_id=site-a",
     f"{STATION}/machines",

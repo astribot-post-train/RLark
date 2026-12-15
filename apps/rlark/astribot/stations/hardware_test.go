@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -82,4 +83,61 @@ func TestHardwareScrapeTimestamp(t *testing.T) {
 	// Comparisons replace sample timestamps with the evaluation time.
 	require.Contains(t, hardwareQuery, `timestamp(up{job="hardware"}) and (up{job="hardware"} == 1)`)
 	require.NotContains(t, hardwareQuery, `timestamp(up{job="hardware"} == 1)`)
+}
+
+func TestHostThermalAndLogicalCPUs(t *testing.T) {
+	now := time.Now()
+	rows, err := hardwareReadings([]byte(fmt.Sprintf(`{"status":"success","data":{"resultType":"vector","result":[
+ {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"sample"},"value":[1,"%d"]},
+ {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"temperature"},"value":[1,"104.1"]},
+ {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"2"},"value":[1,"0"]},
+ {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"10"},"value":[1,"75.5"]},
+ {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"bad"},"value":[1,"45"]}
+ ]}}`, now.Unix())), map[string]bool{"r": true}, now)
+	require.NoError(t, err)
+	require.Equal(t, 104.1, *rows["r"].Temperature)
+	require.Equal(t, map[int]float64{2: 0, 10: 75.5}, rows["r"].Cores)
+}
+
+func TestHostHistoryScopeAndGaps(t *testing.T) {
+	role, member := "operator", "m"
+	reads := 0
+	routes := CameraRoutes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
+		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
+		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
+			reads++
+			body := `{"metadata":{"name":"r","uid":"m"}}`
+			if path != "/api/v1/nodes/r" {
+				u, err := url.Parse(path)
+				require.NoError(t, err)
+				require.Contains(t, u.Path, "/api/v1/query_range")
+				q := u.Query()
+				require.Contains(t, q.Get("query"), `node="r",member_uid="m"`)
+				require.Equal(t, "300", q.Get("step"))
+				body = fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"member_uid":"%s","management_uid":"g","node":"r"},"values":[[%s,"0"],[%s,"75.3"]]}]}}`, member, q.Get("start"), q.Get("end"))
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("auth.role", role) })
+	routes.Register(router.Group("/nodes"), func(c *gin.Context) { c.Next() })
+	read := func(query string, status int) string {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("GET", "/nodes/r/hardware-history?namespace=rlark-a&"+query, nil))
+		require.Equal(t, status, rec.Code)
+		return rec.Body.String()
+	}
+	valid := "metric=temperature&hours=24"
+	read(valid, 403)
+	role = "admin"
+	for _, q := range []string{valid + "&query=up", valid + "&hours=1", "metric=up&hours=1", "metric=cpu&hours=72"} {
+		read(q, 400)
+	}
+	require.Zero(t, reads)
+	member = "old"
+	read(valid, 503)
+	member = "m"
+	body := read(valid, 200)
+	require.Contains(t, body, `"values":[0,null,`)
+	require.Contains(t, body, `,75.3]`)
 }

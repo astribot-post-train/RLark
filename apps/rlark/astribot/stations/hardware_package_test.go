@@ -63,11 +63,17 @@ func TestHardwarePackages(t *testing.T) {
 						if !ok || spec["automountServiceAccountToken"] != false || spec["hostNetwork"] != nil || spec["hostPID"] != nil {
 							t.Fatal("unsafe pod")
 						}
+						if obj.GetKind() == "DaemonSet" && !strings.Contains(string(manifest.Raw), "--collector.thermal_zone") {
+							t.Fatal("missing CPU thermal zones")
+						}
 						if !strings.Contains(string(manifest.Raw), "registry.rlark.internal:5443/rlark/monitoring/") || !strings.Contains(string(manifest.Raw), "@sha256:") {
 							t.Fatal("image not pinned")
 						}
 					case "ConfigMap":
 						cfg, _, _ := unstructured.NestedString(obj.Object, "data", "prometheus.yml")
+						if !strings.Contains(cfg, "source_labels: [__name__,mode,type]") || !strings.Contains(cfg, "node_thermal_zone_temp;;x86_pkg_temp") || !strings.Contains(cfg, "node_cpu_seconds_total;idle;") {
+							t.Fatal("unexpected thermal or CPU allowlist")
+						}
 						if !strings.Contains(cfg, "hw-s1u-047.") || !strings.Contains(cfg, "hw-s1u-090.") || !strings.Contains(cfg, "management_uid: \"r2\"") {
 							t.Fatal(cfg)
 						}

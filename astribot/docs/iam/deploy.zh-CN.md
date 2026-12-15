@@ -165,3 +165,5 @@ Astribot 定制控制台的侧栏在浅色和深色主题下均展示 Astribot �
 - IAM 不改变 RLark 的租户/资源归属模型；同角色用户看到的业务资源范围与原生一致。
 - 授权的服务账号可通过 19000 端口调用 Gateway 机器接口。
 - 不接 SSO/OIDC；登录失败按「账号+IP」退避（5 次锁 30 秒）。
+
+场站详情在公网通过管理员 IAM 鉴权读取节点路径下的 hardware-summary 和 hardware-history。仅允许 GET 和固定历史查询，访客场站权限不变。

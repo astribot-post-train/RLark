@@ -1,7 +1,7 @@
 name: hardware-prometheus
 displayName: 场站硬件指标存储
 category: other
-version: v0.1.1
+version: v0.1.2
 description: 仅限已验收监控网络隔离及身份的节点，独立于机器人控制。
 icon: package
 parameters:

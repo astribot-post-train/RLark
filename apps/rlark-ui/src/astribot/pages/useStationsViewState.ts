@@ -84,6 +84,14 @@ export function useStationsViewState() {
   const [showNodeOperations, setShowNodeOperations] = useState(false);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [openKey, setOpenKey] = useState("");
+  useLayoutEffect(() => {
+    function syncHardwareLink() {
+      setOpenKey(new URLSearchParams(window.location.search).get("hardware") ?? "");
+    }
+    syncHardwareLink();
+    window.addEventListener("popstate", syncHardwareLink);
+    return () => window.removeEventListener("popstate", syncHardwareLink);
+  }, []);
   const [zoom, setZoom] = useState<StationZoomState>();
   const [toastHost, setToastHost] = useState<HTMLElement | null>(null);
   const confirmHost = useConfirmHost();
@@ -149,6 +157,11 @@ export function useStationsViewState() {
     );
 
   const closePanel = (item: StationItem) => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("hardware")) {
+      url.searchParams.delete("hardware");
+      window.history.replaceState(window.history.state, "", url);
+    }
     setOpenKey("");
     focusExpander(item);
   };

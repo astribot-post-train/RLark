@@ -3,6 +3,31 @@
 # （同名的映射递归合并，其余以本文件为准），再跑官方的路由与引用检查。
 # 证书吊销接口 POST /api/v1/certificates/revoke 要求管理员，并要求 Server 持久化吊销记录。
 paths:
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/hardware-history:
+    get:
+      tags: [Nodes]
+      summary: Administrator trend for the current robot instance
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+        - {name: namespace, in: query, required: true, schema: {type: string}}
+        - {name: metric, in: query, required: true, schema: {type: string, enum: [cpu, memory, temperature, systemDisk]}}
+        - {name: hours, in: query, required: true, schema: {type: integer, enum: [1, 6, 24]}}
+      responses:
+        '200':
+          description: Equally spaced samples in percent or Celsius. Missing samples are null.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  member_uid: {type: string}
+                  start: {type: integer, description: Unix seconds}
+                  step: {type: integer, description: Seconds per sample}
+                  values: {type: array, items: {type: number, nullable: true}}
+        '400': {description: Invalid scope or time range}
+        '403': {description: Insufficient permissions}
+        '404': {description: Node not found}
+        '503': {description: Node identity or history unavailable}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/hardware-summary:
     get:
       tags: [Nodes]
@@ -28,6 +53,8 @@ paths:
                         management_uid: {type: string}
                         observed_at: {type: number, description: Unix seconds}
                         cpu: {type: number, nullable: true}
+                        temperature: {type: number, nullable: true, description: Hottest x86 CPU package in Celsius}
+                        cores: {type: object, additionalProperties: {type: number}, description: One-minute utilization by logical CPU index}
                         memory: {type: number, nullable: true}
                         systemDisk: {type: number, nullable: true}
         '400': {description: Invalid namespace or names}

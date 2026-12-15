@@ -99,7 +99,7 @@ https://36.103.180.169:51821 {
 	}
 	@station_read {
 		method GET HEAD
-		path_regexp ^/rlark/api/v1/(station/stations/[^/]+/(body-state|operations/[^/]+)|rlinf[.]io/v1alpha1/nodes/[^/]+/cameras(/[^/]+(/stream)?)?)$
+		path_regexp ^/rlark/api/v1/(station/stations/[^/]+/(body-state|operations/[^/]+)|rlinf[.]io/v1alpha1/nodes/[^/]+/(hardware-summary|hardware-history|cameras(/[^/]+(/stream)?)?))$
 	}
 	route {
 		respond @ambiguous_path 404
