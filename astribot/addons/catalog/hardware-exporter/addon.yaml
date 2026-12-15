@@ -1,0 +1,12 @@
+name: hardware-exporter
+displayName: 主机只读指标
+category: other
+version: v0.1.2
+description: 仅限已验收监控网络隔离及身份的节点，独立于机器人控制。
+icon: package
+parameters:
+  - name: targets
+    displayName: 节点与实例
+    type: string
+    description: node:memberUID:managementUID，多个用分号分隔，须通过预检。
+    required: true

@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: hardware-prometheus, namespace: rlark-system}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      scrape_timeout: 4s
+    scrape_configs:
+      - job_name: hardware
+        sample_limit: 256
+        honor_timestamps: false
+        static_configs:
+{{ range $entry := splitList ";" .Values.targets }}
+{{ $parts := splitList ":" $entry }}
+          - targets: [{{ printf "hw-%s.rlark-system.svc:9100" (index $parts 0) | printf "%q" }}]
+            labels:
+              node: {{ index $parts 0 | printf "%q" }}
+              member_uid: {{ index $parts 1 | printf "%q" }}
+              management_uid: {{ index $parts 2 | printf "%q" }}
+{{ end }}
+        metric_relabel_configs:
+          - source_labels: [__name__,mode,type]
+            regex: 'node_cpu_seconds_total;idle;|node_memory_Mem(Available|Total)_bytes;;|node_filesystem_(size|free|avail)_bytes;;|node_thermal_zone_temp;;x86_pkg_temp'
+            action: keep
+          - regex: 'device|fstype|device_error'
+            action: labeldrop
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hardware-prometheus, namespace: rlark-system}
+spec:
+  selector: {app: hardware-prometheus}
+  ports: [{name: http, port: 9090, targetPort: 9090}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: hardware-prometheus, namespace: rlark-system}
+spec:
+  serviceName: hardware-prometheus
+  replicas: 1
+  selector: {matchLabels: {app: hardware-prometheus}}
+  template:
+    metadata:
+      labels: {app: hardware-prometheus}
+      annotations:
+        monitoring.astribot.com/config-version: "2"
+        monitoring.astribot.com/targets: {{ .Values.targets | printf "%q" }}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/hostname: {{ .Values.server | printf "%q" }}}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: prometheus
+          image: registry.rlark.internal:5443/rlark/monitoring/prometheus@sha256:8672a850efe2f9874702406c8318704edb363587f8c2ca88586b4c8fdb5cea24
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          args:
+            - --config.file=/config/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=24h
+            - --storage.tsdb.retention.size=5GB
+            - --query.timeout=2s
+            - --query.max-concurrency=4
+            - --query.max-samples=200000
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: 9090}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: data, mountPath: /prometheus}
+            - {name: config, mountPath: /config, readOnly: true}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: hardware-tsdb}}
+        - {name: config, configMap: {name: hardware-prometheus}}

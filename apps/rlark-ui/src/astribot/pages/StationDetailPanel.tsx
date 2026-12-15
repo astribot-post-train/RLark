@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { StationHardware } from "./StationHardware";
 import { ChevronDown, Fingerprint } from "lucide-react";
 import type { ClusterSummary } from "../../types";
 import { isControlPlaneLabels } from "../../utils/nodeVisibility";
@@ -79,6 +81,11 @@ export function StationDetailPanel({
   const robot = isRobotNode(labels) && !retired;
   const controlPlane = isControlPlaneLabels(labels);
   const uidConflict = stationHasNodeUIDConflict(station);
+  const canMonitor = robot && !uidConflict && !!station.spec.nodeUID;
+  const [monitor, setMonitor] = useState(() =>
+    new URLSearchParams(window.location.search).get("hardware") ===
+      `${station.metadata.namespace}/${station.metadata.name}`,
+  );
   const deleteReason = stationDeleteReason(station, hasNode, zh);
   const detailsID = `station-details-${station.metadata.namespace}-${station.metadata.name}`;
   const titleID = `${detailsID}-title`;
@@ -114,7 +121,7 @@ export function StationDetailPanel({
       : "";
 
   return (
-    <section id={detailsID} className="station-detail-panel" aria-labelledby={titleID}>
+    <section id={detailsID} className="station-detail-panel" data-monitoring={canMonitor && monitor} aria-labelledby={titleID}>
       <StationDetailHeader
         station={station}
         detailsID={detailsID}
@@ -139,6 +146,15 @@ export function StationDetailPanel({
         onDismiss={onDismiss}
       />
 
+      {canMonitor && (
+        <div className="host-tabs">
+          <button type="button" aria-pressed={!monitor} onClick={() => setMonitor(false)}>{t("概览", "Overview")}</button>
+          <button type="button" aria-pressed={monitor} onClick={() => setMonitor(true)}>{t("硬件监控", "Hardware")}</button>
+        </div>
+      )}
+      {canMonitor && monitor ? (
+        <StationHardware key={station.spec.nodeUID} station={station} zh={zh} />
+      ) : <>
       {refreshError && (
         <div className="cert-error station-detail-alert" role="alert">
           <span>{refreshError}</span>
@@ -227,6 +243,7 @@ export function StationDetailPanel({
           zh={zh}
         />
       )}
+      </>}
     </section>
   );
 }
