@@ -328,6 +328,17 @@ def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_t
     until(lambda: (pose.state_name, pose.waiting) == ("released", "claimed"))
 
 
+def test_a_press_found_at_the_services_start_takes_no_robot_a_run_holds(home, tmp_path):
+    service, pose, vendor = home
+    vendor.parts = AWAY
+    (tmp_path / "claim").write_text('{"holder": "run-1"}')
+    pose.want("home.1796300000")  # on the Node before this service started (an Addon rollout)
+    until(lambda: (pose.state_name, pose.waiting) == ("released", "claimed"))
+    assert "pose_running" not in vendor.sent
+    pose.want("home.1796300100")  # a person's press now still takes it
+    until(lambda: "pose_running" in vendor.sent)
+
+
 def test_a_new_press_is_looked_at_at_once_and_not_held_behind_a_failed_movement(home, monkeypatch):
     service, pose, vendor = home
     monkeypatch.setattr(home_pose, "POSE_CHECK_SECONDS", 1000.0)

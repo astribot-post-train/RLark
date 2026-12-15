@@ -129,7 +129,8 @@ class Pose:
         self.operator_hold_id, self.operator_hold_deadline, self.operator_hold_revision = "", 0.0, 0
         self.operator_hold_report = None
         self.desired, self.state_name, self.auto = "", "", False
-        self.label, self.released, self.waiting = "", "", ""  # the desired pose's value, what took it over, why not home
+        self.released, self.waiting = "", ""  # what took the desired home over, why the robot is not there
+        self.label = None  # the desired pose's value; None until the Node was read
         self.retry_after = 0.0
         self.commanded = False  # pose_running was sent for the movement under way
         self.started_for = None  # the press the movement under way was started for
@@ -329,6 +330,10 @@ class Pose:
         started for it stops once it is no longer wanted; a new value takes a released robot up again."""
         self.desired = "home" if label.split(".")[0] == "home" else ""
         if label != self.label:
+            if self.label is None:
+                # A press this service finds at its start was pressed before it, not now: it takes no Run's robot,
+                # or every restart of the Addon would move each robot a Run holds home.
+                self.taken_for = label
             self.label, self.released = label, ""
             if self.desired:  # a new press: looked at now, not held behind an earlier failure's retry
                 self.retry_after = 0.0
