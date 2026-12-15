@@ -12,3 +12,14 @@
 6. 首台观察 24 小时，和宿主机对比 CPU 偏差不超过 5 个百分点，内存和磁盘不超过 2 个百分点。先开放管理员，再开放本站数采员。随后按 3 台、10 台及其余符合条件的设备逐批扩大。每批观察完整班次，抓取成功率至少 99%，无新增控制超时、重启或掉帧，原接口 p95 增幅不超过 10%。失败时清空 Fleet 名单，按手册回退包，保留隔离策略、PV 和 PVC。恢复前核验身份及旧样本。
 
 v0.1.1 使用站点仓库 registry.rlark.internal:5443/rlark/monitoring。安装前按原摘要镜像 prom/node-exporter v1.9.1 和 prom/prometheus v3.5.0 的 linux/amd64 清单，核对部署文件中的固定摘要。机器人无需直连 Docker Hub。
+
+## 全站名单
+
+本次全站覆盖 47 台，替代上述分批安排。离线节点只登记期望状态，恢复后单独核验。站点成员仅可查看权限范围内的摘要。使用成员集群的 kubectl 和已登录的 rlarkctl，在仓库根目录生成两个 v0.1.1 包的同一 targets 值。实例变化会停止生成，核实身份后重新评审名单及摘要。变更前保存原值，回退时按发布流程恢复两个包的原值，保留卷。
+
+```bash
+work=$(mktemp -d)
+kubectl --kubeconfig ~/.kube/robot-s1u-01.yaml get nodes -o json > "$work/member.json"
+rlarkctl node list --namespace rlark-robot-s1u-01 -o json > "$work/management.json"
+python3 astribot/addons/monitoring/targets.py astribot/addons/monitoring/office.json "$work/member.json" "$work/management.json"
+```

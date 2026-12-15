@@ -12,3 +12,13 @@ The external [exporter](../addons/catalog/hardware-exporter/addon.yaml) and [Pro
 6. Pilot one node for 24 hours. Check against host readings (CPU within 5 percentage points, memory and disk within 2). Enable Fleet admins first, then site collectors. Expand to 3, 10, then eligible nodes after a full shift per batch, at least 99% successful scrapes, no new control timeouts, restarts or dropped frames and at most 10% p95 regression. On failure clear Fleet targets, revert packages through the release procedure, keep isolation and retain the PV and claim. Verify identity and prior samples before recovery.
 
 v0.1.1 uses the site registry at registry.rlark.internal:5443/rlark/monitoring. Mirror the linux/amd64 manifests of prom/node-exporter v1.9.1 and prom/prometheus v3.5.0 without changing their digests before installation. Verify against the pinned digests in the manifests. Direct Docker Hub access is unnecessary.
+
+## Site inventory
+
+The 47-node release supersedes the staged expansion above. Offline nodes remain desired until verified after reconnection. Site members see only authorized summaries. Run the commands below at repository root using the member cluster and authenticated rlarkctl. Supply the identical targets value to both v0.1.1 packages. Replacements require identity and digest review. Save the previous values and restore both via the release procedure for rollback, retaining storage.
+```bash
+work=$(mktemp -d)
+kubectl --kubeconfig ~/.kube/robot-s1u-01.yaml get nodes -o json > "$work/member.json"
+rlarkctl node list --namespace rlark-robot-s1u-01 -o json > "$work/management.json"
+python3 astribot/addons/monitoring/targets.py astribot/addons/monitoring/office.json "$work/member.json" "$work/management.json"
+```
