@@ -364,6 +364,7 @@ def choose_work(ctx):
     switching = sorted("%s %s" % (payload, versions["wanted"]) for payload, versions in orin.get("payloads", {}).items()
                        if versions.get("running") not in (None, versions["wanted"]))
     switching += ["the MAXN power mode"] if orin.get("power_mode", "0000") != "0000" else []
+    switching += ["the camera timestamps"] if orin.get("camera_timestamps") == "vendor" else []
     clocked = json.load(open(f"{HOST}/clock.json")) if ctx.source and os.path.exists(f"{HOST}/clock.json") else {}
     fresh = clocked and ctx.now - clocked["at"] < 60
     if switching:
