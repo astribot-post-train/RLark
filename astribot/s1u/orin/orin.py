@@ -5,6 +5,8 @@ astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
 - the x86's uplink (s1u-orin-uplink.service, also handed to a new Orin as the Addon's bootstrap/orin-uplink.sh), the
   NTP names the Orin's start script waits for, the cameras' USB rule, people's ssh keys, the site's adb key;
 - the vendor process S1U_ORIN_STOPPED ended and its launcher line commented out;
+- the camera library patched to stamp each frame with when it was taken, the head on its color stream
+  (camera_timestamps.py), under the node tuner's lease like a payload, since it restarts the camera driver;
 - the declared payloads (orinPayloads) as ~/rl/NAME.<version>, switched only when the node tuner allows it
   (/run/rlark/s1u/rollout), and each one's service health;
 - the camera service's requests (orin_cameras.py) and VR headset adb probe (orin_vr.py).
@@ -16,6 +18,7 @@ only ssh's askpass and sudo's standard input. The Orin's host key is trusted on 
 s1u.rlark.io/orin-state (ok | updating | no_access | unreachable | login_failed | identity_changed | payload_down |
 time_chain_down | failed | removing | removed), annotation s1u.rlark.io/orin the whole state.
 """
+import fcntl
 import hashlib
 import io
 import json
@@ -29,6 +32,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # kube.py, beside this directory
+import camera_timestamps  # noqa: E402
 import kube  # noqa: E402
 import orin_cameras  # noqa: E402
 import orin_vr  # noqa: E402
@@ -40,6 +44,9 @@ PAYLOADS = Path("/payloads")  # one directory per declared payload, filled by th
 # this container runs as root without any capability and writes only what root owns.
 KEPT = "/state/orin_trust.json"
 CAMERA_RULE = '/etc/udev/rules.d/70-s1u-camera.rules'
+# The camera driver's stop and start one at a time across the Pod's containers (power.CAMERA_SWITCH): the video
+# container's revival waits instead of starting the driver while the head is still away.
+CAMERA_SWITCH = "/camera/driver-switch.lock"
 HOST = "/host"  # the host's /run/rlark/s1u, the node profile's state
 HOST_KEY, TRUST, CONFIRM = ("s1u.rlark.io/orin-host-key", "s1u.rlark.io/orin-host-key-trust",
                             "s1u.rlark.io/orin-host-key-confirm")
@@ -340,6 +347,10 @@ class Orin:
         Path(HOST + "/orin_addresses").write_text(read["addresses"] + "\n")
         result["uplink_addresses"] = read["addresses"].split()
         result["power_mode"] = read.get("power_mode", "")
+        library, _, head = read.get("camera_library", "").partition(" ")
+        result["camera_timestamps"] = ("patched" if (library, head) == (camera_timestamps.PATCHED, camera_timestamps.HEAD_COLOR)
+                                       else "vendor" if library in (camera_timestamps.VENDOR, camera_timestamps.PATCHED)
+                                       else "unknown library %s" % library)
         steps = []
         if result["time_chain_down"]:
             # Started as the vendor's script starts them, on the interface towards the x86.
@@ -377,8 +388,8 @@ class Orin:
         return steps
 
     def place(self, key, steps, result):
-        """The declared payloads at their versions, those no longer declared removed, the MAXN power mode. What waits,
-        or ""."""
+        """The declared payloads at their versions, those no longer declared removed, the MAXN power mode, the camera
+        timestamps. What waits, or ""."""
         held = Path(HOST + "/rollout")
         held = "" if held.exists() and held.read_text().startswith("allowed") else "the robot's maintenance"
         on = self.read(key, dict(declared="cat ~/rl/.rlark-payloads 2>/dev/null | xargs", **{
@@ -393,6 +404,15 @@ class Orin:
             else:
                 steps.append(self.sudo(key, "nvpmodel -m 0 --force"))
                 print("The Orin's power mode set to MAXN (was %s)" % result["power_mode"], flush=True)
+        if result["camera_timestamps"] == "vendor":
+            if held:
+                waiting.append("the camera timestamps start with %s" % held)
+            else:
+                with open(CAMERA_SWITCH, "w") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    steps.append(self.ssh(key, "python3 - apply %s %s" % (self.address, self.robot_address),
+                                          Path(camera_timestamps.__file__).read_bytes()))
+                print("The camera library patched and the head on its color stream; camera driver restarted", flush=True)
         for name, (version, archive) in self.payloads.items():
             running = on[name] or "none"
             directory = "~/rl/%s.%s" % (name, version)
@@ -443,6 +463,8 @@ class Orin:
             return dict(label="removed", error=None, waiting=None)
         declared = self.read(key, dict(declared="cat ~/rl/.rlark-payloads 2>/dev/null | xargs"))["declared"].split()
         steps = [step for name in declared for step in self.drop(key, name)]
+        steps.append(self.ssh(key, "python3 - restore %s %s" % (self.address, self.robot_address),
+                              Path(camera_timestamps.__file__).read_bytes()))
         steps += [self.sudo(key, "sh -c \"rm -f %s && udevadm control --reload-rules && sed -i '/ # s1u-robot$/d' "
                                  "/etc/hosts\"" % CAMERA_RULE), self.ssh(key, (
             "rm -f ~/rl/.rlark-payloads ~/.android/adbkey_rlark; sed -i 's/^#s1u-stopped# //' ~/%s; "
@@ -452,7 +474,7 @@ class Orin:
             return dict(label="failed", error=failed.stderr.decode(errors="replace")[-300:])
         self.api("PATCH", "/api/v1/nodes/" + self.node, {"metadata": {"annotations": {HOST_KEY: None, TRUST: None, SERIAL: None}}})
         Path(KEPT).unlink(missing_ok=True)
-        print("Removed from the Orin: the payloads, the cameras' USB rule, the adb key, people's keys and this x86's login", flush=True)
+        print("Removed from the Orin: the payloads, the vendor's camera files, the cameras' USB rule, the adb key, people's keys and this x86's login", flush=True)
         return dict(label="removed", error=None, waiting=None)
 
     def follow(self):

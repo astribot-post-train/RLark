@@ -121,7 +121,7 @@ Reconciles the robot's Orin every minute over SSH (`S1U_ORIN_IP_ADDRESS`) using 
   or rotated by RLark (`rlark.io/entry-host-key`).
 - Ensures `s1u-orin-uplink.service` (NAT/forwarding for the x86, also exported by `orin.py --uplink-setup`), NTP
   `/etc/hosts` entries, camera udev rules, the MAXN power mode (the camera pipeline runs on the Orin's CPUs; `nvpmodel -m 0 --force`
-  under the tuner's maintenance lease, as a payload switch, since leaving some modes reboots the Orin), operator SSH keys, and the site `adb_key`; stops `S1U_ORIN_STOPPED` and
+  under the tuner's maintenance lease, as a payload switch, since leaving some modes reboots the Orin), the camera timestamps (`camera_timestamps.py`, under the same lease, as it restarts the camera driver: the vendor's `libastribot_camera_lib.so` patched to stamp each frame with the kernel's first-packet time on the wall clock, 57 ms earlier for the head's Femto Bolt, camera id 9; the head on the vendor's color-only UVC configuration; the originals kept in `~/rl/camera-timestamps/` and restored on removal; a library that is neither the vendor's nor the patched one is left alone; state `camera_timestamps` in `s1u.rlark.io/orin`), operator SSH keys, and the site `adb_key`; stops `S1U_ORIN_STOPPED` and
   comments out its launcher line; restarts `ptp4l`/`phc2sys` if missing.
 - Places declared `orinPayloads` under `~/rl/<name>.<version>` and switches symlinks only when `/run/rlark/s1u/rollout`
   allows it; checks each payload's `install status` every pass.

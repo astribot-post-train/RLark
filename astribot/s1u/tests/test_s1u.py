@@ -880,7 +880,7 @@ def test_a_payload_has_one_version_of_its_files_and_a_changed_host_key_stops_eve
     robot.confirm = robot.rotated = "SHA256:other"
     assert robot.reconcile()["label"] == "identity_changed" and not trusted
     robot.confirm = "SHA256:new"
-    monkeypatch.setattr(robot, "root", lambda key, result: result.update(power_mode="0000") or [])
+    monkeypatch.setattr(robot, "root", lambda key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
     # Waiting for a person is no failure: the next look is a minute later, not backed off.
     robot.state["failures"] = 0
     monkeypatch.setattr(robot, "place", lambda key, steps, result: result.update(payloads={}) or "")
@@ -933,7 +933,7 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     # Before the node tuner holds the robot's maintenance lease for it (somebody uses the robot, its wave or its
     # place has not come): the new version goes on the Orin and is installed, not switched to.
     (tmp_path / "rollout").write_text("waiting: in use (fleet-station: the Station serves Run 20261116)\n")
-    result, steps = dict(power_mode="0000"), []
+    result, steps = dict(power_mode="0000", camera_timestamps="patched"), []
     waiting = robot.place("KEY", steps, result)
     assert waiting == "quest-bridge %s is on the Orin; it starts with the robot's maintenance" % version
     assert "sudo ~/rl/quest-bridge.%s/install" % version in sent and not [line for line in sent if "install restart" in line]
@@ -974,7 +974,7 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     (tmp_path / "rollout").write_text("allowed\n")
     monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 K", "SHA256:k"))
     monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 K", {}))
-    monkeypatch.setattr(robot, "root", lambda key, result: result.update(power_mode="0000") or [])
+    monkeypatch.setattr(robot, "root", lambda key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
     on = dict(declared="lamp-bridge quest-bridge", **versions)
     status = {"lamp-bridge": "active=active\nsub=running\nrestarts=0\nsince=Thu 2026-11-26 09:00:00 CST\nage=30000\n",
               "quest-bridge": "active=active\nsub=running\nrestarts=0\nsince=Thu 2026-11-26 17:15:02 CST\nage=600\n"
@@ -1068,7 +1068,7 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     probe = next(line for line in sent if line.startswith("sh -s "))
     asked = subprocess.run(probe.split(), input=(ORIN / "orin_facts.sh").read_text(),
                            capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode"]
+    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
@@ -1098,6 +1098,7 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
     (tmp_path / "in-use/fleet-station").write_text("attached\n")
     assert robot.reconcile()["label"] == "removed"
     assert "sudo sh -c '[ ! -x ~astribot/rl/quest-bridge/install ] || ~astribot/rl/quest-bridge/install remove'" in sent
+    assert "python3 - restore 192.168.0.11 192.168.0.10" in sent  # the vendor's camera files back
     assert "s/^#s1u-stopped# //' ~/Documents/system_setup.sh" in sent[-1] and "/ s1u-robot$/d" in sent[-1]
     assert patched == [("PATCH", "/api/v1/nodes/s1u-02-x86",
                         {"metadata": {"annotations": {orin.HOST_KEY: None, orin.TRUST: None, orin.SERIAL: None}}})]
@@ -1789,3 +1790,96 @@ def test_the_vr_headsets_are_a_state_on_the_node_with_the_adb_keys_a_headset_is_
     assert orin.orin_vr.vr_view(dict(probe, headsets=[headset("device", True), headset("unauthorized")]), site)["state"] == "ready"
     assert orin.orin_vr.vr_view(dict(probe, adb=False, headsets=[headset("no_adb")]), None)["state"] == "no_adb"
     assert orin.orin_vr.vr_view(dict(probe, headsets=[headset("offline")]), None)["state"] == "offline"
+
+
+def test_an_orin_on_the_vendors_camera_library_takes_the_tuners_lease(tmp_path, monkeypatch):
+    robot = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="vendor", payloads={}))
+    robot.follow()
+    assert robot.lease()["why"] == "switching the Orin to the camera timestamps" and robot.maintenance()[0] == "acting"
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="patched", payloads={}))
+    robot.follow()
+    assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
+    # A library neither the vendor's nor ours is left alone: no lease for it.
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="unknown library 00ff", payloads={}))
+    robot.follow()
+    assert robot.lease()["kind"] == ""
+
+
+def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switch(tmp_path, monkeypatch):
+    robot = make_orin(tmp_path, monkeypatch)
+    monkeypatch.setattr(orin, "CAMERA_SWITCH", str(tmp_path / "driver-switch.lock"))
+    sent, locked = [], []
+
+    def ssh(key, remote, data=b"", password=False):
+        sent.append(remote)
+        if remote.startswith("python3 - apply"):
+            # The video container's revival must wait: the lock is held while the driver restarts.
+            with open(tmp_path / "driver-switch.lock") as lock:
+                try:
+                    orin.fcntl.flock(lock, orin.fcntl.LOCK_EX | orin.fcntl.LOCK_NB)
+                except BlockingIOError:
+                    locked.append(True)
+            assert data == (ORIN / "camera_timestamps.py").read_bytes()
+        return done(b"declared=\n" if remote.startswith("echo declared=") else b"")
+
+    monkeypatch.setattr(robot, "ssh", ssh)
+    result = dict(power_mode="0000", camera_timestamps="vendor")
+    (tmp_path / "rollout").write_text("waiting: in use\n")
+    assert robot.place("KEY", [], result) == "the camera timestamps start with the robot's maintenance"
+    assert not [line for line in sent if line.startswith("python3")]
+    (tmp_path / "rollout").write_text("allowed\n")
+    assert robot.place("KEY", [], result) == ""
+    assert "python3 - apply 192.168.0.11 192.168.0.10" in sent and locked == [True]
+    sent.clear()
+    result["camera_timestamps"] = "patched"
+    robot.place("KEY", [], result)
+    assert not [line for line in sent if line.startswith("python3")]
+
+
+@pytest.mark.parametrize("fact, state", [
+    ("48735b628473ba1200b183bbd16cea1a head_depth_camera.yaml", "vendor"),
+    ("935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera.yaml", "vendor"),  # patched, the head not yet on color
+    ("935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml", "patched"),
+    ("00ff head_depth_camera.yaml", "unknown library 00ff"),
+])
+def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, fact, state):
+    robot = make_orin(tmp_path, monkeypatch)
+    there = dict(unit="", active="", forwarding="", addresses="", retired="", camera="", camera_library=fact)
+    monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: done(
+        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
+    monkeypatch.setattr(robot, "sudo", lambda key, remote: done())
+    result = {}
+    robot.root("KEY", result)
+    assert result["camera_timestamps"] == state
+
+
+def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monkeypatch):
+    import camera_timestamps as patch
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(patch, "LIBRARY", tmp_path / "lib.so")
+    monkeypatch.setattr(patch, "CONFIG", tmp_path / "camera_config.yaml")
+    monkeypatch.setattr(patch, "KEPT", tmp_path / "kept")
+    vendor = bytearray(0x32e6a0 + 0x100)
+    for offset, before, _ in patch.PATCH:
+        vendor[offset:offset + len(before) // 2] = bytes.fromhex(before)
+    patched = bytearray(vendor)
+    for offset, _, after in patch.PATCH:
+        patched[offset:offset + len(after) // 2] = bytes.fromhex(after)
+    monkeypatch.setattr(patch, "VENDOR", hashlib.md5(vendor).hexdigest())
+    monkeypatch.setattr(patch, "PATCHED", hashlib.md5(patched).hexdigest())
+    config = '- id: 9\n  config_file: "head_depth_camera.yaml"\n#  config_file: "head_depth_camera_depth.yaml"\n'
+    patch.LIBRARY.write_bytes(vendor)
+    patch.CONFIG.write_text(config)
+    patch.apply()
+    assert patch.LIBRARY.read_bytes() == patched and '"head_depth_camera_color.yaml"' in patch.CONFIG.read_text()
+    patch.apply()  # again: nothing changes, the vendor's files kept once
+    assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == vendor
+    assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
+    patch.restore()
+    assert patch.LIBRARY.read_bytes() == vendor and patch.CONFIG.read_text() == config
+    # Another vendor release: left as it is.
+    patch.LIBRARY.write_bytes(b"other")
+    with pytest.raises(SystemExit):
+        patch.apply()
+    assert patch.LIBRARY.read_bytes() == b"other" and patch.CONFIG.read_text() == config
