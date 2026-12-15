@@ -46,7 +46,7 @@ spec:
                   - {key: metadata.name, operator: In, values: [{{ printf "%q" $node }}]}
       containers:
         - name: exporter
-          image: docker.io/prom/node-exporter@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a
+          image: registry.rlark.internal:5443/rlark/monitoring/node-exporter@sha256:863b62ff9f392b6f472e22b4b670ad1cabb66b3042502ebd4b2cd192733e1bce
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources:
             requests: {cpu: 10m, memory: 24Mi}

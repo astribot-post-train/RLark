@@ -63,7 +63,7 @@ func TestHardwarePackages(t *testing.T) {
 						if !ok || spec["automountServiceAccountToken"] != false || spec["hostNetwork"] != nil || spec["hostPID"] != nil {
 							t.Fatal("unsafe pod")
 						}
-						if !strings.Contains(string(manifest.Raw), "@sha256:") {
+						if !strings.Contains(string(manifest.Raw), "registry.rlark.internal:5443/rlark/monitoring/") || !strings.Contains(string(manifest.Raw), "@sha256:") {
 							t.Fatal("image not pinned")
 						}
 					case "ConfigMap":

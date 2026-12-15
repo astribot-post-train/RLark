@@ -2,7 +2,7 @@
 
 [English](hardware-monitoring.md) · [发布手册](release.md)
 
-[采集端](../addons/catalog/hardware-exporter/addon.yaml)与 [Prometheus](../addons/catalog/hardware-prometheus/addon.yaml) 是独立外置包。通过发布目录核准并发布两个 v0.1.0 包，更新带摘要接口的 Gateway 和配套 CLI。无需重打 s1u-robot 镜像。没有对外指标端口或历史图表。
+[采集端](../addons/catalog/hardware-exporter/addon.yaml)与 [Prometheus](../addons/catalog/hardware-prometheus/addon.yaml) 是独立外置包。通过发布目录核准并发布两个 v0.1.1 包，更新带摘要接口的 Gateway 和配套 CLI。无需重打 s1u-robot 镜像。没有对外指标端口或历史图表。
 
 1. 现场核对 RLark 和成员集群，确认 Linux amd64 机器空闲，无 Run、占用、交接、待传数据。两个包的 targets 相同，每项为 `节点名:成员节点UID:管理节点UID`，分号分隔。仅使用当前且唯一的三元组，节点名限 60 字符内的 DNS 标签。确认 /etc/hostname 和 / 同一文件系统，UID 65534 可读三个 proc 文件。不用通配，换机后重新核对并更新两个包。
 2. 存储负责人在 server008 的 /var/lib/rlark/hardware-tsdb 持久挂载独占且限额 10 GiB 的文件系统。验证重启后挂载和 65534 写权限。禁用普通根盘目录、共享数据卷及已有声明。[本地 PV](../addons/monitoring/volume.yaml) 声明容量本身不限制实际写入。确认 PVC 已绑定，本地单写卷没有自动故障转移。
@@ -10,3 +10,5 @@
 4. server 设为 server008，按手册先预演，先装策略和卷再装负载。验证抓取成功，重建测试 Prometheus Pod 后由授权代理对比同一历史样本。每 15 秒抓取，超时 4 秒。保留 24 小时或 5 GB，以先到为准，另预留 WAL 与压缩空间。
 5. Gateway 更新后使用 `rlarkctl robot hardware s1u-047 --namespace rlark-robot-s1u-01`。仅限有节点读取权的管理员和 fleet-dashboard 操作员服务账号。每次同一命名空间最多 100 个不同节点，只运行固定查询。CPU 为近一分钟整机平均忙碌率，内存按可用量，根盘按空闲量计算。缺失字段为 null，无样本、成员 UID 不符或超过 120 秒的行省略。Fleet 另校验管理 UID。503 下一轮重试。
 6. 首台观察 24 小时，和宿主机对比 CPU 偏差不超过 5 个百分点，内存和磁盘不超过 2 个百分点。先开放管理员，再开放本站数采员。随后按 3 台、10 台及其余符合条件的设备逐批扩大。每批观察完整班次，抓取成功率至少 99%，无新增控制超时、重启或掉帧，原接口 p95 增幅不超过 10%。失败时清空 Fleet 名单，按手册回退包，保留隔离策略、PV 和 PVC。恢复前核验身份及旧样本。
+
+v0.1.1 使用站点仓库 registry.rlark.internal:5443/rlark/monitoring。安装前按原摘要镜像 prom/node-exporter v1.9.1 和 prom/prometheus v3.5.0 的 linux/amd64 清单，核对部署文件中的固定摘要。机器人无需直连 Docker Hub。
