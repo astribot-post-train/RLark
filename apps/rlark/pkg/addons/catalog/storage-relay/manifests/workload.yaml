@@ -39,7 +39,9 @@ spec:
         - name: smbd
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
-          # The account exists only in this container; root serves every file whatever its owner.
+          # The account exists only in this container; root serves every file whatever its owner. Samba cannot bind
+          # to a WireGuard address (it skips point-to-point interfaces without a peer), so it listens on every address
+          # and answers only the site network.
           command:
             - /bin/sh
             - -ec
@@ -48,8 +50,7 @@ spec:
               cat > /etc/samba/smb.conf <<CONF
               [global]
                 server role = standalone server
-                interfaces = {{ .Values.address }}
-                bind interfaces only = yes
+                hosts allow = {{ .Values.allowFrom }}
                 smb ports = 445
                 server min protocol = SMB3
                 map to guest = never
