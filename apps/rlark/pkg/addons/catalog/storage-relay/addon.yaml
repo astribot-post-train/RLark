@@ -1,0 +1,64 @@
+name: storage-relay
+displayName: 存储中继
+category: storage
+version: v0.1.0
+description: |
+  把一台节点上已挂好的目录（如金山云 KPFS 的 /mnt/xc_kpfs/regular）以 SMB 共享出去，给本身挂不上它的集群用：主机存储（host-path）的 cluster_mount_endpoints 写 smb://<address>/<share>，那个集群的 Pod 照样按存储名挂它，由 rclone 经这个共享挂在同一处。
+  一个 Deployment（宿主机网络，钉在带 nodeSelector 标签的节点上），Samba 只听 address（节点在站点隧道里的地址），SMB3、要账号；以 root 读写（目录里的文件属于各个用户），只读时设 readOnly。账号和口令不在参数里：rlark-system 里的站点级 Secret（secret，键 username、password，RLark 密钥对象分发），和存储声明里填的是同一组。就绪 = address:445 能连上。
+icon: database
+
+parameters:
+  - name: image
+    displayName: 镜像
+    description: 发布里的 rlark/storage-relay，带 digest
+    type: string
+    default: ""
+    required: true
+
+  - name: nodeSelector
+    displayName: 节点选择
+    description: 中继所在节点的标签 label=value：有这个目录、对端集群经站点隧道能到的那台（通常是本站的枢纽）
+    type: string
+    default: kubernetes.io/hostname=10-0-2-57
+    required: true
+
+  - name: address
+    displayName: 监听地址
+    description: Samba 只听这个地址的 445 端口，例如节点的隧道地址 10.254.240.2
+    type: string
+    default: ""
+    required: true
+
+  - name: path
+    displayName: 目录
+    description: 节点上要共享的目录，和主机存储的 path 相同
+    type: string
+    default: /mnt/xc_kpfs/regular
+    required: true
+
+  - name: share
+    displayName: 共享名
+    description: SMB 共享名，即 smb://<address>/<share> 的 share
+    type: string
+    default: kpfs
+    required: true
+
+  - name: readOnly
+    displayName: 只读
+    type: bool
+    default: "false"
+    required: false
+
+  - name: secret
+    displayName: 账号的 Secret
+    description: rlark-system 里的站点级 Secret（键 username、password）
+    type: string
+    default: storage-relay
+    required: true
+
+  - name: imagePullSecret
+    displayName: 拉镜像的 Secret
+    description: rlark-system 里拉本 Addon 镜像用的 Secret 名（RLark「镜像仓库」凭据分发到本集群的 ir-…）；仓库不要认证时留空
+    type: string
+    default: ""
+    required: false

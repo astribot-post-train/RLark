@@ -80,7 +80,8 @@ func storageProfileClasses(id string, stored StoredClass) ([]storageProfileClass
 		case storageref.TypeHostPath:
 			// The node plugin binds the directory read-only for the read profile.
 		case storageref.TypeSMB:
-			class.MountOptions = slices.Clone(smbMountOptions)
+			// An SMB storage has no mount options of its own; a relayed host-path storage has the relay's.
+			class.MountOptions = append(slices.Clone(smbMountOptions), stored.MountOptions...)
 			if profile == storageref.ProfileRead {
 				class.MountOptions = append(class.MountOptions, "read-only=true")
 			}
@@ -282,6 +283,9 @@ func storageViewConfigMap(id string, view storageref.View) (v1.ConfigMap, error)
 // storageReplication renders one Replication declaration delivering the
 // storage to clusters through mountEndpoint.
 func storageReplication(namespace, name string, labels map[string]string, id string, stored StoredClass, clusters []string, mountEndpoint string) (*v1.Secret, error) {
+	if stored.Type == storageref.TypeHostPath && mountEndpoint != "" {
+		stored = relayed(stored, mountEndpoint)
+	}
 	view, err := View(id, stored)
 	if err != nil {
 		return nil, err

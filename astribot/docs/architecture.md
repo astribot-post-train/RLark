@@ -155,6 +155,7 @@
 | `registry-trust` | 每台节点 kubelet 所用 containerd 的 `certs.d/<仓库名>/` 写 `hosts.toml` 和 CA；containerd 2.x 的 `config_path` 是列表时改成第一个目录并重启一次运行时（机器人上只记注解）。状态在注解 `rlark.io/registry-trust.state` |
 | `package-proxy` | 没有公网的站点取软件包的出口：只做 HTTP CONNECT、只放行 `allow` 里的域名，监听在节点的隧道地址上 |
 | `csi-driver-nodepath` | 节点上已挂好的文件系统（如 KPFS）当存储：核对挂载类型后 bind mount 进 Pod，给有它的节点打 `storage.rlark.io/<sc-id>=true` |
+| `storage-relay` | 把一台节点上已挂好的目录（如 KPFS）以 SMB（只听节点的隧道地址、要账号）共享给挂不上它的集群，见下面的“中继” |
 | `nvidia-gpu` | GPU 节点：NVIDIA Container Toolkit 装进运行时并设为默认，加设备插件；节点只需自带驱动 |
 | `node-ingress-shaping` | 云上推理节点的入向整形：IFB 加 CAKE 把所选网卡（默认路由那块）的入向限到略低于云给的带宽，队列从厂商的深缓冲移到本机，机器人的推理请求不再排在 KS3 大下载后面；`exempt` 网段（云内网）不限；没有 `sch_cake` 时用 htb 加 fq_codel。用节点自己的 `tc`（经 `nsenter`），镜像是发布的 busybox；被删掉就重新挂上，Pod 终止时全部撤掉 |
 | `node-kernel` | 已入网节点的内核模块和 sysctl（安装器的 `kernel()` 只在入网时跑）：在所选节点上 `modprobe`、设 sysctl，并写进节点的 `/etc/modules-load.d`、`/etc/sysctl.d` 保证重启后还在；每 60 s 核对，被改了就重设，Pod 就绪 = 全部读回是声明的值。relay 主机用它开 `tcp_bbr` 并设为默认拥塞控制。用节点自己的 `modprobe`、`sysctl`（经 `nsenter`），镜像是发布的 busybox |
@@ -243,6 +244,7 @@ Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationC
 ## 存储
 
 - Gateway 的存储对象（类型 S3、`smb`、`hostpath`）按集群分发成 StorageClass：每个档位一个，`sc-<id>`、`sc-<id>-default`/`-read`/`-archive`（SMB 和节点目录只有 `sc-<id>`、`sc-<id>-read`）。S3 另有 `mount_endpoint`、`cluster_mount_endpoints`（按集群的挂载入口）、`prefix`、`vfs_cache_mode`、`mount_profile`、`mount_options`。
+- 中继：节点目录存储也可以有 `cluster_mount_endpoints`，值是 `smb://<地址>/<共享名>`，外加共享的 `username`、`password`（更新时不填就保留）。这些集群不用节点目录驱动，而是拿到 rclone 的 SMB StorageClass（名字和档位不变、不限节点，并行分块读 `vfs-read-chunk-streams=16`，因为跨公网一次 SMB 读要一个往返），由有这个目录的集群里装的 `storage-relay` Addon 提供共享，账号是分发到那里的同一组（RLark 密钥对象）。Job 照样按存储名挂，挂载点、子目录和有目录的集群一样。现网：`kpfs` 经金山云枢纽 `10-0-2-57` 的隧道地址 `10.254.240.2` 中继给机器人集群（管理机 5090 的推理）。
 - 按名字引用：卷写 `csi.driver: storage.rlark.io`、`volumeAttributes: {storage: <名字>, profile: <可选>}`。Job 控制器按 Task 所在集群解析，解析不了时不建 Task，条件 `StorageAvailable=False`。存储视图是各集群命名空间里的 ConfigMap `<sc-id>-storage`，不含凭据。
 - 改名不换 id 和 StorageClass。
 - KS3 上未知长度的流在默认分片下最大约 48.8 GiB。

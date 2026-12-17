@@ -110,8 +110,8 @@ func rejectForeignFields(req ClassRequest, storageType string) error {
 	if storageType != storageref.TypeHostPath && (filled(req.Path) || filled(req.FSType)) {
 		return errors.New("path and fs_type are only supported for host-path storage")
 	}
-	if storageType != storageref.TypeS3 && req.ClusterMountEndpoints != nil && len(*req.ClusterMountEndpoints) != 0 {
-		return errors.New("cluster_mount_endpoints is only supported for S3 storage")
+	if storageType == storageref.TypeSMB && req.ClusterMountEndpoints != nil && len(*req.ClusterMountEndpoints) != 0 {
+		return errors.New("cluster_mount_endpoints is only supported for S3 and host-path storage")
 	}
 	switch storageType {
 	case storageref.TypeSMB:
@@ -132,8 +132,8 @@ func rejectForeignFields(req ClassRequest, storageType string) error {
 			{"bucket", filled(req.Bucket)}, {"prefix", filled(req.Prefix)}, {"vfs_cache_mode", filled(req.VFSCacheMode)},
 			{"mount_profile", filled(req.MountProfile)}, {"mount_options", req.MountOptions != nil && len(*req.MountOptions) != 0},
 			{"access_key_id", filled(req.AccessKeyId)}, {"access_key_secret", filled(req.AccessKeySecret)},
-			{"host", filled(req.Host)}, {"share", filled(req.Share)}, {"sub_path", filled(req.SubPath)}, {"username", filled(req.Username)},
-			{"password", filled(req.Password)}, {"domain", filled(req.Domain)}, {"credentials_from", filled(req.CredentialsFrom)},
+			{"host", filled(req.Host)}, {"share", filled(req.Share)}, {"sub_path", filled(req.SubPath)},
+			{"domain", filled(req.Domain)}, {"credentials_from", filled(req.CredentialsFrom)},
 		}
 		for _, field := range fields {
 			if field.filled {
@@ -224,6 +224,14 @@ func (req *ClassRequest) ApplyUpdateDefaults(existing StoredClass) error {
 	case storageref.TypeSMB:
 		if req.Password == "" {
 			req.Password = existing.Password
+		}
+	case storageref.TypeHostPath:
+		if req.Password == "" {
+			req.Password = existing.Password
+		}
+		if req.ClusterMountEndpoints == nil {
+			endpoints := maps.Clone(existing.ClusterMountEndpoints)
+			req.ClusterMountEndpoints = &endpoints
 		}
 	case storageref.TypeS3:
 		if req.AccessKeyId == "" || isMaskedStorageAccessKeyID(req.AccessKeyId) {

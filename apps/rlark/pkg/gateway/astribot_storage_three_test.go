@@ -211,6 +211,44 @@ func TestHostPathStorageDeliversNodeDirectoryStorageClasses(t *testing.T) {
 	assert.Equal(t, "hostpath", listed.Data["kpfs"].Type)
 }
 
+func TestHostPathStorageRelayMountsTheRelayShare(t *testing.T) {
+	g, router := newStorageTestGateway(t)
+	request := map[string]any{
+		"name": "kpfs", "type": "hostpath", "clusters": []string{"rlark-ksyun-gpu", "rlark-robot"}, "path": "/mnt/xc_kpfs/regular",
+		"cluster_mount_endpoints": map[string]string{"rlark-robot": "smb://10.254.240.2/kpfs"}, "username": "relay", "password": "pw",
+	}
+	response := performJSONRequest(t, router, http.MethodPost, "/storage", request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	primary, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "kpfs")
+	require.NoError(t, err)
+	id, _, err := storageconfig.ClassFromSecret(primary)
+	require.NoError(t, err)
+	_, clusters := replicationView(t, primary)
+	assert.Equal(t, []string{"rlark-ksyun-gpu"}, clusters, "the nodes that have the directory bind it")
+
+	// The relayed cluster mounts the relay's share, on any node, under the same profiles.
+	parts := endpointSecrets(t, g)
+	require.Len(t, parts, 1)
+	view, clusters := replicationView(t, &parts[0])
+	assert.Equal(t, []string{"rlark-robot"}, clusters)
+	assert.Equal(t, storageref.View{Name: "kpfs", Type: "smb", DefaultProfile: "default",
+		StorageClasses: map[string]string{"default": id, "read": id + "-read"}}, view)
+	objects := parseStorageClassObjects(t, &parts[0])
+	secret := objects[0].Object["stringData"].(map[string]any)
+	assert.Equal(t, "kpfs", secret["remotePath"])
+	assert.Contains(t, secret["configData"], "host = 10.254.240.2\nuser = relay\n")
+	options, _, err := unstructured.NestedStringSlice(objects[1].Object, "mountOptions")
+	require.NoError(t, err)
+	assert.Contains(t, options, "vfs-read-chunk-streams=16")
+
+	// An update that omits the relay and its password keeps them.
+	delete(request, "cluster_mount_endpoints")
+	delete(request, "password")
+	response = performJSONRequest(t, router, http.MethodPut, "/storage/kpfs", request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Len(t, endpointSecrets(t, g), 1)
+}
+
 func TestHostPathStorageValidation(t *testing.T) {
 	for name, request := range map[string]map[string]any{
 		"relative path":   {"path": "mnt/kpfs"},
@@ -220,7 +258,9 @@ func TestHostPathStorageValidation(t *testing.T) {
 		"bad fs type":     {"path": "/mnt/kpfs", "fs_type": "King Storage"},
 		"object fields":   {"path": "/mnt/kpfs", "bucket": "b"},
 		"mount profile":   {"path": "/mnt/kpfs", "mount_profile": "archive"},
-		"cluster address": {"path": "/mnt/kpfs", "cluster_mount_endpoints": map[string]string{"c": "https://x"}},
+		"cluster address": {"path": "/mnt/kpfs", "cluster_mount_endpoints": map[string]string{"c": "https://x"}, "username": "u", "password": "p"},
+		"relay no login":  {"path": "/mnt/kpfs", "cluster_mount_endpoints": map[string]string{"c": "smb://10.254.240.2/kpfs"}},
+		"relay no share":  {"path": "/mnt/kpfs", "cluster_mount_endpoints": map[string]string{"c": "smb://10.254.240.2"}, "username": "u", "password": "p"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, router := newStorageTestGateway(t)

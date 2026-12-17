@@ -1,0 +1,86 @@
+# One Samba over a node's directory, on the node's own network, where the clusters that relay through it reach the
+# node's address in the site tunnel.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .AddonName }}
+  namespace: rlark-system
+  labels:
+    app: {{ .AddonName }}
+  annotations:
+    rlark.io/not-ready-message: 存储中继不可用
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ .AddonName }}
+  template:
+    metadata:
+      labels:
+        app: {{ .AddonName }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      nodeSelector:
+        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      {{- if .Values.imagePullSecret }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret }}
+      {{- end }}
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: smbd
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          # The account exists only in this container; root serves every file whatever its owner.
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              user=$(cat /etc/storage-relay/username)
+              useradd -M -s /usr/sbin/nologin "$user"
+              (cat /etc/storage-relay/password; echo; cat /etc/storage-relay/password; echo) | smbpasswd -s -a "$user"
+              cat > /etc/samba/smb.conf <<CONF
+              [global]
+                server role = standalone server
+                interfaces = {{ .Values.address }}
+                bind interfaces only = yes
+                smb ports = 445
+                server min protocol = SMB3
+                map to guest = never
+                load printers = no
+                disable spoolss = yes
+                use sendfile = yes
+                log level = 1
+              [{{ .Values.share }}]
+                path = /share
+                read only = {{ if eq (printf "%v" .Values.readOnly) "true" }}yes{{ else }}no{{ end }}
+                valid users = $user
+                force user = root
+                browseable = no
+              CONF
+              exec smbd --foreground --no-process-group --debug-stdout
+          readinessProbe:
+            tcpSocket: {host: {{ .Values.address | printf "%q" }}, port: 445}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - name: share
+              mountPath: /share
+              # The directory is a mount of the node's (KPFS); it may come after the Pod.
+              mountPropagation: HostToContainer
+            - {name: account, mountPath: /etc/storage-relay, readOnly: true}
+      volumes:
+        - name: share
+          hostPath: {path: {{ .Values.path | printf "%q" }}, type: Directory}
+        - name: account
+          secret: {secretName: {{ .Values.secret }}}
