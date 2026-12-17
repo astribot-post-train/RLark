@@ -45,8 +45,6 @@ spec:
             - -ec
             - |
               user=$(cat /etc/storage-relay/username)
-              useradd -M -s /usr/sbin/nologin "$user"
-              (cat /etc/storage-relay/password; echo; cat /etc/storage-relay/password; echo) | smbpasswd -s -a "$user"
               cat > /etc/samba/smb.conf <<CONF
               [global]
                 server role = standalone server
@@ -66,6 +64,10 @@ spec:
                 force user = root
                 browseable = no
               CONF
+              # smbpasswd reads smb.conf, so the account comes after it.
+              useradd -M -s /usr/sbin/nologin "$user"
+              password=$(cat /etc/storage-relay/password)
+              printf '%s\n%s\n' "$password" "$password" | smbpasswd -s -a "$user"
               exec smbd --foreground --no-process-group --debug-stdout
           readinessProbe:
             tcpSocket: {host: {{ .Values.address | printf "%q" }}, port: 445}
