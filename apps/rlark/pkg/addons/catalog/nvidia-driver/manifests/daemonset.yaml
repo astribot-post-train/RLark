@@ -110,6 +110,12 @@ spec:
                   log "download of $VERSION failed or its sha256 differs"
                 elif h test -f "$HELD"; then
                   rm -f /tmp/ready
+                  # Once per version: a module still held after that reboot is a person's to look at, not a reboot loop.
+                  if [ "$REBOOT_WHEN_HELD" = true ] && ! h test -f "$CACHE/rebooted-$VERSION" && [ -z "$(gpu_users)" ]; then
+                    h touch "$CACHE/rebooted-$VERSION"
+                    log "rebooting the node to switch to $VERSION"
+                    h systemctl reboot
+                  fi
                 elif users=$(gpu_users) && [ -n "$users" ]; then
                   log "driver $(loaded) -> $VERSION waits: GPU in use by $(echo $users)"
                 else
@@ -128,6 +134,7 @@ spec:
             - {name: FM_SHA256, value: {{ .Values.fabricManagerSha256 | printf "%q" }}}
             - {name: KERNEL_MODULE_TYPE, value: {{ .Values.kernelModuleType | printf "%q" }}}
             - {name: PROXY, value: {{ .Values.proxy | printf "%q" }}}
+            - {name: REBOOT_WHEN_HELD, value: {{ .Values.rebootWhenHeld | printf "%q" }}}
           readinessProbe:
             exec:
               command: [test, -f, /tmp/ready]
