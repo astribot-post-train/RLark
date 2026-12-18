@@ -21,7 +21,9 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 ## 内网与公网路径
 
-公网 `36.103.180.169:443` 监听器的完整配置以 [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf) 为准，重新部署 443 时使用该文件。该配置由 2026-12-09 22:59 上线前的回滚基线与当次部署的导航页配置块重建，其 SHA-256 与该次上线的 devlog 记录一致。`rlark-fleet-public.Caddyfile` 是共享 HTTPS 入口功能的候选配置，不代表 443 现网配置。
+公网 `36.103.180.169:443` 监听器的完整配置以 [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf) 为准，重新部署 443 时使用该文件。其根路径导航页（`/`、`/assets/` 与 `GET /api/services`）只读反代到 `nginx-server-ksyun`（`10.254.240.2:20000`），同时拦截 `/access`、`/api/access-info` 与所有写请求。`rlark-fleet-public.Caddyfile` 是共享 HTTPS 入口功能的候选配置，不代表 443 现网配置。
+
+任何人均可通过 GET 或 HEAD 访问[实验室布局](https://36.103.180.169/lab-layout.html)。编辑结果仅保存在当前浏览器。替换配置时须保留 `fleet-5090-public-config` 的 `lab-layout.html.gz` 键，内容为 gzip 压缩的独立网页。文件缺失时返回 404。下线时删除该键和精确路由。等待卷同步后执行 `nginx -t -c /conf/nginx.conf`，通过后重载。发布后用 `bash astribot/release/test-lab-layout.sh viewer.html` 验证。
 
 两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网服务器在 `/` 和 `/rlark/` 提供完整控制台，继续支持已有根路径书签，并保留 `:5141` 机器人厂商页面。VPN 公网服务器监听容器端口 `18081`，仅发布到 VPN 地址 `10.254.240.1:18081`。公网监听复用相同静态资源和显式页面/API 白名单，内网监听保持现有策略。两个入口共用一次 Vite 构建产物。公网代理为授权后的 HTML 资源引用添加路径前缀并设置浏览器路径前缀。懒加载模块和 CSS 相对于已加载资源解析依赖。浏览器路由、API、WebSocket 和登录重定向都保留在 `/rlark/` 下。公网服务器会拒绝匿名和普通用户访问管理员页面及 API。公网 IAM 会话 Cookie 保留 `Path=/rlark/`，内网会话继续使用根路径，以兼容 Fleet 入口。办公室 `:20005` 监听器在 `/fleet/` 提供 Fleet，并在 `/rlark/login` 提供 RLark 登录页；`fleet_office_session` 使用 `Path=/`，代理不会转发同域另一个端口上的 `astribot_session`。上线后核对运行镜像 ID，并保留先前镜像和启动配置用于回滚。
 
