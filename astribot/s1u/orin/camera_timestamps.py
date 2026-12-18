@@ -1,13 +1,15 @@
 """Runs on an S1U Orin as its account (orin.py sends it on ssh's standard input): each camera frame stamped with when it
-was taken, and the head camera kept to its color stream.
+was taken, and the head camera on the configuration the Addon declares.
 
 The vendor's camera library (libastribot_camera_lib.so, no source) stamps a UVC frame with its receive time minus 50 ms
 and drops the kernel's buffer time. The patch, made against its decompiled V4l2UvcCamera::captureOnce, calls ROUTINE,
 placed in the code segment's zero padding, instead: the kernel's first-packet time on the wall clock, and for camera id
-9 (the head's Femto Bolt, which holds a frame about 57 ms before sending it) 57 ms earlier. The head runs the vendor's
-own color-only UVC configuration: nothing uses its depth, and the Orbbec SDK path it leaves adds latency.
+9 (the head's Femto Bolt, which holds a frame about 57 ms before sending it) 57 ms earlier. The head runs the
+configuration file the Addon declares (orin.py): the vendor's own head_depth_camera.yaml, color and depth through the
+Orbbec SDK, whose depth engine runs on the host and whose frames the patch does not stamp; or the vendor's color-only
+UVC head_depth_camera_color.yaml, stamped like the other cameras.
 
-    python3 - apply
+    python3 - apply HEAD_CONFIG
     python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
 
 apply stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
@@ -81,7 +83,7 @@ def stop():
     sys.exit("the head camera did not come back as a video device after its USB reset")
 
 
-def apply():
+def apply(head):
     vendor = hashlib.md5(LIBRARY.read_bytes()).hexdigest()
     if vendor not in BUILDS and vendor not in PATCHED:
         sys.exit("the camera library %s is no build the patch knows: left alone" % vendor)
@@ -95,7 +97,8 @@ def apply():
         if hashlib.md5(data).hexdigest() != patched:
             sys.exit("the patched library is not the expected one")
         replace(LIBRARY, data)
-    replace(CONFIG, CONFIG.read_text().replace('"%s"' % HEAD_DEPTH, '"%s"' % HEAD_COLOR).encode())
+    # From the vendor's file each time, so the head goes from either configuration to the other.
+    replace(CONFIG, (KEPT / "camera_config.vendor.yaml").read_text().replace('"%s"' % HEAD_DEPTH, '"%s"' % head).encode())
     stop()  # last: whatever starts the driver next starts it on these files
 
 
@@ -113,4 +116,4 @@ def restore(orin, robot):
 
 
 if __name__ == "__main__":
-    apply() if sys.argv[1] == "apply" else restore(*sys.argv[2:4])
+    apply(sys.argv[2]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])

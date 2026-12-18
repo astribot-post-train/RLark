@@ -132,6 +132,7 @@ spec:
             - {name: S1U_NODE_PROFILE, value: /s1u/tuner/node_profile.env}
             - {name: S1U_NODE_WANTED, value: "{{ .Values.profile }}"}
             - {name: S1U_ORIN_RETIRED_UNITS, value: "{{ .Values.orinRetiredUnits }}"}
+            - {name: S1U_HEAD_DEPTH, value: "{{ .Values.headDepth }}"}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

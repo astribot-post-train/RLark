@@ -819,7 +819,7 @@ def test_two_phc2sys_that_follow_different_nics_are_contested_and_nobodys_surplu
     assert label == "contested" and report["surplus"] == 0 and not time_chain.killed
 
 
-def make_orin(tmp_path, monkeypatch, payloads=(), retired=()):
+def make_orin(tmp_path, monkeypatch, payloads=(), retired=(), head="head_depth_camera.yaml"):
     """An Orin keeper with the payload directories given ({name: {file: text}}), its login in tmp_path."""
     monkeypatch.setattr(orin.tempfile, "mkdtemp", lambda dir: str(tmp_path))
     monkeypatch.setattr(orin, "ACCESS", str(tmp_path))
@@ -832,7 +832,7 @@ def make_orin(tmp_path, monkeypatch, payloads=(), retired=()):
             (tmp_path / "payloads" / name / file).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / "payloads" / name / file).write_text(text)
     return orin.Orin("192.168.0.11", "astribot", "192.168.0.10", "s1u-02-x86", "led_driver/led1[.]py",
-                     "Documents/system_setup.sh", list(retired))
+                     "Documents/system_setup.sh", list(retired), head=head)
 
 
 def test_a_stopped_clock_leaves_no_trim_behind(tmp_path, monkeypatch):
@@ -1830,21 +1830,23 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
     assert not [line for line in sent if line.startswith("python3")]
     (tmp_path / "rollout").write_text("allowed\n")
     assert robot.place("KEY", [], result) == ""
-    assert "python3 - apply" in sent and locked == [True]
+    assert "python3 - apply head_depth_camera.yaml" in sent and locked == [True]
     sent.clear()
     result["camera_timestamps"] = "patched"
     robot.place("KEY", [], result)
     assert not [line for line in sent if line.startswith("python3")]
 
 
-@pytest.mark.parametrize("fact, state", [
-    ("48735b628473ba1200b183bbd16cea1a head_depth_camera.yaml", "vendor"),
-    ("935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera.yaml", "vendor"),  # patched, the head not yet on color
-    ("935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml", "patched"),
-    ("00ff head_depth_camera.yaml", "unknown library 00ff"),
+@pytest.mark.parametrize("head, fact, state", [
+    ("head_depth_camera.yaml", "48735b628473ba1200b183bbd16cea1a head_depth_camera.yaml", "vendor"),
+    ("head_depth_camera.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera.yaml", "patched"),
+    ("head_depth_camera.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml", "vendor"),  # depth asked, the head on color
+    ("head_depth_camera_color.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera.yaml", "vendor"),  # color asked, the head on depth
+    ("head_depth_camera_color.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml", "patched"),
+    ("head_depth_camera.yaml", "00ff head_depth_camera.yaml", "unknown library 00ff"),
 ])
-def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, fact, state):
-    robot = make_orin(tmp_path, monkeypatch)
+def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, head, fact, state):
+    robot = make_orin(tmp_path, monkeypatch, head=head)
     there = dict(unit="", active="", forwarding="", addresses="", retired="", camera="", camera_library=fact)
     monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: done(
         "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
@@ -1898,11 +1900,13 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     config = '- id: 9\n  config_file: "head_depth_camera.yaml"\n#  config_file: "head_depth_camera_depth.yaml"\n'
     patch.LIBRARY.write_bytes(vendor)
     patch.CONFIG.write_text(config)
-    patch.apply()
-    assert patch.LIBRARY.read_bytes() == patched and '"head_depth_camera_color.yaml"' in patch.CONFIG.read_text()
+    patch.apply("head_depth_camera_color.yaml")
+    assert patch.LIBRARY.read_bytes() == patched and patch.CONFIG.read_text() == config.replace(
+        '"head_depth_camera.yaml"', '"head_depth_camera_color.yaml"')
     # The driver stopped and the head reset before the files change; nothing here starts it (the camera container does).
     assert stopped == [True] and not started
-    patch.apply()  # again: the vendor's files kept once
+    patch.apply("head_depth_camera.yaml")  # again, depth on: the vendor's files kept once, its head line back
+    assert patch.LIBRARY.read_bytes() == patched and patch.CONFIG.read_text() == config and stopped == [True, True]
     assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == vendor
     assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
     patch.restore("192.168.0.11", "192.168.0.10")
@@ -1910,12 +1914,12 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     # A release the table does not know, or one laid out otherwise than its build says: left as it is.
     patch.LIBRARY.write_bytes(b"other")
     with pytest.raises(SystemExit):
-        patch.apply()
+        patch.apply("head_depth_camera.yaml")
     assert patch.LIBRARY.read_bytes() == b"other" and patch.CONFIG.read_text() == config
     moved = bytearray(vendor)
     moved[0x100:0x108] = bytes(8)
     monkeypatch.setattr(patch, "BUILDS", {hashlib.md5(moved).hexdigest(): (0x100, 0x200, "")})
     patch.LIBRARY.write_bytes(moved)
     with pytest.raises(SystemExit):
-        patch.apply()
+        patch.apply("head_depth_camera.yaml")
     assert patch.LIBRARY.read_bytes() == moved
