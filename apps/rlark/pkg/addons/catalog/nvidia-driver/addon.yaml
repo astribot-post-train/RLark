@@ -1,0 +1,71 @@
+name: nvidia-driver
+displayName: NVIDIA 驱动
+category: device-plugin
+version: v0.1.0
+description: |
+  把带 nodeSelector 标签的 GPU 节点的宿主机驱动换到声明的版本（nvidia-gpu 只装容器运行时，驱动要节点自带）。
+  一个 DaemonSet（宿主机网络和 PID，容器 privileged，经 nsenter 用节点自己的 curl、systemctl、modprobe、dpkg）：驱动的 .run 和 fabricmanager 的 deb 经 proxy 下到节点的 /var/cache/rlark-nvidia-driver，按 sha256 核对；只在没有别的进程用 GPU 时换（设备插件、persistenced、fabricmanager 除外；有人在用就每 60 秒记一行是谁、再等），停 persistenced 和 fabricmanager、卸掉 nvidia 模块（设备插件的进程被 kubelet 重启前那一刻卸）、装新的 .run（kernelModuleType，默认 open，和原来一样）、把 fabricmanager 换成同版本、加载模块（有 nvidia_peermem 的再加载它）、起服务。之后每 60 秒核对，内核模块的版本不对（如换了内核）就重装。
+  Pod 就绪 = /proc/driver/nvidia/version 是声明的版本，并且有 NVSwitch 的节点 fabric 状态 Completed。所有节点一起换（不滚动）。卸载 Addon 不回退驱动。
+icon: cpu
+
+parameters:
+  - name: image
+    displayName: 镜像
+    description: 带 busybox（nsenter、sh）的镜像，按 digest 引用，例如发布的 registry-trust 镜像 registry.rlark.internal:5443/rlark/busybox@sha256:…
+    type: string
+    default: ""
+    required: true
+
+  - name: nodeSelector
+    displayName: 节点选择
+    description: 要换驱动的节点的标签 label=value，例如 rlark.io/nvidia-driver=true
+    type: string
+    default: rlark.io/nvidia-driver=true
+    required: true
+
+  - name: version
+    displayName: 驱动版本
+    description: 例如 615.71.10
+    type: string
+    default: ""
+    required: true
+
+  - name: runUrl
+    displayName: 驱动安装包
+    description: NVIDIA-Linux-x86_64-<版本>.run 的地址，例如 https://us.download.nvidia.com/tesla/615.71.10/NVIDIA-Linux-x86_64-615.71.10.run
+    type: string
+    default: ""
+    required: true
+
+  - name: runSha256
+    displayName: 安装包 sha256
+    type: string
+    default: ""
+    required: true
+
+  - name: fabricManagerUrl
+    displayName: fabricmanager 包
+    description: 同版本的 nvidia-fabricmanager deb（CUDA 软件源里），有 NVSwitch 的节点用；为空则不装
+    type: string
+    default: ""
+    required: false
+
+  - name: fabricManagerSha256
+    displayName: fabricmanager 包 sha256
+    type: string
+    default: ""
+    required: false
+
+  - name: kernelModuleType
+    displayName: 内核模块
+    description: open 或 proprietary
+    type: string
+    default: open
+    required: true
+
+  - name: proxy
+    displayName: 下载代理
+    description: 节点下载用的 HTTP 代理，例如 http://10.5.0.191:6666；为空直连
+    type: string
+    default: ""
+    required: false
