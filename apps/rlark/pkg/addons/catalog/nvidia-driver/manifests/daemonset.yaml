@@ -146,6 +146,7 @@ spec:
             periodSeconds: 10
           securityContext:
             privileged: true
+          # The installer builds the kernel module with one compiler per CPU.
           resources:
             requests: {cpu: 10m, memory: 16Mi}
-            limits: {memory: 256Mi}
+            limits: {memory: 16Gi}
