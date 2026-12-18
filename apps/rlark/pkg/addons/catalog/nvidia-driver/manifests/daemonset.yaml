@@ -39,6 +39,9 @@ spec:
           args:
             - |
               CACHE=/var/cache/rlark-nvidia-driver RUN=$CACHE/NVIDIA-Linux-x86_64-$VERSION.run FM=$CACHE/fabricmanager-$VERSION.deb
+              # While it is there no modprobe loads the driver: NVML (nvidia-modprobe) of a restarting device plugin or
+              # monitoring agent would load the old module back the moment it is unloaded.
+              BLOCK=/etc/modprobe.d/rlark-nvidia-switch.conf
               h() { nsenter -t 1 -m -u -i -n -- /usr/bin/env "$@"; }
               log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
               loaded() { sed -n 's/.*Kernel Module.*  \([0-9][0-9.]*\)  .*/\1/p' /proc/driver/nvidia/version 2>/dev/null; }
@@ -83,15 +86,20 @@ spec:
               }
               install() {
                 # The host's own services that hold a GPU (a cloud's monitoring agent) stop for the switch.
+                h sh -c "printf 'install %s /bin/false\\n' nvidia nvidia_uvm nvidia_modeset nvidia_drm nvidia_peermem > $BLOCK"
                 h systemctl stop nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES 2>/dev/null
                 if ! unload; then
                   log "the nvidia module stays referenced (refcnt $(cat /sys/module/nvidia/refcnt)), held by: $(echo $(holders))"
                   # The old driver back as it was, for the GPUs to work until the next try.
+                  h rm -f $BLOCK
                   load
                   h systemctl start nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES
                   return 1
                 fi
-                h sh "$RUN" --silent --no-questions --ui=none --kernel-module-type="$KERNEL_MODULE_TYPE" || return 1
+                h sh "$RUN" --silent --no-questions --ui=none --skip-module-load --kernel-module-type="$KERNEL_MODULE_TYPE"
+                installed=$?
+                h rm -f $BLOCK
+                [ $installed = 0 ] || return 1
                 if [ -n "$FM_URL" ]; then
                   h sh -c "dpkg -l 'nvidia-fabricmanager*' | awk '/^ii/{print \$2}' | xargs -r dpkg --purge" &&
                     h dpkg -i "$FM" || return 1
