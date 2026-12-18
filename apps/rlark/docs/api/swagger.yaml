@@ -147,6 +147,25 @@ paths:
         '404': {description: Path absent from the snapshot}
         '409': {description: Snapshot expired}
 
+  /api/v1/station/machines/{name}/withdraw:
+    post:
+      tags: [Node]
+      summary: Withdraw a stopped machine join
+      description: Takes back a join or change of hands that stopped (its NodeOperation Blocked or Failed). The request is removed first, then the stopped operation; a machine that is a node stays one, held as its NodeAdmission says, and another machine waits to be admitted again.
+      operationId: withdrawStationMachineJoin
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The stopped join was withdrawn
+        '404':
+          description: Machine not found
+        '409':
+          description: The machine has no stopped join, or it changed meanwhile
   /api/v1/station/machines/{name}/rejoin:
     post:
       tags: [Node]

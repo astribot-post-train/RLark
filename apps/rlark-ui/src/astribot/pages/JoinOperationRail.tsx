@@ -1,11 +1,12 @@
 import { useCallback, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
-import { machinesApi, nodeAdmissionsApi, nodeJoinsApi } from "../api";
+import { machinesApi, nodeAdmissionsApi, nodeJoinsApi, selfHealApi } from "../api";
 import { useAutoRefresh } from "../../hooks";
 import { joinStageLabel, joinStages, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
 import { machineJoinProgress, machineJoinSteps } from "../lib/machineJoin";
 import {type IssuedNodeAdmission, type NodeAdmission} from "../lib/siteNodeDisplay";
 import { type Machine, seenTime } from "../lib/machine.js";
+import { randomUUID } from "../lib/randomUUID";
 
 type OperationStatus = "running" | "failed" | "waiting" | "success";
 type StageState = "done" | "running" | "failed" | "pending";
@@ -22,6 +23,8 @@ type OperationItem = {
   updated: string;
   reason: string;
   detail: Array<{ label: string; state: StageState }>;
+  // A failed record RLark can clear: a stopped batch join is withdrawn, an expired code's name is removed.
+  clear?: () => Promise<unknown>;
 };
 
 const statusPriority: Record<OperationStatus, number> = {
@@ -144,6 +147,7 @@ export function JoinOperationRail({
       updated: row.machine.requested_at ? seenTime(row.machine.requested_at, now) : "—",
       reason: status === "failed" ? row.text : "",
       detail: stageStates(machineJoinSteps.map((s) => s[lang]), stepIndex, status),
+      clear: status === "failed" ? () => machinesApi.withdraw(row.machine.name) : undefined,
     };
   });
 
@@ -219,6 +223,8 @@ export function JoinOperationRail({
           ? admission.reason ?? (expired ? expiredCodeLabel : zh ? "入网停住" : "Join stopped")
           : "",
       detail: stageStates(joinStages.map((s) => s[lang]), number - 1, status),
+      // An expired code holds no machine's key: removing its name takes no node, only what RLark keeps of it.
+      clear: expired ? () => selfHealApi.removeNode(clusterID, admission.node_name, `clear-${randomUUID()}`) : undefined,
     });
   }
 
@@ -278,6 +284,16 @@ export function JoinOperationRail({
             onClick={() => runAction(item.key, () => nodeAdmissionsApi.reissue(item.name, clusterID).then(onReissue))}
           >
             {zh ? "重发入网码" : "Reissue code"}
+          </button>
+        )}
+        {item.clear && (
+          <button
+            type="button"
+            className="table-action-button danger"
+            disabled={!!actionPending}
+            onClick={() => runAction(item.key, () => item.clear!().then(refresh))}
+          >
+            {zh ? "清除记录" : "Clear record"}
           </button>
         )}
         {item.source === "code" && item.status === "waiting" && (

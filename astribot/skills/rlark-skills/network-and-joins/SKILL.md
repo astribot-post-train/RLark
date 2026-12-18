@@ -37,7 +37,8 @@ rlarkctl admission issue --cluster-id <集群> --node-name <节点> --category S
 rlarkctl admission list --cluster-id <集群>
 rlarkctl admission reissue <节点> --cluster-id <集群> --out code-new.json
 rlarkctl admission revoke <节点> --cluster-id <集群>
-rlarkctl admission clear <节点> --cluster-id <集群> --wait     # 没走完的入网清掉重来
+rlarkctl admission clear <节点> --cluster-id <集群> --wait     # 没走完的入网、过期入网码的记录清掉重来
+rlarkctl machine withdraw <machine>                            # 撤回停住的批量入网或换手（控制台「清除记录」）
 ```
 
 码只出现一次，在 `--out` 的文件里，交给在机器上执行的人。

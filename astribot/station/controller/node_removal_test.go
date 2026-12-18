@@ -276,7 +276,7 @@ func TestARemovedRobotIsAMachineToAdmitAgain(t *testing.T) {
 // a join that never made a node could neither join nor be removed). The
 // removal names no UID; its Preflight finds no Node, nothing in the cluster is
 // touched, and what RLark keeps of the name goes: its record is retired, then
-// deleted, and an admission that never made a node is cleared. A Node of the
+// deleted, and an admission no Machine names is cleared. A Node of the
 // name found by the Preflight is the one removed.
 func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 	ctx := context.Background()
@@ -290,7 +290,12 @@ func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 	machine := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "s1u-03-x86"},
 		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", PublicKey: "robot-key", Serial: "1423"},
 		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed}}
-	c := tunnelFixture(t, stale, unfinished, machine, &stationv1alpha1.SiteNetwork{ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: "default"}})
+	gone := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "s1u-01-x86"},
+		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", Serial: "1425"},
+		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionJoined, Address: "10.254.240.3"}}
+	robot := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "lab-robot"},
+		Status: stationv1alpha1.MachineStatus{ClusterID: "cluster-a", NodeName: "s1u-03-x86"}}
+	c := tunnelFixture(t, stale, unfinished, machine, gone, robot, &stationv1alpha1.SiteNetwork{ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: "default"}})
 	release := StationTunnelRelease{Reader: c, Writer: c, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}}
 	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Management: c, PeerCleaner: checkedPeerCleaner{release, &checked}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, UID: "op-uid"},
@@ -323,6 +328,15 @@ func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 		t.Fatalf("a Node found by name: %v %q %v", done, uid, err)
 	}
 	op.Spec.NodeUID = ""
+
+	// The admission of a node long gone that no Machine names any more goes too, whatever its stale status says.
+	op.Spec.NodeName = "s1u-01-x86"
+	if done, err := release.Remove(ctx, op); !done || err != nil {
+		t.Fatalf("release of a name long gone: %v %v", done, err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(gone), &stationv1alpha1.NodeAdmission{}); err == nil {
+		t.Fatal("the admission of a node long gone must be cleared")
+	}
 
 	// A discovered machine's admission stays, without the machine's key.
 	op.Spec.NodeName = "s1u-03-x86"

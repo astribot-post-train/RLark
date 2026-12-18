@@ -210,6 +210,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	adminAPI.GET("/station/machines", g.handleListMachines)
 	adminAPI.POST("/station/machines/:name/rejoin", g.handleRejoinMachine)
 	adminAPI.DELETE("/station/machines/:name", g.handleForgetMachine)
+	adminAPI.POST("/station/machines/:name/withdraw", g.handleWithdrawMachineJoin)
 	adminAPI.POST("/station/machines/admit", g.handleAdmitMachines)
 	adminAPI.GET("/station/node-classes/:name/access", g.handleGetNodeClassAccess)
 	adminAPI.PUT("/station/node-classes/:name/access", g.handleSetNodeClassAccess)

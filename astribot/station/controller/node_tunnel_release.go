@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -94,14 +95,24 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 	}
 	admission := &stationv1alpha1.NodeAdmission{}
 	err = s.Reader.Get(ctx, key, admission)
+	machines := &stationv1alpha1.MachineList{}
+	if err == nil && op.Spec.NodeUID == "" {
+		if err := s.Reader.List(ctx, machines); err != nil {
+			return false, fmt.Errorf("list Machines: %w", err)
+		}
+	}
+	claimed := slices.ContainsFunc(machines.Items, func(machine stationv1alpha1.Machine) bool {
+		return machine.Status.ClusterID == op.Spec.ClusterID && machine.Status.NodeName == op.Spec.NodeName
+	})
 	switch {
 	case err != nil && !apierrors.IsNotFound(err):
 		return false, fmt.Errorf("read NodeAdmission %s: %w", op.Spec.NodeName, err)
-	case err == nil && op.Spec.NodeUID == "" && admission.Spec.Serial == "" && admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined:
-		// A join that never made a node: its record goes, with the key and
-		// the address it holds. A discovered machine's (Serial) stays its Machine's.
+	case err == nil && op.Spec.NodeUID == "" && !claimed:
+		// A name with no Node and no Machine: its admission, of a join that never made a node or of a node long
+		// gone (an expired code the console still lists), goes with the key and address it holds. A Machine's
+		// stays: the Machine reads from it that its node was removed.
 		if err := s.Writer.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("clear the unfinished NodeAdmission %s: %w", admission.Name, err)
+			return false, fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
 		}
 	case err == nil && (joinUID == "" || admission.Annotations[sshJoinUIDAnnotation] == joinUID) &&
 		(admission.Spec.PublicKey != "" || admission.Annotations[RemovedNodeAnnotation] != removed):

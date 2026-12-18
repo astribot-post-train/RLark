@@ -534,6 +534,10 @@ export const machinesApi = {
     if (!response.data?.metadata?.name) throw new ApiError(502, "rejoin response has no operation", response);
     return response.data;
   },
+  // Takes back a join or change of hands that stopped: a node stays one, another machine waits to be admitted again.
+  withdraw(name: string) {
+    return requestJson<{ name: string }>(`/api/v1/station/machines/${encodeURIComponent(name)}/withdraw`, { method: "POST", body: {} });
+  },
   // The node's passwords of a NodeClass: written, never read back.
   setClassAccess(nodeClass: string, input: { node_password: string; sudo_password?: string }) {
     return requestJson<NodeClassAccess>(`/api/v1/station/node-classes/${encodeURIComponent(nodeClass)}/access`, {

@@ -352,6 +352,56 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"name": machine.GetName()})
 }
 
+// handleWithdrawMachineJoin answers POST /api/v1/station/machines/:name/withdraw: a join or change of hands that
+// stopped is taken back. The request goes first, so the stopped NodeOperation cannot start again; then the operation.
+// A machine that is a node stays one, held as its NodeAdmission says; another is a found machine to admit again.
+func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
+	ctx := c.Request.Context()
+	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	machine, err := getTyped[stationv1alpha1.Machine](ctx, machines, c.Param("name"))
+	if apierrors.IsNotFound(err) {
+		respondError(c, http.StatusNotFound, "MACHINE_NOT_FOUND", "machine not found")
+		return
+	}
+	if err != nil {
+		respondError(c, http.StatusBadGateway, "MACHINE_LOOKUP_FAILED", "machine lookup failed")
+		return
+	}
+	if machine.Status.Phase != stationv1alpha1.MachineAdmitted || machine.Status.Operation == "" {
+		respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the machine has no stopped join to withdraw")
+		return
+	}
+	namespace, err := g.stationNamespace(c, machine.Status.ClusterID)
+	if err != nil {
+		return
+	}
+	operations := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
+	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, operations, machine.Status.Operation)
+	if err != nil && !apierrors.IsNotFound(err) {
+		respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
+		return
+	}
+	found := err == nil
+	if found && operation.Status.Phase != "Blocked" && operation.Status.Phase != "Failed" {
+		respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the join is under way: let it stop first")
+		return
+	}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": map[string]any{"admit": nil}})
+	if _, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		respondError(c, http.StatusConflict, "MACHINE_CHANGED", "machine changed while its join was being withdrawn; try again")
+		return
+	}
+	if found {
+		uid := operation.UID
+		if err := operations.Delete(ctx, operation.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+			respondError(c, http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed")
+			return
+		}
+	}
+	log.FromContext(ctx).WithName("audit").Info("machine", "action", "withdraw-join", "actor", c.GetString(authSubjectKey), "machine", machine.Name, "operation", machine.Status.Operation)
+	c.JSON(http.StatusOK, gin.H{"name": machine.Name})
+}
+
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=: the
 // machines RLark knows of, newest sighting first, and their classes.
 func (g *Gateway) handleListMachines(c *gin.Context) {

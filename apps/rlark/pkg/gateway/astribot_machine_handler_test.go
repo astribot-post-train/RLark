@@ -381,3 +381,41 @@ func TestOnlyAMachineThatIsNotANodeOrJoiningIsForgotten(t *testing.T) {
 		t.Fatalf("left %d machines, %d operations, %d node joins", len(left.Items), len(operations.Items), len(nodeJoins.Items))
 	}
 }
+
+func TestOnlyAStoppedJoinIsWithdrawnAndTheNodeStays(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	admitted := func(name, phase, operation string) *unstructured.Unstructured {
+		machine := handlerMachine(name, phase, "JoinBlocked", name[len(name)-2:])
+		machine.Object["spec"].(map[string]interface{})["admit"] = map[string]interface{}{"clusterID": "cluster-a", "holder": "vendor"}
+		status := machine.Object["status"].(map[string]interface{})
+		status["clusterID"], status["nodeName"], status["operation"] = "cluster-a", "s1u-3"+name[len(name)-2:], operation
+		return machine
+	}
+	operation := func(name, phase string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
+			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a"}, "status": map[string]interface{}{"phase": phase}}}
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		stationClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeOperationGVR: "NodeOperationList"},
+		stationHandlerCluster("cluster-a", "agent-a"), admitted("lab-01", "Admitted", "join-s1u-301-4"), admitted("lab-02", "Admitted", "join-s1u-302-4"), admitted("lab-03", "Joined", "join-s1u-303-1"),
+		operation("join-s1u-301-4", "Blocked"), operation("join-s1u-302-4", "Running"), operation("join-s1u-303-1", "Succeeded"))
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
+	for name, want := range map[string]int{"lab-01": http.StatusOK, "lab-02": http.StatusConflict, "lab-03": http.StatusConflict, "lab-09": http.StatusNotFound} {
+		if status, body := nodeAdmissionCall(t, g.handleWithdrawMachineJoin, "POST", "/api/v1/station/machines/"+name+"/withdraw", name, ""); status != want {
+			t.Fatalf("%s: %d %s", name, status, body)
+		}
+	}
+	machines := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	withdrawn, _ := machines.Get(context.Background(), "lab-01", metav1.GetOptions{})
+	running, _ := machines.Get(context.Background(), "lab-02", metav1.GetOptions{})
+	if _, found, _ := unstructured.NestedMap(withdrawn.Object, "spec", "admit"); found {
+		t.Fatalf("the stopped request must go: %v", withdrawn.Object["spec"])
+	}
+	if _, found, _ := unstructured.NestedMap(running.Object, "spec", "admit"); !found {
+		t.Fatal("a join under way keeps its request")
+	}
+	operations, _ := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").List(context.Background(), metav1.ListOptions{})
+	if len(operations.Items) != 2 {
+		t.Fatalf("only the stopped operation goes: %d left", len(operations.Items))
+	}
+}
