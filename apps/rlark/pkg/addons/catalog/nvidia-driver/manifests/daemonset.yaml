@@ -40,7 +40,7 @@ spec:
             - |
               CACHE=/var/cache/rlark-nvidia-driver RUN=$CACHE/NVIDIA-Linux-x86_64-$VERSION.run FM=$CACHE/fabricmanager-$VERSION.deb
               # Set when the old module stayed referenced with no process holding it: only a reboot (a new boot_id) frees it.
-              HELD=$CACHE/held-$(cat /proc/sys/kernel/random/boot_id)
+              HELD=$CACHE/stuck-$(cat /proc/sys/kernel/random/boot_id)
               h() { nsenter -t 1 -m -u -i -n -- /usr/bin/env "$@"; }
               log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
               loaded() { sed -n 's/.*Kernel Module.*  \([0-9][0-9.]*\)  .*/\1/p' /proc/driver/nvidia/version 2>/dev/null; }
@@ -58,7 +58,7 @@ spec:
               gpu_users() {
                 for p in /proc/[0-9]*; do
                   comm=$(cat $p/comm 2>/dev/null)
-                  case "$comm" in nvidia-device-p|nvidia-persiste|nv-fabricmanage) continue ;; esac
+                  case " nvidia-device-p nvidia-persiste nv-fabricmanage $HOST_SERVICES " in *" $comm "*) continue ;; esac
                   ls -l $p/fd 2>/dev/null | grep -q ' /dev/nvidia[0-9]' && echo "${p#/proc/}:$comm"
                 done
               }
@@ -80,11 +80,12 @@ spec:
                 return 0
               }
               install() {
-                h systemctl stop nvidia-persistenced nvidia-fabricmanager 2>/dev/null
+                # The host's own services that hold a GPU (a cloud's monitoring agent) stop for the switch.
+                h systemctl stop nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES 2>/dev/null
                 if ! unload; then
                   # The old driver back as it was, for the GPUs to work until the node reboots.
                   load
-                  h systemctl start nvidia-persistenced nvidia-fabricmanager
+                  h systemctl start nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES
                   h touch "$HELD"
                   log "the nvidia module stays referenced (refcnt $(cat /sys/module/nvidia/refcnt)) with no process holding it: $(loaded) kept, $VERSION after the node reboots"
                   return 1
@@ -99,6 +100,7 @@ spec:
                 h systemctl enable --now nvidia-persistenced
                 [ -n "$FM_URL" ] && h systemctl enable --now nvidia-fabricmanager
                 h systemctl restart nvidia-cdi-refresh.service 2>/dev/null
+                [ -n "$HOST_SERVICES" ] && h systemctl start $HOST_SERVICES
                 return 0
               }
               # A replaced Pod ends at once, except in the middle of an installation (the grace period covers it).
@@ -135,6 +137,7 @@ spec:
             - {name: KERNEL_MODULE_TYPE, value: {{ .Values.kernelModuleType | printf "%q" }}}
             - {name: PROXY, value: {{ .Values.proxy | printf "%q" }}}
             - {name: REBOOT_WHEN_HELD, value: {{ .Values.rebootWhenHeld | printf "%q" }}}
+            - {name: HOST_SERVICES, value: {{ .Values.hostServices | printf "%q" }}}
           readinessProbe:
             exec:
               command: [test, -f, /tmp/ready]

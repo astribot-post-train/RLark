@@ -1,7 +1,7 @@
 name: nvidia-driver
 displayName: NVIDIA 驱动
 category: device-plugin
-version: v0.1.3
+version: v0.1.4
 description: |
   把带 nodeSelector 标签的 GPU 节点的宿主机驱动换到声明的版本（nvidia-gpu 只装容器运行时，驱动要节点自带）。
   一个 DaemonSet（宿主机网络和 PID，容器 privileged，经 nsenter 用节点自己的 curl、systemctl、modprobe、dpkg）：驱动的 .run 和 fabricmanager 的 deb 经 proxy 下到节点的 /var/cache/rlark-nvidia-driver，按 sha256 核对；只在没有别的进程用 GPU 时换（设备插件、persistenced、fabricmanager 除外；有人在用就每 60 秒记一行是谁、再等），停 persistenced 和 fabricmanager、卸掉 nvidia 模块（设备插件的进程被 kubelet 重启前那一刻卸）、装新的 .run（kernelModuleType，默认 open，和原来一样）、把 fabricmanager 换成同版本、加载模块（有 nvidia_peermem 的再加载它）、起服务。之后每 60 秒核对，内核模块的版本不对（如换了内核）就重装。
@@ -75,4 +75,11 @@ parameters:
     description: true 时，旧模块在没有进程占着的情况下仍被引用、且没有进程用 GPU 时，节点自己重启一次（每个版本最多一次），开机后换上新驱动；false 只记日志，等人重启
     type: string
     default: "false"
+    required: false
+
+  - name: hostServices
+    displayName: 占着 GPU 的宿主机服务
+    description: 换驱动时先停、换完再起的宿主机 systemd 服务，空格分隔（服务名就是进程名），例如云厂商的监控代理 elfin-epc
+    type: string
+    default: ""
     required: false

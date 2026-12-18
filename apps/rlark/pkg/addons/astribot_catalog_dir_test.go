@@ -457,7 +457,7 @@ func TestNodeKernelRenders(t *testing.T) {
 func TestNvidiaDriverRenders(t *testing.T) {
 	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "nodeSelector": "rlark.io/nvidia-driver=true",
 		"version": "615.71.10", "runUrl": "https://example/NVIDIA-Linux-x86_64-615.71.10.run", "runSha256": "a",
-		"fabricManagerUrl": "https://example/fm.deb", "fabricManagerSha256": "b", "kernelModuleType": "open", "proxy": "http://proxy:6666", "rebootWhenHeld": "true"}
+		"fabricManagerUrl": "https://example/fm.deb", "fabricManagerSha256": "b", "kernelModuleType": "open", "proxy": "http://proxy:6666", "rebootWhenHeld": "true", "hostServices": "elfin-epc"}
 	var daemonSet *appsv1.DaemonSet
 	for _, object := range render(t, "nvidia-driver", values) {
 		daemonSet = object.(*appsv1.DaemonSet)
@@ -469,7 +469,7 @@ func TestNvidiaDriverRenders(t *testing.T) {
 		env[variable.Name] = variable.Value
 	}
 	if !pod.HostNetwork || !pod.HostPID || pod.NodeSelector["rlark.io/nvidia-driver"] != "true" || !*driver.SecurityContext.Privileged ||
-		*pod.TerminationGracePeriodSeconds != 900 || env["VERSION"] != "615.71.10" || env["FM_SHA256"] != "b" || env["PROXY"] != "http://proxy:6666" || env["REBOOT_WHEN_HELD"] != "true" {
+		*pod.TerminationGracePeriodSeconds != 900 || env["VERSION"] != "615.71.10" || env["FM_SHA256"] != "b" || env["PROXY"] != "http://proxy:6666" || env["REBOOT_WHEN_HELD"] != "true" || env["HOST_SERVICES"] != "elfin-epc" {
 		t.Fatalf("nvidia-driver %+v", pod)
 	}
 	if out, err := exec.Command("sh", "-n", "-c", driver.Args[0]).CombinedOutput(); err != nil {
