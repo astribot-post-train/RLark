@@ -39,6 +39,8 @@ spec:
           args:
             - |
               CACHE=/var/cache/rlark-nvidia-driver RUN=$CACHE/NVIDIA-Linux-x86_64-$VERSION.run FM=$CACHE/fabricmanager-$VERSION.deb
+              # Set when the old module stayed referenced with no process holding it: only a reboot (a new boot_id) frees it.
+              HELD=$CACHE/held-$(cat /proc/sys/kernel/random/boot_id)
               h() { nsenter -t 1 -m -u -i -n -- /usr/bin/env "$@"; }
               log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
               loaded() { sed -n 's/.*Kernel Module.*  \([0-9][0-9.]*\)  .*/\1/p' /proc/driver/nvidia/version 2>/dev/null; }
@@ -71,33 +73,50 @@ spec:
                 done
                 return 1
               }
+              # Every module of the driver the node has (nvidia_peermem only with an RDMA stack).
+              load() {
+                h modprobe nvidia && h modprobe nvidia_uvm || return 1
+                for m in nvidia_modeset nvidia_drm nvidia_peermem; do h modinfo $m >/dev/null 2>&1 && h modprobe $m; done
+                return 0
+              }
               install() {
-                peermem=$(grep -q '^nvidia_peermem ' /proc/modules && echo 1)
                 h systemctl stop nvidia-persistenced nvidia-fabricmanager 2>/dev/null
-                unload || { log "the nvidia modules did not unload"; return 1; }
+                if ! unload; then
+                  # The old driver back as it was, for the GPUs to work until the node reboots.
+                  load
+                  h systemctl start nvidia-persistenced nvidia-fabricmanager
+                  h touch "$HELD"
+                  log "the nvidia module stays referenced (refcnt $(cat /sys/module/nvidia/refcnt)) with no process holding it: $(loaded) kept, $VERSION after the node reboots"
+                  return 1
+                fi
                 h sh "$RUN" --silent --no-questions --ui=none --kernel-module-type="$KERNEL_MODULE_TYPE" || return 1
                 if [ -n "$FM_URL" ]; then
                   h sh -c "dpkg -l 'nvidia-fabricmanager*' | awk '/^ii/{print \$2}' | xargs -r dpkg --purge" &&
                     h dpkg -i "$FM" || return 1
                 fi
-                h modprobe nvidia && h modprobe nvidia_uvm || return 1
-                [ -n "$peermem" ] && h modprobe nvidia_peermem
+                load || return 1
                 h systemctl daemon-reload
                 h systemctl enable --now nvidia-persistenced
                 [ -n "$FM_URL" ] && h systemctl enable --now nvidia-fabricmanager
                 h systemctl restart nvidia-cdi-refresh.service 2>/dev/null
                 return 0
               }
+              # A replaced Pod ends at once, except in the middle of an installation (the grace period covers it).
+              trap 'exit 0' TERM INT
               while :; do
                 if [ "$(loaded)" = "$VERSION" ]; then
                   fabric_done && touch /tmp/ready || rm -f /tmp/ready
                 elif ! fetch "$RUN_URL" "$RUN" "$RUN_SHA256" || { [ -n "$FM_URL" ] && ! fetch "$FM_URL" "$FM" "$FM_SHA256"; }; then
                   log "download of $VERSION failed or its sha256 differs"
+                elif h test -f "$HELD"; then
+                  rm -f /tmp/ready
                 elif users=$(gpu_users) && [ -n "$users" ]; then
                   log "driver $(loaded) -> $VERSION waits: GPU in use by $(echo $users)"
                 else
                   log "driver $(loaded) -> $VERSION: installing"
+                  trap '' TERM INT
                   install && log "driver $(loaded) loaded" || log "installation of $VERSION failed"
+                  trap 'exit 0' TERM INT
                 fi
                 sleep 60 & wait $!
               done
