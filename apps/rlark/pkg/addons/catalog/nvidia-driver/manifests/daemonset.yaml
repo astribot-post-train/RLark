@@ -45,9 +45,12 @@ spec:
               fabric_done() { [ ! -d /proc/driver/nvidia-nvswitch/devices ] || h nvidia-smi -q | grep -A1 'Fabric' | grep -q 'Completed'; }
               fetch() {
                 h sh -c "[ -f '$2' ] && echo '$3  $2' | sha256sum -c --quiet" 2>/dev/null && return
-                h mkdir -p $CACHE &&
-                  h env ${PROXY:+https_proxy=$PROXY http_proxy=$PROXY} curl -fsSL --retry 3 -o "$2.part" "$1" &&
-                  h sh -c "echo '$3  $2.part' | sha256sum -c --quiet && mv '$2.part' '$2'"
+                h mkdir -p $CACHE
+                # Resumed where a dropped connection left it: proxies cut a large download midway.
+                for attempt in $(seq 30); do
+                  h env ${PROXY:+https_proxy=$PROXY http_proxy=$PROXY} curl -fsSL -C - -o "$2.part" "$1" && break
+                done
+                h sh -c "echo '$3  $2.part' | sha256sum -c --quiet && mv '$2.part' '$2'" || { h rm -f "$2.part"; return 1; }
               }
               # Processes with a GPU open other than the driver's own services and the device plugin.
               gpu_users() {
