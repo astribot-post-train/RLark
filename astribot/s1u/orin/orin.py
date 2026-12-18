@@ -111,7 +111,7 @@ def payload(directory, environment):
 
 class Orin:
     def __init__(self, address, user, robot_address, node, stopped, launcher, retired, ntp_names=(),
-                 head=camera_timestamps.HEAD_DEPTH):
+                 head=camera_timestamps.HEAD_SDK):
         self.address, self.user, self.node, self.stopped, self.launcher = address, user, node, stopped, launcher
         self.head = head  # the head camera's configuration file (camera_timestamps.py)
         self.retired, self.robot_address = retired, robot_address
@@ -529,7 +529,7 @@ def main():
     orin = Orin(profile["S1U_ORIN_IP_ADDRESS"], profile["S1U_ORIN_USER"], profile["S1U_ROS_IP_ADDRESS"],
                 os.environ["NODE_NAME"], profile["S1U_ORIN_STOPPED"], profile["S1U_ORIN_STOPPED_LAUNCHER"],
                 os.environ.get("S1U_ORIN_RETIRED_UNITS", "").replace(",", " ").split(), profile["S1U_ORIN_NTP_NAMES"].split(),
-                camera_timestamps.HEAD_DEPTH if os.environ["S1U_HEAD_DEPTH"] == "true" else camera_timestamps.HEAD_COLOR)
+                camera_timestamps.HEAD_SDK if os.environ["S1U_HEAD_DEPTH"] == "true" else camera_timestamps.HEAD_COLOR)
     print("Orin of %s at %s: payloads %s" % (orin.node, orin.address, ", ".join(
         "%s %s" % (name, version) for name, (version, _) in orin.payloads.items()) or "none"), flush=True)
     threading.Thread(target=orin_cameras.watch_cameras, args=(orin,), daemon=True).start()

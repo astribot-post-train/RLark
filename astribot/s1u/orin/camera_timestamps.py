@@ -5,9 +5,10 @@ The vendor's camera library (libastribot_camera_lib.so, no source) stamps a UVC 
 and drops the kernel's buffer time. The patch, made against its decompiled V4l2UvcCamera::captureOnce, calls ROUTINE,
 placed in the code segment's zero padding, instead: the kernel's first-packet time on the wall clock, and for camera id
 9 (the head's Femto Bolt, which holds a frame about 57 ms before sending it) 57 ms earlier. The head runs the
-configuration file the Addon declares (orin.py): the vendor's own head_depth_camera.yaml, color and depth through the
-Orbbec SDK, whose depth engine runs on the host and whose frames the patch does not stamp; or the vendor's color-only
-UVC head_depth_camera_color.yaml, stamped like the other cameras.
+configuration file the Addon declares (orin.py): HEAD_SDK, color and depth through the Orbbec SDK, whose depth engine
+runs on the host and whose frames the patch does not stamp; or the vendor's color-only UVC head_depth_camera_color.yaml,
+stamped like the other cameras. HEAD_SDK is ours: the vendor's head_depth_camera.yaml is that on some robots and
+color-only UVC on others.
 
     python3 - apply HEAD_CONFIG
     python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
@@ -31,7 +32,21 @@ LIBRARY = DRIVER / "astribot_camera/lib/libastribot_camera_lib.so"
 CONFIG = DRIVER / "astribot_camera/config/camera_config/camera_config.yaml"
 SCRIPTS = Path.home() / "astribot_workspace/astribot_scripts/scripts/debug_scripts"
 KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's two files as they were
-HEAD_DEPTH, HEAD_COLOR = "head_depth_camera.yaml", "head_depth_camera_color.yaml"
+HEAD_DEPTH, HEAD_COLOR, HEAD_SDK = "head_depth_camera.yaml", "head_depth_camera_color.yaml", "rlark_head_color_depth.yaml"
+# The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have it.
+HEAD_SDK_CONFIG = """Location: "Head"
+CameraModel: "orbbec_bolt"
+CameraType: 3
+SerialNumber: "CL8M84100H0"
+ColorInputFormat: "MJPEG"
+ColorOutputFormat: "RGB"
+DepthInputFormat: "Y16"
+DepthOutputFormat: "Y16"
+Fps: 30
+Resolution:
+    color: [1280, 720]
+    depth: [640, 576]
+"""
 # ldr w10,[x0,#16] (the camera's id_); clock_gettime REALTIME and MONOTONIC; x1 = the frame's v4l2 time [sp,#0x70] +
 # (REALTIME - MONOTONIC) in us; if w10 == 9: x1 -= 57000; ret.
 ROUTINE = bytes.fromhex(
@@ -97,6 +112,7 @@ def apply(head):
         if hashlib.md5(data).hexdigest() != patched:
             sys.exit("the patched library is not the expected one")
         replace(LIBRARY, data)
+    replace(CONFIG.parent / "per_camera_config" / HEAD_SDK, HEAD_SDK_CONFIG.encode())
     # From the vendor's file each time, so the head goes from either configuration to the other.
     replace(CONFIG, (KEPT / "camera_config.vendor.yaml").read_text().replace('"%s"' % HEAD_DEPTH, '"%s"' % head).encode())
     stop()  # last: whatever starts the driver next starts it on these files
@@ -107,6 +123,7 @@ def restore(orin, robot):
     for kept, path in (("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG)):
         if (KEPT / kept).exists():
             replace(path, (KEPT / kept).read_bytes())
+    (CONFIG.parent / "per_camera_config" / HEAD_SDK).unlink(missing_ok=True)
     environment = dict(os.environ, ASTRIBOT_ROS="1", ASTRIBOT_ROS_INSTALL_PATH="/opt/ros/noetic", ROS_IP=orin,
                        ROS_MASTER_URI="http://%s:11311" % robot, ASTRIBOT_CAMERA_INFO_PATH="/etc/config/camera_info.json",
                        ASTRIBOT_CAMERA_INSTALL_PATH=str(DRIVER))
