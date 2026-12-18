@@ -39,8 +39,6 @@ spec:
           args:
             - |
               CACHE=/var/cache/rlark-nvidia-driver RUN=$CACHE/NVIDIA-Linux-x86_64-$VERSION.run FM=$CACHE/fabricmanager-$VERSION.deb
-              # Set when the old module stayed referenced with no process holding it: only a reboot (a new boot_id) frees it.
-              HELD=$CACHE/stuck-$(cat /proc/sys/kernel/random/boot_id)
               h() { nsenter -t 1 -m -u -i -n -- /usr/bin/env "$@"; }
               log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
               loaded() { sed -n 's/.*Kernel Module.*  \([0-9][0-9.]*\)  .*/\1/p' /proc/driver/nvidia/version 2>/dev/null; }
@@ -61,6 +59,10 @@ spec:
                   case " nvidia-device-p nvidia-persiste nv-fabricmanage $HOST_SERVICES " in *" $comm "*) continue ;; esac
                   ls -l $p/fd 2>/dev/null | grep -q ' /dev/nvidia[0-9]' && echo "${p#/proc/}:$comm"
                 done
+              }
+              # Every process with any NVIDIA device open, for the log when the module does not unload.
+              holders() {
+                for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null | grep -q ' /dev/nvidia' && echo "${p#/proc/}:$(cat $p/comm 2>/dev/null)"; done
               }
               unload() {
                 # Persistence mode keeps the module referenced with no process holding a device.
@@ -83,11 +85,10 @@ spec:
                 # The host's own services that hold a GPU (a cloud's monitoring agent) stop for the switch.
                 h systemctl stop nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES 2>/dev/null
                 if ! unload; then
-                  # The old driver back as it was, for the GPUs to work until the node reboots.
+                  log "the nvidia module stays referenced (refcnt $(cat /sys/module/nvidia/refcnt)), held by: $(echo $(holders))"
+                  # The old driver back as it was, for the GPUs to work until the next try.
                   load
                   h systemctl start nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES
-                  h touch "$HELD"
-                  log "the nvidia module stays referenced (refcnt $(cat /sys/module/nvidia/refcnt)) with no process holding it: $(loaded) kept, $VERSION after the node reboots"
                   return 1
                 fi
                 h sh "$RUN" --silent --no-questions --ui=none --kernel-module-type="$KERNEL_MODULE_TYPE" || return 1
@@ -110,21 +111,15 @@ spec:
                   fabric_done && touch /tmp/ready || rm -f /tmp/ready
                 elif ! fetch "$RUN_URL" "$RUN" "$RUN_SHA256" || { [ -n "$FM_URL" ] && ! fetch "$FM_URL" "$FM" "$FM_SHA256"; }; then
                   log "download of $VERSION failed or its sha256 differs"
-                elif h test -f "$HELD"; then
-                  rm -f /tmp/ready
-                  # Once per version: a module still held after that reboot is a person's to look at, not a reboot loop.
-                  if [ "$REBOOT_WHEN_HELD" = true ] && ! h test -f "$CACHE/rebooted-$VERSION" && [ -z "$(gpu_users)" ]; then
-                    h touch "$CACHE/rebooted-$VERSION"
-                    log "rebooting the node to switch to $VERSION"
-                    h systemctl reboot
-                  fi
                 elif users=$(gpu_users) && [ -n "$users" ]; then
                   log "driver $(loaded) -> $VERSION waits: GPU in use by $(echo $users)"
                 else
                   log "driver $(loaded) -> $VERSION: installing"
                   trap '' TERM INT
-                  install && log "driver $(loaded) loaded" || log "installation of $VERSION failed"
+                  install; installed=$?
                   trap 'exit 0' TERM INT
+                  # Each try stops the GPUs for a minute or two: a failed one waits an hour.
+                  [ $installed = 0 ] && log "driver $(loaded) loaded" || { log "installation of $VERSION failed, next try in an hour"; sleep 3600 & wait $!; }
                 fi
                 sleep 60 & wait $!
               done
@@ -136,7 +131,6 @@ spec:
             - {name: FM_SHA256, value: {{ .Values.fabricManagerSha256 | printf "%q" }}}
             - {name: KERNEL_MODULE_TYPE, value: {{ .Values.kernelModuleType | printf "%q" }}}
             - {name: PROXY, value: {{ .Values.proxy | printf "%q" }}}
-            - {name: REBOOT_WHEN_HELD, value: {{ .Values.rebootWhenHeld | printf "%q" }}}
             - {name: HOST_SERVICES, value: {{ .Values.hostServices | printf "%q" }}}
           readinessProbe:
             exec:
