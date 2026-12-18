@@ -35,7 +35,7 @@ https://36.103.180.169:51820 {
 		respond @private 404
 		respond @foreign_origin 403
 		reverse_proxy http://10.254.240.4:30800 {
-			header_up Cookie "access_token={http.request.cookie.access_token}"
+			header_up Cookie "access_token={http.request.cookie.access_token}; astribot_session={http.request.cookie.__Host-Http-astribot_session}"
 			header_down Set-Cookie "^(?i:__Host-Http-astribot_session|astribot_session)=.*$" ""
 			header_down Set-Cookie "^(.+)$" "$1; Secure"
 		}
