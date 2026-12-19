@@ -153,7 +153,7 @@ func TestAllocateTakesTheLowestFreeAddressAfterTheManagementMachine(t *testing.T
 func TestPrecheckReadsTheMachineAndRefusesWhatIsMissing(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork())
 	machine := &fakeMachine{answers: map[string]string{"echo \"hostname=": strings.Join([]string{
-		"hostname=bd-gpu-1", "os=Ubuntu 22.04.5 LTS", "kernel=6.8.0", "systemd=yes", "tar=yes",
+		"hostname=bd-gpu-1", "os=Ubuntu 22.04.5 LTS", "kernel=6.8.0", "systemd=yes", "tar=yes", "curl=yes",
 		"gpu=NVIDIA RTX PRO 6000", "gpu=NVIDIA RTX PRO 6000", "diskfree=" + "800000000000", "address=192.168.0.10",
 		"route=192.168.0.0/24", "route=192.168.0.10/24", "route=127.0.0.1/8",
 	}, "\n")}}
@@ -172,6 +172,14 @@ func TestPrecheckReadsTheMachineAndRefusesWhatIsMissing(t *testing.T) {
 	}
 	if !strings.Contains(readback, "2 × NVIDIA RTX PRO 6000") {
 		t.Fatalf("readback = %q", readback)
+	}
+	// curl is installed by the precheck itself; a machine where that failed stops here, not stages later.
+	if !strings.Contains(machine.ran[0], "apt-get install -qy curl") {
+		t.Fatal("the precheck installs a missing curl")
+	}
+	machine.answers["echo \"hostname="] = strings.Replace(machine.answers["echo \"hostname="], "curl=yes", "wireguard=yes", 1)
+	if _, err := testProvisionRun(g, machine).precheck(context.Background(), &rlarkv1alpha1.ClusterProvision{}); err == nil || !strings.Contains(err.Error(), "curl") {
+		t.Fatalf("err = %v, want the missing curl named", err)
 	}
 }
 

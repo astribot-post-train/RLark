@@ -6,13 +6,13 @@
 
 | # | 阶段 | 做什么 | 读回 |
 |---|---|---|---|
-| 1 | `precheck` | SSH 登录并记下主机指纹；系统、内核、`modprobe wireguard`、GPU、`/var/lib` 剩余、内网地址；节点名 = 主机名小写，不能重名 | 不满足的项写清楚并停下 |
+| 1 | `precheck` | SSH 登录并记下主机指纹；系统、内核、`modprobe wireguard`、没有 curl 时用 apt 装上（入网命令和安装包下载要用）、GPU、`/var/lib` 剩余、内网地址；节点名 = 主机名小写，不能重名 | 不满足的项写清楚并停下 |
 | 2 | `bundle` | 从 Station API 取安装包流进 `/var/lib/rlark/bootstrap`；装 station-gateway；机器上生成 WireGuard 私钥 | 包的 sha256 一致 |
 | 3 | `declare` | 写 SiteNetwork：名字 `cp.<集群>.rlark.internal`、新场站、这台枢纽（地址池里挑隧道地址，公网端点 `:51820`；端点是内网地址时只声明成 `Site`，并和同网段已有枢纽的场站互相 `reaches`；端点就是 SSH 地址时（路由器把端口转给它后面的机器），管理机所在的场站也和它互相 `reaches`，因为 Gateway 刚从管理机登录过这个地址）；从 10.200.0.0/16 起挑不冲突的 Pod / Service 网段 | `status.declared` 里有这台 |
 | 4 | `control-plane` | `station-bootstrap control-plane`；空闲盘 ≥300G 时加节点卷 `site-cache` | 节点 Ready；Gateway 经隧道连上 `<隧道地址>:6443` |
 | 5 | `agent` | 签 agent 证书和拉取凭据，装集群 agent，声明节点 agent，给发布建凭据 | Cluster Online |
 | 6 | `station` | Station 成员登记（`apps/rlark/astribot/stationmember`） | station-agent-host 就绪，节点 Enrolled |
-| 7 | `addons` | 有卡时打 `rlark.io/accelerator=nvidia`、写卡型 `rlark.io/gpu-model`（SSH 入网的 `gpu` 阶段也写）并装 `nvidia-gpu`；装 `registry-trust`、`csi-driver-rclone`；有 `site-cache` 卷时装 `site-registry role=cache` 并把本站的 `registry.rlark.internal` 指到本机；所有集群都有的 S3 存储加上新集群 | 每个 Addon Ready |
+| 7 | `addons` | 有卡时打 `rlark.io/accelerator=nvidia`、写卡型 `rlark.io/gpu-model`（SSH 入网的 `gpu` 阶段也写）并装 `nvidia-gpu`；装 `registry-trust`、`csi-driver-rclone`；有 `site-cache` 卷时装 `site-registry role=cache`（`prewarm` 为空：发布里的预热清单是机器人站点的镜像，新站点按需拉取）并把本站的 `registry.rlark.internal` 指到本机；所有集群都有的 S3 存储加上新集群 | 每个 Addon Ready |
 | 8 | `accept` | 提交一个小 Job（有卡跑 `nvidia-smi -L`，否则 `hostname`） | 日志里读到结果后删 Job |
 
 - 第一台机器没有能连到的地址（只能上公网）时填 `node_name`，不填地址和口令：`precheck`、`bundle` 由机器上那一行命令自己做（记为 Skipped），`declare` 只声明场站、名字和网段（机器是叶子，由入网许可声明），`control-plane` 等机器：`POST .../{name}/code` 给出入网码（默认 2 小时，最长 7 天，重发则前一个作废），机器用它成为控制面，把 admin.conf、仓库 CA 和显卡型号交给 Station API（Secret `station-control-planes/control-plane-<集群>`），Gateway 在 `station` 阶段做完后删掉它。等的时候 Gateway 重启会接着等；码过期没人用则停在这一步，重试不要口令。这样建的集群不自动给存储（存储带着凭据），由管理员在控制台给。

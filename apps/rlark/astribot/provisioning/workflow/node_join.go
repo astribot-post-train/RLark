@@ -259,7 +259,9 @@ func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machin
 	case declared.PublicKey != "" && reached && declared.PublicKey == facts.PublicKey:
 		facts.Route = rlarkv1alpha1.NodeJoinRouteTunnelUp
 		return route + " reached through the machine's tunnel → the tunnel is not rebuilt", nil
-	case declared.PublicKey == "" && reached:
+	// A tunnel endpoint given with the join says others dial the machine there (a router forwarding to it): it joins
+	// as a hub even when it reaches Station API directly.
+	case declared.PublicKey == "" && reached && j.Spec.Machine.TunnelEndpoint == "":
 		facts.Route = rlarkv1alpha1.NodeJoinRouteDirect
 		return route + " reached directly → no tunnel needed", nil
 	}

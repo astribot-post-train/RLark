@@ -37,8 +37,11 @@ const (
 )
 
 // precheckScript reads what the stages need to know of the machine; it changes nothing but loading the
-// wireguard module.
+// wireguard module and installing curl, which the join line and the installer's download use (a minimal Ubuntu
+// has none), as a public join does.
 const precheckScript = `set -u
+command -v curl >/dev/null || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy curl; } >/dev/null 2>&1
+command -v curl >/dev/null && echo curl=yes
 echo "hostname=$(hostname | tr '[:upper:]' '[:lower:]')"
 . /etc/os-release && echo "os=$PRETTY_NAME"
 echo "kernel=$(uname -r)"
@@ -56,7 +59,7 @@ if [ -s /var/lib/station/wg/private.key ] && [ -x /opt/rlark/bin/station-gateway
 `
 
 // ReadMachine reads what a machine that becomes a node of a site needs, and refuses one that lacks it: systemd, tar,
-// the wireguard module, an address of its own network, floor bytes free in /var/lib. It reads too the sha256 of the
+// curl, the wireguard module, an address of its own network, floor bytes free in /var/lib. It reads too the sha256 of the
 // installer the machine holds and its tunnel key, when it has them.
 func ReadMachine(ctx context.Context, machine Machine, floor int64) (rlarkv1alpha1.ClusterProvisionFacts, string, error) {
 	var facts rlarkv1alpha1.ClusterProvisionFacts
@@ -106,7 +109,7 @@ func ReadMachine(ctx context.Context, machine Machine, floor int64) (rlarkv1alph
 	readback := fmt.Sprintf("%s, %s, kernel %s; %s; /var/lib %s free; private address %s", facts.NodeName, facts.OS, facts.Kernel, DescribeGPUs(facts.GPUs), facts.DiskFree, facts.PrivateAddress)
 
 	var missing []string
-	for key, what := range map[string]string{"systemd": "systemd", "tar": "tar", "wireguard": "the wireguard kernel module"} {
+	for key, what := range map[string]string{"systemd": "systemd", "tar": "tar", "wireguard": "the wireguard kernel module", "curl": "curl (apt-get could not install it)"} {
 		if !seen[key] {
 			missing = append(missing, what)
 		}

@@ -218,6 +218,8 @@ func (r *provisionRun) siteCache(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 		"secret": siteRegistrySecret,
 		// Each site's own (no release states them): a new site's first cache pulls them from the origin, not through itself.
 		"image": release.Images["site-registry"], "relayImage": release.Images["site-registry-relay"],
+		// The release's prewarm list is the robots' site's images; a new site pulls what its Jobs run on demand.
+		"prewarm": "",
 	}})
 	if err != nil {
 		return "", err

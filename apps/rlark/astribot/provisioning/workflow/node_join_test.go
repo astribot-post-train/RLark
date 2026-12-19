@@ -152,7 +152,7 @@ func (s *joinScene) answer(script string) (string, error) {
 	case script == "hostname":
 		return "Box\n", nil
 	case strings.Contains(script, `echo "hostname=`):
-		return "hostname=box\nos=Ubuntu 22.04\nkernel=5.15\nsystemd=yes\ntar=yes\nwireguard=yes\ndiskfree=200000000000\naddress=192.168.22.2\n" + s.precheck, nil
+		return "hostname=box\nos=Ubuntu 22.04\nkernel=5.15\nsystemd=yes\ntar=yes\ncurl=yes\nwireguard=yes\ndiskfree=200000000000\naddress=192.168.22.2\n" + s.precheck, nil
 	case strings.Contains(script, "/dev/tcp/") && !strings.Contains(script, "--status"):
 		for address, reached := range s.reach {
 			if reached && strings.Contains(script, "/dev/tcp/"+strings.Replace(address, ":", "/", 1)+"'") {
@@ -332,6 +332,25 @@ func TestAMachineThatReachesStationAPIJoinsInStages(t *testing.T) {
 	joins, err := NodeJoinsOf(context.Background(), s.g.kubeClient, "cluster-a")
 	if err != nil || len(joins) != 1 || joins[0].Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || joins[0].Status.Stage != stageGPU {
 		t.Fatalf("joins: %v, err: %v", joins, err)
+	}
+}
+
+// A machine behind a router that forwards a port to it: others dial it at the join's tunnel endpoint, so it joins as
+// a hub through its own tunnel although it reaches Station API directly.
+func TestAJoinWithATunnelEndpointBuildsTheTunnelThoughStationAPIIsReached(t *testing.T) {
+	s := newJoinScene(t, joinNetwork(nil, nil), readyNode(2))
+	s.reach["10.11.14.128:18443"] = true
+	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"`+joinPassword+`","tunnel_endpoint":"1.2.3.4:40001"}`); code != http.StatusCreated {
+		t.Fatalf("create = %d %v", code, out)
+	}
+	route := rlarkv1alpha1.NodeJoinRoute("")
+	for deadline := time.Now().Add(5 * time.Second); route == "" && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if j, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(context.Background(), "cluster-a.box", metav1.GetOptions{}); err == nil {
+			route = j.Status.Facts.Route
+		}
+	}
+	if route != rlarkv1alpha1.NodeJoinRouteTunnel {
+		t.Fatalf("route = %q, want the machine's own tunnel", route)
 	}
 }
 
