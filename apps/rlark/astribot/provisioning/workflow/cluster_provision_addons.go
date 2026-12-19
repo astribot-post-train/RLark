@@ -275,8 +275,10 @@ func (g *Service) addClusterToSiteStorage(ctx context.Context, cluster string) (
 // checkJob is the Job that checks a new cluster on its node: it prints the node's GPUs, or its host name on a
 // machine without; want is what its output must hold.
 func checkJob(name, image string, facts rlarkv1alpha1.ClusterProvisionFacts) (*rlarkv1alpha1.Job, string) {
-	run, want := "hostname; sleep infinity", facts.NodeName
-	container := corev1.Container{Name: "main", Image: image, ImagePullPolicy: corev1.PullIfNotPresent}
+	// A Pod's hostname is its own name: the node it runs on comes from the downward API.
+	run, want := "echo node=$NODE_NAME; sleep infinity", "node="+facts.NodeName
+	container := corev1.Container{Name: "main", Image: image, ImagePullPolicy: corev1.PullIfNotPresent,
+		Env: []corev1.EnvVar{{Name: "NODE_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}}}}
 	if len(facts.GPUs) > 0 {
 		run, want = "nvidia-smi -L; sleep infinity", "GPU 0: "
 		container.Resources.Limits = corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}
@@ -303,8 +305,8 @@ func checkJob(name, image string, facts rlarkv1alpha1.ClusterProvisionFacts) (*r
 	return job, want
 }
 
-// accept runs a small Job on the new cluster's node and reads what it printed: the GPUs it was given, or its
-// host's name. Its image is the release's cluster-check. The Job is deleted once its output is read.
+// accept runs a small Job on the new cluster's node and reads what it printed: the GPUs it was given, or the
+// node it ran on. Its image is the release's cluster-check. The Job is deleted once its output is read.
 func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
 	if err := r.g.checkProvisionCluster(ctx, p, types.UID(p.Annotations[provisionClusterReceipt])); err != nil {
 		return "", err

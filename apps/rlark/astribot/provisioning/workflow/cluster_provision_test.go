@@ -849,3 +849,13 @@ func TestClearSucceedsWhenSiteNetworkIsAbsent(t *testing.T) {
 		t.Fatalf("provision should be deleted: %v", err)
 	}
 }
+
+// A Pod's hostname is its own name, so the check of a node without GPUs reads the node from the downward API.
+func TestTheCheckJobOfANodeWithoutGPUsPrintsItsNode(t *testing.T) {
+	job, want := checkJob("check-x", "ubuntu", rlarkv1alpha1.ClusterProvisionFacts{NodeName: "baidu"})
+	container := job.Spec.Tasks[0].Workload.Template.Spec.Containers[0]
+	if want != "node=baidu" || len(container.Env) != 1 || container.Env[0].ValueFrom.FieldRef.FieldPath != "spec.nodeName" ||
+		!strings.Contains(string(job.Spec.Tasks[0].Workload.Parameters.Raw), "echo node=$NODE_NAME") {
+		t.Fatalf("want %q, env %+v, run %s", want, container.Env, job.Spec.Tasks[0].Workload.Parameters.Raw)
+	}
+}
