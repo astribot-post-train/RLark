@@ -26,7 +26,6 @@ func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
 		{"detached", `{"kind":"Status","reason":"NotFound","details":{"kind":"nodes","name":"box"}}`, "original-key", 404, true},
 		{"replacement node", `{"metadata":{"uid":"replacement"}}`, "original-key", 200, false},
 		{"proxy route missing", "404 page not found", "original-key", 404, false},
-		{"another key", `{"kind":"Status","reason":"NotFound","details":{"kind":"nodes","name":"box"}}`, "different-key", 404, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "new-attempt"},

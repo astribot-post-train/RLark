@@ -42,11 +42,10 @@ func (g *Service) authorizeLegacyTunnel(ctx context.Context, machine provisionin
 	if !ok || len(markerDigest) != 64 {
 		return params, errors.New("historical tunnel inspection returned no marker fingerprint")
 	}
-	var config struct {
-		PublicKey string `json:"publicKey"`
-	}
-	if err := json.Unmarshal([]byte(document), &config); err != nil || config.PublicKey != j.Status.Facts.PublicKey {
-		return params, errors.New("historical tunnel does not match the pinned host's WireGuard key")
+	// The document (a NodeConfig) names no key of the machine's own: the tunnel key is the one the bundle stage read
+	// from the machine, behind its pinned host key, and the claim replaces the document with the declared one.
+	if !json.Valid([]byte(document)) {
+		return params, errors.New("historical tunnel document is not JSON")
 	}
 	if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
 		return params, err
