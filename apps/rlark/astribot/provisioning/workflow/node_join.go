@@ -309,6 +309,20 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		return "", err
 	}
 	cluster, node := j.Spec.ClusterID, j.Spec.NodeName
+	// The record of a machine that had this name and never left (its cluster deleted with it) is enrolled with that
+	// machine's key, and the declared document would answer it, not this machine. Retired, the record is this
+	// machine's once it enrolls.
+	enrollment, err := r.g.networkEnrollment(ctx, r.namespace, node)
+	if err != nil {
+		return "", err
+	}
+	if enrollment != nil && !enrollment.Spec.Retired && enrollment.Spec.PublicKey != facts.PublicKey {
+		patch := fmt.Sprintf(`{"metadata":{"resourceVersion":%q},"spec":{"retired":true}}`, enrollment.ResourceVersion)
+		if _, err := r.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(r.namespace).Patch(ctx, node, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+			return "", fmt.Errorf("retire the record of the machine %s was before: %w", node, err)
+		}
+		r.line(ctx, stageDeclare, "retired the record of the machine "+node+" was before (key "+enrollment.Spec.PublicKey+")")
+	}
 	address, generation, err := r.g.declareHub(ctx, cluster, node, facts.PrivateAddress, facts.PublicKey, endpoint)
 	if err != nil {
 		return "", fmt.Errorf("declare the machine in the SiteNetwork: %w", err)

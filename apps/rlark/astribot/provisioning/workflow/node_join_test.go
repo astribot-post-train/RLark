@@ -354,6 +354,30 @@ func TestAJoinWithATunnelEndpointBuildsTheTunnelThoughStationAPIIsReached(t *tes
 	}
 }
 
+// A machine joined under the name of one that never left (its cluster was deleted with it) retires that machine's
+// record when it is declared: enrolled with the earlier key, the record would take this machine's document.
+func TestAJoinRetiresTheRecordOfTheMachineItReplaces(t *testing.T) {
+	s := newJoinScene(t, joinNetwork(nil, nil), readyNode(0))
+	enrollments := s.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a")
+	if _, err := enrollments.Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment", "metadata": map[string]interface{}{"name": "box", "namespace": "agent-a"},
+		"spec": map[string]interface{}{"clusterID": "cluster-a", "publicKey": "the-replaced-machine"},
+	}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"`+joinPassword+`","tunnel_endpoint":"1.2.3.4:40001"}`); code != http.StatusCreated {
+		t.Fatalf("create = %d %v", code, out)
+	}
+	retired := false
+	for deadline := time.Now().Add(5 * time.Second); !retired && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		record, _ := enrollments.Get(context.Background(), "box", metav1.GetOptions{})
+		retired, _, _ = unstructured.NestedBool(record.Object, "spec", "retired")
+	}
+	if !retired {
+		t.Fatal("the replaced machine's record was not retired")
+	}
+}
+
 // 11-18, the second join of the Baidu machine: a machine declared with its key whose tunnel answers is joined through
 // it, without its installer sent again or its declaration written again.
 func TestAMachineWhoseTunnelAnswersIsNotGivenItAgain(t *testing.T) {
