@@ -172,13 +172,14 @@ systemctl daemon-reload
 and starts the site tunnel on it; run again, it changes nothing. */}}
 {{- /* tunnel starts the machine's tunnel from the declared document. One left from an earlier member of the machine
 runs on the documents computed for that member (its address too), the agent's and station-gateway's copy beside its
-key, which it prefers to the declared one: they go, and the tunnel starts again. The stage runs before the cluster's
-own network agent writes one. */}}
+key, which it prefers to the declared one, and its interface keeps that address beside a new one: they go, and the
+tunnel starts again. The stage runs before the cluster's own network agent writes one. */}}
 {{- define "tunnel"}}set -eu
 umask 077
 cat > /etc/rlark/station/bootstrap.json
 rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
 ! systemctl is-active -q rlark-station-gateway || systemctl stop rlark-station-gateway
+! ip link show st-wg0 >/dev/null 2>&1 || ip link del st-wg0
 {{bootstrapDir}}/station-bootstrap tunnel 2>&1
 {{end}}
 

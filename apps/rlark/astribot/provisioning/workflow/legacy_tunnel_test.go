@@ -173,8 +173,9 @@ func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 func TestATunnelStartsFromTheDeclaredDocument(t *testing.T) {
 	for _, name := range []string{"start-legacy-tunnel", "claim-join-tunnel"} {
 		script := hostScript(name, hostScriptParams{Owner: "new-attempt", Identity: "cluster-a/box"})
-		removed, stopped, started := strings.Index(script, "rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json"), strings.Index(script, "systemctl stop rlark-station-gateway"), strings.Index(script, "station-bootstrap tunnel")
-		if removed < 0 || stopped < removed || started < stopped {
+		removed, stopped, deleted, started := strings.Index(script, "rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json"),
+			strings.Index(script, "systemctl stop rlark-station-gateway"), strings.Index(script, "ip link del st-wg0"), strings.Index(script, "station-bootstrap tunnel")
+		if removed < 0 || stopped < removed || deleted < stopped || started < deleted {
 			t.Fatalf("%s: %s", name, script)
 		}
 	}
