@@ -51,7 +51,7 @@
 - 勾选后停在机器自身问题上的（口令被拒、密钥变了、号被占、连不上、机型声明不全等），可以换机型或号重新勾选；`HubUnreachable`、`InspectFailed` 由 RLark 自己重试。`NodeClass.spec.discovery.hostKeyFingerprints` 因此可以不写。
 - 入网操作栏里失败的记录点「清除记录」由 RLark 自己清掉，不用手工删：停住的批量入网或换手用 `rlarkctl machine withdraw <machine>`（`POST /api/v1/station/machines/{name}/withdraw`）撤回，先撤请求再删停住的 NodeOperation，已是节点的机器人仍是节点、照旧归属，还没入网的回到待加入；正在进行的拒绝（409）。过期的入网码按名字移除（`rlarkctl admission clear`），集群里没有这个节点、也没有 Machine 再指着这个名字时，入网许可连同它占的地址一起删掉；Machine 还指着的保留，Machine 靠它知道节点已移除。
 - 不再要的机器（下线多日、换了身份要重新勾选入网的）用 `rlarkctl machine forget <machine>`（`DELETE /api/v1/station/machines/{name}`）从 RLark 忘掉，连同入网它的 NodeOperation 和 NodeJoin（新 Machine 的代数从 1 算，留着同名的 join 会被当成已用过）；已入网和正在入网的拒绝（正在入网和机器列表的 `joining` 一致：勾选后还没开始、`HubUnreachable`/`InspectFailed` 在重试的都算），先 `node remove` 或等入网停下。再被扫到就是新发现的机器，要重新勾选。
-- SSH 入网的 `declare`：这个节点名已有一份站点节点记录（NetworkEnrollment），而记录的公钥和这台机器的不同（换了机器，旧机器的集群被删、没走移除节点），先把旧记录标成 retired，否则 station-controller 把声明的隧道文档答给旧记录、`status.declared` 里没有新机器。新机器兑换入网码后接管这份记录。填了隧道公网端点的入网一律建隧道（不走直连）；`precheck` 在机器没有 curl 时用 apt 装上。
+- SSH 入网的 `declare`：这个节点名已有一份站点节点记录（NetworkEnrollment），还在用（旧集群被删、节点没走移除；换了机器或还是这台都一样），先把旧记录标成 retired，否则 station-controller 把声明的隧道文档答给旧记录、`status.declared` 里没有新机器。新机器兑换入网码后接管这份记录。填了隧道公网端点的入网一律建隧道（不走直连）；`precheck` 在机器没有 curl 时用 apt 装上。
 - RLark 自己的登录密钥（管理面 Secret `station-member-credentials/rlark-machine-login`，第一次用时生成）：建集群和 SSH 入网用口令登录后，把它的公钥加进机器 `root` 的 `authorized_keys`（sshd 默认允许 root 用密钥登录）。之后重试要登录机器的阶段可以不给口令，Gateway 用这把密钥以 root 登录，主机密钥仍须是记下的那把；登不上时提示带口令重试。
 - SSH 入网在机器上以 systemd 单元 `rlark-join` 运行，日志 `/var/log/rlark-join.log`；Gateway 断开不影响它。
 

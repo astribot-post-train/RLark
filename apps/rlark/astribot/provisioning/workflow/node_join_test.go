@@ -360,14 +360,20 @@ func TestAJoinWithATunnelEndpointBuildsTheTunnelThoughStationAPIIsReached(t *tes
 	}
 }
 
-// A machine joined under the name of one that never left (its cluster was deleted with it) retires that machine's
-// record when it is declared: enrolled with the earlier key, the record would take this machine's document.
+// A machine joined under the name of one that never left (its cluster was deleted with it, the same machine or
+// another) retires that record when it is declared: still enrolled, the record would take the declared document.
 func TestAJoinRetiresTheRecordOfTheMachineItReplaces(t *testing.T) {
+	for _, key := range []string{"the-replaced-machine", joinKey} {
+		joinRetiresTheRecordWithKey(t, key)
+	}
+}
+
+func joinRetiresTheRecordWithKey(t *testing.T, key string) {
 	s := newJoinScene(t, joinNetwork(nil, nil), readyNode(0))
 	enrollments := s.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a")
 	if _, err := enrollments.Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment", "metadata": map[string]interface{}{"name": "box", "namespace": "agent-a"},
-		"spec": map[string]interface{}{"clusterID": "cluster-a", "publicKey": "the-replaced-machine"},
+		"spec": map[string]interface{}{"clusterID": "cluster-a", "publicKey": key},
 	}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +386,7 @@ func TestAJoinRetiresTheRecordOfTheMachineItReplaces(t *testing.T) {
 		retired, _, _ = unstructured.NestedBool(record.Object, "spec", "retired")
 	}
 	if !retired {
-		t.Fatal("the replaced machine's record was not retired")
+		t.Fatalf("the earlier record with key %s was not retired", key)
 	}
 }
 
