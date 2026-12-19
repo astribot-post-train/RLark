@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -10,6 +11,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"golang.org/x/crypto/ssh"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -29,8 +31,9 @@ type stagedRecord interface {
 	read(ctx context.Context) error
 	// runStage does the stage's work on the object read; it answers what it read back.
 	runStage(ctx context.Context, stage string) (string, error)
-	// dial logs in to the object's machine.
+	// dial logs in to the object's machine with the password given; dialKey logs in with RLark's login key.
 	dial(ctx context.Context) (provisioning.Machine, error)
+	dialKey(ctx context.Context, key ssh.Signer) (provisioning.Machine, error)
 	// audit records the state a stage reached, where the object keeps an audit trail.
 	audit(ctx context.Context, stage, state string)
 }
@@ -57,8 +60,10 @@ type stagedRun struct {
 	password     []byte
 	sudoPassword []byte
 	machine      provisioning.Machine
-	progressSent time.Time
-	record       stagedRecord
+	// keyAuthorized: the password login of this run has put RLark's login key on the machine.
+	keyAuthorized bool
+	progressSent  time.Time
+	record        stagedRecord
 }
 
 // start runs the stages in the background from stage on; false when the object's run already runs.
@@ -139,17 +144,30 @@ func (r *stagedRun) line(ctx context.Context, stage, text string) {
 	})
 }
 
-// needMachine logs in to the machine, once in a run.
+// needMachine logs in to the machine, once in a run: with the password given, which then puts RLark's login key on
+// the machine for root, or without one, with that key.
 func (r *stagedRun) needMachine(ctx context.Context) (provisioning.Machine, error) {
-	if r.machine != nil {
-		return r.machine, nil
+	key, err := r.g.loginKey(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read RLark's login key: %w", err)
 	}
-	if len(r.password) == 0 {
-		return nil, errors.New("this stage logs in to the machine: retry with its SSH password")
+	if r.machine == nil && len(r.password) == 0 {
+		if r.machine, err = r.record.dialKey(ctx, key); err != nil {
+			return nil, fmt.Errorf("log in with RLark's login key, which a password login puts on the machine (retry with the SSH password): %w", err)
+		}
 	}
-	machine, err := r.record.dial(ctx)
-	r.machine = machine
-	return machine, err
+	if r.machine == nil {
+		if r.machine, err = r.record.dial(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if len(r.password) > 0 && !r.keyAuthorized {
+		if err := provisioning.AuthorizeLoginKey(ctx, r.machine, key); err != nil {
+			return nil, fmt.Errorf("authorize RLark's login key on the machine: %w", err)
+		}
+		r.keyAuthorized = true
+	}
+	return r.machine, nil
 }
 
 // interruptedStage is what a stage that was running when the Gateway stopped is: stopped where it was, and retried

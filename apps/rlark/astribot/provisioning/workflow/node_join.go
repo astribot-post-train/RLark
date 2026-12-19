@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"golang.org/x/crypto/ssh"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
@@ -159,6 +161,10 @@ func (r *nodeJoinRun) dial(ctx context.Context) (provisioning.Machine, error) {
 		return nil, fmt.Errorf("log in to %s@%s: %w", r.j.Spec.Machine.User, r.j.Spec.Machine.Address, err)
 	}
 	return machine, nil
+}
+
+func (r *nodeJoinRun) dialKey(ctx context.Context, key ssh.Signer) (provisioning.Machine, error) {
+	return r.g.keyDial(ctx, joinMachine(r.j), cmp.Or(r.j.Status.HostKey, r.j.Annotations[nodeJoinHostKeyAnnotation]), key)
 }
 
 func (r *nodeJoinRun) audit(ctx context.Context, stage, state string) {

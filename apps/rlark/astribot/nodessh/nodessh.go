@@ -51,7 +51,31 @@ func DialPinned(ctx context.Context, address string, port int, user, hostKey, ho
 	if err != nil {
 		return nil, "", &Error{Unreachable, fmt.Errorf("cannot reach %s: %v", target, err)}
 	}
-	return dialSSHConn(ctx, conn, target, user, hostKey, hostKeyAlgorithm, password)
+	return dialSSHConn(ctx, conn, target, user, hostKey, hostKeyAlgorithm, passwordAuth(password))
+}
+
+// DialKey logs in with the key, to a machine that must show the pinned host key.
+func DialKey(ctx context.Context, address string, port int, user, hostKey string, key ssh.Signer) (*ssh.Client, string, *Error) {
+	target := net.JoinHostPort(address, strconv.Itoa(port))
+	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
+	if err != nil {
+		return nil, "", &Error{Unreachable, fmt.Errorf("cannot reach %s: %v", target, err)}
+	}
+	return dialSSHConn(ctx, conn, target, user, hostKey, "", []ssh.AuthMethod{ssh.PublicKeys(key)})
+}
+
+// passwordAuth answers the password, also to every keyboard-interactive question.
+func passwordAuth(password []byte) []ssh.AuthMethod {
+	return []ssh.AuthMethod{
+		ssh.Password(string(password)),
+		ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+			answers := make([]string, len(questions))
+			for i := range answers {
+				answers[i] = string(password)
+			}
+			return answers, nil
+		}),
+	}
 }
 
 // bufferedConn preserves bytes a relay target may send immediately after its
@@ -102,26 +126,17 @@ func DialRelay(ctx context.Context, relayEndpoint, address string, port int, use
 		_ = conn.Close()
 		return nil, "", &Error{RelayRejected, errors.New("site relay refused the target connection")}
 	}
-	return dialSSHConn(ctx, &bufferedConn{Conn: conn, reader: reader}, target, user, hostKey, hostKeyAlgorithm, password)
+	return dialSSHConn(ctx, &bufferedConn{Conn: conn, reader: reader}, target, user, hostKey, hostKeyAlgorithm, passwordAuth(password))
 }
 
-func dialSSHConn(ctx context.Context, conn net.Conn, target, user, hostKey, hostKeyAlgorithm string, password []byte) (*ssh.Client, string, *Error) {
+func dialSSHConn(ctx context.Context, conn net.Conn, target, user, hostKey, hostKeyAlgorithm string, auth []ssh.AuthMethod) (*ssh.Client, string, *Error) {
 	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopCancel()
 	setHandshakeDeadline(ctx, conn)
 	shown := ""
 	config := &ssh.ClientConfig{
 		User: user,
-		Auth: []ssh.AuthMethod{
-			ssh.Password(string(password)),
-			ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
-				answers := make([]string, len(questions))
-				for i := range answers {
-					answers[i] = string(password)
-				}
-				return answers, nil
-			}),
-		},
+		Auth: auth,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			shown = ssh.FingerprintSHA256(key)
 			if hostKey != "" && shown != hostKey {
@@ -143,7 +158,7 @@ func dialSSHConn(ctx context.Context, conn net.Conn, target, user, hostKey, host
 			return nil, "", &Error{HostKeyChanged, fmt.Errorf("%s shows a different host key algorithm than the scanned candidate", target)}
 		}
 		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, "", &Error{LoginRejected, fmt.Errorf("%s did not accept the user %s with this password", target, user)}
+			return nil, "", &Error{LoginRejected, fmt.Errorf("%s did not accept the user %s with this password or key", target, user)}
 		}
 		if isNetworkFailure(err) {
 			return nil, "", &Error{Unreachable, fmt.Errorf("no SSH login at %s: %v", target, err)}

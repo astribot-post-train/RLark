@@ -9,6 +9,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
+	"golang.org/x/crypto/ssh"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
@@ -133,6 +134,10 @@ func (r *provisionRun) runStage(ctx context.Context, stage string) (string, erro
 }
 
 // dial logs in to the machine; the host must show the key it showed the first time, which the first login records.
+func (r *provisionRun) dialKey(ctx context.Context, key ssh.Signer) (provisioning.Machine, error) {
+	return r.g.keyDial(ctx, *r.p.Spec.Machine, r.p.Status.HostKey, key)
+}
+
 func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
 	p := r.p
 	machine, hostKey, err := r.g.provisionDial(ctx, *p.Spec.Machine, r.password, p.Status.HostKey)

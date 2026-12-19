@@ -211,10 +211,6 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the recorded cluster provisioning stage is invalid")
 		return
 	}
-	if p.Spec.Machine != nil && provisionNeedsMachine(p.Status.Stage) && req.Password == "" {
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "stage "+p.Status.Stage+" logs in to the machine: its SSH password is required")
-		return
-	}
 	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil && user != p.Spec.Machine.User {
 		p.Spec.Machine.User = user
 		if p, err = g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update(ctx, p, metav1.UpdateOptions{}); err != nil {

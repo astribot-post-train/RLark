@@ -411,10 +411,6 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "the recorded node join stage is invalid"})
 		return
 	}
-	if joinNeedsMachine(j.Status.Stage) && len(password) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "stage " + j.Status.Stage + " logs in to the machine: its SSH password is required"})
-		return
-	}
 	namespace, err := g.http.StationNamespace(c, j.Spec.ClusterID)
 	if err != nil {
 		return

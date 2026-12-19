@@ -8,10 +8,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
+	"golang.org/x/crypto/ssh"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -66,16 +68,18 @@ type Service struct {
 	serverAddress    string
 	stationCAFile    string
 	provisionDial    DialFunc
-	hooks            Hooks
-	http             HTTP
-	provisions       stagedRuns
-	nodeJoins        stagedRuns
+	// keyDial logs in as root with RLark's login key.
+	keyDial    func(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, hostKey string, key ssh.Signer) (provisioning.Machine, error)
+	hooks      Hooks
+	http       HTTP
+	provisions stagedRuns
+	nodeJoins  stagedRuns
 }
 
 func New(config Config, client versioned.Interface, raw kubernetes.Interface, station dynamic.Interface, bootstrap Bootstrap, hooks Hooks, httpTools HTTP) *Service {
 	return &Service{
 		kubeClient: client, rawClient: raw, stationClient: station, stationBootstrap: bootstrap,
 		namespace: config.ManagementNamespace, serverAddress: config.ServerAddress, stationCAFile: config.StationCAFile,
-		provisionDial: provisioning.DialMachine, hooks: hooks, http: httpTools,
+		provisionDial: provisioning.DialMachine, keyDial: provisioning.DialMachineKey, hooks: hooks, http: httpTools,
 	}
 }

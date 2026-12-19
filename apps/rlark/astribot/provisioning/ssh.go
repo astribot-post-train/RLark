@@ -37,6 +37,22 @@ func DialMachineRelay(ctx context.Context, machine rlarkv1alpha1.ClusterProvisio
 	return withSudo(client, shown, err, machine.User, sudoPassword)
 }
 
+// DialMachineKey logs in as root with RLark's login key, which a password login put on the machine
+// (AuthorizeLoginKey), to the host that must show the recorded key: a retry needs no password.
+func DialMachineKey(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, hostKey string, key ssh.Signer) (Machine, error) {
+	client, shown, err := nodessh.DialKey(ctx, machine.Address, int(machine.Port), "root", hostKey, key)
+	connected, _, sudoErr := withSudo(client, shown, err, "root", nil)
+	return connected, sudoErr
+}
+
+// AuthorizeLoginKey lets RLark's login key log in to the machine as root (sshd lets root in with a key by default).
+func AuthorizeLoginKey(ctx context.Context, machine Machine, key ssh.Signer) error {
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key.PublicKey()))) + " rlark-login"
+	_, err := machine.Run(ctx, "install -d -m 700 /root/.ssh && touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys && "+
+		"{ grep -qxF "+nodessh.Quote(line)+" /root/.ssh/authorized_keys || echo "+nodessh.Quote(line)+" >> /root/.ssh/authorized_keys; }", nil, nil)
+	return err
+}
+
 // withSudo finishes a login: the account must be able to use sudo with sudoPassword.
 func withSudo(client *ssh.Client, shown string, dialErr *nodessh.Error, user string, sudoPassword []byte) (Machine, string, error) {
 	if dialErr != nil {

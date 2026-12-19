@@ -21,6 +21,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -97,6 +98,8 @@ type joinScene struct {
 	active bool
 	last   string
 	issued bool
+	// authorized is the script that put RLark's login key on the machine.
+	authorized string
 }
 
 func joinNetwork(nodes []interface{}, declared []interface{}) *unstructured.Unstructured {
@@ -151,6 +154,9 @@ func (s *joinScene) answer(script string) (string, error) {
 	switch {
 	case script == "hostname":
 		return "Box\n", nil
+	case strings.Contains(script, "/root/.ssh/authorized_keys"):
+		s.authorized = script
+		return "", nil
 	case strings.Contains(script, `echo "hostname=`):
 		return "hostname=box\nos=Ubuntu 22.04\nkernel=5.15\nsystemd=yes\ntar=yes\ncurl=yes\nwireguard=yes\ndiskfree=200000000000\naddress=192.168.22.2\n" + s.precheck, nil
 	case strings.Contains(script, "/dev/tcp/") && !strings.Contains(script, "--status"):
@@ -530,15 +536,21 @@ func TestARetryOfInstallFollowsTheUnitThatStillRuns(t *testing.T) {
 	if j := s.wait(); j.Status.Stage != stageInstall || !strings.Contains(joinStageOf(j, stageInstall).Message, "wrote no end") {
 		t.Fatalf("status %+v", j.Status)
 	}
-	if code, _ := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{}`); code != http.StatusBadRequest {
-		t.Fatalf("a retry of install without the password = %d, want 400", code)
+	// The password login put RLark's key on the machine: a retry without the password logs in as root with it.
+	var keyLogin string
+	s.g.keyDial = func(_ context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, hostKey string, key ssh.Signer) (provisioning.Machine, error) {
+		keyLogin = hostKey + " " + string(ssh.MarshalAuthorizedKey(key.PublicKey()))[:40]
+		return s.box, nil
 	}
 	s.active, s.follow = true, "10:00:02 admitted as box in cluster-a\n10:01:00 joined\n"+sshJoinExit+"0"
-	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
+	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
 	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("systemd-run")) != 1 {
 		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("systemd-run")))
+	}
+	if !strings.HasPrefix(keyLogin, "SHA256:box ssh-ed25519 ") || !strings.Contains(s.authorized, strings.TrimPrefix(keyLogin, "SHA256:box ")) {
+		t.Fatalf("key login %q, authorized by %q", keyLogin, s.authorized)
 	}
 }
 
