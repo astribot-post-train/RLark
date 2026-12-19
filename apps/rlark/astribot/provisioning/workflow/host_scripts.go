@@ -170,9 +170,14 @@ systemctl daemon-reload
 
 {{- /* tunnel puts the tunnel document the SiteNetwork published for the node (stdin) where the installer reads it,
 and starts the site tunnel on it; run again, it changes nothing. */}}
+{{- /* tunnel starts the machine's tunnel from the declared document. One left from an earlier member of the machine
+runs on the document computed for that member (its address too), which station-gateway prefers to the declared one:
+it goes, and the tunnel starts again. The stage runs before the cluster's own network agent writes one. */}}
 {{- define "tunnel"}}set -eu
 umask 077
 cat > /etc/rlark/station/bootstrap.json
+rm -f /run/station-network/config.json
+! systemctl is-active -q rlark-station-gateway || systemctl stop rlark-station-gateway
 {{bootstrapDir}}/station-bootstrap tunnel 2>&1
 {{end}}
 
