@@ -73,6 +73,15 @@ spec:
           readinessProbe:
             tcpSocket: {host: {{ .Values.address | printf "%q" }}, port: 445}
             periodSeconds: 5
+          {{- if .Values.marker }}
+          # A bind made before the node mounts the directory (or before a remount) keeps showing the empty directory
+          # beneath; only a new container binds the real mount.
+          livenessProbe:
+            exec: {command: [test, -e, {{ printf "/share/%s" .Values.marker | printf "%q" }}]}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 2
+          {{- end }}
           resources:
             requests: {cpu: 100m, memory: 128Mi}
             limits: {memory: 2Gi}

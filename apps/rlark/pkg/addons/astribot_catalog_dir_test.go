@@ -526,21 +526,29 @@ func TestNodeSSHKeysPlaces(t *testing.T) {
 }
 
 // storage-relay: Samba on the chosen node's network, sharing its directory as the declared share, with the account
-// from the Secret.
+// from the Secret; with a marker, the container restarts while the share lacks it (the node mounted the directory
+// after the container bound it).
 func TestStorageRelayRenders(t *testing.T) {
 	values := map[string]string{"image": "registry/rlark/storage-relay@sha256:1", "nodeSelector": "kubernetes.io/hostname=hub",
 		"address": "10.254.240.2", "path": "/mnt/xc_kpfs/regular", "share": "kpfs", "readOnly": "true", "secret": "storage-relay", "allowFrom": "10.254.240.0/24"}
-	var deployment *appsv1.Deployment
-	for _, object := range render(t, "storage-relay", values) {
-		if d, ok := object.(*appsv1.Deployment); ok {
-			deployment = d
+	relay := func(values map[string]string) corev1.PodSpec {
+		for _, object := range render(t, "storage-relay", values) {
+			if d, ok := object.(*appsv1.Deployment); ok {
+				return d.Spec.Template.Spec
+			}
 		}
+		return corev1.PodSpec{}
 	}
-	pod := deployment.Spec.Template.Spec
+	pod := relay(values)
 	script := pod.Containers[0].Command[2]
 	if !pod.HostNetwork || pod.NodeSelector["kubernetes.io/hostname"] != "hub" || pod.Volumes[0].HostPath.Path != "/mnt/xc_kpfs/regular" ||
 		pod.Volumes[1].Secret.SecretName != "storage-relay" || pod.Containers[0].ReadinessProbe.TCPSocket.Host != "10.254.240.2" ||
+		pod.Containers[0].LivenessProbe != nil ||
 		!strings.Contains(script, "hosts allow = 10.254.240.0/24\n") || !strings.Contains(script, "[kpfs]\n") || !strings.Contains(script, "read only = yes\n") {
 		t.Fatalf("relay %+v\n%s", pod, script)
+	}
+	values["marker"] = "post_train/fleet/.fleet-root"
+	if probe := relay(values).Containers[0].LivenessProbe; !slices.Equal(probe.Exec.Command, []string{"test", "-e", "/share/post_train/fleet/.fleet-root"}) {
+		t.Fatalf("liveness %+v", probe)
 	}
 }

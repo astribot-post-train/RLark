@@ -244,7 +244,7 @@ Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationC
 ## 存储
 
 - Gateway 的存储对象（类型 S3、`smb`、`hostpath`）按集群分发成 StorageClass：每个档位一个，`sc-<id>`、`sc-<id>-default`/`-read`/`-archive`（SMB 和节点目录只有 `sc-<id>`、`sc-<id>-read`）。S3 另有 `mount_endpoint`、`cluster_mount_endpoints`（按集群的挂载入口）、`prefix`、`vfs_cache_mode`、`mount_profile`、`mount_options`。
-- 中继：节点目录存储也可以有 `cluster_mount_endpoints`，值是 `smb://<地址>/<共享名>`，外加共享的 `username`、`password`（更新时不填就保留）。这些集群不用节点目录驱动，而是拿到 rclone 的 SMB StorageClass（名字和档位不变、不限节点，并行分块读 `vfs-read-chunk-streams=16`，因为跨公网一次 SMB 读要一个往返），由有这个目录的集群里装的 `storage-relay` Addon 提供共享，账号是分发到那里的同一组（RLark 密钥对象）。Job 照样按存储名挂，挂载点、子目录和有目录的集群一样。现网：`kpfs` 经金山云枢纽 `10-0-2-57` 的隧道地址 `10.254.240.2` 中继给机器人集群（管理机 5090 的推理）。
+- 中继：节点目录存储也可以有 `cluster_mount_endpoints`，值是 `smb://<地址>/<共享名>`，外加共享的 `username`、`password`（更新时不填就保留）。这些集群不用节点目录驱动，而是拿到 rclone 的 SMB StorageClass（名字和档位不变、不限节点，并行分块读 `vfs-read-chunk-streams=16`，因为跨公网一次 SMB 读要一个往返），由有这个目录的集群里装的 `storage-relay` Addon 提供共享，账号是分发到那里的同一组（RLark 密钥对象）。节点目录可能在中继 Pod 之后才挂上（节点重启）或被重挂，那时容器绑到的是底下的空目录；Addon 的 `marker`（共享里必须有的文件）设了就有存活检查，文件不在就重启容器重新绑定。Job 照样按存储名挂，挂载点、子目录和有目录的集群一样。现网：`kpfs` 经金山云枢纽 `10-0-2-57` 的隧道地址 `10.254.240.2`（`marker` 为 `post_train/fleet/.fleet-root`）中继给机器人集群（管理机 5090 的推理）。
 - 按名字引用：卷写 `csi.driver: storage.rlark.io`、`volumeAttributes: {storage: <名字>, profile: <可选>}`。Job 控制器按 Task 所在集群解析，解析不了时不建 Task，条件 `StorageAvailable=False`。存储视图是各集群命名空间里的 ConfigMap `<sc-id>-storage`，不含凭据。
 - 改名不换 id 和 StorageClass。
 - KS3 上未知长度的流在默认分片下最大约 48.8 GiB。
