@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -74,8 +75,7 @@ func (g *Service) awaitTunnel(ctx context.Context, machine provisioning.Machine,
 	state := stationidentity.PropagationState{Since: since}
 	enrolled := stationidentity.EnrolledKeys(g.stationClient)
 	probe := `/opt/rlark/bin/station-gateway --config /etc/rlark/station/bootstrap.json --status 2>/dev/null | sed 's/^/status=/'
-curl --connect-timeout 5 -sk -o /dev/null -w 'code=%{http_code}\n' https://` + address + `/v1/bootstrap/ca || echo code=000
-`
+` + reachProbe(address)
 	var shaken time.Time
 	for {
 		out, err := machine.Run(ctx, probe, nil, nil)
@@ -101,9 +101,9 @@ curl --connect-timeout 5 -sk -o /dev/null -w 'code=%{http_code}\n' https://` + a
 			}
 		}
 		message, verdict := stationidentity.JudgePropagation(&state, peers, handshakes, keepalive, endpoint, now)
-		if values["code"] == "200" {
+		if values["reached"] == "yes" {
 			addTiming(facts, "Station API answered through the tunnel", now)
-			return fmt.Sprintf("%s; Station API %s answered 200 through the tunnel; %s; took %s", message, address, describeTimings(facts.Timings), now.Sub(since).Round(time.Second)), nil
+			return fmt.Sprintf("%s; Station API %s answered through the tunnel; %s; took %s", message, address, describeTimings(facts.Timings), now.Sub(since).Round(time.Second)), nil
 		}
 		if verdict != nil {
 			return describeTimings(facts.Timings), verdict
@@ -155,4 +155,11 @@ func hasHostReason(output, reason string) bool {
 		}
 	}
 	return false
+}
+
+// reachProbe is a machine's line that says whether it opens a TCP connection to address (host:port). A bash socket,
+// not curl: a machine may have no curl, or a proxy in its environment that would carry the request elsewhere.
+func reachProbe(address string) string {
+	host, port, _ := net.SplitHostPort(address)
+	return "timeout 10 bash -c 'exec 3<>/dev/tcp/" + host + "/" + port + "' 2>/dev/null && echo reached=yes || echo reached=no\n"
 }

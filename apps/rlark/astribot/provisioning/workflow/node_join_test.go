@@ -153,13 +153,13 @@ func (s *joinScene) answer(script string) (string, error) {
 		return "Box\n", nil
 	case strings.Contains(script, `echo "hostname=`):
 		return "hostname=box\nos=Ubuntu 22.04\nkernel=5.15\nsystemd=yes\ntar=yes\nwireguard=yes\ndiskfree=200000000000\naddress=192.168.22.2\n" + s.precheck, nil
-	case strings.Contains(script, "/v1/bootstrap/ca || echo code=000") && !strings.Contains(script, "--status"):
+	case strings.Contains(script, "/dev/tcp/") && !strings.Contains(script, "--status"):
 		for address, reached := range s.reach {
-			if reached && strings.Contains(script, "https://"+address+"/") {
-				return "code=200\n", nil
+			if reached && strings.Contains(script, "/dev/tcp/"+strings.Replace(address, ":", "/", 1)+"'") {
+				return "reached=yes\n", nil
 			}
 		}
-		return "code=000\n", nil
+		return "reached=no\n", nil
 	case strings.Contains(script, "installer.tar.new"):
 		return "sha256=" + sha256Hex(fakeInstaller) + "\npublickey=" + joinKey + "\nca=" + ca + "\n", nil
 	case strings.Contains(script, "install -m 755 $D/bin/station-gateway"):
@@ -413,14 +413,14 @@ func TestTheTunnelIsWaitedForOnTheEvidenceAndTheInstallersFailureStopsTheJoin(t 
 	s.probe = func(round int) string {
 		switch round {
 		case 1:
-			return "status={\"peers\":[]}\ncode=000\n"
+			return "status={\"peers\":[]}\nreached=no\n"
 		case 2:
 			report(map[string]interface{}{"name": "cluster-a/box"})
-			return "status={\"peers\":[]}\ncode=000\n"
+			return "status={\"peers\":[]}\nreached=no\n"
 		case 3:
-			return "status={\"peers\":[{\"publicKey\":\"" + hubKey + "\",\"lastHandshake\":\"2026-11-18T10:41:02Z\"}]}\ncode=000\n"
+			return "status={\"peers\":[{\"publicKey\":\"" + hubKey + "\",\"lastHandshake\":\"2026-11-18T10:41:02Z\"}]}\nreached=no\n"
 		}
-		return "status={\"peers\":[{\"publicKey\":\"" + hubKey + "\",\"lastHandshake\":\"2026-11-18T10:41:02Z\"}]}\ncode=200\n"
+		return "status={\"peers\":[{\"publicKey\":\"" + hubKey + "\",\"lastHandshake\":\"2026-11-18T10:41:02Z\"}]}\nreached=yes\n"
 	}
 	s.follow = "10:00:00 loading the installer\n10:00:01 FAILED: kubeadm join: the API at cp.rlark-baidu-gpu does not answer\n" + sshJoinExit + "1"
 	s.create()
@@ -436,7 +436,7 @@ func TestTheTunnelIsWaitedForOnTheEvidenceAndTheInstallersFailureStopsTheJoin(t 
 		t.Fatalf("facts %+v", facts)
 	}
 	tunnel := joinStageOf(j, stageTunnel)
-	for _, want := range []string{"tunnel service started", "rlark-ksyun-gpu/10-0-2-57 has the key", "rlark-ksyun-gpu/10-0-2-57 first handshake", "answered 200 through the tunnel"} {
+	for _, want := range []string{"tunnel service started", "rlark-ksyun-gpu/10-0-2-57 has the key", "rlark-ksyun-gpu/10-0-2-57 first handshake", "answered through the tunnel"} {
 		if !strings.Contains(tunnel.Readback, want) {
 			t.Fatalf("tunnel readback %q lacks %q", tunnel.Readback, want)
 		}
@@ -456,7 +456,7 @@ func TestTheTunnelIsWaitedForOnTheEvidenceAndTheInstallersFailureStopsTheJoin(t 
 // A hub whose fresh reports still lack the machine's key after the window its agent and gateway need is named.
 func TestATunnelWhosePeerDoesNotTakeTheKeyFailsNamingIt(t *testing.T) {
 	s, _ := tunnelScene(t, 30*time.Second)
-	s.probe = func(int) string { return "status={\"peers\":[]}\ncode=000\n" }
+	s.probe = func(int) string { return "status={\"peers\":[]}\nreached=no\n" }
 	s.create()
 	j := s.wait()
 	if tunnel := joinStageOf(j, stageTunnel); j.Status.Stage != stageTunnel || !strings.Contains(tunnel.Message, "rlark-ksyun-gpu/10-0-2-57 在") || !strings.Contains(tunnel.Message, "没有取走新节点的文档") {
@@ -468,7 +468,7 @@ func TestATunnelWhosePeerDoesNotTakeTheKeyFailsNamingIt(t *testing.T) {
 func TestATunnelWhosePeersHoldTheKeyButDoNotShakeHandsSaysUDP(t *testing.T) {
 	s, report := tunnelScene(t, 30*time.Second)
 	report(map[string]interface{}{"name": "cluster-a/box"})
-	s.probe = func(int) string { return "status={\"peers\":[]}\ncode=000\n" }
+	s.probe = func(int) string { return "status={\"peers\":[]}\nreached=no\n" }
 	s.create()
 	j := s.wait()
 	if tunnel := joinStageOf(j, stageTunnel); j.Status.Stage != stageTunnel || !strings.Contains(tunnel.Message, "UDP 1.2.3.4:51820 没到这台机器") {
