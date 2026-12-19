@@ -56,10 +56,12 @@ func (g *Service) authorizeLegacyTunnel(ctx context.Context, machine provisionin
 	return params, nil
 }
 
-// verifyLegacyWorkerIdentity checks that a historical worker (its node's name and the digest of its API server and
-// CA) is the join's node of the member's own cluster.
+// verifyLegacyWorkerIdentity checks that a historical worker (its node's name, the digest of its API server and CA,
+// and the server) is the join's node of the member's own cluster, or of an earlier cluster of the member's name: the
+// same API server name with another CA is a cluster deleted and made again, whose worker the claim resets.
 func (g *Service) verifyLegacyWorkerIdentity(ctx context.Context, j *rlark.NodeJoin, reported string) error {
-	name, digest, ok := strings.Cut(reported, "/")
+	name, rest, ok := strings.Cut(reported, "/")
+	digest, server, _ := strings.Cut(rest, "/")
 	raw, decodeErr := hex.DecodeString(digest)
 	if !ok || name != j.Spec.NodeName || decodeErr != nil || len(raw) != sha256.Size {
 		return fmt.Errorf("the historical worker does not identify the requested node")
@@ -79,7 +81,7 @@ func (g *Service) verifyLegacyWorkerIdentity(ctx context.Context, j *rlark.NodeJ
 	}
 	for _, cluster := range config.Clusters {
 		material := append([]byte(cluster.Server+"\n"), cluster.CertificateAuthorityData...)
-		if cluster.Server != "" && len(cluster.CertificateAuthorityData) > 0 && fmt.Sprintf("%x", sha256.Sum256(material)) == digest {
+		if cluster.Server != "" && len(cluster.CertificateAuthorityData) > 0 && (fmt.Sprintf("%x", sha256.Sum256(material)) == digest || server == cluster.Server) {
 			return nil
 		}
 	}

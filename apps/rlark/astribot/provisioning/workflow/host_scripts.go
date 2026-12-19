@@ -255,12 +255,15 @@ CA, never its join token or client keys. */}}
 legacy_worker_identity() {
   config=/etc/kubernetes/kubelet.conf
   [ -f "$config" ] || config=/etc/kubernetes/bootstrap-kubelet.conf
-  name=$(sed -n '/^nodeRegistration:$/,/^[^ ]/{s/^  name: "\\([^"]*\\)"$/\\1/p;}' {{bootstrapDir}}/join.yaml)
+  # The installer's join.yaml names the node; a worker installed without one is named by its kubelet's certificate.
+  name=$(sed -n '/^nodeRegistration:$/,/^[^ ]/{s/^  name: "\([^"]*\)"$/\1/p;}' {{bootstrapDir}}/join.yaml 2>/dev/null || true)
+  [ -n "$name" ] || name=$(openssl x509 -noout -subject -in /var/lib/kubelet/pki/kubelet-client-current.pem 2>/dev/null |
+    sed -n 's/.*CN *= *system:node:\([^,/]*\).*/\1/p' || true)
   ca=$(/opt/rlark/bin/kubectl --kubeconfig "$config" config view --raw --minify -o 'jsonpath={.clusters[0].cluster.certificate-authority-data}')
   server=$(/opt/rlark/bin/kubectl --kubeconfig "$config" config view --raw --minify -o 'jsonpath={.clusters[0].cluster.server}')
   [ -n "$name" ] && [ -n "$ca" ] && [ -n "$server" ] || return 1
   digest=$({ printf '%s\n' "$server"; printf '%s' "$ca" | base64 -d; } | sha256sum)
-  printf '%s/%s' "$name" "${digest%% *}"
+  printf '%s/%s/%s' "$name" "${digest%% *}" "$server"
 }
 {{end}}
 

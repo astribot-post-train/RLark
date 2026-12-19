@@ -129,7 +129,7 @@ func TestResidualWorkerRequiresMatchingJoinIdentityAndResets(t *testing.T) {
 func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 	const server = "https://member-api:6443"
 	const config = `{"metadata":{"name":"cluster-info","namespace":"kube-public"},"data":{"kubeconfig":"apiVersion: v1\nkind: Config\nclusters:\n- name: member\n  cluster:\n    server: https://member-api:6443\n    certificate-authority-data: Y2E=\n"}}`
-	correct := fmt.Sprintf("box/%x", sha256.Sum256([]byte(server+"\nca")))
+	correct := fmt.Sprintf("box/%x/%s", sha256.Sum256([]byte(server+"\nca")), server)
 	for _, test := range []struct {
 		name, proof  string
 		nativeStatus int
@@ -137,8 +137,9 @@ func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 	}{
 		{"original worker", correct, 404, true},
 		{"same-name replacement", correct, 200, false},
-		{"another cluster", fmt.Sprintf("box/%x", sha256.Sum256([]byte("https://replacement:6443\nca"))), 404, false},
-		{"another node", "other/" + strings.Split(correct, "/")[1], 404, false},
+		{"earlier cluster of the name", fmt.Sprintf("box/%x/%s", sha256.Sum256([]byte(server+"\nold-ca")), server), 404, true},
+		{"another cluster", fmt.Sprintf("box/%x/https://replacement:6443", sha256.Sum256([]byte("https://replacement:6443\nca"))), 404, false},
+		{"another node", "other/" + strings.SplitN(correct, "/", 2)[1], 404, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			j := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: "new-attempt"}, Spec: rlark.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"}, Status: rlark.NodeJoinStatus{
@@ -161,7 +162,7 @@ func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 				}
 			}}}
 			proof, err := g.authorizeLegacyTunnel(t.Context(), box, j)
-			if (err == nil) != test.want || (test.want && proof.Worker != correct) {
+			if (err == nil) != test.want || (test.want && proof.Worker != test.proof) {
 				t.Fatalf("proof = %+v, %v", proof, err)
 			}
 		})
