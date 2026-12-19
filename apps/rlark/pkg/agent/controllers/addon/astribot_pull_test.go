@@ -45,6 +45,30 @@ func TestCleanupAddonOnlyDeletesCurrentInstanceAndWaits(t *testing.T) {
 	}
 }
 
+// A value that turns a part of an Addon off (site-registry's empty prewarm) leaves that part's objects behind
+// unless the agent removes what the revision no longer renders; this instance's other objects and others' stay.
+func TestPruneDeletesWhatTheRevisionNoLongerRenders(t *testing.T) {
+	ctx := context.Background()
+	addon := &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: "a", UID: "current", Generation: 8}}
+	makeDeployment := func(name, uid, generation string) *appsv1.Deployment {
+		return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "rlark-system", UID: types.UID(name + "-uid"),
+			Labels:      map[string]string{"rlark.io/addon-name": "a", "rlark.io/addon-uid": uid},
+			Annotations: map[string]string{AddonGenerationAnnotation: generation}}}
+	}
+	cl := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(
+		makeDeployment("cache", "current", "8"), makeDeployment("prewarm", "current", "7"), makeDeployment("foreign", "old", "7")).Build()
+	r := &pullReconciler{c: &Controller{Controller: base.Controller{LocalKubeClient: cl}}}
+	if err := r.pruneUnrendered(ctx, addon); err != nil {
+		t.Fatal(err)
+	}
+	for name, kept := range map[string]bool{"cache": true, "prewarm": false, "foreign": true} {
+		err := cl.Get(ctx, types.NamespacedName{Name: name, Namespace: "rlark-system"}, &appsv1.Deployment{})
+		if kept != (err == nil) {
+			t.Fatalf("%s: kept = %v, err = %v", name, kept, err)
+		}
+	}
+}
+
 type failOnceUpdateClient struct {
 	client.Client
 	fail bool

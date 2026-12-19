@@ -153,6 +153,10 @@ func (r *pullReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 		}
 	}
 
+	if err := r.pruneUnrendered(ctx, &mgmtAddon); err != nil {
+		r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, err.Error())
+		return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
+	}
 	if err := r.replacePodsOnUnselectedNodes(ctx, &mgmtAddon); err != nil {
 		r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, fmt.Sprintf("placement: %v", err))
 		return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
@@ -250,24 +254,8 @@ func (r *pullReconciler) cleanupAddon(ctx context.Context, mgmtAddon *rlarkv1alp
 	}
 
 	// Delete all resources with the addon label
-	resources := []client.ObjectList{
-		&appsv1.DeploymentList{},
-		&appsv1.DaemonSetList{},
-		&appsv1.StatefulSetList{},
-		&corev1.ConfigMapList{},
-		&corev1.ServiceList{},
-		&corev1.SecretList{},
-		&rbacv1.ClusterRoleBindingList{},
-		&rbacv1.ClusterRoleList{},
-		&rbacv1.RoleBindingList{},
-		&rbacv1.RoleList{},
-		&corev1.ServiceAccountList{},
-		&storagev1.CSIDriverList{},
-		&storagev1.StorageClassList{},
-	}
-
 	var pending error
-	for _, list := range resources {
+	for _, list := range ownedResourceLists() {
 		if err := r.c.LocalKubeClient.List(ctx, list, labelSelector); err != nil {
 			return fmt.Errorf("list addon resources %T: %w", list, err)
 		}
