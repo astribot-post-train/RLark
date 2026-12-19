@@ -89,18 +89,23 @@ func (g *Service) installProvisionAddon(ctx context.Context, cluster string, rel
 	if err != nil {
 		return "", fmt.Errorf("install %s: %w", addon.name, err)
 	}
+	// An Addon that still moves on (its status says something new, as site-registry's first prewarm does, image by
+	// image, over a slow site link) is waited for; one whose status stays the same for 10 min stops the stage.
 	phase, message := "", ""
 	for deadline := time.Now().Add(10 * time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
 		current, err := client.Get(ctx, addon.name, metav1.GetOptions{})
 		if err != nil {
 			return "", err
 		}
+		if string(current.Status.Phase) != phase || current.Status.Message != message {
+			deadline = time.Now().Add(10 * time.Minute)
+		}
 		phase, message = string(current.Status.Phase), current.Status.Message
 		if current.Status.ObservedGeneration >= current.Generation && current.Status.Phase == rlarkv1alpha1.AddonPhaseReady {
 			return fmt.Sprintf("%s %s Ready", addon.name, meta.Version), nil
 		}
 	}
-	return "", fmt.Errorf("addon %s is %s after 10 min: %s", addon.name, phase, message)
+	return "", fmt.Errorf("addon %s has stayed %s for 10 min: %s", addon.name, phase, message)
 }
 
 func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
