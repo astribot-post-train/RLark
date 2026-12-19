@@ -201,6 +201,10 @@ func (g *Service) clearProvisionNetwork(ctx context.Context, p *rlarkv1alpha1.Cl
 				network.Spec.Sites[i] = site
 				if len(site.Clusters) == 0 {
 					network.Spec.Sites = slices.Delete(network.Spec.Sites, i, i+1)
+					// A reach to a site that is gone makes the whole SiteNetwork invalid.
+					for j := range network.Spec.Sites {
+						network.Spec.Sites[j].Reaches = slices.DeleteFunc(network.Spec.Sites[j].Reaches, func(to string) bool { return to == p.Spec.Site })
+					}
 				}
 				break
 			}

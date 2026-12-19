@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 1 | `precheck` | SSH 登录并记下主机指纹；系统、内核、`modprobe wireguard`、GPU、`/var/lib` 剩余、内网地址；节点名 = 主机名小写，不能重名 | 不满足的项写清楚并停下 |
 | 2 | `bundle` | 从 Station API 取安装包流进 `/var/lib/rlark/bootstrap`；装 station-gateway；机器上生成 WireGuard 私钥 | 包的 sha256 一致 |
-| 3 | `declare` | 写 SiteNetwork：名字 `cp.<集群>.rlark.internal`、新场站、这台枢纽（地址池里挑隧道地址，公网端点 `:51820`；端点是内网地址时只声明成 `Site`，并和同网段已有枢纽的场站互相 `reaches`）；从 10.200.0.0/16 起挑不冲突的 Pod / Service 网段 | `status.declared` 里有这台 |
+| 3 | `declare` | 写 SiteNetwork：名字 `cp.<集群>.rlark.internal`、新场站、这台枢纽（地址池里挑隧道地址，公网端点 `:51820`；端点是内网地址时只声明成 `Site`，并和同网段已有枢纽的场站互相 `reaches`；端点就是 SSH 地址时（路由器把端口转给它后面的机器），管理机所在的场站也和它互相 `reaches`，因为 Gateway 刚从管理机登录过这个地址）；从 10.200.0.0/16 起挑不冲突的 Pod / Service 网段 | `status.declared` 里有这台 |
 | 4 | `control-plane` | `station-bootstrap control-plane`；空闲盘 ≥300G 时加节点卷 `site-cache` | 节点 Ready；Gateway 经隧道连上 `<隧道地址>:6443` |
 | 5 | `agent` | 签 agent 证书和拉取凭据，装集群 agent，声明节点 agent，给发布建凭据 | Cluster Online |
 | 6 | `station` | Station 成员登记（`apps/rlark/astribot/stationmember`） | station-agent-host 就绪，节点 Enrolled |
@@ -19,7 +19,7 @@
 - 口令只在请求体和内存里，不写对象、不进日志。1–6 阶段（`precheck` 到 `station`）要口令，从这些阶段重试要再填；只有 `addons`、`accept` 不要。
 - 镜像和 Addon 取值只取发布记录 `rlark-system/rlark-release-current`，没有就拒绝。Addon 的版本装最新的：Gateway 的目录（内置的和 `RLARK_ADDON_CATALOG_DIR` 里的）比发布记录新就用目录的。
 - 每个阶段都能重做：先看机器和对象已是什么样。`POST .../{name}/retry` 从停下的阶段接着做；Gateway 重启时在跑的记录标为 Failed，重试即可。
-- `POST .../{name}/clear` `{password?, user?, machine_gone?}` 只回收能验证归属的资源。Cluster 删除带原 UID 前置条件，同名实例替换或缺少原 Cluster UID 时返回 409。凭据和 SiteNetwork 声明也必须匹配原身份，场站节点登记和入网许可须另行核实处理。执行宿主机回退前校验操作标记及原生集群身份，无法确认时先由运维单独处理机器。
+- `POST .../{name}/clear` `{password?, user?, machine_gone?}` 只回收能验证归属的资源；场站随之去掉时，其他场站 `reaches` 里的它也一起去掉（否则整份 SiteNetwork 失效）。Cluster 删除带原 UID 前置条件，同名实例替换或缺少原 Cluster UID 时返回 409。凭据和 SiteNetwork 声明也必须匹配原身份，场站节点登记和入网许可须另行核实处理。执行宿主机回退前校验操作标记及原生集群身份，无法确认时先由运维单独处理机器。
 - 不是 Gateway 建的集群（如控制面用安装器直接装的机器人集群）用 `rlarkctl station register` 登记成员，`rlarkctl release credential` 给发布建凭据。
 
 ## 机器怎么入网

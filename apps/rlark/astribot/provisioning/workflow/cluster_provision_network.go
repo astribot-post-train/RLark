@@ -209,7 +209,7 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 		if err := allocateProvisionNetwork(network, p, taken, otherAddresses); err != nil {
 			return err
 		}
-		if err := editProvisionSiteNetwork(network, p, registryHost, origin); err != nil {
+		if err := editProvisionSiteNetwork(network, p, registryHost, origin, server.Hostname()); err != nil {
 			return err
 		}
 		_, err = r.g.updateSiteNetwork(ctx, network)
@@ -335,8 +335,9 @@ func allocateProvisionNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1al
 }
 
 // editProvisionSiteNetwork declares the provision's site, control-plane name and, for a machine RLark logs in to,
-// its hub, under a receipt that proves the declarations are this provision's.
-func editProvisionSiteNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, registryHost, origin string) error {
+// its hub, under a receipt that proves the declarations are this provision's. management is the name the global
+// names give the management machine, where the Gateway runs.
+func editProvisionSiteNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, registryHost, origin, management string) error {
 	facts := p.Status.Facts
 	receiptKey := siteProvisionAnnotation(p.Name)
 	receipt := siteProvisionReceipt(p.UID, network.UID, facts.ControlPlaneName, facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
@@ -360,8 +361,19 @@ func editProvisionSiteNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1al
 		return nil
 	}
 	if provisioning.PrivateEndpoint(p.Spec.Machine.TunnelEndpoint) {
-		for _, neighbor := range provisioning.NeighborSites(network, provisioning.OwnSubnet(facts.PrivateAddress, facts.Routes)) {
-			if neighbor != p.Spec.Site {
+		neighbors := provisioning.NeighborSites(network, provisioning.OwnSubnet(facts.PrivateAddress, facts.Routes))
+		// The Gateway logged in from the management machine to the endpoint's address (a router forwarding to a
+		// machine behind it, on a routed LAN): the management machine's site dials the endpoint too.
+		if host, _, _ := net.SplitHostPort(p.Spec.Machine.TunnelEndpoint); host == p.Spec.Machine.Address {
+			address := provisioning.NameAddress(network.Spec.Names, management)
+			for _, node := range network.Spec.Nodes {
+				if node.Address == address {
+					neighbors = append(neighbors, provisioning.SiteOf(network, node.ClusterID))
+				}
+			}
+		}
+		for _, neighbor := range neighbors {
+			if neighbor != "" && neighbor != p.Spec.Site {
 				provisioning.AddReach(network, p.Spec.Site, neighbor)
 			}
 		}

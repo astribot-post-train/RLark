@@ -296,6 +296,40 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 	}
 }
 
+// A machine behind a router on a routed LAN: the Gateway logged in at the router's address, so the management
+// machine's site reaches the endpoint the router forwards there, though no hub shares the machine's own subnet.
+func TestDeclareRouterForwardedEndpointReachesTheManagementSite(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		reach    bool
+	}{{"192.168.61.70:40000", true}, {"192.168.61.71:40000", false}} {
+		fixture := provisionTestNetwork(map[string]interface{}{"clusterID": "rlark-encode", "nodeName": "encode-1", "config": "{}"})
+		fixture.SetUID("network-uid")
+		nodes, _, _ := unstructured.NestedSlice(fixture.Object, "spec", "nodes")
+		nodes = append(nodes, map[string]interface{}{"clusterID": "rlark-local-dev-gpu", "nodeName": "server008", "role": "Hub", "address": "10.254.240.1",
+			"endpoints": []interface{}{map[string]interface{}{"address": "192.168.60.173:51820", "scope": "Site"}}})
+		_ = unstructured.SetNestedSlice(fixture.Object, nodes, "spec", "nodes")
+		g := provisionGateway(t, fixture)
+		p := &rlarkv1alpha1.ClusterProvision{
+			ObjectMeta: metav1.ObjectMeta{Name: "rlark-encode", UID: "provision-uid"},
+			Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "encode", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "192.168.61.70", Port: 12000, User: "ops", TunnelEndpoint: tc.endpoint}},
+			Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{
+				NodeName: "encode-1", PrivateAddress: "192.168.31.64", PublicKey: "KEY", Routes: []string{"192.168.31.0/24"},
+			}},
+		}
+		if _, err := testProvisionRun(g, nil).declare(context.Background(), p); err != nil {
+			t.Fatal(err)
+		}
+		network, _ := g.siteNetwork(context.Background())
+		for _, site := range network.Spec.Sites {
+			want := map[string]string{"office": "encode", "encode": "office"}[site.Name]
+			if got := slices.Equal(site.Reaches, []string{want}); got != tc.reach {
+				t.Fatalf("endpoint %s: site %v", tc.endpoint, site)
+			}
+		}
+	}
+}
+
 func TestDeclareRefusesASiteThatIsTaken(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork())
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-office-gpu"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "office"},
@@ -489,7 +523,8 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	network.SetUID("original-network")
 	network.SetAnnotations(map[string]string{siteProvisionAnnotation("rlark-baidu-gpu"): siteProvisionReceipt("provision", "original-network", "cp.rlark-baidu-gpu.rlark.internal", "gpu-1", "10.254.240.6", "key", "baidu")})
 	spec := network.Object["spec"].(map[string]interface{})
-	spec["sites"] = append(spec["sites"].([]interface{}), map[string]interface{}{"name": "baidu", "clusters": []interface{}{"rlark-baidu-gpu"}})
+	spec["sites"] = append(spec["sites"].([]interface{}), map[string]interface{}{"name": "baidu", "clusters": []interface{}{"rlark-baidu-gpu"}, "reaches": []interface{}{"office"}})
+	spec["sites"].([]interface{})[0].(map[string]interface{})["reaches"] = []interface{}{"baidu"}
 	spec["names"] = append(spec["names"].([]interface{}), map[string]interface{}{"name": "cp.rlark-baidu-gpu.rlark.internal", "address": "10.254.240.6"})
 	spec["nodes"] = append(spec["nodes"].([]interface{}), map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "gpu-1", "role": "Hub", "address": "10.254.240.6", "publicKey": "key"})
 	stopped := &rlarkv1alpha1.ClusterProvision{
@@ -566,6 +601,9 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	}
 	if provisioning.HasSite(after, "baidu") || provisioning.NameAddress(after.Spec.Names, "cp.rlark-baidu-gpu.rlark.internal") != "" || len(after.Spec.Nodes) != 1 || !provisioning.HasSite(after, "office") || provisioning.NameAddress(after.Spec.Names, provisioning.OriginName) == "" {
 		t.Fatalf("the SiteNetwork after clearing: %v", after.Spec)
+	}
+	if len(after.Spec.Sites[0].Reaches) != 0 {
+		t.Fatalf("office still reaches the cleared site: %v", after.Spec.Sites[0])
 	}
 	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, "rlark-baidu-gpu", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the record of the making: %v", err)
