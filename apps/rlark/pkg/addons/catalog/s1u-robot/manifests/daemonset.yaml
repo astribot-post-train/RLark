@@ -292,8 +292,8 @@ spec:
               drop: [ALL]
               add: [SYS_NICE]
           resources:
-            requests: {cpu: "2", memory: 2Gi}
-            limits: {cpu: "8", memory: 2Gi}
+            requests: {cpu: "2", memory: 3Gi}
+            limits: {cpu: "8", memory: 3Gi}
           volumeMounts:
             - {name: device-data, mountPath: /var/lib/fleet}
             - {name: device-run, mountPath: /run/fleet}
@@ -323,7 +323,7 @@ spec:
               drop: [ALL]
           resources:
             requests: {memory: 2Gi}
-            limits: {memory: 2304Mi}
+            limits: {memory: 4Gi}
           volumeMounts:
             - {name: device-data, mountPath: /var/lib/fleet}
             - {name: device-run, mountPath: /run/fleet}

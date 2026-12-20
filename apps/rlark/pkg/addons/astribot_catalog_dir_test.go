@@ -249,7 +249,7 @@ func TestS1URobotRendersTheDeviceLayerAndEachPayload(t *testing.T) {
 	volume := pod.Volumes[slices.IndexFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Name == "station-shm" })]
 	if station.Image != values["deviceImage"] || !slices.Equal(station.Command, []string{"/device/start", "--station"}) ||
 		station.Env[0].Name != "STATION_CONTROL_URL" || station.Env[0].Value != values["stationControlURL"] ||
-		station.Resources.Limits.Memory().String() != "2304Mi" || station.Resources.Requests.Memory().String() != "2Gi" ||
+		station.Resources.Limits.Memory().String() != "4Gi" || station.Resources.Requests.Memory().String() != "2Gi" ||
 		volume.EmptyDir.Medium != corev1.StorageMediumMemory || volume.EmptyDir.SizeLimit.String() != "512Mi" ||
 		!maps.Equal(mounts, map[string]bool{"device-data:/var/lib/fleet": false, "device-run:/run/fleet": false,
 			"device-token:/site-token": true, "station-shm:/dev/shm": false, "profile:/etc/rlark/s1u": true,

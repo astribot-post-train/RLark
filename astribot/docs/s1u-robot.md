@@ -161,7 +161,7 @@ once and `apply`/`status` every minute inside the host namespaces via `nsenter`,
   heartbeat limit.
 - `S1U_DEVICE_CPUS=10-15`, `S1U_KUBERNETES_CPUS=16-19`: static CPU manager split between the device layer Pod and
   Kubernetes/system Pods.
-- `S1U_KUBERNETES_MEMORY_MIB=6144`, `S1U_EVICTION_MEMORY_MIB=512`: Pod memory ceiling and kubelet eviction headroom
+- `S1U_KUBERNETES_MEMORY_MIB=9216`, `S1U_EVICTION_MEMORY_MIB=512`: Pod memory ceiling and kubelet eviction headroom
   above the kernel OOM killer.
 - `S1U_DRIVER_STOP_SECONDS=15`: minimum delay between stopping the driver and cutting motor power so the arms sink safely.
 - `S1U_CPU_GOVERNOR=powersave`: uniform governor across all cores under the package TDP limit.

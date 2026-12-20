@@ -237,7 +237,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 - 任务用了机器人（设备层按 `bring_up`），期望就成 `ready`，直到有人在 RLark 上重设。要机器人保持下电，就在 RLark 上设 `off`：在厂商页面上下电会被恢复。
 - 维护期间按租约临时降低，不改写期望。
 
-Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationControlURL` 取这个 Run 的连接参数，起 Ray 节点和 env worker，经 `/run/fleet` 接设备层，期间写在用标记；占用换了或没了就退出。内存请求 2 GiB、上限 2304 MiB（整个 Pod 的上限放得进节点规格给 Pod 的内存），`/dev/shm` 是 512 MiB 内存卷，Pod 停止给 60 s。
+Station 容器：机器人被一个 Run 占用时，带站点令牌向 `stationControlURL` 取这个 Run 的连接参数，起 Ray 节点和 env worker，经 `/run/fleet` 接设备层，期间写在用标记；占用换了或没了就退出。内存请求 2 GiB、上限 4 GiB（整个 Pod 的上限放得进节点规格给 Pod 的内存），`/dev/shm` 是 512 MiB 内存卷，Pod 停止给 60 s。
 
 撤除：`profile` 设为 `removed`，等 `rlark.io/node-profile-state`、`s1u.rlark.io/orin-state`、`rlark.io/clock-state` 都是 `removed` 再卸载 Addon。
 
