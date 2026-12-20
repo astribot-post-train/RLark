@@ -348,3 +348,22 @@ func TestUpdaterPullsTheNewImagesBeforeItReplaces(t *testing.T) {
 		})
 	}
 }
+
+// A Pod the scheduler placed on no node (its old template asked more memory than the node had) runs nowhere: it is
+// replaced at once, and there is no node to look up.
+func TestUpdaterReplacesAnOutdatedPodThatWasNeverPlaced(t *testing.T) {
+	daemonSet := rolledDaemonSet(`{}`, 2)
+	unplaced := instance("", "1", false)
+	unplaced.Name, unplaced.UID = "station-unplaced", "pod-unplaced"
+	objects := append(fleet(1, 1), daemonSet, unplaced)
+	local := fake.NewClientBuilder().WithScheme(controllers.MgmtScheme).WithObjects(objects...).Build()
+	if _, err := (&Updater{Local: local, Now: func() time.Time { return now }}).Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(daemonSet)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Get(context.Background(), client.ObjectKeyFromObject(unplaced), &corev1.Pod{}); err == nil {
+		t.Fatal("the outdated Pod placed on no node was kept")
+	}
+	if err := local.Get(context.Background(), types.NamespacedName{Namespace: "runtime", Name: "station-00"}, &corev1.Pod{}); err != nil {
+		t.Fatalf("the updated Pod was deleted: %v", err)
+	}
+}

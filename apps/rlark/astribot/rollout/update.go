@@ -182,9 +182,12 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 // holds them.
 func (u *Updater) replace(ctx context.Context, daemonSet *appsv1.DaemonSet, pod *corev1.Pod, c podCensus, pull *corev1.Pod, generation string) error {
 	logger := log.FromContext(ctx).WithValues("daemonset", client.ObjectKeyFromObject(daemonSet))
-	waiting, err := u.pulled(ctx, daemonSet, c.nodes[pod.Spec.NodeName], pull)
-	if err != nil {
-		return err
+	waiting := ""
+	if pod.Spec.NodeName != "" {
+		var err error
+		if waiting, err = u.pulled(ctx, daemonSet, c.nodes[pod.Spec.NodeName], pull); err != nil {
+			return err
+		}
 	}
 	if waiting != "" {
 		logger.Info("the node does not hold the new template's images yet", "node", pod.Spec.NodeName, "pull", waiting)
@@ -223,6 +226,20 @@ func (u *Updater) census(ctx context.Context, daemonSet *appsv1.DaemonSet, pods 
 			continue
 		}
 		c.owned++
+		old := pod.Labels[templateGenerationLabel] != generation
+		if old {
+			c.outdated++
+		}
+		// A Pod the scheduler placed on no node (its template asks more than the node has left) runs nowhere:
+		// replacing an outdated one costs nothing, and there is no node to look up.
+		if pod.Spec.NodeName == "" {
+			if old {
+				c.broken = append(c.broken, pod)
+			} else {
+				c.inFlight++
+			}
+			continue
+		}
 		node, found := c.nodes[pod.Spec.NodeName]
 		if !found {
 			node = &corev1.Node{}
@@ -233,10 +250,6 @@ func (u *Updater) census(ctx context.Context, daemonSet *appsv1.DaemonSet, pods 
 				node = nil
 			}
 			c.nodes[pod.Spec.NodeName] = node
-		}
-		old := pod.Labels[templateGenerationLabel] != generation
-		if old {
-			c.outdated++
 		}
 		if node == nil || !NodeReady(node) {
 			continue
