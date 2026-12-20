@@ -1,0 +1,207 @@
+--- a/project_board.py
++++ b/project_board.py
+@@ -1,6 +1,7 @@
+ """One public release board per repository and Beijing calendar day."""
+ import json
+
++import verification
+ from release_prompt import hint
+ from release_card import SITES, encode, links, md, plain
+
+@@ -40,7 +41,7 @@
+                          for text,w in zip(cells,(2,5,2))])
+
+
+-def render(items, ledger, mention=None, adviser=None):
++def render(items, ledger, mention=None, adviser=None, checks=()):
+     latest = items[0]
+     releases = [i for i in items if i["event"][1] in ("上线","回滚")]
+     published = releases[0]
+@@ -48,16 +49,33 @@
+     when, kind, author, component, repo, sha = published["event"]
+     authors = {i["event"][2] for i in items}
+     subtitle = f"{stamp} 更新　·　{len(items)} 条记录　·　{len(authors)} 人参与"
+-    body = [md(f"**最近{kind} · {component}**　{when[11:]} · {author} · `{sha[:12]}`")]
++    topics = {}
++    for item in items:
++        topic = item.get("topic") or item["event"][3]
++        group = (topic.lower(), item["event"][1]) if item.get("structured") else topic.lower()
++        topics.setdefault(group, (topic, item))
++    outstanding = [verification.line(case) for case in checks if case["status"] != "closed"][:3]
++    if published["urgent"] and published["check"]:
++        source = f"[{when[11:]} · {author}]({published['url']})" if published["url"] else f"{when[11:]} · {author}"
++        outstanding = ([f"**发布核验需复查** · {published['check']}（{source}）"] + outstanding)[:3]
++    progress = next((item for item in items
++                     if item["event"][1] == "开发" and item.get("structured")), published)
++    progress_time, _, progress_author, _, _, _ = progress["event"]
++    source = f"{progress_time[11:]} · {progress_author}"
++    if progress["url"]:
++        source = f"[{source}]({progress['url']})"
++    body = [md("**证据与待核实**\n" + ("\n\n".join(outstanding)
++                                      if outstanding else "暂无已收录事项。")),
++            md(f"**已记录进展** · {progress['topic']} · {progress['headline']}（{source}）")]
++    if not outstanding:
++        body.append(md("**下一步** · " + (progress.get("next_step") or
++                       "复查公开记录和发布验收结果。")))
++    body.append(md(f"**最近{kind} · {component}**　{when[11:]} · {author} · `{sha[:12]}`"))
+     assessment = adviser(items) if adviser else ""
+     if assessment:
+-        body.append(md(assessment))
+-    topics = {}
+-    checks = []
+-    for item in items:
+-        topic = item.get("topic") or item["event"][3]
+-        group = (topic.lower(),item['event'][1]) if item.get('structured') else topic.lower()
+-        topics.setdefault(group, (topic, item))
++        body.append(dict(tag="collapsible_panel", expanded=False,
++                         header=dict(title=plain("辅助判断 · 待复核"), width="fill"),
++                         elements=[md(assessment)], padding="8px"))
+     single = len(topics) == 1 and not any(i.get("structured") for i in items)
+     if single:
+         # Full width prevents long summaries from squeezing the author out of a narrow card.
+@@ -75,15 +93,11 @@
+             if item["url"]:
+                 label = f"[{label}]({item['url']})"
+             body.append(columns(topic, f"{label} · {item['headline']}", who))
+-    for topic, item in topics.values():
+-        focus = item.get("focus") or (item["headline"] if item["event"][1]=="注意" else "")
+-        if focus:
+-            if item["event"][1]=="注意":
+-                checks.insert(0,f"{topic} · {focus}")
+-            else:
+-                checks.append(f"{topic} · {focus}")
+-    if checks:
+-        body.append(md("**当前需要关注**\n" + "\n".join("• "+s for s in checks[:4])))
++    notes = [f"{topic} · {item['focus']}" for topic, item in topics.values() if item.get("focus")]
++    if notes:
++        body.append(dict(tag="collapsible_panel", expanded=False,
++                         header=dict(title=plain("目标与行动详情"), width="fill"),
++                         elements=[md("\n".join("• " + note for note in notes[:8]))], padding="8px"))
+     extra = [s for s in published["details"] if not s.startswith("公开摘要 · ")]
+     if extra:
+         body.append(md("**最近发布说明**\n"+"\n".join(extra)))
+@@ -116,7 +130,7 @@
+                             for j, (label, url) in enumerate(targets[index:index+2])]))
+     body.append(links(("上线台账", ledger, False), ("发布原文", published["url"], not targets)))
+     return encode(f"RL 秘书 · {NAMES[repo]} 项目动态", subtitle, body,
+-                  "orange" if published["urgent"] or checks else "blue")
++                  "orange" if published["urgent"] or outstanding else "blue")
+
+
+ def refresh(db, ledger, edit):
+@@ -131,7 +145,7 @@
+         if not linked:
+             raise RuntimeError("unverified board receipt")
+         items = read_items(db, name)
+-        edit(mid, render(items, ledger))
++        edit(mid, render(items, ledger, checks=verification.cases(db, name.split("/", 1)[0])))
+         with db:
+             db.execute("update boards set dirty=0 where project=?", (name,))
+
+--- a/activities.py
++++ b/activities.py
+@@ -16,7 +16,7 @@
+     return json.loads(raw)
+
+
+-def ingest(db, records, today):
++def ingest(db, records, today, mark_dirty=True):
+     for seq,key,data in reversed(records):
+         if data['stamp'][:10]!=today:
+             continue
+@@ -41,9 +41,9 @@
+         if not data['sha']:
+             url=''
+         item=dict(event=event,topic=topic,headline=headline,focus=focus,details=[],
+-                  url=url,docs=[],site=None,check='',urgent=False,structured=True)
++                  url=url,next_step=f.get('下一步',''),docs=[],site=None,check='',urgent=False,structured=True)
+         with db:
+             added=db.execute('insert or ignore into board_items values(?,?,?,?)',
+                 ('activity22-'+key,name,10**12+seq,json.dumps(item,ensure_ascii=False)))
+-            if added.rowcount:
++            if added.rowcount and mark_dirty:
+                 db.execute('update boards set dirty=1 where project=?',(name,))
+--- a/notify.py
++++ b/notify.py
+@@ -9,13 +9,14 @@
+ import subprocess
+ import sys
+ import time
+-from datetime import datetime
++from datetime import date, datetime, timedelta
+ from zoneinfo import ZoneInfo
+
+ sys.path.insert(0, str(Path(__file__).resolve().parent))
+ import fcntl
+ import project_board as board
+ import activities
++import verification
+ import release_prompt
+ from watch import live, merged
+ from release_card import entry_point, release
+@@ -274,7 +275,8 @@
+         # Publish a fresh board for each release. A rollback remains a distinct alert.
+         new_board = kind == "上线" or not current
+         mention = release_prompt.reserve(db,event,row,GROUP,bot)
+-        text = (board.render(board.read_items(db, name), WIKI, mention) if new_board
++        text = (board.render(board.read_items(db, name), WIKI, mention,
++                             checks=verification.cases(db, repo)) if new_board
+                 else release(event, notice, details, docs, url, WIKI, site))
+         receipt = send(key, text)
+         with db:
+@@ -286,12 +288,26 @@
+     return count
+
+
++def refresh_public_notes(db, now, days=1):
++    board.prepare(db)
++    verification.prepare(db)
++    try:
++        records = activities.fetch()
++        changed = verification.reconcile(db, records, now)
++        today = date.fromisoformat(now[:10])
++        for offset in range(days):
++            activities.ingest(db, records, str(today - timedelta(days=offset)), mark_dirty=offset == 0)
++        if changed:
++            with db:
++                db.execute("update boards set dirty=1 where project like ?", ("%/" + now[:10],))
++    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
++        print("Public devlog refresh failed:", type(exc).__name__, file=sys.stderr)
++        return False
++    return True
++
++
+ def process_public(db):
+-    board.prepare(db)
+-    try:
+-        activities.ingest(db,activities.fetch(),datetime.now(TZ).strftime("%Y-%m-%d"))
+-    except (OSError,subprocess.SubprocessError,ValueError,KeyError,TypeError):
+-        print("Public note feed unavailable. Retrying on next pass.")
++    refresh_public_notes(db, datetime.now(TZ).strftime("%Y-%m-%d %H:%M"))
+     print("New public releases notified:", reconcile(db, messages(), time.time()))
+
+
+--- a/astra_scan.py
++++ b/astra_scan.py
+@@ -154,7 +154,8 @@
+                     if public.execute('select 1 from boards where project=? and dirty=1',(project,)).fetchone():
+                         continue
+                     if text and row and row[0]:
+-                        card=notify.board.render(items,notify.WIKI,adviser=lambda _:text)
++                        card=notify.board.render(items, notify.WIKI, adviser=lambda _: text,
++                                               checks=notify.verification.cases(public, repo))
+                         if len(card.encode())>29500:
+                             print(repo,'board exceeds size limit')
+                             continue
+@@ -169,6 +170,11 @@
+
+ def main():
+     if sys.argv[1:] in (['--notes'],['--baseline']):
++        if sys.argv[1:] == ['--notes']:
++            with (notify.STATE.parent / 'board.lock').open('a') as lock, sqlite3.connect(notify.STATE) as db:
++                fcntl.flock(lock, fcntl.LOCK_EX)
++                notify.refresh_public_notes(db, datetime.now(notify.TZ).strftime("%Y-%m-%d %H:%M"))
++                notify.board.refresh(db, notify.WIKI, notify.patch_board)
+         with sqlite3.connect('file:'+str(notify.STATE)+'?mode=ro',uri=True,isolation_level=None) as public:
+             notes(astra.connect(),public,sys.argv[1]=='--baseline')
+         return

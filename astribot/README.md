@@ -11,6 +11,7 @@
 | `astribot/s1u/` | Addon `s1u-robot` 的镜像（tuner、orin、power、相机 video、clock）和测试；`robot_ssh.sh`：在开发机上跑一次，之后 `ssh <节点名>` 进 x86、`ssh <节点名>-orin` 进 Orin（公钥登记到 SSH 公钥页，s1u-robot 够不着的机器人用一次密码放上）；共用的机器用 role 为 user 的服务账号定时跑 `robot_ssh.sh --refresh`，只刷新 ssh_config 和 known_hosts |
 | `astribot/csi-rclone-ks3/` | rclone CSI 节点插件的 KS3 补丁和构建脚本 |
 | `astribot/release/` | 构建（`build.sh`、`run.sh`）、发布文件（`releases/`）、环境（`environments/live.yaml`）、控制面 compose、镜像清单 |
+| `astribot/rl-secretary/` | RL 秘书项目卡、工作日简报、本机部署与回放 |
 | `astribot/docs/` | 本目录的文档；`swagger.yaml` 是我们加的接口（叠在官方 `apps/rlark/docs/api/swagger.yaml` 上，`apps/rlark/pkg/gateway/astribot_swagger_test.go` 检查） |
 | `apps/rlark/astribot/` | 要和官方程序链接在一起的 Go 包：`release`、`rlarkctl`（控制台全部操作的命令、`release`、`station register`）、`identity`、`idlerelay`、`inuse`、`nodeagent`、`nodepath`、`nodessh`、`resident`、`rollout`、`stationidentity`、`stationmember`、`storageref`；程序 `cmd/station-api`、`cmd/station-agent`、`cmd/csi-nodepath` |
 | [`astribot/skills/`](skills/rlarkctl-basics/SKILL.md) | 用命令行操作 RLark 的 skill，一个主题一个目录；从 `rlarkctl-basics` 读起 |
@@ -64,3 +65,5 @@ GOWORK=off ../../api/bin/controller-gen-v0.18.0 crd:crdVersions=v1 paths=./api/v
 | [release.md](docs/release.md) | 构建和上线、发布的 13 个阶段、快速上线、回退 |
 | [upstream.md](docs/upstream.md) | 跟官方 RLark：改了哪些官方文件、怎么合入上游新版本 |
 | [troubleshooting.md](docs/troubleshooting.md) | 日志在哪、怎么看集群、已知故障和修法 |
+
+RL 秘书运行手册：[中文](docs/rl-secretary.zh.md) · [English](docs/rl-secretary.md)
