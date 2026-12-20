@@ -291,8 +291,10 @@ spec:
             capabilities:
               drop: [ALL]
               add: [SYS_NICE]
+          # The requests stay what fits a node still on the old, smaller profile: this Pod's node tuner raises
+          # the Pods' memory, so a Pod asking more than the old profile leaves would never start to raise it.
           resources:
-            requests: {cpu: "2", memory: 3Gi}
+            requests: {cpu: "2", memory: 2Gi}
             limits: {cpu: "8", memory: 3Gi}
           volumeMounts:
             - {name: device-data, mountPath: /var/lib/fleet}
