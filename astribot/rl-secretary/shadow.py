@@ -49,7 +49,8 @@ def assess(cases, outcome, now, text):
     trusted_fact = source.startswith("fact/")
     release_story = re.search(
         r"联调|\bPR\b|封板|热修|devlog 卡片|状态列|状态那一列|状态字段|任务状态|"
-        r"运行版本|版本显示|不回滚|不用回滚|兼容映射|下个版本|分支|上线时间|重新部署", text, re.I)
+        r"运行版本|版本显示|不回滚|不用回滚|兼容映射|下个版本|分支|上线时间|重新部署|"
+        r"上线记录|(?:没有|无).{0,12}新提交|生产.{0,16}版本|上线了吗", text, re.I)
     topic = next((name for name, pattern in SUBJECTS.items() if re.search(pattern, text, re.I)), "")
     if source == "fact/ci":
         topic = "ci"
@@ -206,6 +207,10 @@ def assess(cases, outcome, now, text):
         stage, action = "future_or_separate_scope", "quiet_verify"
     elif topic == "delivery" and re.search(r"暂未|没有.{0,10}新提交|没合|生产没有变化|生产.{0,16}版本", text):
         stage, action = "unchanged_or_runtime_evidence", "quiet_verify"
+    elif topic == "delivery" and re.search(r"上线了吗|发布了吗|能开始回归", text):
+        stage, action = "release_status_question", "quiet_verify"
+    elif topic == "delivery" and re.search(r"上线记录", text):
+        stage, action = "release_record_ownership_claim", "quiet_verify"
     elif topic == "delivery" and re.search(r"上线时间|发版|先提交", text) and "回滚" not in text:
         stage, action = "release_intent", "quiet_verify"
     elif topic == "scheduler" and case and case["risk"] and re.search(r"readyz|就绪", scoped, re.I) and re.search(HTTP_OK, scoped) and re.search(
