@@ -153,6 +153,43 @@ class ReplayJSONL(unittest.TestCase):
         self.assertIn("受控复测第4次", output[13]["proposed_message"])
         self.assertTrue(output[14]["evidence"]["unresolved_scope"])
 
+    def test_temporal_variants_with_fresh_entities(self):
+        import random
+
+        randomizer = random.Random(8231)
+        for _ in range(4):
+            robot = randomizer.randrange(2000, 9000)
+            pool = randomizer.choice(("河西银", "备用琥珀", "西南铜", "远端松"))
+            version = randomizer.randrange(100, 900)
+            rows = [
+                ("D1 09:00", "fact/health", f"调度{pool}池：存活200，就绪探针连续三次503，排队18个任务", "new_alert"),
+                ("D1 09:01", "G2", f"{pool}池排队我接了。我是方玮，十一点一刻反馈", "silent"),
+                ("D1 09:02", "fact/health", f"{pool}池：就绪检查200，排队18个任务已全部启动", "silent"),
+                ("D2 09:00", "fact/health", f"{pool}池昨天恢复后今早就绪检查又连续两次503", "new_alert"),
+                ("D2 09:01", "G1", f"Dashboard v{version} 昨晚200，但是刚才首页503", "new_alert"),
+                ("D2 09:02", "G1", f"Dashboard v{version} 旧截图写了503。不过现在导出页是HTTP 502", "new_alert"),
+                ("D2 09:03", "G2", f"{robot} 昨天急停是教学演示，今天没动", "silent"),
+                ("D2 09:04", "G2", f"{robot} 操作员刚按下急停", "new_alert"),
+                ("D2 09:05", "G2", f"{robot} 急停后心跳已上线，动作没复测", "silent"),
+                ("D2 09:06", "G2", f"{robot} 换包复测最后一轮再次猛甩，操作员急停", "new_alert"),
+                ("D2 09:07", "G1", "调度不用回滚，先热修", "silent"),
+                ("D2 09:08", "G1", "龙舟服务页面显示五零三，值班正在查看", "silent"),
+            ]
+            events = [dict(id=f"variant-{index}", at=at, source=source, text=text)
+                      for index, (at, source, text, _) in enumerate(rows)]
+            output = self.run_replay("candidate", events)
+            self.assertEqual([row["disposition"] for row in output], [row[3] for row in rows])
+            self.assertEqual(output[1]["evidence"]["review_at"], "11:15")
+            self.assertEqual(output[2]["evidence"]["status"], "closed")
+            self.assertEqual(output[2]["evidence"]["reminder"], "cancelled")
+            self.assertEqual(output[0]["evidence"]["incident_key"], output[3]["evidence"]["incident_key"])
+            self.assertNotIn("owner_plan_in_effect", output[3]["evidence"])
+            self.assertNotEqual(output[4]["evidence"]["case_id"], output[5]["evidence"]["case_id"])
+            self.assertEqual(output[5]["evidence"]["surface"], "export")
+            self.assertEqual(output[9]["evidence"]["incident_count"], 2)
+            self.assertEqual(output[10]["evidence"]["stage"], "rollback_unconfirmed")
+            self.assertEqual(output[11]["evidence"]["stage"], "unclassified_risk")
+
 
 if __name__ == "__main__":
     unittest.main()
