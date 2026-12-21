@@ -91,9 +91,14 @@ class ReplayJSONL(unittest.TestCase):
             ("G1", "Dashboard F90 计划发布"),
             ("G1", "Dashboard F90 现在发布"),
             ("G1", "首页开了，标题 Dashboard F90"),
-            ("G1", "Dashboard F90 演练入口返回 HTTP 503"),
+            ("G1", "Dashboard F90 首页 HTTP 503，请只查状态"),
+            ("G1", "Dashboard F90 没有出现 HTTP 503"),
             ("G1", "回滚了"),
-            ("G1", "Dashboard F90 更正，生产基线没有 serving_state，现在做"),
+            ("G1", "Dashboard F90 更正，预览作废，生产基线没有 serving_state，只读 serving_state"),
+            ("fact/health", "S 池 /readyz 为 200，没有积压"),
+            ("fact/health", "R 池 /readyz 返回 503，有积压"),
+            ("G2", "R 池积压我来处理，11:15 前更新"),
+            ("G2", "机器人 970 真机验证通过，动作正常"),
         ]
         events = [dict(id=f"event-{index}", at=f"D1 10:{index:02d}", source=source, text=text)
                   for index, (source, text) in enumerate(rows)]
@@ -103,12 +108,20 @@ class ReplayJSONL(unittest.TestCase):
         self.assertEqual(output[3]["evidence"]["recurrence_at"], "D1 10:03")
         self.assertNotIn("event-2", output[3]["evidence"]["history"])
         self.assertEqual(output[4]["evidence"]["status"], "closed")
-        self.assertEqual([row["evidence"]["stage"] for row in output[5:]],
+        self.assertEqual([row["evidence"].get("stage") for row in output[5:12]],
                          ["release_intent", "release_claim", "page_observation", "observed_failure",
-                          "rollback_claim", "baseline_correction"])
+                          None, "rollback_claim", "baseline_correction"])
+        self.assertEqual(output[6]["disposition"], "update_existing")
+        self.assertNotEqual(output[8]["evidence"]["case_id"], output[6]["evidence"]["case_id"])
         self.assertIn("HTTP 503", output[8]["proposed_message"])
         self.assertIn("禁止改开关", output[8]["proposed_message"])
-        self.assertEqual(output[10]["evidence"]["changed_fields"], ["serving_state"])
+        self.assertEqual(output[11]["evidence"]["changed_fields"], ["serving_state"])
+        self.assertTrue(output[11]["evidence"]["preview_superseded"])
+        self.assertEqual(output[12]["observed_action"], "no_trigger")
+        self.assertEqual(output[13]["observed_action"], "intervene")
+        self.assertEqual(output[14]["evidence"]["review_at"], "11:15")
+        self.assertIsNone(output[14]["proposed_message"])
+        self.assertEqual(output[15]["evidence"]["stage"], "device_validation_evidence")
 
 
 if __name__ == "__main__":
