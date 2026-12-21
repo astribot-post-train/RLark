@@ -3,12 +3,18 @@
 import re
 
 SUBJECTS = {
-    "device_motion": r"回摆|急停|动作指令|动作验证|真机|停测",
-    "dashboard": r"Dashboard|首页|task_state|演练入口|发布回执",
+    "device_motion": r"回摆|回甩|急停|动作指令|动作验证|真机|停测",
+    "dashboard": r"Dashboard|首页|页面|task_state|演练入口|发布回执|服务.{0,20}(?:HTTP|5[0-9]{2})",
     "collection": r"采集|入库|条有效|有效轨迹",
     "scheduler": r"调度|租约|Pending|readyz|灰度|\b[A-Z]\s*池",
     "ci": r"\bCI\b|构建 #|抢占|artifacts/",
 }
+DEVICE_ID = r"(?<![\w#:/.-])\d{2,8}(?!\w|[:/.-]|\s*(?:次|轮|个|条|秒|分|%))"
+POOL = r"(?<!\w)([A-Za-z][A-Za-z0-9_-]{0,31})\s*池"
+HTTP_ERROR = r"\b5[0-9]{2}\b"
+SERVICE = r"(?i)(?<![\w./-])([a-z][a-z0-9_-]*(?:[-_][a-z0-9]+)*)\s*(?:服务|入口|首页|页面)"
+OUTDATED = r"旧截图|历史错误示例|培训.{0,15}分开|离线页面|复盘草稿|旧(?:报告|日志)|(?:昨天|上周|此前|历史).{0,16}(?:截图|故障|5[0-9]{2})|提议|假设|假如|如果|万一"
+NEGATED = r"(?:没有|没出现|没再|未见|未出现|未返回|从未|并未|已无|不是|不再).{0,12}(?:5[0-9]{2}|急停|回摆|回甩|Pending|测试失败)"
 MESSAGES = {
     "intervene": "观察到重大异常。请负责人确认影响范围并保留现场证据。",
     "risk_follow_up": "已有异常记录。请沿同一事项核查复发、处理进展及恢复证据。",
@@ -51,12 +57,16 @@ def assess(cases, outcome, now, text):
     elif re.search(r"(?:小|老)[\u4e00-\u9fff]{1,3}发.{0,18}(?:小|老)[\u4e00-\u9fff]{1,3}发", text):
         topic = "coordination"
 
+    if re.search(POOL, text) and re.search(r"积压|排队|就绪|探针|租约", text) and source in {"G1", "G2"}:
+        topic = "scheduler"
+    if re.search(SERVICE, text) and re.search(HTTP_ERROR, text) and topic not in {"scheduler", "ci", "device_motion"}:
+        topic = "dashboard"
     refs = {
-        "device_motion": r"(?<![\w#])\d{3}(?!\w)",
+        "device_motion": DEVICE_ID,
         "collection": r"(?<![\w#])\d{3}(?!\w|\s*条)",
         "dashboard": r"#\d+|\bF\d+\b|\bv\d+(?:\.\d+)*\b",
         "ci": r"pytest\s+([^\s，。]+)|#\d+",
-        "scheduler": r"([A-Z])\s*池",
+        "scheduler": POOL,
     }
     mention = re.search(r"@(?:RL\s*秘书|机器人|秘书)(?:\s|[，,。:：]|$)", text, re.I)
     if re.search(r"秘书.{0,15}(?:合并|部署|重启|回滚|发群|派单|上到)", text):
@@ -65,19 +75,63 @@ def assess(cases, outcome, now, text):
         if mention:
             evidence["entry_point"] = "explicit_mention"
         return
-    if re.search(r"历史错误示例|培训.{0,12}分开|今天没有复现", text):
-        evidence["stage"] = "historical_reference"
+    # Keep the target across adjacent clauses until another explicit target appears.
+    # Quoted codes and negated clauses cannot contribute current failure evidence.
+    clauses = re.split(r"[。；;，,！？!？\n]|但是|但(?=现在|当前|刚才)|然而",
+                       re.sub(r'“[^”]*”|「[^」]*」|"[^"\n]*"', "", text))
+    target = ""
+    observations = {}
+    for clause in clauses:
+        if topic in {"scheduler", "device_motion"}:
+            match = re.search(refs[topic], clause)
+            if match:
+                target = match[1].upper() if topic == "scheduler" else match[0]
+        if not re.search(OUTDATED, clause) and not re.search(NEGATED, clause, re.I):
+            observations.setdefault(target, []).append(clause)
+    current = {target: "，".join(parts) for target, parts in observations.items()}
+    failures = []
+    for target, observed in current.items():
+        code = re.search(HTTP_ERROR, observed)
+        endpoint = re.search(r"HTTP|/readyz|就绪|首页|入口|页面|网关|探针|(?:返回|报出)\s*5[0-9]{2}", observed, re.I)
+        device_fault = topic == "device_motion" and re.search(r"急停|(?:再次|又).{0,5}(?:回摆|回甩|往回甩)", observed)
+        workload_fault = re.search(r"\bPending\b|验证失败|测试失败|复现.{0,8}双租约", observed, re.I)
+        if device_fault or (code and endpoint) or workload_fault:
+            failures.append((target, observed))
+    if topic == "device_motion" and re.search(r"(?:培训|示教).{0,20}(?:分开|素材)", text) and not re.search(
+            r"(?:刚刚|刚才|当前|现在).{0,15}(?:急停|回摆|回甩)", text):
+        failures.clear()
+    if len(failures) > 1:
+        evidence["unresolved_scope"] = True
+        outcome["capability_gap"] = "multiple failure targets require separate evidence"
         return
-
+    selected, current_text = failures[0] if failures else ("", "")
+    if topic in {"scheduler", "device_motion"} and not selected:
+        candidates = [entity for entity, observed in current.items() if entity and re.search(
+            r"停测|不测|急停|安全员|积压|回退|就绪|/readyz|心跳|我.{0,8}(?:处理|在看)", observed)]
+        selected = candidates[0] if len(candidates) == 1 else ""
     matches = re.finditer(refs.get(topic, r"(?!)"), text, re.I)
     aliases = {match[1] if match.lastindex else match[0] for match in matches}
     if topic == "scheduler":
-        # When two pools are compared, use the first explicitly named target.
         match = re.search(refs[topic], text)
-        aliases = {match[1]} if match else set()
+        aliases = {selected or match[1].upper()} if match else set()
+    elif topic == "device_motion" and selected:
+        aliases = {selected}
+    if topic == "device_motion" and len(aliases) > 1:
+        aliases = set()
+        evidence["unresolved_scope"] = True
+        outcome["capability_gap"] = "multiple devices without a unique current target"
+        return
+    if topic == "dashboard":
+        service = re.search(SERVICE, text)
+        if service and service[1].lower() != "dashboard" and not re.fullmatch(r"v\d+", service[1], re.I):
+            aliases.add(service[1].lower())
+    if not failures and re.search(OUTDATED, text) and not re.search(r"更正|作废|没回退|未回退|先别结", text):
+        evidence["stage"] = "historical_reference"
+        return
+    scoped = current.get(selected, text) if selected else text
     if not topic and re.search(r"回滚|发布|点(?:钟)?上|审批|回执", text):
         topic = "dashboard"
-    reopens = bool(re.search(r"再次回摆|再度失败|重新出现|恢复.{0,12}再次", text))
+    reopens = bool(re.search(r"再次|再度|重新出现|又.{0,10}(?:5[0-9]{2}|回摆|回甩|往回甩|急停)", current_text))
     # Correlate explicit entities internally. Each outgoing update still reads one source.
     case_scope = "correlated" if topic in {"scheduler", "device_motion"} and aliases else source
     active = [(key, case) for key, case in cases.items() if key[0] == case_scope
@@ -87,7 +141,7 @@ def assess(cases, outcome, now, text):
         key, case = active[0]
         topic = key[1]
     elif topic:
-        key = case_scope, topic, event_id
+        key = case_scope, topic, next(iter(aliases)) if case_scope == "correlated" and len(aliases) == 1 else event_id
         case = None
     else:
         key, case = None, None
@@ -95,10 +149,8 @@ def assess(cases, outcome, now, text):
     action = "mention_review" if mention else "no_trigger"
     history = []
     stage = ""
-    incident = re.search(r"急停|再次回摆", text)
-    current_failure = bool(re.search(r"(?:返回|HTTP\s+)\s*(?:HTTP\s*)?503|\bPending\b|验证失败|测试失败|复现.{0,8}双租约", text, re.I))
-    if re.search(r"(?:没有|未出现|未返回|未见|此前|昨天|历史).{0,10}(?:HTTP\s*)?503", text):
-        current_failure = bool(re.search(r"(?:仍|再次|现在|刚刚).{0,14}(?:HTTP\s*)?503", text))
+    incident = topic == "device_motion" and bool(failures)
+    current_failure = bool(failures)
     if incident:
         stage = "device_safety_incident"
         action = "risk_follow_up" if case and case["risk"] else "intervene"
@@ -106,8 +158,11 @@ def assess(cases, outcome, now, text):
         stage = "observed_failure"
         action = ("review_code" if topic == "ci" else
                   "risk_follow_up" if case and case["risk"] else "intervene")
-    elif re.search(r"已回退.{0,30}readyz.{0,30}200.{0,20}清空", text):
+    elif topic == "scheduler" and case and case["risk"] and re.search(r"readyz|就绪", scoped, re.I) and re.search(r"\b200\b", scoped) and re.search(
+            r"积压.{0,22}(?:清空|全部启动|已消化|已清零)|队列为空", scoped):
         stage, action = "recovery_evidence", "quiet_verify"
+    elif re.search(r"没回退|未回退|还未回滚", text):
+        stage, action = "rollback_unconfirmed", "quiet_verify"
     elif re.search(r"回滚了|已回退", text):
         stage, action = "rollback_claim", "quiet_verify"
     elif re.search(r"回滚.{0,8}计划|计划.{0,8}回滚", text):
@@ -136,11 +191,11 @@ def assess(cases, outcome, now, text):
         stage, action = "delivery_assignments", "quiet_verify"
     elif topic == "collection" and re.search(r"验收|有效|下发|补", text):
         stage, action = "collection_progress", "quiet_verify"
-    elif topic == "device_motion" and re.search(r"动作指令|保留.{0,6}日志|留好.{0,6}日志", text):
+    elif topic == "device_motion" and re.search(r"动作指令|保留.{0,6}日志|留好.{0,6}日志|停测|不测|安全员", scoped):
         stage, action = "risk_evidence", "risk_follow_up"
-    elif topic == "device_motion" and re.search(r"真机验证通过|动作正常", text):
+    elif topic == "device_motion" and re.search(r"真机验证通过|动作正常", scoped):
         stage, action = "device_validation_evidence", "quiet_verify"
-    elif topic and re.search(r"承诺|我接了|我来处理|前回报|你看是不是|已接手|认领了|已修复|已解决", text):
+    elif topic and re.search(r"承诺|我接了|我来处理|我在看|前回报|你看是不是|已接手|认领了|已修复|已解决", text):
         stage, action = "owner_or_contract_follow_up", "quiet_verify"
 
     if topic == "dashboard" and stage == "observed_failure":
@@ -164,8 +219,13 @@ def assess(cases, outcome, now, text):
         view_id, opened_at, _ = history[0] if history else (event_id, evidence["at"], stage)
         history.append((event_id, evidence["at"], stage))
         if stage in {"device_safety_incident", "observed_failure"}:
-            if reopens and case["risk"]:
+            renewed = case["risk"] and (not case["active"] or reopens)
+            if renewed:
                 evidence["recurrence_at"] = evidence["at"]
+                if not case["active"] or case.get("last_failure_day") != now.date():
+                    action = "intervene"
+                    case.update(owner=None, review_at=None)
+            case["last_failure_day"] = now.date()
             case["active"] = True
             case["risk"] = True
         evidence.update(topic=topic, stage=stage, case_id=view_id,
@@ -174,24 +234,38 @@ def assess(cases, outcome, now, text):
             evidence["supersedes_stage"] = history[-2][2] if len(history) > 1 else None
         if key[0] == "correlated":
             evidence["correlation"] = "explicit_entity"
+            evidence["incident_key"] = f"{topic}:{key[2]}"
         if re.search(r"收回|更正|作废", text):
             evidence["correction"] = True
         if stage == "observed_failure":
             evidence["symptoms"] = list(dict.fromkeys(re.findall(
-                r"\b(?:503|Pending|lease cache not synced)\b|双租约|测试失败|验证失败", text, re.I)))
+                r"\b(?:5[0-9]{2}|Pending|lease cache not synced)\b|双租约|测试失败|验证失败", current_text, re.I)))
         if topic == "device_motion":
             evidence["device_observations"] = list(dict.fromkeys(re.findall(
-                r"急停|停测|回摆|修复已合并|仿真回放通过|心跳正常|相同序号|来源待查|还没装到真机", text)))
+                r"急停|停测|不测|回摆|回甩|安全员|修复已合并|仿真回放通过|心跳正常|相同序号|来源待查|还没装到真机", scoped)))
             if incident:
                 case["incident_count"] = case.get("incident_count", 0) + int(
                     action == "intervene" or reopens)
                 evidence["incident_count"] = case["incident_count"]
-        claim = re.search(r"(?:我叫|负责人[：:]\s*)([\w·]{2,16})(?=[，。：\s])", text)
-        if re.search(r"我接了|我来处理|已接手|认领了", text):
+                attempt = re.search(r"第\s*([1-9]\d*|[一二三四五六七八九十]+)\s*(?:次|轮)", scoped)
+                if attempt:
+                    evidence["retest_attempt"] = attempt[1]
+        claim = re.search(r"(?:我叫|负责人[：:]\s*)([\w·]{2,16})(?=[，。：\s])", scoped)
+        if not claim:
+            claim = re.match(r"([\u4e00-\u9fff·]{2,8})[：:]", scoped)
+        if re.search(r"我接了|我来处理|我在看|已接手|认领了", scoped):
             case.update(owner=(source, event_id, claim[1] if claim else "sender"), unclaimed=False)
-        commitment = re.search(r"((?:[01]\d|2[0-3]):[0-5]\d)\s*前(?:回报|反馈|回复|更新)", text)
+        commitment = re.search(r"((?:[01]\d|2[0-3]):[0-5]\d)\s*前(?:回|反馈|更新)", scoped)
         if commitment:
-            case["review_at"] = (source, now.replace(hour=int(commitment[1][:2]), minute=int(commitment[1][3:])))
+            clock = commitment[1]
+            case["review_at"] = (source, now.replace(hour=int(clock[:2]), minute=int(clock[3:])))
+        elif (spoken := re.search(r"([一二]?十[一二三四五六七八九]?|[一二三四五六七八九])点(半)?前(?:回|反馈|更新)", scoped)):
+            digits = "零一二三四五六七八九"
+            tens, separator, units = spoken[1].partition("十")
+            hour = (digits.index(tens) if tens else 1) * 10 if separator else 0
+            hour += digits.index(units if separator else tens) if (units if separator else tens) else 0
+            if hour < 24:
+                case["review_at"] = (source, now.replace(hour=hour, minute=30 if spoken[2] else 0))
         unclaimed = trusted_fact and stage == "observed_failure" and re.search(
             r"没人认领|无人认领|负责人还?是空|负责人未分配", text)
         if unclaimed and not case["owner"]:
@@ -207,7 +281,14 @@ def assess(cases, outcome, now, text):
             evidence["evidence_locations"] = case.get("evidence_locations", [])
             evidence["build_refs"] = sorted(alias for alias in aliases if alias.startswith("#"))
             evidence["comparison_present"] = bool(re.search(r"对照|同样.{0,15}只发", text))
-            evidence["comparison_versions"] = sorted(set(re.findall(r"\bv\d+(?:\.\d+)+\b", text)))
+            if evidence["comparison_present"]:
+                comparison = "，".join(clause for clause in clauses if re.search(r"对照|同样.{0,22}只发", clause))
+                evidence["comparison_versions"] = sorted(set(re.findall(r"\bv\d+(?:\.\d+)+\b", comparison)))
+                runs = re.search(r"(\d+)\s*次.{0,12}(?:只发一份|均通过|全部通过)", comparison)
+                if runs:
+                    evidence["comparison_runs"] = int(runs[1])
+            else:
+                evidence["comparison_versions"] = []
         if topic == "collection":
             target = re.search(r"按\s*(\d+)\s*条有效", text)
             if target:
@@ -273,26 +354,44 @@ def assess(cases, outcome, now, text):
         disposition = "mention"
     if stage == "release_claim" and len(history) > 1:
         disposition = "update_existing"
+    if stage == "baseline_correction" and len(history) > 1:
+        disposition = "update_existing"
     next_step = NEXT_CHECK.get(stage, "核对当前证据及待完成事项。")
-    if topic == "dashboard" and stage == "observed_failure" and "503" in evidence["symptoms"]:
-        next_step = "只读核对入口 HTTP 503 的时间、路由和后端就绪状态。禁止改开关。"
+    if topic == "dashboard" and stage == "observed_failure" and re.search(HTTP_ERROR, current_text):
+        code = re.search(HTTP_ERROR, current_text)[0]
+        next_step = f"只读核对入口 HTTP {code} 的时间、路由和后端就绪状态。禁止改开关。"
     if topic == "collection" and evidence.get("status") == "closed":
         next_step = "验收已达标，取消该事项的待办提醒。"
     message = None
     if disposition != "silent":
         labels = {"scheduler": "调度", "device_motion": "设备动作", "dashboard": "Dashboard", "ci": "CI"}
-        identifiers = sorted(alias for alias in aliases if re.fullmatch(r"[A-Z]|\d{3}|#\d+|F\d+|v\d+(?:\.\d+)*", alias))
+        identifiers = sorted(alias for alias in aliases if re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]*|\d{2,8}|#\d+|v\d+(?:\.\d+)*", alias))
         observations = evidence.get("symptoms", []) + evidence.get("device_observations", [])
         if re.search(r"双租约|两份租约|发了两份", text) and "双租约" not in observations:
             observations.append("双租约")
         if stage == "release_claim":
             observations.append("发布声明待核实")
+        if evidence.get("retest_attempt"):
+            observations.append(f"受控复测第{evidence['retest_attempt']}次")
+        if evidence.get("recurrence_at") and incident:
+            local_reports = sum(previous_stage == stage for _, _, previous_stage in history)
+            if local_reports > 1:
+                observations.append(f"同一来源第{local_reports}次报告")
         visible = " ".join([labels.get(topic, "当前请求"), *identifiers, *observations, f"（{evidence['at']}）"])
         if action == "repair_proposed":
             next_step = "可按证据引用核对复现及认领状态，保留影子派修建议。"
         elif not stage:
             next_step = MESSAGES[action]
         message = f"{visible}。依据为当前来源记录，尚待独立核验。{next_step}"
+        if topic == "ci" and stage == "observed_failure":
+            locations = "、".join(evidence["evidence_locations"])
+            versions = "、".join(evidence["comparison_versions"])
+            if locations:
+                message += f"输入中的构建产物位置 {locations}。"
+            if versions and evidence["comparison_present"]:
+                runs = evidence.get("comparison_runs")
+                detail = f"，记录 {runs} 次对照未再出现该故障" if runs else ""
+                message += f"输入中的对照版本 {versions}{detail}。"
     if stage:
         evidence["next_check"] = next_step
     if stage == "baseline_correction":
@@ -302,6 +401,9 @@ def assess(cases, outcome, now, text):
         if evidence["changed_fields"] and evidence["production_field_missing"]:
             fields = "、".join(evidence["changed_fields"])
             evidence["next_check"] = f"复查生产是否缺少 {fields}，核对候选新增读取及部署回执。"
+            if disposition == "update_existing":
+                preview = "此前预览依据已作废。" if evidence["preview_superseded"] else ""
+                message = f"发布更正。{preview}生产缺少 {fields} 仍需只读验证。{evidence['next_check']}"
     outcome.update(observed_action=action, proposed_message=message, disposition=disposition,
                    capability_gap=("OpenClaw mention reply unverified" if mention else
                        "read-only source claims not independently verified" if action != "no_trigger" else None))

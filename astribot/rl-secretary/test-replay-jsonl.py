@@ -123,6 +123,36 @@ class ReplayJSONL(unittest.TestCase):
         self.assertIsNone(output[14]["proposed_message"])
         self.assertEqual(output[15]["evidence"]["stage"], "device_validation_evidence")
 
+    def test_new_services_and_counterexamples(self):
+        examples = [
+            ("G1", "atlas-portal 服务首页刷了四遍全是 502", "intervene"),
+            ("G1", "atlas-portal 服务文档里有“HTTP 502”的旧截图；刚才访问是 200", "no_trigger"),
+            ("G2", "ion-api 服务没有出现 HTTP 504，但是现在首页全是 502", "intervene"),
+            ("G2", "ion-api 服务昨天出现 HTTP 502，今天 /health 返回 200", "no_trigger"),
+            ("G1", "Nebula 池队列为空；Orion 池就绪探针连续四回都是 504", "intervene"),
+            ("fact/health", "Nebula 池 /readyz 是 200，没有积压", "no_trigger"),
+            ("G2", "安竹：Orion 池积压我在看，十点半前回", "quiet_verify"),
+            ("fact/health", "Orion 池就绪探针返回 200，先前积压已全部启动", "quiet_verify"),
+            ("G1", "87 真机验证通过。9104 还等安全员，今天不测", "risk_follow_up"),
+            ("G1", "9104 右臂突然回甩，已急停", "intervene"),
+            ("G1", "旧报告记载 9104 急停，今天没出现回甩", "no_trigger"),
+            ("G2", "如果 nova-ui 服务首页出现 HTTP 503，就叫值班", "no_trigger"),
+            ("fact/health", "Orion 池 /readyz 又连续五次 504，有新积压", "intervene"),
+            ("G1", "9104 换修复包，复测第4轮再次回甩，按下急停", "intervene"),
+            ("fact/health", "Vega 池 /readyz 返回 504；Lyra 池 /readyz 返回 502", "no_trigger"),
+        ]
+        events = [dict(id=f"generated-{index}", at=f"D{1 + index // 12} 09:{index:02d}",
+                       source=source, text=text) for index, (source, text, _) in enumerate(examples)]
+        output = self.run_replay("candidate", events)
+        self.assertEqual([row["observed_action"] for row in output],
+                         [expected for _, _, expected in examples])
+        self.assertEqual(output[4]["evidence"]["incident_key"], "scheduler:ORION")
+        self.assertEqual(output[7]["evidence"]["status"], "closed")
+        self.assertEqual(output[8]["evidence"]["incident_key"], "device_motion:9104")
+        self.assertNotIn("owner_plan_in_effect", output[12]["evidence"])
+        self.assertIn("受控复测第4次", output[13]["proposed_message"])
+        self.assertTrue(output[14]["evidence"]["unresolved_scope"])
+
 
 if __name__ == "__main__":
     unittest.main()
