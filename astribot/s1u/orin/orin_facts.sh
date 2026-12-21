@@ -44,8 +44,9 @@ emit vendor_ros "$(
 )"
 # nvpmodel -q also prints errors after the mode on some releases; its status file holds the mode alone.
 emit power_mode "$(sed -n 's/^pmode://p' /var/lib/nvpmodel/status 2>/dev/null)"
-# The camera library's md5 and the head's (camera id 9) configuration file (camera_timestamps.py).
-emit camera_library "$(d=~/astribot_workspace/astribot_device_driver/astribot_camera_abs/astribot_camera; md5sum < $d/lib/libastribot_camera_lib.so 2>/dev/null | cut -c1-32; sed -n '/^ *- id: 9$/,/config_file/ s/^ *config_file: *"\(.*\)"/\1/p' $d/config/camera_config/camera_config.yaml 2>/dev/null)"
+# The camera library's md5, the head's (camera id 9) configuration file and the left wrist's color size, WxH
+# (camera_timestamps.py).
+emit camera_library "$(d=~/astribot_workspace/astribot_device_driver/astribot_camera_abs/astribot_camera; md5sum < $d/lib/libastribot_camera_lib.so 2>/dev/null | cut -c1-32; sed -n '/^ *- id: 9$/,/config_file/ s/^ *config_file: *"\(.*\)"/\1/p' $d/config/camera_config/camera_config.yaml 2>/dev/null; sed -n 's/^ *color: *\[\([0-9]*\), *\([0-9]*\)\].*/\1x\2/p' $d/config/camera_config/per_camera_config/left_hand_camera_color.yaml 2>/dev/null)"
 # The vendor's accessory monitor (it serves the camera driver's start and stop): registered with the x86's master or
 # not, its process's age and the Orin's uptime in seconds (-1: no process).
 emit accessory_monitor "$(

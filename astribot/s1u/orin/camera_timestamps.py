@@ -1,5 +1,5 @@
 """Runs on an S1U Orin as its account (orin.py sends it on ssh's standard input): each camera frame stamped with when it
-was taken, and the head camera on the configuration the Addon declares.
+was taken, and the head and wrist cameras on the configuration the Addon declares.
 
 The vendor's camera library (libastribot_camera_lib.so, no source) stamps a UVC frame with its receive time minus 50 ms
 and drops the kernel's buffer time. The patch, made against its decompiled V4l2UvcCamera::captureOnce, calls ROUTINE,
@@ -8,9 +8,10 @@ placed in the code segment's zero padding, instead: the kernel's first-packet ti
 configuration file the Addon declares (orin.py): HEAD_SDK, color and depth through the Orbbec SDK, whose depth engine
 runs on the host and whose frames the patch does not stamp; or the vendor's color-only UVC head_depth_camera_color.yaml,
 stamped like the other cameras. HEAD_SDK is ours: the vendor's head_depth_camera.yaml is that on some robots and
-color-only UVC on others.
+color-only UVC on others. The wrists' D405 color and depth stream at the size the Addon declares (WRIST_FILES); at
+1280x720 the camera does not sharpen them (the vendor's sharpness is 100).
 
-    python3 - apply HEAD_CONFIG
+    python3 - apply HEAD_CONFIG WRIST_SIZE
     python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
 
 apply stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
@@ -21,6 +22,7 @@ import contextlib
 import fcntl
 import hashlib
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -31,7 +33,7 @@ DRIVER = Path.home() / "astribot_workspace/astribot_device_driver/astribot_camer
 LIBRARY = DRIVER / "astribot_camera/lib/libastribot_camera_lib.so"
 CONFIG = DRIVER / "astribot_camera/config/camera_config/camera_config.yaml"
 SCRIPTS = Path.home() / "astribot_workspace/astribot_scripts/scripts/debug_scripts"
-KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's two files as they were
+KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's files as they were
 HEAD_DEPTH, HEAD_COLOR, HEAD_SDK = "head_depth_camera.yaml", "head_depth_camera_color.yaml", "rlark_head_color_depth.yaml"
 # The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have it.
 HEAD_SDK_CONFIG = """Location: "Head"
@@ -60,6 +62,13 @@ BUILDS = {
     "aaf9d850e19b71024e1c30bd35ecf2a3": (0x28467c, 0x330bc0, "dde12657fd17e4f4b8f5f16dae59a7b6"),
 }
 PATCHED = {patched for _, _, patched in BUILDS.values()}
+# The wrists' D405 color and depth files, and the vendor's settings of the model, beside CONFIG. The camera refuses a
+# color size other than the one its depth streams at, so both take the size. At 1280x720 nothing averages the sensor's
+# noise as the 640x360 scaling does, and the vendor's sharpness 100 turns it into grain: no sharpening (0) at that size.
+WRIST_FILES = ["per_camera_config/%s_hand_camera_%s.yaml" % (side, kind) for side in ("left", "right")
+               for kind in ("color", "depth")]
+D405 = "vendor_camera_config/realsense_D405.yaml"
+WRIST_HIGH, WRIST_VENDOR = "1280x720", "640x360"
 
 
 def patch(data, call, routine):
@@ -98,12 +107,13 @@ def stop():
     sys.exit("the head camera did not come back as a video device after its USB reset")
 
 
-def apply(head):
+def apply(head, wrist):
     vendor = hashlib.md5(LIBRARY.read_bytes()).hexdigest()
     if vendor not in BUILDS and vendor not in PATCHED:
         sys.exit("the camera library %s is no build the patch knows: left alone" % vendor)
     KEPT.mkdir(parents=True, exist_ok=True)
-    for kept, path in (("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG)):
+    for kept, path in [("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG),
+                       *((name.replace("/", "."), CONFIG.parent / name) for name in [*WRIST_FILES, D405])]:
         if not (KEPT / kept).exists():
             (KEPT / kept).write_bytes(path.read_bytes())
     if vendor in BUILDS:
@@ -115,12 +125,19 @@ def apply(head):
     replace(CONFIG.parent / "per_camera_config" / HEAD_SDK, HEAD_SDK_CONFIG.encode())
     # From the vendor's file each time, so the head goes from either configuration to the other.
     replace(CONFIG, (KEPT / "camera_config.vendor.yaml").read_text().replace('"%s"' % HEAD_DEPTH, '"%s"' % head).encode())
+    size = "[%s, %s]" % tuple(wrist.split("x"))
+    for name in WRIST_FILES:
+        text = (KEPT / name.replace("/", ".")).read_text()
+        replace(CONFIG.parent / name, re.sub(r"((?:color|depth): *)\[\d+, *\d+\]", r"\g<1>" + size, text).encode())
+    text = (KEPT / D405.replace("/", ".")).read_text()
+    replace(CONFIG.parent / D405, (re.sub(r"(Sharpness: *)[\d.]+", r"\g<1>0.0", text) if wrist == WRIST_HIGH else text).encode())
     stop()  # last: whatever starts the driver next starts it on these files
 
 
 def restore(orin, robot):
     subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for kept, path in (("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG)):
+    for kept, path in [("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG),
+                       *((name.replace("/", "."), CONFIG.parent / name) for name in [*WRIST_FILES, D405])]:
         if (KEPT / kept).exists():
             replace(path, (KEPT / kept).read_bytes())
     (CONFIG.parent / "per_camera_config" / HEAD_SDK).unlink(missing_ok=True)
@@ -133,4 +150,4 @@ def restore(orin, robot):
 
 
 if __name__ == "__main__":
-    apply(sys.argv[2]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])
+    apply(*sys.argv[2:4]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])

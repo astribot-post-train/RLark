@@ -6,7 +6,8 @@ astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
   NTP names the Orin's start script waits for, the cameras' USB rule, people's ssh keys, the site's adb key;
 - the vendor process S1U_ORIN_STOPPED ended and its launcher line commented out;
 - the camera library patched to stamp each frame with when it was taken, the head on color and depth or color only
-  as the Addon's headDepth says (camera_timestamps.py), under the node tuner's lease like a payload, since it restarts the camera driver;
+  as the Addon's headDepth says and the wrists at the size its wristHighResolution says (camera_timestamps.py), under
+  the node tuner's lease like a payload, since it restarts the camera driver;
 - the declared payloads (orinPayloads) as ~/rl/NAME.<version>, switched only when the node tuner allows it
   (/run/rlark/s1u/rollout), and each one's service health;
 - the camera service's requests (orin_cameras.py) and VR headset adb probe (orin_vr.py).
@@ -111,9 +112,9 @@ def payload(directory, environment):
 
 class Orin:
     def __init__(self, address, user, robot_address, node, stopped, launcher, retired, ntp_names=(),
-                 head=camera_timestamps.HEAD_SDK):
+                 head=camera_timestamps.HEAD_SDK, wrist=camera_timestamps.WRIST_HIGH):
         self.address, self.user, self.node, self.stopped, self.launcher = address, user, node, stopped, launcher
-        self.head = head  # the head camera's configuration file (camera_timestamps.py)
+        self.head, self.wrist = head, wrist  # the head camera's configuration file, the wrists' size (camera_timestamps.py)
         self.retired, self.robot_address = retired, robot_address
         # The Orin's /etc/hosts lines that send its NTP names to the x86 (node_profile.env S1U_ORIN_NTP_NAMES).
         self.ntp_hosts = "".join("%s %s # s1u-robot\n" % (robot_address, name) for name in ntp_names)
@@ -349,9 +350,9 @@ class Orin:
         Path(HOST + "/orin_addresses").write_text(read["addresses"] + "\n")
         result["uplink_addresses"] = read["addresses"].split()
         result["power_mode"] = read.get("power_mode", "")
-        library, _, head = read.get("camera_library", "").partition(" ")
+        library, head, wrist = (read.get("camera_library", "").split() + [""] * 3)[:3]
         result["camera_timestamps"] = (
-            "patched" if library in camera_timestamps.PATCHED and head == self.head
+            "patched" if library in camera_timestamps.PATCHED and (head, wrist) == (self.head, self.wrist)
             else "vendor" if library in camera_timestamps.BUILDS or library in camera_timestamps.PATCHED
             else "unknown library %s" % library)
         steps = []
@@ -427,9 +428,10 @@ class Orin:
             else:
                 with open(CAMERA_SWITCH, "w") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
-                    steps.append(self.ssh(key, "python3 - apply " + self.head, Path(camera_timestamps.__file__).read_bytes()))
-                print("The camera library patched and the head on %s; the camera container starts the driver" % self.head,
-                      flush=True)
+                    steps.append(self.ssh(key, "python3 - apply %s %s" % (self.head, self.wrist),
+                                          Path(camera_timestamps.__file__).read_bytes()))
+                print("The camera library patched, the head on %s and the wrists at %s; the camera container starts the "
+                      "driver" % (self.head, self.wrist), flush=True)
         for name, (version, archive) in self.payloads.items():
             running = on[name] or "none"
             directory = "~/rl/%s.%s" % (name, version)
@@ -529,7 +531,8 @@ def main():
     orin = Orin(profile["S1U_ORIN_IP_ADDRESS"], profile["S1U_ORIN_USER"], profile["S1U_ROS_IP_ADDRESS"],
                 os.environ["NODE_NAME"], profile["S1U_ORIN_STOPPED"], profile["S1U_ORIN_STOPPED_LAUNCHER"],
                 os.environ.get("S1U_ORIN_RETIRED_UNITS", "").replace(",", " ").split(), profile["S1U_ORIN_NTP_NAMES"].split(),
-                camera_timestamps.HEAD_SDK if os.environ["S1U_HEAD_DEPTH"] == "true" else camera_timestamps.HEAD_COLOR)
+                camera_timestamps.HEAD_SDK if os.environ["S1U_HEAD_DEPTH"] == "true" else camera_timestamps.HEAD_COLOR,
+                camera_timestamps.WRIST_HIGH if os.environ["S1U_WRIST_HIGH_RESOLUTION"] == "true" else camera_timestamps.WRIST_VENDOR)
     print("Orin of %s at %s: payloads %s" % (orin.node, orin.address, ", ".join(
         "%s %s" % (name, version) for name, (version, _) in orin.payloads.items()) or "none"), flush=True)
     threading.Thread(target=orin_cameras.watch_cameras, args=(orin,), daemon=True).start()
