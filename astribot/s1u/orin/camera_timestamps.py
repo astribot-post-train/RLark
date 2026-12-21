@@ -8,10 +8,10 @@ placed in the code segment's zero padding, instead: the kernel's first-packet ti
 configuration file the Addon declares (orin.py): HEAD_SDK, color and depth through the Orbbec SDK, whose depth engine
 runs on the host and whose frames the patch does not stamp; or the vendor's color-only UVC head_depth_camera_color.yaml,
 stamped like the other cameras. HEAD_SDK is ours: the vendor's head_depth_camera.yaml is that on some robots and
-color-only UVC on others. The wrists' D405 color streams at the size the Addon declares for the robot; at 1280x720
-it streams without its depth and the camera does not sharpen it (the vendor's sharpness is 100).
+color-only UVC on others. The wrists' D405 color streams at 1280x720, without its depth, and the camera does not
+sharpen it (the vendor's color is 640x360 with depth and sharpness 100).
 
-    python3 - apply HEAD_CONFIG WRIST_SIZE
+    python3 - apply HEAD_CONFIG
     python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
 
 apply stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
@@ -66,16 +66,16 @@ PATCHED = {patched for _, _, patched in BUILDS.values()}
 # The wrists' D405 color files, the model's settings and the camera parameters the vendor's start scripts install: the
 # driver takes a wrist's color size from those parameters, its compress process from the color file, so both carry it
 # (one larger than the other locks the compress process up). At 1280x720 the vendor's sharpness 100 turns the sensor's
-# noise, no longer averaged by the 640x360 scaling, into grain: no sharpening (0) at that size.
+# noise, no longer averaged by the 640x360 scaling, into grain: no sharpening (0).
 WRIST_FILES = ["per_camera_config/%s_hand_camera_color.yaml" % side for side in ("left", "right")]
 D405 = "vendor_camera_config/realsense_D405.yaml"
 PARAMETERS = [Path.home() / ("astribot_workspace/astribot_scripts/camera_params/astribot_camera_parameter_%s.json" % mode)
               for mode in ("low", "high")]
 # The driver runs every camera's capture and publish on the same two CPUs, so with the wrists' depth at 1280x720 as
 # well it falls behind and the kernel drops most wrist frames; without their depth the color holds 30 fps. The D405
-# takes any color size while its depth does not stream.
+# takes any color size while its depth does not stream: the wrists' depth entries leave the camera list.
 WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n    config_file: "(?:left|right)_hand_camera_depth\.yaml"\n')
-WRIST_HIGH, WRIST_VENDOR = "1280x720", "640x360"
+WRIST = "1280x720"
 # Each file the keeper changes and the name of the vendor's original in KEPT.
 FILES = [("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG),
          *((name.replace("/", "."), CONFIG.parent / name) for name in [*WRIST_FILES, D405]),
@@ -118,7 +118,7 @@ def stop():
     sys.exit("the head camera did not come back as a video device after its USB reset")
 
 
-def apply(head, wrist):
+def apply(head):
     vendor = hashlib.md5(LIBRARY.read_bytes()).hexdigest()
     if vendor not in BUILDS and vendor not in PATCHED:
         sys.exit("the camera library %s is no build the patch knows: left alone" % vendor)
@@ -133,15 +133,15 @@ def apply(head, wrist):
             sys.exit("the patched library is not the expected one")
         replace(LIBRARY, data)
     replace(CONFIG.parent / "per_camera_config" / HEAD_SDK, HEAD_SDK_CONFIG.encode())
-    # From the vendor's files each time, so the head and the wrists go from either configuration to the other.
+    # From the vendor's files each time, so the head goes from either configuration to the other.
     cameras = (KEPT / "camera_config.vendor.yaml").read_text().replace('"%s"' % HEAD_DEPTH, '"%s"' % head)
-    replace(CONFIG, (WRIST_DEPTH.sub("", cameras) if wrist == WRIST_HIGH else cameras).encode())
-    width, height = map(int, wrist.split("x"))
+    replace(CONFIG, WRIST_DEPTH.sub("", cameras).encode())
+    width, height = map(int, WRIST.split("x"))
     for name in WRIST_FILES:
         text = (KEPT / name.replace("/", ".")).read_text()
         replace(CONFIG.parent / name, re.sub(r"(color: *)\[\d+, *\d+\]", r"\g<1>[%d, %d]" % (width, height), text).encode())
     text = (KEPT / D405.replace("/", ".")).read_text()
-    replace(CONFIG.parent / D405, (re.sub(r"(Sharpness: *)[\d.]+", r"\g<1>0.0", text) if wrist == WRIST_HIGH else text).encode())
+    replace(CONFIG.parent / D405, re.sub(r"(Sharpness: *)[\d.]+", r"\g<1>0.0", text).encode())
     for path in PARAMETERS:
         parameters = json.loads((KEPT / ("camera_params." + path.name)).read_text())
         replace(path, json.dumps(dict(parameters, wrist_width=width, wrist_height=height), indent=4).encode())
@@ -163,4 +163,4 @@ def restore(orin, robot):
 
 
 if __name__ == "__main__":
-    apply(*sys.argv[2:4]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])
+    apply(sys.argv[2]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])
