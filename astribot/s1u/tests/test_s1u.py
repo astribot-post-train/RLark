@@ -1845,7 +1845,7 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
     ("rlark_head_color_depth.yaml", "1280x720", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml 1280x720", "vendor"),
     ("head_depth_camera_color.yaml", "1280x720", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 1280x720", "vendor"),  # color asked
     ("head_depth_camera_color.yaml", "1280x720", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml 1280x720", "patched"),
-    # The wrists at another size than the Addon's (a robot patched before wristHighResolution: no size known).
+    # The wrists at another size than the Addon's (a robot patched before the wrists' size: no size known).
     ("rlark_head_color_depth.yaml", "1280x720", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 640x360", "vendor"),
     ("rlark_head_color_depth.yaml", "640x360", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 640x360", "patched"),
     ("rlark_head_color_depth.yaml", "1280x720", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml", "vendor"),
@@ -1903,41 +1903,66 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     patched[0x200:0x200 + len(patch.ROUTINE)] = patch.ROUTINE
     monkeypatch.setattr(patch, "BUILDS", {hashlib.md5(vendor).hexdigest(): (0x100, 0x200, hashlib.md5(patched).hexdigest())})
     monkeypatch.setattr(patch, "PATCHED", {hashlib.md5(patched).hexdigest()})
-    config = '- id: 9\n  config_file: "head_depth_camera.yaml"\n#  config_file: "head_depth_camera_depth.yaml"\n'
+    # The vendor's camera list as on a robot: the wrists' color and depth entries, a commented-out old one, the head.
+    wrist_entries = "".join('  - id: %d\n    location: "%s_wrist_rgbd_%s"\n    config_file: "%s_hand_camera_%s.yaml"\n' % (
+        number, side, kind, side, kind) for number, side, kind in [(4, "left", "color"), (5, "left", "depth"),
+                                                                   (6, "right", "color"), (7, "right", "depth")])
+    config = ("camera_config_list:\n" + wrist_entries + '  #- id: 5\n  #  config_file: "right_hand_camera.yaml"\n'
+              '  - id: 9\n    config_file: "head_depth_camera.yaml"\n#  config_file: "head_depth_camera_depth.yaml"\n')
     patch.LIBRARY.write_bytes(vendor)
     patch.CONFIG.write_text(config)
     own = tmp_path / "per_camera_config" / patch.HEAD_SDK
     (tmp_path / "vendor_camera_config").mkdir()
     own.parent.mkdir()
-    # The vendor's wrist files and D405 settings, each as on a robot (the color file's own comment kept as it is).
-    wrists = {name: 'Location: "Left_Hand"\nFps: 30\nResolution: \n    %s: [640, 360]\n' % name.split("_")[-1][:-5]
-              for name in patch.WRIST_FILES}
+    # The vendor's wrist color files, D405 settings and start-script camera parameters, each as on a robot.
+    wrists = {name: 'Location: "Left_Hand"\nFps: 30\nResolution: \n    color: [640, 360]\n' for name in patch.WRIST_FILES}
     for name, text in wrists.items():
         (tmp_path / name).write_text(text)
     d405 = "HardwareParam:\n  Brightness: 64.0\n  Sharpness: 100.0\n"
     (tmp_path / patch.D405).write_text(d405)
+    monkeypatch.setattr(patch, "PARAMETERS", [tmp_path / "parameter_low.json", tmp_path / "parameter_high.json"])
+    # FILES as the module makes it, from the paths above.
+    monkeypatch.setattr(patch, "FILES", [("libastribot_camera_lib.vendor.so", patch.LIBRARY), ("camera_config.vendor.yaml", patch.CONFIG),
+                                         *((name.replace("/", "."), tmp_path / name) for name in [*patch.WRIST_FILES, patch.D405]),
+                                         *(("camera_params." + path.name, path) for path in patch.PARAMETERS)])
+    vendor_parameters = '{\n\t"head_width" : 1280,\n\t"wrist_height" : 360,\n\t"wrist_width" : 640\n}\n'
+    for path in patch.PARAMETERS:
+        path.write_text(vendor_parameters)
     patch.apply("head_depth_camera_color.yaml", "640x360")
     assert patch.LIBRARY.read_bytes() == patched and patch.CONFIG.read_text() == config.replace(
         '"head_depth_camera.yaml"', '"head_depth_camera_color.yaml"')
     assert all((tmp_path / name).read_text() == text for name, text in wrists.items())
     assert (tmp_path / patch.D405).read_text() == d405
+    assert all(json.loads(path.read_text())["wrist_width"] == 640 for path in patch.PARAMETERS)
     # The driver stopped and the head reset before the files change; nothing here starts it (the camera container does).
     assert stopped == [True] and not started
     # Again, depth on and the wrists at 1280x720: the vendor's files kept once, the head on our color and depth file,
-    # both wrist streams at the size and the D405 not sharpening.
+    # the wrists' color at the size in their files and the start scripts' parameters, their depth out of the list, and
+    # the D405 not sharpening.
     patch.apply(patch.HEAD_SDK, "1280x720")
     assert patch.LIBRARY.read_bytes() == patched and patch.CONFIG.read_text() == config.replace(
-        '"head_depth_camera.yaml"', '"rlark_head_color_depth.yaml"') and stopped == [True, True]
+        '"head_depth_camera.yaml"', '"rlark_head_color_depth.yaml"').replace(
+        wrist_entries, "".join(line for line in wrist_entries.splitlines(True)[:3] + wrist_entries.splitlines(True)[6:9]))
+    assert stopped == [True, True]
     assert all((tmp_path / name).read_text() == text.replace("[640, 360]", "[1280, 720]") for name, text in wrists.items())
+    assert all(json.loads(path.read_text()) == {"head_width": 1280, "wrist_height": 720, "wrist_width": 1280}
+               for path in patch.PARAMETERS)
     assert (tmp_path / patch.D405).read_text() == d405.replace("100.0", "0.0")
     assert (patch.KEPT / "vendor_camera_config.realsense_D405.yaml").read_text() == d405
+    assert (patch.KEPT / "camera_params.parameter_low.json").read_text() == vendor_parameters
     assert "CameraType: 3" in own.read_text()
     assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == vendor
     assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
+    # Back to the vendor's size: all of it from the kept files, nothing left at 1280x720.
+    patch.apply(patch.HEAD_SDK, "640x360")
+    assert "left_hand_camera_depth.yaml" in patch.CONFIG.read_text() and all(
+        json.loads(path.read_text())["wrist_width"] == 640 for path in patch.PARAMETERS)
+    assert all((tmp_path / name).read_text() == text for name, text in wrists.items())
     patch.restore("192.168.0.11", "192.168.0.10")
     assert patch.LIBRARY.read_bytes() == vendor and patch.CONFIG.read_text() == config and started == ["192.168.0.11"]
     assert not own.exists() and (tmp_path / patch.D405).read_text() == d405
     assert all((tmp_path / name).read_text() == text for name, text in wrists.items())
+    assert all(path.read_text() == vendor_parameters for path in patch.PARAMETERS)
     # A release the table does not know, or one laid out otherwise than its build says: left as it is.
     patch.LIBRARY.write_bytes(b"other")
     with pytest.raises(SystemExit):

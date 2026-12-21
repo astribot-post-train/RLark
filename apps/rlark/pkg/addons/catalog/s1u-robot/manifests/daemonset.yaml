@@ -133,7 +133,7 @@ spec:
             - {name: S1U_NODE_WANTED, value: "{{ .Values.profile }}"}
             - {name: S1U_ORIN_RETIRED_UNITS, value: "{{ .Values.orinRetiredUnits }}"}
             - {name: S1U_HEAD_DEPTH, value: "{{ .Values.headDepth }}"}
-            - {name: S1U_WRIST_HIGH_RESOLUTION, value: "{{ .Values.wristHighResolution }}"}
+            - {name: S1U_WRIST_HIGH_RESOLUTION_ROBOTS, value: "{{ .Values.wristHighResolutionRobots }}"}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
