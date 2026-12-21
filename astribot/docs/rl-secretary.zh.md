@@ -35,3 +35,26 @@ bash astribot/rl-secretary/rollout.sh --rollback /path/from/rollout
 ```
 
 回滚会停用两个定时器，恢复旧脚本，重新启用原 OpenClaw 任务。保留 SQLite 历史以便核查和恢复。若当天早报已发，等当天早报时段过去后再恢复旧调度。
+
+## #506 基线和 #508 影子候选的离线回放
+
+在 Linux 仓库根目录执行，需要 Python 3.10+、Git、Bubblewrap 和用户命名空间。从已安装 #506 的运行时提供 [stage.sh](../rl-secretary/stage.sh) 的 JSONL 分支所列的八个 Python 模块。用 `RL_SECRETARY_RUNTIME` 指向冻结副本即可复跑。默认使用本机已安装运行时目录。基线模式直接读取提交 `04d055f326601b269858ef455e8918716844d91c` 的 `briefing.py` 和 `verification.py`。候选模式增加影子规则，其余模块共用。
+
+```bash
+bash astribot/rl-secretary/stage.sh --jsonl baseline < scenario.jsonl > baseline.jsonl
+bash astribot/rl-secretary/stage.sh --jsonl candidate < scenario.jsonl > candidate.jsonl
+python3 -B astribot/rl-secretary/test-replay-jsonl.py
+```
+
+每行恰好四个字符串字段 `id`、`at`、`source`、`text`，按时间顺序输入。`D1 09:00` 表示北京时间 2026 年 12 月 21 日星期一 09:00，后续天数按日历日增加。也支持 `YYYY-MM-DD HH:MM`。每次运行从空状态开始。同来源同 ID 的相同事件会去重，冲突内容单独报告。
+
+- `G1` 和 `G2` 是两个独立群的对话。`fact/*` 由调用方提供证据，用 `fact/health`、`fact/device`、`fact/git` 和 `fact/ci` 区分已知类型。来源标签本身无法认证证据。
+- `devlog` 将结构化公开记录编码在 `text` 中，时间由回放补入。`devlog/card` 接收原生发布卡文本，回放使用显式合成的可信消息封装。`clock/morning` 和 `clock/evening` 触发早晚报时段。
+- 每行返回判断、可空的拟发消息、证据、能力缺口、消息处置和实际执行情况。静默判断没有拟发消息。候选可在内部按明确的池或设备关联事件，同时保持各群历史独立。派修建议要求当前观测有新的可复现和未认领证据。后续观测可以更新原建议。排队事项重新取得新证据后才进入额度判断，每天最多五条建议，同时最多两条。
+- 隔离环境无网，无宿主凭据，群发、真实派修和生产动作均不可执行。候选对输入文本运行确定性规则，互动回复及外部工具核查标为未验证。`@RL秘书` 分支记录显式入口，回放不调用线上答复服务。
+
+### 2026 年 12 月 21 日基线观测
+
+已只读查看 devlog 部署指南和近期记录。已安装的简报和核验模块与 #506 逐字节一致，通知器、看板和扫描脚本通过补丁反向检查。Systemd 显示 OpenClaw Gateway 正在运行，飞书十分钟采集、两分钟风险跟进、五分钟代码审查，以及工作日 09:30 和 18:30 定时器均在等待。三个已配置飞书群均要求 @。早报服务已有运行记录，检查时晚报定时器尚无上次触发记录。独立读取及推理套接字正在监听。现有跟进实现会核对风险回执、群和负责人后再处理。未验证真实飞书投递、模型结果、只读工具执行、旧 OpenClaw 定时任务回执或线上回复。
+
+首轮冻结输入的 36 行均未触发基线结构化发布卡，其中 26 行为群自由文本，10 行为独立事实。独立本地测试实际执行了 #506 的公开记录采集、项目卡渲染、简报决定、去重和关闭恢复。测试消息封装及回执仅在内存中使用。
