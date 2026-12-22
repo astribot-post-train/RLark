@@ -142,7 +142,7 @@ function TileTags({
   const annotations = node.metadata.annotations;
   const selfCheck = robotSelfCheckState(labels);
   const failures = selfCheck === "failed"
-    ? robotSelfCheckFailures(annotations?.["rlark.io/self-check"]).join("、")
+    ? robotSelfCheckFailures(annotations?.["rlark.io/self-check"]).join(t("、", ", "))
     : "";
   const maintenance = robotMaintenanceState(labels);
   const repairTag = robotRepairTag(robotRepair(annotations?.["rlark.io/repair"]), zh);

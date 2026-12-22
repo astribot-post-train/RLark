@@ -78,7 +78,7 @@ export function useStationActions({
   const { clusters, zh, labelsOf } = stations;
   const records = useStationRecordActions({ clusters, nodesByKey, zh, load, onJoin });
   const power = usePagePower({ zh, load, publicInventory, setNodesByKey });
-  const restart = useNodeRestart(zh, () => load());
+  const restart = useNodeRestart(zh, load);
   const rejoin = useRobotRejoin(stations);
   const [recheckKey, setRecheckKey] = useState("");
 

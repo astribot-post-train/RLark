@@ -4,7 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
-import { extractStationMeta } from "../../dist/test/astribot/lib/stationFleet.js";
+import { extractStationMeta, stationCameraCells } from "../../dist/test/astribot/lib/stationFleet.js";
 
 const pages = fileURLToPath(new URL("../../src/astribot/pages/", import.meta.url));
 const outDir = fileURLToPath(new URL("../../dist/test/station-views", import.meta.url));
@@ -55,6 +55,17 @@ test("the table shows an offline robot's power and cameras as offline, not as la
   const offline = tableRow("Offline");
   assert.match(offline, /is-actual is-offline">Offline</);
   assert.doesNotMatch(offline, /Running|is-fault/);
+});
+
+test("a robot that is not seen keeps no live state or picture of its last camera report", () => {
+  const cameras = JSON.stringify({ state: "ok", cameras: { head: { state: "ok", fps: 30, age_seconds: 0.1 } } });
+  const head = (state) => {
+    const { badge, frames } = stationCameraCells({ spec: {}, status: { node: { state } }, annotations: { "rlark.io/cameras": cameras } }, false)
+      .find(({ view }) => view === "head");
+    return { badge, frames };
+  };
+  assert.equal(head("Bound").frames, true);
+  assert.deepEqual(head("Offline"), { badge: "Offline", frames: false });
 });
 
 test("the link list names the sites in the order of the other views", () => {

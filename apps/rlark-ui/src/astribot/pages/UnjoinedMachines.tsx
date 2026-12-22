@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { DiscoveryScanControl } from "../components/DiscoveryScan";
 import { bilingual } from "../i18n";
@@ -217,6 +217,10 @@ function useTickedMachines({
   setTicked: SetTicked;
 }) {
   const [labels, setLabels] = useState<Record<string, string>>({});
+  // The typed labels are the ticked machines': they go with the last tick, so the next batch starts from its class's.
+  useEffect(() => {
+    if (!ticked.length) setLabels({});
+  }, [ticked]);
   const chosen = scanned.filter(
     (machine) => canJoinCluster(machine, clusterID) && ticked.includes(machine.name),
   );

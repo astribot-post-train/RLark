@@ -6,7 +6,7 @@ import { useRobotCommands } from "../components/useRobotCommands";
 import { bilingual } from "../i18n";
 import {
   cameraCells, guestSnapshotCells, publishedCameras,
-  type CameraCell, type CameraFps, type CameraMediaClient, type CameraView,
+  type CameraFps, type CameraMediaClient, type CameraView,
 } from "../lib/cameras";
 import type { Machine } from "../lib/machine.js";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
@@ -16,6 +16,7 @@ import { robotVersions } from "../lib/robotVersions";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { stationRecoveryHint } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
+import { offlineCell } from "../lib/stationFleet";
 import { stationCardNameID } from "../lib/stationElementIDs";
 import { stationTileState, type StationTileState } from "../lib/stationTile";
 import { CameraWall } from "./CameraWall";
@@ -85,14 +86,6 @@ function useRejoinObservation({ liveKey, task }: StationRejoinControl) {
   );
   const read = useCallback(() => readRejoinObservation(liveKey), [liveKey]);
   return useSyncExternalStore(subscribe, read, () => undefined) ?? task;
-}
-
-function offlineCell(cell: CameraCell, zh: boolean): CameraCell {
-  if (cell.present === false) return cell;
-  return {
-    ...cell, badge: bilingual(zh)("离线", "Offline"), tone: "stopped", age: "—",
-    frames: false, note: undefined, advice: undefined,
-  };
 }
 
 function placeholderText({ held, offline }: StationTileState, zh: boolean): string | undefined {

@@ -111,7 +111,6 @@ test("one station opens at a time and its detail opens as a dialog", () => {
   assert.doesNotMatch(page, /defaultsApplied|toggledKeys|openKeys/);
   // The detail renders once, in a native dialog from the page, not inside the grid rows.
   assert.match(page, /<StationDetailDialog/);
-  assert.match(page, /const detailItem = overlayState\.openKey\s*\?\s*data\.items\.find/);
   assert.doesNotMatch(page, /useGridColumns|opened && renderPanel/);
   assert.match(card, /aria-haspopup="dialog"/);
   assert.match(page, /aria-haspopup="dialog"/);

@@ -45,7 +45,7 @@ function WallTile({
         node={item.metadata.name}
         namespace={item.metadata.namespace}
         zh={zh}
-        online={phase === "Bound" || cells.some((cell) => cell.present !== false)}
+        online={phase === "Bound" || cells.some((cell) => cell.frames)}
         fps={fps}
         measuredFps={measuredFps}
         onZoom={(view, trigger) => onPreview(item, view, trigger)}

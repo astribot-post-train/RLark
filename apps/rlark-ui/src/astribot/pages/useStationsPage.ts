@@ -29,10 +29,7 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
   const clusterOf = (item: StationItem) =>
     clusterForStation(data.clusters, item.metadata.namespace);
 
-  const detailItem = overlayState.openKey
-    ? data.items.find((item) => keyOf(item) === overlayState.openKey)
-    : undefined;
-  const detailClusterID = detailItem && clusterOf(detailItem)?.id;
+  const detailClusterID = clusterForStation(data.clusters, overlayState.openKey.split("/")[0])?.id;
   const admissions = useStationAdmissions({
     clusters: data.clusters,
     clusterID: filters.clusterID,
@@ -51,6 +48,7 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
     publicInventory,
     chosen: selection.chosen,
   });
+  const detailItem = fleet.fleetByKey.get(overlayState.openKey);
   const view = useStationsViewSync({ ...data, ...viewState, ...fleet });
   const toggles = useRobotFleetToggles({
     ...fleet,

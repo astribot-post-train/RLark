@@ -641,7 +641,7 @@ paths:
                         hasDiscovery: {type: boolean}
                         hostKeyFingerprints: {type: array, items: {type: string}}
                         entryPort: {type: integer}
-                        access: {type: object, description: Configured booleans only; never includes credential values}
+                        access: {$ref: '#/components/schemas/NodeClassAccess'}
         '502': {description: Management API request failed}
   /api/v1/station/site-network:
     get:

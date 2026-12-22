@@ -43,7 +43,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var access nodeClassAccess
+	var access stations.MachineClassAccess
 	status, body := nodeAdmissionCall(t, g.handleGetNodeClassAccess, "GET", path, "s1u", "")
 	_ = json.Unmarshal(body, &access)
 	if status != 200 || !access.Entry.Configured || access.Node.Configured || access.Node.Secret != "orin-access" || access.Node.Key != "x86_password" || access.Sudo != nil {
@@ -56,7 +56,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 		Classes map[string]stations.MachineClass `json:"classes"`
 	}
 	_ = json.Unmarshal(body, &listed)
-	if status != 200 || listed.Items[0].Admissible || listed.Classes["s1u"].Access == nil || listed.Classes["s1u"].Access.Node.Configured {
+	if status != 200 || listed.Items[0].Admissible || listed.Classes["s1u"].Access == nil || *listed.Classes["s1u"].Access != access {
 		t.Fatalf("list before anything is entered: %d %s", status, body)
 	}
 
@@ -67,7 +67,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	}
 
 	status, body = nodeAdmissionCall(t, g.handleSetNodeClassAccess, "PUT", path, "s1u", `{"node_password":"x86-secret","sudo_password":"sudo-secret"}`)
-	access = nodeClassAccess{}
+	access = stations.MachineClassAccess{}
 	_ = json.Unmarshal(body, &access)
 	if status != 200 || !access.Node.Configured || access.Node.SetBy != "alice" || access.Node.SetAt == "" ||
 		access.Sudo == nil || !access.Sudo.Configured || access.Sudo.Key != "x86_password_sudo" || access.Entry.SetBy != "" {

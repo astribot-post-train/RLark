@@ -98,7 +98,7 @@ function RobotRepairHistory({
     <div className="station-detail-diagnostics">
       <h5>
         {t("自动修复", "Automatic repair")} · {repair.phase} · {repair.cause}
-        {repair.waiting ? ` · ${t("等待：", "waiting: ")}${repair.waiting}` : ""}
+        {repair.phase === "waiting" ? ` · ${t("等待：", "waiting: ")}${repair.waiting}` : ""}
       </h5>
       <ol>
         {repair.steps.map((step, index) => (
@@ -180,7 +180,7 @@ export function StationRobotSection({
         <RobotStopButton robots={[poseRobot]} zh={zh} />
         <RobotPoseStatus robot={poseRobot} zh={zh} />
       </div>
-      {repair && repair.steps.length > 0 && <RobotRepairHistory repair={repair} zh={zh} />}
+      {repair && repair.phase !== "idle" && <RobotRepairHistory repair={repair} zh={zh} />}
       {powerNote && (
         <p className="station-detail-power-note">
           <strong>{t("电源服务：", "Power service: ")}</strong>
