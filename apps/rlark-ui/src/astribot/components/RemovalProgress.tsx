@@ -10,7 +10,6 @@ import {
   removalNextPollDelayMs,
   removalOperationKey,
   removalOutcome,
-  removalRequestID,
   removalStageProgress,
   removalStages,
   removalStuckState,
@@ -18,6 +17,8 @@ import {
 } from "../lib/nodeRemoval";
 import { RemovalOperationDrawer, RemovalStageStepper } from "./RemovalOperationDrawer";
 import { bilingual } from "../i18n";
+import { randomUUID } from "../lib/randomUUID";
+import { readOperationPages } from "../lib/robotRejoinTask";
 import { RemovalProgressContext, type RemovalEntry, type RemovalNotification } from "./removalProgressContext";
 import "./RemovalProgress.css";
 
@@ -50,12 +51,16 @@ function useRemovalPoller(
       if (controller.signal.aborted) return;
       if (document.hidden) { again(1000); return; }
       try {
-        const { items } = await stationsApi.listNodeOperations(clusterID, controller.signal);
+        const items = await readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, controller.signal, pageToken));
         failedPolls.current[clusterID] = 0;
         const relevant = items.filter((item) => item.spec.action === "Remove");
         for (const name of new Set(relevant.map((item) => item.spec.nodeName))) {
+          // While a removal is being asked for, the list still has the one before it.
+          const asking = entriesRef.current.some(
+            (entry) => entry.clusterID === clusterID && entry.nodeName === name && !entry.operation && !entry.operationName,
+          );
           const latest = latestRemovalOperation(relevant, name);
-          if (latest) mergeOperation(clusterID, latest);
+          if (latest && !asking) mergeOperation(clusterID, latest);
         }
         // A stored operation the list no longer has was deleted: forget it.
         const returnedNames = new Set(relevant.map((item) => item.metadata.name));
@@ -84,8 +89,8 @@ function useRemovalPoller(
 
 function persistRemovals(next: RemovalEntry[]) {
   try {
-    const stored = next.map(({ clusterID, nodeName, operation, operationName, attempt, startedAt }) => ({
-      clusterID, nodeName, operationName: operation?.metadata.name ?? operationName ?? "", attempt, startedAt,
+    const stored = next.map(({ clusterID, nodeName, operation, operationName, startedAt }) => ({
+      clusterID, nodeName, operationName: operation?.metadata.name ?? operationName ?? "", startedAt,
     }));
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored.slice(-10)));
   } catch {
@@ -120,12 +125,7 @@ function useRemovalNotifications(zh: boolean) {
     [zh],
   );
 
-  const resetNotification = useCallback((key: string, operationName?: string) => {
-    setNotifications(dropNotification(key));
-    if (operationName) finished.current.delete(`${key}:${operationName}`);
-  }, []);
-
-  return { completionRevision, notifications, setNotifications, notifyTerminal, resetNotification };
+  return { completionRevision, notifications, setNotifications, notifyTerminal };
 }
 
 function readStoredRemovals(): RemovalEntry[] {
@@ -144,7 +144,7 @@ function useRemovalStore(zh: boolean) {
   const nodeCreations = useRef<Record<string, Record<string, string | undefined>>>({});
   const [nodeRevision, setNodeRevision] = useState(0);
   const [pollRevision, setPollRevision] = useState(0);
-  const { completionRevision, notifications, setNotifications, notifyTerminal, resetNotification } = useRemovalNotifications(zh);
+  const { completionRevision, notifications, setNotifications, notifyTerminal } = useRemovalNotifications(zh);
 
   const save = useCallback((next: RemovalEntry[]) => {
     entriesRef.current = next;
@@ -158,7 +158,7 @@ function useRemovalStore(zh: boolean) {
       const nodeName = operation.spec.nodeName;
       const key = removalOperationKey(clusterID, nodeName);
       if (!removalAppliesToNode(operation, undefined, nodeCreations.current[clusterID]?.[nodeName])) {
-        save(without(entriesRef.current, key));
+        if (entriesRef.current.some((entry) => keyOf(entry) === key)) save(without(entriesRef.current, key));
         return;
       }
       const existing = entriesRef.current.find((entry) => keyOf(entry) === key);
@@ -167,7 +167,6 @@ function useRemovalStore(zh: boolean) {
       save([...without(entriesRef.current, key), {
         clusterID, nodeName,
         nodeUID: operation.spec.nodeUID ?? existing?.nodeUID ?? "",
-        attempt: existing?.attempt ?? 0,
         startedAt: existing?.startedAt ?? (createdAt || Date.now()),
         operation,
         operationName: operation.metadata.name,
@@ -187,33 +186,31 @@ function useRemovalStore(zh: boolean) {
     setNodeRevision((revision) => revision + 1);
   }, []);
 
-  // A retry after a terminal failure is a new attempt with a new request ID;
-  // otherwise the same attempt is resubmitted and the server dedupes it.
+  // Every press is a request of its own: the server keeps ended removals and answers a repeated ID with the old one,
+  // and refuses a second removal while one runs. A press it refuses leaves the entry as it was.
   const submit = useCallback(
     async (clusterID: string, nodeName: string, nodeUID: string) => {
       const key = removalOperationKey(clusterID, nodeName);
       const existing = entriesRef.current.find((entry) => keyOf(entry) === key);
-      const attempt = (existing?.attempt ?? 0) + Number(!!existing?.operation && removalOutcome(existing.operation) === "failed");
-      const requestID = removalRequestID(clusterID, nodeName, nodeUID, attempt);
-      setPollRevision((revision) => revision + 1);
-      resetNotification(key, existing?.operation?.metadata.name);
-      const provisional: RemovalEntry = { clusterID, nodeName, nodeUID, attempt, startedAt: Date.now() };
-      save([...without(entriesRef.current, key), provisional]);
+      setNotifications(dropNotification(key));
+      save([...without(entriesRef.current, key), { clusterID, nodeName, nodeUID, startedAt: Date.now() }]);
       try {
-        mergeOperation(clusterID, await selfHealApi.removeNode(clusterID, nodeName, requestID, nodeUID || undefined));
+        mergeOperation(clusterID, await selfHealApi.removeNode(clusterID, nodeName, `remove-${randomUUID()}`, nodeUID || undefined));
       } catch (reason) {
-        save([...without(entriesRef.current, key), { ...provisional, error: (reason as Error).message }]);
+        save([...without(entriesRef.current, key), ...(existing ? [existing] : [])]);
         throw reason;
+      } finally {
+        setPollRevision((revision) => revision + 1);
       }
     },
-    [mergeOperation, resetNotification, save],
+    [mergeOperation, save, setNotifications],
   );
 
   const dismiss = useCallback((clusterID: string, nodeName: string) => {
     const key = removalOperationKey(clusterID, nodeName);
     save(without(entriesRef.current, key));
-    resetNotification(key);
-  }, [resetNotification, save]);
+    setNotifications(dropNotification(key));
+  }, [save, setNotifications]);
 
   useRemovalPoller(clusterIDs, entriesRef, mergeOperation, save, nodeRevision, pollRevision);
 
@@ -242,8 +239,15 @@ export function RemovalProgressProvider({ children, zh, compact = false }: { chi
   }, [entryFor, submit]);
   const retry = useCallback(async (clusterID: string, nodeName: string) => {
     const entry = entryFor(clusterID, nodeName);
-    if (entry) await submit(clusterID, nodeName, entry.nodeUID || entry.operation?.spec.nodeUID || "");
-  }, [entryFor, submit]);
+    if (!entry) return;
+    try {
+      await submit(clusterID, nodeName, entry.nodeUID || entry.operation?.spec.nodeUID || "");
+    } catch (reason) {
+      const key = keyOf(entry);
+      const message = bilingual(zh)(`${nodeName} 的删除没有提交：`, `The removal of ${nodeName} was not submitted: `) + (reason as Error).message;
+      setNotifications((current) => [...dropNotification(key)(current), { key, outcome: "failed", message }]);
+    }
+  }, [entryFor, setNotifications, submit, zh]);
 
   const value = useMemo(
     () => ({

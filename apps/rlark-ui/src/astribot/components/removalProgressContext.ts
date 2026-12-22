@@ -5,11 +5,9 @@ export interface RemovalEntry {
   clusterID: string;
   nodeName: string;
   nodeUID: string;
-  attempt: number;
   startedAt: number;
   operation?: NodeOperation;
   operationName?: string;
-  error?: string;
 }
 
 export interface RemovalNotification {

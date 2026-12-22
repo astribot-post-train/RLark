@@ -76,7 +76,6 @@ export function RemovalOperationDrawer({ entry, onClose, onRetry, onDismiss, zh 
             </div>
           )}
           <RemovalStageStepper done={done} active={active} iconSize={16} className="removal-drawer-stepper" zh={zh} />
-          {entry.error && <div className="removal-condition error" role="alert">{entry.error}</div>}
           {failed && operation && (
             <div className="removal-condition error" role="alert">
               <strong>{condition.find((item) => item.type === "Progressing")?.reason ?? phase}</strong>

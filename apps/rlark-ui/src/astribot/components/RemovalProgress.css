@@ -100,7 +100,7 @@
 }
 .removal-toast {
   position: fixed;
-  z-index: 1235;
+  z-index: 1262;
   right: 24px;
   bottom: 24px;
   max-width: min(560px, calc(100vw - 32px));

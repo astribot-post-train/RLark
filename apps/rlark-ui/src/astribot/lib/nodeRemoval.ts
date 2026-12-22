@@ -158,21 +158,6 @@ export function removalAppliesToNode(
   return true;
 }
 
-export function removalRequestID(
-  clusterID: string,
-  nodeName: string,
-  nodeUID: string,
-  attempt: number,
-): string {
-  const input = `${clusterID}\u0000${nodeName}\u0000${nodeUID}\u0000${attempt}`;
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < input.length; index++) {
-    hash ^= BigInt(input.charCodeAt(index));
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-  }
-  return `remove-${hash.toString(16).padStart(16, "0")}`;
-}
-
 export function removalNextPollDelayMs(
   failureCount: number,
   random = Math.random,
@@ -198,15 +183,15 @@ export interface StoredRemoval {
   clusterID: string;
   nodeName: string;
   operationName: string;
-  attempt: number;
   startedAt: number;
 }
 
-// This page alone writes the records: only their age is checked, and an unreadable value starts afresh.
+// This page alone writes the records: only their age is checked, and an unreadable value starts afresh. A record without
+// an operation is of a request the reload cut off: the server's list says whether it was accepted.
 export function parseStoredRemovals(value: string | null, now = Date.now()): StoredRemoval[] {
   try {
     return (JSON.parse(value ?? "[]") as StoredRemoval[])
-      .filter((item) => now >= item.startedAt && now - item.startedAt <= maxRemovalAgeMs)
+      .filter((item) => item.operationName && now >= item.startedAt && now - item.startedAt <= maxRemovalAgeMs)
       .slice(0, 10);
   } catch {
     return [];

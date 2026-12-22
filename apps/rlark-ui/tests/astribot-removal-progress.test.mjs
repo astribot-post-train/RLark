@@ -9,7 +9,6 @@ import {
   removalNoProgressMs,
   removalOperationKey,
   removalOutcome,
-  removalRequestID,
   removalLooksStuck,
   removalStageProgress,
   removalStuckState,
@@ -20,14 +19,6 @@ const makeOperation = (name, created, extra = {}) => ({
   metadata: { name, namespace: "cluster-ns", creationTimestamp: created },
   spec: { action: "Remove", nodeName: "worker-1", clusterID: "cluster-1", ...extra.spec },
   status: { phase: "Running", stage: "Drain", conditions: [], ...extra.status },
-});
-
-test("request IDs are deterministic, DNS-safe, bounded, and change with attempt", () => {
-  const first = removalRequestID("a cluster/that is long", "worker-1", "uid:abc", 0);
-  assert.equal(first, removalRequestID("a cluster/that is long", "worker-1", "uid:abc", 0));
-  assert.notEqual(first, removalRequestID("a cluster/that is long", "worker-1", "uid:abc", 1));
-  assert.match(first, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
-  assert.ok(first.length <= 128);
 });
 
 test("the most recently created Remove operation wins", () => {
@@ -101,8 +92,10 @@ test("the stage under way is the one after the last completed", () => {
 test("stored sessions parse valid recent records and ignore unreadable or expired data", () => {
   const now = 2_000_000_000_000;
   const stored = [
-    { clusterID: "cluster", nodeName: "node", operationName: "remove-1", attempt: 0, startedAt: now - 1000 },
-    { clusterID: "cluster", nodeName: "old", operationName: "remove-2", attempt: 1, startedAt: now - 25 * 60 * 60 * 1000 },
+    { clusterID: "cluster", nodeName: "node", operationName: "remove-1", startedAt: now - 1000 },
+    { clusterID: "cluster", nodeName: "old", operationName: "remove-2", startedAt: now - 25 * 60 * 60 * 1000 },
+    // Its request was cut off before the server answered: no operation is known to wait for.
+    { clusterID: "cluster", nodeName: "asked", operationName: "", startedAt: now - 1000 },
   ];
   assert.deepEqual(parseStoredRemovals(JSON.stringify(stored), now), [stored[0]]);
   assert.deepEqual(parseStoredRemovals("{", now), []);
