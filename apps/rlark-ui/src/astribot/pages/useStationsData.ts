@@ -17,8 +17,11 @@ import { bilingual } from "../i18n";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
-import type { StationFleetMeta, StationSummaryMetrics } from "../lib/stationFleet";
-import type { SummaryFilter } from "./StationsSharedView";
+import type {
+  StationFleetMeta,
+  StationSummaryMetrics,
+  SummaryFilter,
+} from "../lib/stationFleet";
 
 export interface FleetRobotEntry {
   key: string;

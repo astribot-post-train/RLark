@@ -14,6 +14,11 @@ import {
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
 const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
 ])).join("\n");
 

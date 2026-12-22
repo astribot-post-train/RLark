@@ -17,11 +17,18 @@ import {
   type FleetPowerFilter,
   type FleetSortKey,
   type FleetStation,
+  type SummaryFilter,
 } from "../lib/stationFleet";
 import { WALL_PAGE_SIZE } from "../lib/cameraWallLayout";
-import type { FleetGroup } from "./StationListParts";
-import type { SummaryFilter } from "./StationsSharedView";
 import { keyOf, selectionKey } from "./useStationsData";
+
+export interface FleetGroup {
+  id: string;
+  name: string;
+  items: FleetStation[];
+  online: number;
+  alerts: number;
+}
 
 export function useStationFleet({
   items,

@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, ChevronRight, HardDrive, Plus, X } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { AlertCircle, HardDrive, Plus, X } from "lucide-react";
 import { ApiError, errorMessage } from "../../api";
 import { clustersApi, storageClassesApi } from "../../backend";
 import type { StorageProvider } from "../../data";
 import { copy, type Copy } from "../../i18n";
+import type { ClusterSummary } from "../../types";
 import { useEscape } from "../components/dialogKeyboard";
+import { HostPathStorageFields } from "../components/HostPathStorageFields";
 import { S3StorageFields } from "../components/S3StorageFields";
 import { SmbStorageFields } from "../components/SmbStorageFields";
+import { StorageClusterSelect } from "../components/StorageClusterSelect";
 import { storageCopy } from "../i18n";
 import {
   storageClassPayload,
@@ -16,13 +19,13 @@ import {
   type StorageType,
 } from "../lib/storageClass";
 
+type StorageStrings = ReturnType<typeof storageCopy>;
 type ProviderOption = { name: string; value: string };
-type ClusterOption = { id: string; name: string };
 type GatewayErrorBody = { code?: string; details?: { fields?: string[] } };
 
 function storageClassSubmissionError(
   error: unknown,
-  s: ReturnType<typeof storageCopy>,
+  s: StorageStrings,
   fallback: string,
 ) {
   if (!(error instanceof ApiError)) return fallback;
@@ -50,89 +53,172 @@ function storageClassSubmissionError(
 function submitButtonLabel(
   submitting: boolean,
   isEdit: boolean,
-  s: ReturnType<typeof storageCopy>,
+  s: StorageStrings,
 ): string {
   if (submitting) return isEdit ? s.saving : s.creating;
   return isEdit ? s.saveChanges : s.createBtn;
 }
 
-function StorageClusterSelect({
-  selected,
-  options,
-  open,
+function StorageFormHead({
+  isEdit,
   s,
-  onToggleOpen,
   onClose,
+}: {
+  isEdit: boolean;
+  s: StorageStrings;
+  onClose: () => void;
+}) {
+  return (
+    <div className="modal-head storage-create-head">
+      <div>
+        <span className="eyebrow">
+          <HardDrive size={13} />
+          {s.eyebrow}
+        </span>
+        <h2>{isEdit ? s.editStorageClass : s.createTitle}</h2>
+        <p>{isEdit ? s.editDesc : s.desc}</p>
+      </div>
+      <button
+        type="button"
+        className="icon-button storage-create-close"
+        aria-label={s.close}
+        onClick={onClose}
+      >
+        <X size={18} />
+      </button>
+    </div>
+  );
+}
+
+function StorageBasicFields({
+  isEdit,
+  s,
+  value,
+  providers,
   onChange,
 }: {
-  selected: string[];
-  options: ClusterOption[];
-  open: boolean;
-  s: ReturnType<typeof storageCopy>;
-  onToggleOpen: () => void;
-  onClose: () => void;
-  onChange: (clusters: string[]) => void;
+  isEdit: boolean;
+  s: StorageStrings;
+  value: StorageClassFormState;
+  providers: ProviderOption[];
+  onChange: (patch: Partial<StorageClassFormState>) => void;
 }) {
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handlePointerDown = (event: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [onClose]);
-
-  const countLabel =
-    selected.length === 0 ? s.selectClusters : s.selectedClustersCount(selected.length);
-  const allIDs = Array.from(new Set([...options.map((c) => c.id), ...selected])).sort();
-
+  const unlistedProvider =
+    value.provider && !providers.some((provider) => provider.value === value.provider);
   return (
     <div className="form-section">
-      <strong>{s.associatedClusters}</strong>
-      <div className="registry-cluster-select" ref={menuRef}>
-        <button
-          type="button"
-          className="registry-cluster-trigger"
-          aria-expanded={open}
-          aria-haspopup="listbox"
-          onClick={onToggleOpen}
-        >
-          <span>{countLabel}</span>
-          <ChevronRight size={16} className={open ? "open" : ""} />
-        </button>
-        {open && (
-          <div className="registry-cluster-options" role="listbox">
-            {allIDs.map((id) => {
-              const option = options.find((cluster) => cluster.id === id);
-              const checked = selected.includes(id);
-              return (
-                <label key={id} className={checked ? "active" : ""}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() =>
-                      onChange(
-                        checked
-                          ? selected.filter((cluster) => cluster !== id)
-                          : [...selected, id].sort(),
-                      )
-                    }
-                  />
-                  <span>
-                    <strong>{option?.name || id}</strong>
-                  </span>
-                </label>
-              );
-            })}
-            {options.length === 0 && selected.length === 0 && <p>{s.noClustersAvailable}</p>}
-          </div>
+      <strong>{s.basicInfo}</strong>
+      <div className="form-grid">
+        <label>
+          {s.name} *
+          <input
+            required
+            value={value.name}
+            onChange={(e) => onChange({ name: e.target.value })}
+            placeholder="ks3"
+          />
+          {isEdit && <span className="muted">{s.renameHint}</span>}
+        </label>
+        <label>
+          {s.type} *
+          <select
+            required
+            disabled={isEdit}
+            value={value.type}
+            onChange={(e) => onChange({ type: e.target.value as StorageType })}
+          >
+            <option value="s3">{s.typeS3}</option>
+            <option value="smb">{s.typeSMB}</option>
+            <option value="hostpath">{s.typeHostPath}</option>
+          </select>
+        </label>
+        {value.type === "s3" && (
+          <label>
+            {s.provider} *
+            <select
+              required
+              value={value.provider}
+              onChange={(e) => onChange({ provider: e.target.value as StorageProvider })}
+            >
+              <option value="">{s.selectPlaceholder}</option>
+              {providers.map((provider, index) => (
+                <option key={`${provider.value}-${index}`} value={provider.value}>
+                  {provider.name}
+                </option>
+              ))}
+              {unlistedProvider && <option value={value.provider}>{value.provider}</option>}
+            </select>
+          </label>
         )}
       </div>
     </div>
   );
+}
+
+function StorageConnectionFields({
+  copy: c,
+  isEdit,
+  value,
+  onChange,
+}: {
+  copy: Copy;
+  isEdit: boolean;
+  value: StorageClassFormState;
+  onChange: (patch: Partial<StorageClassFormState>) => void;
+}) {
+  if (value.type === "hostpath") {
+    return <HostPathStorageFields s={storageCopy(c)} value={value} onChange={onChange} />;
+  }
+  const Fields = value.type === "smb" ? SmbStorageFields : S3StorageFields;
+  return (
+    <Fields copy={c} zh={c === copy.zh} isEdit={isEdit} value={value} onChange={onChange} />
+  );
+}
+
+function StorageFormError({
+  message,
+  s,
+  onDismiss,
+}: {
+  message: string;
+  s: StorageStrings;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="storage-create-error" role="alert">
+      <AlertCircle size={18} aria-hidden="true" />
+      <span>{message}</span>
+      <button
+        type="button"
+        className="storage-create-error-close"
+        aria-label={s.dismissError}
+        onClick={onDismiss}
+      >
+        <X size={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function useStorageFormOptions() {
+  const [providers, setProviders] = useState<ProviderOption[]>([]);
+  const [clusters, setClusters] = useState<ClusterSummary[]>([]);
+  // Providers must use the backend canonical names so rclone recognizes them.
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      storageClassesApi.providers().catch(() => []),
+      clustersApi.list<ClusterSummary>().catch(() => []),
+    ]).then(([listedProviders, listedClusters]) => {
+      if (cancelled) return;
+      setProviders(listedProviders);
+      setClusters(listedClusters);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return { providers, clusters };
 }
 
 export function StorageClassCreatePage({
@@ -147,50 +233,20 @@ export function StorageClassCreatePage({
   initialStorageClass?: StorageClass;
 }) {
   const s = storageCopy(c);
-  const zh = c === copy.zh;
   const isEdit = Boolean(initialStorageClass);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState<StorageClassFormState>(() =>
     storageClassToForm(initialStorageClass),
   );
-  const [providerOptions, setProviderOptions] = useState<ProviderOption[]>([]);
-  const [clusterOptions, setClusterOptions] = useState<ClusterOption[]>([]);
+  const { providers, clusters } = useStorageFormOptions();
   const [clustersMenuOpen, setClustersMenuOpen] = useState(false);
+  const patchForm = (patch: Partial<StorageClassFormState>) => setForm({ ...form, ...patch });
 
+  // The list can switch to another storage while the dialog stays mounted.
   useEffect(() => {
     setForm(storageClassToForm(initialStorageClass));
   }, [initialStorageClass]);
-
-  // Providers must use the backend canonical names so rclone recognizes them.
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([
-      storageClassesApi.providers().catch(() => []),
-      clustersApi.list<{ id?: string; name?: string }>().catch(() => []),
-    ]).then(([providers, clusters]) => {
-      if (cancelled) return;
-      setProviderOptions(
-        providers
-          .map((provider) => ({
-            name: provider.name ?? provider.value ?? "",
-            value: provider.value ?? "",
-          }))
-          .filter((provider) => provider.value),
-      );
-      setClusterOptions(
-        clusters
-          .map((cluster) => {
-            const id = cluster.id || cluster.name || "";
-            return { id, name: cluster.name || id };
-          })
-          .filter((cluster) => cluster.id),
-      );
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEscape(() => {
     if (clustersMenuOpen) setClustersMenuOpen(false);
@@ -218,155 +274,37 @@ export function StorageClassCreatePage({
     // Keep backdrop clicks from discarding unsaved form input; close via button or Escape.
     <div className="modal-backdrop storage-create-backdrop">
       <div className="modal storage-create-modal" role="dialog" aria-modal="true">
-        <div className="modal-head storage-create-head">
-          <div>
-            <span className="eyebrow">
-              <HardDrive size={13} />
-              {s.eyebrow}
-            </span>
-            <h2>{isEdit ? s.editStorageClass : s.createTitle}</h2>
-            <p>{isEdit ? s.editDesc : s.desc}</p>
-          </div>
-          <button
-            type="button"
-            className="icon-button storage-create-close"
-            aria-label={s.close}
-            onClick={onBack}
-          >
-            <X size={18} />
-          </button>
-        </div>
+        <StorageFormHead isEdit={isEdit} s={s} onClose={onBack} />
         <form onSubmit={handleSubmit} className="storage-create-form">
-          <div className="form-section">
-            <strong>{s.basicInfo}</strong>
-            <div className="form-grid">
-              <label>
-                {s.name} *
-                <input
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="ks3"
-                />
-                {isEdit && <span className="muted">{s.renameHint}</span>}
-              </label>
-              <label>
-                {s.type} *
-                <select
-                  required
-                  disabled={isEdit}
-                  value={form.type}
-                  onChange={(e) => setForm({ ...form, type: e.target.value as StorageType })}
-                >
-                  <option value="s3">{s.typeS3}</option>
-                  <option value="smb">{s.typeSMB}</option>
-                  <option value="hostpath">{s.typeHostPath}</option>
-                </select>
-              </label>
-              {form.type === "s3" && (
-                <label>
-                  {s.provider} *
-                  <select
-                    required
-                    value={form.provider}
-                    onChange={(e) =>
-                      setForm({ ...form, provider: e.target.value as StorageProvider })
-                    }
-                  >
-                    <option value="">{s.selectPlaceholder}</option>
-                    {providerOptions.map((p, index) => (
-                      <option key={`${p.value}-${index}`} value={p.value}>
-                        {p.name}
-                      </option>
-                    ))}
-                    {form.provider && !providerOptions.some((p) => p.value === form.provider) && (
-                      <option value={form.provider}>{form.provider}</option>
-                    )}
-                  </select>
-                </label>
-              )}
-            </div>
-          </div>
-
+          <StorageBasicFields
+            isEdit={isEdit}
+            s={s}
+            value={form}
+            providers={providers}
+            onChange={patchForm}
+          />
           <StorageClusterSelect
             selected={form.clusters}
-            options={clusterOptions}
+            options={clusters}
             open={clustersMenuOpen}
             s={s}
             onToggleOpen={() => setClustersMenuOpen((open) => !open)}
             onClose={() => setClustersMenuOpen(false)}
-            onChange={(clusters) => setForm({ ...form, clusters })}
+            onChange={(selected) => patchForm({ clusters: selected })}
           />
-
-          {form.type === "smb" && (
-            <SmbStorageFields
-              copy={c}
-              zh={zh}
-              isEdit={isEdit}
-              value={form}
-              onChange={(patch) => setForm({ ...form, ...patch })}
-            />
-          )}
-          {form.type === "hostpath" && (
-            <div className="form-section">
-              <strong>{s.connection}</strong>
-              <div className="form-grid">
-                <label>
-                  {s.hostPath} *
-                  <input
-                    required
-                    value={form.path}
-                    onChange={(e) => setForm({ ...form, path: e.target.value })}
-                    placeholder="/mnt/xc_kpfs/regular/post_train"
-                  />
-                  <span className="muted">{s.hostPathHint}</span>
-                </label>
-                <label className="field">
-                  {s.fsType}
-                  <input
-                    value={form.fs_type}
-                    onChange={(e) => setForm({ ...form, fs_type: e.target.value })}
-                    placeholder="kingstorage"
-                  />
-                  <span className="muted">{s.fsTypeHint}</span>
-                </label>
-              </div>
-            </div>
-          )}
-          {form.type === "s3" && (
-            <S3StorageFields
-              copy={c}
-              zh={zh}
-              isEdit={isEdit}
-              value={form}
-              onChange={(patch) => setForm({ ...form, ...patch })}
-            />
-          )}
+          <StorageConnectionFields copy={c} isEdit={isEdit} value={form} onChange={patchForm} />
           <div className="form-section">
             <label>
               {s.description}
               <textarea
                 value={form.description}
-                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                onChange={(e) => patchForm({ description: e.target.value })}
                 placeholder={s.descriptionPlaceholder}
                 rows={3}
               />
             </label>
           </div>
-          {error && (
-            <div className="storage-create-error" role="alert">
-              <AlertCircle size={18} aria-hidden="true" />
-              <span>{error}</span>
-              <button
-                type="button"
-                className="storage-create-error-close"
-                aria-label={s.dismissError}
-                onClick={() => setError("")}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-          )}
+          {error && <StorageFormError message={error} s={s} onDismiss={() => setError("")} />}
           <div className="form-actions">
             <button type="button" className="secondary-button" onClick={onBack}>
               {s.cancel}
