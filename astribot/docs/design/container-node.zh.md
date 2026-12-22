@@ -118,7 +118,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
   - readiness gate、qosClass；
   - `/stats/summary` 里的按 Pod 统计；
   - WebSocket exec、attach 和 port-forward。
-- **镜像缓存从不清理。**
+- **镜像缓存按 kubelet 的规则腾空间。** 每五分钟看一次：磁盘用到 85% 就从最久没用的删起，直到 80%，本节点有容器在用的镜像不删。
 - **代理不是子进程收割者（subreaper）。** 容器里成为孤儿的进程由机器的 PID 1 收割。如果 `container-node` 本身就是 PID 1，要放在 `tini` 这样的 init 下运行。
 
 ## 配置说明

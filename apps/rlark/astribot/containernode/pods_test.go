@@ -298,9 +298,9 @@ func TestDeletionStopsTheContainerReleasesAndDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A process carrying the container's marker stands in for the container.
+	// A process carrying the container's marker stands in for its proot, and its child for the container.
 	marker := string(pod.UID) + "/main"
-	sleep := exec.Command("sleep", "60")
+	sleep := exec.Command("sh", "-c", "sleep 60 & wait")
 	sleep.Env = []string{markerVariable + "=" + marker}
 	sleep.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := sleep.Start(); err != nil {
@@ -308,7 +308,7 @@ func TestDeletionStopsTheContainerReleasesAndDeletes(t *testing.T) {
 	}
 	st := w.containers["main"]
 	st.state = corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
-	st.spec, st.exited = containerSpec{Marker: marker}, make(chan struct{})
+	st.spec, st.proot, st.exited = containerSpec{Marker: marker}, sleep.Process.Pid, make(chan struct{})
 	go func() { sleep.Wait(); close(st.exited) }()
 
 	if !w.sync(context.Background()) {

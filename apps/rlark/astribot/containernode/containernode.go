@@ -155,6 +155,7 @@ func Run(ctx context.Context, cfg Config) error {
 		pods := newPods(cfg, cluster, address, gpus)
 		group.Go(func() error { return runNode(ctx, cfg, cluster, address, joined, gpus) })
 		group.Go(func() error { return pods.run(ctx) })
+		group.Go(func() error { return pods.pruneImages(ctx) })
 		group.Go(func() error { return serve(ctx, cfg, cluster, pods) })
 		return gpus.keepalive(ctx)
 	})

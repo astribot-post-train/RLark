@@ -8,12 +8,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/containerd/containerd/archive"
@@ -44,7 +48,13 @@ type images struct {
 	cfg    Config
 	client kubernetes.Interface
 	flight singleflight.Group
+	// mu is held for reading while a container is made from an image, and for writing while images are removed.
+	mu sync.RWMutex
 }
+
+// The kubelet's defaults: when the disk is pruneAbove percent full, images go
+// until it is pruneBelow percent full.
+const pruneAbove, pruneBelow = 85, 80
 
 // pullIdle is how long a registry may stay silent in a pull. A connection that
 // stays open without a byte would otherwise hold every pod of the image, which
@@ -52,6 +62,11 @@ type images struct {
 var pullIdle = 3 * time.Minute
 
 func newImages(cfg Config, c *cluster) *images {
+	// What an earlier agent was unpacking or removing when it ended.
+	partial, _ := filepath.Glob(filepath.Join(cfg.WorkDirectory, "images", "*.partial"))
+	for _, dir := range partial {
+		os.RemoveAll(dir)
+	}
 	return &images{cfg: cfg, client: c.client}
 }
 
@@ -110,7 +125,53 @@ func (i *images) cached(d digest.Digest) (image, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &config)
 	}
+	if err == nil {
+		err = os.Chtimes(dir, time.Time{}, time.Now()) // when it was last used, for prune
+	}
 	return image{Digest: d.String(), Root: filepath.Join(dir, "rootfs"), Config: config}, err
+}
+
+// diskUsed is how full the work directory's disk is, in percent.
+func (i *images) diskUsed() (int, error) {
+	var disk syscall.Statfs_t
+	err := syscall.Statfs(i.cfg.WorkDirectory, &disk)
+	return 100 - int(disk.Bavail*100/max(disk.Blocks, 1)), err
+}
+
+// prune removes the images no container of the node is of, the longest unused
+// first, when the disk is too full. While a container is being made it leaves
+// the cache alone: the next round is soon enough.
+func (i *images) prune(inUse map[string]bool, diskUsed func() (int, error)) error {
+	if used, err := diskUsed(); err != nil || used < pruneAbove || !i.mu.TryLock() {
+		return err
+	}
+	defer i.mu.Unlock()
+	configs, _ := filepath.Glob(filepath.Join(i.cfg.WorkDirectory, "images", "*", "config.json"))
+	lastUsed := map[string]time.Time{}
+	for _, config := range configs {
+		dir := filepath.Dir(config)
+		info, err := os.Stat(dir)
+		if err != nil {
+			return err
+		}
+		if !strings.HasSuffix(dir, ".partial") && !inUse[digest.NewDigestFromEncoded(digest.SHA256, filepath.Base(dir)).String()] {
+			lastUsed[dir] = info.ModTime()
+		}
+	}
+	for _, dir := range slices.SortedFunc(maps.Keys(lastUsed), func(a, b string) int { return lastUsed[a].Compare(lastUsed[b]) }) {
+		if used, err := diskUsed(); err != nil || used <= pruneBelow {
+			return err
+		}
+		// Renamed first: a cached image is always complete, also after a crash here.
+		if err := os.Rename(dir, dir+".partial"); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(dir + ".partial"); err != nil {
+			return err
+		}
+		slog.Info("image removed from the cache: the disk is full", "image", filepath.Base(dir), "last used", lastUsed[dir])
+	}
+	return nil
 }
 
 // unpack applies the layers of the linux/amd64 manifest in order into a

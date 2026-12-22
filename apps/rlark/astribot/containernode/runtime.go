@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -134,12 +135,15 @@ func command(cfg Config, s containerSpec, args []string) *exec.Cmd {
 // start starts the container. Its stdout and stderr are named FIFOs (bound
 // at /proc/1/fd/1 and 2) that the agent copies into the CRI log until every
 // writer is gone, as a container runtime's shim does with its pipes; the
-// returned command ends when the container's main process does.
+// returned command ends when the container's main process does, with its exit
+// status: --kill-on-exit has proot end what that process leaves behind, which
+// it would otherwise wait for and whose status it would return.
 func start(cfg Config, s containerSpec) (*exec.Cmd, error) {
 	if err := os.MkdirAll(filepath.Dir(s.Log), 0o755); err != nil {
 		return nil, err
 	}
 	cmd := command(cfg, s, s.Argv)
+	cmd.Args = slices.Insert(cmd.Args, 1, "--kill-on-exit")
 	var files []*os.File // the log, then per stream: FIFO read end, FIFO write end
 	closeAll := func() {
 		for _, f := range files {
@@ -301,16 +305,23 @@ func processes(match func(marker string) bool) []int {
 	return pids
 }
 
-// stop ends a container the way a runtime does: SIGTERM, up to grace for
-// its processes to exit, then SIGKILL.
-func stop(marker string, grace time.Duration) {
+// stop ends a container the way a runtime does: SIGTERM to its main process,
+// the one its proot started, and once that has exited or grace is over SIGKILL
+// to everything of the container that is left, exec sessions included.
+func stop(marker string, proot int, exited <-chan struct{}, grace time.Duration) {
 	ours := func(m string) bool { return m == marker }
-	groups := map[int]bool{}
-	signalAll(ours, groups, syscall.SIGTERM)
-	for deadline := time.Now().Add(grace); time.Now().Before(deadline) && len(processes(ours)) > 0; {
-		time.Sleep(100 * time.Millisecond)
+	groups := processGroups(ours)
+	children, _ := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", proot, proot))
+	for _, child := range strings.Fields(string(children)) {
+		pid, _ := strconv.Atoi(child)
+		syscall.Kill(pid, syscall.SIGTERM)
 	}
-	signalAll(ours, groups, syscall.SIGKILL)
+	select {
+	case <-exited:
+	case <-time.After(grace):
+	}
+	maps.Copy(groups, processGroups(ours))
+	killGroups(groups)
 }
 
 // killLeftovers kills the containers of an earlier agent on this machine: the
@@ -321,7 +332,7 @@ func killLeftovers(ctx context.Context) {
 	all := func(string) bool { return true }
 	logged := time.Now()
 	for pids := processes(all); len(pids) > 0 && ctx.Err() == nil; pids = processes(all) {
-		signalAll(all, map[int]bool{}, syscall.SIGKILL)
+		killGroups(processGroups(all))
 		if time.Since(logged) > 5*time.Second {
 			slog.Warn("processes of an earlier run do not end; the node waits for them", "pids", pids)
 			logged = time.Now()
@@ -330,17 +341,21 @@ func killLeftovers(ctx context.Context) {
 	}
 }
 
-// signalAll signals the process groups of every process match marks, which
-// also reaches children that dropped their environment, each process once.
-// groups keeps the groups across calls, after their marked processes are gone.
-func signalAll(match func(marker string) bool, groups map[int]bool, sig syscall.Signal) {
+// processGroups are the process groups of every process match marks, through
+// which children that dropped their environment are also reached.
+func processGroups(match func(marker string) bool) map[int]bool {
+	groups := map[int]bool{}
 	for _, pid := range processes(match) {
 		if group, err := syscall.Getpgid(pid); err == nil {
 			groups[group] = true
 		}
 	}
+	return groups
+}
+
+func killGroups(groups map[int]bool) {
 	for group := range groups {
-		syscall.Kill(-group, sig)
+		syscall.Kill(-group, syscall.SIGKILL)
 	}
 }
 

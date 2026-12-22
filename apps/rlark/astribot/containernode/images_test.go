@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -235,5 +236,47 @@ func TestCopyRootGivesAFreshWritableRoot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "scratch")); !os.IsNotExist(err) {
 		t.Fatal("the previous run's writes survived")
+	}
+}
+
+func TestPruneMakesRoomFromTheLongestUnused(t *testing.T) {
+	i := newImages(Config{WorkDirectory: t.TempDir()}, &cluster{})
+	name := func(image string) digest.Digest { return digest.FromString(image) }
+	dir := func(image string) string { return filepath.Join(i.cfg.WorkDirectory, "images", name(image).Encoded()) }
+	for age, image := range []string{"new", "older", "running", "oldest"} {
+		if err := os.MkdirAll(filepath.Join(dir(image), "rootfs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir(image), "config.json"), []byte("{}"), 0o644)
+		at := time.Now().Add(-time.Duration(age+1) * time.Hour)
+		os.Chtimes(dir(image), at, at)
+	}
+	if _, err := i.cached(name("oldest")); err != nil { // used again just now
+		t.Fatal(err)
+	}
+	images := func() (left []string) {
+		for _, image := range []string{"new", "older", "running", "oldest"} {
+			if _, err := os.Stat(dir(image)); err == nil {
+				left = append(left, image)
+			}
+		}
+		return left
+	}
+	inUse := map[string]bool{name("running").String(): true}
+	full := func(percent ...int) func() (int, error) {
+		return func() (int, error) { used := percent[0]; percent = append(percent[1:], used); return used, nil }
+	}
+	i.mu.RLock() // a container is being made
+	for _, diskUsed := range []func() (int, error){full(84), full(99)} {
+		if err := i.prune(inUse, diskUsed); err != nil || len(images()) != 4 {
+			t.Fatalf("%v, %v", images(), err)
+		}
+	}
+	i.mu.RUnlock()
+	if err := i.prune(inUse, full(85, 85, 80)); err != nil || !slices.Equal(images(), []string{"new", "running", "oldest"}) {
+		t.Fatalf("one image is enough: %v, %v", images(), err)
+	}
+	if err := i.prune(inUse, full(99)); err != nil || !slices.Equal(images(), []string{"running"}) {
+		t.Fatalf("all but what runs: %v, %v", images(), err)
 	}
 }

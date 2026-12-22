@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,11 +17,11 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// fakeProot drops proot's options and runs the command on the host, so the
+// fakeProot drops proot's options and runs the command on the host as its child, so the
 // runtime's process and log handling is tested without proot.
 func fakeProot(t *testing.T) Config {
 	path := filepath.Join(t.TempDir(), "proot")
-	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -r|-w|-b) shift 2;; *) break;; esac; done\nexec \"$@\"\n"
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -r|-w|-b) shift 2;; --kill-on-exit) shift;; *) break;; esac; done\n\"$@\" <&0 &\nwait $!\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +127,15 @@ func TestStopEscalatesAndReachesTheGroup(t *testing.T) {
 		child, _ = strconv.Atoi(strings.TrimSpace(out.String()))
 	}
 	began := time.Now()
-	stop(s.Marker, 300*time.Millisecond)
+	exited := make(chan struct{})
+	go func() { cmd.Wait(); close(exited) }()
+	stop(s.Marker, cmd.Process.Pid, exited, 300*time.Millisecond)
 	if took := time.Since(began); took < 300*time.Millisecond {
 		t.Fatalf("stop returned after %v, before the grace period", took)
 	}
-	err = cmd.Wait()
+	<-exited
 	if status := cmd.ProcessState.Sys().(syscall.WaitStatus); !status.Signaled() || status.Signal() != syscall.SIGKILL {
-		t.Fatalf("container ended with %v, want SIGKILL", err)
+		t.Fatalf("container ended with %v, want SIGKILL", cmd.ProcessState)
 	}
 	for deadline := time.Now().Add(2 * time.Second); alive(child); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -143,56 +144,30 @@ func TestStopEscalatesAndReachesTheGroup(t *testing.T) {
 	}
 }
 
-// Two SIGTERMs sent back to back merge into one, real-time signals queue: a
-// traced process stops once for each, and the last one ends the count.
-func TestSignalAllSignalsEachProcessOnce(t *testing.T) {
-	runtime.LockOSThread() // ptrace requests must come from the thread that started the process
-	defer runtime.UnlockOSThread()
-	const counted, last = syscall.Signal(40), syscall.Signal(41)
-	marker := "uid-" + strconv.Itoa(os.Getpid()) + "/" + t.Name()
-	cmd := exec.Command("sleep", "1000")
-	cmd.Env = []string{markerVariable + "=" + marker}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Ptrace: true}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { cmd.Process.Kill(); cmd.Wait() }()
-	pid := cmd.Process.Pid
-	var status syscall.WaitStatus
-	if _, err := syscall.Wait4(pid, &status, 0, nil); err != nil { // the stop at exec
-		t.Fatal(err)
-	}
-	signalAll(func(m string) bool { return m == marker }, map[int]bool{}, counted)
-	syscall.Kill(pid, last)
-	count := 0
-	for {
-		if err := syscall.PtraceCont(pid, 0); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := syscall.Wait4(pid, &status, 0, nil); err != nil {
-			t.Fatal(err)
-		}
-		if status.StopSignal() == last {
-			break
-		}
-		count++
-	}
-	if count != 1 {
-		t.Fatalf("signalled %d times, want once", count)
-	}
-}
-
 func TestStopReturnsWhenTheContainerExits(t *testing.T) {
-	s := testSpec(t, `sleep 1000`)
+	// Only the main process is asked to end, as in a runtime: its child says so if it is as well.
+	s := testSpec(t, `sh -c 'trap "echo child asked" TERM; while :; do sleep 0.05; done' & trap "echo main asked; exit 0" TERM; echo up; while :; do sleep 0.05; done`)
 	cmd, err := start(fakeProot(t), s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	go cmd.Wait() // reap, so the container's exit is seen
+	logged := func() string {
+		var out bytes.Buffer
+		readLog(s.Log, corev1.PodLogOptions{}, &out, nil)
+		return out.String()
+	}
+	for deadline := time.Now().Add(5 * time.Second); logged() == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	}
+	exited := make(chan struct{})
+	go func() { cmd.Wait(); close(exited) }()
 	began := time.Now()
-	stop(s.Marker, time.Minute)
+	stop(s.Marker, cmd.Process.Pid, exited, time.Minute)
 	if took := time.Since(began); took > 5*time.Second {
 		t.Fatalf("stop took %v for a container that exits on SIGTERM", took)
+	}
+	waitLogged(t, s)
+	if logged() != "up\nmain asked\n" {
+		t.Fatalf("the container said %q", logged())
 	}
 }
 

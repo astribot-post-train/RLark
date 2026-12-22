@@ -89,7 +89,7 @@ The same works for a node that has enrolled already: the key in its SiteNetwork 
   - readiness gates, qosClass;
   - per-pod stats in `/stats/summary`;
   - WebSocket exec, attach and port-forward.
-- **The image cache is never pruned.**
+- **The image cache makes room as the kubelet's does.** When the disk is 85% full, images no container of the node is of go, the longest unused first, until it is 80% full; it is looked at every five minutes.
 - **The agent is not a child subreaper.** Processes orphaned inside containers are reaped by the machine's PID 1. If `container-node` itself is PID 1, run it under an init such as `tini`.
 
 ## Config reference

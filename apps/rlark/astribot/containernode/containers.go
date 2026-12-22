@@ -41,6 +41,9 @@ func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *con
 	st.state.Waiting = &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}
 	w.mu.Unlock()
 
+	// The image stays in the cache until the container has its copy.
+	w.p.images.mu.RLock()
+	defer w.p.images.mu.RUnlock()
 	recorder.Eventf(pod, corev1.EventTypeNormal, "Pulling", "Pulling image %q", c.Image)
 	img, err := w.p.images.pull(w.start, pod, c.Image, c.ImagePullPolicy)
 	if err != nil {
@@ -102,7 +105,7 @@ func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *con
 	probes, stopProbes := context.WithCancel(context.Background())
 	w.mu.Lock()
 	st.state = corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: startedAt}}
-	st.spec, st.id, st.imageID, st.exited, st.restarts, st.ran = spec, id, img.Digest, exited, restarts, true
+	st.spec, st.id, st.imageID, st.proot, st.exited, st.restarts, st.ran = spec, id, img.Digest, cmd.Process.Pid, exited, restarts, true
 	w.mu.Unlock()
 	go w.await(cmd, st, startedAt, id, exited, stopProbes)
 	go w.probe(probes, pod, c, st, spec)

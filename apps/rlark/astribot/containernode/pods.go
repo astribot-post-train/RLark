@@ -69,6 +69,7 @@ type container struct {
 	retryAt     time.Time
 	spec        containerSpec
 	id, imageID string
+	proot       int // the pid of the run's proot
 	exited      chan struct{}
 }
 
@@ -88,6 +89,31 @@ func newPods(cfg Config, c *cluster, address string, g *gpus) *pods {
 	})
 	return &pods{cfg: cfg, c: c, address: address, gpus: g, images: newImages(cfg, c), volumes: newVolumes(cfg, c),
 		informer: informer, workers: map[types.UID]*podWorker{}}
+}
+
+// pruneImages looks every five minutes, as the kubelet does, whether the image
+// cache has to make room on the disk.
+func (p *pods) pruneImages(ctx context.Context) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Minute):
+		}
+		inUse := map[string]bool{}
+		p.mu.Lock()
+		for _, w := range p.workers {
+			w.mu.Lock()
+			for _, c := range w.containers {
+				inUse[c.imageID] = true
+			}
+			w.mu.Unlock()
+		}
+		p.mu.Unlock()
+		if err := p.images.prune(inUse, p.images.diskUsed); err != nil {
+			slog.Error("prune the image cache", "err", err)
+		}
+	}
 }
 
 func (p *pods) run(ctx context.Context) error {
@@ -383,7 +409,7 @@ func (w *podWorker) advance(pod *corev1.Pod, c *corev1.Container, policy corev1.
 // Provided container has no process here and just ends.
 func (w *podWorker) kill(pod *corev1.Pod, c *corev1.Container, st *container, grace time.Duration, why string) {
 	w.mu.Lock()
-	running, spec, exited := st.state.Running != nil, st.spec, st.exited
+	running, spec, proot, exited := st.state.Running != nil, st.spec, st.proot, st.exited
 	if running && exited == nil {
 		st.state = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed",
 			StartedAt: st.state.Running.StartedAt, FinishedAt: metav1.Now().Rfc3339Copy(), ContainerID: st.id}}
@@ -402,7 +428,7 @@ func (w *podWorker) kill(pod *corev1.Pod, c *corev1.Container, st *container, gr
 		}
 		cancel()
 	}
-	stop(spec.Marker, time.Until(deadline))
+	stop(spec.Marker, proot, exited, time.Until(deadline))
 	<-exited
 }
 
