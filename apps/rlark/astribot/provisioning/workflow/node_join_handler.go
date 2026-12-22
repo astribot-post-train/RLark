@@ -599,7 +599,9 @@ func (g *Service) clearJoinTunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin
 	}
 	defer func() { _ = machine.Close() }()
 	params := hostScriptParams{Owner: string(j.UID), Identity: j.Spec.ClusterID + "/" + j.Spec.NodeName}
-	out, err := machine.Run(ctx, hostScript("clear-join-tunnel", params), nil, nil)
+	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
+	script := context.WithoutCancel(ctx)
+	out, err := machine.Run(script, hostScript("clear-join-tunnel", params), nil, nil)
 	if err != nil && hasHostReason(out, "worker_credentials") {
 		if j.Status.HostKey == "" {
 			return errors.New("the SSH host fingerprint is required before resetting a worker")
@@ -608,13 +610,13 @@ func (g *Service) clearJoinTunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin
 			return err
 		}
 		params.ResetWorker = true
-		out, err = machine.Run(ctx, hostScript("clear-join-tunnel", params), nil, nil)
+		out, err = machine.Run(script, hostScript("clear-join-tunnel", params), nil, nil)
 	}
 	if err != nil && hasHostReason(out, "ownership_missing") {
 		if params, err = g.authorizeLegacyTunnel(ctx, machine, j); err != nil {
 			return err
 		}
-		_, err = machine.Run(ctx, hostScript("clear-legacy-tunnel", params), nil, nil)
+		_, err = machine.Run(script, hostScript("clear-legacy-tunnel", params), nil, nil)
 	}
 	if err != nil {
 		return err

@@ -188,8 +188,10 @@ func isNetworkFailure(err error) bool {
 	return errors.As(err, &networkError)
 }
 
-// Run runs a command and answers what it printed, both streams.
-func Run(client *ssh.Client, command string, stdin io.Reader) (string, error) {
+// Run runs a command and answers what it printed, both streams. A command
+// still running when ctx ends is given up by closing client.
+func Run(ctx context.Context, client *ssh.Client, command string, stdin io.Reader) (string, error) {
+	defer context.AfterFunc(ctx, func() { _ = client.Close() })()
 	session, err := client.NewSession()
 	if err != nil {
 		return "", err
@@ -197,6 +199,9 @@ func Run(client *ssh.Client, command string, stdin io.Reader) (string, error) {
 	defer session.Close()
 	session.Stdin = stdin
 	output, err := session.CombinedOutput(command)
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	return string(output), err
 }
 
@@ -232,15 +237,18 @@ func SudoStdin(user string, input []byte, stdin io.Reader) io.Reader {
 }
 
 // CheckSudo says whether user may run commands as root with the password.
-func CheckSudo(client *ssh.Client, user string, password []byte) *Error {
+func CheckSudo(ctx context.Context, client *ssh.Client, user string, password []byte) *Error {
 	if user == "root" {
 		return nil
 	}
 	input := SudoInput(password)
 	defer clear(input)
-	output, err := Run(client, Sudo(user)+"true", bytes.NewReader(input))
+	output, err := Run(ctx, client, Sudo(user)+"true", bytes.NewReader(input))
 	if err == nil {
 		return nil
+	}
+	if ctx.Err() != nil {
+		return &Error{SSHFailure, fmt.Errorf("sudo on the machine did not answer: %v", err)}
 	}
 	if strings.Contains(output, "incorrect password") || strings.Contains(output, "Sorry, try again") {
 		return &Error{SudoPasswordRejected, fmt.Errorf("sudo on the machine does not take the login password of %s", user)}
@@ -249,8 +257,10 @@ func CheckSudo(client *ssh.Client, user string, password []byte) *Error {
 }
 
 // Follow runs a command and hands each line it prints to line, until it
-// ends; stdin is what it reads (SudoStdin for one run with Sudo).
-func Follow(client *ssh.Client, command string, stdin io.Reader, line func(string)) error {
+// ends; stdin is what it reads (SudoStdin for one run with Sudo). A command
+// still running when ctx ends is given up by closing client.
+func Follow(ctx context.Context, client *ssh.Client, command string, stdin io.Reader, line func(string)) error {
+	defer context.AfterFunc(ctx, func() { _ = client.Close() })()
 	session, err := client.NewSession()
 	if err != nil {
 		return err
@@ -265,10 +275,19 @@ func Follow(client *ssh.Client, command string, stdin io.Reader, line func(strin
 		return err
 	}
 	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(nil, 1<<20) // progress bars print long lines
 	for scanner.Scan() {
 		line(scanner.Text())
 	}
-	return session.Wait()
+	// Waiting after a failed read would block: nothing reads the command's output any more.
+	err = scanner.Err()
+	if err == nil {
+		err = session.Wait()
+	}
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 // Quote is text as one word of the shell.
