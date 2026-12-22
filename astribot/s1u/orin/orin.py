@@ -437,7 +437,11 @@ class Orin:
             directory = "~/rl/%s.%s" % (name, version)
             if running != version:
                 steps.append(self.ssh(key, "rm -rf {0} && mkdir -p {0} && tar -xz -C {0}".format(directory), archive))
-                steps.append(self.sudo(key, "%s/install" % directory))
+                if not steps[-1].returncode:
+                    steps.append(self.sudo(key, "%s/install" % directory))
+                if steps[-1].returncode:  # the version before stays in place and running
+                    states[name] = dict(wanted=version, running=running)
+                    continue
                 if held:
                     waiting.append("%s %s is on the Orin; it starts with %s" % (name, version, held))
                     states[name] = dict(wanted=version, running=running)

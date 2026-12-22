@@ -947,6 +947,18 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     assert robot.place("KEY", [], result) == ""
     assert "sudo ~/rl/quest-bridge.%s/install restart" % version in sent and result["payloads"] == {
         "quest-bridge": dict(wanted=version, running=version)}
+    # One the Orin does not unpack or install (its disk is full): the version before stays, neither switched nor deleted.
+    on["quest-bridge"] = "0123456789abcdef"
+    for failing in ("tar -xz", "/install"):
+        sent.clear()
+        with monkeypatch.context() as broken:
+            for way in ("ssh", "sudo"):
+                broken.setattr(robot, way, lambda *arguments, real=getattr(robot, way): (
+                    real(*arguments), done(returncode=1))[failing in arguments[1]])
+            robot.place("KEY", [], result)
+        assert result["payloads"] == {"quest-bridge": dict(wanted=version, running="0123456789abcdef")}
+        assert not [line for line in sent if "ln -sfn" in line or "install restart" in line]
+    on["quest-bridge"] = ""
     # An Orin out of MAXN (here MODE_30W) is switched, rebooting if it must, only under the same lease.
     result["power_mode"] = "0002"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
