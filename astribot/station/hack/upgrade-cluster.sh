@@ -45,7 +45,10 @@ check_cluster() {
     fail "this cluster runs under an RLark agent: give MANAGEMENT_KUBECONFIG and MANAGEMENT_NAMESPACE (the cluster's namespace there)"
   fi
   for item in $nodes; do
-    node_ready k "${item#node/}" || fail "${item#node/} is not Ready: a node must be Ready before its upgrade"
+    # Asked for as NODES gives it: an entry without "node/" is refused here. The steps below that look for
+    # "node/NAME" in NODES would pass over it, the certificates of a control plane among them.
+    [[ $(k get "$item" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}') == True ]] ||
+      fail "${item#node/} is not Ready: a node must be Ready before its upgrade"
   done
 }
 
