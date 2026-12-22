@@ -188,14 +188,19 @@ def test_a_maintenance_waits_for_no_run_and_only_for_the_robots_own_conditions(t
     robot.follow()
     robot.follow()
     assert robot.maintenance() == ("lowering", "astribot_driver runs") and robot.lease()["held"]
-    # A robot that does not come down: failed, the lease given up (its power service brings it back), again in an hour.
+    # A robot that does not come down: failed, the lease given up (its power service brings it back). The person who
+    # asked was told so: it is not begun again, however long the label stays.
     robot.follow(300)
     assert robot.maintenance() == ("failed", "the robot did not come down within 300 s: astribot_driver runs")
     assert robot.lease()["kind"] == "" and ("reboot",) not in robot.calls
-    robot.follow(1800)
-    assert robot.maintenance()[0] == "failed" and robot.lease()["kind"] == ""
-    robot.follow(1800)
-    assert robot.maintenance()[0] == "lowering" and robot.lease()["held"]
+    assert json.loads(robot.annotations[node_tuner.REQUESTED]) == dict(
+        profile="2", failed="the robot did not come down within 300 s: astribot_driver runs")
+    robot.said[("up", "host")] = ""
+    robot.follow(3600)
+    assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == "" and ("reboot",) not in robot.calls
+    robot.labels[node_tuner.REQUEST] = "3"
+    robot.follow()
+    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[node_tuner.REQUESTED])["profile"] == "3"
 
 
 def test_kubelets_restart_stops_the_driver_only_and_a_persons_request_is_a_maintenance_too(tmp_path, monkeypatch):
@@ -218,11 +223,17 @@ def test_kubelets_restart_stops_the_driver_only_and_a_persons_request_is_a_maint
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to quest-bridge 56ca"
     robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
+    # The profile holds again: the refused request is over, only a new one restarts the robot.
     robot.said[("status",)] = "ok     everything\n"
     robot.follow()
-    assert robot.calls[-1] == ("reboot",) and robot.lease()["why"] == "restarting the robot on request 7"
+    assert ("reboot",) not in robot.calls and robot.lease()["kind"] == ""
     asked = json.loads(robot.annotations[node_tuner.REQUESTED])
-    assert (asked["profile"], asked["attempts"], asked["was"]) == ("7", 1, "4242")
+    assert asked["profile"] == "7" and "governor of every CPU" in asked["failed"]
+    robot.labels[node_tuner.REQUEST] = "8"
+    robot.follow()
+    assert robot.calls[-1] == ("reboot",) and robot.lease()["why"] == "restarting the robot on request 8"
+    asked = json.loads(robot.annotations[node_tuner.REQUESTED])
+    assert (asked["profile"], asked["attempts"], asked["was"]) == ("8", 1, "4242")
     robot.restarted()
     robot.follow()
     robot.follow()

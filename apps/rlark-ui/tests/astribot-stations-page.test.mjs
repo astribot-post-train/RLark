@@ -528,14 +528,13 @@ test("restart records tell submitted, waiting, restarting, done and failed apart
   assert.equal(restartPhaseOf(observation, "ui-abc"), "done");
   assert.equal(outstandingRestart(observation), undefined);
   // Failure the tuner reports against the request.
-  observation = readNodeRestart(label, { "rlark.io/maintenance": JSON.stringify({ of: "request ui-abc", state: "failed", why: "the robot did not come down" }) });
+  observation = readNodeRestart(label, { "rlark.io/restart-request-state": JSON.stringify({ profile: "ui-abc", failed: "the robot did not come down" }) });
   assert.equal(restartPhaseOf(observation, "ui-abc"), "failed");
   assert.match(restartWhy(observation, "ui-abc"), /did not come down/);
   assert.equal(outstandingRestart(observation), undefined, "a failed value is not outstanding");
-  // A refusal against the node profile is a failure with its reason, and is not retried for the same value.
-  observation = readNodeRestart(label, { "rlark.io/node-profile-report": "restart request ui-abc refused, the node profile does not hold; reboot-required" });
-  assert.equal(restartPhaseOf(observation, "ui-abc"), "failed");
-  assert.equal(outstandingRestart(observation), undefined, "a refused value is not outstanding");
+  // Without a final record the tuner may still carry it out: outstanding, whatever its maintenance says.
+  observation = readNodeRestart(label, { "rlark.io/maintenance": JSON.stringify({ of: "request ui-abc", state: "failed", why: "again in an hour" }) });
+  assert.equal(outstandingRestart(observation).request, "ui-abc");
   // Records of another request do not answer for this one.
   assert.equal(restartPhaseOf(readNodeRestart({ "rlark.io/restart-request": "ui-abc" }, { "rlark.io/restart-request-state": JSON.stringify({ profile: "other", done: "2026-11-27T10:00:00Z" }) }), "ui-abc"), "");
   // A fresh id every time, valid as a Kubernetes label value.

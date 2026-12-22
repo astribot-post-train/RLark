@@ -45,7 +45,7 @@ CATEGORY = "rlark.io/node-category"
 RESTART = "rlark.io/node-profile-restart"
 # A restart on request: the label is the request (set on the robot's node object in RLark, whose label sync brings it
 # here), the annotation what became of it: {"profile": the request, "was": the boot it was asked in, "at", "attempts",
-# "said", "done": when the host booted after it}.
+# "said", "done": when the host booted after it, "failed": why it was refused or given up, and is not tried again}.
 REQUEST, REQUESTED = "rlark.io/restart-request", "rlark.io/restart-request-state"
 OPERATOR_REQUEST = "station.rlark.io/operator-command-restart"
 OPERATOR_RESTART = "station.rlark.io/operator-restart"
@@ -65,7 +65,7 @@ CLOCK_SECONDS = 120  # the clock is jumped within this long of the driver's stop
 LEASE_SECONDS = 600  # a lease this container has not renewed for this long is over: the tuner is gone
 LOWER_SECONDS, LOWER_PASS_SECONDS = 300, 90  # the robot comes down within this long; waited for in one pass
 PAYLOAD_SECONDS = 600  # the Orin container switches its payloads within this long
-FAILED_SECONDS = 3600  # a maintenance that failed short of its restart is begun again this long after
+FAILED_SECONDS = 3600  # a maintenance nobody asked for that failed short of its restart is begun again this long after
 POWER_STATE, ORIN_ALL = "rlark.io/power-state", "s1u.rlark.io/orin"  # the power service's and the Orin container's
 SERIAL, PARAMETERS = "rlark.io/body-serial", "s1u.rlark.io/body-parameters"
 # The images this robot's Pod runs (RLark's and the device layer's), for the console's card.
@@ -147,10 +147,11 @@ def operator_restart(metadata, live_at=None):
 
 def restart_request(labels, metadata, records):
     """(the restart a person asks for, the annotation of its record): the label REQUEST, or an operator's command
-    while there is none or it is done."""
+    while there is none or it is done or failed."""
     request, operator = labels.get(REQUEST), operator_restart(metadata)
-    done = records[REQUESTED].get("profile") == request and "done" in records[REQUESTED]
-    return (operator, OPERATOR_RESTART_STATE) if operator and (not request or done) else (request, REQUESTED)
+    asked = records[REQUESTED]
+    over = asked.get("profile") == request and ("done" in asked or "failed" in asked)
+    return (operator, OPERATOR_RESTART_STATE) if operator and (not request or over) else (request, REQUESTED)
 
 
 def identify(labels, value):
@@ -277,7 +278,7 @@ def follow(profile, source):
     records = {key: json.loads(annotations.get(key, "{}")) for key in (RESTART, REQUESTED, OPERATOR_RESTART_STATE)}
     request, request_record = restart_request(labels, metadata, records)
     ctx = SimpleNamespace(
-        value=value, labels=labels, annotations=annotations, metadata=metadata, records=records,
+        value=value, report=report, labels=labels, annotations=annotations, metadata=metadata, records=records,
         request=request, request_record=request_record, profile=profile, source=source, now=time.time(),
         change=os.environ["S1U_IMAGE"], before=json.loads(annotations.get(MAINTENANCE, "{}")),
         paused="the Addon's parameter rollout is paused" if os.environ["S1U_NODE_ROLLOUT"] == "paused" else "",
@@ -347,16 +348,18 @@ def node_report(ctx, work, step, expired_operator, facts):
 def choose_work(ctx):
     """The one maintenance the robot needs now (dict of work, notes, expired): the kubelet restart its profile needs,
     the restart a person asks for (only of a node whose profile holds), the Orin's payload switch, the clock's jump.
-    A request seen done is recorded so in ``ctx.records``."""
+    A request seen done, or refused, is recorded so in ``ctx.records``."""
     asked, is_operator = ctx.records[ctx.request_record], ctx.request_record == OPERATOR_RESTART_STATE
     needed = ctx.value == "kubelet-restart-required"
     work, notes, expired = None, "", ""
     if needed and os.environ["S1U_NODE_REBOOT"] == "idle":
         work = dict(kind="kubelet", of="kubelet %s" % ctx.profile, why="restarting kubelet for its node profile",
                     record=RESTART, key=ctx.profile)
-    elif ctx.request and asked.get("profile") == ctx.request and asked["was"] != running(asked["kind"]):
+    elif ctx.request and asked.get("profile") == ctx.request and "was" in asked and asked["was"] != running(asked["kind"]):
         if "done" not in asked:
             ctx.records[ctx.request_record] = dict(asked, done=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ctx.now)))
+    elif ctx.request and asked.get("profile") == ctx.request and "failed" in asked:
+        pass  # over: people were told so, and a restart later on would surprise them
     elif is_operator and not operator_restart(ctx.metadata, ctx.now):
         expired = ctx.request if asked.get("profile") != ctx.request else ""
         notes = f"operator restart {ctx.request} expired; "
@@ -364,6 +367,8 @@ def choose_work(ctx):
         notes = f"operator restart {ctx.request} is awaiting a boot observation; "
     elif ctx.request and ctx.value not in ("ok", "kubelet-restart-required"):
         notes = f"restart request {ctx.request} refused, the node profile does not hold; "
+        if not is_operator and asked.get("profile") != ctx.request:
+            ctx.records[REQUESTED] = dict(profile=ctx.request, failed="refused, the node profile does not hold: " + ctx.report[:300])
     elif ctx.request:
         # A profile that wants only kubelet restarted gets only that: a whole restart would lower the robot for nothing.
         work = dict(kind="kubelet" if needed else "host", of="request %s" % ctx.request, why="restarting %s on request %s" % (
@@ -447,6 +452,9 @@ def advance(work, ctx):
                 holds = True
         if holds and where != "failed":
             where, why, retry = active_lease(work, held, ctx.now)
+        if where == "failed" and work.get("record") == REQUESTED:  # a person asks again; it is not begun again by itself
+            asked, retry = ctx.records[REQUESTED], None
+            ctx.records[REQUESTED] = dict(asked if asked.get("profile") == work["key"] else {}, profile=work["key"], failed=why)
         if where != "acting":
             attempt = None  # the restart is asked for under a held lease, of a robot that is down
     if work and work["kind"] == "host" and where == "waiting" and ctx.labels.get(POWER_STATE) not in ("powered", "ready"):

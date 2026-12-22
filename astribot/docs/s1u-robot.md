@@ -145,7 +145,8 @@ once and `apply`/`status` every minute inside the host namespaces via `nsenter`,
 - Writes `/run/rlark/s1u/robot.json` (and `roll-call.json`) once the host CPUs follow the profile, starting the device layer.
 - Coordinates one maintenance at a time via `/run/rlark/s1u/maintenance` (lowering the robot to `CEILING[kind]`):
   kubelet restart (`S1U_NODE_REBOOT=idle`), manual or operator restart (`rlark.io/restart-request`,
-  `station.rlark.io/operator-command-restart`), Orin payload switch, clock jump/repair, and offline `relink` reboot
+  `station.rlark.io/operator-command-restart`; a manual request that is refused or fails is recorded as `failed` in
+  `rlark.io/restart-request-state` and never begun again by itself), Orin payload switch, clock jump/repair, and offline `relink` reboot
   requests from `station-gateway`. `S1U_NODE_ROLLOUT=paused` pauses non-requested/non-clock maintenance (`all` applies to
   every robot at once).
 

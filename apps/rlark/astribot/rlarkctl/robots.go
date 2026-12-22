@@ -479,18 +479,15 @@ func restartPhase(node any, request string) (phase, why string) {
 		why = text(maintenance, "why")
 	}
 	state := text(maintenance, "state")
-	report := text(node, "metadata.annotations[rlark.io/node-profile-report]")
 	switch {
 	case text(record, "profile") == request && text(record, "done") != "":
 		return "done", "booted " + text(record, "done")
-	case maintained && state == "failed":
-		return "failed", why
+	case text(record, "profile") == request && text(record, "failed") != "":
+		return "failed", text(record, "failed")
 	case text(record, "profile") == request, maintained && (state == "lowering" || state == "acting"):
 		return "acting", cmp.Or(why, text(record, "said"))
 	case maintained && (state == "waiting" || state == "queued"):
 		return "waiting", why
-	case strings.Contains(report, "restart request "+request+" refused"):
-		return "failed", report
 	}
 	return "submitted", ""
 }

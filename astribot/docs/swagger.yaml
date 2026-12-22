@@ -1761,7 +1761,7 @@ paths:
         '400': {description: Missing or invalid request fields}
         '403': {description: Caller is not an administrator or cannot access the Node tenant}
         '404': {description: Node or enrolled station member not found}
-        '409': {description: Node changed, is not an eligible S1U, is held by its vendor, or has an unfinished restart request}
+        '409': {description: Node changed, is not an eligible S1U, is held by its vendor, or has a restart request that rlark.io/restart-request-state does not record as done or failed}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/station:
     put:
       tags: [Node]

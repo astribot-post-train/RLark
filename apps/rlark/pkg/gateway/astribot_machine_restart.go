@@ -57,15 +57,9 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		return
 	}
 	if previous != "" {
-		var record struct{ Profile, Done string }
-		var maintenance struct{ Of, State string }
+		var record struct{ Profile, Done, Failed string }
 		_ = json.Unmarshal([]byte(node.Annotations["rlark.io/restart-request-state"]), &record)
-		_ = json.Unmarshal([]byte(node.Annotations["rlark.io/maintenance"]), &maintenance)
-		done := record.Profile == previous && record.Done != ""
-		failed := maintenance.Of == "request "+previous && maintenance.State == "failed"
-		refused := record.Profile != previous && maintenance.Of != "request "+previous &&
-			strings.Contains(node.Annotations["rlark.io/node-profile-report"], "restart request "+previous+" refused")
-		if !done && !failed && !refused {
+		if record.Profile != previous || record.Done == "" && record.Failed == "" {
 			respondError(c, http.StatusConflict, CodeResourceConflict, "a machine restart is still outstanding")
 			return
 		}

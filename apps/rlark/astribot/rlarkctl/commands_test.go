@@ -1125,6 +1125,12 @@ func TestRobotRebootIsOfTheVerifiedMachineOnce(t *testing.T) {
 	if err != nil || !strings.Contains(out, "booted now") {
 		t.Fatal(out, err)
 	}
+	f.answers["GET "+node1] = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, node("uid-1", `,"annotations":{"rlark.io/restart-request-state":"{\"profile\":\"`+request+`\",\"failed\":\"refused, drift\"}"}`))
+	}
+	if out, err := run("robot", "reboot", "s1u-1", "--yes"); err == nil || !strings.Contains(out, "failed refused, drift") {
+		t.Fatal(out, err)
+	}
 }
 
 func TestNodeRemoveIsOfTheVerifiedInstance(t *testing.T) {

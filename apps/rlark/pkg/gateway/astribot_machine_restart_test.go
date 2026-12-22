@@ -89,8 +89,16 @@ func TestMachineRestartBlocksOutstandingRequestAndRecoversAfterCompletion(t *tes
 	if response := post(); response.Code != http.StatusConflict || patches != 0 {
 		t.Fatalf("outstanding restart was not fenced: status=%d patches=%d body=%s", response.Code, patches, response.Body)
 	}
-	node.Annotations = map[string]string{"rlark.io/restart-request-state": `{"profile":"request-old","done":"2026-12-08T00:00:00Z"}`}
-	if response := post(); response.Code != http.StatusAccepted || patches != 1 {
-		t.Fatalf("completed restart did not release the next request: status=%d patches=%d body=%s", response.Code, patches, response.Body)
+	// Only the tuner's record ends a request: the robot may still carry out one that a report calls refused.
+	node.Annotations = map[string]string{"rlark.io/node-profile-report": "restart request request-old refused, the node profile does not hold; "}
+	if response := post(); response.Code != http.StatusConflict || patches != 0 {
+		t.Fatalf("a request without a final record was replaced: status=%d patches=%d body=%s", response.Code, patches, response.Body)
+	}
+	for i, record := range []string{`{"profile":"request-old","done":"2026-12-08T00:00:00Z"}`, `{"profile":"request-old","failed":"refused"}`} {
+		node.Labels["rlark.io/restart-request"] = oldRequest
+		node.Annotations = map[string]string{"rlark.io/restart-request-state": record}
+		if response := post(); response.Code != http.StatusAccepted || patches != i+1 {
+			t.Fatalf("%s did not release the next request: status=%d patches=%d body=%s", record, response.Code, patches, response.Body)
+		}
 	}
 }

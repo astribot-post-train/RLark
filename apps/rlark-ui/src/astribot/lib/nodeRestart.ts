@@ -8,7 +8,6 @@ export const RESTART_REQUEST_LABEL = "rlark.io/restart-request";
 export const RESTART_STATE_ANNOTATION = "rlark.io/restart-request-state";
 export const MAINTENANCE_ANNOTATION = "rlark.io/maintenance";
 export const PROFILE_STATE_LABEL = "rlark.io/node-profile-state";
-export const PROFILE_REPORT_ANNOTATION = "rlark.io/node-profile-report";
 
 // submitted: the label is written and the tuner has not picked it up; waiting: the tuner will do it but is held by
 // one of its guards (why says which); acting: the robot is being lowered or rebooted; done/failed are terminal.
@@ -27,6 +26,8 @@ export interface NodeRestartRecord {
   at?: number;
   said?: string;
   done?: string;
+  // Why it was refused or given up; the tuner does not try it again.
+  failed?: string;
 }
 
 export interface NodeRestartMaintenance {
@@ -46,8 +47,6 @@ export interface NodeRestartObservation {
   maintenance?: NodeRestartMaintenance;
   // rlark.io/node-profile-state: ok, or what a restart would be refused for.
   profileState?: string;
-  // rlark.io/node-profile-report, which carries the refusal of a request as "restart request <id> refused, ...".
-  report?: string;
 }
 
 export interface NodeRestartOutstanding {
@@ -74,12 +73,8 @@ export function readNodeRestart(
     record: parseAnnotation<NodeRestartRecord | undefined>(annotations?.[RESTART_STATE_ANNOTATION], undefined),
     maintenance: parseAnnotation<NodeRestartMaintenance | undefined>(annotations?.[MAINTENANCE_ANNOTATION], undefined),
     profileState: labels?.[PROFILE_STATE_LABEL] ?? "",
-    report: annotations?.[PROFILE_REPORT_ANNOTATION] ?? "",
   };
 }
-
-const refused = (observation: NodeRestartObservation, requestID: string) =>
-  (observation.report ?? "").includes(`restart request ${requestID} refused`);
 
 // Where a request stands, from the Node's records; "" when the records say nothing of it (not picked up yet, or stale).
 export function restartPhaseOf(
@@ -91,28 +86,28 @@ export function restartPhaseOf(
   const recorded = record?.profile === requestID;
   const state = maintenance?.of === `request ${requestID}` ? maintenance.state : undefined;
   if (recorded && record.done) return "done";
-  if (state === "failed") return "failed";
+  if (recorded && record.failed) return "failed";
   if (recorded || state === "lowering" || state === "acting") return "acting";
   if (state === "waiting" || state === "queued") return "waiting";
-  if (observation.request === requestID && refused(observation, requestID)) return "failed";
   return "";
 }
 
-// Why the tuner is holding or failed a request: its maintenance explanation, the attempt's last words, or the
-// refusal it published against the node profile.
+// Why the tuner is holding or failed a request: its record's reason, its maintenance explanation, or the attempt's
+// last words.
 export function restartWhy(
   observation: NodeRestartObservation,
   requestID: string | undefined,
 ): string {
   if (!requestID) return "";
   const { record, maintenance } = observation;
+  const recorded = record?.profile === requestID && !record.done;
+  if (recorded && record.failed) return record.failed;
   if (maintenance?.of === `request ${requestID}`) return maintenance.why ?? "";
-  if (record?.profile === requestID && !record.done) return record.said ?? "";
-  return refused(observation, requestID) ? observation.report?.trim() || "" : "";
+  return recorded ? (record.said ?? "") : "";
 }
 
-// The request still to be seen through on this Node, or none. A label whose request is done or has failed is history
-// (the tuner never repeats a value), so another request may be made with a new id; a label the records do not explain
+// The request still to be seen through on this Node, or none. A label whose request is recorded done or failed is
+// history (the tuner never takes it up again), so another request may be made with a new id; a label the records do not explain
 // is left alone rather than overwritten.
 export function outstandingRestart(
   observation: NodeRestartObservation,
@@ -180,8 +175,8 @@ export function restartTooltip(
   const doneAt = formatRelativeTime(progress.doneAt, Date.now(), zh);
   const explanations: Record<Exclude<NodeRestartRequestPhase, "sending" | "failed">, Said> = {
     submitted: [
-      "已写入节点标签 rlark.io/restart-request，等待 robot tuner 接手。节点配置不成立时它会在 rlark.io/node-profile-report 里说明拒绝原因。",
-      "The Node label rlark.io/restart-request is written; the robot tuner has not picked it up yet. If the node profile does not hold it publishes the refusal in rlark.io/node-profile-report.",
+      "已写入节点标签 rlark.io/restart-request，等待 robot tuner 接手。节点配置不成立时它会拒绝，原因写在 rlark.io/restart-request-state。",
+      "The Node label rlark.io/restart-request is written; the robot tuner has not picked it up yet. If the node profile does not hold it refuses, with the reason in rlark.io/restart-request-state.",
     ],
     waiting: [
       "Tuner 已排上这次重启，但被轮次、急停或人员值守的条件挡住",
