@@ -85,3 +85,29 @@ func TestASuccessorRefusesBeforeItWaitsForTheSnapshot(t *testing.T) {
 		t.Fatal("the snapshot was asked for before the machine refused")
 	}
 }
+
+// A handover that failed after the API was stopped is taken back by resume.
+func TestResumeTakesUpAHandoverThatStoppedHalfway(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/rlark/control-plane/name", "cp.test.rlark.internal\n")
+	h.write("var/lib/rlark/control-plane/held/kube-apiserver.yaml", "")
+	h.write("etc/kubernetes/manifests/etcd.yaml", "")
+	h.write("run/station-network/config.json", `{"names":[]}`)
+	output, err := h.run("./control-plane.sh resume")
+	if err != nil || !h.exists("etc/kubernetes/manifests/kube-apiserver.yaml") {
+		t.Fatalf("the API server's pod is not back: %v\n%s", err, output)
+	}
+}
+
+// A machine whose reset failed while it left its cluster is put back into it by undo.
+func TestUndoPutsBackAMachineThatStoppedWhileLeaving(t *testing.T) {
+	h := newHost(t)
+	for name, content := range map[string]string{"leaving": "", "socket": "/run/containerd.sock\n", "old-cluster/etc-kubernetes/kubelet.conf": "old", "old-cluster/kubelet/config.yaml": ""} {
+		h.write("var/lib/rlark/control-plane/"+name, content)
+	}
+	h.write("etc/hosts", "127.0.0.1 localhost\n")
+	output, err := h.run("./control-plane.sh undo")
+	if err != nil || !h.exists("etc/kubernetes/kubelet.conf") || !strings.Contains(h.calls(), " uncordon ") {
+		t.Fatalf("the machine is not back in its cluster: %v\n%s", err, output)
+	}
+}

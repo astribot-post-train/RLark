@@ -11,12 +11,12 @@ handover() {
   install -d "$S/held"
   # No more writes: the API, and what writes through it. etcd answers on.
   for component in kube-apiserver kube-controller-manager kube-scheduler; do [ ! -e $K/manifests/$component.yaml ] || mv $K/manifests/$component.yaml "$S/held/"; done
-  retry 90 2 "the API server has not stopped after 3 min: journalctl -u kubelet" ports_closed 6443
+  retry 90 2 "the API server has not stopped after 3 min: journalctl -u kubelet. \"control-plane resume\" starts the control plane again" ports_closed 6443
   stamp "the API is stopped: nothing is written any more"
-  /opt/rlark/bin/rlark-etcd-snapshot > "$S/last-snapshot" || fail "the last etcd snapshot: $(cat "$S/last-snapshot")"
+  /opt/rlark/bin/rlark-etcd-snapshot > "$S/last-snapshot" 2>&1 || fail "the last etcd snapshot: $(cat "$S/last-snapshot"). \"control-plane resume\" starts the API again"
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
   [ ! -e $K/manifests/etcd.yaml ] || mv $K/manifests/etcd.yaml "$S/held/"
-  retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet" ports_closed 2379
+  retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet. \"control-plane resume\" starts the control plane again" ports_closed 2379
   # The node's other pods end too: the cluster starts them where it goes on.
   systemctl disable --now kubelet >/dev/null 2>&1
   CTR=$(ctr_of "$SOCKET")
@@ -36,7 +36,8 @@ handover() {
 }
 
 resume() {
-  [ -e "$S/handed-over" ] || fail "this control plane was not handed over"
+  # A handover that stopped halfway holds the static pods too.
+  [ -e "$S/handed-over" ] || [ -n "$(ls -A "$S/held" 2>/dev/null)" ] || fail "this control plane was not handed over"
   name=$(cat "$S/name")
   [ -z "$(named_elsewhere)" ] || fail "the site network gives $(cat "$S/name") to another machine ($(named_elsewhere)): the nodes look for the control plane there. Give the name back first (SiteNetwork, names)"
   systemctl disable --now rlark-control-plane-handover >/dev/null 2>&1 || true
@@ -51,7 +52,7 @@ resume() {
 }
 
 undo() {
-  [ -e "$S/left" ] || [ -e "$S/init-started" ] || { stamp "no control plane was made on this machine by this installer: nothing to undo"; exit 0; }
+  [ -e "$S/leaving" ] || [ -e "$S/left" ] || [ -e "$S/init-started" ] || { stamp "no control plane was made on this machine by this installer: nothing to undo"; exit 0; }
   SOCKET=$(cat "$S/socket")
   keep=/var/backups/rlark-control-plane/removed-$(date +%Y%m%d%H%M%S)
   name=$(cat "$S/name" 2>/dev/null || true)
@@ -93,6 +94,7 @@ undo() {
     systemctl disable kubelet >/dev/null 2>&1 || true
     systemctl daemon-reload
   fi
-  rm -rf "$S"
+  # The snapshot taken from another control plane goes too: the next takeover waits for one of its own.
+  rm -rf "$S" "$HANDOVER"
   echo "Done."
 }
