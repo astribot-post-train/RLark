@@ -67,7 +67,7 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	now := p.Now().UTC()
 	record, _ := json.Marshal(map[string]string{"desired": "off", "by": "removal " + op.Name + " (" + op.Spec.RequestedBy + ")", "at": now.Format(time.RFC3339)})
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-		"labels":      map[string]string{robotPowerLabel: fmt.Sprintf("off.%d", now.Unix())},
+		"labels":      map[string]string{robotPowerLabel: fmt.Sprintf("off.%d", now.UnixMilli())},
 		"annotations": map[string]string{robotPowerSetAnnotation: string(record)},
 	}})
 	if err := p.Management.Patch(ctx, wanted, client.RawPatch(types.MergePatchType, patch)); err != nil {

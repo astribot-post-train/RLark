@@ -98,7 +98,7 @@ func (d *InstallerJoinDriver) take(ctx context.Context, op *stationv1alpha1.Node
 	}
 	log.FromContext(ctx).Info("the vendor's software let go", "robot", op.Spec.NodeName, "took", said["took"])
 	now := d.Now().UTC()
-	power = fmt.Sprintf("%s.%d", said["power"], now.Unix())
+	power = fmt.Sprintf("%s.%d", said["power"], now.UnixMilli())
 	record, _ := json.Marshal(map[string]string{"desired": said["power"], "by": "takeover (" + op.Spec.RequestedBy + ")", "at": now.Format(time.RFC3339)})
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 		"labels":      map[string]string{robotPowerLabel: power},

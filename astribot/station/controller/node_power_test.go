@@ -29,7 +29,7 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 	wanted := &rlarkv1alpha1.Node{}
 	wanted.SetNamespace(testNamespace)
 	wanted.SetName(node.Name)
-	wanted.SetLabels(map[string]string{robotPowerLabel: "ready.1794729000"})
+	wanted.SetLabels(map[string]string{robotPowerLabel: "ready.1794729000000"})
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(op, wanted).Build()
 	member := kubefake.NewSimpleClientset(node)
 	at := time.Unix(1794830000, 0)
@@ -54,7 +54,7 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	}
 	wanted := &rlarkv1alpha1.Node{}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
-	if wanted.GetLabels()[robotPowerLabel] != "off.1794830000" || !strings.Contains(wanted.GetAnnotations()[robotPowerSetAnnotation], `"by":"removal remove-s1u-03 (alice)"`) {
+	if wanted.GetLabels()[robotPowerLabel] != "off.1794830000000" || !strings.Contains(wanted.GetAnnotations()[robotPowerSetAnnotation], `"by":"removal remove-s1u-03 (alice)"`) {
 		t.Fatalf("wanted power: %v %v", wanted.GetLabels(), wanted.GetAnnotations())
 	}
 	// While the robot lowers itself nothing more is written; once it reads off the stage is done.
@@ -79,13 +79,13 @@ func TestARobotWantedOffBeforeIsPressedOffAgainByItsRemoval(t *testing.T) {
 	power, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionTrue, ""))
 	wanted := &rlarkv1alpha1.Node{}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
-	wanted.SetLabels(map[string]string{robotPowerLabel: "off.1794729000"})
+	wanted.SetLabels(map[string]string{robotPowerLabel: "off.1794729000000"})
 	_ = management.Update(ctx, wanted)
 	if done, err := power.PowerOff(ctx, op); done || err != nil {
 		t.Fatalf("%v %v", done, err)
 	}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
-	if wanted.GetLabels()[robotPowerLabel] != "off.1794830000" {
+	if wanted.GetLabels()[robotPowerLabel] != "off.1794830000000" {
 		t.Fatalf("wanted power: %v", wanted.GetLabels())
 	}
 }
