@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
 const nginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+const portalGateSource = await readFile(new URL("../src/astribot/iam/usePortalGate.tsx", import.meta.url), "utf8");
 const adminAppSource = await readFile(new URL("../src/admin/AdminApp.tsx", import.meta.url), "utf8");
 const userLoginSource = await readFile(new URL("../src/pages/Login.tsx", import.meta.url), "utf8");
 const iamPageSource = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
@@ -163,29 +164,29 @@ test("the portal page is always fetched, so that it can end the browser's sessio
 });
 
 test("every startup state is answered before a native form can be rendered", () => {
-  assert.match(
-    appSource,
-    /import \{\s+addressPath,\s+portalHomeRedirect,\s+resolvePortalView,[\s\S]*?\} from "\.\/astribot\/iam\/portal";/,
-  );
-  assert.match(appSource, /const portalView = portalState\s+\? resolvePortalView\(portalState, window\.location\.pathname\)/);
-  // The three states that must not reach a form each return their own screen.
-  assert.match(appSource, /if \(portalView\.kind === "error"\)\s+return <PortalError/);
-  assert.match(appSource, /if \(portalView\.kind === "pending" \|\| portalView\.kind === "home"\)\s+return <PortalStatus/);
+  assert.match(portalGateSource, /import \{\s+portalHomeRedirect,\s+resolvePortalView,[\s\S]*?\} from "\.\/portal";/);
+  assert.match(portalGateSource, /const view = state && resolvePortalView\(state, window\.location\.pathname\);/);
+  // The three states that must not reach a form each have their own screen, and the App shows it before anything else.
+  assert.match(portalGateSource, /case "error":\s+return \{[^}]*screen: <PortalError/);
+  assert.match(portalGateSource, /case "pending":\s+return \{[^}]*screen: <PortalStatus/);
+  assert.match(portalGateSource, /case "home":\s+return \{[^}]*screen: \(\s*<PortalStatus/);
+  assert.match(appSource, /if \(portal\?\.screen\) return portal\.screen;\s+if \(isAdmin\)/);
   // A role without admin access is sent home once, never to AdminLogin.
-  assert.match(appSource, /const target = portalView \? portalHomeRedirect\(portalView\) : undefined;/);
-  assert.match(appSource, /window\.location\.replace\(target\)/);
-  assert.match(appSource, /<AdminApp\s+portalRole=\{portalView\?\.kind === "admin" \? "admin" : undefined\}/);
+  assert.match(portalGateSource, /const target = view && portalHomeRedirect\(view\);/);
+  assert.match(portalGateSource, /window\.location\.replace\(target\)/);
+  assert.match(portalGateSource, /admin: view\.kind === "admin"/);
+  assert.match(appSource, /<AdminApp\s+portalRole=\{portal\?\.admin \? "admin" : undefined\}/);
 });
 
 test("the native user form is mounted only outside portal mode", () => {
   assert.equal(appSource.match(/<UserLogin/g)?.length, 1);
-  assert.match(appSource, /return portalView \? \(\s*<PortalStatus[\s\S]*?\)\s*:\s*\(\s*<UserLogin/);
+  assert.match(appSource, /if \(!portal && !userLoggedIn && [^{]*\{\s+return \(\s+<UserLogin/);
 });
 
 test("the admin console never mounts its native form behind the portal", () => {
   assert.equal(adminAppSource.match(/<AdminLogin/g)?.length, 1);
   assert.match(adminAppSource, /const portal = iamPortalEnabled\(\) \|\| portalRole !== undefined;/);
-  assert.match(adminAppSource, /if \(!loggedIn\) \{\s+if \(portal\) \{\s+return \(/);
+  assert.match(adminAppSource, /if \(!loggedIn\) \{\s+if \(portal\)\s+return <PortalStatus/);
   assert.match(adminAppSource, /if \(portal && !loggedIn\) void returnToPortal\(addressPath\(window\.location\)\)/);
   assert.match(adminAppSource, /if \(portal\) \{\s+void signOutOfConsole\(addressPath\(window\.location\)\)/);
 });

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { type Copy, type Lang, type Theme, copy } from "../i18n";
 import { adminNavItems } from "../constants";
+import type { AdminNavItem } from "../types";
 import { ApiPage } from "../pages/Api";
 import { DomainsPage } from "../pages/Domains";
 import { ClusterManagementPage } from "../astribot/pages/ClusterManagement";
@@ -40,6 +41,8 @@ import {
   type AuthRole,
 } from "../api";
 import { authApi } from "../backend";
+import { bilingual } from "../astribot/i18n";
+import { PortalStatus } from "../astribot/iam/PortalScreens";
 import { RemovalProgressProvider } from "../astribot/components/RemovalProgress";
 import {
   addressPath,
@@ -261,6 +264,11 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
     window.history.pushState({}, "", withWebBase(path));
   };
 
+  const isCurrent = (item: AdminNavItem) =>
+    item.subPageOf
+      ? adminPage === item.subPageOf && adminSub === item.id
+      : adminPage === item.id;
+
   useEffect(() => {
     const onPop = () => {
       const route = parseAdminRoute();
@@ -279,24 +287,8 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
     if (portal && !loggedIn) void returnToPortal(addressPath(window.location));
   }, [portal, loggedIn]);
   if (!loggedIn) {
-    if (portal) {
-      return (
-        <div
-          className="portal-status"
-          role="status"
-          style={{
-            display: "grid",
-            placeItems: "center",
-            minHeight: "100vh",
-            background: "#f6f4fc",
-            color: "#403773",
-            font: "500 15px/1.5 system-ui, sans-serif",
-          }}
-        >
-          {zh ? "正在前往统一登录…" : "Redirecting to sign in…"}
-        </div>
-      );
-    }
+    if (portal)
+      return <PortalStatus message={bilingual(zh)("正在前往统一登录…", "Redirecting to sign in…")} />;
     return (
       <AdminLogin
         copy={c}
@@ -331,9 +323,7 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
               adminPage === item.id ||
               (item.id === "storageClass" && adminPage === "files");
             const isChildActive = isParent
-              ? item.id === "stations"
-                ? adminPage === "stations" && item.children!.some((ch) => ch.id === adminSub)
-                : item.children!.some((ch) => ch.id === adminPage)
+              ? item.children!.some(isCurrent)
               : false;
             const expanded = isParent && (isChildActive || isActive);
             return (
@@ -354,9 +344,7 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
                   }
                   onClick={() =>
                     isParent
-                      ? item.id === "stations"
-                        ? navigate("stations")
-                        : navigate(item.id === "clusters" ? "clusters-list" : item.children![0].id)
+                      ? navigate(item.landing ?? item.children![0].id)
                       : navigate(item.id)
                   }
                 >
@@ -373,8 +361,8 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
                           key={ch.id}
                           aria-label={childLabel}
                           title={childLabel}
-                          className={(item.id === "stations" ? adminPage === "stations" && adminSub === ch.id : adminPage === ch.id) ? "active" : ""}
-                          onClick={() => item.id === "stations" ? navigate("stations", ch.id) : navigate(ch.id)}
+                          className={isCurrent(ch) ? "active" : ""}
+                          onClick={() => ch.subPageOf ? navigate(ch.subPageOf, ch.id) : navigate(ch.id)}
                         >
                           <ChIcon size={16} />
                           <span>{childLabel}</span>

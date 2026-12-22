@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, CircleDot, CloudCog } from "lucide-react";
 import type { Job } from "./data";
 import { copy, type Lang, type Theme } from "./i18n";
@@ -32,12 +26,10 @@ import { useBackendMode, usePersistentState } from "./hooks";
 import { clearAuthSession, hasAuthSession, UNAUTHORIZED_EVENT } from "./api";
 import {
   addressPath,
-  portalHomeRedirect,
-  resolvePortalView,
-  retryIamSession,
   signOutOfConsole,
   type PortalAuthState,
 } from "./astribot/iam/portal";
+import { usePortalGate } from "./astribot/iam/usePortalGate";
 
 type NavigateOptions = {
   replace?: boolean;
@@ -47,7 +39,6 @@ type NavigateOptions = {
 type AppProps = { iamState?: PortalAuthState };
 
 export default function App({ iamState }: AppProps = {}) {
-  const [portalState, setPortalState] = useState(iamState);
   const isAdmin = useIsAdminPath();
   const isTerminal = window.location.pathname === "/terminal";
   const [{ page, sub }, setRoute] = useState(parseRoute);
@@ -79,31 +70,11 @@ export default function App({ iamState }: AppProps = {}) {
   const [standaloneUserName, setUserName] = useState(
     () => sessionStorage.getItem("rlark-user-name") || "user",
   );
-  const userName =
-    portalState?.status === "authenticated"
-      ? portalState.userName
-      : standaloneUserName;
+  const portal = usePortalGate(iamState, lang === "zh");
+  const userName = portal?.userName ?? standaloneUserName;
   const { isMockMode } = useBackendMode();
   const c = copy[lang];
   const pageTitle = useMemo(() => c.nav[page], [c, page]);
-  const portalView = portalState
-    ? resolvePortalView(portalState, window.location.pathname)
-    : undefined;
-  const loggedIn = portalView
-    ? portalView.kind === "console" || portalView.kind === "admin"
-    : userLoggedIn;
-  const portalRedirected = useRef(false);
-
-  useEffect(() => {
-    if (iamState) setPortalState(iamState);
-  }, [iamState]);
-
-  useEffect(() => {
-    const target = portalView ? portalHomeRedirect(portalView) : undefined;
-    if (!target || portalRedirected.current) return;
-    portalRedirected.current = true;
-    window.location.replace(target);
-  }, [portalView]);
 
   useEffect(() => {
     document.title = isTerminal
@@ -169,30 +140,16 @@ export default function App({ iamState }: AppProps = {}) {
     return () => window.clearTimeout(timer);
   }, [jobSubmitNotice]);
 
-  const retryPortal = () => {
-    setPortalState({ status: "loading" });
-    void retryIamSession().then((state) => {
-      if (state) setPortalState(state);
-    });
-  };
-
-  if (portalView) {
-    if (portalView.kind === "error")
-      return <PortalError lang={lang} reason={portalView.reason} onRetry={retryPortal} />;
-    if (portalView.kind === "pending" || portalView.kind === "home")
-      return <PortalStatus message={PORTAL_COPY[lang][portalView.kind]} />;
-  }
+  if (portal?.screen) return portal.screen;
   if (isAdmin)
     return (
       <AdminApp
-        portalRole={portalView?.kind === "admin" ? "admin" : undefined}
-        portalUserName={portalState?.status === "authenticated" ? portalState.userName : undefined}
+        portalRole={portal?.admin ? "admin" : undefined}
+        portalUserName={portal?.userName}
       />
     );
-  if (!loggedIn && !(isTerminal && terminalLoggedIn)) {
-    return portalView ? (
-      <PortalStatus message={PORTAL_COPY[lang].pending} />
-    ) : (
+  if (!portal && !userLoggedIn && !(isTerminal && terminalLoggedIn)) {
+    return (
       <UserLogin
         lang={lang}
         onLogin={(name) => {
@@ -333,7 +290,7 @@ export default function App({ iamState }: AppProps = {}) {
           userName={userName}
           onCreate={() => setCreateOpen(true)}
           onLogout={() => {
-            if (portalView) {
+            if (portal) {
               void signOutOfConsole(addressPath(window.location));
               return;
             }
@@ -480,63 +437,6 @@ export default function App({ iamState }: AppProps = {}) {
           }}
         />
       )}
-    </div>
-  );
-}
-
-const PORTAL_COPY: Record<
-  Lang,
-  { pending: string; home: string; errorTitle: string; errorDesc: string; retry: string; login: string }
-> = {
-  zh: {
-    pending: "正在确认登录状态…",
-    home: "当前账号没有管理后台权限，正在返回控制台…",
-    errorTitle: "无法确认登录状态",
-    errorDesc: "统一登录服务暂时不可用，请重试或前往统一登录页。",
-    retry: "重试",
-    login: "前往统一登录",
-  },
-  en: {
-    pending: "Confirming your session…",
-    home: "This account has no admin access. Returning to the console…",
-    errorTitle: "Unable to confirm your session",
-    errorDesc: "The unified sign-in service is unavailable. Retry, or open the sign-in page.",
-    retry: "Retry",
-    login: "Open unified sign-in",
-  },
-};
-
-const portalScreenStyle: CSSProperties = {
-  display: "grid",
-  placeItems: "center",
-  alignContent: "center",
-  gap: 16,
-  minHeight: "100vh",
-  padding: 24,
-  background: "#f6f4fc",
-  color: "#403773",
-  font: "500 15px/1.5 system-ui, sans-serif",
-  textAlign: "center",
-};
-
-function PortalStatus({ message }: { message: string }) {
-  return (
-    <div className="portal-status" role="status" style={portalScreenStyle}>
-      <span>{message}</span>
-    </div>
-  );
-}
-
-function PortalError({ lang, reason, onRetry }: { lang: Lang; reason: string; onRetry: () => void }) {
-  const t = PORTAL_COPY[lang];
-  return (
-    <div className="portal-status portal-status-error" role="alert" data-reason={reason} style={portalScreenStyle}>
-      <h2>{t.errorTitle}</h2>
-      <p>{t.errorDesc}</p>
-      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-        <button type="button" className="primary-button" onClick={onRetry}>{t.retry}</button>
-        <a href={withWebBase("/login")}>{t.login}</a>
-      </div>
     </div>
   );
 }

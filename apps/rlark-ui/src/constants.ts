@@ -42,6 +42,7 @@ export const adminNavItems: AdminNavItem[] = [
     icon: Network,
     zh: "集群管理",
     en: "Clusters",
+    landing: "clusters-list",
     children: [
       {
         id: "create-cluster",
@@ -80,10 +81,17 @@ export const adminNavItems: AdminNavItem[] = [
     zh: "镜像管理",
     en: "Image Registries",
   },
-  { id: "stations", icon: Fingerprint, zh: "场站节点", en: "Site Nodes", children: [
-    { id: "join", icon: CirclePlus, zh: "加入节点", en: "Join Nodes" },
-    { id: "network", icon: Network, zh: "扫描设置", en: "Discovery Settings" },
-  ] },
+  {
+    id: "stations",
+    icon: Fingerprint,
+    zh: "场站节点",
+    en: "Site Nodes",
+    landing: "stations",
+    children: [
+      { id: "join", subPageOf: "stations", icon: CirclePlus, zh: "加入节点", en: "Join Nodes" },
+      { id: "network", subPageOf: "stations", icon: Network, zh: "扫描设置", en: "Discovery Settings" },
+    ],
+  },
   { id: "ssh-keys", icon: Terminal, zh: "SSH 公钥", en: "SSH Keys" },
   { id: "config", icon: Settings, zh: "系统配置", en: "System Config" },
   { id: "api", icon: Braces, zh: "接口参考", en: "API Reference" },
