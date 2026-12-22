@@ -111,3 +111,19 @@ func TestUndoPutsBackAMachineThatStoppedWhileLeaving(t *testing.T) {
 		t.Fatalf("the machine is not back in its cluster: %v\n%s", err, output)
 	}
 }
+
+// when that is not the run that made the control plane.
+func TestTheNetworkIsRestartedByALaterRun(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/rlark/control-plane/from-snapshot", "etcd-1.db\n")
+	h.write("var/lib/rlark/control-plane/restart-network", "")
+	for range 2 {
+		// The functions alone: what follows them runs the installation.
+		if output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; api_up`); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+	}
+	if restarts := strings.Count(h.calls(), "rollout restart daemonset kube-proxy calico-node"); restarts != 1 {
+		t.Fatalf("%d restarts, want one:\n%s", restarts, h.calls())
+	}
+}

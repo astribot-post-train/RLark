@@ -414,6 +414,7 @@ kubeadm_init() {
       --name "$NODE_NAME" --initial-cluster "$NODE_NAME=https://$ADDRESS:2380" --initial-advertise-peer-urls "https://$ADDRESS:2380" > "$S/etcd-restore.log" 2>&1 ||
       { tail -20 "$S/etcd-restore.log" >&2; fail "etcd restore from $snapshot"; }
     basename "$snapshot" > "$S/from-snapshot"
+    touch "$S/restart-network"
     stamp "etcd holds $(basename "$snapshot") of $FROM_SNAPSHOT"
   fi
   kubeadm init --config "$S/kubeadm.yaml" > "$S/init.log" 2>&1 || { tail -25 "$S/init.log" >&2; fail "kubeadm init; its log is $S/init.log. Run the same command again to start it over, or with undo to go back"; }
@@ -442,7 +443,10 @@ api_up() {
     done
     # the name got another address, and they were started with a copy of the
     # node's /etc/hosts: started again, they read the file as it is now.
-    [ "$changed" != init ] || adm -n kube-system rollout restart daemonset kube-proxy calico-node >/dev/null
+    if [ -e "$S/restart-network" ]; then
+      adm -n kube-system rollout restart daemonset kube-proxy calico-node >/dev/null
+      rm "$S/restart-network"
+    fi
   fi
 }
 
