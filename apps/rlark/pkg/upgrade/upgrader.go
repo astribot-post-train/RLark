@@ -53,32 +53,13 @@ type Upgrader struct {
 	rollbackConfig *types.DeployConfig
 }
 
-func validateUpgradeConfig(cfg *types.DeployConfig, requireStock bool, label string) error {
-	if requireStock && (cfg.Plane != types.PlaneData || cfg.Kubernetes == nil) {
-		return fmt.Errorf("%s requires a Kubernetes data-plane DeployConfig", label)
-	}
-	if err := cfg.ValidateForUpgrade(); err != nil {
-		return fmt.Errorf("validate %s: %w", label, err)
-	}
-	return nil
-}
-
 // NewUpgrader creates a new Upgrader
 func NewUpgrader(config *Config) (*Upgrader, error) {
 	logger := log.GetLogger()
 
 	// Load deploy config
-	var deployConfig *types.DeployConfig
-	var err error
-	if config.StockDeployConfig != nil {
-		deployConfig, err = types.ParseDeployConfig([]byte(*config.StockDeployConfig))
-	} else {
-		deployConfig, err = rlarkadm.LoadDeployConfig(config.DeployConfigPath)
-	}
+	deployConfig, err := loadDeployConfig(config)
 	if err != nil {
-		return nil, fmt.Errorf("load deploy config: %w", err)
-	}
-	if err := validateUpgradeConfig(deployConfig, config.StockDataPlane, "stock upgrade"); err != nil {
 		return nil, err
 	}
 
@@ -90,20 +71,9 @@ func NewUpgrader(config *Config) (*Upgrader, error) {
 	}
 
 	// Load rollback config
-	var rollbackConfig *types.DeployConfig
-	if config.StockRollbackConfig != nil {
-		if *config.StockRollbackConfig != "" {
-			if rollbackConfig, err = types.ParseDeployConfig([]byte(*config.StockRollbackConfig)); err != nil {
-				return nil, fmt.Errorf("parse locked stock rollback config: %w", err)
-			}
-			if err := validateUpgradeConfig(rollbackConfig, true, "locked stock rollback"); err != nil {
-				return nil, err
-			}
-		}
-	} else if rollbackConfig, err = rlarkadm.LoadDeployConfig(config.RollbackConfigPath); err != nil {
-		// Rollback config is optional for the upstream installer.
-		logger.Info("rollback config not found, using deploy config as fallback")
-		rollbackConfig = deployConfig
+	rollbackConfig, err := loadRollbackConfig(config, deployConfig)
+	if err != nil {
+		return nil, err
 	}
 	if rollbackConfig != nil && rollbackConfig.Kubernetes != nil {
 		rollbackConfig.Kubernetes.Kubeconfig = ""
