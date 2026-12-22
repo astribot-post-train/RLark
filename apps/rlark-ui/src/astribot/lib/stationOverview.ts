@@ -45,30 +45,32 @@ export function stationClusterLabels(
   return { cluster, site };
 }
 
+function stationMember(station: StationItem): StationMember {
+  const cluster = station.spec.clusterID!;
+  const node = station.metadata.name;
+  const observation = station.status?.observation;
+  return {
+    id: `${cluster}/${node}`,
+    node,
+    cluster,
+    site: station.status?.site || cluster,
+    robot:
+      observation?.nodeUID === station.spec.nodeUID &&
+      observation.identity?.category === "Robot",
+    hub: station.status?.role === "Hub",
+    relay: station.status?.relay,
+  };
+}
+
 export function buildStationOverview(
   stations: StationItem[],
   paths: StationTelemetryPath[],
   cluster = "",
   node = "",
 ) {
-  const members = new Map<string, StationMember>();
-  for (const station of enrolledStations(stations)) {
-    const cluster = station.spec.clusterID!;
-    const node = station.metadata.name;
-    const id = `${cluster}/${node}`;
-    const observation = station.status?.observation;
-    members.set(id, {
-      id,
-      node,
-      cluster,
-      site: station.status?.site || cluster,
-      robot:
-        observation?.nodeUID === station.spec.nodeUID &&
-        observation.identity?.category === "Robot",
-      hub: station.status?.role === "Hub",
-      relay: station.status?.relay,
-    });
-  }
+  const members = new Map(
+    enrolledStations(stations).map(stationMember).map((member) => [member.id, member]),
+  );
   const nodes = [...members.values()].sort(
     (a, b) =>
       a.site.localeCompare(b.site) ||
@@ -84,9 +86,8 @@ export function buildStationOverview(
   const pathsBySource = new Map<string, Map<string, StationTelemetryPath>>();
   for (const path of paths) {
     if (!members.has(path.source) || !members.has(path.destination)) continue;
-    let outbound = pathsBySource.get(path.source);
-    if (!outbound) pathsBySource.set(path.source, (outbound = new Map()));
-    outbound.set(path.destination, path);
+    const outbound = pathsBySource.get(path.source) ?? new Map<string, StationTelemetryPath>();
+    pathsBySource.set(path.source, outbound.set(path.destination, path));
   }
   return {
     members,
@@ -97,53 +98,64 @@ export function buildStationOverview(
   };
 }
 
+type StationOverviewModel = ReturnType<typeof buildStationOverview>;
+
+const segmentBetween = (
+  data: StationOverviewModel,
+  source: StationMember,
+  target: StationMember,
+): StationSegment => ({
+  source,
+  target,
+  path: data.pathsBySource.get(source.id)?.get(target.id),
+});
+
+const freshPeer = ({ path }: StationSegment) =>
+  Boolean(path?.wireguardPeer && !path.stale);
+
+// The ways to a target through a relay of either end, with how many of their two segments are fresh peers.
+function relayCandidates(
+  data: StationOverviewModel,
+  source: StationMember,
+  target: StationMember,
+) {
+  const candidates = [];
+  for (const relayID of new Set([source.relay, target.relay])) {
+    const relay = relayID && data.members.get(relayID);
+    if (!relay || relay.id === source.id || relay.id === target.id) continue;
+    const segments = [segmentBetween(data, source, relay), segmentBetween(data, relay, target)];
+    const fresh = segments.filter(freshPeer).length;
+    // A target's relay is a candidate only when the source reports that peer.
+    if (fresh && (relayID === source.relay || freshPeer(segments[0])))
+      candidates.push({ segments, fresh });
+  }
+  return candidates;
+}
+
+function routeTo(
+  data: StationOverviewModel,
+  source: StationMember,
+  target: StationMember,
+): Pick<StationNodeRoute, "kind" | "segments"> {
+  const direct = segmentBetween(data, source, target);
+  if (freshPeer(direct)) return { kind: "direct", segments: [direct] };
+  const candidates = relayCandidates(data, source, target);
+  // Conflicting relay candidates cannot identify a unique path.
+  const complete = candidates.filter(({ fresh }) => fresh === 2);
+  if (complete.length === 1) return { kind: "relay", segments: complete[0].segments };
+  if (candidates.length === 1) return { kind: "partial", segments: candidates[0].segments };
+  return { kind: "unknown", segments: direct.path?.wireguardPeer ? [direct] : [] };
+}
+
 export function stationNodeRoutes(
-  data: ReturnType<typeof buildStationOverview>,
+  data: StationOverviewModel,
   source: StationMember,
 ): StationNodeRoute[] {
-  const edge = (from: StationMember, to: StationMember): StationSegment => ({
-    source: from,
-    target: to,
-    path: data.pathsBySource.get(from.id)?.get(to.id),
-  });
-  const freshPeer = ({ path }: StationSegment) =>
-    Boolean(path?.wireguardPeer && !path.stale);
   return data.nodes
     .filter((target) => target.id !== source.id)
     .map((target) => {
-      const direct = edge(source, target);
-      const probe =
-        direct.path?.connected !== undefined ? direct.path : undefined;
-      if (freshPeer(direct))
-        return { target, probe, kind: "direct", segments: [direct] };
-
-      const candidates = [];
-      for (const relayID of new Set([source.relay, target.relay])) {
-        const relay = relayID && data.members.get(relayID);
-        if (!relay || relay.id === source.id || relay.id === target.id)
-          continue;
-        const segments = [edge(source, relay), edge(relay, target)];
-        const count = segments.filter(freshPeer).length;
-        // A target's relay is a candidate only when the source reports that peer.
-        if (count && (relayID === source.relay || freshPeer(segments[0])))
-          candidates.push({ segments, count });
-      }
-      // Conflicting relay candidates cannot identify a unique path.
-      const complete = candidates.filter(({ count }) => count === 2);
-      if (complete.length === 1)
-        return { target, probe, kind: "relay", segments: complete[0].segments };
-      if (candidates.length === 1)
-        return {
-          target,
-          probe,
-          kind: "partial",
-          segments: candidates[0].segments,
-        };
-      return {
-        target,
-        probe,
-        kind: "unknown",
-        segments: direct.path?.wireguardPeer ? [direct] : [],
-      };
+      const { path } = segmentBetween(data, source, target);
+      const probe = path?.connected !== undefined ? path : undefined;
+      return { target, probe, ...routeTo(data, source, target) };
     });
 }

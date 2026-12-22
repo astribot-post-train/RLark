@@ -1,4 +1,5 @@
 import type { CRDNode } from "../../types";
+import { bilingual } from "../i18n.js";
 import type { Machine } from "./machine.js";
 
 // Who holds a robot (the Node label rlark.io/robot-holder) and who is to (its Machine, which only an administrator
@@ -48,17 +49,18 @@ export function holderChange(
   desired: RobotHolder,
   zh: boolean,
 ): Pick<RobotHolderState, "phase" | "text"> {
-  const index = zh ? 0 : 1;
+  const t = bilingual(zh);
   if (machine?.phase === "Admitted" && machine.problem) {
     const why = machine.message?.replace("the vendor's software has the robot: ", "");
-    const text = holderTexts.stopped[desired][index];
-    return { phase: "stopped", text: why ? `${text}${zh ? "：" : ": "}${why}` : text };
+    const text = t(...holderTexts.stopped[desired]);
+    return { phase: "stopped", text: why ? `${text}${t("：", ": ")}${why}` : text };
   }
   const stage = machine?.join?.stage ?? "";
   // A return without the robot stops nothing on it (the operation has no Park stage).
-  const step = desired === "rlark" ? takeover[stage] : giveBack[machine?.offline && stage === "Preflight" ? "Park" : stage];
-  const text = holderTexts.changing[desired][index];
-  return { phase: "changing", text: step ? `${text} · ${step[index]}` : text };
+  const returnStage = machine?.offline && stage === "Preflight" ? "Park" : stage;
+  const step = desired === "rlark" ? takeover[stage] : giveBack[returnStage];
+  const text = t(...holderTexts.changing[desired]);
+  return { phase: "changing", text: step ? `${text} · ${t(...step)}` : text };
 }
 
 export function robotHolderState(
@@ -71,7 +73,7 @@ export function robotHolderState(
   const desired = machine?.holder ?? label;
   if (machine?.phase === "Admitted" || desired !== label)
     return { holder: label, desired, ...holderChange(machine, desired, zh) };
-  return { holder: label, desired, phase: "settled", text: holderTexts.settled[label][zh ? 0 : 1] };
+  return { holder: label, desired, phase: "settled", text: bilingual(zh)(...holderTexts.settled[label]) };
 }
 
 export function robotHolderConfirm(
@@ -79,25 +81,31 @@ export function robotHolderConfirm(
   holder: RobotHolder,
   zh: boolean,
 ): string {
-  const list = names.join(zh ? "、" : ", ");
+  const t = bilingual(zh);
+  const list = names.join(t("、", ", "));
   if (holder === "rlark") {
-    return zh
-      ? `RLark 接管 ${list}？\n\n会结束正在开着的官方遥操作（归还时按原样再启动），请先确认没人在用。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`
-      : `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`;
+    return t(
+      `RLark 接管 ${list}？\n\n会结束正在开着的官方遥操作（归还时按原样再启动），请先确认没人在用。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`,
+      `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`,
+    );
   }
-  return zh
-    ? `把 ${list} 归还厂商？\n\n有任务占用时照样归还，任务失去这台机器人。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`
-    : `Return ${list} to the vendor?\n\nA Run that holds it loses it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`;
+  return t(
+    `把 ${list} 归还厂商？\n\n有任务占用时照样归还，任务失去这台机器人。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`,
+    `Return ${list} to the vendor?\n\nA Run that holds it loses it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`,
+  );
 }
 
 // A return that stopped because the robot does not answer can go on without it.
 export const returnsOffline = (machine: Machine | undefined) =>
-  machine?.holder === "vendor" && machine.phase === "Admitted" && ["NodeUnreachable", "EntryUnreachable"].includes(machine.problem ?? "");
+  machine?.holder === "vendor" &&
+  machine.phase === "Admitted" &&
+  ["NodeUnreachable", "EntryUnreachable"].includes(machine.problem ?? "");
 
 export function robotOfflineReturnConfirm(name: string, zh: boolean): string {
-  return zh
-    ? `${name} 不应答，离线归还？\n\n马上从 RLark 移出、算作厂商的；机器人上要做的交接（停掉 RLark 的节点组件、再启动官方遥操作）记下来，机器人重新应答时自动做完。`
-    : `${name} does not answer. Return it offline?\n\nIt leaves RLark and is the vendor's at once; the handover on the robot (RLark's node stopped, the vendor's teleoperation started again) is done by itself once it answers again.`;
+  return bilingual(zh)(
+    `${name} 不应答，离线归还？\n\n马上从 RLark 移出、算作厂商的；机器人上要做的交接（停掉 RLark 的节点组件、再启动官方遥操作）记下来，机器人重新应答时自动做完。`,
+    `${name} does not answer. Return it offline?\n\nIt leaves RLark and is the vendor's at once; the handover on the robot (RLark's node stopped, the vendor's teleoperation started again) is done by itself once it answers again.`,
+  );
 }
 
 const holderRefusals: Record<string, string> = {

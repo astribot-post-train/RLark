@@ -29,15 +29,15 @@ export function buildStationRouteGraph(routes: StationNodeRoute[]) {
   return { edges, relays: [...relays.values()] };
 }
 
+function linkTone(path: StationSegment["path"]) {
+  if (path?.stale) return "stale";
+  if (!path?.wireguardPeer) return "unknown";
+  return path.connected === false ? "failed" : "peer";
+}
+
 export function stationGraphLink(segment: StationSegment, paused: boolean) {
   const { path } = segment;
-  const tone = path?.stale
-    ? "stale"
-    : !path?.wireguardPeer
-      ? "unknown"
-      : path.connected === false
-        ? "failed"
-        : "peer";
+  const tone = linkTone(path);
   const { upload, download } = path ? stationLinkRates(path) : {};
   const responseUs =
     tone === "peer" && path?.connected === true ? path.responseUs : undefined;
