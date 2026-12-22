@@ -1293,6 +1293,36 @@ def test_the_motors_go_off_no_sooner_than_the_models_seconds_after_the_driver_wa
     assert [step[:2] for step in sent] == [("driver_command", False), ("power_command", False)] and sent[1][2] - sent[0][2] >= 5.0
 
 
+def test_a_silent_monitor_is_no_lowered_robot(tmp_path, monkeypatch):
+    monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
+    clock, silent, sent = [1000.0], [], []
+    monkeypatch.setattr(power.time, "monotonic", lambda: clock[0])
+
+    def call(name, value):
+        sent.append((name.rsplit("/", 1)[1], clock[0]))
+        silent[:] = [clock[0] + 2.0]  # the monitor stops publishing for 2 s as each step is asked for
+        codes = {"driver_command": "12000000", "power_command": ""}[sent[-1][0]]
+        published[:] = [codes]
+        return True, ""
+
+    def tick(seconds):
+        clock[0] += seconds
+        if clock[0] >= silent[0]:
+            service.receive(published[0])
+
+    published = ["12000000,13000000"]
+    service = power.Power(call, driver_stop_seconds=5.0)
+    service.receive(published[0])
+    clock[0] += 1.0  # silent already when the lowering begins: no step is left out for it
+    assert not service.state()["monitor"]
+    assert service.lower(True, tick) == ""
+    assert [name for name, _ in sent] == ["driver_command", "power_command"]
+    assert clock[0] - sent[1][1] >= 2.0 and service.state()["monitor"] and not service.state()["powered"]
+    # One that stays silent never reads lowered: a repair does not go on to restart the robot.
+    clock[0] += 1.0
+    assert "not reported stopped" in service.lower(True, lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+
 def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_server_is_away(tmp_path, monkeypatch):
     monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
     monkeypatch.setenv("NODE_NAME", "s1u-03-x86")

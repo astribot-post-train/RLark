@@ -349,13 +349,16 @@ class Power:
                 return 503, dict(detail="vendor service failed: %s" % error, state=state)
 
     def wait(self, check, seconds, sleep):
-        """Whether ``check(state)`` holds within ``seconds``."""
+        """Whether the monitor reports a state for which ``check(state)`` holds within ``seconds``. While it is silent
+        the state reads powered and driver False, which says nothing about the robot."""
         until = time.monotonic() + seconds
-        while time.monotonic() < until:
-            if check(self.state()):
+        while True:
+            state = self.state()
+            if state["monitor"] and check(state):
                 return True
+            if time.monotonic() >= until:
+                return False
             sleep(0.1)
-        return check(self.state())
 
     def release(self, sleep):
         """Waits up to RELEASE_SECONDS for the device layer to end the session of the Run the robot is taken from (its
@@ -371,17 +374,18 @@ class Power:
 
     def lower(self, power_off, sleep):
         """The driver stopped and the arms let sink, then, when ``power_off``, the motors off; each step waited for up
-        to SHUT_DOWN_SECONDS. What did not take, or "" (the vendor's service failing raises)."""
-        if self.state()["driver"]:
+        to SHUT_DOWN_SECONDS. What did not take, or "" (the vendor's service failing raises). A step is left out only
+        when the monitor reports that it is not needed."""
+        if not self.wait(lambda s: not s["driver"], 0, sleep):
             self.send("driver_off")
             if not self.wait(lambda s: not s["driver"], SHUT_DOWN_SECONDS, sleep):
-                return "the driver still runs %d s after driver_off" % SHUT_DOWN_SECONDS
+                return "the driver is not reported stopped %d s after driver_off" % SHUT_DOWN_SECONDS
         if not self.wait(lambda s: s["driver_stop_wait_s"] == 0, SHUT_DOWN_SECONDS, sleep):
             return "the driver's stop has not settled"
-        if power_off and self.state()["powered"]:
+        if power_off and not self.wait(lambda s: not s["powered"], 0, sleep):
             self.send("power_off")
             if not self.wait(lambda s: not s["powered"], SHUT_DOWN_SECONDS, sleep):
-                return "still powered %d s after power_off" % SHUT_DOWN_SECONDS
+                return "the motors are not reported off %d s after power_off" % SHUT_DOWN_SECONDS
         return ""
 
     def shut_down(self, sleep, force=False):
