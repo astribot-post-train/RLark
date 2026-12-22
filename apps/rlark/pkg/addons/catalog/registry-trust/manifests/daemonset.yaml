@@ -1,13 +1,15 @@
+{{- /* Robots have a DaemonSet of their own, whose Pods never restart the container runtime. */ -}}
 {{- $values := .Values }}
-{{- range $robot := splitList "," "false,true" }}
+{{- range $name := splitList "," "registry-trust,registry-trust-robot" }}
+{{- $robot := eq $name "registry-trust-robot" }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: registry-trust{{ if eq $robot "true" }}-robot{{ end }}
+  name: {{ $name }}
   namespace: rlark-system
   labels:
-    app: registry-trust{{ if eq $robot "true" }}-robot{{ end }}
+    app: {{ $name }}
 spec:
   # Each node's Pod only installs and then idles, so a node that cannot run it
   # (out of disk, say) must not hold back the others.
@@ -16,11 +18,11 @@ spec:
       maxUnavailable: 100%
   selector:
     matchLabels:
-      app: registry-trust{{ if eq $robot "true" }}-robot{{ end }}
+      app: {{ $name }}
   template:
     metadata:
       labels:
-        app: registry-trust{{ if eq $robot "true" }}-robot{{ end }}
+        app: {{ $name }}
     spec:
       serviceAccountName: registry-trust
       hostPID: true
@@ -34,7 +36,7 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - key: rlark.io/node-category
-                    operator: {{ if eq $robot "true" }}In{{ else }}NotIn{{ end }}
+                    operator: {{ if $robot }}In{{ else }}NotIn{{ end }}
                     values: [robot]
       terminationGracePeriodSeconds: 1
       initContainers:
@@ -68,29 +70,30 @@ spec:
                 } > "/host$certs/$host/hosts.toml"
                 echo "trusted $host in $certs"
               done
+              # What this node is asked for (a digest of the parameters) and whether it holds.
+              spec=$(printf '%s\n%s\n%s' "$HOSTS" "$MIRRORS" "$CA_CERT" | sha256sum | cut -c1-16)
+              state="applied $spec"
+              fix=""
               # containerd 2.x pulls through its transfer service, which takes the registry
               # config_path as one directory: a list there ('a:b', the 2.x default config)
               # leaves certs.d unread. Such a config keeps its first directory and the
               # runtime restarts once; running containers are not affected. Any other
               # config is left alone. The node's annotation says what was done.
-              # What this node is asked for (a digest of the parameters) and whether it holds.
-              spec=$(printf '%s\n%s\n%s' "$HOSTS" "$MIRRORS" "$CA_CERT" | sha256sum | cut -c1-16)
-              state="applied $spec"
-              fix=""
               old=$(sed -n "s/^ *config_path *= *[\"']\([^\"']*:[^\"']*\)[\"'].*/\1/p" "$config" 2>/dev/null | head -n 1)
               if [ -n "$old" ] && grep -q "^ *use_local_image_pull *= *false" "$config"; then
                 stamp=$(date -u +%Y%m%dT%H%M%SZ)
+                backup=$config.registry-trust.$stamp
                 if [ "$ROBOT" = true ]; then
                   # A robot's runtime restarts only while no Station holds its device layer.
                   # That check does not exist yet, so the change waits here.
                   note="$stamp: registry config_path '$old' needs '$certs'; deferred on a robot node"
                   state="deferred $spec: containerd config_path waits for a robot restart window"
                 else
-                  cp -p "$config" "$config.registry-trust.$stamp"
+                  cp -p "$config" "$backup"
                   sed -i "s#^\( *config_path *= *[\"']\)$old#\1$certs#" "$config"
                   nsenter -t 1 -m -u -i -n -p -- systemctl restart "$runtime" ||
-                    { cp -p "$config.registry-trust.$stamp" "$config"; echo "cannot restart $runtime; its config is restored"; exit 1; }
-                  note="$stamp: registry config_path '$old' -> '$certs', $runtime restarted; was ${config#/host}.registry-trust.$stamp"
+                    { cp -p "$backup" "$config"; echo "cannot restart $runtime; its config is restored"; exit 1; }
+                  note="$stamp: registry config_path '$old' -> '$certs', $runtime restarted; was ${backup#/host}"
                 fi
                 echo "$note"
                 fix=$(printf ',"rlark.io/registry-trust-containerd":"%s"' "$note")
