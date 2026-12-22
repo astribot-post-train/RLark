@@ -76,7 +76,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 		SSH: &stationv1alpha1.NodeSSHConnection{HostKeyFingerprint: robot.node.fingerprint(), Jump: &stationv1alpha1.NodeSSHHop{Address: "127.0.0.1", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, admission, managed, op, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
 	member := kubernetesfake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-314", UID: "node-uid"}})
-	driver := &InstallerJoinDriver{Reader: management, Writer: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: nodeMemberClients{"cluster-a": member}, AddonsDirs: []string{addons}, Now: time.Now}
+	driver := &InstallerJoinDriver{Reader: management, Writer: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: nodeMemberClients{"cluster-a": member}, AddonsDirs: []string{addons}, Now: time.Now}
 	holder := func() string {
 		t.Helper()
 		stored := &stationv1alpha1.NodeAdmission{}

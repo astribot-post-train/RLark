@@ -52,7 +52,7 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 		node("s1u-03-x86", map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/robot-body": "shadow", "kubernetes.io/hostname": "s1u-03-x86"},
 			map[string]string{nodeClassLabelsAnnotation: "rlark.io/robot-body,rlark.io/robot-model"}),
 		node("s1u-01-x86", map[string]string{"rlark.io/robot-id": "s1u-01"}, nil)).Build()
-	r := &NodeClassReconciler{Client: c, Reader: c}
+	r := &NodeClassReconciler{Client: asStationController(t, c), Reader: c}
 	ctx := context.Background()
 	for range 2 { // the second pass changes nothing
 		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: "robot-s1u"}}); err != nil {

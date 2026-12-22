@@ -26,7 +26,7 @@ func TestANodesClockIsMeasuredAgainstTheExpectation(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(node).WithObjects(node, network).Build()
 	now := time.Unix(1796110000, 0)
 	offset, trip, failure, synced := 72*time.Second, time.Millisecond, error(nil), true
-	r := &ClockReporter{Reader: c, Writer: c, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}, Synced: func() bool { return synced }, Now: func() time.Time { return now },
+	r := &ClockReporter{Reader: c, Writer: asStationController(t, c), Network: types.NamespacedName{Namespace: "station-system", Name: "default"}, Synced: func() bool { return synced }, Now: func() time.Time { return now },
 		Measure: func(context.Context, string) (sntp.Sample, error) {
 			return sntp.Sample{Offset: offset, RoundTrip: trip}, failure
 		}}

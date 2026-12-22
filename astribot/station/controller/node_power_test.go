@@ -33,7 +33,7 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(op, wanted).Build()
 	member := kubefake.NewSimpleClientset(node)
 	at := time.Unix(1794830000, 0)
-	return RobotPowerOff{Members: nodeMemberClients{"cluster-a": member}, Management: management, Now: func() time.Time { return at }}, management, member, op
+	return RobotPowerOff{Members: nodeMemberClients{"cluster-a": member}, Management: asStationController(t, management), Now: func() time.Time { return at }}, management, member, op
 }
 
 func robotNode(state string, ready corev1.ConditionStatus, inUse string) *corev1.Node {

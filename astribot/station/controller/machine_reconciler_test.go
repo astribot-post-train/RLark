@@ -63,7 +63,7 @@ func machineFixture(t *testing.T, objects ...client.Object) (*MachineReconciler,
 			Node:  stationv1alpha1.NodeClassHost{Address: "192.168.0.10", Port: 22, User: "robot", Password: stationv1alpha1.SecretValue{Secret: "s1u-access", Key: "x86_password"}}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.Machine{}, &stationv1alpha1.NodeOperation{}).WithObjects(append(objects, class)...).Build()
 	inspections := &machineInspections{seen: map[string]MachineInspection{}, refused: map[string]error{}}
-	return &MachineReconciler{Client: c, Reader: c, Inspector: inspections, Clusters: machineClusters{"robots": "agents-robots"}, Namespace: "station-system", Now: time.Now}, c, inspections
+	return &MachineReconciler{Client: asStationController(t, c), Reader: c, Inspector: inspections, Clusters: machineClusters{"robots": "agents-robots"}, Namespace: "station-system", Now: time.Now}, c, inspections
 }
 
 func TestUnclassifiedCandidateDoesNotAttemptRobotInspection(t *testing.T) {

@@ -39,7 +39,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	status := &rlarkv1alpha1.Node{}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status, &stationv1alpha1.NetworkEnrollment{}).WithObjects(admission, pending).Build()
 	answers, now := true, time.Now().Truncate(time.Second)
-	r := &HeldRobotReconciler{Client: c, Reader: c, Answers: func(_ context.Context, address string) bool { return answers && address == "10.254.240.12" }, Now: func() time.Time { return now }, Digest: "d"}
+	r := &HeldRobotReconciler{Client: asStationController(t, c), Reader: c, Answers: func(_ context.Context, address string) bool { return answers && address == "10.254.240.12" }, Now: func() time.Time { return now }, Digest: "d"}
 	run := func(name string) reconcile.Result {
 		t.Helper()
 		result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "robots", Name: name}})
@@ -155,7 +155,7 @@ func TestAHeldRobotThatAnswersAgainHasItsOwedHandoverDone(t *testing.T) {
 	status := &rlarkv1alpha1.Node{}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status, &stationv1alpha1.NetworkEnrollment{}, machine).WithObjects(admission, machine).Build()
 	answers := false
-	r := &HeldRobotReconciler{Client: c, Reader: c, Machines: "machines", Answers: func(context.Context, string) bool { return answers }, Now: time.Now, Digest: "d"}
+	r := &HeldRobotReconciler{Client: asStationController(t, c), Reader: c, Machines: "machines", Answers: func(context.Context, string) bool { return answers }, Now: time.Now, Digest: "d"}
 	offline := func() bool {
 		t.Helper()
 		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(admission)}); err != nil {
