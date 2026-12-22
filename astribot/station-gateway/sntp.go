@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"net"
 	"strconv"
 	"syscall"
@@ -48,6 +49,51 @@ func ntpReply(request []byte, received, sent time.Time, synced, contested bool) 
 	binary.BigEndian.PutUint64(reply[32:40], ntpTime(received))
 	binary.BigEndian.PutUint64(reply[40:48], ntpTime(sent))
 	return reply
+}
+
+// measureClock returns how far this clock leads the server's, from the shortest round trip.
+func measureClock(server string) (offset, roundTrip time.Duration, err error) {
+	connection, err := net.DialTimeout("udp", server, time.Second)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer connection.Close()
+	answered := false
+	for range 4 {
+		request, reply := make([]byte, 48), make([]byte, 64)
+		request[0] = 0x23 // version 4, client
+		sent := time.Now()
+		binary.BigEndian.PutUint64(request[40:], ntpTime(sent))
+		if _, err = connection.Write(request); err != nil {
+			continue
+		}
+		_ = connection.SetReadDeadline(sent.Add(time.Second))
+		for {
+			var n int
+			n, err = connection.Read(reply)
+			answersThis := n >= 48 && string(reply[24:32]) == string(request[40:])
+			if err != nil || answersThis {
+				break // anything else is a late answer to an earlier exchange
+			}
+		}
+		received := time.Now()
+		if err != nil {
+			continue
+		}
+		there, back := instantOf(reply[32:40]), instantOf(reply[40:48])
+		if trip := received.Sub(sent) - back.Sub(there); !answered || trip < roundTrip {
+			offset, roundTrip, answered = (sent.Sub(there)+received.Sub(back))/2, trip, true
+		}
+	}
+	if !answered {
+		return 0, 0, errors.Join(errors.New("no answer"), err)
+	}
+	return offset, roundTrip, nil
+}
+
+func instantOf(field []byte) time.Time {
+	seconds, fraction := binary.BigEndian.Uint32(field), binary.BigEndian.Uint32(field[4:])
+	return time.Unix(int64(seconds)-ntpEpoch, int64(uint64(fraction)*1e9>>32))
 }
 
 func clockSynced() bool {
