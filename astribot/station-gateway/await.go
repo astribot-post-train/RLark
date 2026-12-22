@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -47,15 +46,13 @@ func (a awaiter) run(dialled map[string]bool, keepalive time.Duration) error {
 		if err != nil {
 			return err
 		}
-		mine := map[string]time.Time{}
 		for key, at := range handshakes {
 			if dialled[key] && !at.IsZero() {
 				a.say(fmt.Sprintf("a peer answered through the tunnel (handshake %s)", at.Local().Format("15:04:05")))
 				return nil
 			}
-			mine[key] = at
 		}
-		answer, err := a.ask(state, mine)
+		answer, err := a.ask(state, handshakes)
 		switch {
 		case err != nil && a.now().After(fallback):
 			return fmt.Errorf("no peer this machine dials has answered through the tunnel after %s, "+
@@ -90,17 +87,12 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 			keepalive = max(keepalive, time.Duration(p.KeepaliveSeconds)*time.Second)
 		}
 	}
-	client, err := wgctrl.New()
-	if err != nil {
-		return err
-	}
-	defer client.Close()
 	directory := filepath.Dir(configPath)
 	a := awaiter{
 		handshakes: func() (map[string]time.Time, error) {
-			device, err := client.Device(d.Interface)
+			device, err := readDevice(d.Interface)
 			if err != nil {
-				return nil, fmt.Errorf("read wireguard device: %w", err)
+				return nil, err
 			}
 			out := map[string]time.Time{}
 			for _, p := range device.Peers {

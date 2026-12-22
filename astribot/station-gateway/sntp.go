@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/binary"
-	"log"
 	"net"
 	"strconv"
 	"syscall"
@@ -75,7 +74,7 @@ func serveTime(conn *net.UDPConn) {
 // configuration names it, every 30 s.
 func timeService(read func() *desired) {
 	var conn *net.UDPConn
-	said := ""
+	var said lastSaid
 	for ; ; time.Sleep(30 * time.Second) {
 		at := ""
 		if d := read(); d != nil {
@@ -99,9 +98,6 @@ func timeService(read func() *desired) {
 				go serveTime(opened)
 			}
 		}
-		if state != said {
-			said = state
-			log.Print(state)
-		}
+		said.say("", state)
 	}
 }

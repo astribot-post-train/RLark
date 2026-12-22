@@ -82,7 +82,8 @@ func measureClock(server string) (offset, roundTrip time.Duration, err error) {
 		for {
 			var n int
 			n, err = connection.Read(reply)
-			if err != nil || n >= 48 && string(reply[24:32]) == string(request[40:]) {
+			answersThis := n >= 48 && string(reply[24:32]) == string(request[40:])
+			if err != nil || answersThis {
 				break // anything else is a late answer to an earlier exchange
 			}
 		}
@@ -221,100 +222,149 @@ func follow(server netip.Addr) string {
 	return "the time daemon follows " + server.String()
 }
 
+// clockRegime is what steers this machine's clock, as the comment at the top of the file lists them.
+type clockRegime int
+
+const (
+	clockOfAddon        clockRegime = iota // an S1U RLark holds
+	clockOfManyPhc2sys                     // a vendor-held S1U whose clock is contested
+	clockOfVendor                          // a vendor-held S1U with one phc2sys
+	clockOfStoppedRobot                    // an S1U without a phc2sys
+	clockOfDaemon                          // another machine
+)
+
+func clockRegimeOf(device string, vendorHeld, contested, robot bool) clockRegime {
+	switch {
+	case device == "" && (vendorHeld || robot):
+		return clockOfStoppedRobot
+	case device == "":
+		return clockOfDaemon
+	case !vendorHeld:
+		return clockOfAddon
+	case contested:
+		return clockOfManyPhc2sys
+	}
+	return clockOfVendor
+}
+
+// clockKeeper is what the rounds of keepClock share.
+type clockKeeper struct {
+	directory string      // where the learned rate is kept, and restart-owner
+	servo     *clockServo // nil unless it steers trimmed
+	trimmed   string      // the device servo steers
+	misses    int         // measurements in a row without an answer
+	near      int         // measurements in a row with a round trip within nearRoundTrip
+	said      lastSaid
+}
+
 // keepClock holds the node's clock to the time service, every clockPeriod. The learned rate of a hardware clock is
 // kept in the directory: relearning it after a restart takes the clock milliseconds off.
 func keepClock(read func() *desired, directory string) {
-	servoPath := filepath.Join(directory, "clock-servo.json")
-	var servo *clockServo
-	trimmed := "" // the device servo steers
-	misses, near, said := 0, 0, ""
-	say := func(state string) {
-		if state != said {
-			said = state
-			log.Printf("clock: %s", state)
-		}
-	}
+	k := clockKeeper{directory: directory}
 	for ; ; time.Sleep(clockPeriod) {
 		commands := commandLines()
 		writers := clockWriters(commands)
 		clockContested.Store(writers > 1)
-		d := read()
-		if d == nil {
-			continue
-		}
-		server := timeServer(d)
-		if !server.IsValid() {
-			continue
-		}
-		_, err := os.Stat(vendorMark)
-		held := err == nil
-		device := hardwareClockOf(commands, filepath.Glob)
-		if servo != nil && device == "" {
-			if err := setRate(trimmed, servo.rate(0)); err != nil {
-				log.Printf("clock: leave %s at its learned rate: %v", trimmed, err)
+		if d := read(); d != nil {
+			if server := timeServer(d); server.IsValid() {
+				k.round(server, hardwareClockOf(commands, filepath.Glob), writers)
 			}
 		}
-		if !held || device == "" {
-			servo = nil
+	}
+}
+
+func (k *clockKeeper) round(server netip.Addr, device string, writers int) {
+	_, err := os.Stat(vendorMark)
+	owner, _ := os.ReadFile(filepath.Join(k.directory, "restart-owner"))
+	regime := clockRegimeOf(device, err == nil, writers > 1, strings.TrimSpace(string(owner)) == "s1u-robot")
+	if k.servo != nil && device == "" {
+		if err := setRate(k.trimmed, k.servo.rate(0)); err != nil {
+			log.Printf("clock: leave %s at its learned rate: %v", k.trimmed, err)
 		}
-		if device != "" && !held {
-			say("the hardware clock is the robot's Addon's")
-			continue
+	}
+	if regime != clockOfVendor {
+		k.servo = nil
+	}
+	switch regime {
+	case clockOfAddon:
+		k.say("the hardware clock is the robot's Addon's")
+	case clockOfManyPhc2sys:
+		if err := setRate(device, 0); err != nil {
+			k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
+			return
 		}
-		if device != "" && writers > 1 {
-			servo = nil
-			state := fmt.Sprintf("contested: %d phc2sys set the system clock; %s is left at its own rate", writers, device)
-			if err := setRate(device, 0); err != nil {
-				state = fmt.Sprintf("set the rate of %s: %v", device, err)
-			}
-			say(state)
-			continue
+		k.say(fmt.Sprintf("contested: %d phc2sys set the system clock; %s is left at its own rate", writers, device))
+	case clockOfStoppedRobot:
+		k.near = 0
+		k.say("no phc2sys runs on this robot: its clock is left alone")
+	case clockOfVendor:
+		k.steer(device, server)
+	case clockOfDaemon:
+		k.guideDaemon(server)
+	}
+}
+
+func (k *clockKeeper) say(state string) { k.said.say("clock: ", state) }
+
+// measure asks the server and counts the measurements it did not answer.
+func (k *clockKeeper) measure(server netip.Addr) (offset, roundTrip time.Duration, err error) {
+	offset, roundTrip, err = measureClock(netip.AddrPortFrom(server, ntpPort).String())
+	if err != nil {
+		k.misses++
+	} else {
+		k.misses = 0
+	}
+	return offset, roundTrip, err
+}
+
+// steer sets the rate of the vendor's hardware clock by one measurement.
+func (k *clockKeeper) steer(device string, server netip.Addr) {
+	servoPath := filepath.Join(k.directory, "clock-servo.json")
+	if k.servo == nil {
+		k.servo, k.trimmed = &clockServo{}, device
+		if data, err := os.ReadFile(servoPath); err == nil {
+			_ = json.Unmarshal(data, k.servo)
 		}
-		owner, _ := os.ReadFile(filepath.Join(directory, "restart-owner"))
-		if device == "" && (held || strings.TrimSpace(string(owner)) == "s1u-robot") {
-			near = 0
-			say("no phc2sys runs on this robot: its clock is left alone")
-			continue
+	}
+	offset, roundTrip, err := k.measure(server)
+	if err != nil {
+		if k.misses < clockMisses {
+			return
 		}
-		if device != "" && servo == nil {
-			servo, trimmed = &clockServo{}, device
-			if data, err := os.ReadFile(servoPath); err == nil {
-				_ = json.Unmarshal(data, servo)
-			}
+		state := fmt.Sprintf("%s does not answer", server)
+		// A rate that was making up an offset must not go on unwatched.
+		if err := setRate(device, k.servo.rate(0)); err != nil {
+			state = fmt.Sprintf("%s; set the rate of %s: %v", state, device, err)
 		}
-		offset, roundTrip, err := measureClock(netip.AddrPortFrom(server, ntpPort).String())
-		if err != nil {
-			if misses++; misses >= clockMisses {
-				state := fmt.Sprintf("%s does not answer", server)
-				// A rate that was making up an offset must not go on unwatched.
-				if servo != nil {
-					if err := setRate(device, servo.rate(0)); err != nil {
-						state = fmt.Sprintf("%s; set the rate of %s: %v", state, device, err)
-					}
-				}
-				say(state)
-			}
-			continue
+		k.say(state)
+		return
+	}
+	if err := setRate(device, k.servo.frequency(offset, roundTrip)); err != nil {
+		k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
+		return
+	}
+	data, _ := json.Marshal(k.servo)
+	if err := replaceFile(servoPath, bytes.NewReader(data), 0644); err != nil {
+		k.say(fmt.Sprintf("keep the learned rate of %s: %v", device, err))
+		return
+	}
+	k.say(fmt.Sprintf("the rate of %s is held to %s", device, server))
+}
+
+// guideDaemon gives the machine's time daemon the server once it has been near for clockMisses measurements.
+func (k *clockKeeper) guideDaemon(server netip.Addr) {
+	_, roundTrip, err := k.measure(server)
+	switch {
+	case err != nil:
+		if k.misses >= clockMisses {
+			k.say(fmt.Sprintf("%s does not answer", server))
 		}
-		misses = 0
-		if device == "" {
-			if near++; roundTrip > nearRoundTrip {
-				near = 0
-			}
-			if near >= clockMisses {
-				say(follow(server))
-			}
-			continue
-		}
-		if err := setRate(device, servo.frequency(offset, roundTrip)); err != nil {
-			say(fmt.Sprintf("set the rate of %s: %v", device, err))
-			continue
-		}
-		data, _ := json.Marshal(servo)
-		if err := replaceFile(servoPath, bytes.NewReader(data), 0644); err != nil {
-			say(fmt.Sprintf("keep the learned rate of %s: %v", device, err))
-			continue
-		}
-		say(fmt.Sprintf("the rate of %s is held to %s", device, server))
+		return
+	case roundTrip > nearRoundTrip:
+		k.near = 0
+		return
+	}
+	if k.near++; k.near >= clockMisses {
+		k.say(follow(server))
 	}
 }

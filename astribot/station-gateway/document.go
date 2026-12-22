@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ecdh"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -195,4 +196,27 @@ func reportLink(directory string, key wgtypes.Key, path string, sent []byte) ([]
 		return sent, fmt.Sprintf("Station API at %s answered %d to the link record", url, status)
 	}
 	return data, fmt.Sprintf("Station API at %s has the link record (%s since %d)", url, record.State, record.Since)
+}
+
+// askOwn asks Station API for the node's own document and gives it the link
+// record, apart from the passes: asking must not wait for a pass, nor a pass
+// for an answer.
+func askOwn(key wgtypes.Key, linkPath string) {
+	directory := filepath.Dir(*configPath)
+	var reported []byte
+	forgotten := time.Now()
+	const notAsking = stationAPIFile + " is gone: not asking"
+	document, record := lastSaid(notAsking), lastSaid("")
+	for ; ; time.Sleep(30 * time.Second) {
+		document.say("own document: ", cmp.Or(ownDocument(directory, key, *computedPath), notAsking))
+		// RLark keeps the record's only copy on the node's RLark Node (rlark.io/link), which a Node
+		// made anew lacks: sent when it changed, and again every 10 minutes.
+		if time.Since(forgotten) >= 10*time.Minute {
+			reported, forgotten = nil, time.Now()
+		}
+		var state string
+		if reported, state = reportLink(directory, key, linkPath, reported); state != "" {
+			record.say("link record: ", state)
+		}
+	}
 }

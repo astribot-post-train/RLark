@@ -105,3 +105,24 @@ func TestAClockIsMeasuredAgainstTheTimeService(t *testing.T) {
 		t.Fatal(offset, roundTrip, err)
 	}
 }
+
+func TestTheClockIsSteeredOnlyByWhatAlreadyHoldsIt(t *testing.T) {
+	const device = "/dev/ptp0"
+	for _, c := range []struct {
+		device                       string
+		vendorHeld, contested, robot bool
+		want                         clockRegime
+	}{
+		{device, false, false, true, clockOfAddon},
+		{device, false, true, true, clockOfAddon},
+		{device, true, true, true, clockOfManyPhc2sys},
+		{device, true, false, true, clockOfVendor},
+		{"", true, false, false, clockOfStoppedRobot},
+		{"", false, false, true, clockOfStoppedRobot},
+		{"", false, false, false, clockOfDaemon},
+	} {
+		if got := clockRegimeOf(c.device, c.vendorHeld, c.contested, c.robot); got != c.want {
+			t.Errorf("%+v: regime %d", c, got)
+		}
+	}
+}

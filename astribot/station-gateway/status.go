@@ -13,6 +13,19 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
+func readDevice(name string) (*wgtypes.Device, error) {
+	client, err := wgctrl.New()
+	if err != nil {
+		return nil, fmt.Errorf("open wireguard: %w", err)
+	}
+	defer client.Close()
+	device, err := client.Device(name)
+	if err != nil {
+		return nil, fmt.Errorf("read wireguard device: %w", err)
+	}
+	return device, nil
+}
+
 // peerObservation is what a hub knows of a node that has dropped off: whether
 // a session formed and whether anything still arrives.
 type peerObservation struct {
@@ -58,14 +71,9 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 	if err != nil {
 		return err
 	}
-	client, err := wgctrl.New()
+	device, err := readDevice(d.Interface)
 	if err != nil {
-		return fmt.Errorf("open wireguard device: %w", err)
-	}
-	defer client.Close()
-	device, err := client.Device(d.Interface)
-	if err != nil {
-		return fmt.Errorf("read wireguard public key: %w", err)
+		return err
 	}
 	addresses, err := netlink.AddrList(link, netlink.FAMILY_ALL)
 	if err != nil {
