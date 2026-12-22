@@ -524,8 +524,21 @@ func TestNodeKernelRenders(t *testing.T) {
 		!maps.Equal(env, map[string]string{"MODULES": values["modules"], "SYSCTLS": values["sysctls"]}) {
 		t.Fatalf("node-kernel %+v", pod)
 	}
-	if out, err := exec.Command("sh", "-n", "-c", kernel.Args[0]).CombinedOutput(); err != nil {
-		t.Fatalf("the script: %v %s", err, out)
+	// Ended while the node is up it removes its files; while the node shuts down they stay for the next boot.
+	dir := t.TempDir()
+	asked := filepath.Join(dir, "asked")
+	os.WriteFile(filepath.Join(dir, "nsenter"), []byte("#!/bin/sh\necho \"$*\" >> "+asked+"\ncase \"$*\" in *systemctl*) echo \"$NODE_STATE\";; esac\n"), 0o755)
+	script := strings.Replace(kernel.Args[0], "first=1\n", "kill -TERM $$\n", 1)
+	for state, removed := range map[string]bool{"running": true, "degraded": true, "stopping": false, "offline": false, "": false} {
+		os.Remove(asked)
+		command := exec.Command("sh", "-c", script)
+		command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "NODE_STATE="+state)
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%q: %v %s", state, err, out)
+		}
+		if calls, _ := os.ReadFile(asked); strings.Contains(string(calls), "rm -f /etc/modules-load.d/rlark-node-kernel.conf /etc/sysctl.d/91-rlark-node-kernel.conf") != removed {
+			t.Fatalf("%q: %s", state, calls)
+		}
 	}
 }
 
