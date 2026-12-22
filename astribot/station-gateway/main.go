@@ -23,8 +23,6 @@ var (
 		"optional configuration stored by station-agent from this node's enrollment; preferred over --config")
 	identityPath = flag.String("identity-file", os.Getenv("STATION_GATEWAY_IDENTITY_FILE"),
 		"optional file to publish the public key in, for station-agent to enroll")
-	prune = flag.Bool("prune-routes", os.Getenv("STATION_GATEWAY_PRUNE_ROUTES") == "true",
-		"remove this program's routes on its own interface when the configuration drops them")
 	keyPath         = flag.String("key", "/var/lib/station/wg/private.key", "node-local private key")
 	check           = flag.Bool("check", false, "check recent reconciliation readiness")
 	status          = flag.Bool("status", false, "show non-secret WireGuard peer status as JSON")
@@ -53,6 +51,7 @@ var (
 )
 
 func main() {
+	flag.Bool("prune-routes", true, "changes nothing: routes the configuration drops are always removed; the units of installed machines pass it")
 	flag.Parse()
 	from := sources{static: *configPath, computed: *computedPath}
 	if *computedPath != "" {

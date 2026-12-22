@@ -177,10 +177,9 @@ func configureDevice(d *desired, key wgtypes.Key) error {
 	return nil
 }
 
-// apply reconciles the kernel with d. With prune it removes the routes it
-// installed on its own interface that d no longer lists; without it such a
-// route stops reconciliation until an administrator removes it.
-func apply(d *desired, key wgtypes.Key, prune bool) error {
+// apply reconciles the kernel with d, and removes the routes it installed on
+// its own interface that d no longer lists.
+func apply(d *desired, key wgtypes.Key) error {
 	if d.PublicKey != "" && d.PublicKey != key.PublicKey().String() {
 		return errors.New("configured interface public key does not match the host key")
 	}
@@ -188,11 +187,11 @@ func apply(d *desired, key wgtypes.Key, prune bool) error {
 	if err != nil {
 		return err
 	}
-	if err = applyUplink(d.UplinkRoutes, prune); err != nil {
+	if err = applyUplink(d.UplinkRoutes); err != nil {
 		return err
 	}
-	// Preflight route removal before touching the device.
-	existing, stale, err := tunnelRoutes(link, d.routes, prune)
+	// The routes are read before the device is touched.
+	existing, stale, err := tunnelRoutes(link, d.routes)
 	if err != nil {
 		return err
 	}

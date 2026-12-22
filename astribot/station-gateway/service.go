@@ -93,7 +93,7 @@ func (t *tunnel) pass() {
 		// address) is the one that most needs it.
 		current, _ := readDevice(d.Interface)
 		t.links.pass(d, current, time.Now())
-		err = apply(d, t.key, *prune)
+		err = apply(d, t.key)
 	}
 	if err != nil {
 		log.Printf("reconcile failed: %v", err)

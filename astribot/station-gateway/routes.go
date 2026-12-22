@@ -22,9 +22,8 @@ const (
 // tunnelRoutes returns this program's routes on its own interface and those
 // among them that wanted does not list. Protocol and metric are not proof of
 // ownership on their own; together with the interface this program created and
-// marked they are, and only then, and only when asked to prune, is a route
-// stale and to be removed.
-func tunnelRoutes(link netlink.Link, wanted []*net.IPNet, prune bool) (existing, stale []netlink.Route, err error) {
+// marked they are, and only then is a route stale and to be removed.
+func tunnelRoutes(link netlink.Link, wanted []*net.IPNet) (existing, stale []netlink.Route, err error) {
 	existing, err = netlink.RouteListFiltered(netlink.FAMILY_ALL,
 		&netlink.Route{LinkIndex: link.Attrs().Index, Protocol: routeProtocol}, netlink.RT_FILTER_OIF|netlink.RT_FILTER_PROTOCOL)
 	if err != nil {
@@ -35,13 +34,9 @@ func tunnelRoutes(link netlink.Link, wanted []*net.IPNet, prune bool) (existing,
 		listed[dst.String()] = true
 	}
 	for _, r := range existing {
-		if r.Priority != routePriority || r.Dst == nil || listed[r.Dst.String()] {
-			continue
+		if r.Priority == routePriority && r.Dst != nil && !listed[r.Dst.String()] {
+			stale = append(stale, r)
 		}
-		if !prune {
-			return nil, nil, fmt.Errorf("route %s requires manual removal before changing configuration", r.Dst)
-		}
-		stale = append(stale, r)
 	}
 	return existing, stale, nil
 }
@@ -93,10 +88,10 @@ func uplinkVia(gateway net.IP) (netlink.Link, net.IP, error) {
 }
 
 // applyUplink keeps this program's routes (its protocol and metric) through
-// the uplink gateways as the document has them, replaced in one step and,
-// with prune, removed. A route of another origin at another metric is left
+// the uplink gateways as the document has them, replaced in one step and
+// removed when it drops them. A route of another origin at another metric is left
 // alone; while its metric is lower the kernel uses it.
-func applyUplink(routes []tunneldoc.UplinkRoute, prune bool) error {
+func applyUplink(routes []tunneldoc.UplinkRoute) error {
 	wanted := map[string]bool{}
 	for _, r := range routes {
 		_, dst, _ := net.ParseCIDR(r.Destination)
@@ -104,9 +99,6 @@ func applyUplink(routes []tunneldoc.UplinkRoute, prune bool) error {
 			return err
 		}
 		wanted[dst.String()] = true
-	}
-	if !prune {
-		return nil
 	}
 	mine, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Protocol: routeProtocol, Table: routeTable},
 		netlink.RT_FILTER_PROTOCOL|netlink.RT_FILTER_TABLE)

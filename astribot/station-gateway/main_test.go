@@ -202,7 +202,7 @@ func TestNodeUIDOwnershipMetadataIsOptionalAndValidated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(desired, other, false); err == nil || !strings.Contains(err.Error(), "does not match the host key") {
+	if err := apply(desired, other); err == nil || !strings.Contains(err.Error(), "does not match the host key") {
 		t.Fatalf("mismatched configured public key: %v", err)
 	}
 }
