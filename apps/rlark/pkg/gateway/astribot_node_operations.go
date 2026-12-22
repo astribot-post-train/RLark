@@ -31,6 +31,8 @@ type nodeOperationCreateRequest struct {
 	NodeName  string `json:"node_name"`
 	// NodeUID is the Node instance to remove; empty removes whatever is under the name.
 	NodeUID string `json:"node_uid,omitempty"`
+	// RecordOnly clears what RLark keeps of a name that has no Node, and is refused when there is one.
+	RecordOnly bool `json:"record_only,omitempty"`
 }
 
 func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
@@ -54,6 +56,17 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 			respondError(c, http.StatusConflict, CodeResourceConflict, "the node UID is ambiguous; clear the stale enrollment or specify the Node UID to remove")
 			return
 		case err != nil && !apierrors.IsNotFound(err):
+			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+			return
+		}
+	}
+	if request.RecordOnly {
+		_, err := g.stationClient.Resource(siteNodeGVR).Namespace(namespace).Get(c.Request.Context(), request.NodeName, metav1.GetOptions{})
+		switch {
+		case err == nil:
+			respondError(c, http.StatusConflict, CodeResourceConflict, "the node is in the cluster: only the record of a name without a node is cleared here")
+			return
+		case !apierrors.IsNotFound(err):
 			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 			return
 		}

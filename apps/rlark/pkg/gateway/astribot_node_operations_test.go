@@ -72,6 +72,24 @@ func TestCreateNodeOperationRejectsRequestIDReuse(t *testing.T) {
 	}
 }
 
+func TestClearingARecordNeverRemovesANode(t *testing.T) {
+	node := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "rlinf.io/v1alpha1", "kind": "Node", "metadata": map[string]any{"name": "worker-a", "namespace": "agent-a"}}}
+	client := stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"), node)
+	gateway := &Gateway{astribotState: astribotState{stationClient: client}, kubeClient: rlarkfake.NewSimpleClientset()}
+	request := nodeOperationTestRequest()
+	request.NodeUID, request.RecordOnly = "", true
+	if got := nodeOperationCall(gateway, request); got.Code != http.StatusConflict {
+		t.Fatalf("a name with a node: status=%d body=%s", got.Code, got.Body.String())
+	}
+	if operations, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").List(t.Context(), metav1.ListOptions{}); err != nil || len(operations.Items) != 0 {
+		t.Fatalf("operations after the refusal: %v %v", operations, err)
+	}
+	request.NodeName = "worker-b"
+	if got := nodeOperationCall(gateway, request); got.Code != http.StatusAccepted {
+		t.Fatalf("a name without a node: status=%d body=%s", got.Code, got.Body.String())
+	}
+}
+
 func TestCreateNodeOperationRejectsASecondRemovalWhileOneIsActive(t *testing.T) {
 	client := stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"))
 	gateway := &Gateway{astribotState: astribotState{stationClient: client}, kubeClient: rlarkfake.NewSimpleClientset()}

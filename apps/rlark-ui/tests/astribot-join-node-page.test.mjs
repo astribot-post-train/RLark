@@ -151,8 +151,8 @@ test("ordinary servers can issue a code without robot configuration", () => {
   assert.match(code, /machine: \{ category: "Server" as const \}/);
 });
 
-test("a failed join record is cleared by RLark: a stopped batch join is withdrawn, an expired code's name removed", () => {
+test("a failed join record is cleared by RLark: a stopped batch join is withdrawn, an expired code's record cleared", () => {
   assert.match(page, /clear: status === "failed" \? \(\) => machinesApi\.withdraw\(row\.machine\.name\)/);
-  assert.match(page, /clear: expired \? \(\) => selfHealApi\.removeNode\(clusterID, admission\.node_name,/);
+  assert.match(page, /clear: expired \? \(\) => selfHealApi\.clearNodeRecord\(clusterID, admission\.node_name,/);
   assert.match(page, /\{zh \? "清除记录" : "Clear record"\}/);
 });

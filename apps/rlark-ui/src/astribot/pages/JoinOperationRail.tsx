@@ -223,8 +223,8 @@ export function JoinOperationRail({
           ? admission.reason ?? (expired ? expiredCodeLabel : zh ? "入网停住" : "Join stopped")
           : "",
       detail: stageStates(joinStages.map((s) => s[lang]), number - 1, status),
-      // An expired code holds no machine's key: removing its name takes no node, only what RLark keeps of it.
-      clear: expired ? () => selfHealApi.removeNode(clusterID, admission.node_name, `clear-${randomUUID()}`) : undefined,
+      // An expired code may be a reissued one of a node that runs: only a record without a node is cleared.
+      clear: expired ? () => selfHealApi.clearNodeRecord(clusterID, admission.node_name, `clear-${randomUUID()}`) : undefined,
     });
   }
 

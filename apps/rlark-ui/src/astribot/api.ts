@@ -558,6 +558,13 @@ export const selfHealApi = {
       body: { cluster_id: clusterID, request_id: requestID, action: "Remove", node_name: nodeName, ...(nodeUID ? { node_uid: nodeUID } : {}) },
     });
   },
+  // Clears what RLark keeps of a name that has no Node; refused when its cluster has one.
+  clearNodeRecord(clusterID: string, nodeName: string, requestID: string) {
+    return requestJson<NodeOperation>("/api/v1/station/node-operations", {
+      method: "POST",
+      body: { cluster_id: clusterID, request_id: requestID, action: "Remove", node_name: nodeName, record_only: true },
+    });
+  },
   // Takes away a making that stopped, or what the making of a deleted cluster left; answers what it did.
   async clearClusterProvision(name: string, password: string, user: string, machineGone: boolean) {
     const response = await requestJson<{ steps?: string[] }>(

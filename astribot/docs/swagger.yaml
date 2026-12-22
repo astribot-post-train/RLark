@@ -1261,6 +1261,7 @@ paths:
                 action: {type: string, enum: [Remove]}
                 node_name: {type: string, maxLength: 253}
                 node_uid: {type: string, maxLength: 128}
+                record_only: {type: boolean, description: Clears what RLark keeps of a name that has no Node; refused with 409 when its cluster has one}
       responses:
         '202': {description: Operation accepted or identical request returned; inspect its status before retrying}
         '400': {description: Invalid or unsupported request}
