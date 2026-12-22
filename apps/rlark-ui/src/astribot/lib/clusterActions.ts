@@ -1,3 +1,5 @@
+import { bilingual } from "../i18n.js";
+
 export type ClusterAction =
   | "cordon"
   | "uncordon"
@@ -54,11 +56,11 @@ export const clusterActions: Record<ClusterAction, ActionSpec> = {
 };
 
 export function clusterMenuActions(cluster: { phase: string; runningJobs: number }, pending: boolean, zh: boolean) {
-  const lang = zh ? 0 : 1;
+  const t = bilingual(zh);
   const entry = (action: ClusterAction, disabled: boolean, titleOverride?: string) => ({
     action,
-    label: clusterActions[action].label[lang],
-    title: titleOverride ?? clusterActions[action].title[lang],
+    label: t(...clusterActions[action].label),
+    title: titleOverride ?? t(...clusterActions[action].title),
     danger: clusterActions[action].danger,
     disabled,
   });
@@ -74,7 +76,7 @@ export function clusterMenuActions(cluster: { phase: string; runningJobs: number
           "drain",
           drainDisabled || noRunningJobs,
           cluster.phase === "Cordoned" && noRunningJobs
-            ? (zh ? "无运行中任务" : "No running jobs")
+            ? t("无运行中任务", "No running jobs")
             : undefined,
         ),
     entry("delist", delistOrDeleteDisabled),

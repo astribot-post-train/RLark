@@ -69,7 +69,7 @@ export function newClusterSummary(form: NewClusterForm, lang: Lang) {
   const address = form.joinBy === "code" ? "" : form.address.trim();
   return {
     clusterType:
-      form.clusterType || (lang === "zh" ? "未选择" : "Not selected"),
+      form.clusterType || bilingual(lang === "zh")("未选择", "Not selected"),
     site: form.site.trim() || "—",
     cluster:
       form.cluster.trim() ||

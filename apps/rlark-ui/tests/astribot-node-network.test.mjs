@@ -199,6 +199,7 @@ const gpuOutage = {
 test("a node's own record is read as Station API wrote it", () => {
   assert.equal(nodeSelfLink(undefined), undefined);
   assert.equal(nodeSelfLink(""), undefined);
+  assert.equal(nodeSelfLink("{"), undefined);
   assert.deepEqual(nodeSelfLink(JSON.stringify(gpuOutage)), gpuOutage);
 });
 

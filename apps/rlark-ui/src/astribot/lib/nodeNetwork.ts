@@ -1,5 +1,7 @@
 import type { CRDNode } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
+import { bilingual } from "../i18n.js";
+import { parseAnnotation } from "./annotation.js";
 
 // What the node pages show of a node's network: its WireGuard addresses as
 // station-agent last reported them (GET /api/v1/node-networks/{name};
@@ -63,17 +65,13 @@ export function nodeClockContested(clock: NodeClock): boolean {
 }
 
 export function nodeClockLine(clock: NodeClock, zh: boolean): string {
+  const t = bilingual(zh);
   if (nodeClockContested(clock))
-    return zh
-      ? "不准：不止一个 phc2sys 在改系统时钟"
-      : "Contested: more than one phc2sys sets it";
-  if (clock.state === "Unknown") return zh ? "测不到" : "Not measured";
+    return t("不准：不止一个 phc2sys 在改系统时钟", "Contested: more than one phc2sys sets it");
+  if (clock.state === "Unknown") return t("测不到", "Not measured");
   const offset = clockOffset(clock.offset_ms);
-  return clock.state === "Off"
-    ? zh
-      ? `偏差 ${offset}，超过 ${clock.max_offset_ms} ms`
-      : `${offset}, over ${clock.max_offset_ms} ms`
-    : `${offset}`;
+  if (clock.state === "Aligned") return offset;
+  return t(`偏差 ${offset}，超过 ${clock.max_offset_ms} ms`, `${offset}, over ${clock.max_offset_ms} ms`);
 }
 
 // The node's own record of its tunnel (site-nodes link, the Node annotation rlark.io/link: its station-gateway's
@@ -124,29 +122,29 @@ export function nodePrimaryAddress(node: CRDNode): string {
   return (addresses.find((item) => item.type === "InternalIP") ?? addresses[0])?.address ?? "";
 }
 
+interface NodeAddress {
+  kind: "node" | "wg";
+  address: string;
+  interface?: string;
+  cidr?: string;
+}
+
+function wireGuardAddresses(wireguard: NodeNetworkDisplay["wireguard"]): NodeAddress[] {
+  if (!wireguard || wireguard.state === "unavailable") return [];
+  const cidrs = new Set((wireguard.addresses ?? []).map((raw) => raw.trim()));
+  return [...cidrs]
+    .map((cidr): NodeAddress => ({ kind: "wg", address: cidr.split("/")[0], interface: wireguard.interface, cidr }))
+    .filter((entry) => entry.address);
+}
+
 export function nodeNetworkModel(node: CRDNode, network?: NodeNetworkDisplay) {
   const primary = nodePrimaryAddress(node);
-  const addresses: Array<{
-    kind: "node" | "wg";
-    address: string;
-    interface?: string;
-    cidr?: string;
-  }> = primary ? [{ kind: "node", address: primary }] : [];
-  const wg = network?.wireguard;
-  if (wg && wg.state !== "unavailable") {
-    for (const cidr of new Set((wg.addresses ?? []).map((raw) => raw.trim()))) {
-      const address = cidr.split("/")[0];
-      if (address)
-        addresses.push({ kind: "wg", address, interface: wg.interface, cidr });
-    }
-  }
-  const message: "unreported" | "stale" | "unavailable" | null =
-    wg?.state === "unavailable" || wg?.state === "stale"
-      ? wg.state
-      : addresses.some((entry) => entry.kind === "wg")
-        ? null
-        : "unreported";
-  return { addresses, message, reportedAt: wg?.reportedAt };
+  const wireguard = network?.wireguard;
+  const tunnel = wireGuardAddresses(wireguard);
+  const addresses: NodeAddress[] = [...(primary ? [{ kind: "node" as const, address: primary }] : []), ...tunnel];
+  let message: "unreported" | "stale" | "unavailable" | null = tunnel.length ? null : "unreported";
+  if (wireguard?.state === "unavailable" || wireguard?.state === "stale") message = wireguard.state;
+  return { addresses, message, reportedAt: wireguard?.reportedAt };
 }
 
 export function nodeNetworkSearchText(
@@ -167,27 +165,25 @@ const linkProblems: [SiteNodeLink["state"], (hubs: string) => [zh: string, en: s
 
 // One short line for a list row: the worst state first, the Hubs it names.
 export function nodeLinkLine(site: SiteNodeLinks, zh: boolean): string {
-  const language = zh ? 0 : 1;
-  if (!site.online) return ["心跳中断", "Heartbeat lost"][language];
+  const t = bilingual(zh);
+  if (!site.online) return t("心跳中断", "Heartbeat lost");
   for (const [state, line] of linkProblems) {
     const hubs = site.links
       .filter((link) => link.state === state)
       .map((link) => link.hub.split("/")[1] ?? link.hub)
-      .join(zh ? "、" : ", ");
-    if (hubs) return line(hubs)[language];
+      .join(t("、", ", "));
+    if (hubs) return t(...line(hubs));
   }
   const count = site.links.length;
-  return (count ? [`${count} 个 Hub 都已连通`, `Connected to all ${count} hubs`] : ["在线", "Online"])[language];
+  return count ? t(`${count} 个 Hub 都已连通`, `Connected to all ${count} hubs`) : t("在线", "Online");
 }
 
-// Station API alone writes the record, as typed JSON.
+// The record Station API writes; a node that has done nothing yet has null for its actions.
 export function nodeSelfLink(raw?: string): NodeSelfLink | undefined {
-  if (!raw) return undefined;
-  const link = JSON.parse(raw) as Omit<NodeSelfLink, "actions"> & {
-    actions: NodeSelfLink["actions"] | null;
-  };
-  // A node that has done nothing yet records null.
-  return { ...link, actions: link.actions ?? [] };
+  const link = parseAnnotation<
+    (Omit<NodeSelfLink, "actions"> & { actions: NodeSelfLink["actions"] | null }) | undefined
+  >(raw, undefined);
+  return link && { ...link, actions: link.actions ?? [] };
 }
 
 const selfSteps: Record<string, [string, string]> = {
@@ -226,25 +222,30 @@ export function nodeSelfTone(site: SiteNodeLinks): "down" | "connected" {
 export function nodeSelfLine(site: SiteNodeLinks, zh: boolean): string {
   const link = site.self;
   if (!link) return "";
+  const t = bilingual(zh);
   const person = nodeNeedsPerson(site) ? nodeSelfStep("unowned", zh) : "";
   const newest = [...link.actions].reverse();
   if (!newest.length) return person;
-  const lastDown = newest.findIndex((action) => action.step === "down");
-  const unowned = newest
-    .slice(0, lastDown < 0 ? undefined : lastDown)
-    .some((action) => action.step === "unowned");
-  const language = zh ? 0 : 1;
-  const mark = person ? ` · ${person}` : unowned ? [" · 未自动重启", " · not restarted automatically"][language] : "";
+  const mark = outageMark(newest, person, zh);
+  const since = nodeSelfTime(link.since);
   if (link.state === "down") {
-    const since = nodeSelfTime(link.since);
     const last = nodeSelfStep(newest[0].step, zh);
-    return [`断网自 ${since} · 最近：${last}`, `Down since ${since} · last: ${last}`][language] + mark;
+    return t(`断网自 ${since} · 最近：${last}`, `Down since ${since} · last: ${last}`) + mark;
   }
   const recovered = newest.find((action) => action.step === "recovered");
-  if (!recovered) return [`通 自 ${nodeSelfTime(link.since)}`, `Up since ${nodeSelfTime(link.since)}`][language];
+  if (!recovered) return t(`通 自 ${since}`, `Up since ${since}`);
   const down = newest.find((action) => action.step === "down" && action.at <= recovered.at);
   const minutes = down && Math.max(1, Math.round((recovered.at - down.at) / 60));
-  const after = minutes ? [`（断 ${minutes} 分钟）`, ` after ${minutes} min`][language] : "";
+  const after = minutes ? t(`（断 ${minutes} 分钟）`, ` after ${minutes} min`) : "";
   const at = nodeSelfTime(recovered.at);
-  return [`${at} 恢复`, `Recovered ${at}`][language] + after + mark;
+  return t(`${at} 恢复`, `Recovered ${at}`) + after + mark;
+}
+
+// What the line ends with: a person must restart it now, or nothing on the node restarted it in its last outage.
+function outageMark(newest: NodeSelfLink["actions"], person: string, zh: boolean): string {
+  if (person) return ` · ${person}`;
+  const lastDown = newest.findIndex((action) => action.step === "down");
+  const sinceDown = lastDown < 0 ? newest : newest.slice(0, lastDown);
+  const unowned = sinceDown.some((action) => action.step === "unowned");
+  return unowned ? bilingual(zh)(" · 未自动重启", " · not restarted automatically") : "";
 }
