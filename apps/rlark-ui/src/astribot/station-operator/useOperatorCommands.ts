@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmInPage } from "../components/ConfirmDialog";
+import { randomUUID } from "../lib/randomUUID";
 import {
   API_BASE,
   actionLabels,
-  commandID,
   finalStates,
   guestStationKey,
   jsonCommand,
@@ -37,7 +37,7 @@ function useOperationObserver(
   setOperations: (update: (prev: TrackedOperation[]) => TrackedOperation[]) => void,
 ) {
   const activeOperations = operations.filter((op) => !finalStates.has(op.state));
-  const activeKey = JSON.stringify(activeOperations.map(({ target }) => target.request_id));
+  const activeKey = activeOperations.map(({ target }) => target.request_id).join();
   // Follow the commands still in flight, eight per round, until the device reports how each ended.
   useEffect(() => {
     if (!session || activeOperations.length === 0) return;
@@ -129,7 +129,7 @@ function useHoldHome(
   function beginHold(station: RobotStation) {
     if (!session || inFlight.current || holdActive.current) return;
     holdActive.current = true;
-    const target = requestTarget(station, commandID());
+    const target = requestTarget(station, randomUUID());
     setHoldTarget(guestStationKey(station));
     releaseHold.current = startHoldSession(
       session.token,
@@ -150,26 +150,50 @@ function useHoldHome(
 // How long a repeated press counts as a retry of the same command: the server's own observation window.
 const RETRY_WINDOW_MS = 60_000;
 
+type SentRequests = Map<string, { id: string; sentAt: number }>;
 type PreparedCommand = { key: string; target: RobotStation; data: TargetRequest };
 
+// A retry of the same command on the same robot reuses its request ID, so the device runs it once. A later press is
+// a new command: under the old ID the server would accept it and run nothing.
+function prepareCommands(action: Action, targets: RobotStation[], sentRequests: SentRequests): PreparedCommand[] {
+  const now = Date.now();
+  return targets.map((target) => {
+    const key = JSON.stringify([action, guestStationKey(target)]);
+    const sent = sentRequests.get(key);
+    const request = sent && now - sent.sentAt < RETRY_WINDOW_MS ? sent : { id: randomUUID(), sentAt: now };
+    sentRequests.set(key, request);
+    return { key, target, data: requestTarget(target, request.id) };
+  });
+}
+
+function confirmAction(action: Action, targets: RobotStation[]): Promise<boolean> {
+  const label = actionLabels[action];
+  const names = targets.map((target) => target.metadata.name).join("、");
+  return confirmInPage(
+    `确认对 ${targets.length} 台机器人执行「${label}」：${names}？\n\n请确认这些机器人周围安全、现场有人守着急停。`,
+    label, true,
+  );
+}
+
 async function sendOperatorAction(token: string, action: Action, commands: PreparedCommand[]): Promise<Receipt[]> {
-  const opts = (body: unknown) => jsonCommand(token, body);
   if (action === "restart") {
-    const [command] = commands;
-    const { name, ...body } = command.data;
-    const query = new URLSearchParams({ namespace: command.target.metadata.namespace });
-    return [await readJSON<Receipt>(`${API_BASE}/nodes/${encodeURIComponent(name)}/machine-restart?${query}`, { method: "POST", ...opts(body) })];
+    const [{ target, data }] = commands;
+    const { name, ...body } = data;
+    const query = new URLSearchParams({ namespace: target.metadata.namespace });
+    const path = `${API_BASE}/nodes/${encodeURIComponent(name)}/machine-restart?${query}`;
+    return [await readJSON<Receipt>(path, { method: "POST", ...jsonCommand(token, body) })];
   }
+  const robots = commands.map((command) => command.data);
   if (action === "stop") {
-    return readJSON<Receipt[]>(`${API_BASE}/robots/pose`, { method: "POST", ...opts({ action, robots: commands.map((c) => c.data) }) });
+    return readJSON(`${API_BASE}/robots/pose`, { method: "POST", ...jsonCommand(token, { action, robots }) });
   }
-  return readJSON<Receipt[]>(`${API_BASE}/robots/power`, { method: "PUT", ...opts({ desired: action, robots: commands.map((c) => c.data) }) });
+  return readJSON(`${API_BASE}/robots/power`, { method: "PUT", ...jsonCommand(token, { desired: action, robots }) });
 }
 
 export function useOperatorCommands(session: Session | undefined, setMessage: (msg: string) => void) {
   const [operations, setOperations] = useState<TrackedOperation[]>([]);
   const [busy, setBusy] = useState(false);
-  const requests = useRef(new Map<string, { id: string; sentAt: number }>());
+  const requests = useRef<SentRequests>(new Map());
   const inFlight = useRef(false);
 
   const track = (target: TargetRequest, action: string) => {
@@ -181,43 +205,35 @@ export function useOperatorCommands(session: Session | undefined, setMessage: (m
   useOperationObserver(session, operations, setOperations);
   const { holdTarget, beginHold, releaseHold } = useHoldHome(session, inFlight, track, setMessage);
 
+  // Files each robot's answer and returns the refused ones by name and reason.
+  const settleReceipts = (action: Action, commands: PreparedCommand[], receipts: Receipt[]) => {
+    const refused: string[] = [];
+    commands.forEach(({ key, data }, index) => {
+      const { status, reason } = receipts[index];
+      // A request refused with 409 will not be taken any more: the next press is a request of its own.
+      if (status === 202 || status === 409) requests.current.delete(key);
+      if (status === 202) track(data, actionLabels[action]);
+      else refused.push(`${data.name}（${refusalText[reason] ?? reason}）`);
+    });
+    return refused;
+  };
+
   async function operate(action: Action, targets: RobotStation[]) {
     if (!session || inFlight.current || targets.length === 0) return;
     releaseHold.current();
-    if (action !== "stop" && !(await confirmInPage(
-      `确认对 ${targets.length} 台机器人执行「${actionLabels[action]}」：${targets.map((target) => target.metadata.name).join("、")}？\n\n请确认这些机器人周围安全、现场有人守着急停。`,
-      actionLabels[action], true,
-    ))) return;
-    // A retry of the same command on the same robot reuses its request ID, so the device runs it once. A later press is
-    // a new command: under the old ID the server would accept it and run nothing. A request refused with 409 will not be
-    // taken any more either: the next press is a request of its own.
-    const now = Date.now();
-    const commands: PreparedCommand[] = targets.map((target) => {
-      const key = JSON.stringify([action, guestStationKey(target)]);
-      const sent = requests.current.get(key);
-      const request = sent && now - sent.sentAt < RETRY_WINDOW_MS ? sent : { id: commandID(), sentAt: now };
-      requests.current.set(key, request);
-      return { key, target, data: requestTarget(target, request.id) };
-    });
+    if (action !== "stop" && !(await confirmAction(action, targets))) return;
+    const commands = prepareCommands(action, targets, requests.current);
     inFlight.current = true;
     setBusy(true);
     try {
       const receipts = await sendOperatorAction(session.token, action, commands);
       if (receipts.length !== commands.length) throw new Error("操作回执数量不匹配，请重试");
-      const refused: string[] = [];
-      receipts.forEach((receipt, index) => {
-        if (receipt.status !== 202) {
-          if (receipt.status === 409) requests.current.delete(commands[index].key);
-          refused.push(`${commands[index].data.name}（${refusalText[receipt.reason] ?? receipt.reason}）`);
-          return;
-        }
-        requests.current.delete(commands[index].key);
-        track(commands[index].data, actionLabels[action]);
-      });
-      setMessage(`已接收 ${commands.length - refused.length} / ${commands.length} 条指令${refused.length ? `；未接收：${refused.join("、")}` : ""}`);
+      const refused = settleReceipts(action, commands, receipts);
+      const accepted = `已接收 ${commands.length - refused.length} / ${commands.length} 条指令`;
+      setMessage(refused.length ? `${accepted}；未接收：${refused.join("、")}` : accepted);
     } catch (error) {
       if ((error as { status?: number }).status === 409) commands.forEach(({ key }) => requests.current.delete(key));
-      setMessage(error instanceof Error ? error.message : "操作提交失败");
+      setMessage((error as Error).message);
     } finally {
       inFlight.current = false;
       setBusy(false);

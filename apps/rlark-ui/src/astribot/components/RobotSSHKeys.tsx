@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ApiError } from "../../api.js";
-import { robotSSHApi, type RobotSSH, type RobotSSHKeys as Keys } from "../api.js";
+import { robotSSHApi, type RobotSSH } from "../api.js";
 import { bilingual } from "../i18n.js";
 import { CopyButton } from "./CopyButton.js";
-import { headsetState } from "../lib/robotVR.js";
+import { RobotVRHeadsets } from "./RobotVRHeadsets.js";
 import "./robotSSHKeys.css";
 
 // The robots' half of the SSH key page: every key above logs in to each robot's x86 and Orin (the Addon s1u-robot
@@ -40,15 +40,6 @@ export function RobotSSHKeys({ zh }: { zh: boolean }) {
     );
   }
   if (robots === null) return null;
-  const keys = (computer: Keys | null, kind: "host" | "clients") =>
-    computer === null ? <span className="muted">{t("未上报", "not published")}</span> :
-      computer[kind].length === 0 ? <span className="muted">—</span> :
-        computer[kind].map((key) => (
-          <div key={key} className="robot-ssh-key">
-            <code title={key}>{key}</code>
-            <CopyButton value={key} zh={zh} iconOnly />
-          </div>
-        ));
   return (
     <section className="table-panel robot-ssh-keys">
       <div className="storage-table-heading">
@@ -66,99 +57,50 @@ export function RobotSSHKeys({ zh }: { zh: boolean }) {
           <CopyButton value={texts.known_hosts} zh={zh} label={t("复制 known_hosts", "Copy known_hosts")} />
         </span>
       </div>
-      <table>
-        <thead>
-          <tr>
-            <th>{t("机器人", "Robot")}</th>
-            <th>{t("x86 地址", "x86 address")}</th>
-            <th>{t("x86 主机公钥", "x86 host keys")}</th>
-            <th>{t("x86 账户公钥", "x86 account keys")}</th>
-            <th>{t("Orin 主机公钥", "Orin host keys")}</th>
-            <th>{t("Orin 账户公钥", "Orin account keys")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {robots.map((robot) => (
-            <tr key={`${robot.namespace}/${robot.name}`}>
-              <td>{robot.displayName || robot.name}<div className="muted">{robot.name}</div></td>
-              <td><code>{robot.address || "—"}</code></td>
-              <td>{keys(robot.x86, "host")}</td>
-              <td>{keys(robot.x86, "clients")}</td>
-              <td>{keys(robot.orin, "host")}</td>
-              <td>{keys(robot.orin, "clients")}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <RobotKeyTable robots={robots} zh={zh} />
       <RobotVRHeadsets robots={robots} zh={zh} />
     </section>
   );
 }
 
-function RobotVRHeadsets({ robots, zh }: { robots: RobotSSH[]; zh: boolean }) {
+function RobotKeyTable({ robots, zh }: { robots: RobotSSH[]; zh: boolean }) {
   const t = bilingual(zh);
-  // Every Orin's adb server offers the same keys (the vendor image's and RLark's site key), so a headset that allows
-  // one of them once is trusted on every robot: each key once, by its fingerprint, the one headsets are asked for first.
-  const adbKeys = [...new Map(robots.flatMap((robot) => robot.vr?.keys ?? []).map((key) => [key.fingerprint, key])).values()]
-    .sort((a, b) => Number(b.role === "prompt") - Number(a.role === "prompt"));
-  const prompted = adbKeys.find((key) => key.role === "prompt");
-  const headsets = robots.flatMap((robot) => (robot.vr?.headsets ?? []).map((headset) => ({ robot, headset })));
   return (
-    <>
-      <div className="storage-table-heading">
-        <div>
-          <strong>{t("VR 头显", "VR headsets")}</strong>
-          <small>
-            {t(
-              "插在机器人 Orin 上的头显（每 10 秒读一次）。头显的“允许 USB 调试”弹窗显示的是下面第一把公钥的指纹；勾“始终允许”后，头显插到任何一台机器人上都不用再授权。头显状态只用于显示，不影响机器人使用。",
-              "Headsets plugged into a robot's Orin (read every 10 s). A headset's USB debugging prompt shows the first key's fingerprint below; once it is always allowed, the headset is trusted on every robot. The state is shown only: the robot's use does not depend on it.",
-            )}
-          </small>
-        </div>
-      </div>
-      {adbKeys.length > 0 && (
-        <div className="robot-vr-keys">
-          {adbKeys.map((key) => (
-            <div key={key.fingerprint} className="robot-ssh-key">
-              <span className="muted">{key.role === "prompt" ? t("弹窗询问的公钥", "Prompted key") : t("站点公钥", "Site key")}</span>
-              <code title={key.public}>{key.fingerprint}</code>
-              <CopyButton value={key.public} zh={zh} iconOnly />
-            </div>
-          ))}
-        </div>
-      )}
-      <table>
-        <thead>
-          <tr>
-            <th>{t("头显", "Headset")}</th>
-            <th>{t("序列号", "Serial")}</th>
-            <th>{t("机器人", "Robot")}</th>
-            <th>{t("状态", "State")}</th>
-            <th>{t("公钥", "Key")}</th>
+    <table>
+      <thead>
+        <tr>
+          <th>{t("机器人", "Robot")}</th>
+          <th>{t("x86 地址", "x86 address")}</th>
+          <th>{t("x86 主机公钥", "x86 host keys")}</th>
+          <th>{t("x86 账户公钥", "x86 account keys")}</th>
+          <th>{t("Orin 主机公钥", "Orin host keys")}</th>
+          <th>{t("Orin 账户公钥", "Orin account keys")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {robots.map((robot) => (
+          <tr key={`${robot.namespace}/${robot.name}`}>
+            <td>{robot.displayName || robot.name}<div className="muted">{robot.name}</div></td>
+            <td><code>{robot.address || "—"}</code></td>
+            <td><PublishedKeys keys={robot.x86?.host} zh={zh} /></td>
+            <td><PublishedKeys keys={robot.x86?.clients} zh={zh} /></td>
+            <td><PublishedKeys keys={robot.orin?.host} zh={zh} /></td>
+            <td><PublishedKeys keys={robot.orin?.clients} zh={zh} /></td>
           </tr>
-        </thead>
-        <tbody>
-          {headsets.length === 0 && <tr><td colSpan={5} className="muted">{t("没有机器人插着头显", "No robot has a headset plugged in")}</td></tr>}
-          {headsets.map(({ robot, headset }) => {
-            const state = headsetState(headset, zh);
-            return (
-              <tr key={`${robot.namespace}/${robot.name}/${headset.serial}`}>
-                <td>{headset.name || "—"}</td>
-                <td><code>{headset.serial}</code></td>
-                <td>{robot.displayName || robot.name}</td>
-                <td className={state.tone === "ready" ? "" : "robot-vr-warn"}>{state.text}</td>
-                <td>
-                  {headset.usb === "unauthorized"
-                    ? <>{t("待授权：", "To allow: ")}<code>{prompted?.fingerprint ?? "—"}</code></>
-                    : headset.usb === "device"
-                      ? t("已信任上面的公钥之一", "Trusts one of the keys above")
-                      : <span className="muted">—</span>}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </>
+        ))}
+      </tbody>
+    </table>
   );
+}
+
+// One computer's host or account keys; undefined where the computer has published nothing.
+function PublishedKeys({ keys, zh }: { keys?: string[]; zh: boolean }) {
+  if (!keys) return <span className="muted">{bilingual(zh)("未上报", "not published")}</span>;
+  if (keys.length === 0) return <span className="muted">—</span>;
+  return keys.map((key) => (
+    <div key={key} className="robot-ssh-key">
+      <code title={key}>{key}</code>
+      <CopyButton value={key} zh={zh} iconOnly />
+    </div>
+  ));
 }

@@ -1,7 +1,15 @@
-import type { AuditEvent, IAMSession, IAMUser } from "./api.js";
+import type { AuditEvent, IAMUser } from "./api.js";
 
 export interface MockIAMUser extends IAMUser {
   password: string;
+}
+
+export interface MockIAMSession {
+  id: string;
+  userId: string;
+  createdAt: string;
+  revokedAt: string | null;
+  ip: string;
 }
 
 const hoursAgo = (hours: number) =>
@@ -60,24 +68,27 @@ export const initialUsers: MockIAMUser[] = [
   },
 ];
 
-export const initialSessions: IAMSession[] = [
+export const initialSessions: MockIAMSession[] = [
   {
     id: "session-admin-1",
     userId: "u_admin",
     createdAt: hoursAgo(2),
     revokedAt: null,
+    ip: "192.0.2.10",
   },
   {
     id: "session-user-1",
     userId: "u_user",
     createdAt: hoursAgo(3),
     revokedAt: null,
+    ip: "192.0.2.32",
   },
   {
     id: "session-lin-1",
     userId: "u_lin",
     createdAt: hoursAgo(26),
     revokedAt: null,
+    ip: "192.0.2.51",
   },
 ];
 

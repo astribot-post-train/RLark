@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import type { ImageRegistryItem } from "../../backend";
 import { formatChinaDateTime } from "../../utils/time.js";
-import { registryBrowseApi, registryError, type RegistryTagDetailPage } from "../api";
+import { registryBrowseApi, registryError, type RegistryTagDetailPage } from "../registryApi";
 import { CopyButton } from "../components/CopyButton";
 import { useEscape } from "../components/dialogKeyboard";
 import { bilingual } from "../i18n";

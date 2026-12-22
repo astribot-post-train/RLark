@@ -103,7 +103,7 @@ export function nodeLinkHealth(
   return "connected";
 }
 
-export function nodeNetworkKey(node: CRDNode): string {
+export function nodeNetworkKey(node: { metadata: Pick<CRDNode["metadata"], "namespace" | "name"> }): string {
   return `${node.metadata.namespace ?? ""}/${node.metadata.name}`;
 }
 

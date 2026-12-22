@@ -8,7 +8,10 @@ const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
 ])).join("\n");
-const rejoinHook = await readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8");
+const rejoinHook = (await Promise.all([
+  readFile(new URL("../src/astribot/lib/robotRejoinRequest.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8"),
+])).join("\n");
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
 const api = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 const joinNode = await readFile(new URL("../src/astribot/pages/JoinNode.tsx", import.meta.url), "utf8");
@@ -71,7 +74,8 @@ test("a code still waiting or expired points at reissue, not at an automatic com
 
 test("the card's Rejoin submits a joined robot and never navigates; the manual entry is Add node's machine workspace", () => {
   assert.match(rejoinHook, /assessRobotRejoin\(\{/);
-  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{assessment\.message\}` \}\)\)/);
+  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{message\}` \}\)\)/);
+  assert.match(rejoinHook, /if \(assessment\.kind !== "joined-offline"\) \{\s*explain\(assessment\.message\);\s*return;/);
   assert.match(page, /const manualRobotRejoin = \(item: StationItem\) =>/);
   assert.match(page, /onJoin\(undefined, \{ \.\.\.\(cluster \? \{ clusterID: cluster\.id \} : \{\}\), method: "machines" \}\)/);
   assert.doesNotMatch(page, /nodeJoinsApi/);

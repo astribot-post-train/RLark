@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 import type { CRDNode } from "../../types";
+import { formatChinaDateTime } from "../../utils/time.js";
 import { bilingual } from "../i18n.js";
-import { CopyButton } from "./CopyButton.js";
 import {
   nodeClockContested,
   nodeClockLine,
@@ -13,7 +14,16 @@ import {
   vendorPageURL,
   type NodeNetworkDisplay,
 } from "../lib/nodeNetwork.js";
-import { formatChinaDateTime } from "../../utils/time.js";
+import { CopyButton } from "./CopyButton.js";
+
+function NetworkLine({ label, tone = "", title, children }: { label: string; tone?: string; title?: string; children: ReactNode }) {
+  return (
+    <span className={`node-network-line${tone && ` ${tone}`}`} title={title}>
+      <span className="node-network-label">{label}</span>
+      {children}
+    </span>
+  );
+}
 
 // lan is the address of a robot's entry device (its Orin) on its site's network, where a scan last saw it.
 export function NodeNetworkAddresses({ node, network, lan, zh }: {
@@ -23,65 +33,55 @@ export function NodeNetworkAddresses({ node, network, lan, zh }: {
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const model = nodeNetworkModel(node, network);
+  const { addresses, message, reportedAt } = nodeNetworkModel(node, network);
   const vendorPage = vendorPageURL(node);
   const messages = {
     unreported: t("未上报", "Not reported"),
     stale: t("上次上报", "Last reported"),
     unavailable: t("数据不可用", "Unavailable"),
   };
+  const copyButton = (address: string, label: string) => (
+    <CopyButton value={address} zh={zh} iconOnly className="node-network-copy" label={`${label} ${address}`} />
+  );
   return (
     <span className="node-network-addresses">
-      {!model.addresses.some((entry) => entry.kind === "node") && (
-        <span className="node-network-line">
-          <span className="node-network-label">{t("节点", "Node")}</span>
-          <span>—</span>
-        </span>
-      )}
-      {model.addresses.map((entry) => (
-        <span className="node-network-line" key={`${entry.kind}/${entry.address}`}>
-          <span className="node-network-label">{entry.kind === "wg" ? "WG" : t("节点", "Node")}</span>
-          <code className="node-row-ip" title={[entry.interface, entry.cidr ?? entry.address].filter(Boolean).join(" · ")}>
-            {entry.address}
-          </code>
-          {!(entry.kind === "wg" && model.message === "stale") && (
-            <CopyButton
-              value={entry.address}
-              zh={zh}
-              iconOnly
-              className="node-network-copy"
-              label={`${t("复制", "Copy")} ${entry.kind === "wg" ? "WG" : t("节点 IP", "node IP")} ${entry.address}`}
-            />
-          )}
-        </span>
-      ))}
+      {!addresses.some((entry) => entry.kind === "node") && <NetworkLine label={t("节点", "Node")}><span>—</span></NetworkLine>}
+      {addresses.map((entry) => {
+        const isTunnel = entry.kind === "wg";
+        return (
+          <NetworkLine key={`${entry.kind}/${entry.address}`} label={isTunnel ? "WG" : t("节点", "Node")}>
+            <code className="node-row-ip" title={[entry.interface, entry.cidr ?? entry.address].filter(Boolean).join(" · ")}>
+              {entry.address}
+            </code>
+            {!(isTunnel && message === "stale") &&
+              copyButton(entry.address, isTunnel ? t("复制 WG", "Copy WG") : t("复制 节点 IP", "Copy node IP"))}
+          </NetworkLine>
+        );
+      })}
       {lan && (
-        <span
-          className="node-network-line"
+        <NetworkLine
+          label={t("局域网", "LAN")}
           title={t("Orin 在局域网的地址，最近一次扫描看到的", "The Orin's address on the site's network, where a scan last saw it")}
         >
-          <span className="node-network-label">{t("局域网", "LAN")}</span>
           <code className="node-row-ip">{lan}</code>
-          <CopyButton value={lan} zh={zh} iconOnly className="node-network-copy" label={`${t("复制 局域网", "Copy LAN")} ${lan}`} />
-        </span>
+          {copyButton(lan, t("复制 局域网", "Copy LAN"))}
+        </NetworkLine>
       )}
       {vendorPage && (
-        <span className="node-network-line">
-          <span className="node-network-label">{t("厂商", "Vendor")}</span>
+        <NetworkLine label={t("厂商", "Vendor")}>
           <a className="node-vendor-page" href={vendorPage} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>
             {t("厂商页面", "Vendor page")}
             <ExternalLink size={12} aria-hidden="true" />
           </a>
-        </span>
+        </NetworkLine>
       )}
-      {model.message && (
-        <span className={`node-network-line node-network-note ${model.message}`}>
-          <span className="node-network-label">WG</span>
+      {message && (
+        <NetworkLine label="WG" tone={`node-network-note ${message}`}>
           <span>
-            {messages[model.message]}
-            {model.message === "stale" && model.reportedAt ? ` · ${formatChinaDateTime(model.reportedAt)}` : ""}
+            {messages[message]}
+            {message === "stale" && reportedAt ? ` · ${formatChinaDateTime(reportedAt)}` : ""}
           </span>
-        </span>
+        </NetworkLine>
       )}
     </span>
   );
@@ -98,24 +98,22 @@ export function NodeLinkState({ network, zh }: { network?: NodeNetworkDisplay; z
     nodeClockContested(clock) ? "down" : { Aligned: "connected", Off: "down", Unknown: "unknown" }[clock.state];
   return (
     <span className="node-network-addresses">
-      <span className={`node-network-line node-link ${nodeLinkHealth(site)}`} title={site.summary || undefined}>
-        <span className="node-network-label">{t("链路", "Link")}</span>
+      <NetworkLine label={t("链路", "Link")} tone={`node-link ${nodeLinkHealth(site)}`} title={site.summary || undefined}>
         <span>{nodeLinkLine(site, zh)}</span>
-      </span>
+      </NetworkLine>
       {site.clock && (
-        <span
-          className={`node-network-line node-link ${clockTone(site.clock)}`}
+        <NetworkLine
+          label={t("时钟", "Clock")}
+          tone={`node-link ${clockTone(site.clock)}`}
           title={site.clock.reason || `${t("测量误差 ", "")}±${(site.clock.round_trip_ms / 2).toFixed(0)} ms`}
         >
-          <span className="node-network-label">{t("时钟", "Clock")}</span>
           <span>{nodeClockLine(site.clock, zh)}</span>
-        </span>
+        </NetworkLine>
       )}
       {site.self && selfLine && (
-        <span className={`node-network-line node-link ${nodeSelfTone(site)}`} title={site.self.actions.at(-1)?.result}>
-          <span className="node-network-label">{t("自愈", "Self-heal")}</span>
+        <NetworkLine label={t("自愈", "Self-heal")} tone={`node-link ${nodeSelfTone(site)}`} title={site.self.actions.at(-1)?.result}>
           <span>{selfLine}</span>
-        </span>
+        </NetworkLine>
       )}
     </span>
   );

@@ -138,14 +138,14 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /while \(next\)/);
   assert.match(stations, /publicInventory\s*\?\s*\{\s*metadata:\s*item\.metadata\s*\}/);
   assert.match(stations, /useRobotMachines\(!publicInventory && data\.items\.length > 0\)/);
-  assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower \}/);
+  assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower, refreshAll: refreshRobotPowerNodes \}/);
   assert.match(stations, /useNodeEvents\([\s\S]*?\),\s*!publicInventory,?\s*\)/);
   assert.match(stations, /fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
   assert.match(stations, /metadata\?\.labels \?\? robot\.labels/);
   assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
   const restartAPI = apiSource.slice(apiSource.indexOf("requestRestart(node:"), apiSource.indexOf("// Home (初始姿势)"));
   assert.match(restartAPI, /if \(webBase\(\) === "\/rlark"\)/);
-  assert.match(restartAPI, /\/machine-restart`[\s\S]*?method: "POST"/);
+  assert.match(restartAPI, /nodePath\(node, "machine-restart", namespace\)[\s\S]*?method: "POST"/);
   assert.match(restartAPI, /return nodesApi\.patch\(node,[\s\S]*?RESTART_REQUEST_LABEL/);
   assert.match(apiSource, /machine-restart/);
   assert.match(apiSource, /labels: \{ \[RESTART_REQUEST_LABEL\]: requestID \}/);
@@ -174,7 +174,7 @@ test("admin scan and robot endpoints are in the method-and-path allowlist", () =
 });
 
 test("guest and station-operator cannot see or call administrator operations", () => {
-  const allow = guest.slice(guest.indexOf("function isGuestAllowedRequest"), guest.indexOf("async function guestFetch"));
+  const allow = guest.slice(guest.indexOf("const guestCalls"), guest.indexOf("async function guestFetch"));
   assert.match(allow, /\/api\/v1\/station\/stations/);
   assert.match(allow, /cameras/);
   assert.doesNotMatch(allow, /site-network/);

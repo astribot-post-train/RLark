@@ -19,95 +19,118 @@ interface RetryClearProps {
   showSudo?: boolean;
 }
 
+const blank = { user: "", password: "", sudoPassword: "", machineGone: false };
+type Typed = typeof blank;
+
+// The two forms' own part of the props, with what is typed so far.
+interface FormProps extends Pick<RetryClearProps, "zh" | "view" | "pending" | "showSudo"> {
+  typed: Typed;
+  type: (patch: Partial<Typed>) => void;
+  onSend: () => void;
+}
+
 // Under a cluster's making or an SSH join that does not run: retry from the stage it stopped at, or clear it. The
 // account and password typed here are sent with that one request and forgotten.
 export function RetryClear({
   zh, view, user, pending, run, retry, clear, clearNote, clearLabel, clearReach, goneWhy = "", showSudo = false,
 }: RetryClearProps) {
-  const [retryUser, setRetryUser] = useState("");
-  const [password, setPassword] = useState("");
-  const [sudoPassword, setSudoPassword] = useState("");
-  const [machineGone, setMachineGone] = useState(false);
+  const [typed, setTyped] = useState(blank);
+  const account = typed.user || user;
   const send = (work: () => Promise<unknown>) =>
-    run(async () => {
+    void run(async () => {
       await work();
-      setPassword("");
-      setSudoPassword("");
-      setRetryUser("");
-      setMachineGone(false);
+      setTyped(blank);
     });
-
-  const t = bilingual(zh);
-  const passwordInput = (value: string, set: (value: string) => void) => (
-    <input type="password" autoComplete="new-password" value={value} onChange={(event) => set(event.target.value)} />
-  );
-  const sudoField = showSudo && (
-    <label>
-      <span>
-        {t("sudo 密码（不同于 SSH 时填写）", "sudo password (when different from SSH)")}
-        {passwordInput(sudoPassword, setSudoPassword)}
-      </span>
-    </label>
-  );
-
+  const form = { zh, view, pending, showSudo, typed, type: (patch: Partial<Typed>) => setTyped((current) => ({ ...current, ...patch })) };
   return (
     <>
       {view.canRetry && (
-        <form
-          className="cert-form provision-retry"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void send(() => retry(retryUser || user, password, sudoPassword));
-          }}
-        >
-          {view.retryNeedsPassword && (
-            <>
-              <label>
-                <span>{t("SSH 账号", "SSH account")}</span>
-                <input value={retryUser || user} onChange={(event) => setRetryUser(event.target.value)} />
-              </label>
-              {sudoField}
-              <label>
-                <span>{t("SSH 密码（这一步要重新登录机器）", "SSH password (this stage logs in again)")}</span>
-                {passwordInput(password, setPassword)}
-              </label>
-            </>
-          )}
-          <button type="submit" className="primary-button" disabled={pending || (view.retryNeedsPassword && !password)}>
-            {t("从这一步重试", "Retry from this stage")}
-          </button>
-        </form>
+        <RetryForm {...form} account={account} onSend={() => send(() => retry(account, typed.password, typed.sudoPassword))} />
       )}
       {view.canClear && (
-        <div className="provision-clear">
-          <small>{clearNote}</small>
-          <div className="cert-form">
-            {view.clearReachesMachine && !view.retryNeedsPassword && !machineGone && (
-              <label>
-                <span>{t(`SSH 密码（${clearReach}）`, `SSH password (${clearReach})`)}</span>
-                {passwordInput(password, setPassword)}
-              </label>
-            )}
-            {view.clearReachesMachine && !machineGone && sudoField}
-            {view.clearReachesMachine && (
-              <label className="provision-clear-gone">
-                <input type="checkbox" checked={machineGone} onChange={(event) => setMachineGone(event.target.checked)} />
-                <span>
-                  {t(`机器已经不在了${goneWhy}：只清 RLark 里的记录`, `The machine is gone${goneWhy}: clear RLark's records only`)}
-                </span>
-              </label>
-            )}
-            <button
-              type="button"
-              className="secondary-button danger"
-              disabled={pending || (view.clearReachesMachine && !machineGone && !password)}
-              onClick={() => void send(() => clear(retryUser || user, machineGone ? "" : password, machineGone, sudoPassword))}
-            >
-              {clearLabel}
-            </button>
-          </div>
-        </div>
+        <ClearForm
+          {...form} note={clearNote} label={clearLabel} reach={clearReach} goneWhy={goneWhy}
+          onSend={() => send(() => clear(account, typed.machineGone ? "" : typed.password, typed.machineGone, typed.sudoPassword))}
+        />
       )}
     </>
   );
+}
+
+function RetryForm({ zh, view, pending, showSudo, typed, type, account, onSend }: FormProps & { account: string }) {
+  const t = bilingual(zh);
+  return (
+    <form
+      className="cert-form provision-retry"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSend();
+      }}
+    >
+      {view.retryNeedsPassword && (
+        <>
+          <label>
+            <span>{t("SSH 账号", "SSH account")}</span>
+            <input value={account} onChange={(event) => type({ user: event.target.value })} />
+          </label>
+          {showSudo && <SudoField zh={zh} typed={typed} type={type} />}
+          <label>
+            <span>{t("SSH 密码（这一步要重新登录机器）", "SSH password (this stage logs in again)")}</span>
+            <PasswordInput value={typed.password} onChange={(password) => type({ password })} />
+          </label>
+        </>
+      )}
+      <button type="submit" className="primary-button" disabled={pending || (view.retryNeedsPassword && !typed.password)}>
+        {t("从这一步重试", "Retry from this stage")}
+      </button>
+    </form>
+  );
+}
+
+function ClearForm({ zh, view, pending, showSudo, typed, type, note, label, reach, goneWhy, onSend }: FormProps & {
+  note: string; label: string; reach: string; goneWhy: string;
+}) {
+  const t = bilingual(zh);
+  const logsIn = view.clearReachesMachine && !typed.machineGone;
+  return (
+    <div className="provision-clear">
+      <small>{note}</small>
+      <div className="cert-form">
+        {/* A retry that logs in asks for the same password above. */}
+        {logsIn && !view.retryNeedsPassword && (
+          <label>
+            <span>{t(`SSH 密码（${reach}）`, `SSH password (${reach})`)}</span>
+            <PasswordInput value={typed.password} onChange={(password) => type({ password })} />
+          </label>
+        )}
+        {logsIn && showSudo && <SudoField zh={zh} typed={typed} type={type} />}
+        {view.clearReachesMachine && (
+          <label className="provision-clear-gone">
+            <input type="checkbox" checked={typed.machineGone} onChange={(event) => type({ machineGone: event.target.checked })} />
+            <span>
+              {t(`机器已经不在了${goneWhy}：只清 RLark 里的记录`, `The machine is gone${goneWhy}: clear RLark's records only`)}
+            </span>
+          </label>
+        )}
+        <button type="button" className="secondary-button danger" disabled={pending || (logsIn && !typed.password)} onClick={onSend}>
+          {label}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SudoField({ zh, typed, type }: Pick<FormProps, "zh" | "typed" | "type">) {
+  return (
+    <label>
+      <span>
+        {bilingual(zh)("sudo 密码（不同于 SSH 时填写）", "sudo password (when different from SSH)")}
+        <PasswordInput value={typed.sudoPassword} onChange={(sudoPassword) => type({ sudoPassword })} />
+      </span>
+    </label>
+  );
+}
+
+function PasswordInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return <input type="password" autoComplete="new-password" value={value} onChange={(event) => onChange(event.target.value)} />;
 }

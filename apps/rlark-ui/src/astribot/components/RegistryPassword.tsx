@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy as CopyIcon, Eye, EyeOff } from "lucide-react";
-import { registryBrowseApi } from "../api";
+import { registryBrowseApi } from "../registryApi";
 import { copyText } from "../../utils/clipboard";
 import { bilingual } from "../i18n";
 import "./RegistryPassword.css";
@@ -59,8 +59,7 @@ export function RegistryPassword({
           {password !== null && (
             <button type="button" className="registry-password-button" aria-label={copyLabel} title={copyLabel}
               onClick={() => void copyText(password)
-                .then((ok) => setPasswordStatus(ok ? t("已复制", "Copied") : t("复制失败", "Copy failed")))
-                .catch(() => setPasswordStatus(t("复制失败", "Copy failed")))}>
+                .then((ok) => setPasswordStatus(ok ? t("已复制", "Copied") : t("复制失败", "Copy failed")))}>
               <CopyIcon size={16} />
             </button>
           )}

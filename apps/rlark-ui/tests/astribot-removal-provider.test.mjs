@@ -3,7 +3,7 @@ import test from "node:test";
 import * as nodeRemoval from "../dist/test/astribot/lib/nodeRemoval.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import { randomUUID } from "../dist/test/astribot/lib/randomUUID.js";
-import { fakeWindow, mountHook, settled } from "./react-hooks.mjs";
+import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
 
 const removal = (name, phase, { ageHours = 1, nodeName = "worker-1" } = {}) => ({
   metadata: { name, creationTimestamp: new Date(Date.now() - ageHours * 3600_000).toISOString() },
@@ -15,13 +15,14 @@ const removal = (name, phase, { ageHours = 1, nodeName = "worker-1" } = {}) => (
 async function mountProvider({ pages, removeNode }) {
   const browser = fakeWindow();
   const requestIDs = [];
+  const api = {
+    stationsApi: { listNodeOperations: async (_cluster, _signal, token) => pages()[token ?? 0] },
+    selfHealApi: { removeNode: (_cluster, _node, requestID) => (requestIDs.push(requestID), removeNode()) },
+  };
   const mounted = mountHook("components/RemovalProgress.tsx", {
-    "../api": {
-      stationsApi: { listNodeOperations: async (_cluster, _signal, token) => pages()[token ?? 0] },
-      selfHealApi: { removeNode: (_cluster, _node, requestID) => (requestIDs.push(requestID), removeNode()) },
-    },
+    "../api": api,
     "../lib/nodeRemoval": nodeRemoval,
-    "../lib/robotRejoinTask": robotRejoinTask,
+    "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./robotRejoinTask.js": robotRejoinTask }),
     "../lib/randomUUID": { randomUUID },
     "../i18n": { bilingual: (zh) => (chinese, english) => (zh ? chinese : english) },
     "./removalProgressContext": { RemovalProgressContext: { Provider: "Provider" } },

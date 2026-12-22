@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { imageRegistriesApi, type ImageRegistryItem } from "../../backend";
-import { registryBrowseApi, registryError } from "../api";
+import { registryBrowseApi, registryError } from "../registryApi";
 import { formatRelativeTime } from "../lib/stationDisplay";
 import { bilingual } from "../i18n";
 import "./RegistryImagePicker.css";
@@ -70,53 +70,62 @@ export function RegistryImagePicker({ zh, value, onChange, recentImages, errorId
   );
 }
 
-function RegistryBrowser({ zh, onSelect }: { zh: boolean; onSelect: (image: string) => void }) {
-  const t = bilingual(zh);
+// What the open browser shows: the registries, then a registry's repositories or a repository's tags, a page at a time.
+function useRegistryPages(zh: boolean) {
   const [registries, setRegistries] = useState<ImageRegistryItem[]>([]);
-  const [registryId, setRegistryId] = useState("");
-  const [repository, setRepository] = useState("");
-  const [cursors, setCursors] = useState<string[]>([""]);
+  const [place, setPlace] = useState({ registryId: "", repository: "", cursors: [""] });
   const [page, setPage] = useState<Page | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
-  const selectedRegistry = registries.find((item) => item.id === registryId);
+  const [retries, setRetries] = useState(0);
+  const { registryId, repository, cursors } = place;
 
-  // What the open browser shows: the registries, then a registry's repositories or a repository's tags.
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     const cursor = cursors[cursors.length - 1];
+    const read = async () => {
+      if (!registryId) {
+        const items = await imageRegistriesApi.list(signal);
+        if (!signal.aborted) setRegistries(items);
+        return;
+      }
+      const next = repository
+        ? await registryBrowseApi.tags(registryId, repository, cursor, signal)
+        : await registryBrowseApi.repositories(registryId, cursor, signal);
+      if (!signal.aborted) setPage(next);
+    };
     setPage(null);
     setLoading(true);
     setError("");
-    const read: Promise<() => void> = !registryId
-      ? imageRegistriesApi.list(signal).then((items) => () => setRegistries(items))
-      : (repository
-          ? registryBrowseApi.tags(registryId, repository, cursor, signal)
-          : registryBrowseApi.repositories(registryId, cursor, signal)
-        ).then((result) => () => setPage(result));
-    read
-      .then((show) => { if (!signal.aborted) show(); })
+    read()
       .catch((cause: unknown) => { if (!signal.aborted) setError(registryError(cause, zh)); })
       .finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [registryId, repository, cursors, zh, retry]);
+  }, [registryId, repository, cursors, zh, retries]);
 
-  const chooseRepository = (name: string) => { setRepository(name); setCursors([""]); setPage(null); };
-  const choose = (item: string) => {
-    if (!repository) return chooseRepository(item);
-    onSelect(`${selectedRegistry!.registry}/${repository}:${item}`);
+  // A new place shows nothing of the one before it, not even for the draw that comes ahead of its read.
+  const go = (next: Partial<typeof place>) => {
+    setPlace({ ...place, ...next });
+    setPage(null);
+    setError("");
   };
+  return { registries, ...place, page, loading, error, go, retry: () => setRetries((count) => count + 1) };
+}
+
+function RegistryBrowser({ zh, onSelect }: { zh: boolean; onSelect: (image: string) => void }) {
+  const t = bilingual(zh);
+  const { registries, registryId, repository, cursors, page, loading, error, go, retry } = useRegistryPages(zh);
+  const selectedRegistry = registries.find((item) => item.id === registryId);
+  const openRepository = (name: string) => go({ repository: name, cursors: [""] });
+  const choose = (item: string) =>
+    repository ? onSelect(`${selectedRegistry!.registry}/${repository}:${item}`) : openRepository(item);
 
   return (
     <div className="image-picker-browser">
       <label>
         {t("镜像仓库", "Registry")}
-        <select
-          value={registryId}
-          onChange={(event) => { setRegistryId(event.target.value); setRepository(""); setCursors([""]); setPage(null); setError(""); }}
-        >
+        <select value={registryId} onChange={(event) => go({ registryId: event.target.value, repository: "", cursors: [""] })}>
           <option value="">{t("请选择仓库", "Select a registry")}</option>
           {registries.map((item) => (
             <option key={item.id} value={item.id}>{item.name} · {item.registry}</option>
@@ -127,38 +136,49 @@ function RegistryBrowser({ zh, onSelect }: { zh: boolean; onSelect: (image: stri
       {error && (
         <div role="alert">
           <p>{error}</p>
-          <button type="button" className="secondary-button" onClick={() => setRetry((count) => count + 1)}>{t("重试", "Retry")}</button>
+          <button type="button" className="secondary-button" onClick={retry}>{t("重试", "Retry")}</button>
         </div>
       )}
       {!loading && !error && registries.length === 0 && (
         <p>{t("没有已配置的镜像仓库，请手动输入镜像地址。", "No registries are configured. Enter an image reference manually.")}</p>
       )}
       {selectedRegistry && repository && (
-        <button type="button" className="secondary-button" onClick={() => chooseRepository("")}>{t("返回镜像列表", "Back to repositories")}</button>
+        <button type="button" className="secondary-button" onClick={() => openRepository("")}>{t("返回镜像列表", "Back to repositories")}</button>
       )}
       {selectedRegistry && page && !loading && !error && (
-        <>
-          <div className="image-picker-heading">
-            {repository ? `${t("标签", "Tags")}: ${repository}` : t("仓库镜像", "Repository images")}
-          </div>
-          {page.items.length === 0 && <p>{t("当前页没有内容。", "This page is empty.")}</p>}
-          <div className="image-picker-results">
-            {page.items.map((item) => (
-              <button key={item} type="button" className="image-picker-option" onClick={() => choose(item)}>
-                <strong>{item}</strong>
-              </button>
-            ))}
-          </div>
-          <div className="image-picker-pagination">
-            <button type="button" className="secondary-button" disabled={cursors.length === 1} onClick={() => setCursors((cur) => cur.slice(0, -1))}>
-              {t("上一页", "Previous")}
-            </button>
-            <button type="button" className="secondary-button" disabled={!page.next || cursors.includes(page.next)} onClick={() => setCursors((cur) => [...cur, page.next])}>
-              {t("下一页", "Next")}
-            </button>
-          </div>
-        </>
+        <RegistryPage
+          page={page} heading={repository ? `${t("标签", "Tags")}: ${repository}` : t("仓库镜像", "Repository images")}
+          cursors={cursors} onCursors={(next) => go({ cursors: next })} onChoose={choose} zh={zh}
+        />
       )}
     </div>
+  );
+}
+
+// cursors are those of the pages from the first to this one.
+function RegistryPage({ page, heading, cursors, onCursors, onChoose, zh }: {
+  page: Page; heading: string; cursors: string[]; onCursors: (cursors: string[]) => void; onChoose: (item: string) => void; zh: boolean;
+}) {
+  const t = bilingual(zh);
+  return (
+    <>
+      <div className="image-picker-heading">{heading}</div>
+      {page.items.length === 0 && <p>{t("当前页没有内容。", "This page is empty.")}</p>}
+      <div className="image-picker-results">
+        {page.items.map((item) => (
+          <button key={item} type="button" className="image-picker-option" onClick={() => onChoose(item)}>
+            <strong>{item}</strong>
+          </button>
+        ))}
+      </div>
+      <div className="image-picker-pagination">
+        <button type="button" className="secondary-button" disabled={cursors.length === 1} onClick={() => onCursors(cursors.slice(0, -1))}>
+          {t("上一页", "Previous")}
+        </button>
+        <button type="button" className="secondary-button" disabled={!page.next || cursors.includes(page.next)} onClick={() => onCursors([...cursors, page.next])}>
+          {t("下一页", "Next")}
+        </button>
+      </div>
+    </>
   );
 }

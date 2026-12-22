@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { Eye, EyeOff, LockKeyhole, UserRound } from "lucide-react";
 import { withWebBase } from "../lib/webBase";
 import { iamText as text } from "./i18n";
-import { loadDemoAccounts, type DemoAccount } from "./api";
+import { loadDemoAccounts, type DemoAccount } from "./client";
 import { iamPortalEnabled } from "./portal";
+import type { LoginForm } from "./useStandaloneSignIn";
 import astribotDark from "./assets/astribot-logo-dark.png";
 import astribotLight from "./assets/astribot-logo-light.png";
 
@@ -41,37 +42,84 @@ function IAMDemoAccounts({
   );
 }
 
-export function IAMLogin({
-  zh, loginName, setLoginName, loginPassword, setLoginPassword, loginError, loginLoading, onSubmit, onRetry,
-}: {
-  zh: boolean; loginName: string; setLoginName: (value: string) => void;
-  loginPassword: string; setLoginPassword: (value: string) => void;
-  loginError: string; loginLoading: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onRetry: () => void;
-}) {
+function IAMBrandPanel({ zh, mock }: { zh: boolean; mock: boolean }) {
+  return (
+    <div className="iam-login-brand-panel">
+      <div className="iam-brand-top">
+        <div className="iam-login-brand">
+          <img src={astribotLight} alt="Astribot" />
+          <img src={zh ? "/rlark-logo-zh-light.png" : "/rlark-logo-en-light.png"} alt="RLark" />
+        </div>
+        {mock && <span className="iam-mock-badge"><i />{text(zh, "mockBadge")}</span>}
+      </div>
+      <div className="iam-brand-foot">
+        <div className="iam-brand-links">
+          <a href="https://www.astribot.com/">{text(zh, "astribotWebsite")} ↗</a>
+          <a href="https://github.com/RLinf/RLark">{text(zh, "rlarkOnGithub")} ↗</a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function IAMLoginForm({ zh, login }: { zh: boolean; login: LoginForm }) {
   const [showPassword, setShowPassword] = useState(false);
+  return (
+    <form id="login-form" className="iam-form" onSubmit={(event) => void login.signIn(event)}>
+      <label className="iam-field">
+        <span>{text(zh, "username")}</span>
+        <span className="iam-login-input">
+          <UserRound size={17} />
+          <input autoComplete="username" value={login.name} onChange={(e) => login.setName(e.target.value)} />
+        </span>
+      </label>
+      <label className="iam-field">
+        <span>{text(zh, "password")}</span>
+        <span className="iam-login-input">
+          <LockKeyhole size={17} />
+          <input
+            type={showPassword ? "text" : "password"}
+            autoComplete="current-password"
+            value={login.password}
+            onChange={(e) => login.setPassword(e.target.value)}
+          />
+          <button
+            type="button"
+            className="iam-visibility-button"
+            aria-label={text(zh, showPassword ? "hidePassword" : "showPassword")}
+            onClick={() => setShowPassword((value) => !value)}
+          >
+            {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+          </button>
+        </span>
+      </label>
+      {login.error && <p className="iam-error iam-login-error" role="alert">{login.error}</p>}
+      <button className="iam-primary iam-login-submit" type="submit" disabled={login.loading}>
+        {login.loading ? (
+          <><span className="iam-spinner" />{text(zh, "loggingIn")}</>
+        ) : (
+          <>{text(zh, "login")}<span aria-hidden="true">↗</span></>
+        )}
+      </button>
+    </form>
+  );
+}
+
+export function IAMLogin({ zh, login, onRetry }: { zh: boolean; login: LoginForm; onRetry: () => void }) {
   const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
   useEffect(() => {
     void loadDemoAccounts().then(setDemoAccounts);
   }, []);
   // The published console signs in at /login; this form belongs to standalone/dev builds.
   if (iamPortalEnabled()) return <IAMPortalSession zh={zh} onRetry={onRetry} />;
+  const mock = demoAccounts.length > 0;
+  const fill = (name: string, password: string) => {
+    login.setName(name);
+    login.setPassword(password);
+  };
   return (
     <section className="iam-login-screen" aria-label={text(zh, "loginTitle")}>
-      <div className="iam-login-brand-panel">
-        <div className="iam-brand-top">
-          <div className="iam-login-brand">
-            <img src={astribotLight} alt="Astribot" />
-            <img src={zh ? "/rlark-logo-zh-light.png" : "/rlark-logo-en-light.png"} alt="RLark" />
-          </div>
-          {demoAccounts.length > 0 && <span className="iam-mock-badge"><i />{text(zh, "mockBadge")}</span>}
-        </div>
-        <div className="iam-brand-foot">
-          <div className="iam-brand-links">
-            <a href="https://www.astribot.com/">{text(zh, "astribotWebsite")} ↗</a>
-            <a href="https://github.com/RLinf/RLark">{text(zh, "rlarkOnGithub")} ↗</a>
-          </div>
-        </div>
-      </div>
+      <IAMBrandPanel zh={zh} mock={mock} />
       <div className="iam-login-form-panel">
         <div className="iam-login-card">
           <div className="iam-login-heading">
@@ -79,32 +127,8 @@ export function IAMLogin({
             <h2>{text(zh, "loginTitle")}</h2>
             <p>{text(zh, "loginHelp")}</p>
           </div>
-          <form id="login-form" className="iam-form" onSubmit={onSubmit}>
-            <label className="iam-field">
-              <span>{text(zh, "username")}</span>
-              <span className="iam-login-input">
-                <UserRound size={17} />
-                <input autoComplete="username" value={loginName} onChange={(e) => setLoginName(e.target.value)} />
-              </span>
-            </label>
-            <label className="iam-field">
-              <span>{text(zh, "password")}</span>
-              <span className="iam-login-input">
-                <LockKeyhole size={17} />
-                <input type={showPassword ? "text" : "password"} autoComplete="current-password" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} />
-                <button type="button" className="iam-visibility-button" aria-label={text(zh, showPassword ? "hidePassword" : "showPassword")} onClick={() => setShowPassword((value) => !value)}>
-                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                </button>
-              </span>
-            </label>
-            {loginError && <p className="iam-error iam-login-error" role="alert">{loginError}</p>}
-            <button className="iam-primary iam-login-submit" type="submit" disabled={loginLoading}>
-              {loginLoading ? <><span className="iam-spinner" />{text(zh, "loggingIn")}</> : <>{text(zh, "login")}<span aria-hidden="true">↗</span></>}
-            </button>
-          </form>
-          {demoAccounts.length > 0 && (
-            <IAMDemoAccounts zh={zh} accounts={demoAccounts} onFill={(n, p) => { setLoginName(n); setLoginPassword(p); }} />
-          )}
+          <IAMLoginForm zh={zh} login={login} />
+          {mock && <IAMDemoAccounts zh={zh} accounts={demoAccounts} onFill={fill} />}
           <div className="iam-form-cobrand">
             <img src={astribotLight} alt="Astribot" className="iam-cobrand-light" />
             <img src={astribotDark} alt="Astribot" className="iam-cobrand-dark" />

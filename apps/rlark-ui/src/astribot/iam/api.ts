@@ -1,6 +1,9 @@
+import { ApiError, AUTH_TOKEN_KEY, errorMessage } from "../../api.js";
 import { withWebBase } from "../lib/webBase.js";
 
 export type IAMRole = "admin" | "operator" | "viewer" | "robot-operator";
+// The roles every console has; robot-operator is there only where the server runs its page.
+export const standardRoles: IAMRole[] = ["admin", "operator", "viewer"];
 export type IAMStatus = "active" | "disabled";
 export type AuditResult = "success" | "failure";
 
@@ -14,13 +17,6 @@ export interface IAMUser {
   lastLoginAt: string | null;
 }
 
-export interface IAMSession {
-  id: string;
-  userId: string;
-  createdAt: string;
-  revokedAt: string | null;
-}
-
 export interface AuditEvent {
   id: string;
   time: string;
@@ -30,13 +26,6 @@ export interface AuditEvent {
   result: AuditResult;
   ip: string;
   detail: string;
-}
-
-export interface DemoAccount {
-  badge: string;
-  username: string;
-  password: string;
-  role: IAMRole;
 }
 
 export interface IAMUserDto {
@@ -61,13 +50,7 @@ export interface IAMSessionDto {
   revokedAt: string | null;
 }
 
-export type IAMSessionView = IAMSession &
-  Partial<
-    Pick<
-      IAMSessionDto,
-      "lastSeenAt" | "expiresAt" | "userAgent" | "ip" | "current"
-    >
-  >;
+export type IAMSessionView = IAMSessionDto & { userId: string };
 
 export interface IAMAuditEventDto {
   id: number;
@@ -95,7 +78,7 @@ export interface IAMMeResponse {
 
 export interface IAMUsersResponse {
   users: IAMUserDto[];
-  stationOperatorEnabled?: boolean;
+  stationOperatorEnabled: boolean;
 }
 
 export interface IAMSessionsResponse {
@@ -106,24 +89,10 @@ export interface IAMAuditResponse {
   events: IAMAuditEventDto[];
 }
 
-export class IAMApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "IAMApiError";
-  }
-}
-
-export const tokenKey = "rlark-auth-token";
-
-async function request<T>(
-  path: string,
-  init: { method?: string; body?: object } = {},
-): Promise<T> {
+// Not the console's request(): that one ends the native session on a 401, which here is the page's to answer.
+async function request<T>(path: string, init: { method?: string; body?: object } = {}): Promise<T> {
   // Admin read endpoints also require a bearer token in the IAM server.
-  const token = sessionStorage.getItem(tokenKey);
+  const token = sessionStorage.getItem(AUTH_TOKEN_KEY);
   const response = await fetch(withWebBase(path), {
     method: init.method ?? "GET",
     headers: {
@@ -134,18 +103,8 @@ async function request<T>(
     credentials: "include",
   });
   if (!response.ok) {
-    let message = `HTTP ${response.status}`;
-    try {
-      const errorBody = (await response.json()) as {
-        message?: unknown;
-        error?: unknown;
-      };
-      if (typeof errorBody.message === "string") message = errorBody.message;
-      else if (typeof errorBody.error === "string") message = errorBody.error;
-    } catch {
-      // Keep the status message when the error response has no JSON body.
-    }
-    throw new IAMApiError(response.status, message);
+    const body: unknown = await response.json().catch(() => undefined);
+    throw new ApiError(response.status, errorMessage(body) || `HTTP ${response.status}`);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -211,21 +170,13 @@ export const iamApi = {
     const response = await request<IAMUsersResponse>("/api/iam/users");
     return {
       users: response.users.map(userFromDto),
-      stationOperatorEnabled: response.stationOperatorEnabled ?? false,
+      stationOperatorEnabled: response.stationOperatorEnabled,
     };
   },
-  createUser(input: {
-    username: string;
-    displayName: string;
-    role: IAMRole;
-    password: string;
-  }) {
+  createUser(input: { username: string; displayName: string; role: IAMRole; password: string }) {
     return request<void>("/api/iam/users", { method: "POST", body: input });
   },
-  updateUser(
-    id: string,
-    input: { displayName: string; role: IAMRole; disabled?: boolean },
-  ) {
+  updateUser(id: string, input: { displayName: string; role: IAMRole; disabled?: boolean }) {
     return request<void>(`/api/iam/users/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: input,
@@ -237,10 +188,10 @@ export const iamApi = {
     });
   },
   resetPassword(id: string, newPassword: string) {
-    return request<void>(
-      `/api/iam/users/${encodeURIComponent(id)}/reset-password`,
-      { method: "POST", body: { newPassword } },
-    );
+    return request<void>(`/api/iam/users/${encodeURIComponent(id)}/reset-password`, {
+      method: "POST",
+      body: { newPassword },
+    });
   },
   async audit() {
     // The most the server gives at once.
@@ -251,34 +202,3 @@ export const iamApi = {
     return request<void>("/api/iam/password", { method: "POST", body: input });
   },
 };
-
-export const iamMockMode =
-  import.meta.env !== undefined && import.meta.env.VITE_DATA_MODE === "mock";
-
-let mockClientPromise: Promise<typeof iamApi> | undefined;
-const loadMockApi = () =>
-  (mockClientPromise ??= import("./mockAdapter.js").then((m) =>
-    m.createMockIamApi(),
-  ));
-
-export const iamClient: typeof iamApi = iamMockMode
-  ? {
-      login: (...args) => loadMockApi().then((c) => c.login(...args)),
-      me: () => loadMockApi().then((c) => c.me()),
-      logout: () => loadMockApi().then((c) => c.logout()),
-      sessions: (...args) => loadMockApi().then((c) => c.sessions(...args)),
-      revokeOtherSessions: () => loadMockApi().then((c) => c.revokeOtherSessions()),
-      userDirectory: () => loadMockApi().then((c) => c.userDirectory()),
-      createUser: (...args) => loadMockApi().then((c) => c.createUser(...args)),
-      updateUser: (...args) => loadMockApi().then((c) => c.updateUser(...args)),
-      removeUser: (...args) => loadMockApi().then((c) => c.removeUser(...args)),
-      resetPassword: (...args) => loadMockApi().then((c) => c.resetPassword(...args)),
-      audit: () => loadMockApi().then((c) => c.audit()),
-      changePassword: (...args) => loadMockApi().then((c) => c.changePassword(...args)),
-    }
-  : iamApi;
-
-export async function loadDemoAccounts(): Promise<DemoAccount[]> {
-  if (!iamMockMode) return [];
-  return (await import("./mockAdapter.js")).iamDemoAccounts;
-}

@@ -19,7 +19,7 @@ const source = readFileSync(new URL("../src/astribot/components/useRobotPower.ts
 const trackedSource = readFileSync(new URL("../src/astribot/components/useTrackedRequests.ts", import.meta.url), "utf8");
 
 test("robot power mount effect re-enables state updates after StrictMode cleanup", () => {
-  assert.match(trackedSource, /useEffect\(\(\) => \{\s*mounted\.current = true;\s*return \(\) => \{\s*mounted\.current = false;/);
+  assert.match(trackedSource, /useEffect\(\(\) => \{\s*mounted\.current = true;\s*const running = timers\.current;\s*return \(\) => \{\s*mounted\.current = false;/);
 });
 
 test("fleet sorting puts severe alerts first with stable name ordering", () => {
@@ -107,7 +107,7 @@ test("virtual windows clamp bounds and retain fixed row geometry", () => {
 });
 
 // The hook outside React: its state slots, its timers on a clock of their own, and the Gateway's setRobotPower.
-function loadPower(setRobotPower, onCoalescedRefresh) {
+function loadPower(setRobotPower, refreshAll) {
   const transpile = (text) => ts.transpileModule(text, { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
   } }).outputText;
@@ -151,7 +151,8 @@ function loadPower(setRobotPower, onCoalescedRefresh) {
   });
   const power = exports.useRobotPower(false, undefined, {
     observe: async (live) => { reads.individual += live.length; return {}; },
-  }, { onCoalescedRefresh });
+    refreshAll,
+  });
   // The slots of requests and batch, in the order the hook declares its state.
   return { power, timers, clock, reads, pending: state[0], message: state[1], requests: state[4], batch: state[5] };
 }

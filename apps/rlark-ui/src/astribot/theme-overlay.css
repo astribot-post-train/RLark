@@ -98,10 +98,6 @@
   color: var(--ink);
 }
 
-html {
-  background: #f7f7f5;
-}
-
 html:has(#root .theme-dark) {
   background: #0b1320;
 }
@@ -288,9 +284,6 @@ html:has(#root .theme-dark) {
   border: 1px solid var(--line);
   border-radius: 14px;
   box-shadow: none;
-}
-
-#root .admin-dashboard-hero {
   min-height: 164px;
   padding: 22px 24px;
 }

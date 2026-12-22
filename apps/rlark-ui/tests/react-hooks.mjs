@@ -2,8 +2,25 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
-// Runs a hook or a component of src outside a browser: its state, its effects and what it returns. modules answers each
-// import by its specifier; one it does not name is an empty module (styles, icons, child components that are not drawn).
+// A file of src as a module. modules answers each import by its specifier; one it does not name is an empty module
+// (styles, icons, child components that are not drawn).
+export function loadModule(path, modules, globals = {}) {
+  const exports = {};
+  const source = readFileSync(new URL(`../src/astribot/${path}`, import.meta.url), "utf8");
+  runInNewContext(ts.transpileModule(source, { compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
+  } }).outputText, {
+    exports, AbortController, console, ...globals,
+    require(name) {
+      if (name === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+      return modules[name] ?? {};
+    },
+  });
+  return exports;
+}
+
+// Runs a hook or a component of src outside a browser: its state, its effects and what it returns. modules are its
+// imports, as for loadModule; a function of the hooks returns them when an import uses hooks too.
 export function mountHook(path, modules, call, globals = {}) {
   const slots = [];
   let index = 0;
@@ -36,18 +53,7 @@ export function mountHook(path, modules, call, globals = {}) {
     useCallback: (callback, deps) => memo(() => callback, deps),
     useEffect: (effect, deps) => effects.push({ own: slot(() => ({})), effect, deps }),
   };
-  const exports = {};
-  const source = readFileSync(new URL(`../src/astribot/${path}`, import.meta.url), "utf8");
-  runInNewContext(ts.transpileModule(source, { compilerOptions: {
-    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
-  } }).outputText, {
-    exports, AbortController, console, ...globals,
-    require(name) {
-      if (name === "react") return react;
-      if (name === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
-      return modules[name] ?? {};
-    },
-  });
+  const exports = loadModule(path, { react, ...(typeof modules === "function" ? modules(react) : modules) }, globals);
   function render() {
     queued = false;
     index = 0;

@@ -21,6 +21,7 @@ const card = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/cameraPreview.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const robotPowerLib = await readFile(new URL("../src/astribot/lib/robotPower.ts", import.meta.url), "utf8");
 const panel = (await Promise.all([
@@ -44,6 +45,7 @@ const stationDisplay = await readFile(new URL("../src/astribot/lib/stationDispla
 const stationsApi = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 const rejoinLib = await readFile(new URL("../src/astribot/lib/robotRejoin.ts", import.meta.url), "utf8");
 const rejoinHook = await readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8");
+const rejoinRequest = await readFile(new URL("../src/astribot/lib/robotRejoinRequest.ts", import.meta.url), "utf8");
 
 test("the site-node page keeps the toolbar and groups robot clusters apart in a bounded column", () => {
   assert.match(page, /<StationsSharedView/);
@@ -181,7 +183,7 @@ test("a power request reports sending, acceptance and the robot's own observatio
   assert.match(power, /const OBSERVE_INTERVAL_MS = 500;/);
   assert.match(power, /await confirmInPage\(/);
   assert.match(power, /ACTION_WINDOW_MS/);
-  assert.match(power, /watchRef\.current\?\.observe/);
+  assert.match(power, /if \(watchRef\.current && succeeded\.length\) \{\s*observePower\(\{ tracked, watch: watchRef\.current,/);
   assert.match(power, /phase: "unconfirmed"/);
   assert.match(power, /phase: "observed"/);
   assert.match(page, /nodesApi\.get\(target\.node, \{ namespace: target\.namespace \}\)/);
@@ -319,8 +321,8 @@ test("the card top line carries the main camera name, frame age and fetch time",
   // The main camera's name, frame age and fetch time sit with the robot's name, above the model / UID line.
   assert.match(card, /className="station-tile-title"[\s\S]*?<small\s+ref=\{cameraMetrics\}\s+className="station-tile-camera-metrics"/);
   assert.match(card, /station-tile-title[\s\S]*?UID \{shortUID\(station\.spec\.nodeUID\)\}/);
-  assert.match(card, /`\$\{bigName\} · \$\{zh \? "帧龄" : "Frame age"\} \$\{formatCameraMilliseconds\(age\)\}`/);
-  assert.match(card, /`\$\{zh \? "取图" : "Fetch"\} \$\{formatCameraMilliseconds\(shot\.fetchMs\)\}`/);
+  assert.match(card, /`\$\{bigName\} · \$\{t\("帧龄", "Frame age"\)\} \$\{formatCameraMilliseconds\(age\)\}`/);
+  assert.match(card, /`\$\{t\("取图", "Fetch"\)\} \$\{formatCameraMilliseconds\(shot\.fetchMs\)\}`/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-top \{ display: flex; flex-wrap: wrap/);
   assert.match(cardsStyles, /@container stations-frame \(max-width: 720px\)/);
 });
@@ -342,18 +344,18 @@ test("changing the rate restarts the card's single stream at the new fps", () =>
   assert.match(card, /cameraStreamPath\(node, namespace, streamView, fps, nodeUID\)/);
   assert.match(card, /URL\.createObjectURL\(new Blob\(\[jpeg\], \{ type: "image\/jpeg" \}\)\)/);
   // Fetch time is measured to the first complete JPEG.
-  assert.match(card, /firstFrameFetch \?\?= receivedAt - started/);
+  assert.match(card, /fetchMs \?\?= receivedAt - started/);
   // Only one subscription exists: the render for a new rate aborts the old one first.
   assert.match(card, /\[streaming, node, namespace, streamView, fps, zh, nodeUID, load, keepShot\]/);
-  assert.match(card, /const active = connection;\s*connection = undefined;\s*active\?\.abort\(\)/);
+  assert.match(card, /const disconnect = \(\) => \{\s*window\.clearTimeout\(retry\);\s*connection\?\.abort\(\);\s*connection = undefined;/);
 });
 
 test("high-frequency camera numbers never re-render React", () => {
   // Frame age and fetch time are written to the DOM node on an animation-frame throttle.
-  assert.match(card, /target\.textContent = shot\s*\?\s*formatLiveMetrics/);
+  assert.match(card, /metrics\.current\.textContent = live\s*\?\s*formatLiveMetrics/);
   assert.match(card, /window\.requestAnimationFrame\(\(\) => \{\s*painting = 0;\s*paint\(\);\s*\}\)/);
   // One timer paints the frame-age line and closes the measured-rate window; no React state changes.
-  assert.match(card, /window\.setInterval\(\(\) => \{\s*if \(document\.hidden\) return;\s*paint\(\);\s*if \(!measuredAt\) return;/);
+  assert.match(card, /window\.setInterval\(\(\) => \{\s*if \(document\.hidden\) return;\s*paint\(\);\s*const measured = rate\.take\(\);/);
   assert.doesNotMatch(card, /setNow/);
   // A frame kept longer than ten seconds reads stale even if the camera reported a smaller age.
   assert.match(card, /at - shot\.receivedAt >= 10000 \|\| \(age !== undefined && age >= 5000\)/);
@@ -362,16 +364,16 @@ test("high-frequency camera numbers never re-render React", () => {
 
 test("a card shows the rate the browser actually received, or that it is snapshots and why", () => {
   // Distinct frames are counted after the identical-frame check, in windows of about one second from the first frame.
-  assert.match(card, /if \(measuredAt\) distinct\+\+;\s*else measuredAt = receivedAt;/);
-  assert.match(card, /writeMeasuredFps\(measuredFps\.current, \(distinct \* 1000\) \/ \(now - measuredAt\)/);
+  assert.match(card, /if \(since\) frames\+\+;\s*else since = at;/);
+  assert.match(card, /const rate = \(frames \* 1000\) \/ \(now - since\)/);
   assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
-  assert.match(card, /rate === null\s*\?\s*zh\s*\?\s*"抽帧"\s*:\s*"Snapshots"\s*:\s*`\$\{zh \? "实测" : "Measured"\} \$\{rate\.toFixed\(1\)\} FPS`/);
+  assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
+  assert.match(card, /target\.textContent = t\("抽帧", "Snapshots"\)/);
   assert.match(card, /label\.textContent = snapshots \? \(zh \? "抽帧" : "Snapshots"\) : ""/);
-  assert.match(card, /const clear = \(\) => \{[\s\S]*?resetRate\(\)/);
-  assert.match(card, /const disconnect = \(\) => \{[\s\S]*?resetRate\(\)/);
-  assert.match(card, /connection = undefined;\s*resetRate\(\)/);
-  assert.match(card, /const resetRate = \(\) => \{\s*distinct = 0;\s*measuredAt = 0;\s*writeMeasuredFps\(measuredFps\.current, null/);
+  assert.match(card, /const disconnect = \(\) => \{[\s\S]*?onDisconnected\(refusal\)/);
+  assert.match(card, /connection = undefined;\s*onDisconnected\(refusal\)/);
+  assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeSnapshotsLabel\(measuredFps\.current, refusal, zh\)/);
   // The dialog keeps its own measured rate, apart from the card's.
   assert.match(dialog, /station-preview-actual-fps/);
 });
@@ -380,7 +382,8 @@ test("the card stream pauses in a hidden tab, falls back to a still and cleans u
   assert.match(card, /if \(document\.hidden \|\| connection\) return;/);
   assert.match(card, /document\.addEventListener\("visibilitychange", visibility\)/);
   assert.match(card, /document\.removeEventListener\("visibilitychange", visibility\)/);
-  assert.match(card, /disconnect\(\);[\s\S]*?live\.current = undefined;[\s\S]*?paint\(\);/);
+  assert.match(card, /onHidden: \(\) => \{\s*live = undefined;\s*paint\(\);/);
+  assert.match(card, /disconnect\(\);\s*onHidden\(\);/);
   // A gateway without a stream still shows its still-frame endpoint on the card.
   assert.match(card, /cameraFramePath\(node, namespace, streamView, nodeUID\)/);
   // Unmount and rate changes release timers, subscriptions, animation frames and object URLs.
@@ -391,7 +394,7 @@ test("the card stream pauses in a hidden tab, falls back to a still and cleans u
   assert.match(card, /if \(previous\) window\.setTimeout\(\(\) => URL\.revokeObjectURL\(previous\.url\), 1000\)/);
   assert.doesNotMatch(card, /setFrames\(\{\}\)/);
   assert.match(card, /if \(previousUrl\) URL\.revokeObjectURL\(previousUrl\)/);
-  assert.match(card, /if \(image\) image\.removeAttribute\("src"\)/);
+  assert.match(card, /image\?\.removeAttribute\("src"\)/);
   assert.match(card, /if \(!streaming \|\| !streamView\)/);
 });
 
@@ -454,10 +457,9 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
   assert.match(page, /method: "machines"/);
   assert.match(page, /onManual:\s*\(\) => actions\.manualRobotRejoin\(item\)/);
   // Explaining a robot still does not open SSH or delete a record. Submitting a joined robot uses the rejoin API.
-  const robotRejoinBody = rejoinHook.slice(rejoinHook.indexOf("const explainRobotRejoin"));
-  assert.ok(robotRejoinBody);
-  assert.doesNotMatch(robotRejoinBody, /nodeJoinsApi|nodeAdmissionsApi|selfHealApi/);
-  assert.match(robotRejoinBody, /machinesApi\.rejoin/);
+  assert.match(rejoinHook, /const submitRobotRejoin[\s\S]*?await submitRejoin\(/);
+  assert.doesNotMatch(rejoinHook + rejoinRequest, /nodeJoinsApi|nodeAdmissionsApi|selfHealApi/);
+  assert.match(rejoinRequest, /machinesApi\.rejoin/);
 });
 
 test("an online S1U robot offers a confirmed whole-machine restart through the one-shot Node label", () => {
@@ -487,7 +489,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(restartHook, /不会自动重试写入|not retried automatically/);
   // The same UID binding guards the preflight read and every observation.
   assert.match(restartHook, /restartUIDMatches\(target\.nodeUID, node\.status\?\.kubernetesNodeUID\)/);
-  assert.match(restartHook, /readable && !restartUIDMatches\(target\.nodeUID, observedUID\)/);
+  assert.match(restartHook, /!restartUIDMatches\(target\.nodeUID, observedUID\)/);
   // An older, untracked request on the Node is visible and blocks a second submission.
   assert.match(restartLib, /export function outstandingRestart/);
   assert.match(page, /outstandingRestart\(restart\.observation\)/);
@@ -593,7 +595,7 @@ test("the camera wall centers a real 16:9 frame instead of letterboxing a full-w
 
 test("the batch drawer shows failed robots and forwards retry and dismiss", async () => {
   const batchPanel = await readFile(new URL("../src/astribot/components/BatchProgressPanel.tsx", import.meta.url), "utf8");
-  assert.match(page, /onCoalescedRefresh:/);
+  assert.match(page, /refreshAll: refreshRobotPowerNodes/);
   assert.match(page, /<BatchProgressPanel[\s\S]*?batch=\{power\.batch\}/);
   assert.match(batchPanel, /item\.status === "failed"/);
   assert.match(batchPanel, /item\.error/);
@@ -605,7 +607,8 @@ test("the batch drawer shows failed robots and forwards retry and dismiss", asyn
 test("the offline recovery line explains the robot boundary and keeps an explicit manual entry", () => {
   // The page assesses from data it already holds and never starts a Server SSH NodeJoin for a robot.
   assert.match(rejoinHook, /assessRobotRejoin\(\{/);
-  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{assessment\.message\}` \}\)\)/);
+  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{message\}` \}\)\)/);
+  assert.match(rejoinHook, /if \(assessment\.kind !== "joined-offline"\) \{\s*explain\(assessment\.message\);\s*return;/);
   assert.match(page, /onJoin\(undefined, \{ \.\.\.\(cluster \? \{ clusterID: cluster\.id \} : \{\}\), method: "machines" \}\)/);
   assert.doesNotMatch(page, /nodeJoinsApi/);
   assert.doesNotMatch(rejoinHook, /nodeJoinsApi/);

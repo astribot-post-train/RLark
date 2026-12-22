@@ -86,6 +86,29 @@ test("a lost answer is retried under the same request ID, a later press is a new
   assert.notEqual(sent[2][0], sent[0][0]);
 });
 
+test("the guest page sends its own calls and refuses any other", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const { API_BASE, guestFetch } = await vite.ssrLoadModule("/src/astribot/station-operator/client.ts");
+  const sent = [];
+  globalThis.fetch = async (path) => { sent.push(path); return new Response(null); };
+  const own = [
+    ["GET", "/api/v1/station/stations?limit=100"],
+    ["GET", "/api/v1/station/stations/s1u-1/operations/op-1?cluster_id=a"],
+    ["GET", `${API_BASE}/nodes/s1u-1/cameras/head.jpg?namespace=robots`],
+    ["POST", `${API_BASE}/nodes/s1u-1/machine-restart?namespace=robots`],
+  ];
+  for (const [method, path] of own) await guestFetch(path, { method });
+  assert.deepEqual(sent, own.map(([, path]) => path));
+  for (const [method, path] of [
+    ["GET", "/api/v1/station/scan"],
+    ["POST", "/api/v1/station/stations"],
+    ["GET", "/api/v1/station/stations//body-state"],
+    ["DELETE", `${API_BASE}/nodes/s1u-1`],
+  ]) await assert.rejects(guestFetch(path, { method }), /白名单/, path);
+  assert.equal(sent.length, own.length);
+});
+
 test("the guest page offers only the controls its station list can back", async (t) => {
   const { GuestStationsPage } = await vite.ssrLoadModule("/src/astribot/station-operator/GuestStationsPage.tsx");
   const nothing = () => {};

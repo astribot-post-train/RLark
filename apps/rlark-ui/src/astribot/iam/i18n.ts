@@ -101,7 +101,6 @@ const messages = {
   profile: ["个人资料", "My profile"],
   signOut: ["退出登录", "Sign out"],
   "robot-operator": ["机器人操作员", "Robot operator"],
-  unknownRole: ["未知角色", "Unknown role"],
   admin: ["管理员", "Admin"],
   operator: ["操作员", "Operator"],
   viewer: ["只读用户", "Viewer"],
@@ -183,8 +182,6 @@ const messages = {
   storage: ["存储", "Storage"],
   images: ["镜像", "Images"],
   robots: ["机器人", "Robots"],
-  iamUsers: ["用户", "Users"],
-  iamAudit: ["审计", "Audit"],
   settings: ["系统配置", "Settings"],
   iamPermissions: ["IAM 专用权限", "IAM-only permissions"],
   iamAdminOnly: [
@@ -261,16 +258,4 @@ const messages = {
 export type IAMMessage = keyof typeof messages;
 export function iamText(zh: boolean, key: IAMMessage): string {
   return messages[key][zh ? 0 : 1];
-}
-
-export function iamRoleText(zh: boolean, role: string): string {
-  switch (role) {
-    case "admin":
-    case "operator":
-    case "robot-operator":
-    case "viewer":
-      return iamText(zh, role);
-    default:
-      return iamText(zh, "unknownRole");
-  }
 }

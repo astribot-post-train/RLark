@@ -1,0 +1,540 @@
+/* The profile tab: the account's facts, password, sessions and activity. */
+
+.iam-content.iam-profile-content {
+  gap: 18px;
+}
+
+.iam-profile-hero {
+  width: 100%;
+  max-width: none;
+  justify-self: stretch;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: 28px;
+  padding: 28px 30px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: linear-gradient(
+    118deg,
+    var(--blue-bg) 0%,
+    color-mix(in srgb, var(--blue-bg) 45%, var(--panel)) 42%,
+    var(--panel) 100%
+  );
+  color: var(--ink);
+}
+
+.iam-profile-hero-main {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.iam-profile-hero-avatar {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid #7567cf33;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #7669d7, #5447b8);
+  color: #fff;
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.iam-profile-hero-copy {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.iam-profile-hero-copy h2 {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.12;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iam-profile-username {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.iam-profile-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 3px;
+}
+
+.iam-profile-role,
+.iam-profile-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.iam-profile-role.admin {
+  border-color: #7567cf38;
+  background: #7567cf12;
+  color: #5144a6;
+}
+
+.iam-profile-status {
+  background: #f1f8f2;
+  border-color: #cfe5d3;
+  color: #356a42;
+}
+
+.iam-profile-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4a9a5c;
+}
+
+.iam-profile-status.disabled {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 24%, var(--line));
+  color: var(--danger);
+}
+
+.iam-profile-status.disabled i {
+  background: var(--danger);
+}
+
+.iam-profile-hero-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  padding-left: 22px;
+  border-left: 1px solid var(--line);
+}
+
+.iam-profile-hero-facts > div {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  padding: 3px 12px;
+  border-left: 1px solid var(--line);
+}
+
+.iam-profile-hero-facts > div:first-child {
+  border-left: 0;
+}
+
+.iam-profile-hero-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.iam-profile-hero-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.iam-profile-hero-facts .iam-profile-fact-number {
+  font-size: 23px;
+  line-height: 1;
+}
+
+.iam-profile-hero-facts .iam-profile-status {
+  padding: 3px 7px;
+}
+
+.iam-profile-guidance {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.iam-profile-settings {
+  width: 100%;
+  max-width: none;
+  justify-self: stretch;
+  display: grid;
+  grid-template-columns: minmax(0, 1.13fr) minmax(360px, 0.87fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.iam-profile-card {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 17px;
+  padding: 22px;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: none;
+}
+
+.iam-profile-card h2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.iam-password-card .iam-form {
+  width: min(100%, 620px);
+  gap: 15px;
+}
+
+.iam-password-card .iam-field {
+  font-size: 12px;
+}
+
+.iam-password-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.iam-password-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 1px 0;
+  list-style: none;
+}
+
+.iam-password-rules li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.iam-password-rules li svg {
+  color: var(--soft);
+}
+
+.iam-password-rules li.is-met,
+.iam-password-rules li.is-met svg {
+  color: var(--green-ink);
+}
+
+.iam-password-card .iam-check {
+  font-size: 12px;
+}
+
+.iam-password-card .iam-profile-save {
+  width: max-content;
+  min-width: 170px;
+  min-height: 43px;
+  background: linear-gradient(105deg, #5b4bc4, #7163cf);
+  border-color: transparent;
+  color: #fff;
+}
+
+.iam-security-card {
+  gap: 16px;
+}
+
+.iam-security-card .iam-card-heading p {
+  font-size: 12px;
+}
+
+.iam-security-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel-2) 42%, var(--panel));
+}
+
+.iam-security-status-row > span:last-child {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.iam-security-card .iam-session-heading {
+  padding-top: 2px;
+}
+
+.iam-security-card .iam-session-heading strong {
+  font-size: 13px;
+}
+
+.iam-security-card .iam-session-heading button {
+  min-height: 32px;
+  padding-inline: 9px;
+  color: var(--blue);
+  font-size: 12px;
+}
+
+.iam-security-card .iam-session-heading button:disabled {
+  opacity: 0.45;
+}
+
+.iam-profile-session-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 2px;
+  border-top: 1px solid var(--line);
+}
+
+.iam-profile-session-row.is-current {
+  border-left: 2px solid var(--blue);
+  padding-left: 9px;
+}
+
+.iam-profile-session-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.iam-profile-session-copy > strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.iam-profile-session-copy > strong em {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--blue-bg);
+  color: var(--blue);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 650;
+}
+
+.iam-profile-session-copy > small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.iam-session-state {
+  color: var(--green-ink);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.iam-session-state.is-revoked {
+  color: var(--muted);
+}
+
+.iam-profile-card .iam-card-heading p {
+  font-size: 13px;
+}
+
+.iam-security-status-row .iam-profile-status {
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.iam-profile-activity {
+  grid-column: 1 / -1;
+  gap: 14px;
+}
+
+.iam-profile-activity-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.iam-profile-activity-heading button {
+  min-height: 34px;
+  padding-inline: 10px;
+  color: var(--blue);
+  font-size: 12px;
+}
+
+.iam-profile-activity-list {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.iam-profile-activity-row {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(100px, 0.8fr) minmax(120px, 1fr) minmax(170px, 1.2fr) minmax(120px, 0.8fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 2px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.iam-profile-activity-action {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.iam-profile-activity-target,
+.iam-profile-activity-ip {
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.iam-profile-activity-time {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.iam-profile-result {
+  justify-self: start;
+  padding: 3px 8px;
+  border: 1px solid #cfe5d3;
+  border-radius: 999px;
+  background: #f1f8f2;
+  color: #356a42;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.iam-profile-result.failure {
+  border-color: color-mix(in srgb, var(--danger) 24%, var(--line));
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.iam-profile-activity-empty {
+  padding: 20px 2px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media (max-width: 1150px) {
+  .iam-profile-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .iam-profile-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .iam-profile-hero-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 14px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .iam-profile-hero-facts > div {
+    padding: 9px 12px;
+  }
+
+  .iam-profile-hero-facts > div:nth-child(odd) {
+    border-left: 0;
+  }
+
+  .iam-profile-hero-facts > div:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 800px) {
+  .iam-profile-hero {
+    gap: 19px;
+    padding: 22px;
+  }
+
+  .iam-profile-hero-facts {
+    padding: 12px 0 0;
+  }
+
+  .iam-password-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 620px) {
+  .iam-profile-settings {
+    gap: 12px;
+  }
+
+  .iam-profile-card {
+    padding: 18px;
+  }
+
+  .iam-profile-activity-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 11px 0;
+  }
+
+  .iam-profile-activity,
+  .iam-profile-activity-action,
+  .iam-profile-activity-target,
+  .iam-profile-activity-time,
+  .iam-profile-activity-ip {
+    grid-column: 1;
+  }
+
+  .iam-profile-result {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 390px) {
+  .iam-profile-hero {
+    padding: 18px 16px;
+  }
+
+  .iam-profile-hero-main {
+    gap: 12px;
+  }
+
+  .iam-profile-hero-avatar {
+    border-radius: 14px;
+    font-size: 18px;
+  }
+
+  .iam-profile-hero-copy h2 {
+    font-size: 23px;
+  }
+
+  .iam-profile-hero-facts > div {
+    padding-inline: 8px;
+  }
+}

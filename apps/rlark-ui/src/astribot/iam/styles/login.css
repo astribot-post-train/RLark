@@ -1,0 +1,400 @@
+/* The sign-in screen of the dev server and the mock build; a published console signs in at /login. */
+
+.iam-login-screen {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(420px, 0.84fr);
+  overflow: auto;
+  background: var(--panel);
+}
+
+.iam-login-brand-panel {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  overflow: hidden;
+  padding: clamp(28px, 4vw, 60px);
+  background: #d9d5f2 url("../assets/astribot-login-hero.jpg") center / cover no-repeat;
+  color: var(--ink);
+}
+
+.iam-login-brand-panel::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  background: linear-gradient(
+    180deg,
+    rgba(248, 247, 253, 0.55) 0%,
+    rgba(248, 247, 253, 0.12) 30%,
+    rgba(248, 247, 253, 0) 55%
+  );
+  pointer-events: none;
+}
+
+.iam-brand-top,
+.iam-brand-foot {
+  position: relative;
+  z-index: 1;
+}
+
+.iam-brand-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.iam-login-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.iam-login-brand img {
+  display: block;
+  width: auto;
+  height: 32px;
+}
+
+.iam-login-brand img + img {
+  padding-left: 14px;
+  border-left: 1px solid rgba(29, 29, 31, 0.18);
+}
+
+.iam-brand-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.iam-brand-links a {
+  color: #4e4866;
+  text-decoration: none;
+}
+
+.iam-brand-links a:hover,
+.iam-brand-links a:focus-visible {
+  text-decoration: underline;
+}
+
+.iam-form-cobrand {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.iam-form-cobrand img {
+  height: 18px;
+  width: auto;
+}
+
+.iam-form-cobrand .iam-cobrand-dark,
+.theme-dark .iam-form-cobrand .iam-cobrand-light {
+  display: none;
+}
+
+.theme-dark .iam-form-cobrand .iam-cobrand-dark {
+  display: block;
+}
+
+.iam-mock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 1px solid rgba(29, 29, 31, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  color: #5c5578;
+  font-size: 10px;
+  backdrop-filter: blur(8px);
+}
+
+.iam-mock-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #5f9e70;
+}
+
+.iam-brand-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: auto;
+  color: #69637f;
+  font-size: 10px;
+}
+
+.iam-login-form-panel {
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  padding: 40px clamp(24px, 5vw, 76px);
+  background: var(--panel);
+}
+
+.iam-login-card {
+  width: min(100%, 430px);
+  display: grid;
+  gap: 22px;
+}
+
+.iam-login-heading {
+  display: grid;
+  gap: 6px;
+}
+
+.iam-login-heading .iam-eyebrow {
+  color: var(--blue);
+}
+
+.iam-login-heading h2 {
+  margin: 3px 0 0;
+  color: var(--ink);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  white-space: pre-line;
+}
+
+.iam-login-heading p {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.iam-login-card .iam-form {
+  gap: 16px;
+}
+
+.iam-login-input {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel-2) 45%, var(--panel));
+  color: var(--muted);
+}
+
+.iam-login-input:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 13%, transparent);
+}
+
+.iam-login-input > input {
+  height: 46px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none !important;
+}
+
+.iam-login-input > input:focus-visible {
+  outline: none;
+}
+
+.iam-login-input > svg {
+  flex: none;
+}
+
+.iam-visibility-button {
+  width: 33px;
+  min-width: 33px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.iam-login-submit {
+  min-height: 48px;
+  justify-content: space-between;
+  margin-top: 2px;
+  padding-inline: 16px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(100deg, #5b4bc4, #7163cf);
+  color: #fff;
+  box-shadow: 0 8px 18px #5b4bc42a;
+  font-size: 14px;
+}
+
+.iam-login-submit > span:last-child {
+  font-size: 18px;
+}
+
+.iam-login-submit .iam-spinner {
+  border-color: #ffffff66;
+  border-top-color: #fff;
+}
+
+.iam-login-error {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+}
+
+.iam-demo-accounts {
+  display: grid;
+  gap: 9px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.iam-demo-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.iam-demo-title h3 {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.iam-demo-badge {
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+}
+
+.iam-demo-row {
+  min-height: 43px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+
+.iam-demo-row code {
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.iam-demo-row code > span {
+  display: inline-block;
+  min-width: 44px;
+  margin-right: 7px;
+  color: var(--soft);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+}
+
+.iam-demo-row button {
+  min-height: 31px;
+  padding-inline: 9px;
+  border-color: var(--line);
+  font-size: 10px;
+}
+
+.iam-demo-accounts .iam-warning {
+  margin-top: 3px;
+}
+
+@media (max-width: 800px) {
+  .iam-login-screen {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .iam-login-brand-panel {
+    min-height: 178px;
+    padding: 19px 23px;
+    background-position: 70% 12%;
+  }
+
+  .iam-login-brand-panel::before {
+    background: linear-gradient(
+      90deg,
+      rgba(248, 247, 253, 0.95) 0%,
+      rgba(248, 247, 253, 0.58) 58%,
+      rgba(248, 247, 253, 0.14) 100%
+    );
+  }
+
+  .iam-brand-foot {
+    margin-top: 13px;
+    font-size: 11px;
+  }
+
+  .iam-login-form-panel {
+    min-height: 0;
+    align-content: start;
+    padding: 28px 20px 34px;
+  }
+
+  .iam-login-card {
+    max-width: 470px;
+  }
+}
+
+@media (max-width: 620px) {
+  .iam-login-brand-panel {
+    min-height: 150px;
+    padding: 15px 17px;
+    background-position: 74% 10%;
+  }
+
+  .iam-login-brand {
+    gap: 9px;
+  }
+
+  .iam-login-brand img {
+    height: 26px;
+  }
+
+  .iam-login-brand img + img {
+    padding-left: 9px;
+  }
+
+  .iam-login-form-panel {
+    padding: 24px 15px 28px;
+  }
+
+  .iam-login-card {
+    gap: 17px;
+  }
+
+  .iam-login-heading h2 {
+    font-size: 24px;
+  }
+
+  .iam-demo-row {
+    align-items: center;
+  }
+}
+
+@media (max-width: 390px) {
+  .iam-demo-row code > span {
+    display: none;
+  }
+}
