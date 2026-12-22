@@ -343,3 +343,24 @@ test("the IAM page asks again on a retry, and signs in and out of a console with
   assert.deepEqual([session().currentUser, session().login.name, session().apiError, stored.size], [null, "", "", 0]);
   assert.deepEqual(told, ["in u1", "out"]);
 });
+
+test("the node page reads the Machines for an administrator alone", () => {
+  const asked = (role) => {
+    let enabled;
+    mountHook("components/NodeResourceBrowser.tsx", {
+      "../../api": { hasAuthSession: (wanted) => wanted === role },
+      "../../components/shared": { useColumnFilter: () => ({}) },
+      "../i18n": { bilingual },
+      "../lib/nodeNetwork": nodeNetwork,
+      "./removalProgressContext": { useRemovalProgress: () => ({ entries: [], registerClusters() {}, registerNodes() {} }) },
+      "./useNodeBrowserFilters": { useNodeBrowserFilters: () => ({ pagedNodes: [], filteredNodes: [], filters: [], tabs: [] }) },
+      "./useNodeNetworks": { useNodeNetworks: () => ({}) },
+      "./useRobotMachines": { useRobotMachines: (on) => { enabled = on; return { machines: {}, lan: {} }; } },
+    }, (module) => module.NodeResourceBrowser({
+      nodes: [{ metadata: { name: "s1u-01", namespace: "site" } }], clusters: [], copy: { nav: {}, clusters: {}, common: {} },
+    }));
+    return enabled;
+  };
+  assert.equal(asked("admin"), true);
+  assert.equal(asked("user"), false);
+});
