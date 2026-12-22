@@ -153,3 +153,24 @@ test("a group row of the roles matrix spans every role column", async () => {
   const page = renderToStaticMarkup(createElement(IAMRoles, { zh: true, roleOrder, role: "admin", setRole: () => {} }));
   assert.match(page, /colspan="5"/i);
 });
+
+test("the GPU quick filter is shown only where the Jobs say their GPUs", async () => {
+  const { JobQuickFilters } = await vite.ssrLoadModule("/src/astribot/components/JobQuickFilters.tsx");
+  const nothing = () => {};
+  const filters = (onGPUOnly) => renderToStaticMarkup(createElement(JobQuickFilters, {
+    jobs: [], phases: [], onPhases: nothing, gpuOnly: false, onGPUOnly, zh: false,
+  }));
+  assert.match(filters(nothing), /GPU jobs/);
+  assert.doesNotMatch(filters(undefined), /GPU jobs/);
+});
+
+test("a hidden diagnostic overlay blanks every column of its probe", async () => {
+  const { PathTable } = await vite.ssrLoadModule("/src/astribot/network-observability/PathTable.tsx");
+  const end = (name) => ({ name, clusterId: "a" });
+  const table = (diagnostic) => renderToStaticMarkup(createElement(PathTable, {
+    items: [{ pathId: "p", source: end("n1"), destination: end("n2"), transport: "direct", health: {}, probe: { state: "fresh", connectP95Ms: 41.5, rttP95Ms: 12.5 } }],
+    state: { overlays: { diagnostic, business: true } }, lang: "en", clusterNameById: new Map(), onSort: () => {}, onSelect: () => {},
+  }));
+  assert.match(table(true), /41\.5/);
+  assert.doesNotMatch(table(false), /41\.5|12\.5/);
+});
