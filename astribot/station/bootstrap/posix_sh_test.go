@@ -49,6 +49,9 @@ func TestTheScriptsRunUnderShHaveNoBashSyntax(t *testing.T) {
 // another platform's, and has each import pin what it brings (what ctr prints names its images cut short).
 func TestImportImagesUnderDashTakesThisPlatformsArchives(t *testing.T) {
 	images, stubs := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(stubs, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, archive := range []string{"node.tar", "linux-amd64/installer.tar", "linux-arm64/installer.tar"} {
 		path := filepath.Join(images, archive)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -64,14 +67,14 @@ func TestImportImagesUnderDashTakesThisPlatformsArchives(t *testing.T) {
 		}
 	}
 	stub("uname", `echo "$ARCH"`+"\n")
-	stub("ctr", `echo "$*" >> "$LOG"`+"\n")
+	stub("bin/ctr", `echo "$*" >> "$LOG"`+"\n")
 	const pinned = " --label io.cri-containerd.pinned=pinned "
 	for arch, want := range map[string][]string{
-		"x86_64":  {"--platform linux/amd64" + pinned + images + "/node.tar", "--platform linux/amd64" + pinned + images + "/linux-amd64/installer.tar"},
-		"aarch64": {"--platform linux/arm64" + pinned + images + "/node.tar", "--platform linux/arm64" + pinned + images + "/linux-arm64/installer.tar"},
+		"x86_64":  {"--local --platform linux/amd64" + pinned + images + "/node.tar", "--local --platform linux/amd64" + pinned + images + "/linux-amd64/installer.tar"},
+		"aarch64": {"--local --platform linux/arm64" + pinned + images + "/node.tar", "--local --platform linux/arm64" + pinned + images + "/linux-arm64/installer.tar"},
 	} {
 		log := filepath.Join(t.TempDir(), "ctr.log")
-		command := exec.Command("dash", "-c", `. ./lib.sh; B=$(mktemp -d); ctr_of() { echo "$STUBS/ctr"; }; import_images "$IMAGES"`)
+		command := exec.Command("dash", "-c", `. ./lib.sh; B=$STUBS; import_images "$IMAGES"`)
 		command.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"), "STUBS="+stubs, "IMAGES="+images, "ARCH="+arch, "LOG="+log, "SOCKET=/run/test.sock")
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", arch, err, output)

@@ -260,8 +260,6 @@ registry() {
 # DIR's, and those of DIR/<os>-<arch> for this machine's platform (the images
 # the installer carries by their names, rlarkctl release archive).
 import_images() {
-  CTR=$(ctr_of "$SOCKET")
-  [ -x "$CTR" ] || fail "cannot find ctr beside the containerd of $SOCKET"
   # This machine's platform alone: an archive saved from an image store that
   # keeps an image's index names other platforms and attestations whose
   # content it does not hold, and an import of everything fails for them.
@@ -270,9 +268,11 @@ import_images() {
   # They are pinned: a kubelet under disk pressure removes the images no
   # container uses, and these are what the node cannot do without and, with
   # its registry out of reach, cannot get again.
+  # The bundle's ctr and --local: the ctr of a containerd 1.x has no --label,
+  # and its daemon may lack the transfer service.
   for archive in "$1"/*.tar "$1/$platform_dir"/*.tar; do
     [ -e "$archive" ] || continue
-    "$CTR" -a "$SOCKET" -n k8s.io images import --platform $platform --label io.cri-containerd.pinned=pinned "$archive" > "$B/import.log" || fail "import $archive"
+    "$B/bin/ctr" -a "$SOCKET" -n k8s.io images import --local --platform $platform --label io.cri-containerd.pinned=pinned "$archive" > "$B/import.log" || fail "import $archive"
   done
 }
 
