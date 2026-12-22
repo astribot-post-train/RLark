@@ -1,0 +1,272 @@
+diff --git a/pkg/rclone/nodeserver.go b/pkg/rclone/nodeserver.go
+index 47fe1ed..42237c7 100644
+--- a/pkg/rclone/nodeserver.go
++++ b/pkg/rclone/nodeserver.go
+@@ -458,6 +458,8 @@ func (ns *NodeServer) createAndMountFilesystem(
+ 	if err != nil {
+ 		return nil, nil, nil, status.Errorf(codes.Internal, "failed to parse VFS options: %v", err)
+ 	}
++	// The VFS runs on a context of its own, so its writeback queue never sees this mount's config.
++	vfsOpts.Transfers = ci.Transfers
+ 
+ 	// Set device name if not already set
+ 	if mountOpts.DeviceName == "" {
+@@ -540,66 +542,30 @@ func handleRcloneDaemon(
+ 	return nil
+ }
+ 
+-// waitForVFSCacheSync waits for VFS cache uploads to complete before unmount
+-func waitForVFSCacheSync(mc *mountContext) {
+-	if mc == nil || mc.mountPoint == nil {
+-		return
+-	}
+-
+-	// Get VFS stats to check if cache is enabled
+-	stats := mc.mountPoint.VFS.Stats()
+-
+-	// Check if diskCache is present (only when cache mode > off)
+-	_, hasDiskCache := stats["diskCache"].(rc.Params)
+-	if !hasDiskCache {
+-		klog.V(4).Infof("VFS cache mode is off, no cache sync needed")
+-		return
+-	}
+-
+-	klog.V(2).Infof("Waiting for VFS cache sync (remote: %s)", mc.remoteName)
+-
+-	timeout := time.Now().Add(2 * time.Minute)
+-	retryCount := 0
+-	maxRetries := 5
++// writebackWait ends before kubelet gives up on the call (2 minutes), so that this error is the one it logs.
++const writebackWait = 100 * time.Second
+ 
+-	for time.Now().Before(timeout) && retryCount < maxRetries {
+-		allClear := true
+-
+-		stats := mc.mountPoint.VFS.Stats()
+-		if diskCache, ok := stats["diskCache"].(rc.Params); ok {
+-			uploadsInProgress, _ := diskCache["uploadsInProgress"].(int)
+-			uploadsQueued, _ := diskCache["uploadsQueued"].(int)
+-
+-			if uploadsInProgress > 0 || uploadsQueued > 0 {
+-				klog.V(4).Infof(
+-					"Waiting for VFS cache uploads (in progress: %d, queued: %d, retry: %d/%d)",
+-					uploadsInProgress, uploadsQueued, retryCount+1, maxRetries,
+-				)
+-				allClear = false
+-			}
+-		} else {
+-			klog.Warningf("Failed to get VFS cache stats, retry %d/%d", retryCount+1, maxRetries)
+-			allClear = false
++// waitForWriteback returns once every file in the VFS cache is on the remote. Files still waiting are an error:
++// the cache belongs to this mount alone, so unmounting now would lose them. Kubelet calls again, and the Pod stays
++// Terminating until they are written.
++func waitForWriteback(ctx context.Context, mc *mountContext) error {
++	ctx, cancel := context.WithTimeout(ctx, writebackWait)
++	defer cancel()
++	for {
++		diskCache, ok := mc.mountPoint.VFS.Stats()["diskCache"].(rc.Params)
++		if !ok { // vfs-cache-mode=off: a file is on the remote when its close returns
++			return nil
+ 		}
+-
+-		if allClear {
+-			break
++		waiting := diskCache["uploadsInProgress"].(int) + diskCache["uploadsQueued"].(int)
++		if waiting == 0 {
++			return nil
+ 		}
+-
+-		retryCount++
+-		// Exponential backoff for better performance
+-		sleepDuration := time.Duration(retryCount) * 2 * time.Second
+-		if sleepDuration > 10*time.Second {
+-			sleepDuration = 10 * time.Second
++		select {
++		case <-ctx.Done():
++			return fmt.Errorf("%d files not written back to %s yet, keeping the volume mounted", waiting, mc.remoteName)
++		case <-time.After(500 * time.Millisecond):
+ 		}
+-		time.Sleep(sleepDuration)
+-	}
+-
+-	if retryCount >= maxRetries {
+-		klog.Warningf("VFS cache sync timeout after %d retries, proceeding with unmount", maxRetries)
+ 	}
+-
+-	klog.V(2).Infof("Cache sync complete, proceeding with unmount")
+ }
+ 
+ // extractVFSOptions extracts and configures VFS (Virtual File System) options from parameters.
+@@ -748,10 +714,11 @@ func extractVolumeMountOptions(mountOptions []string) (map[string]string, error)
+ }
+ 
+ // unmountVolume unmounts the volume and performs cleanup
+-func (ns *NodeServer) unmountVolume(mc *mountContext, targetPath string) error {
++func (ns *NodeServer) unmountVolume(ctx context.Context, mc *mountContext, targetPath string) error {
+ 	if mc != nil && mc.mountPoint != nil {
+-		// Wait for cache sync
+-		waitForVFSCacheSync(mc)
++		if err := waitForWriteback(ctx, mc); err != nil {
++			return err
++		}
+ 
+ 		// Unmount using mountPoint's built-in unmount
+ 		if err := mc.mountPoint.Unmount(); err != nil {
+@@ -889,7 +856,7 @@ func (ns *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublis
+ // NodeUnpublishVolume unmounts the rclone volume using direct stats access
+ //
+ //nolint:lll
+-func (ns *NodeServer) NodeUnpublishVolume(_ context.Context, req *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
++func (ns *NodeServer) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
+ 	// Validate request
+ 	if err := validateUnpublishVolumeRequest(req); err != nil {
+ 		return nil, err
+@@ -909,7 +876,7 @@ func (ns *NodeServer) NodeUnpublishVolume(_ context.Context, req *csi.NodeUnpubl
+ 
+ 	// Get mount context and unmount
+ 	mc := ns.getMountContext(targetPath)
+-	if err := ns.unmountVolume(mc, targetPath); err != nil {
++	if err := ns.unmountVolume(ctx, mc, targetPath); err != nil {
+ 		return nil, status.Errorf(codes.Internal, "failed to unmount target %q: %v", targetPath, err)
+ 	}
+ 
+diff --git a/pkg/rclone/writeback_test.go b/pkg/rclone/writeback_test.go
+new file mode 100644
+index 0000000..4c5ec73
+--- /dev/null
++++ b/pkg/rclone/writeback_test.go
+@@ -0,0 +1,98 @@
++package rclone
++
++import (
++	"context"
++	"fmt"
++	"io"
++	"testing"
++	"time"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	_ "github.com/rclone/rclone/backend/local" // the VFS cache is on it
++	"github.com/rclone/rclone/backend/memory"
++	"github.com/rclone/rclone/cmd/mountlib"
++	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/fs/config/configmap"
++	"github.com/rclone/rclone/fs/rc" //nolint:misspell // the package author's username
++	"github.com/rclone/rclone/vfs"
++	"github.com/stretchr/testify/require"
++)
++
++// heldFs is a memory remote whose uploads wait until release is closed.
++type heldFs struct {
++	fs.Fs
++	release chan struct{}
++}
++
++func (f *heldFs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
++	select {
++	case <-f.release:
++		return f.Fs.Put(ctx, in, src, options...)
++	case <-ctx.Done():
++		return nil, ctx.Err()
++	}
++}
++
++// held is the remote of the volume the running test published.
++var held *heldFs
++
++func init() {
++	fs.Register(&fs.RegInfo{Name: "held", NewFs: func(ctx context.Context, name, root string, _ configmap.Mapper) (fs.Fs, error) {
++		remote, err := memory.NewFs(ctx, name, root, configmap.Simple{})
++		held = &heldFs{Fs: remote, release: make(chan struct{})}
++		return held, err
++	}})
++	mountlib.AddRc("nofuse", func(v *vfs.VFS, _ string, _ *mountlib.Options) (<-chan error, func() error, error) {
++		return make(chan error), func() error { v.Shutdown(); return nil }, nil
++	})
++}
++
++// publishHeldVolume publishes a volume on a heldFs, without FUSE, and closes 20 files into its write cache.
++func publishHeldVolume(t *testing.T, mountFlags ...string) (*NodeServer, *csi.NodeUnpublishVolumeRequest, *mountContext) {
++	ns, err := getTestNodeServer()
++	require.NoError(t, err)
++	target := t.TempDir()
++	_, err = ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
++		VolumeId: t.Name(), TargetPath: target,
++		VolumeContext: map[string]string{"remote": "remote", "remotePath": target, "configData": "[remote]\ntype = held\n", "mount_type": "nofuse", "cache_dir": t.TempDir()},
++		VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{
++			MountFlags: append(mountFlags, "vfs-cache-mode=writes", "vfs-write-back=10ms", "daemon-wait=0"),
++		}}},
++	})
++	require.NoError(t, err)
++	mc := ns.getMountContext(target)
++	for i := range 20 {
++		file, err := mc.mountPoint.VFS.Create(fmt.Sprintf("file-%d", i))
++		require.NoError(t, err)
++		_, err = file.WriteString("content")
++		require.NoError(t, err)
++		require.NoError(t, file.Close())
++	}
++	return &ns, &csi.NodeUnpublishVolumeRequest{VolumeId: t.Name(), TargetPath: target}, mc
++}
++
++func TestWritebackUsesTheMountsTransfers(t *testing.T) {
++	ns, unpublish, mc := publishHeldVolume(t, "transfers=12")
++	require.Eventually(t, func() bool {
++		return mc.mountPoint.VFS.Stats()["diskCache"].(rc.Params)["uploadsInProgress"] == 12
++	}, 5*time.Second, 10*time.Millisecond)
++	close(held.release)
++	_, err := ns.NodeUnpublishVolume(context.Background(), unpublish)
++	require.NoError(t, err)
++}
++
++func TestUnpublishKeepsTheVolumeUntilItsFilesAreWrittenBack(t *testing.T) {
++	ns, unpublish, mc := publishHeldVolume(t)
++	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++	defer cancel()
++	_, err := ns.NodeUnpublishVolume(ctx, unpublish)
++	require.ErrorContains(t, err, "20 files not written back")
++	require.NotNil(t, ns.getMountContext(unpublish.TargetPath))
++
++	close(held.release)
++	_, err = ns.NodeUnpublishVolume(context.Background(), unpublish)
++	require.NoError(t, err)
++	entries, err := mc.mountPoint.Fs.List(context.Background(), "")
++	require.NoError(t, err)
++	require.Len(t, entries, 20)
++}
+diff --git a/vendor/github.com/rclone/rclone/vfs/vfscache/writeback/writeback.go b/vendor/github.com/rclone/rclone/vfs/vfscache/writeback/writeback.go
+index fe7b9ed..d31c34a 100644
+--- a/vendor/github.com/rclone/rclone/vfs/vfscache/writeback/writeback.go
++++ b/vendor/github.com/rclone/rclone/vfs/vfscache/writeback/writeback.go
+@@ -435,7 +435,7 @@ func (wb *WriteBack) processItems(ctx context.Context) {
+ 	resetTimer := true
+ 	for wbItem := wb._peekItem(); wbItem != nil && time.Until(wbItem.expiry) <= 0; wbItem = wb._peekItem() {
+ 		// If reached transfer limit don't restart the timer
+-		if wb.uploads >= fs.GetConfig(context.TODO()).Transfers {
++		if wb.uploads >= wb.opt.Transfers {
+ 			fs.Debugf(wbItem.name, "vfs cache: delaying writeback as --transfers exceeded")
+ 			resetTimer = false
+ 			break
+diff --git a/vendor/github.com/rclone/rclone/vfs/vfscommon/options.go b/vendor/github.com/rclone/rclone/vfs/vfscommon/options.go
+index 7f222ed..bbc30c1 100644
+--- a/vendor/github.com/rclone/rclone/vfs/vfscommon/options.go
++++ b/vendor/github.com/rclone/rclone/vfs/vfscommon/options.go
+@@ -210,6 +210,7 @@ type Options struct {
+ 	FastFingerprint    bool          `config:"vfs_fast_fingerprint"` // if set use fast fingerprints
+ 	DiskSpaceTotalSize fs.SizeSuffix `config:"vfs_disk_space_total_size"`
+ 	MetadataExtension  string        `config:"vfs_metadata_extension"` // if set respond to files with this extension with metadata
++	Transfers          int           // files written back at the same time; 0 takes the global --transfers
+ }
+ 
+ // Opt is the default options modified by the environment variables and command line flags
+@@ -224,6 +225,10 @@ func (opt *Options) Init() {
+ 		opt.Links = true
+ 	}
+ 
++	if opt.Transfers == 0 {
++		opt.Transfers = ci.Transfers
++	}
++
+ 	// Mask the permissions with the umask
+ 	opt.DirPerms &= ^opt.Umask
+ 	opt.FilePerms &= ^opt.Umask

@@ -51,6 +51,17 @@
 | 代理说明 | `AGENTS.md` → `CLAUDE.md` | 改动：官方的 `AGENTS.md` 改名为 `CLAUDE.md`，`AGENTS.md` 换成指向它的符号链接（Claude 和 Codex 读同一份）；加了“Astribot extensions”“Code standards”“团队开发记录与上线”三节。合入官方时把官方对 `AGENTS.md` 的改动合进 `CLAUDE.md` |
 | 可执行示例 | `apps/rlark/docs/examples/` 的 `deploy-data-plane.yaml`（去掉 `containerd-socket`）、`quickstart-cp.sh`、`update-kcp-crds.sh`（读 kcp Pod 本次启动写的 `/.kcp/admin.kubeconfig`） | 随行为改 |
 
+## rclone CSI 节点插件的补丁
+
+插件的官方仓库是 `https://github.com/veloxpack/csi-driver-rclone`，基线 v0.2.0（`5c9e16bb`，自带 rclone v1.71.2）。`astribot/csi-rclone-ks3/build.sh` 按顺序打两个补丁，换基线时逐个核对还要不要：
+
+| 补丁 | 改了什么 | 为什么 |
+|---|---|---|
+| `ks3-integrity.patch` | rclone 的 `backend/s3`；插件的 `config_isolation.go` | KS3 的校验、重试和改名；每个卷用自己的 remote（[architecture.md](architecture.md)） |
+| `writeback.patch` | rclone 的 `vfs/vfscache/writeback/writeback.go`、`vfs/vfscommon/options.go`：`Options` 加 `Transfers`，写回队列按它限并发。插件的 `nodeserver.go`：把挂载的 `transfers` 传进去；`waitForWriteback` 代替 `waitForVFSCacheSync` | 官方的写回队列只读进程全局的 `--transfers`（4），挂载选项里的不起作用。官方卸载时最多查 5 次（约 30 秒）就照卸并报成功，缓存目录按挂载点命名，没写回的文件再也不会上传 |
+
+`buffer-size`、`low-level-retries`、`fast-list` 在 VFS 里也有几处只读进程全局的值（`downloaders.go`、`item.go`、`dir.go`），没改。
+
 ## 恢复成官方原样、但没有调用方的代码
 
 这些官方代码原样留着（合入官方新版本时少冲突），现网不走它们：
