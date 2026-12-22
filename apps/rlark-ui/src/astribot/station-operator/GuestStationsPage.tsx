@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { copy } from "../../i18n";
 import type { StationItem } from "../api";
-import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraFps, type CameraView } from "../lib/cameras";
-import type { LiveStreamChoice } from "../lib/cameraLiveSettings";
+import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraView } from "../lib/cameras";
 
 import { type RobotPowerAction, robotPowerDesired, robotPowerAfter } from "../lib/robotPower.js";
 import { stationPhase } from "../lib/stationDisplay";
 import {
   computeFleetSummary, extractStationMeta, filterAndSortFleetItems, matchesSummaryFilter,
-  type FleetOccupancyFilter, type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode,
+  type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode,
 } from "../lib/stationFleet";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
 import { CameraWallView, FleetPagination, WALL_PAGE_SIZE } from "../pages/CameraWallView";
@@ -34,7 +33,6 @@ const phaseTabs = [
   { value: "Bound", label: "在线" },
   { value: "Offline", label: "离线" },
   { value: "Conflict", label: "冲突" },
-  { value: "Retired", label: "已移除" },
 ];
 const modes: [FleetViewMode, string][] = [["cards", "卡片"], ["wall", "监控墙"]];
 const idleRecheck = { pending: false, run: () => {} };
@@ -47,16 +45,13 @@ interface GuestFilterState {
   phase: string;
   summaryFilter: SummaryFilter;
   alertOnly: boolean;
-  model: string;
-  zone: string;
   powerFilter: FleetPowerFilter;
-  occupancy: FleetOccupancyFilter;
   sort: FleetSortKey;
 }
 
 const initialFilters: GuestFilterState = {
   search: "", clusterID: "", phase: "", summaryFilter: "", alertOnly: false,
-  model: "", zone: "", powerFilter: "all", occupancy: "all", sort: "name",
+  powerFilter: "all", sort: "name",
 };
 
 function computeGuestFleetData(
@@ -74,16 +69,13 @@ function computeGuestFleetData(
     [s.spec.clusterID, { id: s.spec.clusterID, name: s.spec.clusterID, agentNamespace: s.metadata.namespace || s.spec.clusterID }])).values()];
   const metrics = computeFleetSummary(fleet);
   const visible = filterAndSortFleetItems(fleet, {
-    q: filters.search, cluster: filters.clusterID, model: filters.model, zone: filters.zone,
-    power: filters.powerFilter, occupancy: filters.occupancy, alertOnly: filters.alertOnly, sort: filters.sort,
+    q: filters.search, cluster: filters.clusterID, power: filters.powerFilter, alertOnly: filters.alertOnly, sort: filters.sort,
   }).filter((item) => {
     const itemPhase = stationPhase(item);
     return (!filters.phase || itemPhase === filters.phase)
       && matchesSummaryFilter(metaByKey.get(metaKey(item))!, itemPhase, filters.summaryFilter);
   });
   const metas = [...metaByKey.values()];
-  const models = [...new Set(metas.map((item) => item.model).filter(Boolean))].sort();
-  const zones = [...new Set(metas.map((item) => item.zone).filter(Boolean))].sort();
   const cardPages = Math.max(1, Math.ceil(visible.length / cardPageSize));
   const currentCardPage = Math.min(cardPage, cardPages);
   const pageItems = visible.slice((currentCardPage - 1) * cardPageSize, currentCardPage * cardPageSize);
@@ -103,7 +95,7 @@ function computeGuestFleetData(
     const id = item.clusterID || item.metadata.namespace;
     groups.set(id, [...(groups.get(id) ?? []), item]);
   }
-  return { stationByKey, metaByKey, clusters, visible, models, zones, cardPages, currentCardPage, wallPages, currentWallPage, kpis, groups };
+  return { stationByKey, metaByKey, clusters, visible, cardPages, currentCardPage, wallPages, currentWallPage, kpis, groups };
 }
 
 // The hold button reports press and release for pointer, Space and Enter; restart is one press.
@@ -162,14 +154,12 @@ type GuestStationInteractionProps = Pick<GuestStationsPageProps,
 > & {
   selected: string[];
   onToggleSelect: (key: string, checked: boolean) => void;
-  cardLive: boolean;
-  fps: CameraFps;
   now: number;
 };
 
 function GuestStationGroups({
   groups, stationByKey, metaByKey, collapsed, onToggleGroup, detail, selected, onToggleSelect,
-  busy, holdKey, onHoldStart, onHoldEnd, onOperate, onOpenDetail, onZoom, cardLive, fps, now,
+  busy, holdKey, onHoldStart, onHoldEnd, onOperate, onOpenDetail, onZoom, now,
 }: {
   groups: Map<string, FleetStation[]>;
   stationByKey: Map<string, RobotStation>;
@@ -189,13 +179,12 @@ function GuestStationGroups({
         <CardGrid items={items} className="is-robot-grid" renderCard={(item) => {
           const station = stationByKey.get(guestStationKey(item))!;
           const key = guestStationKey(station);
-          const cameraReport = item.annotations?.["rlark.io/cameras"];
           return <StationCard surface="guest" station={station} node={{ metadata: { name: station.metadata.name } }} labels={item.labels}
-            cameraReport={cameraReport} siteDataState={cameraReport ? "ready" : "unavailable"} mediaClient={guestCameraMedia}
+            siteDataState="unavailable" mediaClient={guestCameraMedia}
             mediaActive={true} nodeUID={station.spec.nodeUID} now={now} zh expanded={detail ? guestStationKey(detail) === key : false}
             chosen={selected.includes(key)} chooseDisabled={!guestSelectable(station)}
             power={{ pending: busy, press: (action: RobotPowerAction) => onOperate(robotPowerAfter(action, robotPowerDesired(item.labels)), [station]) }}
-            recheck={idleRecheck} rejoin={idleRejoin} variant="robot" liveEnabled={cardLive && Boolean(cameraReport)} fps={fps}
+            recheck={idleRecheck} rejoin={idleRejoin} variant="robot" liveEnabled={false} fps={DEFAULT_CAMERA_FPS}
             onToggle={() => onOpenDetail(station)}
             onChoose={(checked) => onToggleSelect(key, checked)}
             onZoom={(viewName) => onZoom(station, viewName)}
@@ -233,9 +222,8 @@ function GuestSelectionBar({ visible, selectedCount, selectedStations, busy, onS
   );
 }
 
-function GuestOverlays({ zoom, fps, onDismissZoom, detail, onCloseDetail, detailBody }: {
+function GuestOverlays({ zoom, onDismissZoom, detail, onCloseDetail, detailBody }: {
   zoom?: { station: RobotStation; view: CameraView; cell?: CameraCell };
-  fps: CameraFps;
   onDismissZoom: () => void;
   detail?: RobotStation;
   onCloseDetail: () => void;
@@ -243,7 +231,7 @@ function GuestOverlays({ zoom, fps, onDismissZoom, detail, onCloseDetail, detail
 }) {
   return <>
     {zoom && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
-      nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={fps} allowWhep={false}
+      nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={DEFAULT_CAMERA_FPS} allowWhep={false}
       mediaClient={guestCameraMedia} onDismiss={onDismissZoom} />}
     {detail && <StationDetailDialog labelledBy="guest-station-detail-title" onClose={onCloseDetail}>
       <h2 id="guest-station-detail-title" data-detail-title tabIndex={-1}>{detail.metadata.name}</h2>
@@ -254,7 +242,7 @@ function GuestOverlays({ zoom, fps, onDismissZoom, detail, onCloseDetail, detail
 
 function GuestStationsBody({
   view, data, collapsed, onToggleGroup, detail, selected, onToggleSelect, busy, holdKey,
-  onHoldStart, onHoldEnd, onOperate, onOpenDetail, cardLive, fps, now, onZoom,
+  onHoldStart, onHoldEnd, onOperate, onOpenDetail, now, onZoom,
 }: {
   view: FleetViewMode;
   data: ReturnType<typeof computeGuestFleetData>;
@@ -264,7 +252,7 @@ function GuestStationsBody({
 } & GuestStationInteractionProps) {
   return (
     <section className="stations-groups refreshable-region" aria-label="场站节点">
-      {view === "wall" ? <CameraWallView items={data.visible} metaByKey={data.metaByKey} zh fps={fps} page={data.currentWallPage} allowWhep={false}
+      {view === "wall" ? <CameraWallView items={data.visible} metaByKey={data.metaByKey} zh fps={DEFAULT_CAMERA_FPS} page={data.currentWallPage} allowWhep={false}
         liveEnabled={false} mediaClient={guestCameraMedia}
         cellsFor={(item) => guestHeadWallCells(item as RobotStation)}
         onPreview={(item, viewName) => {
@@ -278,7 +266,7 @@ function GuestStationsBody({
             collapsed={collapsed} onToggleGroup={onToggleGroup} detail={detail}
             selected={selected} onToggleSelect={onToggleSelect} busy={busy} holdKey={holdKey}
             onHoldStart={onHoldStart} onHoldEnd={onHoldEnd} onOperate={onOperate}
-            onOpenDetail={onOpenDetail} cardLive={cardLive} fps={fps} now={now}
+            onOpenDetail={onOpenDetail} now={now}
             onZoom={(station, viewName) => onZoom({ station, view: viewName, cell: guestPictureCells(station).find((cell) => cell.view === viewName) })}
           />}
     </section>
@@ -293,9 +281,6 @@ export function GuestStationsPage({
   const [view, setView] = useState<FleetViewMode>("cards");
   const [cardPageSize, setCardPageSize] = useState(12);
   const [cardPage, setCardPage] = useState(1);
-  const [cardLive, setCardLive] = useState(true);
-  const [liveStreams, setLiveStreams] = useState<LiveStreamChoice>("all");
-  const [fps, setFps] = useState<CameraFps>(DEFAULT_CAMERA_FPS);
   const [wallPage, setWallPage] = useState(1);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [selected, setSelected] = useState<string[]>([]);
@@ -344,12 +329,6 @@ export function GuestStationsPage({
       modes,
       cardPageSize,
       onCardPageSize: (size) => { setCardPageSize(size); setCardPage(1); },
-      cardLive,
-      onCardLive: setCardLive,
-      liveStreams,
-      onLiveStreams: setLiveStreams,
-      fps,
-      onFps: setFps,
       cardPage: data.currentCardPage,
       cardPages: data.cardPages,
       onCardPage: setCardPage,
@@ -375,16 +354,8 @@ export function GuestStationsPage({
       onSummary: (id) => patchFilter("summaryFilter", id === filters.summaryFilter ? "" : id),
       alertOnly: filters.alertOnly,
       onAlertOnly: (v) => patchFilter("alertOnly", v),
-      models: data.models,
-      model: filters.model,
-      onModel: (v) => patchFilter("model", v),
-      zones: data.zones,
-      zone: filters.zone,
-      onZone: (v) => patchFilter("zone", v),
       power: filters.powerFilter,
       onPower: (v) => patchFilter("powerFilter", v),
-      occupancy: filters.occupancy,
-      onOccupancy: (v) => patchFilter("occupancy", v),
       sort: filters.sort,
       onSort: (v) => patchFilter("sort", v),
       wallControls: view === "wall" && <div className="stations-wall-controls">
@@ -400,14 +371,14 @@ export function GuestStationsPage({
       <h2>设备执行结果</h2>
       <ul>{operations.map((op) => <li key={op.id}>{op.name} · {op.action} · {op.state}</li>)}</ul>
     </section>}
-    overlays={<GuestOverlays zoom={zoom} fps={fps} onDismissZoom={() => setZoom(undefined)}
+    overlays={<GuestOverlays zoom={zoom} onDismissZoom={() => setZoom(undefined)}
       detail={detail} onCloseDetail={onCloseDetail} detailBody={detailBody} />}
   >
     <GuestStationsBody
       view={view} data={data} collapsed={collapsed} onToggleGroup={toggleGroup} detail={detail}
       selected={selected} onToggleSelect={toggleSelect} busy={busy} holdKey={holdKey}
       onHoldStart={onHoldStart} onHoldEnd={onHoldEnd} onOperate={onOperate}
-      onOpenDetail={onOpenDetail} cardLive={cardLive} fps={fps} now={now} onZoom={setZoom}
+      onOpenDetail={onOpenDetail} now={now} onZoom={setZoom}
     />
   </StationsSharedView></main>;
 }

@@ -83,8 +83,7 @@ async function fetchFrame(port, path, role) {
 }
 
 test("the guest card is wired to snapshots and the administrator card is not narrowed", () => {
-  assert.match(operator, /liveEnabled=\{cardLive && Boolean\(cameraReport\)\}/);
-  assert.match(operator, /liveEnabled=\{false\}/);
+  assert.equal(operator.match(/liveEnabled=\{false\}/g).length, 2);
   assert.match(operator, /allowWhep=\{false\}/);
   assert.match(
     card,

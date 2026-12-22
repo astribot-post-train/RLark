@@ -1,7 +1,6 @@
 import type { StationItem } from "../api";
 import {
   guestSnapshotCells,
-  publishedCameras,
   type CameraCell,
   type CameraMediaClient,
 } from "../lib/cameras";
@@ -115,18 +114,6 @@ export function requestTarget(target: RobotStation, id: string): TargetRequest {
   return { cluster_id: target.spec.clusterID, name: target.metadata.name, node_uid: target.spec.nodeUID, request_id: id };
 }
 
-// The station's published camera report, when it is one the card can read.
-function guestCameraReport(station: RobotStation): string | undefined {
-  const raw = station.metadata.annotations?.["rlark.io/cameras"];
-  if (!raw) return undefined;
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed?.cameras && typeof parsed.cameras === "object" && !Array.isArray(parsed.cameras) ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function guestStationKey(station: StationItem): string {
   return JSON.stringify([station.spec.clusterID, station.metadata.name, station.spec.nodeUID]);
 }
@@ -146,10 +133,9 @@ export const guestSelectable = (station: StationItem) => bound(station) && stati
 export const guestHoldReady = (station: RobotStation) => bound(station) && station.status?.node?.holdReady === true;
 export const guestRestartReady = (station: RobotStation) => bound(station) && station.status?.node?.restartReady === true;
 
-// A robot that is not bound shows its tile without asking for a frame.
+// The station API reports no cameras. A robot that is not bound shows its tile without asking for a frame.
 export function guestPictureCells(station: RobotStation): CameraCell[] {
-  const raw = guestCameraReport(station);
-  return guestSnapshotCells(raw ? publishedCameras(raw) : undefined, true, bound(station));
+  return guestSnapshotCells(undefined, true, bound(station));
 }
 
 // The wall shows the head camera alone.
@@ -158,12 +144,10 @@ export function guestHeadWallCells(station: RobotStation): CameraCell[] {
 }
 
 export function asFleet(station: RobotStation): FleetStation {
-  const report = guestCameraReport(station);
   return {
     ...station,
     clusterID: station.spec.clusterID,
     clusterName: station.spec.clusterID,
     labels: guestLabels(station),
-    annotations: report ? { "rlark.io/cameras": report } : undefined,
   };
 }

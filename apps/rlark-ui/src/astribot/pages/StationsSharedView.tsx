@@ -34,12 +34,15 @@ export interface StationsViewControl {
   modes: [FleetViewMode, string][];
   cardPageSize: number;
   onCardPageSize: (size: number) => void;
-  cardLive: boolean;
-  onCardLive: (live: boolean) => void;
-  liveStreams: LiveStreamChoice;
-  onLiveStreams: (choice: LiveStreamChoice) => void;
-  fps: CameraFps;
-  onFps: (fps: CameraFps) => void;
+  // The live-stream settings; the guest page shows snapshots only and leaves them out.
+  live?: {
+    cardLive: boolean;
+    onCardLive: (live: boolean) => void;
+    liveStreams: LiveStreamChoice;
+    onLiveStreams: (choice: LiveStreamChoice) => void;
+    fps: CameraFps;
+    onFps: (fps: CameraFps) => void;
+  };
   cardPage: number;
   cardPages: number;
   onCardPage: (page: number) => void;
@@ -64,16 +67,19 @@ export interface StationsFilterControl {
   onSummary: (id: SummaryFilter) => void;
   alertOnly: boolean;
   onAlertOnly: (on: boolean) => void;
-  models: string[];
-  model: string;
-  onModel: (value: string) => void;
-  zones: string[];
-  zone: string;
-  onZone: (value: string) => void;
+  // What only a page that reads the Nodes can filter by; without it the sorts by report and reboots are left out too.
+  node?: {
+    models: string[];
+    model: string;
+    onModel: (value: string) => void;
+    zones: string[];
+    zone: string;
+    onZone: (value: string) => void;
+    occupancy: FleetOccupancyFilter;
+    onOccupancy: (value: FleetOccupancyFilter) => void;
+  };
   power: FleetPowerFilter;
   onPower: (value: FleetPowerFilter) => void;
-  occupancy: FleetOccupancyFilter;
-  onOccupancy: (value: FleetOccupancyFilter) => void;
   sort: FleetSortKey;
   onSort: (value: FleetSortKey) => void;
   wallControls?: ReactNode;
@@ -166,6 +172,7 @@ function StationsTabsRow({
   zh: boolean;
 }) {
   const t = bilingual(zh);
+  const live = view.live;
   return (
     <div className="stations-tabs-row">
       <div className="stations-phase-tabs" role="group" aria-label={t("按状态筛选", "Filter by status")}>
@@ -196,43 +203,47 @@ function StationsTabsRow({
                 ))}
               </select>
             </label>
-            <div className="stations-segments" role="group" aria-label={t("卡片预览模式", "Card preview mode")}>
-              <button type="button" aria-pressed={view.cardLive} onClick={() => view.onCardLive(true)}>
-                {t("实时流", "Live")}
-              </button>
-              <button type="button" aria-pressed={!view.cardLive} onClick={() => view.onCardLive(false)}>
-                {t("省流抽帧", "Snapshots")}
-              </button>
-            </div>
-            <select
-              value={view.liveStreams}
-              aria-label={t("最多几路实时流", "Maximum live streams")}
-              title={t(
-                `最多同时几路实时流；“全部”是本页所有机器人，每人最多 ${CAMERA_STREAMS_PER_VIEWER} 路`,
-                `How many robots stream at once; “All” is every robot on this page, at most ${CAMERA_STREAMS_PER_VIEWER} per viewer`,
-              )}
-              onChange={(event) => {
-                const match = LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value);
-                if (match !== undefined) view.onLiveStreams(match);
-              }}
-            >
-              {LIVE_STREAM_CHOICES.map((choice) => (
-                <option key={choice} value={choice}>
-                  {streamChoiceLabel(choice, zh)}
-                </option>
-              ))}
-            </select>
+            {live && (
+              <>
+                <div className="stations-segments" role="group" aria-label={t("卡片预览模式", "Card preview mode")}>
+                  <button type="button" aria-pressed={live.cardLive} onClick={() => live.onCardLive(true)}>
+                    {t("实时流", "Live")}
+                  </button>
+                  <button type="button" aria-pressed={!live.cardLive} onClick={() => live.onCardLive(false)}>
+                    {t("省流抽帧", "Snapshots")}
+                  </button>
+                </div>
+                <select
+                  value={live.liveStreams}
+                  aria-label={t("最多几路实时流", "Maximum live streams")}
+                  title={t(
+                    `最多同时几路实时流；“全部”是本页所有机器人，每人最多 ${CAMERA_STREAMS_PER_VIEWER} 路`,
+                    `How many robots stream at once; “All” is every robot on this page, at most ${CAMERA_STREAMS_PER_VIEWER} per viewer`,
+                  )}
+                  onChange={(event) => {
+                    const match = LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value);
+                    if (match !== undefined) live.onLiveStreams(match);
+                  }}
+                >
+                  {LIVE_STREAM_CHOICES.map((choice) => (
+                    <option key={choice} value={choice}>
+                      {streamChoiceLabel(choice, zh)}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </>
         )}
-        {view.mode !== "table" && (
+        {live && view.mode !== "table" && (
           <select
-            value={view.fps}
+            value={live.fps}
             aria-label={t("相机帧率", "Camera frame rate")}
             title={t(
               "所有画面（卡片、监控墙、放大预览）的实时流帧率",
               "Live frame rate of every picture: cards, camera wall and enlarged preview",
             )}
-            onChange={(event) => view.onFps(Number(event.target.value) as CameraFps)}
+            onChange={(event) => live.onFps(Number(event.target.value) as CameraFps)}
           >
             {CAMERA_FPS_OPTIONS.map((rate) => (
               <option key={rate} value={rate}>
@@ -269,6 +280,7 @@ function StationsFleetFilters({
   zh: boolean;
 }) {
   const t = bilingual(zh);
+  const node = filters.node;
   return (
     <div className="stations-fleet-filters">
       <div className="stations-kpis" role="group" aria-label={t("机群态势", "Fleet summary")}>
@@ -294,26 +306,30 @@ function StationsFleetFilters({
         <AlertTriangle size={14} />
         {t("仅看异常", "Alerts only")}
       </button>
-      <select
-        aria-label={t("型号", "Model")}
-        value={filters.model}
-        onChange={(event) => filters.onModel(event.target.value)}
-      >
-        <option value="">{t("所有型号", "All models")}</option>
-        {filters.models.map((value) => (
-          <option key={value}>{value}</option>
-        ))}
-      </select>
-      <select
-        aria-label={t("区域", "Zone")}
-        value={filters.zone}
-        onChange={(event) => filters.onZone(event.target.value)}
-      >
-        <option value="">{t("所有区域", "All zones")}</option>
-        {filters.zones.map((value) => (
-          <option key={value}>{value}</option>
-        ))}
-      </select>
+      {node && (
+        <>
+          <select
+            aria-label={t("型号", "Model")}
+            value={node.model}
+            onChange={(event) => node.onModel(event.target.value)}
+          >
+            <option value="">{t("所有型号", "All models")}</option>
+            {node.models.map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+          <select
+            aria-label={t("区域", "Zone")}
+            value={node.zone}
+            onChange={(event) => node.onZone(event.target.value)}
+          >
+            <option value="">{t("所有区域", "All zones")}</option>
+            {node.zones.map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </>
+      )}
       <select
         aria-label={t("电源与驱动", "Power and driver")}
         value={filters.power}
@@ -325,15 +341,17 @@ function StationsFleetFilters({
         <option value="off">{t("未上电", "Off")}</option>
         <option value="alert">{t("电源或驱动异常", "Power or driver alert")}</option>
       </select>
-      <select
-        aria-label={t("占用态", "Occupancy")}
-        value={filters.occupancy}
-        onChange={(event) => filters.onOccupancy(event.target.value as FleetOccupancyFilter)}
-      >
-        <option value="all">{t("所有占用态", "All occupancy states")}</option>
-        <option value="idle">{t("空闲", "Idle")}</option>
-        <option value="occupied">{t("占用中", "Occupied")}</option>
-      </select>
+      {node && (
+        <select
+          aria-label={t("占用态", "Occupancy")}
+          value={node.occupancy}
+          onChange={(event) => node.onOccupancy(event.target.value as FleetOccupancyFilter)}
+        >
+          <option value="all">{t("所有占用态", "All occupancy states")}</option>
+          <option value="idle">{t("空闲", "Idle")}</option>
+          <option value="occupied">{t("占用中", "Occupied")}</option>
+        </select>
+      )}
       <select
         aria-label={t("排序", "Sort")}
         value={filters.sort}
@@ -341,8 +359,8 @@ function StationsFleetFilters({
       >
         <option value="name">{t("按名称", "By name")}</option>
         <option value="alert">{t("异常优先", "Alerts first")}</option>
-        <option value="heartbeat">{t("最近上报", "Latest report")}</option>
-        <option value="restarts">{t("重启次数", "Reboots")}</option>
+        {node && <option value="heartbeat">{t("最近上报", "Latest report")}</option>}
+        {node && <option value="restarts">{t("重启次数", "Reboots")}</option>}
       </select>
       {filters.wallControls}
     </div>
