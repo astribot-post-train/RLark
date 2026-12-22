@@ -13,7 +13,7 @@ import {
   SelectedMachinesList,
   ServerJoinFields,
 } from "./JoinMachinesFields";
-import { useJoinMachinesForm, type MachineKindChoice } from "./useJoinMachinesForm";
+import { useJoinMachinesForm, type JoinMachinesForm, type MachineKindChoice } from "./useJoinMachinesForm";
 import { useJoinMachinesSubmit } from "./useJoinMachinesSubmit";
 import "./JoinMachinesDialog.css";
 
@@ -91,6 +91,88 @@ function MachineTypeSelect({
   );
 }
 
+function DialogBody({
+  form,
+  submission,
+  machines,
+  classes,
+  zh,
+  onUseCode,
+}: {
+  form: JoinMachinesForm;
+  submission: ReturnType<typeof useJoinMachinesSubmit>;
+  machines: Machine[];
+  classes: NodeClasses;
+  zh: boolean;
+  onUseCode: () => void;
+}) {
+  const { machineType, unclassified, selectedMachine } = form;
+  const { pending, setProblem, setError } = submission;
+  const passwordRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    passwordRef.current?.focus();
+  }, []);
+  return (
+    <div className="modal-body astribot-node-dialog-body join-machines-body">
+      <SelectedMachinesList
+        machines={machines}
+        machineType={machineType}
+        numbers={form.numbers}
+        pending={pending}
+        zh={zh}
+        onNumberChange={(name, value) => {
+          form.setNumber(name, value);
+          setProblem("");
+        }}
+      />
+      <MachineTypeSelect
+        value={machineType}
+        single={machines.length === 1}
+        pending={pending}
+        zh={zh}
+        onChange={(value) => {
+          form.setMachineType(value);
+          setProblem("");
+        }}
+      />
+      {machineType === "Robot" && (unclassified || machines.length === 1) && (
+        <RobotProfileFields form={form} classes={classes} pending={pending} zh={zh} />
+      )}
+      {machineType === "Server" && selectedMachine && (
+        <ServerJoinFields
+          machine={selectedMachine}
+          server={form.server}
+          pending={pending}
+          relayRetrying={submission.relayRetrying}
+          zh={zh}
+          onChange={(patch) => form.setServer((current) => ({ ...current, ...patch }))}
+        />
+      )}
+      {machineType === "Robot" && (
+        <RobotClassCredentials
+          groups={form.groups}
+          credentials={form.credentials}
+          pending={pending}
+          passwordRef={passwordRef}
+          zh={zh}
+          onUpdate={(name, patch) => {
+            form.setCredential(name, patch);
+            setProblem("");
+            setError("");
+          }}
+        />
+      )}
+      <JoinMachinesFeedback
+        machineType={machineType}
+        machines={machines}
+        submission={submission}
+        zh={zh}
+        onUseCode={onUseCode}
+      />
+    </div>
+  );
+}
+
 function DialogFoot({
   pending,
   disabled,
@@ -149,7 +231,6 @@ export function JoinMachinesDialog({
   onUseCode,
 }: JoinMachinesDialogProps) {
   const form = useJoinMachinesForm(machines, classes);
-  const { machineType, unclassified, selectedMachine, groups } = form;
   const submission = useJoinMachinesSubmit({
     ...form,
     zh,
@@ -160,13 +241,10 @@ export function JoinMachinesDialog({
     onJoined,
     onClose,
   });
-  const { pending, setProblem, setError } = submission;
-  const passwordRef = useRef<HTMLInputElement>(null);
+  const { pending } = submission;
   useNodeDialog(onClose, pending);
-  useEffect(() => {
-    passwordRef.current?.focus();
-  }, []);
 
+  const { machineType, groups } = form;
   const submitDisabled =
     pending || machineType === "Unknown" || (machineType === "Robot" && groups.length === 0);
 
@@ -182,63 +260,14 @@ export function JoinMachinesDialog({
         onKeyDown={trapFocus}
       >
         <DialogHead count={machines.length} clusterName={clusterName} pending={pending} zh={zh} onClose={onClose} />
-        <div className="modal-body astribot-node-dialog-body join-machines-body">
-          <SelectedMachinesList
-            machines={machines}
-            machineType={machineType}
-            numbers={form.numbers}
-            pending={pending}
-            zh={zh}
-            onNumberChange={(name, value) => {
-              form.setNumber(name, value);
-              setProblem("");
-            }}
-          />
-          <MachineTypeSelect
-            value={machineType}
-            single={machines.length === 1}
-            pending={pending}
-            zh={zh}
-            onChange={(value) => {
-              form.setMachineType(value);
-              setProblem("");
-            }}
-          />
-          {machineType === "Robot" && (unclassified || machines.length === 1) && (
-            <RobotProfileFields form={form} classes={classes} pending={pending} zh={zh} />
-          )}
-          {machineType === "Server" && selectedMachine && (
-            <ServerJoinFields
-              machine={selectedMachine}
-              server={form.server}
-              pending={pending}
-              relayRetrying={submission.relayRetrying}
-              zh={zh}
-              onChange={(patch) => form.setServer((current) => ({ ...current, ...patch }))}
-            />
-          )}
-          {machineType === "Robot" && (
-            <RobotClassCredentials
-              groups={groups}
-              credentials={form.credentials}
-              pending={pending}
-              passwordRef={passwordRef}
-              zh={zh}
-              onUpdate={(name, patch) => {
-                form.setCredential(name, patch);
-                setProblem("");
-                setError("");
-              }}
-            />
-          )}
-          <JoinMachinesFeedback
-            machineType={machineType}
-            machines={machines}
-            submission={submission}
-            zh={zh}
-            onUseCode={onUseCode}
-          />
-        </div>
+        <DialogBody
+          form={form}
+          submission={submission}
+          machines={machines}
+          classes={classes}
+          zh={zh}
+          onUseCode={onUseCode}
+        />
         <DialogFoot
           pending={pending}
           disabled={submitDisabled}

@@ -62,19 +62,21 @@ function RenameHead({ pending, zh, onClose }: { pending: boolean; zh: boolean; o
   );
 }
 
+type ClusterRenameDialogProps = {
+  cluster: ClusterSummary;
+  clusters: ClusterSummary[];
+  zh: boolean;
+  onClose: () => void;
+  onSaved: () => Promise<unknown>;
+};
+
 export function ClusterRenameDialog({
   cluster,
   clusters,
   zh,
   onClose,
   onSaved,
-}: {
-  cluster: ClusterSummary;
-  clusters: ClusterSummary[];
-  zh: boolean;
-  onClose: () => void;
-  onSaved: () => Promise<unknown>;
-}) {
+}: ClusterRenameDialogProps) {
   const t = bilingual(zh);
   const savedName = cluster.displayName ?? "";
   const savedLocation = cluster.location ?? "";
