@@ -243,7 +243,10 @@ export function NodeResourceBrowser({
           />
           <RefreshOverlay visible={!!refreshing} label={t("正在刷新全部节点", "Refreshing all nodes")} />
         </section>
-        <Pagination page={browser.currentPage} pageSize={browser.pageSize} total={browser.filteredNodes.length} onPageChange={browser.setPage} onPageSizeChange={browser.setPageSize} zh={zh} />
+        <Pagination
+          page={browser.currentPage} pageSize={browser.pageSize} total={browser.filteredNodes.length}
+          onPageChange={browser.setPage} onPageSizeChange={browser.setPageSize} zh={zh}
+        />
         {openFilter && (
           <ColumnFilterPopover
             label={openFilter.label} options={openFilter.options} selected={browser.columnFilters[openFilter.key]}
@@ -284,7 +287,10 @@ function NodeRow({
             onClick={(event) => event.stopPropagation()} onChange={() => onCheck(!selected)} />
         </span>
       )}
-      <button type="button" className="node-row-primary node-detail-link" onClick={() => onSelectNode(name)} aria-label={`${t("查看节点", "View node")} ${nodeLabel(node)}`}>
+      <button
+        type="button" className="node-row-primary node-detail-link"
+        aria-label={`${t("查看节点", "View node")} ${nodeLabel(node)}`} onClick={() => onSelectNode(name)}
+      >
         <span className={`node-status-ring ${phase.toLowerCase()}`} />
         <strong className="node-row-name"><NodeName node={node} /></strong>
         {controlPlane && (
