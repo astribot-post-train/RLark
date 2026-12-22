@@ -35,7 +35,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /<DiscoveryScanControl/);
   assert.doesNotMatch(page, /siteDiscovery\.intervalSeconds/);
   assert.match(page, /Unknown: zh \? "类型待确认" : "Unclassified"/);
-  assert.match(page, /open=\{accessOpen \?\? \(scanClasses.length > 0 && !allClassesConfigured\)\}/);
+  assert.match(page, /open = accessOpen \?\? \(scanClasses.length > 0 && !allClassesConfigured\)/);
   assert.match(page, /className="join-body"/);
   assert.match(page, /className="join-main"/);
   assert.match(page, /className="join-rail-wrap"/);

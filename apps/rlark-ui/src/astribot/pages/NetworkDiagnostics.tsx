@@ -254,7 +254,7 @@ export function NetworkDiagnostics({
                         <small>{site.name}</small>
                       </span>
                       <span>
-                        {insights.loaded ? `${site.count} 台` : "—"} <small>· {site.hubs} Hub</small>
+                        {insights.loaded ? `${site.count} ${zh ? "台" : site.count === 1 ? "machine" : "machines"}` : "—"} <small>· {site.hubs} Hub</small>
                       </span>
                     </span>
                     <span className="site-network-load-bar">

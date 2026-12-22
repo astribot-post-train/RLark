@@ -138,6 +138,7 @@ export function ClassCredentialsPanel({
   const [accessOpen, setAccessOpen] = useState<boolean>();
   const allClassesConfigured =
     scanClasses.length > 0 && scanClasses.every(({ access }) => access.node.configured);
+  const open = accessOpen ?? (scanClasses.length > 0 && !allClassesConfigured);
   const statusText = allClassesConfigured
     ? zh
       ? "凭据已配置"
@@ -153,10 +154,15 @@ export function ClassCredentialsPanel({
   return (
     <details
       className={`join-class-access-panel astribot-disclosure${allClassesConfigured ? " is-ready" : scanClasses.length ? " is-warn" : ""}`}
-      open={accessOpen ?? (scanClasses.length > 0 && !allClassesConfigured)}
-      onToggle={(event) => setAccessOpen(event.currentTarget.open)}
+      open={open}
     >
-      <summary>
+      {/* Only a click is the operator's choice: a toggle event also fires when the panel opens by itself. */}
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          setAccessOpen(!open);
+        }}
+      >
         <span className="join-class-access-title">
           <KeyRound size={14} />
           {zh ? "机型登录凭据" : "Scanned-machine credentials"}
