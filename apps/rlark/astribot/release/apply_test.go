@@ -812,6 +812,38 @@ func TestARunAfterOneThatStoppedWaitsForWhatThatOneWrote(t *testing.T) {
 	}
 }
 
+// An Addon the new cluster agent broke comes up only once the agent is taken back, stages after the Addons' own.
+func TestARunBackIsNotHeldUpByAnAddonTheNewAgentBroke(t *testing.T) {
+	s := newFakeSite(t)
+	_, environment, release := writeFiles(t)
+	s.members["lab"].PrependReactor("update", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		phase := "Ready"
+		if action.(k8stesting.UpdateAction).GetObject().(*appsv1.Deployment).Spec.Template.Spec.Containers[0].Image == newRLark {
+			phase = "Failed"
+		}
+		s.setAddon("lab", "s1u-robot", phase, "status", "phase")
+		return false, nil, nil
+	})
+	var out bytes.Buffer
+	run := newRun(t, s, environment, environment.Desired(release, testClusters), &out)
+	before := mustRead(t, run.Site)
+	var stopped *StageError
+	if err := run.Apply(context.Background()); !errors.As(err, &stopped) || stopped.Stage != "cluster-agents" {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	back := newRun(t, s, environment, before, &out)
+	back.Back, back.Tree = true, nil
+	if err := back.Apply(context.Background()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if agent := mustRead(t, back.Site).Clusters["lab"].Agent; agent != oldRLark {
+		t.Errorf("the agent is not back: %s", agent)
+	}
+	if _, err := os.Stat(filepath.Join(environment.State, "not-ready-addons.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a run back that is done left what the next one must not read: %v", err)
+	}
+}
+
 // An Addon that was not Ready before the run is written and not waited for, and those after it are written too.
 func TestAnAddonNotReadyBeforeTheRunHoldsNothingUp(t *testing.T) {
 	s := newFakeSite(t)

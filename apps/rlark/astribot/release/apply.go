@@ -53,7 +53,7 @@ type Run struct {
 	// version as the run made it (going back, addons is the first stage, and the agents' stages come after it).
 	addonVersions map[string]string
 	// notReadyAddons are the Addons ("<cluster>/<addon>") that were not Ready before the run, or before the one that
-	// stopped and this one goes on from: some sit in Installing on a good day, and none of them is waited for.
+	// stopped and this one goes on from (going back: before this run): some sit in Installing on a good day, and none of them is waited for.
 	notReadyAddons []string
 	memberGuards   map[string]*clusterupgrade.Guard
 	stockDeferred  map[string]string

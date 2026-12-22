@@ -66,17 +66,18 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 	return ordered
 }
 
-// keepNotReadyAddons reads notReadyAddons from the file at path, or writes it there from baseline when no earlier run
-// left one. The file goes when a run is done: a run after one that stopped still waits for what that one wrote, which
-// its own baseline shows not Ready.
+// keepNotReadyAddons sets notReadyAddons from baseline and keeps them in the file at path until a run is done. A run
+// that goes on from one that stopped reads that one's instead, and so still waits for what it wrote, which its own
+// baseline shows not Ready. A run back does not: an Addon the new agents broke comes up only once they are taken back,
+// stages after the Addons' own.
 func (r *Run) keepNotReadyAddons(path string, baseline Snapshot) error {
-	data, err := os.ReadFile(path)
-	if err == nil {
-		r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", data, path)
-		return json.Unmarshal(data, &r.notReadyAddons)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
+	kept, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if err == nil && !r.Back {
+		r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", kept, path)
+		return json.Unmarshal(kept, &r.notReadyAddons)
 	}
 	r.notReadyAddons = []string{}
 	for _, id := range slices.Sorted(maps.Keys(baseline.Addons)) {
@@ -84,7 +85,12 @@ func (r *Run) keepNotReadyAddons(path string, baseline Snapshot) error {
 			r.notReadyAddons = append(r.notReadyAddons, id)
 		}
 	}
-	if data, err = json.Marshal(r.notReadyAddons); err != nil {
+	r.log.printf("Addons not Ready before this run, which it does not wait for: %v", r.notReadyAddons)
+	if err == nil {
+		return nil
+	}
+	data, err := json.Marshal(r.notReadyAddons)
+	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
