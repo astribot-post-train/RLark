@@ -283,8 +283,7 @@ function RouteDirectionDetail({
       </dl>
       <StationRouteGraph
         source={directionSource}
-        routes={[direction]}
-        selected={direction}
+        route={direction}
         labelCluster={labels.cluster}
         formatRate={(rate) => bytes(rate, "/s")}
         formatRtt={rtt}
