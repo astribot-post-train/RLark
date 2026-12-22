@@ -104,7 +104,8 @@ func (g *Gateway) handleRobotSSH(c *gin.Context) {
 		return
 	case "ssh_config":
 		for _, robot := range robots {
-			if robot.X86 == nil || robot.Address == "" {
+			// ssh refuses a whole file over one User without a name: a node with no account to log in as is left out.
+			if robot.X86 == nil || robot.X86.Account == "" || robot.Address == "" {
 				continue
 			}
 			fmt.Fprintf(&text, "Host %s\n  HostName %s\n  User %s\n  HostKeyAlias %s\n\n", robot.Name, robot.Address, robot.X86.Account, robot.Name)
