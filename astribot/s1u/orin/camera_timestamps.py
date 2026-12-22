@@ -10,9 +10,9 @@ runs on the host and whose frames the patch does not stamp; or the vendor's colo
 stamped like the other cameras. HEAD_SDK is ours: the vendor's head_depth_camera.yaml is that on some robots and
 color-only UVC on others. The wrists' D405 color streams at 1280x720, without its depth, and the camera does not
 sharpen it (the vendor's color is 640x360 with depth and sharpness 100). The vendor's start scripts load the stream
-keeper (uvckeep.c) into the driver.
+keeper (uvckeep.c) into the driver, unless the Addon's headStreamKeeper is off.
 
-    python3 - apply HEAD_CONFIG
+    python3 - apply HEAD_CONFIG [uvckeep]
     python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
 
 apply stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
@@ -131,7 +131,7 @@ def stop():
     sys.exit("the head camera did not come back as a video device after its USB reset")
 
 
-def apply(head):
+def apply(head, uvckeep=""):
     vendor = md5(LIBRARY)
     if vendor not in BUILDS and vendor not in PATCHED:
         sys.exit("the camera library %s is no build the patch knows: left alone" % vendor)
@@ -162,10 +162,12 @@ def apply(head):
     for path in PARAMETERS:
         parameters = json.loads((KEPT / ("camera_params." + path.name)).read_text())
         replace(path, json.dumps(dict(parameters, wrist_width=width, wrist_height=height), indent=4).encode())
-    replace(UVCKEEP, UPLOADED.read_bytes())
+    if uvckeep:
+        replace(UVCKEEP, UPLOADED.read_bytes())
+    preload = "export LD_PRELOAD=%s\n" % UVCKEEP if uvckeep else ""
     for path in STARTS:
         script = (KEPT / path.name).read_text()
-        replace(path, script.replace("\n", "\nexport LD_PRELOAD=%s\n" % UVCKEEP, 1).encode())  # after its #! line
+        replace(path, script.replace("\n", "\n" + preload, 1).encode())  # after its #! line
     WRITTEN.write_text(json.dumps({kept: md5(path) for kept, path in FILES}))
     stop()  # last: whatever starts the driver next starts it on these files
 
@@ -188,4 +190,4 @@ def restore(orin, robot):
 
 
 if __name__ == "__main__":
-    apply(sys.argv[2]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])
+    apply(*sys.argv[2:]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])

@@ -117,6 +117,14 @@ parameters:
     default: "true"
     required: false
 
+  - name: headStreamKeeper
+    displayName: 头部相机断流自动接回
+    description: |
+      开：Orin 上厂商相机驱动的启动脚本加载 uvckeep.so，头部的流遇到 USB 错误时自动接回（约 0.12 秒、丢几帧），不用重启驱动。关：启动脚本还原成厂商的，不加载。改了以后每台机器人在维护租约下换启动脚本、停相机驱动，再由相机容器启动（相机断约半分钟，不等 Run）。回滚到 v1.10.16 或更早的版本之前先关掉它，等每台机器人的 camera_timestamps 都是 patched：旧版本不认识这个库，不会把它去掉。
+    type: bool
+    default: "true"
+    required: false
+
   - name: deviceImage
     displayName: 设备层镜像
     description: |

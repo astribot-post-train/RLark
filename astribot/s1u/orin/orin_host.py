@@ -47,7 +47,7 @@ def keep_host(orin, key, result):
     lines = done.stdout.decode(errors="replace").splitlines()
     read = dict(line.split("=", 1) for line in lines if "=" in line)
     tell_host(read)
-    result.update(facts(read, orin.head, hashlib.md5(orin.uvckeep).hexdigest()))
+    result.update(facts(read, orin.head, orin.uvckeep))
     return [*start_time_chain(orin, key, result["time_chain_down"].split()),
             *start_accessory_monitor(orin, key, read),
             *place_uplink(orin, key, read),
@@ -76,11 +76,12 @@ def facts(read, head, uvckeep):
 
 
 def camera_files_state(fact, head, uvckeep):
-    """patched: the library, the head's configuration, the wrists' size and the stream keeper (``uvckeep``: its md5) are
+    """patched: the library, the head's configuration, the wrists' size and the stream keeper (``uvckeep``) are
     all as camera_timestamps.py leaves them; vendor: they are not yet, on a library it knows. ``fact``: "MD5
     HEAD_CONFIGURATION WRIST_SIZE KEEPER_MD5" as far as read."""
     library, *others = fact.split() or [""]
-    if library in camera_timestamps.PATCHED and others == [head, camera_timestamps.WRIST, uvckeep]:
+    keeper = [hashlib.md5(uvckeep).hexdigest()] if uvckeep else []
+    if library in camera_timestamps.PATCHED and others == [head, camera_timestamps.WRIST] + keeper:
         return "patched"
     if library in camera_timestamps.BUILDS or library in camera_timestamps.PATCHED:
         return "vendor"

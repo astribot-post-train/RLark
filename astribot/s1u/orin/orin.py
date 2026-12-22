@@ -6,7 +6,8 @@ astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
   NTP names the Orin's start script waits for, the cameras' USB rule, people's ssh keys, the site's adb key;
 - the vendor process S1U_ORIN_STOPPED ended and its launcher line commented out;
 - the camera library patched to stamp each frame with when it was taken, the head on color and depth or color only
-  as the Addon's headDepth says, the wrists at 1280x720 color only, the head's stream kept over USB errors (uvckeep.c),
+  as the Addon's headDepth says, the wrists at 1280x720 color only, the head's stream kept over USB errors (uvckeep.c)
+  unless headStreamKeeper is off,
   all by camera_timestamps.py, under the node tuner's lease like a payload, since it restarts the camera driver;
 - the declared payloads (orinPayloads) as ~/rl/NAME.<version>, switched only when the node tuner allows it
   (/run/rlark/s1u/rollout), and each one's service health;
@@ -94,7 +95,7 @@ def payloads_down(payloads):
 class Orin:
     def __init__(self, profile, head, uvckeep):
         """``profile``: the node profile's values; ``head``: the head camera's configuration file (camera_timestamps.py);
-        ``uvckeep``: its stream keeper's library, built from uvckeep.c."""
+        ``uvckeep``: its stream keeper's library, built from uvckeep.c, b"" for none."""
         self.address, self.user, self.head = profile["S1U_ORIN_IP_ADDRESS"], profile["S1U_ORIN_USER"], head
         self.uvckeep = uvckeep
         self.robot_address = profile["S1U_ROS_IP_ADDRESS"]
@@ -369,7 +370,7 @@ def main():
     os.sched_setaffinity(0, kube.cpus(profile["S1U_KUBERNETES_CPUS"]))
     depth = os.environ["S1U_HEAD_DEPTH"] == "true"
     orin = Orin(profile, camera_timestamps.HEAD_SDK if depth else camera_timestamps.HEAD_COLOR,
-                Path(__file__).with_name("uvckeep.so").read_bytes())
+                Path(__file__).with_name("uvckeep.so").read_bytes() if os.environ["S1U_HEAD_STREAM_KEEPER"] == "true" else b"")
     print("Orin of %s at %s: payloads %s" % (os.environ["NODE_NAME"], orin.address, ", ".join(
         "%s %s" % (name, version) for name, (version, _) in orin.payloads.items()) or "none"), flush=True)
     threading.Thread(target=orin_cameras.watch_cameras, args=(orin,), daemon=True).start()

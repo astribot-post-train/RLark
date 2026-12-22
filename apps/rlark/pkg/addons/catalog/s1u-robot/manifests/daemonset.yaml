@@ -127,6 +127,7 @@ spec:
             - {name: S1U_NODE_PROFILE, value: /s1u/tuner/node_profile.env}
             - {name: S1U_NODE_WANTED, value: "{{ .Values.profile }}"}
             - {name: S1U_HEAD_DEPTH, value: "{{ .Values.headDepth }}"}
+            - {name: S1U_HEAD_STREAM_KEEPER, value: "{{ .Values.headStreamKeeper }}"}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

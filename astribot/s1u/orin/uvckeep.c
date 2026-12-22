@@ -10,8 +10,10 @@
  * The camera goes on in the middle of a frame. What is left of that frame is dropped: its transfers no longer begin
  * with a UVC header. The part the SDK already has is filled up with zeros to the last frame's size, for the SDK reads a
  * raw depth frame's full size whatever arrived, and crashes on a short one. What was lost of it reads as no depth.
+ * Before a stream's first whole frame that size is not known: until then the errors go to the SDK.
  *
- * It repairs the stream, not the link: each stop is a line of LOG, which remote/camera_facts.py counts. */
+ * It repairs the stream, not the link: each stop it was brought back from is a line of LOG, which
+ * remote/camera_facts.py counts. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
@@ -41,9 +43,9 @@ struct stream {
     int inflight, most, held, tries, stopping;
     int begun, frame, id; /* bytes the SDK has of the frame under way, of the last whole one; the frame ID bit */
     int skipping; /* the rest of a frame is dropped */
-    unsigned long stops, failures;
+    unsigned long stops, failures; /* stops: those it was brought back from */
     time_t said;
-    struct timespec first; /* the first failure of those held */
+    struct timespec first; /* the first failure since the stream last ran */
     struct libusb_transfer *failed[TRANSFERS];
     pthread_mutex_t lock;
 };
@@ -106,6 +108,11 @@ static struct kept *slot(struct libusb_transfer *transfer)
     return found;
 }
 
+static long milliseconds(const struct timespec *from, const struct timespec *to)
+{
+    return (to->tv_sec - from->tv_sec) * 1000 + (to->tv_nsec - from->tv_nsec) / 1000000;
+}
+
 /* The held transfers submitted again, the endpoint's halt cleared first where none is in flight (``clear``). Those
  * libusb refuses go to ``lost``. Under the stream's lock. */
 static void recover(struct stream *s, int clear, struct libusb_transfer **lost, int *lost_count)
@@ -118,14 +125,13 @@ static void recover(struct stream *s, int clear, struct libusb_transfer **lost, 
     }
     s->inflight += again;
     s->failures += s->held;
-    s->stops += clear;
     s->held = 0;
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (!clear && now.tv_sec == s->said) return;
     s->said = now.tv_sec;
-    say("endpoint %02x: %s after %ld ms, %d transfers submitted again; so far %lu stops, %lu failed transfers", s->endpoint,
-        !clear ? "went on by itself" : refused ? "stopped, halt NOT cleared" : "stopped, halt cleared",
-        (now.tv_sec - s->first.tv_sec) * 1000 + (now.tv_nsec - s->first.tv_nsec) / 1000000, again, s->stops, s->failures);
+    say("endpoint %02x: %s, %d transfers submitted again after %ld ms; so far %lu failed transfers", s->endpoint,
+        !clear ? "went on by itself" : refused ? "stopped, halt NOT cleared" : "stopped, halt cleared", again,
+        milliseconds(&s->first, &now), s->failures);
 }
 
 static __thread int filling;
@@ -160,6 +166,12 @@ static void completed(struct libusb_transfer *transfer)
     if (begun) fill(transfer, s->id, begun, s->frame);
     pthread_mutex_lock(&s->lock);
     s->inflight--;
+    if (whole && s->tries && s->tries <= LIMIT) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        say("endpoint %02x: brought back after %ld ms, try %d; so far %lu stops", s->endpoint, milliseconds(&s->first, &now),
+            s->tries, ++s->stops);
+    }
     if (whole) s->tries = 0;
     if (whole && s->skipping && !s->stopping) {
         s->begun = 0;
@@ -172,9 +184,13 @@ static void completed(struct libusb_transfer *transfer)
         s->begun += transfer->actual_length - transfer->buffer[0];
         if (last) { s->frame = s->begun; s->begun = 0; }
     }
-    if ((status == LIBUSB_TRANSFER_ERROR || status == LIBUSB_TRANSFER_STALL)
-        && s->most >= STREAM_TRANSFERS && !s->stopping && s->tries < LIMIT && s->held < TRANSFERS) {
-        if (!s->held) clock_gettime(CLOCK_MONOTONIC, &s->first);
+    int failed = (status == LIBUSB_TRANSFER_ERROR || status == LIBUSB_TRANSFER_STALL) && !s->stopping;
+    if (failed && s->tries == LIMIT) {
+        s->tries++;
+        say("endpoint %02x: given up after %d tries, the errors go to the driver", s->endpoint, LIMIT);
+    }
+    if (failed && s->most >= STREAM_TRANSFERS && s->frame && s->tries < LIMIT && s->held < TRANSFERS) {
+        if (!s->held && !s->tries) clock_gettime(CLOCK_MONOTONIC, &s->first);
         s->failed[s->held++] = transfer;
         s->skipping = mine = 1;
     }
@@ -208,7 +224,7 @@ int libusb_submit_transfer(struct libusb_transfer *transfer)
         transfer->callback = completed;
     }
     pthread_mutex_lock(&s->lock);
-    if (!s->inflight && !s->held) s->stopping = s->tries = s->most = s->begun = s->skipping = 0;
+    if (!s->inflight && !s->held) s->stopping = s->tries = s->most = s->begun = s->frame = s->skipping = 0;
     int result = REAL(libusb_submit_transfer)(transfer);
     if (result == 0 && ++s->inflight > s->most) s->most = s->inflight;
     pthread_mutex_unlock(&s->lock);

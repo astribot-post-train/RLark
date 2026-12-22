@@ -1347,11 +1347,13 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     script = (ORIN / "remote/camera_facts.py").read_text().replace('"/sys/bus/usb/devices"', repr(str(sysfs))).replace(
         "/etc/config/camera_info.json", str(tmp_path / "camera_info.json")).replace("~/Log/OrbbecSDK.log.txt", str(tmp_path / "OrbbecSDK.log.txt")).replace(
         "/tmp/uvckeep.log", str(tmp_path / "uvckeep.log"))
-    # The head's stream keeper: two stops in the last hour, one of them in the file before this one.
+    # The head's stream keeper: brought back twice in the last hour, once by the file before this one, and
+    # one stop that five tries did not end.
     kept = lambda ago, what: "%s.001 88 endpoint 81: %s after 1 ms\n" % (
         time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - ago)), what)
-    (tmp_path / "uvckeep.log.old").write_text(kept(3700, "stopped, halt cleared") + kept(3500, "stopped, halt cleared"))
-    (tmp_path / "uvckeep.log").write_text(kept(30, "went on by itself") + kept(20, "stopped, halt NOT cleared"))
+    (tmp_path / "uvckeep.log.old").write_text(kept(3700, "brought back") + kept(3500, "brought back"))
+    (tmp_path / "uvckeep.log").write_text(kept(30, "went on by itself") + kept(20, "brought back")
+                                         + 5 * kept(9, "stopped, halt cleared") + kept(8, "given up"))
     facts = json.loads(subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True).stdout)
     assert facts["cameras"] == {
         "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, vendor="2bc5", product="0809", release="0115",
@@ -2032,7 +2034,11 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
     assert not [line for line in sent if line.startswith("python3")]
     (tmp_path / "rollout").write_text("allowed\n")
     assert orin.orin_payloads.place(robot, "KEY", [], result) == ""
-    assert "python3 - apply rlark_head_color_depth.yaml" in sent and locked == [True]
+    assert "python3 - apply rlark_head_color_depth.yaml uvckeep" in sent and locked == [True]
+    sent.clear()
+    robot.uvckeep = b""  # headStreamKeeper off
+    orin.orin_payloads.place(robot, "KEY", [], result)
+    assert "python3 - apply rlark_head_color_depth.yaml" in sent and len(uploaded) == 1
     sent.clear()
     result["camera_timestamps"] = "patched"
     orin.orin_payloads.place(robot, "KEY", [], result)
@@ -2064,6 +2070,13 @@ def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, head,
     result = {}
     orin.orin_host.keep_host(robot, "KEY", result)
     assert result["camera_timestamps"] == state
+
+
+def test_the_orin_is_patched_without_the_stream_keeper_where_it_is_off():
+    fact = "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 1280x720"
+    state = orin.orin_host.camera_files_state
+    assert state(fact, "rlark_head_color_depth.yaml", b"") == "patched"
+    assert state(fact + " " + UVCKEEP_MD5, "rlark_head_color_depth.yaml", b"") == "vendor"  # still loaded
 
 
 @pytest.mark.parametrize("fact, restarted", [
@@ -2160,7 +2173,7 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     # The wrists' color at 1280x720 in their files and the start scripts' parameters, their depth out of the list, and
     # the D405 not sharpening.
     no_wrist_depth = "".join(line for line in wrist_entries.splitlines(True)[:3] + wrist_entries.splitlines(True)[6:9])
-    patch.apply("head_depth_camera_color.yaml")
+    patch.apply("head_depth_camera_color.yaml", "uvckeep")
     assert patch.LIBRARY.read_bytes() == patched and patch.CONFIG.read_text() == config.replace(
         '"head_depth_camera.yaml"', '"head_depth_camera_color.yaml"').replace(wrist_entries, no_wrist_depth)
     assert all((tmp_path / name).read_text() == text.replace("[640, 360]", "[1280, 720]") for name, text in wrists.items())
@@ -2176,7 +2189,7 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     # The driver stopped and the head reset before the files change; nothing here starts it (the camera container does).
     assert stopped == [True] and not started
     # Again, depth on: the vendor's files kept once, the head on our color and depth file, the wrists the same.
-    patch.apply(patch.HEAD_SDK)
+    patch.apply(patch.HEAD_SDK, "uvckeep")
     assert patch.LIBRARY.read_bytes() == patched and patch.CONFIG.read_text() == config.replace(
         '"head_depth_camera.yaml"', '"rlark_head_color_depth.yaml"').replace(wrist_entries, no_wrist_depth)
     assert stopped == [True, True]
@@ -2186,6 +2199,10 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert (patch.KEPT / "vendor_camera_config.realsense_D405.yaml").read_text() == d405
     assert (patch.KEPT / "camera_params.parameter_low.json").read_text() == vendor_parameters
     assert "CameraType: 3" in own.read_text()
+    patch.apply(patch.HEAD_SDK)  # the stream keeper off: the vendor's start scripts
+    assert all(path.read_text() == vendor_start and path.stat().st_mode & 0o777 == 0o755 for path in patch.STARTS)
+    patch.apply(patch.HEAD_SDK, "uvckeep")
+    assert all(path.read_text().count("LD_PRELOAD") == 1 for path in patch.STARTS)
     assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == vendor
     assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
     patch.restore("192.168.0.11", "192.168.0.10")

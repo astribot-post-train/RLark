@@ -88,9 +88,9 @@ def set_power_mode(orin, key, mode):
 def patch_cameras(orin, key):
     with open(CAMERA_SWITCH, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        # Never written over the library the running driver has mapped: apply replaces that one.
-        orin.upload(key, "~/rl/.uvckeep.so", orin.uvckeep)
-        step = orin.run(key, "camera_timestamps.py", "apply", orin.head)
+        if orin.uvckeep:  # never written over the library the running driver has mapped: apply replaces that one
+            orin.upload(key, "~/rl/.uvckeep.so", orin.uvckeep)
+        step = orin.run(key, "camera_timestamps.py", "apply", orin.head, *(["uvckeep"] if orin.uvckeep else []))
     print("The camera library patched, the head on %s and the wrists at %s; the camera container starts the driver" % (
         orin.head, camera_timestamps.WRIST), flush=True)
     return step

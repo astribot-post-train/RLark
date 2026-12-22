@@ -77,7 +77,7 @@ def sdk_streams():
 def stops():
     """How often in the last hour the head's stream stopped on a USB error and uvckeep.c brought it back."""
     since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - STOPS_SECONDS))
-    return sum(": stopped, " in line and line[:len(since)] >= since for path in glob.glob(UVCKEEP_LOG + "*") for line in open(path))
+    return sum(": brought back " in line and line[:len(since)] >= since for path in glob.glob(UVCKEEP_LOG + "*") for line in open(path))
 
 
 names = {serial: name for name, serial in json.load(open(CAMERA_INFO)).items()}

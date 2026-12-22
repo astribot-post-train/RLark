@@ -35,9 +35,9 @@ CALLBACK = ctypes.CFUNCTYPE(None, ctypes.POINTER(Transfer))
 class Camera:
     """A driver streaming with ``count`` transfers, which submits each one again as the Orbbec SDK does: only whole. It
     puts frames together as the SDK does, from each transfer's UVC header (its length, then the frame ID bit and the end
-    of frame bit)."""
+    of frame bit). It has had one whole frame, unless ``fresh``."""
 
-    def __init__(self, directory, count=8):
+    def __init__(self, directory, count=8, fresh=False):
         self.log = directory / "uvckeep.log"
         (directory / "libusb.c").write_text(LIBUSB)
         subprocess.run(["gcc", "-shared", "-fPIC", "-o", directory / "libusb.so", directory / "libusb.c"], check=True)
@@ -57,6 +57,9 @@ class Camera:
                                    callback=ctypes.cast(self.callback, ctypes.c_void_p)) for buffer in self.buffers]
         for transfer in self.transfers:
             assert self.keeper.libusb_submit_transfer(ctypes.byref(transfer)) == 0
+        if not fresh:
+            self.end(COMPLETED)
+            self.ended, self.frames = [], []
 
     def submit(self, address):
         if not self.gone:
@@ -97,7 +100,16 @@ def test_a_stream_whose_transfers_all_failed_goes_on(tmp_path):
     assert not camera.ended and len(camera.inflight) == 8  # not the driver's: it begins without a header
     camera.end(COMPLETED, 7)
     assert camera.frames == [b"whole"] * 7 and len(camera.inflight) == 8
-    assert "endpoint 82: stopped, halt cleared" in camera.log.read_text() and "8 transfers submitted again; so far 1 stops" in camera.log.read_text()
+    assert "endpoint 82: stopped, halt cleared, 8 transfers submitted again" in camera.log.read_text()
+    assert camera.log.read_text().count(": brought back ") == 1 and "try 1; so far 1 stops" in camera.log.read_text()
+
+
+def test_a_first_frame_that_is_cut_is_the_drivers_to_see(tmp_path):
+    """How large it would have been is not known: filled up to nothing, it reached the driver short."""
+    camera = Camera(tmp_path, fresh=True)
+    camera.end(COMPLETED, 1, b"\x02\x01" + b"a" * (LENGTH - 2))
+    camera.end(ERROR, 8)
+    assert camera.ended == [COMPLETED] + [ERROR] * 8 and not camera.cleared and not camera.frames
 
 
 def test_a_frame_cut_in_its_middle_is_filled_up_with_zeros(tmp_path):
@@ -131,6 +143,7 @@ def test_a_link_that_carries_nothing_gives_the_errors_back_to_the_driver(tmp_pat
     assert camera.cleared == 5 and not camera.ended
     camera.end(ERROR, 8)
     assert camera.cleared == 5 and camera.ended == [ERROR] * 8 and not camera.inflight
+    assert "brought back" not in camera.log.read_text() and camera.log.read_text().count("given up after 5 tries") == 1
 
 
 def test_a_driver_that_stops_gets_every_held_transfer_back(tmp_path):
@@ -143,6 +156,7 @@ def test_a_driver_that_stops_gets_every_held_transfer_back(tmp_path):
     # The same handle streaming again is kept again.
     for transfer in camera.transfers:
         camera.keeper.libusb_submit_transfer(ctypes.byref(transfer))
+    camera.end(COMPLETED)
     camera.end(ERROR, 8)
     assert camera.cleared == 1 and len(camera.inflight) == 8
 
@@ -172,6 +186,5 @@ def test_the_log_stays_small(tmp_path):
     for _ in range(20):
         camera.end(ERROR, 8)
         camera.end(COMPLETED)
-    old = tmp_path / "uvckeep.log.old"
-    assert camera.log.stat().st_size + old.stat().st_size < 2500
-    assert "so far 20 stops" in camera.log.read_text() + old.read_text()
+    logs = "".join(path.read_text() for path in tmp_path.glob("uvckeep.log*"))
+    assert len(logs) < 2600 and "so far 20 stops" in logs
