@@ -5,15 +5,15 @@ import { StatusBadge } from "../../components/shared";
 import type { Phase } from "../../data";
 import type { Copy } from "../../i18n";
 import type { CRDNode } from "../../types";
+import { categoryLabels, getNodeCategories, getNodeResourceSummary } from "../../utils/nodes";
 import { nodeSchedulingState } from "../../utils/nodeState";
 import { bilingual } from "../i18n";
+import type { Machine } from "../lib/machine";
 import type { NodeNetworkDisplay } from "../lib/nodeNetwork";
 import { removalStageLabel } from "../lib/nodeRemoval";
-
-import type {Machine} from "../lib/machine.js";
 import { NodeLinkState } from "./NodeNetworkAddresses";
-import { RobotHolderSwitch } from "./RobotHolderSwitch";
 import { useRemovalProgress } from "./removalProgressContext";
+import { RobotHolderSwitch } from "./RobotHolderSwitch";
 
 export interface AdminActions {
   onToggleScheduling?: (node: CRDNode) => void;
@@ -29,6 +29,34 @@ const stopping = (action: () => void) => (event: MouseEvent) => {
   event.stopPropagation();
   action();
 };
+
+export function NodeTypeList({ node, zh }: { node: CRDNode; zh: boolean }) {
+  return (
+    <span className="node-type-list">
+      {getNodeCategories(node).map((category) => {
+        const { icon: Icon, zh: zhText, en } = categoryLabels[category];
+        return <span key={category} className={`node-type-cell cat-${category}`}><Icon size={13} />{bilingual(zh)(zhText, en)}</span>;
+      })}
+    </span>
+  );
+}
+
+export function NodeResourceLines({ node, zh }: { node: CRDNode; zh: boolean }) {
+  const resource = getNodeResourceSummary(node, zh);
+  const unlabeled = bilingual(zh)("未标注", "Unlabeled");
+  return (
+    <span className="node-row-resource" title={resource.lines.map((line) => `${line.secondary} ${line.primary}`).join("\n")}>
+      {resource.lines.map((line) => (
+        <span className={`node-row-resource-line ${line.kind}`} key={line.key}>
+          <strong className={line.label === unlabeled ? "unlabeled" : undefined}>{line.label}</strong>
+          <i aria-hidden="true">·</i>
+          <small>{line.amount}</small>
+        </span>
+      ))}
+      {resource.lines.length === 0 && <small>{resource.primary}</small>}
+    </span>
+  );
+}
 
 export function NodeStatusCell({
   node, c, zh, phase, machine, network, removal, removalStage, offlineInfoOpen, onToggleOfflineInfo,
