@@ -56,7 +56,7 @@ spec:
                 [ -x /usr/sbin/sshd ] || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy openssh-server; }
                 systemctl disable -q --now ssh.socket 2> /dev/null || true
                 systemctl enable -q ssh && systemctl restart ssh' - "$NODE_ADDRESS"
-              account=$(for name in $ACCOUNTS; do h getent passwd "$name" > /dev/null && { echo "$name"; break; }; done)
+              account=$(for name in $ACCOUNTS; do h getent passwd "$name" > /dev/null && { echo "$name"; break; }; done || true)
               quoted() { sort -u | sed 's/.*/\\"&\\"/' | tr '\n' , | sed 's/,$//'; }
               host=$(h sh -c "cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub" | quoted)
               clients=$(for name in $ACCOUNTS; do home=$(h getent passwd "$name" | cut -d: -f6)

@@ -525,6 +525,32 @@ func TestNodeSSHKeysPlaces(t *testing.T) {
 	}
 }
 
+// A node with none of the declared accounts is annotated all the same, with an empty account.
+func TestNodeSSHKeysReadsNodeWithoutAccounts(t *testing.T) {
+	var script string
+	for _, object := range render(t, "node-ssh-keys", map[string]string{"image": "busybox", "kubectlImage": "kubectl", "accounts": "server"}) {
+		if object, ok := object.(*appsv1.DaemonSet); ok {
+			script = object.Spec.Template.Spec.InitContainers[0].Args[0]
+		}
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"nsenter": "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"",
+		"getent":  "exit 2",
+	} {
+		os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+	}
+	told := filepath.Join(dir, "node.json")
+	command := exec.Command("sh", "-ec", strings.ReplaceAll(script, "/shared/node.json", told))
+	command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "ACCOUNTS=server", "SSHD=keep")
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("read: %v %s", err, out)
+	}
+	if got, _ := os.ReadFile(told); !strings.Contains(string(got), `\"account\": \"\"`) {
+		t.Fatalf("node.json %s", got)
+	}
+}
+
 // storage-relay: Samba on the chosen node's network, sharing its directory as the declared share, with the account
 // from the Secret; with a marker, the container restarts while the share lacks it (the node mounted the directory
 // after the container bound it).
