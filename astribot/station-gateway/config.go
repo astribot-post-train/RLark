@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/netip"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -106,16 +104,8 @@ func (c *config) validate() error {
 		return errors.New("invalid listen port or MTU")
 	}
 	if c.Discovery != nil {
-		if c.Discovery.RelayToken != "" && !c.Discovery.validRelayToken() {
-			return errors.New("invalid discovery relay token")
-		}
-		if len(c.Discovery.SSHPorts) > 4 {
-			return errors.New("at most four unclassified SSH ports are allowed")
-		}
-		for i, port := range c.Discovery.SSHPorts {
-			if port < 1 || port > 65535 || slices.Contains(c.Discovery.SSHPorts[:i], port) {
-				return errors.New("invalid or duplicate unclassified SSH port")
-			}
+		if err := c.Discovery.validate(); err != nil {
+			return err
 		}
 	}
 	if strings.ContainsAny(c.NodeUID+c.PublicKey, " \t\r\n\x00") || len(c.NodeUID) > 128 {
@@ -221,7 +211,7 @@ type sources struct {
 }
 
 // passedOver is what read last said of an unusable document. Only the passes of the tunnel read more than once.
-var passedOver string
+var passedOver lastSaid
 
 // read returns the first document that exists and parses, and its origin.
 func (s sources) read() ([]byte, *desired, string, error) {
@@ -242,10 +232,7 @@ func (s sources) read() ([]byte, *desired, string, error) {
 			// A document this program cannot read is passed over for the
 			// next source, and said once: the node then runs on an older
 			// document than the one it was given.
-			if said := candidate.path + ": " + err.Error(); said != passedOver {
-				passedOver = said
-				log.Printf("the %s configuration is not usable: %v", candidate.origin, err)
-			}
+			passedOver.say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
 		}
 		if firstErr == nil && !errors.Is(err, os.ErrNotExist) {
 			firstErr = err
