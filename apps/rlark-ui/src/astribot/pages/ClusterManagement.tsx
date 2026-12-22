@@ -123,7 +123,7 @@ function ClusterList({
           {...asked}
           zh={zh}
           pending={lifecycle.pending}
-          error={error}
+          error={lifecycle.error}
           onClose={lifecycle.cancel}
           onConfirm={() => lifecycle.confirm(asked.cluster, asked.action)}
         />
@@ -157,12 +157,11 @@ export function ClusterManagementPage({
   adminMode?: boolean;
 }) {
   const zh = c.nav.overview === "总览";
-  const { clusters, selectedCluster, selectedNodes, loading, error, setError, reload } =
+  const { clusters, selectedCluster, selectedNodes, loading, error, reload } =
     useManagedClusters({ selectedClusterID, workerOnly, adminMode });
   const filters = useClusterFilters(clusters, zh);
   const lifecycle = useClusterLifecycle({
     reload,
-    setError,
     onDeleted: (id) => {
       if (selectedClusterID === id) onSelectCluster(undefined);
     },
@@ -207,7 +206,6 @@ export function ClusterManagementPage({
       error={error}
       refreshing={refreshing}
       chosenRobotKeys={chosenRobotKeys}
-      onError={setError}
       onChosenRobotKeys={setChosenRobotKeys}
       robotPower={robotPower}
       onBack={() => onSelectCluster()}

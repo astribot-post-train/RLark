@@ -379,3 +379,30 @@ test("the pose asked of one robot is never shown for the next one chosen", async
   await toggles().toggleDesiredPose();
   assert.deepEqual(sent, [["a", "home"], ["b", "home"]]);
 });
+
+test("a refused cluster action stays told in its dialog through the polls", async () => {
+  const { react, render } = hookRuntime();
+  let poll;
+  const { ClusterManagementPage } = loadPage("ClusterManagement.tsx", {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    "../api": { clusterTypes: [] },
+    "../../components/shared": { useColumnFilter: () => ({}), PageToolbar: "PageToolbar", Pagination: "Pagination" },
+    "../components/useRobotPower": { useRobotPower: () => ({}) },
+    "./useClusterFilters": { useClusterFilters: () => ({ types: [], phases: [] }) },
+    "./useClusterLifecycle": loadPage("useClusterLifecycle.ts", {
+      react, "../../backend": { clustersApi: { lifecycle: () => refused("jobs are running") } },
+    }),
+    "./useManagedClusters": loadPage("useManagedClusters.ts", {
+      react,
+      "../../backend": { clustersApi: { list: async () => [] }, nodesApi: { list: async () => [] } },
+      "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
+    }),
+  });
+  const page = () => withParts(render(() => ClusterManagementPage({ copy: copy.en, onSelectCluster: () => {} })));
+  const only = (name) => findAll(page(), ({ type }) => type === name)[0].props;
+  only("ClusterTable").onClusterAction({ id: "c1" }, "cordon");
+  await only("ClusterActionConfirmDialog").onConfirm();
+  assert.equal(only("ClusterActionConfirmDialog").error, "jobs are running");
+  await poll();
+  assert.equal(only("ClusterActionConfirmDialog").error, "jobs are running");
+});

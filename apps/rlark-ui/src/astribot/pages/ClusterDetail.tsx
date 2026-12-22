@@ -159,7 +159,6 @@ type ClusterDetailProps = {
   error: string;
   refreshing: boolean;
   chosenRobotKeys: Set<string>;
-  onError: (error: string) => void;
   onChosenRobotKeys: (keys: Set<string>) => void;
   robotPower: ReturnType<typeof useRobotPower>;
   onBack: () => void;
@@ -178,7 +177,6 @@ export function ClusterDetail({
   error,
   refreshing,
   chosenRobotKeys,
-  onError,
   onChosenRobotKeys,
   robotPower,
   onBack,
@@ -188,6 +186,8 @@ export function ClusterDetail({
 }: ClusterDetailProps) {
   const t = bilingual(zh);
   const [renameOpen, setRenameOpen] = useState(false);
+  // A cluster type that was not saved; error is the list's own, which the next read clears.
+  const [saveError, setSaveError] = useState("");
   const robots =
     cluster.clusterType === "robot"
       ? nodes.filter((node) => hasNodeCategory(node, "robot") && !heldByVendor(node)).map(controlledRobot)
@@ -209,15 +209,15 @@ export function ClusterDetail({
         cluster={cluster}
         adminMode={adminMode}
         zh={zh}
-        onError={onError}
+        onError={setSaveError}
         onReload={onReload}
         onRename={() => setRenameOpen(true)}
       />
-      {error && (
-        <div className="cert-error" role="alert" style={{ marginBottom: 12 }}>
-          {error}
+      {[...new Set([saveError, error])].filter(Boolean).map((message) => (
+        <div key={message} className="cert-error" role="alert" style={{ marginBottom: 12 }}>
+          {message}
         </div>
-      )}
+      ))}
       {renameOpen && (
         <ClusterRenameDialog
           cluster={cluster}

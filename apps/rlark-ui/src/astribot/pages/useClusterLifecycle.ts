@@ -6,16 +6,15 @@ import type { ClusterSummary } from "../lib/clusterDisplay";
 // A cluster's cordon, drain, delist and delete: chosen in its row's menu, confirmed in a dialog, then sent.
 export function useClusterLifecycle({
   reload,
-  setError,
   onDeleted,
 }: {
   reload: () => Promise<void>;
-  setError: (error: string) => void;
   onDeleted: (id: string) => void;
 }) {
   const [openMenuID, setOpenMenuID] = useState<string>();
   const [asked, setAsked] = useState<{ cluster: ClusterSummary; action: ClusterAction }>();
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
 
   const ask = (cluster: ClusterSummary, action: ClusterAction) => {
     setError("");
@@ -42,5 +41,5 @@ export function useClusterLifecycle({
     }
   };
 
-  return { openMenuID, setOpenMenuID, asked, ask, cancel: () => setAsked(undefined), confirm, pending };
+  return { openMenuID, setOpenMenuID, asked, ask, cancel: () => setAsked(undefined), confirm, pending, error };
 }
