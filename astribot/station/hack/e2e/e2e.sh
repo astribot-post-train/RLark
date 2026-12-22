@@ -126,7 +126,7 @@ plane_base() {
   kubectl --kubeconfig "$D/kcp.kubeconfig" config use-context root >/dev/null
   until mgmt get namespaces >/dev/null 2>&1; do sleep 1; done
 
-  mgmt apply --server-side -f "$REPO/api/config/crd/bases/rlinf.io_clusters.yaml" -f "$REPO/api/config/crd/bases/rlinf.io_nodes.yaml" -f "$REPO/astribot/station/config/crd/bases" >/dev/null
+  mgmt apply --server-side -f "$REPO/api/config/crd/bases" -f "$REPO/astribot/station/config/crd/bases" >/dev/null
   mgmt wait --for condition=Established crd --all --timeout 60s >/dev/null
   for namespace in station-system station-member-credentials; do mgmt create namespace $namespace >/dev/null; done
   # kcp makes the workspace's default namespace a moment after it answers; Station's roles have one in it.
