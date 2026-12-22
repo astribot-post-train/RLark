@@ -271,7 +271,20 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 	if lists, names := report(4*time.Second, first, second); lists != 2 || names != "robot-01/first robot-01/second " {
 		t.Fatalf("a new key after five seconds: %d lists, %q", lists, names)
 	}
-	if lists, _ := report(29*time.Second, first, second); lists != 2 {
+	// Enrolled peers are in neither the NodeAdmissions nor the SiteNetwork: they are no reason to read those again.
+	others := func() (reads int) {
+		for _, action := range client.Actions() {
+			if action.Matches("list", "nodeadmissions") || action.Matches("get", "sitenetworks") {
+				reads++
+			}
+		}
+		return reads
+	}
+	before := others()
+	if report(6*time.Second, first, second); others() != before {
+		t.Fatalf("enrolled peers had the other indexes read again: %d reads, then %d", before, others())
+	}
+	if lists, _ := report(23*time.Second, first, second); lists != 2 {
 		t.Fatalf("known keys within thirty seconds: %d lists", lists)
 	}
 	if lists, _ := report(2*time.Second, first, second); lists != 3 {
