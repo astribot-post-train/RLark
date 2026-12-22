@@ -5,11 +5,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ApiError } from "../dist/test/api.js";
-import {
-  RobotRollCall,
-  requestRollCall,
-  rollCallBlockReason,
-} from "../dist/test/astribot/components/RobotRollCall.js";
+import { RobotRollCall } from "../dist/test/astribot/components/RobotRollCall.js";
+import { requestRollCall, rollCallBlockReason } from "../dist/test/astribot/lib/robotRollCall.js";
 
 const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
 const stations = (await Promise.all([
