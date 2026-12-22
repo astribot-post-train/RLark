@@ -65,7 +65,7 @@ func join() {
 	settings := append(os.Environ(), "PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "NODE_NAME="+granted.NodeName)
 	if c := granted.ControlPlane; c != nil {
 		// WORKLOADS: the cluster's first machine runs its work too.
-		runOnHost("control-plane.sh", append(settings, "CONTROL_PLANE_NAME="+c.Name, "POD_SUBNET="+c.PodSubnet, "SERVICE_SUBNET="+c.ServiceSubnet, "WORKLOADS=yes"))
+		runOnHost("control-plane.sh", append(settings, "CONTROL_PLANE_NAME="+c.Name, "TUNNEL_ADDRESS="+granted.TunnelAddress, "POD_SUBNET="+c.PodSubnet, "SERVICE_SUBNET="+c.ServiceSubnet, "WORKLOADS=yes"))
 		if err := registerControlPlane(client, server, code, publicKey); err != nil {
 			log.Fatal(err)
 		}

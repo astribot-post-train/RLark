@@ -32,6 +32,12 @@ preflight_settings() {
 # from here on, comes back with it after a reboot, is answered there, and is where
 # the site network says the control plane is.
 preflight_tunnel() {
+  # Admitted by a code: what an earlier membership computed is older than the
+  # code's document, and would be preferred to it (install.sh does the same).
+  if [ -n "${TUNNEL_ADDRESS:-}" ]; then
+    rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
+    tunnel_of_before "$TUNNEL_ADDRESS"
+  fi
   ADDRESS=$(tunnel_address | head -1) || true
   [ -n "$ADDRESS" ] ||
     fail "this machine has no address in the site tunnel: $TUNNEL_INTERFACE has none, and neither /var/lib/station/wg/last-applied.json nor /etc/rlark/station/bootstrap.json holds a tunnel configuration. The nodes reach the control plane through the tunnel: enroll the machine in the site network first"

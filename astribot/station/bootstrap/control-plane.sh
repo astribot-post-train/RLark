@@ -65,6 +65,9 @@
 #   POD_SUBNET, SERVICE_SUBNET   required
 #   NODE_NAME               this node's name (the one it has, else the hostname)
 #   TUNNEL_INTERFACE        st-wg0
+#   TUNNEL_ADDRESS          the address this machine was admitted with by a code (join.go), whose document is
+#                           bootstrap.json: the tunnel of an earlier membership goes. Without it, the
+#                           machine's tunnel is the one it has
 #   POD_MTU                 1360
 #   WORKLOADS               yes: the machine runs its cluster's work too (a new site's first machine, its
 #                           GPUs the site's): no control-plane taint, and the reservations below default to

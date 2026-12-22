@@ -104,6 +104,26 @@ kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_m
 	}
 }
 
+// A machine admitted by a code goes by the address of that code, not by the tunnel an earlier membership left on it.
+func TestAControlPlaneAdmittedByACodeLeavesTheTunnelOfBefore(t *testing.T) {
+	h := newHost(t)
+	document := func(address string) string {
+		return `{"address":"` + address + `/32","names":[{"name":"cp.test.rlark.internal","address":"` + address + `"}]}`
+	}
+	h.write("etc/rlark/station/bootstrap.json", document("198.18.99.8"))
+	h.write("var/lib/station/wg/last-applied.json", document("198.18.99.7"))
+	h.write("run/station-network/config.json", document("198.18.99.7"))
+	h.command("ip", `[ -e `+h.path("gone")+` ] && exit 1
+case "$*" in "link del st-wg0") touch `+h.path("gone")+` ;; "-4 -o addr show dev st-wg0") echo "4: st-wg0 inet 198.18.99.7/32" ;; esac`)
+	h.command("df", "echo 99999999")
+	h.command("station-gateway", `echo '"lastHandshake":"now"'`)
+	output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
+disk() { :; }; preflight_tunnel; echo "at $ADDRESS on $(tunnel_document)"`, "CONTROL_PLANE_NAME=cp.test.rlark.internal", "TUNNEL_ADDRESS=198.18.99.8")
+	if err != nil || !strings.Contains(output, "at 198.18.99.8 on "+h.path("etc/rlark/station/bootstrap.json")) {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
 // A handover that failed after the API was stopped is taken back by resume.
 func TestResumeTakesUpAHandoverThatStoppedHalfway(t *testing.T) {
 	h := newHost(t)
