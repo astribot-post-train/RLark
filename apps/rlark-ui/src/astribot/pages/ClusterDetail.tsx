@@ -252,7 +252,6 @@ export function ClusterDetail({
           {...(hasSelectableRobots && {
             selectedNodeKeys: chosenRobotKeys,
             onSelectionChange: onChosenRobotKeys,
-            onSelectFiltered: (keys: string[]) => onChosenRobotKeys(new Set(keys)),
             onClearSelection: () => onChosenRobotKeys(new Set()),
           })}
         />

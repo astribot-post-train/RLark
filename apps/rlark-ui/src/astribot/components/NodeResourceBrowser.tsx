@@ -136,12 +136,12 @@ function useRemovalSync(clusters: ClusterSummary[], nodes: CRDNode[], onRefresh?
 }
 
 function NodeTableSummary({
-  label, total, online, selectable, allPageSelected, pagedCount, selectedCount, zh,
-  onTogglePage, onSelectFiltered, onClearSelection,
+  label, total, online, selectable, allPageSelected, selectedCount, zh,
+  onTogglePage, onClearSelection,
 }: {
   label?: string; total: number; online: number; selectable: boolean; allPageSelected: boolean;
-  pagedCount: number; selectedCount: number; zh: boolean;
-  onTogglePage: () => void; onSelectFiltered: () => void; onClearSelection?: () => void;
+  selectedCount: number; zh: boolean;
+  onTogglePage: () => void; onClearSelection?: () => void;
 }) {
   const t = bilingual(zh);
   return (
@@ -156,8 +156,7 @@ function NodeTableSummary({
             <input type="checkbox" checked={allPageSelected} onChange={onTogglePage} />
             {t("全选当前页", "Select this page")}
           </label>
-          <button type="button" className="plain-button" onClick={onSelectFiltered} disabled={pagedCount === 0}>{t("全选", "Select all")}</button>
-          <button type="button" className="plain-button" onClick={onClearSelection} disabled={!selectedCount}>{t("取消全选", "Clear all")}</button>
+          <button type="button" className="plain-button" onClick={onClearSelection} disabled={!selectedCount}>{t("取消选择", "Clear selection")}</button>
         </div>
       ) : <span>{t("点击节点查看详情", "Select a node for details")}</span>}
     </div>
@@ -177,7 +176,6 @@ type NodeResourceBrowserProps = AdminActions & {
   initialQuery?: string;
   selectedNodeKeys?: Set<string>;
   onSelectionChange?: (keys: Set<string>) => void;
-  onSelectFiltered?: (keys: string[]) => void;
   onClearSelection?: () => void;
 };
 
@@ -273,7 +271,7 @@ function NodeResourceTable({
 
 export function NodeResourceBrowser({
   nodes, clusters, nodeWorkloads = {}, copy: c, onSelectNode, onRefresh, refreshing,
-  initialCategory = "all", initialQuery = "", selectedNodeKeys, onSelectionChange, onSelectFiltered, onClearSelection,
+  initialCategory = "all", initialQuery = "", selectedNodeKeys, onSelectionChange, onClearSelection,
   ...admin
 }: NodeResourceBrowserProps) {
   const zh = c.nav.overview === "总览";
@@ -317,8 +315,8 @@ export function NodeResourceBrowser({
           )}
           <NodeTableSummary
             label={browser.tabs.find((tab) => tab.value === browser.category)?.label} total={browser.filteredNodes.length} online={onlineCount}
-            selectable={selectable} allPageSelected={allPageSelected} pagedCount={pagedKeys.length} selectedCount={selectedNodeKeys?.size ?? 0} zh={zh}
-            onTogglePage={() => choose(pagedKeys, !allPageSelected)} onSelectFiltered={() => onSelectFiltered?.(pagedKeys)} onClearSelection={onClearSelection}
+            selectable={selectable} allPageSelected={allPageSelected} selectedCount={selectedNodeKeys?.size ?? 0} zh={zh}
+            onTogglePage={() => choose(pagedKeys, !allPageSelected)} onClearSelection={onClearSelection}
           />
           {selectable && selectedNodeKeys && <RobotHolderBar nodes={browser.filteredNodes} chosen={selectedNodeKeys} zh={zh} onChoose={choose} />}
           <NodeResourceTable

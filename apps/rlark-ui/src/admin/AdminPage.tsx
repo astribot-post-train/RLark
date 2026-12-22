@@ -2070,9 +2070,6 @@ export function AdminPage({
           onUndrainNode={undrainNode}
           selectedNodeKeys={selectedNodeKeys}
           onSelectionChange={setSelectedNodeKeys}
-          onSelectFiltered={(keys) =>
-            setSelectedNodeKeys((current) => new Set([...current, ...keys]))
-          }
           onClearSelection={() => setSelectedNodeKeys(new Set())}
         />
       )}
