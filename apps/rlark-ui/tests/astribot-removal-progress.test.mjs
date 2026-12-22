@@ -31,18 +31,17 @@ test("the most recently created Remove operation wins", () => {
   assert.equal(removalOperationKey("cluster-1", "worker-1"), "cluster-1/worker-1");
 });
 
-test("UID, recreation, and age determine whether an operation applies", () => {
+test("recreation and age determine whether an operation applies", () => {
   const now = Date.parse("2026-11-23T00:00:00Z");
   const operation = makeOperation("active", "2026-11-22T23:00:00Z", { spec: { nodeUID: "uid-old" } });
-  assert.equal(removalAppliesToNode(operation, "uid-new", undefined, now), false);
-  assert.equal(removalAppliesToNode(operation, "uid-old", undefined, now), true);
   // The node list has no member Node UID: the operation is matched by name.
-  assert.equal(removalAppliesToNode(operation, undefined, undefined, now), true);
+  assert.equal(removalAppliesToNode(operation, undefined, now), true);
   const succeeded = makeOperation("done", "2026-11-22T23:00:00Z", { spec: { nodeUID: "uid-old" }, status: { phase: "Succeeded" } });
-  assert.equal(removalAppliesToNode(succeeded, "uid-new", "2026-11-22T23:30:00Z", now), false);
+  assert.equal(removalAppliesToNode(succeeded, "2026-11-22T23:30:00Z", now), false);
+  assert.equal(removalAppliesToNode(succeeded, "2026-11-22T22:30:00Z", now), true);
   const oldFailure = makeOperation("old-failure", "2026-11-21T00:00:00Z", { status: { phase: "Failed" } });
-  assert.equal(removalAppliesToNode(oldFailure, undefined, undefined, now), false);
-  assert.equal(removalAppliesToNode({ ...oldFailure, status: { phase: "Running" } }, undefined, undefined, now), true);
+  assert.equal(removalAppliesToNode(oldFailure, undefined, now), false);
+  assert.equal(removalAppliesToNode({ ...oldFailure, status: { phase: "Running" } }, undefined, now), true);
 });
 
 test("activity, stage progress, and polling backoff are stable", () => {

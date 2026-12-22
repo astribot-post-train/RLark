@@ -157,7 +157,7 @@ function useRemovalStore(zh: boolean) {
       if (operation.spec.action !== "Remove") return;
       const nodeName = operation.spec.nodeName;
       const key = removalOperationKey(clusterID, nodeName);
-      if (!removalAppliesToNode(operation, undefined, nodeCreations.current[clusterID]?.[nodeName])) {
+      if (!removalAppliesToNode(operation, nodeCreations.current[clusterID]?.[nodeName])) {
         if (entriesRef.current.some((entry) => keyOf(entry) === key)) save(without(entriesRef.current, key));
         return;
       }
