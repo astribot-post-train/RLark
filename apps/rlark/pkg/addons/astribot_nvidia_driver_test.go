@@ -42,6 +42,7 @@ type driverCase struct {
 	loaded, fabricManager string // the node's versions before
 	gpuUnit               string // the cgroup of the process with a GPU open, "" when there is none
 	run, dpkg, fabric     string
+	uncached              bool   // the packages are still to be downloaded
 	want, not             string // in the log of the Pod and of the commands the node got
 	after                 string // the driver loaded in the end
 	ready                 bool
@@ -61,6 +62,7 @@ func TestNvidiaDriverSwitches(t *testing.T) {
 		"no fabric manager yet":     {loaded: "2.0", run: run, want: "driver 2.0 loaded", after: "2.0"},
 		"one GPU's fabric not done": {loaded: "2.0", fabricManager: "2.0-1", fabric: completed + strings.Replace(completed, "Completed", "In Progress", 1), want: "fabric is not Completed", not: "systemctl", after: "2.0"},
 		"all done":                  {loaded: "2.0", fabricManager: "2.0-1", fabric: completed + completed, not: "systemctl", after: "2.0", ready: true},
+		"the first download":        {loaded: "1.0", run: run, uncached: true, want: "driver 2.0 loaded", not: ".run: ", after: "2.0"},
 		"replaced while installing": {loaded: "1.0", run: run + "; kill -TERM $(cat $NODE/pid)", want: "driver 2.0 loaded", not: "next pass", after: "2.0"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -90,17 +92,18 @@ func fakeDriverNode(t *testing.T, test driverCase) string {
 		"proc/driver/nvidia-nvswitch/devices/0": "",
 		"fabric":                                test.fabric,
 		"fabric-manager":                        test.fabricManager,
-		"cache/rlark-nvidia-driver/NVIDIA-Linux-x86_64-2.0.run": test.run,
-		"cache/rlark-nvidia-driver/fabricmanager-2.0.deb":       "deb",
-		"proc/100/comm":   "python\n",
-		"proc/100/cgroup": "0::/init.scope\n",
-		"proc/200/comm":   "bash\n", // the last process never has a GPU open
-		"proc/200/cgroup": "0::/init.scope\n",
+		"remote/run":                            test.run,
+		"remote/deb":                            "deb",
+		"proc/100/comm":                         "python\n",
+		"proc/100/cgroup":                       "0::/init.scope\n",
+		"proc/200/comm":                         "bash\n", // the last process never has a GPU open
+		"proc/200/cgroup":                       "0::/init.scope\n",
 	}
 	for command, body := range map[string]string{
 		"nsenter":    "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"",
 		"systemctl":  "echo systemctl $*",
 		"nvidia-smi": "cat $NODE/fabric",
+		"curl":       "while [ $1 != -o ]; do shift; done; cp $NODE/remote/$3 $2",
 		"modinfo":    "exit 1",
 		"rmmod":      "sed -i \"/^$1 /d\" $NODE/proc/modules; [ $1 != nvidia ] || rm $NODE/proc/driver/nvidia/version",
 		"modprobe":   "[ -f $NODE/modprobe.d/* ] && exit 1; echo \"NVRM version: NVIDIA UNIX Open Kernel Module  $(cat $NODE/installed)  Release\" > $NODE/proc/driver/nvidia/version",
@@ -108,6 +111,10 @@ func fakeDriverNode(t *testing.T, test driverCase) string {
 		"dpkg-query": "echo \"install ok installed $(cat $NODE/fabric-manager)\"",
 	} {
 		files["bin/"+command] = "#!/bin/sh\n" + body + "\n"
+	}
+	if !test.uncached {
+		files["cache/rlark-nvidia-driver/NVIDIA-Linux-x86_64-2.0.run"] = test.run
+		files["cache/rlark-nvidia-driver/fabricmanager-2.0.deb"] = "deb"
 	}
 	if test.gpuUnit != "" {
 		files["proc/100/cgroup"] = "0::" + test.gpuUnit + "\n"
