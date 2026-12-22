@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+const ntpEpoch = 2208988800 // seconds from 1900 to 1970
+
 func TestTheSiteTimeIsAnsweredToClientsOnly(t *testing.T) {
 	request := make([]byte, 48)
 	request[0] = 0x23 // version 4, client

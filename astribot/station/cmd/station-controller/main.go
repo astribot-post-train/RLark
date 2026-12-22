@@ -13,6 +13,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/controller"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -114,7 +115,7 @@ func main() {
 	must(operations.SetupWithManager(manager), "register node operation reconciler")
 	must((&controller.NodeClassReconciler{Client: writer, Reader: reader}).SetupWithManager(manager), "register NodeClass reconciler")
 	must((&controller.HeldRobotReconciler{Client: writer, Reader: reader, Machines: networkNamespace, Answers: controller.AnswersSSH, Now: time.Now, Digest: programDigest()}).SetupWithManager(manager), "register held robot reconciler")
-	must(manager.Add(&controller.ClockReporter{Reader: reader, Writer: writer, Network: network, Measure: controller.MeasureSNTP, Synced: controller.ClockSynced, Now: time.Now}), "register clock reporter")
+	must(manager.Add(&controller.ClockReporter{Reader: reader, Writer: writer, Network: network, Measure: controller.MeasureSNTP, Synced: sntp.ClockSynced, Now: time.Now}), "register clock reporter")
 	networkReconciler := controller.NewNetworkReconciler(writer, reader, network, time.Now)
 	networkReconciler.MemberCredentialNamespaces = memberCredentialNamespaces
 	must(networkReconciler.SetupWithManager(manager), "register SiteNetwork reconciler")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	"golang.org/x/sys/unix"
 )
 
@@ -34,6 +36,7 @@ const (
 	clockPeriod      = 16 * time.Second
 	clockLimitPPM    = 500.0
 	clockMisses      = 3
+	clockExchanges   = 4
 	nearRoundTrip    = 20 * time.Millisecond
 	preciseRoundTrip = 10 * time.Millisecond // a longer exchange queued on a busy link: its offset is off by up to half of it
 	vendorMark       = inUseDirectory + "/vendor"
@@ -66,8 +69,8 @@ type clockServo struct {
 	Sum float64 `json:"sum"` // of the offsets, in seconds: the oscillator's learned rate
 }
 
-// frequency is the rate for a measurement, which it learns from. Of a queued exchange only the part of the offset
-// beyond half its round trip is proven, and only that steers.
+// frequency is the rate for a measurement (offset: how far this clock leads), which it learns from. Of a queued
+// exchange only the part of the offset beyond half its round trip is proven, and only that steers.
 func (s *clockServo) frequency(offset, roundTrip time.Duration) float64 {
 	if half := roundTrip / 2; roundTrip > preciseRoundTrip {
 		offset = max(offset-half, min(offset+half, 0))
@@ -263,14 +266,14 @@ func (k *clockKeeper) round(server netip.Addr, device string, writers int) {
 func (k *clockKeeper) say(state string) { k.said.say("clock: ", state) }
 
 // measure asks the server and counts the measurements it did not answer.
-func (k *clockKeeper) measure(server netip.Addr) (offset, roundTrip time.Duration, err error) {
-	offset, roundTrip, err = measureClock(netip.AddrPortFrom(server, ntpPort).String())
+func (k *clockKeeper) measure(server netip.Addr) (sntp.Sample, error) {
+	sample, err := sntp.Measure(context.Background(), netip.AddrPortFrom(server, ntpPort).String(), clockExchanges)
 	if err != nil {
 		k.misses++
 	} else {
 		k.misses = 0
 	}
-	return offset, roundTrip, err
+	return sample, err
 }
 
 // steer sets the rate of the vendor's hardware clock by one measurement.
@@ -282,7 +285,7 @@ func (k *clockKeeper) steer(device string, server netip.Addr) {
 			_ = json.Unmarshal(data, k.servo)
 		}
 	}
-	offset, roundTrip, err := k.measure(server)
+	sample, err := k.measure(server)
 	if err != nil {
 		if k.misses < clockMisses {
 			return
@@ -295,7 +298,7 @@ func (k *clockKeeper) steer(device string, server netip.Addr) {
 		k.say(state)
 		return
 	}
-	if err := setRate(device, k.servo.frequency(offset, roundTrip)); err != nil {
+	if err := setRate(device, k.servo.frequency(-sample.Offset, sample.RoundTrip)); err != nil {
 		k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
 		return
 	}
@@ -309,14 +312,14 @@ func (k *clockKeeper) steer(device string, server netip.Addr) {
 
 // guideDaemon gives the machine's time daemon the server once it has been near for clockMisses measurements.
 func (k *clockKeeper) guideDaemon(server netip.Addr) {
-	_, roundTrip, err := k.measure(server)
+	sample, err := k.measure(server)
 	switch {
 	case err != nil:
 		if k.misses >= clockMisses {
 			k.say(fmt.Sprintf("%s does not answer", server))
 		}
 		return
-	case roundTrip > nearRoundTrip:
+	case sample.RoundTrip > nearRoundTrip:
 		k.near = 0
 		return
 	}

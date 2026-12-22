@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/vishvananda/netlink"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 )
 
 func TestTheTimeServerIsTheOneTheConfigurationNamesAndNeverThisNode(t *testing.T) {
@@ -102,9 +104,9 @@ func TestAClockIsMeasuredAgainstTheTimeService(t *testing.T) {
 	}
 	defer conn.Close()
 	go serveTime(conn)
-	offset, roundTrip, err := measureClock(conn.LocalAddr().String())
-	if err != nil || offset.Abs() > 20*time.Millisecond || roundTrip > 100*time.Millisecond {
-		t.Fatal(offset, roundTrip, err)
+	sample, err := sntp.Measure(context.Background(), conn.LocalAddr().String(), clockExchanges)
+	if err != nil || sample.Offset.Abs() > 20*time.Millisecond || sample.RoundTrip > 100*time.Millisecond {
+		t.Fatal(sample, err)
 	}
 }
 
