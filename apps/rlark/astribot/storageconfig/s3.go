@@ -13,7 +13,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 )
 
-var s3MountOptions = []string{"vfs-cache-mode=writes", "dir-cache-time=5m", "attr-timeout=1m", "poll-interval=5s", "vfs-write-back=1s", "vfs-cache-max-age=10m", "buffer-size=64M", "transfers=8", "checkers=16", "fast-list"}
+var s3MountOptions = []string{"vfs-cache-mode=writes", "dir-cache-time=5m", "attr-timeout=1m", "poll-interval=5s", "vfs-write-back=1s", "vfs-cache-max-age=10m", "buffer-size=16M", "transfers=8", "checkers=16", "fast-list"}
 
 // ResolveS3MountOptions validates and resolves an operator's mount policy.
 // Backend options are rendered into the remote config, not passed as VFS flags.

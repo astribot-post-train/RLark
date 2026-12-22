@@ -61,6 +61,7 @@
 | Orin 停下不动，`s1u.rlark.io/orin-state` 说主机密钥变了 | Orin 重装过 | 人核对后把注解 `s1u.rlark.io/orin-host-key-confirm` 设成新指纹 |
 | rclone 卷 close 报 EIO，或改名覆盖失败 | 没用 KS3 补丁版的 rclone | `csi-driver-rclone` 的 `rcloneImage` 用 `pinned.yaml` 里的 `csi-rclone` |
 | 不带写缓存的 rclone 卷偶发 close 报 EIO | 上传失败且重发用完，或这种失败插件不重发。节点插件日志里 `WriteFileHandle.New Rcat failed: …` 一行是原因（11-27：KS3 的 408 `Request Timeout`，`v0.2.0-ks3.4` 起重发） | 看 `csi-driver-rclone-node-<节点>` 的日志；是该重发而没重发的错误，改 `astribot/csi-rclone-ks3` 的补丁，不是加挂载参数 |
+| 节点重启后 `OnDelete` 的 Addon Pod（如 `csi-driver-rclone-node`）一直 `ImagePullBackOff`，拉的是旧仓库地址 | Pod 还是旧模板的，节点重启时丢了镜像，旧地址已经不在 | 集群 agent 会自己换掉它（一个容器都没在跑、又拉不到镜像时）；还有容器在跑的不动 |
 | Pod 停在 Terminating，卷卸不掉 | 写缓存里还有文件没写回远端，插件不肯卸（`v0.2.0-ks3.5` 起；以前约 30 秒后照卸，没写回的就丢了） | 节点插件日志里 `N files not written back to … yet` 的 N 在减少就等着；不减少看同一日志里的 `failed to upload`，修好远端（空间、权限、网络）后自己会写完。急着放掉 Pod 可以强制删除它（`--grace-period=0 --force`），插件照样继续写回；不要重启或替换插件 Pod，缓存会丢 |
 | 经转发枢纽的叶子之间不通 | 枢纽主机的 `FORWARD` 策略是 `DROP`（docker 设的），网关只为 `forward` 的网段改防火墙 | 在转发枢纽上放行 `st-wg0`→`st-wg0` 的转发（RLark 还没有声明式的做法，这是给 RLark 的要求） |
 | 加入节点页“未加入的机器”是空的，机器人删掉后回不来 | 场地的发现 Hub 不在机器人所在网段（看 Machine 的 `status.entry.lastSeen` 停在哪天；Hub 本机 `ip -br addr` 有没有机器人网段的地址） | 把一台 Hub 接回机器人网段（或让机器人网段里的机器当 Hub）；Hub 没扫到入口时删除对话框会先警告 |

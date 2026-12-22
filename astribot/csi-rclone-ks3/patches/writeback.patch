@@ -1,13 +1,13 @@
 diff --git a/pkg/rclone/nodeserver.go b/pkg/rclone/nodeserver.go
-index 47fe1ed..42237c7 100644
+index 47fe1ed..c1d5884 100644
 --- a/pkg/rclone/nodeserver.go
 +++ b/pkg/rclone/nodeserver.go
 @@ -458,6 +458,8 @@ func (ns *NodeServer) createAndMountFilesystem(
  	if err != nil {
  		return nil, nil, nil, status.Errorf(codes.Internal, "failed to parse VFS options: %v", err)
  	}
-+	// The VFS runs on a context of its own, so its writeback queue never sees this mount's config.
-+	vfsOpts.Transfers = ci.Transfers
++	// The VFS outlives this call, so it takes the mount's rclone options and not the call's cancellation.
++	vfsOpts.Context = fs.CopyConfig(context.Background(), ctx)
  
  	// Set device name if not already set
  	if mountOpts.DeviceName == "" {
@@ -132,16 +132,17 @@ index 47fe1ed..42237c7 100644
  
 diff --git a/pkg/rclone/writeback_test.go b/pkg/rclone/writeback_test.go
 new file mode 100644
-index 0000000..4c5ec73
+index 0000000..fa29a43
 --- /dev/null
 +++ b/pkg/rclone/writeback_test.go
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,139 @@
 +package rclone
 +
 +import (
 +	"context"
 +	"fmt"
 +	"io"
++	"sync/atomic"
 +	"testing"
 +	"time"
 +
@@ -156,16 +157,30 @@ index 0000000..4c5ec73
 +	"github.com/stretchr/testify/require"
 +)
 +
-+// heldFs is a memory remote whose uploads wait until release is closed.
++// heldFs is a memory remote whose uploads wait until release is closed. It keeps the rclone options the last upload and
++// the last read were called with.
 +type heldFs struct {
 +	fs.Fs
-+	release chan struct{}
++	release        chan struct{}
++	upload, opened atomic.Pointer[fs.ConfigInfo]
++}
++
++type heldObject struct {
++	fs.Object
++	remote *heldFs
++}
++
++func (o *heldObject) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
++	o.remote.opened.Store(fs.GetConfig(ctx))
++	return o.Object.Open(ctx, options...)
 +}
 +
 +func (f *heldFs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
++	f.upload.Store(fs.GetConfig(ctx))
 +	select {
 +	case <-f.release:
-+		return f.Fs.Put(ctx, in, src, options...)
++		o, err := f.Fs.Put(ctx, in, src, options...)
++		return &heldObject{o, f}, err
 +	case <-ctx.Done():
 +		return nil, ctx.Err()
 +	}
@@ -185,7 +200,7 @@ index 0000000..4c5ec73
 +	})
 +}
 +
-+// publishHeldVolume publishes a volume on a heldFs, without FUSE, and closes 20 files into its write cache.
++// publishHeldVolume publishes a volume on a heldFs, without FUSE.
 +func publishHeldVolume(t *testing.T, mountFlags ...string) (*NodeServer, *csi.NodeUnpublishVolumeRequest, *mountContext) {
 +	ns, err := getTestNodeServer()
 +	require.NoError(t, err)
@@ -194,23 +209,26 @@ index 0000000..4c5ec73
 +		VolumeId: t.Name(), TargetPath: target,
 +		VolumeContext: map[string]string{"remote": "remote", "remotePath": target, "configData": "[remote]\ntype = held\n", "mount_type": "nofuse", "cache_dir": t.TempDir()},
 +		VolumeCapability: &csi.VolumeCapability{AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{
-+			MountFlags: append(mountFlags, "vfs-cache-mode=writes", "vfs-write-back=10ms", "daemon-wait=0"),
++			MountFlags: append(mountFlags, "vfs-write-back=10ms", "daemon-wait=0"),
 +		}}},
 +	})
 +	require.NoError(t, err)
-+	mc := ns.getMountContext(target)
-+	for i := range 20 {
++	return &ns, &csi.NodeUnpublishVolumeRequest{VolumeId: t.Name(), TargetPath: target}, ns.getMountContext(target)
++}
++
++func writeFiles(t *testing.T, mc *mountContext, count int) {
++	for i := range count {
 +		file, err := mc.mountPoint.VFS.Create(fmt.Sprintf("file-%d", i))
 +		require.NoError(t, err)
 +		_, err = file.WriteString("content")
 +		require.NoError(t, err)
 +		require.NoError(t, file.Close())
 +	}
-+	return &ns, &csi.NodeUnpublishVolumeRequest{VolumeId: t.Name(), TargetPath: target}, mc
 +}
 +
 +func TestWritebackUsesTheMountsTransfers(t *testing.T) {
-+	ns, unpublish, mc := publishHeldVolume(t, "transfers=12")
++	ns, unpublish, mc := publishHeldVolume(t, "vfs-cache-mode=writes", "transfers=12")
++	writeFiles(t, mc, 20)
 +	require.Eventually(t, func() bool {
 +		return mc.mountPoint.VFS.Stats()["diskCache"].(rc.Params)["uploadsInProgress"] == 12
 +	}, 5*time.Second, 10*time.Millisecond)
@@ -220,7 +238,8 @@ index 0000000..4c5ec73
 +}
 +
 +func TestUnpublishKeepsTheVolumeUntilItsFilesAreWrittenBack(t *testing.T) {
-+	ns, unpublish, mc := publishHeldVolume(t)
++	ns, unpublish, mc := publishHeldVolume(t, "vfs-cache-mode=writes")
++	writeFiles(t, mc, 20)
 +	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 +	defer cancel()
 +	_, err := ns.NodeUnpublishVolume(ctx, unpublish)
@@ -234,8 +253,143 @@ index 0000000..4c5ec73
 +	require.NoError(t, err)
 +	require.Len(t, entries, 20)
 +}
++
++func TestTheMountsOptionsReachTheRemote(t *testing.T) {
++	for _, mode := range []string{"off", "writes"} {
++		t.Run(mode, func(t *testing.T) {
++			ns, unpublish, mc := publishHeldVolume(t, "vfs-cache-mode="+mode, "buffer-size=1M", "low-level-retries=3")
++			close(held.release)
++			writeFiles(t, mc, 1)
++			require.NoError(t, waitForWriteback(context.Background(), mc))
++			if mode == "off" { // the write cache still holds the file, so only this mode reads it from the remote
++				content, err := mc.mountPoint.VFS.ReadFile("file-0")
++				require.NoError(t, err)
++				require.Equal(t, "content", string(content))
++				require.Equal(t, fs.SizeSuffix(1<<20), held.opened.Load().BufferSize)
++				require.Equal(t, 3, held.opened.Load().LowLevelRetries)
++			}
++			require.Equal(t, fs.SizeSuffix(1<<20), held.upload.Load().BufferSize)
++			require.Equal(t, 3, held.upload.Load().LowLevelRetries)
++			_, err := ns.NodeUnpublishVolume(context.Background(), unpublish)
++			require.NoError(t, err)
++		})
++	}
++}
+diff --git a/vendor/github.com/rclone/rclone/vfs/read.go b/vendor/github.com/rclone/rclone/vfs/read.go
+index 777946f..b95e374 100644
+--- a/vendor/github.com/rclone/rclone/vfs/read.go
++++ b/vendor/github.com/rclone/rclone/vfs/read.go
+@@ -76,13 +76,13 @@ func (fh *ReadFileHandle) openPending() (err error) {
+ 	}
+ 	o := fh.file.getObject()
+ 	opt := &fh.file.VFS().Opt
+-	r, err := chunkedreader.New(context.TODO(), o, int64(opt.ChunkSize), int64(opt.ChunkSizeLimit), opt.ChunkStreams).Open()
++	r, err := chunkedreader.New(opt.Context, o, int64(opt.ChunkSize), int64(opt.ChunkSizeLimit), opt.ChunkStreams).Open()
+ 	if err != nil {
+ 		return err
+ 	}
+ 	tr := accounting.GlobalStats().NewTransfer(o, nil)
+ 	fh.done = tr.Done
+-	fh.r = tr.Account(context.TODO(), r).WithBuffer() // account the transfer
++	fh.r = tr.Account(opt.Context, r).WithBuffer() // account the transfer
+ 	fh.opened = true
+ 
+ 	return nil
+@@ -150,7 +150,7 @@ func (fh *ReadFileHandle) seek(offset int64, reopen bool) (err error) {
+ 		// re-open with a seek
+ 		o := fh.file.getObject()
+ 		opt := &fh.file.VFS().Opt
+-		r = chunkedreader.New(context.TODO(), o, int64(opt.ChunkSize), int64(opt.ChunkSizeLimit), opt.ChunkStreams)
++		r = chunkedreader.New(opt.Context, o, int64(opt.ChunkSize), int64(opt.ChunkSizeLimit), opt.ChunkStreams)
+ 		_, err := r.Seek(offset, 0)
+ 		if err != nil {
+ 			fs.Debugf(fh.remote, "ReadFileHandle.Read seek failed: %v", err)
+@@ -277,7 +277,7 @@ func (fh *ReadFileHandle) readAt(p []byte, off int64) (n int, err error) {
+ 	retries := 0
+ 	reqSize := len(p)
+ 	doReopen := false
+-	lowLevelRetries := fs.GetConfig(context.TODO()).LowLevelRetries
++	lowLevelRetries := fs.GetConfig(fh.file.VFS().Opt.Context).LowLevelRetries
+ 	for {
+ 		if doSeek {
+ 			// Are we attempting to seek beyond the end of the
+diff --git a/vendor/github.com/rclone/rclone/vfs/vfs.go b/vendor/github.com/rclone/rclone/vfs/vfs.go
+index 1d2f71d..2933648 100644
+--- a/vendor/github.com/rclone/rclone/vfs/vfs.go
++++ b/vendor/github.com/rclone/rclone/vfs/vfs.go
+@@ -351,7 +351,7 @@ func (vfs *VFS) SetCacheMode(cacheMode vfscommon.CacheMode) {
+ 	vfs.shutdownCache()
+ 	vfs.cache = nil
+ 	if cacheMode > vfscommon.CacheModeOff {
+-		ctx, cancel := context.WithCancel(context.Background())
++		ctx, cancel := context.WithCancel(vfs.Opt.Context)
+ 		cache, err := vfscache.New(ctx, vfs.f, &vfs.Opt, vfs.AddVirtual) // FIXME pass on context or get from Opt?
+ 		if err != nil {
+ 			fs.Errorf(nil, "Failed to create vfs cache - disabling: %v", err)
+diff --git a/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/downloaders.go b/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/downloaders.go
+index 87783fb..cab3a85 100644
+--- a/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/downloaders.go
++++ b/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/downloaders.go
+@@ -106,7 +106,7 @@ func New(item Item, opt *vfscommon.Options, remote string, src fs.Object) (dls *
+ 	if src == nil {
+ 		panic("internal error: newDownloaders called with nil src object")
+ 	}
+-	ctx, cancel := context.WithCancel(context.Background())
++	ctx, cancel := context.WithCancel(opt.Context)
+ 	dls = &Downloaders{
+ 		ctx:    ctx,
+ 		cancel: cancel,
+@@ -288,7 +288,7 @@ func (dls *Downloaders) _ensureDownloader(r ranges.Range) (err error) {
+ 	// defer log.Trace(dls.src, "r=%v", r)("err=%v", &err)
+ 
+ 	// The window includes potentially unread data in the buffer
+-	window := int64(fs.GetConfig(context.TODO()).BufferSize)
++	window := int64(fs.GetConfig(dls.ctx).BufferSize)
+ 
+ 	// Increase the read range by the read ahead if set
+ 	if dls.opt.ReadAhead > 0 {
+@@ -540,7 +540,7 @@ func (dl *downloader) open(offset int64) (err error) {
+ 	// }
+ 	// in0, err := operations.NewReOpen(dl.dls.ctx, dl.dls.src, ci.LowLevelRetries, dl.dls.item.c.hashOption, rangeOption)
+ 
+-	in0 := chunkedreader.New(context.TODO(), dl.dls.src, int64(dl.dls.opt.ChunkSize), int64(dl.dls.opt.ChunkSizeLimit), dl.dls.opt.ChunkStreams)
++	in0 := chunkedreader.New(dl.dls.opt.Context, dl.dls.src, int64(dl.dls.opt.ChunkSize), int64(dl.dls.opt.ChunkSizeLimit), dl.dls.opt.ChunkStreams)
+ 	_, err = in0.Seek(offset, 0)
+ 	if err != nil {
+ 		return fmt.Errorf("vfs reader: failed to open source file: %w", err)
+diff --git a/vendor/github.com/rclone/rclone/vfs/vfscache/item.go b/vendor/github.com/rclone/rclone/vfs/vfscache/item.go
+index 66adc9b..111719c 100644
+--- a/vendor/github.com/rclone/rclone/vfs/vfscache/item.go
++++ b/vendor/github.com/rclone/rclone/vfs/vfscache/item.go
+@@ -494,7 +494,7 @@ func (item *Item) _createFile(osPath string) (err error) {
+ // Open the local file from the object passed in.  Wraps open()
+ // to provide recovery from out of space error.
+ func (item *Item) Open(o fs.Object) (err error) {
+-	for range fs.GetConfig(context.TODO()).LowLevelRetries {
++	for range fs.GetConfig(item.c.opt.Context).LowLevelRetries {
+ 		item.preAccess()
+ 		err = item.open(o)
+ 		item.postAccess()
+@@ -731,7 +731,7 @@ func (item *Item) Close(storeFn StoreFn) (err error) {
+ 		fs.Infof(item.name, "vfs cache: queuing for upload in %v", item.c.opt.WriteBack)
+ 		if syncWriteBack {
+ 			// do synchronous writeback
+-			checkErr(item._store(context.Background(), storeFn))
++			checkErr(item._store(item.c.opt.Context, storeFn))
+ 		} else {
+ 			// asynchronous writeback
+ 			item.c.writeback.SetID(&item.writeBackID)
+@@ -1246,7 +1246,7 @@ func (item *Item) GetModTime() (modTime time.Time, err error) {
+ func (item *Item) ReadAt(b []byte, off int64) (n int, err error) {
+ 	n = 0
+ 	var expBackOff int
+-	for retries := range fs.GetConfig(context.TODO()).LowLevelRetries {
++	for retries := range fs.GetConfig(item.c.opt.Context).LowLevelRetries {
+ 		item.preAccess()
+ 		n, err = item.readAt(b, off)
+ 		item.postAccess()
 diff --git a/vendor/github.com/rclone/rclone/vfs/vfscache/writeback/writeback.go b/vendor/github.com/rclone/rclone/vfs/vfscache/writeback/writeback.go
-index fe7b9ed..d31c34a 100644
+index fe7b9ed..54cff07 100644
 --- a/vendor/github.com/rclone/rclone/vfs/vfscache/writeback/writeback.go
 +++ b/vendor/github.com/rclone/rclone/vfs/vfscache/writeback/writeback.go
 @@ -435,7 +435,7 @@ func (wb *WriteBack) processItems(ctx context.Context) {
@@ -243,30 +397,52 @@ index fe7b9ed..d31c34a 100644
  	for wbItem := wb._peekItem(); wbItem != nil && time.Until(wbItem.expiry) <= 0; wbItem = wb._peekItem() {
  		// If reached transfer limit don't restart the timer
 -		if wb.uploads >= fs.GetConfig(context.TODO()).Transfers {
-+		if wb.uploads >= wb.opt.Transfers {
++		if wb.uploads >= fs.GetConfig(wb.ctx).Transfers {
  			fs.Debugf(wbItem.name, "vfs cache: delaying writeback as --transfers exceeded")
  			resetTimer = false
  			break
 diff --git a/vendor/github.com/rclone/rclone/vfs/vfscommon/options.go b/vendor/github.com/rclone/rclone/vfs/vfscommon/options.go
-index 7f222ed..bbc30c1 100644
+index 7f222ed..b8efa7e 100644
 --- a/vendor/github.com/rclone/rclone/vfs/vfscommon/options.go
 +++ b/vendor/github.com/rclone/rclone/vfs/vfscommon/options.go
-@@ -210,6 +210,7 @@ type Options struct {
+@@ -210,6 +210,8 @@ type Options struct {
  	FastFingerprint    bool          `config:"vfs_fast_fingerprint"` // if set use fast fingerprints
  	DiskSpaceTotalSize fs.SizeSuffix `config:"vfs_disk_space_total_size"`
  	MetadataExtension  string        `config:"vfs_metadata_extension"` // if set respond to files with this extension with metadata
-+	Transfers          int           // files written back at the same time; 0 takes the global --transfers
++	// Context carries the --options of whoever mounts (transfers, buffer-size, low-level-retries); nil: the global ones.
++	Context context.Context `config:"-" json:"-"`
  }
  
  // Opt is the default options modified by the environment variables and command line flags
-@@ -224,6 +225,10 @@ func (opt *Options) Init() {
+@@ -224,6 +226,10 @@ func (opt *Options) Init() {
  		opt.Links = true
  	}
  
-+	if opt.Transfers == 0 {
-+		opt.Transfers = ci.Transfers
++	if opt.Context == nil {
++		opt.Context = context.Background()
 +	}
 +
  	// Mask the permissions with the umask
  	opt.DirPerms &= ^opt.Umask
  	opt.FilePerms &= ^opt.Umask
+diff --git a/vendor/github.com/rclone/rclone/vfs/write.go b/vendor/github.com/rclone/rclone/vfs/write.go
+index 8e74b45..d142865 100644
+--- a/vendor/github.com/rclone/rclone/vfs/write.go
++++ b/vendor/github.com/rclone/rclone/vfs/write.go
+@@ -1,7 +1,6 @@
+ package vfs
+ 
+ import (
+-	"context"
+ 	"io"
+ 	"os"
+ 	"sync"
+@@ -71,7 +70,7 @@ func (fh *WriteFileHandle) openPending() (err error) {
+ 	pipeReader, fh.pipeWriter = io.Pipe()
+ 	go func() {
+ 		// NB Rcat deals with Stats.Transferring, etc.
+-		o, err := operations.Rcat(context.TODO(), fh.file.Fs(), fh.remote, pipeReader, time.Now(), nil)
++		o, err := operations.Rcat(fh.file.VFS().Opt.Context, fh.file.Fs(), fh.remote, pipeReader, time.Now(), nil)
+ 		if err != nil {
+ 			fs.Errorf(fh.remote, "WriteFileHandle.New Rcat failed: %v", err)
+ 		}

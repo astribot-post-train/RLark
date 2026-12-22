@@ -442,7 +442,7 @@ func smbRemotePath(stored StoredClass) string {
 
 // smbMountOptions are rclone VFS flags for the CSI mount. Writing a small file back takes many round trips, so on a
 // share across the internet the rate is transfers over that time (at 44 ms, 0.8 s a file: 32 give 40 files a second),
-// and each transfer is one SMB connection.
+// and each transfer is one SMB connection. buffer-size is memory per open file and per transfer.
 var (
-	smbMountOptions = []string{"vfs-cache-mode=writes", "dir-cache-time=5m", "attr-timeout=1m", "poll-interval=5s", "vfs-write-back=1s", "vfs-cache-max-age=10m", "buffer-size=64M", "transfers=32", "checkers=8"}
+	smbMountOptions = []string{"vfs-cache-mode=writes", "dir-cache-time=5m", "attr-timeout=1m", "poll-interval=5s", "vfs-write-back=1s", "vfs-cache-max-age=10m", "buffer-size=16M", "transfers=32", "checkers=8"}
 )
