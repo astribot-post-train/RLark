@@ -238,14 +238,14 @@ UNIT
 }
 
 # registry: the bundle's certs.d, the machine's first trust in the site's registry,
-# where the kubelet's runtime reads it. That runtime then asks the registry for an
+# where the kubelet's runtime reads it (config_path may list several directories: the first). That runtime then asks the registry for an
 # image without a credential: "not authorized" is the answer of a registry that
 # was reached and is trusted. A site that names no registry has none to ask.
 REGISTRY=registry.rlark.internal:5443
 registry() {
   CTR=$(ctr_of "$SOCKET")
   config=$(tr '\0' '\n' < "/proc/$(socket_pid "$SOCKET")/cmdline" | sed -n '/^--config$/{n;p}')
-  hosts=$("$(dirname "$CTR")/containerd" ${config:+--config "$config"} config dump | sed -n "s/^ *config_path = ['\"]\(.*\)['\"]\$/\1/p" | head -1)
+  hosts=$("$(dirname "$CTR")/containerd" ${config:+--config "$config"} config dump | sed -n "s/^ *config_path = ['\"]\([^'\":]*\).*/\1/p" | head -1)
   [ ! -d "$B"/certs.d ] || [ -z "$hosts" ] || { install -d "$hosts" && cp -r "$B"/certs.d/. "$hosts"/; }
   grep -q "[[:space:]]${REGISTRY%:*} # rlark names\$" /etc/hosts || return 0
   answer=$("$CTR" -a "$SOCKET" -n k8s.io images pull ${hosts:+--hosts-dir "$hosts"} "$REGISTRY/rlark/probe:none" 2>&1 | tail -1 || true)
