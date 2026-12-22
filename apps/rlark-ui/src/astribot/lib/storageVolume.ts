@@ -1,4 +1,5 @@
 import type { CRDVolume } from "../../crdModels";
+import { bilingual } from "../i18n.js";
 
 /** The CSI driver name with which a volume names an RLark storage. */
 export const STORAGE_DRIVER = "storage.rlark.io";
@@ -45,10 +46,7 @@ export function storageMountLabel(
   mount: { profile: string; readOnly: boolean },
   zh: boolean,
 ) {
-  return [
-    mount.profile || (zh ? "默认" : "default"),
-    mount.readOnly ? (zh ? "只读" : "read-only") : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const t = bilingual(zh);
+  const profile = mount.profile || t("默认", "default");
+  return mount.readOnly ? `${profile} · ${t("只读", "read-only")}` : profile;
 }

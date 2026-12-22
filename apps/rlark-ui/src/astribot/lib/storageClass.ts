@@ -9,21 +9,21 @@ export type StorageType = "s3" | "smb" | "hostpath";
 /** A storage as our Gateway lists it: the official fields and ours. */
 export interface StorageClass extends OfficialStorageClass {
   type: StorageType;
-  mount_endpoint?: string;
+  mount_endpoint: string;
   /** A cluster's own mount endpoint, for example a cloud's internal address. */
-  cluster_mount_endpoints?: Record<string, string>;
-  prefix?: string;
-  vfs_cache_mode?: "off" | "writes";
-  mount_profile?: "default" | "read" | "archive";
-  mount_options?: string[];
+  cluster_mount_endpoints: Record<string, string>;
+  prefix: string;
+  vfs_cache_mode: "off" | "writes";
+  mount_profile: "default" | "read" | "archive";
+  mount_options: string[];
   /** Mount profile → StorageClass a volume choosing it gets. */
-  profiles?: Record<string, string>;
-  default_profile?: string;
+  profiles: Record<string, string>;
+  default_profile: string;
   /** Host-path storage: the directory the selected nodes have mounted. */
-  path?: string;
-  fs_type?: string;
-  effective_mount_options?: string[];
-  effective_backend_options?: Record<string, string>;
+  path: string;
+  fs_type: string;
+  effective_mount_options: string[];
+  effective_backend_options: Record<string, string>;
   host: string;
   share: string;
   subPath: string;
@@ -111,66 +111,81 @@ export function storageClassPayload(form: StorageClassFormState) {
   };
 }
 
-// A list entry as the Gateway sends it (storage_handler.go StorageClassData): core fields have no omitempty,
-// while id and type-specific fork fields may be omitted.
+export const blankStorageClass: StorageClass = {
+  id: "",
+  name: "",
+  namespace: "default",
+  clusters: [],
+  type: "s3",
+  provider: "",
+  endpoint: "",
+  region: "",
+  bucket: "",
+  accessKeyId: "",
+  pathStyle: false,
+  description: "",
+  createdAt: "",
+  mount_endpoint: "",
+  cluster_mount_endpoints: {},
+  prefix: "",
+  vfs_cache_mode: "writes",
+  mount_profile: "default",
+  mount_options: [],
+  profiles: {},
+  default_profile: "default",
+  path: "",
+  fs_type: "",
+  effective_mount_options: [],
+  effective_backend_options: {},
+  host: "",
+  share: "",
+  subPath: "",
+  username: "",
+  domain: "",
+};
+
+// A list entry as the Gateway sends it (storage_handler.go StorageClassData): it has no id, leaves out the empty
+// type-specific fields, and an empty list is null.
 export function normalizeStorageClass(raw: StorageClass): StorageClass {
   return {
+    ...blankStorageClass,
     ...raw,
-    id: raw.id ?? raw.name,
+    id: raw.name,
     clusters: raw.clusters ?? [],
-    type: raw.type ?? "s3",
-    mount_endpoint: raw.mount_endpoint ?? "",
-    cluster_mount_endpoints: raw.cluster_mount_endpoints ?? {},
-    profiles: raw.profiles ?? {},
-    default_profile: raw.default_profile ?? "default",
-    path: raw.path ?? "",
-    fs_type: raw.fs_type ?? "",
-    prefix: raw.prefix ?? "",
-    vfs_cache_mode: raw.vfs_cache_mode === "off" ? "off" : "writes",
-    mount_profile: raw.mount_profile ?? "default",
     mount_options: raw.mount_options ?? [],
     effective_mount_options: raw.effective_mount_options ?? [],
-    effective_backend_options: raw.effective_backend_options ?? {},
-    host: raw.host ?? "",
-    share: raw.share ?? "",
-    subPath: raw.subPath ?? "",
-    username: raw.username ?? "",
-    domain: raw.domain ?? "",
   };
 }
 
 export function storageClassToForm(
-  storageClass?: StorageClass,
+  storageClass: StorageClass = blankStorageClass,
 ): StorageClassFormState {
-  const accessKeyID = storageClass?.accessKeyId ?? "";
   return {
-    name: storageClass?.name ?? "",
-    clusters: storageClass?.clusters ?? [],
-    type: storageClass?.type ?? "s3",
-    provider: storageClass?.provider ?? "",
-    endpoint: storageClass?.endpoint ?? "",
-    mount_endpoint: storageClass?.mount_endpoint ?? "",
-    cluster_mount_endpoints: {
-      ...(storageClass?.cluster_mount_endpoints ?? {}),
-    },
-    prefix: storageClass?.prefix ?? "",
-    vfs_cache_mode: storageClass?.vfs_cache_mode === "off" ? "off" : "writes",
-    mount_profile: storageClass?.mount_profile ?? "default",
-    mount_options: [...(storageClass?.mount_options ?? [])],
-    region: storageClass?.region ?? "",
-    bucket: storageClass?.bucket ?? "",
-    access_key_id: accessKeyID,
+    name: storageClass.name,
+    clusters: storageClass.clusters,
+    type: storageClass.type,
+    provider: storageClass.provider,
+    endpoint: storageClass.endpoint,
+    mount_endpoint: storageClass.mount_endpoint,
+    cluster_mount_endpoints: { ...storageClass.cluster_mount_endpoints },
+    prefix: storageClass.prefix,
+    vfs_cache_mode: storageClass.vfs_cache_mode,
+    mount_profile: storageClass.mount_profile,
+    mount_options: [...storageClass.mount_options],
+    region: storageClass.region,
+    bucket: storageClass.bucket,
+    access_key_id: storageClass.accessKeyId,
     access_key_secret: "",
-    path_style: storageClass?.pathStyle ?? false,
-    host: storageClass?.host ?? "",
-    share: storageClass?.share ?? "",
-    sub_path: storageClass?.subPath ?? "",
-    username: storageClass?.username ?? "",
+    path_style: storageClass.pathStyle,
+    host: storageClass.host,
+    share: storageClass.share,
+    sub_path: storageClass.subPath,
+    username: storageClass.username,
     password: "",
-    domain: storageClass?.domain ?? "",
-    path: storageClass?.path ?? "",
-    fs_type: storageClass?.fs_type ?? "",
-    description: storageClass?.description ?? "",
+    domain: storageClass.domain,
+    path: storageClass.path,
+    fs_type: storageClass.fs_type,
+    description: storageClass.description,
   };
 }
 

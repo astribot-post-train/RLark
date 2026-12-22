@@ -1,5 +1,6 @@
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
+import { bilingual } from "../i18n.js";
 
 export function clusterForStation(
   clusters: ClusterSummary[],
@@ -118,8 +119,10 @@ export function stationRecoveryHint(
 ): string {
   const seen = formatRelativeTime(item.status?.node?.lastSeenTime, now, zh);
   const network = stationNetworkState(item);
-  const link = tunnelStates[network][zh ? 0 : 1];
-  return zh
-    ? `最近上报 ${seen}；隧道${link}。重新检测会重新读取节点与场站网络；若主机和站点链路都不可达，需到现场或走带外接入。`
-    : `Last report ${seen}; tunnel ${link}. Re-check reads the node and the site network again; if both the host and its site link are unreachable, someone must go to the machine or use an out-of-band path.`;
+  const t = bilingual(zh);
+  const link = t(...tunnelStates[network]);
+  return t(
+    `最近上报 ${seen}；隧道${link}。重新检测会重新读取节点与场站网络；若主机和站点链路都不可达，需到现场或走带外接入。`,
+    `Last report ${seen}; tunnel ${link}. Re-check reads the node and the site network again; if both the host and its site link are unreachable, someone must go to the machine or use an out-of-band path.`,
+  );
 }

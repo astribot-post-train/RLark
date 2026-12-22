@@ -5,7 +5,9 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
-import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, fleetAlertLabel, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
+import { defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
+import { computeFleetSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationSummary.js";
+import { computeVirtualWindow } from "../dist/test/astribot/lib/virtualWindow.js";
 
 const station = (name, state) => ({
   metadata: { name, namespace: "robots" }, spec: { nodeUID: name },
@@ -21,8 +23,45 @@ test("robot power mount effect re-enables state updates after StrictMode cleanup
 });
 
 test("fleet sorting puts severe alerts first with stable name ordering", () => {
-  const result = filterAndSortFleetItems([station("z", "ready"), station("b", "estop"), station("a", "fault")]);
+  const result = filterAndSortFleetItems([station("z", "ready"), station("b", "estop"), station("a", "fault")], extractStationMeta);
   assert.deepEqual(result.map((item) => item.metadata.name), ["a", "b", "z"]);
+});
+
+test("fleet filters combine, and the other sorts fall back to cluster and name", () => {
+  const old = station("s1u-10", "ready");
+  old.clusterName = "a";
+  old.status.node = { state: "Bound", reboots: 1, lastSeenTime: "2026-01-01T00:00:00Z" };
+  const fresh = station("s1u-2", "powered");
+  fresh.clusterName = "b";
+  fresh.labels["rlark.io/robot-claim"] = "run-1";
+  fresh.status.node = { state: "Bound", reboots: 1, lastSeenTime: "2026-01-02T00:00:00Z" };
+  const names = (filters) => filterAndSortFleetItems([old, fresh], extractStationMeta, filters).map((item) => item.metadata.name);
+  assert.deepEqual(names({}), ["s1u-2", "s1u-10"]);
+  assert.deepEqual(names({ sort: "heartbeat" }), ["s1u-2", "s1u-10"]);
+  assert.deepEqual(names({ sort: "restarts" }), ["s1u-10", "s1u-2"]);
+  assert.deepEqual(names({ power: "powered" }), ["s1u-2", "s1u-10"], "a running driver is powered too");
+  assert.deepEqual(names({ power: "running" }), ["s1u-10"]);
+  assert.deepEqual(names({ occupancy: "occupied" }), ["s1u-2"]);
+  assert.deepEqual(names({ occupancy: "idle", model: "s1u" }), ["s1u-10"]);
+  assert.deepEqual(names({ q: " S1U-1 " }), ["s1u-10"]);
+  assert.deepEqual(names({ alertOnly: true }), []);
+});
+
+test("an alert names the gravest cause", () => {
+  const cause = (labels, state = "Bound") => {
+    const item = station("robot", "ready");
+    item.labels = { ...item.labels, ...labels };
+    item.status.node.state = state;
+    const meta = extractStationMeta(item);
+    return [meta.alertSeverity, meta.alertReason[1]];
+  };
+  const selfCheck = { "rlark.io/self-check-state": "failed" };
+  const maintenance = { "rlark.io/maintenance-state": "waiting" };
+  assert.deepEqual(cause({ ...selfCheck, "rlark.io/power-state": "estop" }, "Offline"), [3, "Emergency stop"]);
+  assert.deepEqual(cause(selfCheck, "Offline"), [3, "Self-check failed"]);
+  assert.deepEqual(cause(maintenance, "Conflict"), [2, "Conflict"]);
+  assert.deepEqual(cause(maintenance), [1, "Maintenance"]);
+  assert.deepEqual(cause({}), [0, ""]);
 });
 
 test("all clear is a ready robot with nothing to see to: no alert, no call, home where wanted", () => {
@@ -203,7 +242,7 @@ test("fleet summaries use canonical phases and per-cluster counts", () => {
   const offline = { ...station("offline", "off"), clusterID: "second",
     status: { node: { state: "Offline" } } };
   const retired = { ...station("removed"), clusterID: "first", labels: {}, spec: { nodeUID: "removed", retired: true } };
-  const summary = computeFleetSummary([ready, offline, retired]);
+  const summary = computeFleetSummary([ready, offline, retired], extractStationMeta);
   assert.deepEqual(summary.byPhase, { Bound: 1, Offline: 1, Conflict: 0, Retired: 1, Unknown: 0 });
   assert.equal(summary.robots, 2);
   assert.deepEqual(summary.clusters.map(({ clusterId, namespace, total, robots, bound, offline }) =>
@@ -211,17 +250,17 @@ test("fleet summaries use canonical phases and per-cluster counts", () => {
     { clusterId: "first", namespace: "robots", total: 1, robots: 0, bound: 0, offline: 0 },
     { clusterId: "second", namespace: "robots", total: 2, robots: 2, bound: 1, offline: 1 },
   ]);
-  const pendingReport = computeFleetSummary([{ ...station("pending"), status: undefined }]);
+  const pendingReport = computeFleetSummary([{ ...station("pending"), status: undefined }], extractStationMeta);
   assert.equal(pendingReport.byPhase.Unknown, 1);
 });
 
 test("the default view uses locally detected robots when enrollment counts miss them", () => {
-  const local = computeFleetSummary(Array.from({ length: 13 }, (_, index) => station(`robot-${index}`, "ready")));
+  const local = computeFleetSummary(Array.from({ length: 13 }, (_, index) => station(`robot-${index}`, "ready")), extractStationMeta);
   const server = {
     ...local, robots: 0, otherNodes: 13, clusters: local.clusters.map((cluster) => ({ ...cluster, robots: 0 })),
   };
   assert.equal(server.robots, 0);
   assert.equal(defaultViewModeForCount(selectFleetSummary(server, local).robots, null), "table");
   assert.equal(selectFleetSummary(undefined, local), local);
-  assert.equal(selectFleetSummary(server, computeFleetSummary([])), server);
+  assert.equal(selectFleetSummary(server, computeFleetSummary([], extractStationMeta)), server);
 });

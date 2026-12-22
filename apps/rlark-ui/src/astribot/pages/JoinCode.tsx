@@ -3,7 +3,8 @@ import { KeyRound, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
 import { machinesApi, nodeAdmissionsApi, robotModelsApi, type RobotModelItem } from "../api";
 import { useAction } from "../components/useAction";
 import { useAutoRefresh } from "../../hooks";
-import {admissionStateClass, admissionStateLabel, parseLabelLines, parseTaintLines, robotIDOfNode, robotTaint, type IssuedNodeAdmission, type NodeAdmission} from "../lib/siteNodeDisplay";
+import { parseLabelLines, parseTaintLines, robotIDOfNode, robotTaint } from "../lib/joinForm";
+import {admissionStateClass, admissionStateLabel, type IssuedNodeAdmission, type NodeAdmission} from "../lib/siteNodeDisplay";
 import {type MachineList} from "../lib/machine.js";
 import { IssuedJoinCode, JoinAdvancedSummary, MethodGuide, ttlOptions } from "./JoinMethodShared";
 

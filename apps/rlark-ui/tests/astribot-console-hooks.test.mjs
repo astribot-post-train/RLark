@@ -3,6 +3,7 @@ import test from "node:test";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
+import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import { ApiError } from "../dist/test/api.js";
 import { fakeWindow, mountHook, settled } from "./react-hooks.mjs";
@@ -41,6 +42,7 @@ function mountRejoin(operations) {
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
     "../lib/robotRejoinTask": robotRejoinTask,
+    "../lib/rejoinObservations": rejoinObservations,
   }, (module) => module.useRobotRejoin({
     items: props.items, clusters, siteDataState: "ready", siteDataStateOf: () => "ready", now: Date.now(), zh: false,
     isRobotItem: () => true, siteNodeOf: () => undefined, admissionOf: () => undefined, labelsOf: () => undefined,

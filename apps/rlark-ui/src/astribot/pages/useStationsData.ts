@@ -17,7 +17,7 @@ import { bilingual } from "../i18n";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
-import type { StationFleetMeta, StationSummaryMetrics } from "../lib/stationFleet";
+import type { StationFleetMeta } from "../lib/stationFleet";
 import type { SummaryFilter } from "./StationsSharedView";
 
 export interface FleetRobotEntry {
@@ -434,7 +434,7 @@ export function useRobotFleetToggles({
 
 export function buildStationKpis(
   metaByKey: Map<string, StationFleetMeta>,
-  metrics: StationSummaryMetrics,
+  metrics: StationSummary,
   robotCount: number,
   zh: boolean,
 ): { id: SummaryFilter; label: string; count: number }[] {

@@ -9,11 +9,11 @@ import { Camera } from "lucide-react";
 import { NodeName } from "../components/NodeName";
 import type { CRDNode } from "../../types";
 import {
-  computeVirtualWindow,
   fleetAlertLabel,
   type FleetStation,
   type StationFleetMeta,
 } from "../lib/stationFleet";
+import { computeVirtualWindow } from "../lib/virtualWindow";
 import {
   stationPhase,
   stationPhaseLabel,

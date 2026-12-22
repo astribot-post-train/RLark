@@ -13,7 +13,6 @@ import type { ClusterProvision, NewClusterForm } from "./lib/clusterProvision.js
 import type { BodyCapabilities, StationBodyState } from "./lib/bodyCapabilities.js";
 import type { CRDNode } from "../types.js";
 import { RESTART_REQUEST_LABEL } from "./lib/nodeRestart.js";
-import { parseStationSummary } from "./lib/stationFleet.js";
 import { bilingual } from "./i18n.js";
 
 // What a failed read of a registry says to the person browsing it.
@@ -206,9 +205,8 @@ export const stationsApi = {
     const { powerState, alertOnly, ...rest } = query;
     return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", { ...rest, power_state: powerState, alert_only: alertOnly }), { signal });
   },
-  async summary(clusterId?: string, signal?: AbortSignal): Promise<StationSummary | undefined> {
-    const response = await requestJson<unknown>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
-    return parseStationSummary(response);
+  summary(clusterId?: string, signal?: AbortSignal) {
+    return requestJson<StationSummary>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
   },
   bodyState(name: string, clusterID: string, nodeUID: string, signal: AbortSignal) {
     const path = `/api/v1/station/stations/${encodeURIComponent(name)}/body-state`;
