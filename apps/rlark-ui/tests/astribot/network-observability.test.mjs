@@ -2,16 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import {
-  ApiError,
-  networkObservabilityApi,
-  storeAuthSession,
-} from "../../dist/test/api.js";
+import { ApiError, storeAuthSession } from "../../dist/test/api.js";
+import { networkObservabilityApi } from "../../dist/test/astribot/network-observability/api.js";
 import {
   buildNetworkObservabilityPath,
-  parseAdminRoute,
   parseNetworkObservabilityScope,
-} from "../../dist/test/utils/route.js";
+} from "../../dist/test/astribot/network-observability/scope.js";
+import { parseAdminRoute } from "../../dist/test/utils/route.js";
 import {
   calculateNoReplyRate,
   classifyPathStatus,

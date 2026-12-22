@@ -4,7 +4,7 @@ import {
   type NetworkNodeRef,
   type NetworkPathSummary,
   type NetworkPathsSort,
-} from "../../api";
+} from "./api";
 import { nodesApi } from "../../backend";
 import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
@@ -15,7 +15,7 @@ import {
   buildNetworkObservabilityPath,
   parseNetworkObservabilityScope,
   type NetworkObservabilityScope,
-} from "../../utils/route";
+} from "./scope";
 import { withWebBase } from "../lib/webBase";
 import { StationTelemetry } from "../pages/network-observability/StationTelemetry";
 import { shouldShowRegistryFallback } from "../pages/network-observability/model";

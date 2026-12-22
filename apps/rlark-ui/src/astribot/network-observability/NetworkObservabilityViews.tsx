@@ -17,12 +17,12 @@ import type {
   NetworkPathsSort,
   NetworkProbeState,
   NetworkTransport,
-} from "../../api";
+} from "./api";
 import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
 import {classifyPathStatus, describeSourceState, formatAge, formatDirectionalRate, formatNoReplyRate, formatRateMbps, formatRttMs, formatUtcClock, type NetworkTone} from "../lib/networkObservability";
 import { type NetworkTableQuery, type NetworkObservabilityState } from "../lib/networkController.js";
-import type { NetworkObservabilityScope } from "../../utils/route";
+import type { NetworkObservabilityScope } from "./scope";
 import { recordedTransportLabel } from "../pages/network-observability/model";
 
 const PROBE_STATE_OPTIONS = [

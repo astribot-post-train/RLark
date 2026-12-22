@@ -1,16 +1,16 @@
-import {
-  ApiError,
-  type NetworkObservabilityClient,
-  type NetworkOverviewResponse,
-  type NetworkPathSamplesResponse,
-  type NetworkPathsResponse,
-  type NetworkPathsSort,
-  type NetworkProbeState,
-  type NetworkSampleRangeSeconds,
-  type NetworkSortOrder,
-  type NetworkTransport,
-} from "../../api.js";
-import type { NetworkObservabilityScope } from "../../utils/route.js";
+import { ApiError } from "../../api.js";
+import type {
+  NetworkObservabilityClient,
+  NetworkOverviewResponse,
+  NetworkPathSamplesResponse,
+  NetworkPathsResponse,
+  NetworkPathsSort,
+  NetworkProbeState,
+  NetworkSampleRangeSeconds,
+  NetworkSortOrder,
+  NetworkTransport,
+} from "../network-observability/api.js";
+import type { NetworkObservabilityScope } from "../network-observability/scope.js";
 import { toggleOverlayLayer, type OverlayLayerName, type OverlayLayers } from "./networkObservability.js";
 
 export const POLL_INTERVAL_MS = 5000;

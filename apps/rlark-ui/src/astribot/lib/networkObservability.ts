@@ -3,7 +3,7 @@ import type {
   NetworkPathSummary,
   NetworkProbeSample,
   NetworkSourceState,
-} from "../../api.js";
+} from "../network-observability/api.js";
 import { formatDuration } from "./stationDisplay.js";
 
 // Shared vocabulary of the network observability page: path status, tones and value formatters.
