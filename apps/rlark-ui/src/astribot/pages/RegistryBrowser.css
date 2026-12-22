@@ -21,7 +21,8 @@
   border-radius: 12px;
 }
 
-.registry-tag-previews {
+.registry-tag-previews,
+.registry-latest {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -35,7 +36,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--app-bg, #f4f6f9);
+  background: var(--app-bg);
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 11px;
   text-overflow: ellipsis;
@@ -45,12 +46,12 @@
 
 .registry-tag-chip.is-alias {
   border-color: transparent;
-  background: var(--blue-bg, #efe9fd);
+  background: var(--blue-bg);
   color: var(--blue);
 }
 
 .registry-tag-preview-error {
-  color: var(--danger, #c2414b);
+  color: var(--danger);
 }
 
 .registry-command {
@@ -129,7 +130,7 @@
 
 .registry-namespace-chip[aria-pressed="true"] {
   border-color: transparent;
-  background: var(--blue-bg, #efe9fd);
+  background: var(--blue-bg);
   color: var(--blue);
   font-weight: 600;
 }
@@ -144,13 +145,13 @@
 }
 
 .registry-table tbody tr.selected td {
-  background: var(--hover, #f5f0fe);
+  background: var(--hover);
 }
 
 .registry-group-row td {
   padding-top: 8px;
   padding-bottom: 8px;
-  background: var(--app-bg, #f4f6f9);
+  background: var(--app-bg);
   color: var(--muted);
   font-size: 11px;
   font-weight: 700;
@@ -174,13 +175,6 @@
   color: var(--muted);
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 11px;
-}
-
-.registry-latest {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
 }
 
 .registry-more {

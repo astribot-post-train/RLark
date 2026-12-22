@@ -7,6 +7,7 @@ import { CopyButton } from "../components/CopyButton";
 import { useEscape } from "../components/dialogKeyboard";
 import { bilingual } from "../i18n";
 import { pullCommand } from "../lib/registryCommands";
+import type { RepositoryPreview } from "../lib/registryRows";
 import {
   formatBytes,
   groupRegistryVersions,
@@ -14,8 +15,6 @@ import {
   type RegistryVersion,
 } from "../lib/registryVersions";
 import { formatRelativeTime } from "../lib/stationDisplay";
-
-export type DetailPreview = { page: RegistryTagDetailPage } | { error: unknown };
 
 export function TagChips({ tags, max }: { tags: string[]; max: number }) {
   const [main, ...aliases] = tags;
@@ -40,29 +39,34 @@ export function RegistryPager({
   cursor,
   next,
   loading,
-  firstLabel,
   nextLabel,
+  zh,
   onFirst,
   onNext,
 }: {
   cursor: string;
   next?: string;
   loading: boolean;
-  firstLabel: string;
   nextLabel: string;
+  zh: boolean;
   onFirst: () => void;
-  onNext: () => void;
+  onNext: (cursor: string) => void;
 }) {
   if (!cursor && !next) return null;
   return (
     <div className="registry-pager">
       {cursor && (
         <button className="secondary-button" type="button" onClick={onFirst}>
-          {firstLabel}
+          {bilingual(zh)("第一页", "First page")}
         </button>
       )}
       {next && (
-        <button className="secondary-button" type="button" disabled={loading} onClick={onNext}>
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={loading}
+          onClick={() => onNext(next)}
+        >
           {nextLabel}
         </button>
       )}
@@ -148,24 +152,20 @@ function RegistryVersionCard({
   );
 }
 
-export function RegistryDrawer({
-  item,
+// The open page of a repository's tags. initial, the first page the list already read, saves the first request.
+function useRepositoryTags({
+  registryID,
   repository,
   initial,
   zh,
-  now,
   onFirstPage,
-  onClose,
 }: {
-  item: ImageRegistryItem;
+  registryID: string;
   repository: string;
   initial?: RegistryTagDetailPage;
   zh: boolean;
-  now: number;
-  onFirstPage: (repository: string, preview: DetailPreview) => void;
-  onClose: () => void;
+  onFirstPage: (repository: string, preview: RepositoryPreview) => void;
 }) {
-  const t = bilingual(zh);
   const [cursor, setCursor] = useState("");
   const [page, setPage] = useState<RegistryTagDetailPage | null>(initial ?? null);
   const [error, setError] = useState("");
@@ -178,7 +178,7 @@ export function RegistryDrawer({
     setLoading(true);
     setError("");
     registryBrowseApi
-      .tagDetails(item.id, repository, cursor, controller.signal)
+      .tagDetails(registryID, repository, cursor, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
         setPage(result);
@@ -193,23 +193,128 @@ export function RegistryDrawer({
     return () => controller.abort();
     // `initial` only seeds the first page; later preview updates must not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.id, repository, cursor, retry, zh, onFirstPage]);
+  }, [registryID, repository, cursor, retry, zh, onFirstPage]);
 
-  useEscape(onClose, false);
+  const reload = () => setRetry((value) => value + 1);
+  return { cursor, setCursor, page, error, loading, reload };
+}
 
-  const versions = page ? groupRegistryVersions(page.items) : [];
-  // The registry pages tags by name: no single page of several tells which version is the newest.
-  const latest =
-    cursor || page?.next ? undefined : versions.find((version) => !version.unavailable);
+function RepositoryHeader({
+  repository,
+  reference,
+  zh,
+  onClose,
+}: {
+  repository: string;
+  reference: string;
+  zh: boolean;
+  onClose: () => void;
+}) {
+  const t = bilingual(zh);
   const { namespace } = splitRepository(repository);
-  const base = `${item.registry}/${repository}`;
   const closeLabel = t("关闭", "Close");
+  return (
+    <div className="addon-drawer-header registry-drawer-header">
+      <div>
+        {namespace && <span className="eyebrow">{namespace}</span>}
+        <h3 id="registry-drawer-title">{repository}</h3>
+        <div className="registry-drawer-ref">
+          <code>{reference}</code>
+          <CopyButton
+            value={reference}
+            label={t("复制仓库地址", "Copy repository")}
+            zh={zh}
+            iconOnly
+          />
+        </div>
+      </div>
+      <button
+        type="button"
+        className="icon-button"
+        onClick={onClose}
+        aria-label={closeLabel}
+        title={closeLabel}
+      >
+        <X size={16} />
+      </button>
+    </div>
+  );
+}
+
+function RepositoryFacts({
+  page,
+  versions,
+  latest,
+  now,
+  zh,
+}: {
+  page: RegistryTagDetailPage | null;
+  versions: RegistryVersion[];
+  latest?: RegistryVersion;
+  now: number;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
   const tagCountNote = page
     ? t(
         `${page.items.length} 个标签${page.next ? "（当前页）" : ""}`,
         `${page.items.length} tags${page.next ? " (this page)" : ""}`,
       )
     : "";
+
+  return (
+    <div className="registry-facts">
+      <div>
+        <span>{t("版本数", "Versions")}</span>
+        <strong>{page ? versions.length : "—"}</strong>
+        <small className="muted">{tagCountNote}</small>
+      </div>
+      <div>
+        <span>{t("最近构建", "Latest build")}</span>
+        <strong>{formatChinaDateTime(latest?.created)}</strong>
+        <small className="muted">{formatRelativeTime(latest?.created, now, zh)}</small>
+      </div>
+      <div>
+        <span>{t("最新大小", "Latest size")}</span>
+        <strong>{formatBytes(latest?.size)}</strong>
+        <small className="muted">{t("config + 压缩层", "config + compressed layers")}</small>
+      </div>
+    </div>
+  );
+}
+
+export function RegistryDrawer({
+  item,
+  repository,
+  initial,
+  zh,
+  now,
+  onFirstPage,
+  onClose,
+}: {
+  item: ImageRegistryItem;
+  repository: string;
+  initial?: RegistryTagDetailPage;
+  zh: boolean;
+  now: number;
+  onFirstPage: (repository: string, preview: RepositoryPreview) => void;
+  onClose: () => void;
+}) {
+  const t = bilingual(zh);
+  const { cursor, setCursor, page, error, loading, reload } = useRepositoryTags({
+    registryID: item.id,
+    repository,
+    initial,
+    zh,
+    onFirstPage,
+  });
+  useEscape(onClose, false);
+
+  const versions = page ? groupRegistryVersions(page.items) : [];
+  // The registry pages tags by name: no single page of several tells which version is the newest.
+  const latest =
+    cursor || page?.next ? undefined : versions.find((version) => !version.unavailable);
+  const base = `${item.registry}/${repository}`;
 
   return (
     <>
@@ -220,48 +325,9 @@ export function RegistryDrawer({
         aria-modal="true"
         aria-labelledby="registry-drawer-title"
       >
-        <div className="addon-drawer-header registry-drawer-header">
-          <div>
-            {namespace && <span className="eyebrow">{namespace}</span>}
-            <h3 id="registry-drawer-title">{repository}</h3>
-            <div className="registry-drawer-ref">
-              <code>{base}</code>
-              <CopyButton
-                value={base}
-                label={t("复制仓库地址", "Copy repository")}
-                zh={zh}
-                iconOnly
-              />
-            </div>
-          </div>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={onClose}
-            aria-label={closeLabel}
-            title={closeLabel}
-          >
-            <X size={16} />
-          </button>
-        </div>
+        <RepositoryHeader repository={repository} reference={base} zh={zh} onClose={onClose} />
         <div className="addon-drawer-body registry-drawer-body">
-          <div className="registry-facts">
-            <div>
-              <span>{t("版本数", "Versions")}</span>
-              <strong>{page ? versions.length : "—"}</strong>
-              <small className="muted">{tagCountNote}</small>
-            </div>
-            <div>
-              <span>{t("最近构建", "Latest build")}</span>
-              <strong>{formatChinaDateTime(latest?.created)}</strong>
-              <small className="muted">{formatRelativeTime(latest?.created, now, zh)}</small>
-            </div>
-            <div>
-              <span>{t("最新大小", "Latest size")}</span>
-              <strong>{formatBytes(latest?.size)}</strong>
-              <small className="muted">{t("config + 压缩层", "config + compressed layers")}</small>
-            </div>
-          </div>
+          <RepositoryFacts page={page} versions={versions} latest={latest} now={now} zh={zh} />
 
           <div className="registry-section-title">
             <span>{t("版本（按构建时间倒序）", "Versions (newest build first)")}</span>
@@ -277,11 +343,7 @@ export function RegistryDrawer({
           {error && (
             <div className="cert-error" role="alert">
               <p>{error}</p>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setRetry((value) => value + 1)}
-              >
+              <button type="button" className="secondary-button" onClick={reload}>
                 {t("重试", "Retry")}
               </button>
             </div>
@@ -304,13 +366,13 @@ export function RegistryDrawer({
             cursor={cursor}
             next={error ? undefined : page?.next}
             loading={loading}
-            firstLabel={t("第一页", "First page")}
             nextLabel={t("下一页标签", "Next tags")}
+            zh={zh}
             onFirst={() => {
               setCursor("");
-              setRetry((value) => value + 1);
+              reload();
             }}
-            onNext={() => setCursor(page!.next)}
+            onNext={setCursor}
           />
           <p className="registry-source-note muted">
             {t(
