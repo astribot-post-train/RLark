@@ -279,7 +279,16 @@ func definitionChanges(ctx context.Context, plane dynamic.Interface, definitions
 		case err != nil:
 			return nil, fmt.Errorf("%s: %w", what, err)
 		}
-		if differs := differences(jsonValue(current.Object), jsonValue(stated(definition)), false); len(differs) > 0 {
+		has, want := jsonValue(current.Object).(map[string]any), jsonValue(stated(definition)).(map[string]any)
+		differs := differences(has, want, false)
+		// A role's rules grant more for a field they no longer state (resourceNames), and a binding's subjects are
+		// all it binds: there what only the plane has is a difference too.
+		for _, field := range []string{"rules", "subjects"} {
+			if want[field] != nil && len(differs) == 0 {
+				differ(field, has[field], want[field], true, &differs)
+			}
+		}
+		if len(differs) > 0 {
 			var at []string
 			for _, differs := range differs[:min(3, len(differs))] {
 				at = append(at, fmt.Sprintf("%s: %s, %s stated", differs.path, short(differs.from), short(differs.to)))

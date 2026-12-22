@@ -1011,6 +1011,19 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 	if err != nil || reading != "" {
 		t.Fatalf("%q %v", reading, err)
 	}
+	// Pods the scheduler found no room for, made for the node in service and for the cordoned one.
+	for _, node := range []string{"serving", "cordoned"} {
+		if _, err := member.CoreV1().Pods(agentNamespace).Create(context.Background(), &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: "unplaced-" + node, Labels: map[string]string{"app": nodeAgentDaemon}},
+			Spec: corev1.PodSpec{Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{node}}}}}}}}},
+		}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark}); err != nil || !strings.HasSuffix(reading, "ready on serving (not placed)") {
+		t.Fatalf("a Pod not placed: %q %v", reading, err)
+	}
 
 	s := newFakeSite(t)
 	s.create(s.members["lab"], &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "lab-2"}, Spec: corev1.NodeSpec{Unschedulable: true}, Status: corev1.NodeStatus{Conditions: ready}})
@@ -1108,6 +1121,23 @@ func TestEveryMemberClusterGetsTheTreesMemberDefinitions(t *testing.T) {
 		if len(member.Actions()) != 0 {
 			t.Errorf("going back touched %s: %v", cluster, member.Actions())
 		}
+	}
+}
+
+// A rule that no longer names its resources grants more: the plane's narrower one is a difference.
+func TestAWidenedRuleIsAChange(t *testing.T) {
+	s := newFakeSite(t)
+	rule := func(fields map[string]any) *unstructured.Unstructured {
+		maps.Copy(fields, map[string]any{"apiGroups": []any{""}, "resources": []any{"secrets"}, "verbs": []any{"get"}})
+		return object("rbac.authorization.k8s.io/v1", "Role", "rlark-system", "station-node-reset", map[string]any{"rules": []any{fields}})
+	}
+	plane := s.memberDefinitions["office"]
+	if _, err := plane.Resource(definitionKinds["Role"].resource).Namespace("rlark-system").Create(t.Context(), rule(map[string]any{"resourceNames": []any{"one"}}), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := definitionChanges(t.Context(), plane, []*unstructured.Unstructured{rule(map[string]any{})}, "office", "1111111")
+	if err != nil || len(changes) != 1 || !strings.Contains(changes[0].From, "rules[0].resourceNames") {
+		t.Errorf("%v %v", changes, err)
 	}
 }
 

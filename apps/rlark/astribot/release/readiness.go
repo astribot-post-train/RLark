@@ -83,7 +83,13 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	}
 	var behind []string
 	for _, pod := range pods.Items {
-		if !inService[pod.Spec.NodeName] {
+		node, placed := pod.Spec.NodeName, ""
+		if node == "" {
+			// The scheduler found no room for it: the node is the one the DaemonSet controller made it for.
+			node = pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchFields[0].Values[0]
+			placed = " (not placed)"
+		}
+		if !inService[node] {
 			continue
 		}
 		// The DaemonSet controller's own marks, which the cluster agent's rollout replaces Pods by.
@@ -97,7 +103,7 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 			}
 		}
 		if !current {
-			behind = append(behind, pod.Spec.NodeName)
+			behind = append(behind, node+placed)
 		}
 	}
 	if len(behind) > 0 {
