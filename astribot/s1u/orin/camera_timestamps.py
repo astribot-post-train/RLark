@@ -1,5 +1,5 @@
 """Runs on an S1U Orin as its account (orin.py sends it on ssh's standard input): each camera frame stamped with when it
-was taken, and the head and wrist cameras on the configuration the Addon declares.
+was taken, the head and wrist cameras on the configuration the Addon declares, the head's stream kept over USB errors.
 
 The vendor's camera library (libastribot_camera_lib.so, no source) stamps a UVC frame with its receive time minus 50 ms
 and drops the kernel's buffer time. The patch, made against its decompiled V4l2UvcCamera::captureOnce, calls ROUTINE,
@@ -9,7 +9,8 @@ configuration file the Addon declares (orin.py): HEAD_SDK, color and depth throu
 runs on the host and whose frames the patch does not stamp; or the vendor's color-only UVC head_depth_camera_color.yaml,
 stamped like the other cameras. HEAD_SDK is ours: the vendor's head_depth_camera.yaml is that on some robots and
 color-only UVC on others. The wrists' D405 color streams at 1280x720, without its depth, and the camera does not
-sharpen it (the vendor's color is 640x360 with depth and sharpness 100).
+sharpen it (the vendor's color is 640x360 with depth and sharpness 100). The vendor's start scripts load the stream
+keeper (uvckeep.c) into the driver.
 
     python3 - apply HEAD_CONFIG
     python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
@@ -24,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -35,6 +37,8 @@ LIBRARY = DRIVER / "astribot_camera/lib/libastribot_camera_lib.so"
 CONFIG = DRIVER / "astribot_camera/config/camera_config/camera_config.yaml"
 SCRIPTS = Path.home() / "astribot_workspace/astribot_scripts/scripts/debug_scripts"
 KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's files as they were
+# The head camera's stream keeper (uvckeep.c) as orin_payloads.py uploads it, and where the start scripts load it from.
+UPLOADED, UVCKEEP = KEPT.parent / ".uvckeep.so", KEPT / "uvckeep.so"
 WRITTEN = KEPT / "written.json"  # the md5 of each file as apply left it, by its name in KEPT
 HEAD_DEPTH, HEAD_COLOR, HEAD_SDK = "head_depth_camera.yaml", "head_depth_camera_color.yaml", "rlark_head_color_depth.yaml"
 # The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have it.
@@ -77,10 +81,12 @@ PARAMETERS = [Path.home() / ("astribot_workspace/astribot_scripts/camera_params/
 # takes any color size while its depth does not stream: the wrists' depth entries leave the camera list.
 WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n    config_file: "(?:left|right)_hand_camera_depth\.yaml"\n')
 WRIST = "1280x720"
+STARTS = [SCRIPTS / ("debug_%s_camera.sh" % mode) for mode in ("low", "high")]
 # Each file the keeper changes and the name of the vendor's original in KEPT.
 FILES = [("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG),
          *((name.replace("/", "."), CONFIG.parent / name) for name in [*WRIST_FILES, D405]),
-         *(("camera_params." + path.name, path) for path in PARAMETERS)]
+         *(("camera_params." + path.name, path) for path in PARAMETERS),
+         *((path.name, path) for path in STARTS)]
 
 
 def md5(path):
@@ -102,6 +108,8 @@ def patch(data, call, routine):
 def replace(path, data):
     staged = path.with_name(path.name + ".rlark")
     staged.write_bytes(data)
+    if path.exists():
+        shutil.copymode(path, staged)  # the start scripts are programs
     os.replace(staged, path)  # the running driver keeps the file it mapped
 
 
@@ -154,6 +162,10 @@ def apply(head):
     for path in PARAMETERS:
         parameters = json.loads((KEPT / ("camera_params." + path.name)).read_text())
         replace(path, json.dumps(dict(parameters, wrist_width=width, wrist_height=height), indent=4).encode())
+    replace(UVCKEEP, UPLOADED.read_bytes())
+    for path in STARTS:
+        script = (KEPT / path.name).read_text()
+        replace(path, script.replace("\n", "\nexport LD_PRELOAD=%s\n" % UVCKEEP, 1).encode())  # after its #! line
     WRITTEN.write_text(json.dumps({kept: md5(path) for kept, path in FILES}))
     stop()  # last: whatever starts the driver next starts it on these files
 
@@ -166,6 +178,7 @@ def restore(orin, robot):
         if (KEPT / kept).exists() and written.get(kept, md5(path)) == md5(path):
             replace(path, (KEPT / kept).read_bytes())
     (CONFIG.parent / "per_camera_config" / HEAD_SDK).unlink(missing_ok=True)
+    UVCKEEP.unlink(missing_ok=True)
     environment = dict(os.environ, ASTRIBOT_ROS="1", ASTRIBOT_ROS_INSTALL_PATH="/opt/ros/noetic", ROS_IP=orin,
                        ROS_MASTER_URI="http://%s:11311" % robot, ASTRIBOT_CAMERA_INFO_PATH="/etc/config/camera_info.json",
                        ASTRIBOT_CAMERA_INSTALL_PATH=str(DRIVER))

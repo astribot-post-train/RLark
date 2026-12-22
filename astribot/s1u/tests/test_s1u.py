@@ -899,6 +899,10 @@ def test_two_phc2sys_that_follow_different_nics_are_contested_and_nobodys_surplu
     assert label == "contested" and report["surplus"] == 0 and not time_chain.killed
 
 
+UVCKEEP = b"the stream keeper"
+UVCKEEP_MD5 = hashlib.md5(UVCKEEP).hexdigest()
+
+
 def make_orin(tmp_path, monkeypatch, payloads=(), head="rlark_head_color_depth.yaml", ntp_names=""):
     """An Orin keeper with the payload directories given ({name: {file: text}}), its login in tmp_path."""
     monkeypatch.setattr(orin.tempfile, "mkdtemp", lambda dir: str(tmp_path))
@@ -912,7 +916,7 @@ def make_orin(tmp_path, monkeypatch, payloads=(), head="rlark_head_color_depth.y
         for file, text in files.items():
             (tmp_path / "payloads" / name / file).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / "payloads" / name / file).write_text(text)
-    return orin.Orin(dict(orin.kube.profile(TUNER / "node_profile.env"), S1U_ORIN_NTP_NAMES=ntp_names), head)
+    return orin.Orin(dict(orin.kube.profile(TUNER / "node_profile.env"), S1U_ORIN_NTP_NAMES=ntp_names), head, UVCKEEP)
 
 
 def test_a_stopped_clock_leaves_no_trim_behind(tmp_path, monkeypatch):
@@ -1311,7 +1315,13 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
         stamp(20) + "[warning][1][Pipeline.cpp:377] Wait for frame timeout, you can try to increase the wait time!",
         stamp(2) + "[debug][3021311][VideoSensor.cpp:427] OB_SENSOR_DEPTH Streaming... frameRate=30.1fps")))
     script = (ORIN / "remote/camera_facts.py").read_text().replace('"/sys/bus/usb/devices"', repr(str(sysfs))).replace(
-        "/etc/config/camera_info.json", str(tmp_path / "camera_info.json")).replace("~/Log/OrbbecSDK.log.txt", str(tmp_path / "OrbbecSDK.log.txt"))
+        "/etc/config/camera_info.json", str(tmp_path / "camera_info.json")).replace("~/Log/OrbbecSDK.log.txt", str(tmp_path / "OrbbecSDK.log.txt")).replace(
+        "/tmp/uvckeep.log", str(tmp_path / "uvckeep.log"))
+    # The head's stream keeper: two stops in the last hour, one of them in the file before this one.
+    kept = lambda ago, what: "%s.001 88 endpoint 81: %s after 1 ms\n" % (
+        time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - ago)), what)
+    (tmp_path / "uvckeep.log.old").write_text(kept(3700, "stopped, halt cleared") + kept(3500, "stopped, halt cleared"))
+    (tmp_path / "uvckeep.log").write_text(kept(30, "went on by itself") + kept(20, "stopped, halt NOT cleared"))
     facts = json.loads(subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True).stdout)
     assert facts["cameras"] == {
         "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, vendor="2bc5", product="0809", release="0115",
@@ -1319,7 +1329,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
         "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, vendor="2bc5", product="0809", release="0114",
                            hubs=["0bda:0420", "0424:5806"], driver="uvcvideo")}
     assert facts["sdk"]["color"] in (40, 41) and facts["sdk"]["depth"] in (2, 3) and facts["sdk"]["timeouts"] == 2  # after colour's last
-    assert facts["process"] is False and facts["others"] == ["2-3.4.3 8086:0b64 "]
+    assert facts["stops"] == 2 and facts["process"] is False and facts["others"] == ["2-3.4.3 8086:0b64 "]
     assert facts["hubs"] == ["2-3 0bda:0420", "2-3.3 0424:5806", "2-3.4 0424:5806"] and len(facts["serials"]) == len(info)
     # Asked by the camera service: the facts once, a line for each camera, and where each one is for its report.
     robot = make_orin(tmp_path, monkeypatch)
@@ -1344,7 +1354,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
         "left_wrist_rgbd": "USB 上没有它（camera_info.json 的序列号 %s；USB 上的其它设备：2-3.4.3 8086:0b64 ；"
                            "hub：2-3 0bda:0420、2-3.3 0424:5806、2-3.4 0424:5806）；厂商相机进程在跑" % info["left_wrist_rgbd"]}
     assert json.loads((tmp_path / "usb").read_text()) == {
-        "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, hubs=["0bda:0420", "0424:5806"], product="0809", release="0115"),
+        "head_rgbd": dict(path="2-3.3.3", device=13, speed=5000, hubs=["0bda:0420", "0424:5806"], product="0809", release="0115", stops=2),
         "torso_rgbd": dict(path="2-3.4.6", device=10, speed=5000, hubs=["0bda:0420", "0424:5806"], product="0809", release="0114")}
     orin.orin_cameras.camera_pass(robot)
     assert len(sent) == 1  # the same request once
@@ -1703,17 +1713,20 @@ def test_a_returned_orin_keeps_only_its_stopped_payloads_files(tmp_path):
     for name, path in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("ours")
+        path.chmod(0o755)
         (kept / name).write_text("vendor's " + name)
     ours = hashlib.md5(b"ours").hexdigest()
     (kept / "written.json").write_text(json.dumps(dict.fromkeys(files, ours)))
     files["camera_config.vendor.yaml"].write_text("the vendor's next version")
     head = files["camera_config.vendor.yaml"].parent / "per_camera_config" / camera_timestamps.HEAD_SDK
     head.write_text("ours")
+    (kept / "uvckeep.so").write_text("ours")
     (tmp_path / "etc").mkdir()
     (tmp_path / "etc/hosts").write_text("127.0.0.1 localhost\n192.168.0.10 ntp.example # s1u-robot\n")
     handover(tmp_path, "release-entry.sh", SUDO_USER="robot")
     assert {name: path.read_text() for name, path in files.items()} == {
         name: "the vendor's next version" if name == "camera_config.vendor.yaml" else "vendor's " + name for name in files}
+    assert all(path.stat().st_mode & 0o777 == 0o755 for path in files.values()) and not (kept / "uvckeep.so").exists()
     assert not head.exists() and (tmp_path / "etc/hosts").read_text() == "127.0.0.1 localhost\n"
     while not (tmp_path / "sudo").exists() or "debug_low_camera.sh" not in (tmp_path / "sudo").read_text():
         time.sleep(0.01)  # started on its own
@@ -1966,7 +1979,7 @@ def test_an_orin_on_the_vendors_camera_library_takes_the_tuners_lease(tmp_path, 
 def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switch(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch)
     monkeypatch.setattr(orin.orin_payloads, "CAMERA_SWITCH", str(tmp_path / "driver-switch.lock"))
-    sent, locked = [], []
+    sent, locked, uploaded = [], [], []
 
     def ssh(key, remote, data=b"", password=False):
         sent.append(remote)
@@ -1977,7 +1990,9 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     locked.append(True)
-            assert data == (ORIN / "camera_timestamps.py").read_bytes()
+            assert data == (ORIN / "camera_timestamps.py").read_bytes() and uploaded == [UVCKEEP]
+        if remote.endswith("cat > ~/rl/.uvckeep.so"):
+            uploaded.append(data)
         return done(b"declared=\n" if remote.startswith("echo declared=") else b"")
 
     monkeypatch.setattr(robot, "ssh", ssh)
@@ -1996,15 +2011,18 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
 
 @pytest.mark.parametrize("head, fact, state", [
     ("rlark_head_color_depth.yaml", "48735b628473ba1200b183bbd16cea1a head_depth_camera.yaml 640x360", "vendor"),
-    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 1280x720", "patched"),
+    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 1280x720 " + UVCKEEP_MD5, "patched"),
     # Depth asked and the head on the vendor's file, which is color-only UVC on some robots; or on color.
-    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera.yaml 1280x720", "vendor"),
-    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml 1280x720", "vendor"),
-    ("head_depth_camera_color.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 1280x720", "vendor"),  # color asked
-    ("head_depth_camera_color.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml 1280x720", "patched"),
+    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera.yaml 1280x720 " + UVCKEEP_MD5, "vendor"),
+    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml 1280x720 " + UVCKEEP_MD5, "vendor"),
+    ("head_depth_camera_color.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 1280x720 " + UVCKEEP_MD5, "vendor"),  # color asked
+    ("head_depth_camera_color.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 head_depth_camera_color.yaml 1280x720 " + UVCKEEP_MD5, "patched"),
     # The wrists at the vendor's 640x360, or a robot patched before the wrists' size (no size known).
-    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 640x360", "vendor"),
+    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 640x360 " + UVCKEEP_MD5, "vendor"),
     ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml", "vendor"),
+    # Without the stream keeper, or with another version of it.
+    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 1280x720", "vendor"),
+    ("rlark_head_color_depth.yaml", "935c88b5fbfa5d2902a1b360e05b0c63 rlark_head_color_depth.yaml 1280x720 00ff", "vendor"),
     ("rlark_head_color_depth.yaml", "00ff head_depth_camera.yaml 640x360", "unknown library 00ff"),
 ])
 def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, head, fact, state):
@@ -2093,10 +2111,19 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     d405 = "HardwareParam:\n  Brightness: 64.0\n  Sharpness: 100.0\n"
     (tmp_path / patch.D405).write_text(d405)
     monkeypatch.setattr(patch, "PARAMETERS", [tmp_path / "parameter_low.json", tmp_path / "parameter_high.json"])
+    monkeypatch.setattr(patch, "STARTS", [tmp_path / "debug_low_camera.sh", tmp_path / "debug_high_camera.sh"])
+    monkeypatch.setattr(patch, "UPLOADED", tmp_path / ".uvckeep.so")
+    monkeypatch.setattr(patch, "UVCKEEP", tmp_path / "kept/uvckeep.so")
+    patch.UPLOADED.write_bytes(b"keeper 1")
+    vendor_start = "#!/bin/bash\n\nbash sdk_run_ros1.sh\n"
+    for path in patch.STARTS:
+        path.write_text(vendor_start)
+        path.chmod(0o755)
     # FILES as the module makes it, from the paths above.
     monkeypatch.setattr(patch, "FILES", [("libastribot_camera_lib.vendor.so", patch.LIBRARY), ("camera_config.vendor.yaml", patch.CONFIG),
                                          *((name.replace("/", "."), tmp_path / name) for name in [*patch.WRIST_FILES, patch.D405]),
-                                         *(("camera_params." + path.name, path) for path in patch.PARAMETERS)])
+                                         *(("camera_params." + path.name, path) for path in patch.PARAMETERS),
+                                         *((path.name, path) for path in patch.STARTS)])
     vendor_parameters = '{\n\t"head_width" : 1280,\n\t"wrist_height" : 360,\n\t"wrist_width" : 640\n}\n'
     for path in patch.PARAMETERS:
         path.write_text(vendor_parameters)
@@ -2110,6 +2137,12 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert all(json.loads(path.read_text()) == {"head_width": 1280, "wrist_height": 720, "wrist_width": 1280}
                for path in patch.PARAMETERS)
     assert (tmp_path / patch.D405).read_text() == d405.replace("100.0", "0.0")
+    # The stream keeper loaded by the start scripts, which stay programs.
+    assert all(path.read_text() == "#!/bin/bash\nexport LD_PRELOAD=%s\n\nbash sdk_run_ros1.sh\n" % patch.UVCKEEP
+               and path.stat().st_mode & 0o777 == 0o755 for path in patch.STARTS)
+    # Another version comes as another file: the running driver keeps the one it mapped.
+    mapped = patch.UVCKEEP.open("rb")
+    patch.UPLOADED.write_bytes(b"keeper 2")
     # The driver stopped and the head reset before the files change; nothing here starts it (the camera container does).
     assert stopped == [True] and not started
     # Again, depth on: the vendor's files kept once, the head on our color and depth file, the wrists the same.
@@ -2117,6 +2150,8 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert patch.LIBRARY.read_bytes() == patched and patch.CONFIG.read_text() == config.replace(
         '"head_depth_camera.yaml"', '"rlark_head_color_depth.yaml"').replace(wrist_entries, no_wrist_depth)
     assert stopped == [True, True]
+    assert mapped.read() == b"keeper 1" and patch.UVCKEEP.read_bytes() == b"keeper 2"
+    assert all(path.read_text().count("LD_PRELOAD") == 1 for path in patch.STARTS)
     assert all((tmp_path / name).read_text() == text.replace("[640, 360]", "[1280, 720]") for name, text in wrists.items())
     assert (patch.KEPT / "vendor_camera_config.realsense_D405.yaml").read_text() == d405
     assert (patch.KEPT / "camera_params.parameter_low.json").read_text() == vendor_parameters
@@ -2126,6 +2161,8 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     patch.restore("192.168.0.11", "192.168.0.10")
     assert patch.LIBRARY.read_bytes() == vendor and patch.CONFIG.read_text() == config and started == ["192.168.0.11"]
     assert not own.exists() and (tmp_path / patch.D405).read_text() == d405
+    assert not patch.UVCKEEP.exists() and all(
+        path.read_text() == vendor_start and path.stat().st_mode & 0o777 == 0o755 for path in patch.STARTS)
     assert all((tmp_path / name).read_text() == text for name, text in wrists.items())
     assert all(path.read_text() == vendor_parameters for path in patch.PARAMETERS)
     # The vendor's next version, installed over the patched one: its files are the originals from then on, one it did

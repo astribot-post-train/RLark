@@ -47,7 +47,7 @@ def keep_host(orin, key, result):
     lines = done.stdout.decode(errors="replace").splitlines()
     read = dict(line.split("=", 1) for line in lines if "=" in line)
     tell_host(read)
-    result.update(facts(read, orin.head))
+    result.update(facts(read, orin.head, hashlib.md5(orin.uvckeep).hexdigest()))
     return [*start_time_chain(orin, key, result["time_chain_down"].split()),
             *start_accessory_monitor(orin, key, read),
             *place_uplink(orin, key, read),
@@ -63,7 +63,7 @@ def tell_host(read):
     Path(HOST + "/orin_addresses").write_text(read["addresses"] + "\n")
 
 
-def facts(read, head):
+def facts(read, head, uvckeep):
     """The state's fields the probe answers."""
     down = read.get("time_chain", "")
     log = "%s; NTP step: %s" % (read.get("time_chain_log", ""), read.get("time_chain_ntp", ""))
@@ -72,14 +72,15 @@ def facts(read, head):
         versions=dict(camera_driver=read.get("camera_driver", ""), head_firmware=read.get("head_firmware", "")),
         time_chain_running=read.get("time_chain_running", ""), time_chain_down=down, time_chain_log=log if down else "",
         uplink_addresses=read["addresses"].split(), power_mode=read.get("power_mode", ""),
-        camera_timestamps=camera_files_state(read.get("camera_library", ""), head))
+        camera_timestamps=camera_files_state(read.get("camera_library", ""), head, uvckeep))
 
 
-def camera_files_state(fact, head):
-    """patched: the library, the head's configuration and the wrists' size are all as camera_timestamps.py leaves them;
-    vendor: they are not yet, on a library it knows. ``fact``: "MD5 HEAD_CONFIGURATION WRIST_SIZE" as far as read."""
-    library, head_now, wrist = (fact.split() + [""] * 3)[:3]
-    if library in camera_timestamps.PATCHED and (head_now, wrist) == (head, camera_timestamps.WRIST):
+def camera_files_state(fact, head, uvckeep):
+    """patched: the library, the head's configuration, the wrists' size and the stream keeper (``uvckeep``: its md5) are
+    all as camera_timestamps.py leaves them; vendor: they are not yet, on a library it knows. ``fact``: "MD5
+    HEAD_CONFIGURATION WRIST_SIZE KEEPER_MD5" as far as read."""
+    library, *others = fact.split() or [""]
+    if library in camera_timestamps.PATCHED and others == [head, camera_timestamps.WRIST, uvckeep]:
         return "patched"
     if library in camera_timestamps.BUILDS or library in camera_timestamps.PATCHED:
         return "vendor"

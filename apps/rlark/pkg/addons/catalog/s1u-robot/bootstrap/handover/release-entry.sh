@@ -22,6 +22,7 @@ back() {
   [ ! -e "$kept/written.json" ] || grep -q "\"$1\": \"$(md5sum <"$2" | cut -d' ' -f1)\"" "$kept/written.json" || return 0
   cp "$kept/$1" "$2.rlark"
   chown "$SUDO_USER:" "$2.rlark"
+  chmod --reference="$2" "$2.rlark"
   mv "$2.rlark" "$2"
 }
 if [ -e "$kept/libastribot_camera_lib.vendor.so" ]; then
@@ -34,8 +35,9 @@ if [ -e "$kept/libastribot_camera_lib.vendor.so" ]; then
   back vendor_camera_config.realsense_D405.yaml "$config/vendor_camera_config/realsense_D405.yaml"
   for mode in low high; do
     back "camera_params.astribot_camera_parameter_$mode.json" "$workspace/astribot_scripts/camera_params/astribot_camera_parameter_$mode.json"
+    back "debug_${mode}_camera.sh" "$scripts/debug_${mode}_camera.sh"
   done
-  rm -f "$config/per_camera_config/rlark_head_color_depth.yaml"
+  rm -f "$config/per_camera_config/rlark_head_color_depth.yaml" "$kept/uvckeep.so"
   setsid sudo -Hu "$SUDO_USER" env ASTRIBOT_ROS=1 ASTRIBOT_ROS_INSTALL_PATH=/opt/ros/noetic ROS_IP=192.168.0.11 \
     ROS_MASTER_URI=http://192.168.0.10:11311 ASTRIBOT_CAMERA_INFO_PATH=/etc/config/camera_info.json \
     ASTRIBOT_CAMERA_INSTALL_PATH="$driver" sh -c 'exec bash "$0" >/tmp/s1u-camera-start.log 2>&1' "$scripts/debug_low_camera.sh" \

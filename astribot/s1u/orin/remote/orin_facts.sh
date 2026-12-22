@@ -50,14 +50,16 @@ vendor_ros() {
   grep -h ROS_MASTER_URI ~/astribot_workspace/*.sh ~/.bashrc 2>/dev/null | head -2 | tr '\n' ' '
 }
 
-# The camera library's md5, the head's (camera id 9) configuration file and the left wrist's color size, WxH
-# (camera_timestamps.py).
+# The camera library's md5, the head's (camera id 9) configuration file, the left wrist's color size, WxH, and the md5
+# of the stream keeper the driver's start script loads (camera_timestamps.py).
 camera_library() {
   camera=~/astribot_workspace/astribot_device_driver/astribot_camera_abs/astribot_camera
   config=$camera/config/camera_config
   md5sum < "$camera/lib/libastribot_camera_lib.so" 2>/dev/null | cut -c1-32
   sed -n '/^ *- id: 9$/,/config_file/ s/^ *config_file: *"\(.*\)"/\1/p' "$config/camera_config.yaml" 2>/dev/null
   sed -n 's/^ *color: *\[\([0-9]*\), *\([0-9]*\)\].*/\1x\2/p' "$config/per_camera_config/left_hand_camera_color.yaml" 2>/dev/null
+  uvckeep=$(sed -n 's/^export LD_PRELOAD=//p' ~/astribot_workspace/astribot_scripts/scripts/debug_scripts/debug_low_camera.sh 2>/dev/null)
+  [ ! -e "$uvckeep" ] || md5sum < "$uvckeep" | cut -c1-32
 }
 
 # The vendor's accessory monitor (it serves the camera driver's start and stop): registered with the x86's master or

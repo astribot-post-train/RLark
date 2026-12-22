@@ -13,6 +13,7 @@ PERIOD_SECONDS = 60
 HERE = Path(__file__).resolve().parent
 FOUND_SECONDS = 20  # a camera whose port got its power anew is on the bus again within this long
 ORBBEC = CAMERA_VENDORS[0]
+HEAD = "head_rgbd"  # the camera whose stream uvckeep.c keeps
 STREAMING_SECONDS = 10  # the Orbbec SDK logs a line of each stream every 5 s while it streams
 
 
@@ -97,8 +98,8 @@ def repower(orin, key, missing, failed):
 
 
 def camera_facts(orin):
-    """The cameras' facts on the Orin (remote/camera_facts.py), each one's place on the USB written for the camera
-    service; None when the Orin does not answer."""
+    """The cameras' facts on the Orin (remote/camera_facts.py), each one's place on the USB, and the head's stops of the
+    last hour, written for the camera service; None when the Orin does not answer."""
     if not orin.kept or not orin.kept["key"]:
         return None
     done = orin.run(orin.kept["key"], "remote/camera_facts.py")
@@ -107,6 +108,8 @@ def camera_facts(orin):
     facts = json.loads(done.stdout)
     places = {name: {key: camera[key] for key in ("path", "device", "speed", "hubs", "product", "release")}
               for name, camera in facts["cameras"].items()}
+    if HEAD in places:
+        places[HEAD]["stops"] = facts["stops"]
     kube.replace(CAMERAS + "/usb", json.dumps(places) + "\n")
     return facts
 
