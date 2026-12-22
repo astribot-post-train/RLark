@@ -101,3 +101,10 @@ test("the guest page offers only the controls its station list can back", async 
   for (const absent of ["实时流", "FPS", "所有型号", "所有区域", "所有占用态", "value=\"restarts\"", "已移除"])
     assert.ok(!page.includes(absent), absent);
 });
+
+test("a group row of the roles matrix spans every role column", async () => {
+  const { IAMRoles } = await vite.ssrLoadModule("/src/astribot/iam/IAMRoles.tsx");
+  const roleOrder = ["admin", "operator", "viewer", "robot-operator"];
+  const page = renderToStaticMarkup(createElement(IAMRoles, { zh: true, roleOrder, role: "admin", setRole: () => {} }));
+  assert.match(page, /colspan="5"/i);
+});

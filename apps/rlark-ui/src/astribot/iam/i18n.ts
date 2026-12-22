@@ -42,8 +42,8 @@ const messages = {
     "View site nodes and cameras and perform permitted robot operations.",
   ],
   roleCardViewer: [
-    "查看业务资源与审计信息。",
-    "Read business resources and audit information.",
+    "查看业务资源。",
+    "Read business resources.",
   ],
   permissionCount: ["项权限", "permissions"],
   fullAccess: ["完全", "Full"],
@@ -188,8 +188,8 @@ const messages = {
   settings: ["系统配置", "Settings"],
   iamPermissions: ["IAM 专用权限", "IAM-only permissions"],
   iamAdminOnly: [
-    "用户与审计管理仅限管理员。所有角色可查看本人资料并修改密码。",
-    "Only admins can manage users and audit. All roles can view their profile and change their password.",
+    "用户管理、审计和本页仅限管理员，其他角色的密码由管理员重置。",
+    "User management, audit and this page are for admins only. An admin resets the passwords of other roles.",
   ],
   actor: ["操作者", "Actor"],
   action: ["操作类型", "Action"],

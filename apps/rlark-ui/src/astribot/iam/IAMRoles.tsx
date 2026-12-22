@@ -48,7 +48,7 @@ export function IAMRoles({ zh, roleOrder, role, setRole }: { zh: boolean; roleOr
           <div className="iam-panel-heading"><div><strong>{text(zh, "roles")}</strong><small>{text(zh, "fullAccess")} · {text(zh, "readWrite")} · {text(zh, "readOnly")} · {text(zh, "noAccess")}</small></div><span className="iam-active-role"><ShieldCheck size={15} />{iamRoleText(zh, role)}</span></div>
           <div className="iam-matrix-scroll"><table className="iam-compare-table"><thead><tr><th scope="col">{text(zh, "module")}</th>{roleOrder.map((entry) => <th scope="col" key={entry} className={entry === role ? "is-selected" : ""}>{iamRoleText(zh, entry)}</th>)}</tr></thead><tbody>
             {moduleGroups.map(([group, modules]) => <Fragment key={group}>
-              <tr className="iam-group-row"><th colSpan={4}>{text(zh, group)}</th></tr>
+              <tr className="iam-group-row"><th colSpan={roleOrder.length + 1}>{text(zh, group)}</th></tr>
               {modules.map((module) => {
                 const Icon = moduleIcons[module];
                 return <tr key={module}>
