@@ -4,7 +4,7 @@ category: device-plugin
 version: v0.1.8
 description: |
   把带 nodeSelector 标签的 GPU 节点的宿主机驱动换到声明的版本（nvidia-gpu 只装容器运行时，驱动要节点自带）。
-  一个 DaemonSet（宿主机网络和 PID，容器 privileged，经 nsenter 用节点自己的 curl、systemctl、modprobe、dpkg）：驱动的 .run 和 fabricmanager 的 deb 经 proxy 下到节点的 /var/cache/rlark-nvidia-driver，按 sha256 核对；只在没有别的进程用 GPU 时换（设备插件、persistenced、fabricmanager 除外；有人在用就每 60 秒记一行是谁、再等），停 persistenced 和 fabricmanager、卸掉 nvidia 模块（设备插件的进程被 kubelet 重启前那一刻卸）、装新的 .run（kernelModuleType，默认 open，和原来一样）、把 fabricmanager 换成同版本、加载模块（有 nvidia_peermem 的再加载它）、起服务。之后每 60 秒核对，内核模块的版本不对（如换了内核）就重装。
+  一个 DaemonSet（宿主机网络和 PID，容器 privileged，经 nsenter 用节点自己的 curl、systemctl、modprobe、dpkg）：驱动的 .run 和 fabricmanager 的 deb 经 proxy 下到节点的 /var/cache/rlark-nvidia-driver，按 sha256 核对；只在没有别的进程用 GPU 时换（设备插件、persistenced、fabricmanager 除外；有人在用就每 60 秒记一行是谁、再等；分到了 GPU 但还没打开它的 Job 看不出来，所以改 version 前先 cordon 节点、等上面的 GPU Job 结束），停 persistenced 和 fabricmanager、卸掉 nvidia 模块（设备插件的进程被 kubelet 重启前那一刻卸）、装新的 .run（kernelModuleType，默认 open，和原来一样）、把 fabricmanager 换成同版本、加载模块（有 nvidia_peermem 的再加载它）、起服务。之后每 60 秒核对，内核模块的版本不对（如换了内核）就重装。
   Pod 就绪 = /proc/driver/nvidia/version 是声明的版本，并且有 NVSwitch 的节点 fabric 状态 Completed。所有节点一起换（不滚动）。卸载 Addon 不回退驱动。
 icon: cpu
 
@@ -25,7 +25,7 @@ parameters:
 
   - name: version
     displayName: 驱动版本
-    description: 例如 615.71.10
+    description: 例如 615.71.10；改之前先 cordon 节点并等 GPU Job 结束
     type: string
     default: ""
     required: true
@@ -72,7 +72,7 @@ parameters:
 
   - name: hostServices
     displayName: 占着 GPU 的宿主机服务
-    description: 换驱动时先停、换完再起的宿主机 systemd 服务，空格分隔（服务名就是进程名），例如云厂商的监控代理 elfin-epc
+    description: 换驱动时先停、换完再起的宿主机 systemd 服务，空格分隔（systemd 单元名，不带 .service），例如云厂商的监控代理 elfin-epc
     type: string
     default: ""
     required: false

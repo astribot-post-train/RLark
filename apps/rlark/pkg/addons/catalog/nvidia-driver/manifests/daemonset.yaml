@@ -55,11 +55,12 @@ spec:
                 done
                 h sh -c "echo '$3  $2.part' | sha256sum -c --quiet && mv '$2.part' '$2'" || { h rm -f "$2.part"; return 1; }
               }
-              # Processes with a GPU open other than the driver's own services and the device plugin.
+              # Processes with a GPU open other than the driver's own services, the device plugin and the units of HOST_SERVICES.
               gpu_users() {
                 for p in /proc/[0-9]*; do
                   comm=$(cat $p/comm 2>/dev/null)
-                  case " nvidia-device-p nvidia-persiste nv-fabricmanage $HOST_SERVICES " in *" $comm "*) continue ;; esac
+                  case "$comm" in nvidia-device-p|nvidia-persiste|nv-fabricmanage) continue ;; esac
+                  grep -qE "/($(echo $HOST_SERVICES | tr ' ' '|'))\.service" $p/cgroup 2>/dev/null && continue
                   ls -l $p/fd 2>/dev/null | grep -q ' /dev/nvidia[0-9]' && echo "${p#/proc/}:$comm"
                 done
               }
@@ -119,7 +120,7 @@ spec:
                   fabric_done && touch /tmp/ready || rm -f /tmp/ready
                 elif ! fetch "$RUN_URL" "$RUN" "$RUN_SHA256" || { [ -n "$FM_URL" ] && ! fetch "$FM_URL" "$FM" "$FM_SHA256"; }; then
                   log "download of $VERSION failed or its sha256 differs"
-                elif users=$(gpu_users) && [ -n "$users" ]; then
+                elif users=$(gpu_users); [ -n "$users" ]; then
                   log "driver $(loaded) -> $VERSION waits: GPU in use by $(echo $users)"
                 else
                   log "driver $(loaded) -> $VERSION: installing"
