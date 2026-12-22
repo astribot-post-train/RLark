@@ -109,7 +109,7 @@ func provisionTestRecord() *corev1.ConfigMap {
 		"node-agent": "registry.rlark.internal:5443/rlark/agent@sha256:aaaa", "station-agent": "registry.rlark.internal:5443/rlark/station-agent@sha256:cccc",
 		"station-wireguard": "registry.rlark.internal:5443/rlark/station-wireguard@sha256:dddd",
 	})
-	addons, _ := json.Marshal(map[string]releaseAddon{"registry-trust": {Version: "v0.2.3"}})
+	addons, _ := json.Marshal(map[string]releaseAddon{"registry-trust": {Version: "v0.2.4"}})
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: release.RecordName, Namespace: release.RecordNamespace},
 		Data: map[string]string{
