@@ -155,6 +155,10 @@ def writers(chain):
     return [copy for copy in chain if os.path.basename(copy["command"][0]) == "phc2sys"]
 
 
+def servers(chain):
+    return [copy for copy in chain if os.path.basename(copy["command"][0]) == "ptp4l"]
+
+
 def monitored():
     """The pipes and files the vendor's ptp_monitor, which judges the chain by its output, holds open."""
     held = set()
@@ -176,8 +180,7 @@ def surplus(chain, held):
     doubled = []
     for interface in {tuple(option(copy["command"], "-s")) for copy in writers(chain)}:
         following = [copy for copy in writers(chain) if tuple(option(copy["command"], "-s")) == interface]
-        serving = [copy for copy in chain if os.path.basename(copy["command"][0]) == "ptp4l"
-                   and tuple(option(copy["command"], "-i")) == interface]
+        serving = [copy for copy in servers(chain) if tuple(option(copy["command"], "-i")) == interface]
         if len(following) > 1:
             doubled += [group for group in (following, serving) if len(group) > 1]
     read = [[copy for copy in group if copy["stdout"] in held] for group in doubled]
@@ -243,9 +246,8 @@ def untrim():
         os.remove("/host/clock.json")
 
 
-def publish(node, label, report=None):
-    annotations = {} if report is None else {REPORT: json.dumps(report)}
-    kube.request("PATCH", "/api/v1/nodes/" + node, {"metadata": {"labels": {STATE: label}, "annotations": annotations}}).close()
+def publish(label, report=None):
+    kube.patch_node(dict(labels={STATE: label}, annotations={} if report is None else {REPORT: json.dumps(report)}))
 
 
 def answer(request, received, now):
@@ -287,8 +289,8 @@ def handle_contested(chain, device, driver, source, label):
         ending = []
     elif repaired and label != "contested":
         print("Clock: contested again after this boot's repair: left to the vendor", flush=True)
-    return "contested", dict(contested=len(writers(chain)), surplus=len(ending), frequency_ppm=0.0, source=source,
-                             device=device, at=time.time())
+    return "contested", PERIOD_SECONDS, dict(contested=len(writers(chain)), surplus=len(ending), frequency_ppm=0.0,
+                                             source=source, device=device, at=time.time())
 
 
 def trim_clock(source, driver, device, servo, stepped):
@@ -312,65 +314,67 @@ def trim_clock(source, driver, device, servo, stepped):
     else:
         ppm = servo.frequency(offset)
         now = "locked" if abs(offset) + round_trip / 2 <= LOCKED_SECONDS else "slewing"
-        with open(SERVO + ".new", "w") as target:
-            json.dump(dict(sum=servo.sum, at=time.time()), target)
-        os.replace(SERVO + ".new", SERVO)
+        kube.replace(SERVO, json.dumps(dict(sum=servo.sum, at=time.time())))
     adjust(device, ppm=ppm)
     report = dict(offset_ms=round(offset * 1e3, 3), round_trip_ms=round(round_trip * 1e3, 3),
                   frequency_ppm=round(ppm, 2), source=source, device=device, at=time.time())
     return now, PERIOD_SECONDS, report, stepped
 
 
-def write_clock_report(report, state):
-    """Persist ``report`` with ``state`` to /host/clock.json for the power service and node tuner."""
-    report["state"] = state
-    with open("/host/clock.json.new", "w") as target:
-        json.dump(report, target)
-    os.replace("/host/clock.json.new", "/host/clock.json")
+def look(source, driver, servo, stepped, label):
+    """One pass: (state, wait, report, stepped)."""
+    chain = copies()
+    device = hardware_clock([command for _, command in processes()])
+    if device and len(writers(chain)) > 1:
+        return (*handle_contested(chain, device, driver, source, label), stepped)
+    if not source:
+        return "no_source", PERIOD_SECONDS, None, stepped
+    if device is None:  # the vendor's phc2sys is not up (yet)
+        return "no_hardware_clock", PERIOD_SECONDS, None, stepped
+    return trim_clock(source, driver, device, servo, stepped)
+
+
+def keep_clock(source, driver, servo):
+    """One pass after another, for ever; the state on the host at each, on the Node at every change and once a minute."""
+    label, published, stepped = None, 0.0, -float("inf")
+    while True:
+        now, wait, report, stepped = look(source, driver, servo, stepped, label)
+        if report:
+            report["state"] = now
+            kube.replace("/host/clock.json", json.dumps(report))  # for the power service and the node tuner
+        if now != label:  # one line per change
+            print("Clock: %s %s" % (now, report or ""), flush=True)
+        if now != label or (report and time.time() - published > 60):
+            try:
+                publish(now, report)
+                label, published = now, time.time()
+            except OSError:
+                pass  # the API server is away: again at the next pass
+        time.sleep(wait)
+
+
+def learned_servo():
+    try:
+        return Servo(total=json.load(open(SERVO))["sum"])
+    except OSError:  # never trimmed on this machine
+        return Servo()
 
 
 def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too.
     os.sched_setaffinity(0, kube.cpus(profile["S1U_KUBERNETES_CPUS"]))
-    source, driver, node = os.environ.get("S1U_SITE_TIME_SOURCE", ""), profile["S1U_VENDOR_DRIVER"], os.environ["NODE_NAME"]
-    try:
-        servo = Servo(total=json.load(open(SERVO))["sum"])
-    except OSError:  # never trimmed on this machine
-        servo = Servo()
-    label, published, stepped = None, 0.0, -float("inf")
-    print("Clock of %s against %s" % (node, source or "no site time source"), flush=True)
+    source = os.environ.get("S1U_SITE_TIME_SOURCE", "")
+    print("Clock of %s against %s" % (os.environ["NODE_NAME"], source or "no site time source"), flush=True)
     if os.environ["S1U_NODE_WANTED"] == "removed":
         untrim()
-        publish(node, "removed")
+        publish("removed")
         while True:
             time.sleep(3600)
     threading.Thread(target=serve, args=(profile["S1U_ROS_IP_ADDRESS"],), daemon=True).start()
     # A robot returned to its vendor has no servo: a trim left behind would carry its clock off for good.
     signal.signal(signal.SIGTERM, lambda *_: (untrim(), os._exit(0)))
-    while True:
-        report, wait = None, PERIOD_SECONDS
-        chain = copies()
-        device = hardware_clock([command for _, command in processes()])
-        if device and len(writers(chain)) > 1:
-            now, report = handle_contested(chain, device, driver, source, label)
-        elif not source:
-            now = "no_source"
-        elif device is None:
-            now = "no_hardware_clock"  # the vendor's phc2sys is not up (yet)
-        else:
-            now, wait, report, stepped = trim_clock(source, driver, device, servo, stepped)
-        if report:
-            write_clock_report(report, now)
-        if now != label or (report and time.time() - published > 60):
-            if now != label:  # one line per change
-                print("Clock: %s %s" % (now, report or ""), flush=True)
-            try:
-                publish(node, now, report)
-                label, published = now, time.time()
-            except OSError:
-                pass  # the API server is away: again at the next pass
-        time.sleep(wait)
+    keep_clock(source, profile["S1U_VENDOR_DRIVER"], learned_servo())
 
 
 if __name__ == "__main__":

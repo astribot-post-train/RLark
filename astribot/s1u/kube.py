@@ -78,6 +78,14 @@ def profile(path):
     return {key: value.strip('"') for key, value in lines}
 
 
+def replace(path, text):
+    """``path`` holds ``text`` from now on, written whole (readers never see half of it) and only when it differs."""
+    if not os.path.exists(path) or open(path).read() != text:
+        with open(path + ".new", "w") as told:
+            told.write(text)
+        os.replace(path + ".new", path)
+
+
 def cpus(text):
     """The CPUs of a list such as "0-2,16-19"."""
     return {cpu for part in text.split(",") for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)}

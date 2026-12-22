@@ -578,14 +578,15 @@ class TimeChain:
         monkeypatch.setattr(clock, "hardware_clock", lambda commands: "/dev/ptp0")
         monkeypatch.setattr(clock, "measure", lambda source: (self.offset, self.round_trip))
         monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: self.adjusted.append((device, ppm, step)))
-        monkeypatch.setattr(clock, "publish", lambda node, label, report=None: self.published.append((label, report)))
+        monkeypatch.setattr(clock, "publish", lambda label, report=None: self.published.append((label, report)))
         monkeypatch.setattr(clock.os, "sched_setaffinity", lambda *_: None)
         monkeypatch.setattr(clock.os, "kill", self.kill)
         replace = os.replace  # the learned rate is kept for real, the host's report only as written
         monkeypatch.setattr(clock.os, "replace", lambda new, path: None if path.startswith("/host/") else replace(new, path))
         monkeypatch.setattr(clock.signal, "signal", lambda *_: None)
-        monkeypatch.setattr(clock, "open", lambda path, *rest: open(
-            tmp_path / os.path.basename(path) if str(path).startswith("/host/") else path, *rest), raising=False)
+        for module in (clock, clock.kube):
+            monkeypatch.setattr(module, "open", lambda path, *rest: open(
+                tmp_path / os.path.basename(path) if str(path).startswith("/host/") else path, *rest), raising=False)
 
     def run(self, pid, command, start=0, stdout="/dev/pts/3", parent=1, opened=()):
         directory = self.proc / str(pid)
