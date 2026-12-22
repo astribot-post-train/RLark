@@ -297,6 +297,45 @@ function JoinByFields({ joinBy, field, zh }: { joinBy: string; field: FieldBindi
   );
 }
 
+function FormMessages({
+  error,
+  loadError,
+  cleared,
+  zh,
+  onRefresh,
+}: {
+  error: string;
+  loadError: string;
+  cleared: string[];
+  zh: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <>
+      {error && (
+        <div className="cert-error" role="alert">
+          {error}
+        </div>
+      )}
+      {loadError && (
+        <div className="cert-error" role="alert">
+          <span>{loadError}</span>
+          <button type="button" className="secondary-button" onClick={onRefresh}>
+            {bilingual(zh)("重试加载", "Retry loading")}
+          </button>
+        </div>
+      )}
+      {cleared.length > 0 && (
+        <ol className="provision-cleared">
+          {cleared.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
 export function NewClusterFormPanel({
   form,
   problems,
@@ -371,26 +410,13 @@ export function NewClusterFormPanel({
             onTogglePassword={onTogglePassword}
           />
         )}
-        {error && (
-          <div className="cert-error" role="alert">
-            {error}
-          </div>
-        )}
-        {loadError && (
-          <div className="cert-error" role="alert">
-            <span>{loadError}</span>
-            <button type="button" className="secondary-button" onClick={onRefresh}>
-              {t("重试加载", "Retry loading")}
-            </button>
-          </div>
-        )}
-        {cleared.length > 0 && (
-          <ol className="provision-cleared">
-            {cleared.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-        )}
+        <FormMessages
+          error={error}
+          loadError={loadError}
+          cleared={cleared}
+          zh={zh}
+          onRefresh={onRefresh}
+        />
         <NewClusterActionButtons
           busy={busy}
           zh={zh}

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import type { ImageRegistryItem } from "../../backend";
 import { PageToolbar, RefreshOverlay } from "../../components/shared";
 import type { Copy } from "../../i18n";
@@ -98,6 +98,44 @@ function NamespaceChips({
   );
 }
 
+function RepositoryResults({
+  loading,
+  error,
+  empty,
+  zh,
+  children,
+}: {
+  loading: boolean;
+  error: string;
+  empty: boolean;
+  zh: boolean;
+  children: ReactNode;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div
+      className={`table-panel refreshable-region${loading ? " is-refreshing" : ""}`}
+      aria-busy={loading}
+    >
+      {error && (
+        <p className="cert-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!loading && !error && empty && (
+        <p className="table-empty-state">
+          {t("当前页没有匹配的镜像", "No matching images on this page")}
+        </p>
+      )}
+      {!error && !empty && children}
+      <RefreshOverlay
+        visible={loading}
+        label={t("正在读取仓库镜像", "Loading registry images")}
+      />
+    </div>
+  );
+}
+
 export function RegistryBrowser({
   item,
   zh,
@@ -169,36 +207,17 @@ export function RegistryBrowser({
             onChoose={setNamespace}
           />
         )}
-        <div
-          className={`table-panel refreshable-region${loading ? " is-refreshing" : ""}`}
-          aria-busy={loading}
-        >
-          {error && (
-            <p className="cert-error" role="alert">
-              {error}
-            </p>
-          )}
-          {!loading && !error && rows.length === 0 && (
-            <p className="table-empty-state">
-              {t("当前页没有匹配的镜像", "No matching images on this page")}
-            </p>
-          )}
-          {!error && rows.length > 0 && (
-            <RegistryTable
-              rows={rows}
-              registry={item.registry}
-              grouped={sort === "name" && namespaces.length > 1}
-              selected={repository}
-              now={readAt}
-              zh={zh}
-              onOpen={setRepository}
-            />
-          )}
-          <RefreshOverlay
-            visible={loading}
-            label={t("正在读取仓库镜像", "Loading registry images")}
+        <RepositoryResults loading={loading} error={error} empty={rows.length === 0} zh={zh}>
+          <RegistryTable
+            rows={rows}
+            registry={item.registry}
+            grouped={sort === "name" && namespaces.length > 1}
+            selected={repository}
+            now={readAt}
+            zh={zh}
+            onOpen={setRepository}
           />
-        </div>
+        </RepositoryResults>
         <RegistryPager
           cursor={cursor}
           next={error ? undefined : page?.next}

@@ -283,6 +283,59 @@ function RepositoryFacts({
   );
 }
 
+function VersionList({
+  versions,
+  latest,
+  base,
+  loading,
+  error,
+  now,
+  zh,
+  onRetry,
+}: {
+  versions: RegistryVersion[];
+  latest?: RegistryVersion;
+  base: string;
+  loading: boolean;
+  error: string;
+  now: number;
+  zh: boolean;
+  onRetry: () => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <>
+      {loading && (
+        <p className="muted" role="status">
+          {t("加载中…", "Loading…")}
+        </p>
+      )}
+      {error && (
+        <div className="cert-error" role="alert">
+          <p>{error}</p>
+          <button type="button" className="secondary-button" onClick={onRetry}>
+            {t("重试", "Retry")}
+          </button>
+        </div>
+      )}
+      {!loading && !error && versions.length === 0 && (
+        <p className="muted">{t("没有标签", "No tags")}</p>
+      )}
+      {!error &&
+        versions.map((version) => (
+          <RegistryVersionCard
+            key={version.key}
+            version={version}
+            base={base}
+            isLatest={version === latest}
+            now={now}
+            zh={zh}
+          />
+        ))}
+    </>
+  );
+}
+
 export function RegistryDrawer({
   item,
   repository,
@@ -335,33 +388,16 @@ export function RegistryDrawer({
               {t("同一 digest 的标签合并显示", "Tags with the same digest are merged")}
             </small>
           </div>
-          {loading && (
-            <p className="muted" role="status">
-              {t("加载中…", "Loading…")}
-            </p>
-          )}
-          {error && (
-            <div className="cert-error" role="alert">
-              <p>{error}</p>
-              <button type="button" className="secondary-button" onClick={reload}>
-                {t("重试", "Retry")}
-              </button>
-            </div>
-          )}
-          {!loading && !error && versions.length === 0 && (
-            <p className="muted">{t("没有标签", "No tags")}</p>
-          )}
-          {!error &&
-            versions.map((version) => (
-              <RegistryVersionCard
-                key={version.key}
-                version={version}
-                base={base}
-                isLatest={version === latest}
-                now={now}
-                zh={zh}
-              />
-            ))}
+          <VersionList
+            versions={versions}
+            latest={latest}
+            base={base}
+            loading={loading}
+            error={error}
+            now={now}
+            zh={zh}
+            onRetry={reload}
+          />
           <RegistryPager
             cursor={cursor}
             next={error ? undefined : page?.next}

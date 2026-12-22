@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Server } from "lucide-react";
 import type { Lang } from "../../i18n";
 import { clusterProvisionsApi, selfHealApi } from "../api";
@@ -121,7 +122,7 @@ function clearTexts(succeeded: boolean, zh: boolean) {
   };
 }
 
-export function NewClusterProgressCard({
+function ProgressCard({
   current,
   lang,
   codeTTL,
@@ -207,6 +208,35 @@ export function NewClusterProgressCard({
         {...clearTexts(view.phase === "Succeeded", zh)}
       />
     </section>
+  );
+}
+
+// The code and its validity are kept here, not in the card of one creation: a code is shown once and must survive
+// looking at another creation.
+export function NewClusterProgress({
+  current,
+  ...card
+}: {
+  current?: ClusterProvision;
+  lang: Lang;
+  busy: boolean;
+  run: Run;
+  onCleared: (steps: string[]) => void;
+  onRefresh: () => Promise<unknown>;
+}) {
+  const [codeTTL, setCodeTTL] = useState(86400);
+  const [issued, setIssued] = useState<IssuedNodeAdmission>();
+  if (!current) return null;
+  return (
+    <ProgressCard
+      key={current.metadata?.name}
+      {...card}
+      current={current}
+      codeTTL={codeTTL}
+      issued={issued}
+      onCodeTTLChange={setCodeTTL}
+      onIssued={setIssued}
+    />
   );
 }
 

@@ -12,9 +12,8 @@ import {
   newClusterSummary,
   type NewClusterField,
 } from "../lib/newClusterForm";
-import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { NewClusterFormPanel } from "./NewClusterFormPanel";
-import { NewClusterHistory, NewClusterProgressCard } from "./NewClusterProgress";
+import { NewClusterHistory, NewClusterProgress } from "./NewClusterProgress";
 import { NewClusterSummaryCard } from "./NewClusterSummary";
 import "../components/provision.css";
 
@@ -87,9 +86,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
   const [submitted, setSubmitted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [cleared, setCleared] = useState<string[]>([]);
-  // Kept here, not in the card of one creation: a code is shown once and must survive looking at another creation.
-  const [codeTTL, setCodeTTL] = useState(86400);
-  const [issued, setIssued] = useState<IssuedNodeAdmission>();
   const { provisions, current, loadError, refresh, setSelected } = useClusterProvisions();
   const { pending: busy, error, setError, run } = useAction();
 
@@ -156,24 +152,17 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
             busy={busy}
             onReset={reset}
           />
-          {current && (
-            <NewClusterProgressCard
-              key={current.metadata?.name}
-              current={current}
-              lang={lang}
-              codeTTL={codeTTL}
-              issued={issued}
-              busy={busy}
-              run={run}
-              onCodeTTLChange={setCodeTTL}
-              onIssued={setIssued}
-              onCleared={(steps) => {
-                setCleared(steps);
-                setSelected("");
-              }}
-              onRefresh={refresh}
-            />
-          )}
+          <NewClusterProgress
+            current={current}
+            lang={lang}
+            busy={busy}
+            run={run}
+            onCleared={(steps) => {
+              setCleared(steps);
+              setSelected("");
+            }}
+            onRefresh={refresh}
+          />
         </aside>
       </div>
       <NewClusterHistory

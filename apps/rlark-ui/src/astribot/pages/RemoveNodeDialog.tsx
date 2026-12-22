@@ -75,6 +75,15 @@ function RemoveNodeHeader({
   );
 }
 
+function PreflightLoading({ zh }: { zh: boolean }) {
+  return (
+    <div className="remove-node-loading" role="status">
+      <LoaderCircle size={17} className="remove-node-spinner" />
+      {bilingual(zh)("正在读取节点和删除影响…", "Loading node and removal details…")}
+    </div>
+  );
+}
+
 function RemovalError({
   title,
   message,
@@ -230,23 +239,13 @@ export function RemoveNodeDialog({
           onClose={onClose}
         />
         <div className="modal-body astribot-node-dialog-body remove-node-body">
-          {loading && (
-            <div className="remove-node-loading" role="status">
-              <LoaderCircle size={17} className="remove-node-spinner" />
-              {t("正在读取节点和删除影响…", "Loading node and removal details…")}
-            </div>
-          )}
+          {loading && <PreflightLoading zh={zh} />}
           {error && (
             <RemovalError
               title={t("无法完成删除预检", "Removal preflight failed")}
               message={error}
             >
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={retry}
-                disabled={pending}
-              >
+              <button type="button" className="secondary-button" onClick={retry} disabled={pending}>
                 {t("重试预检", "Retry preflight")}
               </button>
             </RemovalError>

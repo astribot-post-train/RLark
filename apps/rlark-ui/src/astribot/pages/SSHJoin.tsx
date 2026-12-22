@@ -50,28 +50,13 @@ function SSHJoinGuide({ zh }: { zh: boolean }) {
   );
 }
 
-export function SSHJoin({
-  zh,
-  clusterID,
-  initial,
-  selectedOperation,
-  prefill,
-}: {
-  zh: boolean;
-  clusterID: string;
-  initial?: string;
-  // The record opened from the lists: a new object on each click, so opening the same one again shows it again.
-  selectedOperation?: { record: string };
-  prefill?: NodeJoinTarget;
-}) {
-  const t = bilingual(zh);
-  const { pending, error, run } = useAction();
+// The cluster's SSH joins, polled, and the one that is open.
+function useSSHJoins(clusterID: string, initial?: string, selectedOperation?: { record: string }) {
   const [pollError, setPollError] = useState("");
   const [joins, setJoins] = useState<NodeJoin[]>([]);
   const [selected, setSelected] = useState(initial ?? "");
   // Once a record was opened or closed by hand, a poll no longer opens the running one.
   const chosen = useRef(Boolean(initial));
-  const [cleared, setCleared] = useState<string[]>([]);
 
   const choose = (record: string) => {
     chosen.current = true;
@@ -98,6 +83,32 @@ export function SSHJoin({
     }
   }, [clusterID]);
   useAutoRefresh(refresh, 3000, [refresh]);
+
+  return { joins, pollError, selected, choose, refresh };
+}
+
+export function SSHJoin({
+  zh,
+  clusterID,
+  initial,
+  selectedOperation,
+  prefill,
+}: {
+  zh: boolean;
+  clusterID: string;
+  initial?: string;
+  // The record opened from the lists: a new object on each click, so opening the same one again shows it again.
+  selectedOperation?: { record: string };
+  prefill?: NodeJoinTarget;
+}) {
+  const t = bilingual(zh);
+  const { pending, error, run } = useAction();
+  const { joins, pollError, selected, choose, refresh } = useSSHJoins(
+    clusterID,
+    initial,
+    selectedOperation,
+  );
+  const [cleared, setCleared] = useState<string[]>([]);
 
   return (
     <section className="join-method-panel astribot-panel-card">
@@ -155,7 +166,7 @@ export function SSHJoin({
           onSelect={choose}
           onCleared={(steps) => {
             setCleared(steps);
-            setSelected("");
+            choose("");
           }}
           onRefresh={refresh}
         />
