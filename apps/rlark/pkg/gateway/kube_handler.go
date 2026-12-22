@@ -1151,9 +1151,8 @@ func (g *Gateway) handleKubeCreate(resource string) gin.HandlerFunc {
 			}
 		}
 		if resource == "upgradejobs" {
-			bodyBytes, err = g.prepareUpgradeJobForCreate(ctx, bodyBytes)
-			if err != nil {
-				respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+			bodyBytes, ok = g.prepareUpgradeJobForCreate(c, bodyBytes)
+			if !ok {
 				return
 			}
 		}
