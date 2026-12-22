@@ -73,13 +73,8 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
   );
 }
 
-// The node operations of one cluster (joins and removals), each opened in a drawer that follows it while it runs.
-export function NodeOperations({ clusterID, zh, nodeAt }: {
-  clusterID: string;
-  zh: boolean;
-  nodeAt: NodeLookup;
-}) {
-  const t = bilingual(zh);
+// The operations of a cluster, and the one shown: read at once and every 3 s until it ends, for three minutes.
+function useNodeOperations(clusterID: string) {
   const [operations, setOperations] = useState<NodeOperation[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -103,7 +98,6 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The operation shown is read at once and every 3 s until it ends, for three minutes.
   const shownName = shown?.metadata.name;
   useEffect(() => {
     if (!shownName) return;
@@ -124,6 +118,21 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
     return () => controller.abort();
   }, [shownName, clusterID]);
 
+  const show = (operation?: NodeOperation) => {
+    setShown(operation);
+    setShownError("");
+  };
+  return { operations, loading, error, load, shown, shownError, show };
+}
+
+// The node operations of one cluster (joins and removals), each opened in a drawer that follows it while it runs.
+export function NodeOperations({ clusterID, zh, nodeAt }: {
+  clusterID: string;
+  zh: boolean;
+  nodeAt: NodeLookup;
+}) {
+  const t = bilingual(zh);
+  const { operations, loading, error, load, shown, shownError, show } = useNodeOperations(clusterID);
   return (
     <>
       <section className="station-operation-history-panel">
@@ -152,10 +161,7 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
                 type="button"
                 className="station-operation-history-row"
                 key={`${operation.metadata.namespace}/${operation.metadata.name}`}
-                onClick={() => {
-                  setShown(operation);
-                  setShownError("");
-                }}
+                onClick={() => show(operation)}
               >
                 <span>
                   <strong>
@@ -177,7 +183,7 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
           error={shownError}
           zh={zh}
           nodeAt={nodeAt}
-          onClose={() => setShown(undefined)}
+          onClose={() => show()}
         />
       )}
     </>

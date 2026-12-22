@@ -17,18 +17,14 @@ const blankDiscovery: SiteNetworkDiscovery = {
   sshPorts: [],
 };
 
-// The site network, read again every 30 s, and what has been typed over each site's discovery and not saved yet.
-export function useSiteDrafts(zh: boolean) {
+// The site network, read again every 30 s. readOnly: the Gateway refused this account.
+function useSiteNetwork(zh: boolean) {
   const t = bilingual(zh);
   const [data, setData] = useState<SiteNetworkView>();
-  const [unsaved, setUnsaved] = useState<Record<string, SiteNetworkDiscovery | undefined>>({});
-  const [notices, setNotices] = useState<Record<string, SiteNotice | undefined>>({});
-  const [savedEvents, setSavedEvents] = useState<ScanEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [readOnly, setReadOnly] = useState(false);
-  const { pending, error: actionError, setError, run } = useAction();
 
   const load = async (quiet: boolean) => {
     if (quiet) setRefreshing(true);
@@ -51,6 +47,18 @@ export function useSiteDrafts(zh: boolean) {
     }
   };
   useAutoRefresh((initial) => load(!initial), 30000, [zh]);
+  return { data, setData, loading, refreshing, loadError, readOnly, setReadOnly, load };
+}
+
+// The site network with what has been typed over each site's discovery and not saved yet.
+export function useSiteDrafts(zh: boolean) {
+  const t = bilingual(zh);
+  const { setData, setReadOnly, ...network } = useSiteNetwork(zh);
+  const { data, readOnly, load } = network;
+  const [unsaved, setUnsaved] = useState<Record<string, SiteNetworkDiscovery | undefined>>({});
+  const [notices, setNotices] = useState<Record<string, SiteNotice | undefined>>({});
+  const [savedEvents, setSavedEvents] = useState<ScanEvent[]>([]);
+  const { pending, error: actionError, setError, run } = useAction();
 
   const draftOf = (site: SiteNetworkSite) => unsaved[site.name] ?? site.discovery ?? blankDiscovery;
   const setDraft = (site: string, draft?: SiteNetworkDiscovery) =>
@@ -122,8 +130,15 @@ export function useSiteDrafts(zh: boolean) {
   };
 
   return {
-    data, loading, refreshing, loadError, readOnly, load, savedEvents, notices,
-    pending, actionError,
-    draftOf, isDirty: (site: string) => Boolean(unsaved[site]), updateDraft, discard, save,
+    ...network,
+    savedEvents,
+    notices,
+    pending,
+    actionError,
+    draftOf,
+    isDirty: (site: string) => Boolean(unsaved[site]),
+    updateDraft,
+    discard,
+    save,
   };
 }
