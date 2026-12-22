@@ -42,6 +42,50 @@ const station = (name) => ({
   status: { node: { state: "Bound", powerState: "off", controlsReady: true, holdReady: false, restartReady: true } },
 });
 
+async function operatorCommands(answer) {
+  const { useOperatorCommands } = await vite.ssrLoadModule("/src/astribot/station-operator/useOperatorCommands.ts");
+  const messages = [];
+  const sent = [];
+  let commands;
+  renderToStaticMarkup(createElement(() => {
+    commands = useOperatorCommands({ role: "robot-operator", token: "t", user: { username: "guest" } }, (text) => messages.push(text));
+    return null;
+  }));
+  globalThis.fetch = async (_path, options) => {
+    const { robots } = JSON.parse(options.body);
+    sent.push(robots.map((robot) => robot.request_id));
+    return answer(robots);
+  };
+  return { operate: commands.operate, messages, sent };
+}
+
+test("a power command names its robots in the question and the refused ones in the result", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const { operate, messages } = await operatorCommands((robots) => Response.json(robots.map((robot) =>
+    robot.name === "s1u-2"
+      ? { ...robot, status: 409, reason: "station target no longer matches the requested robot", created: false }
+      : { ...robot, status: 202, created: true })));
+  await operate("off", [station("s1u-1"), station("s1u-2")]);
+  assert.match(questions.at(-1), /s1u-1、s1u-2/);
+  assert.match(questions.at(-1), /急停/);
+  assert.equal(messages.at(-1), "已接收 1 / 2 条指令；未接收：s1u-2（机器人已更换、未登记或归厂商使用）");
+});
+
+test("a lost answer is retried under the same request ID, a later press is a new command", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  const { operate, sent } = await operatorCommands(() => new Response(null, { status: 502 }));
+  await operate("ready", [station("s1u-1")]);
+  t.mock.timers.tick(10_000);
+  await operate("ready", [station("s1u-1")]);
+  t.mock.timers.tick(60_000);
+  await operate("ready", [station("s1u-1")]);
+  assert.equal(sent[1][0], sent[0][0]);
+  assert.notEqual(sent[2][0], sent[0][0]);
+});
+
 test("the guest page offers only the controls its station list can back", async (t) => {
   const { GuestStationsPage } = await vite.ssrLoadModule("/src/astribot/station-operator/GuestStationsPage.tsx");
   const nothing = () => {};

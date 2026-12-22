@@ -13,7 +13,7 @@ export type RobotStation = StationItem & {
 };
 export type Session = { role: string; token: string; user: { username: string } };
 export type Action = "ready" | "powered" | "off" | "stop" | "restart";
-export type Receipt = { status: number };
+export type Receipt = { status: number; reason: string };
 export type TargetRequest = { cluster_id: string; name: string; node_uid: string; request_id: string };
 export type TrackedOperation = { target: TargetRequest; action: string; state: string };
 
@@ -36,6 +36,12 @@ export const statusText: Record<string, string> = {
   expired: "指令已过期",
   "target-changed": "节点已更换或离线",
   "observation-timeout": "未收到设备结果",
+};
+// Why the server did not take one robot's command, by the reason it gives.
+export const refusalText: Record<string, string> = {
+  "station target no longer matches the requested robot": "机器人已更换、未登记或归厂商使用",
+  "station operations unavailable": "操作服务暂时不可用",
+  "request ID already used for a different command": "请求编号已被另一条指令占用",
 };
 export const actionLabels: Record<Action, string> = {
   ready: "上电并启动驱动",

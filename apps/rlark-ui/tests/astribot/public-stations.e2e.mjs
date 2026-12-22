@@ -292,6 +292,31 @@ for (const role of Object.keys(roles)) {
   });
 }
 
+test("the guest page follows a robot's power by itself and says why its body state is missing", async (t) => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  await context.addCookies([{ name: "astribot_session", value: "guest", url: origin }]);
+  let powerState = "off";
+  await context.route("**/api/v1/station/stations**", (route) =>
+    route.request().url().includes("/body-state")
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({ json: { items: [{
+          metadata: { name: "guest-power", namespace: "fixture-nodes" },
+          spec: { clusterID: "fixture-cluster", nodeUID: "guest-power" },
+          status: { node: { state: "Bound", powerState, controlsReady: true, holdReady: powerState === "ready" } },
+        }] } }));
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto(origin + pagePath);
+  const hold = page.getByRole("button", { name: "按住回位" });
+  await hold.waitFor();
+  assert.equal(await hold.isDisabled(), true);
+  powerState = "ready";
+  await page.locator(".station-operator-hold:enabled").waitFor();
+  await page.getByRole("button", { name: "展开详情" }).first().click();
+  await page.locator("dialog[open] pre").getByText("请求失败（503）").waitFor();
+});
+
 test("public Nginx refuses unknown routes and inventory reads without an IAM credential", async () => {
   const start = upstreamRequests.length;
   for (const role of Object.keys(roles)) {

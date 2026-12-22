@@ -8,6 +8,7 @@ import {
   guestStationKey,
   jsonCommand,
   readJSON,
+  refusalText,
   requestTarget,
   type Action,
   type Receipt,
@@ -146,6 +147,9 @@ function useHoldHome(
   return { holdTarget, beginHold, releaseHold };
 }
 
+// How long a repeated press counts as a retry of the same command: the server's own observation window.
+const RETRY_WINDOW_MS = 60_000;
+
 type PreparedCommand = { key: string; target: RobotStation; data: TargetRequest };
 
 async function sendOperatorAction(token: string, action: Action, commands: PreparedCommand[]): Promise<Receipt[]> {
@@ -165,7 +169,7 @@ async function sendOperatorAction(token: string, action: Action, commands: Prepa
 export function useOperatorCommands(session: Session | undefined, setMessage: (msg: string) => void) {
   const [operations, setOperations] = useState<TrackedOperation[]>([]);
   const [busy, setBusy] = useState(false);
-  const requests = useRef(new Map<string, string>());
+  const requests = useRef(new Map<string, { id: string; sentAt: number }>());
   const inFlight = useRef(false);
 
   const track = (target: TargetRequest, action: string) => {
@@ -180,29 +184,37 @@ export function useOperatorCommands(session: Session | undefined, setMessage: (m
   async function operate(action: Action, targets: RobotStation[]) {
     if (!session || inFlight.current || targets.length === 0) return;
     releaseHold.current();
-    if (action !== "stop" && !(await confirmInPage(`确认对 ${targets.length} 台机器人执行「${actionLabels[action]}」？`, actionLabels[action], true))) return;
-    // A retry of the same command on the same robot reuses its request ID, so the device runs it once. A request
-    // refused with 409 will not be taken any more: the next press is a request of its own.
+    if (action !== "stop" && !(await confirmInPage(
+      `确认对 ${targets.length} 台机器人执行「${actionLabels[action]}」：${targets.map((target) => target.metadata.name).join("、")}？\n\n请确认这些机器人周围安全、现场有人守着急停。`,
+      actionLabels[action], true,
+    ))) return;
+    // A retry of the same command on the same robot reuses its request ID, so the device runs it once. A later press is
+    // a new command: under the old ID the server would accept it and run nothing. A request refused with 409 will not be
+    // taken any more either: the next press is a request of its own.
+    const now = Date.now();
     const commands: PreparedCommand[] = targets.map((target) => {
       const key = JSON.stringify([action, guestStationKey(target)]);
-      const id = requests.current.get(key) ?? commandID();
-      requests.current.set(key, id);
-      return { key, target, data: requestTarget(target, id) };
+      const sent = requests.current.get(key);
+      const request = sent && now - sent.sentAt < RETRY_WINDOW_MS ? sent : { id: commandID(), sentAt: now };
+      requests.current.set(key, request);
+      return { key, target, data: requestTarget(target, request.id) };
     });
     inFlight.current = true;
     setBusy(true);
     try {
       const receipts = await sendOperatorAction(session.token, action, commands);
       if (receipts.length !== commands.length) throw new Error("操作回执数量不匹配，请重试");
-      let queued = 0;
+      const refused: string[] = [];
       receipts.forEach((receipt, index) => {
-        if (receipt.status === 409) requests.current.delete(commands[index].key);
-        if (receipt.status !== 202) return;
+        if (receipt.status !== 202) {
+          if (receipt.status === 409) requests.current.delete(commands[index].key);
+          refused.push(`${commands[index].data.name}（${refusalText[receipt.reason] ?? receipt.reason}）`);
+          return;
+        }
         requests.current.delete(commands[index].key);
         track(commands[index].data, actionLabels[action]);
-        queued += 1;
       });
-      setMessage(`已接收 ${queued} / ${commands.length} 条指令`);
+      setMessage(`已接收 ${commands.length - refused.length} / ${commands.length} 条指令${refused.length ? `；未接收：${refused.join("、")}` : ""}`);
     } catch (error) {
       if ((error as { status?: number }).status === 409) commands.forEach(({ key }) => requests.current.delete(key));
       setMessage(error instanceof Error ? error.message : "操作提交失败");
