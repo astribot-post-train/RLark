@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"testing"
-	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -18,8 +17,8 @@ func TestDialNodeSSHThroughAJumpHostSendsNoCredentialToAHostWithAnotherKey(t *te
 	entry.behind["192.168.0.10:22"] = node.address()
 	node.run = func(command string, _ []byte) (string, uint32) { return "ran " + command, 0 }
 	config := func() NodeSSHConfig {
-		jump := NodeSSHConfig{Address: entry.address(), User: "orin", HostKeyFingerprint: entry.fingerprint(), Password: []byte("entry-secret"), Timeout: 2 * time.Second, HostKeyAlgorithms: classHostKeyAlgorithms}
-		return NodeSSHConfig{Address: "192.168.0.10:22", User: "robot", HostKeyFingerprint: node.fingerprint(), Password: []byte("node-secret"), Timeout: 2 * time.Second, HostKeyAlgorithms: classHostKeyAlgorithms, Jump: &jump}
+		jump := NodeSSHConfig{Address: entry.address(), User: "orin", HostKeyFingerprint: entry.fingerprint(), Password: []byte("entry-secret"), HostKeyAlgorithms: classHostKeyAlgorithms}
+		return NodeSSHConfig{Address: "192.168.0.10:22", User: "robot", HostKeyFingerprint: node.fingerprint(), Password: []byte("node-secret"), HostKeyAlgorithms: classHostKeyAlgorithms, Jump: &jump}
 	}
 
 	client, err := DialNodeSSH(ctx, config())
