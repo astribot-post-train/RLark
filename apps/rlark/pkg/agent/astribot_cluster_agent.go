@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -74,7 +75,7 @@ func (c *clusterAgent) prepareAstribot(ctx context.Context, mm, localManager ctr
 	if err := lm.Add(&resident.PriorityClass{Local: local}); err != nil {
 		return nil, fmt.Errorf("setup resident PriorityClass: %w", err)
 	}
-	if err := (&rollout.Updater{Local: localManager.GetClient()}).Setup(localManager); err != nil {
+	if err := (&rollout.Updater{Local: localManager.GetClient(), Now: time.Now}).Setup(localManager); err != nil {
 		return nil, fmt.Errorf("setup DaemonSet rollout controller: %w", err)
 	}
 	for _, object := range []client.Object{&rlarkv1alpha1.Cluster{}, &rlarkv1alpha1.Task{}, &rlarkv1alpha1.Node{}, &rlarkv1alpha1.Pod{}, &rlarkv1alpha1.Addon{}} {
