@@ -23,7 +23,7 @@
 | `rlark-controller-manager` | 官方控制器：Job、Task | — |
 | `rlark-gateway` | REST 接口和我们加的全部接口（[swagger.yaml](swagger.yaml)）、新建集群、SSH 入网、机器人占用清扫 | 19000 |
 | `rlark-ui` | 控制台，`/api/` 转给 gateway | 80 |
-| `station-api`、`station-controller` | 场站节点（下面的“程序”）。宿主机网络；只靠 kcp、服务证书、Gateway 凭据和安装包目录，不在任何成员集群里，集群没了也能用它们重建 | 18443；controller 只听本机 18080（指标）、18081（探针） |
+| `station-api`、`station-controller` | 场站节点（下面的“程序”）。宿主机网络；只靠 kcp、服务证书、Gateway 凭据和安装包目录，不在任何成员集群里，集群没了也能用它们重建 | 18443；controller 只听本机 18080（指标、写的文档级别 `/document-level`）、18081（探针） |
 
 - compose 文件和 env 文件由发布写（`/home/server/rl/management/rlark.compose.yaml`、`/home/server/rl/management/control-plane.env`），机器上不手改。
 - 每个组件用自己在 kcp 里的身份：`${R}/identity/<组件>/{kubeconfig,token}`，`R=/home/server/rl/management/runtime`。`rlarkadm identity issue --station --output-dir` 写出，`rlarkadm identity rotate` 轮换（一分钟内生效，不用重启）。

@@ -32,6 +32,10 @@ const installerVariable = "STATION_INSTALLER"
 // controllerReady is where the compose file has station-controller answer its probes.
 const controllerReady = "http://127.0.0.1:18081/readyz"
 
+// controllerDocumentLevel is where station-controller, on its metrics address there, says the level of the documents
+// it writes.
+const controllerDocumentLevel = "http://127.0.0.1:18080/document-level"
+
 // StationHost is Station's API and controller on the management machine, which the command runs on.
 type StationHost interface {
 	// Put lays down the installer the artifact holds, beside the earlier ones, and says its SHA-256.
@@ -40,6 +44,9 @@ type StationHost interface {
 	Served(ctx context.Context) (string, error)
 	// Ready fails unless the service (station-api or station-controller) says it is ready.
 	Ready(ctx context.Context, service string) error
+	// DocumentLevel is the level of the documents the running station-controller writes; one that is not running, or
+	// is of a build that does not say, is an error.
+	DocumentLevel(ctx context.Context) (int32, error)
 }
 
 // StationServices is the StationHost of a site: Dir is the directory both services mount, URL Station API as a machine
@@ -136,6 +143,17 @@ func (b *StationServices) Ready(ctx context.Context, service string) error {
 		return err
 	}
 	return body.Close()
+}
+
+func (b *StationServices) DocumentLevel(ctx context.Context) (int32, error) {
+	body, err := b.get(ctx, controllerDocumentLevel)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = body.Close() }()
+	var level int32
+	_, err = fmt.Fscan(body, &level)
+	return level, err
 }
 
 func (b *StationServices) stationURL(path string) string { return strings.TrimRight(b.URL, "/") + path }

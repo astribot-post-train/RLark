@@ -47,9 +47,9 @@ func deploymentSettled(ctx context.Context, member kubernetes.Interface, namespa
 	return "", nil
 }
 
-// daemonSetSettled: on every node in service the DaemonSet's Pod is of its current template, runs the images
-// (container name -> image; "" is every container) and is ready. A node out of service (cordoned, not Ready, or
-// gone) holds nobody up, nor does a Pod left on one: such a Pod is never confirmed gone.
+// daemonSetSettled: every node the DaemonSet is for has a Pod, and on every node in service the Pod is of its current
+// template, runs the images (container name -> image; "" is every container) and is ready. A node out of service
+// (cordoned, not Ready, or gone) holds nobody up, nor does a Pod left on one: such a Pod is never confirmed gone.
 func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespace, name string, images map[string]string) (string, error) {
 	daemonSet, err := member.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
 	switch {
@@ -82,6 +82,7 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 		inService[node.Name] = outOfService(node) == ""
 	}
 	var behind []string
+	withPod := map[string]bool{}
 	for _, pod := range pods.Items {
 		node, placed := pod.Spec.NodeName, ""
 		if node == "" {
@@ -89,6 +90,7 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 			node = pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchFields[0].Values[0]
 			placed = " (not placed)"
 		}
+		withPod[node] = true
 		if !inService[node] {
 			continue
 		}
@@ -109,6 +111,10 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	if len(behind) > 0 {
 		slices.Sort(behind)
 		return fmt.Sprintf("%s/%s not yet replaced and ready on %s", namespace, name, strings.Join(behind, ", ")), nil
+	}
+	// A Pod deleted and not made again yet is in no list. The DaemonSet controller makes one for a node that is off too.
+	if missing := int(daemonSet.Status.DesiredNumberScheduled+daemonSet.Status.NumberMisscheduled) - len(withPod); missing > 0 {
+		return fmt.Sprintf("%s/%s: %d nodes have no Pod yet", namespace, name, missing), nil
 	}
 	return "", nil
 }

@@ -23,7 +23,8 @@ type Stage struct {
 	Check []Condition `json:"check,omitempty"`
 	Note  string      `json:"note,omitempty"`
 	// Recreates are the owners ("<namespace>/<owner>", path patterns) whose
-	// Pods the stage replaces; any other Pod made anew stops the run.
+	// Pods the stage replaces; a Pod of any other owner replaced meanwhile
+	// stops the run.
 	Recreates []string `json:"recreates,omitempty"`
 	// Back: the stage is walked when a run goes back too.
 	Back bool `json:"back,omitempty"`

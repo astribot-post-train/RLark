@@ -32,27 +32,39 @@ type Compose struct {
 }
 
 func (c Compose) Images(ctx context.Context) (map[string]string, error) {
-	return c.running(ctx, "{{.Config.Image}}")
-}
-
-func (c Compose) Configs(ctx context.Context) (map[string]string, error) {
-	return c.running(ctx, `{{index .Config.Labels "com.docker.compose.config-hash"}}`)
-}
-
-// running is service -> what format reads of its container, where the container runs.
-func (c Compose) running(ctx context.Context, format string) (map[string]string, error) {
-	read := map[string]string{}
-	for service := range composeVariables {
-		out, found, err := inspect(ctx, "{{.State.Running}} "+format, service)
+	variables, err := c.env()
+	if err != nil {
+		return nil, err
+	}
+	images := map[string]string{}
+	for service, variable := range composeVariables {
+		image, found, err := inspect(ctx, "{{.Config.Image}}", service)
 		if err != nil {
 			return nil, err
 		}
-		running, value, _ := strings.Cut(out, " ")
-		if found && running == "true" {
-			read[service] = value
+		if !found {
+			image = variables[variable]
+		}
+		if image != "" {
+			images[service] = image
 		}
 	}
-	return read, nil
+	return images, nil
+}
+
+func (c Compose) Configs(ctx context.Context) (map[string]string, error) {
+	hashes := map[string]string{}
+	for service := range composeVariables {
+		out, found, err := inspect(ctx, `{{.State.Running}} {{index .Config.Labels "com.docker.compose.config-hash"}}`, service)
+		if err != nil {
+			return nil, err
+		}
+		running, hash, _ := strings.Cut(out, " ")
+		if found && running == "true" {
+			hashes[service] = hash
+		}
+	}
+	return hashes, nil
 }
 
 // env is the env file's variables, the services' images among them.
@@ -169,7 +181,12 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 		return fmt.Errorf("docker compose config --services: %w", err)
 	}
 	if !slices.Contains(strings.Fields(services), service) {
-		return c.removeOrphan(ctx, service)
+		if err := c.removeOrphan(ctx, service); err != nil {
+			return err
+		}
+		// Images reads the line of a service without a container.
+		delete(variables, composeVariables[service])
+		return replaceFile(c.Env, envFile(variables), 0o600)
 	}
 	variables[composeVariables[service]] = image
 	if err := replaceFile(c.Env, envFile(variables), 0o600); err != nil {

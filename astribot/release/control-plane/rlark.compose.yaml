@@ -136,8 +136,8 @@ services:
 
   astribot-iam:
     <<: *rlark
-    # A run back's record has no image for a service that was not running, such as a crashed IAM: without a default,
-    # `docker compose config --hash` would stop the plan and nothing would be rolled back.
+    # The release starts the gateway by this file before it writes IAM's image: on a machine that did not run IAM yet
+    # the env file has no line for it, and without a default docker compose would refuse the whole file.
     image: ${ASTRIBOT_IAM_IMAGE:-${RLARK_SERVER_IMAGE}}
     container_name: astribot-iam
     command:
@@ -154,7 +154,7 @@ services:
     depends_on: [rlark-server]
 
   station-api:
-    # A default for a run back, as for IAM; station-controller's too.
+    # A default for the same reason as IAM's; station-controller's too.
     image: ${STATION_API_IMAGE:-${RLARK_SERVER_IMAGE}}
     container_name: station-api
     restart: unless-stopped

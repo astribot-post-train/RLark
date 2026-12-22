@@ -364,6 +364,17 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 		r.log.printf("%s: as the release states but not settled (%s): done again", stage.Name, cmp.Or(reading, fmt.Sprint(err)))
 	}
 	for _, gate := range stage.Gate {
+		// A gate with a level is for documents of a level the site does not have yet: a member that is off for long
+		// and states none holds up only the release that raises it.
+		if gate.Level > 0 {
+			running, err := r.Site.Station.DocumentLevel(ctx)
+			if err != nil {
+				r.log.printf("%s: the running controller does not say its document level (%v): gate %s is read", stage.Name, err, gate)
+			} else if running >= gate.Level {
+				r.log.printf("%s: gate %s passed: the running controller already writes level %d", stage.Name, gate, running)
+				continue
+			}
+		}
 		snapshot, err := Read(ctx, r.Site.Management, time.Now())
 		if err != nil {
 			return err
@@ -393,9 +404,9 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 	return r.checkRecreated(ctx, stage, current, podsBefore, started)
 }
 
-// checkRecreated logs the Pods the stage made anew since before and fails for any whose owner the stage does not
-// replace.
-func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, before map[string]string, started time.Time) error {
+// checkRecreated logs the Pods made anew since before and fails for those that took the place of another, of an owner
+// the stage does not replace. What only gained Pods meanwhile, such as a Run submitted during the stage, stops nothing.
+func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, before map[string]podOwner, started time.Time) error {
 	after, err := r.Site.Pods(ctx)
 	if err != nil {
 		return err
@@ -403,7 +414,13 @@ func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, be
 	recreated := map[string]int{}
 	for uid, owner := range after {
 		if _, was := before[uid]; !was {
-			recreated[owner]++
+			recreated[owner.name]++
+		}
+	}
+	replaced := map[string]bool{}
+	for uid, owner := range before {
+		if _, stays := after[uid]; !stays || owner.surges {
+			replaced[owner.name] = true
 		}
 	}
 	// The cluster agents' Deployments are named as each was when it was installed.
@@ -417,7 +434,7 @@ func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, be
 	for _, owner := range slices.Sorted(maps.Keys(recreated)) {
 		made = append(made, fmt.Sprintf("%s(%d)", owner, recreated[owner]))
 		_, namespaced, _ := strings.Cut(owner, " ")
-		if !slices.ContainsFunc(recreates, func(pattern string) bool { matched, _ := path.Match(pattern, namespaced); return matched }) {
+		if replaced[owner] && !slices.ContainsFunc(recreates, func(pattern string) bool { matched, _ := path.Match(pattern, namespaced); return matched }) {
 			unexpected = append(unexpected, owner)
 		}
 	}
