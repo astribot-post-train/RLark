@@ -17,29 +17,34 @@ const rejoin = (name, phase, hoursAgo) => ({
   status: { phase, conditions: [] },
 });
 
-function mountRejoin(operations) {
+function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
   const browser = fakeWindow();
   const reads = [];
   const station = (phase) => [{ metadata: { name: "s1u-01", namespace: "site" }, phase }];
   const props = { items: station("Offline") };
   const clusters = [{ id: "cluster" }];
-  const mounted = mountHook("components/useRobotRejoin.ts", {
-    "../../api": { ApiError },
-    "../api": {
-      machinesApi: {
-        list: async () => ({ items: [{ name: "m1", phase: "Joined", node_name: "s1u-01", machine_type: "Robot", cluster_id: "cluster" }] }),
-        rejoin: async () => rejoin("sent", "Pending", 0),
-      },
-      stationsApi: {
-        listNodeOperations: async () => ({ items: operations }),
-        getNodeOperation: async (name) => {
-          reads.push(name);
-          const found = operations.find((operation) => operation.metadata.name === name);
-          if (!found) throw new ApiError(404, "node operation not found");
-          return found;
-        },
+  const api = {
+    machinesApi: {
+      list: async () => ({ items: [{ name: "m1", phase: "Joined", node_name: "s1u-01", machine_type: "Robot", cluster_id: "cluster" }] }),
+      rejoin: async () => answer(),
+    },
+    stationsApi: {
+      listNodeOperations: async () => ({ items: operations }),
+      getNodeOperation: async (name) => {
+        reads.push(name);
+        const found = operations.find((operation) => operation.metadata.name === name);
+        if (!found) throw new ApiError(404, "node operation not found");
+        return found;
       },
     },
+  };
+  const mounted = mountHook("components/useRobotRejoin.ts", {
+    "../../api": { ApiError },
+    "../api": api,
+    "../i18n": { bilingual },
+    "../lib/robotRejoinRequest": loadModule("lib/robotRejoinRequest.ts", {
+      "../../api.js": { ApiError }, "../api.js": api, "./robotRejoinTask.js": robotRejoinTask,
+    }),
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
     "../lib/robotRejoinTask": robotRejoinTask,
@@ -89,6 +94,22 @@ test("a rejoin that never appeared is given up and no longer read", async () => 
   assert.match(task().error, /was not readable/);
   assert.equal(timers.size, 0);
   assert.equal(reads.length, 10);
+});
+
+test("a refused rejoin takes up the one under way, and says why when there is none", async () => {
+  const operations = [];
+  const { submit, task } = mountRejoin(operations, () => {
+    throw new ApiError(409, "a rejoin is in progress", { code: "REJOIN_IN_PROGRESS" });
+  });
+  await settled();
+  submit();
+  assert.equal(task(), undefined);
+  await settled();
+  assert.equal(task().error, "Rejoin was not submitted: a rejoin is in progress");
+  operations.push(rejoin("one", "Running", 0));
+  submit();
+  await settled();
+  assert.equal(task().operation.metadata.name, "join-rejoin-one");
 });
 
 test("the receipt of a takeover gives way to the robot's own state", async () => {

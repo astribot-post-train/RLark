@@ -45,6 +45,7 @@ const stationDisplay = await readFile(new URL("../src/astribot/lib/stationDispla
 const stationsApi = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 const rejoinLib = await readFile(new URL("../src/astribot/lib/robotRejoin.ts", import.meta.url), "utf8");
 const rejoinHook = await readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8");
+const rejoinRequest = await readFile(new URL("../src/astribot/lib/robotRejoinRequest.ts", import.meta.url), "utf8");
 
 test("the site-node page keeps the toolbar and groups robot clusters apart in a bounded column", () => {
   assert.match(page, /<StationsSharedView/);
@@ -456,10 +457,9 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
   assert.match(page, /method: "machines"/);
   assert.match(page, /onManual:\s*\(\) => actions\.manualRobotRejoin\(item\)/);
   // Explaining a robot still does not open SSH or delete a record. Submitting a joined robot uses the rejoin API.
-  const robotRejoinBody = rejoinHook.slice(rejoinHook.indexOf("const explainRobotRejoin"));
-  assert.ok(robotRejoinBody);
-  assert.doesNotMatch(robotRejoinBody, /nodeJoinsApi|nodeAdmissionsApi|selfHealApi/);
-  assert.match(robotRejoinBody, /machinesApi\.rejoin/);
+  assert.match(rejoinHook, /const submitRobotRejoin[\s\S]*?await submitRejoin\(/);
+  assert.doesNotMatch(rejoinHook + rejoinRequest, /nodeJoinsApi|nodeAdmissionsApi|selfHealApi/);
+  assert.match(rejoinRequest, /machinesApi\.rejoin/);
 });
 
 test("an online S1U robot offers a confirmed whole-machine restart through the one-shot Node label", () => {
