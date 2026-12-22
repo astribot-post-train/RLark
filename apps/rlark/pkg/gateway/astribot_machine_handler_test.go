@@ -14,11 +14,13 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 // handlerMachine is a Machine RLark has read: its entry device let it in and the computer behind it answered.
@@ -495,5 +497,76 @@ func TestOnlyAStoppedJoinIsWithdrawnAndTheNodeStays(t *testing.T) {
 	operations, _ := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").List(context.Background(), metav1.ListOptions{})
 	if len(operations.Items) != 2 {
 		t.Fatalf("only the stopped operation goes: %d left", len(operations.Items))
+	}
+}
+
+// A stopped rejoin is asked for again or withdrawn through a status write that came between the read and the patch. What
+// another asker wrote, or a join that runs again by then, still refuses it.
+func TestAStoppedRejoinIsJudgedAgainAfterAStatusWrite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	seen := func(m, _ *unstructured.Unstructured) {
+		_ = unstructured.SetNestedField(m.Object, "2027-01-15T08:01:00Z", "status", "entry", "lastSeen")
+	}
+	askedByAnother := func(m, _ *unstructured.Unstructured) {
+		_ = unstructured.SetNestedField(m.Object, "carol", "spec", "admit", "requestedBy")
+	}
+	runsAgain := func(_, operation *unstructured.Unstructured) {
+		_ = unstructured.SetNestedField(operation.Object, "Running", "status", "phase")
+	}
+	for _, tc := range []struct {
+		name, verb string
+		meanwhile  func(machine, operation *unstructured.Unstructured)
+		status     int
+		code       string
+	}{
+		{"rejoin seen by discovery", "rejoin", seen, http.StatusAccepted, ""},
+		{"rejoin with another asker", "rejoin", askedByAnother, http.StatusConflict, "REJOIN_REQUEST_CONFLICT"},
+		{"rejoin that runs again", "rejoin", runsAgain, http.StatusConflict, "REJOIN_IN_PROGRESS"},
+		{"withdraw seen by discovery", "withdraw", seen, http.StatusOK, ""},
+		{"withdraw with another asker", "withdraw", askedByAnother, http.StatusConflict, "MACHINE_CHANGED"},
+		{"withdraw of one that runs again", "withdraw", runsAgain, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			object := func(kind, namespace, name string, spec, status map[string]any) *unstructured.Unstructured {
+				return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": kind,
+					"metadata": map[string]any{"name": name, "namespace": namespace}, "spec": spec, "status": status}}
+			}
+			machine := handlerMachine("lab-88", "Admitted", "JoinBlocked", "88")
+			machine.Object["spec"].(map[string]any)["admit"] = map[string]any{"clusterID": "cluster-a", "model": "s1u"}
+			machine.Object["spec"].(map[string]any)["rejoinRequestID"] = "first"
+			status := machine.Object["status"].(map[string]any)
+			status["clusterID"], status["nodeName"], status["rejoinRequestID"], status["operation"] = "cluster-a", "s1u-388", "first", "join-first"
+			operation := object("NodeOperation", "agent-a", "join-first", map[string]any{"action": "Join", "nodeName": "s1u-388"}, map[string]any{"phase": "Failed"})
+			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+				stationClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
+			}, stationHandlerCluster("cluster-a", "agent-a"), machine, operation,
+				object("NodeAdmission", "agent-a", "s1u-388", map[string]any{"clusterID": "cluster-a", "serial": "88", "machine": map[string]any{"category": "Robot", "model": "s1u"}}, map[string]any{"phase": "Joined"}),
+				object("NodeClass", "", "s1u", map[string]any{"kind": "Robot", "model": "s1u", "access": map[string]any{"entry": map[string]any{"user": "orin"}, "node": map[string]any{"user": "robot"}}}, nil),
+				object("RobotModel", "", "s1u", map[string]any{"displayName": "S1U"}, nil))
+			conflicted := false
+			client.PrependReactor("patch", "machines", func(ktesting.Action) (bool, runtime.Object, error) {
+				if conflicted {
+					return false, nil, nil
+				}
+				conflicted = true
+				tc.meanwhile(machine, operation)
+				if err := client.Tracker().Update(stationidentity.MachineGVR, machine, machineNamespace); err != nil {
+					t.Fatal(err)
+				}
+				if err := client.Tracker().Update(stationidentity.NodeOperationGVR, operation, "agent-a"); err != nil {
+					t.Fatal(err)
+				}
+				return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "machines"}, "lab-88", nil)
+			})
+			g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
+			handler := g.handleWithdrawMachineJoin
+			if tc.verb == "rejoin" {
+				handler = g.handleRejoinMachine
+			}
+			got, body := nodeAdmissionCall(t, handler, "POST", "/api/v1/station/machines/lab-88/"+tc.verb, "lab-88", `{"cluster_id":"cluster-a","request_id":"second"}`)
+			if got != tc.status || !strings.Contains(string(body), tc.code) {
+				t.Fatalf("%d %s", got, body)
+			}
+		})
 	}
 }

@@ -55,13 +55,16 @@ func (h Holds) Update(ctx context.Context, request Request, actor, action string
 		live := current.Until > now.UnixMilli()
 		switch action {
 		case "hold-begin":
-			if same || live {
+			if same {
 				return ErrConflict
+			}
+			if live {
+				return errHoldLive
 			}
 		case "hold-renew":
 			next.Armed = true
 			if !same || !live {
-				return ErrConflict
+				return errHoldEnded
 			}
 			if current.Armed && current.Until >= next.Until {
 				return nil

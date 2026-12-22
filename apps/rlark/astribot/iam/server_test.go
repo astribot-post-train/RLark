@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -221,6 +222,23 @@ func TestLoginOpaqueSessionAndSessionEndpoints(t *testing.T) {
 	}
 	if _, _, err := store.GetSession(context.Background(), tokenHash(body.Token), time.Now()); err != nil {
 		t.Fatalf("revoke-others removed current session: %v", err)
+	}
+}
+
+type unreadableStore struct{ *memoryStore }
+
+func (unreadableStore) GetSession(context.Context, string, time.Time) (Session, User, error) {
+	return Session{}, User{}, errors.New("connection refused")
+}
+
+func TestAnUnreadableStoreIsNotAnUnauthorizedSession(t *testing.T) {
+	handler := NewServer(unreadableStore{newMemoryStore()}, time.Hour, false, nil, nil).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/iam/me", nil)
+	request.Header.Set("Authorization", "Bearer token")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != 503 || !strings.Contains(response.Body.String(), "service unavailable") {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
 }
 

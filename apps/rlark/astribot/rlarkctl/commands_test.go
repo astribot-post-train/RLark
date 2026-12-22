@@ -270,6 +270,7 @@ func TestDestructiveOperationsAskAndAct(t *testing.T) {
 func TestBodies(t *testing.T) {
 	f := console(t, map[string]any{
 		"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster, "PATCH " + node1: `{}`, "PATCH " + crds + "jobs/j": `{}`,
+		"PUT " + node1 + "/robot-call": `{}`, "PUT " + node1 + "/robot-call-mute": `{}`,
 		"POST /api/v1/station/machines/admit":                    `{"machines":[]}`,
 		"POST " + crds + "domains":                               `{"metadata":{"name":"d"}}`,
 		"POST /api/v1/image-registries":                          `{}`,
@@ -288,6 +289,8 @@ func TestBodies(t *testing.T) {
 		{"registry", "create", "--name", "r", "--clusters", "a,b", "--mode", "Selected", "-d", "registry: host:5000", "--password-file", password, "-y"},
 		{"task", "delete", "t", "--namespace", "agent-a", "-y"},
 		{"storage", "rm", "s", "a b/c.txt", "-y"},
+		{"robot", "call", "s1u-1", "--active=true", "-y"},
+		{"robot", "call-mute", "s1u-1", "--muted=false", "-y"},
 	} {
 		if out, err := run(args...); err != nil {
 			t.Fatal(args, out, err)
@@ -301,6 +304,8 @@ func TestBodies(t *testing.T) {
 		`POST /api/v1/image-registries {"clusterSelection":{"clusters":["a","b"],"mode":"Selected"},"name":"r","password":"secret","registry":"host:5000"}`,
 		`DELETE ` + crds + `tasks/t?namespace=agent-a`,
 		`DELETE /api/v1/storage/storageclass/s/object/a%20b/c.txt`,
+		`PUT ` + node1 + `/robot-call?namespace=agent-a {"active":true}`,
+		`PUT ` + node1 + `/robot-call-mute?namespace=agent-a {"muted":false}`,
 	}, "\n"))
 	// A password that is nowhere is not asked of a program.
 	if _, err := run("registry", "create", "--name", "r", "--registry", "x"); err == nil || !strings.Contains(err.Error(), "--password-file") {
@@ -518,6 +523,7 @@ func TestTheQuestionSaysWhatIsChanged(t *testing.T) {
 		"cluster node-agents a --enabled=false":                      {"node-agents a", `{"enabled":false}`, "removes every node agent"},
 		"node label n rlark.io/enabled-":                             {"node label n", `{"labels":{"rlark.io/enabled":null}}`},
 		"robot mark r1 r2 --mark repair":                             {"robot mark r1", "robot mark r2", `"mark":"repair"`},
+		"robot pose r1 --desired home":                               {"robot pose r1", `{"desired":"home"}`, "the robot moves by itself"},
 		"robot release r1 --holder h --force true":                   {"robot release r1 --holder h --force true"},
 		`storage update cls --type ks3 -d {"name":"other"}`:          {"storage update cls", `"name":"other"`},
 		`secret update hf -d {"clusters":["a"],"data":{"k":"hush"}}`: {`"clusters":["a"]`, `"data":"(not shown)"`},

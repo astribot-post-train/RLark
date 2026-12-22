@@ -366,8 +366,11 @@ func (s *Server) authenticate(r *http.Request, requireBearer bool) (authContext,
 // signedIn authenticates a console call and answers it when it is not signed in.
 func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, requireBearer bool) (authContext, bool) {
 	a, code := s.authenticate(r, requireBearer)
-	if code != 0 {
+	switch code {
+	case 401:
 		writeError(w, code, "unauthorized")
+	case 503:
+		writeError(w, code, "service unavailable")
 	}
 	return a, code == 0
 }

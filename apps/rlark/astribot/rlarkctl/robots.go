@@ -165,8 +165,8 @@ func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout 
 func (o *options) robotStopMove(list operation) *cobra.Command {
 	var namespace string
 	cmd := &cobra.Command{
-		Use: "stop-move <name...>", Short: "Stop home movements; nothing here starts one",
-		Long: "Stop home movements; nothing here starts one.\n\nPOST " + crds + "robots/pose\nIt does not ask first: it only ends a movement, and at once.",
+		Use: "stop-move <name...>", Short: "Stop home movements under way",
+		Long: "Stop home movements under way.\n\nPOST " + crds + "robots/pose\nIt does not ask first: it only ends a movement, and at once.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := o.client()
 			if err != nil {
