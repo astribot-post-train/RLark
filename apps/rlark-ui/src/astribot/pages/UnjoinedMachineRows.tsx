@@ -1,17 +1,6 @@
 import type { NodeJoin } from "../lib/nodeJoin";
-import {
-  hasRegisteredRobotClass,
-  machineNotTickable,
-  machineReach,
-  machineStateLabel,
-  machineUnseen,
-  reachLabel,
-  seenTime,
-  unseenFor,
-  type Machine,
-  type MachineList,
-  type Reach,
-} from "../lib/machine.js";
+import { machineStateLabel, machineUnseen, seenTime, unseenFor, type Machine, type MachineList } from "../lib/machine.js";
+import { hasRegisteredRobotClass, machineNotTickable, machineReach, reachLabel, type Reach } from "../lib/machineReach.js";
 
 export type ManualJoinRow = {
   join: NodeJoin;

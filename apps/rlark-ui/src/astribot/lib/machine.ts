@@ -1,3 +1,4 @@
+import { bilingual } from "../i18n.js";
 import { formatDuration } from "./stationDisplay.js";
 
 // A machine RLark knows of (Gateway, /api/v1/station/machines): seen on its
@@ -66,21 +67,17 @@ export interface NodeClassAccess {
   node: NodeClassPassword;
 }
 
+// What the console reads of a site's NodeClass.
+export interface NodeClassView {
+  kind?: string;
+  model?: string;
+  labels?: Record<string, string>;
+  access?: NodeClassAccess;
+}
+
 export interface MachineList {
   items: Machine[];
-  classes: Record<
-    string,
-    {
-      kind?: string;
-      model?: string;
-      labels?: Record<string, string>;
-      taints?: string[];
-      naming?: Record<string, unknown>;
-      hasDiscovery?: boolean;
-      hostKeyFingerprints?: string[];
-      access?: NodeClassAccess;
-    }
-  >;
+  classes: Record<string, NodeClassView>;
 }
 
 export interface AdmittedMachine {
@@ -177,107 +174,6 @@ export function scanJoinMachines(
   ];
 }
 
-export type ReachState = "ok" | "fail" | "checking" | "unknown";
-
-// Whether RLark got through to one computer of a machine, and why not.
-export interface Reach {
-  state: ReachState;
-  reason: string;
-}
-
-// The problems that say RLark did not get in to the entry device: it does not answer, from its site's hub either;
-// the hub does not; the device refused the class's account or shows another key.
-const entryFaults = [
-  "EntryUnreachable",
-  "HubUnreachable",
-  "CredentialRejected",
-  "HostKeyChanged",
-];
-// The problems that say RLark got in to the entry device (it read the serial) and not to the x86 behind it.
-const nodeFaults = [
-  "NodeUnreachable",
-  "NodeCredentialRejected",
-  "NodeHostKeyChanged",
-];
-// The problems for which RLark logs in to no machine of the class until an administrator completes the class.
-const notLoggedIn = ["AccessUnconfigured", "ClassIncomplete"];
-
-// Whether RLark got through to a machine's Orin (its serial was read) and, through it, to the x86 behind it (its
-// host key was read), as the last login found. Nothing is known of the x86 while the Orin is not reached.
-export function machineReach(
-  machine: Machine,
-  zh: boolean,
-): { orin: Reach; x86: Reach } {
-  const problem = machine.problem ?? "";
-  const label = machineStateLabel(machine, zh);
-  const say = (zhText: string, enText: string) => (zh ? zhText : enText);
-  if (notLoggedIn.includes(problem)) {
-    const untried: Reach = { state: "unknown", reason: label + say("，RLark 不登录", "; RLark does not log in") };
-    return { orin: untried, x86: untried };
-  }
-  const checking: Reach = {
-    state: "checking",
-    reason: problem === "InspectFailed" ? label + say("，RLark 自动再试", "; RLark tries again") : say("RLark 还没登录读取", "Not read by RLark yet"),
-  };
-  const orin: Reach = entryFaults.includes(problem)
-    ? { state: "fail", reason: label }
-    : problem === "InspectFailed" || !machine.inspected_at || !machine.serial
-      ? checking
-      : { state: "ok", reason: say(`读到序列号 ${machine.serial}`, `Serial ${machine.serial} read`) };
-  const key = machine.node_host_key_fingerprint;
-  const x86: Reach =
-    orin.state === "fail" ? { state: "unknown", reason: say("Orin 不通，到不了 x86", "Not reached: the entry device is not") }
-    : nodeFaults.includes(problem) ? { state: "fail", reason: label }
-    : orin.state === "checking" ? checking
-    : key ? { state: "ok", reason: say(`读到主机密钥 ${key}`, `Host key ${key} read`) }
-    : { state: "unknown", reason: problem ? label : say("没读到主机密钥", "No host key read") };
-  return { orin, x86 };
-}
-
-const reachLabels: Record<ReachState, [string, string]> = {
-  ok: ["通", "OK"],
-  fail: ["不通", "Unreachable"],
-  checking: ["检查中", "Checking"],
-  unknown: ["—", "—"],
-};
-
-export function reachLabel(state: ReachState, zh: boolean): string {
-  return reachLabels[state][zh ? 0 : 1];
-}
-
-// Entry/x86 reachability describes robot machines with a registered class.
-export function hasRegisteredRobotClass(
-  machine: Machine,
-  classes: MachineList["classes"],
-): boolean {
-  return (
-    machine.machine_type === "Robot" &&
-    Boolean(
-      machine.node_class &&
-      Object.prototype.hasOwnProperty.call(classes, machine.node_class),
-    )
-  );
-}
-
-// Why a machine of the "add node" list cannot be ticked; empty when it can.
-export function machineNotTickable(machine: Machine, zh: boolean): string {
-  if (machine.admissible) return "";
-  if (machine.joining) {
-    return zh
-      ? `正在加入集群 ${machine.admit_cluster_id}（${machine.requested_by} 提交）`
-      : `Being joined to cluster ${machine.admit_cluster_id} (asked by ${machine.requested_by})`;
-  }
-  const { orin, x86 } = machineReach(machine, zh);
-  if (orin.state === "fail")
-    return `Orin ${reachLabel("fail", zh)}${zh ? "：" : ": "}${orin.reason}`;
-  if (x86.state === "fail")
-    return `x86 ${reachLabel("fail", zh)}${zh ? "：" : ": "}${x86.reason}`;
-  if (notLoggedIn.includes(machine.problem ?? "")) return orin.reason;
-  if (orin.state === "checking")
-    return zh ? "等 RLark 登录读取完" : "Waiting for RLark to read it";
-  return machineStateLabel(machine, zh);
-}
-
 // The classes whose passwords the "add node" list shows: those that declare
 // how their machines are logged in to, the ones still waiting for a password first.
 export function machineClassAccess(
@@ -296,15 +192,13 @@ export function machineClassAccess(
 
 // What the list says of one password of a class: entered or not, and where from.
 export function classPasswordLabel(password: NodeClassPassword, zh: boolean): string {
-  if (!password.configured) return zh ? "未配置" : "Not entered";
-  const source = password.secret?.trim();
-  const by = password.set_by;
-  if (zh) {
-    const where = [source && `来自 ${source}`, by && `${by} 录入`].filter(Boolean).join("，");
-    return where ? `已配置（${where}）` : "已配置";
-  }
-  if (source) return `Entered (in ${source}${by ? `, entered by ${by}` : ""})`;
-  return by ? `Entered by ${by}` : "Entered";
+  const t = bilingual(zh);
+  const { configured, secret, set_by: by } = password;
+  if (!configured) return t("未配置", "Not entered");
+  if (secret && by) return t(`已配置（来自 ${secret}，${by} 录入）`, `Entered (in ${secret}, entered by ${by})`);
+  if (secret) return t(`已配置（来自 ${secret}）`, `Entered (in ${secret})`);
+  if (by) return t(`已配置（${by} 录入）`, `Entered by ${by}`);
+  return t("已配置", "Entered");
 }
 
 // The labels an administrator may replace for the ticked machines: those
@@ -332,14 +226,14 @@ export function unseenMachineOf(
   return machine && !machineUnseen(machine, now) ? undefined : machine;
 }
 
-// Allow three configured scan intervals, with a minimum window of ten minutes.
+const unseenAfterMs = 10 * 60 * 1000;
+
+// Whether no hub has seen the machine for ten minutes, or ever.
 export function machineUnseen(
   machine: Pick<Machine, "last_seen">,
   now: number,
-  intervalSeconds = 30,
 ): boolean {
-  const windowMs = Math.max(10 * 60 * 1000, 3 * intervalSeconds * 1000);
-  return !(now - Date.parse(machine.last_seen ?? "") < windowMs);
+  return !(now - Date.parse(machine.last_seen ?? "") < unseenAfterMs);
 }
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -365,7 +259,8 @@ export function unseenFor(
   zh: boolean,
 ): string {
   const seconds = (now - Date.parse(lastSeen ?? "")) / 1000;
-  if (!Number.isFinite(seconds)) return zh ? "没有被看到过" : "never seen";
+  const t = bilingual(zh);
+  if (!Number.isFinite(seconds)) return t("没有被看到过", "never seen");
   const span = formatDuration(seconds, zh);
-  return zh ? `Hub 已 ${span}没看到` : `not seen by a hub for ${span}`;
+  return t(`Hub 已 ${span}没看到`, `not seen by a hub for ${span}`);
 }

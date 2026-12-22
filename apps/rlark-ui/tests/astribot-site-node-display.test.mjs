@@ -12,15 +12,13 @@ import {
 } from "../dist/test/astribot/lib/siteNodeDisplay.js";
 import {
   classPasswordLabel,
-  hasRegisteredRobotClass,
   machineClassAccess,
   machineLabelChoices,
-  machineNotTickable,
-  machineReach,
   machineStateLabel,
   unseenMachineOf,
   unjoinedMachines,
 } from "../dist/test/astribot/lib/machine.js";
+import { hasRegisteredRobotClass, machineNotTickable, machineReach } from "../dist/test/astribot/lib/machineReach.js";
 import {
   isRobotNode,
   robotPowerActionBlocked,
