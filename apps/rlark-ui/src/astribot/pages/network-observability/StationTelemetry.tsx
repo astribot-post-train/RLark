@@ -1,50 +1,70 @@
-import { useEffect, useId, useMemo, useState } from "react";
-import { stationsApi, type StationItem } from "../../api";
+import { useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useClusters } from "../../components/useClusters";
-import {
-  stationTelemetryFreshnessMs,
-  stationTelemetryPaths,
-  stationTelemetrySample,
-  type StationTelemetryPath,
-} from "../../lib/stationTelemetry";
-import {
-  buildStationOverview,
-  stationClusterLabels,
-} from "../../lib/stationOverview";
-import {
-  recordStationTrends,
-  type StationTrends,
-} from "../../lib/stationTrends";
+import { bilingual } from "../../i18n";
+import { stationClusterLabels } from "../../lib/stationOverview";
 import { StationMap, type StationNodeSelection } from "./StationMap";
+import type { LabelPair } from "./stationMap";
 import { StationOverview } from "./StationOverview";
-import {
-  recordStationLinkHistory,
-  type StationLinkHistory,
-} from "./stationMap";
+import { useStationTelemetry } from "./useStationTelemetry";
+import "./station-telemetry.css";
 
-function stationMapPaths(
-  paths: StationTelemetryPath[],
-  overview: ReturnType<typeof buildStationOverview>,
-  cluster: string,
-  node: string,
-) {
-  return paths.filter(
-    (path) =>
-      overview.members.has(path.destination) &&
-      (!cluster || path.sourceCluster === cluster) &&
-      (!node || path.sourceNode === node),
-  );
-}
+type View = "global" | "station";
 
-const tabLabels = {
+const tabLabels: Record<View, LabelPair> = {
   global: ["全局拓扑", "Global topology"],
   station: ["节点路径", "Node paths"],
-} as const;
+};
 
-const emptyMapLabels = {
-  loaded: ["暂无可展示的 Station 节点", "No Station nodes to display"],
-  loading: ["加载 Station 上报…", "Loading Station reports…"],
-} as const;
+function TopologyTabs({
+  id,
+  view,
+  zh,
+  onView,
+}: {
+  id: string;
+  view: View;
+  zh: boolean;
+  onView: (view: View) => void;
+}) {
+  const t = bilingual(zh);
+  const other = view === "global" ? "station" : "global";
+  const keyTargets: Record<string, View | undefined> = {
+    ArrowLeft: other,
+    ArrowRight: other,
+    Home: "global",
+    End: "station",
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    const next = keyTargets[event.key];
+    if (!next) return;
+    event.preventDefault();
+    onView(next);
+    document.getElementById(`${id}-${next}-tab`)?.focus();
+  };
+  return (
+    <div
+      className="station-topology-tabs"
+      role="tablist"
+      aria-label={t("拓扑视图", "Topology views")}
+    >
+      {(["global", "station"] as const).map((tab) => (
+        <button
+          type="button"
+          role="tab"
+          id={`${id}-${tab}-tab`}
+          key={tab}
+          aria-selected={view === tab}
+          aria-controls={`${id}-${tab}-panel`}
+          tabIndex={view === tab ? 0 : -1}
+          onClick={() => onView(tab)}
+          onKeyDown={onKeyDown}
+        >
+          {t(...tabLabels[tab])}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function StationTelemetry({
   zh,
@@ -57,126 +77,23 @@ export function StationTelemetry({
   cluster: string;
   node: string;
 }) {
+  const t = bilingual(zh);
   const clusters = useClusters();
   const tabID = useId();
-  const [tab, setTab] = useState<"global" | "station">("global");
+  const [view, setView] = useState<View>("global");
+  // Every inspection is a visit of its own, so choosing the same pair again opens it anew.
   const [entry, setEntry] = useState<StationNodeSelection & { visit: number }>({
     visit: 0,
   });
-  const [snapshot, setSnapshot] = useState<{
-    items: StationItem[];
-    paths: StationTelemetryPath[];
-    trends: StationTrends;
-    linkHistory: StationLinkHistory;
-    scope: string;
-    now: number;
-  } | null>(null);
-  const [failed, setFailed] = useState(false);
-  const scope = JSON.stringify([cluster, node]);
-  useEffect(() => {
-    if (paused) return;
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
-      try {
-        let next: string | undefined;
-        const seen = new Set<string>();
-        const items: StationItem[] = [];
-        do {
-          if (next && seen.has(next))
-            throw new Error("Station pagination did not advance");
-          if (next) seen.add(next);
-          const result = await stationsApi.list(
-            { limit: "200", continue: next },
-            abort.signal,
-          );
-          items.push(...result.items);
-          next = result.continue;
-        } while (next && !abort.signal.aborted);
-        if (!abort.signal.aborted) {
-          const now = Date.now();
-          const current = stationTelemetryPaths(items, now);
-          setSnapshot((previous) => {
-            const paths = stationTelemetrySample(
-              previous?.paths ?? [],
-              current,
-            );
-            const overview = buildStationOverview(items, paths, cluster, node);
-            return {
-              items,
-              paths,
-              trends: recordStationTrends(previous?.trends, paths, now),
-              linkHistory: recordStationLinkHistory(
-                previous?.scope === scope ? previous.linkHistory : undefined,
-                stationMapPaths(paths, overview, cluster, node),
-                overview.scoped,
-                now,
-              ),
-              scope,
-              now,
-            };
-          });
-          setFailed(false);
-        }
-      } catch {
-        if (!abort.signal.aborted) {
-          setFailed(true);
-          const now = Date.now();
-          setSnapshot(
-            (previous) =>
-              previous && {
-                ...previous,
-                now,
-                trends: recordStationTrends(previous.trends, [], now),
-                linkHistory: recordStationLinkHistory(
-                  previous.linkHistory,
-                  [],
-                  [],
-                  now,
-                ),
-                paths: previous.paths.map((path) =>
-                  now - Date.parse(path.observedAt) >
-                  stationTelemetryFreshnessMs
-                    ? { ...path, stale: true }
-                    : path,
-                ),
-              },
-          );
-        }
-      } finally {
-        if (!abort.signal.aborted)
-          timer = setTimeout(() => void read(), 30_000);
-      }
-    }
-    void read();
-    return () => {
-      abort.abort();
-      clearTimeout(timer);
-    };
-  }, [paused, cluster, node]);
-
-  const overview = useMemo(
-    () =>
-      buildStationOverview(
-        snapshot?.items ?? [],
-        snapshot?.paths ?? [],
-        cluster,
-        node,
-      ),
-    [snapshot, cluster, node],
-  );
+  const { loading, failed, now, paths, mapPaths, overview, trends, linkHistory } =
+    useStationTelemetry(paused, cluster, node);
   const labels = useMemo(
     () => stationClusterLabels(clusters, overview.nodes),
     [clusters, overview.nodes],
   );
-  const inventory = overview.scoped;
-  const rows = useMemo(
-    () => stationMapPaths(snapshot?.paths ?? [], overview, cluster, node),
-    [snapshot, overview, cluster, node],
-  );
   const inspect = (selection: StationNodeSelection) => {
     setEntry((previous) => ({ ...selection, visit: previous.visit + 1 }));
-    setTab("station");
+    setView("station");
     requestAnimationFrame(() =>
       document.getElementById(`${tabID}-station-tab`)?.focus(),
     );
@@ -188,77 +105,37 @@ export function StationTelemetry({
     >
       {failed && (
         <p role="status">
-          {zh ? "无法刷新 Station 上报" : "Could not refresh Station reports"}
+          {t("无法刷新 Station 上报", "Could not refresh Station reports")}
         </p>
       )}
       <div className="station-topology-header">
-        <h2 id="station-telemetry-heading">
-          {zh ? "网络拓扑" : "Network topology"}
-        </h2>
-        <div
-          className="station-topology-tabs"
-          role="tablist"
-          aria-label={zh ? "拓扑视图" : "Topology views"}
-        >
-          {(["global", "station"] as const).map((view) => (
-            <button
-              type="button"
-              role="tab"
-              id={`${tabID}-${view}-tab`}
-              key={view}
-              aria-selected={tab === view}
-              aria-controls={`${tabID}-${view}-panel`}
-              tabIndex={tab === view ? 0 : -1}
-              onClick={() => setTab(view)}
-              onKeyDown={(event) => {
-                if (
-                  !["ArrowLeft", "ArrowRight", "Home", "End"].includes(
-                    event.key,
-                  )
-                )
-                  return;
-                event.preventDefault();
-                const next =
-                  event.key === "Home"
-                    ? "global"
-                    : event.key === "End"
-                      ? "station"
-                      : view === "global"
-                        ? "station"
-                        : "global";
-                setTab(next);
-                document.getElementById(`${tabID}-${next}-tab`)?.focus();
-              }}
-            >
-              {tabLabels[view][zh ? 0 : 1]}
-            </button>
-          ))}
-        </div>
+        <h2 id="station-telemetry-heading">{t("网络拓扑", "Network topology")}</h2>
+        <TopologyTabs id={tabID} view={view} zh={zh} onView={setView} />
       </div>
       <div
         role="tabpanel"
         id={`${tabID}-global-panel`}
         aria-labelledby={`${tabID}-global-tab`}
-        hidden={tab !== "global"}
+        hidden={view !== "global"}
       >
-        {rows.length > 0 || inventory.length > 0 ? (
+        {mapPaths.length > 0 || overview.scoped.length > 0 ? (
           <StationMap
-            paths={rows}
-            stationPaths={snapshot?.paths ?? []}
+            paths={mapPaths}
+            stationPaths={paths}
             members={overview.nodes}
-            history={
-              snapshot?.scope === scope ? snapshot.linkHistory : undefined
-            }
-            now={snapshot?.now ?? 0}
-            inventory={inventory}
+            history={linkHistory}
+            now={now}
+            inventory={overview.scoped}
             labels={labels}
             zh={zh}
-            paused={paused || tab !== "global"}
+            paused={paused || view !== "global"}
             onInspect={inspect}
           />
         ) : (
           <p className="station-muted" role="status">
-            {emptyMapLabels[snapshot ? "loaded" : "loading"][zh ? 0 : 1]}
+            {loading
+              ? t("加载 Station 上报…", "Loading Station reports…")
+              : t("暂无可展示的 Station 节点", "No Station nodes to display")}
           </p>
         )}
       </div>
@@ -266,7 +143,7 @@ export function StationTelemetry({
         role="tabpanel"
         id={`${tabID}-station-panel`}
         aria-labelledby={`${tabID}-station-tab`}
-        hidden={tab !== "station"}
+        hidden={view !== "station"}
       >
         <StationOverview
           key={entry.visit}
@@ -274,10 +151,10 @@ export function StationTelemetry({
           zh={zh}
           data={overview}
           labels={labels}
-          trends={snapshot?.trends}
-          trendNow={snapshot?.now ?? 0}
-          loading={!snapshot}
-          paused={paused || tab !== "station"}
+          trends={trends}
+          trendNow={now}
+          loading={loading}
+          paused={paused || view !== "station"}
         />
       </div>
     </section>

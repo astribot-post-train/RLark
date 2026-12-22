@@ -1,3 +1,5 @@
+import { bilingual } from "../../i18n.js";
+
 export function shouldShowRegistryFallback(input: {
   disabled: boolean;
   errorStatus: number | null;
@@ -7,20 +9,21 @@ export function shouldShowRegistryFallback(input: {
 }
 
 export function recordedTransportLabel(transport: string, zh: boolean): string {
-  if (transport === "ssh_relay") return zh ? "SSH 中继" : "SSH Relay";
-  if (transport === "direct_tcp") return zh ? "TCP 直连" : "Direct TCP";
+  const t = bilingual(zh);
+  if (transport === "ssh_relay") return t("SSH 中继", "SSH Relay");
+  if (transport === "direct_tcp") return t("TCP 直连", "Direct TCP");
   return transport;
 }
 
 export function textWidth(text: string, fontSize: number): number {
   let width = 0;
   for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    width += code > 0xff ? fontSize : fontSize * 0.6;
+    width += char.codePointAt(0)! > 0xff ? fontSize : fontSize * 0.6;
   }
   return width;
 }
 
+/** The text, or as much of its beginning as fits before an ellipsis. */
 export function fitLabel(
   text: string,
   maxWidth: number,
@@ -39,5 +42,5 @@ export function fitLabel(
     if (textWidth(candidate, fontSize) <= maxWidth) lo = mid;
     else hi = mid - 1;
   }
-  return lo === 0 ? ellipsis : chars.slice(0, lo).join("") + ellipsis;
+  return chars.slice(0, lo).join("") + ellipsis;
 }

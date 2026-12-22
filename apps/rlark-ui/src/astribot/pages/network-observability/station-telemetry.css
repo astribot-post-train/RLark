@@ -1,0 +1,51 @@
+.station-topology-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.station-topology-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  border-radius: 5px 5px 0 0;
+  background: transparent;
+  padding: 9px 14px;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+}
+.station-topology-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--blue);
+  background: var(--blue-bg);
+  color: var(--ink);
+}
+.station-topology-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.station-muted {
+  color: var(--muted);
+}
+.network-observability-page .station-pod-unconfigured {
+  width: 100%;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  padding: 12px 14px;
+  color: var(--muted);
+}
+.station-pod-unconfigured strong {
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .network-observability-page .station-observability-panel {
+    padding: 10px;
+  }
+}
