@@ -46,7 +46,7 @@ test("labels stay within the box width", () => {
 });
 
 test("Station is the only page topology and stays reachable when Pod metrics are disabled", async () => {
-  const [page, admin, css, theme] = await Promise.all([
+  const [page, admin, canvasStyles, theme] = await Promise.all([
     readFile(
       new URL("../../src/astribot/network-observability/NetworkObservabilityPage.tsx", import.meta.url),
       "utf8",
@@ -54,7 +54,7 @@ test("Station is the only page topology and stays reachable when Pod metrics are
     readFile(new URL("../../src/admin/AdminApp.tsx", import.meta.url), "utf8"),
     readFile(
       new URL(
-        "../../src/astribot/pages/network-observability/station-map.css",
+        "../../src/astribot/pages/network-observability/station-map-canvas.css",
         import.meta.url,
       ),
       "utf8",
@@ -68,13 +68,13 @@ test("Station is the only page topology and stays reachable when Pod metrics are
   assert.doesNotMatch(page, /<LiveTopology|<RegistryTopologyView|<Topology|netobs-topology-heading/);
   assert.match(page, /<PathDetail/);
   assert.match(page, /retryAfterDisabled/);
-  assert.match(css, /station-map-port/);
+  assert.match(canvasStyles, /station-map-port/);
   assert.match(page, /shouldShowRegistryFallback/);
   assert.match(page, /page-content resource-page network-observability-page/);
   assert.doesNotMatch(page, /mockBackend|NETWORK_OBS_V1ALPHA1/);
   assert.doesNotMatch(admin, /setNetworkObsDisabled|networkObservabilityApi/);
-  assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.match(css, /animation-play-state:\s*paused/);
+  assert.match(canvasStyles, /prefers-reduced-motion:\s*reduce/);
+  assert.match(canvasStyles, /animation-play-state:\s*paused/);
   assert.match(theme, /--canvas:\s*#f7f7f5/);
   assert.match(theme, /#root \.theme-dark \{[\s\S]*--canvas:\s*#0b1320/);
   assert.match(theme, /#root \.theme-dark \{[\s\S]*--panel:\s*#152233/);

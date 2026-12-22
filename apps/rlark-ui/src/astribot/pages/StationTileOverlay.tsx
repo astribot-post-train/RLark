@@ -17,7 +17,8 @@ import {
   admissionStateClass, admissionStateLabel, machineModel, type NodeAdmission, type SiteNode,
 } from "../lib/siteNodeDisplay";
 import { shortUID, stationNetworkState, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
-import { stationCardIDs, type StationTileState } from "../lib/stationTile";
+import { stationCardNameID, stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
+import type { StationTileState } from "../lib/stationTile";
 import { NetworkBadge } from "./StationFields";
 
 interface OverlayRobot {
@@ -51,7 +52,9 @@ export function StationTileOverlay({
   const { station, node, labels, admin, zh } = robot;
   const t = bilingual(zh);
   const { name, namespace } = station.metadata;
-  const { detailsID, nameID, expanderID } = stationCardIDs(station);
+  const detailsID = stationDetailsID(station);
+  const nameID = stationCardNameID(station);
+  const expanderID = stationExpanderID(station);
   const expandTitle = expanded ? t("收起详情", "Collapse details") : t("展开详情", "Expand details");
   return (
     <div className="station-tile-overlay is-top">

@@ -3,7 +3,7 @@ import { Activity, Box, Camera, RefreshCw, Trash2 } from "lucide-react";
 import { robotModelsApi, type RobotModelItem } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { bilingual } from "../i18n";
-import { partLabel } from "../lib/bodyCapabilities";
+import { partLabel, type BodyCapabilities } from "../lib/bodyCapabilities";
 import "./RobotModels.css";
 
 const referenceTotal = (model: RobotModelItem) => {
@@ -20,6 +20,86 @@ const referenceSummary = (model: RobotModelItem, zh: boolean) => {
     `References · ${r.nodeClasses} classes · ${r.nodes} nodes · ${r.machines} machines · ${r.nodeAdmissions} admissions · ${r.nodeJoins} joins`,
   );
 };
+
+function CameraCapabilities({ capabilities, zh }: { capabilities: BodyCapabilities; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <section>
+      <h3>
+        <Camera size={16} aria-hidden="true" />
+        {t("相机", "Cameras")}
+      </h3>
+      <dl className="robot-model-variants">
+        {capabilities.variants.map((variant) => (
+          <div key={variant.id}>
+            <dt>
+              <code>{variant.id}</code>
+              <small>
+                {variant.cameras.length}
+                {t(" 路彩色 JPEG", " color JPEG views")}
+              </small>
+            </dt>
+            <dd>
+              {variant.cameras.map((camera) => (
+                <span key={camera}>{partLabel(camera, zh)}</span>
+              ))}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <h4>{t("末端与部件端点", "End effectors and component endpoints")}</h4>
+      <p>
+        {capabilities.endpoints.map((point) => partLabel(point, zh)).join(t("、", ", "))}
+      </p>
+      <p>
+        {t(
+          "位置 3 维（XYZ） · 姿态 4 维（四元数 XYZW）",
+          "Position 3D (XYZ) · Orientation 4D (XYZW quaternion)",
+        )}
+      </p>
+    </section>
+  );
+}
+
+function JointCapabilities({
+  jointGroups,
+  zh,
+}: {
+  jointGroups: BodyCapabilities["jointGroups"];
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  return (
+    <section>
+      <h3>
+        <Activity size={16} aria-hidden="true" />
+        {t("本体关节", "Body joints")}
+      </h3>
+      <table className="robot-model-joints">
+        <thead>
+          <tr>
+            <th scope="col">{t("部件", "Component")}</th>
+            <th scope="col">{t("维度", "Dimensions")}</th>
+            <th scope="col">{t("位置 / 速度", "Position / velocity")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {jointGroups.map((group) => (
+            <tr key={group.id}>
+              <th scope="row">{partLabel(group.id, zh)}</th>
+              <td>{group.dimensions}</td>
+              <td>
+                {group.positionUnit && group.velocityUnit
+                  ? `${group.positionUnit} / ${group.velocityUnit}`
+                  : t("驱动原始值", "Raw driver values")}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
 
 function RobotModelCard({
   model,
@@ -64,83 +144,15 @@ function RobotModelCard({
       </header>
       {model.capabilities && (
         <div className="robot-model-capabilities">
-          <section>
-            <h3>
-              <Camera size={16} aria-hidden="true" />
-              {t("相机", "Cameras")}
-            </h3>
-            <dl className="robot-model-variants">
-              {model.capabilities.variants.map((variant) => (
-                <div key={variant.id}>
-                  <dt>
-                    <code>{variant.id}</code>
-                    <small>
-                      {variant.cameras.length}
-                      {t(" 路彩色 JPEG", " color JPEG views")}
-                    </small>
-                  </dt>
-                  <dd>
-                    {variant.cameras.map((camera) => (
-                      <span key={camera}>{partLabel(camera, zh)}</span>
-                    ))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <h4>{t("末端与部件端点", "End effectors and component endpoints")}</h4>
-            <p>
-              {model.capabilities.endpoints
-                .map((point) => partLabel(point, zh))
-                .join(t("、", ", "))}
-            </p>
-            <p>
-              {t(
-                "位置 3 维（XYZ） · 姿态 4 维（四元数 XYZW）",
-                "Position 3D (XYZ) · Orientation 4D (XYZW quaternion)",
-              )}
-            </p>
-          </section>
-          <section>
-            <h3>
-              <Activity size={16} aria-hidden="true" />
-              {t("本体关节", "Body joints")}
-            </h3>
-            <table className="robot-model-joints">
-              <thead>
-                <tr>
-                  <th scope="col">{t("部件", "Component")}</th>
-                  <th scope="col">{t("维度", "Dimensions")}</th>
-                  <th scope="col">{t("位置 / 速度", "Position / velocity")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {model.capabilities.jointGroups.map((group) => (
-                  <tr key={group.id}>
-                    <th scope="row">{partLabel(group.id, zh)}</th>
-                    <td>{group.dimensions}</td>
-                    <td>
-                      {group.positionUnit && group.velocityUnit
-                        ? `${group.positionUnit} / ${group.velocityUnit}`
-                        : t("驱动原始值", "Raw driver values")}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+          <CameraCapabilities capabilities={model.capabilities} zh={zh} />
+          <JointCapabilities jointGroups={model.capabilities.jointGroups} zh={zh} />
         </div>
       )}
     </article>
   );
 }
 
-export function RobotModelsPage({
-  zh,
-  navigate,
-}: {
-  zh: boolean;
-  navigate: (id: string, sub?: string) => void;
-}) {
+function useRobotModels(zh: boolean) {
   const t = bilingual(zh);
   const [models, setModels] = useState<RobotModelItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -186,6 +198,19 @@ export function RobotModelsPage({
         setBusy("");
       });
   };
+
+  return { models, loading, error, busy, refresh, remove };
+}
+
+export function RobotModelsPage({
+  zh,
+  navigate,
+}: {
+  zh: boolean;
+  navigate: (id: string, sub?: string) => void;
+}) {
+  const t = bilingual(zh);
+  const { models, loading, error, busy, refresh, remove } = useRobotModels(zh);
 
   return (
     <section className="table-page robot-models-page">

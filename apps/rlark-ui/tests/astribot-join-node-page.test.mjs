@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { joinCodeRequest, newJoinCodeForm, readJoinCodeForm } from "../dist/test/astribot/lib/joinCodeForm.js";
 
 const joinFiles = [
   "JoinNode.tsx",
   "UnjoinedMachines.tsx",
+  "UnjoinedMachineFilters.tsx",
+  "UnjoinedMachineSelection.tsx",
   "UnjoinedMachineRows.tsx",
+  "useUnjoinedMachines.ts",
+  "../lib/machineSelection.ts",
   "ClassCredentialsPanel.tsx",
   "SSHJoin.tsx",
+  "SSHJoinForm.tsx",
   "JoinCode.tsx",
+  "JoinCodeFields.tsx",
+  "JoinCodeAdvanced.tsx",
+  "../lib/joinCodeForm.ts",
   "JoinOperationRail.tsx",
+  "JoinOperationRow.tsx",
+  "joinOperations.ts",
   "JoinMethodShared.tsx",
 ];
 const page = (await Promise.all(joinFiles.map((f) => readFile(new URL(`../src/astribot/pages/${f}`, import.meta.url), "utf8")))).join("\n");
@@ -28,6 +39,7 @@ const styles = [
 const dialog = (await Promise.all([
   readFile(new URL("../src/astribot/pages/JoinMachinesDialog.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/JoinMachinesFields.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useJoinMachinesForm.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useJoinMachinesSubmit.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const dialogStyles = await readFile(new URL("../src/astribot/pages/JoinMachinesDialog.css", import.meta.url), "utf8");
@@ -42,7 +54,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /const scanned = scanJoinMachines\(list\?\.items \?\? \[\], clusterID, now, scanID\)/);
   assert.match(page, /<DiscoveryScanControl/);
   assert.doesNotMatch(page, /siteDiscovery\.intervalSeconds/);
-  assert.match(page, /Unknown: zh \? "类型待确认" : "Unclassified"/);
+  assert.match(page, /Unknown: t\("类型待确认", "Unclassified"\)/);
   assert.match(page, /open = accessOpen \?\? \(scanClasses.length > 0 && !allClassesConfigured\)/);
   assert.match(page, /className="join-body"/);
   assert.match(page, /className="join-main"/);
@@ -52,7 +64,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /className="join-machine-location"/);
   assert.match(page, /className="join-machine-reach"/);
   assert.match(page, /hasRegisteredRobotClass\(machine, (?:list\?\.classes \?\? \{\}|classes)\)/);
-  assert.match(page, /reach \? \([\s\S]*Orin \{zh \? "上联" : "entry"\}[\s\S]*SSH ·/);
+  assert.match(page, /reach && \([\s\S]*Orin \{t\("上联", "entry"\)\}[\s\S]*!reach && Boolean\(machine\.port\) && \([\s\S]*SSH ·/);
   assert.match(page, /className="join-machine-action"/);
   assert.match(page, /className={`join-selection-bar/);
   assert.doesNotMatch(page, /className="join-hero"/);
@@ -101,7 +113,10 @@ test("the password dialog writes class credentials before admitting", () => {
   assert.match(dialog, /aria-modal="true"/);
   assert.match(dialog, /joinCredentialGroups\(\s*machines\s*\.map\(/);
   assert.match(dialog, /joinCredentialProblem\(groups, credentials, zh\)/);
-  assert.ok(dialog.indexOf("!canSubmitMachines") < dialog.indexOf("machinesApi.setClassAccess"), "stale selection is rejected before writing credentials");
+  assert.match(dialog, /if \(!input\.canSubmitMachines\)/);
+  assert.match(dialog, /if \(validationError\) \{\s*setProblem\(validationError\);\s*return;\s*\}[\s\S]*?void run\(/);
+  assert.match(dialog, /await saveClassPasswords\(input\);\s*const result = await machinesApi\.admit\(/);
+  assert.ok(dialog.indexOf("!input.canSubmitMachines") < dialog.indexOf("machinesApi.setClassAccess"), "stale selection is rejected before writing credentials");
   assert.ok(dialog.indexOf("machinesApi.setClassAccess") < dialog.indexOf("machinesApi.admit"), "credentials are written before admit");
   assert.match(dialog, /node_password: typed\.password/);
   assert.match(dialog, /cluster_id: clusterID/);
@@ -127,16 +142,19 @@ test("SSH advanced settings use labeled controls with visible help and a stacked
   assert.match(styles, /@media \(max-width: 760px\)\s*\{[\s\S]*\.join-form-advanced \.join-ssh-advanced-fields[\s\S]*grid-template-columns: minmax\(0, 1fr\)/);
 });
 
-test("join code shows required robot fields in the main form and keeps optional fields under advanced settings", () => {
+test("join code shows required robot fields in the main form and keeps optional fields under advanced settings", async () => {
   const code = page.slice(page.indexOf("export function JoinCode("));
   const advancedStart = code.indexOf('<details className="join-node-advanced join-form-advanced astribot-disclosure" ref={advanced}>');
   const mainForm = code.slice(0, advancedStart);
-  const advanced = code.match(/<details className="join-node-advanced join-form-advanced astribot-disclosure" ref=\{advanced\}>([\s\S]*?)<\/details>/)?.[1];
-  assert.ok(advancedStart > 0 && advanced);
+  const advanced = await readFile(new URL("../src/astribot/pages/JoinCodeAdvanced.tsx", import.meta.url), "utf8");
+  const details = advanced.match(/<details className="join-node-advanced join-form-advanced astribot-disclosure" ref=\{advanced\}>([\s\S]*?)<\/details>/)?.[1];
+  assert.ok(advancedStart > 0 && details);
+  assert.match(code, /<JoinCodeFields[\s\S]*<JoinCodeAdvanced/);
   assert.match(mainForm, /机器人型号 \*/);
   assert.match(mainForm, /机器人配置（NodeClass）\*/);
-  assert.match(advanced, /<JoinAdvancedSummary zh=\{zh\} hint=\{advancedHint\}/);
-  assert.match(advanced, /robot && \([\s\S]*<fieldset[\s\S]*<legend>[\s\S]*机器人标识/);
+  assert.match(details, /<JoinAdvancedSummary zh=\{zh\} hint=\{advancedHint\}/);
+  assert.match(details, /\{robot && <RobotIdentity [\s\S]*<NetworkFields [\s\S]*<SchedulingFields /);
+  assert.match(advanced, /function RobotIdentity\([\s\S]*<fieldset[\s\S]*<legend>[\s\S]*机器人标识/);
   assert.match(advanced, /<legend>[\s\S]*网络[\s\S]*<legend>[\s\S]*节点调度/);
   assert.match(code, /schedulingInvalid && advanced.current\) advanced.current.open = true/);
   assert.match(code, /发码前请选择机器人型号和配置/);
@@ -162,5 +180,27 @@ test("ordinary servers can issue a code without robot configuration", () => {
 test("a failed join record is cleared by RLark: a stopped batch join is withdrawn, an expired code's record cleared", () => {
   assert.match(page, /clear: status === "failed" && !overSSH \? \(\) => machinesApi\.withdraw\(row\.machine\.name\)/);
   assert.match(page, /clear: expired \? \(\) => selfHealApi\.clearNodeRecord\(clusterID, admission\.node_name,/);
-  assert.match(page, /\{zh \? "清除记录" : "Clear record"\}/);
+  assert.match(page, /\{t\("清除记录", "Clear record"\)\}/);
+});
+
+test("a robot's code carries its class, model and default labels, and a typed value replaces the default", () => {
+  const classes = { s1u: { kind: "Robot", labels: { "rlark.io/robot-model": "s1u", zone: "lab" } } };
+  const form = { ...newJoinCodeForm, nodeName: " s1u-09-x86 ", nodeClass: "s1u" };
+  const request = (value) => joinCodeRequest("robots", value, readJoinCodeForm(value, classes));
+  assert.deepEqual(request(form), {
+    cluster_id: "robots",
+    node_name: "s1u-09-x86",
+    node_class: "s1u",
+    machine: { category: "Robot", model: "s1u" },
+    labels: { "rlark.io/robot-model": "s1u", zone: "lab", "rlark.io/node-category": "robot", "rlark.io/robot-id": "s1u-09" },
+    taints: ["rlark.io/node-category=robot:NoSchedule"],
+    ttl_seconds: 7200,
+  });
+  assert.deepEqual(request({ ...form, labels: "a=b", taints: "", site: " lab " }), {
+    cluster_id: "robots", node_name: "s1u-09-x86", site: "lab", node_class: "s1u",
+    machine: { category: "Robot", model: "s1u" }, labels: { a: "b" }, ttl_seconds: 7200,
+  });
+  assert.deepEqual(request({ ...newJoinCodeForm, kind: "Server", nodeName: "office", public: true }), {
+    cluster_id: "robots", node_name: "office", machine: { category: "Server" }, ttl_seconds: 7200, public: true,
+  });
 });

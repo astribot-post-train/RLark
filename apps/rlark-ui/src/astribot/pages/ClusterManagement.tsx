@@ -5,8 +5,9 @@ import { PageToolbar, Pagination, useColumnFilter } from "../../components/share
 import { clusterTypes } from "../api";
 import { useRobotPower } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
+import { clusterPhaseLabels } from "../lib/clusterDisplay";
 import { ClusterActionConfirmDialog } from "./ClusterActionConfirmDialog";
-import { ClusterDetail, clusterPhaseLabels } from "./ClusterDetail";
+import { ClusterDetail } from "./ClusterDetail";
 import { ClusterTable } from "./ClusterTable";
 import { useClusterFilters } from "./useClusterFilters";
 import { useClusterLifecycle } from "./useClusterLifecycle";

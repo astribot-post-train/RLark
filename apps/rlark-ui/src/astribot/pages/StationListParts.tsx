@@ -1,23 +1,11 @@
-import type { ComponentProps, ReactNode } from "react";
-import { AlertTriangle, Check, ChevronDown, Server } from "lucide-react";
-import type { ClusterSummary } from "../../types";
+import { ChevronDown, Server } from "lucide-react";
 import type { StationItem } from "../api";
 import { NodeName } from "../components/NodeName";
-import type { NodeRestartRequest } from "../components/useNodeRestart";
+import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
-import type { CameraFps } from "../lib/cameras";
-import {
-  outstandingRestart,
-  restartPhaseLabel,
-  type NodeRestartObservation,
-} from "../lib/nodeRestart";
-import { rejoinBusy, rejoinObservation, type RobotRejoinCardState } from "../lib/robotRejoinTask";
-import {
-  admissionStateLabel,
-  machineModel,
-  type NodeAdmission,
-  type SiteNode,
-} from "../lib/siteNodeDisplay";
+import { outstandingRestart, restartPhaseLabel } from "../lib/nodeRestart";
+import { rejoinBusy, rejoinObservation } from "../lib/robotRejoinTask";
+import { admissionStateLabel, machineModel } from "../lib/siteNodeDisplay";
 import {
   shortUID,
   stationPhase,
@@ -25,123 +13,49 @@ import {
   stationStatusClass,
 } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
-import type { FleetStation } from "../lib/stationFleet";
+import { stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
+import { keyOf, selectionKey } from "../lib/stationKeys";
 import { StationCard, type StationCardVariant } from "./StationCard";
-import { keyOf } from "./useStationsData";
+import type { StationRestart } from "./StationTileActions";
+import { holderNodeOf, type StationsPageModel } from "./useStationsPage";
 
-export interface FleetGroup {
-  id: string;
-  name: string;
-  items: FleetStation[];
-  online: number;
-  alerts: number;
+interface StationPartProps {
+  page: StationsPageModel;
+  item: StationItem;
 }
 
-export type StationCardActions = Pick<
-  ComponentProps<typeof StationCard>,
-  "onToggle" | "onChoose" | "onZoom"
-> & {
-  press: ComponentProps<typeof StationCard>["power"]["press"];
-  start: () => void;
-  run: () => void;
-};
-
-export function OperationToast({
-  state,
-  inDialog,
-  pendingTitle,
-  pendingBody,
-  failedTitle,
-  sentTitle,
-  zh,
-}: {
-  state: { pending: boolean; failed: boolean; message: string; clear: () => void };
-  inDialog: boolean;
-  pendingTitle: string;
-  pendingBody: string;
-  failedTitle: string;
-  sentTitle: string;
-  zh: boolean;
-}) {
-  const t = bilingual(zh);
-  const title = state.pending ? pendingTitle : state.failed ? failedTitle : sentTitle;
+export function StationHolderSwitch({ page, item }: StationPartProps) {
+  if (!page.fleet.isHolderItem(item)) return null;
   return (
-    <div
-      className={`stations-power-toast${inDialog ? " stations-power-toast-in-dialog" : ""}${state.failed ? " is-error" : ""}`}
-      role={state.failed ? "alert" : "status"}
-    >
-      <span
-        className={`stations-power-toast-icon${state.pending ? " is-pending" : ""}`}
-        aria-hidden="true"
-      >
-        {state.pending ? (
-          <span className="stations-power-spinner" />
-        ) : state.failed ? (
-          <AlertTriangle size={16} />
-        ) : (
-          <Check size={16} />
-        )}
-      </span>
-      <div className="stations-power-toast-copy">
-        <strong>{title}</strong>
-        <p>{state.pending ? pendingBody : state.message}</p>
-      </div>
-      {!state.pending && (
-        <button
-          type="button"
-          className="stations-power-toast-close"
-          onClick={state.clear}
-          aria-label={t("关闭", "Dismiss")}
-        >
-          ×
-        </button>
-      )}
-    </div>
+    <RobotHolderSwitch
+      node={holderNodeOf(page, item)}
+      machine={page.holderMachines[item.metadata.name]}
+      zh={page.zh}
+    />
   );
 }
 
 // Inventory rows: the quiet-list grammar for non-robot nodes — icon, name, a dot status word, mono facts and a chevron.
-export function StationInventoryRow({
-  item,
-  cluster,
-  node,
-  siteNode,
-  admission,
-  admissions,
-  state,
-  holderSwitch,
-  onChoose,
-  onToggle,
-}: {
-  item: StationItem;
-  cluster?: ClusterSummary;
-  node: { metadata: { name: string; annotations?: Record<string, string> } };
-  siteNode?: SiteNode;
-  admission?: NodeAdmission;
-  admissions: { show: boolean; loading: boolean };
-  state: { isHolder: boolean; chosen: boolean; expanded: boolean; now: number; zh: boolean };
-  holderSwitch: ReactNode;
-  onChoose: (checked: boolean) => void;
-  onToggle: () => void;
-}) {
-  const { isHolder, chosen, expanded, now, zh } = state;
+export function StationInventoryRow({ page, item }: StationPartProps) {
+  const { data, fleet, selection, overlayState, admissions, zh } = page;
   const t = bilingual(zh);
-  const facts = stationFacts(item, cluster, now, zh);
+  const expanded = overlayState.openKey === keyOf(item);
+  const facts = stationFacts(item, page.clusterOf(item), data.now, zh);
   const phase = stationPhase(item);
-  const identityOff = siteNode?.identity_verified === "False";
-  const detailsID = `station-details-${item.metadata.namespace}-${item.metadata.name}`;
+  const admission = page.admissionOf(item);
+  const admissionsRead = overlayState.showAdmissions && !admissions.admissionsLoading;
   const toggleLabel = expanded ? t("关闭详情", "Close details") : t("展开详情", "Expand details");
   return (
     <div
       className={`station-inv${expanded ? " is-expanded" : ""}${phase === "Retired" ? " is-retired" : ""}`}
     >
       <div className="station-inv-row">
-        {isHolder ? (
+        {fleet.isHolderItem(item) ? (
           <input
             type="checkbox"
-            checked={chosen}
+            checked={selection.chosen.has(selectionKey(item))}
             aria-label={`${t("选择", "Select")} ${item.metadata.name}`}
-            onChange={(event) => onChoose(event.target.checked)}
+            onChange={(event) => selection.choose(item, event.target.checked)}
           />
         ) : (
           <span className="station-inv-icon" aria-hidden="true">
@@ -150,20 +64,19 @@ export function StationInventoryRow({
         )}
         <div className="station-inv-name">
           <h3>
-            <NodeName node={node} />
+            <NodeName node={data.nodeOf(item)} />
           </h3>
           <small>
-            {identityOff ? (
+            {data.siteNodeOf(item)?.identity_verified === "False" && (
               <strong className="is-alert">{t("身份不匹配", "identity mismatch")}</strong>
-            ) : null}
-            {admission ? (
+            )}
+            {admission && (
               <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span>
-            ) : admissions.show && !admissions.loading ? (
-              <span>{t("未用入网码", "No code")}</span>
-            ) : null}{" "}
+            )}
+            {!admission && admissionsRead && <span>{t("未用入网码", "No code")}</span>}{" "}
             <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>
           </small>
-          {holderSwitch}
+          <StationHolderSwitch page={page} item={item} />
         </div>
         <span className={`station-inv-status status ${stationStatusClass(phase)}`}>
           <i />
@@ -178,15 +91,15 @@ export function StationInventoryRow({
           ))}
         </dl>
         <button
-          id={`station-expand-${item.metadata.namespace}-${item.metadata.name}`}
+          id={stationExpanderID(item)}
           type="button"
           className="station-inv-expand"
           aria-expanded={expanded}
           aria-haspopup="dialog"
-          aria-controls={detailsID}
+          aria-controls={stationDetailsID(item)}
           aria-label={toggleLabel}
           title={toggleLabel}
-          onClick={onToggle}
+          onClick={() => overlayState.toggleOpen(item)}
         >
           <ChevronDown size={16} className={expanded ? "is-open" : ""} aria-hidden="true" />
         </button>
@@ -195,131 +108,92 @@ export function StationInventoryRow({
   );
 }
 
+// Only an S1U has a whole-machine restart: the tuner that acts on the request is its Addon's.
+function restartControl(page: StationsPageModel, item: StationItem): StationRestart | undefined {
+  const { fleet, zh } = page;
+  const { restart, restartPress } = page.actions;
+  const isS1U = machineModel(fleet.labelsOf(item)).toLowerCase() === "s1u";
+  if (item.spec.retired || !isS1U) return undefined;
+
+  const t = bilingual(zh);
+  const request = restart.requests[keyOf(item)];
+  const observation = fleet.restartObservationOf(item);
+  // A request of this page speaks for itself; one that another page wrote blocks a second.
+  const outstanding = request ? undefined : outstandingRestart(observation);
+  const phase = outstanding && restartPhaseLabel(outstanding.phase, zh);
+  const beingSent = request
+    ? request.phase === "sending"
+    : restart.activeLabel === item.metadata.name;
+  return {
+    available: stationPhase(item) === "Bound",
+    pending: restart.pending && beingSent,
+    blocked:
+      outstanding &&
+      t(
+        `节点上已有未完成的重启请求 ${outstanding.request}（${phase}）${outstanding.why ? `：${outstanding.why}` : ""}。等它结束后再提交新的请求。`,
+        `The Node already carries an unfinished restart request ${outstanding.request} (${phase})${outstanding.why ? `: ${outstanding.why}` : ""}. Wait for it to finish before asking again.`,
+      ),
+    request,
+    outstanding,
+    observation,
+    start: () => void restartPress(item),
+  };
+}
+
 export function StationCardItem({
+  page,
   item,
   variant,
-  holderMachine,
-  cluster,
-  node,
-  siteNode,
-  cameraReport,
-  admission,
-  labels,
-  powerNote,
-  display,
-  actions,
-  power,
-  restart,
-  recheckPending,
-  rejoin,
-}: {
-  item: StationItem;
-  variant: StationCardVariant;
-  holderMachine?: ComponentProps<typeof StationCard>["holderMachine"];
-  cluster?: ClusterSummary;
-  node: ComponentProps<typeof StationCard>["node"];
-  siteNode?: SiteNode;
-  cameraReport?: string;
-  admission?: NodeAdmission;
-  labels?: Record<string, string>;
-  powerNote?: string;
-  display: {
-    siteDataState: "loading" | "ready" | "unavailable";
-    now: number;
-    zh: boolean;
-    expanded: boolean;
-    liveEnabled: boolean;
-    fps: CameraFps;
-    chosen: boolean;
-  };
-  actions: StationCardActions;
-  power: {
-    pending: boolean;
-    request?: ComponentProps<typeof StationCard>["power"]["request"];
-  };
-  restart: {
-    pending: boolean;
-    activeLabel: string;
-    request?: NodeRestartRequest;
-    observation: NodeRestartObservation;
-  };
-  recheckPending: boolean;
-  rejoin: {
-    notice?: string;
-    task?: RobotRejoinCardState;
-    onSubmit: () => void;
-    onManual: () => void;
-  };
-}) {
-  const { siteDataState, now, zh, expanded, liveEnabled, fps, chosen } = display;
+}: StationPartProps & { variant: StationCardVariant }) {
+  const { actions, data, fleet, overlayState, selection, viewState, zh } = page;
   const t = bilingual(zh);
   const key = keyOf(item);
-  const rejoinPending = rejoinBusy(rejoin.task);
-  const rejoinCard = rejoin.task ? rejoinObservation(rejoin.task, zh) : undefined;
-  const outstanding = outstandingRestart(restart.observation);
-  const isS1U = !item.spec.retired && machineModel(labels).toLowerCase() === "s1u";
-  const restartAvailable = stationPhase(item) === "Bound" && isS1U;
-  const restartBlocked =
-    !restart.request && outstanding
-      ? t(
-          `节点上已有未完成的重启请求 ${outstanding.request}（${restartPhaseLabel(outstanding.phase, zh)}）${outstanding.why ? `：${outstanding.why}` : ""}。等它结束后再提交新的请求。`,
-          `The Node already carries an unfinished restart request ${outstanding.request} (${restartPhaseLabel(outstanding.phase, zh)})${outstanding.why ? `: ${outstanding.why}` : ""}. Wait for it to finish before asking again.`,
-        )
-      : undefined;
-
+  const cameraReport = page.cameraReportOf(item);
+  const rejoinTask = actions.rejoinTasks[key];
   return (
     <StationCard
-      holderMachine={holderMachine}
+      holderMachine={page.holderMachines[item.metadata.name]}
       station={item}
-      cluster={cluster}
-      node={node}
-      siteNode={siteNode}
+      cluster={page.clusterOf(item)}
+      node={data.nodeOf(item)}
+      siteNode={data.siteNodeOf(item)}
       cameraReport={cameraReport}
-      admission={admission}
-      labels={labels}
-      powerNote={powerNote}
-      siteDataState={siteDataState}
-      now={now}
+      admission={page.admissionOf(item)}
+      labels={fleet.labelsOf(item)}
+      powerNote={fleet.powerNoteOf(key)}
+      siteDataState={page.publicInventory && cameraReport ? "ready" : data.siteDataStateOf(item)}
+      now={data.now}
       zh={zh}
-      expanded={expanded}
-      liveEnabled={liveEnabled}
-      fps={fps}
-      chosen={chosen}
-      power={{ pending: power.pending, press: actions.press, request: power.request }}
-      restart={
-        isS1U
-          ? {
-              available: restartAvailable,
-              pending:
-                restart.pending &&
-                (restart.request
-                  ? restart.request.phase === "sending"
-                  : restart.activeLabel === item.metadata.name),
-              blocked: restartBlocked,
-              request: restart.request,
-              outstanding: restart.request ? undefined : outstanding,
-              observation: restart.observation,
-              start: actions.start,
-            }
-          : undefined
-      }
-      recheck={{ pending: recheckPending, run: actions.run }}
+      expanded={overlayState.openKey === key}
+      liveEnabled={viewState.cardLive}
+      fps={viewState.fps}
+      chosen={selection.chosen.has(selectionKey(item))}
+      power={{
+        pending: actions.power.pending,
+        request: actions.power.requests[key],
+        press: (action, label) => actions.powerPress(item, action, label),
+      }}
+      restart={restartControl(page, item)}
+      recheck={{
+        pending: actions.recheckKey === key,
+        run: () => void actions.recheck(item),
+      }}
       rejoin={{
         liveKey: key,
-        notice: rejoin.notice,
-        pending: rejoinPending,
-        task: rejoinCard,
+        notice: actions.rejoinNotice[key],
+        pending: rejoinBusy(rejoinTask),
+        task: rejoinTask && rejoinObservation(rejoinTask, zh),
         reason: t(
           "已入网的机器人按原 Machine 与 NodeClass 配置提交重接，不输入 SSH 口令。其他情况只说明原因并给出人工入口，不会新建记录。",
           "A robot that already joined submits a rejoin with its Machine and NodeClass configuration, and no SSH password. Any other case only explains why and offers the manual entry. No record is created.",
         ),
-        press: rejoin.onSubmit,
-        manual: rejoin.onManual,
+        press: () => actions.submitRobotRejoin(item, key),
+        manual: () => actions.manualRobotRejoin(item),
       }}
       variant={variant}
-      onToggle={actions.onToggle}
-      onChoose={actions.onChoose}
-      onZoom={actions.onZoom}
+      onToggle={() => overlayState.toggleOpen(item)}
+      onChoose={(checked) => selection.choose(item, checked)}
+      onZoom={(camera, trigger) => page.openZoom(item, camera, trigger)}
     />
   );
 }

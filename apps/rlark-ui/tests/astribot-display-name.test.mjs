@@ -10,6 +10,7 @@ import { astribotMockRoute, withMockDisplayName } from "../dist/test/astribot/mo
 import {
   clusterLabel,
   displayNameError,
+  displayNameFailure,
   displayNameMessage,
   displayNameRefusal,
   nodeLabel,
@@ -147,4 +148,10 @@ test("ClusterName adds the cluster ID only when it differs from the label", () =
     React.createElement(ClusterName, { clusters: [{ ...baidu, name: baidu.id, displayName: undefined }], namespace: "rlark-baidu-gpu" }),
   );
   assert.equal(plain, '<span class="cluster-name">rlark-baidu-gpu</span>');
+});
+
+test("a failed save says why the name was refused, or the error itself", () => {
+  const taken = new ApiError(409, "HTTP 409: display name already used by rlark-baidu-gpu");
+  assert.equal(displayNameFailure(taken, "cluster", false), "Already used by cluster rlark-baidu-gpu (as its display name or ID)");
+  assert.equal(displayNameFailure(new Error("network down"), "node", true), "network down");
 });

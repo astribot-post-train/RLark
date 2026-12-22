@@ -29,9 +29,3 @@ export function stationTileState(station: StationItem, labels?: Record<string, s
     desired: robotPowerDesired(labels),
   };
 }
-
-export function stationCardIDs(station: StationItem) {
-  const { namespace, name } = station.metadata;
-  const detailsID = `station-details-${namespace}-${name}`;
-  return { detailsID, nameID: `${detailsID}-card-name`, expanderID: `station-expand-${namespace}-${name}` };
-}

@@ -1,4 +1,5 @@
 // What the forms that join a machine read from their text fields and say of a refusal.
+import { ApiError } from "../../api.js";
 import { bilingual } from "../i18n.js";
 
 const sshRefusals: Record<string, string> = {
@@ -11,6 +12,13 @@ const sshRefusals: Record<string, string> = {
   SudoPasswordRejected: "这个账号的 sudo 不接受登录密码。",
   NodeName: "机器的主机名不能直接当节点名，请在“高级”里填一个节点名。",
 };
+
+// The Gateway's reason for refusing an SSH join; undefined for any other error.
+export function sshJoinFailureReason(error: unknown) {
+  return error instanceof ApiError
+    ? (error.body as { reason?: string } | undefined)?.reason
+    : undefined;
+}
 
 // What a refused SSH join says to an administrator, by the Gateway's reason.
 export function sshJoinFailure(

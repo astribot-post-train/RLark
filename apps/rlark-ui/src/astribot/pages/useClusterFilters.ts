@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ourClusterTypeLabel, type ClusterSummary } from "./ClusterDetail";
+import { ourClusterTypeLabel, type ClusterSummary } from "../lib/clusterDisplay";
 
 const chosenOrAll = (chosen: string[], value: string) =>
   chosen.length === 0 || chosen.includes(value);

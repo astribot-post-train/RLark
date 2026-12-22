@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { clustersApi } from "../../backend";
 import type { ClusterAction } from "../lib/clusterActions";
-import type { ClusterSummary } from "./ClusterDetail";
+import type { ClusterSummary } from "../lib/clusterDisplay";
 
 // A cluster's cordon, drain, delist and delete: chosen in its row's menu, confirmed in a dialog, then sent.
 export function useClusterLifecycle({

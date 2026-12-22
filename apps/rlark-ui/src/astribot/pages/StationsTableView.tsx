@@ -27,7 +27,8 @@ import {
   robotPowerState,
   type RobotPowerAction,
 } from "../lib/robotPower";
-import { stationCardIDs, stationTileState } from "../lib/stationTile";
+import { stationExpanderID } from "../lib/stationElementIDs";
+import { stationTileState } from "../lib/stationTile";
 import "./StationsTableView.css";
 
 const ROW_HEIGHT = 50;
@@ -255,7 +256,7 @@ function StationRow({
           <RecoveryButtons item={item} rechecking={rechecking} zh={zh} onRecheck={onRecheck} onRejoin={onRejoin} />
         )}
         <button
-          id={stationCardIDs(item).expanderID}
+          id={stationExpanderID(item)}
           type="button"
           className="stations-table-details"
           aria-haspopup="dialog"

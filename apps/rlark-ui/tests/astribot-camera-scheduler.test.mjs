@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { cameraMediaScheduler, cameraWhepScheduler, createCameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
-import { cameraTransportPlan } from "../dist/test/astribot/lib/cameraWhepPlan.js";
+import { cameraTransportPlan, whepRetryBlocked } from "../dist/test/astribot/lib/cameraWhepPlan.js";
+import { mountHook } from "./react-hooks.mjs";
 
 test("higher priorities preempt, and release wakes the highest priority FIFO waiter", () => {
   const scheduler = createCameraMediaScheduler({ maxLiveStreams: 1 });
@@ -91,8 +92,59 @@ test("a queued WHEP preview stays snapshot-only until its grant", async () => {
   const card = await readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8");
   const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
   const whepHook = await readFile(new URL("../src/astribot/components/useStationWhep.ts", import.meta.url), "utf8");
-  assert.match(card, /!whepGranted/);
-  assert.match(card, /useStationWhep\(whepVideo/);
-  assert.match(dialog, /useStationWhep\(whepVideo/);
+  const transport = await readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8");
+  assert.match(transport, /!whepGranted/);
+  assert.match(transport, /useStationWhep\(whepVideo/);
+  assert.match(card, /useCameraTransport\(whepVideo/);
+  assert.match(dialog, /useCameraTransport\(whepVideo/);
   assert.match(whepHook, /if \(!enabled \|\| !granted \|\| !view\) return/);
+});
+
+test("a view asks for an MJPEG slot at once without WHEP, and only after WHEP failed with it", () => {
+  let whep = { granted: false, phase: "off" };
+  const mount = (whepEnabled, wanted) => {
+    const leases = [];
+    const mounted = mountHook("components/useCameraTransport.ts", {
+      "../lib/cameraMediaScheduler": { cameraMediaScheduler: {
+        acquire(id, priority, onChange) {
+          leases.push(`${priority} ${id}`);
+          onChange(true);
+          return () => onChange(false);
+        },
+      } },
+      "../lib/cameras": { camerasPath: () => "" },
+      "../lib/cameraWhepPlan": { cameraTransportPlan, whepRetryBlocked, stationWhepEnabled: () => whepEnabled },
+      "./useCameraClock": { useCameraClock: () => ({}) },
+      "./useStationWhep": { useStationWhep: () => whep },
+    }, ({ useCameraTransport }) => useCameraTransport({}, {
+      leaseID: "card:r", priority: "card", allowWhep: true, whepWanted: wanted, mjpegWanted: wanted, showing: true,
+    }));
+    mounted.render();
+    return { leases, state: mounted.current };
+  };
+
+  const jpeg = mount(false, true);
+  assert.deepEqual(jpeg.leases, ["card card:r"]);
+  assert.equal(jpeg.state.streaming, true);
+  assert.equal(jpeg.state.whepNeedsStill, false);
+  assert.deepEqual(mount(false, false).leases, []);
+
+  const queued = mount(true, true);
+  assert.deepEqual(queued.leases, []);
+  assert.equal(queued.state.whepNeedsStill, true);
+
+  whep = { granted: true, phase: "playing" };
+  const playing = mount(true, true);
+  assert.deepEqual(playing.leases, []);
+  assert.deepEqual([playing.state.whepPlaying, playing.state.whepNeedsStill], [true, false]);
+
+  whep = { granted: true, phase: "mjpeg" };
+  const failed = mount(true, true);
+  assert.deepEqual(failed.leases, ["card card:r"]);
+  assert.deepEqual([failed.state.streaming, failed.state.whepNeedsStill], [true, false]);
+
+  whep = { granted: true, phase: "unauthorized" };
+  const refused = mount(true, true);
+  assert.deepEqual(refused.leases, []);
+  assert.deepEqual([refused.state.streaming, refused.state.whepNeedsStill], [false, false]);
 });

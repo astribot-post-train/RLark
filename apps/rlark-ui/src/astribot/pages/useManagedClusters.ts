@@ -3,9 +3,9 @@ import { clustersApi, nodesApi } from "../../backend";
 import { useAutoRefresh } from "../../hooks";
 import type { CRDNode, NodeCategory } from "../../types";
 import { hasNodeCategory, isBusinessWorkerNode } from "../../utils/nodes";
+import type { ClusterSummary } from "../lib/clusterDisplay";
 import { controlPlanesOf } from "../lib/controlPlanes";
 import { kubernetesVersionsOf } from "../lib/kubernetesVersion";
-import type { ClusterSummary } from "./ClusterDetail";
 
 const nodesOf = (cluster: ClusterSummary, nodes: CRDNode[]) =>
   nodes.filter((node) => node.metadata.namespace === cluster.agentNamespace);

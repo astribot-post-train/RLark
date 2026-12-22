@@ -4,7 +4,7 @@ import type { StationItem } from "../api";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { bilingual } from "../i18n";
 import { shortUID, stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
-import { stationCardIDs } from "../lib/stationTile";
+import { stationCardNameID, stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
 
 // A cluster's control plane: a name, a phase and the details entry, without a robot's pictures and controls.
 export function StationControlRow({
@@ -19,7 +19,9 @@ export function StationControlRow({
 }) {
   const t = bilingual(zh);
   const phase = stationPhase(station);
-  const { detailsID, nameID, expanderID } = stationCardIDs(station);
+  const detailsID = stationDetailsID(station);
+  const nameID = stationCardNameID(station);
+  const expanderID = stationExpanderID(station);
   return (
     <article
       className={`station-control-row${expanded ? " is-expanded" : ""}`}

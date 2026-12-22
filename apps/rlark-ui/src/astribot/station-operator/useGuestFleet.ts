@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { stationKey, stationPhase } from "../lib/stationDisplay";
+import { WALL_PAGE_SIZE } from "../lib/cameraWallLayout";
+import { stationPhase } from "../lib/stationDisplay";
 import {
   extractStationMeta,
   filterAndSortFleetItems,
@@ -11,8 +12,9 @@ import {
   type StationFleetMeta,
   type SummaryFilter,
 } from "../lib/stationFleet";
+import { pageOf } from "../lib/stationFleetView";
+import { keyOf } from "../lib/stationKeys";
 import { computeFleetSummary } from "../lib/stationSummary";
-import { WALL_PAGE_SIZE } from "../pages/CameraWallView";
 import { asFleet, type GuestStation, type RobotStation } from "./client";
 
 export interface GuestFilters {
@@ -70,13 +72,6 @@ function visibleStations(fleet: GuestStation[], metaOf: MetaOf, filters: GuestFi
   });
 }
 
-// The page asked for, or the last one when the list has become shorter.
-function pageOf<T>(items: T[], wanted: number, size: number) {
-  const count = Math.max(1, Math.ceil(items.length / size));
-  const page = Math.min(wanted, count);
-  return { page, count, items: items.slice((page - 1) * size, page * size) };
-}
-
 function groupByCluster(items: GuestStation[]): Map<string, GuestStation[]> {
   const groups = new Map<string, GuestStation[]>();
   for (const item of items) {
@@ -96,12 +91,12 @@ export function useGuestFleet(stations: RobotStation[]) {
 
   const known = useMemo(() => {
     const fleet = stations.map(asFleet);
-    const metaByKey = new Map(fleet.map((item) => [stationKey(item), extractStationMeta(item)]));
-    const metaOf = (item: FleetStation) => metaByKey.get(stationKey(item))!;
+    const metaByKey = new Map(fleet.map((item) => [keyOf(item), extractStationMeta(item)]));
+    const metaOf = (item: FleetStation) => metaByKey.get(keyOf(item))!;
     return { fleet, metaByKey, metaOf, clusters: memberClusters(stations), kpis: fleetKpis(fleet, metaOf) };
   }, [stations]);
   const visible = useMemo(() => visibleStations(known.fleet, known.metaOf, filters), [known, filters]);
-  const cards = pageOf(visible, cardPage, cardPageSize);
+  const cards = pageOf(visible, cardPageSize, cardPage);
 
   const filter = (patch: Partial<GuestFilters>) => {
     setFilters((current) => ({ ...current, ...patch }));
@@ -116,6 +111,6 @@ export function useGuestFleet(stations: RobotStation[]) {
     ...known, visible, filters, filter, view, setView,
     groups: groupByCluster(cards.items),
     cards: { ...cards, size: cardPageSize, setSize: resizeCardPage, setPage: setCardPage },
-    wall: { ...pageOf(visible, wallPage, WALL_PAGE_SIZE), setPage: setWallPage },
+    wall: { ...pageOf(visible, WALL_PAGE_SIZE, wallPage), setPage: setWallPage },
   };
 }

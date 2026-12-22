@@ -1,0 +1,155 @@
+/* What acts on the chosen robots: the selection bar, the page's stop and the progress of a batch. */
+
+.stations-page .robot-controls {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.stations-page .robot-controls > span {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.stations-page .robot-controls .secondary-button {
+  min-height: 32px;
+  height: auto;
+  padding: 5px 10px;
+}
+
+/* The bars' buttons share one line: what a bar says goes to the end of it, and only a failure may add a line. */
+.stations-page .stations-selection {
+  gap: 6px;
+}
+.stations-page .stations-selection .secondary-button {
+  padding-inline: 8px;
+}
+.stations-page .stations-selection > .robot-controls {
+  display: contents;
+}
+/* The count and the all-or-none button keep their width, so the buttons after them stay put as the choice changes. */
+.stations-page .stations-selection > .robot-controls > span {
+  min-width: 102px;
+}
+.stations-page .stations-selection > .robot-controls > span + button {
+  min-width: 88px;
+  justify-content: center;
+}
+.stations-page .stations-selection small {
+  order: 1;
+  font-size: 11px;
+}
+.stations-page .stations-selection small:not([role="alert"]) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Always at hand, whatever the page is scrolled or filtered to; left of the toasts and the progress panel. */
+.stations-stop-all {
+  /* An open dialog's .station-toast-host, which it moves into, takes no clicks itself. */
+  pointer-events: auto;
+  position: fixed;
+  z-index: 90;
+  right: min(500px, 50vw);
+  bottom: 48px;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 420px;
+}
+.confirm-dialog .stations-stop-all {
+  position: static;
+  max-width: none;
+}
+.stations-stop-all .robot-stop-button {
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+.stations-stop-all .robot-controls-error {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--red);
+  border-radius: 10px;
+  background: var(--panel);
+}
+/* On a phone the toasts and the panel are as wide as the page: the stop stays below them. */
+@media (max-width: 900px) {
+  .stations-stop-all {
+    right: 20px;
+  }
+  #root .stations-page :is(.stations-batch-panel, .stations-power-toast) {
+    bottom: 100px;
+  }
+}
+.stations-batch-panel {
+  position: fixed;
+  z-index: 30;
+  inset: auto 20px 20px auto;
+  width: min(420px, calc(100vw - 40px));
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.18);
+  color: var(--ink);
+  font-size: 12px;
+}
+.stations-batch-panel-header,
+.stations-batch-counts,
+.stations-batch-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.stations-batch-expand,
+.stations-batch-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 4px;
+}
+.stations-batch-expand[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.stations-batch-close {
+  margin-inline-start: auto;
+}
+.stations-batch-panel progress {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  accent-color: var(--green);
+}
+.stations-batch-counts {
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.stations-batch-panel-actions {
+  margin-top: 8px;
+}
+.stations-batch-items {
+  max-height: min(36vh, 240px);
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.stations-batch-items li {
+  display: flex;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+.stations-batch-items li span {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}

@@ -4,7 +4,8 @@ import type { ClusterSummary } from "../../types";
 import { stationsApi, type StationItem } from "../api";
 import { bilingual } from "../i18n";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
-import { clusterForStation, stationKey, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
+import { clusterForStation, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
+import { keyOf } from "../lib/stationKeys";
 import { assessRobotRejoin } from "../lib/robotRejoin";
 import { findRejoins, submitRejoin, type RejoinRobot } from "../lib/robotRejoinRequest";
 import {
@@ -161,7 +162,7 @@ function useRejoinDiscovery(
       if (!isRobotItem(item) || stationPhase(item) === "Retired") continue;
       const cluster = clusterForStation(clusters, item.metadata.namespace);
       if (!cluster) continue;
-      const key = stationKey(item);
+      const key = keyOf(item);
       if (stationPhase(item) !== "Bound") {
         robots.set(key, { clusterID: cluster.id, nodeName: item.metadata.name });
       } else if (!rejoinBusy(latest.current[key])) {

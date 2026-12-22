@@ -16,7 +16,8 @@ import { robotVersions } from "../lib/robotVersions";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { stationRecoveryHint } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
-import { stationCardIDs, stationTileState, type StationTileState } from "../lib/stationTile";
+import { stationCardNameID } from "../lib/stationElementIDs";
+import { stationTileState, type StationTileState } from "../lib/stationTile";
 import { CameraWall } from "./CameraWall";
 import { StationControlRow } from "./StationControlRow";
 import { StationTileActions, type StationPower, type StationRestart } from "./StationTileActions";
@@ -138,7 +139,7 @@ function StationTile({
   return (
     <article
       className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`}
-      aria-labelledby={stationCardIDs(station).nameID}
+      aria-labelledby={stationCardNameID(station)}
       onKeyDown={onKeyDown}
     >
       <CameraWall

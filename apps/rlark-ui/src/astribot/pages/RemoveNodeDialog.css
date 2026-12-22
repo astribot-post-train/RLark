@@ -195,8 +195,7 @@
   background: color-mix(in srgb, var(--blue) 5%, var(--panel));
 }
 .remove-node-warning > svg,
-.remove-node-info > svg,
-.remove-node-error > svg {
+.remove-node-info > svg {
   flex: 0 0 auto;
   margin-top: 1px;
 }

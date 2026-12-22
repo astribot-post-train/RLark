@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { copy } from "../../i18n";
+import { FleetPagination } from "../components/FleetPagination";
 import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraView } from "../lib/cameras";
 import { robotPowerAfter, robotPowerDesired } from "../lib/robotPower.js";
 import { stationPhase } from "../lib/stationDisplay";
 import type { FleetStation, FleetViewMode } from "../lib/stationFleet";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
-import { CameraWallView, FleetPagination } from "../pages/CameraWallView";
+import { CameraWallView } from "../pages/CameraWallView";
 import { StationCard } from "../pages/StationCard";
 import { StationDetailDialog } from "../pages/StationDetailDialog";
 import { CardGrid, StationGroup, StationsSharedView, type StationsFilterControl } from "../pages/StationsSharedView";
@@ -194,7 +195,7 @@ const viewControl = ({ view, setView, cards }: GuestFleet) => ({
   cardPageSize: cards.size,
   onCardPageSize: cards.setSize,
   cardPage: cards.page,
-  cardPages: cards.count,
+  cardPages: cards.pages,
   onCardPage: cards.setPage,
 });
 
@@ -209,7 +210,7 @@ const filterControl = ({ kpis, view, wall, filters, filter }: GuestFleet): Stati
   sort: filters.sort,
   onSort: (sort) => filter({ sort }),
   wallControls: view === "wall" && <div className="stations-wall-controls">
-    <FleetPagination page={wall.page} pageCount={wall.count} zh onPage={wall.setPage} />
+    <FleetPagination page={wall.page} pageCount={wall.pages} zh onPage={wall.setPage} />
   </div>,
 });
 
@@ -242,7 +243,7 @@ export function GuestStationsPage({
   // This entry has no admin shell. The shared main column is the scrollport;
   // #root stays overflow:hidden and would clip the list otherwise.
   return <main className="main-area"><StationsSharedView
-    role="guest" zh copy={copy.zh}
+    zh copy={copy.zh}
     phase={phaseControl(stations, fleet)}
     view={viewControl(fleet)}
     toolbar={{
