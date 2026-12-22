@@ -101,7 +101,8 @@ class Tuned:
         monkeypatch.setattr(node_tuner, "KUBELET_CONFIG", str(tmp_path / "kubelet.conf"))
         monkeypatch.setattr(node_tuner, "LOWER_PASS_SECONDS", 0)
         monkeypatch.setattr(node_tuner, "host", self.host)
-        monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(labels=dict(self.labels), annotations=dict(self.annotations)))
+        monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(
+            uid="node-uid", labels=dict(self.labels), annotations=dict(self.annotations)))
         monkeypatch.setattr(node_tuner, "publish", self.publish)
         monkeypatch.setattr(node_tuner, "running", lambda kind: self.boot)
         monkeypatch.setattr(node_tuner.time, "time", lambda: self.now)
@@ -111,7 +112,7 @@ class Tuned:
         said = self.said.get(arguments, "")
         return 0, said.pop(0) if isinstance(said, list) else said
 
-    def publish(self, value, report, labels={}, **annotations):
+    def publish(self, value, report, labels={}, *, expected_node=None, **annotations):
         self.labels.update(labels, **{node_tuner.STATE: value})
         self.annotations.update(annotations, **{node_tuner.REPORT: report})
 
