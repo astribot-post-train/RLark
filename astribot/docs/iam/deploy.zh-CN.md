@@ -21,7 +21,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 ## 内网与公网路径
 
-公网 `36.103.180.169:443` 监听器的完整配置以 [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf) 为准，重新部署 443 时使用该文件。该配置由 2026-12-09 22:59 上线前的回滚基线与当次部署的导航页配置块重建，其 SHA-256 与该次上线的 devlog 记录一致。`rlark-fleet-public.Caddyfile` 是共享 HTTPS 入口功能的候选配置，不代表 443 现网配置。它把 `/rlark/` 下的请求都转给 `10.254.240.1:18081`，页面和 API 白名单只写在那个服务器（[`rlark-ui.public-server.nginx.conf`](../../release/rlark-ui.public-server.nginx.conf)）里。
+公网 `36.103.180.169:443` 监听器的完整配置以 [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf) 为准，重新部署 443 时使用该文件，并把导航页 [`fleet-5090-public.navigation.html`](../../release/fleet-5090-public.navigation.html) 挂到 `/usr/share/nginx/html/navigation.html`。2026-12-09 22:59 部署的 443 仍把导航页写在配置里，应答相同。`rlark-fleet-public.Caddyfile` 是共享 HTTPS 入口功能的候选配置，不代表 443 现网配置。它把 `/rlark/` 下的请求都转给 `10.254.240.1:18081`，页面和 API 白名单只写在那个服务器（[`rlark-ui.public-server.nginx.conf`](../../release/rlark-ui.public-server.nginx.conf)）里。
 
 两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网服务器在 `/` 和 `/rlark/` 提供完整控制台，继续支持已有根路径书签，并保留 `:5141` 机器人厂商页面。VPN 公网服务器监听容器端口 `18081`，仅发布到 VPN 地址 `10.254.240.1:18081`。公网监听复用相同静态资源和显式页面/API 白名单，内网监听保持现有策略。两个入口共用一次 Vite 构建产物。公网代理为授权后的 HTML 资源引用添加路径前缀、设置浏览器路径前缀，并标为公网版（`rlark-edition`）：只显示任务摘要和场站清单；内网的 `/rlark/` 仍是完整控制台。懒加载模块和 CSS 相对于已加载资源解析依赖。浏览器路由、API、WebSocket 和登录重定向都保留在 `/rlark/` 下。公网服务器会拒绝匿名和普通用户访问管理员页面及 API。公网 IAM 会话 Cookie 保留 `Path=/rlark/`，内网会话继续使用根路径，以兼容 Fleet 入口。办公室 `:20005` 监听器在 `/fleet/` 提供 Fleet，并在 `/rlark/login` 提供 RLark 登录页；`fleet_office_session` 使用 `Path=/`，代理不会转发同域另一个端口上的 `astribot_session`。上线后核对运行镜像 ID，并保留先前镜像和启动配置用于回滚。
 
@@ -83,7 +83,7 @@ go -C apps/rlark test ./astribot/authorization ./astribot/iam ./astribot/station
 | IAM 服务（Go） | `apps/rlark/astribot/iam/`，入口 `apps/rlark/astribot/cmd/astribot-iam` |
 | 门户守卫与控制台页面 | `apps/rlark-ui/src/astribot/iam/`（`portal.ts`；管理员控制台的「身份与访问」页，`/admin/iam`） |
 | 登录页 | `astribot/release/login.html`（复制进控制台镜像） |
-| 发布接线 | `astribot/release/rlark.Dockerfile`、`astribot/release/astribot-iam.Dockerfile`、`astribot/release/rlark-ui.Dockerfile`、`astribot/release/images`、`astribot/release/control-plane/rlark.compose.yaml`、`astribot/release/rlark-ui.nginx.conf` |
+| 发布接线 | `astribot/release/rlark.Dockerfile`（其中 `iam` target 是 IAM 的独立镜像）、`astribot/release/rlark-ui.Dockerfile`、`astribot/release/images`、`astribot/release/control-plane/rlark.compose.yaml`、`astribot/release/rlark-ui.nginx.conf` |
 | 服务账号供给 | `astribot/release/iam-provision.sh`（通过 Kubernetes 写入 service account Secret 哈希，不调用原生登录；明文 token 只写进 `${R}/iam/upstream-tokens.json`，0600） |
 
 compose 里 `astribot-iam` 只在内部网络监听 8081，不发布宿主端口；`rlark-ui` 通过 `ASTRIBOT_IAM_URL` 转发。服务的镜像取 `ASTRIBOT_IAM_IMAGE`，缺省回落到发布里 `rlark-server` 的镜像（其中带有同一个二进制）。网关的 `19000` 端口保持原样（Fleet 依赖），后续如需收敛用网络策略限制来源。
@@ -141,7 +141,7 @@ Astribot 定制控制台的侧栏在浅色和深色主题下均展示 Astribot �
 - 使用用户列表上方的「角色」和「状态」下拉框筛选账号。浅色和深色主题下，下拉框右侧都显示向下箭头。
 - **审计**：「审计」页记录登录成败、登出、用户增删改、重置密码、改密、授权拒绝；按操作者/动作/结果/时间过滤。
 - **会话**：会话有效期 7 天；改密、重置、停用、撤销都会立即失效相关会话。已建立的 WebSocket 终端不受影响，随下一次握手失效。
-- **单独滚动 IAM、登录页或门户守卫**：`astribot-iam` 另有独立镜像（`astribot/release/astribot-iam.Dockerfile`；服务只有一个二进制），控制台镜像由 `astribot/release/rlark-ui.Dockerfile` 构建。把镜像按摘要发布到控制面的拉取仓库，写进发布的 `images`（`astribot-iam`、`rlark-ui`），再执行 `rlarkctl release apply`：console 阶段先重建 `astribot-iam`，再重建 `rlark-ui`（nginx 启动时才解析地址）。滚动 IAM 不会让任何人掉线：会话存在 PostgreSQL 里。
+- **单独滚动 IAM、登录页或门户守卫**：`astribot-iam` 另有独立镜像（`astribot/release/rlark.Dockerfile` 加 `--target iam`；服务只有一个二进制），控制台镜像由 `astribot/release/rlark-ui.Dockerfile` 构建。把镜像按摘要发布到控制面的拉取仓库，写进发布的 `images`（`astribot-iam`、`rlark-ui`），再执行 `rlarkctl release apply`：console 阶段先重建 `astribot-iam`，再重建 `rlark-ui`（nginx 启动时才解析地址）。滚动 IAM 不会让任何人掉线：会话存在 PostgreSQL 里。
 - **上游 token 轮换**：执行 `iam-provision.sh --rotate-upstream-tokens`，脚本会先更新 service account Secret 中的 SHA-256 哈希，再原子替换 token 文件。重启 `astribot-iam` 使其读取新凭据。IAM 只存哈希不存明文的只有它自己的会话；上游 token 文件是唯一明文落盘点，备份与权限按 0600 管理。
 - **主机重启后恢复控制台**：如果首页返回 500 且 `/api/iam/session` 返回 502，先确认 IAM 和网关已运行，再执行 `docker restart rlark-ui`，让 nginx 重新解析当前容器地址。无会话 cookie 时，首页应跳转到 `/login`，会话接口应返回 401。
 
