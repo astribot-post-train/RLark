@@ -567,7 +567,8 @@ func (p *networkPass) answer(member network.Member, result network.Result, valid
 	answer.TunnelAddress, answer.Address = member.Address, cmp.Or(member.NodeAddress, member.Address)
 	status.Members++
 	if member.Role == network.RoleLeaf {
-		answer.Links, answer.LinkSummary = p.links(member.ID, config, memberOfKey, now)
+		answer.Links = p.links(member.ID, config, memberOfKey, now)
+		answer.LinkSummary = linkSummary(answer.Links)
 	}
 }
 

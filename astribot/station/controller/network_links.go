@@ -2,6 +2,7 @@ package controller
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,13 +12,9 @@ import (
 )
 
 // links says what the Hubs a Leaf dials, the peers its configuration gives an
-// endpoint, see of it: each one's latest report. The summary names hubs and,
-// at most, the time the last one went silent, so it changes only when a link
-// changes state.
-func (p *networkPass) links(leaf string, config network.NodeConfig, memberOfKey map[string]string, now time.Time) ([]stationv1alpha1.NetworkEnrollmentLink, string) {
+// endpoint, see of it: each one's latest report.
+func (p *networkPass) links(leaf string, config network.NodeConfig, memberOfKey map[string]string, now time.Time) []stationv1alpha1.NetworkEnrollmentLink {
 	var links []stationv1alpha1.NetworkEnrollmentLink
-	var unanswered, silent, unknown []string
-	var silentSince time.Time
 	for _, peer := range config.Peers {
 		if peer.Endpoint == "" {
 			continue
@@ -29,81 +26,89 @@ func (p *networkPass) links(leaf string, config network.NodeConfig, memberOfKey 
 				previous = stored
 			}
 		}
-		link := linkState(hub, leaf, p.enrollmentOf[hub], previous, now)
-		switch link.State {
-		case stationv1alpha1.NetworkLinkUnanswered:
-			unanswered = append(unanswered, link.Hub)
-		case stationv1alpha1.NetworkLinkSilent:
-			silent = append(silent, link.Hub)
-			if link.Since.After(silentSince) {
-				silentSince = link.Since.Time
-			}
-		case stationv1alpha1.NetworkLinkUnknown:
-			unknown = append(unknown, link.Hub)
+		links = append(links, linkState(hub, leaf, p.enrollmentOf[hub], previous, now))
+	}
+	return links
+}
+
+// linkSummary names hubs and, at most, the time the last one went silent, so
+// it changes only when a link changes state.
+func linkSummary(links []stationv1alpha1.NetworkEnrollmentLink) string {
+	hubs := map[stationv1alpha1.NetworkLinkState][]string{}
+	var silentSince time.Time
+	for _, link := range links {
+		hubs[link.State] = append(hubs[link.State], link.Hub)
+		if link.State == stationv1alpha1.NetworkLinkSilent && link.Since.After(silentSince) {
+			silentSince = link.Since.Time
 		}
-		links = append(links, link)
 	}
 	var lines []string
-	if len(unanswered) > 0 {
+	if unanswered := hubs[stationv1alpha1.NetworkLinkUnanswered]; len(unanswered) > 0 {
 		lines = append(lines, "this node's requests arrive at "+strings.Join(unanswered, ", ")+" and no session forms: the answers do not get back to it")
 	}
-	if len(silent) > 0 && len(silent) == len(links) {
+	if silent := hubs[stationv1alpha1.NetworkLinkSilent]; len(silent) > 0 && len(silent) == len(links) {
 		lines = append(lines, "nothing arrives from this node at any hub it dials since "+silentSince.UTC().Format(time.RFC3339))
 	} else if len(silent) > 0 {
 		lines = append(lines, "nothing arrives from this node at "+strings.Join(silent, ", "))
 	}
-	if len(unknown) > 0 {
+	if unknown := hubs[stationv1alpha1.NetworkLinkUnknown]; len(unknown) > 0 {
 		lines = append(lines, "no current report of this node from "+strings.Join(unknown, ", "))
 	}
-	return links, strings.Join(lines, "; ")
+	return strings.Join(lines, "; ")
 }
 
 // linkState is what a Hub's latest report says of its link with a Leaf,
 // against what was stored of it before.
 func linkState(hub, leaf string, hubEnrollment *stationv1alpha1.NetworkEnrollment, previous stationv1alpha1.NetworkEnrollmentLink, now time.Time) stationv1alpha1.NetworkEnrollmentLink {
 	link := stationv1alpha1.NetworkEnrollmentLink{Hub: hub, State: stationv1alpha1.NetworkLinkUnknown}
-	// What is kept of a report's time is kept to the second, as the API server stores it.
-	var seen *stationv1alpha1.WireguardPeerObservation
-	var reported metav1.Time
-	if hubEnrollment != nil && hubEnrollment.Status.Observation != nil && hubEnrollment.Status.Observation.Wireguard != nil && now.Sub(hubEnrollment.Status.Observation.ReportedAt.Time) < linkReportAge {
-		observation := hubEnrollment.Status.Observation
-		reported = observation.ReportedAt.Rfc3339Copy()
-		for i := range observation.Wireguard.Peers {
-			if observation.Wireguard.Peers[i].Name == leaf {
-				seen = &observation.Wireguard.Peers[i]
-			}
-		}
-	}
-	stale := link
-	if seen != nil {
-		stale.LatestHandshake, stale.ReceivedBytes, stale.ObservedAt = seen.LatestHandshake, seen.ReceivedBytes, &reported
-	}
-	switch {
-	case seen == nil:
-	case seen.LatestHandshake != nil && now.Sub(seen.LatestHandshake.Time) < linkHandshakeAge:
-		link.State = stationv1alpha1.NetworkLinkConnected
-	case previous.ObservedAt == nil || seen.ReceivedBytes < previous.ReceivedBytes:
-		// The first report with a stale handshake, or with a counter the hub
-		// started again, only gives the counter to compare the next one with:
-		// until then the link keeps the state it had.
-		link = stale
-		link.State = cmp.Or(previous.State, link.State)
-	case !reported.After(previous.ObservedAt.Time):
-		link = previous
-	case seen.ReceivedBytes > previous.ReceivedBytes:
-		link = stale
-		link.State = stationv1alpha1.NetworkLinkUnanswered
-	case seen.ReceivedBytes == previous.ReceivedBytes && previous.State == stationv1alpha1.NetworkLinkSilent:
-		// Nothing moved: the stored counter still serves, and the status is
-		// not written again for a newer report time.
-		link = previous
-	default:
-		link = stale
-		link.State = stationv1alpha1.NetworkLinkSilent
+	if seen, reported := currentReport(hubEnrollment, leaf, now); seen != nil {
+		link = seenLink(link, seen, reported, previous, now)
 	}
 	link.Since = previous.Since
 	if link.State != previous.State {
 		link.Since = metav1.NewTime(now)
 	}
 	return link
+}
+
+// currentReport is what a Hub says of a Leaf in a report recent enough to go by, nil when it says nothing.
+func currentReport(hub *stationv1alpha1.NetworkEnrollment, leaf string, now time.Time) (*stationv1alpha1.WireguardPeerObservation, metav1.Time) {
+	if hub == nil || hub.Status.Observation == nil || hub.Status.Observation.Wireguard == nil {
+		return nil, metav1.Time{}
+	}
+	observation := hub.Status.Observation
+	i := slices.IndexFunc(observation.Wireguard.Peers, func(peer stationv1alpha1.WireguardPeerObservation) bool { return peer.Name == leaf })
+	if i < 0 || now.Sub(observation.ReportedAt.Time) >= linkReportAge {
+		return nil, metav1.Time{}
+	}
+	// What is kept of a report's time is kept to the second, as the API server stores it.
+	return &observation.Wireguard.Peers[i], observation.ReportedAt.Rfc3339Copy()
+}
+
+// seenLink judges a link its Hub reports. The counter a stale handshake is judged by is stored on the link.
+func seenLink(link stationv1alpha1.NetworkEnrollmentLink, seen *stationv1alpha1.WireguardPeerObservation, reported metav1.Time, previous stationv1alpha1.NetworkEnrollmentLink, now time.Time) stationv1alpha1.NetworkEnrollmentLink {
+	stale := link
+	stale.LatestHandshake, stale.ReceivedBytes, stale.ObservedAt = seen.LatestHandshake, seen.ReceivedBytes, &reported
+	switch {
+	case seen.LatestHandshake != nil && now.Sub(seen.LatestHandshake.Time) < linkHandshakeAge:
+		link.State = stationv1alpha1.NetworkLinkConnected
+		return link
+	case previous.ObservedAt == nil || seen.ReceivedBytes < previous.ReceivedBytes:
+		// The first report with a stale handshake, or with a counter the hub
+		// started again, only gives the counter to compare the next one with:
+		// until then the link keeps the state it had.
+		stale.State = cmp.Or(previous.State, stationv1alpha1.NetworkLinkUnknown)
+		return stale
+	case !reported.After(previous.ObservedAt.Time):
+		return previous
+	case seen.ReceivedBytes > previous.ReceivedBytes:
+		stale.State = stationv1alpha1.NetworkLinkUnanswered
+		return stale
+	case previous.State == stationv1alpha1.NetworkLinkSilent:
+		// Nothing moved: the stored counter still serves, and the status is
+		// not written again for a newer report time.
+		return previous
+	}
+	stale.State = stationv1alpha1.NetworkLinkSilent
+	return stale
 }
