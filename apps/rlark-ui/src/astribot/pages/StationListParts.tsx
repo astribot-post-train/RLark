@@ -15,7 +15,7 @@ import {
 import { stationFacts } from "../lib/stationDrawer";
 import { stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
 import { StationCard, type StationCardVariant, type StationRestart } from "./StationCard";
-import { keyOf, selectionKey } from "./useStationsData";
+import { keyOf, selectionKey } from "../lib/stationKeys";
 import { holderNodeOf, type StationsPageModel } from "./useStationsPage";
 
 interface StationPartProps {

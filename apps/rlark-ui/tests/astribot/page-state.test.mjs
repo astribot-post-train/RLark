@@ -3,12 +3,14 @@ import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
+import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
+import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
 import { copy } from "../../dist/test/i18n.js";
-import { expand, findAll, hookRuntime, jsxRuntime, loadPage, settle } from "./hooks.mjs";
+import { findAll, hookRuntime, jsxRuntime, loadPage, settle, withParts } from "./hooks.mjs";
 
 const refused = (message) => Promise.reject(new Error(message));
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -98,21 +100,26 @@ async function openMachines() {
   const { react, render } = hookRuntime();
   let poll, ticked = ["a", "c"];
   const items = ["a", "b", "c"].map((name) => ({ name, node_class: "s1u", machine_type: "Robot", phase: "Discovered", admissible: true, discovery_scan_id: "scan", last_seen: new Date().toISOString() }));
-  const { UnjoinedMachines } = loadPage("UnjoinedMachines.tsx", {
-    react, "react/jsx-runtime": jsxRuntime,
+  const modules = {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
     "../api": { machinesApi: { list: async () => ({ items, classes: { s1u: { labels: { zone: "x" } } } }) }, nodeJoinsApi: { list: async () => [] } },
     "../components/DiscoveryScan": { DiscoveryScanControl: "DiscoveryScanControl", useDiscoveryScan: () => ({ scan: { id: "scan", phase: "Succeeded" } }) },
-    "../components/useAction": { useAction: useActionOf(react) },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
     "../lib/machineJoin": { machineJoinProgress: () => ({ running: 0 }) },
     "../lib/machine.js": machine,
-    "./UnjoinedMachineRows": { ScannedMachineCard: "Card", ManualSSHRow: "Row", machineKindLabel: () => "" },
+    "../lib/machineSelection": machineSelection,
+    "./UnjoinedMachineRows": { ScannedMachineCard: "Card", ManualSSHRow: "Row" },
     "./JoinMachinesDialog": { JoinMachinesDialog: "Dialog" },
+  };
+  const { UnjoinedMachines } = loadPage("UnjoinedMachines.tsx", {
+    ...modules,
+    "./useUnjoinedMachines": loadPage("useUnjoinedMachines.ts", modules),
+    "./UnjoinedMachineSelection": loadPage("UnjoinedMachineSelection.tsx", modules),
   });
-  const page = () => render(() => UnjoinedMachines({
+  const page = () => withParts(render(() => UnjoinedMachines({
     zh: false, clusterID: "c1", site: "lab", scanEnabled: true, ticked,
     setTicked: (update) => { ticked = typeof update === "function" ? update(ticked) : update; },
-  }));
+  })));
   page();
   await poll();
   const one = (match) => findAll(page(), match)[0]?.props;
@@ -146,24 +153,26 @@ test("a refused machine stays in the dialog with its labels, and Cancel keeps th
 });
 
 test("only a machine that can join here is told to click Join", () => {
-  const { ScannedMachineCard } = loadPage("UnjoinedMachineRows.tsx", { "react/jsx-runtime": jsxRuntime, "../lib/machine.js": machine });
-  const stopped = (extra) => JSON.stringify(ScannedMachineCard({
+  const { ScannedMachineCard } = loadPage("UnjoinedMachineRows.tsx", {
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/machine.js": machine, "../lib/machineSelection": machineSelection,
+  });
+  const stopped = (extra) => JSON.stringify(withParts(ScannedMachineCard({
     zh: false, clusterID: "c1", now: Date.now(), classes: { s1u: {} },
     machine: { name: "m", node_class: "s1u", machine_type: "Robot", phase: "Admitted", ...extra },
-  })).includes("click Join to retry");
+  }))).includes("click Join to retry");
   assert.equal(stopped({ admissible: true, problem: "JoinStopped" }), true);
   assert.equal(stopped({ admissible: false, joining: true, admit_cluster_id: "c2" }), false);
 });
 
 test("a cluster whose site nodes cannot be read keeps them and leaves the others live", async () => {
   const { react, render } = hookRuntime();
-  let broken = "";
+  let broken = "", poll;
   const station = (name, namespace) => ({ metadata: { name, namespace }, spec: {} });
   const clusters = [{ id: "one", agentNamespace: "ns-one" }, { id: "two", agentNamespace: "ns-two" }];
-  const { useStationsData } = loadPage("useStationsData.ts", {
+  const modules = {
     react, "../../api": { ApiError },
     "../../backend": { clustersApi: { list: async () => clusters }, nodesApi: { list: async () => [] } },
-    "../../hooks": { useAutoRefresh: () => {} },
+    "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
     "../api": {
       siteNodesApi: { list: (id) => id === broken ? refused("502") : Promise.resolve({ items: [{ cluster_id: id, node_name: "robot", online: true }] }) },
       stationsApi: { summary: async () => ({}), list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
@@ -171,9 +180,14 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
     "../components/useNodeEvents": { useNodeEvents: () => {} },
     "../i18n": i18n,
     "../lib/stationDisplay": { clusterForStation: (list, namespace) => list.find((cluster) => cluster.agentNamespace === namespace) },
+    "../lib/stationKeys": stationKeys,
+  };
+  const { useStationsData } = loadPage("useStationsData.ts", {
+    ...modules, "./useSiteNodes": loadPage("useSiteNodes.ts", modules),
   });
   const data = () => render(() => useStationsData({ clusterID: "", publicInventory: false, zh: false }));
   data();
+  await poll();
   await settle();
   broken = "two";
   await data().load();
@@ -185,7 +199,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
 
 test("a refused delete is told in the station's own dialog", async () => {
   const { react, render } = hookRuntime();
-  const { useStationActions } = loadPage("useStationActions.ts", {
+  const modules = {
     react,
     "../../backend": { nodesApi: {} },
     "../api": { selfHealApi: { deleteStation: () => refused("still reports") } },
@@ -196,7 +210,10 @@ test("a refused delete is told in the station's own dialog", async () => {
     "../i18n": i18n,
     "../lib/nodeRemoval": { stationDeletable: () => true, stationHasNodeUIDConflict: () => false },
     "../lib/stationDisplay": { clusterForStation: () => ({ id: "one" }) },
-    "./useStationsData": { keyOf: ({ metadata }) => metadata.name },
+    "../lib/stationKeys": { keyOf: ({ metadata }) => metadata.name },
+  };
+  const { useStationActions } = loadPage("useStationActions.ts", {
+    ...modules, "./useStationRecordActions": loadPage("useStationRecordActions.ts", modules),
   });
   const actions = () => render(() => useStationActions({ nodesByKey: {}, zh: false, load: async () => {} }));
   await actions().removeRecord({ metadata: { name: "robot" }, spec: { nodeUID: "uid" } });
@@ -213,6 +230,7 @@ test("the site insights keep what was read and name what cannot be", async () =>
       machinesApi: { list: () => down ? refused("403") : Promise.resolve({ items: [{ name: "m" }] }) },
       siteNodesApi: { list: () => down ? refused("502") : Promise.resolve({ items: [{ cluster_id: "one", online: true }] }) },
     },
+    "../i18n": i18n,
     "../lib/cameras": { publishedCameras: () => undefined },
     "../lib/siteNetwork": siteNetwork,
     "../lib/machine.js": machine,
@@ -245,7 +263,7 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
     "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
     "../lib/storageClass": storageClass,
   });
-  const page = () => expand(render(() => StorageClassesPage({ copy: copy.en })));
+  const page = () => withParts(render(() => StorageClassesPage({ copy: copy.en })));
   const find = (match) => findAll(page(), match)[0]?.props;
   const rows = () => findAll(page(), ({ props }) => props.className === "storage-name-cell").length;
   page();
@@ -272,7 +290,7 @@ test("a storage edit that does not go through says the save failed", async () =>
   const initialStorageClass = storageClass.normalizeStorageClass({ name: "ks3" });
   const page = () => render(() => StorageClassCreatePage({ copy: copy.en, initialStorageClass }));
   await findAll(page(), ({ type }) => type === "form")[0].props.onSubmit({ preventDefault() {} });
-  assert.match(JSON.stringify(alerts(expand(page()))), /Failed to save storage class/);
+  assert.match(JSON.stringify(alerts(withParts(page()))), /Failed to save storage class/);
 });
 
 test("a robot model catalog that cannot be read is not called empty", async () => {

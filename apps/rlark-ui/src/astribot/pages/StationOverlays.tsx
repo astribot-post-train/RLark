@@ -9,7 +9,7 @@ import { stationDetailsID } from "../lib/stationElementIDs";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";
 import { StationDetailDialog } from "./StationDetailDialog";
 import { StationDetailPanel } from "./StationDetailPanel";
-import { keyOf } from "./useStationsData";
+import { keyOf } from "../lib/stationKeys";
 import type { StationsPageModel } from "./useStationsPage";
 
 function OperationToast({

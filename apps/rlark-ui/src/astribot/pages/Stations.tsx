@@ -16,7 +16,7 @@ import {
   type StationsToolbarControl,
   type StationsViewControl,
 } from "./StationsSharedView";
-import { buildStationKpis } from "./useStationsData";
+import { buildStationKpis } from "../lib/stationKpis";
 import { useStationsPage, type OpenJoin, type StationsPageModel } from "./useStationsPage";
 import "./Stations.css";
 import "./StationsSelection.css";

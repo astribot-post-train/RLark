@@ -8,9 +8,17 @@ const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationFilters.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationOverlays.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useSiteNodes.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationAdmissions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useRobotFleetToggles.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/stationFleetView.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/stationKpis.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");
@@ -104,7 +112,8 @@ test("one station opens at a time and its detail opens as a dialog", () => {
 
 test("administrator details use the registered cluster identity and guest reads keep both identity fences", () => {
   assert.match(page, /const publicInventory = publicEdition\(\)/);
-  assert.match(page, /if \(publicInventory\) \{[\s\S]*?setSiteDataState\("unavailable"\)/);
+  assert.match(page, /publicInventory \? loadPublicInventory\(signal\) : loadManagedStations\(signal\)/);
+  assert.match(page, /const loadPublicInventory = async[\s\S]*?setSiteDataState\("unavailable"\);\s*\};\s*const loadManagedStations/);
   assert.match(panel, /const bodyStateClusterID = cluster\?\.id \?\? station\.spec\.clusterID/);
   assert.match(panel, /robot && bodyStateClusterID && station\.spec\.nodeUID && \(?\s*<StationBodyStatePanel[\s\S]*?clusterID=\{bodyStateClusterID\}/);
   assert.match(operator, /new URLSearchParams\(\{ cluster_id: detail\.spec\.clusterID, node_uid: detail\.spec\.nodeUID \}\)/);
@@ -642,7 +651,7 @@ test("the offline recovery line explains the robot boundary and keeps an explici
 });
 
 test("robots keep their places whoever holds them, in a fixed order, and are wanted home together", () => {
-  assert.match(page, /useState<FleetSortKey>\("name"\)/);
+  assert.match(page, /useState<StationFilterValues>\(\{[\s\S]*?sort: "name",\s*\}\)/);
   assert.match(page, /robots = workers\.filter\(isRobotPlace\)/);
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);

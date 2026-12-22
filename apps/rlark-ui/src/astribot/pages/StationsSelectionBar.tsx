@@ -3,7 +3,7 @@ import { homeCaution, RobotControls } from "../components/RobotControls";
 import { RobotHolderBar } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
 import { StationGroupToggle } from "./StationsSharedView";
-import { keyOf, selectionKey } from "./useStationsData";
+import { keyOf, selectionKey } from "../lib/stationKeys";
 import { holderNodeOf, type StationsPageModel } from "./useStationsPage";
 
 // The desired pose of the chosen robots, and which of them are not there yet.

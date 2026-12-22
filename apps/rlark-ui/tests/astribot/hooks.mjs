@@ -58,12 +58,12 @@ export function findAll(tree, match) {
   return [...(match(tree) ? [tree] : []), ...findAll(tree.props.children, match)];
 }
 
-// The tree with the page's own components rendered; they keep no state, so each is a plain call.
-export function expand(tree) {
-  if (Array.isArray(tree)) return tree.map(expand);
+// The tree with its function components rendered, for a page split into parts that keep no state of their own.
+export function withParts(tree) {
+  if (Array.isArray(tree)) return tree.map(withParts);
   if (!tree?.props) return tree;
-  if (typeof tree.type === "function") return expand(tree.type(tree.props));
-  return { ...tree, props: { ...tree.props, children: expand(tree.props.children) } };
+  if (typeof tree.type === "function") return withParts(tree.type(tree.props));
+  return { ...tree, props: { ...tree.props, children: withParts(tree.props.children) } };
 }
 
 // A page's module with the given modules in place of its imports. One not given is a set of components by name.

@@ -6,15 +6,14 @@ import type { CameraView } from "../lib/cameras";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
+import type { FleetGroup } from "../lib/stationFleetView";
+import { keyOf } from "../lib/stationKeys";
 import { publicEdition } from "../lib/webBase";
+import { useRobotFleetToggles } from "./useRobotFleetToggles";
 import { useStationActions } from "./useStationActions";
-import { useStationFleet, type FleetGroup } from "./useStationFleet";
-import {
-  keyOf,
-  useRobotFleetToggles,
-  useStationAdmissions,
-  useStationsData,
-} from "./useStationsData";
+import { useStationAdmissions } from "./useStationAdmissions";
+import { useStationFleet } from "./useStationFleet";
+import { useStationsData } from "./useStationsData";
 import { useStationsViewState, useStationsViewSync } from "./useStationsViewState";
 
 export type OpenJoin = (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void;
@@ -44,9 +43,9 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
 
   const holderMachines = useRobotMachines(!publicInventory && data.items.length > 0).machines;
   const fleet = useStationFleet({
-    ...data,
-    ...filters,
-    ...viewState,
+    data,
+    filters: filters.values,
+    layout: viewState,
     admissionsByKey: admissions.admissionsByKey,
     holderMachines,
     publicInventory,

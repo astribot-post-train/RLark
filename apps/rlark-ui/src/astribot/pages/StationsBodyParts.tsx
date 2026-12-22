@@ -10,8 +10,8 @@ import { StationCardItem, StationHolderSwitch, StationInventoryRow } from "./Sta
 import { AdmissionRecords } from "./StationRecords";
 import { CardGrid, StationGroup } from "./StationsSharedView";
 import { StationsTableView } from "./StationsTableView";
-import type { FleetGroup } from "./useStationFleet";
-import { keyOf, selectionKey } from "./useStationsData";
+import type { FleetGroup } from "../lib/stationFleetView";
+import { keyOf, selectionKey } from "../lib/stationKeys";
 import type { OpenJoin, StationsPageModel } from "./useStationsPage";
 
 function StationsTable({ page }: { page: StationsPageModel }) {
