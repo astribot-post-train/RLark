@@ -28,25 +28,15 @@ func uplinkCheck(server, root string) error {
 	}
 	source, remote := conn.LocalAddr().(*net.UDPAddr).IP, conn.RemoteAddr().(*net.UDPAddr).IP
 	conn.Close()
-	// The machine's own ip, in the machine's files (root): the image has none.
-	lookup := exec.Command("/bin/sh", "-c", "PATH=/usr/sbin:/sbin:/usr/bin:/bin ip -4 -o route get "+remote.String())
-	lookup.SysProcAttr = &syscall.SysProcAttr{Chroot: root}
-	route, err := lookup.Output()
+	via, dev, err := routeTo(remote, root)
 	if err != nil {
-		return fmt.Errorf("ip route get %s: %w", remote, err)
+		return err
 	}
-	fields := strings.Fields(string(route))
-	after := func(word string) string {
-		if i := slices.Index(fields, word); i >= 0 && i+1 < len(fields) {
-			return fields[i+1]
-		}
-		return ""
-	}
-	gateway := net.ParseIP(after("via"))
+	gateway := net.ParseIP(via)
 	if gateway == nil {
 		return nil // the server is in a network this machine is in itself
 	}
-	device, err := net.InterfaceByName(after("dev"))
+	device, err := net.InterfaceByName(dev)
 	if err != nil {
 		return fmt.Errorf("the interface of the route to %s: %w", remote, err)
 	}
@@ -63,6 +53,29 @@ func uplinkCheck(server, root string) error {
 			own = network.IP.String()
 		}
 	}
-	return fmt.Errorf("this machine dials out from %s, which is not an address in the network of its gateway %s (there it has %s): nothing has given it that address, and whatever is given it later takes this machine's answers. Remove the address and the routes that name it as their source, so that the machine dials from its own address; the device at %s lets it out once the first line of the add-node command has run there",
+	return fmt.Errorf("this machine dials out from %s, which is not an address in the network of its gateway %s (there it has %s): "+
+		"nothing has given it that address, and whatever is given it later takes this machine's answers. "+
+		"Remove the address and the routes that name it as their source, so that the machine dials from its own address; "+
+		"the device at %s lets it out once the first line of the add-node command has run there",
 		source, gateway, own, gateway)
+}
+
+// routeTo is the gateway (empty when there is none) and the interface of the
+// machine's route to an address, asked of the machine's own ip, in the machine's
+// files (root): the image has none.
+func routeTo(address net.IP, root string) (via, dev string, err error) {
+	lookup := exec.Command("/bin/sh", "-c", "PATH=/usr/sbin:/sbin:/usr/bin:/bin ip -4 -o route get "+address.String())
+	lookup.SysProcAttr = &syscall.SysProcAttr{Chroot: root}
+	route, err := lookup.Output()
+	if err != nil {
+		return "", "", fmt.Errorf("ip route get %s: %w", address, err)
+	}
+	fields := strings.Fields(string(route))
+	after := func(word string) string {
+		if i := slices.Index(fields, word); i >= 0 && i+1 < len(fields) {
+			return fields[i+1]
+		}
+		return ""
+	}
+	return after("via"), after("dev"), nil
 }

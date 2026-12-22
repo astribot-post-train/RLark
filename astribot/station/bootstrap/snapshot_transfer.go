@@ -4,13 +4,14 @@ import (
 	"archive/tar"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -33,30 +34,37 @@ func snapshotServe(address, node, dir, pki string) {
 		Addr:      address,
 		TLSConfig: &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: nodes, MinVersion: tls.VersionTLS12},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if who := r.TLS.PeerCertificates[0].Subject.CommonName; who != "system:node:"+node {
-				log.Printf("refused %s: the control plane was handed over to %s", who, node)
-				http.Error(w, "this control plane was handed over to another node", http.StatusForbidden)
-				return
-			}
-			snapshots, _ := filepath.Glob(filepath.Join(dir, "etcd-*.db"))
-			if len(snapshots) == 0 {
-				http.Error(w, "no snapshot", http.StatusServiceUnavailable)
-				return
-			}
-			sort.Strings(snapshots) // their names are their times
-			archive := tar.NewWriter(w)
-			for _, file := range []string{snapshots[len(snapshots)-1], filepath.Join(dir, "pki.tar")} {
-				if err := addFile(archive, file); err != nil {
-					log.Printf("send %s: %v", file, err)
-					return // the stream ends without its trailer: the other end sees it
-				}
-			}
-			if archive.Close() == nil {
-				log.Printf("%s and the cluster's keys were taken by %s", filepath.Base(snapshots[len(snapshots)-1]), node)
-			}
+			sendSnapshot(w, r.TLS.PeerCertificates[0].Subject.CommonName, node, dir)
 		}),
 	}
 	log.Fatal(server.ListenAndServeTLS(filepath.Join(pki, "apiserver.crt"), filepath.Join(pki, "apiserver.key")))
+}
+
+// sendSnapshot answers who, the name of the client's certificate: the newest
+// snapshot of dir and the cluster's keys for the kubelet of node, a refusal for
+// anybody else.
+func sendSnapshot(w http.ResponseWriter, who, node, dir string) {
+	if who != "system:node:"+node {
+		log.Printf("refused %s: the control plane was handed over to %s", who, node)
+		http.Error(w, "this control plane was handed over to another node", http.StatusForbidden)
+		return
+	}
+	snapshots, _ := filepath.Glob(filepath.Join(dir, "etcd-*.db"))
+	if len(snapshots) == 0 {
+		http.Error(w, "no snapshot", http.StatusServiceUnavailable)
+		return
+	}
+	newest := slices.Max(snapshots) // their names are their times
+	archive := tar.NewWriter(w)
+	for _, file := range []string{newest, filepath.Join(dir, "pki.tar")} {
+		if err := addFile(archive, file); err != nil {
+			log.Printf("send %s: %v", file, err)
+			return // the stream ends without its trailer: the other end sees it
+		}
+	}
+	if archive.Close() == nil {
+		log.Printf("%s and the cluster's keys were taken by %s", filepath.Base(newest), node)
+	}
 }
 
 func addFile(archive *tar.Writer, file string) error {
@@ -102,11 +110,16 @@ func snapshotFetch(address, name, dir string) error {
 		answer, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return fmt.Errorf("%s: %s", response.Status, answer)
 	}
+	return unpackSnapshot(response.Body, dir)
+}
+
+// unpackSnapshot writes the two files sendSnapshot sends into dir.
+func unpackSnapshot(from io.Reader, dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	archive, files := tar.NewReader(response.Body), 0
-	for {
+	archive, files := tar.NewReader(from), 0
+	for ; ; files++ {
 		header, err := archive.Next()
 		if err == io.EOF {
 			break
@@ -114,21 +127,24 @@ func snapshotFetch(address, name, dir string) error {
 		if err != nil {
 			return fmt.Errorf("the snapshot ended early: %w", err)
 		}
-		to, err := os.OpenFile(filepath.Join(dir, filepath.Base(header.Name)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-		if err != nil {
+		if err := writeFile(filepath.Join(dir, filepath.Base(header.Name)), archive); err != nil {
 			return err
 		}
-		_, err = io.Copy(to, archive)
-		if closed := to.Close(); err == nil {
-			err = closed
-		}
-		if err != nil {
-			return fmt.Errorf("the snapshot ended early: %w", err)
-		}
-		files++
 	}
 	if files != 2 {
 		return fmt.Errorf("the snapshot ended early: %d of its 2 files", files)
+	}
+	return nil
+}
+
+func writeFile(path string, from io.Reader) error {
+	to, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(to, from)
+	if err := errors.Join(err, to.Close()); err != nil {
+		return fmt.Errorf("the snapshot ended early: %w", err)
 	}
 	return nil
 }
