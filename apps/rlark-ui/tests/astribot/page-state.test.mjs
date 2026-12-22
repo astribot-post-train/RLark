@@ -24,17 +24,22 @@ test("a record opened from the lists stays collapsed through the polls", async (
   const { react, render } = hookRuntime();
   let poll;
   const joins = ["a", "b"].map((name) => ({ metadata: { name }, spec: { machine: {} } }));
+  const { SSHJoinRecords } = loadPage("SSHJoinRecords.tsx", {
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    "../lib/nodeJoin": { joinStageLabel: () => "" },
+  });
   const { SSHJoin } = loadPage("SSHJoin.tsx", {
-    react, "react/jsx-runtime": jsxRuntime,
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./SSHJoinRecords": { SSHJoinRecords },
     "../api": { nodeJoinsApi: { list: async () => [...joins] } },
     "../components/useAction": { useAction: useActionOf(react) },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
-    "../lib/clusterProvision": { tunnelEndpointProblem: () => "" },
-    "../lib/nodeJoin": { joinStageLabel: () => "", nodeJoinView: () => ({ stages: [] }) },
   });
   let selectedOperation = { record: "a" };
-  const rows = () => findAll(render(() => SSHJoin({ zh: false, clusterID: "c", selectedOperation })),
-    ({ props }) => props.className?.startsWith("cert-list-row"));
+  const rows = () => {
+    const page = render(() => SSHJoin({ zh: false, clusterID: "c", selectedOperation }));
+    const [records] = findAll(page, ({ type }) => type === SSHJoinRecords);
+    return findAll(SSHJoinRecords(records.props), ({ props }) => props.className?.startsWith("cert-list-row"));
+  };
   const expanded = () => rows().map(({ props }) => props.className.endsWith("expanded"));
   rows();
   await poll();
