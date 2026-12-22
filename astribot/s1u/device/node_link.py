@@ -204,12 +204,16 @@ def follow(power):
 
 
 def converge(power, label):
-    """One step towards the desired state ``label`` (None: not verified, no step); the pause until the next look."""
+    """One step towards the desired state ``label`` (None: not known or not verified, no step); the pause until the
+    next look."""
+    if label is None:
+        power.waiting = ("the operator's power command is not verified" if "labels" in power.node else
+                         "the Node has not been read: the desired state is not known")
+        return LOOK_SECONDS
     try:
-        if label is not None:
-            # A session's bring_up holds the lock for minutes: what the step goes by is read after it.
-            with power.lock:
-                power.converge(label, time.monotonic(), maintenance())
+        # A session's bring_up holds the lock for minutes: what the step goes by is read after it.
+        with power.lock:
+            power.converge(label, time.monotonic(), maintenance())
         return LOOK_SECONDS
     except Exception as error:  # the vendor's service is gone or failed: said, and tried again
         power.waiting = "vendor service failed: %s" % error
