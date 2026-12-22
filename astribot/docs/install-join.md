@@ -95,7 +95,7 @@
 
 `POST /api/v1/station/node-operations` `{action: Remove, cluster_id, node_name, node_uid?}`，控制台节点页的“删除”。不登录机器。阶段：
 
-`Preflight` → `PowerOff`（机器人先下电）→ `Drain`（节点 `rlark.io/in-use` 非空时拒绝，按 PDB 排空）→ `RemovePeer`（场站节点记录标 `retired`，全网去掉它的 WireGuard 对端，地址回池；去掉节点的 `station.rlark.io/network` 标签）→ `Reset`（kubelet 还在时，由放在它上面的 Pod 执行 `kubeadm reset`）→ `DeleteNode` → `VerifyRemoval`（确认管理面的节点没了之后删掉它的场站节点记录）。
+`Preflight` → `PowerOff`（机器人先下电；被 Run 或会话占用时也照做，设备层先结束它的会话）→ `Drain`（按 PDB 排空，不看 `rlark.io/in-use`）→ `RemovePeer`（场站节点记录标 `retired`，全网去掉它的 WireGuard 对端，地址回池；去掉节点的 `station.rlark.io/network` 标签）→ `Reset`（kubelet 还在时，由放在它上面的 Pod 执行 `kubeadm reset`）→ `DeleteNode` → `VerifyRemoval`（确认管理面的节点没了之后删掉它的场站节点记录）。
 
 - 不带 `node_uid`：删这个名字下的东西。集群里有这个 Node 就取它的 UID；没有就只把这个名字的场站节点记录标 `retired`、删没成节点的入网记录，集群不碰。
 - 不上报的节点不会被 reset；下次入网时安装器清掉旧安装。

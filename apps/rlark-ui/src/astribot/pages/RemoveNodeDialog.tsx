@@ -108,8 +108,8 @@ function RemovalStepsSection({
       title: t("预检并准备节点", "Check and prepare the node"),
       detail: robot
         ? t(
-            "机器人会先停驱动并下电；Run 或会话占用时操作会被阻止。",
-            "The robot driver is stopped and power is turned off first. Removal is blocked while a Run or session is using it.",
+            "机器人先停驱动再下电；正被 Run 或会话占用时也照做，占用它的会话会被结束。",
+            "The robot driver is stopped, then power is turned off. A Run or session using the robot does not block this: its session is ended.",
           )
         : t("检查节点状态和移除条件。", "Check the node state and removal prerequisites."),
     },
@@ -183,12 +183,27 @@ function RemovalWorkloadsSection({ pods, zh }: { pods: string[]; zh: boolean }) 
   );
 }
 
-function RemovalNotices({ target, zh }: { target: RemovalTarget; zh: boolean }) {
+function RemovalNotices({ node, target, zh }: { node: CRDNode; target: RemovalTarget; zh: boolean }) {
   const t = bilingual(zh);
+  const inUse = node.metadata.annotations?.["rlark.io/in-use"];
   const unseenAt = target.unseen ? seenTime(target.unseen, Date.now()) : undefined;
   const unseenSince = unseenAt ? t(`自 ${unseenAt} 起`, `since ${unseenAt}`) : t("最近", "recently");
   return (
     <>
+      {inUse && (
+        <div className="remove-node-warning" role="note">
+          <AlertTriangle size={17} aria-hidden="true" />
+          <div>
+            <strong>{t("节点正在使用中", "The node is in use")}</strong>
+            <span>
+              {t(
+                `使用它的组件：${inUse}。删除不会等它们结束。`,
+                `In use by: ${inUse}. Removal does not wait for them to finish.`,
+              )}
+            </span>
+          </div>
+        </div>
+      )}
       {target.unseen !== undefined && (
         <div className="remove-node-warning" role="note">
           <AlertTriangle size={17} aria-hidden="true" />
@@ -436,7 +451,7 @@ export function RemoveNodeDialog({
               />
               <RemovalStepsSection robot={robot} podCount={target.pods.length} zh={zh} />
               <RemovalWorkloadsSection pods={target.pods} zh={zh} />
-              <RemovalNotices target={target} zh={zh} />
+              <RemovalNotices node={node} target={target} zh={zh} />
             </>
           )}
         </div>
