@@ -332,6 +332,8 @@ def test_a_restart_waits_for_the_drivers_stop(tmp_path):
             tmp_path / "library.sh", driver, command)], capture_output=True, text=True).stdout.strip()
 
     assert said("up kubelet", driver="true") == "astribot_driver runs" and said("up kubelet") == ""
+    # A restart that fails says why: up silences its own commands, not those of the caller.
+    assert said("exec 2>&1; up kubelet || echo refused >&2") == "refused"
 
 
 def test_a_node_conforms_when_every_item_of_the_specification_holds_and_like_nodes_have_one_fingerprint():
