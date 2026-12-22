@@ -720,6 +720,27 @@ func TestPagesOfAListWithoutAQuery(t *testing.T) {
 	}
 }
 
+// The Gateway's measured paths know no offset, and a storage listing's page is its maxKeys.
+func TestPagesByCursorAndMaxKeys(t *testing.T) {
+	f := console(t, map[string]any{"GET /api/v1/network/paths": func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("cursor") == "" {
+			_, _ = io.WriteString(w, `{"items":[{"id":"p1"},{"id":"p2"}],"nextCursor":"c","total":3}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[{"id":"p3"}],"nextCursor":null,"total":3}`)
+	}, "GET /api/v1/storage/storageclass/s/list": `{"objects":[{"key":"a"}],"is_truncated":true,"next_marker":"a"}`})
+	for _, asked := range []struct{ command, rows string }{
+		{"network paths", "ID p1 p2 p3"}, {"network paths --cursor c", "ID p3"}, {"storage ls s --max-keys 1", "KEY SIZE MODIFIED a - -"},
+	} {
+		out, err := run(strings.Fields(asked.command)...)
+		if err != nil {
+			t.Fatal(asked.command, err)
+		}
+		want(t, strings.Join(strings.Fields(out), " "), asked.rows)
+	}
+	want(t, len(f.asked), 4)
+}
+
 // The Gateway refuses selectors of the Nodes it puts together from all clusters.
 func TestNodeListsHaveNoSelectorFlags(t *testing.T) {
 	for _, op := range operations() {

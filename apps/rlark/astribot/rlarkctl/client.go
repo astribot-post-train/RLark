@@ -300,14 +300,14 @@ func withQuery(address string, values url.Values) string {
 	return address + "?" + encoded
 }
 
-// list reads every page of a list: by the continue token, the registry's next, a storage listing's marker, or the
-// offset where the answer counts a total (what the database keeps). A caller who asks for a page gets that page.
+// list reads every page of a list: by the continue token, the registry's next, a storage listing's marker, the measured
+// paths' cursor, or the offset where the answer counts a total (what the database keeps). A caller who asks for a page gets that page.
 func (c *client) list(ctx context.Context, address string, query url.Values) (any, error) {
 	query = maps.Clone(query)
 	if query == nil {
 		query = url.Values{}
 	}
-	onePage := query.Has("limit") || query.Has("offset")
+	onePage := query.Has("limit") || query.Has("offset") || query.Has("cursor") || query.Has("maxKeys")
 	var first any
 	var rows []any
 	for {
@@ -333,6 +333,8 @@ func (c *client) list(ctx context.Context, address string, query url.Values) (an
 			query.Set("last", text(answer, "next"))
 		case text(answer, "is_truncated") == "true":
 			query.Set("marker", text(answer, "next_marker"))
+		case text(answer, "nextCursor") != "":
+			query.Set("cursor", text(answer, "nextCursor"))
 		case object["kind"] == nil && len(page) > 0 && number(answer, "total") > len(rows):
 			query.Set("offset", strconv.Itoa(len(rows)))
 		default:
