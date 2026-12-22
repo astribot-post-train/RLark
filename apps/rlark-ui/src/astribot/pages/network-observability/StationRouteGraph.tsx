@@ -1,6 +1,6 @@
 import { useId, useRef } from "react";
 import { Radio, Router, Server, type LucideIcon } from "lucide-react";
-import { bilingual } from "../../i18n";
+import { bilingual, type ZhEn } from "../../i18n";
 import type {
   StationMember,
   StationNodeRoute,
@@ -11,17 +11,17 @@ import {
   stationGraphLink,
 } from "../../lib/stationRouteGraph";
 import { FullscreenButton } from "./FullscreenButton";
-import { probeFailedLabel, stationLinkStatuses, type LabelPair } from "./stationMap";
+import { probeFailedLabel, stationLinkStatuses } from "./stationMap";
 import "./station-route-graph.css";
 
-const toneLabels: Record<string, LabelPair> = {
+const toneLabels: Record<string, ZhEn> = {
   peer: ["WireGuard 有上报", "WireGuard reported"],
   failed: probeFailedLabel,
   stale: stationLinkStatuses.stale,
   unknown: ["分段待确认", "Unconfirmed segment"],
 };
 
-const rolePrefixes: Record<Role, LabelPair> = {
+const rolePrefixes: Record<Role, ZhEn> = {
   relay: ["中继 · ", "Relay · "],
   source: ["来源 · ", "Source · "],
   target: ["", ""],

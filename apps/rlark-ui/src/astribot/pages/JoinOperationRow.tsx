@@ -1,13 +1,12 @@
 import { ChevronDown } from "lucide-react";
 import { nodeAdmissionsApi } from "../api";
-import { bilingual } from "../i18n";
+import { bilingual, type ZhEn } from "../i18n";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import {
   operationStatusLabels,
   type JoinOperation,
   type OperationStatus,
   type StageState,
-  type ZhEn,
 } from "./joinOperations";
 
 const statusTones: Record<OperationStatus, string> = {

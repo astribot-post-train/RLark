@@ -1,4 +1,5 @@
 import { machinesApi, selfHealApi } from "../api";
+import type { ZhEn } from "../i18n";
 import type { Lang, StageState as RecordedState } from "../lib/clusterProvision";
 import { seenTime, type Machine } from "../lib/machine.js";
 import { machineJoinProgress, machineJoinSteps, type MachineJoinRow } from "../lib/machineJoin";
@@ -6,7 +7,6 @@ import { joinStageLabel, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
 import { randomUUID } from "../lib/randomUUID";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
 
-export type ZhEn = readonly [zh: string, en: string];
 export type OperationStatus = "running" | "failed" | "waiting" | "success";
 export type StageState = "done" | "running" | "failed" | "pending";
 

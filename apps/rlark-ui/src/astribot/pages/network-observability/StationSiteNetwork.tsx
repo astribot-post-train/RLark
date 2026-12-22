@@ -6,7 +6,7 @@ import {
   Network,
   Server,
 } from "lucide-react";
-import { bilingual } from "../../i18n";
+import { bilingual, type ZhEn } from "../../i18n";
 import type {
   StationMember,
   stationClusterLabels,
@@ -27,19 +27,18 @@ import {
   linkWords,
   probeFailedLabel,
   stationLinkStatuses,
-  type LabelPair,
   type StationMapTone,
 } from "./stationMap";
 import "./station-site-network.css";
 
 type ClusterLabels = ReturnType<typeof stationClusterLabels>;
 
-const directionTitles: Record<FlowDirection, LabelPair> = {
+const directionTitles: Record<FlowDirection, ZhEn> = {
   outbound: ["出站 · 发往", "Outbound to"],
   inbound: ["入站 · 来自", "Inbound from"],
 };
 
-const emptyFlowLabels: Record<"filtered" | "none", LabelPair> = {
+const emptyFlowLabels: Record<"filtered" | "none", ZhEn> = {
   filtered: ["没有匹配的对端。", "No matching peers."],
   none: ["暂无此方向的观测。", "No observations in this direction."],
 };
@@ -116,7 +115,7 @@ function SiteRoster({
 }
 
 /** What a flow shows in place of a round trip it has none of. */
-function missingRttLabel(tone: StationMapTone | undefined): LabelPair {
+function missingRttLabel(tone: StationMapTone | undefined): ZhEn {
   if (tone === "down") return probeFailedLabel;
   return tone === "stale" ? stationLinkStatuses.stale : linkWords.noSample;
 }

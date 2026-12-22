@@ -6,7 +6,9 @@ import { WALL_PAGE_SIZE, measureWall, pageScrollport, type WallFit } from "../li
 import { stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
 import { fleetAlertLabel, stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
 import { CameraWall } from "./CameraWall";
-import { fleetKey } from "./StationsTableView";
+import { keyOf } from "../lib/stationKeys";
+// The alert badge on a tile is the table's.
+import "./StationsTableView.css";
 
 type WallTileOptions = {
   zh: boolean;
@@ -121,7 +123,7 @@ export function CameraWallView({
       {items.length ? (
         <div className="stations-wall-grid" style={fit && { width: fit.gridW }}>
           {items.slice((currentPage - 1) * WALL_PAGE_SIZE, currentPage * WALL_PAGE_SIZE).map((item) => {
-            const key = fleetKey(item);
+            const key = keyOf(item);
             return <WallTile key={key} item={item} meta={metaByKey.get(key)!} {...tile} />;
           })}
         </div>

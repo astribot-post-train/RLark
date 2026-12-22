@@ -1,17 +1,16 @@
 import { useId, useMemo, useState } from "react";
 import { onTabKeyDown } from "../../components/tabKeyboard";
 import { useClusters } from "../../components/useClusters";
-import { bilingual } from "../../i18n";
+import { bilingual, type ZhEn } from "../../i18n";
 import { stationClusterLabels } from "../../lib/stationOverview";
 import { StationMap, type StationNodeSelection } from "./StationMap";
-import type { LabelPair } from "./stationMap";
 import { StationOverview } from "./StationOverview";
 import { useStationTelemetry } from "./useStationTelemetry";
 import "./station-telemetry.css";
 
 type View = "global" | "station";
 
-const tabLabels: Record<View, LabelPair> = {
+const tabLabels: Record<View, ZhEn> = {
   global: ["全局拓扑", "Global topology"],
   station: ["节点路径", "Node paths"],
 };

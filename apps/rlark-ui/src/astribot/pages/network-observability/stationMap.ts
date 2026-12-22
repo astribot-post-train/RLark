@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from "react";
+import type { ZhEn } from "../../i18n.js";
 import type { StationMember } from "../../lib/stationOverview.js";
 import {
   formatByteCount,
@@ -9,12 +10,9 @@ import { layoutStationMap } from "./stationMapLayout.js";
 
 export type StationMapTone = "good" | "down" | "partial" | "stale" | "unknown";
 
-/** A text in Chinese and in English, spread into bilingual(zh). */
-export type LabelPair = readonly [zh: string, en: string];
+export const probeFailedLabel: ZhEn = ["探测失败", "Probe failed"];
 
-export const probeFailedLabel: LabelPair = ["探测失败", "Probe failed"];
-
-export const stationLinkStatuses: Record<StationMapTone, LabelPair> = {
+export const stationLinkStatuses: Record<StationMapTone, ZhEn> = {
   down: ["全部探测失败", "All probes failed"],
   partial: ["部分探测失败", "Some probes failed"],
   good: ["可达", "Reachable"],
@@ -24,7 +22,7 @@ export const stationLinkStatuses: Record<StationMapTone, LabelPair> = {
 
 export const linkWords: Record<
   "outbound" | "inbound" | "noSample" | "lossNotMeasured",
-  LabelPair
+  ZhEn
 > = {
   outbound: ["出站", "Outbound"],
   inbound: ["入站", "Inbound"],

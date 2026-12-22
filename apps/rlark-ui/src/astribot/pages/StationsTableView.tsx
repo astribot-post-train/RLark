@@ -28,6 +28,7 @@ import {
   type RobotPowerAction,
 } from "../lib/robotPower";
 import { stationExpanderID } from "../lib/stationElementIDs";
+import { keyOf } from "../lib/stationKeys";
 import { stationTileState } from "../lib/stationTile";
 import "./StationsTableView.css";
 
@@ -43,9 +44,6 @@ const columns: (readonly [zh: string, en: string])[] = [
   ["运行 / 上报 / 重启", "Uptime / Report / Reboots"],
   ["快捷操作", "Quick actions"],
 ];
-
-export const fleetKey = (item: FleetStation) =>
-  `${item.metadata.namespace}/${item.metadata.name}`;
 
 type RowActions = {
   onChoose: (item: FleetStation, checked: boolean) => void;
@@ -358,7 +356,7 @@ export function StationsTableView({
             role="presentation"
           >
             {items.slice(startIndex, endIndex).map((item, index) => {
-              const key = fleetKey(item);
+              const key = keyOf(item);
               return (
                 <StationRow
                   key={key}

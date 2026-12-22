@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { Server } from "lucide-react";
-import { bilingual } from "../../i18n";
+import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates } from "../../lib/stationTelemetry";
 import { stationLinkTrafficPending, type StationLinkHistory } from "./linkHistory";
 import { fitLabel } from "./model";
@@ -10,7 +10,6 @@ import {
   linkWords,
   onActivateKey,
   stationLinkStatuses,
-  type LabelPair,
   type StationLinkRow,
   type StationMapEdge,
   type StationMapVertex,
@@ -34,7 +33,7 @@ type Props = {
   onSelectSite: (site: string) => void;
 };
 
-const samplingLabels: Record<"paused" | "live", LabelPair> = {
+const samplingLabels: Record<"paused" | "live", ZhEn> = {
   paused: ["待采样", "Pending"],
   live: ["采样中", "Sampling"],
 };

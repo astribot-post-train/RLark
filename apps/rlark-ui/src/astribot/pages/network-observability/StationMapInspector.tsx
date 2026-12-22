@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { ArrowDown, ArrowRight, X } from "lucide-react";
-import { bilingual } from "../../i18n";
+import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
 import { StationLinkHealth } from "./StationLinkCharts";
 import type { StationNodeSelection } from "./StationMap";
@@ -13,7 +13,6 @@ import {
   stationLinkStatuses,
   stationMapTone,
   stationNodeName,
-  type LabelPair,
   type StationLinkRow,
   type StationMapVertex,
 } from "./stationMap";
@@ -39,12 +38,12 @@ type Props = {
   onInspect: (target: StationNodeSelection) => void;
 };
 
-const listHeadLabels: Record<"attention" | "all", LabelPair> = {
+const listHeadLabels: Record<"attention" | "all", ZhEn> = {
   attention: ["待关注链路", "Links with issues"],
   all: ["站间链路", "Inter-site links"],
 };
 
-const emptyLabels: Record<"alerts" | "all", LabelPair> = {
+const emptyLabels: Record<"alerts" | "all", ZhEn> = {
   alerts: ["没有异常链路", "No links with issues"],
   all: ["暂无站间链路上报", "No inter-site link reports yet"],
 };
