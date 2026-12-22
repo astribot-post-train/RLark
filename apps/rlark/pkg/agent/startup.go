@@ -86,19 +86,9 @@ func (a *Agent) localPreflight(ctx context.Context) error {
 			return err
 		})
 	}
-	// After a host reboot the local apiserver starts after this Pod: wait for it instead of
-	// exiting, which costs a restart and a longer tunnel gap.
 	for _, read := range reads {
-		for {
-			err := read(ctx)
-			if err == nil {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return &InputError{Message: "local agent dependency preflight failed", Cause: errors.Join(ctx.Err(), err)}
-			case <-time.After(time.Second):
-			}
+		if err := awaitLocalRead(ctx, read); err != nil {
+			return &InputError{Message: "local agent dependency preflight failed", Cause: err}
 		}
 	}
 	return nil
