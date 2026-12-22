@@ -88,6 +88,22 @@ func TestASuccessorRefusesBeforeItWaitsForTheSnapshot(t *testing.T) {
 	}
 }
 
+// A worker with a pod on its cluster's pod network passes the pre-flight for that cluster's control plane before it
+// has the snapshot, also when the old control plane has stopped answering.
+func TestAWorkerPassesThePreflightForItsOwnClustersControlPlane(t *testing.T) {
+	h := newHost(t)
+	h.write("etc/kubernetes/kubelet.conf", "")
+	h.command("ip", "echo '10.1.5.7 dev cali1234 scope link'")
+	h.command("ss", "")
+	h.command("df", "echo 99999999")
+	h.command("kubectl", "exit 1")
+	output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
+kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
 // A handover that failed after the API was stopped is taken back by resume.
 func TestResumeTakesUpAHandoverThatStoppedHalfway(t *testing.T) {
 	h := newHost(t)

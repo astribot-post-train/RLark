@@ -134,10 +134,12 @@ unanswered() {
   grep -q '"endpoint"' "$(tunnel_document)" && ! "$B/bin/station-gateway" --config "$(tunnel_document)" --status 2>/dev/null | grep -q '"lastHandshake":"'
 }
 # same_cluster: this machine is a node of the very cluster whose control
-# plane it takes over: the cluster's CA is the one it trusts (FROM_SNAPSHOT); a
-# control plane that hands over gives its snapshot to a node of its own only.
+# plane it takes over: the snapshot's CA is the one it trusts. Before there is a
+# snapshot, FROM_CONTROL_PLANE says so: a control plane that hands over gives
+# its snapshot to a node of its own only.
 same_cluster() {
-  [ -n "${FROM_CONTROL_PLANE:-}" ] || [ -n "${FROM_SNAPSHOT:-}" ] && [ -e $K/pki/ca.crt ] && tar -xOf "$FROM_SNAPSHOT/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt
+  [ -n "${FROM_SNAPSHOT:-}" ] || { [ -n "${FROM_CONTROL_PLANE:-}" ]; return; }
+  [ -e $K/pki/ca.crt ] && tar -xOf "$FROM_SNAPSHOT/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt
 }
 # --- Pre-flight: every refusal comes before anything is changed.
 preflight_settings() {
