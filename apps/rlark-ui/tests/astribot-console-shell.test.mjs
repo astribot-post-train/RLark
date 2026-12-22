@@ -3,32 +3,32 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const readSource = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
-const [shell, iam, shared, edition] = await Promise.all([
+const [shell, iamBase, iamOverlays, shared, edition] = await Promise.all([
   readSource("styles/foundation/shell.css"),
-  readSource("astribot/iam/iam.css"),
+  readSource("astribot/iam/styles/base.css"),
+  readSource("astribot/iam/styles/overlays.css"),
   readSource("components/shared.tsx"),
   readSource("astribot/styles.css"),
 ]);
 
 function zIndex(css, selector) {
-  const rule = css.match(new RegExp(`^\\.${selector}\\s*\\{([^}]+)\\}`, "m"));
-  const value = rule?.[1].match(/z-index:\s*(\d+);/);
+  const value = css.match(new RegExp(`^\\.${selector}\\s*\\{[^}]*z-index:\\s*(\\d+);`, "m"));
   assert.ok(value, `Missing z-index for .${selector}`);
   return Number(value[1]);
 }
 
 test("IAM details cover the shell header and account dialogs cover the details", () => {
   const header = zIndex(shell, "topbar");
-  const details = zIndex(iam, "iam-drawer-backdrop");
-  const dialog = zIndex(iam, "iam-modal-backdrop");
+  const details = zIndex(iamOverlays, "iam-drawer-backdrop");
+  const dialog = zIndex(iamOverlays, "iam-modal-backdrop");
   assert.ok(details > header);
   assert.ok(dialog > details);
 });
 
 test("IAM controls preserve the shared dropdown indicator", () => {
-  const controls = iam.match(/^\.iam-page input, \.iam-page select\s*\{([^}]+)\}/m)?.[1];
+  const controls = iamBase.match(/^\.iam-page input,\s+\.iam-page select\s*\{([^}]+)\}/m)?.[1];
   assert.ok(controls);
-  assert.match(controls, /background-color:\s*var\(--iam-panel\)/);
+  assert.match(controls, /background-color:\s*var\(--panel\)/);
   assert.doesNotMatch(controls, /\bbackground\s*:/);
 });
 
