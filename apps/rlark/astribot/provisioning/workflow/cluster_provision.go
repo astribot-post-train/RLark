@@ -10,6 +10,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"golang.org/x/crypto/ssh"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
@@ -69,6 +70,12 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 		case p.Spec.Machine == nil && p.Status.Stage == stageControlPlane:
 			g.newProvisionRun(p.Name, nil).start(ctx, p.Status.Stage)
 		default:
+			// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
+			if p.Status.Stage == stageAccept {
+				if err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+					return fmt.Errorf("delete the check Job of %s: %w", p.Name, err)
+				}
+			}
 			if err := g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) { interruptedStage(provisionBook(status)) }); err != nil {
 				return err
 			}

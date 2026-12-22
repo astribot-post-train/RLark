@@ -2,11 +2,19 @@ package workflow
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
+	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	ktesting "k8s.io/client-go/testing"
 )
 
 // A new cluster's Addons are the newest there are: the catalog's when the release states an older one, the release's
@@ -39,5 +47,92 @@ func TestANewClustersAddonsAreTheNewest(t *testing.T) {
 				t.Fatalf("installed %+v (%v), want %s with the release's values", addon.Spec, err, c.want)
 			}
 		})
+	}
+}
+
+// checkGateway is a Gateway with a making at its check, and the Job, Task and Pod an earlier check left.
+func checkGateway(t *testing.T) (*Service, *rlarkv1alpha1.ClusterProvision) {
+	t.Helper()
+	saved := joinWaitStep
+	joinWaitStep = time.Millisecond
+	t.Cleanup(func() { joinWaitStep = saved })
+	p := &rlarkv1alpha1.ClusterProvision{
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision", Annotations: map[string]string{provisionClusterReceipt: "cluster"}},
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: stageAccept, Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1"}},
+	}
+	g := provisionGateway(t, provisionTestNetwork(), p,
+		&rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: p.Name, UID: "cluster", Annotations: map[string]string{ownership.ProvisionUID: "provision"}}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: p.Name}},
+		&rlarkv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "check-baidu-gpu", UID: "earlier"}},
+		&rlarkv1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "check", Namespace: p.Name, Labels: map[string]string{"rlinf.io/job": "check-baidu-gpu"}}},
+		&rlarkv1alpha1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "check-pod", Namespace: p.Name, Labels: map[string]string{rlarkv1alpha1.PodLabelTaskName: "check"}}})
+	record := provisionTestRecord()
+	record.Data["images.json"] = strings.Replace(record.Data["images.json"], "{", `{"cluster-check":"ubuntu",`, 1)
+	if _, err := g.rawClient.CoreV1().ConfigMaps(record.Namespace).Update(context.Background(), record, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return g, p
+}
+
+// The check waits for an earlier check's Job to be gone before it submits its own, and goes on over a read that fails.
+func TestTheCheckWaitsForAnEarlierChecksJobToBeGone(t *testing.T) {
+	g, p := checkGateway(t)
+	kube := g.kubeClient.(*clientset.Clientset)
+	deleting := 0
+	kube.PrependReactor("delete", "jobs", func(ktesting.Action) (bool, runtime.Object, error) {
+		if deleting == 0 {
+			deleting = 3
+			return true, nil, nil
+		}
+		return false, nil, nil
+	})
+	kube.PrependReactor("get", "jobs", func(ktesting.Action) (bool, runtime.Object, error) {
+		if deleting--; deleting == 1 {
+			return true, nil, errors.New("connect: connection refused")
+		} else if deleting == 0 {
+			return false, nil, kube.Tracker().Delete(rlarkv1alpha1.SchemeGroupVersion.WithResource("jobs"), "", "check-baidu-gpu")
+		}
+		return false, nil, nil
+	})
+	g.hooks.FetchPodLogs = func(context.Context, string, string, string) (string, error) { return "node=gpu-1\n", nil }
+	readback, err := testProvisionRun(g, nil).accept(context.Background(), p)
+	if err != nil || !strings.Contains(readback, "node=gpu-1") {
+		t.Fatalf("accept = %q, %v", readback, err)
+	}
+}
+
+// The Gateway stopped while the check ran: the next one deletes the Job, which holds a GPU.
+func TestARestartDeletesTheCheckJobOfAnInterruptedMaking(t *testing.T) {
+	g, _ := checkGateway(t)
+	if err := g.InterruptProvisions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.kubeClient.RlinfV1alpha1().Jobs().Get(context.Background(), "check-baidu-gpu", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("the check Job: %v", err)
+	}
+}
+
+func TestAnUnreadLogOfTheCheckJobSaysWhy(t *testing.T) {
+	g, _ := checkGateway(t)
+	g.hooks.FetchPodLogs = func(context.Context, string, string, string) (string, error) {
+		return "", errors.New("the agent is not connected")
+	}
+	if out, err := g.jobOutput(context.Background(), "check-baidu-gpu"); out != "" || err == nil || !strings.Contains(err.Error(), "the agent is not connected") {
+		t.Fatalf("output %q, %v", out, err)
+	}
+}
+
+// A wait goes on over a read that fails, and says why the last one did when its time is up.
+func TestAWaitGoesOnOverAFailedLook(t *testing.T) {
+	saved := joinWaitStep
+	joinWaitStep = time.Millisecond
+	t.Cleanup(func() { joinWaitStep = saved })
+	looks := 0
+	refused := errors.New("connection refused")
+	late := func() string { return "not Ready" }
+	if err := await(time.Minute, late, func() (bool, error) { looks++; return looks == 2, map[int]error{1: refused}[looks] }); err != nil || looks != 2 {
+		t.Fatalf("%v after %d looks", err, looks)
+	}
+	if err := await(0, late, func() (bool, error) { return false, refused }); !errors.Is(err, refused) || !strings.HasPrefix(err.Error(), "not Ready") {
+		t.Fatalf("err = %v", err)
 	}
 }

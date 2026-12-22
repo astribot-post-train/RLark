@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -92,10 +93,11 @@ func (g *Service) installProvisionAddon(ctx context.Context, cluster string, rel
 	// An Addon that still moves on (its status says something new, as site-registry's first prewarm does, image by
 	// image, over a slow site link) is waited for; one whose status stays the same for 10 min stops the stage.
 	phase, message := "", ""
-	for deadline := time.Now().Add(10 * time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
-		current, err := client.Get(ctx, addon.name, metav1.GetOptions{})
-		if err != nil {
-			return "", err
+	var readErr error
+	for deadline := time.Now().Add(10 * time.Minute); time.Now().Before(deadline); time.Sleep(joinWaitStep) {
+		var current *rlarkv1alpha1.Addon
+		if current, readErr = client.Get(ctx, addon.name, metav1.GetOptions{}); readErr != nil {
+			continue
 		}
 		if string(current.Status.Phase) != phase || current.Status.Message != message {
 			deadline = time.Now().Add(10 * time.Minute)
@@ -104,6 +106,9 @@ func (g *Service) installProvisionAddon(ctx context.Context, cluster string, rel
 		if current.Status.ObservedGeneration >= current.Generation && current.Status.Phase == rlarkv1alpha1.AddonPhaseReady {
 			return fmt.Sprintf("%s %s Ready", addon.name, meta.Version), nil
 		}
+	}
+	if readErr != nil {
+		return "", fmt.Errorf("addon %s was last seen %s (%s) and has not been read since: %w", addon.name, phase, message, readErr)
 	}
 	return "", fmt.Errorf("addon %s has stayed %s for 10 min: %s", addon.name, phase, message)
 }
@@ -185,19 +190,19 @@ func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rla
 	for _, gpu := range gpus {
 		want += int64(gpu.Count)
 	}
-	for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
+	err := await(5*time.Minute, func() string {
+		return fmt.Sprintf("node %s offers %d nvidia.com/gpu after 5 min; the machine has %d", name, got, want)
+	}, func() (bool, error) {
 		node, err := g.kubeClient.RlinfV1alpha1().Nodes(cluster).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return 0, err
+			return false, err
 		}
 		if quantity, found := node.Status.Capacity["nvidia.com/gpu"]; found {
 			got = quantity.Value()
 		}
-		if got == want {
-			return got, nil
-		}
-	}
-	return got, fmt.Errorf("node %s offers %d nvidia.com/gpu after 5 min; the machine has %d", name, got, want)
+		return got == want, nil
+	})
+	return got, err
 }
 
 // siteCache makes the new site pull through a cache of its own on the first machine: the cache pulls from the
@@ -320,9 +325,19 @@ func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		return "", fmt.Errorf("the release %s states no image cluster-check (a shell, and the C library NVIDIA's tools need) to check a new cluster with", release.Name)
 	}
 	facts := p.Status.Facts
-	name := "check-" + provisionAgentID(p.Name)
+	name := checkJobName(p.Name)
 	jobs := r.g.kubeClient.RlinfV1alpha1().Jobs()
 	if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return "", err
+	}
+	// Its finalizer holds an earlier check's Job until its Pods are gone.
+	if err := await(5*time.Minute, func() string { return "the earlier check Job " + name + " is still being deleted after 5 min" }, func() (bool, error) {
+		_, err := jobs.Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, err
+	}); err != nil {
 		return "", err
 	}
 	job, want := checkJob(name, image, facts)
@@ -332,41 +347,54 @@ func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	}
 	defer func() { _ = jobs.Delete(context.WithoutCancel(ctx), name, metav1.DeleteOptions{}) }()
 	output := ""
-	for deadline := time.Now().Add(10 * time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
-		if output = r.g.jobOutput(ctx, name); strings.Contains(output, want) {
-			return fmt.Sprintf("Job %s on %s printed %q; deleted", name, facts.NodeName, provisioning.LastLine(output, want)), nil
-		}
-	}
-	if output == "" {
-		job, _ := jobs.Get(ctx, name, metav1.GetOptions{})
-		if job != nil {
+	err = await(10*time.Minute, func() string {
+		if output == "" {
+			job, err := jobs.Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return fmt.Sprintf("the check Job printed no %q in 10 min, and is not read: %s", want, err)
+			}
 			output = "the Job is " + string(job.Status.Phase)
 			for _, task := range job.Status.Tasks {
 				output += "; " + task.Name + " " + string(task.Phase) + " " + task.Message
 			}
 		}
+		return fmt.Sprintf("the check Job printed no %q in 10 min: %s", want, strings.TrimSpace(output))
+	}, func() (bool, error) {
+		var err error
+		if output, err = r.g.jobOutput(ctx, name); strings.Contains(output, want) {
+			return true, nil
+		}
+		return false, err
+	})
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("the check Job printed no %q in 10 min: %s", want, strings.TrimSpace(output))
+	return fmt.Sprintf("Job %s on %s printed %q; deleted", name, facts.NodeName, provisioning.LastLine(output, want)), nil
 }
 
-// jobOutput is what the Pods of a Job have printed so far.
-func (g *Service) jobOutput(ctx context.Context, job string) string {
+func checkJobName(cluster string) string { return "check-" + provisionAgentID(cluster) }
+
+// jobOutput is what the Pods of a Job have printed so far, and why some of it could not be read.
+func (g *Service) jobOutput(ctx context.Context, job string) (string, error) {
 	tasks, err := g.kubeClient.RlinfV1alpha1().Tasks(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: "rlinf.io/job=" + job})
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var out strings.Builder
+	var unread []error
 	for _, task := range tasks.Items {
 		pods, err := g.kubeClient.RlinfV1alpha1().Pods(task.Namespace).List(ctx, metav1.ListOptions{LabelSelector: rlarkv1alpha1.PodLabelTaskName + "=" + task.Name})
 		if err != nil {
+			unread = append(unread, err)
 			continue
 		}
 		for _, pod := range pods.Items {
 			logs, err := g.hooks.FetchPodLogs(ctx, provisionAgentID(task.Namespace), pod.Spec.PodNamespace, pod.Spec.PodName)
-			if err == nil {
-				out.WriteString(logs)
+			if err != nil {
+				unread = append(unread, fmt.Errorf("read the log of Pod %s: %w", pod.Spec.PodName, err))
 			}
+			out.WriteString(logs)
 		}
 	}
-	return out.String()
+	return out.String(), errors.Join(unread...)
 }
