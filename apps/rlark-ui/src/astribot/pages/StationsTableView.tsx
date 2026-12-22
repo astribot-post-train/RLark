@@ -15,7 +15,6 @@ import {
   type StationFleetMeta,
 } from "../lib/stationFleet";
 import {
-  stationPhase,
   stationPhaseLabel,
   stationStatusClass,
   stationUptime,
@@ -28,6 +27,7 @@ import {
   robotPowerState,
   type RobotPowerAction,
 } from "../lib/robotPower";
+import { stationCardIDs, stationTileState } from "../lib/stationTile";
 import "./StationsTableView.css";
 
 const ROW_HEIGHT = 50;
@@ -178,10 +178,9 @@ function StationRow({
 }: RowProps) {
   const t = bilingual(zh);
   const { namespace, name } = item.metadata;
-  const phase = stationPhase(item);
-  const robot = isRobotNode(item.labels) && phase !== "Retired";
   // The card's rule: power and camera states of a robot the plane does not see are only its last report.
-  const offline = !meta.vendorHeld && phase !== "Bound";
+  const { phase, offline } = stationTileState(item, item.labels);
+  const robot = isRobotNode(item.labels) && phase !== "Retired";
   const alertLabel = fleetAlertLabel(meta, zh);
   return (
     <div
@@ -256,7 +255,7 @@ function StationRow({
           <RecoveryButtons item={item} rechecking={rechecking} zh={zh} onRecheck={onRecheck} onRejoin={onRejoin} />
         )}
         <button
-          id={`station-expand-${namespace}-${name}`}
+          id={stationCardIDs(item).expanderID}
           type="button"
           className="stations-table-details"
           aria-haspopup="dialog"
