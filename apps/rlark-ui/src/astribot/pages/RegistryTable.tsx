@@ -7,7 +7,7 @@ import { pullCommand } from "../lib/registryCommands";
 import type { RepositoryRow } from "../lib/registryRows";
 import { formatBytes, isRecent, type RegistryVersion } from "../lib/registryVersions";
 import { formatRelativeTime } from "../lib/stationDisplay";
-import { TagChips } from "./RegistryDrawer";
+import { TagChips } from "./RegistryParts";
 
 function RepositoryLatestCell({
   row: { preview, versions, latest },

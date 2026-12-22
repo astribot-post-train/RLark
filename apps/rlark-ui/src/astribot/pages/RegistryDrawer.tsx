@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import type { ImageRegistryItem } from "../../backend";
 import { formatChinaDateTime } from "../../utils/time.js";
-import { registryBrowseApi, registryError, type RegistryTagDetailPage } from "../api";
+import type { RegistryTagDetailPage } from "../api";
 import { CopyButton } from "../components/CopyButton";
 import { useEscape } from "../components/dialogKeyboard";
 import { bilingual } from "../i18n";
@@ -15,64 +14,8 @@ import {
   type RegistryVersion,
 } from "../lib/registryVersions";
 import { formatRelativeTime } from "../lib/stationDisplay";
-
-export function TagChips({ tags, max }: { tags: string[]; max: number }) {
-  const [main, ...aliases] = tags;
-  return (
-    <span className="registry-tag-previews">
-      <code className="registry-tag-chip" title={main}>
-        {main}
-      </code>
-      {aliases.slice(0, max).map((alias) => (
-        <code className="registry-tag-chip is-alias" key={alias} title={alias}>
-          {alias}
-        </code>
-      ))}
-      {aliases.length > max && (
-        <span className="muted registry-more">+{aliases.length - max}</span>
-      )}
-    </span>
-  );
-}
-
-export function RegistryPager({
-  cursor,
-  next,
-  loading,
-  nextLabel,
-  zh,
-  onFirst,
-  onNext,
-}: {
-  cursor: string;
-  next?: string;
-  loading: boolean;
-  nextLabel: string;
-  zh: boolean;
-  onFirst: () => void;
-  onNext: (cursor: string) => void;
-}) {
-  if (!cursor && !next) return null;
-  return (
-    <div className="registry-pager">
-      {cursor && (
-        <button className="secondary-button" type="button" onClick={onFirst}>
-          {bilingual(zh)("第一页", "First page")}
-        </button>
-      )}
-      {next && (
-        <button
-          className="secondary-button"
-          type="button"
-          disabled={loading}
-          onClick={() => onNext(next)}
-        >
-          {nextLabel}
-        </button>
-      )}
-    </div>
-  );
-}
+import { RegistryPager, TagChips } from "./RegistryParts";
+import { useRepositoryTags } from "./useRepositoryTags";
 
 function RegistryVersionCard({
   version,
@@ -150,53 +93,6 @@ function RegistryVersionCard({
       </div>
     </article>
   );
-}
-
-// The open page of a repository's tags. initial, the first page the list already read, saves the first request.
-function useRepositoryTags({
-  registryID,
-  repository,
-  initial,
-  zh,
-  onFirstPage,
-}: {
-  registryID: string;
-  repository: string;
-  initial?: RegistryTagDetailPage;
-  zh: boolean;
-  onFirstPage: (repository: string, preview: RepositoryPreview) => void;
-}) {
-  const [cursor, setCursor] = useState("");
-  const [page, setPage] = useState<RegistryTagDetailPage | null>(initial ?? null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(!initial);
-  const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    if (!cursor && initial && retry === 0) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    registryBrowseApi
-      .tagDetails(registryID, repository, cursor, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setPage(result);
-        if (!cursor) onFirstPage(repository, { page: result });
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) setError(registryError(err, zh));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-    // `initial` only seeds the first page; later preview updates must not refetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registryID, repository, cursor, retry, zh, onFirstPage]);
-
-  const reload = () => setRetry((value) => value + 1);
-  return { cursor, setCursor, page, error, loading, reload };
 }
 
 function RepositoryHeader({

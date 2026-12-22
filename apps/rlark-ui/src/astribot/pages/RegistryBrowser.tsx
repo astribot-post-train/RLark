@@ -6,7 +6,8 @@ import { CopyButton } from "../components/CopyButton";
 import { bilingual } from "../i18n";
 import { registryCommands } from "../lib/registryCommands";
 import { namespaceCounts, repositoryRows, type RepositorySort } from "../lib/registryRows";
-import { RegistryDrawer, RegistryPager } from "./RegistryDrawer";
+import { RegistryDrawer } from "./RegistryDrawer";
+import { RegistryPager } from "./RegistryParts";
 import { RegistryTable } from "./RegistryTable";
 import { useRegistryRepositories } from "./useRegistryRepositories";
 import "./RegistryBrowser.css";
@@ -136,6 +137,104 @@ function RepositoryResults({
   );
 }
 
+// One page of the registry's repositories, searched, filtered and sorted.
+function RepositoryPanel({
+  item,
+  repositories,
+  selected,
+  zh,
+  copy,
+  onSelect,
+}: {
+  item: ImageRegistryItem;
+  repositories: ReturnType<typeof useRegistryRepositories>;
+  selected: string;
+  zh: boolean;
+  copy: Copy;
+  // Opens a repository's drawer; "" closes it.
+  onSelect: (repository: string) => void;
+}) {
+  const t = bilingual(zh);
+  const { page, cursor, setCursor, reload, loading, error, readAt, previews } = repositories;
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<RepositorySort>("time");
+  const [namespace, setNamespace] = useState<string | null>(null);
+
+  const names = useMemo(() => page?.items ?? [], [page]);
+  const namespaces = useMemo(() => namespaceCounts(names), [names]);
+  const rows = useMemo(
+    () => repositoryRows(names, previews, { query, namespace, sort }),
+    [names, previews, query, namespace, sort],
+  );
+
+  const openPage = (next: string) => {
+    setCursor(next);
+    setNamespace(null);
+    onSelect("");
+  };
+
+  return (
+    <section className="node-detail-section storage-detail-panel registry-browser-panel">
+      <div className="registry-browser-heading">
+        <h3>{t("仓库镜像", "Registry images")}</h3>
+        <p className="muted">
+          {t(
+            "实时读取仓库，每页最多 50 个镜像；搜索和筛选仅针对当前页。",
+            "Read live from the registry, up to 50 repositories per page; search and filters apply to the current page.",
+          )}
+        </p>
+      </div>
+      <PageToolbar
+        placeholder={t("搜索镜像或标签...", "Search images or tags...")}
+        value={query}
+        onChange={setQuery}
+        count={rows.length}
+        copy={copy}
+        refreshing={loading}
+        onRefresh={() => {
+          onSelect("");
+          reload();
+        }}
+        filterValue={sort}
+        onFilterChange={(value) => setSort(value as RepositorySort)}
+        filterOptions={[
+          { value: "time", label: t("最近更新优先", "Recently updated") },
+          { value: "name", label: t("按名称", "By name") },
+        ]}
+      />
+      {namespaces.length > 1 && (
+        <NamespaceChips
+          namespaces={namespaces}
+          total={names.length}
+          chosen={namespace}
+          zh={zh}
+          onChoose={setNamespace}
+        />
+      )}
+      <RepositoryResults loading={loading} error={error} empty={rows.length === 0} zh={zh}>
+        <RegistryTable
+          rows={rows}
+          registry={item.registry}
+          grouped={sort === "name" && namespaces.length > 1}
+          selected={selected}
+          now={readAt}
+          zh={zh}
+          onOpen={onSelect}
+        />
+      </RepositoryResults>
+      <RegistryPager
+        cursor={cursor}
+        next={error ? undefined : page?.next}
+        loading={loading}
+        nextLabel={t("下一页", "Next page")}
+        zh={zh}
+        onFirst={() => openPage("")}
+        onNext={openPage}
+      />
+    </section>
+  );
+}
+
 export function RegistryBrowser({
   item,
   zh,
@@ -145,89 +244,22 @@ export function RegistryBrowser({
   zh: boolean;
   copy: Copy;
 }) {
-  const t = bilingual(zh);
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<RepositorySort>("time");
-  const [namespace, setNamespace] = useState<string | null>(null);
   const [repository, setRepository] = useState("");
-  const { page, cursor, setCursor, reload, loading, error, readAt, previews, setPreview } =
-    useRegistryRepositories(item.id, zh);
   const closeDrawer = useCallback(() => setRepository(""), []);
-
-  const names = useMemo(() => page?.items ?? [], [page]);
-  const namespaces = useMemo(() => namespaceCounts(names), [names]);
-  const rows = useMemo(
-    () => repositoryRows(names, previews, { query, namespace, sort }),
-    [names, previews, query, namespace, sort],
-  );
+  const repositories = useRegistryRepositories(item.id, zh);
+  const { readAt, previews, setPreview } = repositories;
   const openPreview = previews[repository];
-
-  const openPage = (next: string) => {
-    setCursor(next);
-    setNamespace(null);
-    setRepository("");
-  };
 
   return (
     <>
-      <section className="node-detail-section storage-detail-panel registry-browser-panel">
-        <div className="registry-browser-heading">
-          <h3>{t("仓库镜像", "Registry images")}</h3>
-          <p className="muted">
-            {t(
-              "实时读取仓库，每页最多 50 个镜像；搜索和筛选仅针对当前页。",
-              "Read live from the registry, up to 50 repositories per page; search and filters apply to the current page.",
-            )}
-          </p>
-        </div>
-        <PageToolbar
-          placeholder={t("搜索镜像或标签...", "Search images or tags...")}
-          value={query}
-          onChange={setQuery}
-          count={rows.length}
-          copy={copy}
-          refreshing={loading}
-          onRefresh={() => {
-            setRepository("");
-            reload();
-          }}
-          filterValue={sort}
-          onFilterChange={(value) => setSort(value as RepositorySort)}
-          filterOptions={[
-            { value: "time", label: t("最近更新优先", "Recently updated") },
-            { value: "name", label: t("按名称", "By name") },
-          ]}
-        />
-        {namespaces.length > 1 && (
-          <NamespaceChips
-            namespaces={namespaces}
-            total={names.length}
-            chosen={namespace}
-            zh={zh}
-            onChoose={setNamespace}
-          />
-        )}
-        <RepositoryResults loading={loading} error={error} empty={rows.length === 0} zh={zh}>
-          <RegistryTable
-            rows={rows}
-            registry={item.registry}
-            grouped={sort === "name" && namespaces.length > 1}
-            selected={repository}
-            now={readAt}
-            zh={zh}
-            onOpen={setRepository}
-          />
-        </RepositoryResults>
-        <RegistryPager
-          cursor={cursor}
-          next={error ? undefined : page?.next}
-          loading={loading}
-          nextLabel={t("下一页", "Next page")}
-          zh={zh}
-          onFirst={() => openPage("")}
-          onNext={openPage}
-        />
-      </section>
+      <RepositoryPanel
+        item={item}
+        repositories={repositories}
+        selected={repository}
+        zh={zh}
+        copy={copy}
+        onSelect={setRepository}
+      />
       <RegistryPushPullGuide commands={registryCommands(item.registry, item.username)} zh={zh} />
       {repository && (
         <RegistryDrawer
