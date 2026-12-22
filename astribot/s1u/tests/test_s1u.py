@@ -2,6 +2,7 @@
 clock. Run with pytest from any directory: python3 -m pytest astribot/s1u/tests."""
 import base64
 import contextlib
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -100,7 +101,8 @@ class Tuned:
         monkeypatch.setattr(node_tuner, "KUBELET_CONFIG", str(tmp_path / "kubelet.conf"))
         monkeypatch.setattr(node_tuner, "LOWER_PASS_SECONDS", 0)
         monkeypatch.setattr(node_tuner, "host", self.host)
-        monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(labels=dict(self.labels), annotations=dict(self.annotations)))
+        monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(
+            uid="node-uid", labels=dict(self.labels), annotations=dict(self.annotations)))
         monkeypatch.setattr(node_tuner, "publish", self.publish)
         monkeypatch.setattr(node_tuner, "running", lambda kind: self.boot)
         monkeypatch.setattr(node_tuner.time, "time", lambda: self.now)
@@ -110,7 +112,7 @@ class Tuned:
         said = self.said.get(arguments, "")
         return 0, said.pop(0) if isinstance(said, list) else said
 
-    def publish(self, value, report, labels={}, **annotations):
+    def publish(self, value, report, labels={}, *, expected_node=None, **annotations):
         self.labels.update(labels, **{node_tuner.STATE: value})
         self.annotations.update(annotations, **{node_tuner.REPORT: report})
 
@@ -464,19 +466,17 @@ esac
     for name in ("ip", "nmcli", "ping", "hostname", "tc"):
         (tmp_path / name).chmod(0o755)
     environment = {"PATH": "%s:/usr/bin:/bin" % tmp_path, "STUB": str(tmp_path)}
-    rules = "#" + script.split("  # The uplink: this host holds its address", 1)[1].split('  rule "fair scheduler', 1)[0]
-
     def drift(addresses):
         (tmp_path / "orin_addresses").write_text(addresses + "\n")
-        return subprocess.run(["bash", "-c", 'source %s; source $PROFILE; rule() { [[ $2 == "$3" ]] || echo "$1: $2"; }\ncheck() {\n%s\n}\ncheck'
-                               % (tmp_path / "library.sh", rules)], capture_output=True, text=True, env=environment).stdout.splitlines()
+        return subprocess.run(["bash", "-c", 'source %s; source $PROFILE; rule() { [[ $2 == "$3" ]] || echo "$1: $2"; }\n'
+                                             "status_network; status_orin_addresses" % (tmp_path / "library.sh")],
+                              capture_output=True, text=True, env=environment).stdout.splitlines()
 
     assert drift("192.168.31.5") == ["queueing of enp2s0's transmit queues: pfifo_fast", "default route: ",
                                      "the site's registry answers this host (registry.rlark.internal): no"]
-    default = "#" + script.split("  # Everything but the robot's own network leaves through the Orin", 1)[1].split("\n}\n", 1)[0]
+    network = "source %s; source $PROFILE; network" % (tmp_path / "library.sh")
     for _ in range(2):
-        subprocess.run(["bash", "-c", "source %s; source $PROFILE\ndefault() {\n%s\n}\ndefault" % (tmp_path / "library.sh", default)],
-                       check=True, env=environment)
+        subprocess.run(["bash", "-c", network], check=True, env=environment)
     assert (tmp_path / "calls").read_text() == ("nmcli connection modify Wired connection 3 ipv4.gateway 192.168.0.11\n"
                                                 "tc qdisc replace dev enp2s0 root fq_codel\n")
     (tmp_path / "masquerade").touch()
@@ -490,8 +490,8 @@ esac
         "what the connection of enp2s0 keeps for the next boot (addresses, routes): 192.168.0.10/24, 192.168.31.250/32 "
         "198.19.0.0/24 192.168.0.11 0 src=192.168.31.250, 10.11.0.0/16 192.168.0.11"]
     (tmp_path / "calls").unlink()
-    said = [subprocess.run(["bash", "-c", "source %s; source $PROFILE\ndefault() {\n%s\n}\ndefault" % (tmp_path / "library.sh", default)],
-                           check=True, env=environment, capture_output=True, text=True).stdout for _ in range(2)]
+    said = [subprocess.run(["bash", "-c", network], check=True, env=environment, capture_output=True, text=True).stdout
+            for _ in range(2)]
     assert (tmp_path / "calls").read_text().splitlines() == [
         "ip route del 198.19.0.0/24 via 192.168.0.11 dev enp2s0 proto static",
         "ip route del 10.11.0.0/16 via 192.168.0.11 dev enp2s0 proto static",
@@ -505,18 +505,55 @@ esac
 printf 'Mounted on Use%%\\n/ %s%%\\n/ %s%%\\n' "$(cat $STUB/used)" "$(cat $STUB/used)"
 """)
     (tmp_path / "df").chmod(0o755)
-    space = "#" + script.split("  # Room on the disk, before kubelet removes images", 1)[1].split('  echo "note   CPUs', 1)[0]
 
     def room(used):
         (tmp_path / "used").write_text(str(used))
-        return subprocess.run(["bash", "-c", "source %s; source $PROFILE\ncheck() {\n%s\n}\ncheck"
-                               % (tmp_path / "library.sh", space)], capture_output=True, text=True, env=environment).stdout.splitlines()
+        return subprocess.run(["bash", "-c", "source %s; source $PROFILE; status_disk" % (tmp_path / "library.sh")],
+                              capture_output=True, text=True, env=environment).stdout.splitlines()
 
     assert room(60) == ["ok     free space on /: 40 %"]
     assert room(81) == ["DRIFT  free space on /: 19 % (profile: at least 20 %)"]
     assert drift("192.168.31.251") == ["addresses of the Orin's uplink that this host holds too: 192.168.31.251"]
     assert drift("192.168.0.57 10.9.9.9") == [
         "addresses of the Orin's uplink inside the robot's own network 192.168.0.0/24: 192.168.0.57"]
+
+
+def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
+    """Everything install writes is gone after uninstall, backed up, on a robot no earlier version changed the boot of."""
+    root = tmp_path / "root"
+    script = (TUNER / "node_profile.sh").read_text().rsplit('case "${1:-}" in', 1)[0]
+    for path in ("/etc/", "/usr/local/", "/run/", "/var/"):
+        script = script.replace(path, "%s%s" % (root, path))
+    (tmp_path / "library.sh").write_text(script.replace('HERE=$(dirname "$(realpath "${BASH_SOURCE[0]}")")', "HERE=%s" % TUNER))
+    for name, body in (("systemctl", 'echo "$*" >> %s/calls' % tmp_path), ("update-grub", "exit 1")):
+        (tmp_path / name).write_text("#!/bin/sh\n%s\n" % body)
+        (tmp_path / name).chmod(0o755)
+
+    def run(command):
+        return subprocess.run(["bash", "-c", "source %s; kubernetes_units() { echo kubelet containerd-fleet; }; operator_keys() { :; }; %s" % (
+            tmp_path / "library.sh", command)], capture_output=True, text=True, env={"PATH": "%s:/usr/bin:/bin" % tmp_path})
+
+    installed = run("install_profile")
+    assert installed.returncode == 0, installed.stderr
+    files = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
+    assert files == [
+        "etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf", "etc/rlark/s1u/bodies.json", "etc/rlark/s1u/node_profile.env",
+        "etc/systemd/system/containerd-fleet.service.d/rlark-s1u-cpu.conf",
+        "etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf", "etc/systemd/system/rlark-s1u-boot-report.service",
+        "etc/systemd/system/rlark-s1u-profile.service", "usr/local/sbin/rlark-s1u-boot-report",
+        "usr/local/sbin/rlark-s1u-host-cpus", "usr/local/sbin/rlark-s1u-profile"]
+    assert installed.stdout.startswith("installed: ") and len(installed.stdout.splitlines()) == len(files)
+    assert run("install_profile").stdout == ""  # as it is: nothing is written
+    # The static policy's state: kubelet starts without it once, by a drop-in that removes itself.
+    (root / "var/lib/kubelet").mkdir(parents=True)
+    (root / "var/lib/kubelet/cpu_manager_state").write_text('{"policyName":"static"}')
+    (tmp_path / "calls").unlink()
+    removed = run("uninstall")
+    assert removed.returncode == 0, removed.stderr
+    left = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file() and "backups" not in path.parts)
+    assert left == ["etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf", "var/lib/kubelet/cpu_manager_state"]
+    assert len([path for path in (root / "var/backups").rglob("*") if path.is_file()]) == len(files)
+    assert (tmp_path / "calls").read_text().splitlines()[-1] == "daemon-reload"
 
 
 def test_a_registry_credential_is_a_value_not_the_empty_section_containerd_keeps_for_it(tmp_path):
@@ -578,14 +615,15 @@ class TimeChain:
         monkeypatch.setattr(clock, "hardware_clock", lambda commands: "/dev/ptp0")
         monkeypatch.setattr(clock, "measure", lambda source: (self.offset, self.round_trip))
         monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: self.adjusted.append((device, ppm, step)))
-        monkeypatch.setattr(clock, "publish", lambda node, label, report=None: self.published.append((label, report)))
+        monkeypatch.setattr(clock, "publish", lambda label, report=None: self.published.append((label, report)))
         monkeypatch.setattr(clock.os, "sched_setaffinity", lambda *_: None)
         monkeypatch.setattr(clock.os, "kill", self.kill)
         replace = os.replace  # the learned rate is kept for real, the host's report only as written
         monkeypatch.setattr(clock.os, "replace", lambda new, path: None if path.startswith("/host/") else replace(new, path))
         monkeypatch.setattr(clock.signal, "signal", lambda *_: None)
-        monkeypatch.setattr(clock, "open", lambda path, *rest: open(
-            tmp_path / os.path.basename(path) if str(path).startswith("/host/") else path, *rest), raising=False)
+        for module in (clock, clock.kube):
+            monkeypatch.setattr(module, "open", lambda path, *rest: open(
+                tmp_path / os.path.basename(path) if str(path).startswith("/host/") else path, *rest), raising=False)
 
     def run(self, pid, command, start=0, stdout="/dev/pts/3", parent=1, opened=()):
         directory = self.proc / str(pid)
@@ -859,11 +897,12 @@ def test_two_phc2sys_that_follow_different_nics_are_contested_and_nobodys_surplu
     assert label == "contested" and report["surplus"] == 0 and not time_chain.killed
 
 
-def make_orin(tmp_path, monkeypatch, payloads=(), retired=(), head="rlark_head_color_depth.yaml"):
+def make_orin(tmp_path, monkeypatch, payloads=(), head="rlark_head_color_depth.yaml", ntp_names=""):
     """An Orin keeper with the payload directories given ({name: {file: text}}), its login in tmp_path."""
     monkeypatch.setattr(orin.tempfile, "mkdtemp", lambda dir: str(tmp_path))
     monkeypatch.setattr(orin, "ACCESS", str(tmp_path))
-    monkeypatch.setattr(orin, "HOST", str(tmp_path))
+    monkeypatch.setattr(orin.orin_host, "HOST", str(tmp_path))
+    monkeypatch.setattr(orin.orin_payloads, "HOST", str(tmp_path))
     monkeypatch.setattr(orin.orin_cameras, "CAMERAS", str(tmp_path))
     monkeypatch.setattr(orin, "PAYLOADS", tmp_path / "payloads")
     monkeypatch.setattr(orin.kube, "event", lambda *arguments, **options: None)
@@ -871,8 +910,7 @@ def make_orin(tmp_path, monkeypatch, payloads=(), retired=(), head="rlark_head_c
         for file, text in files.items():
             (tmp_path / "payloads" / name / file).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / "payloads" / name / file).write_text(text)
-    return orin.Orin("192.168.0.11", "astribot", "192.168.0.10", "s1u-02-x86", "led_driver/led1[.]py",
-                     "Documents/system_setup.sh", list(retired), head=head)
+    return orin.Orin(dict(orin.kube.profile(TUNER / "node_profile.env"), S1U_ORIN_NTP_NAMES=ntp_names), head)
 
 
 def test_a_stopped_clock_leaves_no_trim_behind(tmp_path, monkeypatch):
@@ -899,9 +937,9 @@ def test_a_payload_has_one_version_of_its_files_and_a_changed_host_key_stops_eve
     env = tarfile.open(fileobj=io.BytesIO(archive)).extractfile("rlark.env").read().decode()
     assert "S1U_ROS_IP_ADDRESS=192.168.0.10\n" in env and "S1U_ORIN_USER=astribot\n" in env
     # The version is the payload's files', not the robot's addresses.
-    assert orin.payload(tmp_path / "payloads/quest-bridge", {})[0] == version
+    assert orin.orin_payloads.payload(tmp_path / "payloads/quest-bridge", {})[0] == version
     (tmp_path / "payloads/quest-bridge/bridge/bridge.py").write_text("y")
-    assert orin.payload(tmp_path / "payloads/quest-bridge", {})[0] != version
+    assert orin.orin_payloads.payload(tmp_path / "payloads/quest-bridge", {})[0] != version
     # An Orin presenting another host key than the trusted one: nothing is sent to it until a person confirms the
     # presented fingerprint on the Node.
     monkeypatch.setenv("S1U_NODE_WANTED", "installed")
@@ -920,10 +958,10 @@ def test_a_payload_has_one_version_of_its_files_and_a_changed_host_key_stops_eve
     robot.confirm = robot.rotated = "SHA256:other"
     assert robot.reconcile()["label"] == "identity_changed" and not trusted
     robot.confirm = "SHA256:new"
-    monkeypatch.setattr(robot, "root", lambda key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
+    monkeypatch.setattr(orin.orin_host, "keep_host", lambda robot, key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
     # Waiting for a person is no failure: the next look is a minute later, not backed off.
     robot.state["failures"] = 0
-    monkeypatch.setattr(robot, "place", lambda key, steps, result: result.update(payloads={}) or "")
+    monkeypatch.setattr(orin.orin_payloads, "place", lambda robot, key, steps, result: result.update(payloads={}) or "")
     assert robot.reconcile()["label"] == "ok" and trusted == [("ssh-ed25519 NEW", "SHA256:new", "confirmed")]
     # The key RLark gave the Orin at the robot's join is on the Node before the Orin shows it: no person is asked.
     robot.confirm, robot.rotated = None, "SHA256:new"
@@ -974,7 +1012,7 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     # place has not come): the new version goes on the Orin and is installed, not switched to.
     (tmp_path / "rollout").write_text("waiting: in use (fleet-station: the Station serves Run 20261116)\n")
     result, steps = dict(power_mode="0000", camera_timestamps="patched"), []
-    waiting = robot.place("KEY", steps, result)
+    waiting = orin.orin_payloads.place(robot, "KEY", steps, result)
     assert waiting == "quest-bridge %s is on the Orin; it starts with the robot's maintenance" % version
     assert "sudo ~/rl/quest-bridge.%s/install" % version in sent and not [line for line in sent if "install restart" in line]
     # The payload no longer declared goes, by its own removal first; the list on the Orin is the Addon's.
@@ -984,7 +1022,7 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     (tmp_path / "rollout").write_text("allowed\n")
     sent.clear()
     on["declared"] = "quest-bridge"
-    assert robot.place("KEY", [], result) == ""
+    assert orin.orin_payloads.place(robot, "KEY", [], result) == ""
     assert "sudo ~/rl/quest-bridge.%s/install restart" % version in sent and result["payloads"] == {
         "quest-bridge": dict(wanted=version, running=version)}
     # One the Orin does not unpack or install (its disk is full): the version before stays, neither switched nor deleted.
@@ -995,25 +1033,25 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
             for way in ("ssh", "sudo"):
                 broken.setattr(robot, way, lambda *arguments, real=getattr(robot, way): (
                     real(*arguments), done(returncode=1))[failing in arguments[1]])
-            robot.place("KEY", [], result)
+            orin.orin_payloads.place(robot, "KEY", [], result)
         assert result["payloads"] == {"quest-bridge": dict(wanted=version, running="0123456789abcdef")}
         assert not [line for line in sent if "ln -sfn" in line or "install restart" in line]
     on["quest-bridge"] = ""
     # An Orin out of MAXN (here MODE_30W) is switched, rebooting if it must, only under the same lease.
     result["power_mode"] = "0002"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
-    assert robot.place("KEY", [], result).startswith("the MAXN power mode starts with the robot's maintenance")
+    assert orin.orin_payloads.place(robot, "KEY", [], result).startswith("the MAXN power mode starts with the robot's maintenance")
     assert "sudo nvpmodel -m 0 --force" not in sent
     (tmp_path / "rollout").write_text("allowed\n")
-    robot.place("KEY", [], result)
+    orin.orin_payloads.place(robot, "KEY", [], result)
     assert "sudo nvpmodel -m 0 --force" in sent
     result["power_mode"] = "0000"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
     sent.clear()
-    assert robot.place("KEY", [], result).endswith("it starts with the robot's maintenance")
+    assert orin.orin_payloads.place(robot, "KEY", [], result).endswith("it starts with the robot's maintenance")
     on["quest-bridge"] = version
     sent.clear()
-    assert robot.place("KEY", [], result) == "" and [line for line in sent if line.startswith("sudo")] == [
+    assert orin.orin_payloads.place(robot, "KEY", [], result) == "" and [line for line in sent if line.startswith("sudo")] == [
         "sudo " + status_command("quest-bridge")]
 
 
@@ -1026,7 +1064,7 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     (tmp_path / "rollout").write_text("allowed\n")
     monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 K", "SHA256:k"))
     monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 K", {}))
-    monkeypatch.setattr(robot, "root", lambda key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
+    monkeypatch.setattr(orin.orin_host, "keep_host", lambda robot, key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
     on = dict(declared="lamp-bridge quest-bridge", **versions)
     status = {"lamp-bridge": "active=active\nsub=running\nrestarts=0\nsince=Thu 2026-11-26 09:00:00 CST\nage=30000\n",
               "quest-bridge": "active=active\nsub=running\nrestarts=0\nsince=Thu 2026-11-26 17:15:02 CST\nage=600\n"
@@ -1041,7 +1079,7 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     monkeypatch.setattr(robot, "ssh", ssh)
     monkeypatch.setattr(robot, "sudo", lambda key, remote: sudo.append(remote) or done(
         "".join("payload=%s\n%s" % (name, status[name]) for names in re.findall("for name in ([^;]*);", remote) for name in names.split()).encode()))
-    monkeypatch.setattr(robot, "api", lambda *arguments: None)
+    monkeypatch.setattr(orin.kube, "patch_node", lambda metadata: None)
     result = robot.reconcile()
     assert result["label"] == "ok" and result["error"] is None
     assert sudo == [status_command("lamp-bridge quest-bridge")]
@@ -1065,9 +1103,9 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     assert "health" not in result["payloads"]["quest-bridge"] and sudo[-1].startswith("sh -c 'for name in lamp-bridge; do")
 
 
-def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_unit_restarts_it(tmp_path, monkeypatch):
+def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, monkeypatch):
     unit = (ORIN / "s1u-orin-uplink.service").read_text()
-    setup = orin.uplink_setup()
+    setup = orin.orin_host.uplink_setup()
     assert unit in setup and "s1u-orin-uplink %s" % hashlib.sha256(unit.encode()).hexdigest()[:16] in setup
     # The script a new robot's Orin gets from Station API is this one, byte for byte.
     assert (CATALOG / "bootstrap/orin-uplink.sh").read_text() == setup
@@ -1078,10 +1116,10 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
         subprocess.run(["sh"], input=placed, text=True, check=True, env={"PATH": "%s:/usr/bin:/bin" % tmp_path})
     assert (tmp_path / "placed.service").read_bytes() == unit.encode()
     assert (tmp_path / "systemctl.calls").read_text().count("daemon-reload") == 1
-    # On the Orin: placed where it is not, and a unit retired by the Addon is stopped and the uplink started again.
-    robot = make_orin(tmp_path, monkeypatch, retired=["fleet-orin-uplink"])
-    there = dict(unit=hashlib.sha256(unit.encode()).hexdigest(), active="active", forwarding="1",
-                 addresses="192.168.31.5", retired="fleet-orin-uplink", camera="", power_mode="0002",
+    # On the Orin: a unit not there yet is placed by its setup script, which starts it: no restart beyond that (its stop
+    # step would drop the x86's forwarding for a moment).
+    robot = make_orin(tmp_path, monkeypatch)
+    there = dict(unit="", active="active", forwarding="1", addresses="192.168.31.5", camera="", power_mode="0002",
                  host_keys="ecdsa-sha2-nistp256 AAAAE2Vj=,ssh-ed25519 AAAAC3Nz,")
     sent = []
 
@@ -1093,9 +1131,8 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
 
     monkeypatch.setattr(robot, "ssh", ssh)
     monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
-    robot.root("KEY", {})
-    assert "sudo sh -c 'systemctl disable --now --quiet fleet-orin-uplink.service; rm -f /etc/systemd/system/fleet-orin-uplink.service; " \
-           "sh ~astribot/rl/.s1u-orin-uplink.sh && systemctl restart s1u-orin-uplink.service'" in sent
+    orin.orin_host.keep_host(robot, "KEY", {})
+    assert "sudo sh -c 'sh ~astribot/rl/.s1u-orin-uplink.sh'" in sent
     assert (tmp_path / "orin_addresses").read_text() == "192.168.31.5\n"
     # The Orin's host keys of every kind, for the vendor account's known_hosts on the x86 (node_profile.sh).
     assert (tmp_path / "orin_host_keys").read_text() == "ecdsa-sha2-nistp256 AAAAE2Vj=\nssh-ed25519 AAAAC3Nz\n"
@@ -1103,24 +1140,18 @@ def test_the_uplink_is_one_file_its_setup_script_is_the_addons_and_a_retired_uni
     assert camera.endswith("|| { rm -f /etc/udev/rules.d/70-s1u-camera.rules; exit 1; }'")  # retried while udev did not take it
     # The cameras of both vendors are the account's: Orbbec's (head, torso) and the wrists' RealSense.
     assert "--attr-match=idVendor=2bc5 && udevadm trigger --subsystem-match=usb --attr-match=idVendor=8086 " in camera
-    # A unit not there yet is placed by its setup script, which starts it: no restart beyond that (its stop step would
-    # drop the x86's forwarding for a moment).
-    there.update(unit="", retired="")
-    sent.clear()
-    robot.root("KEY", {})
-    assert "sudo sh -c 'sh ~astribot/rl/.s1u-orin-uplink.sh'" in sent
-    # Nothing to retire, the unit as it is, the rule there: nothing as root.
-    there.update(unit=hashlib.sha256(unit.encode()).hexdigest(), retired="", power_mode="0000",
+    # The unit as it is, the rule there: nothing as root.
+    there.update(unit=hashlib.sha256(unit.encode()).hexdigest(), power_mode="0000",
                  camera='SUBSYSTEM=="usb", ATTR{idVendor}=="2bc5", OWNER="1000", MODE="0660" '
                         'SUBSYSTEM=="usb", ATTR{idVendor}=="8086", OWNER="1000", MODE="0660"')
     sent.clear()
-    robot.root("KEY", {})
+    orin.orin_host.keep_host(robot, "KEY", {})
     assert not [line for line in sent if line.startswith("sudo")]
     # What is asked, run by a real shell on a machine without any of it: every answer under its own name.
     probe = next(line for line in sent if line.startswith("sh -s "))
-    asked = subprocess.run(probe.split(), input=(ORIN / "orin_facts.sh").read_text(),
+    asked = subprocess.run(probe.split(), input=(ORIN / "remote/orin_facts.sh").read_text(),
                            capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "retired", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library", "accessory_monitor"]
+    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library", "accessory_monitor"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
@@ -1136,7 +1167,7 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
     monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 KEY", "SHA256:key"))
     monkeypatch.setattr(robot, "ssh", ssh)
     monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
-    monkeypatch.setattr(robot, "api", lambda *arguments: patched.append(arguments))
+    monkeypatch.setattr(orin.kube, "patch_node", patched.append)
     monkeypatch.setattr(robot, "known", lambda: (None, None))
     assert robot.reconcile()["label"] == "removed" and not sent and not patched  # never trusted: never touched
     # Without the login: removed where no host key was ever trusted, else it cannot say.
@@ -1152,8 +1183,7 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
     assert "sudo sh -c '[ ! -x ~astribot/rl/quest-bridge/install ] || ~astribot/rl/quest-bridge/install remove'" in sent
     assert "python3 - restore 192.168.0.11 192.168.0.10" in sent  # the vendor's camera files back
     assert "s/^#s1u-stopped# //' ~/Documents/system_setup.sh" in sent[-1] and "/ s1u-robot$/d" in sent[-1]
-    assert patched == [("PATCH", "/api/v1/nodes/s1u-02-x86",
-                        {"metadata": {"annotations": {orin.HOST_KEY: None, orin.TRUST: None, orin.SERIAL: None}}})]
+    assert patched == [{"annotations": {orin.HOST_KEY: None, orin.TRUST: None, orin.SERIAL: None}}]
 
 
 def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monkeypatch):
@@ -1169,7 +1199,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     assert not sent  # no request
     (tmp_path / "reset-request").write_text(json.dumps({"id": "a" * 32, "cameras": ["head_rgbd"]}))
     orin.orin_cameras.camera_pass(robot)
-    assert sent[0].startswith("python3 -c '") and sent[0].endswith("' head_rgbd") and "sudo" not in sent[0]
+    assert sent[0] == "python3 - head_rgbd"
     result = json.loads((tmp_path / "reset-result").read_text())
     assert set(result) == {"id", "ok", "detail", "reset", "missing", "failed", "finished_at"}  # the contract with the camera service
     assert result["id"] == "a" * 32 and result["ok"] and result["detail"] == "reset ok head_rgbd bus 002 dev 008"
@@ -1187,13 +1217,23 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     (tmp_path / "reset-request").write_text(json.dumps({"id": "b" * 32, "cameras": ["head_rgbd", "left_wrist_rgbd"]}))
     orin.orin_cameras.camera_pass(robot)
     # The hubs' empty ports get their power anew for it, as root, and it is looked for again.
-    assert sent[-3].endswith("' head_rgbd left_wrist_rgbd") and sent[-2].startswith("umask 022; mkdir -p ~/rl && cat > ~/rl/.s1u-usb-repower.py")
+    assert sent[-3] == "python3 - head_rgbd left_wrist_rgbd" and sent[-2].startswith("umask 022; mkdir -p ~/rl && cat > ~/rl/.s1u-usb-repower.py")
     assert sent[-1] == "sudo -k -S -p '' python3 ~astribot/rl/.s1u-usb-repower.py "
     result = json.loads((tmp_path / "reset-result").read_text())
     assert not result["ok"] and result["detail"] == ("reset ok head_rgbd bus 002 dev 008; head_rgbd bus 002 dev 008; "
                                                      "back on the bus: none; no USB device of left_wrist_rgbd")
     assert result["reset"] == ["head_rgbd"] and result["missing"] == ["left_wrist_rgbd"]
-    assert "'" not in orin.orin_cameras.USB_REPOWER and compile(orin.orin_cameras.USB_REPOWER, "repower", "exec")
+    repower = tmp_path / "usb_repower.py"
+    repower.write_text((ORIN / "remote/usb_repower.py").read_text().replace("/sys/bus/usb/devices", str(tmp_path / "hubs")).replace(
+        "/dev/bus/usb/%03d/%03d", str(tmp_path / "node-%03d-%03d")).replace("OFF_SECONDS = 3", "OFF_SECONDS = 0"))
+    for name, keys in (("usb2", dict(bDeviceClass="09")), ("2-3", dict(bDeviceClass="09", maxchild="3", busnum="2", devnum="5")),
+                       ("2-3.1", dict(bDeviceClass="ef")), ("2-3.2", dict(bDeviceClass="ef"))):
+        (tmp_path / "hubs" / name).mkdir(parents=True)
+        for key, value in keys.items():
+            (tmp_path / "hubs" / name / key).write_text(value + "\n")
+    (tmp_path / "node-002-005").touch()  # no USB device: each request is refused, and said
+    said = subprocess.run([sys.executable, str(repower), "2-3.2"], capture_output=True, text=True, check=True).stdout.splitlines()
+    assert [line.split(" ")[0] for line in said[:-1]] == ["2-3.3", "2-3.2"] * 2 and said[-1] == "repowered 2-3.3 2-3.2"
     # A reset that did not run says neither: the camera service asks again later.
     (tmp_path / "reset-request").write_text(json.dumps({"id": "c" * 32, "cameras": ["head_rgbd"]}))
     answer[:] = ["", 1]
@@ -1216,8 +1256,8 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     # The script on an Orin: the device whose serial is the camera's, whatever its vendor, and no other.
     (tmp_path / "camera_info.json").write_text(json.dumps(
         {"head_rgbd": "CL8TC53000T", "torso_rgbd": "CP0HC5300034", "left_wrist_rgbd": "261123074156"}))
-    script = orin.orin_cameras.USB_RESET.replace("/sys/bus/usb/devices/*", str(tmp_path / "sys/*")).replace(
-        "/dev/bus/usb/%03d/%03d", str(tmp_path / "dev/%03d-%03d")).replace("fcntl.ioctl(f, 0x5514)", "f.write(b'reset')").replace(
+    script = (ORIN / "remote/usb_reset.py").read_text().replace("/sys/bus/usb/devices", str(tmp_path / "sys")).replace(
+        "/dev/bus/usb/%03d/%03d", str(tmp_path / "dev/%03d-%03d")).replace("fcntl.ioctl(node, USBDEVFS_RESET)", "node.write(b'reset')").replace(
         "/etc/config/camera_info.json", str(tmp_path / "camera_info.json"))
     for name, serial, bus, number in (("2-1.3", "CL8TC53000T", 2, 8), ("2-3.2.6", "CP0HC5300034", 2, 9),
                                       ("2-3.4.4", "261123074156", 2, 10), ("1-1", None, 1, 3)):
@@ -1236,7 +1276,6 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     (tmp_path / "dev/002-008").mkdir()
     said = subprocess.run([sys.executable, "-c", script, "head_rgbd", "left_wrist_rgbd"], capture_output=True, text=True, check=True).stdout
     assert said == "head_rgbd failed Is a directory\nleft_wrist_rgbd bus 002 dev 010\n"
-    assert "'" not in orin.orin_cameras.USB_RESET  # it is sent inside single quotes
 
 
 def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp_path, monkeypatch):
@@ -1269,7 +1308,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
         stamp(30) + "[warning][1][Pipeline.cpp:377] Wait for frame timeout, you can try to increase the wait time!",
         stamp(20) + "[warning][1][Pipeline.cpp:377] Wait for frame timeout, you can try to increase the wait time!",
         stamp(2) + "[debug][3021311][VideoSensor.cpp:427] OB_SENSOR_DEPTH Streaming... frameRate=30.1fps")))
-    script = orin.orin_cameras.CAMERA_FACTS.replace('"/sys/bus/usb/devices"', repr(str(sysfs))).replace(
+    script = (ORIN / "remote/camera_facts.py").read_text().replace('"/sys/bus/usb/devices"', repr(str(sysfs))).replace(
         "/etc/config/camera_info.json", str(tmp_path / "camera_info.json")).replace("~/Log/OrbbecSDK.log.txt", str(tmp_path / "OrbbecSDK.log.txt"))
     facts = json.loads(subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True).stdout)
     assert facts["cameras"] == {
@@ -1294,7 +1333,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     robot.kept = dict(key="ssh-ed25519 KEY", trust=None, serial=None)
     (tmp_path / "diagnose-request").write_text(json.dumps({"id": "e" * 32, "cameras": ["head_rgbd", "torso_rgbd", "left_wrist_rgbd"]}))
     orin.orin_cameras.camera_pass(robot)
-    assert sent == [("ssh-ed25519 KEY", "python3 -", orin.orin_cameras.CAMERA_FACTS.encode())]
+    assert sent == [("ssh-ed25519 KEY", "python3 -", (ORIN / "remote/camera_facts.py").read_bytes())]
     result = json.loads((tmp_path / "diagnose-result").read_text())
     assert set(result) == {"id", "cameras", "finished_at"} and result["id"] == "e" * 32 and robot.camera["diagnose"] == result
     assert result["cameras"] == {
@@ -1318,12 +1357,12 @@ def test_a_trusted_host_key_is_kept_on_the_robot_at_once(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch)
     monkeypatch.setattr(orin, "KEPT", str(tmp_path / "orin_trust.json"))
     calls = []
-    monkeypatch.setattr(robot, "api", lambda *arguments, **options: calls.append(arguments) or {})
+    monkeypatch.setattr(orin.kube, "patch_node", calls.append)
     robot.serial = "17"
     record = robot.trust("ssh-ed25519 NEW", "SHA256:new", "confirmed")
     kept = json.loads((tmp_path / "orin_trust.json").read_text())
     assert kept == dict(key="ssh-ed25519 NEW", trust=record, serial="17") and record["how"] == "confirmed"
-    assert calls[0][2]["metadata"]["annotations"][orin.CONFIRM] is None  # the confirmation is used up
+    assert calls[0]["annotations"][orin.CONFIRM] is None  # the confirmation is used up
 
 
 def test_the_facts_need_no_time_source_variable(tmp_path):
@@ -1377,8 +1416,10 @@ def test_the_hosts_threads_leave_the_device_layers_cpus_and_get_theirs_back(tmp_
     """The robot passes between its vendor and RLark without a restart, so the kernel isolates nothing for the device
     layer: every thread that may run on its CPUs is moved off them, one its owner pinned elsewhere is left alone, and
     park gives them back what the kernel gives them. Two processes of this test stand for the host's."""
+    (tmp_path / "host_cpus.py").write_text((TUNER / "host_cpus.py").read_text().replace(
+        'glob.glob("/proc/[0-9]*/task/[0-9]*/stat")', '["/proc/%s/task/%s/stat" % (pid, pid) for pid in os.environ["PIDS"].split()]'))
     script = (TUNER / "node_profile.sh").read_text().rsplit('case "${1:-}" in', 1)[0].replace(
-        'glob.glob("/proc/[0-9]*/task/[0-9]*/stat")', '["/proc/%s/task/%s/stat" % (pid, pid) for pid in os.environ["PIDS"].split()]')
+        "HOST_CPUS=/usr/local/sbin/rlark-s1u-host-cpus", "HOST_CPUS=%s" % (tmp_path / "host_cpus.py"))
     host, pinned, device = sorted(os.sched_getaffinity(0))[:3]
     (tmp_path / "library.sh").write_text(script)
     wide, one = (subprocess.Popen(["sleep", "30"]) for _ in range(2))
@@ -1679,7 +1720,7 @@ def test_a_returned_orin_keeps_only_its_stopped_payloads_files(tmp_path):
     assert (home / "Documents/system_setup.sh").read_text() == "python3 led1.py\n"
     # It says what orin.py's own removal does.
     text = (HANDOVER / "release-entry.sh").read_text()
-    assert orin.CAMERA_RULE in text and PROFILE["S1U_ORIN_STOPPED_LAUNCHER"].split()[0] in text
+    assert orin.orin_host.CAMERA_RULE in text and PROFILE["S1U_ORIN_STOPPED_LAUNCHER"].split()[0] in text
 
 
 def test_operator_restart_requires_current_uid_and_unexpired_intent():
@@ -1759,7 +1800,7 @@ def test_a_node_the_installer_did_not_declare_is_declared_from_its_record_on_the
 def test_the_orin_sets_its_clock_by_ntp_from_its_x86(tmp_path, monkeypatch):
     """s1u-029, s1u-081 12-03: the vendor's Orin script waited for pool.ntp.org, which the site lets no NTP out to, and
     never started ptp4l and phc2sys. The Orin's NTP names are the x86, which answers with its own clock."""
-    keeper = orin.Orin("192.168.0.11", "astribot", "192.168.0.10", "s1u-02-x86", "x", "y", [], ["pool.ntp.org", "time.google.com"])
+    keeper = make_orin(tmp_path, monkeypatch, ntp_names="pool.ntp.org time.google.com")
     assert keeper.ntp_hosts == "192.168.0.10 pool.ntp.org # s1u-robot\n192.168.0.10 time.google.com # s1u-robot\n"
     request = bytes([0x23]) + bytes(39) + struct.pack("!2I", 3999999999, 7)
     reply = clock.answer(request, 1795000000.25, 1795000000.5)
@@ -1772,13 +1813,13 @@ def test_the_orin_sets_its_clock_by_ntp_from_its_x86(tmp_path, monkeypatch):
 def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp_path, monkeypatch):
     """s1u-029 12-03: the vendor's script never got past its NTP step, its monitor starting it again every 30 s."""
     robot = make_orin(tmp_path, monkeypatch)
-    there = dict(unit="x", active="active", forwarding="1", addresses="192.168.31.5", retired="", camera="",
+    there = dict(unit="x", active="active", forwarding="1", addresses="192.168.31.5", camera="",
                  time_chain="ptp4l phc2sys")
     sent = []
     monkeypatch.setattr(robot, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
         "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b"1000\n"))
     monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
-    robot.root("KEY", {})
+    orin.orin_host.keep_host(robot, "KEY", {})
     started = [line for line in sent if "setsid nohup" in line]
     assert [line.split("nohup ")[1].split(" ")[0] for line in started] == ["ptp4l", "phc2sys"]
     assert "-s $(ip route get 192.168.0.10 | grep -o 'dev [^ ]*' | cut -d' ' -f2) -c CLOCK_REALTIME -w -m -S 1.0" in started[1]
@@ -1805,7 +1846,7 @@ def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_know
     (tmp_path / "ssh_host_ed25519_key.pub").write_text("ssh-ed25519 ORINHOST root@orin\n")
     monkeypatch.setattr(robot, "ssh", ssh)
     result = {}
-    for step in robot.operator_keys("KEY", result):
+    for step in robot.place_operator_keys("KEY", result):
         assert step.returncode == 0
     assert (home / ".ssh/authorized_keys").read_text() == (
         "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\nssh-ed25519 AAAA rlark-operator:alexfu\nssh-ed25519 BBBB rlark-operator:5090\n")
@@ -1813,10 +1854,10 @@ def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_know
                                       clients=["ssh-ed25519 ORINCLIENT"])
     # As wanted: nothing is sent but the questions.
     sent.clear()
-    assert robot.operator_keys("KEY", {}) == [] and len(sent) == 1
+    assert robot.place_operator_keys("KEY", {}) == [] and len(sent) == 1
     # Without the secret every key of people goes; the Addon's own login and the vendor's stay.
     keys.unlink()
-    robot.operator_keys("KEY", {})
+    robot.place_operator_keys("KEY", {})
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\n"
 
 
@@ -1888,6 +1929,17 @@ def test_the_vr_headsets_are_a_state_on_the_node_with_the_adb_keys_a_headset_is_
     assert orin.orin_vr.vr_view(dict(probe, headsets=[headset("device", True), headset("unauthorized")]), site)["state"] == "ready"
     assert orin.orin_vr.vr_view(dict(probe, adb=False, headsets=[headset("no_adb")]), None)["state"] == "no_adb"
     assert orin.orin_vr.vr_view(dict(probe, headsets=[headset("offline")]), None)["state"] == "offline"
+    # The probe on a machine without an adb server: it says so, with the account's own key.
+    (tmp_path / ".android").mkdir()
+    (tmp_path / ".android/adbkey.pub").write_text(public + " me\n")
+    script = (ORIN / "remote/vr_probe.py").read_text().replace("5037", "1").replace("fork-server", "no such server").replace(
+        "/sys/bus/usb/devices", str(tmp_path / "usb"))
+    for key, value in dict(idVendor="2833", bDeviceClass="00", serial="3487C10J6Q08WG", product="Quest 3S").items():
+        (tmp_path / "usb/1-2").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "usb/1-2" / key).write_text(value + "\n")
+    answer = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True,
+                            env={"HOME": str(tmp_path)}).stdout
+    assert json.loads(answer) == dict(adb=False, primary=public + " me", extra=[], headsets=[headset("no_adb")])
 
 
 def test_an_orin_on_the_vendors_camera_library_takes_the_tuners_lease(tmp_path, monkeypatch):
@@ -1906,7 +1958,7 @@ def test_an_orin_on_the_vendors_camera_library_takes_the_tuners_lease(tmp_path, 
 
 def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switch(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch)
-    monkeypatch.setattr(orin, "CAMERA_SWITCH", str(tmp_path / "driver-switch.lock"))
+    monkeypatch.setattr(orin.orin_payloads, "CAMERA_SWITCH", str(tmp_path / "driver-switch.lock"))
     sent, locked = [], []
 
     def ssh(key, remote, data=b"", password=False):
@@ -1915,7 +1967,7 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
             # The video container's revival must wait: the lock is held while the driver restarts.
             with open(tmp_path / "driver-switch.lock") as lock:
                 try:
-                    orin.fcntl.flock(lock, orin.fcntl.LOCK_EX | orin.fcntl.LOCK_NB)
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     locked.append(True)
             assert data == (ORIN / "camera_timestamps.py").read_bytes()
@@ -1924,14 +1976,14 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
     monkeypatch.setattr(robot, "ssh", ssh)
     result = dict(power_mode="0000", camera_timestamps="vendor")
     (tmp_path / "rollout").write_text("waiting: in use\n")
-    assert robot.place("KEY", [], result) == "the camera timestamps start with the robot's maintenance"
+    assert orin.orin_payloads.place(robot, "KEY", [], result) == "the camera timestamps start with the robot's maintenance"
     assert not [line for line in sent if line.startswith("python3")]
     (tmp_path / "rollout").write_text("allowed\n")
-    assert robot.place("KEY", [], result) == ""
+    assert orin.orin_payloads.place(robot, "KEY", [], result) == ""
     assert "python3 - apply rlark_head_color_depth.yaml" in sent and locked == [True]
     sent.clear()
     result["camera_timestamps"] = "patched"
-    robot.place("KEY", [], result)
+    orin.orin_payloads.place(robot, "KEY", [], result)
     assert not [line for line in sent if line.startswith("python3")]
 
 
@@ -1950,12 +2002,12 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
 ])
 def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, head, fact, state):
     robot = make_orin(tmp_path, monkeypatch, head=head)
-    there = dict(unit="", active="", forwarding="", addresses="", retired="", camera="", camera_library=fact)
+    there = dict(unit="", active="", forwarding="", addresses="", camera="", camera_library=fact)
     monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: done(
         "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
     monkeypatch.setattr(robot, "sudo", lambda key, remote: done())
     result = {}
-    robot.root("KEY", result)
+    orin.orin_host.keep_host(robot, "KEY", result)
     assert result["camera_timestamps"] == state
 
 
@@ -1969,16 +2021,31 @@ def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, head,
 ])
 def test_the_vendors_accessory_monitor_is_started_again_when_the_master_does_not_know_it(tmp_path, monkeypatch, fact, restarted):
     robot = make_orin(tmp_path, monkeypatch)
-    there = dict(unit="", active="", forwarding="", addresses="", retired="", camera="", accessory_monitor=fact)
+    there = dict(unit="", active="", forwarding="", addresses="", camera="", accessory_monitor=fact)
     sent = []
     monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: sent.append(remote) or done(
         "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
     monkeypatch.setattr(robot, "sudo", lambda key, remote: done())
-    robot.root("KEY", {})
-    started = [remote for remote in sent if "acc_system_monitor.py" in remote]
+    orin.orin_host.keep_host(robot, "KEY", {})
+    started = [remote for remote in sent if remote == "sh -s 192.168.0.11 192.168.0.10"]
     assert bool(started) == restarted
-    if restarted:
-        assert "ROS_MASTER_URI=http://192.168.0.10:11311 ROS_IP=192.168.0.11" in started[0]
+
+
+def test_the_vendors_accessory_monitor_is_ended_and_started_with_the_vendors_environment(tmp_path):
+    (tmp_path / "astribot_workspace/astribot_scripts").mkdir(parents=True)
+    log = tmp_path / "monitor.log"
+    for name, body in (("pkill", 'echo "$*" > $HOME/ended'), ("setsid", "env; pwd; echo \"$*\"")):
+        (tmp_path / name).write_text("#!/bin/sh\n%s\n" % body)
+        (tmp_path / name).chmod(0o755)
+    script = (ORIN / "remote/accessory_monitor.sh").read_text().replace("/tmp/s1u-accessory-monitor.log", str(log))
+    subprocess.run(["sh", "-s", "192.168.0.11", "192.168.0.10"], input=script + "wait\n", text=True, check=True,
+                   env={"PATH": "%s:/usr/bin:/bin" % tmp_path, "HOME": str(tmp_path)})
+    said = log.read_text().splitlines()
+    assert {"ROS_MASTER_URI=http://192.168.0.10:11311", "ROS_IP=192.168.0.11", "ROS_HOSTNAME=192.168.0.11", "ASTRIBOT_ROS=1",
+            "ASTRIBOT_CAMERA_INSTALL_PATH=%s/astribot_workspace/astribot_device_driver/astribot_camera_abs" % tmp_path,
+            "%s/astribot_workspace/astribot_scripts" % tmp_path} <= set(said)
+    assert said[-1] == "bash -c source /opt/ros/noetic/setup.sh; exec python3 acc_system_monitor.py"
+    assert (tmp_path / "ended").read_text() == "-f ^python3 .*acc_system_monitor.py\n"
 
 
 def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monkeypatch):

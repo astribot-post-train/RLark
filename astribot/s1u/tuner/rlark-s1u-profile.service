@@ -1,0 +1,13 @@
+[Unit]
+Description=s1u-robot: the robot x86 follows its node profile (/etc/rlark/s1u/node_profile.env)
+Before=kubelet.service
+# The fair scheduler's tunables are files of debugfs.
+After=sys-kernel-debug.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/rlark-s1u-profile apply
+
+[Install]
+WantedBy=multi-user.target

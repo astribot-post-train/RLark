@@ -3,7 +3,7 @@
 The programs of the Addon `s1u-robot` (`astribot/s1u/`) keep a short contract in their module docstrings. This page
 summarizes their current behaviour, contracts, and node profile settings; the code is the authority where the two differ.
 
-## Power, pose, and Node link (`device/power_service.py`, `power.py`, `pose.py`, `node_link.py`, `threads.py`)
+## Power, pose, and Node link (`device/power_service.py`, `power.py`, `restart.py`, `pose.py`, `vendor_control.py`, `node_link.py`, `host.py`, `threads.py`)
 
 Exposes the vendor's three control actions (`std_srvs/SetBool` on the vendor's system monitor) as a Unix-socket service
 (`S1U_SERVICE_SOCKET`) on every S1U x86, speaking ROS Noetic to `S1U_ROS_IP_ADDRESS`:
@@ -51,7 +51,7 @@ restores the claim afterward.
 - Steps down only on a lowering of desired state or under a held maintenance lease (`/run/rlark/s1u/maintenance`).
 - Waits for the node tuner's first lease file after boot before powering on a robot.
 
-## Cameras (`device/cameras.py`, `device/camera_recovery.py`, `device/camera_rtsp.py`, `device/body_observer.py`)
+## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_driver.py`, `camera_rtsp.py`, `body_observer.py`)
 
 Subscribes raw (`rospy.AnyMsg`) to `/astribot_camera/<camera>/color_compress/compressed` for each view of the robot's
 body (`rlark.io/robot-body`, `bodies.json`) and serves read-only HTTP on `S1U_NODE_ADDRESS:18891`:
@@ -112,10 +112,11 @@ persisted in `/state/clock-servo.json`).
 Node state: label `rlark.io/clock-state` (`locked | slewing | imprecise | contested | no_source | unreachable | no_hardware_clock`),
 annotation `rlark.io/clock-report`, and `/run/rlark/s1u/clock.json`.
 
-## Orin keeper (`orin/orin.py`, `orin_cameras.py`, `orin_vr.py`, `orin_facts.sh`)
+## Orin keeper (`orin/orin.py`, `orin_host.py`, `orin_payloads.py`, `orin_cameras.py`, `orin_vr.py`, `remote/`)
 
 Reconciles the robot's Orin every minute over SSH (`S1U_ORIN_IP_ADDRESS`) using the site secret at `/orin-access`
-(`ssh_key`, `password`, optional `adb_key`):
+(`ssh_key`, `password`, optional `adb_key`). `orin.py` holds the login and the pass, `orin_host.py` what the Orin's system
+must have, `orin_payloads.py` what it switches to under the lease; `remote/` and `camera_timestamps.py` run on the Orin:
 
 - Trusts the Orin's SSH host key on first use and stores it on the Node (`s1u.rlark.io/orin-host-key`, cached in
   `/state/orin_trust.json`); a changed key halts reconciliation until confirmed (`s1u.rlark.io/orin-host-key-confirm`)
@@ -134,7 +135,8 @@ and annotation `s1u.rlark.io/orin`.
 
 ## Node tuner (`tuner/node_tuner.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
 
-Copies `node_profile.sh`, `node_profile.env`, `boot_report.py`, and `bodies.json` to `/run/rlark/s1u`, runs `install`
+Copies `node_profile.sh` and what its `install` places (`node_profile.env`, `bodies.json`, `host_cpus.py`, `boot_report.py`,
+the two `rlark-s1u-*.service` boot units; `node_tuner.HOST_FILES`) to `/run/rlark/s1u`, runs `install`
 once and `apply`/`status` every minute inside the host namespaces via `nsenter`, and publishes:
 
 - Profile state: label `rlark.io/node-profile-state` (`ok | drift | kubelet-restart-required | removed`) and annotation

@@ -9,7 +9,9 @@ from pathlib import Path
 
 import kube
 import repair
-from power import DESIRED, LOOK_SECONDS, maintenance
+from host import maintenance
+from pose import HOLD_SECONDS
+from power import DESIRED, LOOK_SECONDS
 from threads import vital
 
 OPERATOR_PREFIX = "station.rlark.io/operator-command-"
@@ -18,6 +20,8 @@ OPERATOR_HOLD_READY = "station.rlark.io/operator-hold"
 OPERATOR_HOLD_HANDLED = "station.rlark.io/operator-hold-handled"
 OPERATOR_HOLD_REPORT = "station.rlark.io/operator-hold-report"
 OPERATOR_POSE_HANDLED = "station.rlark.io/operator-pose-handled"
+OPERATOR_POWER_APPLIED = "station.rlark.io/operator-power-applied"
+OPERATOR_STOP_APPLIED = "station.rlark.io/operator-stop-applied"
 ANNOTATION, STATE, WANTED, IN_FORCE = "rlark.io/power", "rlark.io/power-state", "rlark.io/robot-power", "rlark.io/power-desired"
 CALL = "rlark.io/robot-call"
 STATE_FILE = Path("/host/power-state")  # STATE for the node tuner's restart of a robot cut off from the API server
@@ -42,12 +46,12 @@ def operator_value(labels, uid, kind, allowed):
     return value, timestamp
 
 
-def operator_power(labels, uid, legacy):
-    """The operator's power command when it is newer than ``legacy`` (the label WANTED; None before the Node was read)."""
+def operator_power(labels, uid, wanted):
+    """The operator's power command when it is newer than ``wanted`` (the label WANTED; None before the Node was read)."""
     value, timestamp = operator_value(labels, uid, "power", DESIRED)
-    _, _, old_timestamp = (legacy or "").partition(".")
-    old = int(old_timestamp) if old_timestamp.isdecimal() and len(old_timestamp) <= 14 else 0
-    return value if timestamp > old else legacy
+    _, _, set_at = (wanted or "").partition(".")
+    wanted_at = int(set_at) if set_at.isdecimal() and len(set_at) <= 14 else 0
+    return value if timestamp > wanted_at else wanted
 
 
 def operator_target(metadata):
@@ -57,14 +61,14 @@ def operator_target(metadata):
             and labels.get("rlark.io/robot-model") == "s1u" and labels.get("rlark.io/robot-holder") != "vendor")
 
 
-def check_operator_power(metadata, legacy, verified):
-    """The desired state: the operator's power command where it is newer than ``legacy``; None (no step) while the
+def check_operator_power(metadata, wanted, verified):
+    """The desired state: the operator's power command where it is newer than ``wanted``; None (no step) while the
     Node it was issued for may not be commanded or changed before the live re-read. ``verified``: the (uid, desired
     state) the last pass followed, not read again: it stays in force while the API server is away."""
     uid = metadata.get("uid")
-    desired = operator_power(metadata.get("labels", {}), uid, legacy)
-    if desired == legacy:
-        return legacy
+    desired = operator_power(metadata.get("labels", {}), uid, wanted)
+    if desired == wanted:
+        return wanted
     if (uid, desired) == verified:
         return desired if operator_target(metadata) else None
     live = kube.node_metadata(timeout=3)
@@ -92,9 +96,10 @@ def operator_hold(pose, metadata):
     uid = metadata.get("uid")
     request, revision, until = held_pose(metadata.get("labels", {}), uid)
     remaining = until / 1000 - time.time()
-    if pose.operator_hold_id:
-        return pose.renew_hold(request, revision, remaining, operator_target(metadata))
-    if (not request or not 0 < remaining <= 3.1 or not operator_target(metadata)
+    held = pose.held
+    if held.request:
+        return held.renew(request, revision, remaining, operator_target(metadata))
+    if (not request or not 0 < remaining <= HOLD_SECONDS + 0.1 or not operator_target(metadata)
             or metadata.get("annotations", {}).get(OPERATOR_HOLD_HANDLED) == "hold-" + request):
         return
     kube.patch_node(dict(uid=uid, resourceVersion=metadata["resourceVersion"],
@@ -126,34 +131,42 @@ def watch(power):
             continue
         if kind != "DELETED":
             seen.update(labels=metadata.get("labels", {}), annotations=metadata.get("annotations", {}))
-        if kind != "DELETED" and metadata.get("uid") and not metadata.get("deletionTimestamp"):
-            seen.update(operator_node=metadata, uid=metadata["uid"])
-        else:
+            power.mirror()
+        if kind == "DELETED" or metadata.get("deletionTimestamp") or not metadata.get("uid"):
             seen.pop("operator_node", None)
             seen.pop("uid", None)
-        if kind != "DELETED":
-            power.mirror()
+        else:
+            seen.update(operator_node=metadata, uid=metadata["uid"])
         power.changed.set()
 
 
 def report(power, label, operator):
-    """What the Node is told (tell): the robot's state, why it does not converge, its pose and repair, and which of
-    the operator's commands (``operator``: the Node instance as watched) took effect."""
-    summary, state, pose = power.summary(), power.state(), power.pose
-    uid = operator.get("uid")
-    active, _ = operator_value(operator.get("labels", {}), uid, "power", DESIRED)
-    stop_seen = operator.get("annotations", {}).get(OPERATOR_POSE_HANDLED, "")
-    annotation = dict(desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
-                      recovered=power.recovered, errors=state["errors"] if summary == "fault" else [],
-                      warnings=state["warnings"], restart=power.restart, pose=None, pose_waiting=None, roll_call=None)
-    if pose:
-        annotation.update(pose=pose.report, pose_waiting=pose.waiting, roll_call=pose.roll_call and pose.roll_call.snapshot())
-    return dict(state=summary, desired=power.desired, annotation=json.dumps(annotation),
-                repair=power.repair and json.dumps(power.repair.report(), ensure_ascii=False),
-                pose_state=pose.state_name if pose else "", operator_uid=uid,
-                hold_report=pose and pose.operator_hold_report,
-                power_applied=active if active and label == active and summary == active.partition(".")[0] else "",
-                stop_applied=stop_seen if pose and not pose.moving and stop_seen.startswith("stop.") else "")
+    """(labels, annotations) the Node is told (tell): the robot's state, why it does not converge, its pose and repair,
+    and which of the operator's commands (``operator``: the Node instance as watched) took effect."""
+    summary, state, pose, uid = power.summary(), power.state(), power.pose, operator.get("uid")
+    repaired = power.repair.report()
+    labels = {STATE: summary, IN_FORCE: power.desired, POSE_STATE: pose.state_name or None,
+              repair.STATE: repaired["phase"]}
+    annotations = {
+        ANNOTATION: json.dumps(dict(
+            desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
+            recovered=power.recovered, errors=state["errors"] if summary == "fault" else [],
+            warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.waiting,
+            roll_call=pose.roll_call and pose.roll_call.snapshot())),
+        repair.ANNOTATION: json.dumps(repaired, ensure_ascii=False)}
+    if power.restart.now:  # never written empty: a restart is not forgotten at the Node either
+        annotations[RESTARTED] = json.dumps(power.restart.now)
+    if uid:
+        labels[OPERATOR_READY] = labels[OPERATOR_HOLD_READY] = uid
+    if pose.hold_report:
+        annotations[OPERATOR_HOLD_REPORT] = json.dumps(pose.hold_report)
+    commanded, _ = operator_value(operator.get("labels", {}), uid, "power", DESIRED)
+    if commanded and label == commanded and summary == commanded.partition(".")[0]:
+        annotations[OPERATOR_POWER_APPLIED] = commanded
+    stopped = operator.get("annotations", {}).get(OPERATOR_POSE_HANDLED, "")
+    if stopped.startswith("stop.") and not pose.moving:
+        annotations[OPERATOR_STOP_APPLIED] = stopped
+    return labels, annotations
 
 
 def follow(power):
@@ -163,57 +176,75 @@ def follow(power):
     seen, told, reported = power.node, [None], threading.Event()
     was_called, verified = False, None
     vital(watch, power)
-    vital(tell, power, told, reported)
+    vital(tell, told, reported)
     while True:
-        operator = seen.get("operator_node", {})
-        legacy = seen["labels"].get(WANTED, "") if "labels" in seen else power.label
+        operator, read = seen.get("operator_node", {}), "labels" in seen
+        wanted = seen["labels"].get(WANTED, "") if read else power.label
         try:
-            label = check_operator_power(operator, legacy, verified)
+            label = check_operator_power(operator, wanted, verified)
             if label is not None:
                 verified = (operator.get("uid"), label)
         except (OSError, ValueError, KeyError, HTTPException) as error:
             print("cannot verify operator power: %s" % error, flush=True)
             label = None
-        if "annotations" in seen and RESTART in seen["annotations"]:
-            power.restart_step(json.loads(seen["annotations"][RESTART]))
-        try:
-            if label is not None:
-                # A session's bring_up holds the lock for minutes: what the step goes by is read after it.
-                with power.lock:
-                    power.converge(label, time.monotonic(), maintenance())
-            pause = LOOK_SECONDS
-        except Exception as error:  # the vendor's service is gone or failed: said, and tried again
-            power.waiting, pause = "vendor service failed: %s" % error, SERVICE_SECONDS
-        if power.repair and "labels" in seen:
-            # The call button pressed off at RLark ends the pipeline's call too.
-            called = seen["annotations"].get(CALL) == "true"
-            if was_called and not called:
-                power.repair.acknowledge()
-            was_called = called
-            power.repair.tick(seen["labels"], seen["annotations"])
-        if power.pose and "labels" in seen:
-            power.pose.want(seen["labels"].get(WANTED_POSE, ""))
-            try:
-                operator_pose(power.pose, operator)
-                operator_hold(power.pose, operator)
-            except (OSError, ValueError, KeyError, HTTPException) as error:
-                print("cannot verify operator pose: %s" % error, flush=True)
+        if read and RESTART in seen["annotations"]:
+            power.restart.ask(json.loads(seen["annotations"][RESTART]))
+        pause = converge(power, label)
+        if read:
+            was_called = follow_repair(power.repair, seen, was_called)
+            follow_pose(power.pose, seen, operator)
         now = report(power, label, operator)
         if now != told[0]:
-            if told[0] is None or now["state"] != told[0]["state"]:
-                STATE_FILE.with_suffix(".new").write_text(now["state"])
-                STATE_FILE.with_suffix(".new").replace(STATE_FILE)
-                # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
-                errors = power.state()["errors"]
-                print("%s state %s%s" % (time.strftime("%F %T"), now["state"], " (codes %s)" % ",".join(errors) if errors else ""),
-                      flush=True)
+            if told[0] is None or now[0][STATE] != told[0][0][STATE]:
+                say_state(power, now[0][STATE])
             told[0] = now
             reported.set()
         power.changed.wait(pause)
         power.changed.clear()
 
 
-def tell(power, told, reported):
+def converge(power, label):
+    """One step towards the desired state ``label`` (None: not verified, no step); the pause until the next look."""
+    try:
+        if label is not None:
+            # A session's bring_up holds the lock for minutes: what the step goes by is read after it.
+            with power.lock:
+                power.converge(label, time.monotonic(), maintenance())
+        return LOOK_SECONDS
+    except Exception as error:  # the vendor's service is gone or failed: said, and tried again
+        power.waiting = "vendor service failed: %s" % error
+        return SERVICE_SECONDS
+
+
+def follow_repair(pipeline, seen, was_called):
+    """One look of the repair ``pipeline``, whose call ends too when the call button is pressed off at RLark; whether
+    the button is on now."""
+    called = seen["annotations"].get(CALL) == "true"
+    if was_called and not called:
+        pipeline.acknowledge()
+    pipeline.tick(seen["labels"], seen["annotations"])
+    return called
+
+
+def follow_pose(pose, seen, operator):
+    """The desired pose, and an operator's stop and hold-to-move."""
+    pose.want(seen["labels"].get(WANTED_POSE, ""))
+    try:
+        operator_pose(pose, operator)
+        operator_hold(pose, operator)
+    except (OSError, ValueError, KeyError, HTTPException) as error:
+        print("cannot verify operator pose: %s" % error, flush=True)
+
+
+def say_state(power, state):
+    """The robot's new ``state`` for the node tuner and in the log, with the vendor's codes that made it what it is."""
+    kube.replace(str(STATE_FILE), state)
+    errors = power.state()["errors"]
+    codes = " (codes %s)" % ",".join(errors) if errors else ""
+    print("%s state %s%s" % (time.strftime("%F %T"), state, codes), flush=True)
+
+
+def tell(told, reported):
     """The report (``told``) on the Node when it changes (``reported``): on a thread of its own, so that a slow API
     server holds no step of the robot's up. A write that fails is tried again as kube.watch_node watches."""
     published, pause = None, WRITE_RETRY_SECONDS
@@ -223,20 +254,7 @@ def tell(power, told, reported):
         now = told[0]
         if now == published:
             continue
-        annotations = {ANNOTATION: now["annotation"]}
-        if power.restart:  # never written empty: a restart is not forgotten at the Node either
-            annotations[RESTARTED] = json.dumps(power.restart)
-        labels = {STATE: now["state"], IN_FORCE: now["desired"], POSE_STATE: now["pose_state"] or None}
-        if now["operator_uid"]:
-            labels[OPERATOR_READY] = labels[OPERATOR_HOLD_READY] = now["operator_uid"]
-        if now["hold_report"]:
-            annotations[OPERATOR_HOLD_REPORT] = json.dumps(now["hold_report"])
-        if now["power_applied"]:
-            annotations["station.rlark.io/operator-power-applied"] = now["power_applied"]
-        if now["stop_applied"]:
-            annotations["station.rlark.io/operator-stop-applied"] = now["stop_applied"]
-        if now["repair"]:
-            annotations[repair.ANNOTATION], labels[repair.STATE] = now["repair"], json.loads(now["repair"])["phase"]
+        labels, annotations = now
         try:
             kube.patch_node(dict(labels=labels, annotations=annotations))
             published, pause = now, WRITE_RETRY_SECONDS

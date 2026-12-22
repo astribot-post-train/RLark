@@ -15,11 +15,13 @@ of the host's log (the last HISTORY_LINES).
 """
 import json
 import math
-import os
 import re
 import threading
 import time
 from pathlib import Path
+
+import kube
+from camera_recovery import NO_DEVICE, NO_SERVICE
 
 STEPS = ("limit", "driver", "power", "reboot", "call")
 VENDOR_CONFIG = Path("/vendor-config")  # the host's /etc/astribot_config/controller_config_s1
@@ -34,11 +36,10 @@ REBOOT_SECONDS = 300.0  # the vendor restarts the Orin, then the x86, within thi
 REPEAT_SECONDS = 1800.0
 HISTORY_LINES, HISTORY_BRIEF = 200, 5
 EVIDENCE_CHARACTERS = 1200
-CAMERA_SERVICE = "/astribot_system_monitor/camera_control_command"
 STATE, ANNOTATION = "rlark.io/repair-state", "rlark.io/repair"
-# How the cameras' ladder begins its reason for a camera off the Orin's USB and for the Orin's vendor service away
-# (cameras.NO_DEVICE, NO_SERVICE): neither the robot's driver nor its motors bring such a camera back.
-BEYOND_DRIVER = ("Orin 的 USB 上没有这路相机", "相机驱动重启不了")
+# How the cameras' ladder begins its reason for a camera off the Orin's USB and for the Orin's vendor service away:
+# neither the robot's driver nor its motors bring such a camera back.
+BEYOND_DRIVER = tuple(reason.split("（")[0] for reason in (NO_DEVICE, NO_SERVICE))
 # The vendor's control process (power.CONTROL_PORT), which every movement goes through, not answering while the robot is
 # wanted home: a restart of the driver does not bring it back, the vendor's restart of the robot does.
 CONTROL_GONE = "the vendor's control process does not answer"
@@ -46,33 +47,35 @@ DRIVER_DOWN = "the driver does not stay up"
 DRIVER_ATTEMPTS = 3
 
 
+def noted(annotations, name):
+    """The JSON object of the Node's annotation ``name``, empty before it was first written."""
+    return json.loads(annotations.get(name, "{}"))
+
+
+def failing_cameras(annotations):
+    return {view: camera for view, camera in noted(annotations, "rlark.io/cameras").get("cameras", {}).items()
+            if camera.get("state") != "ok"}
+
+
 def beyond_driver(annotations):
     """Whether every camera the ladder gave up is BEYOND_DRIVER."""
-    cameras = json.loads(annotations.get("rlark.io/cameras", "{}")).get("cameras", {}).values()
-    stuck = [camera for camera in cameras if camera.get("step") == 3 and camera.get("state") != "ok"]
+    stuck = [camera for camera in failing_cameras(annotations).values() if camera.get("step") == 3]
     return bool(stuck) and all((camera.get("last_result") or "").startswith(BEYOND_DRIVER) for camera in stuck)
 
 
 def evidence(power, annotations):
     """What the robot shows now, for the record of a step: the cameras that are not ok, the self-check's failures,
     the vendor's error codes."""
-    cameras = json.loads(annotations.get("rlark.io/cameras", "{}")).get("cameras", {})
     found = dict(cameras={view: {key: camera.get(key) for key in ("state", "last_result", "diagnosis")}
-                          for view, camera in cameras.items() if camera.get("state") != "ok"})
-    try:
-        found["self_check"] = json.loads(annotations.get("rlark.io/self-check", "{}")).get("failed", [])
-    except ValueError:
-        pass
-    found["errors"] = power.state()["errors"]
+                          for view, camera in failing_cameras(annotations).items()},
+                 self_check=noted(annotations, "rlark.io/self-check").get("failed", []),
+                 errors=power.state()["errors"])
     text = json.dumps({key: value for key, value in found.items() if value}, ensure_ascii=False)
     return text[:EVIDENCE_CHARACTERS]
 
 
 def self_checked_at(annotations):
-    try:
-        return json.loads(annotations.get("rlark.io/self-check", "{}")).get("checked_at") or 0.0
-    except ValueError:
-        return 0.0
+    return noted(annotations, "rlark.io/self-check").get("checked_at") or 0.0
 
 
 def lower(power, power_off, sleep):
@@ -111,54 +114,55 @@ def bring_back(power, sleep):
         path.write_text(head + key + "\n".join(lines))
         lower(power, False, sleep)
         bring_up(power, sleep)
-        until = time.monotonic() + HOME_SECONDS
-        status, answer = power.pose.check(take=True)
-        while status != 200 and time.monotonic() < until:  # the vendor's control builds its robot after a start
-            sleep(1.0)
-            status, answer = power.pose.check(take=True)
-        if status != 200:
-            raise RuntimeError("home: %s" % answer["reason"])
-        power.pose.start(answer["before"], take=True)
-        while power.pose.moving and time.monotonic() < until:
-            sleep(0.1)
-        report = power.pose.report or {}
-        if report.get("phase") != "arrived":
-            raise RuntimeError("home: %s %s" % (report.get("phase"), report.get("reason")))
+        move_home(power, sleep)
     finally:
         put_back()
     lower(power, False, sleep)  # started anew under the limit put back
     bring_up(power, sleep)
 
 
+def move_home(power, sleep):
+    """The home movement within HOME_SECONDS, an exception unless the robot arrives."""
+    until = time.monotonic() + HOME_SECONDS
+    status, answer = power.pose.check(take=True)
+    while status != 200 and time.monotonic() < until:  # the vendor's control builds its robot after a start
+        sleep(1.0)
+        status, answer = power.pose.check(take=True)
+    if status != 200:
+        raise RuntimeError("home: %s" % answer["reason"])
+    power.pose.start(answer["before"], take=True)
+    while power.pose.moving and time.monotonic() < until:
+        sleep(0.1)
+    report = power.pose.report or {}
+    if report.get("phase") != "arrived":
+        raise RuntimeError("home: %s %s" % (report.get("phase"), report.get("reason")))
+
+
 class Repair:
     """``power``: power.Power; ``restart_cameras()`` restarts the vendor's camera driver; ``event(reason, message,
-    kind)`` tells the Node; ``record``: the host's file of the pipeline under way (None: in memory); ``log``: the
-    host's file of the pipelines that ended; ``refusal()``: why the robot may not be touched now, or ""."""
+    kind)`` tells the Node; ``record``: the host's file of the pipeline under way; ``log``: the host's file of the
+    pipelines that ended; ``refusal()``: why the robot may not be touched now, or ""."""
 
-    def __init__(self, power, restart_cameras, event, refusal, record=None, log=None, wall=time.time,
-                 sleep=time.sleep):
+    def __init__(self, power, restart_cameras, event, refusal, record, log, wall=time.time, sleep=time.sleep):
         self.power, self.restart_cameras, self.event, self.refusal = power, restart_cameras, event, refusal
         self.record, self.log, self.wall, self.sleep = record, log, wall, sleep
         self.fault_since = None
         self.refused_at = 0.0  # when the robot was last found under a fault and not to be touched
         self.now = dict(phase="idle", cause="", steps=[], waiting="", started_at=None, history=[])
         self.last = None  # the step that last repaired the robot and when: (index, at)
-        if record is not None and record.exists():
+        self.saving = threading.Lock()  # the step's thread writes too
+        if record.exists():
             kept = json.loads(record.read_text())
             self.now, self.last = kept["now"], kept["last"] and tuple(kept["last"])
             if self.now["phase"] == "acting":  # this service restarted under a step: judged as any
-                self.now["steps"][-1].update(ended_at=self.wall(), result=self.now["steps"][-1]["result"] or
-                                              "the power service restarted during it")
+                step = self.now["steps"][-1]
+                step.update(ended_at=self.wall(), result=step["result"] or "the power service restarted during it")
                 self.now["phase"] = "verifying"
-        self.saving = threading.Lock()  # the step's thread writes too
         put_back()  # a limit step this service was stopped under
 
     def save(self):
-        if self.record is None:
-            return
         with self.saving:
-            self.record.with_suffix(".new").write_text(json.dumps(dict(now=self.now, last=self.last), ensure_ascii=False))
-            os.replace(self.record.with_suffix(".new"), self.record)
+            kube.replace(str(self.record), json.dumps(dict(now=self.now, last=self.last), ensure_ascii=False))
 
     def fault(self, labels):
         """Why the robot needs repair now, or ""."""
@@ -170,7 +174,7 @@ class Repair:
             causes.append("self-check failed")
         if self.power.summary() == "fault":
             causes.append("hardware errors %s" % ",".join(self.power.state()["errors"]))
-        if self.power.pose and self.power.pose.waiting == "control_unknown":
+        if self.power.pose.waiting == "control_unknown":
             causes.append(CONTROL_GONE)
         if self.power.tried == "driver_on" and self.power.attempts >= DRIVER_ATTEMPTS:
             causes.append(DRIVER_DOWN)
@@ -192,84 +196,96 @@ class Repair:
     def tick(self, labels, annotations):
         """One look; the steps themselves run on a thread of their own."""
         before = json.dumps(self.now)
-        raw_cause = self.fault(labels)
-        if raw_cause and self.refusal():
-            self.refused_at = self.wall()
-        if not raw_cause:
-            self.fault_since = None
-            cause = ""
-        elif labels.get("rlark.io/camera-state") == "stuck":
-            cause = raw_cause
-        else:
-            now = self.wall()
-            if self.fault_since is None:
-                self.fault_since = now
-            cause = raw_cause if now - self.fault_since >= FAULT_PERSIST_SECONDS else ""
-        phase = self.now["phase"]
+        cause, phase = self.persisting(self.fault(labels), labels), self.now["phase"]
         if phase in ("idle", "repaired") and cause:
-            first = self.last[0] + 1 if self.last and self.wall() - self.last[1] < REPEAT_SECONDS else STEPS.index("driver")
-            # Stopping the driver and the motors takes the cameras that work away and brings no such camera back: the
-            # reboot at once.
-            if "hardware errors" not in cause and (beyond_driver(annotations) or cause == CONTROL_GONE):
-                first = max(first, STEPS.index("reboot"))
-            if cause == DRIVER_DOWN:
-                first = max(first, STEPS.index("power"))
-            if self.power.past_limit:
-                first = STEPS.index("limit")
-            self.begin(cause, min(first, len(STEPS) - 1), labels, annotations)
-        elif phase == "waiting":
-            self.next(labels, annotations) if cause else self.end("repaired", labels, annotations)
+            self.begin(cause, self.first_step(cause, annotations), annotations)
+        elif phase == "waiting" and cause:
+            self.next(annotations)
         elif phase == "verifying":
-            step = self.now["steps"][-1]
-            if self.settled(labels, annotations, step):
-                # Cameras still on their own ladder when the time is up have not come back: no repair.
-                if not cause and labels.get("rlark.io/camera-state") == "recovering":
-                    cause = "cameras still without frames"
-                if cause:
-                    step["verdict"] = "fault remains: %s" % cause
-                    self.event("RepairStepFailed", "%s did not repair it: %s; %s" % (
-                        step["step"], cause, evidence(self.power, annotations)), "Warning")
-                    self.now["next"] = STEPS.index(step["step"]) + 1
-                    self.next(labels, annotations)
-                else:
-                    self.end("repaired", labels, annotations)
-        elif phase in ("called", "acknowledged") and not cause:
-            self.end("repaired", labels, annotations)
+            self.judge(cause, labels, annotations)
+        elif phase in ("waiting", "called", "acknowledged") and not cause:
+            self.end()
         if json.dumps(self.now) != before:
             self.save()
 
-    def begin(self, cause, first, labels, annotations):
+    def persisting(self, cause, labels):
+        """The fault's ``cause`` once it stayed FAULT_PERSIST_SECONDS, at once for a camera its ladder gave up; else ""."""
+        if not cause:
+            self.fault_since = None
+            return ""
+        now = self.wall()
+        if self.refusal():
+            self.refused_at = now
+        if labels.get("rlark.io/camera-state") == "stuck":
+            return cause
+        if self.fault_since is None:
+            self.fault_since = now
+        return cause if now - self.fault_since >= FAULT_PERSIST_SECONDS else ""
+
+    def first_step(self, cause, annotations):
+        """The index of the step a pipeline for ``cause`` begins with."""
+        if self.power.past_limit:
+            return STEPS.index("limit")
+        came_back = self.last and self.wall() - self.last[1] < REPEAT_SECONDS
+        first = self.last[0] + 1 if came_back else STEPS.index("driver")
+        if cause == DRIVER_DOWN:
+            first = max(first, STEPS.index("power"))
+        # Stopping the driver and the motors takes the cameras that work away and brings no such camera back: the
+        # reboot at once.
+        if "hardware errors" not in cause and (beyond_driver(annotations) or cause == CONTROL_GONE):
+            first = max(first, STEPS.index("reboot"))
+        return min(first, STEPS.index("call"))
+
+    def judge(self, cause, labels, annotations):
+        """The last step's effect, once it can be told (settled): the robot repaired, or the next step."""
+        step = self.now["steps"][-1]
+        if not self.settled(labels, annotations, step):
+            return
+        # Cameras still on their own ladder when the time is up have not come back: no repair.
+        if not cause and labels.get("rlark.io/camera-state") == "recovering":
+            cause = "cameras still without frames"
+        if not cause:
+            return self.end()
+        step["verdict"] = "fault remains: %s" % cause
+        self.event("RepairStepFailed", "%s did not repair it: %s; %s" % (
+            step["step"], cause, evidence(self.power, annotations)), "Warning")
+        self.now["next"] = STEPS.index(step["step"]) + 1
+        self.next(annotations)
+
+    def begin(self, cause, first, annotations):
         self.now.update(phase="waiting", cause=cause, steps=[], waiting="", started_at=self.wall(), next=first)
         self.event("RepairStarted", "%s: %s" % (cause, evidence(self.power, annotations)), "Warning")
-        self.next(labels, annotations)
+        self.next(annotations)
 
-    def next(self, labels, annotations):
+    def next(self, annotations):
         """The next step started, or why it waits."""
-        index = self.now["next"]
-        if STEPS[index] != "call":
-            if self.power.desired != "ready":
-                self.now["steps"].append(dict(step=STEPS[index], at=self.wall(), ended_at=self.wall(),
-                                              result="skipped: wanted %s" % self.power.desired, evidence=""))
-                self.now["next"] = STEPS.index("call")
-                return self.next(labels, annotations)
-            refused = self.refusal() or (
-                "the self-check runs again: it failed while the robot was not to be touched"
-                if self.now["cause"] == "self-check failed" and 0 < self_checked_at(annotations) <= self.refused_at else "")
-            if refused:
-                self.now.update(phase="waiting", waiting=refused)
-                return
-        step = dict(step=STEPS[index], at=self.wall(), ended_at=None, result="",
-                    evidence=evidence(self.power, annotations))
+        name = STEPS[self.now["next"]]
+        if name != "call" and self.power.desired != "ready":
+            self.now["steps"].append(dict(step=name, at=self.wall(), ended_at=self.wall(),
+                                          result="skipped: wanted %s" % self.power.desired, evidence=""))
+            self.now["next"], name = STEPS.index("call"), "call"
+        refused = "" if name == "call" else self.refusal() or self.outdated_check(annotations)
+        if refused:
+            self.now.update(phase="waiting", waiting=refused)
+            return
+        step = dict(step=name, at=self.wall(), ended_at=None, result="", evidence=evidence(self.power, annotations))
         self.now["steps"].append(step)
         self.now.update(waiting="")
-        if step["step"] == "call":
+        if name == "call":
             step.update(ended_at=self.wall(), result="called")
             self.now["phase"] = "called"
-            self.event("RepairCalled", "no step repaired it (%s): someone is called to the robot" % self.now["cause"], "Warning")
+            self.event("RepairCalled", "no step repaired it (%s): someone is called to the robot" % self.now["cause"],
+                       "Warning")
             return
         self.now["phase"] = "acting"
-        self.event("RepairStep", "%s for %s" % (step["step"], self.now["cause"]), "Normal")
+        self.event("RepairStep", "%s for %s" % (name, self.now["cause"]), "Normal")
         threading.Thread(target=self.act, args=(step,), daemon=True).start()
+
+    def outdated_check(self, annotations):
+        """Why the self-check's failure is no cause for a step yet, or ""."""
+        if self.now["cause"] == "self-check failed" and 0 < self_checked_at(annotations) <= self.refused_at:
+            return "the self-check runs again: it failed while the robot was not to be touched"
+        return ""
 
     def act(self, step):
         """One step of the driver and motors; the convergence and the socket's buttons wait meanwhile (repairing)."""
@@ -278,23 +294,9 @@ class Repair:
         power.mirror()  # taken from the Run that holds the robot
         with power.lock:  # a press or a convergence step under way ends first
             pass
-        result = "done"
         try:
             power.release(self.sleep)
-            if step["step"] == "limit":
-                bring_back(power, self.sleep)
-            elif step["step"] == "reboot":
-                # The x86 goes down with this service; the next one verifies, and the convergence brings it up.
-                lower(power, True, self.sleep)
-                power.send("restart")
-                step["result"] = result = "reboot asked"
-                self.save()
-                # Kept down until then: motors powered up meanwhile would be cut under a robot coming up.
-                self.sleep(REBOOT_SECONDS)
-            else:
-                lower(power, step["step"] == "power", self.sleep)
-                bring_up(power, self.sleep)
-                self.restart_cameras()
+            result = self.perform(step)
         except Exception as error:  # the vendor's service, or a step that did not take: recorded, and judged as any
             result = "failed: %s" % error
         finally:
@@ -305,26 +307,45 @@ class Repair:
         self.now["phase"] = "verifying"
         self.save()
 
-    def end(self, phase, labels, annotations):
+    def perform(self, step):
+        """What ``step`` does to the driver and motors, and its result."""
+        power = self.power
+        if step["step"] == "limit":
+            bring_back(power, self.sleep)
+            return "done"
+        if step["step"] == "reboot":
+            # The x86 goes down with this service; the next one verifies, and the convergence brings it up.
+            lower(power, True, self.sleep)
+            power.send("restart")
+            step["result"] = "reboot asked"
+            self.save()
+            # Kept down until then: motors powered up meanwhile would be cut under a robot coming up.
+            self.sleep(REBOOT_SECONDS)
+            return "reboot asked"
+        lower(power, step["step"] == "power", self.sleep)
+        bring_up(power, self.sleep)
+        self.restart_cameras()
+        return "done"
+
+    def end(self):
+        """The fault is gone."""
         if self.now["steps"]:
             repaired_by = self.now["steps"][-1]["step"]
             # A fault gone while the site was called (a fault code that comes and goes) is no repair: back within
             # REPEAT_SECONDS it is called again at once, not cycled every half hour by steps that do not repair it.
-            self.last = (STEPS.index(repaired_by) - 1 if repaired_by == "call" else STEPS.index(repaired_by), self.wall())
+            repaired = STEPS.index("reboot" if repaired_by == "call" else repaired_by)
+            self.last = (repaired, self.wall())
             self.event("Repaired", "after %s: %s" % (repaired_by, self.now["cause"]), "Normal")
-        self.now["phase"] = phase
+        self.now["phase"] = "repaired"
         self.write_log()
 
     def write_log(self):
         brief = dict(started_at=self.now["started_at"], cause=self.now["cause"], phase=self.now["phase"],
                      steps=[step["step"] for step in self.now["steps"]])
         self.now["history"] = (self.now["history"] + [brief])[-HISTORY_BRIEF:]
-        if self.log is None:
-            return
         lines = self.log.read_text().splitlines()[-(HISTORY_LINES - 1):] if self.log.exists() else []
         whole = {key: value for key, value in self.now.items() if key != "history"}
-        self.log.with_suffix(".new").write_text("\n".join(lines + [json.dumps(whole, ensure_ascii=False)]) + "\n")
-        os.replace(self.log.with_suffix(".new"), self.log)
+        kube.replace(str(self.log), "\n".join(lines + [json.dumps(whole, ensure_ascii=False)]) + "\n")
 
     def calling(self):
         return self.now["phase"] == "called"
@@ -332,7 +353,7 @@ class Repair:
     def acknowledge(self):
         """A person ended the call at RLark (the call button pressed off): quiet from now on, the fault still marked
         (acknowledged) until it is gone; a fault after it calls again."""
-        if self.now["phase"] != "called":
+        if not self.calling():
             return
         self.now["phase"] = "acknowledged"
         self.event("RepairCallAcknowledged", "the call was ended at RLark; the fault stays marked: %s" % self.now["cause"], "Normal")
