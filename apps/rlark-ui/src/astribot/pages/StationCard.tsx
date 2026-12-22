@@ -16,7 +16,7 @@ import {
   type CameraFps, type CameraMediaClient, type CameraView,
 } from "../lib/cameras";
 import { robotVersions } from "../lib/robotVersions";
-import { readRejoinObservation, subscribeRejoinObservation } from "../lib/robotRejoinTask";
+import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
 import { stationFacts } from "../lib/stationDrawer";
 import {
   shortUID, stationNetworkState, stationPhase, stationPhaseLabel,
