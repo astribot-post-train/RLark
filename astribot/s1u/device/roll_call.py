@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import math
 from pathlib import Path
 import re
 import socket
@@ -9,6 +10,7 @@ import sqlite3
 import stat
 import threading
 import time
+import uuid
 
 ADAPTER = Path("/host/roll-call.sock")
 SPEAK_INTERVAL = 5.0
@@ -18,6 +20,13 @@ LAMP_TIMEOUT = 2.0
 ACTIVE = ("homing", "nodding", "answering", "stopping", "stop_unconfirmed")
 ADAPTER_ERRORS = (RuntimeError, ValueError, OSError, http.client.HTTPException)
 ROBOT_ID = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", re.ASCII)
+
+
+def is_uuid4(text):
+    try:
+        return str(uuid.UUID(text, version=4)) == text
+    except (TypeError, ValueError, AttributeError):
+        return False
 
 
 class UnixConnection(http.client.HTTPConnection):
@@ -133,21 +142,28 @@ class RollCall:
         return self.pose.refusal(take=True)  # a person's roll call takes the robot from its Run
 
     def request(self, body):
-        """A person's request as RLark's Gateway passes it on, its request_id a UUID v4 (none: a status of the last one)."""
+        """A person's request, its request_id a UUID v4 (empty: a status of the last one)."""
         action = body.get("action")
         operation = {name: body.get(name) for name in ("request_id", "node_uid")}
+        of_the_last = action == "roll_call_status" and operation["request_id"] == ""
+        if not (operation["node_uid"] and isinstance(operation["node_uid"], str)
+                and (of_the_last or is_uuid4(operation["request_id"]))):
+            return 400, dict(reason="invalid_roll_call_request")
         if self.pose.power.node.get("uid") != operation["node_uid"]:
             return 409, dict(reason="robot_identity_changed")
         if action == "roll_call_status":
             return self.status(operation)
         if action == "roll_call_stop":
             return self.ask_to_stop(operation)
-        robot_id = body["robot_id"]
-        if not ROBOT_ID.fullmatch(robot_id):  # it is said aloud
+        robot_id = body.get("robot_id")
+        if not isinstance(robot_id, str) or len(robot_id) > 63 or not ROBOT_ID.fullmatch(robot_id):  # it is said aloud
             return 409, dict(reason="missing_robot_id")
         if action == "roll_call_check":
             return self.check(operation, robot_id)
-        return self.start(operation, robot_id, body.get("before"))
+        before = body.get("before")
+        if type(before) not in (float, int) or not math.isfinite(before):
+            return 400, dict(reason="invalid_roll_call_permit")
+        return self.start(operation, robot_id, before)
 
     def status(self, operation):
         with self.lock:
@@ -269,7 +285,7 @@ class RollCall:
                 raise RuntimeError("roll call lost the lamp or speaker")
             now = time.monotonic()
             if now >= due:
-                if not state["speaking"]:
+                if state.get("speaking") is False:
                     self.watch(operation)
                     self.adapter("speak", operation, text=operation["robot_id"] + "，我在")
                 due = now + SPEAK_INTERVAL

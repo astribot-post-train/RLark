@@ -2,7 +2,6 @@
 ROS on the host, the Unix socket."""
 import contextlib
 import http.client
-import io
 import json
 import queue
 import random
@@ -21,7 +20,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 import camera_driver  # noqa: E402
 import host  # noqa: E402
-import kube  # noqa: E402
 import power  # noqa: E402
 import pose as home_pose  # noqa: E402
 import node_link  # noqa: E402
