@@ -216,6 +216,7 @@ test("the site insights keep what was read and name what cannot be", async () =>
       machinesApi: { list: () => down ? refused("403") : Promise.resolve({ items: [{ name: "m" }] }) },
       siteNodesApi: { list: () => down ? refused("502") : Promise.resolve({ items: [{ cluster_id: "one", online: true }] }) },
     },
+    "../i18n": i18n,
     "../lib/cameras": { publishedCameras: () => undefined },
     "../lib/siteNetwork": siteNetwork,
     "../lib/machine.js": machine,
