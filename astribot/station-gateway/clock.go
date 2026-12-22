@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -34,6 +36,7 @@ const (
 	clockLimitPPM    = 500.0
 	clockMisses      = 3
 	nearRoundTrip    = 20 * time.Millisecond
+	preciseRoundTrip = 10 * time.Millisecond // a longer exchange queued on a busy link: its offset is off by up to half of it
 	vendorMark       = inUseDirectory + "/vendor"
 	timesyncdDropIn  = "/run/systemd/timesyncd.conf.d/rlark.conf"
 	chronySourceFile = "/etc/chrony/sources.d/rlark.sources"
@@ -101,17 +104,29 @@ func instantOf(field []byte) time.Time {
 	return time.Unix(int64(seconds)-ntpEpoch, int64(uint64(fraction)*1e9>>32))
 }
 
-// clockServo is a PI servo on the offset (hardware clock rate in ppm), using linuxptp's gains
-// (0.7 and 0.3 per period), matching the Addon's clock container (s1u/clock/clock.py).
-type clockServo struct{ sum float64 }
+// clockServo is a PI servo on the offset (hardware clock rate in ppm), with the gains of the Addon's clock container
+// (s1u/clock/clock.py). They are low and critically damped: the clock is the grandmaster of the robot's PTP, and
+// linuxptp's own gains (0.7 and 0.3) turn a millisecond of SNTP noise into a jump of its rate the robot reports as a fault.
+type clockServo struct {
+	Sum float64 `json:"sum"` // of the offsets, in seconds: the oscillator's learned rate
+}
 
-func (s *clockServo) frequency(offset time.Duration) float64 {
-	proportional, integral := 0.7/clockPeriod.Seconds(), 0.3/clockPeriod.Seconds()
-	ppm := func() float64 { return -(proportional*offset.Seconds() + integral*s.sum) * 1e6 }
-	if rate := ppm(); rate > -clockLimitPPM && rate < clockLimitPPM { // no wind-up while the rate is at its limit
-		s.sum += offset.Seconds()
+// frequency is the rate for a measurement, which it learns from. Of a queued exchange only the part of the offset
+// beyond half its round trip is proven, and only that steers.
+func (s *clockServo) frequency(offset, roundTrip time.Duration) float64 {
+	if half := roundTrip / 2; roundTrip > preciseRoundTrip {
+		offset = max(offset-half, min(offset+half, 0))
 	}
-	return max(-clockLimitPPM, min(clockLimitPPM, ppm()))
+	if rate := s.rate(offset); rate > -clockLimitPPM && rate < clockLimitPPM { // no wind-up while the rate is at its limit
+		s.Sum += offset.Seconds()
+	}
+	return s.rate(offset)
+}
+
+// rate is the rate at an offset; at none, the learned one, which a clock keeps while it is not measured.
+func (s *clockServo) rate(offset time.Duration) float64 {
+	proportional, integral := 0.05/clockPeriod.Seconds(), 0.05*0.05/4/clockPeriod.Seconds()
+	return max(-clockLimitPPM, min(clockLimitPPM, -(proportional*offset.Seconds()+integral*s.Sum)*1e6))
 }
 
 // hardwareClockOf returns the PTP device (/dev/ptp*) for the -s interface of any phc2sys
@@ -203,10 +218,13 @@ func follow(server netip.Addr) string {
 	return "the time daemon follows " + server.String()
 }
 
-// keepClock holds the node's clock to the time service, every clockPeriod.
-func keepClock(read func() *desired) {
+// keepClock holds the node's clock to the time service, every clockPeriod. The learned rate of a hardware clock is
+// kept in the directory: relearning it after a restart takes the clock milliseconds off.
+func keepClock(read func() *desired, directory string) {
+	servoPath := filepath.Join(directory, "clock-servo.json")
 	var servo *clockServo
-	rate, misses, near, said := 0.0, 0, 0, ""
+	trimmed := "" // the device servo steers
+	misses, near, said := 0, 0, ""
 	say := func(state string) {
 		if state != said {
 			said = state
@@ -228,6 +246,11 @@ func keepClock(read func() *desired) {
 		_, err := os.Stat(vendorMark)
 		held := err == nil
 		device := hardwareClockOf(commands, filepath.Glob)
+		if servo != nil && device == "" {
+			if err := setRate(trimmed, servo.rate(0)); err != nil {
+				log.Printf("clock: leave %s at its learned rate: %v", trimmed, err)
+			}
+		}
 		if !held || device == "" {
 			servo = nil
 		}
@@ -236,7 +259,7 @@ func keepClock(read func() *desired) {
 			continue
 		}
 		if device != "" && writers > 1 {
-			servo, rate = nil, 0
+			servo = nil
 			state := fmt.Sprintf("contested: %d phc2sys set the system clock; %s is left at its own rate", writers, device)
 			if err := setRate(device, 0); err != nil {
 				state = fmt.Sprintf("set the rate of %s: %v", device, err)
@@ -244,16 +267,23 @@ func keepClock(read func() *desired) {
 			say(state)
 			continue
 		}
+		if device != "" && servo == nil {
+			servo, trimmed = &clockServo{}, device
+			if data, err := os.ReadFile(servoPath); err == nil {
+				_ = json.Unmarshal(data, servo)
+			}
+		}
 		offset, roundTrip, err := measureClock(netip.AddrPortFrom(server, ntpPort).String())
 		if err != nil {
-			// A rate that was making up an offset must not go on unwatched.
-			if misses++; misses == clockMisses && servo != nil && (rate == clockLimitPPM || rate == -clockLimitPPM) {
-				if err := setRate(device, 0); err == nil {
-					servo, rate = nil, 0
+			if misses++; misses >= clockMisses {
+				state := fmt.Sprintf("%s does not answer", server)
+				// A rate that was making up an offset must not go on unwatched.
+				if servo != nil {
+					if err := setRate(device, servo.rate(0)); err != nil {
+						state = fmt.Sprintf("%s; set the rate of %s: %v", state, device, err)
+					}
 				}
-			}
-			if misses >= clockMisses {
-				say(fmt.Sprintf("%s does not answer", server))
+				say(state)
 			}
 			continue
 		}
@@ -267,12 +297,13 @@ func keepClock(read func() *desired) {
 			}
 			continue
 		}
-		if servo == nil {
-			servo = &clockServo{}
-		}
-		rate = servo.frequency(offset)
-		if err := setRate(device, rate); err != nil {
+		if err := setRate(device, servo.frequency(offset, roundTrip)); err != nil {
 			say(fmt.Sprintf("set the rate of %s: %v", device, err))
+			continue
+		}
+		data, _ := json.Marshal(servo)
+		if err := replaceFile(servoPath, bytes.NewReader(data), 0644); err != nil {
+			say(fmt.Sprintf("keep the learned rate of %s: %v", device, err))
 			continue
 		}
 		say(fmt.Sprintf("the rate of %s is held to %s", device, server))

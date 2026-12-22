@@ -114,7 +114,7 @@
 - 测：station-controller 每 30 s 经隧道向每台已入网节点的隧道地址 udp/123 测一次（SNTP，节点的 station-gateway 提供，节点上不另装东西），6 次交换取往返最短的一次，写进 NetworkEnrollment `status.clock`：`state`（`Aligned` / `Off` 超过期望 / `Unknown` 连续三次没测到，或管理机自己的时钟失去公网同步，`reason` 写明）、`since`、偏差、往返（误差不超过它的一半）、判定用的期望、测的时刻。状态变了马上写，没变一分钟写一次。
 - 看：`GET /api/v1/site-nodes` 的 `clock`；控制台节点页“时钟”一行，超过期望是红的。
 - 校：节点的 station-gateway（主机服务）每 16 s 对站点的时间服务（名字 `time.rlark.internal`，站点没有就是管理机 `gateway.rlark.internal`）测一次，一台机器的时钟始终只有一个东西在调：
-  - 归厂商的机器人（`/run/rlark/in-use/vendor` 在、厂商的 `phc2sys` 在跑）：只调网卡时钟的快慢，最多 500 ppm（1 s 约 35 分钟），不跳；时间服务连续三次不答而快慢正在极限上时归零。
+  - 归厂商的机器人（`/run/rlark/in-use/vendor` 在、厂商的 `phc2sys` 在跑）：只调网卡时钟的快慢，最多 500 ppm（1 s 约 35 分钟），不跳；增益和“往返超过 10 ms 只按超出半个往返的部分调”与 `clock` 容器相同。时间服务连续三次不答，或 `phc2sys` 没了，留在学到的快慢上，不带补偏差的那部分；学到的快慢存在私钥旁的 `clock-servo.json`，重启接着用。
   - 归 RLark 的机器人：station-gateway 不动，由 `s1u-robot` 的 `clock` 容器校（见下面 S1U 的“时钟”）。
   - 一台机器上有不止一个 `phc2sys`（按 argv[0] 数，拉起它的 sudo 不算）在写 `CLOCK_REALTIME`，不管机器人归谁：系统时钟来回摆几十毫秒，测到的偏差是混叠的，所以不测、不跳，网卡时钟的快慢归零（归 RLark 的由 `clock` 容器、归厂商的由 station-gateway）。station-gateway 的 SNTP 应答带“未同步”（leap 3），管理机连续三次不采用就是 `Unknown`、`reason` 以 `contested` 开头：控制台“时钟”一行是红的，Fleet 不占用这台机器人。原因是厂商的 `x86_sync.sh` 没有加锁，两次启动相隔不到一秒就留下两套 `ptp4l`、`phc2sys`；要厂商给脚本加锁；整机重启也能恢复。归 RLark 的机器人由 `clock` 容器修（下一条），归厂商的只测出来、不动。
   - 修（归 RLark 的，用户 12-01 允许）：条件和跳钟一样（驱动没跑、不归厂商；驱动在跑的由 tuner 做维护 `clock`，先停驱动，不看 Run 认领）。只结束多余的那几份：同一 `-s`、写 `CLOCK_REALTIME` 的 `phc2sys` 和那块网卡的 `ptp4l` 各留一份，别的进程一概不碰；`sudo`、`x86_sync.sh` 不发信号。留的那份：标准输出正被厂商 `ptp_monitor` 打开着的（每种恰好一份时），否则每种都留最新的，保证是同一次启动的一对（`ptp_monitor` 定期读的日志是哪个文件没有查到）。只发 SIGTERM，发之前重读 `/proc` 核对参数、启动时刻、父进程和输出都没变（pid 被别人用了就不发）；前后每份的 pid、参数、启动时刻、父进程、输出写进容器日志，上一次写进 `/run/rlark/s1u/clock-repair.json`。每次开机最多一次，又出现时只报不动，日志写明。下一轮重新测，网卡时钟从 0 ppm 调起。

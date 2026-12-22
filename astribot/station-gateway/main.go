@@ -165,7 +165,7 @@ func runTunnel(from sources) {
 		go discover(latest, filepath.Dir(*configPath), key)
 	}
 	go timeService(latest)
-	go keepClock(latest)
+	go keepClock(latest, filepath.Dir(*keyPath))
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	ticker := time.NewTicker(10 * time.Second)

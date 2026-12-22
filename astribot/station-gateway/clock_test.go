@@ -26,8 +26,8 @@ func TestTheTimeServerIsTheOneTheConfigurationNamesAndNeverThisNode(t *testing.T
 
 func TestAClockAheadIsSlowedWithinItsLimitAndSettles(t *testing.T) {
 	servo, offset := &clockServo{}, 1.0 // a second ahead
-	for pass := range 400 {
-		rate := servo.frequency(time.Duration(offset * 1e9))
+	for pass := range 1500 {
+		rate := servo.frequency(time.Duration(offset*1e9), time.Millisecond)
 		if rate > clockLimitPPM || rate < -clockLimitPPM {
 			t.Fatalf("pass %d: %v ppm", pass, rate)
 		}
@@ -38,6 +38,28 @@ func TestAClockAheadIsSlowedWithinItsLimitAndSettles(t *testing.T) {
 	}
 	if offset > 0.001 || offset < -0.001 {
 		t.Fatalf("still %v s off", offset)
+	}
+	// One noisy measurement hardly moves the learned rate, and that rate is what an unmeasured clock keeps.
+	if rate := servo.frequency(9*time.Millisecond, 9*time.Millisecond); rate < -60 || rate > -40 {
+		t.Fatalf("9 ms of noise set %v ppm", rate)
+	}
+	if rate := servo.rate(0); rate < -25 || rate > -19 {
+		t.Fatalf("the learned rate is %v ppm", rate)
+	}
+}
+
+func TestAQueuedExchangeSteersOnlyByWhatItProves(t *testing.T) {
+	for _, test := range []struct{ offset, roundTrip, proven time.Duration }{
+		{300 * time.Millisecond, time.Second, 0},
+		{-300 * time.Millisecond, time.Second, 0},
+		{505 * time.Millisecond, time.Second, 5 * time.Millisecond},
+		{-505 * time.Millisecond, time.Second, -5 * time.Millisecond},
+		{4 * time.Millisecond, 8 * time.Millisecond, 4 * time.Millisecond},
+	} {
+		queued, proven := &clockServo{}, &clockServo{}
+		if got, want := queued.frequency(test.offset, test.roundTrip), proven.frequency(test.proven, 0); got != want || queued.Sum != proven.Sum {
+			t.Errorf("%v in %v: %v ppm, want %v", test.offset, test.roundTrip, got, want)
+		}
 	}
 }
 
