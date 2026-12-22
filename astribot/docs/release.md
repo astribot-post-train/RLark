@@ -352,6 +352,7 @@ rlarkctl release apply -e environments/live.yaml --to /home/server/rl/management
   - `prewarm`、`cluster-agents`、`station-agents`：同一时间别的 Pod 重建（装 `shared-workspace`、更新 Fleet Dashboard、离线的 ksyun-dev-1 重新上线），和发布无关。
   - `controller` 的门：同上一次，s1u-082、135、332 从没报过级别，文档级别没变（4），单独换 station-controller（原环境文件 `control-plane.env.bak-controller-0d5c63e1`）后继续。
   - `addons` 用了 30 分钟：等 ksyun-dev-2 换机器镜像后重新上线。
-  - 不在发布里、要手工部署的：`fleet-5090-public.nginx.conf`（同时挂 `fleet-5090-public.navigation.html`）和 `rlark-fleet-public.Caddyfile` 的三处修复还没上线。ksyun-dev-1 的 container-node 还是旧程序。
+  - ksyun-dev-1 的 container-node 还是旧程序。
+- 2026-12-22 20:42：公网入口 51820/51821 的 Caddy（RLark Job `jo-406c9ae601c14e35`，配置写在 Job 的 prepare 脚本里，用 `rlarkctl job replace` 换）。登录页现在会结束浏览器里的旧会话。部署的是分支 `alexfu/public-entry` 的 f2696242：现网原文只加这一处。主线的 `rlark-fleet-public.Caddyfile` 还把 `/rlark/` 的白名单交给 18081，那份白名单允许管理员从公网上下电、动姿态、重启机器人，现网一直是 404，放不放开由用户定，没部署。换之前的 Job 定义在管理机 `/home/server/rl/management/nginx-public-https-job-before-20261222.json`。443 的 `fleet-5090-public.nginx.conf` 已并入现网的导航页和 `/lab-layout.html`，没部署（配置在集群 Secret 里，要集群管理员身份）。
 - 2026-12-22 19:2x：删掉存储 `nas`（办公室 NAS `10.11.5.12`，管理机和金山云都连不上，挂它的 Pod 会一直卡在启动）。删前没有 Job、PVC、发布或站点网络声明引用它；NAS 上的文件没动。要再用时重新 `rlarkctl storage create`，并在 SiteNetwork 里通告、转发这个网段。
 - 2026-12-22 19:36：装上 `shared-workspace` v0.1.0，没有重建任何镜像：`catalog/shared-workspace` 放进管理机 `addons/shared-workspace-v0.1.0`，再 `rlarkctl addon install`，取值同 `live.yaml`。机器人集群 `role=server`（server008 上 `ubuntu-vg/shared_workspace` 100G），东莞开发、深圳 `role=mount`。cailiang、alexfu、shenzhen-01 和管理机互相读写过；杀掉 smbd 2 秒后恢复，卸掉挂载 17 秒后自动重挂，不在 `allowFrom` 的地址被拒。东莞写 88 MB/s，深圳写 8 MB/s；深圳往返 84 ms，大量小文件很慢（`git add` 50 个文件 93 秒），代码仓库在本机克隆，这里只放要共用的文件。管理机根盘可用约 139G，kubelet 在约 118G（15%）开始驱逐 Pod，所以卷不能放根盘。
