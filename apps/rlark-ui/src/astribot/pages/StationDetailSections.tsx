@@ -374,8 +374,8 @@ export function StationRobotSection({
         <summary>{t("电源与维护规则", "Power and maintenance rules")}</summary>
         <p>
           {t(
-            "期望状态保存在节点上；该上电没电或该运行的驱动停止时会自动恢复。急停或硬件故障时不会重拉。机器人正在使用时，下电会等它空闲。",
-            "The desired state stays on the Node and is reconciled when power or the driver is unexpectedly lost. It is not restored during an emergency stop or hardware fault. Power-off waits until the robot is idle.",
+            "期望状态保存在节点上；该上电没电或该运行的驱动停止时会自动恢复。急停或硬件故障时不会重拉。机器人正被 Run 使用时，下电和停驱动不等它结束，会立即打断它；先停驱动、等手臂落下，再下电。",
+            "The desired state stays on the Node and is reconciled when power or the driver is unexpectedly lost. It is not restored during an emergency stop or hardware fault. Power-off and driver-off do not wait for a Run that is using the robot: they interrupt it at once. The driver stops first, the arms sink, then the power goes off.",
           )}
         </p>
       </details>

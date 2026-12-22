@@ -465,11 +465,12 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(page, /machineModel\(labels\)\.toLowerCase\(\) === "s1u"/);
   assert.match(page, /stationPhase\(item\) === "Bound"/);
   assert.match(page, /const restartPress = async \(item: StationItem\)/);
-  // The confirmation says someone must be on site and that the tuner's guards still apply.
+  // The confirmation says someone must be on site and that a Run is interrupted, not waited for.
   assert.match(page, /confirmInPage\(message,/);
   assert.match(page, /现场有人/);
   assert.match(page, /someone is on site/);
-  assert.match(page, /急停守卫|emergency-stop guards/);
+  assert.match(page, /Run 会立即被打断/);
+  assert.match(page, /A Run that is using the robot is interrupted at once/);
   assert.match(page, /nodeUID: item\.spec\.nodeUID/);
   // Public administration uses the versioned Gateway POST. Internal administration keeps its older Node PATCH call.
   assert.match(stationsApi, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
