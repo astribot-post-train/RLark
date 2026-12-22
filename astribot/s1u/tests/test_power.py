@@ -767,7 +767,11 @@ def test_nothing_starts_after_a_stop_however_they_interleave(tmp_path, monkeypat
         pose.run()
         serving[0] = False
 
+    here = threading.current_thread()
+
     def sleep(seconds):
+        if threading.current_thread() is not here:  # an earlier test's movement still ending: not on this clock
+            return time.sleep(seconds)
         clock[0] += seconds * dice.random() * 2
         if serving[0]:
             between()
