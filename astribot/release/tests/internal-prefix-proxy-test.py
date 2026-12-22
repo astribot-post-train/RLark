@@ -2,28 +2,18 @@
 
 from contextlib import ExitStack
 from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 import queue
 import shutil
-import socket
-import subprocess
 import tempfile
-import threading
-import time
 import unittest
-from uuid import uuid4
+
+from loopback import nginx_path, port, serve, start_nginx
 
 
 RELEASE = Path(__file__).resolve().parents[1]
 SESSION = {"fixture-admin", "fixture-operator"}
-
-
-def port():
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
 
 
 def iam_stub(calls, stack):
@@ -62,11 +52,7 @@ def iam_stub(calls, stack):
 
         do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = handle_call
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    stack.callback(server.server_close)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    stack.callback(server.shutdown)
-    return f"http://127.0.0.1:{server.server_port}"
+    return serve(Handler, stack)
 
 
 class InternalPrefixProxyTest(unittest.TestCase):
@@ -79,12 +65,7 @@ class InternalPrefixProxyTest(unittest.TestCase):
         cls.calls = queue.Queue()
         iam = iam_stub(cls.calls, stack)
         cls.console_port, cls.vendor_port, cls.public_port = port(), port(), port()
-        binary = os.environ.get("NGINX_BINARY")
-        prefix = str(directory) if binary else "/harness"
-        command = [binary] if binary else [
-            "docker", "run", "--rm", "--pull", "never", "--network", "host",
-            "--volume", f"{directory}:{prefix}", "--entrypoint", "nginx", "nginx:1.29.1",
-        ]
+        prefix = nginx_path(directory)
         root = directory / "html"
         (root / "assets").mkdir(parents=True)
         (root / "src/astribot/station-operator").mkdir(parents=True)
@@ -116,41 +97,7 @@ class InternalPrefixProxyTest(unittest.TestCase):
         public = public.replace("${NGINX_LOCAL_RESOLVERS}", "127.0.0.1")
         public = public.replace("listen 18081;", f"listen 127.0.0.1:{cls.public_port};", 1)
         public = public.replace("/usr/share/nginx/html", f"{prefix}/html")
-        config = directory / "nginx.conf"
-        config.write_text(
-            f"error_log stderr notice; pid {prefix}/nginx.pid;\n"
-            f"events {{}}\nhttp {{ include /etc/nginx/mime.types; access_log off;\n{rendered}\n{public}\n}}\n"
-        )
-        args = ["-c", f"{prefix}/nginx.conf", "-g", "daemon off;"]
-        subprocess.run(command + args + ["-t"], check=True)
-        if binary:
-            process = subprocess.Popen(command + args)
-            stack.callback(process.wait, 10)
-            stack.callback(process.terminate)
-        else:
-            container = f"rlark-prefix-{uuid4().hex}"
-            process = subprocess.Popen(command[:3] + ["--name", container] + command[3:] + args)
-            stack.callback(process.wait, 10)
-            stack.callback(
-                subprocess.run,
-                ["docker", "stop", "-t", "1", container],
-                stdout=subprocess.DEVNULL,
-                check=True,
-            )
-        cls.wait_for_listener(cls.console_port, process)
-        cls.wait_for_listener(cls.vendor_port, process)
-        cls.wait_for_listener(cls.public_port, process)
-
-    @staticmethod
-    def wait_for_listener(address_port, process):
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and process.poll() is None:
-            try:
-                with socket.create_connection(("127.0.0.1", address_port), timeout=0.2):
-                    return
-            except OSError:
-                time.sleep(0.05)
-        raise RuntimeError(f"nginx failed to listen on loopback port {address_port}")
+        start_nginx(directory, f"{rendered}\n{public}", [cls.console_port, cls.vendor_port, cls.public_port], stack)
 
     def request(self, path, *, port=None, cookie="", method="GET"):
         connection = HTTPConnection("127.0.0.1", port or self.console_port, timeout=3)

@@ -2,18 +2,14 @@
 
 from contextlib import ExitStack
 from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 import queue
 import shutil
-import socket
-import subprocess
 import tempfile
-import threading
-import time
 import unittest
-from uuid import uuid4
+
+from loopback import nginx_path, port, serve, start_nginx
 
 RELEASE = Path(__file__).resolve().parents[1]
 UPSTREAM = "http://fleet-dashboard.rlark.internal:33334"
@@ -33,12 +29,6 @@ STRIPPED = (
     "x-forwarded-server",
     "x-real-ip",
 )
-
-
-def port():
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
 
 
 def stub(role, calls, stack):
@@ -74,11 +64,7 @@ def stub(role, calls, stack):
 
         do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = handle_call
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    stack.callback(server.server_close)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    stack.callback(server.shutdown)
-    return f"http://127.0.0.1:{server.server_port}"
+    return serve(Handler, stack)
 
 
 class InternalFleetProxyTest(unittest.TestCase):
@@ -102,14 +88,7 @@ class InternalFleetProxyTest(unittest.TestCase):
             "NGINX_LOCAL_RESOLVERS": "127.0.0.1",
         }
         cls.port, vendor, public_port = port(), port(), port()
-        binary = os.environ.get("NGINX_BINARY")
-        prefix = str(directory) if binary else "/harness"
-        command = [binary] if binary else [
-            "docker", "run", "--rm", "--pull", "never", "--network", "host",
-            "--volume", f"{directory}:{prefix}",
-            "--entrypoint", "nginx",
-            "nginx:1.29.1",
-        ]
+        prefix = nginx_path(directory)
         (directory / "index.html").write_text("console")
         rendered = source.replace(UPSTREAM, dashboard)
         rendered_public = public_server
@@ -121,30 +100,7 @@ class InternalFleetProxyTest(unittest.TestCase):
         rendered = rendered.replace("listen 5141;", f"listen 127.0.0.1:{vendor};", 1)
         rendered = rendered.replace("/usr/share/nginx/html", prefix)
         rendered_public = rendered_public.replace("/usr/share/nginx/html", prefix)
-        (directory / "nginx.conf").write_text(
-            f"error_log stderr notice; pid {prefix}/nginx.pid;\n"
-            f"events {{}}\nhttp {{\n  access_log off;\n{rendered}\n{rendered_public}\n}}\n"
-        )
-        args = ["-c", f"{prefix}/nginx.conf", "-g", "daemon off;"]
-        subprocess.run(command + args + ["-t"], check=True)
-        if binary:
-            proc = subprocess.Popen(command + args)
-            stack.callback(proc.wait, 10)
-            stack.callback(proc.terminate)
-        else:
-            container = f"rlark-fleet-{uuid4().hex}"
-            proc = subprocess.Popen(command[:3] + ["--name", container] + command[3:] + args)
-            stack.callback(proc.wait, 10)
-            stack.callback(subprocess.run, ["docker", "stop", "-t", "1", container],
-                           stdout=subprocess.DEVNULL, check=True)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and proc.poll() is None:
-            try:
-                with socket.create_connection(("127.0.0.1", cls.port), timeout=0.2):
-                    return
-            except OSError:
-                time.sleep(0.05)
-        raise RuntimeError(f"nginx failed to listen on loopback port {cls.port}")
+        start_nginx(directory, f"{rendered}\n{rendered_public}", [cls.port], stack)
 
     def request(self, method, path, host=OFFICE, body=None, **headers):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
