@@ -99,13 +99,14 @@ function IAMDrawerEvent({ zh, event }: { zh: boolean; event: AuditEvent }) {
   );
 }
 
-export function IAMDrawer({ zh, drawerUser, drawerEvent, sessions, currentUserId, onClose, onAction }: {
+export function IAMDrawer({ zh, drawerUser, drawerEvent, sessions, currentUserId, covered, onClose, onAction }: {
   zh: boolean; drawerUser: IAMUser | null; drawerEvent: AuditEvent | null;
-  sessions: IAMSessionView[]; currentUserId: string | null; onClose: () => void;
+  sessions: IAMSessionView[]; currentUserId: string | null; covered: boolean; onClose: () => void;
   onAction: (kind: DialogKind, user: IAMUser, trigger: HTMLElement) => void;
 }) {
   const drawerRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(drawerRef, drawerUser ? `user:${drawerUser.id}` : drawerEvent ? `event:${drawerEvent.id}` : null, onClose);
+  // Under a dialog the drawer leaves the keyboard to it, so one Escape closes only the dialog.
+  useFocusTrap(drawerRef, covered ? null : drawerUser ? `user:${drawerUser.id}` : drawerEvent ? `event:${drawerEvent.id}` : null, onClose);
   if (!drawerUser && !drawerEvent) return null;
   return (
     <div className="iam-drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>

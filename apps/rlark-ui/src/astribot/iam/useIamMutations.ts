@@ -106,6 +106,15 @@ export function useIamMutations({
     setModalError("");
     try {
       await work();
+    } catch (error) {
+      if (error instanceof IAMApiError && error.status === 401) session.handleApiError(error);
+      else setModalError(error instanceof Error ? error.message : text(zh, "requestFailed"));
+      session.setApiLoading(false);
+      return;
+    }
+    notify(text(zh, success));
+    closeDialog();
+    try {
       const [directory, freshEvents, freshSessions] = await Promise.all([
         iamClient.userDirectory(),
         iamClient.audit(),
@@ -114,10 +123,7 @@ export function useIamMutations({
       session.setUsers(directory.users);
       session.setEvents(freshEvents);
       if (freshSessions) session.applySessions(freshSessions);
-      notify(text(zh, success));
-      closeDialog();
     } catch (error) {
-      if (error instanceof IAMApiError && error.status !== 401) setModalError(error.message);
       session.handleApiError(error);
     } finally {
       session.setApiLoading(false);

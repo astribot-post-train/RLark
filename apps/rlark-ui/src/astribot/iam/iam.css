@@ -149,7 +149,7 @@
 
 /* Audit and profile */
 .iam-content.iam-profile-content { max-width: none; margin: 0; gap: 18px; }
-.iam-profile-hero { width: 100%; max-width: none; justify-self: stretch; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; gap: 28px; padding: 28px 30px; overflow: hidden; border: 1px solid var(--iam-line); border-radius: 16px; background: linear-gradient(118deg, #f1edff 0%, #f8f7ff 42%, #fff 100%); color: var(--iam-ink); }
+.iam-profile-hero { width: 100%; max-width: none; justify-self: stretch; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; gap: 28px; padding: 28px 30px; overflow: hidden; border: 1px solid var(--iam-line); border-radius: 16px; background: linear-gradient(118deg, var(--iam-accent-bg) 0%, color-mix(in srgb, var(--iam-accent-bg) 45%, var(--iam-panel)) 42%, var(--iam-panel) 100%); color: var(--iam-ink); }
 .iam-profile-hero-main { min-width: 0; display: flex; align-items: center; gap: 18px; }
 .iam-profile-hero-avatar { width: 64px; height: 64px; flex: none; display: grid; place-items: center; border: 1px solid #7567cf33; border-radius: 16px; background: linear-gradient(145deg, #7669d7, #5447b8); color: #fff; font-size: 19px; font-weight: 700; }
 .iam-profile-hero-copy { min-width: 0; display: grid; gap: 5px; }

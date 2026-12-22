@@ -307,6 +307,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
     );
     return (
       <div className="iam-page">
+        {session.apiError && <p className="iam-error" role="alert">{session.apiError}</p>}
         {!session.sessionChecked ? <div className="iam-state" role="status">{text(zh, "checkingSession")}</div> : gate}
         {toast && <div className="iam-toast" role="status" aria-live="polite">{toast}</div>}
       </div>
@@ -329,7 +330,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
       {!isAdmin && tab !== "profile" ? (
         <div className="iam-content"><div className="iam-state"><p>{text(zh, "ordinaryUserNote")}</p><button type="button" onClick={() => setTab("profile")}>{text(zh, "profile")}</button></div></div>
       ) : pageContent}
-      <IAMDrawer zh={zh} drawerUser={drawerUser} drawerEvent={drawerEvent} sessions={session.sessions} currentUserId={session.currentUserId} onClose={overlays.closeDrawer} onAction={overlays.openDialog} />
+      <IAMDrawer zh={zh} drawerUser={drawerUser} drawerEvent={drawerEvent} sessions={session.sessions} currentUserId={session.currentUserId} covered={overlays.dialog !== null} onClose={overlays.closeDrawer} onAction={overlays.openDialog} />
       <IAMDialog
         zh={zh} dialog={overlays.dialog} targetUser={targetUser} roleOrder={roleOrder}
         stationOperatorEnabled={session.stationOperatorEnabled} form={overlays.form} setForm={overlays.setForm}
