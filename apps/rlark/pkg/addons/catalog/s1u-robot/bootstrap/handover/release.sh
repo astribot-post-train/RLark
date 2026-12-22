@@ -15,7 +15,7 @@ named() { while read -r pid; do echo "$pid $(cat "/proc/$pid/comm" 2>/dev/null) 
 # others within two seconds; then by force.
 kill -TERM $(containers) 2>/dev/null || true
 n=0
-while pgrep -f '[/]s1u/device/power[.]py' >/dev/null && [ $n -lt 90 ]; do
+while pgrep -f '[/]s1u/device/power_service[.]py' >/dev/null && [ $n -lt 90 ]; do
   n=$((n + 1))
   sleep 0.1
 done

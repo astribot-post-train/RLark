@@ -1530,6 +1530,12 @@ def test_a_robot_is_taken_over_as_it_is_and_the_vendors_teleoperation_is_ended_a
     assert wired.read_text() == "factory" and not (tmp_path / "var/rlark/handover/system-connections").exists()
 
 
+def test_a_robots_return_waits_for_the_power_service_the_addon_runs():
+    waited = re.search(r"pgrep -f '([^']+)'", (HANDOVER / "release.sh").read_text()).group(1)
+    commands = re.findall(r"exec python3 (/s1u/device/\S+?)[\"\]]", (HANDOVER / "../../manifests/daemonset.yaml").read_text())
+    assert [command for command in commands if re.search(waited, "python3 " + command)] == ["/s1u/device/power_service.py"]
+
+
 def test_a_returned_robot_keeps_its_components_and_a_robot_in_use_is_not_returned(tmp_path):
     (tmp_path / "run/in-use").mkdir(parents=True)
     (tmp_path / "run/s1u").mkdir()
