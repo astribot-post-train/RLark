@@ -132,6 +132,34 @@ Reconciles the robot's Orin every minute over SSH (`S1U_ORIN_IP_ADDRESS`) using 
 Node state: label `s1u.rlark.io/orin-state` (`ok | updating | no_access | unreachable | login_failed | identity_changed | payload_down | time_chain_down | failed | removing | removed`)
 and annotation `s1u.rlark.io/orin`.
 
+VR headsets on the Orin's USB are only observed, every 10 s: `rlark.io/vr-state` is `none | ready | unauthorized | no_browser |
+offline | no_adb`, and `rlark.io/vr` holds each headset's name, serial, USB state, browser and debugging port, with the
+public key the Orin's adb server offers it and its fingerprint. No Run, power step, or self-check reads them.
+
+## Device layer, Station, and episode outbox (the Addon's `deviceImage`)
+
+Present only when `deviceImage` is declared; the image comes from the application that uses the robots.
+
+- `device` (`/device/start`) holds the robot's SDK connection and waits for `/run/rlark/s1u/robot.json`. A session that
+  attaches to an unpowered robot has it powered through the power service. Its self-check runs every minute: without power the ROS
+  master, the vendor monitor, and the cameras; with power, and whenever a session attaches, also joint feedback, driver faults,
+  joints, and gripper. A failed check at attach refuses the session and names the item.
+- `station` (`/device/start --station`) runs while a Run holds the robot (`/run/rlark/s1u/claim`): it asks
+  `stationControlURL`, with the site token, how to join the Run, starts its Ray node and env worker, and marks the robot in
+  use. It leaves when the claim changes or goes. Memory request 2 GiB, limit 4 GiB, its own 512 MiB `/dev/shm`, and 60 s
+  to exit with the Pod.
+- `episodes` (`/device/start --episodes`) belongs to no Run: it encodes each episode a session sealed, sends it to the Run's
+  first data hop (the site's `fleet-episode-relay`) with the site token, and deletes it once that hop acknowledges it. It runs at
+  idle priority, does not mark the robot in use, and what is unsent stays on disk for the next Pod.
+
+## SSH keys
+
+The gateway writes the keys of RLark's SSH key page into the Job Secret `robot-ssh-keys` (key `authorized_keys`, each line
+commented `rlark-operator:<name>`). The tuner and the `orin` container put them into the x86's and the Orin's account every
+round, replacing only the lines with that comment; a deleted key goes in the next round. Each robot publishes its own keys as
+`rlark.io/ssh-keys` (x86) and `rlark.io/orin-ssh-keys` (Orin), which `GET /api/v1/robot-ssh` collects into JSON,
+`ssh_config`, and `known_hosts`.
+
 ## Node tuner (`tuner/node_tuner.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
 
 Copies `node_profile.sh`, `node_profile.env`, `boot_report.py`, and `bodies.json` to `/run/rlark/s1u`, runs `install`

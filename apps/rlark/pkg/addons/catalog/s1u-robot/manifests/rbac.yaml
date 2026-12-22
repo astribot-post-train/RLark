@@ -13,9 +13,8 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [nodes]
-    # list: a robot's wave waits for the robots of the earlier waves (node_tuner.py gate). watch: the power container
-    # follows its own Node's claim (power.py watch).
-    verbs: [get, list, watch, patch]
+    # watch: the tuner and the power container follow their own Node (kube.py watch_node).
+    verbs: [get, watch, patch]
   - apiGroups: [""]
     resources: [events]
     verbs: [create]
