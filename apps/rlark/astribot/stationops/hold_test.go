@@ -51,7 +51,13 @@ func TestHoldArmsOnceAndCannotRenewAfterRelease(t *testing.T) {
 	if err := update("owner", "hold-begin", 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if err := update("owner", "hold-renew", 9*time.Second); !errors.Is(err, ErrConflict) {
+	first := target.ID
+	target.ID = "other-gesture"
+	if err := update("another", "hold-begin", 6*time.Second); err != errHoldLive {
+		t.Fatalf("begin while another hold is live returned %v", err)
+	}
+	target.ID = first
+	if err := update("owner", "hold-renew", 9*time.Second); err != errHoldEnded {
 		t.Fatalf("lost heartbeats allowed an expired gesture to resume: %v", err)
 	}
 }

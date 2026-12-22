@@ -18,6 +18,8 @@ var (
 
 	errStale          = conflictError("the earlier command of this request ID is too old to be delivered; ask again")
 	errRestartPending = conflictError("an earlier restart of this robot is still pending")
+	errHoldLive       = conflictError("another hold of this robot is still live")
+	errHoldEnded      = conflictError("this hold is not live any more; begin a new one")
 )
 
 // conflictError is an ErrConflict whose reason is not a reused request ID.
