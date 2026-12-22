@@ -9,7 +9,8 @@
 #   check          what holds once the stage is done; the command reads
 #                  until it holds or the stage times out, and stops there.
 #   recreates      the owners ("<namespace>/<owner>", path patterns) whose
-#                  Pods the stage replaces; any other Pod made anew stops it.
+#                  Pods the stage replaces; a Pod of any other owner that is
+#                  replaced meanwhile stops it, one that is only new does not.
 #   back           the stage is walked when a run goes back too.
 #   timeoutFactor  how many times the run's timeout the stage may take.
 #   note           why the stage is where it is.

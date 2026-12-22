@@ -206,11 +206,17 @@ func readStationDaemonSets(ctx context.Context, member kubernetes.Interface, cur
 	return nil
 }
 
-// Pods is every Pod of the member clusters: uid -> "<cluster> <namespace>/<owner>",
-// the owner being the Deployment, DaemonSet or StatefulSet the Pod is of. A Job's
-// Pods are not among them.
-func (s *Site) Pods(ctx context.Context) (map[string]string, error) {
-	pods := map[string]string{}
+// podOwner is what a Pod is of: "<cluster> <namespace>/<owner>", the owner being its Deployment, DaemonSet or
+// StatefulSet. A Deployment may make a new Pod before it takes the old one away (surges); the others do not.
+type podOwner struct {
+	name   string
+	surges bool
+}
+
+// Pods is the owner of every Pod of the member clusters by its uid. A Job's Pods and those being deleted are not
+// among them.
+func (s *Site) Pods(ctx context.Context) (map[string]podOwner, error) {
+	pods := map[string]podOwner{}
 	for name, member := range s.Members {
 		list, err := member.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
 		if err != nil {
@@ -218,10 +224,13 @@ func (s *Site) Pods(ctx context.Context) (map[string]string, error) {
 		}
 		for _, pod := range list.Items {
 			// A Job's Pod (a CronJob's through its Job) is made on the Job's own time, never by a release.
-			if len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "Job" {
+			if pod.DeletionTimestamp != nil || len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "Job" {
 				continue
 			}
-			pods[string(pod.UID)] = name + " " + pod.Namespace + "/" + ownerOf(pod)
+			pods[string(pod.UID)] = podOwner{
+				name:   name + " " + pod.Namespace + "/" + ownerOf(pod),
+				surges: len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "ReplicaSet",
+			}
 		}
 	}
 	return pods, nil

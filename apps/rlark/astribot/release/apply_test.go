@@ -948,6 +948,38 @@ func TestApplyStopsWhenAStageReplacesPodsItDoesNotOwn(t *testing.T) {
 	}
 }
 
+// A stage is stopped by a Pod that took another's place, not by one that is only new.
+func TestOnlyAReplacedPodStopsAStage(t *testing.T) {
+	pod := func(uid, kind, owner string, deleting bool) *corev1.Pod {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: uid, UID: types.UID(uid), OwnerReferences: []metav1.OwnerReference{{Kind: kind, Name: owner}}}}
+		if deleting {
+			pod.DeletionTimestamp, pod.Finalizers = &metav1.Time{Time: time.Now()}, []string{"test/held"}
+		}
+		return pod
+	}
+	for name, c := range map[string]struct {
+		before, after []runtime.Object
+		stopped       bool
+	}{
+		"a Run submitted meanwhile":        {nil, []runtime.Object{pod("new", "StatefulSet", "run", false)}, false},
+		"a DaemonSet's Pod on a new node":  {[]runtime.Object{pod("old", "DaemonSet", "driver", false)}, []runtime.Object{pod("old", "DaemonSet", "driver", false), pod("new", "DaemonSet", "driver", false)}, false},
+		"a running Run's Pod remade":       {[]runtime.Object{pod("old", "StatefulSet", "run", false)}, []runtime.Object{pod("new", "StatefulSet", "run", false)}, true},
+		"the old Pod still being deleted":  {[]runtime.Object{pod("old", "DaemonSet", "driver", false)}, []runtime.Object{pod("old", "DaemonSet", "driver", true), pod("new", "DaemonSet", "driver", false)}, true},
+		"a Deployment rolled, old Pod yet": {[]runtime.Object{pod("old", "ReplicaSet", "run-5d8f", false)}, []runtime.Object{pod("old", "ReplicaSet", "run-5d8f", false), pod("new", "ReplicaSet", "run-7c9b", false)}, true},
+	} {
+		before, err := (&Site{Members: map[string]kubernetes.Interface{"lab": fake.NewClientset(c.before...)}}).Pods(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		run := &Run{Site: &Site{Members: map[string]kubernetes.Interface{"lab": fake.NewClientset(c.after...)}}, log: logTo{out: &out}}
+		err = run.checkRecreated(t.Context(), Stage{Name: "server"}, State{}, before, time.Now())
+		if (err != nil) != c.stopped || !strings.Contains(out.String(), "Pods made anew: lab tenant/") {
+			t.Errorf("%s: %v\n%s", name, err, out.String())
+		}
+	}
+}
+
 func TestDryRunWritesNothing(t *testing.T) {
 	s := newFakeSite(t)
 	_, environment, release := writeFiles(t)
