@@ -24,9 +24,9 @@ metadata:
   annotations:
     rlark.io/rollout: "{}"
 spec:
-  # RLark replaces the pods (the cluster agent's rollout): a machine that is
-  # off does not hold the others back, one machine goes first, then one in
-  # ten of the ready machines at a time.
+  # RLark replaces the pods (the cluster agent's rollout), those of every ready
+  # machine at once: the policy names no canary and no bound. A machine that is
+  # off does not hold the others back.
   updateStrategy:
     type: OnDelete
   selector:
@@ -243,11 +243,11 @@ metadata:
   annotations:
     rlark.io/rollout: "{}"
 spec:
-  # A machine counts once its pod has been ready for longer than a trial
-  # lasts: a version that machines take back does not get past the first of
-  # them. RLark replaces the pods (the cluster agent's rollout): a machine
-  # that is off does not hold the others back, one machine goes first, then
-  # one in ten of the ready machines at a time.
+  # RLark replaces the pods (the cluster agent's rollout), those of every ready
+  # machine at once: the policy names no canary and no bound. A machine that is
+  # off does not hold the others back. What protects a machine from a gateway
+  # that does not work is its own trial of it (gateway-program below); a pod
+  # counts as available once it has been ready for longer than a trial lasts.
   minReadySeconds: 150
   updateStrategy:
     type: OnDelete
@@ -351,8 +351,8 @@ spec:
       # of every such node, whether or not a Run uses the machine (RLark waits
       # for no Run), and a version that does not stay up is taken back. The
       # pod is not ready while a new program is on trial or after this version
-      # was rejected, so a rollout stops at the first machine that refuses a
-      # version; a machine that waits for its turn does not stop it.
+      # was rejected: a release that waits for the pods names the machines
+      # that refuse a version.
       - name: gateway-program
         image: REPLACE_PRIVATE_WIREGUARD_IMAGE
         imagePullPolicy: IfNotPresent
@@ -379,7 +379,7 @@ spec:
             - /station-gateway
             - --keep-host-program=/host/opt/rlark/bin/station-gateway
             - --host-program-settled
-          # One failed check is enough: the rollout must see a trial begin.
+          # One failed check is enough: a trial must show as soon as it begins.
           periodSeconds: 5
           failureThreshold: 1
           timeoutSeconds: 5
