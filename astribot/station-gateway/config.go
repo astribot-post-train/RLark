@@ -6,53 +6,29 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/netip"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// documentLevel is the newest document this program understands (and every
-// one before it). parse refuses unknown fields, so a commit that adds a field
-// raises this by one; a controller writing it rolls out once every gateway
-// reports this level (stage controller in apps/rlark/astribot/release).
-const documentLevel = 4
-
+// config is the document as a machine may hold it. parse refuses unknown
+// fields: the ownership fields, which station-controller does not write, are
+// those of documents laid down by hand.
 type config struct {
-	Interface    string        `json:"interface"`
-	NodeUID      string        `json:"nodeUID,omitempty"`
-	PublicKey    string        `json:"publicKey,omitempty"`
-	Address      string        `json:"address"`
-	ListenPort   int           `json:"listenPort"`
-	MTU          int           `json:"mtu"`
-	Peers        []peer        `json:"peers"`
-	Routes       []string      `json:"routes"`
-	UplinkRoutes []uplinkRoute `json:"uplinkRoutes"`
-	Names        []hostName    `json:"names"`
-	DNS          []string      `json:"dns"`
-	Discovery    *discovery    `json:"discovery"`
-	Forwards     []forward     `json:"forwards"`
-}
-type hostName struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
-}
-type uplinkRoute struct {
-	Destination string `json:"destination"`
-	Gateway     string `json:"gateway"`
+	tunneldoc.NodeConfig
+	Peers     []peer `json:"peers"` // in place of NodeConfig's
+	NodeUID   string `json:"nodeUID,omitempty"`
+	PublicKey string `json:"publicKey,omitempty"`
 }
 type peer struct {
-	PublicKey        string   `json:"publicKey"`
-	NodeUID          string   `json:"nodeUID,omitempty"`
-	Endpoint         string   `json:"endpoint"`
-	AllowedIPs       []string `json:"allowedIPs"`
-	KeepaliveSeconds int      `json:"keepaliveSeconds"`
+	tunneldoc.Peer
+	NodeUID string `json:"nodeUID,omitempty"`
 }
 type desired struct {
 	config
@@ -106,16 +82,8 @@ func (c *config) validate() error {
 		return errors.New("invalid listen port or MTU")
 	}
 	if c.Discovery != nil {
-		if c.Discovery.RelayToken != "" && !c.Discovery.validRelayToken() {
-			return errors.New("invalid discovery relay token")
-		}
-		if len(c.Discovery.SSHPorts) > 4 {
-			return errors.New("at most four unclassified SSH ports are allowed")
-		}
-		for i, port := range c.Discovery.SSHPorts {
-			if port < 1 || port > 65535 || slices.Contains(c.Discovery.SSHPorts[:i], port) {
-				return errors.New("invalid or duplicate unclassified SSH port")
-			}
+		if err := (*discovery)(c.Discovery).validate(); err != nil {
+			return err
 		}
 	}
 	if strings.ContainsAny(c.NodeUID+c.PublicKey, " \t\r\n\x00") || len(c.NodeUID) > 128 {
@@ -221,7 +189,7 @@ type sources struct {
 }
 
 // passedOver is what read last said of an unusable document. Only the passes of the tunnel read more than once.
-var passedOver string
+var passedOver lastSaid
 
 // read returns the first document that exists and parses, and its origin.
 func (s sources) read() ([]byte, *desired, string, error) {
@@ -242,10 +210,7 @@ func (s sources) read() ([]byte, *desired, string, error) {
 			// A document this program cannot read is passed over for the
 			// next source, and said once: the node then runs on an older
 			// document than the one it was given.
-			if said := candidate.path + ": " + err.Error(); said != passedOver {
-				passedOver = said
-				log.Printf("the %s configuration is not usable: %v", candidate.origin, err)
-			}
+			passedOver.say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
 		}
 		if firstErr == nil && !errors.Is(err, os.ErrNotExist) {
 			firstErr = err

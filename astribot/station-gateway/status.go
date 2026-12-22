@@ -8,10 +8,24 @@ import (
 	"sort"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
+
+func readDevice(name string) (*wgtypes.Device, error) {
+	client, err := wgctrl.New()
+	if err != nil {
+		return nil, fmt.Errorf("open wireguard: %w", err)
+	}
+	defer client.Close()
+	device, err := client.Device(name)
+	if err != nil {
+		return nil, fmt.Errorf("read wireguard device: %w", err)
+	}
+	return device, nil
+}
 
 // peerObservation is what a hub knows of a node that has dropped off: whether
 // a session formed and whether anything still arrives.
@@ -58,14 +72,9 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 	if err != nil {
 		return err
 	}
-	client, err := wgctrl.New()
+	device, err := readDevice(d.Interface)
 	if err != nil {
-		return fmt.Errorf("open wireguard device: %w", err)
-	}
-	defer client.Close()
-	device, err := client.Device(d.Interface)
-	if err != nil {
-		return fmt.Errorf("read wireguard public key: %w", err)
+		return err
 	}
 	addresses, err := netlink.AddrList(link, netlink.FAMILY_ALL)
 	if err != nil {
@@ -80,11 +89,8 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 	sort.Strings(values)
 	observed := observation{ObservedAt: now.UTC(), Interface: d.Interface, PublicKey: device.PublicKey.String(),
 		Addresses: values, Peers: observedPeers(device)}
-	observed.Gateway.DocumentLevel, observed.Gateway.Digest = documentLevel, program
-	content, err := json.Marshal(observed)
-	if err != nil {
-		return err
-	}
+	observed.Gateway.DocumentLevel, observed.Gateway.Digest = tunneldoc.DocumentLevel, program
+	content, _ := json.Marshal(observed)
 	return replaceFile(path, bytes.NewReader(content), 0644)
 }
 

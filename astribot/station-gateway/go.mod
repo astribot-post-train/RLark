@@ -3,6 +3,7 @@ module github.com/rlinf/rlark/astribot/station-gateway
 go 1.24.0
 
 require (
+	github.com/rlinf/rlark/astribot/station/network/tunneldoc v0.0.0
 	github.com/vishvananda/netlink v1.3.1
 	golang.org/x/crypto v0.31.0
 	golang.org/x/sys v0.28.0
@@ -20,3 +21,5 @@ require (
 	golang.org/x/sync v0.10.0 // indirect
 	golang.zx2c4.com/wireguard v0.0.0-20231211153847-12269c276173 // indirect
 )
+
+replace github.com/rlinf/rlark/astribot/station/network/tunneldoc => ../station/network/tunneldoc

@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/rlinf/rlark/api v0.0.0
+	github.com/rlinf/rlark/astribot/station/network/tunneldoc v0.0.0
 	golang.org/x/crypto v0.48.0
 	k8s.io/api v0.36.3
 	k8s.io/apimachinery v0.36.3
@@ -66,3 +67,5 @@ require (
 )
 
 replace github.com/rlinf/rlark/api => ../../api
+
+replace github.com/rlinf/rlark/astribot/station/network/tunneldoc => ./network/tunneldoc

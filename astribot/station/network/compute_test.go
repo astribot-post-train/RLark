@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 const (
@@ -227,8 +228,8 @@ func TestNamesReachEveryMemberAndASitesOwnItsMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	both := append(append([]v1alpha1.SiteNetworkName{}, everywhere...), lab...)
-	if !reflect.DeepEqual(result.Configs["robots/robot"].Names, both) || !reflect.DeepEqual(result.Configs["robots/workstation"].Names, both) || !reflect.DeepEqual(result.Configs["cloud/gpu"].Names, everywhere) {
+	both := []HostName{HostName(everywhere[0]), HostName(lab[0])}
+	if !reflect.DeepEqual(result.Configs["robots/robot"].Names, both) || !reflect.DeepEqual(result.Configs["robots/workstation"].Names, both) || !reflect.DeepEqual(result.Configs["cloud/gpu"].Names, both[:1]) {
 		t.Fatalf("names: %+v", result.Configs)
 	}
 }
@@ -420,8 +421,8 @@ func TestDocumentLevelNamesTheDocument(t *testing.T) {
 	}
 	walk("", reflect.TypeOf(NodeConfig{}))
 	sort.Strings(fields)
-	if DocumentLevel >= len(levels) || strings.Join(fields, " ") != levels[DocumentLevel] {
-		t.Fatalf("DocumentLevel %d does not name the document: %s", DocumentLevel, strings.Join(fields, " "))
+	if tunneldoc.DocumentLevel >= len(levels) || strings.Join(fields, " ") != levels[tunneldoc.DocumentLevel] {
+		t.Fatalf("DocumentLevel %d does not name the document: %s", tunneldoc.DocumentLevel, strings.Join(fields, " "))
 	}
 }
 

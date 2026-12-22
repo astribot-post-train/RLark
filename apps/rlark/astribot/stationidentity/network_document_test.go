@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -72,7 +73,7 @@ func (n documentNode) prove(challenged documentAnswer) string {
 		n.t.Fatal(err)
 	}
 	mac := hmac.New(sha256.New, shared)
-	mac.Write([]byte(DocumentProofLabel))
+	mac.Write([]byte(nodeapi.ProofLabel))
 	mac.Write(challenge)
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }

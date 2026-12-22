@@ -1,21 +1,25 @@
 package main
 
 import (
+	"context"
 	"net"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/vishvananda/netlink"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 )
 
 func TestTheTimeServerIsTheOneTheConfigurationNamesAndNeverThisNode(t *testing.T) {
 	address, _ := netlink.ParseAddr("10.254.240.12/32")
-	d := &desired{config: config{Names: []hostName{{Name: "gateway.rlark.internal", Address: "10.254.240.2"}, {Name: timeName, Address: "10.254.240.1"}}}, address: address}
+	d := &desired{config: config{NodeConfig: tunneldoc.NodeConfig{Names: []tunneldoc.HostName{{Name: "gateway.rlark.internal", Address: "10.254.240.2"}, {Name: timeName, Address: "10.254.240.1"}}}}, address: address}
 	if got := timeServer(d); got.String() != "10.254.240.1" {
 		t.Fatal(got)
 	}
-	if got := timeServer(&desired{config: config{Names: d.Names[:1]}, address: address}); got.String() != "10.254.240.2" {
+	if got := timeServer(&desired{config: config{NodeConfig: tunneldoc.NodeConfig{Names: d.Names[:1]}}, address: address}); got.String() != "10.254.240.2" {
 		t.Fatalf("a site that names no time service follows the management plane's machine: %s", got)
 	}
 	d.address, _ = netlink.ParseAddr("10.254.240.1/32")
@@ -100,8 +104,29 @@ func TestAClockIsMeasuredAgainstTheTimeService(t *testing.T) {
 	}
 	defer conn.Close()
 	go serveTime(conn)
-	offset, roundTrip, err := measureClock(conn.LocalAddr().String())
-	if err != nil || offset.Abs() > 20*time.Millisecond || roundTrip > 100*time.Millisecond {
-		t.Fatal(offset, roundTrip, err)
+	sample, err := sntp.Measure(context.Background(), conn.LocalAddr().String(), clockExchanges)
+	if err != nil || sample.Offset.Abs() > 20*time.Millisecond || sample.RoundTrip > 100*time.Millisecond {
+		t.Fatal(sample, err)
+	}
+}
+
+func TestTheClockIsSteeredOnlyByWhatAlreadyHoldsIt(t *testing.T) {
+	const device = "/dev/ptp0"
+	for _, c := range []struct {
+		device                       string
+		vendorHeld, contested, robot bool
+		want                         clockRegime
+	}{
+		{device, false, false, true, clockOfAddon},
+		{device, false, true, true, clockOfAddon},
+		{device, true, true, true, clockOfManyPhc2sys},
+		{device, true, false, true, clockOfVendor},
+		{"", true, false, false, clockOfStoppedRobot},
+		{"", false, false, true, clockOfStoppedRobot},
+		{"", false, false, false, clockOfDaemon},
+	} {
+		if got := clockRegimeOf(c.device, c.vendorHeld, c.contested, c.robot); got != c.want {
+			t.Errorf("%+v: regime %d", c, got)
+		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -38,41 +39,16 @@ const (
 	healRestartFirst = 15 * time.Minute // the wait after the first restart, doubled after each
 	healRestartLast  = 4 * time.Hour
 	healSettled      = 30 * time.Minute // up this long: the restarts before are forgotten
-	healActions      = 10
 	inUseDirectory   = "/run/rlark/in-use"
 )
 
-type healAction struct {
-	At     int64  `json:"at"`
-	Step   string `json:"step"`
-	Result string `json:"result"`
-}
-
-type restartRequest struct {
-	ID  int    `json:"id"`
-	At  int64  `json:"at"`
-	Why string `json:"why"`
-}
-
 // link is the file (link.json beside the node's key, kept across restarts):
-// the tunnel's state since when, the uplink it was last reached through,
-// the steps taken in this outage, the restart asked for last, and the last
-// actions. Times are Unix seconds.
+// the record Station API is given, and what only this machine reads.
 type link struct {
-	State string `json:"state"`
 	// RLark is when Station API last answered this node (0: not since
-	// this program started); RLarkLost, whether it has not for handshakeAge.
-	RLark     int64  `json:"rlark,omitempty"`
-	RLarkLost bool   `json:"rlarkLost,omitempty"`
-	Since     int64  `json:"since"`
-	Uplink    string `json:"uplink,omitempty"`
-	// RestartOwner is what restart-owner beside the file names ("": nothing
-	// on the machine restarts it), kept here so RLark knows it before an outage.
-	RestartOwner string          `json:"restartOwner,omitempty"`
-	Done         []string        `json:"done,omitempty"`
-	Restarts     int             `json:"restarts"`
-	Restart      *restartRequest `json:"restart,omitempty"`
-	Actions      []healAction    `json:"actions"`
+	// this program started).
+	RLark int64 `json:"rlark,omitempty"`
+	nodeapi.Link
 }
 
 // next is the step the tunnel's state calls for now, "" for none. answered
@@ -152,8 +128,8 @@ func (l *link) restartWait() time.Duration {
 
 func (l *link) record(now time.Time, step, result string) {
 	log.Printf("link: %s: %s", step, result)
-	l.Actions = append(l.Actions, healAction{At: now.Unix(), Step: step, Result: result})
-	l.Actions = l.Actions[max(0, len(l.Actions)-healActions):]
+	l.Actions = append(l.Actions, nodeapi.LinkAction{At: now.Unix(), Step: step, Result: result})
+	l.Actions = l.Actions[max(0, len(l.Actions)-nodeapi.MaxLinkActions):]
 }
 
 // healer keeps the file and takes the steps.
@@ -164,7 +140,7 @@ type healer struct {
 }
 
 func newHealer(path string, now time.Time) *healer {
-	h := &healer{path: path, started: now, link: link{State: "up", Since: now.Unix()}}
+	h := &healer{path: path, started: now, link: link{Link: nodeapi.Link{State: "up", Since: now.Unix()}}}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &h.link); err != nil {
 			log.Printf("link: %s is unreadable, starting afresh: %v", path, err)
@@ -194,24 +170,31 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 	if peer, ok := peerTo(url, d); ok {
 		watched = map[wgtypes.Key]bool{peer: true}
 	}
-	answered := false
-	if current != nil {
-		for _, p := range current.Peers {
-			answered = answered || watched[p.PublicKey] && !p.LastHandshakeTime.IsZero() && now.Sub(p.LastHandshakeTime) < handshakeAge
-		}
-	}
+	answered := current != nil && slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
+		return watched[p.PublicKey] && now.Sub(p.LastHandshakeTime) < handshakeAge
+	})
 	keepUplink, whole := uplinkState(dialled[0])
 	if whole != "" && answered {
 		h.Uplink = whole // whole and answered, it is the one remembered
 	}
 	declared, _ := os.ReadFile(filepath.Join(filepath.Dir(h.path), "restart-owner"))
 	h.RestartOwner = string(bytes.TrimSpace(declared))
-	step := h.next(answered, now, keepUplink)
+	if step := h.next(answered, now, keepUplink); step != "" {
+		h.take(step, d.Interface, now)
+	}
+	data, _ := json.Marshal(h.link)
+	if err := replaceFile(h.path, bytes.NewReader(data), 0644); err != nil {
+		log.Printf("link: keep %s: %v", h.path, err)
+	}
+}
+
+// take does one step of next's, or asks for it, and records what came of it.
+func (h *healer) take(step, device string, now time.Time) {
 	switch step {
 	case "uplink":
 		h.record(now, step, uplinkAgain(h.Uplink))
 	case "wireguard":
-		h.record(now, step, deviceAgain(d.Interface))
+		h.record(now, step, deviceAgain(device))
 	case "restart":
 		h.Restarts++
 		id := 1
@@ -219,20 +202,11 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 			id = h.Restart.ID + 1
 		}
 		since := time.Unix(h.Since, 0).UTC().Format(time.RFC3339)
-		h.Restart = &restartRequest{ID: id, At: now.Unix(), Why: "the tunnel has not answered since " + since}
+		h.Restart = &nodeapi.LinkRestart{ID: id, At: now.Unix(), Why: "the tunnel has not answered since " + since}
 		h.record(now, step, fmt.Sprintf("restart %d asked of %s (the next no sooner than %s later)",
 			id, h.RestartOwner, h.restartWait()))
 	}
-	if step != "" {
-		h.Done = append(h.Done, step)
-	}
-	data, err := json.Marshal(h.link)
-	if err == nil {
-		err = replaceFile(h.path, bytes.NewReader(data), 0644)
-	}
-	if err != nil {
-		log.Printf("link: keep %s: %v", h.path, err)
-	}
+	h.Done = append(h.Done, step)
 }
 
 // uplinkState says why the uplink is to be kept as it is ("" when it is not)

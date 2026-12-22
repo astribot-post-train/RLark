@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 func TestStatusOmitsSecretsAndShowsHandshake(t *testing.T) {
@@ -79,7 +81,7 @@ func TestObservedPeersCarryKeyHandshakeAndCountersOnly(t *testing.T) {
 // apps/rlark/astribot/stationidentity).
 func TestObservationStatesTheProgram(t *testing.T) {
 	observed := observation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC), Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []peerObservation{}}
-	observed.Gateway.DocumentLevel, observed.Gateway.Digest = documentLevel, strings.Repeat("ab", 32)
+	observed.Gateway.DocumentLevel, observed.Gateway.Digest = tunneldoc.DocumentLevel, strings.Repeat("ab", 32)
 	data, err := json.Marshal(observed)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +108,7 @@ func TestDigestOfTheRunningProgram(t *testing.T) {
 }
 
 // The document's fields at each level. A field that is added goes in a new
-// line here, with documentLevel raised in the same commit.
+// line here, with DocumentLevel raised in the same commit.
 func TestDocumentLevelNamesTheDocument(t *testing.T) {
 	levels := []string{
 		1: "address dns interface listenPort mtu names names.address names.name nodeUID peers peers.allowedIPs peers.endpoint peers.keepaliveSeconds peers.nodeUID peers.publicKey publicKey routes uplinkRoutes uplinkRoutes.destination uplinkRoutes.gateway",
@@ -117,17 +119,20 @@ func TestDocumentLevelNamesTheDocument(t *testing.T) {
 	var fields []string
 	var walk func(prefix string, of reflect.Type)
 	walk = func(prefix string, of reflect.Type) {
-		for i := range of.NumField() {
-			name, _, _ := strings.Cut(of.Field(i).Tag.Get("json"), ",")
+		for _, field := range reflect.VisibleFields(of) {
+			if field.Anonymous {
+				continue // its fields are among the visible ones
+			}
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 			fields = append(fields, prefix+name)
-			if element := of.Field(i).Type; (element.Kind() == reflect.Slice || element.Kind() == reflect.Pointer) && element.Elem().Kind() == reflect.Struct {
+			if element := field.Type; (element.Kind() == reflect.Slice || element.Kind() == reflect.Pointer) && element.Elem().Kind() == reflect.Struct {
 				walk(prefix+name+".", element.Elem())
 			}
 		}
 	}
 	walk("", reflect.TypeOf(config{}))
 	sort.Strings(fields)
-	if len(levels)-1 != documentLevel || strings.Join(fields, " ") != levels[documentLevel] {
-		t.Fatalf("documentLevel %d does not name the document: %s", documentLevel, strings.Join(fields, " "))
+	if len(levels)-1 != tunneldoc.DocumentLevel || strings.Join(fields, " ") != levels[tunneldoc.DocumentLevel] {
+		t.Fatalf("DocumentLevel %d does not name the document: %s", tunneldoc.DocumentLevel, strings.Join(fields, " "))
 	}
 }

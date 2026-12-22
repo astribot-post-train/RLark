@@ -2,12 +2,10 @@ package main
 
 import (
 	"bytes"
-	"encoding/binary"
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -16,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	"golang.org/x/sys/unix"
 )
 
@@ -37,6 +36,7 @@ const (
 	clockPeriod      = 16 * time.Second
 	clockLimitPPM    = 500.0
 	clockMisses      = 3
+	clockExchanges   = 4
 	nearRoundTrip    = 20 * time.Millisecond
 	preciseRoundTrip = 10 * time.Millisecond // a longer exchange queued on a busy link: its offset is off by up to half of it
 	vendorMark       = inUseDirectory + "/vendor"
@@ -62,50 +62,6 @@ func timeServer(d *desired) netip.Addr {
 	return netip.Addr{}
 }
 
-// measureClock returns how far this clock leads the server's, from the shortest round trip.
-func measureClock(server string) (offset, roundTrip time.Duration, err error) {
-	connection, err := net.DialTimeout("udp", server, time.Second)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer connection.Close()
-	answered := false
-	for range 4 {
-		request, reply := make([]byte, 48), make([]byte, 64)
-		request[0] = 0x23 // version 4, client
-		sent := time.Now()
-		binary.BigEndian.PutUint64(request[40:], ntpTime(sent))
-		if _, err = connection.Write(request); err != nil {
-			continue
-		}
-		_ = connection.SetReadDeadline(sent.Add(time.Second))
-		for {
-			var n int
-			n, err = connection.Read(reply)
-			if err != nil || n >= 48 && string(reply[24:32]) == string(request[40:]) {
-				break // anything else is a late answer to an earlier exchange
-			}
-		}
-		received := time.Now()
-		if err != nil {
-			continue
-		}
-		there, back := instantOf(reply[32:40]), instantOf(reply[40:48])
-		if trip := received.Sub(sent) - back.Sub(there); !answered || trip < roundTrip {
-			offset, roundTrip, answered = (sent.Sub(there)+received.Sub(back))/2, trip, true
-		}
-	}
-	if !answered {
-		return 0, 0, errors.Join(errors.New("no answer"), err)
-	}
-	return offset, roundTrip, nil
-}
-
-func instantOf(field []byte) time.Time {
-	seconds, fraction := binary.BigEndian.Uint32(field), binary.BigEndian.Uint32(field[4:])
-	return time.Unix(int64(seconds)-ntpEpoch, int64(uint64(fraction)*1e9>>32))
-}
-
 // clockServo is a PI servo on the offset (hardware clock rate in ppm), with the gains of the Addon's clock container
 // (s1u/clock/clock.py). They are low and critically damped: the clock is the grandmaster of the robot's PTP, and
 // linuxptp's own gains (0.7 and 0.3) turn a millisecond of SNTP noise into a jump of its rate the robot reports as a fault.
@@ -113,8 +69,8 @@ type clockServo struct {
 	Sum float64 `json:"sum"` // of the offsets, in seconds: the oscillator's learned rate
 }
 
-// frequency is the rate for a measurement, which it learns from. Of a queued exchange only the part of the offset
-// beyond half its round trip is proven, and only that steers.
+// frequency is the rate for a measurement (offset: how far this clock leads), which it learns from. Of a queued
+// exchange only the part of the offset beyond half its round trip is proven, and only that steers.
 func (s *clockServo) frequency(offset, roundTrip time.Duration) float64 {
 	if half := roundTrip / 2; roundTrip > preciseRoundTrip {
 		offset = max(offset-half, min(offset+half, 0))
@@ -136,11 +92,15 @@ func (s *clockServo) rate(offset time.Duration) float64 {
 func hardwareClockOf(commands []string, glob func(string) ([]string, error)) string {
 	for _, command := range commands {
 		arguments := strings.Split(command, "\x00")
-		for i, argument := range arguments {
-			if filepath.Base(arguments[0]) == "phc2sys" && argument == "-s" && i+1 < len(arguments) {
-				if found, _ := glob("/sys/class/net/" + arguments[i+1] + "/device/ptp/ptp*"); len(found) > 0 {
-					return "/dev/" + filepath.Base(found[0])
-				}
+		if filepath.Base(arguments[0]) != "phc2sys" {
+			continue
+		}
+		for i, link := range arguments[1:] {
+			if arguments[i] != "-s" { // the argument before link
+				continue
+			}
+			if found, _ := glob("/sys/class/net/" + link + "/device/ptp/ptp*"); len(found) > 0 {
+				return "/dev/" + filepath.Base(found[0])
 			}
 		}
 	}
@@ -205,14 +165,14 @@ func follow(server netip.Addr) string {
 	default:
 		return "no time daemon runs here"
 	}
-	if current, _ := os.ReadFile(path); string(current) != content {
-		err := os.MkdirAll(filepath.Dir(path), 0755)
-		if err == nil {
-			err = replaceFile(path, strings.NewReader(content), 0644)
-		}
-		if err != nil {
-			return "give the time daemon its server: " + err.Error()
-		}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return "give the time daemon its server: " + err.Error()
+	}
+	written, err := storeFile(path, []byte(content), 0644)
+	if err != nil {
+		return "give the time daemon its server: " + err.Error()
+	}
+	if written {
 		if output, err := reload.CombinedOutput(); err != nil {
 			_ = os.Remove(path) // written but not read: the next pass tries again
 			return fmt.Sprintf("give the time daemon its server: %s: %v: %s", reload, err, strings.TrimSpace(string(output)))
@@ -221,100 +181,149 @@ func follow(server netip.Addr) string {
 	return "the time daemon follows " + server.String()
 }
 
+// clockRegime is what steers this machine's clock, as the comment at the top of the file lists them.
+type clockRegime int
+
+const (
+	clockOfAddon        clockRegime = iota // an S1U RLark holds
+	clockOfManyPhc2sys                     // a vendor-held S1U whose clock is contested
+	clockOfVendor                          // a vendor-held S1U with one phc2sys
+	clockOfStoppedRobot                    // an S1U without a phc2sys
+	clockOfDaemon                          // another machine
+)
+
+func clockRegimeOf(device string, vendorHeld, contested, robot bool) clockRegime {
+	switch {
+	case device == "" && (vendorHeld || robot):
+		return clockOfStoppedRobot
+	case device == "":
+		return clockOfDaemon
+	case !vendorHeld:
+		return clockOfAddon
+	case contested:
+		return clockOfManyPhc2sys
+	}
+	return clockOfVendor
+}
+
+// clockKeeper is what the rounds of keepClock share.
+type clockKeeper struct {
+	directory string      // where the learned rate is kept, and restart-owner
+	servo     *clockServo // nil unless it steers trimmed
+	trimmed   string      // the device servo steers
+	misses    int         // measurements in a row without an answer
+	near      int         // measurements in a row with a round trip within nearRoundTrip
+	said      lastSaid
+}
+
 // keepClock holds the node's clock to the time service, every clockPeriod. The learned rate of a hardware clock is
 // kept in the directory: relearning it after a restart takes the clock milliseconds off.
 func keepClock(read func() *desired, directory string) {
-	servoPath := filepath.Join(directory, "clock-servo.json")
-	var servo *clockServo
-	trimmed := "" // the device servo steers
-	misses, near, said := 0, 0, ""
-	say := func(state string) {
-		if state != said {
-			said = state
-			log.Printf("clock: %s", state)
-		}
-	}
+	k := clockKeeper{directory: directory}
 	for ; ; time.Sleep(clockPeriod) {
 		commands := commandLines()
 		writers := clockWriters(commands)
 		clockContested.Store(writers > 1)
-		d := read()
-		if d == nil {
-			continue
-		}
-		server := timeServer(d)
-		if !server.IsValid() {
-			continue
-		}
-		_, err := os.Stat(vendorMark)
-		held := err == nil
-		device := hardwareClockOf(commands, filepath.Glob)
-		if servo != nil && device == "" {
-			if err := setRate(trimmed, servo.rate(0)); err != nil {
-				log.Printf("clock: leave %s at its learned rate: %v", trimmed, err)
+		if d := read(); d != nil {
+			if server := timeServer(d); server.IsValid() {
+				k.round(server, hardwareClockOf(commands, filepath.Glob), writers)
 			}
 		}
-		if !held || device == "" {
-			servo = nil
+	}
+}
+
+func (k *clockKeeper) round(server netip.Addr, device string, writers int) {
+	_, err := os.Stat(vendorMark)
+	owner, _ := os.ReadFile(filepath.Join(k.directory, "restart-owner"))
+	regime := clockRegimeOf(device, err == nil, writers > 1, strings.TrimSpace(string(owner)) == "s1u-robot")
+	if k.servo != nil && device == "" {
+		if err := setRate(k.trimmed, k.servo.rate(0)); err != nil {
+			log.Printf("clock: leave %s at its learned rate: %v", k.trimmed, err)
 		}
-		if device != "" && !held {
-			say("the hardware clock is the robot's Addon's")
-			continue
+	}
+	if regime != clockOfVendor {
+		k.servo = nil
+	}
+	switch regime {
+	case clockOfAddon:
+		k.say("the hardware clock is the robot's Addon's")
+	case clockOfManyPhc2sys:
+		if err := setRate(device, 0); err != nil {
+			k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
+			return
 		}
-		if device != "" && writers > 1 {
-			servo = nil
-			state := fmt.Sprintf("contested: %d phc2sys set the system clock; %s is left at its own rate", writers, device)
-			if err := setRate(device, 0); err != nil {
-				state = fmt.Sprintf("set the rate of %s: %v", device, err)
-			}
-			say(state)
-			continue
+		k.say(fmt.Sprintf("contested: %d phc2sys set the system clock; %s is left at its own rate", writers, device))
+	case clockOfStoppedRobot:
+		k.near = 0
+		k.say("no phc2sys runs on this robot: its clock is left alone")
+	case clockOfVendor:
+		k.steer(device, server)
+	case clockOfDaemon:
+		k.guideDaemon(server)
+	}
+}
+
+func (k *clockKeeper) say(state string) { k.said.say("clock: ", state) }
+
+// measure asks the server and counts the measurements it did not answer.
+func (k *clockKeeper) measure(server netip.Addr) (sntp.Sample, error) {
+	sample, err := sntp.Measure(context.Background(), netip.AddrPortFrom(server, ntpPort).String(), clockExchanges)
+	if err != nil {
+		k.misses++
+	} else {
+		k.misses = 0
+	}
+	return sample, err
+}
+
+// steer sets the rate of the vendor's hardware clock by one measurement.
+func (k *clockKeeper) steer(device string, server netip.Addr) {
+	servoPath := filepath.Join(k.directory, "clock-servo.json")
+	if k.servo == nil {
+		k.servo, k.trimmed = &clockServo{}, device
+		if data, err := os.ReadFile(servoPath); err == nil {
+			_ = json.Unmarshal(data, k.servo)
 		}
-		owner, _ := os.ReadFile(filepath.Join(directory, "restart-owner"))
-		if device == "" && (held || strings.TrimSpace(string(owner)) == "s1u-robot") {
-			near = 0
-			say("no phc2sys runs on this robot: its clock is left alone")
-			continue
+	}
+	sample, err := k.measure(server)
+	if err != nil {
+		if k.misses < clockMisses {
+			return
 		}
-		if device != "" && servo == nil {
-			servo, trimmed = &clockServo{}, device
-			if data, err := os.ReadFile(servoPath); err == nil {
-				_ = json.Unmarshal(data, servo)
-			}
+		state := fmt.Sprintf("%s does not answer", server)
+		// A rate that was making up an offset must not go on unwatched.
+		if err := setRate(device, k.servo.rate(0)); err != nil {
+			state = fmt.Sprintf("%s; set the rate of %s: %v", state, device, err)
 		}
-		offset, roundTrip, err := measureClock(netip.AddrPortFrom(server, ntpPort).String())
-		if err != nil {
-			if misses++; misses >= clockMisses {
-				state := fmt.Sprintf("%s does not answer", server)
-				// A rate that was making up an offset must not go on unwatched.
-				if servo != nil {
-					if err := setRate(device, servo.rate(0)); err != nil {
-						state = fmt.Sprintf("%s; set the rate of %s: %v", state, device, err)
-					}
-				}
-				say(state)
-			}
-			continue
+		k.say(state)
+		return
+	}
+	if err := setRate(device, k.servo.frequency(-sample.Offset, sample.RoundTrip)); err != nil {
+		k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
+		return
+	}
+	data, _ := json.Marshal(k.servo)
+	if err := replaceFile(servoPath, bytes.NewReader(data), 0644); err != nil {
+		k.say(fmt.Sprintf("keep the learned rate of %s: %v", device, err))
+		return
+	}
+	k.say(fmt.Sprintf("the rate of %s is held to %s", device, server))
+}
+
+// guideDaemon gives the machine's time daemon the server once it has been near for clockMisses measurements.
+func (k *clockKeeper) guideDaemon(server netip.Addr) {
+	sample, err := k.measure(server)
+	switch {
+	case err != nil:
+		if k.misses >= clockMisses {
+			k.say(fmt.Sprintf("%s does not answer", server))
 		}
-		misses = 0
-		if device == "" {
-			if near++; roundTrip > nearRoundTrip {
-				near = 0
-			}
-			if near >= clockMisses {
-				say(follow(server))
-			}
-			continue
-		}
-		if err := setRate(device, servo.frequency(offset, roundTrip)); err != nil {
-			say(fmt.Sprintf("set the rate of %s: %v", device, err))
-			continue
-		}
-		data, _ := json.Marshal(servo)
-		if err := replaceFile(servoPath, bytes.NewReader(data), 0644); err != nil {
-			say(fmt.Sprintf("keep the learned rate of %s: %v", device, err))
-			continue
-		}
-		say(fmt.Sprintf("the rate of %s is held to %s", device, server))
+		return
+	case sample.RoundTrip > nearRoundTrip:
+		k.near = 0
+		return
+	}
+	if k.near++; k.near >= clockMisses {
+		k.say(follow(server))
 	}
 }

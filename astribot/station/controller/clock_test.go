@@ -10,6 +10,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -26,8 +27,8 @@ func TestANodesClockIsMeasuredAgainstTheExpectation(t *testing.T) {
 	now := time.Unix(1796110000, 0)
 	offset, trip, failure, synced := 72*time.Second, time.Millisecond, error(nil), true
 	r := &ClockReporter{Reader: c, Writer: c, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}, Synced: func() bool { return synced }, Now: func() time.Time { return now },
-		Measure: func(context.Context, string) (ClockSample, error) {
-			return ClockSample{Offset: offset, RoundTrip: trip}, failure
+		Measure: func(context.Context, string) (sntp.Sample, error) {
+			return sntp.Sample{Offset: offset, RoundTrip: trip}, failure
 		}}
 	pass := func() stationv1alpha1.NodeClock {
 		t.Helper()
@@ -117,7 +118,7 @@ func TestAClockIsReadOverSNTP(t *testing.T) {
 				reply[0] = 3 << 6
 			}
 			for _, field := range [][]byte{reply[32:40], reply[40:48]} {
-				binary.BigEndian.PutUint64(field, uint64(at.Unix()+ntpUnixEpoch)<<32|uint64(at.Nanosecond())<<32/1e9)
+				binary.BigEndian.PutUint64(field, sntp.Timestamp(at))
 			}
 			_, _ = server.WriteTo(reply, from)
 		}

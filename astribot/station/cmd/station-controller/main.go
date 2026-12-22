@@ -13,6 +13,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/controller"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -160,7 +161,7 @@ func addControllers(manager ctrl.Manager, o options) {
 		Writer:  writer,
 		Network: o.siteNetwork,
 		Measure: controller.MeasureSNTP,
-		Synced:  controller.ClockSynced,
+		Synced:  sntp.ClockSynced,
 		Now:     time.Now,
 	}), "register clock reporter")
 	network := controller.NewNetworkReconciler(writer, reader, o.siteNetwork, time.Now)

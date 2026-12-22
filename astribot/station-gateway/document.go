@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ecdh"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -31,10 +33,6 @@ type stationAPI struct {
 }
 
 const stationAPIFile = "station-api.json"
-
-// documentProofLabel begins what the node's proof is an HMAC of
-// (apps/rlark/astribot/stationidentity, NetworkDocuments).
-const documentProofLabel = "rlark station network document v1"
 
 // errNoStationAPI is a node that has no station-api.json: it asks nothing.
 var errNoStationAPI = errors.New(stationAPIFile + " is not there")
@@ -108,7 +106,7 @@ func askStationAPI(url string, ca []byte, key wgtypes.Key, path string, request 
 			return response.StatusCode, nil, fmt.Errorf("Station API at %s gave no key to prove this node's to: %v", url, err)
 		}
 		mac := hmac.New(sha256.New, shared)
-		mac.Write([]byte(documentProofLabel))
+		mac.Write([]byte(nodeapi.ProofLabel))
 		mac.Write(challenge)
 		request["challenge"], request["proof"] = answer.Challenge, base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	}
@@ -156,17 +154,18 @@ func ownDocument(directory string, key wgtypes.Key, computed string) string {
 	if err := os.Chmod(filepath.Dir(computed), 0700); err != nil {
 		return fmt.Sprintf("protect the document: %v", err)
 	}
-	if had, _ := os.ReadFile(computed); !bytes.Equal(had, answer.Config) {
-		if err := replaceFile(computed, bytes.NewReader(answer.Config), 0644); err != nil {
-			return fmt.Sprintf("store the document: %v", err)
-		}
+	stored, err := storeFile(computed, answer.Config, 0644)
+	if err != nil {
+		return fmt.Sprintf("store the document: %v", err)
+	}
+	if stored {
 		return "took another document from Station API at " + url + ": " + answer.ConfigHash
 	}
 	return "has the document of Station API at " + url + ": " + answer.ConfigHash
 }
 
 // reportLink posts link.json to Station API when it differs from sent, returning the latest sent
-// bytes and a status message ("" if unchanged). The rlark timestamp is stripped since it changes
+// bytes and a status message ("" if unchanged). It goes without the rlark timestamp, which changes
 // on every response, whereas the rest only changes with the tunnel.
 func reportLink(directory string, key wgtypes.Key, path string, sent []byte) ([]byte, string) {
 	data, err := os.ReadFile(path)
@@ -180,8 +179,7 @@ func reportLink(directory string, key wgtypes.Key, path string, sent []byte) ([]
 	if err != nil {
 		return sent, fmt.Sprintf("read %s: %v", path, err)
 	}
-	record.RLark = 0
-	data, _ = json.Marshal(record)
+	data, _ = json.Marshal(record.Link)
 	if bytes.Equal(data, sent) {
 		return sent, ""
 	}
@@ -195,4 +193,27 @@ func reportLink(directory string, key wgtypes.Key, path string, sent []byte) ([]
 		return sent, fmt.Sprintf("Station API at %s answered %d to the link record", url, status)
 	}
 	return data, fmt.Sprintf("Station API at %s has the link record (%s since %d)", url, record.State, record.Since)
+}
+
+// askOwn asks Station API for the node's own document and gives it the link
+// record, apart from the passes: asking must not wait for a pass, nor a pass
+// for an answer.
+func askOwn(key wgtypes.Key, linkPath string) {
+	directory := filepath.Dir(*configPath)
+	var reported []byte
+	forgotten := time.Now()
+	const notAsking = stationAPIFile + " is gone: not asking"
+	document, record := lastSaid(notAsking), lastSaid("")
+	for ; ; time.Sleep(30 * time.Second) {
+		document.say("own document: ", cmp.Or(ownDocument(directory, key, *computedPath), notAsking))
+		// RLark keeps the record's only copy on the node's RLark Node (rlark.io/link), which a Node
+		// made anew lacks: sent when it changed, and again every 10 minutes.
+		if time.Since(forgotten) >= 10*time.Minute {
+			reported, forgotten = nil, time.Now()
+		}
+		var state string
+		if reported, state = reportLink(directory, key, linkPath, reported); state != "" {
+			record.say("link record: ", state)
+		}
+	}
 }

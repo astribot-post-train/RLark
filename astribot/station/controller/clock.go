@@ -2,17 +2,16 @@ package controller
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,16 +23,10 @@ const (
 	clockMisses    = 3           // periods without an answer before the clock is Unknown
 	clockExchanges = 6
 	clockLocalTrip = 10 * time.Millisecond // a node this near has its measurement within half of it
-	ntpUnixEpoch   = 2208988800            // seconds from 1900 to 1970
 )
 
 // clockContestedReason starts with the code the console knows it by (Contested); Fleet shows it as it is.
 const clockContestedReason = "Contested: more than one phc2sys sets the node's system clock, so its measured offset cannot be trusted; restart the whole robot to recover"
-
-var errClockContested = errors.New(clockContestedReason)
-
-// ClockSample is a clock against this machine's: how far it is ahead, and the round trip of the exchange it is from.
-type ClockSample struct{ Offset, RoundTrip time.Duration }
 
 // ClockReporter measures the clock of every enrolled node against this machine's, which keeps public time, and writes
 // it to the node's record against the SiteNetwork's expectation. Every node's station-gateway serves its clock at its
@@ -42,7 +35,7 @@ type ClockReporter struct {
 	Reader  client.Reader
 	Writer  client.Client
 	Network types.NamespacedName
-	Measure func(ctx context.Context, address string) (ClockSample, error)
+	Measure func(ctx context.Context, address string) (sntp.Sample, error)
 	// Synced says whether this machine's own clock keeps public time.
 	Synced func() bool
 	Now    func() time.Time
@@ -86,7 +79,7 @@ func (r *ClockReporter) report(ctx context.Context) error {
 
 // clockMeasurement is one try to measure a node's clock.
 type clockMeasurement struct {
-	ClockSample
+	sntp.Sample
 	failure error
 }
 
@@ -102,7 +95,7 @@ func (r *ClockReporter) measure(ctx context.Context, enrollments []stationv1alph
 	var measuring sync.WaitGroup
 	for i := range enrollments {
 		measuring.Go(func() {
-			measurements[i].ClockSample, measurements[i].failure = r.Measure(ctx, enrollments[i].Status.TunnelAddress)
+			measurements[i].Sample, measurements[i].failure = r.Measure(ctx, enrollments[i].Status.TunnelAddress)
 		})
 	}
 	measuring.Wait()
@@ -134,7 +127,7 @@ func (r *ClockReporter) record(ctx context.Context, enrollment *stationv1alpha1.
 
 // clockOf is what a measurement makes of a node's clock, nil when there is nothing new to write.
 func clockOf(before *stationv1alpha1.NodeClock, measured clockMeasurement, expected stationv1alpha1.SiteNetworkClock, now metav1.Time) *stationv1alpha1.NodeClock {
-	clock := answeredClock(measured.ClockSample, expected, now)
+	clock := answeredClock(measured.Sample, expected, now)
 	if measured.failure != nil {
 		clock = unknownClock(before, measured.failure)
 	}
@@ -157,7 +150,7 @@ func clockOf(before *stationv1alpha1.NodeClock, measured clockMeasurement, expec
 }
 
 // answeredClock judges the clock of a node that answered.
-func answeredClock(sample ClockSample, expected stationv1alpha1.SiteNetworkClock, now metav1.Time) *stationv1alpha1.NodeClock {
+func answeredClock(sample sntp.Sample, expected stationv1alpha1.SiteNetworkClock, now metav1.Time) *stationv1alpha1.NodeClock {
 	most := expected.MaxOffsetMilliseconds
 	if sample.RoundTrip <= clockLocalTrip {
 		most = expected.LocalMaxOffsetMilliseconds
@@ -183,67 +176,15 @@ func unknownClock(before *stationv1alpha1.NodeClock, failure error) *stationv1al
 	return clock
 }
 
-// ClockSynced says whether the kernel holds this machine's clock synchronised.
-func ClockSynced() bool {
-	var timex syscall.Timex
-	state, err := syscall.Adjtimex(&timex)
-	return err == nil && state != 5 /* TIME_ERROR */ && timex.Status&0x0040 /* STA_UNSYNC */ == 0
-}
-
 // MeasureSNTP is the clock served at address (udp/123), from the exchange with the shortest round trip.
-func MeasureSNTP(ctx context.Context, address string) (ClockSample, error) {
+func MeasureSNTP(ctx context.Context, address string) (sntp.Sample, error) {
 	return measureSNTP(ctx, net.JoinHostPort(address, "123"))
 }
 
-func measureSNTP(ctx context.Context, address string) (ClockSample, error) {
-	connection, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "udp", address)
-	if err != nil {
-		return ClockSample{}, fmt.Errorf("ask %s its time: %w", address, err)
+func measureSNTP(ctx context.Context, address string) (sntp.Sample, error) {
+	sample, err := sntp.Measure(ctx, address, clockExchanges)
+	if err == nil && sample.Unsynchronised { // the node's station-gateway says more than one phc2sys sets its clock
+		return sntp.Sample{}, errors.New(clockContestedReason)
 	}
-	defer func() { _ = connection.Close() }()
-	best, answered := ClockSample{}, false
-	for range clockExchanges {
-		sample, err := exchangeSNTP(connection)
-		if errors.Is(err, errClockContested) {
-			return ClockSample{}, err
-		}
-		if err == nil && (!answered || sample.RoundTrip < best.RoundTrip) {
-			best, answered = sample, true
-		}
-	}
-	if !answered {
-		return ClockSample{}, fmt.Errorf("no answer from the time service at %s", address)
-	}
-	return best, nil
-}
-
-// exchangeSNTP asks once and waits a second for the answer.
-func exchangeSNTP(connection net.Conn) (ClockSample, error) {
-	request := make([]byte, 48)
-	request[0] = 0x23 // version 4, client
-	sent := time.Now()
-	binary.BigEndian.PutUint64(request[40:], uint64(sent.UnixNano()))
-	if _, err := connection.Write(request); err != nil {
-		return ClockSample{}, err
-	}
-	_ = connection.SetReadDeadline(sent.Add(time.Second))
-	reply := make([]byte, 64)
-	for answered := false; !answered; {
-		n, err := connection.Read(reply)
-		if err != nil {
-			return ClockSample{}, err
-		}
-		answered = n >= 48 && string(reply[24:32]) == string(request[40:]) // or it is a late answer to an earlier exchange
-	}
-	received := time.Now()
-	if reply[0]>>6 == 3 { // leap indicator 3: the node's station-gateway says more than one phc2sys sets its clock
-		return ClockSample{}, errClockContested
-	}
-	there, back := ntpInstant(reply[32:40]), ntpInstant(reply[40:48])
-	return ClockSample{Offset: (there.Sub(sent) + back.Sub(received)) / 2, RoundTrip: received.Sub(sent) - back.Sub(there)}, nil
-}
-
-func ntpInstant(field []byte) time.Time {
-	seconds, fraction := binary.BigEndian.Uint32(field), binary.BigEndian.Uint32(field[4:])
-	return time.Unix(int64(seconds)-ntpUnixEpoch, int64(uint64(fraction)*1e9>>32))
+	return sample, err
 }

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -206,20 +207,20 @@ func TestReportLinkSendsTheRecordWhenItChanged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(link{State: "up", RLark: 1_800_000_100, Since: 1_800_000_000, Actions: []healAction{{At: 1_800_000_000, Step: "recovered", Result: "r"}}})
+	write(link{RLark: 1_800_000_100, Link: nodeapi.Link{State: "up", Since: 1_800_000_000, Actions: []nodeapi.LinkAction{{At: 1_800_000_000, Step: "recovered", Result: "r"}}}})
 	sent, state := reportLink(directory, key, path, nil)
 	want := `{"state":"up","since":1800000000,"restarts":0,"actions":[{"at":1800000000,"step":"recovered","result":"r"}]}`
 	if string(sent) != want || len(server.links) != 1 || server.links[0] != want || !strings.Contains(state, "has the link record") {
 		t.Fatalf("first report: %s %q %q", sent, state, server.links)
 	}
 	// Station API answered again: the record is the same and nothing is sent.
-	write(link{State: "up", RLark: 1_800_000_130, Since: 1_800_000_000, Actions: []healAction{{At: 1_800_000_000, Step: "recovered", Result: "r"}}})
+	write(link{RLark: 1_800_000_130, Link: nodeapi.Link{State: "up", Since: 1_800_000_000, Actions: []nodeapi.LinkAction{{At: 1_800_000_000, Step: "recovered", Result: "r"}}}})
 	requests := server.requests
 	if again, state := reportLink(directory, key, path, sent); string(again) != want || state != "" || server.requests != requests {
 		t.Fatalf("the same record: %s %q after %d requests", again, state, server.requests-requests)
 	}
 	// A record Station API does not take stays to be sent.
-	write(link{State: "down", Since: 1_800_000_200})
+	write(link{Link: nodeapi.Link{State: "down", Since: 1_800_000_200}})
 	server.linkAnswer = http.StatusNotFound
 	if kept, state := reportLink(directory, key, path, sent); string(kept) != want || !strings.HasSuffix(state, "answered 404 to the link record") {
 		t.Fatalf("not taken: %s %q", kept, state)

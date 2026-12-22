@@ -2,11 +2,11 @@ package main
 
 import (
 	"encoding/binary"
-	"log"
 	"net"
 	"strconv"
-	"syscall"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 )
 
 // Every gateway serves the site's time on its tunnel address (SNTP, RFC 4330):
@@ -15,15 +15,9 @@ import (
 // site keeps one time.
 const (
 	ntpPort       = 123
-	ntpEpoch      = 2208988800 // seconds from 1900 to 1970
 	stratumSynced = 2
 	stratumLocal  = 10
-	staUnsync     = 0x0040 // adjtimex status: the kernel's clock is not synchronised
 )
-
-func ntpTime(t time.Time) uint64 {
-	return uint64(t.Unix()+ntpEpoch)<<32 | uint64(t.Nanosecond())<<32/1e9
-}
 
 // ntpReply answers one client request (mode 3) received at received, or nil
 // for anything else. A contested clock is answered with leap indicator 3
@@ -44,17 +38,11 @@ func ntpReply(request []byte, received, sent time.Time, synced, contested bool) 
 		reply[0] |= 3 << 6
 	}
 	copy(reply[12:16], "SITE")
-	binary.BigEndian.PutUint64(reply[16:24], ntpTime(received))
+	binary.BigEndian.PutUint64(reply[16:24], sntp.Timestamp(received))
 	copy(reply[24:32], request[40:48]) // the client's transmit time, as the originate time
-	binary.BigEndian.PutUint64(reply[32:40], ntpTime(received))
-	binary.BigEndian.PutUint64(reply[40:48], ntpTime(sent))
+	binary.BigEndian.PutUint64(reply[32:40], sntp.Timestamp(received))
+	binary.BigEndian.PutUint64(reply[40:48], sntp.Timestamp(sent))
 	return reply
-}
-
-func clockSynced() bool {
-	var timex syscall.Timex
-	state, err := syscall.Adjtimex(&timex)
-	return err == nil && state != 5 /* TIME_ERROR */ && timex.Status&staUnsync == 0
 }
 
 func serveTime(conn *net.UDPConn) {
@@ -65,7 +53,7 @@ func serveTime(conn *net.UDPConn) {
 			return
 		}
 		received := time.Now()
-		if reply := ntpReply(buffer[:n], received, time.Now(), clockSynced(), clockContested.Load()); reply != nil {
+		if reply := ntpReply(buffer[:n], received, time.Now(), sntp.ClockSynced(), clockContested.Load()); reply != nil {
 			_, _ = conn.WriteToUDP(reply, client)
 		}
 	}
@@ -75,7 +63,7 @@ func serveTime(conn *net.UDPConn) {
 // configuration names it, every 30 s.
 func timeService(read func() *desired) {
 	var conn *net.UDPConn
-	said := ""
+	var said lastSaid
 	for ; ; time.Sleep(30 * time.Second) {
 		at := ""
 		if d := read(); d != nil {
@@ -99,9 +87,6 @@ func timeService(read func() *desired) {
 				go serveTime(opened)
 			}
 		}
-		if state != said {
-			said = state
-			log.Print(state)
-		}
+		said.say("", state)
 	}
 }

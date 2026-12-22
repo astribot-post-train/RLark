@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // namesMarker ends every line of the node's hosts file that this program
@@ -15,7 +17,7 @@ const namesMarker = " # rlark names"
 // leaves every other line alone. The file is written in place (over from its
 // start, then cut), so a file bind-mounted at the path is followed and no
 // failure in between leaves it empty.
-func writeNames(path string, names []hostName) error {
+func writeNames(path string, names []tunneldoc.HostName) error {
 	current, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -61,12 +63,10 @@ func writeResolv(path string, servers []string, machine []string) error {
 			}
 		}
 	}
-	if current, err := os.ReadFile(path); err == nil && string(current) == wanted {
-		return nil
-	}
 	// A node the installer did not make has no directory for it yet.
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return replaceFile(path, strings.NewReader(wanted), 0644)
+	_, err := storeFile(path, []byte(wanted), 0644)
+	return err
 }

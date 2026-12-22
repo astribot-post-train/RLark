@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -76,7 +77,7 @@ func TestScanReportsTheHostsWithAFactoryKeyAndAsksNoHostToAuthenticate(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []discoveredHost{{Address: "127.0.0.1", Port: robotPort, MAC: "48:b0:2d:5c:9a:11", HostKey: robotKey,
+	if want := []nodeapi.Host{{Address: "127.0.0.1", Port: robotPort, MAC: "48:b0:2d:5c:9a:11", HostKey: robotKey,
 		HostKeyAlgorithm: ssh.KeyAlgoED25519, Banner: "SSH-2.0-Go"}}; !reflect.DeepEqual(found, want) {
 		t.Fatalf("found %+v", found)
 	}
@@ -299,9 +300,9 @@ func TestGatewayRelayRequiresTokenAndRestrictsTargets(t *testing.T) {
 func TestReportDiscoveryScanSendsFinalBatchIncludingAnEmptyScan(t *testing.T) {
 	for _, size := range []int{0, 257} {
 		batches, total := 0, 0
-		err := reportDiscoveryScan(discoveryRequest{ID: "requested"}, make([]discoveredHost, size), func(body map[string]any) (int, error) {
+		err := reportDiscoveryScan(discoveryRequest{ID: "requested"}, make([]nodeapi.Host, size), func(body map[string]any) (int, error) {
 			batches++
-			total += len(body["hosts"].([]discoveredHost))
+			total += len(body["hosts"].([]nodeapi.Host))
 			if body["scan_id"] != "requested" || body["final"] != (total == size) {
 				t.Fatalf("unexpected batch: %d of %d, final %v", total, size, body["final"])
 			}
@@ -326,9 +327,9 @@ func TestDiscoveryAttemptWaitsForARequestAndRetriesTheReportWithoutProbingAgain(
 	var attempt discoveryAttempt
 	probes, reports := 0, 0
 	pending := false
-	probe := func(context.Context) ([]discoveredHost, error) {
+	probe := func(context.Context) ([]nodeapi.Host, error) {
 		probes++
-		return []discoveredHost{}, nil
+		return []nodeapi.Host{}, nil
 	}
 	unavailable := errors.New("Station API unavailable")
 	request := func(path string, _ map[string]any) (int, []byte, error) {

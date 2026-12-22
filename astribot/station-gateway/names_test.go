@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 func TestWriteNamesKeepsForeignLinesAndTheFile(t *testing.T) {
@@ -12,7 +14,7 @@ func TestWriteNamesKeepsForeignLinesAndTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.Stat(path)
-	names := []hostName{{Name: "cp.c1.rlark.internal", Address: "10.254.240.5"}, {Name: "mgmt.rlark.internal", Address: "10.254.240.1"}}
+	names := []tunneldoc.HostName{{Name: "cp.c1.rlark.internal", Address: "10.254.240.5"}, {Name: "mgmt.rlark.internal", Address: "10.254.240.1"}}
 	for range 2 {
 		if err := writeNames(path, names); err != nil {
 			t.Fatal(err)

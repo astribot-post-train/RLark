@@ -31,6 +31,7 @@ require (
 	github.com/prometheus/client_golang v1.23.2
 	github.com/rlinf/rlark/api v0.0.0
 	github.com/rlinf/rlark/astribot/station v0.0.0
+	github.com/rlinf/rlark/astribot/station/network/tunneldoc v0.0.0
 	github.com/sirupsen/logrus v1.9.4
 	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8
 	github.com/spf13/cobra v1.10.2
@@ -219,3 +220,5 @@ replace github.com/rlinf/rlark/api => ../../api
 replace github.com/rlinf/rlark/sdks/execution-go => ../../sdks/execution-go
 
 replace github.com/rlinf/rlark/astribot/station => ../../astribot/station
+
+replace github.com/rlinf/rlark/astribot/station/network/tunneldoc => ../../astribot/station/network/tunneldoc

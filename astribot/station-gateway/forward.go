@@ -10,16 +10,9 @@ import (
 	"strings"
 
 	"github.com/vishvananda/netlink"
-)
 
-// forward is a network beyond this node that it carries the tunnel's traffic
-// on to (SiteNetwork, advertise with forward): what comes in from the tunnel
-// from one of Sources, to Destination, leaves from the node's own address on
-// Destination's network, and its answers go back.
-type forward struct {
-	Destination string   `json:"destination"`
-	Sources     []string `json:"sources"`
-}
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+)
 
 // The chains this program owns, one in each table, each entered from the top
 // of its hook; nothing else of the tables is touched.
@@ -60,7 +53,7 @@ func egressOf(destination netip.Prefix, tunnel string) (egress, error) {
 }
 
 // forwardRules are the two chains as `iptables -S` lists them.
-func forwardRules(forwards []forward, ways []egress, tunnel string) (filter, nat []string) {
+func forwardRules(forwards []tunneldoc.Forward, ways []egress, tunnel string) (filter, nat []string) {
 	for i, f := range forwards {
 		way := ways[i]
 		destination := netip.MustParsePrefix(f.Destination).Masked().String()
@@ -91,30 +84,29 @@ func tableScript(table, hook, chain string, rules, listed []string) string {
 			has = append(has, line)
 		case line == "-A "+hook+" -j "+chain:
 			entries++
-		case strings.HasPrefix(line, "-A "+hook+" ") && strings.Contains(line, retiredForwarder) && len(rules) > 0:
+		case strings.HasPrefix(line, "-A "+hook+" ") && strings.Contains(line, retiredForwarder):
 			retired = append(retired, "-D"+strings.TrimPrefix(line, "-A"))
 		}
 	}
+	dropEntry := "-D " + hook + " -j " + chain
 	var script []string
 	switch {
-	case len(rules) == 0 && (exists || entries > 0):
-		for range entries {
-			script = append(script, "-D "+hook+" -j "+chain)
-		}
+	case len(rules) == 0:
+		script = slices.Repeat([]string{dropEntry}, entries)
 		if exists {
 			script = append(script, "-F "+chain, "-X "+chain)
 		}
-	case len(rules) > 0 && (!exists || !slices.Equal(has, rules) || entries != 1 || len(retired) > 0):
+	case !exists || entries != 1 || !slices.Equal(has, rules) || len(retired) > 0:
 		// Declaring the chain empties it; the rules follow.
-		script = append(append(script, ":"+chain+" - [0:0]"), rules...)
-		for ; entries > 1; entries-- {
-			script = append(script, "-D "+hook+" -j "+chain)
-		}
+		script = append([]string{":" + chain + " - [0:0]"}, rules...)
 		if entries == 0 {
 			script = append(script, "-I "+hook+" 1 -j "+chain)
+		} else {
+			script = append(script, slices.Repeat([]string{dropEntry}, entries-1)...)
 		}
 		script = append(script, retired...)
-	default:
+	}
+	if len(script) == 0 {
 		return ""
 	}
 	return "*" + table + "\n" + strings.Join(script, "\n") + "\nCOMMIT\n"
@@ -139,7 +131,7 @@ func iptables(stdin string, args ...string) (string, error) {
 // applyForwards keeps the node's two chains what forwards states: rules for
 // these sources only, the packets leaving from the node's address on the way
 // to each network. A node that forwards nothing has neither chain.
-func applyForwards(forwards []forward, tunnel string) error {
+func applyForwards(forwards []tunneldoc.Forward, tunnel string) error {
 	ways := make([]egress, len(forwards))
 	for i, f := range forwards {
 		var err error

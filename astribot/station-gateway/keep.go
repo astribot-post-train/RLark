@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -93,7 +92,7 @@ func (k *keeper) running() (map[int]bool, error) {
 			continue
 		}
 		cmdline, err := os.ReadFile(filepath.Join(k.proc, entry.Name(), "cmdline"))
-		if err != nil || string(bytes.SplitN(cmdline, []byte{0}, 2)[0]) != k.name {
+		if program, _, _ := strings.Cut(string(cmdline), "\x00"); err != nil || program != k.name {
 			continue
 		}
 		if namespace, err := os.Readlink(filepath.Join(k.proc, entry.Name(), "ns/pid")); err != nil || namespace != own {
@@ -169,11 +168,8 @@ ExecStartPre=/bin/sh -c '\
 
 func (k *keeper) guard() error {
 	content := strings.ReplaceAll(fmt.Sprintf(trialGuard, k.name), "\\\n", "")
-	path := filepath.Join(k.dropIn, "10-trial.conf")
-	if had, _ := os.ReadFile(path); string(had) == content {
-		return nil
-	}
-	return replaceFile(path, strings.NewReader(content), 0644)
+	_, err := storeFile(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
+	return err
 }
 
 // lay keeps station-api.json and its CA (written first) beside the service's
@@ -189,11 +185,7 @@ func (k *keeper) lay() error {
 		name    string
 		content []byte
 	}{{"ca.crt", ca}, {stationAPIFile, append(pointer, '\n')}} {
-		path := filepath.Join(k.apiDirectory, file.name)
-		if had, _ := os.ReadFile(path); bytes.Equal(had, file.content) {
-			continue
-		}
-		if err := replaceFile(path, bytes.NewReader(file.content), 0644); err != nil {
+		if _, err := storeFile(filepath.Join(k.apiDirectory, file.name), file.content, 0644); err != nil {
 			return err
 		}
 	}
@@ -201,8 +193,7 @@ func (k *keeper) lay() error {
 }
 
 // settledState is what the pod's readiness says: no trial stands, this
-// version was not rejected, and a machine that has this version runs it. A
-// machine that waits for its turn (in use) is settled.
+// version was not rejected, and a machine that has this version runs it.
 func (k *keeper) settledState() error {
 	own, err := digest(k.self)
 	if err != nil {
@@ -239,61 +230,66 @@ func (k *keeper) pass() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	trialPath, previous := k.target+".trial", k.target+".previous"
-	trial, _ := os.ReadFile(trialPath)
-	trial = append(bytes.Fields(trial), nil)[0]
-	switch {
-	case string(trial) == own:
+	data, _ := os.ReadFile(k.target + ".trial")
+	trial, _, _ := strings.Cut(strings.TrimSpace(string(data)), " ")
+	switch trial {
+	case "":
+	case own:
 		// A trial this program began and did not see the end of.
 		if _, err = k.current(); err != nil {
 			return "", err
 		}
-	case len(trial) > 0:
+		return k.judge(own)
+	default:
 		// A trial of another version: the program before it is the known one.
-		if err = k.put(previous); err != nil {
+		if err = k.put(k.target + ".previous"); err != nil {
 			return "", err
 		}
-		if err = os.Remove(trialPath); err != nil {
+		if err = os.Remove(k.target + ".trial"); err != nil {
 			return "", err
 		}
 		return "took back an unfinished trial", nil
-	default:
-		if rejected, _ := os.ReadFile(k.target + ".rejected"); strings.TrimSpace(string(rejected)) == own {
-			return "rejected", nil
-		}
-		theirs, err := digest(k.target)
-		if err != nil {
-			return "", err
-		}
-		if theirs == own {
-			if running, err := k.current(); err != nil || running {
-				return "kept", err
-			}
-			return "kept, waiting for the service to start it", nil
-		}
-		judged, err := k.begin(own)
-		if err != nil {
-			return "", err
-		}
-		if !judged {
-			return "replaced; the program before it was not running, so this one was not judged", nil
-		}
 	}
+	if rejected, _ := os.ReadFile(k.target + ".rejected"); strings.TrimSpace(string(rejected)) == own {
+		return "rejected", nil
+	}
+	theirs, err := digest(k.target)
+	if err != nil {
+		return "", err
+	}
+	if theirs == own {
+		if running, err := k.current(); err != nil || running {
+			return "kept", err
+		}
+		return "kept, waiting for the service to start it", nil
+	}
+	onTrial, err := k.begin(own)
+	if err != nil {
+		return "", err
+	}
+	if !onTrial {
+		return "replaced; the program before it was not running, so this one was not judged", nil
+	}
+	return k.judge(own)
+}
+
+// judge ends the trial of this program: it stays, or the one before it comes back and this version is not tried again.
+func (k *keeper) judge(own string) (string, error) {
 	if reason := k.settled(); reason != "" {
-		if err = os.WriteFile(k.target+".rejected", []byte(own+"\n"), 0644); err != nil {
+		if err := os.WriteFile(k.target+".rejected", []byte(own+"\n"), 0644); err != nil {
 			return "", err
 		}
-		if err = k.put(previous); err != nil {
+		if err := k.put(k.target + ".previous"); err != nil {
 			return "", fmt.Errorf("%s, and the program before it could not be put back: %w", reason, err)
 		}
-		if err = os.Remove(trialPath); err != nil {
+		if err := os.Remove(k.target + ".trial"); err != nil {
 			return "", err
 		}
 		return "rejected", errors.New(reason + ": the program before it is back")
 	}
 	os.Remove(k.target + ".interrupted")
 	os.Remove(k.target + ".trial-of-an-earlier-boot")
-	return "replaced", os.Remove(trialPath)
+	return "replaced", os.Remove(k.target + ".trial")
 }
 
 // begin puts this program in place of the machine's, the one before it kept
@@ -363,7 +359,7 @@ func (k *keeper) settled() string {
 }
 
 func (k *keeper) run(stop <-chan os.Signal) {
-	state, laid := "", ""
+	var state, laid lastSaid
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -374,10 +370,7 @@ func (k *keeper) run(stop <-chan os.Signal) {
 			if err := k.lay(); err != nil {
 				said = "keep " + stationAPIFile + ": " + err.Error()
 			}
-			if said != laid {
-				laid = said
-				log.Print(said)
-			}
+			laid.say("", said)
 		}
 		next, err := k.pass()
 		// What the last pass could not do stands beside the program, for the
@@ -390,9 +383,8 @@ func (k *keeper) run(stop <-chan os.Signal) {
 		} else {
 			os.Remove(k.target + ".failure")
 		}
-		if next != state && next != "" {
-			state = next
-			log.Printf("%s: %s", k.name, state)
+		if next != "" {
+			state.say(k.name+": ", next)
 		}
 		select {
 		case <-stop:

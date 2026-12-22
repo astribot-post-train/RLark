@@ -5,9 +5,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
-var nas = []forward{{Destination: "10.11.5.12/32", Sources: []string{"10.254.240.2", "10.254.240.4"}}}
+var nas = []tunneldoc.Forward{{Destination: "10.11.5.12/32", Sources: []string{"10.254.240.2", "10.254.240.4"}}}
 
 func TestForwardRulesAreWhatIptablesLists(t *testing.T) {
 	filter, nat := forwardRules(nas, []egress{{link: "enp5s0", source: netip.MustParseAddr("10.11.14.128")}}, "st-wg0")

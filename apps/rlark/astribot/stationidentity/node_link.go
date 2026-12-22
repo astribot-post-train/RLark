@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 // nodeLinkLimit bounds one record: ten actions with their results take 2-3 KiB, and all of a Node's annotations
@@ -18,35 +19,7 @@ const nodeLinkLimit = 8 << 10
 
 type nodeLinkRequest struct {
 	documentRequest
-	Link nodeLink `json:"link"`
-}
-
-// nodeLink is the station-gateway's link.json without rlark (when Station API last answered, which the gateway leaves
-// out): the tunnel's state since when, what owns the machine's restart, the steps of this outage, the restart asked for last and the last actions.
-// Times are Unix seconds of the node's clock.
-type nodeLink struct {
-	State     string `json:"state"`
-	RLarkLost bool   `json:"rlarkLost,omitempty"`
-	Since     int64  `json:"since"`
-	Uplink    string `json:"uplink,omitempty"`
-	// RestartOwner is what restarts the machine when its tunnel stays down ("": a person).
-	RestartOwner string           `json:"restartOwner,omitempty"`
-	Done         []string         `json:"done,omitempty"`
-	Restarts     int              `json:"restarts"`
-	Restart      *nodeLinkRestart `json:"restart,omitempty"`
-	Actions      []nodeLinkAction `json:"actions"`
-}
-
-type nodeLinkRestart struct {
-	ID  int    `json:"id"`
-	At  int64  `json:"at"`
-	Why string `json:"why"`
-}
-
-type nodeLinkAction struct {
-	At     int64  `json:"at"`
-	Step   string `json:"step"`
-	Result string `json:"result"`
+	Link nodeapi.Link `json:"link"`
 }
 
 // ServeLink takes an enrolled node's link record for its WireGuard key and keeps it on the node's RLark Node
@@ -57,7 +30,7 @@ func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, _ := json.Marshal(request.Link)
-	if request.Link.State != "up" && request.Link.State != "down" || len(request.Link.Actions) > 10 || len(record) > nodeLinkLimit {
+	if request.Link.State != "up" && request.Link.State != "down" || len(request.Link.Actions) > nodeapi.MaxLinkActions || len(record) > nodeLinkLimit {
 		writeError(w, http.StatusBadRequest, "invalid link record")
 		return
 	}

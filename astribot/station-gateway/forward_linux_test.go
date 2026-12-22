@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/vishvananda/netlink"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // chain lists one of this program's chains and the entries into it, as iptables -S does.
@@ -56,7 +58,7 @@ func TestKernelForwards(t *testing.T) {
 		}
 	}
 
-	forwards := []forward{{Destination: "198.51.100.0/24", Sources: []string{"10.253.0.2", "10.253.0.4"}}}
+	forwards := []tunneldoc.Forward{{Destination: "198.51.100.0/24", Sources: []string{"10.253.0.2", "10.253.0.4"}}}
 	if err := applyForwards(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +101,7 @@ func TestKernelForwards(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := applyForwards([]forward{{Destination: "203.0.113.0/24", Sources: []string{"10.253.0.2"}}}, "tun-test"); err == nil {
+	if err := applyForwards([]tunneldoc.Forward{{Destination: "203.0.113.0/24", Sources: []string{"10.253.0.2"}}}, "tun-test"); err == nil {
 		t.Fatal("forwarded a network routed back into the tunnel")
 	}
 	if err := applyForwards(nil, "tun-test"); err != nil {
@@ -118,7 +120,7 @@ func TestKernelForwardsTheNAS(t *testing.T) {
 	if os.Getenv("STATION_FORWARD_TOPOLOGY") != "1" {
 		t.Skip("run by tests/forward-namespace.sh")
 	}
-	if err := applyForwards([]forward{{Destination: "10.11.5.12/32", Sources: []string{"10.254.240.2", "10.254.240.4"}}}, "wg-test"); err != nil {
+	if err := applyForwards([]tunneldoc.Forward{{Destination: "10.11.5.12/32", Sources: []string{"10.254.240.2", "10.254.240.4"}}}, "wg-test"); err != nil {
 		t.Fatal(err)
 	}
 }

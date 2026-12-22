@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -35,23 +36,10 @@ var (
 
 type discoveredRequest struct {
 	documentRequest
-	Hosts  []discoveredHost `json:"hosts"`
-	ScanID string           `json:"scan_id,omitempty"`
-	Final  bool             `json:"final,omitempty"`
-	Failed bool             `json:"failed,omitempty"`
-}
-
-// discoveredHost is a host a hub saw show a host key it looks for: the
-// factory's of a machine that has not joined, or the one a machine's entry
-// device was given when it joined (astribot/station-gateway).
-type discoveredHost struct {
-	Address          string `json:"address"`
-	Port             int    `json:"port"`
-	MAC              string `json:"mac"`
-	HostKey          string `json:"host_key"`
-	HostKeyAlgorithm string `json:"host_key_algorithm,omitempty"`
-	Banner           string `json:"ssh_banner,omitempty"`
-	Unclassified     bool   `json:"unclassified,omitempty"`
+	Hosts  []nodeapi.Host `json:"hosts"`
+	ScanID string         `json:"scan_id,omitempty"`
+	Final  bool           `json:"final,omitempty"`
+	Failed bool           `json:"failed,omitempty"`
 }
 
 // ServeDiscovered takes what a hub of a site that declares discovery found on
@@ -65,7 +53,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 	if !decodeBody(w, r, &request) || !d.proven(w, request.documentRequest) {
 		return
 	}
-	if len(request.Hosts) > 256 {
+	if len(request.Hosts) > nodeapi.MaxHosts {
 		writeError(w, http.StatusBadRequest, "at most 256 hosts")
 		return
 	}
@@ -108,7 +96,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]int{"hosts": len(request.Hosts)})
 }
 
-func (d *NetworkDocuments) discovered(ctx context.Context, hosts []discoveredHost, hub *unstructured.Unstructured, scanID string) (int, error) {
+func (d *NetworkDocuments) discovered(ctx context.Context, hosts []nodeapi.Host, hub *unstructured.Unstructured, scanID string) (int, error) {
 	index, err := d.discoveryIndex(ctx, hub, scanID)
 	if err != nil {
 		return 0, err
@@ -250,7 +238,7 @@ func unclassifiedMachine(machine *v1alpha1.Machine) bool {
 // name is the Machine a valid host is kept as. On the hub's own network a machine is known by its hardware address;
 // behind a router, by its SSH host key fingerprint (or by its address while its entry device shares a class's
 // factory key).
-func (x *discoveryIndex) name(host discoveredHost, ip net.IP, class string) string {
+func (x *discoveryIndex) name(host nodeapi.Host, ip net.IP, class string) string {
 	switch {
 	case host.MAC != "":
 		return x.site + "-" + strings.ReplaceAll(strings.ToLower(host.MAC), ":", "")
@@ -271,7 +259,7 @@ func (x *discoveryIndex) name(host discoveredHost, ip net.IP, class string) stri
 
 // keep writes what was seen of one host on its Machine, creating it if need be; full says the host was left out
 // because the site has as many unclassified Machines as it may.
-func (x *discoveryIndex) keep(ctx context.Context, machines dynamic.ResourceInterface, host discoveredHost, now time.Time) (full bool, err error) {
+func (x *discoveryIndex) keep(ctx context.Context, machines dynamic.ResourceInterface, host nodeapi.Host, now time.Time) (full bool, err error) {
 	if !validHost(host) {
 		return false, nil
 	}
@@ -334,7 +322,7 @@ func (x *discoveryIndex) keep(ctx context.Context, machines dynamic.ResourceInte
 }
 
 // see writes what was seen of the host on its Machine's status.
-func (x *discoveryIndex) see(ctx context.Context, machines dynamic.ResourceInterface, machine *v1alpha1.Machine, host discoveredHost, class string, now time.Time) error {
+func (x *discoveryIndex) see(ctx context.Context, machines dynamic.ResourceInterface, machine *v1alpha1.Machine, host nodeapi.Host, class string, now time.Time) error {
 	// A machine that shows its class's factory key is written with it: station-controller looks at it by that key,
 	// and a machine set up anew is joined again.
 	hostKey := host.HostKey
@@ -364,7 +352,7 @@ func (x *discoveryIndex) see(ctx context.Context, machines dynamic.ResourceInter
 
 // validHost says one reported host is well formed: an IPv4 address, an SSH host key fingerprint and, on the hub's
 // own network, a unicast hardware address.
-func validHost(host discoveredHost) bool {
+func validHost(host nodeapi.Host) bool {
 	ip := net.ParseIP(host.Address)
 	if ip == nil || ip.To4() == nil || !hostKeyPattern.MatchString(host.HostKey) || host.Port < 1 || host.Port > 65535 ||
 		len(host.Banner) > 200 || len(host.HostKeyAlgorithm) > 64 {
@@ -379,7 +367,7 @@ func validHost(host discoveredHost) bool {
 
 // keepsUnclassified says a host no class claims may become a Machine: the site asks for such hosts, the hub saw a
 // plain SSH server, and it is on a private network and neither a member nor a joined machine.
-func (x *discoveryIndex) keepsUnclassified(host discoveredHost, ip net.IP) bool {
+func (x *discoveryIndex) keepsUnclassified(host nodeapi.Host, ip net.IP) bool {
 	privateNetwork := ip.IsPrivate() || ip.IsLinkLocalUnicast()
 	return x.includeUnclassified && host.Unclassified && !x.knownKeys[host.HostKey] && !x.enrolled[host.Address] &&
 		privateNetwork && validDiscoverySSH(host)
@@ -390,7 +378,7 @@ func hostKeyMachineName(site, fingerprint string) string {
 	return fmt.Sprintf("%s-hk%x", site, sum[:6])
 }
 
-func validDiscoverySSH(host discoveredHost) bool {
+func validDiscoverySSH(host nodeapi.Host) bool {
 	switch host.HostKeyAlgorithm {
 	case "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa":
 		return strings.HasPrefix(host.Banner, "SSH-") && !strings.ContainsAny(host.Banner, "\r\n")
