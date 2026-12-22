@@ -1,0 +1,129 @@
+import { useState } from "react";
+import { ApiError } from "../../api";
+import { useAutoRefresh } from "../../hooks";
+import { siteNetworkApi, type SiteNetworkDiscovery, type SiteNetworkSite, type SiteNetworkView } from "../api";
+import { useAction } from "../components/useAction";
+import { bilingual } from "../i18n";
+import { validateDiscovery } from "../lib/siteNetwork";
+import type { SiteNotice } from "./SiteDiscoveryEditor";
+import type { ScanEvent } from "./useSiteInsights";
+
+const blankDiscovery: SiteNetworkDiscovery = {
+  enabled: false,
+  ranges: [""],
+  intervalSeconds: 30,
+  from: { clusterID: "", nodeName: "" },
+  includeUnclassified: false,
+  sshPorts: [],
+};
+
+// The site network, read again every 30 s, and what has been typed over each site's discovery and not saved yet.
+export function useSiteDrafts(zh: boolean) {
+  const t = bilingual(zh);
+  const [data, setData] = useState<SiteNetworkView>();
+  const [unsaved, setUnsaved] = useState<Record<string, SiteNetworkDiscovery | undefined>>({});
+  const [notices, setNotices] = useState<Record<string, SiteNotice | undefined>>({});
+  const [savedEvents, setSavedEvents] = useState<ScanEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
+  const { pending, error: actionError, setError, run } = useAction();
+
+  const load = async (quiet: boolean) => {
+    if (quiet) setRefreshing(true);
+    else setLoading(true);
+    try {
+      setData(await siteNetworkApi.get());
+      setReadOnly(false);
+      setLoadError("");
+    } catch (reason) {
+      const status = reason instanceof ApiError ? reason.status : undefined;
+      if (status === 403) setReadOnly(true);
+      setLoadError(
+        status === 404
+          ? t("站点网络尚未初始化。", "The site network has not been initialized.")
+          : (reason as Error).message || t("站点网络读取失败。", "Could not load the site network."),
+      );
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+  useAutoRefresh((initial) => load(!initial), 30000, [zh]);
+
+  const draftOf = (site: SiteNetworkSite) => unsaved[site.name] ?? site.discovery ?? blankDiscovery;
+  const setDraft = (site: string, draft?: SiteNetworkDiscovery) =>
+    setUnsaved((current) => ({ ...current, [site]: draft }));
+  const setNotice = (site: string, notice?: SiteNotice) =>
+    setNotices((current) => ({ ...current, [site]: notice }));
+
+  const updateDraft = (site: SiteNetworkSite, update: (current: SiteNetworkDiscovery) => SiteNetworkDiscovery) => {
+    setUnsaved((current) => ({
+      ...current,
+      [site.name]: update(current[site.name] ?? site.discovery ?? blankDiscovery),
+    }));
+    setNotice(site.name);
+  };
+
+  const discard = (site: SiteNetworkSite) => {
+    setDraft(site.name);
+    setNotice(site.name);
+    setError("");
+  };
+
+  const showSaved = (site: string, saved: SiteNetworkView) => {
+    setData(saved);
+    setDraft(site);
+    setNotice(site, { text: t("设置已保存。", "Settings saved."), tone: "success" });
+    const event: ScanEvent = {
+      at: new Date().toLocaleTimeString(zh ? "zh-CN" : "en-GB", { hour12: false }),
+      text: t(`${site} 扫描设置已保存`, `${site} discovery settings saved`),
+      tone: "ok",
+    };
+    setSavedEvents((current) => [event, ...current].slice(0, 4));
+  };
+
+  const save = (site: SiteNetworkSite) => {
+    const draft = draftOf(site);
+    const problem = validateDiscovery(draft, zh);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (readOnly) return;
+    void run(async () => {
+      setNotice(site.name);
+      const ranges = draft.ranges.map((item) => item.trim()).filter(Boolean);
+      try {
+        const saved = await siteNetworkApi.updateDiscovery(site.name, {
+          resourceVersion: data!.resourceVersion,
+          discovery: { ...draft, enabled: true, ranges },
+        });
+        showSaved(site.name, saved);
+        await load(true);
+      } catch (reason) {
+        if (reason instanceof ApiError && reason.status === 409) {
+          setNotice(site.name, {
+            text: t(
+              "设置刚被其他管理员修改，已重新加载最新配置。请核对后再保存。",
+              "Another administrator changed these settings. The latest configuration was reloaded. Review it before saving.",
+            ),
+            tone: "warning",
+          });
+          await load(true);
+          setDraft(site.name);
+          return;
+        }
+        if (reason instanceof ApiError && reason.status === 403) setReadOnly(true);
+        throw reason;
+      }
+    });
+  };
+
+  return {
+    data, loading, refreshing, loadError, readOnly, load, savedEvents, notices,
+    pending, actionError,
+    draftOf, isDirty: (site: string) => Boolean(unsaved[site]), updateDraft, discard, save,
+  };
+}

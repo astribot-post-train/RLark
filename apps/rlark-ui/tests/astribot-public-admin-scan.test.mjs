@@ -26,7 +26,11 @@ const guest = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const scan = await readFile(new URL("../src/astribot/components/DiscoveryScan.tsx", import.meta.url), "utf8");
-const settings = await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8");
+const settings = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/SiteTabs.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useSiteDrafts.ts", import.meta.url), "utf8"),
+])).join("\n");
 const apiSource = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 
 function storage() {

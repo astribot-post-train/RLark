@@ -31,6 +31,8 @@ test("unclassified discovery ports accept bounded unique ports", () => {
 const readSiteSettingsSources = async () =>
   (await Promise.all([
     "../src/astribot/pages/SiteNetworkSettings.tsx",
+    "../src/astribot/pages/SiteTabs.tsx",
+    "../src/astribot/pages/useSiteDrafts.ts",
     "../src/astribot/pages/SiteDiscoveryEditor.tsx",
     "../src/astribot/pages/NetworkDiagnostics.tsx",
     "../src/astribot/pages/useSiteInsights.ts",
