@@ -237,7 +237,8 @@ paths:
         the one line to run on the machine, once; an earlier code stops working. The line opens a temporary tunnel to a public hub,
         loads the verified installer from Station API, redeems the code, makes the
         machine the control plane and hands its administrator's credential over to the Gateway, which deletes it
-        when the cluster is a member of Station.
+        when the cluster is a member of Station. The making stops when the code expires unredeemed, or when the
+        machine has not become the control plane two hours after it redeemed the code. Give out another code, then retry.
       parameters:
         - {name: name, in: path, required: true, schema: {type: string}}
       requestBody:

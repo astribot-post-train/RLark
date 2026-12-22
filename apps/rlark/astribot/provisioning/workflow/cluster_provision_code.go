@@ -17,7 +17,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+// codeMachineWithin is how long a machine has to become the control plane once it redeemed its code.
+const codeMachineWithin = 2 * time.Hour
 
 // codeWait is how often the Gateway looks for the machine of a code.
 var codeWait = 10 * time.Second
@@ -68,35 +72,41 @@ func (g *Service) handedOver(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 }
 
 // awaitCodeMachine waits for the machine of the code to have become the control plane: as long as the code is open,
-// and once it is redeemed as long as the machine takes. It stops when no code is open any more.
+// and once it is redeemed for codeMachineWithin. It stops when no code is open any more, or when neither a code nor the
+// management API has been there for an hour.
 func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
 	admissions := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(p.Name)
-	for noCode := time.Now(); ; time.Sleep(codeWait) {
+	for lastCode := time.Now(); ; time.Sleep(codeWait) {
 		secret, err := r.g.handedOver(ctx, p)
 		if err == nil {
 			return r.takeControlPlane(ctx, p, secret)
 		}
-		if !apierrors.IsNotFound(err) {
-			return "", err
-		}
-		object, err := admissions.Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
+		var object *unstructured.Unstructured
 		if apierrors.IsNotFound(err) {
-			if time.Since(noCode) > time.Hour {
-				return "", errors.New("no code was given out in an hour: retry, then give one out")
-			}
-			r.line(ctx, stageControlPlane, "waiting for a code to be given out")
-			continue
+			object, err = admissions.Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
 		}
 		if err != nil {
-			return "", err
+			waiting, late := "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
+			if !apierrors.IsNotFound(err) {
+				waiting, late = "reading the code again: "+err.Error(), fmt.Errorf("the code could not be read for an hour: %w", err)
+			}
+			if time.Since(lastCode) > time.Hour {
+				return "", late
+			}
+			r.line(ctx, stageControlPlane, waiting)
+			continue
 		}
+		lastCode = time.Now()
 		view := stationidentity.AdmissionView(object, time.Now())
 		switch view.State {
 		case "Expired":
-			return "", errors.New("the code expired or was withdrawn before a machine redeemed it: retry, then give out another")
+			return "", errors.New("the code expired or was withdrawn before a machine redeemed it: give out another, then retry")
 		case "Pending":
 			r.line(ctx, stageControlPlane, "waiting for the machine to redeem the code, until "+view.ExpiresAt)
 		default:
+			if redeemed, _ := time.Parse(time.RFC3339, view.RedeemedAt); time.Since(redeemed) > codeMachineWithin {
+				return "", fmt.Errorf("the machine redeemed the code at %s and has not become the control plane in %s: see the installer's output on it, then retry, or give out another code first to run the line again", view.RedeemedAt, codeMachineWithin)
+			}
 			r.line(ctx, stageControlPlane, "the machine redeemed the code at "+view.RedeemedAt+" and becomes the control plane: its output is on the machine")
 		}
 	}

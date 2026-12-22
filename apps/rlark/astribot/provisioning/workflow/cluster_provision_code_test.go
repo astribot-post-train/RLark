@@ -144,6 +144,28 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 	}
 }
 
+// A machine that redeemed its code long ago and handed nothing over stops the making, which can then be cleared.
+func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
+	g := codeGateway(t)
+	withProvisionStages(t, map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error){
+		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
+	})
+	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
+		t.Fatalf("create: %d %v", status, body)
+	}
+	provisionAt(t, g, stageControlPlane)
+	admission := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
+		"metadata": map[string]interface{}{"name": "desk", "namespace": "rlark-shenzhen-gpu"},
+		"spec":     map[string]interface{}{"publicKey": "KEY", "redeemedAt": time.Now().Add(-codeMachineWithin - time.Minute).UTC().Format(time.RFC3339)}}}
+	if _, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").Create(context.Background(), admission, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p := waitProvision(t, g, "rlark-shenzhen-gpu")
+	if stage := p.Status.Stages[3]; p.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed || !strings.Contains(stage.Message, "redeemed the code") {
+		t.Fatalf("status = %+v", p.Status)
+	}
+}
+
 // A code that expires stops the making, which is retried without a password; one that waits goes on over a restart of
 // the Gateway, and clearing withdraws its code.
 func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
