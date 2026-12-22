@@ -460,10 +460,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass access status request failed")
 			return
 		} else if hasAccess {
-			class.Access = &stations.MachineClassAccess{Entry: stations.MachineCredentialStatus{Configured: access.Entry.Configured}, Node: stations.MachineCredentialStatus{Configured: access.Node.Configured}}
-			if access.Sudo != nil {
-				class.Access.Sudo = &stations.MachineCredentialStatus{Configured: access.Sudo.Configured}
-			}
+			class.Access = &access
 		}
 		classes[nc.Name] = class
 	}

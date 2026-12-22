@@ -134,13 +134,21 @@ type MachineClass struct {
 }
 
 type MachineClassAccess struct {
-	Entry MachineCredentialStatus  `json:"entry"`
-	Node  MachineCredentialStatus  `json:"node"`
-	Sudo  *MachineCredentialStatus `json:"sudo,omitempty"`
+	// Entry is the entry device's password, entered with its secret.
+	Entry MachineClassPassword `json:"entry"`
+	// Node is the password of the computer that becomes the node.
+	Node MachineClassPassword `json:"node"`
+	// Sudo is there where the class names another password for sudo.
+	Sudo *MachineClassPassword `json:"sudo,omitempty"`
 }
 
-type MachineCredentialStatus struct {
-	Configured bool `json:"configured"`
+// MachineClassPassword is one password of a class as an administrator reads it.
+type MachineClassPassword struct {
+	Secret     string `json:"secret"`
+	Key        string `json:"key"`
+	Configured bool   `json:"configured"`
+	SetBy      string `json:"set_by,omitempty"`
+	SetAt      string `json:"set_at,omitempty"`
 }
 
 // MachineView is a Machine as the list shows it, with the join of its

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"maps"
 	"net/http"
 	"slices"
@@ -32,24 +33,6 @@ import (
 // look at the class's machines anew.
 const nodeClassPasswordsSetAnnotation = "station.rlark.io/node-passwords-set"
 
-// nodeClassPassword is one password of a class as an administrator reads it.
-type nodeClassPassword struct {
-	Secret     string `json:"secret"`
-	Key        string `json:"key"`
-	Configured bool   `json:"configured"`
-	SetBy      string `json:"set_by,omitempty"`
-	SetAt      string `json:"set_at,omitempty"`
-}
-
-type nodeClassAccess struct {
-	// Entry is the entry device's password, entered with its secret.
-	Entry nodeClassPassword `json:"entry"`
-	// Node is the password of the computer that becomes the node.
-	Node nodeClassPassword `json:"node"`
-	// Sudo is there where the class names another password for sudo.
-	Sudo *nodeClassPassword `json:"sudo,omitempty"`
-}
-
 type setNodeClassAccessRequest struct {
 	NodePassword string `json:"node_password"`
 	// SudoPassword is given where the node's sudo asks for another password.
@@ -58,13 +41,13 @@ type setNodeClassAccessRequest struct {
 
 // nodeClassAccessOf reads which passwords of a class are there. ok is false
 // for a class that declares no access.
-func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.NodeClass) (access nodeClassAccess, ok bool, err error) {
+func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.NodeClass) (access stations.MachineClassAccess, ok bool, err error) {
 	if class.Spec.Access == nil {
 		return access, false, nil
 	}
 	secrets := map[string]map[string]string{}
-	password := func(ref stationv1alpha1.SecretValue) (nodeClassPassword, error) {
-		read := nodeClassPassword{Secret: ref.Secret, Key: ref.Key}
+	password := func(ref stationv1alpha1.SecretValue) (stations.MachineClassPassword, error) {
+		read := stations.MachineClassPassword{Secret: ref.Secret, Key: ref.Key}
 		if read.Secret == "" {
 			return read, nil
 		}
