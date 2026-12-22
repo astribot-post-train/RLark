@@ -124,6 +124,24 @@ disk() { :; }; preflight_tunnel; echo "at $ADDRESS on $(tunnel_document)"`, "CON
 	}
 }
 
+// A control plane handed over already gives its snapshot to the successor a later handover names.
+func TestAHandoverRunAgainServesTheSuccessorItNames(t *testing.T) {
+	h := newHost(t)
+	for name, content := range map[string]string{"initialized": "", "handed-over": "2026-01-01 00:00:00", "name": "cp.test.rlark.internal", "snapshot-dir": "/snapshots"} {
+		h.write("var/lib/rlark/control-plane/"+name, content)
+	}
+	h.write("etc/systemd/system/.keep", "")
+	h.command("ip", `echo "4: st-wg0 inet 198.18.99.1/32"`)
+	output, err := h.run("./control-plane.sh handover", "SUCCESSOR=w2")
+	unit, _ := os.ReadFile(h.path("etc/systemd/system/rlark-control-plane-handover.service"))
+	if err != nil || !strings.Contains(string(unit), "snapshot-serve 198.18.99.1:6444 w2 /snapshots") || !strings.Contains(h.calls(), "systemctl restart rlark-control-plane-handover") {
+		t.Fatalf("%v\n%s\n%s", err, output, unit)
+	}
+	if strings.Contains(h.calls(), "disable --now kubelet") {
+		t.Fatalf("the control plane was stopped twice:\n%s", h.calls())
+	}
+}
+
 // A handover that failed after the API was stopped is taken back by resume.
 func TestResumeTakesUpAHandoverThatStoppedHalfway(t *testing.T) {
 	h := newHost(t)

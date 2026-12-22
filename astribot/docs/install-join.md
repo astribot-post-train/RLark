@@ -77,7 +77,7 @@
 - 没给 `NODE_VOLUMES` 时，机器上还挂着的 kubelet 和 containerd 节点卷照旧使用，并写进节点注解。
 - 加入失败的 `kubeadm join` 会当场 `reset`，下次可以直接重来。
 
-控制面（`station-bootstrap control-plane`）：`CONTROL_PLANE_NAME`、`POD_SUBNET`、`SERVICE_SUBNET` 必填；端点是名字，etcd 听隧道地址；每天 etcd 快照到 `/var/backups/rlark-etcd`（留 14 份）；`WORKLOADS=yes` 时控制面也跑工作负载。`control-plane check` 只预检，`control-plane undo` 撤掉；`handover` 中途失败时用 `control-plane resume` 恢复。用入网码建控制面时，机器上旧成员留下的隧道文档和别的地址的 `st-wg0` 先删掉。控制面不知道机器自己网络的地址，所以机器可以换网络。
+控制面（`station-bootstrap control-plane`）：`CONTROL_PLANE_NAME`、`POD_SUBNET`、`SERVICE_SUBNET` 必填；端点是名字，etcd 听隧道地址；每天 etcd 快照到 `/var/backups/rlark-etcd`（留 14 份）；`WORKLOADS=yes` 时控制面也跑工作负载。`control-plane check` 只预检，`control-plane undo` 撤掉；`handover` 中途失败时用 `control-plane resume` 恢复；已经交出后带 `SUCCESSOR=<节点>` 再跑一次 `handover`，把最后的快照改给这台节点。用入网码建控制面时，机器上旧成员留下的隧道文档和别的地址的 `st-wg0` 先删掉。控制面不知道机器自己网络的地址，所以机器可以换网络。
 
 ## 运维脚本（`astribot/station/hack/`）
 
