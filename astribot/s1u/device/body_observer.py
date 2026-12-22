@@ -11,7 +11,8 @@ STALE_SECONDS = 2.0
 
 
 def decode(data, dimensions):
-    """Decode the two pinned ROS wire types, retaining only the advertised fields."""
+    """The advertised fields of one message of the two pinned ROS wire types: a joint group's of ``dimensions`` joints,
+    or an endpoint's (None)."""
     if len(data) > 4096:
         raise ValueError("message exceeds limit")
     _, seconds, nanos, frame_size = struct.unpack_from("<4I", data)
@@ -20,15 +21,23 @@ def decode(data, dimensions):
     frame = data[16:16 + frame_size].decode("utf-8")
     offset = 16 + frame_size
     sample = {"sourceUnixSeconds": seconds + nanos / 1e9} if seconds or nanos else {}
-    if dimensions is None:
-        pose = struct.unpack_from("<7d", data, offset)
-        if not all(map(math.isfinite, pose)) or not math.isclose(math.hypot(*pose[3:]), 1.0, abs_tol=0.01):
-            raise ValueError("invalid pose")
-        sample.update(position=pose[:3], quaternion=pose[3:])
-        if frame:
-            sample["frame"] = frame
-        return sample
+    if dimensions is not None:
+        return dict(sample, **joint_vectors(data, offset, dimensions))
+    sample.update(endpoint_pose(data, offset))
+    if frame:
+        sample["frame"] = frame
+    return sample
 
+
+def endpoint_pose(data, offset):
+    pose = struct.unpack_from("<7d", data, offset)
+    if not all(map(math.isfinite, pose)) or not math.isclose(math.hypot(*pose[3:]), 1.0, abs_tol=0.01):
+        raise ValueError("invalid pose")
+    return dict(position=pose[:3], quaternion=pose[3:])
+
+
+def joint_vectors(data, offset, dimensions):
+    """The position and velocity of a joint group's ``dimensions`` joints, each where it is sent and finite."""
     if offset == len(data):
         raise ValueError("missing joint mode")
     offset += 1  # mode
@@ -39,6 +48,7 @@ def decode(data, dimensions):
     for _ in range(names):
         size, = struct.unpack_from("<I", data, offset)
         offset += 4 + size
+    found = {}
     for field in ("position", "velocity"):
         count, = struct.unpack_from("<I", data, offset)
         offset += 4
@@ -47,10 +57,10 @@ def decode(data, dimensions):
         values = struct.unpack_from("<%dd" % count, data, offset)
         offset += count * 8
         if values and all(map(math.isfinite, values)):
-            sample[field] = values
-    if "position" not in sample and "velocity" not in sample:
+            found[field] = values
+    if not found:
         raise ValueError("no valid joint vectors")
-    return sample
+    return found
 
 
 class Latest:
@@ -61,10 +71,11 @@ class Latest:
     def record(self, key, sample, now):
         source = sample.get("sourceUnixSeconds")
         with self.lock:
-            previous = self.samples.get(key)
-            if previous and source is not None:
-                last = previous[0].get("sourceUnixSeconds")
-                if last is not None and (source == last or (source < last and now - previous[1] <= STALE_SECONDS)):
+            last_sample, arrived = self.samples.get(key, ({}, now))
+            last = last_sample.get("sourceUnixSeconds")
+            if source is not None and last is not None:
+                # The same message again, or an older one overtaken: a clock set back is followed once it is stale.
+                if source == last or (source < last and now - arrived <= STALE_SECONDS):
                     return
             self.samples[key] = sample, now
 
