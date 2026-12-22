@@ -1,14 +1,14 @@
 name: s1u-robot
 displayName: S1U 机器人节点
 category: other
-version: v1.10.16
+version: v1.10.17
 description: |
   S1U 机器人 x86 的机型配置：新机器入网后套上，之后一直保持。一个 DaemonSet（s1u-robot），镜像由 RLark 构建（astribot/s1u）；声明了 deviceImage 时再加设备层、Station 和发件箱。行为细节、标签的全部取值和注解的内容见仓库的 astribot/docs/s1u-robot.md 和 astribot/docs/architecture.md。
   1. 节点调优（tuner）：让宿主机符合节点规格并核对整台，把会打断使用的维护（重启、Orin 换载荷、跳时钟）一次一件做完：不等 Run 放手，急停或硬件报错时不开始，做完按原来的期望状态恢复。状态：rlark.io/node-profile-state、rlark.io/node-conformance、rlark.io/maintenance-state。
   2. Orin（orin）：经机器人内网保持 Orin 的上网单元、相机的 USB 规则、配置和时间戳补丁、MAXN 功耗模式、adb 密钥和声明的载荷，并报告 VR 头显。Orin 的 ssh 主机密钥变了就停下，等人在注解 s1u.rlark.io/orin-host-key-confirm 上确认新指纹。状态：s1u.rlark.io/orin-state、rlark.io/vr-state。
   3. 时钟（clock）：声明了站点时间源时，把 x86 和 Orin 的时钟对到它；只在驱动没跑时跳，平时只调快慢。状态：rlark.io/clock-state。
   4. 电源（power）：让机器人保持在期望状态 rlark.io/robot-power（off / powered / ready，没有这个标签按 ready，所以新入网的机器人自动上电、启动驱动）；只在人调低期望状态或维护时往下走：先停驱动，手臂落下后再下电；急停或硬件报错时不重拉。也做回位和点名，并把占用机器人的 Run 镜像到宿主机。状态：rlark.io/power-state。
-  5. 修复（在电源容器里）：相机恢复不了、自检没过、硬件报错或驱动起不来时，依次重启驱动、下电再上电、整机重启，仍不好就亮红灯、语音呼叫；不等 Run 放手，维护中或急停时等着。状态：rlark.io/repair-state。
+  5. 修复（在电源容器里）：相机恢复不了、自检没过、硬件报错或驱动起不来时，依次重启驱动、下电再上电、整机重启，跳过对这个故障没用的步骤，仍不好就亮红灯、语音呼叫并写明要查的部件；不等 Run 放手，维护中或急停时等着。状态：rlark.io/repair-state。
   6. 相机（video）：机器人相机的唯一出口（节点地址的 18891 端口，只读，控制台和应用经网关看）和看护：没有画面的相机按阶梯重启驱动、复位 USB，仍不行标为 stuck。状态：rlark.io/camera-state。
   7. 设备层（device，声明了 deviceImage 才有）：持有机器人 SDK 连接、供会话接入的程序，也跑机器人自检。状态：rlark.io/self-check-state。
   8. Station（station，声明了 deviceImage 才有）：机器人被一个 Run 占用时，向 stationControlURL 取连接参数，起这个 Run 的 Ray 节点和 env worker；占用换了或没了就退出。

@@ -71,12 +71,18 @@ to start the camera driver once. Cameras down for `SETTLE_SECONDS` climb `Recove
 1. Restart the vendor camera driver (`/astribot_system_monitor/camera_control_command` False, 2 s, True) up to `RESTARTS`
    times with backoff; slow cameras get this step at most once per hour.
 2. Ask the `orin` container over the shared directory (`S1U_CAMERA_DIRECTORY`) to reset the camera's USB device (and
-   repower empty/wedged hub ports if needed), then restart the driver once more.
+   repower empty/wedged hub ports if needed), then restart the driver once more. A camera that re-enumerates under its
+   reset counts as reset; one still absent while a hub port is connected to something that does not answer is reported
+   as such (`UNANSWERING`), not as missing.
 3. Mark the camera `stuck`, request Orin diagnostics (`CameraStuck` Event), and hand off to the repair pipeline. Cameras
    that stall again within `HEALTHY_SECONDS` of a USB reset are marked `stuck` immediately.
 
-Stuck cameras leave stuck after streaming for `HEALTHY_SECONDS` or moving to a different USB port; while stuck, their
-driver or USB port is retried once per hour. Node state: label `rlark.io/camera-state` (`ok | recovering | degraded | stuck`)
+A wrist on the head's USB root port loses frames to the head's depth bursts, for seconds at a time and too briefly for
+the ladder. `usb_advice` names the plugs to swap; once the wrist averages under `SHORT_FPS` over `MEAN_SECONDS` while the
+head does not, it is `stuck` without any retry until the wiring changes.
+
+Stuck cameras leave stuck after streaming for `HEALTHY_SECONDS` (`recovering` until then) or moving to a different USB
+port; while stuck, their driver or USB port is retried once per hour. Node state: label `rlark.io/camera-state` (`ok | recovering | degraded | stuck`)
 and annotation `rlark.io/cameras`.
 
 ## Repair pipeline (`device/repair.py`)
@@ -85,9 +91,29 @@ Runs inside the power service to recover faults that camera recovery and power c
 `camera` (`camera-state=stuck`), `self-check` (`self-check-state=failed`), `hardware` (vendor error codes), `control`
 (control process unresponsive), `limit` (joint past limit in driver log), and `driver` (driver failed to stay up).
 
-Steps run once in order: `limit` (only for joint-limit faults: temporarily widen limit, home, restore config), `driver`,
-`power`, `reboot`, and `call` (red lamp and voice until cleared or acknowledged). Each step verifies after
-`MIN_VERIFY_SECONDS`..`VERIFY_SECONDS` (`REBOOT_VERIFY_SECONDS` after reboot). Steps wait only for maintenance leases
+Steps run once in order: `limit` (only for joint-limit faults: temporarily widen the limit of each joint past its own,
+home, restore config), `driver`, `power`, `reboot`, and `call` (red lamp and voice until cleared or acknowledged). Each
+step verifies after `MIN_VERIFY_SECONDS`..`VERIFY_SECONDS` (`REBOOT_VERIFY_SECONDS` after reboot), and is no repair while
+the driver is not up. Steps that cannot help against the cause are passed over (`Repair.helping`):
+
+| Cause | Steps |
+|---|---|
+| Only silent motors (codes `122B0C00`: board B, place C of the vendor's motor map, not a CAN port) | `call` |
+| Only cameras that need hands (miswired, or connected and not answering) | `call` |
+| Only cameras off the USB or without the vendor's service, or the control process gone | `reboot`, `call` |
+| Only other stuck cameras | `driver`, `reboot`, `call` |
+| Driver does not stay up | `power`, `reboot`, `call` |
+| Other vendor error codes, failed self-check | `driver`, `power`, `reboot`, `call` |
+
+The same cause back within `REPEAT_SECONDS` goes on after the step that last repaired it, or calls at once.
+
+A call names what to look at (`part`, also in `RepairCalled` and `call_reason`): the stuck cameras with their reasons, the
+silent motors by joint from `/etc/astribot_config`. It ends after `CLEAR_SECONDS` without a fault, with the driver
+running after hardware errors. Called for a silent motor, the driver stays off (also for a Run) until the desired state
+is set again at RLark. A joint found past its limit while the robot is called still gets the `limit` step, once. That
+step moves the robot: it waits while the Station is marked (`rlark.io/station-mark-set`), and is not begun out of an
+acknowledged call, when someone may be at the robot.
+ Steps wait only for maintenance leases
 or emergency stop, never for a Run. After the reboot step the robot is kept down for up to `REBOOT_SECONDS`, until the
 vendor's restart takes the x86 down. Robots not desired `ready` skip physical steps and go straight to `call`.
 

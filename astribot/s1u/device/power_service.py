@@ -29,7 +29,7 @@ from camera_driver import SERVICE as CAMERA_SERVICE, restart_camera_driver  # no
 from node_link import CALL, follow  # noqa: E402
 from pose import Pose  # noqa: E402
 from power import LOOK_SECONDS, SERVICES, Power  # noqa: E402
-from repair import Repair  # noqa: E402
+from repair import STATION_MARK, Repair  # noqa: E402
 from roll_call import Adapter as RollCallAdapter, RollCall  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 
@@ -38,7 +38,7 @@ HARDWARE_TOPIC, DRIVER_TOPIC = "/astribot_error_code/device_driver", "/astribot_
 HARDWARE_SERVICE = "/hardware_request_service"
 PIDFD_OPEN = 434  # the system call (Python 3.8 has no os.pidfd_open)
 CONTROL_PORT = 5143  # the vendor's control process
-STATION, STATION_MARK, CALL_MUTE = "rlark.io/station", "rlark.io/station-mark-set", "rlark.io/robot-call-mute"
+STATION, CALL_MUTE = "rlark.io/station", "rlark.io/robot-call-mute"
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -61,7 +61,7 @@ def power_report(power):
                 station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
                 # The label CALL_MUTE silences every call, manual and the repair's: the red lamp alone.
                 calling=calling, call_voice=calling and labels.get(CALL_MUTE) != "true",
-                call_reason=power.repair.now["cause"] if repair_calls else "")
+                call_reason=power.repair.call_reason() if repair_calls else "")
 
 
 def stop_pose(pose):

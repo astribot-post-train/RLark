@@ -2485,7 +2485,7 @@ components:
         attempts: {type: integer, description: Driver restarts done in this round of the recovery}
         next_attempt_at: {type: integer, nullable: true, description: When the recovery acts next (Unix seconds)}
         last_action: {type: string, nullable: true, enum: [driver_restart, usb_reset, stuck]}
-        last_result: {type: string, nullable: true, description: 'Stuck: why (相机需要断电或 USB 复位; 疑似硬件 when it stalled again within 5 minutes of its USB reset; Orin 的 USB 上没有这路相机 when the reset found no device). At step 2: the USB reset''s result, or why it did not run'}
+        last_result: {type: string, nullable: true, description: 'Stuck: why (相机需要断电或 USB 复位; 疑似硬件 when it stalled again within 5 minutes of its USB reset; Orin 的 USB 上没有这路相机 when the reset found no device; 相机在 USB … 有连接但不应答 when a port is connected to something that does not answer; 头部相机与 … 接在同一个 USB 根口 when a wrist loses its frames to the head). At step 2: the USB reset''s result, or why it did not run'}
         diagnosis: {type: string, nullable: true, description: 'Stuck: what the Orin showed of it (on the USB or not and where, the vendor camera process, the Orbbec SDK colour and depth streams)'}
         usb:
           type: object
@@ -2496,7 +2496,7 @@ components:
             device: {type: integer}
             speed: {type: integer, description: Mbit/s}
             hubs: {type: array, items: {type: string}, description: 'vendor:product of each hub from the root port down'}
-        usb_advice: {type: string, nullable: true, description: 'When its hub holds fewer cameras than another hub on its USB root port: move it to a root port of its own (advice, no state)'}
+        usb_advice: {type: string, nullable: true, description: 'A wrist on the USB root port of the head: which plugs to swap (advice; a state only once the wrist loses frames)'}
     RobotCameras:
       type: object
       properties:

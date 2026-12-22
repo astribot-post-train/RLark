@@ -146,7 +146,7 @@ class Power:
         self.driver_at = self.gone_at = -float("inf")  # when the driver was last seen running, and its process to end
         self.hardware_at, self.unreported = None, 0  # the hardware's own last code, the publications since
         self.process = None  # the driver's process, while it lives
-        self.past_limit = None  # (part, joint, position) the driver ended on: repair.py moves it back
+        self.past_limit = []  # (part, joint, position) of each joint the driver ended on: repair.py moves them back
         # Where the convergence is.
         self.waiting, self.recovered = "", []  # why nothing converges now; the recoveries
         self.leased = False  # a maintenance's lease lowers the robot: it is taken from its Run meanwhile
@@ -223,11 +223,12 @@ class Power:
                 self.changed.set()
 
     def ended(self):
-        """The driver's process ended: on a joint past its limit, when its start's error log says so."""
+        """The driver's process ended: on the joints past their limits, when its start's error log says so."""
         self.process, self.driver_at, self.gone_at = None, time.monotonic(), time.monotonic()
         logs = sorted((DRIVER_LOG / "error").glob("log_error_*.log"), key=lambda path: path.stat().st_mtime)
         found = PAST_LIMIT.findall(logs[-1].read_text(errors="replace")) if logs else []
-        self.past_limit = (found[-1][0], int(found[-1][1]), float(found[-1][2])) if found else None
+        last = {(part, int(joint)): float(position) for part, joint, position in found}  # logged more than once
+        self.past_limit = [(*joint, position) for joint, position in last.items()]
         self.codes = [code for code in self.codes if not code.startswith("13")]
         self.changed.set()
 
@@ -278,7 +279,9 @@ class Power:
             return "repairing: %s" % self.repairing
         if self.restart.running():
             return "restarting"
-        return "maintenance: %s" % lease["why"] if action in RAISES and lease and lease["kind"] else ""
+        if action in RAISES and lease and lease["kind"]:
+            return "maintenance: %s" % lease["why"]
+        return self.repair.driver_refusal() if action in ("driver_on", "bring_up") else ""
 
     def press(self, action, force, sleep):
         """act's button, under the lock."""
@@ -460,7 +463,7 @@ class Power:
             self.converged, self.clock_wait_at = True, None
             self.steady_at = now if self.steady_at is None else self.steady_at
             if now - self.steady_at >= STEADY_SECONDS:
-                self.tried, self.past_limit = None, None
+                self.tried, self.past_limit = None, []
             return ""
         self.steady_at = None
         refused = self.up_refusal(up, state, now, lease)
@@ -511,6 +514,8 @@ class Power:
 
     def driver_on_refusal(self, now):
         """Why the driver is not started on motors that are ready, or ""; one that hangs is stopped first."""
+        if self.repair.driver_refusal():
+            return self.repair.driver_refusal()
         if self.process is not None:
             # It says nothing any more and its process lives on: the vendor starts no second one.
             if self.down[0] != "driver_off" or now >= self.down[1]:

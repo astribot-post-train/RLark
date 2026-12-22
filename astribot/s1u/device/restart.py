@@ -85,7 +85,9 @@ class Restart:
             return "the vendor's system monitor does not answer"
         if state["emergency_stop"]:
             return "emergency stop"
-        return "repair %s under way" % self.power.repairing if self.power.repairing else ""
+        if self.power.repairing:
+            return "repair %s under way" % self.power.repairing
+        return self.power.repair.driver_refusal()
 
     def run(self, lease, sleep):
         """The driver stopped and the arms let sink, for level power the motors off for POWER_OFF_SECONDS (lower),

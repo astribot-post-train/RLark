@@ -1203,7 +1203,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     orin.orin_cameras.camera_pass(robot)
     assert sent[0] == "python3 - head_rgbd"
     result = json.loads((tmp_path / "reset-result").read_text())
-    assert set(result) == {"id", "ok", "detail", "reset", "missing", "failed", "finished_at"}  # the contract with the camera service
+    assert set(result) == {"id", "ok", "detail", "reset", "missing", "failed", "unanswering", "finished_at"}  # the contract with the camera service
     assert result["id"] == "a" * 32 and result["ok"] and result["detail"] == "reset ok head_rgbd bus 002 dev 008"
     assert result["reset"] == ["head_rgbd"] and result["missing"] == []
     orin.orin_cameras.camera_pass(robot)
@@ -1235,7 +1235,28 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
             (tmp_path / "hubs" / name / key).write_text(value + "\n")
     (tmp_path / "node-002-005").touch()  # no USB device: each request is refused, and said
     said = subprocess.run([sys.executable, str(repower), "2-3.2"], capture_output=True, text=True, check=True).stdout.splitlines()
-    assert [line.split(" ")[0] for line in said[:-1]] == ["2-3.3", "2-3.2"] * 2 and said[-1] == "repowered 2-3.3 2-3.2"
+    assert [line.split(" ")[0] for line in said] == ["2-3.3", "2-3.2"] * 2 + ["repowered", "2-3.3"]
+    assert said[4] == "repowered 2-3.3 2-3.2"
+    # A hub that answers: its empty port is connected, to a camera whose USB 3 link trains and carries nothing.
+    hub = """import struct
+class fcntl:
+    def ioctl(node, request, transfer):
+        kind, asked, _, port, size, _, answer = struct.unpack("@BBHHHIP", transfer)
+        if (kind, asked, port, size) == (0xA3, 0, 3, 4):
+            ctypes.memmove(answer, struct.pack("<HH", 0x0263, 0), 4)
+"""
+    said = subprocess.run([sys.executable, "-c", repower.read_text().replace("import fcntl\n", hub)],
+                          capture_output=True, text=True, check=True).stdout
+    assert said == "repowered 2-3.3\nunanswering 2-3.3\n"
+    # Told of a camera that stays away, less the ports whose device came late.
+    facts = dict(cameras=dict(torso_rgbd=dict(path="2-3.4", device=9)))
+    with monkeypatch.context() as patch:
+        patch.setattr(orin.orin_cameras, "FOUND_SECONDS", 0.01)
+        patch.setattr(orin.orin_cameras.time, "sleep", lambda seconds: None)
+        patch.setattr(orin.orin_cameras, "camera_facts", lambda robot: facts)
+        patch.setattr(robot, "sudo", lambda key, remote: done(b"repowered 2-3.3 2-3.4\nunanswering 2-3.3 2-3.4\n"))
+        assert orin.orin_cameras.repower(robot, "KEY", ["head_rgbd"], {}) == (
+            "repowered 2-3.3 2-3.4, unanswering 2-3.3 2-3.4", [], ["2-3.3"])
     # A reset that did not run says neither: the camera service asks again later.
     (tmp_path / "reset-request").write_text(json.dumps({"id": "c" * 32, "cameras": ["head_rgbd"]}))
     answer[:] = ["", 1]
@@ -1259,8 +1280,8 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     (tmp_path / "camera_info.json").write_text(json.dumps(
         {"head_rgbd": "CL8TC53000T", "torso_rgbd": "CP0HC5300034", "left_wrist_rgbd": "261123074156"}))
     script = (ORIN / "remote/usb_reset.py").read_text().replace("/sys/bus/usb/devices", str(tmp_path / "sys")).replace(
-        "/dev/bus/usb/%03d/%03d", str(tmp_path / "dev/%03d-%03d")).replace("fcntl.ioctl(node, USBDEVFS_RESET)", "node.write(b'reset')").replace(
-        "/etc/config/camera_info.json", str(tmp_path / "camera_info.json"))
+        "/dev/bus/usb/%03d/%03d", str(tmp_path / "dev/%03d-%03d")).replace("RETURN_SECONDS = 15", "RETURN_SECONDS = 1").replace(
+        "fcntl.ioctl(node, USBDEVFS_RESET)", "node.write(b'reset')").replace("/etc/config/camera_info.json", str(tmp_path / "camera_info.json"))
     for name, serial, bus, number in (("2-1.3", "CL8TC53000T", 2, 8), ("2-3.2.6", "CP0HC5300034", 2, 9),
                                       ("2-3.4.4", "261123074156", 2, 10), ("1-1", None, 1, 3)):
         (tmp_path / "sys" / name).mkdir(parents=True)
@@ -1278,6 +1299,15 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     (tmp_path / "dev/002-008").mkdir()
     said = subprocess.run([sys.executable, "-c", script, "head_rgbd", "left_wrist_rgbd"], capture_output=True, text=True, check=True).stdout
     assert said == "head_rgbd failed Is a directory\nleft_wrist_rgbd bus 002 dev 010\n"
+    # One whose reset makes it re-enumerate is reset, though the kernel says "No such device"; one that stays away
+    # is not on the bus.
+    (tmp_path / "dev/002-008").rmdir()
+    for comes_back, expected in ((True, "head_rgbd bus 002 dev 011\n"), (False, "")):
+        does = "(USB / '2-1.3/devnum').write_text('11')" if comes_back else "(USB / '2-1.3/serial').unlink()"
+        (tmp_path / ("dev/002-0%s" % ("08" if comes_back else "11"))).touch()
+        gone = script.replace("node.write(b'reset')", does + "; raise OSError(19, 'No such device')")
+        said = subprocess.run([sys.executable, "-c", gone, "head_rgbd"], capture_output=True, text=True, check=True).stdout
+        assert said == expected
 
 
 def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp_path, monkeypatch):

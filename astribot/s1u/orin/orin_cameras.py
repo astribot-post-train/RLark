@@ -66,8 +66,9 @@ def reset_cameras(orin, names):
     reset = [name for name in names if any(line.startswith(name + " ") for line in devices)]
     missing = [name for name in names if name not in reset and name not in failed]
     detail = ["reset ok " + ", ".join(devices)] if devices else []
+    unanswering = []
     if missing or failed:
-        said, back = repower(orin, known, missing, failed)
+        said, back, unanswering = repower(orin, known, missing, failed)
         detail.append("%s; back on the bus: %s" % (said or "ports not repowered", ", ".join(back) or "none"))
         reset += back
         missing = [name for name in missing if name not in back]
@@ -75,25 +76,30 @@ def reset_cameras(orin, names):
     if missing:
         detail.append("no USB device of " + ", ".join(missing))
     detail += ["%s: %s" % item for item in failed.items()]
-    return dict(ok=not missing and not failed, reset=reset, missing=missing, failed=failed, detail="; ".join(detail))
+    return dict(ok=not missing and not failed, reset=reset, missing=missing, failed=failed,
+                unanswering=unanswering, detail="; ".join(detail))
 
 
 def repower(orin, key, missing, failed):
     """Power-cycle, as root, the hubs' empty ports (a ``missing`` camera is on one) and those of the cameras that
-    ``failed`` to reset: (what the Orin said, the cameras on the bus again within FOUND_SECONDS)."""
+    ``failed`` to reset: (what the Orin said, the cameras on the bus again within FOUND_SECONDS, the ports that are connected
+    to something that still is not on the bus)."""
     before = (camera_facts(orin) or {}).get("cameras", {})
     wedged = {name: before[name] for name in failed if name in before}
     orin.upload(key, "~/rl/.s1u-usb-repower.py", (HERE / "remote/usb_repower.py").read_bytes())
     said = orin.sudo(key, "python3 ~%s/rl/.s1u-usb-repower.py %s" % (
         orin.user, " ".join(camera["path"] for camera in wedged.values())))
-    back, until = [], time.monotonic() + FOUND_SECONDS
+    said = said.stdout.decode().strip()
+    back, found, until = [], {}, time.monotonic() + FOUND_SECONDS
     while len(back) < len(missing) + len(wedged) and time.monotonic() < until:
         time.sleep(3)
         found = (camera_facts(orin) or {}).get("cameras", {})
         back = [name for name in missing if name in found]
         back += [name for name, camera in wedged.items()  # one on the bus anew has another device number
                  if name in found and found[name]["device"] != camera["device"]]
-    return said.stdout.decode().strip().replace("\n", ", ")[-300:], back
+    late = [camera["path"] for camera in found.values()]
+    unanswering = [port for port in said.partition("\nunanswering ")[2].split() if port not in late]
+    return said.replace("\n", ", ")[-300:], back, unanswering
 
 
 def camera_facts(orin):

@@ -185,10 +185,10 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
         "CameraDriverRestart", "the camera driver restarted for head (stuck)", "Normal")
     assert robot.said()["state"] == "stuck" and robot.said()["cameras"]["head"]["last_result"] == camera_recovery.STUCK
     retried = robot.now
-    # A moment of frames is not out of stuck: stalled again, stuck again at once, and nothing until the next hour.
+    # A moment of frames is not out of stuck, nor called ok: stalled again, stuck again at once, and nothing until the next hour.
     robot.sending.add("head")
     robot.run(2)
-    assert robot.said()["state"] == "ok" and robot.said()["cameras"]["head"]["step"] == 3
+    assert robot.said()["state"] == "recovering" and robot.said()["cameras"]["head"]["step"] == 3
     robot.sending.discard("head")
     robot.run(6)
     assert robot.said()["state"] == "stuck"
@@ -201,10 +201,11 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     # again, from its start since the others have sent all along.
     robot.sending.add("head")
     robot.run(300)
-    assert len(robot.events) == events
+    assert len(robot.events) == events and robot.said()["state"] == "recovering"
     robot.run(1)
     head = robot.said()["cameras"]["head"]
     assert robot.events[-1] == ("CameraBack", "head is no longer stuck: it has sent for 300 s", "Normal")
+    assert robot.said()["state"] == "ok"
     assert head["step"] == 0 and head["diagnosis"] is None and head["last_action"] == "stuck"
     robot.sending.discard("head")
     stopped = robot.now
@@ -248,7 +249,7 @@ def test_a_camera_that_stalls_again_soon_after_its_usb_reset_is_stuck_at_once_an
     robot.run(1)
     head = robot.said()["cameras"]["head"]
     assert robot.said()["state"] == "stuck" and head["step"] == 3 and len(robot.restarts) == 3
-    assert head["last_result"] == "疑似硬件：USB 复位后 100 秒又停，需要断电或现场检查接线"
+    assert head["last_result"] == "疑似硬件：USB 复位后 100 秒又停，需要断电或现场检查接线" + camera_recovery.HEAD_CHECKS
     assert json.loads((tmp_path / "diagnose-request").read_text())["cameras"] == ["head_rgbd"]
     # Another camera that stalls has the whole ladder; the stuck one is no step of it.
     robot.sending.discard("wrist_left")
@@ -268,7 +269,7 @@ def test_a_camera_that_stalls_again_soon_after_its_usb_reset_is_stuck_at_once_an
     robot.run(300 - 38)
     assert robot.events[-1] == ("CameraStuck", "head: " + head["last_result"] + "；orin 容器没有回答", "Warning")
     assert not (tmp_path / "diagnose-request").exists()  # nobody waits for it any more: not done late
-    # Moved to a root port of its own, as usb_advice says: out of stuck, and its ladder from the start at once.
+    # Moved to another port: out of stuck, and its ladder from the start at once.
     (tmp_path / "usb").write_text(json.dumps({"head_rgbd": dict(path="2-2", device=3, speed=5000, hubs=[])}))
     robot.run(1)
     head = robot.said()["cameras"]["head"]
@@ -299,40 +300,77 @@ def test_a_driver_restart_for_another_camera_does_not_make_a_reset_camera_suspec
     assert "head" not in robot.recovery.stuck and robot.said()["cameras"]["head"]["state"] == "ok"
 
 
-def test_each_cameras_usb_position_is_reported_and_one_sharing_a_root_port_across_hubs_is_advised_to_move(tmp_path):
+def usb(path):
+    return dict(path=path, device=7, speed=5000, hubs=["0bda:0420", "0424:5806"][:path.count(".")])
+
+
+def wired(directory, head, torso, left, right):
+    (directory / "usb").write_text(json.dumps({"head_rgbd": usb(head), "torso_rgbd": usb(torso), "left_wrist_rgbd": usb(left),
+                                               "right_wrist_rgbd": usb(right), "head_stereo": usb("1-4.3.6")}))
+
+
+def test_each_cameras_usb_position_is_reported_and_a_wrist_on_the_heads_root_port_is_advised_to_move(tmp_path):
     robot = Robot(tmp_path)
     robot.run(1)
     assert all(camera["usb"] is None and camera["usb_advice"] is None for camera in robot.said()["cameras"].values())
-    usb = lambda path: dict(path=path, device=7, speed=5000, hubs=["0bda:0420", "0424:5806"][:path.count(".")])
-    # s1u-03: the head behind two hubs on root port 2-3, the torso and the wrists behind another hub on it.
-    (tmp_path / "usb").write_text(json.dumps({"head_rgbd": usb("2-3.3.3"), "torso_rgbd": usb("2-3.4.6"),
-                                              "left_wrist_rgbd": usb("2-3.4.4"), "right_wrist_rgbd": usb("2-3.4.3"),
-                                              "head_stereo": usb("1-4.3.6")}))
+    wired(tmp_path, "2-1.3.3", "2-1.4", "2-1.2", "2-3.2")
     robot.run(1)
     said = robot.said()["cameras"]
-    assert said["head"]["usb"] == usb("2-3.3.3")
-    assert said["head"]["usb_advice"] == "与 torso、wrist_left、wrist_right 共用 USB 根口 2-3（经 2 级 hub），建议改接独立根口"
-    assert said["torso"]["usb_advice"] is None and said["wrist_left"]["usb_advice"] is None  # the head is the odd one
-    assert robot.said()["state"] == "ok"  # advice, not a state
-    # s1u-02: the head on a root port of its own, the torso and the wrists behind one hub; s1u-01 alike.
-    (tmp_path / "usb").write_text(json.dumps({"head_rgbd": usb("2-2"), "torso_rgbd": usb("2-3.2.6"),
-                                              "left_wrist_rgbd": usb("2-3.2.4"), "right_wrist_rgbd": usb("2-3.2.3")}))
+    assert said["head"]["usb"] == usb("2-1.3.3")
+    assert said["wrist_left"]["usb_advice"].startswith("头部相机与 wrist_left 接在同一个 USB 根口（头部 2-1.3.3，wrist_left 2-1.2）")
+    assert all(said[view]["usb_advice"] is None for view in ("head", "torso", "wrist_right"))
+    wired(tmp_path, "2-2", "2-3.2.6", "2-3.2.4", "2-3.2.3")  # the head on a root port of its own
     robot.run(1)
     assert all(camera["usb_advice"] is None for camera in robot.said()["cameras"].values())
-    # Two hubs with a camera each on one root port: both told.
-    (tmp_path / "usb").write_text(json.dumps({"head_rgbd": usb("2-3.3.3"), "torso_rgbd": usb("2-3.4.6"),
-                                              "left_wrist_rgbd": usb("1-2"), "right_wrist_rgbd": usb("1-3")}))
+
+
+def test_a_wrist_that_loses_its_frames_to_the_head_on_its_root_port_is_stuck_until_the_plugs_are_moved(tmp_path):
+    """Its outages are too short for the ladder: it flapped between ok and recovering, and nobody was called."""
+    robot = Robot(tmp_path)
+    wired(tmp_path, "2-1.3.3", "2-1.4", "2-1.2", "2-3.2")
+    robot.run(400)
+    assert robot.said()["state"] == "ok"  # the wiring alone is no fault: a head without depth leaves the wrist its frames
+
+    def flap(seconds):  # 10 s good, 20 s bad
+        for _ in range(0, seconds, 30):
+            robot.sending.add("wrist_left")
+            robot.run(10)
+            robot.sending.discard("wrist_left")
+            robot.run(20)
+
+    flap(300)
+    said = robot.said()
+    assert said["state"] == "stuck" and said["cameras"]["wrist_left"]["step"] == 3
+    assert said["cameras"]["wrist_left"]["last_result"] == said["cameras"]["wrist_left"]["usb_advice"]
+    assert json.loads((tmp_path / "diagnose-request").read_text())["cameras"] == ["left_wrist_rgbd"]
+    robot.sending.add("wrist_left")
+    robot.run(5)
+    assert robot.said()["state"] == "stuck"  # its good seconds are no repair
+    flap(2 * int(camera_recovery.STUCK_RETRY_SECONDS))
+    assert not robot.restarts and robot.said()["state"] == "stuck"  # nor are restarts, which blank the others
+    wired(tmp_path, "2-3.2.3", "2-1.4", "2-1.2", "2-1.3")
+    robot.sending.add("wrist_left")
     robot.run(1)
-    said = robot.said()["cameras"]
-    assert said["head"]["usb_advice"] == "与 torso 共用 USB 根口 2-3（经 2 级 hub），建议改接独立根口"
-    assert said["torso"]["usb_advice"] == "与 head 共用 USB 根口 2-3（经 2 级 hub），建议改接独立根口"
-    assert said["wrist_left"]["usb_advice"] is None
-    (tmp_path / "observer").mkdir()
-    observer = Robot(tmp_path / "observer", "s1u_observer")
-    (tmp_path / "observer/usb").write_text(json.dumps({"head_rgbd": usb("2-1.3"), "torso_rgbd": usb("2-3.2.6")}))
-    observer.run(1)
-    assert [camera["usb"]["path"] for camera in observer.said()["cameras"].values()] == ["2-1.3", "2-3.2.6"]
-    assert all(camera["usb_advice"] is None for camera in observer.said()["cameras"].values())
+    assert robot.events[-1] == ("CameraBack", "wrist_left is no longer stuck: it no longer shares the head's USB root port", "Normal")
+    assert robot.said()["state"] == "ok"
+
+
+def test_a_camera_connected_but_silent_on_the_usb_is_said_so_and_not_called_missing(tmp_path):
+    robot = Robot(tmp_path)
+    robot.sending.discard("head")
+    robot.run(225)
+
+    def answer(**result):
+        request = json.loads((tmp_path / "reset-request").read_text())
+        (tmp_path / "reset-result").write_text(json.dumps(dict(
+            id=request["id"], ok=False, reset=[], missing=["head_rgbd"], failed={}, detail="no USB device of head_rgbd", **result)))
+        robot.run(1)
+        return robot.said()["cameras"]["head"]["last_result"]
+
+    assert answer(unanswering=["2-3.2.3"]) == camera_recovery.UNANSWERING % "2-3.2.3" and robot.said()["state"] == "stuck"
+    robot.run(camera_recovery.STUCK_RETRY_SECONDS)
+    assert answer(unanswering=[]) == camera_recovery.NO_DEVICE  # its port's power anew each hour, as for one not there
+    assert not (tmp_path / "reset-request").exists() and len(robot.restarts) == 2
 
 
 def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_wait(tmp_path):
@@ -812,6 +850,7 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
     2 minutes."""
     robot = Robot(tmp_path)
     robot.recovery.stuck.add("head")
+    robot.recovery.records["head"]["last_result"] = camera_recovery.STUCK
     robot.sending.discard("head")
     robot.recovery.retried_at = 0.0
     robot.run(200)

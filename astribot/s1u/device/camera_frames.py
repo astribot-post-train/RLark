@@ -8,9 +8,10 @@ from collections import deque
 import cv2
 import numpy
 
-from camera_recovery import SLOW_FPS, SLOW_SECONDS, VIEWS
+from camera_recovery import MEAN_SECONDS, SLOW_FPS, SLOW_SECONDS, VIEWS
 
 CELL = (128, 72)
+FPS_SECONDS = 5  # the rate that is reported
 STALE_SECONDS = 5.0  # for the ladder and the wall: a frame this old is none
 
 
@@ -79,8 +80,8 @@ class Cameras:
         self.wall_clock = wall
         self.lock = threading.Lock()
         self.framed = threading.Condition(self.lock)
-        # samples: (time, frames so far) of the last five seconds, one a second; slow_since: since when under SLOW_FPS.
-        self.frames = {view: dict(raw=None, received=None, sequence=0, samples=deque(maxlen=6), slow_since=None)
+        # samples: (time, frames so far) of the last MEAN_SECONDS, one a second; slow_since: since when under SLOW_FPS.
+        self.frames = {view: dict(raw=None, received=None, sequence=0, samples=deque(maxlen=MEAN_SECONDS + 1), slow_since=None)
                        for view in self.views}
         self.composed = (None, None)  # the wall as last made: (when, JPEG)
 
@@ -91,11 +92,12 @@ class Cameras:
                          capture_ms=capture_time_ms(raw, self.wall_clock() * 1000))
             self.framed.notify_all()
 
-    def fps(self, view):
+    def fps(self, view, seconds=FPS_SECONDS):
         samples = self.frames[view]["samples"]
         if len(samples) < 2:
             return 0.0
-        return round((samples[-1][1] - samples[0][1]) / (samples[-1][0] - samples[0][0]), 1)
+        first = samples[-min(seconds + 1, len(samples))]
+        return round((samples[-1][1] - first[1]) / (samples[-1][0] - first[0]), 1)
 
     def sample(self, now):
         """Once a second: each camera's rate over the last five, and since when a camera that sends is under SLOW_FPS

@@ -5,14 +5,17 @@ astribot/docs/s1u-robot.md.
 
 A fault (fault): a stuck camera, a failed self-check, the vendor's error codes, its control process gone while the
 robot is wanted home, a driver that does not stay up, or a joint past its limit. The STEPS, each tried once, from the
-driver step (from the one after the step that last repaired the robot when the fault is back within REPEAT_SECONDS;
-the cause decides a later first step): limit, driver, power, reboot, call. After each step the fault is judged again
-once the cameras and the self-check had their time (settled). The robot is touched only while no maintenance holds it
-and its emergency stop is not pressed; a Run that holds it is taken from it meanwhile. A robot not wanted ready calls
-at once. What happened is the Node's annotation rlark.io/repair and label rlark.io/repair-state (idle | acting |
-verifying | waiting | repaired | called | acknowledged), an Event for each step, and every pipeline that ended a line
-of the host's log (the last HISTORY_LINES).
+driver step (from the one after the step that last repaired the robot when the same fault is back within
+REPEAT_SECONDS): limit, driver, power, reboot, call; the ones that cannot help against the cause are passed over
+(helping). After each step the fault is judged again once the cameras and the self-check had their time (settled). A
+call names the part (part) and ends once the robot showed no fault for CLEAR_SECONDS (cleared); a joint found past its
+limit under a call is still moved back. The robot is touched only while no maintenance holds it and its emergency stop
+is not pressed; a Run that holds it is taken from it meanwhile. A robot not wanted ready calls at once. What happened
+is the Node's annotation rlark.io/repair and label rlark.io/repair-state (idle | acting | verifying | waiting |
+repaired | called | acknowledged), an Event for each step, and every pipeline that ended a line of the host's log (the
+last HISTORY_LINES).
 """
+import functools
 import json
 import math
 import re
@@ -20,26 +23,41 @@ import threading
 import time
 from pathlib import Path
 
+import yaml
+
 import kube
-from camera_recovery import NO_DEVICE, NO_SERVICE
+from camera_recovery import MISWIRED, NO_DEVICE, NO_SERVICE, UNANSWERING
 
 STEPS = ("limit", "driver", "power", "reboot", "call")
 VENDOR_CONFIG = Path("/vendor-config")  # the host's /etc/astribot_config/controller_config_s1
-LIMIT_KEPT = Path("/state/limit-kept.json")  # the vendor's file as it was while the limit step has it widened
+MOTOR_MAP = Path("/motor-config/motor_parameter_s1_u_v2.yaml")  # which motor is which on the boards, alike in every version
+LIMIT_KEPT = Path("/state/limit-kept.json")  # the vendor's files as they were while the limit step has them widened
 LIMIT_SLACK = 0.1  # rad past where the joint stands: the driver's own check lets it be some 0.03 past its limit
 HOME_SECONDS = 60.0
 FAULT_PERSIST_SECONDS = 15.0  # hardware and self-check faults must stay this long: a blip is none
 MIN_VERIFY_SECONDS = 45.0  # a camera driver restart blanks the cameras for about 25 s
-VERIFY_SECONDS = 150.0  # covers the self-check's minute after the cameras are back
+VERIFY_SECONDS = 420.0  # covers the cameras' HEALTHY_SECONDS until they count as back, and the self-check after it
 REBOOT_VERIFY_SECONDS = 480.0  # the Orin and the x86 boot, the cameras' first 90 s, the first powered self-check
 REBOOT_SECONDS = 300.0  # the vendor restarts the Orin, then the x86, within this long of its answer
-REPEAT_SECONDS = 1800.0
+REPEAT_SECONDS = 86400.0
+CLEAR_SECONDS = 300.0  # a call ends after this long without a fault: a silent motor or a bad link answers now and then
 HISTORY_LINES, HISTORY_BRIEF = 200, 5
 EVIDENCE_CHARACTERS = 1200
 STATE, ANNOTATION = "rlark.io/repair-state", "rlark.io/repair"
+STATION_MARK = "rlark.io/station-mark-set"  # a person marked the Station for repair or disabled it, and may be at the robot
 # How the cameras' ladder begins its reason for a camera off the Orin's USB and for the Orin's vendor service away:
 # neither the robot's driver nor its motors bring such a camera back.
 BEYOND_DRIVER = tuple(reason.split("（")[0] for reason in (NO_DEVICE, NO_SERVICE))
+# And for one that only hands bring back: another plug, cable or camera.
+HANDS = tuple(reason.split("%")[0] for reason in (MISWIRED, UNANSWERING))
+CAMERA_FAULTS = {"camera stuck", "cameras still without frames", "self-check failed"}
+# The code of a motor that does not answer its EtherCAT board: the board, and the motor's place among the board's in
+# the vendor's motor map (no CAN port, nor CAN id). It comes and goes by itself, and no step here changes that.
+MOTOR_SILENT = re.compile(r"122([123])0([0-8])00")
+MOTORS = {"astribot_arm_left": "左臂第 %d 关节", "astribot_arm_right": "右臂第 %d 关节", "astribot_torso": "躯干第 %d 关节",
+          "astribot_head": "头部第 %d 关节", "astribot_chassis": "底盘第 %d 个轮子", "astribot_gripper_left_v1": "左夹爪",
+          "astribot_gripper_right_v1": "右夹爪"}
+CALLED = ("called", "acknowledged")
 # The vendor's control process (power.CONTROL_PORT), which every movement goes through, not answering while the robot is
 # wanted home: a restart of the driver does not bring it back, the vendor's restart of the robot does.
 CONTROL_GONE = "the vendor's control process does not answer"
@@ -57,10 +75,48 @@ def failing_cameras(annotations):
             if camera.get("state") != "ok"}
 
 
-def beyond_driver(annotations):
-    """Whether every camera the ladder gave up is BEYOND_DRIVER."""
-    stuck = [camera for camera in failing_cameras(annotations).values() if camera.get("step") == 3]
-    return bool(stuck) and all((camera.get("last_result") or "").startswith(BEYOND_DRIVER) for camera in stuck)
+def stuck_cameras(annotations):
+    """{view: camera} of the cameras the ladder gave up, also one that sends for a moment."""
+    return {view: camera for view, camera in noted(annotations, "rlark.io/cameras").get("cameras", {}).items()
+            if camera.get("step") == 3}
+
+
+def all_stuck_for(annotations, reasons):
+    """Whether the reason of every camera the ladder gave up begins with one of ``reasons``."""
+    stuck = stuck_cameras(annotations).values()
+    return bool(stuck) and all((camera.get("last_result") or "").startswith(reasons) for camera in stuck)
+
+
+def silent_motors(cause):
+    """The vendor's error codes in the fault ``cause`` when each is of a silent motor, else none."""
+    found = re.search(r"hardware errors ([\d,]+)", cause)
+    codes = found[1].split(",") if found else []
+    return codes if all(MOTOR_SILENT.fullmatch(code) for code in codes) else []
+
+
+@functools.lru_cache(maxsize=None)
+def motor_of(code):
+    """The silent motor of the vendor's ``code`` in words, by the vendor's motor map and controller configs."""
+    board, place = map(int, MOTOR_SILENT.fullmatch(code).groups())
+    try:
+        places = yaml.safe_load(MOTOR_MAP.read_text())["slave_id_to_motor_id"]
+        motor = next(motor for motor, at in places.items() if at[:2] == [board - 1, place])
+        for config, name in MOTORS.items():
+            motors = yaml.safe_load((VENDOR_CONFIG / (config + ".yaml")).read_text())["motor_id_list"]
+            if motor in motors:
+                joint = name % (motors.index(motor) + 1) if "%" in name else name
+                check = "先查夹爪一端的 48 V 和 CAN 插头" if "gripper" in config else "检查它的 48 V 和 CAN 插头"
+                return "%s电机驱动板（电机 %d，板 %d）不应答：断电后%s，再换驱动板" % (joint, motor, board, check)
+    except (OSError, StopIteration):  # not in the vendor's files: named by its place alone
+        pass
+    return "板 %d 上序号 %d 的电机不应答：断电后检查它的 48 V 和 CAN 插头，再换驱动板" % (board, place)
+
+
+def part(cause, annotations):
+    """What a person called for ``cause`` is to look at: the stuck cameras and why, the silent motors."""
+    cameras = ["%s：%s" % (view, "；".join(dict.fromkeys(filter(None, (camera.get("last_result"), camera.get("usb_advice"))))))
+               for view, camera in stuck_cameras(annotations).items()]
+    return "；".join(cameras + [motor_of(code) for code in silent_motors(cause)])
 
 
 def evidence(power, annotations):
@@ -91,27 +147,32 @@ def bring_up(power, sleep):
 
 
 def put_back():
-    """The vendor's controller config as it was before the limit step widened it, also after this service restarted
+    """The vendor's controller configs as they were before the limit step widened them, also after this service restarted
     under the step."""
     if LIMIT_KEPT.exists():
         kept = json.loads(LIMIT_KEPT.read_text())
-        Path(kept["path"]).write_text(kept["text"])
+        for path, text in kept.items():
+            Path(path).write_text(text)
         LIMIT_KEPT.unlink()
 
 
-def bring_back(power, sleep):
-    """The joint past its limit moved back (the limit step): the driver refuses to start with it there, and no restart
-    or power cycle moves it."""
-    part, joint, position = power.past_limit
-    path = VENDOR_CONFIG / ("%s.yaml" % part)
-    text = path.read_text()
+def widen(path, joint, position):
+    """The limit of ``joint`` in the vendor's controller config ``path`` moved LIMIT_SLACK past ``position``."""
     key = "joint_upper_position:\n" if position > 0 else "joint_lower_position:\n"
-    head, rest = text.split(key, 1)
+    head, rest = path.read_text().split(key, 1)
     lines = rest.split("\n")
     lines[joint] = re.sub(r"-?[\d.]+$", "%.3f" % (position + math.copysign(LIMIT_SLACK, position)), lines[joint])
-    LIMIT_KEPT.write_text(json.dumps(dict(path=str(path), text=text)))
+    path.write_text(head + key + "\n".join(lines))
+
+
+def bring_back(power, sleep):
+    """The joints past their limits moved back (the limit step): the driver refuses to start with them there, and no
+    restart or power cycle moves them."""
+    paths = {VENDOR_CONFIG / ("%s.yaml" % arm) for arm, _, _ in power.past_limit}
+    LIMIT_KEPT.write_text(json.dumps({str(path): path.read_text() for path in paths}))
     try:
-        path.write_text(head + key + "\n".join(lines))
+        for arm, joint, position in power.past_limit:
+            widen(VENDOR_CONFIG / ("%s.yaml" % arm), joint, position)
         lower(power, False, sleep)
         bring_up(power, sleep)
         move_home(power, sleep)
@@ -146,14 +207,16 @@ class Repair:
     def __init__(self, power, restart_cameras, event, refusal, record, log, wall=time.time, sleep=time.sleep):
         self.power, self.restart_cameras, self.event, self.refusal = power, restart_cameras, event, refusal
         self.record, self.log, self.wall, self.sleep = record, log, wall, sleep
-        self.fault_since = None
+        self.fault_since = self.clear_since = None
         self.refused_at = 0.0  # when the robot was last found under a fault and not to be touched
-        self.now = dict(phase="idle", cause="", steps=[], waiting="", started_at=None, history=[])
+        self.now = dict(phase="idle", cause="", steps=[], waiting="", started_at=None, history=[], part="",
+                        silent_label=False)  # the desired state's label as it was when a motor was last silent
         self.last = None  # the step that last repaired the robot and when: (index, at)
         self.saving = threading.Lock()  # the step's thread writes too
         if record.exists():
             kept = json.loads(record.read_text())
-            self.now, self.last = kept["now"], kept["last"] and tuple(kept["last"])
+            self.now.update(kept["now"])
+            self.last = kept["last"] and tuple(kept["last"])
             if self.now["phase"] == "acting":  # this service restarted under a step: judged as any
                 step = self.now["steps"][-1]
                 step.update(ended_at=self.wall(), result=step["result"] or "the power service restarted during it")
@@ -178,33 +241,61 @@ class Repair:
             causes.append(CONTROL_GONE)
         if self.power.tried == "driver_on" and self.power.attempts >= DRIVER_ATTEMPTS:
             causes.append(DRIVER_DOWN)
-        if self.power.past_limit:
-            causes.append("%s joint %d at %.3f is past its limit" % self.power.past_limit)
+        causes += ["%s joint %d at %.3f is past its limit" % joint for joint in self.power.past_limit]
         return "; ".join(causes)
 
     def settled(self, labels, annotations, step):
-        """Whether the step's effect can be judged: the cameras had their time and are not mid-ladder, and the
-        self-check, if it failed, has run again since the step."""
+        """Whether the step's effect can be judged: the driver is up, the cameras had their time and are not mid-ladder,
+        and the self-check, if it failed, has run again since the step."""
         since = self.wall() - step["ended_at"]
         limit = REBOOT_VERIFY_SECONDS if step["step"] == "reboot" else VERIFY_SECONDS
         if since >= limit:
             return True
-        if since < MIN_VERIFY_SECONDS or labels.get("rlark.io/camera-state") == "recovering":
+        if since < MIN_VERIFY_SECONDS or self.driver_missing() or labels.get("rlark.io/camera-state") == "recovering":
             return False
         return labels.get("rlark.io/self-check-state") != "failed" or self_checked_at(annotations) > step["ended_at"]
+
+    def driver_missing(self):
+        """Whether the robot is wanted ready and has no driver: a silent motor shows only seconds after its start."""
+        return self.power.desired == "ready" and not self.power.state()["driver"]
+
+    def cleared(self, fault, labels):
+        """Whether the robot has shown no ``fault`` for CLEAR_SECONDS: while its monitor spoke, no camera was still on
+        the way back and, after hardware errors, the driver ran, under which alone some of them show."""
+        state, now = self.power.state(), self.wall()
+        clean = (not fault and state["monitor"] and not self.driver_missing()
+                 and labels.get("rlark.io/camera-state") != "recovering"
+                 and (state["driver"] or "hardware errors" not in self.now["cause"]))
+        self.clear_since = (self.clear_since or now) if clean else None
+        return clean and now - self.clear_since >= CLEAR_SECONDS
+
+    def driver_refusal(self):
+        """Why the driver stays off, or "": for a silent motor that someone is called to. Started again whenever the
+        motor answers for a moment, it moves an arm on a joint that can drop out. The desired state set again at RLark
+        says that it was repaired."""
+        held = self.now["phase"] in CALLED and self.now["silent_label"] == self.power.label
+        return "silent motor: set the desired state again after the repair" if held else ""
 
     def tick(self, labels, annotations):
         """One look; the steps themselves run on a thread of their own."""
         before = json.dumps(self.now)
-        cause, phase = self.persisting(self.fault(labels), labels), self.now["phase"]
+        fault, phase = self.fault(labels), self.now["phase"]
+        cause, cleared = self.persisting(fault, labels), self.cleared(fault, labels)
         if phase in ("idle", "repaired") and cause:
             self.begin(cause, self.first_step(cause, annotations), annotations)
         elif phase == "waiting" and cause:
+            self.now.update(cause=cause, next=self.helping(self.now["next"], cause, annotations))
             self.next(annotations)
         elif phase == "verifying":
             self.judge(cause, labels, annotations)
-        elif phase in ("waiting", "called", "acknowledged") and not cause:
+        elif phase in ("waiting", *CALLED) and cleared:
             self.end()
+        elif self.power.past_limit and self.limit_allowed(cause, annotations):
+            self.begin(cause, self.first_step(cause, annotations), annotations)
+        if self.now["phase"] in CALLED:
+            self.now["part"] = part(self.now["cause"], annotations) or self.now["part"]
+        if silent_motors(fault):
+            self.now["silent_label"] = self.power.label
         if json.dumps(self.now) != before:
             self.save()
 
@@ -223,16 +314,28 @@ class Repair:
         return cause if now - self.fault_since >= FAULT_PERSIST_SECONDS else ""
 
     def first_step(self, cause, annotations):
-        """The index of the step a pipeline for ``cause`` begins with."""
+        """The index of the step a pipeline for ``cause`` begins with; self.now is still the one before."""
         if self.power.past_limit:
-            return STEPS.index("limit")
-        came_back = self.last and self.wall() - self.last[1] < REPEAT_SECONDS
-        first = self.last[0] + 1 if came_back else STEPS.index("driver")
+            return self.helping(STEPS.index("limit"), cause, annotations)
+        came_back = self.last and cause == self.now["cause"] and self.wall() - self.last[1] < REPEAT_SECONDS
+        return self.helping(self.last[0] + 1 if came_back else STEPS.index("driver"), cause, annotations)
+
+    def helping(self, first, cause, annotations):
+        """The index of the first step, from the ``first`` on, that can help against ``cause``."""
+        only_cameras = cause.startswith("camera") and CAMERA_FAULTS.issuperset(cause.split("; "))
+        # Also before the limit step: no movement on a joint that can drop out.
+        if silent_motors(cause) or only_cameras and all_stuck_for(annotations, HANDS):
+            return STEPS.index("call")
+        if first == STEPS.index("limit"):
+            return first
         if cause == DRIVER_DOWN:
             first = max(first, STEPS.index("power"))
+        # The motors' power is not the cameras': cutting it brings none back, and sinks the arms, at times past a limit.
+        if only_cameras and first == STEPS.index("power"):
+            first = STEPS.index("reboot")
         # Stopping the driver and the motors takes the cameras that work away and brings no such camera back: the
         # reboot at once.
-        if "hardware errors" not in cause and (beyond_driver(annotations) or cause == CONTROL_GONE):
+        if "hardware errors" not in cause and (all_stuck_for(annotations, BEYOND_DRIVER) or cause == CONTROL_GONE):
             first = max(first, STEPS.index("reboot"))
         return min(first, STEPS.index("call"))
 
@@ -244,16 +347,19 @@ class Repair:
         # Cameras still on their own ladder when the time is up have not come back: no repair.
         if not cause and labels.get("rlark.io/camera-state") == "recovering":
             cause = "cameras still without frames"
+        if not cause and self.driver_missing():
+            cause = DRIVER_DOWN
         if not cause:
             return self.end()
         step["verdict"] = "fault remains: %s" % cause
         self.event("RepairStepFailed", "%s did not repair it: %s; %s" % (
             step["step"], cause, evidence(self.power, annotations)), "Warning")
-        self.now["next"] = STEPS.index(step["step"]) + 1
+        self.now.update(cause=cause, next=self.helping(STEPS.index(step["step"]) + 1, cause, annotations))
         self.next(annotations)
 
     def begin(self, cause, first, annotations):
-        self.now.update(phase="waiting", cause=cause, steps=[], waiting="", started_at=self.wall(), next=first)
+        self.now.update(phase="waiting", cause=cause, steps=[], waiting="", started_at=self.wall(), next=first, part="",
+                        silent_label=False)
         self.event("RepairStarted", "%s: %s" % (cause, evidence(self.power, annotations)), "Warning")
         self.next(annotations)
 
@@ -264,7 +370,7 @@ class Repair:
             self.now["steps"].append(dict(step=name, at=self.wall(), ended_at=self.wall(),
                                           result="skipped: wanted %s" % self.power.desired, evidence=""))
             self.now["next"], name = STEPS.index("call"), "call"
-        refused = "" if name == "call" else self.refusal() or self.outdated_check(annotations)
+        refused = self.refused(name, annotations)
         if refused:
             self.now.update(phase="waiting", waiting=refused)
             return
@@ -273,13 +379,28 @@ class Repair:
         self.now.update(waiting="")
         if name == "call":
             step.update(ended_at=self.wall(), result="called")
-            self.now["phase"] = "called"
-            self.event("RepairCalled", "no step repaired it (%s): someone is called to the robot" % self.now["cause"],
+            self.now.update(phase="called", part=part(self.now["cause"], annotations))
+            self.event("RepairCalled", "no step repairs it: someone is called to the robot: %s" % self.call_reason(),
                        "Warning")
             return
         self.now["phase"] = "acting"
         self.event("RepairStep", "%s for %s" % (name, self.now["cause"]), "Normal")
         threading.Thread(target=self.act, args=(step,), daemon=True).start()
+
+    def refused(self, name, annotations):
+        """Why the step ``name`` may not run now, or ""."""
+        if name == "call":
+            return ""
+        if name == "limit" and annotations.get(STATION_MARK):
+            return "the Station is marked: the limit step moves the robot, and someone may be at it"
+        return self.refusal() or self.outdated_check(annotations)
+
+    def limit_allowed(self, cause, annotations):
+        """Whether the limit step may run out of a call: once in a pipeline, on a robot wanted ready whose motors all
+        answer, and not after a person took the call on (acknowledged): they may be at the robot."""
+        return bool(cause) and self.calling() and self.power.desired == "ready" and not (
+            self.driver_refusal() or self.refused("limit", annotations)
+            or "limit" in [step["step"] for step in self.now["steps"]])
 
     def outdated_check(self, annotations):
         """Why the self-check's failure is no cause for a step yet, or ""."""
@@ -331,8 +452,8 @@ class Repair:
         """The fault is gone."""
         if self.now["steps"]:
             repaired_by = self.now["steps"][-1]["step"]
-            # A fault gone while the site was called (a fault code that comes and goes) is no repair: back within
-            # REPEAT_SECONDS it is called again at once, not cycled every half hour by steps that do not repair it.
+            # A fault gone while the site was called (a fault code that comes and goes) is no repair: the same one back
+            # within REPEAT_SECONDS is called again at once, not cycled anew by steps that do not repair it.
             repaired = STEPS.index("reboot" if repaired_by == "call" else repaired_by)
             self.last = (repaired, self.wall())
             self.event("Repaired", "after %s: %s" % (repaired_by, self.now["cause"]), "Normal")
@@ -350,6 +471,9 @@ class Repair:
     def calling(self):
         return self.now["phase"] == "called"
 
+    def call_reason(self):
+        return "；".join(filter(None, (self.now["part"], self.now["cause"])))
+
     def acknowledge(self):
         """A person ended the call at RLark (the call button pressed off): quiet from now on, the fault still marked
         (acknowledged) until it is gone; a fault after it calls again."""
@@ -360,4 +484,4 @@ class Repair:
         self.save()
 
     def report(self):
-        return {key: value for key, value in self.now.items() if key != "next"}
+        return {key: value for key, value in self.now.items() if key not in ("next", "silent_label")}
