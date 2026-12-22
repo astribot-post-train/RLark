@@ -353,7 +353,7 @@ func (r *pullReconciler) replaceOutdatedPodsWithoutImage(ctx context.Context, mg
 		}
 		for i := range pods.Items {
 			pod := &pods.Items[i]
-			containers := pod.Status.ContainerStatuses
+			containers := slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses)
 			running := slices.ContainsFunc(containers, func(s corev1.ContainerStatus) bool { return s.State.Running != nil })
 			outdated := pod.Labels["pod-template-generation"] != ds.Annotations[appsv1.DeprecatedTemplateGeneration]
 			if !outdated || running || !slices.ContainsFunc(containers, rollout.PullFails) || pod.DeletionTimestamp != nil {
@@ -579,7 +579,8 @@ func podWaitReason(pod *corev1.Pod, node *corev1.Node) string {
 			return "node NotReady"
 		}
 	}
-	for _, status := range pod.Status.ContainerStatuses {
+	// Init containers first: while one is stuck, the others say only PodInitializing.
+	for _, status := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		if status.State.Waiting != nil {
 			return status.State.Waiting.Reason
 		}

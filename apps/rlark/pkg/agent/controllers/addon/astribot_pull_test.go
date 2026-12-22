@@ -547,7 +547,7 @@ func TestCheckReadyDaemonSetNamesTheNodesItWaitsOn(t *testing.T) {
 	ds := &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "trust", Namespace: "rlark-system", Generation: 1, Labels: map[string]string{"rlark.io/addon-name": "a"}},
 		Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "trust"}}},
-		Status:     appsv1.DaemonSetStatus{ObservedGeneration: 1, DesiredNumberScheduled: 3, UpdatedNumberScheduled: 3, NumberReady: 1},
+		Status:     appsv1.DaemonSetStatus{ObservedGeneration: 1, DesiredNumberScheduled: 4, UpdatedNumberScheduled: 4, NumberReady: 1},
 	}
 	node := func(name string, ready corev1.ConditionStatus) *corev1.Node {
 		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
@@ -564,13 +564,15 @@ func TestCheckReadyDaemonSetNamesTheNodesItWaitsOn(t *testing.T) {
 		}
 		return p
 	}
-	cl := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(ds,
+	stuckInit := pod("t4", "zhou", corev1.ConditionFalse, "PodInitializing")
+	stuckInit.Status.InitContainerStatuses = []corev1.ContainerStatus{{State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}}}
+	cl := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(ds, node("zhou", corev1.ConditionTrue), stuckInit,
 		node("cailiang", corev1.ConditionTrue), node("nb260706069", corev1.ConditionUnknown), node("wendychen", corev1.ConditionTrue),
 		pod("t1", "cailiang", corev1.ConditionTrue, ""), pod("t2", "nb260706069", corev1.ConditionFalse, ""), pod("t3", "wendychen", corev1.ConditionFalse, "ImagePullBackOff"),
 	).WithStatusSubresource(ds).Build()
 	r := &pullReconciler{c: &Controller{Controller: base.Controller{LocalKubeClient: cl}}}
 	ready, msg, err := r.checkReady(ctx, addon)
-	want := "DaemonSet trust: 1/3 ready; waiting on nb260706069 (node NotReady), wendychen (ImagePullBackOff)"
+	want := "DaemonSet trust: 1/4 ready; waiting on nb260706069 (node NotReady), wendychen (ImagePullBackOff), zhou (CrashLoopBackOff)"
 	if err != nil || ready || msg != want {
 		t.Fatalf("checkReady = %v %q %v, want %q", ready, msg, err, want)
 	}
