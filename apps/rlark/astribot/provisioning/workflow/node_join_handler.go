@@ -101,7 +101,7 @@ func (g *Service) HandleCreateNodeJoin(c *gin.Context) {
 	}
 	request.MachineType = "Server"
 	var hostKey string
-	if machine, hostKey = g.loginNodeJoin(c, &request, candidate != nil, password, sudoPassword); machine == nil {
+	if machine, hostKey = g.loginNodeJoin(c, &request, password, sudoPassword); machine == nil {
 		return
 	}
 	j := g.recordNodeJoin(c, request, candidate, hostKey)
@@ -155,18 +155,11 @@ func (g *Service) recordNodeJoin(c *gin.Context, request createNodeJoinRequest, 
 
 // loginNodeJoin logs in to the request's machine, within a minute, and names its node after its host when the
 // request names none. It answers a nil Machine, having responded, when the login or the name fails.
-func (g *Service) loginNodeJoin(c *gin.Context, request *createNodeJoinRequest, scanned bool, password, sudoPassword []byte) (provisioning.Machine, string) {
+func (g *Service) loginNodeJoin(c *gin.Context, request *createNodeJoinRequest, password, sudoPassword []byte) (provisioning.Machine, string) {
 	login, cancel := context.WithTimeout(c.Request.Context(), time.Minute)
 	defer cancel()
-	var machine provisioning.Machine
-	var hostKey string
-	var err error
-	if scanned {
-		probe := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: nodeJoinAnnotations(*request, request.HostKey)}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User}}}
-		machine, hostKey, err = g.dialNodeJoinMachine(login, probe, password, sudoPassword)
-	} else {
-		machine, hostKey, err = g.provisionDial(login, rlarkv1alpha1.ClusterProvisionMachine{Address: request.Address, Port: request.Port, User: request.User}, password, "")
-	}
+	probe := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: nodeJoinAnnotations(*request, request.HostKey)}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User}}}
+	machine, hostKey, err := g.dialNodeJoinMachine(login, probe, password, sudoPassword)
 	var failure *nodessh.Error
 	switch {
 	case errors.As(err, &failure):
