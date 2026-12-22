@@ -3,7 +3,6 @@ import { KeyRound, RefreshCw, Server, X } from "lucide-react";
 import {
   nodeAdmissionsApi,
   selfHealApi,
-  stationsApi,
   type NodeOperation,
 } from "../api";
 import type { ClusterSummary } from "../../types";
@@ -11,6 +10,8 @@ import { formatChinaDateTime } from "../../utils/time.js";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { joinStageLabel, type NodeJoinTarget } from "../lib/nodeJoin";
+import { operationStatusClass, pollNodeOperation, readNodeOperations } from "../lib/nodeOperation";
+import { isRejoinTerminal } from "../lib/robotRejoinTask";
 import {
   admissionStateClass,
   admissionStateLabel,
@@ -18,13 +19,6 @@ import {
   type IssuedNodeAdmission,
   type NodeAdmission,
 } from "../lib/siteNodeDisplay";
-
-const operationStatusClass = (phase?: string) =>
-  phase === "Succeeded"
-    ? "status-online"
-    : phase === "Failed"
-      ? "status-failed"
-      : "status-pending";
 
 const emptyOpsLabels = {
   loading: ["正在加载…", "Loading…"],
@@ -35,40 +29,6 @@ const clearBtnLabels = {
   pending: ["清理中…", "Clearing…"],
   idle: ["清掉重来", "Start over"],
 } as const;
-
-async function pollNodeOperation(
-  name: string,
-  clusterID: string,
-  options: {
-    terminalPhases: readonly string[];
-    intervalMs: number;
-    maxAttempts: number;
-    signal?: AbortSignal;
-    onUpdate?: (op: NodeOperation) => void;
-    onError?: (err: unknown) => void;
-  },
-): Promise<NodeOperation | undefined> {
-  let latest: NodeOperation | undefined;
-  for (let attempt = 0; attempt < options.maxAttempts; attempt++) {
-    if (options.signal?.aborted) return latest;
-    if (attempt > 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, options.intervalMs));
-      if (options.signal?.aborted) return latest;
-    }
-    try {
-      latest = await stationsApi.getNodeOperation(name, clusterID, options.signal);
-      options.onUpdate?.(latest);
-      if (options.terminalPhases.includes(latest.status?.phase ?? "")) return latest;
-    } catch (reason) {
-      if (options.onError) {
-        if (!options.signal?.aborted) options.onError(reason);
-      } else {
-        throw reason;
-      }
-    }
-  }
-  return latest;
-}
 
 // The node operations of one cluster (joins and removals), each opened in a drawer that follows it while it runs.
 export function NodeOperations({
@@ -90,7 +50,7 @@ export function NodeOperations({
     setLoading(true);
     setError("");
     try {
-      setOperations((await stationsApi.listNodeOperations(clusterID)).items);
+      setOperations(await readNodeOperations(clusterID));
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -109,11 +69,11 @@ export function NodeOperations({
     if (!shownName) return;
     const controller = new AbortController();
     void pollNodeOperation(shownName, clusterID, {
-      terminalPhases: ["Succeeded", "Failed"],
       intervalMs: 3000,
       maxAttempts: 60,
       signal: controller.signal,
       onUpdate: (operation) => {
+        setShownError("");
         setShown((current) => (current?.metadata.name === shownName ? operation : current));
         setOperations((current) =>
           current.map((item) => (item.metadata.name === shownName ? operation : item)),
@@ -348,20 +308,20 @@ export function AdmissionRecords({
           `restart-${admission.node_name}-${Date.now().toString(36)}`,
         );
         const operation =
-          ["Succeeded", "Blocked", "Failed"].includes(started.status?.phase ?? "")
-            ? started
-            : (await pollNodeOperation(started.metadata.name, admission.cluster_id, {
-                terminalPhases: ["Succeeded", "Blocked", "Failed"],
-                intervalMs: 2000,
-                maxAttempts: 90,
-              })) ?? started;
+          (await pollNodeOperation(started.metadata.name, admission.cluster_id, {
+            intervalMs: 2000,
+            maxAttempts: 90,
+            onUpdate: () => setError(""),
+            onError: (reason) => setError((reason as Error).message),
+          })) ?? started;
         const condition = operation.status?.conditions?.find(
           (item) => item.type === "Progressing",
         );
+        const outcome = isRejoinTerminal(operation.status?.phase)
+          ? zh ? "清理停下：" : "Clearing stopped: "
+          : zh ? "还没看到清理结束，进展见节点操作记录：" : "Clearing not seen to finish yet; follow it in Node operations: ";
         if (operation.status?.phase !== "Succeeded")
-          setError(
-            `${zh ? "清理停下：" : "Clearing stopped: "}${condition?.reason ?? ""} ${condition?.message ?? ""}`,
-          );
+          setError(`${outcome}${condition?.reason ?? ""} ${condition?.message ?? ""}`);
         await onChanged();
       },
     );
