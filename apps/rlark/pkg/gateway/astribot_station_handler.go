@@ -165,8 +165,8 @@ func (g *Gateway) stationScope(c *gin.Context) (dynamic.ResourceInterface, bool)
 	return resource.Namespace(namespace), err == nil
 }
 
-// enrichStationNodes gives each record the labels, annotations and conditions of its RLark Node of the same name: the
-// Node's win, and the labels the Node observed on its Kubernetes Node only fill in.
+// enrichStationNodes gives each record the labels, annotations (its display name among them) and conditions of its
+// RLark Node of the same name: the Node's win, and the labels the Node observed on its Kubernetes Node only fill in.
 func enrichStationNodes(c *gin.Context, client dynamic.Interface, items []stationv1alpha1.NetworkEnrollment) error {
 	namespaces := map[string]bool{}
 	for i := range items {
@@ -200,6 +200,9 @@ func enrichStationNodes(c *gin.Context, client dynamic.Interface, items []statio
 		annotations := map[string]string{}
 		maps.Copy(annotations, item.Annotations)
 		maps.Copy(annotations, node.Annotations)
+		if node.Spec.DisplayName != "" {
+			annotations["rlark.io/display-name"] = node.Spec.DisplayName
+		}
 		item.Annotations = annotations
 		if len(node.Status.Conditions) > 0 {
 			if item.Status.Node == nil {

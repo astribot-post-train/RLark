@@ -12,8 +12,11 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	api "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 type networkClientStub struct {
@@ -67,6 +70,25 @@ func TestNodeNetworkAuthorizationAndFailures(t *testing.T) {
 				t.Fatalf("status=%d calls=%d body=%s", recorder.Code, stub.calls, recorder.Body.String())
 			}
 		})
+	}
+}
+
+// A management API that does not answer says nothing of whether the cluster or the node exists.
+func TestNodeNetworkTellsAnUnreadableNodeFromAMissingOne(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, resource := range []string{"clusters", "nodes"} {
+		client := clientset.NewSimpleClientset(&api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster"}, Spec: api.ClusterSpec{AgentNamespace: "agent"}})
+		client.PrependReactor("get", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewServiceUnavailable("down")
+		})
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest("GET", "/api/v1/node-networks/node?cluster_id=cluster", nil)
+		c.Params = gin.Params{{Key: "name", Value: "node"}}
+		(&Gateway{kubeClient: client}).handleNodeNetwork(c)
+		if recorder.Code != 503 {
+			t.Fatalf("%s unreadable: %d %s", resource, recorder.Code, recorder.Body.String())
+		}
 	}
 }
 

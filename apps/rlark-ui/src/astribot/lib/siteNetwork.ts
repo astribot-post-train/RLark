@@ -36,7 +36,7 @@ export function validateDiscovery(
     ) {
       return zh
         ? `${range} 不是有效的 IPv4 /22 或更小网段。`
-        : `${range} must be a valid IPv4 prefix of /22 or shorter.`;
+        : `${range} must be a valid IPv4 prefix of /22 or smaller.`;
     }
   }
   if (new Set(ranges).size !== ranges.length)

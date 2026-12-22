@@ -124,17 +124,17 @@ type updateSiteDiscoveryRequest struct {
 
 func validateSiteDiscovery(discovery *stationv1alpha1.SiteNetworkDiscovery) error {
 	if len(discovery.Ranges) < 1 || len(discovery.Ranges) > 8 {
-		return fmt.Errorf("ranges must be 1 to 8 IPv4 prefixes of /22 or shorter")
+		return fmt.Errorf("ranges must be 1 to 8 different IPv4 prefixes of /22 or smaller (/22 to /32)")
 	}
 	seen := make(map[string]struct{}, len(discovery.Ranges))
 	for i, raw := range discovery.Ranges {
 		prefix, err := netip.ParsePrefix(raw)
 		if err != nil || !prefix.Addr().Is4() || prefix.Bits() < 22 {
-			return fmt.Errorf("ranges must be 1 to 8 IPv4 prefixes of /22 or shorter")
+			return fmt.Errorf("ranges must be 1 to 8 different IPv4 prefixes of /22 or smaller (/22 to /32)")
 		}
 		canonical := prefix.Masked().String()
 		if _, exists := seen[canonical]; exists {
-			return fmt.Errorf("ranges must be 1 to 8 IPv4 prefixes of /22 or shorter")
+			return fmt.Errorf("ranges must be 1 to 8 different IPv4 prefixes of /22 or smaller (/22 to /32)")
 		}
 		seen[canonical] = struct{}{}
 		discovery.Ranges[i] = canonical

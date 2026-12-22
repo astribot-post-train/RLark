@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -153,6 +154,21 @@ func TestListStationsFiltersServerSideAndReturnsMatchedCount(t *testing.T) {
 	}
 	if len(response.Items) != 2 || response.Items[0].GetName() != "robot-b" || response.Total != 2 {
 		t.Fatalf("filtered response %#v", response)
+	}
+}
+
+func TestListStationsFindsANodeByItsDisplayName(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	named := stationHandlerNode("robot-a", "agent-a", nil, nil)
+	_ = unstructured.SetNestedField(named.Object, "Kitchen Robot", "spec", "displayName")
+	g := &Gateway{astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"),
+		stationHandlerRecord("robot-a", "agent-a"), stationHandlerRecord("robot-b", "agent-a"), named)}}
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest("GET", "/api/v1/station/stations?q=kitchen", nil)
+	g.handleListStations(ctx)
+	if body := recorder.Body.String(); !strings.Contains(body, `"totalMatched":1`) || !strings.Contains(body, `"robot-a"`) {
+		t.Fatalf("%d %s", recorder.Code, body)
 	}
 }
 

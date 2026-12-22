@@ -10,7 +10,7 @@ const discovery = (ranges = ["192.168.31.0/24"], intervalSeconds = 30) => ({
 
 test("discovery form accepts /22-or-smaller IPv4 ranges and configured limits", () => {
   assert.equal(validateDiscovery(discovery(["10.11.12.0/22", "192.168.31.0/24"], 3600), false), "");
-  assert.match(validateDiscovery(discovery(["10.11.8.0/21"]), false), /\/22 or shorter/);
+  assert.match(validateDiscovery(discovery(["10.11.8.0/21"]), false), /\/22 or smaller/);
   assert.match(validateDiscovery(discovery(["2001:db8::/32"]), false), /IPv4/);
   assert.match(validateDiscovery(discovery(Array.from({ length: 9 }, (_, index) => `10.0.${index}.0/24`)), false), /1 and 8/);
 });

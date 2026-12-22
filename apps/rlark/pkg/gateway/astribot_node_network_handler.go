@@ -25,14 +25,18 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		return
 	}
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(c.Request.Context(), clusterID, metav1.GetOptions{})
-	if err != nil || (cluster.Spec.Delisted && c.GetString(authRoleKey) != "admin") {
+	if apierrors.IsNotFound(err) || err == nil && cluster.Spec.Delisted && c.GetString(authRoleKey) != "admin" {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "cluster not found")
+		return
+	}
+	if err != nil {
+		respondKubeError(c, "cluster request failed", err)
 		return
 	}
 	namespace := cluster.Spec.AgentNamespace
 	node, err := g.kubeClient.RlinfV1alpha1().Nodes(namespace).Get(c.Request.Context(), nodeName, metav1.GetOptions{})
 	if err != nil {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node not found")
+		respondKubeError(c, err.Error(), err)
 		return
 	}
 	var summary stationidentity.NodeNetworkSummary
