@@ -198,7 +198,9 @@ export function RegistryDrawer({
   useEscape(onClose, false);
 
   const versions = page ? groupRegistryVersions(page.items) : [];
-  const latest = versions.find((version) => !version.unavailable);
+  // The registry pages tags by name: no single page of several tells which version is the newest.
+  const latest =
+    cursor || page?.next ? undefined : versions.find((version) => !version.unavailable);
   const { namespace } = splitRepository(repository);
   const base = `${item.registry}/${repository}`;
   const closeLabel = t("关闭", "Close");
@@ -293,7 +295,7 @@ export function RegistryDrawer({
                 key={version.key}
                 version={version}
                 base={base}
-                isLatest={version === latest && !cursor}
+                isLatest={version === latest}
                 now={now}
                 zh={zh}
               />

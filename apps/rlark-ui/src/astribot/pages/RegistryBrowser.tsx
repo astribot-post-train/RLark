@@ -57,18 +57,24 @@ function RepositoryLatestCell({
   if (!versions?.length) {
     return <span className="muted">{t("没有标签", "No tags")}</span>;
   }
+  if (preview.page.next) {
+    return (
+      <span className="muted">
+        {t("标签超过一页，请在详情中查看", "More than one page of tags; see details")}
+      </span>
+    );
+  }
   if (!latest) {
     return <span className="muted">{t("无法读取镜像信息", "Metadata unavailable")}</span>;
   }
   const otherVersions = versions.length - 1;
-  const moreLabel = preview.page.next
-    ? t("还有更多版本", "More versions")
-    : t(`另 ${otherVersions} 个版本`, `+${otherVersions} versions`);
   return (
     <span className="registry-latest">
       <TagChips tags={latest.tags} max={1} />
-      {(otherVersions > 0 || preview.page.next) && (
-        <span className="muted registry-more">{moreLabel}</span>
+      {otherVersions > 0 && (
+        <span className="muted registry-more">
+          {t(`另 ${otherVersions} 个版本`, `+${otherVersions} versions`)}
+        </span>
       )}
     </span>
   );
@@ -168,12 +174,14 @@ export function RegistryBrowser({
         const preview = previews[name];
         const versions =
           preview && "page" in preview ? groupRegistryVersions(preview.page.items) : undefined;
+        // The registry pages tags by name, so the first of several pages need not hold the newest one.
+        const complete = preview && "page" in preview && !preview.page.next;
         return {
           name,
           ...splitRepository(name),
           preview,
           versions,
-          latest: versions?.find((version) => !version.unavailable),
+          latest: complete ? versions?.find((version) => !version.unavailable) : undefined,
         };
       })
       .filter(
@@ -301,7 +309,8 @@ export function RegistryBrowser({
                         tabIndex={0}
                         onClick={() => setRepository(row.name)}
                         onKeyDown={(event) => {
-                          if (event.key === "Enter") setRepository(row.name);
+                          if (event.key === "Enter" && event.target === event.currentTarget)
+                            setRepository(row.name);
                         }}
                       >
                         <td>
@@ -381,10 +390,12 @@ export function RegistryBrowser({
           nextLabel={t("下一页", "Next page")}
           onFirst={() => {
             setCursor("");
+            setNamespace(null);
             setRepository("");
           }}
           onNext={() => {
             setCursor(page!.next);
+            setNamespace(null);
             setRepository("");
           }}
         />
