@@ -26,7 +26,9 @@ export interface PoseView {
   moving: boolean;
 }
 
-const STALE_MS = 15000;
+// The device reports "moving" once, at the press: it may then wait 15 s for a Run's session to end and 1 s for the
+// control, and move for 10 s (astribot/s1u/device/pose.py), before it reports again.
+const STALE_MS = 30000;
 const REPORT_SHOWN_SECONDS = 600;
 // The vendor's code of a self-collision its check foresees.
 const SELF_COLLISION = "16200000";

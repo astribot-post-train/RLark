@@ -81,12 +81,12 @@ test("what was asked is said until the robot reports after it", () => {
   assert.equal(asked(stop(200, true)).text, "At home");
 });
 
-test("a movement nothing is heard of for 15 s is of unknown state", () => {
+test("a movement nothing is heard of for 30 s is of unknown state", () => {
   const moving = robot("silent", { pose: report("moving") });
   assert.equal(robotPoseView(moving, undefined, NOW, false).text, "Moving");
-  assert.equal(robotPoseView(moving, undefined, NOW + 15000, false).text, "Moving");
-  assert.deepEqual(robotPoseView(moving, undefined, NOW + 15001, false), { text: "Unknown state: press the emergency stop", tone: "emergency", moving: true });
-  assert.equal(robotPoseView(robot("silent", { pose: report("arrived") }), undefined, NOW + 15002, false).text, "At home");
+  assert.equal(robotPoseView(moving, undefined, NOW + 30000, false).text, "Moving");
+  assert.deepEqual(robotPoseView(moving, undefined, NOW + 30001, false), { text: "Unknown state: press the emergency stop", tone: "emergency", moving: true });
+  assert.equal(robotPoseView(robot("silent", { pose: report("arrived") }), undefined, NOW + 30002, false).text, "At home");
 });
 
 test("a reason is said in words, a self-collision with what to do about it", () => {
