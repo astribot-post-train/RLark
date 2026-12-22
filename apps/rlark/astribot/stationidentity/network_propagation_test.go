@@ -1,12 +1,14 @@
 package stationidentity
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -28,7 +30,7 @@ func TestPropagationAnswersThePeersReportsOfTheNode(t *testing.T) {
 	node := newDocumentNode(t)
 	hub, other := newDocumentNode(t).public(), newDocumentNode(t).public()
 	document := `{"interface":"st-wg0","peers":[{"publicKey":"` + hub + `","endpoint":"1.2.3.4:51820","keepaliveSeconds":25},{"publicKey":"` + other + `","endpoint":"1.2.3.5:51820"},{"publicKey":"` + newDocumentNode(t).public() + `"}]}`
-	api, _ := testNetworkDocuments(t, &now,
+	api, client := testNetworkDocuments(t, &now,
 		documentHolder("NodeAdmission", "baidu", "gpu-2", "", node.public(), document),
 		reportingHub("ksyun", "10-0-2-57", hub, now.Add(-10*time.Second), map[string]interface{}{"name": "baidu/gpu-2", "latestHandshake": now.Add(-time.Second).UTC().Format(time.RFC3339Nano)}),
 		reportingHub("office", "desk", other, now),
@@ -62,6 +64,19 @@ func TestPropagationAnswersThePeersReportsOfTheNode(t *testing.T) {
 	state := answer["state"].(map[string]any)
 	now = now.Add(PropagationKeyWindow + time.Second)
 	if status, answer = ask(map[string]any{"state": state}); status != http.StatusOK || !strings.Contains(answer["failure"].(string), "office/desk 在") {
+		t.Fatalf("%d %v", status, answer)
+	}
+	// Every peer has the key and none answers: the operator is told which addresses the machine dials.
+	for _, peer := range []*unstructured.Unstructured{
+		reportingHub("ksyun", "10-0-2-57", hub, now, map[string]interface{}{"name": "baidu/gpu-2"}),
+		reportingHub("office", "desk", other, now, map[string]interface{}{"name": "baidu/gpu-2"}),
+	} {
+		if _, err := client.Resource(NetworkEnrollmentGVR).Namespace(peer.GetNamespace()).Update(context.Background(), peer, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keyed := map[string]any{"since": state["since"], "keyed": map[string]any{"ksyun/10-0-2-57": state["since"], "office/desk": state["since"]}}
+	if status, answer = ask(map[string]any{"state": keyed}); status != http.StatusOK || answer["failure"] == nil || !strings.Contains(answer["failure"].(string), "UDP 1.2.3.4:51820, 1.2.3.5:51820 ") {
 		t.Fatalf("%d %v", status, answer)
 	}
 }

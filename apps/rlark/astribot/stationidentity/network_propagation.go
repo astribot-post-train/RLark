@@ -40,6 +40,8 @@ type PeerPropagation struct {
 	// Name is the peer as "<cluster>/<node>", or its key's beginning when no member holds the key.
 	Name      string `json:"name"`
 	PublicKey string `json:"publicKey"`
+	// Endpoint is where the node dials the peer.
+	Endpoint string `json:"endpoint"`
 	// ObservedAt is when the peer last reported; nil, never.
 	ObservedAt *time.Time `json:"observedAt,omitempty"`
 	HasKey     bool       `json:"hasKey"`
@@ -60,10 +62,12 @@ func Propagation(ctx context.Context, client dynamic.Interface, enrolled *KeyInd
 		return nil, 0, fmt.Errorf("the node's document: %w", err)
 	}
 	var keys []string
+	peers := []PeerPropagation{}
 	keepalive := time.Duration(0)
 	for _, peer := range config.Peers {
 		if peer.Endpoint != "" {
 			keys = append(keys, peer.PublicKey)
+			peers = append(peers, PeerPropagation{Name: "key " + peer.PublicKey[:min(8, len(peer.PublicKey))], PublicKey: peer.PublicKey, Endpoint: peer.Endpoint})
 			keepalive = max(keepalive, time.Duration(peer.KeepaliveSeconds)*time.Second)
 		}
 	}
@@ -71,10 +75,8 @@ func Propagation(ctx context.Context, client dynamic.Interface, enrolled *KeyInd
 	if err != nil {
 		return nil, 0, fmt.Errorf("list NetworkEnrollments: %w", err)
 	}
-	peers := make([]PeerPropagation, 0, len(keys))
-	for _, key := range keys {
-		peers = append(peers, PeerPropagation{Name: "key " + key[:min(8, len(key))], PublicKey: key})
-		peer, member := &peers[len(peers)-1], members[key]
+	for i := range peers {
+		peer, member := &peers[i], members[peers[i].PublicKey]
 		if member == nil {
 			continue
 		}
@@ -120,7 +122,8 @@ type PropagationState struct {
 // JudgePropagation takes one round of the peers' reports and the node's own handshakes (by the peer's key) into
 // the state, and says where the wait stands; an error is a wait that the evidence says will not end: a peer whose
 // fresh report still lacks the key after PropagationKeyWindow, peers that all hold it and do not shake hands for two
-// keepalives and 15 s (UDP to endpoint does not reach the node), or, when only peers without a fresh report are
+// keepalives and 15 s (UDP to endpoint, where they dial the node, does not reach it; with no endpoint only the node
+// dials, and the peers' endpoints do not answer it), or, when only peers without a fresh report are
 // left, PropagationLongest.
 func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshakes map[string]time.Time, keepalive time.Duration, endpoint string, now time.Time) (string, error) {
 	if state.Keyed == nil {
@@ -129,10 +132,11 @@ func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshak
 	if keepalive == 0 {
 		keepalive = 25 * time.Second
 	}
-	var keyed, missing, silent, shaken []string
+	var dialled, keyed, missing, silent, shaken []string
 	fresh := 0
 	lastKeyed := state.Since
 	for _, peer := range peers {
+		dialled = append(dialled, peer.Endpoint)
 		reported := peer.ObservedAt != nil && now.Sub(*peer.ObservedAt) <= PropagationReportAge
 		// The node's own handshake counts always; a peer's report of one only when the report is fresh and the
 		// handshake is not older than the wait (an earlier machine of the same name).
@@ -176,6 +180,9 @@ func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshak
 	case len(missing) > 0 && now.Sub(state.Since) > PropagationKeyWindow:
 		return message, fmt.Errorf(msgKeyNotTaken, strings.Join(missing, ", "), PropagationKeyWindow, message)
 	case fresh > 0 && len(missing) == 0 && len(shaken) == 0 && now.Sub(lastKeyed) > 2*keepalive+15*time.Second:
+		if endpoint == "" {
+			return message, fmt.Errorf(msgNoPeerAnswered, strings.Join(dialled, ", "), message)
+		}
 		return message, fmt.Errorf(msgNoHandshake, endpoint, message)
 	case fresh == 0 && len(shaken) == 0 && now.Sub(state.Since) > PropagationLongest:
 		return message, fmt.Errorf(msgNoPeerReported, PropagationLongest, message)
