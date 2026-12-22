@@ -81,9 +81,6 @@ function aggregateClusterNodes(
     robots: categories.robot,
     gpuModels: cluster.gpuModels ?? models("cloud"),
     robotModels: cluster.robotModels ?? models("robot"),
-    runningJobs: clusterNodes.filter((node) =>
-      Boolean(node.metadata.labels?.["rlark.io/embodied-task-name"]),
-    ).length,
     controlPlanes: cluster.agentNamespaceConflict
       ? undefined
       : controlPlanesOf(nodes, cluster.agentNamespace),
