@@ -48,6 +48,8 @@ def iam_stub(calls, stack):
                 body = b""
             elif self.path == "/api/iam/login":
                 headers["Set-Cookie"] = "astribot_session=fixture-admin; Path=/; HttpOnly; SameSite=Lax"
+            elif self.path == "/api/iam/logout":
+                status, body = 204, b""
             else:
                 status, body = 404, b"not found"
             self.send_response(status)
@@ -150,15 +152,15 @@ class InternalPrefixProxyTest(unittest.TestCase):
                 time.sleep(0.05)
         raise RuntimeError(f"nginx failed to listen on loopback port {address_port}")
 
-    def request(self, path, *, port=None, cookie=""):
+    def request(self, path, *, port=None, cookie="", method="GET"):
         connection = HTTPConnection("127.0.0.1", port or self.console_port, timeout=3)
         self.addCleanup(connection.close)
         headers = {"Host": f"127.0.0.1:{port or self.console_port}"}
         if cookie:
             headers["Cookie"] = cookie
-        connection.request("GET", path, headers=headers)
+        connection.request(method, path, headers=headers)
         response = connection.getresponse()
-        result = response.status, response.getheader("Location"), response.getheader("Set-Cookie"), response.read()
+        result = response.status, response.getheader("Location"), ", ".join(response.headers.get_all("Set-Cookie", [])), response.read()
         connection.close()
         calls = []
         while not self.calls.empty():
@@ -194,6 +196,20 @@ class InternalPrefixProxyTest(unittest.TestCase):
         )
         self.assertEqual(status, 204)
         self.assertEqual(calls[0][1:3], ("/api/iam/session", ""))
+
+    def test_a_logout_marks_the_account_switch_for_its_own_entry(self):
+        for path, listener, scope in (
+            ("/api/iam/", self.console_port, "/"),
+            ("/rlark/api/iam/", self.console_port, "/"),
+            ("/rlark/api/iam/", self.public_port, "/rlark/"),
+        ):
+            with self.subTest(path=path, scope=scope):
+                _, _, cookie, _, _ = self.request(path + "logout", port=listener, method="POST")
+                self.assertEqual(cookie, f"rlark_account_switch=1; Path={scope}; Max-Age=300; HttpOnly; SameSite=Lax")
+                _, _, cookie, _, _ = self.request(path + "login", port=listener, method="POST")
+                self.assertIn(f"rlark_account_switch=; Path={scope}; Max-Age=0; HttpOnly; SameSite=Lax", cookie)
+                _, _, cookie, _, _ = self.request(path + "session", port=listener)
+                self.assertNotIn("rlark_account_switch", cookie)
 
     def test_station_operator_shell_keeps_prefix_and_assets(self):
         status, _, _, body, calls = self.request(

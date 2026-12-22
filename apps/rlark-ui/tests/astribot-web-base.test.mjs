@@ -8,6 +8,7 @@ const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.ngi
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const compose = await readFile(new URL("../../../astribot/release/control-plane/rlark.compose.yaml", import.meta.url), "utf8");
 const iamSubrequest = await readFile(new URL("../../../astribot/release/snippets/iam-subrequest.conf", import.meta.url), "utf8");
+const streaming = await readFile(new URL("../../../astribot/release/snippets/streaming.conf", import.meta.url), "utf8");
 const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
 const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
 
@@ -63,7 +64,8 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(publicNginx, /location = \/rlark\/api\/v1\/station\/stations/);
   assert.match(publicNginx, /body-state\|operations/);
   assert.ok(publicNginx.includes(String.raw`cameras(/(head|torso|wrist_left|wrist_right)(\.jpg|/stream))?$`));
-  assert.match(publicNginx, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(publicNginx, /\/cameras\(.*\$ \{[\s\S]*?include snippets\/streaming\.conf;/);
+  assert.match(streaming, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(publicNginx, /location = \/rlark\/admin\/stations \{/);
   assert.ok(publicNginx.includes("location ~ ^/rlark/admin/(stations/network|jobs|iam)$ {"));
   assert.match(publicNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/job-summaries\$/);
