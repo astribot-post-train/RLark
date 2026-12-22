@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,73 +66,103 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 	if err := s.Check(ctx, op); err != nil {
 		return false, err
 	}
-	key := types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.NodeName}
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	err := s.Reader.Get(ctx, key, enrollment)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return false, fmt.Errorf("read NetworkEnrollment %s: %w", op.Spec.NodeName, err)
+	answered, err := s.retireEnrollment(ctx, op)
+	if err != nil {
+		return false, err
 	}
-	joinUID := op.Annotations[sshJoinUIDAnnotation]
-	if joinUID != "" {
-		if op.Spec.NodeUID == "" || err == nil && enrollment.Spec.NodeUID != op.Spec.NodeUID {
-			return false, ErrNodeIdentityChanged
-		}
-		if _, _, err := memberNode(ctx, s.Members, op, "member node for peer cleanup"); err != nil {
-			return false, err
-		}
-	}
-	// A name with no Node in its cluster: the record of it is of no live node.
-	recorded := err == nil && (op.Spec.NodeUID == "" || enrollment.Spec.NodeUID == op.Spec.NodeUID)
-	if recorded && !enrollment.Spec.Retired {
-		retired := enrollment.DeepCopy()
-		retired.Spec.Retired = true
-		if err := s.Writer.Patch(ctx, retired, client.MergeFromWithOptions(enrollment, client.MergeFromWithOptimisticLock{})); err != nil {
-			return false, fmt.Errorf("retire NetworkEnrollment %s: %w", enrollment.Name, err)
-		}
-	}
-	removed := op.Spec.NodeUID
-	if removed == "" {
-		removed = string(op.UID)
-	}
-	admission := &stationv1alpha1.NodeAdmission{}
-	err = s.Reader.Get(ctx, key, admission)
-	machines := &stationv1alpha1.MachineList{}
-	if err == nil && op.Spec.NodeUID == "" {
-		if err := s.Reader.List(ctx, machines); err != nil {
-			return false, fmt.Errorf("list Machines: %w", err)
-		}
-	}
-	claimed := slices.ContainsFunc(machines.Items, func(machine stationv1alpha1.Machine) bool {
-		return machine.Status.ClusterID == op.Spec.ClusterID && machine.Status.NodeName == op.Spec.NodeName
-	})
-	switch {
-	case err != nil && !apierrors.IsNotFound(err):
-		return false, fmt.Errorf("read NodeAdmission %s: %w", op.Spec.NodeName, err)
-	case err == nil && op.Spec.NodeUID == "" && !claimed:
-		// A name with no Node and no Machine: its admission, of a join that never made a node or of a node long
-		// gone (an expired code the console still lists), goes with the key and address it holds. A Machine's
-		// stays: the Machine reads from it that its node was removed.
-		if err := s.Writer.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
-		}
-	case err == nil && (joinUID == "" || admission.Annotations[sshJoinUIDAnnotation] == joinUID) &&
-		(admission.Spec.PublicKey != "" || admission.Annotations[RemovedNodeAnnotation] != removed):
-		forgotten := admission.DeepCopy()
-		forgotten.Spec.PublicKey, forgotten.Spec.RedeemedAt = "", nil
-		if forgotten.Annotations == nil {
-			forgotten.Annotations = map[string]string{}
-		}
-		forgotten.Annotations[RemovedNodeAnnotation] = removed
-		if err := s.Writer.Patch(ctx, forgotten, client.MergeFromWithOptions(admission, client.MergeFromWithOptimisticLock{})); err != nil {
-			return false, fmt.Errorf("take the machine's key off NodeAdmission %s: %w", admission.Name, err)
-		}
+	if err := s.releaseAdmission(ctx, op); err != nil {
+		return false, err
 	}
 	if op.Spec.NodeUID != "" {
 		if stopped, err := s.stopNetworkPod(ctx, op); !stopped || err != nil {
 			return false, err
 		}
 	}
-	return !recorded || enrollment.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled, nil
+	return !answered, nil
+}
+
+// retireEnrollment retires the node's enrollment and says whether the network
+// still answers it with a place in the tunnel. An enrollment of another Node
+// of the name is left as it is.
+func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv1alpha1.NodeOperation) (answered bool, err error) {
+	enrollment := &stationv1alpha1.NetworkEnrollment{}
+	err = s.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.NodeName}, enrollment)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("read NetworkEnrollment %s: %w", op.Spec.NodeName, err)
+	}
+	enrolled := err == nil
+	if op.Annotations[sshJoinUIDAnnotation] != "" {
+		if op.Spec.NodeUID == "" || enrolled && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+			return false, ErrNodeIdentityChanged
+		}
+		// Before anything is written: stopNetworkPod looks again after.
+		if _, _, err := memberNode(ctx, s.Members, op, "member node for peer cleanup"); err != nil {
+			return false, err
+		}
+	}
+	// A name with no Node in its cluster: the record of it is of no live node.
+	if !enrolled || op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+		return false, nil
+	}
+	if !enrollment.Spec.Retired {
+		retired := enrollment.DeepCopy()
+		retired.Spec.Retired = true
+		if err := s.Writer.Patch(ctx, retired, client.MergeFromWithOptions(enrollment, client.MergeFromWithOptimisticLock{})); err != nil {
+			return false, fmt.Errorf("retire NetworkEnrollment %s: %w", enrollment.Name, err)
+		}
+	}
+	return enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled, nil
+}
+
+// releaseAdmission has the node's admission forget the machine's key, or
+// deletes one that is of no node and no Machine.
+func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := s.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.NodeName}, admission); apierrors.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("read NodeAdmission %s: %w", op.Spec.NodeName, err)
+	}
+	if op.Spec.NodeUID == "" {
+		claimed, err := s.claimedByMachine(ctx, op)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			// A name with no Node and no Machine: its admission, of a join that never made a node or of a node long
+			// gone (an expired code the console still lists), goes with the key and address it holds. A Machine's
+			// stays: the Machine reads from it that its node was removed.
+			if err := s.Writer.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
+			}
+			return nil
+		}
+	}
+	joinUID := op.Annotations[sshJoinUIDAnnotation]
+	ofAnotherJoin := joinUID != "" && admission.Annotations[sshJoinUIDAnnotation] != joinUID
+	removed := cmp.Or(op.Spec.NodeUID, string(op.UID))
+	forgot := admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] == removed
+	if ofAnotherJoin || forgot {
+		return nil
+	}
+	forgotten := admission.DeepCopy()
+	forgotten.Spec.PublicKey, forgotten.Spec.RedeemedAt = "", nil
+	metav1.SetMetaDataAnnotation(&forgotten.ObjectMeta, RemovedNodeAnnotation, removed)
+	if err := s.Writer.Patch(ctx, forgotten, client.MergeFromWithOptions(admission, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("take the machine's key off NodeAdmission %s: %w", admission.Name, err)
+	}
+	return nil
+}
+
+// claimedByMachine says whether a Machine is the operation's node.
+func (s StationTunnelRelease) claimedByMachine(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
+	machines := &stationv1alpha1.MachineList{}
+	if err := s.Reader.List(ctx, machines); err != nil {
+		return false, fmt.Errorf("list Machines: %w", err)
+	}
+	return slices.ContainsFunc(machines.Items, func(machine stationv1alpha1.Machine) bool {
+		return machine.Status.ClusterID == op.Spec.ClusterID && machine.Status.NodeName == op.Spec.NodeName
+	}), nil
 }
 
 const (
