@@ -844,6 +844,31 @@ func TestARunBackIsNotHeldUpByAnAddonTheNewAgentBroke(t *testing.T) {
 	}
 }
 
+// An Addon version that did not come up is taken back, and the run back is done only once the earlier one is Ready.
+func TestARunBackWaitsForTheAddonItTakesBack(t *testing.T) {
+	s := newFakeSite(t)
+	s.stuckAddon = "lab/s1u-robot"
+	_, environment, release := writeFiles(t)
+	var out bytes.Buffer
+	run := newRun(t, s, environment, environment.Desired(release, testClusters), &out)
+	before := mustRead(t, run.Site)
+	var stopped *StageError
+	if err := run.Apply(context.Background()); !errors.As(err, &stopped) || stopped.Stage != "addons" {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	back := newRun(t, s, environment, before, &out)
+	back.Back, back.Tree = true, nil
+	if err := back.Apply(context.Background()); !errors.As(err, &stopped) || stopped.Stage != "addons" || !strings.Contains(stopped.Reading, "lab/s1u-robot") {
+		t.Fatalf("the run back with the Addon not Ready: %v\n%s", err, out.String())
+	}
+	s.setAddon("lab", "s1u-robot", "Ready", "status", "phase")
+	again := newRun(t, s, environment, before, &out)
+	again.Back, again.Tree = true, nil
+	if err := again.Apply(context.Background()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
 // An Addon that was not Ready before the run is written and not waited for, and those after it are written too.
 func TestAnAddonNotReadyBeforeTheRunHoldsNothingUp(t *testing.T) {
 	s := newFakeSite(t)

@@ -36,7 +36,11 @@ func (r *Run) putAddons(ctx context.Context, current State) error {
 				}
 				r.addonVersions[cluster+"/"+name] = want.Version
 			}
-			if slices.Contains(r.notReadyAddons, cluster+"/"+name) {
+			id := cluster + "/" + name
+			if r.Back && !slices.Contains(r.notReadyBefore, id) {
+				r.notReadyAddons = slices.DeleteFunc(r.notReadyAddons, func(other string) bool { return other == id })
+			}
+			if slices.Contains(r.notReadyAddons, id) {
 				continue
 			}
 			// An Addon others pull through (a site's cache) is ready before the next is written.
@@ -68,20 +72,23 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 
 // keepNotReadyAddons sets notReadyAddons from baseline and keeps them in the file at path until a run is done. A run
 // that goes on from one that stopped reads that one's instead, and so still waits for what it wrote, which its own
-// baseline shows not Ready. A run back does not: an Addon the new agents broke comes up only once they are taken back,
-// stages after the Addons' own.
+// baseline shows not Ready. A run back also skips what is not Ready before it: an Addon the new agents broke comes up
+// only once they are taken back, stages after the Addons' own. One it writes itself it waits for (putAddons).
 func (r *Run) keepNotReadyAddons(path string, baseline Snapshot) error {
 	kept, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err == nil && !r.Back {
-		r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", kept, path)
-		return json.Unmarshal(kept, &r.notReadyAddons)
-	}
 	r.notReadyAddons = []string{}
+	if err == nil {
+		r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", kept, path)
+		if err := json.Unmarshal(kept, &r.notReadyAddons); err != nil || !r.Back {
+			return err
+		}
+		r.notReadyBefore = slices.Clone(r.notReadyAddons)
+	}
 	for _, id := range slices.Sorted(maps.Keys(baseline.Addons)) {
-		if baseline.Addons[id].Phase != "Ready" {
+		if baseline.Addons[id].Phase != "Ready" && !slices.Contains(r.notReadyBefore, id) {
 			r.notReadyAddons = append(r.notReadyAddons, id)
 		}
 	}
