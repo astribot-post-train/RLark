@@ -126,6 +126,9 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 		if ctx.Err() != nil {
 			return reconcile.Result{}, ctx.Err()
 		}
+		if apierrors.IsConflict(err) { // another writer got there first: the stage reads again
+			return reconcile.Result{RequeueAfter: handoverPoll}, nil
+		}
 		if patchErr := r.block(ctx, op, stages[next], err); patchErr != nil {
 			return reconcile.Result{}, patchErr
 		}
@@ -215,7 +218,7 @@ func nodeOperationFailureCondition(stage string, err error) (string, string) {
 	case errors.Is(err, ErrNodeIdentityChanged):
 		return "NodeIdentityChanged", "Node UID changed or the target Node is deleting; no different Node was modified. If the node's record shows a conflict, delete the record and the node registers again."
 	case errors.Is(err, ErrNodeDrainBlocked):
-		return "DrainBlocked", "Drain is blocked by a protected Node, workload, local emptyDir data or a disruption budget."
+		return "DrainBlocked", err.Error()
 	case errors.Is(err, ErrNodeStageUnavailable):
 		return "PrerequisiteUnavailable", "A required node-operation integration or permission is not configured."
 	case errors.Is(err, ErrNodeDeclaredInSiteNetwork):

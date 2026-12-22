@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -50,7 +51,7 @@ func TestDrainWorkerRespectsEvictionAndRecovers(t *testing.T) {
 		}
 		return true, nil, nil
 	})
-	if _, err := DrainWorker(context.Background(), client, "n", "node-uid"); !apierrors.IsTooManyRequests(err) {
+	if _, err := DrainWorker(context.Background(), client, "n", "node-uid"); !errors.Is(err, ErrNodeDrainBlocked) || !strings.Contains(err.Error(), "default/worker") {
 		t.Fatalf("PDB error: %v", err)
 	}
 	got, _ := client.CoreV1().Nodes().Get(context.Background(), "n", metav1.GetOptions{})

@@ -82,15 +82,10 @@ func (d *InstallerJoinDriver) idle(ctx context.Context, op *stationv1alpha1.Node
 	}
 	defer node.Close()
 	_, err = d.take(ctx, op, class, node, sudo)
-	if apierrors.IsConflict(err) {
-		return false, "", nil
-	}
 	return err == nil, "", err
 }
 
-// take lets the vendor's software go and makes the robot RLark's. A write of
-// its holder that lost to another writer of the NodeAdmission is a conflict
-// its caller looks at again at handoverPoll, as hold does.
+// take lets the vendor's software go and makes the robot RLark's.
 func (d *InstallerJoinDriver) take(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, node *ssh.Client, sudo []byte) (power string, err error) {
 	said, err := d.runHandover(ctx, class, node, sudo, "idle.sh", "")
 	if err != nil {
@@ -119,9 +114,6 @@ func (d *InstallerJoinDriver) resume(ctx context.Context, op *stationv1alpha1.No
 	}
 	defer node.Close()
 	power, err := d.take(ctx, op, class, node, sudo)
-	if apierrors.IsConflict(err) {
-		return false, "", nil
-	}
 	if err != nil {
 		return false, "", err
 	}
@@ -292,9 +284,6 @@ func (d *InstallerJoinDriver) hold(ctx context.Context, op *stationv1alpha1.Node
 	err := setRobotHolder(ctx, d.Reader, d.Writer, name, RobotHeldVendor, true)
 	if err == nil {
 		err = setHandoverOwed(ctx, d.Reader, d.Writer, name, op.Annotations[robotOfflineOperation] != "", d.Now())
-	}
-	if apierrors.IsConflict(err) {
-		return false, "", nil
 	}
 	return err == nil, "", err
 }

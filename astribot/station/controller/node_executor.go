@@ -228,9 +228,9 @@ func (e *NodeLifecycleExecutor) removeManagementRecords(ctx context.Context, op 
 	} else if err != nil {
 		return false, "", fmt.Errorf("read the management plane's Node: %w", err)
 	}
-	// A returned robot's Node without a UID yet is one the cluster agent made
-	// again from a read of it before it went (its status comes with the next
-	// push): the robot's name is its own.
+	// A returned robot's Node without a UID yet is one the cluster agent is
+	// making again from a read of it before it went (its status is written
+	// right after it): the robot's name is its own.
 	nativeUID := string(listed.Status.KubernetesNodeUID)
 	echo := nativeUID == "" && op.Spec.Action == "Return"
 	if op.Spec.NodeUID != "" && nativeUID != op.Spec.NodeUID && !echo {
@@ -240,9 +240,7 @@ func (e *NodeLifecycleExecutor) removeManagementRecords(ctx context.Context, op 
 		return false, op.Spec.NodeUID, nil
 	}
 	uid, version := listed.GetUID(), listed.GetResourceVersion()
-	if err := e.Management.Delete(ctx, listed, client.Preconditions{UID: &uid, ResourceVersion: &version}); apierrors.IsConflict(err) {
-		return false, op.Spec.NodeUID, nil // its agent wrote it meanwhile: read again
-	} else if err != nil && !apierrors.IsNotFound(err) {
+	if err := e.Management.Delete(ctx, listed, client.Preconditions{UID: &uid, ResourceVersion: &version}); err != nil && !apierrors.IsNotFound(err) {
 		return false, "", fmt.Errorf("delete the management plane's Node: %w", err)
 	}
 	// One without finalizers is gone with its delete and ends the stage now.

@@ -105,12 +105,12 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if power() != "" {
 		t.Fatalf("the power wanted of a robot that was not taken: %s", power())
 	}
-	// Another writer of its NodeAdmission got there first: the stage looks again instead of stopping.
+	// Another writer of its NodeAdmission got there first: the operation looks again at a conflict instead of stopping.
 	conflicted := &InstallerJoinDriver{Reader: management, Access: driver.Access, AddonsDirs: driver.AddonsDirs, Now: time.Now}
 	conflicted.Writer = interceptor.NewClient(management, interceptor.Funcs{Update: func(_ context.Context, _ client.WithWatch, object client.Object, _ ...client.UpdateOption) error {
 		return apierrors.NewConflict(schema.GroupResource{Resource: "nodeadmissions"}, object.GetName(), errors.New("modified"))
 	}})
-	if done, _, err := conflicted.Execute(ctx, op, "Idle"); done || err != nil || holder() != RobotHeldVendor {
+	if done, _, err := conflicted.Execute(ctx, op, "Idle"); done || !apierrors.IsConflict(err) || holder() != RobotHeldVendor {
 		t.Fatalf("a conflicting idle: %v %v, held by %s", done, err, holder())
 	}
 	// Wanted as it is, so that nothing lowers or raises it.
@@ -186,7 +186,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 		t.Fatalf("hold: %v %v, held by %s, kept %q", done, err, holder(), kept())
 	}
 	said["# resume.sh"] = "install-spec=v1-abc.f00d\ngone=\n"
-	if done, _, err := conflicted.Execute(ctx, op, "Resume"); done || err != nil || holder() != RobotHeldVendor {
+	if done, _, err := conflicted.Execute(ctx, op, "Resume"); done || !apierrors.IsConflict(err) || holder() != RobotHeldVendor {
 		t.Fatalf("a conflicting resume: %v %v, held by %s", done, err, holder())
 	}
 	if done, err := run("Resume"); !done || err != nil || holder() != RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "POWER="+power()+"\n# resume.sh") {

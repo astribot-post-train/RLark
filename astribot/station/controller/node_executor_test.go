@@ -223,8 +223,8 @@ func TestDeleteNodeReadsAgainWhenTheAgentWroteTheNodeMeanwhile(t *testing.T) {
 	executor := &NodeLifecycleExecutor{Members: &memberClientStub{client: fake.NewSimpleClientset()}, Management: management}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
-	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || done {
-		t.Fatalf("a conflict is read again: done=%v err=%v", done, err)
+	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); !apierrors.IsConflict(err) || done {
+		t.Fatalf("a conflict, which the operation reads again after: done=%v err=%v", done, err)
 	}
 	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || !done {
 		t.Fatalf("then deleted: done=%v err=%v", done, err)

@@ -3,13 +3,16 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -58,6 +61,11 @@ func TestNodeOperationFailureIsTerminalUntilANewOperation(t *testing.T) {
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}
 	if _, err := newReconciler().Reconcile(ctx, req); err != nil {
 		t.Fatal(err)
+	}
+	// A write that lost to another writer is read again, not the end of the operation.
+	stub.err = fmt.Errorf("retire NetworkEnrollment: %w", apierrors.NewConflict(schema.GroupResource{Resource: "networkenrollments"}, "worker", errors.New("modified")))
+	if result, err := newReconciler().Reconcile(ctx, req); err != nil || result.RequeueAfter == 0 {
+		t.Fatalf("a conflict: %+v %v", result, err)
 	}
 	stub.err = errors.New("executor unavailable")
 	if _, err := newReconciler().Reconcile(ctx, req); err == nil {
@@ -110,7 +118,7 @@ func TestNodeOperationFailureIsTerminalUntilANewOperation(t *testing.T) {
 	if stored.Status.Phase != "Succeeded" || stored.Status.CompletedAt == nil {
 		t.Fatalf("not complete: %+v", stored.Status)
 	}
-	if strings.Join(stub.calls, " ") != "Preflight Uplink "+strings.Join(installerStages, " ") {
+	if strings.Join(stub.calls, " ") != "Preflight Uplink Uplink "+strings.Join(installerStages, " ") {
 		t.Fatalf("unexpected calls: %v", stub.calls)
 	}
 }
@@ -145,7 +153,7 @@ func TestNodeOperationFailureConditionsAreStableAndDoNotExposeInternalErrors(t *
 		reason string
 	}{
 		{stage: "Drain", err: ErrNodeIdentityChanged, reason: "NodeIdentityChanged"},
-		{stage: "Drain", err: ErrNodeDrainBlocked, reason: "DrainBlocked"},
+		{stage: "Drain", err: fmt.Errorf("%w: pod default/standalone has no verified controller or UID", ErrNodeDrainBlocked), reason: "DrainBlocked"},
 		{stage: "Drain", err: ErrNodeStageUnavailable, reason: "PrerequisiteUnavailable"},
 		{stage: "Preflight", err: ErrRejoinStateUnavailable, reason: "RejoinStateUnavailable"},
 		{stage: "Drain", err: errors.New("remote output includes sensitive internal detail"), reason: "StageFailed"},
@@ -160,6 +168,9 @@ func TestNodeOperationFailureConditionsAreStableAndDoNotExposeInternalErrors(t *
 		reason, message := nodeOperationFailureCondition(tc.stage, tc.err)
 		if reason != tc.reason || strings.Contains(message, "sensitive internal detail") {
 			t.Fatalf("stage=%q reason=%q message=%q", tc.stage, reason, message)
+		}
+		if tc.reason == "DrainBlocked" && !strings.Contains(message, "default/standalone") {
+			t.Fatalf("the message does not name the pod: %q", message)
 		}
 		if tc.reason == "MemberClusterUnreachable" && !strings.Contains(message, "member cluster API") {
 			t.Fatalf("member-cluster message does not name the cause: %q", message)

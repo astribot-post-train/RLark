@@ -67,7 +67,9 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, 
 			return false, err
 		}
 		eviction := &policyv1.Eviction{ObjectMeta: metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace}, DeleteOptions: &metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &pod.UID}}}
-		if err := client.PolicyV1().Evictions(pod.Namespace).Evict(ctx, eviction); err != nil && !apierrors.IsNotFound(err) {
+		if err := client.PolicyV1().Evictions(pod.Namespace).Evict(ctx, eviction); apierrors.IsTooManyRequests(err) { // a disruption budget
+			return false, fmt.Errorf("%w: pod %s/%s: %w", ErrNodeDrainBlocked, pod.Namespace, pod.Name, err)
+		} else if err != nil && !apierrors.IsNotFound(err) {
 			return false, fmt.Errorf("evict pod %s/%s: %w", pod.Namespace, pod.Name, err)
 		}
 	}
