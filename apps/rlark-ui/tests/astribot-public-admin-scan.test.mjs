@@ -174,7 +174,7 @@ test("admin scan and robot endpoints are in the method-and-path allowlist", () =
 });
 
 test("guest and station-operator cannot see or call administrator operations", () => {
-  const allow = guest.slice(guest.indexOf("function isGuestAllowedRequest"), guest.indexOf("async function guestFetch"));
+  const allow = guest.slice(guest.indexOf("const guestCalls"), guest.indexOf("async function guestFetch"));
   assert.match(allow, /\/api\/v1\/station\/stations/);
   assert.match(allow, /cameras/);
   assert.doesNotMatch(allow, /site-network/);
