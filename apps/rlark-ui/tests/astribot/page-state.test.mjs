@@ -3,12 +3,13 @@ import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
+import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
 import { copy } from "../../dist/test/i18n.js";
-import { findAll, hookRuntime, jsxRuntime, loadPage, settle } from "./hooks.mjs";
+import { findAll, hookRuntime, jsxRuntime, loadPage, settle, withParts } from "./hooks.mjs";
 
 const refused = (message) => Promise.reject(new Error(message));
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -93,21 +94,26 @@ async function openMachines() {
   const { react, render } = hookRuntime();
   let poll, ticked = ["a", "c"];
   const items = ["a", "b", "c"].map((name) => ({ name, node_class: "s1u", machine_type: "Robot", phase: "Discovered", admissible: true, discovery_scan_id: "scan", last_seen: new Date().toISOString() }));
-  const { UnjoinedMachines } = loadPage("UnjoinedMachines.tsx", {
-    react, "react/jsx-runtime": jsxRuntime,
+  const modules = {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
     "../api": { machinesApi: { list: async () => ({ items, classes: { s1u: { labels: { zone: "x" } } } }) }, nodeJoinsApi: { list: async () => [] } },
     "../components/DiscoveryScan": { DiscoveryScanControl: "DiscoveryScanControl", useDiscoveryScan: () => ({ scan: { id: "scan", phase: "Succeeded" } }) },
-    "../components/useAction": { useAction: useActionOf(react) },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
     "../lib/machineJoin": { machineJoinProgress: () => ({ running: 0 }) },
     "../lib/machine.js": machine,
-    "./UnjoinedMachineRows": { ScannedMachineCard: "Card", ManualSSHRow: "Row", machineKindLabel: () => "" },
+    "../lib/machineSelection": machineSelection,
+    "./UnjoinedMachineRows": { ScannedMachineCard: "Card", ManualSSHRow: "Row" },
     "./JoinMachinesDialog": { JoinMachinesDialog: "Dialog" },
+  };
+  const { UnjoinedMachines } = loadPage("UnjoinedMachines.tsx", {
+    ...modules,
+    "./useUnjoinedMachines": loadPage("useUnjoinedMachines.ts", modules),
+    "./UnjoinedMachineSelection": loadPage("UnjoinedMachineSelection.tsx", modules),
   });
-  const page = () => render(() => UnjoinedMachines({
+  const page = () => withParts(render(() => UnjoinedMachines({
     zh: false, clusterID: "c1", site: "lab", scanEnabled: true, ticked,
     setTicked: (update) => { ticked = typeof update === "function" ? update(ticked) : update; },
-  }));
+  })));
   page();
   await poll();
   const one = (match) => findAll(page(), match)[0]?.props;
@@ -141,11 +147,13 @@ test("a refused machine stays in the dialog with its labels, and Cancel keeps th
 });
 
 test("only a machine that can join here is told to click Join", () => {
-  const { ScannedMachineCard } = loadPage("UnjoinedMachineRows.tsx", { "react/jsx-runtime": jsxRuntime, "../lib/machine.js": machine });
-  const stopped = (extra) => JSON.stringify(ScannedMachineCard({
+  const { ScannedMachineCard } = loadPage("UnjoinedMachineRows.tsx", {
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/machine.js": machine, "../lib/machineSelection": machineSelection,
+  });
+  const stopped = (extra) => JSON.stringify(withParts(ScannedMachineCard({
     zh: false, clusterID: "c1", now: Date.now(), classes: { s1u: {} },
     machine: { name: "m", node_class: "s1u", machine_type: "Robot", phase: "Admitted", ...extra },
-  })).includes("click Join to retry");
+  }))).includes("click Join to retry");
   assert.equal(stopped({ admissible: true, problem: "JoinStopped" }), true);
   assert.equal(stopped({ admissible: false, joining: true, admit_cluster_id: "c2" }), false);
 });

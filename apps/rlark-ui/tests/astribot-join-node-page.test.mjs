@@ -5,7 +5,11 @@ import test from "node:test";
 const joinFiles = [
   "JoinNode.tsx",
   "UnjoinedMachines.tsx",
+  "UnjoinedMachineFilters.tsx",
+  "UnjoinedMachineSelection.tsx",
   "UnjoinedMachineRows.tsx",
+  "useUnjoinedMachines.ts",
+  "../lib/machineSelection.ts",
   "ClassCredentialsPanel.tsx",
   "SSHJoin.tsx",
   "JoinCode.tsx",
@@ -34,7 +38,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /const scanned = scanJoinMachines\(list\?\.items \?\? \[\], clusterID, now, scanID\)/);
   assert.match(page, /<DiscoveryScanControl/);
   assert.doesNotMatch(page, /siteDiscovery\.intervalSeconds/);
-  assert.match(page, /Unknown: zh \? "类型待确认" : "Unclassified"/);
+  assert.match(page, /Unknown: t\("类型待确认", "Unclassified"\)/);
   assert.match(page, /open = accessOpen \?\? \(scanClasses.length > 0 && !allClassesConfigured\)/);
   assert.match(page, /className="join-body"/);
   assert.match(page, /className="join-main"/);
@@ -44,7 +48,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /className="join-machine-location"/);
   assert.match(page, /className="join-machine-reach"/);
   assert.match(page, /hasRegisteredRobotClass\(machine, (?:list\?\.classes \?\? \{\}|classes)\)/);
-  assert.match(page, /reach \? \([\s\S]*Orin \{zh \? "上联" : "entry"\}[\s\S]*SSH ·/);
+  assert.match(page, /reach && \([\s\S]*Orin \{t\("上联", "entry"\)\}[\s\S]*!reach && Boolean\(machine\.port\) && \([\s\S]*SSH ·/);
   assert.match(page, /className="join-machine-action"/);
   assert.match(page, /className={`join-selection-bar/);
   assert.doesNotMatch(page, /className="join-hero"/);
