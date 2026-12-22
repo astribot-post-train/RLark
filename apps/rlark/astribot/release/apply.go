@@ -52,8 +52,11 @@ type Run struct {
 	// checks of every later stage, which compare with the baseline taken before the run, take an Addon at that
 	// version as the run made it (going back, addons is the first stage, and the agents' stages come after it).
 	addonVersions map[string]string
-	memberGuards  map[string]*clusterupgrade.Guard
-	stockDeferred map[string]string
+	// notReadyAddons are the Addons ("<cluster>/<addon>") that were not Ready before the run, or before the one that
+	// stopped and this one goes on from: some sit in Installing on a good day, and none of them is waited for.
+	notReadyAddons []string
+	memberGuards   map[string]*clusterupgrade.Guard
+	stockDeferred  map[string]string
 }
 
 // StageError is a run stopped at a stage, with what it read there.
@@ -223,28 +226,14 @@ func (r *Run) Apply(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	if len(plan) != 0 {
-		ctx, releaseMembers, err := r.holdMembers(ctx)
-		if err != nil {
-			return err
-		}
-		defer releaseMembers()
-		// Use the lease-scoped context for every subsequent read and write.
-		return r.applyLocked(ctx)
-	}
-	current, err = r.Site.Read(ctx)
+	ctx, releaseMembers, err := r.holdMembers(ctx)
 	if err != nil {
 		return err
 	}
-	lockedPlan, err := r.Plan(ctx, current)
-	if err != nil {
-		return err
-	}
-	if len(lockedPlan) > 0 {
-		return fmt.Errorf("site changed while acquiring the release lock; rerun to review the new plan")
-	}
-	r.log.printf("the site runs release %s as stated; nothing to do", r.Name)
-	return r.record(ctx, current)
+	defer releaseMembers()
+	// Use the lease-scoped context for every subsequent read and write. An empty plan is walked too: a run that
+	// stopped may have written everything and left it not settled.
+	return r.applyLocked(ctx)
 }
 
 func (r *Run) applyLocked(ctx context.Context) error {
@@ -265,12 +254,20 @@ func (r *Run) applyLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	notReady := filepath.Join(r.Site.Environment.State, "not-ready-addons.json")
+	if err := r.keepNotReadyAddons(notReady, baseline); err != nil {
+		return err
+	}
 	stages, err := r.Stages()
 	if err != nil {
 		return err
 	}
 	for _, stage := range stages {
 		if err := r.stage(ctx, stage, baseline); err != nil {
+			// A lease lost cancels the work: the cause says which, and who holds it.
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				err = context.Cause(ctx)
+			}
 			// Whatever stopped it, the site may be between two states: where, and the way back.
 			var stopped *StageError
 			if !errors.As(err, &stopped) {
@@ -282,6 +279,9 @@ func (r *Run) applyLocked(ctx context.Context) error {
 			r.log.printf("to go on from here: the same command again (a stage that is as the release states is passed)")
 			return stopped
 		}
+	}
+	if err := os.Remove(notReady); err != nil {
+		return err
 	}
 	if len(r.stockDeferred) > 0 {
 		r.log.printf("release %s: stock upgrade configuration deferred on %d member(s)", r.Name, len(r.stockDeferred))
@@ -296,7 +296,7 @@ func (r *Run) applyLocked(ctx context.Context) error {
 
 // recordBefore writes the state before the run, which a run back is taken to, and opens the run's log beside it.
 func (r *Run) recordBefore(current State) (string, *os.File, error) {
-	stamp := time.Now().UTC().Format("20060102-150405")
+	stamp := time.Now().UTC().Format("20060102-150405.000")
 	if err := os.MkdirAll(r.Site.Environment.State, 0o700); err != nil {
 		return "", nil, err
 	}
@@ -542,7 +542,7 @@ func (r *Run) wait(ctx context.Context, what string, timeout time.Duration, read
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return context.Cause(ctx)
 		case <-time.After(r.Poll):
 		}
 	}
@@ -591,13 +591,20 @@ func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (stri
 	return strings.Join(left, "; "), nil
 }
 
-// stationAPIReady is what keeps Station API from being ready and from serving the installer this run laid down.
+// stationAPIReady is what keeps Station API from being ready and from serving the stated installer, which a run that
+// finds the service as stated has not laid down itself.
 func (r *Run) stationAPIReady(ctx context.Context, _ Snapshot) ([]string, error) {
 	if err := r.Site.Station.Ready(ctx, stationAPI); err != nil {
 		return []string{stationAPI + ": " + err.Error()}, nil
 	}
 	if r.installerSum == "" {
-		return nil, nil
+		compose, err := r.Site.Plane.Compose(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.layInstaller(ctx, State{Compose: compose}); err != nil {
+			return nil, err
+		}
 	}
 	served, err := r.Site.Station.Served(ctx)
 	if err != nil {

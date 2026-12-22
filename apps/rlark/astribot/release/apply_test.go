@@ -76,6 +76,12 @@ type fakeSite struct {
 	stuck string
 	// unrolled is a DaemonSet ("<cluster>/<name>") whose Pods the cluster agent does not come to replace.
 	unrolled string
+	// stuckAddon is an Addon ("<cluster>/<name>") that never gets Ready once it is written.
+	stuckAddon string
+	// meanwhile runs once, when the site's cache Addon is written: what someone else changes while it settles.
+	meanwhile func()
+	// conflicts is how many writes of a cluster agent's Deployment meet another's.
+	conflicts int
 	// resets is how many Addon writes the management plane fails as one that is busy fails them.
 	resets int
 	// alsoRecreate is a Pod owner that a write of the cluster agent also
@@ -179,6 +185,10 @@ func newFakeSite(t *testing.T) *fakeSite {
 		}
 		member.PrependReactor("update", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
 			deployment := action.(k8stesting.UpdateAction).GetObject().(*appsv1.Deployment)
+			if s.conflicts > 0 {
+				s.conflicts--
+				return true, nil, apierrors.NewConflict(schema.GroupResource{Group: "apps", Resource: "deployments"}, deployment.Name, errors.New("the object has been modified"))
+			}
 			s.writes = append(s.writes, fmt.Sprintf("%s deployment %s %s", cluster, deployment.Name, deployment.Spec.Template.Spec.Containers[0].Image))
 			_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, deployment, deployment.Namespace)
 			s.rollDeployment(cluster, deployment)
@@ -375,7 +385,15 @@ func (s *fakeSite) reactors() {
 		s.writes = append(s.writes, fmt.Sprintf("addon %s/%s %s", addon.GetNamespace(), addon.GetName(), version))
 		addon.SetGeneration(addon.GetGeneration() + 1)
 		_ = unstructured.SetNestedField(addon.Object, addon.GetGeneration(), "status", "observedGeneration")
-		_ = unstructured.SetNestedField(addon.Object, "Ready", "status", "phase")
+		phase := "Ready"
+		if addon.GetNamespace()+"/"+addon.GetName() == s.stuckAddon {
+			phase = "Upgrading"
+		}
+		_ = unstructured.SetNestedField(addon.Object, phase, "status", "phase")
+		if s.meanwhile != nil && addon.GetName() == "site-registry" {
+			s.meanwhile()
+			s.meanwhile = nil
+		}
 		_ = unstructured.SetNestedField(addon.Object, version, "status", "version")
 		if was, _, _ := unstructured.NestedString(addon.Object, "status", "image"); addon.GetName() == "s1u-robot" && was != image {
 			_ = unstructured.SetNestedField(addon.Object, image, "status", "image")
@@ -651,7 +669,7 @@ func TestApplyWalksTheStagesInOrderAndReadsBack(t *testing.T) {
 
 func TestApplyWaitsForAGatewayThatIsStarting(t *testing.T) {
 	s := newFakeSite(t)
-	s.resets = 2
+	s.resets, s.conflicts = 2, 1
 	_, environment, release := writeFiles(t)
 	desired := environment.Desired(release, testClusters)
 	var out bytes.Buffer
@@ -745,8 +763,106 @@ func TestApplyGoesOnWhereARunStopped(t *testing.T) {
 	if err := newRun(t, s, environment, desired, &out).Apply(context.Background()); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if len(s.put) != 1 || !strings.Contains(out.String(), "station-api: as the release states, nothing to do") || !slices.Contains(s.writes, "compose station-controller "+newRLark) {
+	if !strings.Contains(out.String(), "station-api: as the release states, nothing to do") || !slices.Contains(s.writes, "compose station-controller "+newRLark) {
 		t.Errorf("the run did not go on at the controller: %v %v\n%s", s.put, s.writes, out.String())
+	}
+}
+
+func (s *fakeSite) setAddon(cluster, name, value string, field ...string) {
+	object, err := s.management.Tracker().Get(addonGVR, cluster, name)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	addon := object.(*unstructured.Unstructured).DeepCopy()
+	_ = unstructured.SetNestedField(addon.Object, value, field...)
+	if err := s.management.Tracker().Update(addonGVR, addon, cluster); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// A run that stopped with everything written and an Addon not Ready leaves an empty plan: the same command again
+// still waits for that Addon, and is done only once it is Ready.
+func TestARunAfterOneThatStoppedWaitsForWhatThatOneWrote(t *testing.T) {
+	s := newFakeSite(t)
+	s.stuckAddon = "lab/s1u-robot"
+	_, environment, release := writeFiles(t)
+	desired := environment.Desired(release, testClusters)
+	desired.Record = map[string]string{"release": "candidate"}
+	for i := range 2 {
+		var out bytes.Buffer
+		err := newRun(t, s, environment, desired, &out).Apply(context.Background())
+		var stopped *StageError
+		if !errors.As(err, &stopped) || stopped.Stage != "addons" || !strings.Contains(stopped.Reading, "lab/s1u-robot: Upgrading") {
+			t.Fatalf("run %d: %v\n%s", i, err, out.String())
+		}
+		if i == 1 && !strings.Contains(out.String(), "environment live: 0 changes") {
+			t.Fatalf("the plan is not empty:\n%s", out.String())
+		}
+	}
+	if record, _ := readRecord(context.Background(), s.mcore); record != nil {
+		t.Fatalf("a release that did not settle is recorded: %v", record)
+	}
+	s.setAddon("lab", "s1u-robot", "Ready", "status", "phase")
+	var out bytes.Buffer
+	if err := newRun(t, s, environment, desired, &out).Apply(context.Background()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(environment.State, "not-ready-addons.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a run that is done left what the next one must not read: %v", err)
+	}
+}
+
+// An Addon that was not Ready before the run is written and not waited for, and those after it are written too.
+func TestAnAddonNotReadyBeforeTheRunHoldsNothingUp(t *testing.T) {
+	s := newFakeSite(t)
+	s.stuckAddon = "lab/site-registry"
+	s.setAddon("lab", "site-registry", "Installing", "status", "phase")
+	_, environment, release := writeFiles(t)
+	var out bytes.Buffer
+	if err := newRun(t, s, environment, environment.Desired(release, testClusters), &out).Apply(context.Background()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if !slices.Contains(s.writes, "addon lab/s1u-robot v1.3.9") {
+		t.Errorf("the Addon after it is not written: %v", s.writes)
+	}
+}
+
+// A value the release does not state, set while an earlier Addon settles, stays.
+func TestAnAddonKeepsAValueSetDuringTheRun(t *testing.T) {
+	s := newFakeSite(t)
+	s.meanwhile = func() { s.setAddon("lab", "s1u-robot", "now", "spec", "values", "reboot") }
+	_, environment, release := writeFiles(t)
+	var out bytes.Buffer
+	run := newRun(t, s, environment, environment.Desired(release, testClusters), &out)
+	if err := run.Apply(context.Background()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if values := mustRead(t, run.Site).Clusters["lab"].Addons["s1u-robot"].Values; values["reboot"] != "now" || values["image"] != newRobot {
+		t.Errorf("the values: %v", values)
+	}
+}
+
+// leaseLosingStation loses the run's lease while Station is asked whether it is ready.
+type leaseLosingStation struct {
+	*fakeSite
+	lose func()
+}
+
+func (s leaseLosingStation) Ready(ctx context.Context, _ string) error {
+	s.lose()
+	return ctx.Err()
+}
+
+func TestARunThatLostItsLeaseSaysSo(t *testing.T) {
+	s := newFakeSite(t)
+	_, environment, release := writeFiles(t)
+	ctx, stop := context.WithCancelCause(context.Background())
+	var out bytes.Buffer
+	run := newRun(t, s, environment, environment.Desired(release, testClusters), &out)
+	run.Timeout = time.Minute
+	run.Site.Station = leaseLosingStation{s, func() { stop(fmt.Errorf("%w: %q", errSiteLeaseReplaced, "someone else")) }}
+	if err := run.Apply(ctx); err == nil || !strings.Contains(out.String(), `STOPPED at station-api: site release lease was taken by another holder: "someone else"`) {
+		t.Fatalf("%v\n%s", err, out.String())
 	}
 }
 

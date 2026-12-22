@@ -17,9 +17,10 @@ import (
 // the catalog does not have): asking again does not help.
 var ErrRefused = errors.New("refused")
 
-// PutAddon writes an Addon of a cluster at the version and values given as the Gateway writes one, as the command's
-// own identity in kcp: its Package published first, its required values there (addons.Publish).
-func (s *Site) PutAddon(ctx context.Context, cluster, name string, addon AddonState, install bool) error {
+// PutAddon writes an Addon of a cluster at the version and values stated, over the values it has now, as the Gateway
+// writes one, as the command's own identity in kcp: its Package published first, its required values there
+// (addons.Publish).
+func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonState, install bool) error {
 	managed, err := readCluster(ctx, s.Management, cluster)
 	if err != nil {
 		return err
@@ -37,17 +38,18 @@ func (s *Site) PutAddon(ctx context.Context, cluster, name string, addon AddonSt
 			return err
 		}
 	}
-	meta, err := addons.Publish(ctx, s.Core.CoreV1().ConfigMaps(namespace), namespace, object.Spec.AddonName, addon.Version)
+	meta, err := addons.Publish(ctx, s.Core.CoreV1().ConfigMaps(namespace), namespace, object.Spec.AddonName, stated.Version)
 	if errors.Is(err, addons.ErrNotInCatalog) || errors.Is(err, addons.ErrPublishedOtherwise) {
 		return fmt.Errorf("%s/%s: %w: %w", cluster, name, ErrRefused, err)
 	}
 	if err != nil {
 		return err
 	}
-	if missing := addons.MissingRequired(meta, addon.Values); len(missing) > 0 {
+	values := Merged(AddonState{Values: object.Spec.Values}, stated).Values
+	if missing := addons.MissingRequired(meta, values); len(missing) > 0 {
 		return fmt.Errorf("%s/%s: %w: required parameters are missing: %v", cluster, name, ErrRefused, missing)
 	}
-	object.Spec.Version, object.Spec.Values = meta.Version, addon.Values
+	object.Spec.Version, object.Spec.Values = meta.Version, values
 	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&object)
 	if err != nil {
 		return err

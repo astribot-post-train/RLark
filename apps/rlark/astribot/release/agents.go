@@ -61,8 +61,12 @@ func (r *Run) stationAgentChanges(ctx context.Context, current State) ([]Change,
 func (r *Run) setAgents(ctx context.Context, _ State) error {
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		member, want := r.Site.Members[name], r.Desired.Clusters[name]
-		deployment, err := setAgent(ctx, member, want, r.memberLease(name))
-		if err != nil {
+		var deployment string
+		// The Deployment's controller writes its status meanwhile: a write that conflicts reads it anew.
+		if err := r.retryWrite(ctx, func() (err error) {
+			deployment, err = setAgent(ctx, member, want, r.memberLease(name))
+			return err
+		}); err != nil {
 			return fmt.Errorf("cluster %s: %w", name, err)
 		}
 		if err := r.wait(ctx, "cluster-agents: cluster "+name, r.Timeout, func() (string, error) {

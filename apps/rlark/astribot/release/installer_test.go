@@ -21,7 +21,7 @@ import (
 const newInstaller = "registry.rlark.internal:5443/rlark/staging-artifact@sha256:bbbbbbbbbbbb00000000000000000000000000000000000000000000000000b1"
 
 // The environment's installer is laid down before Station API is started on it, and Station API serves it before the
-// stage is done; a site that has it has nothing done for it.
+// stage is done; a site that has it writes nothing, and is still asked what it serves.
 func TestApplyLaysDownTheEnvironmentsInstaller(t *testing.T) {
 	s := newFakeSite(t)
 	_, environment, release := writeFiles(t)
@@ -38,18 +38,21 @@ func TestApplyLaysDownTheEnvironmentsInstaller(t *testing.T) {
 		t.Fatalf("laid down %v, the values %v\n%s", s.put, s.compose.Variables, out.String())
 	}
 	out.Reset()
-	if err := newRun(t, s, environment, desired, &out).Apply(context.Background()); err != nil || len(s.put) != 1 {
+	if err := newRun(t, s, environment, desired, &out).Apply(context.Background()); err != nil || !slices.Equal(s.put, []string{newInstaller, newInstaller}) {
 		t.Fatalf("a second run: %v, laid down %v\n%s", err, s.put, out.String())
 	}
 
 	// A Station API that serves another installer than the one laid down does not settle.
 	release.Images["installer-"+environment.Name] = strings.Replace(newInstaller, "b1", "b2", 1)
 	desired.Compose = environment.Compose(Tree{Compose: s.compose.File}, release)
-	stale := newRun(t, s, environment, desired, &out)
-	stale.Site.Station = staleStation{s}
-	var stopped *StageError
-	if err := stale.Apply(context.Background()); !errors.As(err, &stopped) || stopped.Stage != "station-api" || !strings.Contains(stopped.Reading, "serves an installer of SHA-256") {
-		t.Fatalf("a stale installer: %v", err)
+	// Nor does it in the run after, which finds the service itself as stated.
+	for range 2 {
+		stale := newRun(t, s, environment, desired, &out)
+		stale.Site.Station = staleStation{s}
+		var stopped *StageError
+		if err := stale.Apply(context.Background()); !errors.As(err, &stopped) || stopped.Stage != "station-api" || !strings.Contains(stopped.Reading, "serves an installer of SHA-256") {
+			t.Fatalf("a stale installer: %v", err)
+		}
 	}
 }
 

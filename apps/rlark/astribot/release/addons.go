@@ -2,8 +2,11 @@ package release
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -15,8 +18,8 @@ func (r *Run) putAddons(ctx context.Context, current State) error {
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		for _, name := range addonOrder(r.Desired.Clusters[cluster].Addons, r.Desired) {
 			was, installed := current.Clusters[cluster].Addons[name]
-			want := Merged(was, r.Desired.Clusters[cluster].Addons[name])
-			if installed && was.Version == want.Version && maps.Equal(was.Values, want.Values) {
+			want := r.Desired.Clusters[cluster].Addons[name]
+			if installed && was.Version == want.Version && maps.Equal(was.Values, Merged(was, want).Values) {
 				continue
 			}
 			if err := r.retryWrite(ctx, func() error {
@@ -32,6 +35,9 @@ func (r *Run) putAddons(ctx context.Context, current State) error {
 					r.addonVersions = map[string]string{}
 				}
 				r.addonVersions[cluster+"/"+name] = want.Version
+			}
+			if slices.Contains(r.notReadyAddons, cluster+"/"+name) {
+				continue
 			}
 			// An Addon others pull through (a site's cache) is ready before the next is written.
 			if err := r.wait(ctx, "addons: "+cluster+"/"+name, r.Timeout, func() (string, error) { return r.addonSettled(ctx, cluster, name) }); err != nil {
@@ -60,13 +66,36 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 	return ordered
 }
 
-// addonsLeft are the stated Addons not yet ready at their version; one that was not Ready before the run (some sit in
-// Installing on a good day) is not waited for.
-func (r *Run) addonsLeft(ctx context.Context, baseline Snapshot) ([]string, error) {
+// keepNotReadyAddons reads notReadyAddons from the file at path, or writes it there from baseline when no earlier run
+// left one. The file goes when a run is done: a run after one that stopped still waits for what that one wrote, which
+// its own baseline shows not Ready.
+func (r *Run) keepNotReadyAddons(path string, baseline Snapshot) error {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", data, path)
+		return json.Unmarshal(data, &r.notReadyAddons)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	r.notReadyAddons = []string{}
+	for _, id := range slices.Sorted(maps.Keys(baseline.Addons)) {
+		if baseline.Addons[id].Phase != "Ready" {
+			r.notReadyAddons = append(r.notReadyAddons, id)
+		}
+	}
+	if data, err = json.Marshal(r.notReadyAddons); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+// addonsLeft are the stated Addons not yet ready at their version, but notReadyAddons.
+func (r *Run) addonsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
 	var left []string
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters[cluster].Addons)) {
-			if was, found := baseline.Addons[cluster+"/"+name]; found && was.Phase != "Ready" {
+			if slices.Contains(r.notReadyAddons, cluster+"/"+name) {
 				continue
 			}
 			reading, err := r.addonSettled(ctx, cluster, name)
