@@ -162,7 +162,7 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
   const restartAPI = apiSource.slice(apiSource.indexOf("requestRestart(node:"), apiSource.indexOf("// Home (初始姿势)"));
   assert.match(restartAPI, /if \(webBase\(\) === "\/rlark"\)/);
-  assert.match(restartAPI, /nodePath\(node, "machine-restart", namespace\)[\s\S]*?method: "POST"/);
+  assert.match(restartAPI, /nodePath\(node\)\}\/machine-restart`, \{ namespace \}[\s\S]*?method: "POST"/);
   assert.match(restartAPI, /return nodesApi\.patch\(node,[\s\S]*?RESTART_REQUEST_LABEL/);
   assert.match(apiSource, /machine-restart/);
   assert.match(apiSource, /labels: \{ \[RESTART_REQUEST_LABEL\]: requestID \}/);

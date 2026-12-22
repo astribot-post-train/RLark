@@ -181,14 +181,12 @@ export type CameraMediaClient = {
   requestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
 };
 
-// What of a node's cameras is asked for: their report (""), or a path under it. nodeUID pins the request to the node
-// the page listed, so a node replaced under the same name is not shown instead.
-function nodeCamerasPath(node: string, resource: string, query: { namespace: string; fps?: number; node_uid?: string }): string {
-  return withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras${resource}`, query);
-}
+// A node's camera report, and what is under it. nodeUID pins a request to the node the page listed, so a node replaced
+// under the same name is not shown instead.
+const nodeCamerasPath = (node: string) => `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras`;
 
 export function camerasPath(node: string, namespace: string, nodeUID?: string): string {
-  return nodeCamerasPath(node, "", { namespace, node_uid: nodeUID });
+  return withQuery(nodeCamerasPath(node), { namespace, node_uid: nodeUID });
 }
 
 // A view's newest JPEG (its age in the header X-Age-Seconds; 404 the body has no such view, 503 no frame yet).
@@ -198,7 +196,7 @@ export function cameraFramePath(
   view: CameraView,
   nodeUID?: string,
 ): string {
-  return nodeCamerasPath(node, `/${view}.jpg`, { namespace, node_uid: nodeUID });
+  return withQuery(`${nodeCamerasPath(node)}/${view}.jpg`, { namespace, node_uid: nodeUID });
 }
 
 // The preview rates a camera can be streamed at, slowest first. A robot wall with several cards starts every
@@ -214,7 +212,7 @@ export function cameraStreamPath(
   fps: number,
   nodeUID?: string,
 ): string {
-  return nodeCamerasPath(node, `/${view}/stream`, { namespace, fps, node_uid: nodeUID });
+  return withQuery(`${nodeCamerasPath(node)}/${view}/stream`, { namespace, fps, node_uid: nodeUID });
 }
 
 export function readCameraAge(header: string | null): number | undefined {

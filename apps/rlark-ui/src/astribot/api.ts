@@ -13,13 +13,10 @@ import type { RobotVR } from "./lib/robotVR.js";
 import type { IssuedNodeAdmission, NodeAdmission, SiteNode } from "./lib/siteNodeDisplay.js";
 import { webBase } from "./lib/webBase.js";
 
-// The Gateway's route for one field or action of a management-plane Node.
-const nodePath = (node: string, sub: string, namespace: string, query: Record<string, string | number> = {}) =>
-  withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/${sub}`, { namespace, ...query });
-
-// What a station reports of the node it runs on; nodeUID pins the read to that node.
-const stationPath = (name: string, sub: string, clusterID: string, nodeUID: string) =>
-  withQuery(`/api/v1/station/stations/${encodeURIComponent(name)}/${sub}`, { cluster_id: clusterID, node_uid: nodeUID });
+// The Gateway's routes of one management-plane Node and of one station. What a call reads or writes is spelled where it
+// is made: rlarkctl's coverage test reads the console's requests out of this source.
+const nodePath = (node: string) => `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}`;
+const stationPath = (name: string) => `/api/v1/station/stations/${encodeURIComponent(name)}`;
 
 interface Condition {
   type: string;
@@ -203,10 +200,10 @@ export const stationsApi = {
     return requestJson<StationSummary>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
   },
   bodyState(name: string, clusterID: string, nodeUID: string, signal: AbortSignal) {
-    return requestJson<StationBodyState>(stationPath(name, "body-state", clusterID, nodeUID), { signal });
+    return requestJson<StationBodyState>(withQuery(`${stationPath(name)}/body-state`, { cluster_id: clusterID, node_uid: nodeUID }), { signal });
   },
   runningImages(name: string, clusterID: string, nodeUID: string, signal?: AbortSignal) {
-    return requestJson<{ items: StationRunningImage[] }>(stationPath(name, "running-images", clusterID, nodeUID), { signal });
+    return requestJson<{ items: StationRunningImage[] }>(withQuery(`${stationPath(name)}/running-images`, { cluster_id: clusterID, node_uid: nodeUID }), { signal });
   },
   listNodeOperations(clusterID: string, signal?: AbortSignal, pageToken?: string) {
     return requestJson<Page<NodeOperation>>(withQuery("/api/v1/station/node-operations", { cluster_id: clusterID, limit: 100, continue: pageToken || undefined }), { signal });
@@ -234,19 +231,19 @@ export const stationsApi = {
   // Who is to hold a robot: its vendor's software or RLark.
   // offline: a return of a robot that does not answer, whose handover on the robot RLark does once it answers again.
   setRobotHolder(node: string, namespace: string, holder: RobotHolder, offline = false) {
-    return request(nodePath(node, "robot-holder", namespace), { method: "PUT", body: offline ? { holder, offline } : { holder } });
+    return request(withQuery(`${nodePath(node)}/robot-holder`, { namespace }), { method: "PUT", body: offline ? { holder, offline } : { holder } });
   },
   // Toggle a robot's locate call: a red lamp, with a voice every 10 s unless its calls are muted.
   setRobotCall(node: string, namespace: string, active: boolean) {
-    return request(nodePath(node, "robot-call", namespace), { method: "PUT", body: { active } });
+    return request(withQuery(`${nodePath(node)}/robot-call`, { namespace }), { method: "PUT", body: { active } });
   },
   // Set desired call mute state on a robot Node (rlark.io/robot-call-mute): true = red lamp only, false = lamp + voice.
   setRobotCallMute(node: string, namespace: string, muted: boolean) {
-    return request(nodePath(node, "robot-call-mute", namespace), { method: "PUT", body: { muted } });
+    return request(withQuery(`${nodePath(node)}/robot-call-mute`, { namespace }), { method: "PUT", body: { muted } });
   },
   // Set desired pose state on a robot Node (rlark.io/robot-pose, the Gateway writes "home.<when>"): "home" = keep at HOME when idle, "" = any pose.
   setRobotPose(node: string, namespace: string, desired: "" | "home") {
-    return request(nodePath(node, "robot-pose", namespace), { method: "PUT", body: { desired } });
+    return request(withQuery(`${nodePath(node)}/robot-pose`, { namespace }), { method: "PUT", body: { desired } });
   },
   // A whole-machine restart is a one-shot Node label, not a command: the robot's node tuner runs it once per value,
   // under its node-profile, emergency-stop and fault guards, and reports the outcome in
@@ -255,7 +252,7 @@ export const stationsApi = {
   // outstanding-request check makes the write conditional: a 409 means another request changed the Node first.
   requestRestart(node: string, namespace: string, requestID: string, resourceVersion?: string, nodeUID?: string) {
     if (webBase() === "/rlark") {
-      return request(nodePath(node, "machine-restart", namespace), {
+      return request(withQuery(`${nodePath(node)}/machine-restart`, { namespace }), {
         method: "POST", body: { request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion },
       });
     }
@@ -591,7 +588,7 @@ export const selfHealApi = {
 // A Node's display name: an empty one clears it; its metadata.name never changes.
 export const displayNameApi = {
   node(name: string, namespace: string, displayName: string) {
-    return requestJson<CRDNode>(nodePath(name, "display-name", namespace), {
+    return requestJson<CRDNode>(withQuery(`${nodePath(name)}/display-name`, { namespace }), {
       method: "PUT",
       body: { displayName },
     });
@@ -626,14 +623,14 @@ export type HostHistory = {
 
 export function readHost(node: string, namespace: string, signal: AbortSignal) {
   return requestJson<{ nodes: Record<string, HostSummary> }>(
-    nodePath(node, "hardware-summary", namespace),
+    withQuery(`${nodePath(node)}/hardware-summary`, { namespace }),
     { signal },
   );
 }
 
 export function readTrend(node: string, namespace: string, metric: HostMetric, hours: number, signal: AbortSignal) {
   return requestJson<HostHistory>(
-    nodePath(node, "hardware-history", namespace, { metric, hours }),
+    withQuery(`${nodePath(node)}/hardware-history`, { namespace, metric, hours }),
     { signal },
   );
 }

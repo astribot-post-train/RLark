@@ -30,21 +30,21 @@ export interface RegistryTagDetailPage {
   next: string;
 }
 
-const registryPath = (id: string, sub: string, query: Record<string, string> = {}) =>
-  `/api/v1/image-registries/${encodeURIComponent(id)}/${sub}${withSlashes(withQuery("", query))}`;
+const registryPath = (id: string) => `/api/v1/image-registries/${encodeURIComponent(id)}`;
+const browseQuery = (path: string, query: Record<string, string>) => path + withSlashes(withQuery("", query));
 
 // A page continues from the last one's `next` as `last`.
 export const registryBrowseApi = {
   password(id: string, signal?: AbortSignal) {
-    return requestJson<{ password: string }>(registryPath(id, "password"), { signal });
+    return requestJson<{ password: string }>(`${registryPath(id)}/password`, { signal });
   },
   repositories(id: string, last = "", signal?: AbortSignal) {
-    return requestJson<{ items: string[]; next: string }>(registryPath(id, "repositories", { last }), { signal });
+    return requestJson<{ items: string[]; next: string }>(browseQuery(`${registryPath(id)}/repositories`, { last }), { signal });
   },
   tags(id: string, repository: string, last = "", signal?: AbortSignal) {
-    return requestJson<{ items: string[]; next: string }>(registryPath(id, "tags", { repository, last }), { signal });
+    return requestJson<{ items: string[]; next: string }>(browseQuery(`${registryPath(id)}/tags`, { repository, last }), { signal });
   },
   tagDetails(id: string, repository: string, last = "", signal?: AbortSignal) {
-    return requestJson<RegistryTagDetailPage>(registryPath(id, "tag-details", { repository, last }), { signal });
+    return requestJson<RegistryTagDetailPage>(browseQuery(`${registryPath(id)}/tag-details`, { repository, last }), { signal });
   },
 };
