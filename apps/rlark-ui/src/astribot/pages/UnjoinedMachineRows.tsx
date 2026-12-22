@@ -188,7 +188,7 @@ export function ScannedMachineCard({
                 <ReachCell zh={zh} reach={reach.x86} machine={machine} now={now} />
               </div>
             </div>
-            {!inProgress && machine.phase === "Admitted" && (
+            {!inProgress && machine.admissible && machine.phase === "Admitted" && (
               <small className="join-reach-reason">
                 {zh
                   ? "入网停住了，点击加入可重新发起入网"

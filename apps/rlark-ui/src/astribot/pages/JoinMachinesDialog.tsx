@@ -43,7 +43,7 @@ export function JoinMachinesDialog({
   canSubmitMachines: () => boolean;
   onUseCode: () => void;
   onClose: () => void;
-  onJoined: () => Promise<unknown> | void;
+  onJoined: (joined: string[]) => Promise<unknown>;
 }) {
   const t = bilingual(zh);
   const [credentials, setCredentials] = useState<Record<string, JoinCredentialInput>>({});
@@ -54,7 +54,8 @@ export function JoinMachinesDialog({
         ? "Server"
         : "Unknown",
   );
-  const [nodeClass, setNodeClass] = useState(machines.length === 1 ? machines[0].node_class : "");
+  const [pickedClass, setPickedClass] = useState("");
+  const nodeClass = pickedClass || (machines.length === 1 ? machines[0].node_class : "");
   const [numbers, setNumbers] = useState<Record<string, string>>({});
   const [customModel, setCustomModel] = useState("");
   const [models, setModels] = useState<RobotModelItem[]>();
@@ -229,7 +230,7 @@ export function JoinMachinesDialog({
               observedModelUnknown={observedModelUnknown}
               pending={pending}
               zh={zh}
-              onNodeClassChange={setNodeClass}
+              onNodeClassChange={setPickedClass}
               onCustomModelChange={setCustomModel}
             />
           )}

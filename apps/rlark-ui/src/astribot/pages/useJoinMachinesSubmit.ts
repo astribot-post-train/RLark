@@ -121,7 +121,7 @@ export function useJoinMachinesSubmit({
   server: ServerForm;
   setServer: Dispatch<SetStateAction<ServerForm>>;
   canSubmitMachines: () => boolean;
-  onJoined: () => Promise<unknown> | void;
+  onJoined: (joined: string[]) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [answers, setAnswers] = useState<AdmittedMachine[]>([]);
@@ -154,7 +154,7 @@ export function useJoinMachinesSubmit({
         ...(server.sudo ? { sudo_password: server.sudo } : {}),
         ...(server.nodeName.trim() ? { node_name: server.nodeName.trim() } : {}),
       });
-      await onJoined();
+      await onJoined([selectedMachine.name]);
       onClose();
     } catch (reason) {
       const reasonName =
@@ -191,7 +191,7 @@ export function useJoinMachinesSubmit({
       ...(Object.keys(labels).length ? { labels } : {}),
     });
     setAnswers(result.machines);
-    await onJoined();
+    await onJoined(result.machines.filter((answer) => answer.admitted).map((answer) => answer.name));
     if (result.machines.every((answer) => answer.admitted)) onClose();
   };
 

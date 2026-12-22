@@ -62,3 +62,64 @@ test("the SSH ports are typed as text and the draft gets the numbers", () => {
   draft = { ...draft, sshPorts: [2200] };
   assert.equal(field().value, "2200", "a discard shows the draft's ports");
 });
+
+async function openMachines() {
+  const { react, render } = hookRuntime();
+  let poll, ticked = ["a", "c"];
+  const items = ["a", "b", "c"].map((name) => ({ name, node_class: "s1u", machine_type: "Robot", phase: "Discovered", admissible: true, discovery_scan_id: "scan", last_seen: new Date().toISOString() }));
+  const { UnjoinedMachines } = loadPage("UnjoinedMachines.tsx", {
+    react, "react/jsx-runtime": jsxRuntime,
+    "../api": { machinesApi: { list: async () => ({ items, classes: { s1u: { labels: { zone: "x" } } } }) }, nodeJoinsApi: { list: async () => [] } },
+    "../components/DiscoveryScan": { DiscoveryScanControl: "DiscoveryScanControl", useDiscoveryScan: () => ({ scan: { id: "scan", phase: "Succeeded" } }) },
+    "../components/useAction": { useAction: useActionOf(react) },
+    "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
+    "../lib/machineJoin": { machineJoinProgress: () => ({ running: 0 }) },
+    "../lib/machine.js": machine,
+    "./UnjoinedMachineRows": { ScannedMachineCard: "Card", ManualSSHRow: "Row", machineKindLabel: () => "" },
+    "./JoinMachinesDialog": { JoinMachinesDialog: "Dialog" },
+  });
+  const page = () => render(() => UnjoinedMachines({
+    zh: false, clusterID: "c1", site: "lab", scanEnabled: true, ticked,
+    setTicked: (update) => { ticked = typeof update === "function" ? update(ticked) : update; },
+  }));
+  page();
+  await poll();
+  const one = (match) => findAll(page(), match)[0]?.props;
+  one(({ props }) => props.value === "x").onChange({ target: { value: "y" } });
+  return {
+    joinRow: (name) => one(({ type, props }) => type === "Card" && props.machine.name === name).onJoin(),
+    joinTicked: () => one(({ props }) => props.className === "primary-button").onClick(),
+    dialog: () => one(({ type }) => type === "Dialog"),
+    ticked: () => plain(ticked),
+  };
+}
+
+test("a row's own Join takes none of the labels typed for the ticked machines", async () => {
+  const page = await openMachines();
+  page.joinRow("b");
+  assert.deepEqual(plain(page.dialog().labels), {});
+  page.joinTicked();
+  assert.deepEqual(plain(page.dialog().labels), { zone: "y" });
+});
+
+test("a refused machine stays in the dialog with its labels, and Cancel keeps the ticks", async () => {
+  const page = await openMachines();
+  page.joinTicked();
+  await page.dialog().onJoined(["a"]);
+  assert.deepEqual(plain(page.dialog().machines.map(({ name }) => name)), ["c"]);
+  assert.deepEqual(plain(page.dialog().labels), { zone: "y" });
+  assert.equal(Boolean(page.dialog().canSubmitMachines()), true);
+  page.dialog().onClose();
+  assert.equal(page.dialog(), undefined);
+  assert.deepEqual(page.ticked(), ["c"]);
+});
+
+test("only a machine that can join here is told to click Join", () => {
+  const { ScannedMachineCard } = loadPage("UnjoinedMachineRows.tsx", { "react/jsx-runtime": jsxRuntime, "../lib/machine.js": machine });
+  const stopped = (extra) => JSON.stringify(ScannedMachineCard({
+    zh: false, clusterID: "c1", now: Date.now(), classes: { s1u: {} },
+    machine: { name: "m", node_class: "s1u", machine_type: "Robot", phase: "Admitted", ...extra },
+  })).includes("click Join to retry");
+  assert.equal(stopped({ admissible: true, problem: "JoinStopped" }), true);
+  assert.equal(stopped({ admissible: false, joining: true, admit_cluster_id: "c2" }), false);
+});

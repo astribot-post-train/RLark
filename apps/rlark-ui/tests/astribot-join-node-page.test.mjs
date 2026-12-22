@@ -75,12 +75,12 @@ test("the join page CSS is full width at desktop, uses valid tokens, and rows be
   assert.match(styles, /\.join-node-page \.join-machine-card\s*\{[^}]*border-bottom/);
   assert.match(styles, /\.astribot-input-group :is\(input, select, textarea\)\s*\{[^}]*background-color:/);
   assert.match(page, /source !== "manual" && \([\s\S]*className="join-machine-filter"/);
-  assert.match(page, /openJoinDialog\(\[machine\], false\)/);
+  assert.match(page, /openJoinDialog\(\[machine\]\)/);
 });
 
 test("rejoin opens the node's existing SSH record, or starts its form with the mapped values", () => {
   assert.match(page, /sshJoin\?: NodeJoinTarget/);
-  assert.match(page, /initial\?: string;\s*selectedOperation\?: string;\s*prefill\?: NodeJoinTarget/);
+  assert.match(page, /selectedOperation\?: \{ record: string \};\s*prefill\?: NodeJoinTarget/);
   assert.match(page, /const sshInitial = sshJoinOnCluster \? sshJoin\?\.name : undefined/);
   assert.match(page, /const sshPrefill =\s*sshJoin && !sshJoin\.name && \(!sshJoin\.clusterID \|\| sshJoinOnCluster\)/);
   assert.match(page, /<SSHJoin[\s\S]*key=\{clusterID\}[\s\S]*initial=\{sshInitial\}[\s\S]*prefill=\{sshPrefill\}/);

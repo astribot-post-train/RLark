@@ -82,7 +82,7 @@ export function UnjoinedMachines({
   const [kindFilter, setKindFilter] = useState<MachineKindFilter>("all");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMachines, setDialogMachines] = useState<Machine[]>([]);
-  const [dialogFromBatch, setDialogFromBatch] = useState(false);
+  const [dialogLabels, setDialogLabels] = useState<Record<string, string>>({});
   const [now, setNow] = useState(Date.now);
   const { error, setError } = useAction();
   const listRequest = useRef(0);
@@ -198,9 +198,10 @@ export function UnjoinedMachines({
     setTicked((cur) =>
       cur.includes(name) ? cur.filter((item) => item !== name) : [...cur, name],
     );
-  const openJoinDialog = (targets: Machine[], fromBatch: boolean) => {
+  // The label form is about the ticked machines: a row's own Join of another machine takes none of it.
+  const openJoinDialog = (targets: Machine[]) => {
     setDialogMachines(targets);
-    setDialogFromBatch(fromBatch);
+    setDialogLabels(targets.every((machine) => ticked.includes(machine.name)) ? labelOverrides : {});
     setDialogOpen(true);
   };
 
@@ -388,7 +389,7 @@ export function UnjoinedMachines({
                   selectable={canSelect}
                   checked={canSelect && ticked.includes(machine.name)}
                   onToggle={() => toggle(machine.name)}
-                  onJoin={() => openJoinDialog([machine], false)}
+                  onJoin={() => openJoinDialog([machine])}
                   onViewProgress={onViewProgress}
                 />
               );
@@ -461,7 +462,7 @@ export function UnjoinedMachines({
             <button
               type="button"
               className="primary-button"
-              onClick={() => openJoinDialog(chosen, true)}
+              onClick={() => openJoinDialog(chosen)}
               disabled={chosen.length === 0 || !clusterID}
             >
               {chosen.length > 0
@@ -508,17 +509,17 @@ export function UnjoinedMachines({
           clusterName={clusterName}
           machines={dialogMachines}
           classes={list?.classes ?? {}}
-          labels={labelOverrides}
+          labels={dialogLabels}
           canSubmitMachines={canSubmitMachines}
           onClose={() => {
             setDialogOpen(false);
             setDialogMachines([]);
-            if (dialogFromBatch) setTicked([]);
           }}
-          onJoined={async () => {
-            const joinedNames = new Set(dialogMachines.map((item) => item.name));
-            setTicked((cur) => cur.filter((name) => !joinedNames.has(name)));
+          onJoined={async (joined) => {
+            setTicked((cur) => cur.filter((name) => !joined.includes(name)));
             await load();
+            // A refused machine stays in the dialog, to be corrected and submitted again.
+            setDialogMachines((cur) => cur.filter((machine) => !joined.includes(machine.name)));
           }}
           onUseCode={() => {
             setDialogOpen(false);
