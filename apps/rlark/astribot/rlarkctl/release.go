@@ -9,8 +9,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
@@ -431,12 +433,15 @@ before it pulls anything. An image that is not of the platform is not in the arc
 			for _, component := range tree.Pinned.Installer {
 				images = append(images, tree.Pinned.Images[component])
 			}
+			// An interrupt ends the copy, and the unfinished archive is removed.
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
 			file, err := os.Create(output)
 			if err != nil {
 				return err
 			}
 			cmd.SilenceUsage = true
-			held, err := client.Archive(cmd.Context(), file, images, platform)
+			held, err := client.Archive(ctx, file, images, platform)
 			if err = errors.Join(err, file.Close()); err != nil {
 				_ = os.Remove(output)
 				return err
@@ -510,6 +515,9 @@ ends. No administrator's kubeconfig is kept on the machine for it.`,
 			if err != nil {
 				return err
 			}
+			// An interrupt ends kubectl and not this program, which has the reader's token to remove.
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
 			file, err := os.CreateTemp("", "rlark-reader-*.kubeconfig")
 			if err != nil {
 				return err
@@ -522,7 +530,7 @@ ends. No administrator's kubeconfig is kept on the machine for it.`,
 				return err
 			}
 			cmd.SilenceUsage = true
-			kubectl := exec.CommandContext(cmd.Context(), "kubectl", append([]string{"--kubeconfig", file.Name()}, args...)...)
+			kubectl := exec.CommandContext(ctx, "kubectl", append([]string{"--kubeconfig", file.Name()}, args...)...)
 			kubectl.Stdin, kubectl.Stdout, kubectl.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
 			return kubectl.Run()
 		},

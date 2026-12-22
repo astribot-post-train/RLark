@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 )
@@ -73,7 +75,8 @@ func (o *options) storageUpload() *cobra.Command {
 	return cmd
 }
 
-// storageDownload gets a file by the signed address the Gateway gives for it, to which no token is sent.
+// storageDownload gets a file by the signed address the Gateway gives for it, to which no token is sent. What came of a
+// file whose download broke off or was interrupted is removed.
 func (o *options) storageDownload() *cobra.Command {
 	return &cobra.Command{
 		Use: "download <class> <key> [file]", Short: "Get a file out of a storage", Args: cobra.RangeArgs(2, 3),
@@ -90,9 +93,11 @@ func (o *options) storageDownload() *cobra.Command {
 			if len(args) == 3 {
 				out = args[2]
 			}
-			return writeOut(cmd, out, false, func() (io.ReadCloser, error) {
-				request, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, text(answer, "url"), nil)
-				var response *http.Response
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			var response *http.Response
+			err = writeOut(cmd, out, false, func() (io.ReadCloser, error) {
+				request, err := http.NewRequestWithContext(ctx, http.MethodGet, text(answer, "url"), nil)
 				if err == nil {
 					response, err = http.DefaultClient.Do(request)
 				}
@@ -110,6 +115,11 @@ func (o *options) storageDownload() *cobra.Command {
 				}
 				return response.Body, nil
 			})
+			// With no response, out may be a file that was there before.
+			if err != nil && response != nil && out != "-" {
+				_ = os.Remove(out)
+			}
+			return err
 		},
 	}
 }

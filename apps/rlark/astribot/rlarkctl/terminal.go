@@ -2,6 +2,7 @@ package rlarkctl
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -277,6 +278,10 @@ func (o *options) podDownload() *cobra.Command {
 			if started.Type != "file-download-start" {
 				return fmt.Errorf("the worker answered %s", started.Type)
 			}
+			// An interrupt ends the transfer, and with it goes the part of the file that came.
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			defer context.AfterFunc(ctx, func() { _ = connection.Close() })()
 			file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err != nil {
 				return err

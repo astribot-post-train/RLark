@@ -21,6 +21,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/spf13/cobra"
 )
 
@@ -1368,5 +1369,95 @@ func TestPodTerminalAndFiles(t *testing.T) {
 	}
 	if _, err := run("pod", "download", "p", "/absent", filepath.Join(dir, "none")); err == nil || !strings.Contains(err.Error(), "no such file") {
 		t.Fatal(err)
+	}
+}
+
+// A download that breaks off, or is interrupted, leaves nothing that looks like the file; a file that was there stays.
+func TestAnUnfinishedDownloadLeavesNoFile(t *testing.T) {
+	interrupt := func() { _ = syscall.Kill(syscall.Getpid(), syscall.SIGINT) }
+	signed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "part")
+		_ = http.NewResponseController(w).Flush()
+		if r.URL.Path == "/interrupted" {
+			interrupt()
+			<-r.Context().Done()
+		}
+	}))
+	defer signed.Close()
+	console(t, map[string]any{
+		"GET /api/v1/storage/storageclass/s/object/broken":      `{"url":"` + signed.URL + `/broken"}`,
+		"GET /api/v1/storage/storageclass/s/object/interrupted": `{"url":"` + signed.URL + `/interrupted"}`,
+		"GET " + crds + "pods/p/terminal": func(w http.ResponseWriter, r *http.Request) {
+			connection, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer connection.Close()
+			_, _, _ = connection.ReadMessage()
+			_ = connection.WriteMessage(websocket.TextMessage, []byte(`{"type":"file-download-start","size":100}`))
+			_ = connection.WriteMessage(websocket.BinaryMessage, []byte("part"))
+			time.Sleep(100 * time.Millisecond) // until the command has made its file
+			interrupt()
+			_, _, _ = connection.ReadMessage()
+		},
+	})
+	out := filepath.Join(t.TempDir(), "got")
+	for _, args := range [][]string{{"storage", "download", "s", "broken", out}, {"storage", "download", "s", "interrupted", out}, {"pod", "download", "p", "/x", out}} {
+		if _, err := run(args...); err == nil {
+			t.Fatal(args)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatal(args, err)
+		}
+	}
+	if err := os.WriteFile(out, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("storage", "download", "s", "broken", out); err == nil {
+		t.Fatal("wrote over a file")
+	}
+	if data, _ := os.ReadFile(out); string(data) != "mine" {
+		t.Fatal(string(data))
+	}
+}
+
+// Ctrl-C ends kubectl, and the file with the reader's token goes.
+func TestAnInterruptedKubectlLeavesNoToken(t *testing.T) {
+	kubeconfig := ""
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			_, _ = io.WriteString(w, `{"kind":"TokenRequest","apiVersion":"authentication.k8s.io/v1","status":{"token":"t"}}`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "Secret", "apiVersion": "v1", "data": map[string][]byte{"kubeconfig": []byte(kubeconfig)}})
+	}))
+	defer api.Close()
+	kubeconfig = `{"clusters":[{"name":"c","cluster":{"server":"` + api.URL + `"}}],"contexts":[{"name":"c","context":{"cluster":"c"}}],"current-context":"c"}`
+	images := map[string]string{}
+	for _, component := range release.Components {
+		images[component] = component + "@sha256:0"
+	}
+	released, _ := json.Marshal(map[string]any{"images": images})
+	dir, temporary := t.TempDir(), t.TempDir()
+	for name, content := range map[string]string{
+		"kubeconfig": kubeconfig, "release.yaml": string(released),
+		"environment.yaml": `{"release":"release.yaml","management":{"kubeconfig":"` + filepath.Join(dir, "kubeconfig") + `"}}`,
+		"kubectl":          "#!/bin/sh\ntest -f \"$2\" && echo started\nkill -INT $PPID\nexec sleep 10\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", temporary)
+	out, err := run("release", "kubectl", "-e", filepath.Join(dir, "environment.yaml"), "--cluster", "c", "--", "get", "pods", "-w")
+	if out != "started\n" || err == nil {
+		t.Fatal(out, err)
+	}
+	if left, _ := os.ReadDir(temporary); len(left) != 0 {
+		t.Fatal(left)
 	}
 }
