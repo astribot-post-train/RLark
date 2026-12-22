@@ -34,7 +34,7 @@ import {
   NewClusterSummaryCard,
   ValidationAlert,
 } from "./NewClusterAside";
-import "../components/provision.css";
+import "./NewCluster.css";
 
 const emptyForm: NewClusterForm = {
   clusterType: "",
