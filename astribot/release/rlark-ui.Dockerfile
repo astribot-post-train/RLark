@@ -10,8 +10,7 @@ ARG VITE_STATION_WHEP_NODES=
 ENV VITE_STATION_WHEP=$VITE_STATION_WHEP VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES
 WORKDIR /src/apps/rlark-ui
 COPY apps/rlark-ui/ ./
-# A context may carry a host's node_modules or dist (the legacy builder ignores rlark-ui.Dockerfile.dockerignore).
-RUN --mount=type=cache,target=/root/.npm rm -rf node_modules dist && npm ci --no-audit --no-fund --registry=${NPM_REGISTRY} && npm run build -- --config src/astribot/station-operator/vite.config.mjs && node scripts/verify-build-assets.mjs dist
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --registry=${NPM_REGISTRY} && npm run build -- --config src/astribot/station-operator/vite.config.mjs && node scripts/verify-build-assets.mjs dist
 
 # -- Runtime stage ---------------------------------------------------------
 FROM ${BASE_IMAGE}
