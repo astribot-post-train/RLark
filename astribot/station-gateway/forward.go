@@ -84,35 +84,30 @@ func tableScript(table, hook, chain string, rules, listed []string) string {
 			has = append(has, line)
 		case line == "-A "+hook+" -j "+chain:
 			entries++
-		case strings.HasPrefix(line, "-A "+hook+" ") && strings.Contains(line, retiredForwarder) && len(rules) > 0:
+		case strings.HasPrefix(line, "-A "+hook+" ") && strings.Contains(line, retiredForwarder):
 			retired = append(retired, "-D"+strings.TrimPrefix(line, "-A"))
 		}
 	}
-	asStated := exists && entries == 1 && slices.Equal(has, rules) && len(retired) == 0
-	if len(rules) == 0 {
-		asStated = !exists && entries == 0
-	}
-	if asStated {
-		return ""
-	}
+	dropEntry := "-D " + hook + " -j " + chain
 	var script []string
-	if len(rules) == 0 {
-		for range entries {
-			script = append(script, "-D "+hook+" -j "+chain)
-		}
+	switch {
+	case len(rules) == 0:
+		script = slices.Repeat([]string{dropEntry}, entries)
 		if exists {
 			script = append(script, "-F "+chain, "-X "+chain)
 		}
-	} else {
+	case !exists || entries != 1 || !slices.Equal(has, rules) || len(retired) > 0:
 		// Declaring the chain empties it; the rules follow.
-		script = append(append(script, ":"+chain+" - [0:0]"), rules...)
-		for ; entries > 1; entries-- {
-			script = append(script, "-D "+hook+" -j "+chain)
-		}
+		script = append([]string{":" + chain + " - [0:0]"}, rules...)
 		if entries == 0 {
 			script = append(script, "-I "+hook+" 1 -j "+chain)
+		} else {
+			script = append(script, slices.Repeat([]string{dropEntry}, entries-1)...)
 		}
 		script = append(script, retired...)
+	}
+	if len(script) == 0 {
+		return ""
 	}
 	return "*" + table + "\n" + strings.Join(script, "\n") + "\nCOMMIT\n"
 }
