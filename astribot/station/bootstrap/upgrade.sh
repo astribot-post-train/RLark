@@ -4,7 +4,7 @@
 #   PHASE=certs     reissue control-plane certs lacking a node address (upgrade-certs.sh: phase_certs)
 #   PHASE=images    import and pin this version's images (phase_images)
 #   PHASE=control   run kubeadm upgrade apply/node (phase_control)
-#   PHASE=runtime   update or switch the kubelet to containerd-fleet (phase_runtime, upgrade-runtime.sh)
+#   PHASE=runtime   bring containerd-fleet to the bundle's version (phase_runtime)
 #   PHASE=kubelet   replace kubelet/kubectl behind a rollback watchdog (phase_kubelet)
 #   PHASE=confirm   disarm watchdog and apply bundle settings/annotations (phase_confirm)
 #   PHASE=rollback  restore previous binaries, config, and etcd snapshot (phase_rollback)
@@ -14,8 +14,7 @@ set -eu
 BIN=$(dirname "$(systemctl show kubelet -p ExecStart --value | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p')")
 [ -x "$BIN/kubelet" ] || fail "cannot find the kubelet binary of kubelet.service"
 SOCKET=$(kubelet_socket)
-CTR=$(ctr_of "$SOCKET")
-[ -x "$CTR" ] || fail "cannot find ctr beside the containerd of $SOCKET"
+[ -x "$(ctr_of "$SOCKET")" ] || fail "cannot find ctr beside the containerd of $SOCKET"
 from=$("$BIN/kubelet" --version | awk '{print $2}')
 keep=/var/backups/rlark-kube-upgrade/$from
 [ "$PHASE" = rollback ] || install -d "$keep"
@@ -31,12 +30,16 @@ disarm() {
   rm -f /etc/systemd/system/$WATCHDOG.timer /etc/systemd/system/$WATCHDOG.service "$WATCH/restore.sh"
   systemctl daemon-reload
 }
-# A kubelet checks for swap only when it starts. On a node where swap was
-# turned on under a running kubelet that is not configured for it, no kubelet
-# starts again, the old one included: nothing is changed on such a node.
-if [ "$PHASE" != rollback ] && [ "$(wc -l < /proc/swaps)" -gt 1 ] &&
-  ! grep -rqs -E '^failSwapOn: *false' /var/lib/kubelet/config.yaml /etc/kubernetes/kubelet.conf.d &&
-  ! grep -qs -e '--fail-swap-on=false' /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet; then
+# swap_would_stop_a_kubelet: swap is on, and this node's kubelet is not configured
+# for it. A kubelet checks for swap only when it starts: on a node where swap was
+# turned on under a running one, no kubelet starts again, the old one included.
+swap_would_stop_a_kubelet() {
+  [ "$(wc -l < /proc/swaps)" -gt 1 ] &&
+    ! grep -rqs -E '^failSwapOn: *false' /var/lib/kubelet/config.yaml /etc/kubernetes/kubelet.conf.d &&
+    ! grep -qs -e '--fail-swap-on=false' /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet
+}
+# Nothing is changed on such a node.
+if [ "$PHASE" != rollback ] && swap_would_stop_a_kubelet; then
   fail "swap is on ($(sed -n 2p /proc/swaps | cut -d' ' -f1)) and this node's kubelet is not configured for it (failSwapOn: false): a restarted kubelet would exit at once. Turn the swap off or declare failSwapOn: false for the node, then upgrade it"
 fi
 
@@ -54,24 +57,9 @@ phase_images() {
 
 phase_control() {
   phase_images
-  [ -e "$keep/kubeadm" ] || cp -a "$BIN/kubeadm" "$keep/kubeadm"
-  [ -d "$keep/etc-kubernetes" ] || cp -a /etc/kubernetes "$keep/etc-kubernetes"
-  [ -d "$keep/kubelet" ] || { install -d "$keep/kubelet" && cp -a /var/lib/kubelet/config.yaml /var/lib/kubelet/kubeadm-flags.env "$keep/kubelet/"; }
-  # upgrade-cluster.sh took this snapshot just before it started this phase.
-  # A run that goes on after a failed one finds the control plane at
-  # KUBE_VERSION already: its snapshot is not of the state before the upgrade,
-  # and the one that is stays.
-  snapshot=/var/lib/etcd/rlark-snapshot-before-$KUBE_VERSION.db
-  if [ -e "$snapshot" ]; then
-    if grep -q "kube-apiserver:$KUBE_VERSION\$" /etc/kubernetes/manifests/kube-apiserver.yaml; then rm -f "$snapshot"; else mv "$snapshot" "$keep/etcd-snapshot.db"; fi
-  fi
-  # What this node's kubelet configuration has that the cluster's does not is
-  # carried across: kubeadm writes the file anew from the cluster's.
+  keep_before_upgrade
+  # kubeadm writes the kubelet's configuration anew from the cluster's.
   patches=
-  if [ ! -e "$keep/kubelet-overrides.yaml" ]; then
-    as_node -n kube-system get configmap kubelet-config -o jsonpath='{.data.kubelet}' > "$keep/cluster-kubelet.yaml"
-    "$B/station-bootstrap" kubelet-overrides /var/lib/kubelet/config.yaml "$keep/cluster-kubelet.yaml" > "$keep/kubelet-overrides.yaml"
-  fi
   if [ -s "$keep/kubelet-overrides.yaml" ]; then
     install -d "$keep/patches"
     cp "$keep/kubelet-overrides.yaml" "$keep/patches/kubeletconfiguration+merge.yaml"
@@ -80,87 +68,126 @@ phase_control() {
   fi
   install -m 755 "$B/bin/kubeadm" "$BIN/kubeadm"
   preflight=$(cgroup_v1 "$KUBE_VERSION")
-  if [ -e /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
-    # What a control plane made by this bundle is given (control-plane.sh),
-    # one made before gets here: kubeadm writes the manifests from it. The robot
-    # and cloud GPU clusters have it; the office dev cluster is not verified.
-    admin get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' > "$keep/ClusterConfiguration.before.yaml"
-    if ! grep -q terminated-pod-gc-threshold "$keep/ClusterConfiguration.before.yaml"; then
-      "$B/station-bootstrap" controller-manager-arg "$keep/ClusterConfiguration.before.yaml" terminated-pod-gc-threshold 100 > "$keep/ClusterConfiguration"
-      admin create configmap kubeadm-config --from-file="ClusterConfiguration=$keep/ClusterConfiguration" --dry-run=client -o yaml | admin replace -f - >/dev/null
-    fi
-    if [ "$(sed -n 's/^ *image: .*\/kube-\(apiserver\|controller-manager\|scheduler\):\(.*\)$/\2/p' /etc/kubernetes/manifests/kube-*.yaml | sort -u)" = "$KUBE_VERSION" ]; then
-      # At the version it runs, the control plane is not upgraded again: that
-      # renews every certificate and starts etcd and the API server anew (the
-      # API is away for a minute and more). What the cluster's configuration
-      # says of the controller manager is written into its manifest alone, and
-      # the kubelet starts it anew if that changed it.
-      { printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\n---\n'; admin get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'; } > "$keep/kubeadm.yaml"
-      kubeadm init phase control-plane controller-manager --config "$keep/kubeadm.yaml" > "$keep/controller-manager.log" 2>&1 || { tail -15 "$keep/controller-manager.log" >&2; fail "kubeadm init phase control-plane controller-manager"; }
-      stamp "control plane at $KUBE_VERSION already: the controller manager's manifest written from the cluster's configuration"
-    else
-      kubeadm upgrade apply "$KUBE_VERSION" --yes $patches ${preflight:+--ignore-preflight-errors=$preflight} > "$keep/upgrade-apply.log" 2>&1 || { tail -25 "$keep/upgrade-apply.log" >&2; fail "kubeadm upgrade apply"; }
-      stamp "control plane at $KUBE_VERSION"
-    fi
+  if [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
+    upgrade_node_configuration
+  elif [ "$(control_plane_versions)" = "$KUBE_VERSION" ]; then
+    rewrite_controller_manager
   else
-    # kubeadm reads the node's runtime socket from an annotation of the Node,
-    # which a node that was not joined by kubeadm join alone may lack: the
-    # nodes of the robot and cloud GPU clusters all lack it.
-    [ -n "$(as_node get node "$node" -o jsonpath='{.metadata.annotations.kubeadm\.alpha\.kubernetes\.io/cri-socket}')" ] ||
-      as_node annotate node "$node" "kubeadm.alpha.kubernetes.io/cri-socket=unix://$SOCKET" >/dev/null
-    kubeadm upgrade node $patches ${preflight:+--ignore-preflight-errors=$preflight} > "$keep/upgrade-node.log" 2>&1 || { tail -25 "$keep/upgrade-node.log" >&2; fail "kubeadm upgrade node"; }
-    stamp "node configuration at $KUBE_VERSION"
+    logged "$keep/upgrade-apply.log" "kubeadm upgrade apply" \
+      kubeadm upgrade apply "$KUBE_VERSION" --yes $patches ${preflight:+--ignore-preflight-errors=$preflight}
+    stamp "control plane at $KUBE_VERSION"
   fi
+}
+
+# control_plane_versions: the versions this node's control-plane components run, one a line.
+control_plane_versions() {
+  sed -n 's/^ *image: .*\/kube-\(apiserver\|controller-manager\|scheduler\):\(.*\)$/\2/p' /etc/kubernetes/manifests/kube-*.yaml | sort -u
+}
+# keep_before_upgrade: what the rollback puts back, and what this node's kubelet
+# configuration has that the cluster's does not, each kept by the first run only.
+keep_before_upgrade() {
+  [ -e "$keep/kubeadm" ] || cp -a "$BIN/kubeadm" "$keep/kubeadm"
+  [ -d "$keep/etc-kubernetes" ] || cp -a /etc/kubernetes "$keep/etc-kubernetes"
+  if [ ! -d "$keep/kubelet" ]; then
+    install -d "$keep/kubelet"
+    cp -a /var/lib/kubelet/config.yaml /var/lib/kubelet/kubeadm-flags.env "$keep/kubelet/"
+  fi
+  keep_etcd_snapshot
+  if [ ! -e "$keep/kubelet-overrides.yaml" ]; then
+    as_node -n kube-system get configmap kubelet-config -o jsonpath='{.data.kubelet}' > "$keep/cluster-kubelet.yaml"
+    "$B/station-bootstrap" kubelet-overrides /var/lib/kubelet/config.yaml "$keep/cluster-kubelet.yaml" > "$keep/kubelet-overrides.yaml"
+  fi
+}
+# keep_etcd_snapshot: the one upgrade-cluster.sh took just before it started this
+# phase. A run that goes on after a failed one finds the control plane at
+# KUBE_VERSION already: its snapshot is not of the state before the upgrade, and
+# the one that is stays.
+keep_etcd_snapshot() {
+  snapshot=/var/lib/etcd/rlark-snapshot-before-$KUBE_VERSION.db
+  [ -e "$snapshot" ] || return 0
+  if grep -q "kube-apiserver:$KUBE_VERSION\$" /etc/kubernetes/manifests/kube-apiserver.yaml; then
+    rm -f "$snapshot"
+  else
+    mv "$snapshot" "$keep/etcd-snapshot.db"
+  fi
+}
+
+# rewrite_controller_manager: at the version it runs, the control plane is not
+# upgraded again: that renews every certificate and starts etcd and the API server
+# anew (the API is away for a minute and more). What the cluster's configuration
+# says of the controller manager is written into its manifest alone, and the
+# kubelet starts it anew if that changed it.
+rewrite_controller_manager() {
+  {
+    printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\n---\n'
+    admin get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'
+  } > "$keep/kubeadm.yaml"
+  logged "$keep/controller-manager.log" "kubeadm init phase control-plane controller-manager" \
+    kubeadm init phase control-plane controller-manager --config "$keep/kubeadm.yaml"
+  stamp "control plane at $KUBE_VERSION already: the controller manager's manifest written from the cluster's configuration"
+}
+
+upgrade_node_configuration() {
+  # kubeadm reads the node's runtime socket from an annotation of the Node,
+  # which a node that was not joined by kubeadm join alone may lack.
+  [ -n "$(as_node get node "$node" -o jsonpath='{.metadata.annotations.kubeadm\.alpha\.kubernetes\.io/cri-socket}')" ] ||
+    as_node annotate node "$node" "kubeadm.alpha.kubernetes.io/cri-socket=unix://$SOCKET" >/dev/null
+  logged "$keep/upgrade-node.log" "kubeadm upgrade node" \
+    kubeadm upgrade node $patches ${preflight:+--ignore-preflight-errors=$preflight}
+  stamp "node configuration at $KUBE_VERSION"
 }
 
 phase_runtime() {
   bundled=$("$B/bin/containerd" --version | awk '{print $3}' | sed 's/^v//')
   fleet=/run/containerd-fleet/containerd.sock
-  pid=$(socket_pid "$SOCKET")
-  running=$("/proc/$pid/exe" --version | awk '{print $3}' | sed 's/^v//')
+  running=$("/proc/$(socket_pid "$SOCKET")/exe" --version | awk '{print $3}' | sed 's/^v//')
   # A runtime as new as the bundle's or newer is not replaced by it.
   if [ "$bundled" = "$running" ] || [ "$(printf '%s\n%s\n' "$bundled" "$running" | sort -V | tail -1)" != "$bundled" ]; then
     stamp "the kubelet runs on containerd $running ($SOCKET), not older than the bundle's $bundled: kept"; exit 0
   fi
-  # A machine's own containerd 2 stays: it may hold what the machine needs of
+  # A machine's own containerd stays: it may hold what the machine needs of
   # it (the NVIDIA runtime of a GPU node), and the kubelet runs on it.
-  if [ "$SOCKET" != $fleet ] && [ "${running%%.*}" -ge 2 ]; then
+  if [ "$SOCKET" != $fleet ]; then
     stamp "the kubelet runs on the machine's containerd $running ($SOCKET): kept"; exit 0
   fi
   install -d /opt/rlark/bin
   for binary in containerd containerd-shim-runc-v2 ctr runc; do
     replace_binary "$B/bin/$binary" "/opt/rlark/bin/$binary"
   done
-  if [ "$SOCKET" = $fleet ]; then
-    # KillMode=process: the shims, and with them the containers, go on.
-    systemctl restart containerd-fleet
-    retry 60 2 "containerd-fleet does not answer 2 min after its restart: journalctl -u containerd-fleet" /opt/rlark/bin/ctr -a $fleet version
-    stamp "containerd-fleet $running -> $bundled; its containers went on running"; exit 0
-  fi
-  . "$B/upgrade-runtime.sh"
-  runtime_beside
-  runtime_switch
+  # KillMode=process: the shims, and with them the containers, go on.
+  systemctl restart containerd-fleet
+  retry 60 2 "containerd-fleet does not answer 2 min after its restart: journalctl -u containerd-fleet" /opt/rlark/bin/ctr -a $fleet version
+  stamp "containerd-fleet $running -> $bundled; its containers went on running"
 }
 
 phase_kubelet() {
   [ "$from" != "$KUBE_VERSION" ] || { stamp "the kubelet is already $KUBE_VERSION"; exit 0; }
   # kubectl is replaced where the node has one; none is given to a node without.
-  [ -e "$keep/bin/kubelet" ] || { install -d "$keep/bin" && cp -a "$BIN/kubelet" "$keep/bin/" && { [ ! -e "$BIN/kubectl" ] || cp -a "$BIN/kubectl" "$keep/bin/"; }; }
+  if [ ! -e "$keep/bin/kubelet" ]; then
+    install -d "$keep/bin"
+    cp -a "$BIN/kubelet" "$keep/bin/"
+    [ ! -e "$BIN/kubectl" ] || cp -a "$BIN/kubectl" "$keep/bin/"
+  fi
   replace_binary "$B/bin/kubelet" "$BIN/kubelet"
   preflight=$(cgroup_v1 "$KUBE_VERSION")
   [ -z "$preflight" ] || stamp "this node runs cgroup v1: the kubelet of $KUBE_VERSION is told to start on it ($CGROUP_V1_CONF)"
-  minor=$(echo "$KUBE_VERSION" | sed -E 's/^v1\.([0-9]+)\..*/\1/')
-  # kubelet 1.35 has no --pod-infra-container-image; kubeadm 1.35 on does not
-  # take it out of the flags a node was given before 1.35 (whether a node's
-  # files still hold it was not checked on the hosts).
-  if [ "$minor" -ge 35 ]; then
-    for file in /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet; do
-      [ ! -e "$file" ] || sed -i 's/ *--pod-infra-container-image=[^ "]*//' "$file"
-    done
-  fi
   [ ! -e "$keep/bin/kubectl" ] || replace_binary "$B/bin/kubectl" "$BIN/kubectl"
-  # The watchdog: the way back needs neither the kubelet, nor the API, nor
-  # this process. It survives a reboot (the timer then counts anew).
+  arm_watchdog
+  systemctl restart kubelet
+  if ! wait_for 60 2 kubelet_healthy; then
+    # No reason to wait for the timer: the same way back, now.
+    systemctl start $WATCHDOG.service || true
+    [ ! -e /etc/rlark/node-install ] || as_node annotate node "$node" --overwrite \
+      "rlark.io/node-install-state=the kubelet of $KUBE_VERSION did not start; back on $from" >/dev/null 2>&1 || true
+    grep -v -E 'Failed to ensure lease|Unable to register node|node .* not found' "$keep/kubelet-failed.log" | tail -15 >&2
+    fail "the kubelet of $KUBE_VERSION was not healthy 2 min after its start; its log is $keep/kubelet-failed.log. $(cat "$WATCH/restored")"
+  fi
+  stamp "kubelet $("$BIN/kubelet" --version | awk '{print $2}') healthy"
+}
+
+# arm_watchdog: the way back needs neither the kubelet, nor the API, nor this
+# process. It survives a reboot (the timer then counts anew).
+arm_watchdog() {
   install -d "$WATCH"
   rm -f "$WATCH/restored"
   cat > "$WATCH/restore.sh" <<RESTORE
@@ -178,22 +205,24 @@ state="NOT healthy 2 min after its start either (journalctl -u kubelet): the nod
 date "+%F %T the kubelet of $KUBE_VERSION was not confirmed; back on $from, whose kubelet is \$state" > "$WATCH/restored"
 [ "\$state" = healthy ]
 RESTORE
-  printf '[Unit]\nDescription=Back to the kubelet of %s unless the upgrade to %s is confirmed\n[Service]\nType=oneshot\nExecStart=/bin/sh %s/restore.sh\n' "$from" "$KUBE_VERSION" "$WATCH" > /etc/systemd/system/$WATCHDOG.service
-  printf '[Timer]\nOnActiveSec=%s\nAccuracySec=1\n[Install]\nWantedBy=timers.target\n' "${WATCHDOG_SECONDS:-600}" > /etc/systemd/system/$WATCHDOG.timer
+  cat > /etc/systemd/system/$WATCHDOG.service <<UNIT
+[Unit]
+Description=Back to the kubelet of $from unless the upgrade to $KUBE_VERSION is confirmed
+[Service]
+Type=oneshot
+ExecStart=/bin/sh $WATCH/restore.sh
+UNIT
+  cat > /etc/systemd/system/$WATCHDOG.timer <<UNIT
+[Timer]
+OnActiveSec=${WATCHDOG_SECONDS:-600}
+AccuracySec=1
+[Install]
+WantedBy=timers.target
+UNIT
   systemctl daemon-reload
   systemctl enable $WATCHDOG.timer >/dev/null 2>&1
   systemctl restart $WATCHDOG.timer
   stamp "watchdog set: back on $from in ${WATCHDOG_SECONDS:-600} s unless confirmed"
-  systemctl restart kubelet
-  if ! wait_for 60 2 kubelet_healthy; then
-    # No reason to wait for the timer: the same way back, now.
-    systemctl start $WATCHDOG.service || true
-    [ ! -e /etc/rlark/node-install ] || as_node annotate node "$node" --overwrite \
-      "rlark.io/node-install-state=the kubelet of $KUBE_VERSION did not start; back on $from" >/dev/null 2>&1 || true
-    grep -v -E 'Failed to ensure lease|Unable to register node|node .* not found' "$keep/kubelet-failed.log" | tail -15 >&2
-    fail "the kubelet of $KUBE_VERSION was not healthy 2 min after its start; its log is $keep/kubelet-failed.log. $(cat "$WATCH/restored")"
-  fi
-  stamp "kubelet $("$BIN/kubelet" --version | awk '{print $2}') healthy"
 }
 
 phase_confirm() {
@@ -226,28 +255,7 @@ phase_rollback() {
   keep=/var/backups/rlark-kube-upgrade/$KUBE_VERSION
   [ -d "$keep/etc-kubernetes" ] || { stamp "nothing of $KUBE_VERSION is kept under $keep: this node was not upgraded from it"; exit 0; }
   if [ -e "$keep/etc-kubernetes/manifests/kube-apiserver.yaml" ]; then
-    [ -e "$keep/etcd-snapshot.db" ] || fail "no etcd snapshot of $KUBE_VERSION in $keep"
-    # The kubelet stops the control plane when its manifests go.
-    aside=/var/backups/rlark-kube-upgrade/failed-$from-$(date +%Y%m%d%H%M%S)
-    install -d "$aside"
-    mv /etc/kubernetes/manifests "$aside/manifests" && install -d /etc/kubernetes/manifests
-    retry 60 2 "etcd is still running 2 min after its manifest was removed" ports_closed 2379 2380
-    systemctl stop kubelet
-    [ ! -d /var/lib/etcd ] || mv /var/lib/etcd "$aside/etcd"
-    manifest=$keep/etc-kubernetes/manifests/etcd.yaml
-    # The revision is raised past anything a client has seen: a kubelet that
-    # holds a later resource version than the snapshot's would otherwise wait
-    # for it for ever, and the other nodes are taken back through their kubelets.
-    flag() { sed -n "s/^ *- --$1=//p" "$manifest"; }
-    "$CTR" -a "$SOCKET" -n k8s.io run --rm --mount "type=bind,src=/var/lib,dst=/var/lib,options=rbind:rw" --mount "type=bind,src=$keep,dst=/keep,options=rbind:ro" \
-      "$(sed -n 's/^ *image: //p' "$manifest")" rlark-etcd-restore etcdutl snapshot restore /keep/etcd-snapshot.db --data-dir /var/lib/etcd \
-      --bump-revision 1000000000 --mark-compacted \
-      --name "$(flag name)" --initial-cluster "$(flag initial-cluster)" --initial-advertise-peer-urls "$(flag initial-advertise-peer-urls)" > "$aside/etcd-restore.log" 2>&1 ||
-      { tail -20 "$aside/etcd-restore.log" >&2; fail "etcd restore; the data directory of $from is $aside/etcd"; }
-    stamp "etcd holds the snapshot taken before the upgrade from $KUBE_VERSION"
-    cp -a /etc/kubernetes "$aside/etc-kubernetes"
-    rm -rf /etc/kubernetes && cp -a "$keep/etc-kubernetes" /etc/kubernetes
-    install -m 755 "$keep/kubeadm" "$BIN/kubeadm"
+    roll_back_control_plane
   else
     systemctl stop kubelet
   fi
@@ -256,6 +264,31 @@ phase_rollback() {
   systemctl start kubelet
   retry 90 2 "the kubelet is not healthy 3 min after the rollback: journalctl -u kubelet" kubelet_healthy
   stamp "node back at $("$BIN/kubelet" --version | awk '{print $2}')"
+}
+
+# roll_back_control_plane: etcd's snapshot and /etc/kubernetes of before the
+# upgrade, with the kubelet stopped; what they replace is kept in $aside. The other
+# nodes are taken back through their kubelets.
+roll_back_control_plane() {
+  [ -e "$keep/etcd-snapshot.db" ] || fail "no etcd snapshot of $KUBE_VERSION in $keep"
+  aside=/var/backups/rlark-kube-upgrade/failed-$from-$(date +%Y%m%d%H%M%S)
+  install -d "$aside"
+  # The kubelet stops the control plane when its manifests go.
+  mv /etc/kubernetes/manifests "$aside/manifests"
+  install -d /etc/kubernetes/manifests
+  retry 60 2 "etcd is still running 2 min after its manifest was removed" ports_closed 2379 2380
+  systemctl stop kubelet
+  [ ! -d /var/lib/etcd ] || mv /var/lib/etcd "$aside/etcd"
+  manifest=$keep/etc-kubernetes/manifests/etcd.yaml
+  flag() { sed -n "s/^ *- --$1=//p" "$manifest"; }
+  logged "$aside/etcd-restore.log" "etcd restore; the data directory of $from is $aside/etcd" \
+    etcd_restore "$(sed -n 's/^ *image: //p' "$manifest")" "$keep/etcd-snapshot.db" \
+    "$(flag name)" "$(flag initial-cluster)" "$(flag initial-advertise-peer-urls)"
+  stamp "etcd holds the snapshot taken before the upgrade from $KUBE_VERSION"
+  cp -a /etc/kubernetes "$aside/etc-kubernetes"
+  rm -rf /etc/kubernetes
+  cp -a "$keep/etc-kubernetes" /etc/kubernetes
+  install -m 755 "$keep/kubeadm" "$BIN/kubeadm"
 }
 
 case $PHASE in
