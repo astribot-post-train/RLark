@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { stripWebBase, webBase, withWebBase } from "../dist/test/astribot/lib/webBase.js";
+import { publicEdition, stripWebBase, webBase, withWebBase } from "../dist/test/astribot/lib/webBase.js";
 
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
@@ -32,6 +32,16 @@ test("only the server-rendered public entry prefixes a browser path", (t) => {
   assert.equal(stripWebBase("/rlark/admin/stations", "/rlark"), "/admin/stations");
   assert.equal(stripWebBase("/rlark", "/rlark"), "/");
   assert.equal(stripWebBase("/admin/stations", ""), "/admin/stations");
+});
+
+test("the page's own mark, not its prefix, makes a console the public edition", (t) => {
+  const content = { "rlark-web-base": "/rlark", "rlark-edition": "full" };
+  globalThis.document = { querySelector: (selector) => ({ content: content[selector.match(/name="([^"]+)"/)[1]] }) };
+  t.after(() => delete globalThis.document);
+  assert.equal(webBase(), "/rlark");
+  assert.equal(publicEdition(), false);
+  content["rlark-edition"] = "public";
+  assert.equal(publicEdition(), true);
 });
 
 test("the internal server preserves root and legacy prefix paths", () => {

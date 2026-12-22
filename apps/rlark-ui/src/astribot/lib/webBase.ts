@@ -7,6 +7,12 @@ export function webBase(): "" | "/rlark" {
   return base === PUBLIC_PREFIX ? PUBLIC_PREFIX : "";
 }
 
+// The public server marks the page it serves. The prefix does not tell: the internal server also serves the full
+// console under /rlark/.
+export function publicEdition(): boolean {
+  return globalThis.document?.querySelector<HTMLMetaElement>('meta[name="rlark-edition"]')?.content === "public";
+}
+
 // Prefix one browser path. Query and hash stay attached. A path that already
 // carries the prefix is left alone so a redirect cannot stack it.
 export function withWebBase(

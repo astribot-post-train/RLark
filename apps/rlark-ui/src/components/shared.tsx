@@ -22,6 +22,7 @@ import type { Copy, Lang, Theme } from "../i18n";
 import type { JobDisplayPhase } from "../utils/jobPhase";
 import type { ResourceRow } from "../types";
 import { consoleBrand } from "../astribot/consoleBrand";
+import { withWebBase } from "../astribot/lib/webBase";
 
 export function PlatformFooter({ lang }: { lang: Lang }) {
   const locale = lang === "zh" ? "zh" : "en";
@@ -32,8 +33,8 @@ export function PlatformFooter({ lang }: { lang: Lang }) {
         <strong className={edition ? "platform-footer-brand" : undefined}>
           {edition && (
             <>
-              <img src={`/rlark-logo-${locale}-light.png`} alt="" className="platform-footer-logo brand-logo-light" />
-              <img src={`/rlark-logo-${locale}-dark.svg`} alt="" className="platform-footer-logo brand-logo-dark" />
+              <img src={withWebBase(`/rlark-logo-${locale}-light.png`)} alt="" className="platform-footer-logo brand-logo-light" />
+              <img src={withWebBase(`/rlark-logo-${locale}-dark.svg`)} alt="" className="platform-footer-logo brand-logo-dark" />
             </>
           )}
           RLark Open Source

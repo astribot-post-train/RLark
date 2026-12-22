@@ -52,7 +52,7 @@ import type { CRDTask } from "../crdModels";
 import { useAutoRefresh } from "../hooks";
 import { copyText } from "../utils/clipboard";
 import { crdToJob, describeVolumeSource, summaryToJob } from "../utils/crd";
-import { webBase } from "../astribot/lib/webBase";
+import { publicEdition } from "../astribot/lib/webBase";
 import { effectiveJobPhase, type JobDisplayPhase } from "../utils/jobPhase";
 import { formatChinaDateTime } from "../utils/time";
 import { resolveSSHKeyOwners, type SSHUserKey } from "../utils/sshKeys";
@@ -182,7 +182,7 @@ export function JobsPage({
   adminMode?: boolean;
 }) {
   const zh = c.nav.overview === "总览";
-  const publicSummary = webBase() === "/rlark";
+  const publicSummary = publicEdition();
   const [query, setQuery] = useState("");
   // 表头列多选筛选；空数组 = 全部
   const [phaseFilter, setPhaseFilter] = useState<string[]>([]);

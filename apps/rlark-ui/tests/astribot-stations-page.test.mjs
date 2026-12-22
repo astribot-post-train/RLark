@@ -91,7 +91,7 @@ test("one station opens at a time and its detail opens as a dialog", () => {
 });
 
 test("administrator details use the registered cluster identity and guest reads keep both identity fences", () => {
-  assert.match(page, /const publicInventory = webBase\(\) === "\/rlark"/);
+  assert.match(page, /const publicInventory = publicEdition\(\)/);
   assert.match(page, /if \(publicInventory\) \{[\s\S]*?setSiteDataState\("unavailable"\)/);
   assert.match(panel, /const bodyStateClusterID = cluster\?\.id \?\? station\.spec\.clusterID/);
   assert.match(panel, /robot && bodyStateClusterID && station\.spec\.nodeUID && \(?\s*<StationBodyStatePanel[\s\S]*?clusterID=\{bodyStateClusterID\}/);

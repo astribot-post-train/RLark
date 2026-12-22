@@ -14,7 +14,7 @@ import { outstandingRestart } from "../lib/nodeRestart";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import type { FleetViewMode } from "../lib/stationFleet";
-import { webBase } from "../lib/webBase";
+import { publicEdition } from "../lib/webBase";
 import { FleetPagination } from "./CameraWallView";
 import type { StationCardVariant } from "./StationCard";
 import {
@@ -57,7 +57,7 @@ export function StationsPage({
 }) {
   const zh = c.nav.overview === "总览";
   const t = bilingual(zh);
-  const publicInventory = webBase() === "/rlark";
+  const publicInventory = publicEdition();
 
   const { filters, viewState, selection, overlays: overlayState } = useStationsViewState();
   const data = useStationsData({ clusterID: filters.clusterID, publicInventory, zh });

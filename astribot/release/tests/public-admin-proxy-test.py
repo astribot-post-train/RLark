@@ -165,6 +165,7 @@ class PublicProxyTest(unittest.TestCase):
         public_server = public_server.replace("/usr/share/nginx/html", prefix)
         (directory / "index.html").write_text(
             '<meta name="rlark-web-base" content="/rlark">'
+            '<meta name="rlark-edition" content="full">'
             '<script src="/assets/console.js"></script>'
             '<link rel="stylesheet" href="/assets/console.css">'
         )
@@ -262,6 +263,13 @@ class PublicProxyTest(unittest.TestCase):
                     self.assertIn(b"no access to the public console", body)
             status, _, _ = self.request("GET", path, Cookie="astribot_session=unadmitted-guest")
             self.assertEqual((status, self.last_headers.get("Location")), (302, "/rlark/login"))
+
+    def test_only_the_public_listener_marks_the_public_edition(self):
+        for path in ("/rlark/admin/stations", "/rlark/admin/jobs"):
+            for internal, edition in ((True, b"full"), (False, b"public")):
+                with self.subTest(path=path, internal=internal):
+                    _, body, _ = self.request("GET", path, internal=internal, Cookie="astribot_session=admin")
+                    self.assertIn(b'name="rlark-edition" content="' + edition + b'"', body)
 
     def test_exact_public_admin_aliases_redirect_to_stations(self):
         for path in ("/rlark/admin", "/rlark/admin/"):
