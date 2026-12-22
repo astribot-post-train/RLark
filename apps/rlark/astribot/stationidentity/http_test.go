@@ -1,13 +1,16 @@
 package stationidentity
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +118,25 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	reader.err = errors.New("invalid bearer token")
 	if w := apiRequest(api, http.MethodPost, "/v1/observations", body, "token"); w.Code != http.StatusUnauthorized {
 		t.Fatalf("invalid identity status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// logged is what the request makes Station API log.
+func logged(t *testing.T, api *API, method, path, body, token string) string {
+	t.Helper()
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	apiRequest(api, method, path, body, token)
+	return out.String()
+}
+
+func TestARefusedJoinCodeIsNotLogged(t *testing.T) {
+	api := &API{Bootstrap: &Bootstrap{Management: testDynamicClient()}}
+	for path, shown := range map[string]string{"/b/abcdefgh2345/uplink": "/b/***/uplink", "/b/abcdefgh2345": "/b/***"} {
+		if line := logged(t, api, http.MethodPost, path, "", ""); strings.Contains(line, "abcdefgh2345") || !strings.Contains(line, "POST "+shown+" from") {
+			t.Fatalf("%s is logged as %q", path, line)
+		}
 	}
 }
 

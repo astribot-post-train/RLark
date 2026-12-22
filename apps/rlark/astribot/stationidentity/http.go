@@ -362,6 +362,7 @@ func writeAuthError(w http.ResponseWriter, err error) {
 // refusal carries the request to writeError, which logs why it was refused:
 // the caller sees only the status and its error body, and it may be an agent
 // nobody watches. The proof challenge, a 401 of every handshake, is not logged.
+// The path of /b/<code> is logged without the code, which may still open a join.
 type refusal struct {
 	http.ResponseWriter
 	request *http.Request
@@ -371,9 +372,11 @@ type refusal struct {
 // installer bundle's long write deadline).
 func (w refusal) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+var joinCodePath = regexp.MustCompile(`^/b/[^/]+`)
+
 func writeError(w http.ResponseWriter, status int, message string) {
 	if refused, ok := w.(refusal); ok {
-		log.Printf("%s %s from %s: %d %s", refused.request.Method, refused.request.URL.Path, refused.request.RemoteAddr, status, message)
+		log.Printf("%s %s from %s: %d %s", refused.request.Method, joinCodePath.ReplaceAllString(refused.request.URL.Path, "/b/***"), refused.request.RemoteAddr, status, message)
 	}
 	writeJSON(w, status, map[string]string{"error": message})
 }
