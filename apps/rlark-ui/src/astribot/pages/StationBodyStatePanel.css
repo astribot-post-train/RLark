@@ -187,14 +187,14 @@
   white-space: nowrap;
 }
 .station-body-state[data-state="live"] {
-  background: color-mix(in srgb, var(--green, #2b9861) 11%, var(--panel));
+  background: color-mix(in srgb, var(--green) 11%, var(--panel));
 }
 .station-body-state[data-state="live"]::before {
   content: "";
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--green, #2b9861);
+  background: var(--green);
 }
 
 @media (max-width: 900px) {
