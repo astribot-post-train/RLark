@@ -44,14 +44,8 @@ func memberNode(ctx context.Context, members NodeMemberClientSource, op *station
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect member cluster: %w", err)
 	}
-	node, err := member.CoreV1().Nodes().Get(ctx, op.Spec.NodeName, metav1.GetOptions{})
-	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", what, err)
-	}
-	if string(node.UID) != op.Spec.NodeUID || node.DeletionTimestamp != nil {
-		return nil, nil, ErrNodeIdentityChanged
-	}
-	return member, node, nil
+	node, err := exactNode(ctx, member, op.Spec.NodeName, types.UID(op.Spec.NodeUID), "read "+what)
+	return member, node, err
 }
 
 // JoinedNodeReadiness verifies RLark's observation belongs to the specified

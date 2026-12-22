@@ -52,7 +52,7 @@ func holdRobot(admission *stationv1alpha1.NodeAdmission, holder string, kept boo
 	} else if holder == RobotHeldVendor {
 		delete(admission.Annotations, RobotKeptAnnotation)
 	}
-	own := strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
+	own := ownLabels(admission)
 	if !slices.Contains(own, RobotHolderLabel) {
 		own = append(own, RobotHolderLabel)
 	}
