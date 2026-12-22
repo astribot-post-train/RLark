@@ -482,6 +482,43 @@ test("controller aborts previous in-flight request when scope changes", async (t
   controller.stop();
 });
 
+test("a path selected while paused still gets the table and the refresh asked for before it", async (t) => {
+  const visibility = createVisibilityTarget(false);
+  let overviews = 0;
+  let held = false;
+  const answer = (value) => (held ? new Promise(() => {}) : Promise.resolve(value));
+  const queries = [];
+  const api = {
+    getOverview: () => answer(makeFixtureSnapshot(`snap-${++overviews}`).overview),
+    getPaths: (query) => {
+      queries.push(query.transport);
+      return answer({ ...makeFixtureSnapshot(query.snapshotId).paths, total: query.transport ? 1 : 2 });
+    },
+    getPathSamples: async (_pathId, { snapshotId }) => makeFixtureSnapshot(snapshotId).samples,
+  };
+  const controller = createController(t, api, visibility, createFakeTimers());
+  controller.start();
+  await flushMicrotasks();
+  controller.setPaused(true);
+  const { pathId } = controller.getState().paths.items[0];
+  const interrupt = async (work) => {
+    held = true;
+    void work();
+    await flushMicrotasks();
+    held = false;
+    await controller.selectPath(pathId);
+  };
+
+  await interrupt(() => controller.setTableQuery({ transport: "ssh_relay" }));
+  assert.equal(controller.getState().paths.total, 1);
+  await controller.selectPath(pathId);
+  assert.deepEqual(queries, [undefined, "ssh_relay", "ssh_relay"], "a table already read is not read again");
+
+  await interrupt(() => controller.refreshNow());
+  assert.equal(controller.getState().overview.snapshotId, "snap-3");
+  controller.stop();
+});
+
 test("controller automatically refreshes stale snapshot on HTTP 409 and retries with new snapshotId", async (t) => {
   const fakeTimers = createFakeTimers();
   const visibility = createVisibilityTarget(false);

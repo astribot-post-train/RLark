@@ -109,6 +109,8 @@ export class NetworkObservabilityController {
   private requestSeq = 0;
   // Scope the cached overview was read for; a scope change forces a new overview.
   private overviewScope: NetworkObservabilityScope | null = null;
+  // Table query the shown paths were read for; another one leaves the paths to be read by whichever cycle comes next.
+  private pathsQuery: NetworkTableQuery | null = null;
 
   constructor(
     private readonly api: NetworkObservabilityClient,
@@ -160,6 +162,8 @@ export class NetworkObservabilityController {
   }
 
   async refreshNow() {
+    // A path selected before the refresh answers aborts it, and then has to read the overview itself.
+    this.overviewScope = null;
     await this.runCycle("overview");
   }
 
@@ -294,11 +298,12 @@ export class NetworkObservabilityController {
   }
 
   private async load(from: CycleStart, signal: AbortSignal): Promise<Partial<NetworkObservabilityState>> {
-    const { selectedPathId } = this.state;
+    const { selectedPathId, tableQuery } = this.state;
     const cached = from !== "overview" && this.overviewMatchesScope() ? this.state.overview : null;
     const overview = cached ?? (await this.fetchOverview(signal));
     try {
-      if (cached && from === "samples" && selectedPathId) return { samples: await this.fetchSamples(selectedPathId, cached, signal) };
+      if (cached && from === "samples" && selectedPathId && this.pathsQuery === tableQuery)
+        return { samples: await this.fetchSamples(selectedPathId, cached, signal) };
       return await this.readSnapshot(overview, signal);
     } catch (error) {
       if (!isStatusError(error, 409)) throw error;
@@ -317,7 +322,7 @@ export class NetworkObservabilityController {
     const controller = new AbortController();
     this.activeAbort = controller;
     const superseded = () => seq !== this.requestSeq || controller.signal.aborted;
-    const { overview, scope } = this.state;
+    const { overview, scope, tableQuery } = this.state;
     const settled = { loading: false, refreshing: false, error: null };
 
     this.update({ loading: overview === null, refreshing: overview !== null });
@@ -325,6 +330,7 @@ export class NetworkObservabilityController {
       const loaded = await this.load(from, controller.signal);
       if (superseded()) return;
       if (loaded.overview) this.overviewScope = scope;
+      if (loaded.paths) this.pathsQuery = tableQuery;
       this.update({ ...settled, ...loaded });
     } catch (error) {
       if (superseded()) return;
