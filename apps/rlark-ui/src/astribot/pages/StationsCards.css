@@ -1,5 +1,6 @@
 /* Site nodes: the robot feature cards, the compact inventory, the control-plane row and the one open detail.
-   The page shell, toolbar, filters, admission table and status pills stay in Stations.css and the shared styles. */
+   The page shell, toolbar, filters and status pills stay in Stations.css and the shared styles, the admission table in
+   StationRecords.css. */
 
 .stations-page .stations-groups {
   display: grid;

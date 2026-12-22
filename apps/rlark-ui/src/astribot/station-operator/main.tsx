@@ -4,6 +4,7 @@ import "../../styles.css";
 import "../styles.css";
 // The frame, toolbar and cards come from the administrator's station page; this entry renders them directly.
 import "../pages/Stations.css";
+import "../pages/StationsSelection.css";
 import "../pages/StationsCards.css";
 import { withWebBase } from "../lib/webBase";
 import { guestFetch, loadStations, readJSON, statusText, type RobotStation, type Session } from "./client";

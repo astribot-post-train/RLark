@@ -37,7 +37,7 @@ const dialogShell = await readFile(new URL("../src/astribot/pages/StationDetailD
 const fields = await readFile(new URL("../src/astribot/pages/StationFields.tsx", import.meta.url), "utf8");
 const nodeLinks = await readFile(new URL("../src/astribot/components/NodeLinks.tsx", import.meta.url), "utf8");
 const cardsStyles = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");
-const stationsStyles = await readFile(new URL("../src/astribot/pages/Stations.css", import.meta.url), "utf8");
+const selectionStyles = await readFile(new URL("../src/astribot/pages/StationsSelection.css", import.meta.url), "utf8");
 const power = await readFile(new URL("../src/astribot/components/useRobotPower.ts", import.meta.url), "utf8");
 const trackedRequests = await readFile(new URL("../src/astribot/components/useTrackedRequests.ts", import.meta.url), "utf8");
 const controls = await readFile(new URL("../src/astribot/components/RobotControls.tsx", import.meta.url), "utf8");
@@ -224,7 +224,7 @@ test("home is one press and its stop is always at hand", () => {
   assert.match(page, /const stopHost = confirmHost \?\? toastHost/);
   assert.match(page, /isRobotNode\(robot\.labels\) && !retired\.has\(robot\.key\)/);
   // The host of an open dialog takes no clicks itself.
-  assert.match(stationsStyles, /\.stations-stop-all \{[^}]*pointer-events: auto/);
+  assert.match(selectionStyles, /\.stations-stop-all \{[^}]*pointer-events: auto/);
   assert.match(card, /<RobotStopButton robots=\{\[poseRobot\]\}/);
   assert.match(panel, /<RobotStopButton robots=\{\[poseRobot\]\}/);
   assert.match(card, /<RobotPoseStatus robot=\{poseRobot\}/);

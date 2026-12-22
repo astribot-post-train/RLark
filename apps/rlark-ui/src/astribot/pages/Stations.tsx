@@ -19,6 +19,8 @@ import {
 import { buildStationKpis } from "./useStationsData";
 import { useStationsPage, type OpenJoin, type StationsPageModel } from "./useStationsPage";
 import "./Stations.css";
+import "./StationsSelection.css";
+import "./StationRecords.css";
 import "./StationsCards.css";
 import "../components/controlPlaneBadge.css";
 
