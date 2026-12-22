@@ -25,14 +25,13 @@ export function isRejoinTerminal(phase: string | undefined): boolean {
   return TERMINAL.has(phase ?? "");
 }
 
-// Installer stages of a robot Join (station-controller). An unknown stage is shown as the API wrote it.
-export function rejoinStageLabel(
-  stage: string | undefined,
-  zh: boolean,
-): string {
-  if (!stage) return "";
-  const known = machineJoinSteps.find((step) => step.name === stage);
-  return known ? (zh ? known.zh : known.en) : stage;
+// The stages of a rejoin (operationStages, astribot/station/controller/node_operation.go).
+const rejoinStages = ["Preflight", "VerifyNode", "VerifyRLark"];
+
+// The stage under way: the one after the last completed, "" when all are.
+function rejoinStageLabel(completed: string | undefined, zh: boolean): string {
+  const current = rejoinStages[rejoinStages.indexOf(completed ?? "") + 1];
+  return machineJoinSteps.find((step) => step.name === current)?.[zh ? "zh" : "en"] ?? "";
 }
 
 const rejoinPhases = ["Running", "Succeeded", "Failed", "Blocked"] as const;

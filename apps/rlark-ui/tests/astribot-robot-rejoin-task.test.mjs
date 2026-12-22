@@ -30,7 +30,7 @@ const operation = (name, nodeName, clusterID, phase, extra = {}) => ({
 test("a rejoin task is kept on its own cluster, node and operation id", () => {
   const now = Date.parse("2026-11-27T07:00:00Z");
   const ops = [
-    operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "Install", requestID: "rejoin-card1" }),
+    operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "VerifyNode", requestID: "rejoin-card1" }),
     operation("join-rejoin-bbbb", "s1u-01-x86", "cluster-a", "Failed", { requestID: "rejoin-card2", conditions: [{ type: "Failed", status: "False", reason: "EntryUnreachable", message: "hub silent" }] }),
     operation("join-rejoin-cccc", "s1u-02-x86", "cluster-b", "Running", { requestID: "rejoin-card3" }),
     operation("node-op-dddd", "s1u-02-x86", "cluster-a", "Running", { requestID: "remove-1" }),
@@ -45,9 +45,10 @@ test("a rejoin task is kept on its own cluster, node and operation id", () => {
 });
 
 test("progress, success and failure use the operation's own phase and condition", () => {
-  const running = describeRejoin("Running", "Install", "", true);
+  const running = describeRejoin("Running", "Preflight", "", true);
   assert.match(running.text, /重接进行中/);
-  assert.match(running.text, /安装并入网/);
+  assert.match(running.text, /节点 Ready/, "the stage after the completed one");
+  assert.match(describeRejoin("Pending", undefined, "", false).text, /Pre-check/);
   assert.equal(running.alert, false);
   const done = describeRejoin("Succeeded", "VerifyAddons", "", false);
   assert.equal(done.text, "Rejoin finished");
@@ -121,11 +122,11 @@ test("the accept sketch is not a phase, and a stage change does not change the p
   assert.match(reading.text, /正在读取 join-rejoin-aaaa/);
   assert.equal(reading.alert, false);
   const preflight = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "Preflight", requestID: "rejoin-card" });
-  const install = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "Install", requestID: "rejoin-card" });
-  assert.equal(rejoinCoarseKey({ track, operation: preflight, confirmed: true }), rejoinCoarseKey({ track, operation: install, confirmed: true }));
-  assert.match(rejoinObservation({ track, operation: install, confirmed: true }, true).text, /安装并入网/);
+  const verify = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "VerifyNode", requestID: "rejoin-card" });
+  assert.equal(rejoinCoarseKey({ track, operation: preflight, confirmed: true }), rejoinCoarseKey({ track, operation: verify, confirmed: true }));
+  assert.match(rejoinObservation({ track, operation: verify, confirmed: true }, true).text, /RLark 登记/);
   assert.equal(rejoinBusy({ track, confirmed: false }), true);
-  assert.equal(rejoinBusy({ track, operation: install, confirmed: true }), true);
+  assert.equal(rejoinBusy({ track, operation: verify, confirmed: true }), true);
   assert.equal(rejoinBusy({ error: "重接没有提交：没有 Machine" }), false);
   const failed = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Failed", {
     requestID: "rejoin-card",
