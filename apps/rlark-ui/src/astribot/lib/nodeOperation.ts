@@ -6,11 +6,13 @@ export function operationStatusClass(phase?: string): string {
   return isRejoinTerminal(phase) ? "status-failed" : "status-pending";
 }
 
-// Every operation of a cluster, newest first; the API lists them by name.
+// Every operation of a cluster, over all pages, in the API's order: by name.
+export const listNodeOperations = (clusterID: string, signal?: AbortSignal) =>
+  readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, signal, pageToken));
+
+// The same, newest first.
 export async function readNodeOperations(clusterID: string): Promise<NodeOperation[]> {
-  const operations = await readOperationPages((pageToken) =>
-    stationsApi.listNodeOperations(clusterID, undefined, pageToken),
-  );
+  const operations = await listNodeOperations(clusterID);
   const createdAt = (operation: NodeOperation) => Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
   return operations.sort((a, b) => createdAt(b) - createdAt(a));
 }

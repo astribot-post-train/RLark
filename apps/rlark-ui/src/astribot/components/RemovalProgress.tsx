@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { selfHealApi, stationsApi, type NodeOperation } from "../api";
+import { selfHealApi, type NodeOperation } from "../api";
 import { bilingual } from "../i18n";
 import {
   latestRemovalOperation, parseStoredRemovals, removalAppliesToNode, removalFailureMessage, removalIsActive,
   removalNextPollDelayMs, removalOperationKey, removalOutcome,
 } from "../lib/nodeRemoval";
+import { listNodeOperations } from "../lib/nodeOperation";
 import { randomUUID } from "../lib/randomUUID";
-import { readOperationPages } from "../lib/robotRejoinTask";
 import { RemovalTaskCard, RemovalToast } from "./RemovalNotices";
 import { RemovalOperationDrawer } from "./RemovalOperationDrawer";
 import { RemovalProgressContext, type RemovalEntry, type RemovalNotification } from "./removalProgressContext";
@@ -37,7 +37,7 @@ function useRemovalPoller(
       if (controller.signal.aborted) return;
       if (document.hidden) { again(1000); return; }
       try {
-        mergeList(clusterID, await readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, controller.signal, pageToken)));
+        mergeList(clusterID, await listNodeOperations(clusterID, controller.signal));
         failedPolls.current[clusterID] = 0;
       } catch {
         if (!controller.signal.aborted) failedPolls.current[clusterID] = (failedPolls.current[clusterID] ?? 0) + 1;

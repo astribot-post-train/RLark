@@ -1,13 +1,13 @@
 import { ApiError } from "../../api.js";
 import { machinesApi, stationsApi, type NodeOperation } from "../api.js";
 import type { bilingual } from "../i18n.js";
+import { listNodeOperations } from "./nodeOperation.js";
 import {
   isRejoinTerminal,
   isRobotRejoinOperation,
   machinesForRejoin,
   newRejoinRequestID,
   pickRejoinOperation,
-  readOperationPages,
   robotModelForRejoin,
   type RobotRejoinCardState,
   type RobotRejoinTrack,
@@ -43,15 +43,12 @@ function taskOf(
   return { track, operation, confirmed: true };
 }
 
-const listOperations = (clusterID: string, signal: AbortSignal) =>
-  readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, signal, pageToken));
-
 // The clusters' operations, with those the page waits for that a list left out. What cannot be read is left out.
 async function readOperations(clusterIDs: Set<string>, tracks: RobotRejoinTrack[], signal: AbortSignal) {
   const operations = new Map<string, NodeOperation[]>();
   await Promise.all(
     [...clusterIDs].map(async (clusterID) => {
-      operations.set(clusterID, await listOperations(clusterID, signal).catch(() => []));
+      operations.set(clusterID, await listNodeOperations(clusterID, signal).catch(() => []));
     }),
   );
   await Promise.all(
@@ -94,7 +91,7 @@ export async function findRejoins(
 
 // The rejoin of this robot that already runs.
 async function rejoinUnderWay(robot: RejoinRobot, signal: AbortSignal): Promise<RobotRejoinCardState | undefined> {
-  const listed = await listOperations(robot.clusterID, signal);
+  const listed = await listNodeOperations(robot.clusterID, signal);
   const operation = pickRejoinOperation(listed, robot.clusterID, robot.nodeName, undefined, Date.now(), false);
   return operation && !isRejoinTerminal(operation.status?.phase) ? taskOf(robot, operation) : undefined;
 }
