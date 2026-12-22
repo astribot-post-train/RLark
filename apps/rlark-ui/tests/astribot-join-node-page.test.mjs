@@ -14,6 +14,8 @@ const joinFiles = [
   "JoinCodeAdvanced.tsx",
   "../lib/joinCodeForm.ts",
   "JoinOperationRail.tsx",
+  "JoinOperationRow.tsx",
+  "joinOperations.ts",
   "JoinMethodShared.tsx",
 ];
 const page = (await Promise.all(joinFiles.map((f) => readFile(new URL(`../src/astribot/pages/${f}`, import.meta.url), "utf8")))).join("\n");
@@ -162,7 +164,7 @@ test("ordinary servers can issue a code without robot configuration", () => {
 test("a failed join record is cleared by RLark: a stopped batch join is withdrawn, an expired code's record cleared", () => {
   assert.match(page, /clear: status === "failed" && !overSSH \? \(\) => machinesApi\.withdraw\(row\.machine\.name\)/);
   assert.match(page, /clear: expired \? \(\) => selfHealApi\.clearNodeRecord\(clusterID, admission\.node_name,/);
-  assert.match(page, /\{zh \? "清除记录" : "Clear record"\}/);
+  assert.match(page, /\{t\("清除记录", "Clear record"\)\}/);
 });
 
 test("a robot's code carries its class, model and default labels, and a typed value replaces the default", () => {
