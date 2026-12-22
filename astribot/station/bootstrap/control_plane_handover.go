@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,11 +34,16 @@ func handOver(client *http.Client, server, code, publicKey string) error {
 	for began := time.Now(); ; time.Sleep(5 * time.Second) {
 		response, err := client.Post(server+"/v1/bootstrap/control-plane", "application/json", bytes.NewReader(body))
 		if err == nil {
+			answer, _ := io.ReadAll(io.LimitReader(response.Body, 1<<10))
 			response.Body.Close()
 			if response.StatusCode == http.StatusOK {
 				return nil
 			}
-			err = fmt.Errorf("Station API answers %s", response.Status)
+			err = fmt.Errorf("Station API answers %s: %s", response.Status, bytes.TrimSpace(answer))
+			// 404 and 409 stand, and each counts as a wrong code there, which holds up other machines' joins.
+			if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusConflict {
+				return fmt.Errorf("the control plane is made, but RLark does not take it over: %w", err)
+			}
 		}
 		if time.Since(began) > 5*time.Minute {
 			return fmt.Errorf("the control plane is made, but it could not be handed over to RLark (%v): run the line again", err)

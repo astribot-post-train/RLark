@@ -32,6 +32,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -216,7 +218,9 @@ func stationAPI(server, code string) (*http.Client, []byte) {
 // redeem spends the code for the machine's admission. Station API says what
 // the machine waits for (the controller; the site's registry cache being
 // filled, which takes its time on a new site), and the machine waits as long
-// as it is told, up to an hour.
+// as it is told, up to an hour. A 503 (the management plane, or the machine's
+// cluster, does not answer) or 429 (too many wrong codes) is borne for two
+// minutes, like no answer at all.
 func redeem(client *http.Client, server, code, publicKey string) answer {
 	request, _ := json.Marshal(map[string]string{"code": code, "public_key": publicKey})
 	var granted answer
@@ -229,16 +233,23 @@ func redeem(client *http.Client, server, code, publicKey string) answer {
 			if granted.State == "ready" {
 				return granted
 			}
-			if response.StatusCode != http.StatusAccepted {
+			reason := granted.Reason
+			switch response.StatusCode {
+			case http.StatusAccepted:
+				heard = time.Now()
+			case http.StatusServiceUnavailable, http.StatusTooManyRequests:
+				reason = fmt.Sprintf("Station API answers %d: %s", response.StatusCode, bytes.TrimSpace(body))
+				err = errors.New(reason)
+			default:
 				log.Fatalf("the code was refused (%d): %s", response.StatusCode, body)
 			}
-			if heard = time.Now(); granted.Reason != said {
-				said = granted.Reason
+			if reason != said {
+				said = reason
 				log.Printf("waiting: %s", said)
 			}
 		}
 		if time.Since(heard) > 2*time.Minute {
-			log.Fatalf("Station API has not answered for two minutes: %v", err)
+			log.Fatalf("Station API has not been able to answer for two minutes: %v", err)
 		}
 		if time.Since(began) > time.Hour {
 			log.Fatalf("not admitted after an hour: %s", granted.Reason)
