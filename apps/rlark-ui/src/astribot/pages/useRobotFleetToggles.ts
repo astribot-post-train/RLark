@@ -7,14 +7,19 @@ import { bilingual } from "../i18n";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import type { ControlledRobot } from "../lib/robotPower.js";
 
-// A switch shows what was asked for until the Nodes report the same.
-function useRequestedSwitch(reported: boolean) {
+const keysOf = (robots: ControlledRobot[]) => robots.map((robot) => robot.key).join();
+
+// A switch shows what was asked of its robots until their Nodes report the same; for other robots it shows their report.
+function useRequestedSwitch(robots: ControlledRobot[], reportedOn: (robot: ControlledRobot) => boolean) {
   const [pending, setPending] = useState(false);
-  const [requested, setRequested] = useState<boolean>();
+  const [requested, setRequested] = useState<{ robotKeys: string; on: boolean }>();
+  const robotKeys = keysOf(robots);
+  const reported = robots.length > 0 && robots.every(reportedOn);
+  const on = requested?.robotKeys === robotKeys ? requested.on : reported;
   useEffect(() => {
-    if (requested !== undefined && reported === requested) setRequested(undefined);
-  }, [requested, reported]);
-  return { on: requested ?? reported, pending, setPending, setRequested };
+    if (requested && (requested.robotKeys !== robotKeys || requested.on === reported)) setRequested(undefined);
+  }, [requested, robotKeys, reported]);
+  return { on, pending, setPending, setRequested };
 }
 
 function confirmHome(robots: ControlledRobot[], zh: boolean) {
@@ -53,17 +58,14 @@ export function useRobotFleetToggles({
 
   // Declarative desired call mute (rlark.io/robot-call-mute): applies to every held robot without selection.
   const mute = useRequestedSwitch(
-    heldRobots.length > 0 &&
-      heldRobots.every((robot) => labelsOf(robot)?.["rlark.io/robot-call-mute"] === "true"),
+    heldRobots,
+    (robot) => labelsOf(robot)?.["rlark.io/robot-call-mute"] === "true",
   );
   // Declarative desired pose (rlark.io/robot-pose=home.<when>) for the chosen robots.
-  const pose = useRequestedSwitch(
-    chosenEntries.length > 0 &&
-      chosenEntries.every((robot) => {
-        const labels = labelsOf(robot);
-        return robotPoseDesired(labels) === "home" && labels?.["rlark.io/pose-state"] !== "released";
-      }),
-  );
+  const pose = useRequestedSwitch(chosenEntries, (robot) => {
+    const labels = labelsOf(robot);
+    return robotPoseDesired(labels) === "home" && labels?.["rlark.io/pose-state"] !== "released";
+  });
   const notHome = chosenEntries.flatMap((robot) => {
     const powerNote =
       nodesByKey[robot.key]?.metadata?.annotations?.["rlark.io/power"] ?? robot.powerNote;
@@ -79,7 +81,7 @@ export function useRobotFleetToggles({
   ) => {
     setPending(true);
     setError("");
-    setRequested(on);
+    setRequested({ robotKeys: keysOf(robots), on });
     const results = await Promise.allSettled(robots.map(write));
     const failed = results.flatMap((result, index) =>
       result.status === "rejected"

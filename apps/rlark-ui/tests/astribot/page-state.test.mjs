@@ -7,6 +7,7 @@ import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
+import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
@@ -358,4 +359,23 @@ test("switching the edited storage in an open dialog saves the new storage's own
   const [form] = findAll(page(), ({ type }) => type === "form");
   await form.props.onSubmit({ preventDefault: () => {} });
   assert.deepEqual(updates, [["b", "b", "bucket-b"]]);
+});
+
+test("the pose asked of one robot is never shown for the next one chosen", async () => {
+  const { react, render } = hookRuntime();
+  const sent = [];
+  const { useRobotFleetToggles } = loadPage("useRobotFleetToggles.ts", {
+    react, "../i18n": i18n, "../lib/robotPose": robotPose,
+    "../api": { stationsApi: { setRobotPose: async (node, _, pose) => { sent.push([node, pose]); } } },
+    "../components/ConfirmDialog": { confirmInPage: async () => true },
+    "../components/RobotControls": { homeCaution: () => "" },
+  });
+  let chosenEntries = [{ key: "ns/a", node: "a", namespace: "ns" }];
+  const toggles = () => render(() => useRobotFleetToggles({ heldRobots: [], chosenEntries, nodesByKey: {}, zh: false, load: async () => {} }));
+  await toggles().toggleDesiredPose();
+  assert.equal(toggles().poseDesiredHome, true, "lit before the robot's label is read back");
+  chosenEntries = [{ key: "ns/b", node: "b", namespace: "ns" }];
+  assert.equal(toggles().poseDesiredHome, false);
+  await toggles().toggleDesiredPose();
+  assert.deepEqual(sent, [["a", "home"], ["b", "home"]]);
 });
