@@ -99,6 +99,39 @@ func NodeReady(node *corev1.Node) bool {
 	return false
 }
 
+func PodReady(pod *corev1.Pod) bool {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReady {
+			return condition.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// ReadyNodesServed reports whether every Pod of daemonSet on a Ready node is ready. The DaemonSet's own counts do
+// not say: they include the nodes that are off. A Pod the scheduler placed on no node waits for no image.
+func ReadyNodesServed(ctx context.Context, reader client.Reader, daemonSet *appsv1.DaemonSet) (bool, error) {
+	var pods corev1.PodList
+	if err := reader.List(ctx, &pods, client.InNamespace(daemonSet.Namespace), client.MatchingLabels(daemonSet.Spec.Selector.MatchLabels)); err != nil {
+		return false, fmt.Errorf("list the DaemonSet's Pods: %w", err)
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if PodReady(pod) || pod.Spec.NodeName == "" {
+			continue
+		}
+		var node corev1.Node
+		if err := reader.Get(ctx, types.NamespacedName{Name: pod.Spec.NodeName}, &node); client.IgnoreNotFound(err) != nil {
+			return false, fmt.Errorf("get node %s: %w", pod.Spec.NodeName, err)
+		}
+		// A node that is gone has no Ready condition.
+		if NodeReady(&node) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // podAvailable reports whether pod has been ready for minReadySeconds.
 func podAvailable(pod *corev1.Pod, minReadySeconds int32, now time.Time) bool {
 	if pod.DeletionTimestamp != nil {

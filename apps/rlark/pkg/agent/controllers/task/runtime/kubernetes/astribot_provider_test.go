@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	kubernetesobjects "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/compatibility/kubernetes/kubernetesobjects"
 	agentruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/runtime"
 )
 
@@ -53,6 +54,41 @@ func TestProviderListInstancesProjectsDaemonSetPodNodeReadinessAndImages(t *test
 	for i, want := range [][]agentruntime.InstanceCondition{conditions("task-a", "robot-a", true, ""), conditions("task-b", "robot-b", false, "fleet-station,s1u-robot"), conditions("task-c", "robot-c", false, "")} {
 		if !reflect.DeepEqual(snapshot.Instances[i].Conditions, want) {
 			t.Fatalf("instance %d conditions=%#v, want %#v", i, snapshot.Instances[i].Conditions, want)
+		}
+	}
+}
+
+// A new cluster Agent's tools image replaces no Pod of an unchanged per-node Task while a robot is off; a Pod that
+// is not ready on a Ready node may be waiting for that image, and the Task takes it.
+func TestApplyKeepsThePlatformImageWhileANodeIsOff(t *testing.T) {
+	daemonSet := func(tools string) *appsv1.DaemonSet {
+		annotations := managementAnnotations("task-uid")
+		annotations[kubernetesobjects.ManagementTaskGenerationAnnotation] = "3"
+		return &appsv1.DaemonSet{
+			ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "runtime", Annotations: annotations},
+			Spec: appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "task"}},
+				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "task"}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "main", Image: "station:v1"}, {Name: kubernetesobjects.NetworkSidecarContainerName, Image: tools}}}}},
+			Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: 2, NumberReady: 1},
+		}
+	}
+	for _, test := range []struct {
+		node corev1.ConditionStatus
+		want string
+	}{{corev1.ConditionUnknown, "tools:v1"}, {corev1.ConditionTrue, "tools:v2"}} {
+		running := daemonSet("tools:v1")
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "robot-b"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: test.node}}}}
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "task-b", Namespace: "runtime", Labels: map[string]string{"app": "task"}}, Spec: corev1.PodSpec{NodeName: "robot-b"}}
+		provider := testProvider(testScheme(t), running, node, pod)
+		if _, err := provider.Apply(context.Background(), agentruntime.ApplyRequest{Task: taskIdentity(), Desired: desiredObject(t, daemonSet("tools:v2"))}); err != nil {
+			t.Fatal(err)
+		}
+		var got appsv1.DaemonSet
+		if err := provider.client.Get(context.Background(), types.NamespacedName{Namespace: "runtime", Name: "task"}, &got); err != nil {
+			t.Fatal(err)
+		}
+		if image := got.Spec.Template.Spec.Containers[1].Image; image != test.want {
+			t.Errorf("node Ready=%s: the network sidecar runs %s, want %s", test.node, image, test.want)
 		}
 	}
 }

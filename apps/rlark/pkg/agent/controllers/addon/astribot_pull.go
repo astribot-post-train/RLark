@@ -237,8 +237,9 @@ func (r *pullReconciler) injectImagePullSecrets(ctx context.Context, obj *unstru
 
 // alreadyApplied says whether existing needs no update: applied from this Addon revision with the specified
 // fields still as rendered (the revision annotation alone does not prove that). Another instance's object is
-// never adopted; obj keeps the live image pull credentials while the workload's Pods are all ready.
-func alreadyApplied(obj, existing *unstructured.Unstructured, mgmtAddon *rlarkv1alpha1.Addon) (bool, error) {
+// never adopted; obj keeps the live image pull credentials while the workload's Pods are all ready (a
+// DaemonSet's on nodes that are off do not count).
+func (r *pullReconciler) alreadyApplied(ctx context.Context, obj, existing *unstructured.Unstructured, mgmtAddon *rlarkv1alpha1.Addon) (bool, error) {
 	owner := existing.GetLabels()
 	if owner[addons.LabelAddonName] != mgmtAddon.Name || owner[addons.LabelAddonUID] != string(mgmtAddon.UID) {
 		return false, fmt.Errorf("ownership conflict for %s/%s", obj.GetKind(), client.ObjectKeyFromObject(obj))
@@ -246,11 +247,18 @@ func alreadyApplied(obj, existing *unstructured.Unstructured, mgmtAddon *rlarkv1
 	sameGeneration := existing.GetAnnotations()[AddonGenerationAnnotation] == addonGeneration(mgmtAddon)
 	ready, _, _ := unstructured.NestedInt64(existing.Object, "status", "readyReplicas")
 	pods, _, _ := unstructured.NestedInt64(existing.Object, "status", "replicas")
+	allReady := ready == pods
 	if obj.GetKind() == "DaemonSet" {
-		ready, _, _ = unstructured.NestedInt64(existing.Object, "status", "numberReady")
-		pods, _, _ = unstructured.NestedInt64(existing.Object, "status", "desiredNumberScheduled")
+		var daemonSet appsv1.DaemonSet
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(existing.Object, &daemonSet); err != nil {
+			return false, fmt.Errorf("read DaemonSet %s: %w", existing.GetName(), err)
+		}
+		var err error
+		if allReady, err = rollout.ReadyNodesServed(ctx, r.c.LocalKubeClient, &daemonSet); err != nil {
+			return false, err
+		}
 	}
-	if sameGeneration && ready == pods {
+	if sameGeneration && allReady {
 		// The credentials given by image name are not a reason to replace the ready Pods of an Addon that has not
 		// changed (a credential that comes to match, or is deleted): they are taken with the Addon's next change,
 		// or at once while a Pod is not ready, which may be waiting for the very credential.

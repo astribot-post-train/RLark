@@ -473,6 +473,10 @@ func (p *Provider) Apply(ctx context.Context, request agentruntime.ApplyRequest)
 			return agentruntime.ApplyResult{}, err
 		}
 	}
+	if err := p.keepPlatformAdditions(ctx, current, desired, request.Task); err != nil {
+		finalErr = err
+		return agentruntime.ApplyResult{}, err
+	}
 	changed, err := p.profiles.Apply(current, desired, request.Task, request.Desired)
 	if err != nil {
 		finalErr = err
@@ -772,7 +776,7 @@ func applyWorkload(current, desired client.Object, task agentruntime.TaskIdentit
 	// the API server when the declarative manifest leaves them unspecified. This
 	// avoids the common permanent update loop without pretending to reproduce the
 	// complete, version-dependent Kubernetes defaulting implementation.
-	keepPlatformAdditions(current, desired, canonicalGeneration)
+	preserveObservedPodDefaults(workloadTemplatePointer(current), workloadTemplatePointer(desired))
 	annotationsBeforeMerge := maps.Clone(current.GetAnnotations())
 	specChanged := false
 	// TODO(execution): Replace the conservative common-default normalization and

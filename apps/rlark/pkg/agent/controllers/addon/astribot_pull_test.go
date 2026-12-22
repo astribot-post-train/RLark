@@ -393,13 +393,25 @@ spec:
 		t.Fatalf("after the Addon changed it pulls with %v", changed.Spec.Template.Spec.ImagePullSecrets)
 	}
 
-	// A Pod that is not ready may be waiting for the credential: the unchanged Addon takes it at once.
+	// A Pod that is not ready may be waiting for the credential, and the unchanged Addon takes it at once; on a
+	// node that is off it waits for its node, and the credential replaces no other Pod.
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "robot"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "d-1", Namespace: "rlark-system", Labels: map[string]string{"app": "d"}}, Spec: corev1.PodSpec{NodeName: "robot"}}
+	for _, object := range []client.Object{node, pod, credential("ir-late", "registry.rlark.internal:5443")} {
+		if err := cl.Create(ctx, object); err != nil {
+			t.Fatal(err)
+		}
+	}
 	waiting := apply()
 	waiting.Status.DesiredNumberScheduled = 1
 	if err := cl.Status().Update(ctx, &waiting); err != nil {
 		t.Fatal(err)
 	}
-	if err := cl.Create(ctx, credential("ir-late", "registry.rlark.internal:5443")); err != nil {
+	if off := apply(); len(off.Spec.Template.Spec.ImagePullSecrets) != 2 {
+		t.Fatalf("with a robot off the unchanged Addon pulls with %v", off.Spec.Template.Spec.ImagePullSecrets)
+	}
+	node.Status.Conditions[0].Status = corev1.ConditionTrue
+	if err := cl.Status().Update(ctx, node); err != nil {
 		t.Fatal(err)
 	}
 	if healed := apply(); len(healed.Spec.Template.Spec.ImagePullSecrets) != 3 {

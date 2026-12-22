@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"reflect"
+	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -86,26 +87,30 @@ func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.Instan
 
 // keepPlatformAdditions keeps platform-added images and pull credentials as the workload has them while the Task is
 // unchanged and all Pods are ready, so they never replace ready Pods; a changed Task or a Pod not ready (maybe
-// waiting for that very image) takes the current ones. A Job has no template to update.
-func keepPlatformAdditions(current, desired client.Object, canonicalGeneration bool) {
-	currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
-	if desiredTemplate == nil {
-		return
+// waiting for that very image) takes the current ones. A per-node Task's Pods on nodes that are off do not count.
+// A Job has no template to update.
+func (p *Provider) keepPlatformAdditions(ctx context.Context, current, desired client.Object, task agentruntime.TaskIdentity) error {
+	if current.GetAnnotations()[kubernetesobjects.ManagementTaskGenerationAnnotation] != strconv.FormatInt(task.Generation, 10) {
+		return nil
 	}
 	allReady := false
 	switch existing := current.(type) {
 	case *appsv1.Deployment:
 		allReady = existing.Status.ReadyReplicas == existing.Status.Replicas
 	case *appsv1.DaemonSet:
-		allReady = existing.Status.NumberReady == existing.Status.DesiredNumberScheduled
+		var err error
+		if allReady, err = rollout.ReadyNodesServed(ctx, p.client, existing); err != nil {
+			return fault.Wrap(fault.Internal, "read the DaemonSet's Pods", err)
+		}
 	case *appsv1.StatefulSet:
 		allReady = existing.Status.ReadyReplicas == existing.Status.Replicas
 	}
-	if canonicalGeneration && allReady {
+	if allReady {
+		currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
 		keepPlatformImages(currentTemplate, desiredTemplate)
 		desiredTemplate.Spec.ImagePullSecrets = currentTemplate.Spec.ImagePullSecrets
 	}
-	preserveObservedPodDefaults(currentTemplate, desiredTemplate)
+	return nil
 }
 
 // keepPlatformImages gives desired's platform containers the images they have in current.

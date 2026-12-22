@@ -219,7 +219,7 @@ func (r *pullReconciler) applyObject(ctx context.Context, obj *unstructured.Unst
 	}
 
 	// Exists — update unless it is this Addon's and still as rendered
-	if applied, err := alreadyApplied(obj, existing, mgmtAddon); applied || err != nil {
+	if applied, err := r.alreadyApplied(ctx, obj, existing, mgmtAddon); applied || err != nil {
 		return err
 	}
 

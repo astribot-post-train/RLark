@@ -86,8 +86,10 @@ func TestACredentialThatComesToMatchDoesNotReplaceRunningPods(t *testing.T) {
 	}
 
 	// A Pod that is not ready may be waiting for the credential: the unchanged Task takes it at once.
-	third.Status.DesiredNumberScheduled = 1
-	if err := local.Status().Update(ctx, third); err != nil {
+	if err := local.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "robot"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "waiting", Namespace: third.Namespace, Labels: selector.MatchLabels}, Spec: corev1.PodSpec{NodeName: "robot"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := local.Create(ctx, &corev1.Secret{
