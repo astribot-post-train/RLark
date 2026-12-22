@@ -1,44 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { CheckCircle2, ChevronDown, ChevronUp, CircleX, LoaderCircle, X } from "lucide-react";
 import { selfHealApi, stationsApi, type NodeOperation } from "../api";
-import {
-  durationLabel,
-  latestRemovalOperation,
-  removalAppliesToNode,
-  removalFailureMessage,
-  removalIsActive,
-  removalNextPollDelayMs,
-  removalOperationKey,
-  removalOutcome,
-  removalStageProgress,
-  removalStages,
-  removalStuckState,
-  parseStoredRemovals,
-} from "../lib/nodeRemoval";
-import { RemovalOperationDrawer, RemovalStageStepper } from "./RemovalOperationDrawer";
 import { bilingual } from "../i18n";
+import {
+  latestRemovalOperation, parseStoredRemovals, removalAppliesToNode, removalFailureMessage, removalIsActive,
+  removalNextPollDelayMs, removalOperationKey, removalOutcome,
+} from "../lib/nodeRemoval";
 import { randomUUID } from "../lib/randomUUID";
 import { readOperationPages } from "../lib/robotRejoinTask";
+import { RemovalTaskCard, RemovalToast } from "./RemovalNotices";
+import { RemovalOperationDrawer } from "./RemovalOperationDrawer";
 import { RemovalProgressContext, type RemovalEntry, type RemovalNotification } from "./removalProgressContext";
 import "./RemovalProgress.css";
 
 const STORAGE_KEY = "rlark-node-removals-v1";
 
-function elapsed(startedAt: number): string {
-  const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s`;
-}
-
 const keyOf = (entry: RemovalEntry) => removalOperationKey(entry.clusterID, entry.nodeName);
+const isUnfinished = (entry: RemovalEntry) => !entry.operation || removalIsActive(entry.operation);
 const without = (entries: RemovalEntry[], key: string) => entries.filter((entry) => keyOf(entry) !== key);
 const dropNotification = (key: string) => (notifications: RemovalNotification[]) =>
   notifications.filter((item) => item.key !== key);
 
+// Reads each cluster's operations, every 3 s while one of its removals is unfinished and less often after failed reads.
 function useRemovalPoller(
   clusterIDs: string[],
   entriesRef: MutableRefObject<RemovalEntry[]>,
-  mergeOperation: (clusterID: string, operation: NodeOperation) => void,
-  save: (next: RemovalEntry[]) => void,
+  mergeList: (clusterID: string, operations: NodeOperation[]) => void,
   nodeRevision: number,
   pollRevision: number,
 ) {
@@ -51,32 +37,14 @@ function useRemovalPoller(
       if (controller.signal.aborted) return;
       if (document.hidden) { again(1000); return; }
       try {
-        const items = await readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, controller.signal, pageToken));
+        mergeList(clusterID, await readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, controller.signal, pageToken)));
         failedPolls.current[clusterID] = 0;
-        const relevant = items.filter((item) => item.spec.action === "Remove");
-        for (const name of new Set(relevant.map((item) => item.spec.nodeName))) {
-          // While a removal is being asked for, the list still has the one before it.
-          const asking = entriesRef.current.some(
-            (entry) => entry.clusterID === clusterID && entry.nodeName === name && !entry.operation && !entry.operationName,
-          );
-          const latest = latestRemovalOperation(relevant, name);
-          if (latest && !asking) mergeOperation(clusterID, latest);
-        }
-        // A stored operation the list no longer has was deleted: forget it.
-        const returnedNames = new Set(relevant.map((item) => item.metadata.name));
-        const current = entriesRef.current;
-        const unresolved = current.filter(
-          (entry) => entry.clusterID === clusterID && !entry.operation && entry.operationName && !returnedNames.has(entry.operationName),
-        );
-        if (unresolved.length) save(current.filter((entry) => !unresolved.includes(entry)));
       } catch {
         if (!controller.signal.aborted) failedPolls.current[clusterID] = (failedPolls.current[clusterID] ?? 0) + 1;
       }
       if (controller.signal.aborted) return;
       const failures = failedPolls.current[clusterID];
-      const pending = entriesRef.current.some(
-        (entry) => entry.clusterID === clusterID && (!entry.operation || removalIsActive(entry.operation)),
-      );
+      const pending = entriesRef.current.some((entry) => entry.clusterID === clusterID && isUnfinished(entry));
       if (failures || pending) again(failures ? removalNextPollDelayMs(failures) : 3000);
     };
     clusterIDs.forEach((clusterID) => void poll(clusterID));
@@ -84,8 +52,11 @@ function useRemovalPoller(
       controller.abort();
       timers.forEach((timer) => window.clearTimeout(timer));
     };
-  }, [clusterIDs, entriesRef, mergeOperation, nodeRevision, pollRevision, save]);
+  }, [clusterIDs, entriesRef, mergeList, nodeRevision, pollRevision]);
 }
+
+const readStoredRemovals = (): RemovalEntry[] =>
+  parseStoredRemovals(sessionStorage.getItem(STORAGE_KEY)).map((entry) => ({ ...entry, nodeUID: "" }));
 
 function persistRemovals(next: RemovalEntry[]) {
   try {
@@ -128,23 +99,13 @@ function useRemovalNotifications(zh: boolean) {
   return { completionRevision, notifications, setNotifications, notifyTerminal };
 }
 
-function readStoredRemovals(): RemovalEntry[] {
-  try {
-    return parseStoredRemovals(sessionStorage.getItem(STORAGE_KEY)).map((entry) => ({ ...entry, nodeUID: "" }));
-  } catch {
-    return [];
-  }
-}
-
-function useRemovalStore(zh: boolean) {
+// The removals this session follows, one for each node, kept over a reload.
+function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotifications>["notifyTerminal"]) {
   const [entries, setEntries] = useState<RemovalEntry[]>(readStoredRemovals);
   const entriesRef = useRef(entries);
-  const [clusterIDs, setClusterIDs] = useState<string[]>(() => [...new Set(entries.map((entry) => entry.clusterID))]);
   // Creation time of each listed node, by cluster and name.
   const nodeCreations = useRef<Record<string, Record<string, string | undefined>>>({});
   const [nodeRevision, setNodeRevision] = useState(0);
-  const [pollRevision, setPollRevision] = useState(0);
-  const { completionRevision, notifications, setNotifications, notifyTerminal } = useRemovalNotifications(zh);
 
   const save = useCallback((next: RemovalEntry[]) => {
     entriesRef.current = next;
@@ -154,14 +115,13 @@ function useRemovalStore(zh: boolean) {
 
   const mergeOperation = useCallback(
     (clusterID: string, operation: NodeOperation) => {
-      if (operation.spec.action !== "Remove") return;
       const nodeName = operation.spec.nodeName;
       const key = removalOperationKey(clusterID, nodeName);
+      const existing = entriesRef.current.find((entry) => keyOf(entry) === key);
       if (!removalAppliesToNode(operation, undefined, nodeCreations.current[clusterID]?.[nodeName])) {
-        if (entriesRef.current.some((entry) => keyOf(entry) === key)) save(without(entriesRef.current, key));
+        if (existing) save(without(entriesRef.current, key));
         return;
       }
-      const existing = entriesRef.current.find((entry) => keyOf(entry) === key);
       notifyTerminal(key, nodeName, operation, existing);
       const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
       save([...without(entriesRef.current, key), {
@@ -175,15 +135,43 @@ function useRemovalStore(zh: boolean) {
     [notifyTerminal, save],
   );
 
-  const registerClusters = useCallback((ids: string[]) => {
-    setClusterIDs((current) => [...new Set([...current, ...ids])]);
-  }, []);
+  const mergeList = useCallback(
+    (clusterID: string, operations: NodeOperation[]) => {
+      const removals = operations.filter((operation) => operation.spec.action === "Remove");
+      for (const name of new Set(removals.map((removal) => removal.spec.nodeName))) {
+        // While a removal is being asked for, the list still has the one before it.
+        const asking = entriesRef.current.some(
+          (entry) => entry.clusterID === clusterID && entry.nodeName === name && !entry.operation && !entry.operationName,
+        );
+        if (!asking) mergeOperation(clusterID, latestRemovalOperation(removals, name)!);
+      }
+      // A stored operation the list no longer has was deleted: forget it.
+      const listed = new Set(removals.map((removal) => removal.metadata.name));
+      const isGone = (entry: RemovalEntry) =>
+        entry.clusterID === clusterID && !entry.operation && Boolean(entry.operationName) && !listed.has(entry.operationName!);
+      if (entriesRef.current.some(isGone)) save(entriesRef.current.filter((entry) => !isGone(entry)));
+    },
+    [mergeOperation, save],
+  );
 
   const registerNodes = useCallback((clusterID: string, nodes: Array<{ name: string; creationTimestamp?: string }>) => {
     const previous = nodeCreations.current[clusterID] ?? {};
     if (Object.keys(previous).length === nodes.length && nodes.every((node) => previous[node.name] === node.creationTimestamp)) return;
     nodeCreations.current = { ...nodeCreations.current, [clusterID]: Object.fromEntries(nodes.map((node) => [node.name, node.creationTimestamp])) };
     setNodeRevision((revision) => revision + 1);
+  }, []);
+
+  return { entries, entriesRef, save, mergeOperation, mergeList, registerNodes, nodeRevision };
+}
+
+function useRemovalStore(zh: boolean) {
+  const { completionRevision, notifications, setNotifications, notifyTerminal } = useRemovalNotifications(zh);
+  const { entries, entriesRef, save, mergeOperation, mergeList, registerNodes, nodeRevision } = useRemovalEntries(notifyTerminal);
+  const [clusterIDs, setClusterIDs] = useState<string[]>(() => [...new Set(entries.map((entry) => entry.clusterID))]);
+  const [pollRevision, setPollRevision] = useState(0);
+
+  const registerClusters = useCallback((ids: string[]) => {
+    setClusterIDs((current) => [...new Set([...current, ...ids])]);
   }, []);
 
   // Every press is a request of its own: the server keeps ended removals and answers a repeated ID with the old one,
@@ -203,16 +191,16 @@ function useRemovalStore(zh: boolean) {
         setPollRevision((revision) => revision + 1);
       }
     },
-    [mergeOperation, save, setNotifications],
+    [entriesRef, mergeOperation, save, setNotifications],
   );
 
   const dismiss = useCallback((clusterID: string, nodeName: string) => {
     const key = removalOperationKey(clusterID, nodeName);
     save(without(entriesRef.current, key));
     setNotifications(dropNotification(key));
-  }, [save, setNotifications]);
+  }, [entriesRef, save, setNotifications]);
 
-  useRemovalPoller(clusterIDs, entriesRef, mergeOperation, save, nodeRevision, pollRevision);
+  useRemovalPoller(clusterIDs, entriesRef, mergeList, nodeRevision, pollRevision);
 
   return { entries, completionRevision, notifications, setNotifications, registerClusters, registerNodes, submit, dismiss };
 }
@@ -260,7 +248,7 @@ export function RemovalProgressProvider({ children, zh, compact = false }: { chi
   const toastEntry = toast && entries.find((entry) => keyOf(entry) === toast.key);
   const drawerEntry = entries.find((entry) => keyOf(entry) === drawerKey);
   const primary =
-    entries.find((entry) => !entry.operation || removalIsActive(entry.operation)) ??
+    entries.find(isUnfinished) ??
     entries.find((entry) => entry.operation && removalOutcome(entry.operation) === "failed");
 
   return (
@@ -287,86 +275,5 @@ export function RemovalProgressProvider({ children, zh, compact = false }: { chi
         />
       )}
     </RemovalProgressContext.Provider>
-  );
-}
-
-function RemovalToast({ toast, hasTaskCard, zh, onView, onRetry, onDismiss }: {
-  toast: RemovalNotification; hasTaskCard: boolean; zh: boolean;
-  onView: () => void; onRetry: () => void; onDismiss: () => void;
-}) {
-  const t = bilingual(zh);
-  return (
-    <div className={`removal-toast ${toast.outcome}${hasTaskCard ? " has-task-card" : ""}`} role="alert">
-      <span>{toast.message}</span>
-      <button className="secondary-button" type="button" onClick={onView}>{t("查看", "View")}</button>
-      {toast.outcome === "failed" && (
-        <button className="secondary-button" type="button" onClick={onRetry}>{t("重试", "Retry")}</button>
-      )}
-      <button className="icon-button" aria-label={t("关闭提示", "Dismiss notification")} type="button" onClick={onDismiss}>
-        <X size={14} />
-      </button>
-    </div>
-  );
-}
-
-// The floating card for the removal the administrator most needs to see:
-// the first running one, else the first that failed.
-function RemovalTaskCard({ entry, collapsed, onToggle, onOpen, zh }: {
-  entry: RemovalEntry;
-  collapsed: boolean;
-  onToggle: () => void;
-  onOpen: () => void;
-  zh: boolean;
-}) {
-  const t = bilingual(zh);
-  const { operation, nodeName } = entry;
-  const { stage, currentLabel, completedLabel, done, stuck, noProgressMs } = removalStuckState(operation, zh);
-  const outcome = operation ? removalOutcome(operation) : "active";
-  const title = {
-    succeeded: t(`${nodeName} 已删除`, `${nodeName} was removed`),
-    failed: t(`${nodeName} 删除失败`, `${nodeName} removal failed`),
-    active: t(`正在删除 ${nodeName}`, `Removing ${nodeName}`),
-  };
-  return (
-    <section className={`removal-task-card${collapsed ? " is-collapsed" : ""}`} aria-label={t("节点删除任务", "Node removal task")}>
-      <header>
-        <span className="removal-task-icon">
-          {outcome === "succeeded" ? <CheckCircle2 size={17} /> : outcome === "failed" ? <CircleX size={17} /> : <LoaderCircle size={17} />}
-        </span>
-        <div>
-          <strong>{title[outcome]}</strong>
-          <small>{currentLabel} · {t("已用", "Elapsed")} {elapsed(entry.startedAt)}</small>
-          {stuck && (
-            <small className="removal-stuck-inline">
-              {t(
-                `长时间无进展 · 已用 ${durationLabel(noProgressMs, true)} · 最后完成阶段：${completedLabel}`,
-                `No progress for ${durationLabel(noProgressMs, false)} · Last completed stage: ${completedLabel}`,
-              )}
-            </small>
-          )}
-        </div>
-        <button className="icon-button" type="button" aria-label={collapsed ? t("展开", "Expand") : t("收起", "Collapse")} onClick={onToggle}>
-          {collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-        </button>
-      </header>
-      {!collapsed && (
-        <>
-          <div className="removal-task-progress"><i style={{ width: `${removalStageProgress(stage)}%` }} /></div>
-          <RemovalStageStepper done={done} iconSize={13} zh={zh} />
-          {stuck && (
-            <div className="removal-stuck-callout" role="status">
-              {t(
-                "成员集群或机器可能不可达；操作仍在服务端等待。",
-                "The member cluster or machine may be unreachable. The operation is still waiting on the server.",
-              )}
-            </div>
-          )}
-          <footer>
-            <span>{t("阶段", "Stage")} {Math.min(done + 1, removalStages.length)}/{removalStages.length}</span>
-            <button className="secondary-button" type="button" onClick={onOpen}>{t("查看详情", "View details")}</button>
-          </footer>
-        </>
-      )}
-    </section>
   );
 }
