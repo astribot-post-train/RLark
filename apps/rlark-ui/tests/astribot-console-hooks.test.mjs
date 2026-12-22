@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as cameras from "../dist/test/astribot/lib/cameras.js";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
+import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import { ApiError } from "../dist/test/api.js";
-import { fakeWindow, mountHook, settled } from "./react-hooks.mjs";
+import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
 
 const bilingual = (zh) => (chinese, english) => (zh ? chinese : english);
 
@@ -15,29 +17,34 @@ const rejoin = (name, phase, hoursAgo) => ({
   status: { phase, conditions: [] },
 });
 
-function mountRejoin(operations) {
+function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
   const browser = fakeWindow();
   const reads = [];
   const station = (phase) => [{ metadata: { name: "s1u-01", namespace: "site" }, phase }];
   const props = { items: station("Offline") };
   const clusters = [{ id: "cluster" }];
-  const mounted = mountHook("components/useRobotRejoin.ts", {
-    "../../api": { ApiError },
-    "../api": {
-      machinesApi: {
-        list: async () => ({ items: [{ name: "m1", phase: "Joined", node_name: "s1u-01", machine_type: "Robot", cluster_id: "cluster" }] }),
-        rejoin: async () => rejoin("sent", "Pending", 0),
-      },
-      stationsApi: {
-        listNodeOperations: async () => ({ items: operations }),
-        getNodeOperation: async (name) => {
-          reads.push(name);
-          const found = operations.find((operation) => operation.metadata.name === name);
-          if (!found) throw new ApiError(404, "node operation not found");
-          return found;
-        },
+  const api = {
+    machinesApi: {
+      list: async () => ({ items: [{ name: "m1", phase: "Joined", node_name: "s1u-01", machine_type: "Robot", cluster_id: "cluster" }] }),
+      rejoin: async () => answer(),
+    },
+    stationsApi: {
+      listNodeOperations: async () => ({ items: operations }),
+      getNodeOperation: async (name) => {
+        reads.push(name);
+        const found = operations.find((operation) => operation.metadata.name === name);
+        if (!found) throw new ApiError(404, "node operation not found");
+        return found;
       },
     },
+  };
+  const mounted = mountHook("components/useRobotRejoin.ts", {
+    "../../api": { ApiError },
+    "../api": api,
+    "../i18n": { bilingual },
+    "../lib/robotRejoinRequest": loadModule("lib/robotRejoinRequest.ts", {
+      "../../api.js": { ApiError }, "../api.js": api, "./robotRejoinTask.js": robotRejoinTask,
+    }),
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
     "../lib/robotRejoinTask": robotRejoinTask,
@@ -89,6 +96,22 @@ test("a rejoin that never appeared is given up and no longer read", async () => 
   assert.equal(reads.length, 10);
 });
 
+test("a refused rejoin takes up the one under way, and says why when there is none", async () => {
+  const operations = [];
+  const { submit, task } = mountRejoin(operations, () => {
+    throw new ApiError(409, "a rejoin is in progress", { code: "REJOIN_IN_PROGRESS" });
+  });
+  await settled();
+  submit();
+  assert.equal(task(), undefined);
+  await settled();
+  assert.equal(task().error, "Rejoin was not submitted: a rejoin is in progress");
+  operations.push(rejoin("one", "Running", 0));
+  submit();
+  await settled();
+  assert.equal(task().operation.metadata.name, "join-rejoin-one");
+});
+
 test("the receipt of a takeover gives way to the robot's own state", async () => {
   const props = {
     node: { metadata: { name: "s1u-01", namespace: "site", labels: { "rlark.io/robot-holder": "vendor" } } },
@@ -133,4 +156,185 @@ test("the robots' keys say why they are missing, except to one who may not read 
   };
   assert.equal(await drawn(new ApiError(403, "forbidden")), null);
   assert.match((await drawn(new ApiError(502, "Station API request failed"))).props.children.join(""), /Station API request failed/);
+});
+
+test("the card's stream writes its rate, its frame age and why it is refused, and leaves its last frame as the still", async () => {
+  const clock = { now: 1000 };
+  const browser = fakeWindow();
+  const frames = [];
+  const revoked = [];
+  const kept = [];
+  const keepShot = (view, shot) => kept.push([view, shot.url, shot.age]);
+  const image = { src: "", removeAttribute() { this.src = ""; } };
+  const metrics = { textContent: "" };
+  const label = { textContent: "", title: "" };
+  let preview;
+  const props = { streaming: true };
+  const mounted = mountHook("components/useCameraWallMedia.ts", {
+    "../i18n": { bilingual },
+    "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
+    "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
+  }, (module) => module.useCameraMjpegStream({
+    ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
+    bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
+    keepShot,
+  }), {
+    document: { hidden: false },
+    performance: { now: () => clock.now },
+    URL: { revokeObjectURL: (url) => revoked.push(url) },
+    window: { ...browser.window, requestAnimationFrame: (paint) => frames.push(paint), cancelAnimationFrame: () => {} },
+  });
+  const draw = () => frames.splice(0).forEach((paint) => paint());
+
+  preview.onDisconnected("stream limit reached");
+  assert.equal(label.textContent, "Snapshots");
+  assert.match(label.title, /did not start: stream limit reached/);
+
+  for (const url of ["one", "two", "three"]) {
+    preview.onFrame(url, { ageSeconds: 0.2, fetchMs: 30, receivedAt: clock.now });
+    clock.now += 500;
+  }
+  draw();
+  assert.equal(metrics.textContent, "Head · Frame age 200 ms · Fetch 30 ms");
+  assert.equal(image.src, "three");
+  assert.deepEqual(revoked, ["one"]);
+  for (const tick of browser.timers.values()) tick();
+  assert.equal(label.textContent, "Measured 1.3 FPS");
+  clock.now += 10000;
+  for (const tick of browser.timers.values()) tick();
+  assert.match(metrics.textContent, /Stale frame$/);
+  await settled();
+  assert.equal(mounted.current, true);
+
+  props.streaming = false;
+  mounted.render();
+  assert.deepEqual(kept, [["head", "three", 0.2]]);
+  assert.deepEqual(revoked, ["one", "two"]);
+  assert.equal(image.src, "");
+  assert.equal(label.textContent, "Snapshots");
+  assert.equal(browser.timers.size, 0);
+});
+
+function mountRestart(node) {
+  const browser = fakeWindow();
+  const sent = [];
+  const reloads = [];
+  const mounted = mountHook("components/useNodeRestart.ts", (react) => ({
+    "../../api": { ApiError },
+    "../../backend": { nodesApi: { get: async () => node.answer() } },
+    "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); } } },
+    "../i18n": { bilingual },
+    "../lib/nodeRestart": nodeRestart,
+    "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
+  }), (module) => module.useNodeRestart(false, () => reloads.push(1)), { performance: { now: () => 0 } });
+  const tick = async () => {
+    for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); }
+    await settled();
+  };
+  const start = async () => {
+    await mounted.current.start({ key: "site/s1u-01", node: "s1u-01", namespace: "site", nodeUID: "uid-1" });
+    await settled();
+  };
+  return { sent, reloads, tick, start, request: () => mounted.current.requests["site/s1u-01"], message: () => mounted.current.message };
+}
+
+const restartNode = (uid, requestID, state) => ({
+  metadata: {
+    name: "s1u-01", namespace: "site", resourceVersion: "7",
+    labels: requestID ? { "rlark.io/restart-request": requestID } : {},
+    annotations: state ? { "rlark.io/restart-request-state": JSON.stringify({ profile: requestID, ...state }) } : {},
+  },
+  status: { kubernetesNodeUID: uid },
+});
+
+test("a restart is written once to the machine the record is bound to, and followed to its end", async () => {
+  const node = { answer: () => restartNode("uid-1") };
+  const { sent, reloads, tick, start, request } = mountRestart(node);
+  await start();
+  const requestID = request().requestID;
+  assert.deepEqual(sent, [["s1u-01", "site", requestID, "7", "uid-1"]]);
+  assert.equal(request().phase, "submitted");
+  node.answer = () => { throw new ApiError(502, "unreachable"); };
+  await tick();
+  assert.equal(request().phase, "submitted");
+  node.answer = () => restartNode("uid-1", requestID, { said: "rebooting" });
+  await tick();
+  assert.deepEqual([request().phase, request().waiting], ["acting", "rebooting"]);
+  const before = reloads.length;
+  node.answer = () => restartNode("uid-1", requestID, { done: "2026-01-01T00:00:00Z" });
+  await tick();
+  assert.deepEqual([request().phase, request().doneAt], ["done", "2026-01-01T00:00:00Z"]);
+  assert.equal(reloads.length, before + 1);
+});
+
+test("a restart is not written to a replaced machine or over an unfinished request, and a replacement ends the watch", async () => {
+  const node = { answer: () => restartNode("uid-2") };
+  const { sent, tick, start, request, message } = mountRestart(node);
+  await start();
+  assert.match(message(), /does not match the station record's uid-1/);
+  node.answer = () => restartNode("uid-1", "ui-other");
+  await start();
+  assert.match(message(), /unfinished restart request ui-other \(submitted\)/);
+  assert.equal(sent.length, 0);
+  node.answer = () => restartNode("uid-1");
+  await start();
+  assert.equal(sent.length, 1);
+  node.answer = () => restartNode("uid-2");
+  await tick();
+  assert.equal(request().phase, "failed");
+  assert.match(request().error, /no longer matches the record's uid-1/);
+});
+
+test("the IAM page asks again on a retry, and signs in and out of a console without the portal", async () => {
+  const ann = { id: "u1", username: "ann", displayName: "Ann", role: "admin", disabled: false, createdAt: "", lastLoginAt: null };
+  let me = async () => { throw new ApiError(502, "unreachable"); };
+  const told = [];
+  const stored = new Map();
+  const iamClient = {
+    me: () => me(),
+    login: async () => ({ ok: true, token: "t", role: "admin", user: ann }),
+    logout: async () => { throw new ApiError(401, "not signed in"); },
+    sessions: async (userId) => [{ id: "s1", userId, current: true }],
+    userDirectory: async () => ({ users: [{ id: "u1", username: "ann" }, { id: "u2", username: "bob" }], stationOperatorEnabled: true }),
+    audit: async () => [{ id: "1" }],
+  };
+  const sessionStorage = { getItem: (key) => stored.get(key) ?? null };
+  const browser = { addEventListener() {}, removeEventListener() {} };
+  const mounted = mountHook("iam/useIamSession.ts", (react) => {
+    const shared = {
+      react,
+      "../../api": { ApiError, AUTH_TOKEN_KEY: "token", clearAuthSession: () => stored.clear() },
+      "./api": { standardRoles: ["admin"], userFromDto: ({ id, role }) => ({ id, role }) },
+      "./client": { iamClient },
+      "./i18n": { iamText: (_, key) => key },
+      "./portal": { iamPortalEnabled: () => false, persistNativeSession: (token) => stored.set("token", token) },
+    };
+    return { ...shared, "./useStandaloneSignIn": loadModule("iam/useStandaloneSignIn.ts", shared, { document: browser, window: browser }) };
+  }, (module) => module.useIamSession(false, {
+    onSignedIn: (user) => told.push(`in ${user.id}`), onSignedOut: () => told.push("out"),
+  }), { sessionStorage, window: browser });
+  const session = () => mounted.current;
+
+  await settled();
+  assert.deepEqual([session().sessionChecked, session().apiLoading, session().apiError, session().currentUser], [true, false, "unreachable", null]);
+
+  me = async () => { throw new ApiError(401, "not signed in"); };
+  stored.set("token", "old");
+  session().retrySession();
+  await settled();
+  assert.deepEqual([session().apiError, session().login.error, stored.size], ["", "loginExpired", 0]);
+
+  session().login.setName("ann");
+  session().login.setPassword("secret");
+  await settled();
+  await session().login.signIn({ preventDefault() {} });
+  await settled();
+  assert.equal(session().currentUser.username, "ann");
+  assert.deepEqual([session().users.length, session().events.length, session().currentSessionId], [2, 1, "s1"]);
+  assert.deepEqual([session().stationOperatorEnabled, session().login.password, stored.get("token")], [true, "", "t"]);
+
+  await session().signOut();
+  await settled();
+  assert.deepEqual([session().currentUser, session().login.name, session().apiError, stored.size], [null, "", "", 0]);
+  assert.deepEqual(told, ["in u1", "out"]);
 });

@@ -401,6 +401,10 @@ test("the observer cannot navigate a second time after startup already left", as
   assert.equal(tab.navigations.length, previousCount);
 });
 
+// The page and the hook that holds its session.
+const readIAMPage = async () => (await Promise.all(["IAMPage.tsx", "useIamSession.ts"].map((file) =>
+  readFile(new URL(`../src/astribot/iam/${file}`, import.meta.url), "utf8")))).join("\n");
+
 test("the console renders only after the portal lets it", async () => {
   const main = await readFile(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.match(main, /import \{\s+enterIamPortal,\s+iamPortalEnabled,\s+type PortalAuthState,\s+\} from "\.\/astribot\/iam\/portal";/);
@@ -418,14 +422,14 @@ test("the console renders only after the portal lets it", async () => {
   const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
 
-  const page = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
+  const page = await readIAMPage();
   assert.match(page, /if \(iamPortalEnabled\(\)\) \{\s+await signOutOfConsole\(addressPath\(window\.location\)\);/);
   assert.match(page, /void returnToPortal\(addressPath\(window\.location\)\)/);
   assert.match(page, /!session\.sessionChecked \? <div className="iam-state" role="status"/);
 });
 
 test("the IAM page keeps its credentials form out of the portal build", async () => {
-  const page = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
+  const page = await readIAMPage();
   const login = await readFile(new URL("../src/astribot/iam/IAMLogin.tsx", import.meta.url), "utf8");
 
   // IAMLogin refuses to build the form behind the portal, whatever
@@ -437,7 +441,7 @@ test("the IAM page keeps its credentials form out of the portal build", async ()
   assert.match(login, /<a href=\{withWebBase\("\/login"\)\}>\{text\(zh, "openUnifiedSignIn"\)\}<\/a>/);
   // A signed-out visit is rendered by the gate alone.
   assert.match(page, /const gate = iamPortalEnabled\(\) \? \(\s*<IAMPortalSession/);
-  assert.match(page, /: gate\}/);
+  assert.match(page, /: gate;/);
   // Retrying re-reads the IAM identity behind the page.
   assert.match(page, /const retrySession = \(\) => \{\s+setApiError\(""\);\s+setSessionChecked\(false\);\s+setSessionAttempt\(\(attempt\) => attempt \+ 1\);/);
   assert.match(page, /\}, \[sessionAttempt\]\);/);

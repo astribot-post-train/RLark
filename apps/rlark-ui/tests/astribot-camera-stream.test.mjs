@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
+import { openCameraPreview } from "../dist/test/astribot/lib/cameraPreview.js";
 import { cameraFrames, parseCameraFrame, sameCameraFrame } from "../dist/test/astribot/lib/cameraStream.js";
 import { cameraStreamPath, formatCameraMilliseconds, readCameraAge } from "../dist/test/astribot/lib/cameras.js";
 
@@ -108,4 +109,53 @@ test("duplicate frames are acknowledged and extend the watchdog without inflatin
   t.mock.timers.tick(8000);
   assert.equal((await waiting).done, true);
   assert.equal(socket.closed, true);
+});
+
+test("a preview the Gateway refuses says why, shows a still and connects again; a hidden tab ends it", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const { window, document } = globalThis;
+  const seen = [];
+  const listeners = new Set();
+  globalThis.window = globalThis;
+  globalThis.document = {
+    hidden: false,
+    querySelector: () => null,
+    addEventListener: (_, listener) => listeners.add(listener),
+    removeEventListener: (_, listener) => listeners.delete(listener),
+  };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const opened = FakeSocket.opened.length;
+  const connections = () => FakeSocket.opened.length - opened;
+  const close = openCameraPreview({
+    streamPath: "/stream",
+    framePath: "/head.jpg",
+    load: async (path) => { seen.push(path); return new Response("jpeg", { headers: { "X-Age-Seconds": "0.5" } }); },
+    onStill: (url, times) => { seen.push(`still ${times.ageSeconds}`); URL.revokeObjectURL(url); },
+    onFrame: (url, times) => { seen.push(`frame ${times.ageSeconds}`); URL.revokeObjectURL(url); },
+    onDisconnected: (refusal) => seen.push(`disconnected ${refusal}`),
+    onHidden: () => seen.push("hidden"),
+  });
+  try {
+    mock.timers.tick(100);
+    FakeSocket.opened.at(-1).onclose({ reason: "stream limit reached" });
+    await settle();
+    assert.deepEqual(seen, ["disconnected stream limit reached", "/head.jpg", "still 0.5"]);
+
+    mock.timers.tick(5000);
+    assert.equal(connections(), 2);
+    FakeSocket.opened.at(-1).onmessage({ data: message(Buffer.from("jpeg")) });
+    await settle();
+    assert.equal(seen.at(-1), "frame 0.18");
+
+    globalThis.document.hidden = true;
+    for (const listener of listeners) listener();
+    assert.deepEqual(seen.slice(-2), ["disconnected ", "hidden"]);
+    mock.timers.tick(60000);
+    assert.equal(connections(), 2);
+  } finally {
+    close();
+    assert.equal(listeners.size, 0);
+    Object.assign(globalThis, { window, document });
+    mock.timers.reset();
+  }
 });
