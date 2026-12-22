@@ -183,8 +183,8 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
       if (!mounted.current) return;
       update(target.key, requestID, { phase: "submitted" });
       report(t(
-        `已写入整机重启请求 ${requestID}（${target.node}）。Tuner 的节点配置与急停守卫仍然生效，可能排队或拒绝；卡片会显示等待、重启中或已重启。`,
-        `The restart request ${requestID} is written for ${target.node}. The tuner's node-profile and emergency-stop guards still apply, so it may queue or refuse; the card shows waiting, restarting, or restarted.`,
+        `已写入整机重启请求 ${requestID}（${target.node}）。急停、故障或其他维护会让它排队，节点配置不成立时会被拒绝；卡片会显示等待、重启中或已重启。`,
+        `The restart request ${requestID} is written for ${target.node}. An emergency stop, a fault or another maintenance holds it back, and a node profile that does not hold refuses it; the card shows waiting, restarting, or restarted.`,
       ), false);
       await onChanged?.();
       observeRestart(tracked, target, requestID, zh, onChanged);

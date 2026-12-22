@@ -45,6 +45,31 @@ test("a record opened from the lists stays collapsed through the polls", async (
   assert.deepEqual(expanded(), [true, false], "opening the same record again shows it");
 });
 
+test("a record opened in one cluster is never handed to another cluster's SSH panel", async () => {
+  const { react, render } = hookRuntime();
+  const { JoinNodePage } = loadPage("JoinNode.tsx", {
+    react, "react/jsx-runtime": jsxRuntime,
+    "../../backend": { clustersApi: { list: async () => [{ id: "a" }, { id: "b" }] } },
+    "../api": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
+    "../lib/siteNetwork": siteNetwork,
+  });
+  const handed = [];
+  const page = () => render(() => {
+    const tree = JoinNodePage({ zh: false });
+    for (const { props } of findAll(tree, ({ type }) => type === "SSHJoin")) handed.push([props.clusterID, props.selectedOperation?.record]);
+    return tree;
+  });
+  const only = (type) => findAll(page(), (item) => item.type === type)[0].props;
+  page();
+  await settle();
+  only("JoinOperationRail").onOpenSSH("join-a");
+  page();
+  assert.deepEqual(handed.at(-1), ["a", "join-a"]);
+  only("select").onChange({ target: { value: "b" } });
+  page();
+  assert.deepEqual(handed.filter(([cluster]) => cluster === "b"), [["b", undefined]]);
+});
+
 test("the SSH ports are typed as text and the draft gets the numbers", () => {
   const { react, render } = hookRuntime();
   const { SiteDiscoveryEditor } = loadPage("SiteDiscoveryEditor.tsx", { react, "react/jsx-runtime": jsxRuntime, "../lib/siteNetwork": siteNetwork });

@@ -179,8 +179,8 @@ export function restartTooltip(
       "The Node label rlark.io/restart-request is written; the robot tuner has not picked it up yet. If the node profile does not hold it refuses, with the reason in rlark.io/restart-request-state.",
     ],
     waiting: [
-      "Tuner 已排上这次重启，但被轮次、急停或人员值守的条件挡住",
-      "The tuner has the restart scheduled but a guard (wave, emergency stop, or attended power-off) holds it",
+      "Tuner 已排上这次重启，但被轮次、急停、故障或人员值守的条件挡住",
+      "The tuner has the restart scheduled but a guard (wave, emergency stop, fault, or attended power-off) holds it",
     ],
     acting: [
       "Tuner 正在执行：停驱动、降下、下电并重启整机（节点只差 kubelet 重启时只重启 kubelet，不下电）",

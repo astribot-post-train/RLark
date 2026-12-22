@@ -71,13 +71,16 @@ export function JoinNodePage({
     );
   }, []);
   useEffect(() => {
+    siteNetworkApi.get().then(setSiteNetwork).catch(() => setSiteNetwork(undefined));
+  }, []);
+
+  // In one update with the cluster: the panels remount for it and must not start from another cluster's record.
+  const selectCluster = (id: string) => {
+    setClusterID(id);
     setMachineSelection([]);
     setSelectedSSH(undefined);
     setRailReissued(undefined);
-  }, [clusterID]);
-  useEffect(() => {
-    siteNetworkApi.get().then(setSiteNetwork).catch(() => setSiteNetwork(undefined));
-  }, []);
+  };
 
   const clusterSite = siteOfCluster(siteNetwork, clusterID);
   const methods: { id: JoinMethod; icon: ReactNode; title: string; note: string }[] = [
@@ -127,7 +130,7 @@ export function JoinNodePage({
       <div className="join-toolbar">
         <label className="join-toolbar-field astribot-input-group">
           <span>{zh ? "目标集群" : "Target cluster"}</span>
-          <select value={clusterID} onChange={(event) => setClusterID(event.target.value)}>
+          <select value={clusterID} onChange={(event) => selectCluster(event.target.value)}>
             {!clusters.length && <option value="">{zh ? "暂无可用集群" : "No available clusters"}</option>}
             {clusters.map((cluster) => (
               <option key={cluster.id} value={cluster.id}>
