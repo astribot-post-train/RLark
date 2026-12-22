@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"golang.org/x/sync/errgroup"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -79,28 +81,36 @@ func (h ReadRoutes) inventory(ctx context.Context, filter string) ([]stationView
 	if err != nil {
 		return nil, err
 	}
-	result := []stationView{}
 	found := filter == ""
-	for _, cluster := range members {
+	clusterViews := make([][]stationView, len(members))
+	group, ctx := errgroup.WithContext(ctx)
+	for i, cluster := range members {
 		if filter != "" && cluster.ID != filter {
 			continue
 		}
 		found = true
-		views, err := h.enrollmentViews(ctx, cluster, h.memberNodes(ctx, cluster.ID))
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, views...)
+		group.Go(func() error {
+			views, err := h.enrollmentViews(ctx, cluster, h.memberNodes(ctx, cluster.ID))
+			clusterViews[i] = views
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
 	}
 	if !found {
 		return nil, ErrTarget
 	}
+	result := append([]stationView{}, slices.Concat(clusterViews...)...)
 	slices.SortFunc(result, func(a, b stationView) int { return strings.Compare(stationOrder(a), stationOrder(b)) })
 	return result, nil
 }
 
 // memberNodes reads a cluster's current Nodes; an unreachable member returns an empty map so its enrollments show Offline.
+// One that hangs is given up well within the server's 15 s write timeout.
 func (h ReadRoutes) memberNodes(ctx context.Context, clusterID string) map[string]*corev1.Node {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	nodes := map[string]*corev1.Node{}
 	client, err := h.Targets.Members.MemberClient(ctx, clusterID)
 	if err != nil {
