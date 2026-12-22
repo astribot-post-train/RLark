@@ -10,22 +10,13 @@ import { tokenKey } from "./api.js";
 
 const sessionPath = "/api/iam/session";
 const logoutPath = "/api/iam/logout";
-const signOutLabel = /退出|sign\s*out|log\s*out/i;
 const requestTimeoutMs = 5000;
 const broadcastName = "astribot-iam";
 
 interface PortalSession {
-  token?: unknown;
-  role?: unknown;
-  user?: { username?: unknown };
-}
-
-export interface InterceptedEvent {
-  target: unknown;
-  persisted?: boolean;
-  preventDefault(): void;
-  stopPropagation(): void;
-  stopImmediatePropagation(): void;
+  token?: string;
+  role?: string;
+  user?: { username?: string };
 }
 
 export interface PortalHost {
@@ -36,9 +27,10 @@ export interface PortalHost {
     replace(url: string): void;
   };
   fetch(input: string, init: RequestInit): Promise<Response>;
-  intercept(type: string, listener: (event: InterceptedEvent) => void): void;
+  onUnauthorized(
+    listener: (event: { stopImmediatePropagation(): void }) => void,
+  ): void;
   cover(message: string): void;
-  onNativeSignIn(callback: () => void): void;
   onPageShow(callback: (persisted: boolean) => void): void;
   onLogoutBroadcast(callback: () => void): void;
   broadcastLogout(): void;
@@ -59,8 +51,6 @@ export type PortalView =
   | { kind: "console" }
   | { kind: "admin" }
   | { kind: "home" };
-
-export type IamPortal = ReturnType<typeof createIamPortal>;
 
 export function addressPath(location: {
   pathname: string;
@@ -93,18 +83,9 @@ export function portalHomeRedirect(view: PortalView): string | undefined {
   return view.kind === "home" ? withWebBase("/") : undefined;
 }
 
-function isSignOutButton(target: unknown): boolean {
-  const button = (
-    target as {
-      closest?: (selector: string) => { textContent?: string } | null;
-    } | null
-  )?.closest?.(".account-popover button");
-  return Boolean(button && signOutLabel.test(button.textContent ?? ""));
-}
-
 export function persistNativeSession(
   token: string,
-  role: string,
+  role: string | undefined,
   username: string,
 ): void {
   const admin = role === "admin";
@@ -114,14 +95,6 @@ export function persistNativeSession(
   sessionStorage.setItem(
     admin ? "rlark-admin-user-name" : "rlark-user-name",
     username,
-  );
-}
-
-function storeSession(session: PortalSession): void {
-  persistNativeSession(
-    session.token as string,
-    session.role as string,
-    session.user?.username as string,
   );
 }
 
@@ -157,16 +130,28 @@ async function fetchPortalSession(host: PortalHost): Promise<PortalAuthState> {
   } catch {
     return { status: "error", reason: "incomplete" };
   }
-  if (typeof session.token === "string" && session.token && typeof session.user?.username === "string") {
-    storeSession(session);
-    return {
-      status: "authenticated",
-      role: session.role === "admin" ? "admin" : "user",
-      userName: session.user.username,
-    };
-  }
-  return { status: "error", reason: "incomplete" };
+  const { token, role, user } = session;
+  if (!token || !user?.username) return { status: "error", reason: "incomplete" };
+  persistNativeSession(token, role, user.username);
+  return {
+    status: "authenticated",
+    role: role === "admin" ? "admin" : "user",
+    userName: user.username,
+  };
 }
+
+async function requestLogout(host: PortalHost): Promise<void> {
+  const token = sessionStorage.getItem(tokenKey);
+  await host.fetch(withWebBase(logoutPath), {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  });
+}
+
+const platformEntries = ["/", "/overview", "/overview/"];
 
 export function createIamPortal(host: PortalHost) {
   let leaving = false;
@@ -188,14 +173,14 @@ export function createIamPortal(host: PortalHost) {
     if (leaving) return { status: "unauthenticated" };
     const state = await fetchPortalSession(host);
     if (leaving) return state;
-    const here = stripWebBase(host.location.pathname);
     if (state.status === "unauthenticated") {
       leave(addressPath(host.location));
-    } else if (
-      state.status === "authenticated" &&
-      state.role === "admin" &&
-      (here === "/" || here === "/overview" || here === "/overview/")
-    ) {
+      return state;
+    }
+    const atPlatformEntry = platformEntries.includes(
+      stripWebBase(host.location.pathname),
+    );
+    if (state.status === "authenticated" && state.role === "admin" && atPlatformEntry) {
       beginDeparture(leaveMessage("console"));
       host.location.replace(withWebBase("/admin"));
       return { status: "loading" };
@@ -205,123 +190,66 @@ export function createIamPortal(host: PortalHost) {
 
   async function signOut(path: string): Promise<void> {
     if (!beginDeparture(leaveMessage("sign-out"))) return;
-    const token = sessionStorage.getItem(tokenKey);
-    try {
-      await host.fetch(withWebBase(logoutPath), {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        signal: AbortSignal.timeout(requestTimeoutMs),
-      });
-    } catch {
-      // Navigation still clears the browser session when IAM cannot confirm logout.
-    } finally {
-      clearAuthSession();
-      host.broadcastLogout();
-      host.location.replace(portalPath(path));
-    }
+    // The browser's session ends here even when IAM cannot confirm the logout.
+    await requestLogout(host).catch(() => undefined);
+    clearAuthSession();
+    host.broadcastLogout();
+    host.location.replace(portalPath(path));
   }
 
-  function keepNativeSignInOut(): void {
-    host.intercept("click", (event) => {
-      if (!isSignOutButton(event.target)) return;
-      event.preventDefault();
-      event.stopPropagation();
+  function enter(): Promise<PortalAuthState> {
+    host.onUnauthorized((event) => {
       event.stopImmediatePropagation();
-      void signOut(addressPath(host.location));
-    });
-    host.intercept(UNAUTHORIZED_EVENT, (event) => {
-      event.stopImmediatePropagation();
-      leave(addressPath(host.location));
-    });
-    host.onNativeSignIn(() => {
-      if (sessionStorage.getItem(tokenKey)) {
-        if (!beginDeparture(leaveMessage("console"))) return;
-        host.location.replace(withWebBase("/"));
-        return;
-      }
       leave(addressPath(host.location));
     });
     host.onPageShow((persisted) => {
       if (persisted) void refresh();
     });
     host.onLogoutBroadcast(() => leave(addressPath(host.location)));
+    return refresh();
   }
 
-  return {
-    signOut,
-    returnToPortal: leave,
-    enter(): Promise<PortalAuthState> {
-      keepNativeSignInOut();
-      return refresh();
-    },
-    retry: refresh,
-  };
+  return { signOut, returnToPortal: leave, enter, retry: refresh };
+}
+
+function coverPage(message: string): void {
+  let cover = document.getElementById("iam-portal-leaving");
+  if (!cover) {
+    cover = document.createElement("div");
+    cover.id = "iam-portal-leaving";
+    cover.setAttribute("role", "status");
+    Object.assign(cover.style, {
+      position: "fixed",
+      inset: "0",
+      zIndex: "2147483647",
+      display: "grid",
+      placeItems: "center",
+      background: "#f6f4fc",
+      color: "#403773",
+      font: "500 15px/1.5 system-ui, sans-serif",
+      pointerEvents: "auto",
+    });
+    document.body.append(cover);
+  }
+  cover.textContent = message;
 }
 
 function browserHost(): PortalHost {
-  let channel: BroadcastChannel | undefined;
-  try {
-    if (typeof BroadcastChannel !== "undefined")
-      channel = new BroadcastChannel(broadcastName);
-  } catch {
-    channel = undefined;
-  }
+  const channel = new BroadcastChannel(broadcastName);
   return {
     location: window.location,
     fetch: (input, init) => fetch(input, init),
-    intercept: (type, listener) =>
-      window.addEventListener(type, listener as EventListener, true),
-    cover: (message) => {
-      let cover = document.getElementById("iam-portal-leaving");
-      if (!cover) {
-        cover = document.createElement("div");
-        cover.id = "iam-portal-leaving";
-        cover.setAttribute("role", "status");
-        Object.assign(cover.style, {
-          position: "fixed",
-          inset: "0",
-          zIndex: "2147483647",
-          display: "grid",
-          placeItems: "center",
-          background: "#f6f4fc",
-          color: "#403773",
-          font: "500 15px/1.5 system-ui, sans-serif",
-          pointerEvents: "auto",
-        });
-        document.body.append(cover);
-      }
-      cover.textContent = message;
-    },
-    onNativeSignIn: (callback) => {
-      const root = document.getElementById("root");
-      if (!root || typeof MutationObserver === "undefined") return;
-      // Last line of defence only: the console decides from the session state
-      // before rendering, so a native form should never be mounted here.
-      const nativeSignIn = ".admin-login-page, .iam-login-screen";
-      new MutationObserver((records) => {
-        for (const record of records) {
-          for (const node of record.addedNodes) {
-            if (!(node instanceof Element)) continue;
-            if (!node.matches(nativeSignIn) && !node.querySelector(nativeSignIn)) continue;
-            callback();
-            return;
-          }
-        }
-      }).observe(root, { childList: true, subtree: true });
-    },
+    onUnauthorized: (listener) =>
+      window.addEventListener(UNAUTHORIZED_EVENT, listener, true),
+    cover: coverPage,
     onPageShow: (callback) =>
-      window.addEventListener("pageshow", (event) =>
-        callback((event as PageTransitionEvent).persisted),
-      ),
+      window.addEventListener("pageshow", (event) => callback(event.persisted)),
     onLogoutBroadcast: (callback) => {
-      if (channel)
-        channel.onmessage = (event) => {
-          if (event.data === "logout") callback();
-        };
+      channel.onmessage = (event) => {
+        if (event.data === "logout") callback();
+      };
     },
-    broadcastLogout: () => channel?.postMessage("logout"),
+    broadcastLogout: () => channel.postMessage("logout"),
   };
 }
 
@@ -334,35 +262,24 @@ const portalBuild =
   import.meta.env !== undefined &&
   import.meta.env.PROD &&
   import.meta.env.VITE_DATA_MODE !== "mock";
-let portal: IamPortal | undefined;
+const portal = portalBuild ? createIamPortal(browserHost()) : undefined;
 
 export function iamPortalEnabled(): boolean {
   return portalBuild;
 }
 
-function iamPortal(): IamPortal {
-  portal ??= createIamPortal(browserHost());
-  return portal;
+export async function enterIamPortal(): Promise<PortalAuthState | undefined> {
+  return portal?.enter();
 }
 
-function onPortal<T>(
-  use: (portal: IamPortal) => T | Promise<T>,
-): Promise<T | undefined> {
-  return Promise.resolve(portalBuild ? use(iamPortal()) : undefined);
+export async function retryIamSession(): Promise<PortalAuthState | undefined> {
+  return portal?.retry();
 }
 
-export function enterIamPortal(): Promise<PortalAuthState | undefined> {
-  return onPortal((portal) => portal.enter());
+export async function signOutOfConsole(path: string): Promise<void> {
+  await portal?.signOut(path);
 }
 
-export function retryIamSession(): Promise<PortalAuthState | undefined> {
-  return onPortal((portal) => portal.retry());
-}
-
-export function signOutOfConsole(path: string): Promise<void> {
-  return onPortal((portal) => portal.signOut(path));
-}
-
-export function returnToPortal(path: string): Promise<void> {
-  return onPortal((portal) => portal.returnToPortal(path));
+export async function returnToPortal(path: string): Promise<void> {
+  portal?.returnToPortal(path);
 }
