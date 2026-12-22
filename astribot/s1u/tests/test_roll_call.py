@@ -172,6 +172,16 @@ def test_unavailable_adapter_and_loss_of_control_block_motion(robot):
     assert operation.current["reason"] == "estop" and "speak" not in adapter.actions()
 
 
+def test_a_start_moves_the_robot_only_with_the_permit_its_own_check_gave(robot):
+    pose, _, operation = robot
+    id, other = str(uuid.uuid4()), str(uuid.uuid4())
+    before = request(operation, "roll_call_check", id)[1]["before"]
+    for asked, permit in ((other, before), (id, None), (id, float("nan")), (id, before + 1)):
+        assert request(operation, "roll_call", asked, before=permit) == (409, {"reason": "expired"})
+    assert pose.starts == 0
+    assert request(operation, "roll_call", id, before=before)[0] == 202
+
+
 def test_a_nod_that_ends_by_itself_ends_the_roll_call(robot):
     pose, adapter, operation = robot
     id = str(uuid.uuid4())

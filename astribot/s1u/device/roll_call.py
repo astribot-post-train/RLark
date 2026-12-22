@@ -2,7 +2,6 @@
 
 import http.client
 import json
-import math
 from pathlib import Path
 import re
 import socket
@@ -10,13 +9,14 @@ import sqlite3
 import stat
 import threading
 import time
-import uuid
 
 ADAPTER = Path("/host/roll-call.sock")
 SPEAK_INTERVAL = 5.0
 POLL = 0.25
 HOME_TIMEOUT = 15.0
+LAMP_TIMEOUT = 2.0
 ACTIVE = ("homing", "nodding", "answering", "stopping", "stop_unconfirmed")
+ADAPTER_ERRORS = (RuntimeError, ValueError, OSError, http.client.HTTPException)
 ROBOT_ID = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", re.ASCII)
 
 
@@ -61,10 +61,6 @@ class Adapter:
 
 class Interrupted(Exception):
     pass
-
-
-def terminal(phase):
-    return phase not in ACTIVE
 
 
 class RollCall:
@@ -137,55 +133,58 @@ class RollCall:
         return self.pose.refusal(take=True)  # a person's roll call takes the robot from its Run
 
     def request(self, body):
+        """A person's request as RLark's Gateway passes it on, its request_id a UUID v4 (none: a status of the last one)."""
         action = body.get("action")
         operation = {name: body.get(name) for name in ("request_id", "node_uid")}
-        request_id, uid = operation.values()
-        try:
-            valid_id = str(uuid.UUID(request_id, version=4)) == request_id
-        except (TypeError, ValueError, AttributeError):
-            valid_id = False
-        if not isinstance(uid, str) or not uid or (not valid_id and not (
-            action == "roll_call_status" and request_id == ""
-        )):
-            return 400, dict(reason="invalid_roll_call_request")
-        if self.pose.power.node.get("uid") != uid:
+        if self.pose.power.node.get("uid") != operation["node_uid"]:
             return 409, dict(reason="robot_identity_changed")
-        if action in ("roll_call_stop", "roll_call_status"):
-            return self.read_or_stop(action, operation)
-
-        robot_id = body.get("robot_id")
-        if not isinstance(robot_id, str) or len(robot_id) > 63 or not ROBOT_ID.fullmatch(robot_id):
+        if action == "roll_call_status":
+            return self.status(operation)
+        if action == "roll_call_stop":
+            return self.ask_to_stop(operation)
+        robot_id = body["robot_id"]
+        if not ROBOT_ID.fullmatch(robot_id):  # it is said aloud
             return 409, dict(reason="missing_robot_id")
+        if action == "roll_call_check":
+            return self.check(operation, robot_id)
+        return self.start(operation, robot_id, body.get("before"))
+
+    def status(self, operation):
+        with self.lock:
+            found = self.find(operation) if operation["request_id"] else self.snapshot()
+        if not found or found.get("node_uid", operation["node_uid"]) != operation["node_uid"]:
+            return 404, dict(reason="roll_call_not_found")
+        return 200, found
+
+    def check(self, operation, robot_id):
+        """Whether a roll call may start; the permit for start is this request's alone, until its ``before``."""
         with self.lock:
             previous = self.find(operation)
             if previous:
                 return 200, previous
             if self.active():
                 return 409, dict(reason="roll_call_busy")
-        if action == "roll_call_check":
-            refused = self.refusal(operation, robot_id)
-            if refused:
-                return 409, dict(reason=refused)
-            try:
-                ready = self.adapter("check", operation, text=robot_id + "，我在")
-                if ready.get("ready") is not True:
-                    return 409, dict(reason="roll_call_unavailable")
-            except (RuntimeError, ValueError, OSError, http.client.HTTPException):
-                return 409, dict(reason="roll_call_unavailable")
-            status, answer = self.pose.check(take=True)
-            if status == 200:
-                with self.lock:
-                    self.permit = (request_id, uid, robot_id, answer["before"])
-            return status, answer
+        refused = self.refusal(operation, robot_id)
+        if refused:
+            return 409, dict(reason=refused)
+        try:
+            ready = self.adapter("check", operation, text=robot_id + "，我在").get("ready") is True
+        except ADAPTER_ERRORS:
+            ready = False
+        if not ready:
+            return 409, dict(reason="roll_call_unavailable")
+        status, answer = self.pose.check(take=True)
+        if status == 200:
+            with self.lock:
+                self.permit = (operation, robot_id, answer["before"])
+        return status, answer
 
-        before = body.get("before")
-        if type(before) not in (float, int) or not math.isfinite(before):
-            return 400, dict(reason="invalid_roll_call_permit")
+    def start(self, operation, robot_id, before):
         with self.lock:
             previous = self.find(operation)
             if previous:
                 return 200, previous
-            if self.permit != (request_id, uid, robot_id, before) or time.monotonic() >= before:
+            if self.permit != (operation, robot_id, before) or time.monotonic() >= before:
                 return 409, dict(reason="expired")
             self.permit = None
             refused = "roll_call_busy" if self.active() else self.refusal(operation, robot_id)
@@ -195,7 +194,7 @@ class RollCall:
                 return 409, dict(reason="roll_call_unavailable")
             self.reason = ""
             self.cancel.clear()
-            operation["robot_id"] = robot_id
+            operation = dict(operation, robot_id=robot_id)
             self.update(operation, "homing")
             status, answer = self.pose.start(before, roll_call=True, take=True)
             if status != 202:
@@ -204,19 +203,15 @@ class RollCall:
             self.wake.set()
             return 202, self.current
 
-    def read_or_stop(self, action, operation):
+    def ask_to_stop(self, operation):
         with self.lock:
-            uid, request_id = operation["node_uid"], operation["request_id"]
-            previous = self.find(operation) if request_id else self.snapshot()
-            if action == "roll_call_status":
-                return (200, previous) if previous and previous.get("node_uid", uid) == uid else (
-                    404, dict(reason="roll_call_not_found"))
-            if previous and terminal(previous["phase"]):
+            previous = self.find(operation)
+            if previous and previous["phase"] not in ACTIVE:
                 return 200, previous
-            if (self.current.get("request_id"), self.current.get("node_uid")) != (request_id, uid):
+            if any(self.current.get(name) != operation[name] for name in operation):
                 # A stop may overtake the start. Remember it without replacing the active operation.
                 with self.db:
-                    self.db.execute("INSERT OR IGNORE INTO operations VALUES (?, ?, 'closed', 'stop')", (request_id, uid))
+                    self.db.execute("INSERT OR IGNORE INTO operations VALUES (:request_id, :node_uid, 'closed', 'stop')", operation)
                 return 200, dict(operation, phase="closed", reason="stop")
             self.interrupt("stop")
             if self.current["phase"] not in ("stopping", "stop_unconfirmed"):
@@ -240,27 +235,32 @@ class RollCall:
             raise RuntimeError("roll call lost its nod")
         return state
 
+    def wait(self, operation, until, late):
+        """One POLL of a wait that must end by ``until``, else the roll call fails for ``late``."""
+        if self.cancel.wait(POLL) or time.monotonic() >= until:
+            raise Interrupted(self.reason or late)
+        self.watch(operation)
+
     def run(self, operation):
         until = time.monotonic() + HOME_TIMEOUT
         while self.pose.moving:
-            if self.cancel.wait(POLL) or time.monotonic() >= until:
-                raise Interrupted(self.reason or "roll_call_home_timeout")
-            self.watch(operation)
+            self.wait(operation, until, "roll_call_home_timeout")
         if not self.pose.report or self.pose.report["phase"] != "arrived":
             raise Interrupted("roll_call_home_failed")
-
         # Home, the robot nods without end (down to the lowest its head goes and back) until it is closed; the lamp
         # flashes and the robot's number is said meanwhile. Each poll renews the adapter's lease on all of it.
         self.watch(operation)
         self.phase(operation, "nodding")
         self.adapter("nod", operation)
         self.adapter("signal", operation)
-        until = time.monotonic() + 2.0
+        until = time.monotonic() + LAMP_TIMEOUT
         while not self.alive(operation).get("signaling"):
-            if self.cancel.wait(POLL) or time.monotonic() >= until:
-                raise Interrupted(self.reason or "roll_call_adapter_failed")
-            self.watch(operation)
+            self.wait(operation, until, "roll_call_adapter_failed")
         self.phase(operation, "answering")
+        self.answer(operation)
+
+    def answer(self, operation):
+        """The robot's number said every SPEAK_INTERVAL, until the roll call is interrupted."""
         due = time.monotonic()
         while True:
             self.watch(operation)
@@ -269,7 +269,7 @@ class RollCall:
                 raise RuntimeError("roll call lost the lamp or speaker")
             now = time.monotonic()
             if now >= due:
-                if state.get("speaking") is False:
+                if not state["speaking"]:
                     self.watch(operation)
                     self.adapter("speak", operation, text=operation["robot_id"] + "，我在")
                 due = now + SPEAK_INTERVAL
@@ -282,7 +282,7 @@ class RollCall:
         while True:
             try:
                 stopped = self.adapter("stop", operation).get("stopped") is True
-            except (RuntimeError, ValueError, OSError, http.client.HTTPException):
+            except ADAPTER_ERRORS:
                 stopped = False
             if stopped and not self.pose.moving:
                 self.phase(operation, "closed" if reason == "stop" else "failed", reason)
@@ -303,7 +303,7 @@ class RollCall:
                 self.run(operation)
             except Interrupted as error:
                 reason = str(error)
-            except (RuntimeError, ValueError, OSError, http.client.HTTPException) as error:
+            except ADAPTER_ERRORS as error:
                 print("roll call %s adapter error: %s" % (operation["request_id"], error), flush=True)
                 reason = "roll_call_adapter_failed"
             self.stop(operation, reason)
