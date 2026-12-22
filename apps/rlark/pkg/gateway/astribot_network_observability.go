@@ -258,9 +258,11 @@ type networkCursor struct {
 	Offset int
 }
 
-func networkCursorScope(snapshotID string, q networkPathQuery) string {
+// networkCursorScope ties a cursor to its filters and sort, not to a snapshot: the console takes a new snapshot at
+// every poll and stays on its page.
+func networkCursorScope(q networkPathQuery) string {
 	encoded, _ := json.Marshal(q)
-	sum := sha256.Sum256(append([]byte(snapshotID), encoded...))
+	sum := sha256.Sum256(encoded)
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
@@ -295,7 +297,7 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "network path scope does not match the snapshot")
 		return
 	}
-	scope := networkCursorScope(snapshot.ID, query)
+	scope := networkCursorScope(query)
 	offset, err := networkOffset(c.Query("cursor"), scope)
 	if err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, err.Error())
@@ -311,10 +313,8 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 			(query.Source != "" && query.Source != path.Source.UID) ||
 			(query.Destination != "" && query.Destination != path.Destination.UID)
 	})
-	if offset > len(paths) {
-		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "network path cursor offset is outside the result")
-		return
-	}
+	// A newer snapshot can hold fewer paths than the one the cursor came from: that page is then empty.
+	offset = min(offset, len(paths))
 	sortNetworkPaths(paths, query.Sort, query.Order == "desc")
 	end := min(offset+query.Limit, len(paths))
 	var next *string

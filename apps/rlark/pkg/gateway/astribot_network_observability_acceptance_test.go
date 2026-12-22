@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -133,6 +134,25 @@ func TestNetworkObservabilityRoutesShareCapturedSnapshot(t *testing.T) {
 	require.Equal(t, 2, secondPage.Total)
 	require.Len(t, secondPage.Items, 1)
 	require.Equal(t, probeOnlyPath.PathID, secondPage.Items[0].PathID)
+
+	// The console polls a new snapshot while it stays on its page: the cursor holds there too, past the end as well.
+	nextOverviewResponse := call("/api/v1/network/overview?cluster=" + clusterID + "&node=" + source.UID)
+	require.Equal(t, http.StatusOK, nextOverviewResponse.Code, nextOverviewResponse.Body.String())
+	var nextOverview networkOverviewResponse
+	require.NoError(t, json.Unmarshal(nextOverviewResponse.Body.Bytes(), &nextOverview))
+	require.NotEqual(t, overview.SnapshotID, nextOverview.SnapshotID)
+	query := networkPathQuery{Sort: "upBps", Order: "desc", Limit: 1}
+	for offset, items := range map[int]int{1: 1, 200: 0} {
+		encoded, err := json.Marshal(networkCursor{Scope: networkCursorScope(query), Offset: offset})
+		require.NoError(t, err)
+		response := call("/api/v1/network/paths?snapshotId=" + nextOverview.SnapshotID + "&cluster=" + clusterID + "&node=" + source.UID + "&sort=upBps&order=desc&limit=1&cursor=" + base64.RawURLEncoding.EncodeToString(encoded))
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var page struct {
+			Items []networkPathSummary `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
+		require.Len(t, page.Items, items)
+	}
 
 	samplesResponse := call("/api/v1/network/paths/" + zeroBusinessPath.PathID + "/samples?snapshotId=" + overview.SnapshotID)
 	require.Equal(t, http.StatusOK, samplesResponse.Code, samplesResponse.Body.String())

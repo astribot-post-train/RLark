@@ -22,7 +22,7 @@ func TestNetworkPathSortingAndCursorScope(t *testing.T) {
 	}
 
 	query := networkPathQuery{Transport: string(observability.DirectTCP), Sort: "upBps", Order: "desc", Limit: 1}
-	scope := networkCursorScope("snapshot-a", query)
+	scope := networkCursorScope(query)
 	encoded, err := json.Marshal(networkCursor{Scope: scope, Offset: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -31,10 +31,7 @@ func TestNetworkPathSortingAndCursorScope(t *testing.T) {
 	if offset, err := networkOffset(cursor, scope); err != nil || offset != 1 {
 		t.Fatalf("valid cursor returned offset=%d, err=%v", offset, err)
 	}
-	if _, err := networkOffset(cursor, networkCursorScope("snapshot-b", query)); err == nil {
-		t.Fatal("cursor from another snapshot was accepted")
-	}
-	if _, err := networkOffset(cursor, networkCursorScope("snapshot-a", networkPathQuery{Sort: "upBps", Order: "desc", Limit: 1})); err == nil {
+	if _, err := networkOffset(cursor, networkCursorScope(networkPathQuery{Sort: "upBps", Order: "desc", Limit: 1})); err == nil {
 		t.Fatal("cursor from another combined filter scope was accepted")
 	}
 }
