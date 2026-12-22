@@ -39,7 +39,7 @@ type Props = {
   edgeLabel: (edge: StationMapEdge) => string;
   rtt: (ms?: number) => string;
   onSelectEdge: (edgeID: string) => void;
-  onSelectSite: (cardID: string, trigger: SVGGElement) => void;
+  onSelectSite: (cardID: string) => void;
 };
 
 const samplingLabels = {
@@ -143,6 +143,7 @@ export function StationMapCanvas({
               key={edge.id}
             >
               <g
+                id={`${id}-link-${edge.id}`}
                 transform={`translate(${edge.label.x} ${edge.label.y})`}
                 role="button"
                 tabIndex={0}
@@ -202,6 +203,7 @@ export function StationMapCanvas({
           return (
             <g
               className="station-map-card"
+              id={`${id}-site-${card.id}`}
               data-active={selectedSiteID === card.id}
               key={card.id}
               transform={`translate(${card.x} ${card.y})`}
@@ -209,8 +211,8 @@ export function StationMapCanvas({
               tabIndex={0}
               aria-label={name}
               aria-pressed={selectedSiteID === card.id}
-              onClick={(event) => onSelectSite(card.id, event.currentTarget)}
-              onKeyDown={onActivateKey((event) => onSelectSite(card.id, event.currentTarget))}
+              onClick={() => onSelectSite(card.id)}
+              onKeyDown={onActivateKey(() => onSelectSite(card.id))}
             >
               <title>{name}</title>
               <rect className="station-map-device" width={stationCard.width} height={stationCard.height} rx={8} />

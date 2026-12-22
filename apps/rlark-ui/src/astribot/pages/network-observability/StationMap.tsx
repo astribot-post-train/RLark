@@ -58,7 +58,6 @@ export function StationMap({
   const mapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const inspector = useRef<HTMLElement>(null);
-  const siteTrigger = useRef<SVGGElement>(null);
   const [canvasWidth, setCanvasWidth] = useState(0);
   const [alerts, setAlerts] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -117,14 +116,14 @@ export function StationMap({
     setPathKey("");
     if (reveal) revealInspector();
   };
-  const selectSite = (cardID: string, trigger: SVGGElement) => {
-    siteTrigger.current = trigger;
+  const selectSite = (cardID: string) => {
     setSelection({ kind: "site", id: cardID });
     if (!cardID.startsWith("site:")) revealInspector();
   };
-  const closeSite = () => {
+  // Focus goes to what was open on the map: the list button that may have opened a link is gone by then.
+  const closeDetails = () => {
     setSelection(undefined);
-    requestAnimationFrame(() => siteTrigger.current?.focus());
+    requestAnimationFrame(() => document.getElementById(`${id}-${selection?.kind}-${selection?.id}`)?.focus());
   };
 
   const siteLabel = (key: string) =>
@@ -262,7 +261,7 @@ export function StationMap({
           rtt={rtt}
           onPathKey={setPathKey}
           onSelectEdge={selectEdge}
-          onClose={closeSite}
+          onClose={closeDetails}
           onExpandAll={() => setExpanded(true)}
           onInspect={inspect}
         />
@@ -282,7 +281,7 @@ export function StationMap({
           paths={stationPaths}
           labels={labels}
           zh={zh}
-          back={closeSite}
+          back={closeDetails}
           inspect={inspect}
           formatRate={formatByteRate}
           formatRtt={rtt}

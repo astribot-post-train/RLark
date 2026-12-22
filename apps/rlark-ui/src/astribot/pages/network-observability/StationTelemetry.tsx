@@ -258,7 +258,7 @@ export function StationTelemetry({
           />
         ) : (
           <p className="station-muted" role="status">
-            {emptyMapLabels[snapshot || failed ? "loaded" : "loading"][zh ? 0 : 1]}
+            {emptyMapLabels[snapshot ? "loaded" : "loading"][zh ? 0 : 1]}
           </p>
         )}
       </div>
@@ -276,7 +276,7 @@ export function StationTelemetry({
           labels={labels}
           trends={snapshot?.trends}
           trendNow={snapshot?.now ?? 0}
-          loading={!snapshot && !failed}
+          loading={!snapshot}
           paused={paused || tab !== "station"}
         />
       </div>
