@@ -286,37 +286,40 @@
   }
   // The page is served at / and, behind the public prefix, under /rlark/: every path it reads or sends stays under the
   // prefix it was served at.
-  var root = /^\/rlark(?:\/|$)/.test(window.location.pathname) ? "/rlark" : "";
+  var root = isUnder(window.location.pathname, "/rlark") ? "/rlark" : "";
   function join(path) {
-    return !root || path === root || path.indexOf(root + "/") === 0 ? path : root + path;
+    return isUnder(path, root) ? path : root + path;
+  }
+  // Whether a path is a page or something below it, with or without a query or a fragment.
+  function isUnder(path, page) {
+    return path.indexOf(page) === 0 && /^(?:[\/?#]|$)/.test(path.slice(page.length));
   }
   // Where to return to after signing in. A redirect carries the address as the browser wrote it (nginx: next=$request_uri;
   // the console: encodeURIComponent), always as the last parameter of the query. Only a path of this origin.
   function readNext() {
-    var search = window.location.search, at = search.indexOf("next="), value;
-    if (at < 0 || (at > 1 && search.charAt(at - 1) !== "&")) return join("/");
-    value = search.slice(at + 5);
+    var parameter = /^\?(?:.*?&)??next=(.*)$/.exec(window.location.search);
+    if (!parameter) return join("/");
+    var value = parameter[1];
     if (/^%2f/i.test(value)) {
       try { value = decodeURIComponent(value); } catch (e) { return join("/"); }
     }
     var controlCharacters = /[\x00-\x1f\x7f]/.test(value);
     var ownPath = /^\/(?![\/\\])/.test(value);
     if (controlCharacters || !ownPath) return join("/");
-    if (root && /^\/fleet(?:[/?#]|$)/.test(value)) {
-      var target = new URL(value, window.location.href);
-      return /^\/fleet(?:\/|$)/.test(target.pathname) ? target.pathname + target.search + target.hash : join("/");
-    }
-    return join(value);
+    if (!root || !isUnder(value, "/fleet")) return join(value);
+    // Fleet is beside the prefix: the browser resolves its dots here, so that they cannot lead anywhere else.
+    var target = new URL(value, window.location.href);
+    return isUnder(target.pathname, "/fleet") ? target.pathname + target.search + target.hash : join("/");
   }
+  // The page an account lands on: the one it asked for if its role has it, otherwise its own home.
   function landingPath(next, role) {
-    if (root && /^\/fleet(?:[/?#]|$)/.test(next)) return next;
-    var bare = next === root ? "/" : next.indexOf(root + "/") === 0 ? next.slice(root.length) : next;
+    if (root && isUnder(next, "/fleet")) return next;
+    var page = isUnder(next, root) ? next.slice(root.length) : next;
+    if (page.charAt(0) !== "/") page = "/" + page;
     if (role === "robot-operator") return join("/admin/stations");
-    if (role === "viewer" && /^\/terminal(?:[\/?#]|$)/.test(bare)) return join("/");
-    var admin = role === "admin";
-    if (admin && /^\/(?:overview\/?)?(?:[?#]|$)/.test(bare)) return join("/admin");
-    if (!admin && /^\/admin(?:[\/?#]|$)/.test(bare)) return join("/");
-    return join(bare);
+    if (role === "admin") return join(/^\/(?:overview\/?)?(?:[?#]|$)/.test(page) ? "/admin" : page);
+    var refused = isUnder(page, "/admin") || (role === "viewer" && isUnder(page, "/terminal"));
+    return join(refused ? "/" : page);
   }
   var show = document.getElementById("show"), pwd = document.getElementById("password");
   function updatePasswordToggle() {

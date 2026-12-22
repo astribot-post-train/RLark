@@ -91,6 +91,7 @@ test("the address a redirect carries is read back whole", () => {
   assert.equal(readNext("?next=/jobs/%E6%9C%BA%E5%99%A8%E4%BA%BA"), "/jobs/%E6%9C%BA%E5%99%A8%E4%BA%BA");
   assert.equal(readNext("?next=/jobs/a%2Bb"), "/jobs/a%2Bb");
   assert.equal(readNext("?lang=zh&next=/admin"), "/admin");
+  assert.equal(readNext("?next=/jobs?tab=a&next=/admin"), "/jobs?tab=a&next=/admin");
   // The console: encodeURIComponent.
   assert.equal(readNext("?next=%2Fjobs%2Fa%20b%3Fx%3D1%26y%3D2"), "/jobs/a b?x=1&y=2");
 });

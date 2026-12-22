@@ -144,6 +144,8 @@ test("a prefix login keeps Location targets and next under /rlark, and root logi
 
   assert.equal(readNext("?next=/rlark/", "/rlark/login"), "/rlark/");
   assert.equal(readNext("?next=/admin/stations", "/rlark/login"), "/rlark/admin/stations");
+  assert.equal(readNext("?next=/rlark?lang=zh", "/rlark/login"), "/rlark?lang=zh");
+  assert.equal(atPrefix.landingPath("/rlark?lang=zh", "admin"), "/rlark/admin");
   assert.equal(readNext("", "/rlark/login"), "/rlark/");
   assert.equal(readNext("?next=%2Ffleet%2Fdata%3Ftask%3Da", "/rlark/login"), "/fleet/data?task=a");
   assert.equal(readNext("?next=/fleet/../data_tools/", "/rlark/login"), "/rlark/");
