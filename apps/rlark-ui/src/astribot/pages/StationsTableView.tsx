@@ -164,8 +164,11 @@ export function StationsTableView({
               const phase = stationPhase(item);
               const robot = isRobotNode(item.labels) && phase !== "Retired";
               const power = robotPowerState(item.labels);
-              const powerTone =
-                meta.powerBucket === "running" ? "ready" : meta.powerBucket;
+              // The card's rule: power and camera states of a robot the plane does not see are only its last report.
+              const offline = !meta.vendorHeld && phase !== "Bound";
+              const powerTone = offline
+                ? "offline"
+                : meta.powerBucket === "running" ? "ready" : meta.powerBucket;
               const lastSeen = meta.heartbeatMs
                 ? new Date(meta.heartbeatMs)
                 : undefined;
@@ -231,7 +234,9 @@ export function StationsTableView({
                       <span
                         className={`station-tile-pill is-actual is-${powerTone}`}
                       >
-                        {robotPowerShortLabel(power, zh) || (zh ? "未上报" : "No report")}
+                        {offline
+                          ? zh ? "离线" : "Offline"
+                          : robotPowerShortLabel(power, zh) || (zh ? "未上报" : "No report")}
                       </span>
                     ) : (
                       "—"
@@ -241,12 +246,16 @@ export function StationsTableView({
                     {robot ? (
                       <button
                         type="button"
-                        className={`stations-camera-health${meta.cameraFault ? " is-fault" : ""}`}
+                        className={`stations-camera-health${meta.cameraFault && !offline ? " is-fault" : ""}`}
                         aria-haspopup="dialog"
                         onClick={preview}
                       >
                         <Camera size={14} />
-                        {meta.cameraFault
+                        {offline
+                          ? zh
+                            ? "离线"
+                            : "Offline"
+                          : meta.cameraFault
                           ? zh
                             ? "异常"
                             : "Fault"

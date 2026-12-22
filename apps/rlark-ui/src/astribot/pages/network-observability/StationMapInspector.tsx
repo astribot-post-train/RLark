@@ -224,8 +224,9 @@ export function StationMapInspector({
                   onClick={() => onSelectEdge(edge.id)}
                 >
                   <span className="station-rail-endpoints">
-                    <span>{siteLabel(edge.from)}</span>
-                    <span>{siteLabel(edge.to)}</span>
+                    {edgeSites(edge).map((name, index) => (
+                      <span key={index}>{name}</span>
+                    ))}
                   </span>
                   <span className="station-rail-signal">
                     <strong>{rtt(maxRttMs)}</strong>
