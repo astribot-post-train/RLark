@@ -220,6 +220,12 @@ func (req *ClassRequest) ApplyUpdateDefaults(existing StoredClass) error {
 	if existing.Type != NormalizeType(req.Type) {
 		return fmt.Errorf("storage class type cannot be changed")
 	}
+	if req.ClusterMountEndpoints == nil {
+		endpoints := maps.Clone(existing.ClusterMountEndpoints)
+		// The endpoint of a cluster the update removes goes with it.
+		maps.DeleteFunc(endpoints, func(cluster, _ string) bool { return !slices.Contains(req.Clusters, cluster) })
+		req.ClusterMountEndpoints = &endpoints
+	}
 	switch existing.Type {
 	case storageref.TypeSMB:
 		if req.Password == "" {
@@ -231,12 +237,6 @@ func (req *ClassRequest) ApplyUpdateDefaults(existing StoredClass) error {
 		}
 		if req.Password == "" {
 			req.Password = existing.Password
-		}
-		if req.ClusterMountEndpoints == nil {
-			endpoints := maps.Clone(existing.ClusterMountEndpoints)
-			// The relay of a cluster the update removes goes with it.
-			maps.DeleteFunc(endpoints, func(cluster, _ string) bool { return !slices.Contains(req.Clusters, cluster) })
-			req.ClusterMountEndpoints = &endpoints
 		}
 	case storageref.TypeS3:
 		if req.AccessKeyId == "" || isMaskedStorageAccessKeyID(req.AccessKeyId) {
@@ -254,10 +254,6 @@ func (req *ClassRequest) ApplyUpdateDefaults(existing StoredClass) error {
 		}
 		if req.MountProfile == "" {
 			req.MountProfile = existing.MountProfile
-		}
-		if req.ClusterMountEndpoints == nil {
-			endpoints := maps.Clone(existing.ClusterMountEndpoints)
-			req.ClusterMountEndpoints = &endpoints
 		}
 	}
 	return nil

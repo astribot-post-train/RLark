@@ -31,6 +31,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodepath"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 )
 
@@ -305,7 +306,7 @@ func storageReplication(namespace, name string, labels map[string]string, id str
 		return nil, fmt.Errorf("marshal replication manifests: %w", err)
 	}
 	config := distribution.Config{Apply: applyPolicy}
-	config.Targets.Namespaces = &distribution.GlobSelector{Include: append([]string{}, clusters...), Exclude: []string{"rlark-system"}}
+	config.Targets.Namespaces = &distribution.GlobSelector{Include: append([]string{}, clusters...), Exclude: []string{apis.Namespace}}
 	configYAML, err := yaml.Marshal(config)
 	if err != nil {
 		return nil, fmt.Errorf("marshal replication config: %w", err)
@@ -325,6 +326,11 @@ func RenderReplication(namespace, id string, stored StoredClass) (*v1.Secret, er
 		if _, own := stored.ClusterMountEndpoints[cluster]; !own {
 			clusters = append(clusters, cluster)
 		}
+	}
+	if len(clusters) == 0 {
+		// The engine refuses an empty include, and would then not prune what the primary delivered before every
+		// cluster had an endpoint of its own. An excluded namespace matches nothing.
+		clusters = []string{apis.Namespace}
 	}
 	secret, err := storageReplication(namespace, ReplicationName(id), map[string]string{ReplicationLabel: "true"}, id, stored, clusters, storageMountEndpoint(stored, ""))
 	if err != nil {
