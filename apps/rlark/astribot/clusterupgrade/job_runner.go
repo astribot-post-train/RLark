@@ -69,7 +69,7 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		return executorInterrupted(ctx, err)
 	}
 	if err := policy.Validate(ctx, reader, executorImage(pod), request.DeployConfig); err != nil {
-		return err
+		return executorInterrupted(ctx, err)
 	}
 	lease, err := acquireExecutorLease(ctx, member, identity.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
 		return readExecutor(ctx, member, identity)

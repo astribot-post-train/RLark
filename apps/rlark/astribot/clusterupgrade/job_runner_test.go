@@ -129,9 +129,14 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		}
 		req.PodName, req.PodUID = replacement.Name, string(replacement.UID)
 		outage = false
-		// Under the held Lease the member API is unavailable once: the read is made again.
-		unavailable := true
+		// The member API is unavailable once before the Lease is taken, which the same Job retries, and once under
+		// the held Lease, where the read is made again.
+		refused, unavailable := false, true
 		reader := interceptor.NewClient(reader, interceptor.Funcs{List: func(ctx context.Context, kube client.WithWatch, list client.ObjectList, options ...client.ListOption) error {
+			if !refused {
+				refused = true
+				return apierrors.NewServiceUnavailable("the member API is restarting")
+			}
 			lease, err := leases.Get(ctx, LeaseName, metav1.GetOptions{})
 			if err == nil && unavailable && strings.HasPrefix(lease.Annotations[executorAnnotation], req.PodName+"/") {
 				unavailable = false
@@ -139,6 +144,9 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 			}
 			return kube.List(ctx, list, options...)
 		}})
+		if err := runImageJob(ctx, members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
+			t.Fatalf("a read refused before the Lease must preserve this Job's retry: %v", err)
+		}
 		if err := runImageJob(ctx, members, reader, req); err != nil || unavailable {
 			t.Fatalf("replacement Job Pod could not confirm completion: %v", err)
 		}
