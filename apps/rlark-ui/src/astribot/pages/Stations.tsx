@@ -128,7 +128,6 @@ export function StationsPage({
     nodesByKey: data.nodesByKey,
     zh,
     load: data.load,
-    setError: data.setError,
   });
 
   const actions = useStationActions({
@@ -137,11 +136,11 @@ export function StationsPage({
     nodesByKey: data.nodesByKey,
     setNodesByKey: data.setNodesByKey,
     siteDataState: data.siteDataState,
+    siteDataStateOf: data.siteDataStateOf,
     publicInventory,
     now: data.now,
     zh,
     load: data.load,
-    setError: data.setError,
     onJoin,
     isRobotItem: fleet.isRobotItem,
     siteNodeOf: data.siteNodeOf,
@@ -154,7 +153,7 @@ export function StationsPage({
       siteNode: data.siteNodeOf(item),
       cameraAnnotation: fleet.fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"],
       zh,
-      camerasAvailable: publicInventory || data.siteDataState !== "unavailable",
+      camerasAvailable: publicInventory || data.siteDataStateOf(item) !== "unavailable",
     });
 
   const holderNode = (item: StationItem): CRDNode =>
@@ -225,7 +224,7 @@ export function StationsPage({
         labels={fleet.labelsOf(item)}
         powerNote={fleet.powerNoteOf(key)}
         display={{
-          siteDataState: publicInventory && cameraReport ? "ready" : data.siteDataState,
+          siteDataState: publicInventory && cameraReport ? "ready" : data.siteDataStateOf(item),
           now: data.now,
           zh,
           expanded: overlayState.openKey === key,
@@ -318,7 +317,8 @@ export function StationsPage({
       data={{
         clusters: data.clusters,
         nodesByKey: data.nodesByKey,
-        siteDataState: data.siteDataState,
+        siteDataStateOf: data.siteDataStateOf,
+        loadError: data.error,
         heldRobots: fleet.heldRobots,
         fps: viewState.fps,
         now: data.now,
@@ -386,6 +386,7 @@ export function StationsPage({
         onRefresh: async () => {
           if (data.refreshing) return;
           data.setRefreshing(true);
+          toggles.setError("");
           await data.load();
         },
         refreshing: data.refreshing,
@@ -428,7 +429,7 @@ export function StationsPage({
           />
         ),
       }}
-      error={data.error}
+      error={[toggles.error, data.error].filter(Boolean).join(t("；", "; "))}
       filters={{
         kpis: buildStationKpis(fleet.metaByKey, fleet.metrics, fleet.robotCount, zh),
         summary: filters.summaryFilter,

@@ -59,6 +59,8 @@ export function useStationsData({
   const [serverSummary, setServerSummary] = useState<StationSummary>();
   const [siteNodes, setSiteNodes] = useState<Record<string, SiteNode>>({});
   const [siteDataState, setSiteDataState] = useState<"loading" | "ready" | "unavailable">("loading");
+  // The clusters whose site nodes could not be read last time: they keep the nodes read before.
+  const [unreadClusters, setUnreadClusters] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -74,18 +76,22 @@ export function useStationsData({
       targets.map((cluster) => siteNodesApi.list(cluster.id, signal)),
     );
     if (signal.aborted) return;
-    const nextNodes: Record<string, SiteNode> = {};
-    for (const result of results) {
-      if (result.status === "fulfilled") {
-        for (const node of result.value.items) {
-          nextNodes[`${node.cluster_id}/${node.node_name}`] = node;
-        }
-      }
-    }
-    setSiteNodes(nextNodes);
-    setSiteDataState(
-      results.some((result) => result.status === "rejected") ? "unavailable" : "ready",
+    const unread = targets
+      .filter((_, index) => results[index].status === "rejected")
+      .map((cluster) => cluster.id);
+    const read = results.flatMap((result) =>
+      result.status === "fulfilled" ? result.value.items : [],
     );
+    setSiteNodes((current) =>
+      Object.fromEntries(
+        [
+          ...Object.values(current).filter((node) => unread.includes(node.cluster_id)),
+          ...read,
+        ].map((node) => [`${node.cluster_id}/${node.node_name}`, node]),
+      ),
+    );
+    setUnreadClusters(unread);
+    setSiteDataState("ready");
   };
 
   const load = async () => {
@@ -207,6 +213,12 @@ export function useStationsData({
       `${clusterForStation(clusters, item.metadata.namespace)?.id}/${item.metadata.name}`
     ];
 
+  // Of the station's own cluster: one that cannot be read says nothing about the others.
+  const siteDataStateOf = (item: StationItem) =>
+    unreadClusters.includes(clusterForStation(clusters, item.metadata.namespace)?.id ?? "")
+      ? "unavailable"
+      : siteDataState;
+
   return {
     items,
     clusters,
@@ -215,11 +227,11 @@ export function useStationsData({
     serverSummary,
     siteNodes,
     siteDataState,
+    siteDataStateOf,
     loading,
     refreshing,
     setRefreshing,
     error,
-    setError,
     now,
     load,
     nodeAt,
@@ -297,16 +309,16 @@ export function useRobotFleetToggles({
   nodesByKey,
   zh,
   load,
-  setError,
 }: {
   heldRobots: FleetRobotEntry[];
   chosenEntries: FleetRobotEntry[];
   nodesByKey: Record<string, CRDNode>;
   zh: boolean;
   load: () => Promise<void>;
-  setError: (message: string) => void;
 }) {
   const t = bilingual(zh);
+  // The robots that refused, until the next press or a manual refresh; load() has its own error.
+  const [error, setError] = useState("");
   const [muting, setMuting] = useState(false);
   const [muteOverride, setMuteOverride] = useState<boolean>();
   const [poseDesiredPending, setPoseDesiredPending] = useState(false);
@@ -333,6 +345,7 @@ export function useRobotFleetToggles({
     setOverride: (value: boolean | undefined) => void,
   ) => {
     setPending(true);
+    setError("");
     setOverride(nextValue);
     const results = await Promise.allSettled(robots.map(write));
     const failed = results.flatMap((result, index) =>
@@ -341,7 +354,6 @@ export function useRobotFleetToggles({
         : [],
     );
     setPending(false);
-    // load() clears the page error first, so refusals are shown after it starts.
     void load();
     if (failed.length) {
       setOverride(undefined);
@@ -408,6 +420,8 @@ export function useRobotFleetToggles({
   };
 
   return {
+    error,
+    setError,
     muting,
     callsMuted,
     muteCalls,

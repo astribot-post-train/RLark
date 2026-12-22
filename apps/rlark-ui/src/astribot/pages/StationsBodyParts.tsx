@@ -50,7 +50,8 @@ export function StationOverlays({
   data: {
     clusters: ClusterSummary[];
     nodesByKey: Record<string, CRDNode>;
-    siteDataState: "loading" | "ready" | "unavailable";
+    siteDataStateOf: (item: StationItem) => "loading" | "ready" | "unavailable";
+    loadError: string;
     heldRobots: FleetRobotEntry[];
     fps: CameraFps;
     now: number;
@@ -74,7 +75,7 @@ export function StationOverlays({
   };
 }) {
   const { zoom, detailItem, detailsID, toastHost, stopHost, onDismissZoom, onClosePanel, onOpenZoom } = overlay;
-  const { clusters, nodesByKey, siteDataState, heldRobots, fps, now, zh, siteNodeOf, admissionOf, labelsOf, powerNoteOf } = data;
+  const { clusters, nodesByKey, siteDataStateOf, loadError, heldRobots, fps, now, zh, siteNodeOf, admissionOf, labelsOf, powerNoteOf } = data;
   const { actionError, deletePending, admissionPending, power, restart, onPowerPress, onDelete, onReissue, onRevoke, onRefresh } = actions;
   const t = bilingual(zh);
   const powerToast = (
@@ -142,8 +143,8 @@ export function StationOverlays({
             labels={labelsOf(detailItem)}
             powerNote={powerNoteOf(keyOf(detailItem))}
             repairNote={nodesByKey[keyOf(detailItem)]?.metadata.annotations?.["rlark.io/repair"]}
-            siteDataState={siteDataState}
-            refreshError={actionError?.key === keyOf(detailItem) ? actionError.message : ""}
+            siteDataState={siteDataStateOf(detailItem)}
+            refreshError={actionError?.key === keyOf(detailItem) ? actionError.message : loadError}
             now={now}
             zh={zh}
             power={{ press: (action, label) => onPowerPress(detailItem, action, label) }}

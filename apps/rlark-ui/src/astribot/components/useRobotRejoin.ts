@@ -48,6 +48,7 @@ export function useRobotRejoin({
   items,
   clusters,
   siteDataState,
+  siteDataStateOf,
   now,
   zh,
   isRobotItem,
@@ -58,6 +59,7 @@ export function useRobotRejoin({
   items: StationItem[];
   clusters: ClusterSummary[];
   siteDataState: "loading" | "ready" | "unavailable";
+  siteDataStateOf: (item: StationItem) => "loading" | "ready" | "unavailable";
   now: number;
   zh: boolean;
   isRobotItem: (item: StationItem) => boolean;
@@ -217,7 +219,7 @@ export function useRobotRejoin({
     zh,
     stationPhase: stationPhase(item),
     identityVerified: siteNodeOf(item)?.identity_verified,
-    siteDataState,
+    siteDataState: siteDataStateOf(item),
     admission: admissionOf(item),
   });
 

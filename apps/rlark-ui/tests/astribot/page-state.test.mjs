@@ -123,3 +123,51 @@ test("only a machine that can join here is told to click Join", () => {
   assert.equal(stopped({ admissible: true, problem: "JoinStopped" }), true);
   assert.equal(stopped({ admissible: false, joining: true, admit_cluster_id: "c2" }), false);
 });
+
+test("a cluster whose site nodes cannot be read keeps them and leaves the others live", async () => {
+  const { react, render } = hookRuntime();
+  let broken = "";
+  const station = (name, namespace) => ({ metadata: { name, namespace }, spec: {} });
+  const clusters = [{ id: "one", agentNamespace: "ns-one" }, { id: "two", agentNamespace: "ns-two" }];
+  const { useStationsData } = loadPage("useStationsData.ts", {
+    react, "../../api": { ApiError },
+    "../../backend": { clustersApi: { list: async () => clusters }, nodesApi: { list: async () => [] } },
+    "../../hooks": { useAutoRefresh: () => {} },
+    "../api": {
+      siteNodesApi: { list: (id) => id === broken ? refused("502") : Promise.resolve({ items: [{ cluster_id: id, node_name: "robot", online: true }] }) },
+      stationsApi: { summary: async () => ({}), list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
+    },
+    "../components/useNodeEvents": { useNodeEvents: () => {} },
+    "../i18n": i18n,
+    "../lib/stationDisplay": { clusterForStation: (list, namespace) => list.find((cluster) => cluster.agentNamespace === namespace) },
+  });
+  const data = () => render(() => useStationsData({ clusterID: "", publicInventory: false, zh: false }));
+  data();
+  await settle();
+  broken = "two";
+  await data().load();
+  await settle();
+  const { items, siteDataStateOf, siteNodeOf } = data();
+  assert.deepEqual(plain(items.map(siteDataStateOf)), ["ready", "unavailable"]);
+  assert.deepEqual(plain(items.map((item) => siteNodeOf(item)?.online)), [true, true]);
+});
+
+test("a refused delete is told in the station's own dialog", async () => {
+  const { react, render } = hookRuntime();
+  const { useStationActions } = loadPage("useStationActions.ts", {
+    react,
+    "../../backend": { nodesApi: {} },
+    "../api": { selfHealApi: { deleteStation: () => refused("still reports") } },
+    "../components/ConfirmDialog": { confirmInPage: async () => true },
+    "../components/useNodeRestart": { useNodeRestart: () => ({}) },
+    "../components/useRobotPower": { useRobotPower: () => ({}) },
+    "../components/useRobotRejoin": { useRobotRejoin: () => ({}) },
+    "../i18n": i18n,
+    "../lib/nodeRemoval": { stationDeletable: () => true, stationHasNodeUIDConflict: () => false },
+    "../lib/stationDisplay": { clusterForStation: () => ({ id: "one" }) },
+    "./useStationsData": { keyOf: ({ metadata }) => metadata.name },
+  });
+  const actions = () => render(() => useStationActions({ nodesByKey: {}, zh: false, load: async () => {} }));
+  await actions().removeRecord({ metadata: { name: "robot" }, spec: { nodeUID: "uid" } });
+  assert.deepEqual(plain(actions().actionError), { key: "robot", message: "still reports" });
+});

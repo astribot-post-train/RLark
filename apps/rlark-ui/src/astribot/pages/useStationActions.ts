@@ -20,11 +20,11 @@ export function useStationActions({
   nodesByKey,
   setNodesByKey,
   siteDataState,
+  siteDataStateOf,
   publicInventory,
   now,
   zh,
   load,
-  setError,
   onJoin,
   isRobotItem,
   siteNodeOf,
@@ -36,11 +36,11 @@ export function useStationActions({
   nodesByKey: Record<string, CRDNode>;
   setNodesByKey: Dispatch<SetStateAction<Record<string, CRDNode>>>;
   siteDataState: "loading" | "ready" | "unavailable";
+  siteDataStateOf: (item: StationItem) => "loading" | "ready" | "unavailable";
   publicInventory: boolean;
   now: number;
   zh: boolean;
   load: () => Promise<void>;
-  setError: (message: string) => void;
   onJoin: (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void;
   isRobotItem: (item: StationItem) => boolean;
   siteNodeOf: (item: StationItem) => SiteNode | undefined;
@@ -74,7 +74,7 @@ export function useStationActions({
     const confirmLabel = uidConflict ? t("清除", "Clear") : t("删除", "Delete");
     if (!(await confirmInPage(prompt, confirmLabel, zh))) return;
     setDeletePending(key);
-    setError("");
+    setActionError(undefined);
     try {
       if (uidConflict && item.metadata.uid) {
         await selfHealApi.forgetConflictingStation(
@@ -87,7 +87,7 @@ export function useStationActions({
       }
       await load();
     } catch (reason) {
-      setError((reason as Error).message);
+      setActionError({ key, message: (reason as Error).message });
     } finally {
       setDeletePending("");
     }
@@ -154,6 +154,7 @@ export function useStationActions({
     items,
     clusters,
     siteDataState,
+    siteDataStateOf,
     now,
     zh,
     isRobotItem,
