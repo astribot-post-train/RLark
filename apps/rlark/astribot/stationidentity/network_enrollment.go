@@ -27,7 +27,8 @@ type NetworkEnrollmentRequest struct {
 }
 
 // NetworkEnrollmentAnswer is the controller's current answer. Config is the
-// exact document station-gateway reconciles and ConfigHash its SHA-256.
+// exact document station-gateway reconciles (a Hub's with its relay token) and
+// ConfigHash its SHA-256.
 type NetworkEnrollmentAnswer struct {
 	State         string          `json:"state"`
 	Reason        string          `json:"reason,omitempty"`
