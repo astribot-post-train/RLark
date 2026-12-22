@@ -31,7 +31,8 @@ const { StationMapInspector } = await import(`${outDir}/inspector.js`);
 function tableRow(state) {
   const item = {
     metadata: { namespace: "ns", name: "s1u-001" },
-    labels: { "rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready", "rlark.io/camera-fault": "head" },
+    labels: { "rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready" },
+    annotations: { "rlark.io/cameras": JSON.stringify({ state: "degraded", cameras: { head: { state: "stale" } } }) },
     spec: {},
     status: { node: { state } },
   };

@@ -32,10 +32,11 @@ import {
 import {
   type RobotPowerAction, robotPowerActions, robotPowerShortLabel,
   robotSelfCheckState, robotSelfCheckLabel, robotSelfCheckFailures,
-  robotRepairTag, robotRepair, robotPowerStateNote, robotPowerCodes,
+  robotPowerStateNote, robotPowerCodes,
   robotPowerState, robotPowerDesired, robotPowerActionWait, robotPowerActionTiming,
   robotPowerActionBlocked, robotMaintenanceState, robotMaintenanceLabel,
 } from "../lib/robotPower.js";
+import { robotRepair, robotRepairTag } from "../lib/robotRepair";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import { vendorPageURL } from "../lib/nodeNetwork";
 import { vendorCodesLabel } from "../lib/vendorCodes";
