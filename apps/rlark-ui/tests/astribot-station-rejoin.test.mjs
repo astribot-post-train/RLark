@@ -104,5 +104,5 @@ test("the card's Rejoin submits a joined robot and never navigates; the manual e
 test("the add-node page honours the machine-workspace target without pre-filling SSH", () => {
   // A target with method "machines" opens the scan/machine workspace and still selects its cluster.
   assert.match(joinNode, /sshJoin\?\.method \?\? \(sshJoin \? "ssh" : "machines"\)/);
-  assert.match(joinNode, /useState\(reissued\?\.admission\.cluster_id \?\? sshJoin\?\.clusterID \?\? ""\)/);
+  assert.match(joinNode, /useJoinDestination\(reissued\?\.admission\.cluster_id \?\? sshJoin\?\.clusterID \?\? ""\)/);
 });

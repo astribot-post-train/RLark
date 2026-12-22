@@ -11,7 +11,8 @@ import {
 } from "../lib/clusterProvision";
 import type { newClusterSummary, provisionProgress } from "../lib/newClusterForm";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
-import { IssuedJoinCode, ttlOptions } from "./JoinNode";
+import { IssuedJoinCode, ttlOptions } from "./JoinMethodShared";
+import "./IssuedJoinCode.css";
 
 export function provisionPhaseLabel(phase: string | undefined, zh: boolean) {
   const t = bilingual(zh);

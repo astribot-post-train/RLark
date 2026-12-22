@@ -1,0 +1,91 @@
+/* A join code just given out, with its command (IssuedJoinCode): on the join page and the new cluster page. */
+
+.join-node-result {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--green) 28%, var(--line));
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.join-node-result-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.join-node-result-header div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.join-node-result-header div svg {
+  color: var(--green);
+}
+
+.join-node-result-header small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.join-code-wait {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.join-code-wait small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.join-node-block {
+  overflow: hidden;
+  border: 1px solid #253247;
+  border-radius: 12px;
+  background: #0d1522;
+}
+
+.join-node-block-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 13px;
+  border-bottom: 1px solid #253247;
+  background: #142033;
+}
+
+.join-node-block-head > div,
+.join-node-block-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.join-node-block-head strong,
+.join-node-block-head svg {
+  color: #e2e8f0;
+  font-size: 12.5px;
+}
+
+.join-node-block pre {
+  max-height: 460px;
+  margin: 0;
+  padding: 14px 16px;
+  color: #cbd5e1;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

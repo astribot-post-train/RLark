@@ -51,7 +51,7 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
     react, "react/jsx-runtime": jsxRuntime,
     "../../backend": { clustersApi: { list: async () => [{ id: "a" }, { id: "b" }] } },
     "../api": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
-    "../lib/siteNetwork": siteNetwork,
+    "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
   });
   const handed = [];
   const page = () => render(() => {
@@ -59,13 +59,15 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
     for (const { props } of findAll(tree, ({ type }) => type === "SSHJoin")) handed.push([props.clusterID, props.selectedOperation?.record]);
     return tree;
   });
-  const only = (type) => findAll(page(), (item) => item.type === type)[0].props;
+  const only = (name) => findAll(page(), ({ type }) => type === name || type.name === name)[0].props;
   page();
   await settle();
   only("JoinOperationRail").onOpenSSH("join-a");
   page();
   assert.deepEqual(handed.at(-1), ["a", "join-a"]);
-  only("select").onChange({ target: { value: "b" } });
+  const toolbar = only("JoinToolbar");
+  assert.equal(toolbar.destination.clusterID, "a");
+  toolbar.onSelectCluster("b");
   page();
   assert.deepEqual(handed.filter(([cluster]) => cluster === "b"), [["b", undefined]]);
 });
