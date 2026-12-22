@@ -141,7 +141,8 @@ export function StationRouteGraph({ source, route, labelCluster, paused, ...form
     if (id === source.id) return "source";
     return id === route.target.id ? "target" : "relay";
   };
-  const wires = [...edges.values()].map(({ segment }) => ({
+  const wires = [...edges].map(([key, { segment }]) => ({
+    key,
     name: `${segment.source.node} → ${segment.target.node}`,
     link: stationGraphLink(segment, paused),
     wire: wireBetween(roleOf(segment.source), roleOf(segment.target)),
@@ -189,8 +190,8 @@ export function StationRouteGraph({ source, route, labelCluster, paused, ...form
             </pattern>
           </defs>
           <rect width={width} height={height} fill={`url(#${id}-dots)`} />
-          {wires.map((wire) => <RouteWire key={wire.name} {...wire} />)}
-          {wires.map((wire) => <RouteWireLabel key={wire.name} {...wire} {...formats} />)}
+          {wires.map(({ key, ...wire }) => <RouteWire key={key} {...wire} />)}
+          {wires.map(({ key, ...wire }) => <RouteWireLabel key={key} {...wire} {...formats} />)}
           <RouteCard
             member={source}
             role="source"
