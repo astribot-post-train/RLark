@@ -23,8 +23,9 @@ ENV RLARK_GATEWAY_URL=http://rlark-gateway.rlark-system.svc:8090
 # The image's entrypoint then gives the configuration the machine's name servers (NGINX_LOCAL_RESOLVERS).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.template
-COPY astribot/release/rlark-ui.public-server.nginx.conf /etc/nginx/rlark-public-server.conf.template
-COPY astribot/release/rlark-ui-entrypoint.sh /rlark-ui-entrypoint.sh
+# The VPN-facing server, beside the internal one in the same nginx.
+COPY astribot/release/rlark-ui.public-server.nginx.conf /etc/nginx/templates/99-rlark-public-server.conf.template
+COPY astribot/release/snippets/ /etc/nginx/snippets/
 # 门户登录页与其静态资源（发布树里 dist 的资产名带哈希，复制成固定名供 login.html 引用）。
 COPY astribot/release/login.html /usr/share/nginx/html/login.html
 COPY --from=build /src/apps/rlark-ui/dist/assets/astribot-login-hero-*.jpg /usr/share/nginx/html/login-hero.jpg
@@ -32,6 +33,3 @@ COPY --from=build /src/apps/rlark-ui/dist/assets/astribot-logo-light-*.png /usr/
 COPY --from=build /src/apps/rlark-ui/dist /usr/share/nginx/html
 # nginx answers on port 80 (whoever runs the image maps it). No EXPOSE: BuildKit's built-in Dockerfile frontend writes
 # a pointer of its own into an EXPOSE's history entry, and the same console was another image every build.
-RUN chmod +x /rlark-ui-entrypoint.sh
-ENTRYPOINT ["/rlark-ui-entrypoint.sh"]
-CMD ["nginx", "-g", "daemon off;"]

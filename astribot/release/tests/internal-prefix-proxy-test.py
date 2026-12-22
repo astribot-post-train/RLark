@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import queue
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -97,6 +98,7 @@ class InternalPrefixProxyTest(unittest.TestCase):
             '<meta name="rlark-web-base" content="/" />'
             '<script type="module" src="/assets/operator.js"></script>'
         )
+        shutil.copytree(RELEASE / "snippets", directory / "snippets")
         rendered = (RELEASE / "rlark-ui.nginx.conf").read_text()
         rendered = rendered.replace("${ASTRIBOT_IAM_URL}", iam)
         rendered = rendered.replace("${RLARK_GATEWAY_URL}", "http://127.0.0.1:9")
