@@ -3,6 +3,7 @@ import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
+import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
@@ -280,4 +281,26 @@ test("a robot model catalog that cannot be read is not called empty", async () =
   await settle();
   assert.deepEqual(plain(alerts(page())), ["502"]);
   assert.doesNotMatch(JSON.stringify(page()), /catalog is empty/);
+});
+
+test("a node removal has no target while its preflight runs or after it failed", async () => {
+  const { react, render } = hookRuntime();
+  let clusters = () => refused("502");
+  const { useRemovalPreflight } = loadPage("useRemovalPreflight.ts", {
+    react, "../i18n": i18n, "../lib/machine": machine, "../lib/nodeRemoval": nodeRemoval,
+    "../../backend": { clustersApi: { list: () => clusters() }, podsApi: { list: async () => [] } },
+    "../api": {
+      stationsApi: { list: async () => ({ items: [{ metadata: { namespace: "ns", name: "n1" }, spec: { nodeUID: "uid-1" } }] }) },
+      machinesApi: { list: async () => ({ items: [] }) },
+    },
+  });
+  const preflight = () => render(() => useRemovalPreflight({ metadata: { name: "n1", namespace: "ns" } }, false));
+  assert.deepEqual([preflight().loading, preflight().target], [true, null]);
+  await settle();
+  assert.deepEqual([preflight().loading, preflight().target, preflight().error], [false, null, "502"]);
+  clusters = async () => [{ id: "c1", agentNamespace: "ns" }];
+  preflight().retry();
+  assert.deepEqual([preflight().loading, preflight().target, preflight().error], [true, null, ""]);
+  await settle();
+  assert.deepEqual([preflight().target.cluster.id, preflight().target.nodeUID], ["c1", "uid-1"]);
 });
