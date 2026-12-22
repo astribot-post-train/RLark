@@ -230,10 +230,11 @@ rules:
 - apiGroups: ["station.rlark.io"]
   resources: ["nodeoperations"]
   verbs: ["get", "list", "watch", "create", "patch", "delete"]
-# The join gives the admission its code and writes down the entry device's new host key.
+# The join gives the admission its code and writes down the entry device's new host key; the Machine of a robot
+# returned while it did not answer is no longer offline once it does (HeldRobotReconciler).
 - apiGroups: ["station.rlark.io"]
   resources: ["machines"]
-  verbs: ["get", "list", "watch", "delete"]
+  verbs: ["get", "list", "watch", "patch", "delete"]
 - apiGroups: ["station.rlark.io"]
   resources: ["machines/status", "nodeoperations/status"]
   verbs: ["get", "patch"]

@@ -76,7 +76,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 		SSH: &stationv1alpha1.NodeSSHConnection{HostKeyFingerprint: robot.node.fingerprint(), Jump: &stationv1alpha1.NodeSSHHop{Address: "127.0.0.1", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, admission, managed, op, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
 	member := kubernetesfake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-314", UID: "node-uid"}})
-	driver := &InstallerJoinDriver{Reader: management, Writer: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: nodeMemberClients{"cluster-a": member}, AddonsDirs: []string{addons}, Now: time.Now}
+	driver := &InstallerJoinDriver{Reader: management, Writer: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: nodeMemberClients{"cluster-a": member}, AddonsDirs: []string{addons}, Now: time.Now}
 	holder := func() string {
 		t.Helper()
 		stored := &stationv1alpha1.NodeAdmission{}
@@ -170,6 +170,11 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	began := time.Now()
 	if done, _, err := driver.Execute(ctx, tunneled, "Settle"); !done || err != nil || time.Since(began) > 5*time.Second {
 		t.Fatalf("settle beside a silent entry device: %v %v after %s", done, err, time.Since(began))
+	}
+	// Nor does a site's hub that refuses at once, its relay starting anew, keep RLark from the tunnel.
+	tunneled.Spec.SSH.Jump.Via = "127.0.0.4:1"
+	if done, _, err := driver.Execute(ctx, tunneled, "Settle"); !done || err != nil {
+		t.Fatalf("settle beside a hub that does not answer: %v %v", done, err)
 	}
 	kept := func() string {
 		t.Helper()

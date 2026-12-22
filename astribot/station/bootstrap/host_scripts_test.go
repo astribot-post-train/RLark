@@ -237,3 +237,49 @@ func TestTheSnapshotServiceKeepsTheNewest(t *testing.T) {
 		t.Fatalf("the snapshots that stay are not the newest two:\n%s", output)
 	}
 }
+
+// What an upgrade puts back is the node as it was before that upgrade: a run at the cluster's own version before it, or
+// an upgrade that was rolled back, leaves nothing it takes for its own; a run that goes on after a failed one does.
+func TestAnUpgradeKeepsTheNodeAsItWasBeforeIt(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/rlark/bootstrap/station-bootstrap", "#!/bin/sh\ncat \"$2\"\n")
+	h.write("var/lib/kubelet/kubeadm-flags.env", "")
+	h.write("var/backups/rlark-kube-upgrade/v1.36.6/.keep", "")
+	kept := "var/backups/rlark-kube-upgrade/v1.36.6/"
+	run := func(target, settings string) string {
+		t.Helper()
+		h.write("etc/kubernetes/kubelet.conf", settings)
+		h.write("var/lib/kubelet/config.yaml", settings)
+		output, err := h.run(`set -eu; B=$PWD BIN=`+h.path("bin")+` from=v1.36.6 keep=`+h.path(kept)+`; as_node() { :; }
+sed -n '/^keep_before_upgrade() {/,/^}/p; /^keep_etcd_snapshot() {/,/^}/p' upgrade.sh > functions.sh; . ./functions.sh; keep_before_upgrade`, "KUBE_VERSION="+target)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		var found []string
+		for _, name := range []string{"etc-kubernetes/kubelet.conf", "kubelet/config.yaml", "kubelet-overrides.yaml"} {
+			data, _ := os.ReadFile(h.path(kept + name))
+			found = append(found, string(data))
+		}
+		return strings.Join(found, " ")
+	}
+	for _, step := range []struct{ target, settings, want string }{
+		{"v1.36.6", "a", "a a a"},
+		{"v1.36.6", "b", "b b b"},
+		{"v1.37.0", "c", "c c c"},
+		{"v1.37.0", "half-upgraded", "c c c"},
+	} {
+		if got := run(step.target, step.settings); got != step.want {
+			t.Fatalf("to %s with settings %s: kept %q, want %q", step.target, step.settings, got, step.want)
+		}
+	}
+	h.write("etc/systemd/system/.keep", "")
+	h.command("curl", "")
+	output, err := h.run(`set -eu; . ./lib.sh; BIN=`+h.path("bin")+`; disarm() { :; }
+sed -n '/^phase_rollback() {/,/^}/p' upgrade.sh > functions.sh; . ./functions.sh; phase_rollback`, "KUBE_VERSION=v1.36.6")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	if got := run("v1.37.0", "d"); got != "d d d" {
+		t.Fatalf("after a rollback: kept %q", got)
+	}
+}

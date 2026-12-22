@@ -67,7 +67,7 @@ func newNetworkTest(t *testing.T, objects ...client.Object) (*NetworkReconciler,
 	c := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&stationv1alpha1.SiteNetwork{}, &stationv1alpha1.NetworkEnrollment{}, &stationv1alpha1.NodeAdmission{}).
 		WithObjects(objects...).Build()
-	reconciler := NewNetworkReconciler(c, c, testNetworkKey, func() time.Time { return time.Unix(1_800_000_000, 0) })
+	reconciler := NewNetworkReconciler(asStationController(t, c), c, testNetworkKey, func() time.Time { return time.Unix(1_800_000_000, 0) })
 	return reconciler, c
 }
 

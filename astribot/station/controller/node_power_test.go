@@ -15,6 +15,7 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client, *kubefake.Clientset, *stationv1alpha1.NodeOperation) {
@@ -30,10 +31,10 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 	wanted.SetNamespace(testNamespace)
 	wanted.SetName(node.Name)
 	wanted.SetLabels(map[string]string{robotPowerLabel: "ready.1794729000000"})
-	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(op, wanted).Build()
+	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op, wanted).Build()
 	member := kubefake.NewSimpleClientset(node)
 	at := time.Unix(1794830000, 0)
-	return RobotPowerOff{Members: nodeMemberClients{"cluster-a": member}, Management: management, Now: func() time.Time { return at }}, management, member, op
+	return RobotPowerOff{Members: nodeMemberClients{"cluster-a": member}, Management: asStationController(t, management), Now: func() time.Time { return at }}, management, member, op
 }
 
 func robotNode(state string, ready corev1.ConditionStatus, inUse string) *corev1.Node {
@@ -70,6 +71,31 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
 	if stored.Annotations[PowerOffAnnotation] != "powered off" {
 		t.Fatalf("the operation's record: %v", stored.Annotations)
+	}
+}
+
+// The note a power off leaves on its removal is no other writer's: the stage is recorded in the same pass, also of a
+// removal by the node's name, whose Node Preflight found.
+func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
+	ctx := context.Background()
+	power, management, _, op := powerFixture(t, robotNode("off", corev1.ConditionTrue, ""))
+	found := op.Spec.NodeUID
+	op.Spec.NodeUID = ""
+	if err := management.Update(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	op.Status = stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stagePreflight, NodeUID: found}
+	if err := management.Status().Update(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	r := NewNodeOperationReconciler(management, management, testRegistrations{testNamespace: "cluster-a"}, &NodeLifecycleExecutor{Power: power})
+	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
+		t.Fatal(err)
+	}
+	stored := &stationv1alpha1.NodeOperation{}
+	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
+	if stored.Status.Stage != stagePowerOff || stored.Annotations[PowerOffAnnotation] != "powered off" {
+		t.Fatalf("stage %s, note %v", stored.Status.Stage, stored.Annotations)
 	}
 }
 

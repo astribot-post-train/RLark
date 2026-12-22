@@ -42,7 +42,7 @@ func TestARemovalLogsInNowhere(t *testing.T) {
 	stub := &nodeExecutorStub{done: true, uid: "node-uid"}
 	want := []string{"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode", "VerifyRemoval"}
 	for range len(want) + 1 {
-		r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: "cluster-a"}, stub)
+		r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, stub)
 		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +139,7 @@ func TestForceDrainDeletesWhatNoKubeletWillStop(t *testing.T) {
 	}
 }
 
-func tunnelFixture(t *testing.T, objects ...client.Object) client.Client {
+func tunnelFixture(t *testing.T, objects ...client.Object) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
@@ -165,7 +165,7 @@ func TestTunnelReleaseRetiresTheRecordForgetsTheMachinesKeyAndStopsTheNetworkPod
 	member := kubefake.NewSimpleClientset(
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-01-x86", UID: "node-uid", Labels: map[string]string{stationNetworkLabel: "enabled"}}},
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: stationSystemNamespace, Name: "station-agent-network-x", UID: "pod-uid", Labels: map[string]string{"app": "station-agent-network"}}, Spec: corev1.PodSpec{NodeName: "s1u-01-x86"}})
-	release := StationTunnelRelease{Reader: c, Writer: c, Members: nodeMemberClients{"cluster-a": member}, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}}
+	release := StationTunnelRelease{Reader: c, Writer: asStationController(t, c), Members: nodeMemberClients{"cluster-a": member}, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "s1u-01-x86", NodeUID: "node-uid"}}
 
 	// Its pod was there, and its enrollment is still answered with a place in the tunnel.
@@ -205,7 +205,7 @@ func TestTunnelReleaseLeavesANodeTheSiteNetworkDeclaresToItsAdministrator(t *tes
 	network := &stationv1alpha1.SiteNetwork{ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: "default"},
 		Spec: stationv1alpha1.SiteNetworkSpec{Nodes: []stationv1alpha1.SiteNetworkNode{{ClusterID: "cluster-a", NodeName: "hub", PublicKey: "key", Address: "10.254.240.1"}}}}
 	c := tunnelFixture(t, network)
-	release := StationTunnelRelease{Reader: c, Writer: c, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}}
+	release := StationTunnelRelease{Reader: c, Writer: asStationController(t, c), Network: types.NamespacedName{Namespace: "station-system", Name: "default"}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "hub", NodeUID: "node-uid"}}
 	if err := release.Check(context.Background(), op); !errors.Is(err, ErrNodeDeclaredInSiteNetwork) {
 		t.Fatalf("declared hub: %v", err)
@@ -296,8 +296,8 @@ func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 	robot := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "lab-robot"},
 		Status: stationv1alpha1.MachineStatus{ClusterID: "cluster-a", NodeName: "s1u-03-x86"}}
 	c := tunnelFixture(t, stale, unfinished, machine, gone, robot, &stationv1alpha1.SiteNetwork{ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: "default"}})
-	release := StationTunnelRelease{Reader: c, Writer: c, Network: types.NamespacedName{Namespace: "station-system", Name: "default"}}
-	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Management: c, PeerCleaner: checkedPeerCleaner{release, &checked}}
+	release := StationTunnelRelease{Reader: c, Writer: asStationController(t, c), Network: types.NamespacedName{Namespace: "station-system", Name: "default"}}
+	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Management: asStationController(t, c), PeerCleaner: checkedPeerCleaner{release, &checked}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, UID: "op-uid"},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "cailiang-desktop"}}
 	for _, stage := range []string{"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode"} {

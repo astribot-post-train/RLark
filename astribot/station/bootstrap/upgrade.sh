@@ -84,8 +84,12 @@ control_plane_versions() {
   sed -n 's/^ *image: .*\/kube-\(apiserver\|controller-manager\|scheduler\):\(.*\)$/\2/p' /etc/kubernetes/manifests/kube-*.yaml | sort -u
 }
 # keep_before_upgrade: what the rollback puts back, and what this node's kubelet
-# configuration has that the cluster's does not, each kept by the first run only.
+# configuration has that the cluster's does not, each kept by the first run only
+# of an upgrade, which marks them. Unmarked ones are older than it: of a run at the
+# cluster's own version, or of an upgrade that was rolled back.
 keep_before_upgrade() {
+  [ -e "$keep/upgrading" ] || (cd "$keep" && rm -rf kubeadm etc-kubernetes kubelet etcd-snapshot.db kubelet-overrides.yaml bin)
+  [ "$from" = "$KUBE_VERSION" ] || touch "$keep/upgrading"
   [ -e "$keep/kubeadm" ] || cp -a "$BIN/kubeadm" "$keep/kubeadm"
   [ -d "$keep/etc-kubernetes" ] || cp -a /etc/kubernetes "$keep/etc-kubernetes"
   if [ ! -d "$keep/kubelet" ]; then
@@ -263,6 +267,7 @@ phase_rollback() {
   [ ! -e "$keep/bin/kubelet" ] || restore_kubelet_binaries "$keep" "$BIN"
   systemctl start kubelet
   retry 90 2 "the kubelet is not healthy 3 min after the rollback: journalctl -u kubelet" kubelet_healthy
+  rm -f "$keep/upgrading"
   stamp "node back at $("$BIN/kubelet" --version | awk '{print $2}')"
 }
 

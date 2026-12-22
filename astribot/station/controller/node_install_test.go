@@ -120,7 +120,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission, enrollment).Build()
 	member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: op.Spec.NodeName, UID: types.UID("node-uid")}})
-	driver := &InstallerJoinDriver{Reader: management, Writer: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: installMembers{member}, Now: time.Now}
+	driver := &InstallerJoinDriver{Reader: management, Writer: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: installMembers{member}, Now: time.Now}
 
 	if done, uid, err := driver.Execute(ctx, op, "Preflight"); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("rejoin with original identity: done=%v uid=%q err=%v", done, uid, err)
@@ -169,7 +169,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		return robot.observation, 0
 	}
 	executor := &NodeLifecycleExecutor{Members: installMembers{member}, Installer: driver}
-	reconciler := NewNodeOperationReconciler(statusClient, statusClient, testRegistrations{testNamespace: "cluster-a"}, executor)
+	reconciler := NewNodeOperationReconciler(asStationController(t, statusClient), statusClient, testRegistrations{testNamespace: "cluster-a"}, executor)
 	if _, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(failedOperation)}); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing local identity should stop the asynchronous operation: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission).Build()
 	member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid"}})
-	driver := &InstallerJoinDriver{Reader: c, Writer: c, Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member},
+	driver := &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member},
 		BundleFile: filepath.Join(directory, "installer.tar"), AddonsDirs: []string{filepath.Join(directory, "no-such-directory"), filepath.Join(directory, "addons")}, StationAPI: "https://10.11.14.128:18443", CAFile: filepath.Join(directory, "ca.crt"), Now: time.Now}
 	stage := func(name string) (bool, string, error) { return driver.Execute(ctx, op, name) }
 
@@ -383,8 +383,8 @@ func TestInstallerJoinNamesARefusedAccount(t *testing.T) {
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint(),
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(class, accounts, op).Build()
-	executor := &NodeLifecycleExecutor{Installer: &InstallerJoinDriver{Reader: c, Writer: c, Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}}
-	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: "cluster-a"}, executor)
+	executor := &NodeLifecycleExecutor{Installer: &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}}
+	r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, executor)
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "join"}}); !errors.Is(err, ErrSSHCredentialRejected) {
 		t.Fatalf("a node that refuses the class's account: %v", err)
 	}

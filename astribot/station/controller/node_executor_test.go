@@ -122,7 +122,7 @@ func TestNodeLifecycleExecutorDeleteWaitsAndRejectsReplacement(t *testing.T) {
 	}
 	_ = rlarkv1alpha1.AddToScheme(scheme)
 	management := ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(listed).Build()
-	executor := &NodeLifecycleExecutor{Members: member, Management: management}
+	executor := &NodeLifecycleExecutor{Members: member, Management: asStationController(t, management)}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
 	// A member Node its finalizers keep is waited for.
 	clientset.PrependReactor("delete", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
@@ -165,7 +165,7 @@ func TestDeleteNodeOfNodesWithoutFinalizersEndsInOnePass(t *testing.T) {
 	listed.SetName("worker")
 	listed.Status.KubernetesNodeUID = "uid"
 	management := ctrlfake.NewClientBuilder().WithScheme(rlarkScheme()).WithObjects(listed).Build()
-	executor := &NodeLifecycleExecutor{Members: member, Management: management}
+	executor := &NodeLifecycleExecutor{Members: member, Management: asStationController(t, management)}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
 	if done, uid, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || !done || uid != "uid" {
 		t.Fatalf("one pass: done=%v uid=%q err=%v", done, uid, err)
@@ -186,7 +186,7 @@ func TestAReturnedRobotsNodeMadeAgainBeforeItsStatusGoes(t *testing.T) {
 	echo.SetName("worker")
 	echo.SetUID("made-again")
 	management := ctrlfake.NewClientBuilder().WithScheme(rlarkScheme()).WithObjects(echo).Build()
-	executor := &NodeLifecycleExecutor{Members: member, Management: management}
+	executor := &NodeLifecycleExecutor{Members: member, Management: asStationController(t, management)}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
 	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || !done {
@@ -220,7 +220,7 @@ func TestDeleteNodeReadsAgainWhenTheAgentWroteTheNodeMeanwhile(t *testing.T) {
 			return c.Delete(ctx, obj, opts...)
 		},
 	}).Build()
-	executor := &NodeLifecycleExecutor{Members: &memberClientStub{client: fake.NewSimpleClientset()}, Management: management}
+	executor := &NodeLifecycleExecutor{Members: &memberClientStub{client: fake.NewSimpleClientset()}, Management: asStationController(t, management)}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
 	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); !apierrors.IsConflict(err) || done {
@@ -259,7 +259,7 @@ func TestUIDBoundRemovalKeepsReplacementManagementRecords(t *testing.T) {
 				}
 			}
 			management := ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(replacement).Build()
-			executor := &NodeLifecycleExecutor{Members: member, Management: management}
+			executor := &NodeLifecycleExecutor{Members: member, Management: asStationController(t, management)}
 			op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace},
 				Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "original-native"}}
 			if _, _, err := executor.Execute(ctx, op, stage); !errors.Is(err, ErrNodeIdentityChanged) {

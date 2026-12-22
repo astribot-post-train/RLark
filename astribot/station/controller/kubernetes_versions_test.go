@@ -65,7 +65,7 @@ func TestKubernetesVersionReporterAnnotatesNodes(t *testing.T) {
 		return c.Patch(ctx, obj, patch, opts...)
 	}}).Build()
 	members := memberClients{"rlark-robot-s1u-01": member("v1.36.6", memberNode("alexfu", "v1.36.6"), memberNode("s1u-01-x86", "v1.33.13"))}
-	r := &KubernetesVersionReporter{Reader: management, Writer: management, Members: members}
+	r := &KubernetesVersionReporter{Reader: management, Writer: asStationController(t, management), Members: members}
 	ctx := context.Background()
 	if err := r.Report(ctx); err == nil {
 		t.Fatal("an unreachable member is reported as an error")

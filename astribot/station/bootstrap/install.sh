@@ -61,10 +61,11 @@ leave_old_cluster() {
   # modules is no reason to leave it.
   kernel
   keep_old_cluster
+  # Before the reset: it stops the kubelet, and one that fails half-way leaves no node.
+  trap back_to_old_cluster EXIT
   kube_reset "$B"/bin/kubeadm "$SOCKET" "$B"/reset.log
   KEEP_RUNTIME=1
   stamp "left the old cluster; runtime $SOCKET and its images are kept"
-  trap back_to_old_cluster EXIT
 }
 back_to_old_cluster() {
   code=$?

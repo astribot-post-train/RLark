@@ -7,11 +7,12 @@ import (
 	"testing"
 )
 
-// install runs install.sh on a machine whose kubeadm join is a stand-in: JOIN_FAILS makes it, and the reset after it, fail.
+// install runs install.sh on a machine whose kubeadm join is a stand-in: JOIN_FAILS makes it, and the reset after it,
+// fail; RESET_FAILS every reset.
 func install(t *testing.T, h host, environment ...string) (string, error) {
 	h.command("kubeadm", `case $1 in
 join) cp "$3" `+h.path("joined.yaml")+`; [ -z "${JOIN_FAILS:-}" ] ;;
-reset) [ -z "${JOIN_FAILS:-}" ] || [ ! -e `+h.path("joined.yaml")+` ] ;;
+reset) [ -z "${RESET_FAILS:-}" ] && { [ -z "${JOIN_FAILS:-}" ] || [ ! -e `+h.path("joined.yaml")+` ]; } ;;
 esac`)
 	h.command("kubelet", "echo Kubernetes v1.36.6")
 	h.command("kubectl", `case "$*" in *bootID*) echo "uid-1 $(cat /proc/sys/kernel/random/boot_id) True" ;; esac`)
@@ -55,23 +56,28 @@ func TestAMachineItsVendorHoldsDoesNotJoin(t *testing.T) {
 	}
 }
 
-// A join that fails is said, also when the reset after it fails; a machine that left another cluster for it goes back.
-func TestAMachineWhoseJoinFailsGoesBackToItsCluster(t *testing.T) {
-	h := newHost(t)
-	listener, err := net.Listen("unix", h.path("c.sock"))
-	if err != nil {
-		t.Skipf("no unix socket at this path: %v", err)
-	}
-	defer listener.Close()
-	for name, content := range map[string]string{"config.yaml": "containerRuntimeEndpoint: unix://" + h.path("c.sock") + "\n", "kubeadm-flags.env": "", "pki/key": ""} {
-		h.write("var/lib/kubelet/"+name, content)
-	}
-	h.write("etc/kubernetes/kubelet.conf", "old")
-	output, err := install(t, h, "RLARK_MIGRATE=node", "JOIN_FAILS=1")
-	if err == nil || !strings.Contains(output, "FAILED: kubeadm join\n") || !strings.Contains(output, "the old kubelet is started with its old identity") {
-		t.Fatalf("%v\n%s", err, output)
-	}
-	if kept, _ := os.ReadFile(h.path("etc/kubernetes/kubelet.conf")); string(kept) != "old" || !strings.Contains(h.calls(), "systemctl start kubelet") {
-		t.Fatalf("the machine is not back in its cluster:\n%s", output)
+// A machine that leaves another cluster for its new one goes back to it when the reset fails half-way, the kubelet
+// stopped by then, and when the join fails; the join that fails is said, also when the reset after it fails.
+func TestAMachineWhoseMoveFailsGoesBackToItsCluster(t *testing.T) {
+	for failure, said := range map[string]string{"RESET_FAILS=1": "FAILED: kubeadm reset; its log is", "JOIN_FAILS=1": "FAILED: kubeadm join\n"} {
+		t.Run(failure, func(t *testing.T) {
+			h := newHost(t)
+			listener, err := net.Listen("unix", h.path("c.sock"))
+			if err != nil {
+				t.Skipf("no unix socket at this path: %v", err)
+			}
+			defer listener.Close()
+			for name, content := range map[string]string{"config.yaml": "containerRuntimeEndpoint: unix://" + h.path("c.sock") + "\n", "kubeadm-flags.env": "", "pki/key": ""} {
+				h.write("var/lib/kubelet/"+name, content)
+			}
+			h.write("etc/kubernetes/kubelet.conf", "old")
+			output, err := install(t, h, "RLARK_MIGRATE=node", failure)
+			if err == nil || !strings.Contains(output, said) || !strings.Contains(output, "the old kubelet is started with its old identity") {
+				t.Fatalf("%v\n%s", err, output)
+			}
+			if kept, _ := os.ReadFile(h.path("etc/kubernetes/kubelet.conf")); string(kept) != "old" || !strings.Contains(h.calls(), "systemctl start kubelet") {
+				t.Fatalf("the machine is not back in its cluster:\n%s", output)
+			}
+		})
 	}
 }
