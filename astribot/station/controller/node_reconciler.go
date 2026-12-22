@@ -99,20 +99,14 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 		return reconcile.Result{}, err
 	}
 	setNodeCondition(node, now, network)
-	ready, err := r.nodeReadiness.Ready(ctx, enrollment.Namespace, enrollment.Name)
+	linked, err := r.linkedCondition(ctx, enrollment)
 	if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read RLark Node readiness: %w", err)
-	}
-	linked := metav1.Condition{Type: "RLarkLinked", Status: metav1.ConditionFalse, Reason: "NodeNotReady", Message: "the corresponding RLark Node is missing or not Ready"}
-	if ready {
-		linked = metav1.Condition{Type: "RLarkLinked", Status: metav1.ConditionTrue, Reason: "NodeReady", Message: "the corresponding RLark Node is Ready"}
+		return reconcile.Result{}, err
 	}
 	setNodeCondition(node, now, linked)
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := r.reader.Get(ctx, client.ObjectKeyFromObject(enrollment), admission); apierrors.IsNotFound(err) {
-		admission = nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read NodeAdmission for identity verification: %w", err)
+	admission, err := r.admissionOf(ctx, enrollment)
+	if err != nil {
+		return reconcile.Result{}, err
 	}
 	identity, err := machineIdentityCondition(ctx, r.reader, admission, observation, fresh)
 	if err != nil {
@@ -128,46 +122,69 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 	return reconcile.Result{}, nil
 }
 
+// linkedCondition says whether RLark has the node, and as Ready.
+func (r *NodeReconciler) linkedCondition(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment) (metav1.Condition, error) {
+	ready, err := r.nodeReadiness.Ready(ctx, enrollment.Namespace, enrollment.Name)
+	if err != nil {
+		return metav1.Condition{}, fmt.Errorf("read RLark Node readiness: %w", err)
+	}
+	if !ready {
+		return metav1.Condition{Type: "RLarkLinked", Status: metav1.ConditionFalse, Reason: "NodeNotReady", Message: "the corresponding RLark Node is missing or not Ready"}, nil
+	}
+	return metav1.Condition{Type: "RLarkLinked", Status: metav1.ConditionTrue, Reason: "NodeReady", Message: "the corresponding RLark Node is Ready"}, nil
+}
+
+// admissionOf is the NodeAdmission of the enrollment's name, nil when it has none.
+func (r *NodeReconciler) admissionOf(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment) (*stationv1alpha1.NodeAdmission, error) {
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := r.reader.Get(ctx, client.ObjectKeyFromObject(enrollment), admission); apierrors.IsNotFound(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("read NodeAdmission %s: %w", enrollment.Name, err)
+	}
+	return admission, nil
+}
+
 // networkCondition is what the node's probes of its peers say of its tunnel;
 // a peer that is offline itself does not count against it.
 func (r *NodeReconciler) networkCondition(ctx context.Context, observation *stationv1alpha1.NodeObservation) (metav1.Condition, error) {
-	network := metav1.Condition{Type: "NetworkVerified", Status: metav1.ConditionUnknown, Reason: "NoProbeResults", Message: "no network probes were reported"}
-	if len(observation.Probes) > 0 {
-		var failed []string
-		for _, probe := range observation.Probes {
-			if !probe.OK {
-				failed = append(failed, probe.Target)
-			}
-		}
-		unreachable, err := r.livePeers(ctx, failed)
-		if err != nil {
-			return metav1.Condition{}, err
-		}
-		reached := len(observation.Probes) - len(failed)
-		network = metav1.Condition{Type: "NetworkVerified", Status: metav1.ConditionTrue, Reason: "AllLivePeersReached",
-			Message: fmt.Sprintf("reached %d of %d peers through the tunnel; the other %d are offline themselves", reached, len(observation.Probes), len(failed))}
-		if len(unreachable) > 0 {
-			network = metav1.Condition{Type: "NetworkVerified", Status: metav1.ConditionFalse, Reason: "ProbeFailed",
-				Message: fmt.Sprintf("reached %d of %d peers through the tunnel; no reply from %d that are online: %s", reached, len(observation.Probes), len(unreachable), strings.Join(unreachable[:min(5, len(unreachable))], ", "))}
+	if len(observation.Probes) == 0 {
+		return metav1.Condition{Type: "NetworkVerified", Status: metav1.ConditionUnknown, Reason: "NoProbeResults", Message: "no network probes were reported"}, nil
+	}
+	var failed []string
+	for _, probe := range observation.Probes {
+		if !probe.OK {
+			failed = append(failed, probe.Target)
 		}
 	}
-	return network, nil
+	unreachable, err := r.livePeers(ctx, failed)
+	if err != nil {
+		return metav1.Condition{}, err
+	}
+	reached := len(observation.Probes) - len(failed)
+	if len(unreachable) > 0 {
+		return metav1.Condition{Type: "NetworkVerified", Status: metav1.ConditionFalse, Reason: "ProbeFailed",
+			Message: fmt.Sprintf("reached %d of %d peers through the tunnel; no reply from %d that are online: %s", reached, len(observation.Probes), len(unreachable), strings.Join(unreachable[:min(5, len(unreachable))], ", "))}, nil
+	}
+	return metav1.Condition{Type: "NetworkVerified", Status: metav1.ConditionTrue, Reason: "AllLivePeersReached",
+		Message: fmt.Sprintf("reached %d of %d peers through the tunnel; the other %d are offline themselves", reached, len(observation.Probes), len(failed))}, nil
 }
 
 // noteBoot keeps the node's boot time, and counts a reboot when it moved on.
 func noteBoot(node *stationv1alpha1.NetworkEnrollmentNode, observation *stationv1alpha1.NodeObservation, now time.Time) {
-	if observation.BootTime != nil {
-		// A restart shorter than the heartbeat window never shows as Offline;
-		// the boot time is what records it. The margin absorbs the kernel
-		// recomputing its boot time when the clock is stepped.
-		if before := node.BootTime; before != nil && observation.BootTime.Time.After(before.Time.Add(rebootMargin)) {
-			node.Reboots++
-			setNodeCondition(node, now, metav1.Condition{Type: "Rebooted", Status: metav1.ConditionTrue, Reason: "BootTimeChanged", Message: fmt.Sprintf("booted at %s; the boot before was at %s",
-				observation.BootTime.UTC().Format(time.RFC3339), before.UTC().Format(time.RFC3339))})
-		}
-		booted := observation.BootTime.Rfc3339Copy()
-		node.BootTime = &booted
+	if observation.BootTime == nil {
+		return
 	}
+	// A restart shorter than the heartbeat window never shows as Offline;
+	// the boot time is what records it. The margin absorbs the kernel
+	// recomputing its boot time when the clock is stepped.
+	if before := node.BootTime; before != nil && observation.BootTime.Time.After(before.Time.Add(rebootMargin)) {
+		node.Reboots++
+		setNodeCondition(node, now, metav1.Condition{Type: "Rebooted", Status: metav1.ConditionTrue, Reason: "BootTimeChanged", Message: fmt.Sprintf("booted at %s; the boot before was at %s",
+			observation.BootTime.UTC().Format(time.RFC3339), before.UTC().Format(time.RFC3339))})
+	}
+	booted := observation.BootTime.Rfc3339Copy()
+	node.BootTime = &booted
 }
 
 // otherNode answers a report from a Node the record is not of: station-api
@@ -180,16 +197,11 @@ func noteBoot(node *stationv1alpha1.NetworkEnrollmentNode, observation *stationv
 // re-created). Another machine no admission let in is left to an administrator.
 func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, node *stationv1alpha1.NetworkEnrollmentNode, now time.Time) error {
 	observation, name := enrollment.Status.Observation, enrollment.Name
-	admission := &stationv1alpha1.NodeAdmission{}
-	err := r.reader.Get(ctx, client.ObjectKeyFromObject(enrollment), admission)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("read NodeAdmission %s: %w", name, err)
+	admission, err := r.admissionOf(ctx, enrollment)
+	if err != nil {
+		return err
 	}
-	// A robot RLark took over from its vendor registers with the components it kept, no code redeemed anew: its record
-	// was the held robot's, and who holds it now is on its admission.
-	takenOver := err == nil && enrollment.Labels[RobotHolderLabel] == RobotHeldVendor && admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark &&
-		admission.Spec.PublicKey == enrollment.Spec.PublicKey && admission.Spec.RedeemedAt != nil
-	admitted := err == nil && (takenOver || admission.Spec.RedeemedAt != nil && (node.LastSeenTime == nil || admission.Spec.RedeemedAt.After(node.LastSeenTime.Time)))
+	admitted := admission != nil && (tookOver(enrollment, admission) || redeemedSince(admission, node.LastSeenTime))
 	rejoined := !enrollment.Spec.Retired && enrollment.Spec.SystemUUID != "" && observation.SystemUUID == enrollment.Spec.SystemUUID
 	if !admitted && !rejoined {
 		node.State = stationv1alpha1.NodeStateRetired
@@ -200,19 +212,9 @@ func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alp
 		}
 		return r.patchNode(ctx, enrollment, node)
 	}
-	// Each note starts with a code the console shows in its language.
-	healed := fmt.Sprintf("RecordRestored: node %s joined again as the same Node after its removal; its station node record is restored", name)
-	if observation.NodeUID != enrollment.Spec.NodeUID {
-		healed = fmt.Sprintf("RecordPassedOn: the station node record of %s was of Node UID %s, which is no longer in the cluster; it passed to the Node that joined, UID %s", name, enrollment.Spec.NodeUID, observation.NodeUID)
-	}
-	if err == nil && admission.Annotations[SelfHealedAnnotation] != healed {
-		noted := admission.DeepCopy()
-		if noted.Annotations == nil {
-			noted.Annotations = map[string]string{}
-		}
-		noted.Annotations[SelfHealedAnnotation] = healed
-		if err := r.client.Patch(ctx, noted, client.MergeFrom(admission)); err != nil {
-			return fmt.Errorf("note on NodeAdmission %s what was put right: %w", name, err)
+	if admission != nil {
+		if err := r.noteHealed(ctx, enrollment, admission); err != nil {
+			return err
 		}
 	}
 	// The record's block starts over before its spec names the new Node: a
@@ -234,6 +236,39 @@ func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alp
 	delete(enrollment.Labels, RobotHolderLabel)
 	if err := r.client.Patch(ctx, enrollment, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("pass NetworkEnrollment %s to Node UID %s: %w", name, observation.NodeUID, err)
+	}
+	return nil
+}
+
+// redeemedSince says whether a machine redeemed the admission after the
+// record's node was last seen.
+func redeemedSince(admission *stationv1alpha1.NodeAdmission, lastSeen *metav1.Time) bool {
+	return admission.Spec.RedeemedAt != nil && (lastSeen == nil || admission.Spec.RedeemedAt.After(lastSeen.Time))
+}
+
+// tookOver says whether RLark took the robot over from its vendor. It
+// registers with the components it kept, no code redeemed anew: its record was
+// the held robot's, and who holds it now is on its admission.
+func tookOver(enrollment *stationv1alpha1.NetworkEnrollment, admission *stationv1alpha1.NodeAdmission) bool {
+	changedHands := enrollment.Labels[RobotHolderLabel] == RobotHeldVendor && admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark
+	return changedHands && admission.Spec.PublicKey == enrollment.Spec.PublicKey && admission.Spec.RedeemedAt != nil
+}
+
+// noteHealed says on the admission that the record passes to the Node that
+// joined. The note starts with a code the console shows in its language.
+func (r *NodeReconciler) noteHealed(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, admission *stationv1alpha1.NodeAdmission) error {
+	name, reporting := enrollment.Name, enrollment.Status.Observation.NodeUID
+	healed := fmt.Sprintf("RecordRestored: node %s joined again as the same Node after its removal; its station node record is restored", name)
+	if reporting != enrollment.Spec.NodeUID {
+		healed = fmt.Sprintf("RecordPassedOn: the station node record of %s was of Node UID %s, which is no longer in the cluster; it passed to the Node that joined, UID %s", name, enrollment.Spec.NodeUID, reporting)
+	}
+	if admission.Annotations[SelfHealedAnnotation] == healed {
+		return nil
+	}
+	noted := admission.DeepCopy()
+	metav1.SetMetaDataAnnotation(&noted.ObjectMeta, SelfHealedAnnotation, healed)
+	if err := r.client.Patch(ctx, noted, client.MergeFrom(admission)); err != nil {
+		return fmt.Errorf("note on NodeAdmission %s what was put right: %w", name, err)
 	}
 	return nil
 }

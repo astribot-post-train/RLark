@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 type Role string
@@ -20,14 +22,12 @@ const (
 	RoleHub Role = "Hub"
 )
 
-type EndpointScope string
-
 const (
 	// ScopePublic endpoints are dialable from every site.
-	ScopePublic EndpointScope = "Public"
+	ScopePublic = "Public"
 	// ScopeSite endpoints are dialable from the node's own site and from
 	// sites that declare it in Reaches.
-	ScopeSite EndpointScope = "Site"
+	ScopeSite = "Site"
 )
 
 type Topology struct {
@@ -38,7 +38,7 @@ type Topology struct {
 	KeepaliveSeconds int
 	Sites            []Site
 	// Names are resolved by the members of every site; a site's own follow.
-	Names []HostName
+	Names []v1alpha1.SiteNetworkName
 }
 
 type Site struct {
@@ -52,11 +52,11 @@ type Site struct {
 	// Without it a leaf takes a relay of its own site, or else the first
 	// relay it can dial.
 	Relay string
-	Names []HostName
-	// DNS are the site\'s name servers, for the pods of its members.
+	Names []v1alpha1.SiteNetworkName
+	// DNS are the site's name servers, for the pods of its members.
 	DNS []string
 	// LeafUplink is the uplink of the site's leaves that have none of their own.
-	LeafUplink *Uplink
+	LeafUplink *v1alpha1.SiteNetworkUplink
 	// LeavesLocalOnly restricts leaves of this site to Site-scoped endpoints;
 	// they reach remote sites through the site's relay instead of dialling Public endpoints.
 	LeavesLocalOnly bool
@@ -98,24 +98,6 @@ type Discovery struct {
 	SSHPorts   []int  `json:"sshPorts,omitempty"`
 }
 
-type Endpoint struct {
-	Address string
-	Scope   EndpointScope
-}
-
-type Advertisement struct {
-	CIDR string
-	// Sites limits the receivers; empty means every other site.
-	Sites []string
-	// Forward has the member carry the receivers' traffic on to CIDR, a
-	// network beyond it: its document lists the receivers in Forwards.
-	Forward bool
-}
-
-type Uplink struct {
-	Gateway string
-}
-
 type Member struct {
 	// ID is the stable key of the node, "<clusterID>/<nodeName>".
 	ID        string
@@ -132,9 +114,9 @@ type Member struct {
 	Relay      bool
 	Interface  string
 	ListenPort int
-	Endpoints  []Endpoint
-	Advertise  []Advertisement
-	Uplink     *Uplink
+	Endpoints  []v1alpha1.SiteNetworkEndpoint
+	Advertise  []v1alpha1.SiteNetworkAdvertisement
+	Uplink     *v1alpha1.SiteNetworkUplink
 }
 
 // DocumentLevel is the level of NodeConfig as it is written here: a gateway
@@ -157,7 +139,7 @@ type NodeConfig struct {
 	UplinkRoutes []UplinkRoute `json:"uplinkRoutes,omitempty"`
 	// Names are the lines station-gateway keeps in the node's /etc/hosts: with
 	// none, it keeps none.
-	Names []HostName `json:"names,omitempty"`
+	Names []v1alpha1.SiteNetworkName `json:"names,omitempty"`
 	// DNS are the name servers station-gateway keeps in the node's
 	// /etc/rlark/station/resolv.conf, which the kubelet gives to pods; with
 	// none, it keeps the machine's own there.
@@ -177,11 +159,6 @@ type Forward struct {
 	// Sources are the tunnel addresses of the members of the sites the
 	// prefix is advertised to, lowest first.
 	Sources []string `json:"sources"`
-}
-
-type HostName struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
 }
 
 type Peer struct {
@@ -270,67 +247,22 @@ func validMembers(pool netip.Prefix, sites map[string]Site, members []Member, pr
 	nodes := make([]*node, 0, len(members))
 	usedAddress, usedKey, usedID := map[netip.Addr]string{}, map[string]string{}, map[string]bool{}
 	for _, member := range members {
-		problem := func(format string, args ...any) {
-			problems[member.ID] = append(problems[member.ID], fmt.Sprintf(format, args...))
-		}
 		if member.ID == "" || usedID[member.ID] {
 			return nil, errors.New("member IDs must be unique and non-empty")
 		}
 		usedID[member.ID] = true
-		site, ok := sites[member.Site]
-		if !ok {
-			problem("site %q is not declared", member.Site)
+		site, declared := sites[member.Site]
+		if !declared {
+			problems[member.ID] = []string{fmt.Sprintf("site %q is not declared", member.Site)}
 			continue
 		}
-		address, err := netip.ParseAddr(member.Address)
-		if err != nil || !pool.Contains(address) {
-			problem("address %q is not in pool %s", member.Address, pool)
+		address, routable, err := memberAddresses(pool, member, usedAddress, usedKey)
+		if err != nil {
+			problems[member.ID] = []string{err.Error()}
 			continue
 		}
-		if other, taken := usedAddress[address]; taken {
-			problem("address %s is already used by %s", address, other)
-			continue
-		}
-		if member.PublicKey == "" {
-			problem("no public key")
-			continue
-		}
-		if other, taken := usedKey[member.PublicKey]; taken {
-			problem("public key is already used by %s", other)
-			continue
-		}
-		if member.Role != RoleHub && member.Role != RoleLeaf {
-			problem("role must be Hub or Leaf")
-			continue
-		}
-		routable := address
-		if member.NodeAddress != "" {
-			routable, err = netip.ParseAddr(member.NodeAddress)
-			if err != nil || !routable.Is4() || pool.Contains(routable) {
-				problem("node address %q must be an IPv4 address outside the pool", member.NodeAddress)
-				continue
-			}
-		}
-		valid := true
-		for _, endpoint := range member.Endpoints {
-			if _, err := netip.ParseAddrPort(endpoint.Address); err != nil || (endpoint.Scope != ScopePublic && endpoint.Scope != ScopeSite) {
-				problem("endpoint %q must be ip:port with scope Public or Site", endpoint.Address)
-				valid = false
-			}
-		}
-		if member.Role == RoleLeaf && (len(member.Endpoints) > 0 || member.Relay) {
-			problem("a leaf has no endpoints and does not relay")
-			valid = false
-		}
-		if member.Role == RoleLeaf && member.ListenPort != 0 {
-			problem("a leaf has no listenPort: no one dials it, and it dials from a port of its own choosing")
-			valid = false
-		}
-		if member.Role == RoleHub && len(member.Endpoints) == 0 {
-			problem("a hub needs at least one endpoint")
-			valid = false
-		}
-		if !valid {
+		if found := roleProblems(member); len(found) > 0 {
+			problems[member.ID] = found
 			continue
 		}
 		usedAddress[address], usedKey[member.PublicKey] = member.ID, member.ID
@@ -340,34 +272,98 @@ func validMembers(pool netip.Prefix, sites map[string]Site, members []Member, pr
 	return nodes, nil
 }
 
-// assignRelays gives a leaf at most one relay: a relay in its own site first,
-// then the lowest tunnel address. Two peers cannot own the same prefix.
+// memberAddresses are a member's tunnel address and the address other members
+// use for it, unless one is not usable or its address or key is another's.
+func memberAddresses(pool netip.Prefix, member Member, usedAddress map[netip.Addr]string, usedKey map[string]string) (address, routable netip.Addr, err error) {
+	address, err = netip.ParseAddr(member.Address)
+	if err != nil || !pool.Contains(address) {
+		return address, routable, fmt.Errorf("address %q is not in pool %s", member.Address, pool)
+	}
+	if other, taken := usedAddress[address]; taken {
+		return address, routable, fmt.Errorf("address %s is already used by %s", address, other)
+	}
+	if member.PublicKey == "" {
+		return address, routable, errors.New("no public key")
+	}
+	if other, taken := usedKey[member.PublicKey]; taken {
+		return address, routable, fmt.Errorf("public key is already used by %s", other)
+	}
+	if member.NodeAddress == "" {
+		return address, address, nil
+	}
+	routable, err = netip.ParseAddr(member.NodeAddress)
+	if err != nil || !routable.Is4() || pool.Contains(routable) {
+		return address, routable, fmt.Errorf("node address %q must be an IPv4 address outside the pool", member.NodeAddress)
+	}
+	return address, routable, nil
+}
+
+// roleProblems are what a member declares that its role does not allow.
+func roleProblems(member Member) []string {
+	if member.Role != RoleHub && member.Role != RoleLeaf {
+		return []string{"role must be Hub or Leaf"}
+	}
+	var problems []string
+	for _, endpoint := range member.Endpoints {
+		if _, err := netip.ParseAddrPort(endpoint.Address); err != nil || (endpoint.Scope != ScopePublic && endpoint.Scope != ScopeSite) {
+			problems = append(problems, fmt.Sprintf("endpoint %q must be ip:port with scope Public or Site", endpoint.Address))
+		}
+	}
+	if member.Role == RoleLeaf && (len(member.Endpoints) > 0 || member.Relay) {
+		problems = append(problems, "a leaf has no endpoints and does not relay")
+	}
+	if member.Role == RoleLeaf && member.ListenPort != 0 {
+		problems = append(problems, "a leaf has no listenPort: no one dials it, and it dials from a port of its own choosing")
+	}
+	if member.Role == RoleHub && len(member.Endpoints) == 0 {
+		problems = append(problems, "a hub needs at least one endpoint")
+	}
+	return problems
+}
+
+// assignRelays gives every leaf its relay. Two peers cannot own the same
+// prefix, so it has at most one.
 func assignRelays(nodes []*node, result Result) {
 	for _, leaf := range nodes {
 		if leaf.Role != RoleLeaf {
 			continue
 		}
-		for _, hub := range nodes {
-			if !hub.Relay || !dialable(leaf, hub) {
-				continue
-			}
-			if leaf.site.Relay == "" && (leaf.relay == nil || hub.Site == leaf.Site && leaf.relay.Site != leaf.Site) || hub.ID == leaf.site.Relay {
-				leaf.relay = hub
-			}
-		}
+		leaf.relay = relayOf(leaf, nodes)
 		if leaf.relay != nil {
 			result.Relays[leaf.ID] = leaf.relay.ID
-		}
-		// A relay the site names and the leaf cannot use is said, not
-		// replaced: which hub carries a site's leaves is the declaration's.
-		if leaf.site.Relay != "" && leaf.relay == nil {
+		} else if leaf.site.Relay != "" {
+			// A relay the site names and the leaf cannot use is said, not
+			// replaced: which hub carries a site's leaves is the declaration's.
 			result.Problems[leaf.ID] = append(result.Problems[leaf.ID], "the site's relay "+leaf.site.Relay+" is not a relaying hub this leaf can dial")
 		}
 	}
 }
 
-// nodeConfig is the document of one member: its peers, with the prefixes each
-// one carries, and its uplink routes and forwards.
+// relayOf is the relay the leaf's site names, or else the first relay of the
+// leaf's own site, or else the first of any; nodes are in address order.
+func relayOf(leaf *node, nodes []*node) *node {
+	var first *node
+	for _, hub := range nodes {
+		if !hub.Relay || !dialable(leaf, hub) {
+			continue
+		}
+		if leaf.site.Relay != "" {
+			if hub.ID == leaf.site.Relay {
+				return hub
+			}
+			continue
+		}
+		if hub.Site == leaf.Site {
+			return hub
+		}
+		if first == nil {
+			first = hub
+		}
+	}
+	return first
+}
+
+// nodeConfig is the document of one member.
 func nodeConfig(self *node, nodes []*node, topology Topology, pool netip.Prefix, problems map[string][]string) NodeConfig {
 	// A leaf's packets leave through address translators, and the entry
 	// one keeps for a source port can outlive a restart of the leaf and
@@ -381,44 +377,51 @@ func nodeConfig(self *node, nodes []*node, topology Topology, pool netip.Prefix,
 	config := NodeConfig{
 		Interface: cmp.Or(self.Interface, topology.Interface), Address: self.address.String() + "/32",
 		ListenPort: port, MTU: topology.MTU,
-		Peers: []Peer{}, Routes: []string{}, Names: append(topology.Names[:len(topology.Names):len(topology.Names)], self.site.Names...), DNS: self.site.DNS,
+		Names: slices.Concat(topology.Names, self.site.Names), DNS: self.site.DNS,
+		Discovery: discoveryOf(self, nodes, problems), Forwards: forwards(self, nodes),
 	}
-	if self.Role == RoleHub && self.site.Discovery != nil {
-		discovery := *self.site.Discovery
-		for _, from := range nodes {
-			if from.ID == self.site.DiscoveryFrom {
-				discovery.RelayFrom = from.address.String()
-			}
-		}
-		// Without the node it relays for, a hub would relay for anyone or no one: it does not look either.
-		if discovery.RelayFrom == "" {
-			problems[self.ID] = append(problems[self.ID], "the site's discovery is from "+self.site.DiscoveryFrom+", which is not a member of the network")
-		} else {
-			config.Discovery = &discovery
-		}
-	}
-	type candidate struct {
-		peer     Peer
-		prefixes []netip.Prefix
-	}
-	var candidates []candidate
 	var dialed []netip.Addr
+	config.Peers, config.Routes, dialed = peersOf(self, nodes, topology.KeepaliveSeconds, pool, problems)
+	config.UplinkRoutes = uplinkRoutes(self, dialed)
+	return config
+}
+
+// discoveryOf is what a hub of a site with discovery looks for. Without the
+// node it relays for, it would relay for anyone or no one: it does not look either.
+func discoveryOf(self *node, nodes []*node, problems map[string][]string) *Discovery {
+	if self.Role != RoleHub || self.site.Discovery == nil {
+		return nil
+	}
+	from := slices.IndexFunc(nodes, func(member *node) bool { return member.ID == self.site.DiscoveryFrom })
+	if from < 0 {
+		problems[self.ID] = append(problems[self.ID], "the site's discovery is from "+self.site.DiscoveryFrom+", which is not a member of the network")
+		return nil
+	}
+	discovery := *self.site.Discovery
+	discovery.RelayFrom = nodes[from].address.String()
+	return &discovery
+}
+
+// peersOf are the members self shares a tunnel with, each with the prefixes it
+// carries, all of those prefixes, and the addresses self dials.
+func peersOf(self *node, nodes []*node, keepaliveSeconds int, pool netip.Prefix, problems map[string][]string) (peers []Peer, routes []string, dialed []netip.Addr) {
+	peers, routes = []Peer{}, []string{}
+	var offered [][]netip.Prefix // of each peer
 	for _, other := range nodes {
 		if other == self || !dialable(self, other) {
 			continue
 		}
-		c := candidate{peer: Peer{PublicKey: other.PublicKey}}
+		peer := Peer{PublicKey: other.PublicKey}
 		if endpoint, ok := dial(self, other); ok {
-			c.peer.Endpoint = endpoint.String()
-			c.peer.KeepaliveSeconds = topology.KeepaliveSeconds
+			peer.Endpoint, peer.KeepaliveSeconds = endpoint.String(), keepaliveSeconds
 			dialed = append(dialed, endpoint.Addr())
 		}
-		c.prefixes = carried(self, other, nodes, pool, problems)
-		candidates = append(candidates, c)
+		peers, offered = append(peers, peer), append(offered, carried(self, other, nodes, pool, problems))
 	}
+	// Which prefixes a peer gets depends on the endpoints of all of them.
 	owned := map[netip.Prefix]bool{}
-	for _, c := range candidates {
-		for _, prefix := range c.prefixes {
+	for i := range peers {
+		for _, prefix := range offered[i] {
 			if slices.ContainsFunc(dialed, prefix.Contains) {
 				problems[self.ID] = append(problems[self.ID], fmt.Sprintf("prefix %s would route a dialled endpoint into the tunnel; dropped", prefix))
 				continue
@@ -428,192 +431,11 @@ func nodeConfig(self *node, nodes []*node, topology Topology, pool netip.Prefix,
 				continue
 			}
 			owned[prefix] = true
-			c.peer.AllowedIPs = append(c.peer.AllowedIPs, prefix.String())
-			config.Routes = append(config.Routes, prefix.String())
-		}
-		config.Peers = append(config.Peers, c.peer)
-	}
-	config.UplinkRoutes = uplinkRoutes(self, dialed)
-	config.Forwards = forwards(self, nodes)
-	return config
-}
-
-// uplinkRoutes: behind its uplink a node reaches only what is routed through
-// it, the endpoints it dials and its site's name servers.
-func uplinkRoutes(self *node, dialed []netip.Addr) []UplinkRoute {
-	uplink := self.Uplink
-	if uplink == nil && self.Role == RoleLeaf {
-		uplink = self.site.LeafUplink
-	}
-	if uplink == nil {
-		return nil
-	}
-	destinations := make([]string, 0, len(dialed)+len(self.site.DNS))
-	for _, endpoint := range dialed {
-		destinations = append(destinations, endpoint.String())
-	}
-	destinations = append(destinations, self.site.DNS...)
-	var routes []UplinkRoute
-	seen := map[string]bool{}
-	for _, destination := range destinations {
-		if !seen[destination] {
-			seen[destination] = true
-			routes = append(routes, UplinkRoute{Destination: destination + "/32", Gateway: uplink.Gateway})
+			peers[i].AllowedIPs = append(peers[i].AllowedIPs, prefix.String())
+			routes = append(routes, prefix.String())
 		}
 	}
-	return routes
-}
-
-// carried is what self routes to other: other's tunnel address, what lies
-// beyond other for self's site, all of the pool where other is self's relay,
-// and the relayed leaves self cannot dial where other relays.
-func carried(self, other *node, nodes []*node, pool netip.Prefix, problems map[string][]string) []netip.Prefix {
-	prefixes := []netip.Prefix{netip.PrefixFrom(other.address, 32)}
-	if other.Site != self.Site {
-		for _, advertisement := range other.Advertise {
-			problem := fmt.Sprintf("advertised prefix %q is not a non-default IPv4 prefix", advertisement.CIDR)
-			if _, ok := advertised(advertisement); !ok && !slices.Contains(problems[other.ID], problem) {
-				problems[other.ID] = append(problems[other.ID], problem)
-			}
-		}
-		prefixes = append(prefixes, beyond(other, self.Site, pool)...)
-	}
-	if self.relay == other {
-		prefixes = append(prefixes, pool)
-		// What lies behind the relay's other tunnels and is not a
-		// tunnel address: the leaf has no tunnel of its own to it.
-		for _, far := range nodes {
-			if far != self && far != other && far.Site != self.Site && !dialable(self, far) && dialable(other, far) {
-				prefixes = append(prefixes, beyond(far, self.Site, pool)...)
-			}
-		}
-	}
-	if other.Relay && self.Role == RoleHub {
-		// A hub that a relayed leaf cannot dial still has to answer it.
-		for _, leaf := range nodes {
-			if leaf.relay == other && !dialable(self, leaf) {
-				prefixes = append(prefixes, netip.PrefixFrom(leaf.address, 32))
-			}
-		}
-	}
-	return prefixes
-}
-
-// dial returns the endpoint from uses to open the tunnel to to.
-func dial(from, to *node) (netip.AddrPort, bool) {
-	local := from.Site == to.Site || slices.Contains(from.site.Reaches, to.Site)
-	// A leaf of a site whose leaves stay local reaches the outside through its hub.
-	usesPublic := from.Role != RoleLeaf || !from.site.LeavesLocalOnly
-	var public netip.AddrPort
-	for _, endpoint := range to.Endpoints {
-		parsed := netip.MustParseAddrPort(endpoint.Address)
-		if endpoint.Scope == ScopeSite && local {
-			return parsed, true
-		}
-		if endpoint.Scope == ScopePublic && usesPublic && !public.IsValid() {
-			public = parsed
-		}
-	}
-	return public, public.IsValid()
-}
-
-// beyond lists what a member of site reaches through far besides far's tunnel
-// address: its node address and the prefixes it advertises to that site.
-func beyond(far *node, site string, pool netip.Prefix) []netip.Prefix {
-	var prefixes []netip.Prefix
-	if far.routable != far.address {
-		prefixes = append(prefixes, netip.PrefixFrom(far.routable, 32))
-	}
-	for _, advertisement := range far.Advertise {
-		if prefix, ok := advertised(advertisement); ok && (len(advertisement.Sites) == 0 || slices.Contains(advertisement.Sites, site)) {
-			prefixes = append(prefixes, prefix)
-		}
-	}
-	return prefixes
-}
-
-// advertised is the prefix an advertisement names, if it is a non-default IPv4 prefix.
-func advertised(advertisement Advertisement) (netip.Prefix, bool) {
-	prefix, err := netip.ParsePrefix(advertisement.CIDR)
-	return prefix.Masked(), err == nil && prefix.Addr().Is4() && prefix.Bits() != 0
-}
-
-// forwards lists, for every prefix self advertises with Forward, the tunnel
-// addresses of the members of the sites it is advertised to: those its
-// station-gateway lets through to the prefix.
-func forwards(self *node, nodes []*node) []Forward {
-	var out []Forward
-	for _, advertisement := range self.Advertise {
-		prefix, ok := advertised(advertisement)
-		if !advertisement.Forward || !ok {
-			continue
-		}
-		destination := prefix.String()
-		at := slices.IndexFunc(out, func(f Forward) bool { return f.Destination == destination })
-		if at < 0 {
-			out = append(out, Forward{Destination: destination})
-			at = len(out) - 1
-		}
-		for _, receiver := range nodes {
-			address := receiver.address.String()
-			if receiver.Site != self.Site && (len(advertisement.Sites) == 0 || slices.Contains(advertisement.Sites, receiver.Site)) && !slices.Contains(out[at].Sources, address) {
-				out[at].Sources = append(out[at].Sources, address)
-			}
-		}
-	}
-	for i := range out {
-		slices.SortFunc(out[i].Sources, func(a, b string) int { return netip.MustParseAddr(a).Compare(netip.MustParseAddr(b)) })
-	}
-	return slices.DeleteFunc(out, func(f Forward) bool { return len(f.Sources) == 0 })
-}
-
-// dialable reports whether two members share a tunnel: at least one is
-// a hub, one side can dial the other, and hubs of one site link only when it meshes.
-func dialable(a, b *node) bool {
-	if a.Role == RoleLeaf && b.Role == RoleLeaf {
-		return false
-	}
-	if a.Site == b.Site && a.Role == RoleHub && b.Role == RoleHub && !a.site.Mesh {
-		return false
-	}
-	_, forward := dial(a, b)
-	_, backward := dial(b, a)
-	return forward || backward
-}
-
-// reaches follows the computed configurations from one member to another's
-// address: directly, through one relay, or on the site's own network.
-func reaches(configs map[string]NodeConfig, nodes []*node, from, to *node) bool {
-	if from.Site == to.Site && to.routable != to.address && from.routable != from.address {
-		return true
-	}
-	next := nextHop(configs[from.ID], to.routable)
-	if next == "" {
-		return false
-	}
-	if next == to.PublicKey {
-		return true
-	}
-	for _, relay := range nodes {
-		if relay.PublicKey == next {
-			return nextHop(configs[relay.ID], to.routable) == to.PublicKey
-		}
-	}
-	return false
-}
-
-// nextHop is WireGuard's cryptokey routing: the peer with the longest prefix.
-func nextHop(config NodeConfig, target netip.Addr) string {
-	best, key := -1, ""
-	for _, peer := range config.Peers {
-		for _, allowed := range peer.AllowedIPs {
-			prefix := netip.MustParsePrefix(allowed)
-			if prefix.Contains(target) && prefix.Bits() > best {
-				best, key = prefix.Bits(), peer.PublicKey
-			}
-		}
-	}
-	return key
+	return peers, routes, dialed
 }
 
 // Allocate returns the lowest free host address of the pool.

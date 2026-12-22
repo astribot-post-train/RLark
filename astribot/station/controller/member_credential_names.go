@@ -8,6 +8,7 @@ import (
 	"net/url"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,29 +41,11 @@ func (r *NetworkReconciler) keepMemberCredentials(ctx context.Context, spec stat
 		}
 		for i := range secrets.Items {
 			secret := &secrets.Items[i]
-			if _, isCredential := secret.Data[MemberKubeconfigSecretKey]; !isCredential {
-				continue
-			}
-			config, err := clientcmd.Load(secret.Data[MemberKubeconfigSecretKey])
+			moved, err := moveCredential(secret, address)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("the credential %s/%s: %w", namespace, secret.Name, err))
-				continue
-			}
-			moved := false
-			for _, api := range config.Clusters {
-				to, named := address[api.TLSServerName]
-				server, err := url.Parse(api.Server)
-				if !named || err != nil || server.Hostname() == to {
-					continue
-				}
-				server.Host = net.JoinHostPort(to, server.Port())
-				api.Server, moved = server.String(), true
 			}
 			if !moved {
-				continue
-			}
-			if secret.Data[MemberKubeconfigSecretKey], err = clientcmd.Write(*config); err != nil {
-				errs = append(errs, fmt.Errorf("the credential %s/%s: %w", namespace, secret.Name, err))
 				continue
 			}
 			if err := r.client.Update(ctx, secret); err != nil {
@@ -71,4 +54,35 @@ func (r *NetworkReconciler) keepMemberCredentials(ctx context.Context, spec stat
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// moveCredential points the kubeconfig a Secret holds, if it holds one, at the address of the name it verifies the
+// API by, and says whether it was at another.
+func moveCredential(secret *corev1.Secret, address map[string]string) (bool, error) {
+	kubeconfig, isCredential := secret.Data[memberclient.KubeconfigKey]
+	if !isCredential {
+		return false, nil
+	}
+	config, err := clientcmd.Load(kubeconfig)
+	if err != nil {
+		return false, err
+	}
+	moved := false
+	for _, api := range config.Clusters {
+		to, named := address[api.TLSServerName]
+		server, err := url.Parse(api.Server)
+		if !named || err != nil || server.Hostname() == to {
+			continue
+		}
+		server.Host = net.JoinHostPort(to, server.Port())
+		api.Server, moved = server.String(), true
+	}
+	if !moved {
+		return false, nil
+	}
+	if kubeconfig, err = clientcmd.Write(*config); err != nil {
+		return false, err
+	}
+	secret.Data[memberclient.KubeconfigKey] = kubeconfig
+	return true, nil
 }

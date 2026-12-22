@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -34,14 +34,14 @@ func makeCluster(name, namespace string, delisted bool) *unstructured.Unstructur
 
 func memberCredentialSecret(clusterID, kubeconfig string) *corev1.Secret {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-		Name: stationmember.SecretName(clusterID), Namespace: "station-system",
-		Annotations: map[string]string{memberClusterIDKey: clusterID},
+		Name: memberclient.SecretName(clusterID), Namespace: "station-system",
+		Annotations: map[string]string{memberclient.ClusterIDAnnotation: clusterID},
 	}, Data: map[string][]byte{
-		memberKubeconfigKey:     []byte(kubeconfig),
-		memberServiceAccountNS:  []byte("station-system"),
-		memberServiceAccount:    []byte("station-agent"),
-		memberServiceAccountUID: []byte("service-account-uid"),
-		memberAudience:          []byte("station.rlark.io"),
+		memberclient.KubeconfigKey: []byte(kubeconfig),
+		memberServiceAccountNS:     []byte("station-system"),
+		memberServiceAccount:       []byte("station-agent"),
+		memberServiceAccountUID:    []byte("service-account-uid"),
+		memberAudience:             []byte("station.rlark.io"),
 	}}
 }
 
@@ -115,11 +115,11 @@ func TestKubernetesClusterRegistryRefreshesClientAfterSecretRotation(t *testing.
 	if _, err := registry.Reader(context.Background(), "cluster-a"); err != nil {
 		t.Fatal(err)
 	}
-	secret, err := core.CoreV1().Secrets("station-system").Get(context.Background(), stationmember.SecretName("cluster-a"), metav1.GetOptions{})
+	secret, err := core.CoreV1().Secrets("station-system").Get(context.Background(), memberclient.SecretName("cluster-a"), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret.Data[memberKubeconfigKey] = []byte("rotated")
+	secret.Data[memberclient.KubeconfigKey] = []byte("rotated")
 	if _, err := core.CoreV1().Secrets("station-system").Update(context.Background(), secret, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}

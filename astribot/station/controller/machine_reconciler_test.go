@@ -3,13 +3,14 @@ package controller
 import (
 	"context"
 	"fmt"
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -1082,7 +1083,7 @@ func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *tes
 	if err := setRobotHolder(ctx, r.Reader, r.Client, admission, RobotHeldVendor, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := setHandoverOwed(ctx, r.Reader, r.Client, admission, true, time.Now()); err != nil {
+	if err := updateRobotAdmission(ctx, r.Reader, r.Client, admission, func(admission *stationv1alpha1.NodeAdmission) { oweHandover(admission, true, time.Now()) }); err != nil {
 		t.Fatal(err)
 	}
 	step(true)

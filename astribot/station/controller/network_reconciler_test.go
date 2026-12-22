@@ -350,10 +350,10 @@ func TestAnAdmissionSaysThatThePoolIsExhausted(t *testing.T) {
 	}
 }
 
-// The declaration shipped for the live site must enroll all six nodes of
-// 2026-11-12 with the addresses and peers they have today.
+// A declaration of three sites enrolls all six of its nodes with the addresses
+// and peers it gives them.
 func TestLiveSiteDeclarationEnrollsTheSixNodes(t *testing.T) {
-	data, err := os.ReadFile("testdata/site-network.live-20261112.yaml")
+	data, err := os.ReadFile("testdata/site-network.three-sites.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,8 +12,8 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -242,7 +242,7 @@ func publishOperatorCredential(ctx context.Context, member, management kubernete
 		return err
 	}
 	secrets := management.CoreV1().Secrets("station-operator-" + role + "-credentials")
-	name := stationmember.SecretName(cluster)
+	name := memberclient.SecretName(cluster)
 	return retry.OnError(retry.DefaultBackoff, func(err error) bool {
 		return apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err)
 	}, func() error {
@@ -250,10 +250,10 @@ func publishOperatorCredential(ctx context.Context, member, management kubernete
 		create := apierrors.IsNotFound(err)
 		if create {
 			current = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name,
-				Annotations: map[string]string{"station.rlark.io/cluster-id": cluster}}}
+				Annotations: map[string]string{memberclient.ClusterIDAnnotation: cluster}}}
 		} else if err != nil {
 			return err
-		} else if current.Annotations["station.rlark.io/cluster-id"] != cluster {
+		} else if current.Annotations[memberclient.ClusterIDAnnotation] != cluster {
 			return errors.New("refusing to replace a credential with different ownership")
 		}
 		current.Data = map[string][]byte{
@@ -368,11 +368,11 @@ func verifyStationOperatorMembers(ctx context.Context, management dynamic.Interf
 	sort.Strings(active)
 	for _, cluster := range active {
 		for _, role := range operatorRoles {
-			secret, err := core.CoreV1().Secrets("station-operator-"+role+"-credentials").Get(ctx, stationmember.SecretName(cluster), metav1.GetOptions{})
+			secret, err := core.CoreV1().Secrets("station-operator-"+role+"-credentials").Get(ctx, memberclient.SecretName(cluster), metav1.GetOptions{})
 			if err != nil {
 				return fmt.Errorf("cluster %s %s: %w", cluster, role, err)
 			}
-			if secret.Annotations["station.rlark.io/cluster-id"] != cluster ||
+			if secret.Annotations[memberclient.ClusterIDAnnotation] != cluster ||
 				string(secret.Data["service-account-name"]) != role ||
 				string(secret.Data["service-account-namespace"]) != operatorNS || len(secret.Data["service-account-uid"]) == 0 {
 				return fmt.Errorf("cluster %s %s: invalid credential ownership", cluster, role)

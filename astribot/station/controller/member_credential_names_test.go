@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,8 +27,8 @@ func TestMemberCredentialFollowsTheDeclaredName(t *testing.T) {
 			t.Fatal(err)
 		}
 		return &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: MemberKubeconfigSecretName(cluster), Annotations: map[string]string{ClusterIDAnnotation: cluster}},
-			Data:       map[string][]byte{MemberKubeconfigSecretKey: data, "audience": []byte("station.rlark.io")},
+			ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: memberclient.SecretName(cluster), Annotations: map[string]string{memberclient.ClusterIDAnnotation: cluster}},
+			Data:       map[string][]byte{memberclient.KubeconfigKey: data, "audience": []byte("station.rlark.io")},
 		}
 	}
 	siteNetwork := testSiteNetwork()
@@ -40,15 +41,15 @@ func TestMemberCredentialFollowsTheDeclaredName(t *testing.T) {
 		// The release's, named its own way, without the cluster's annotation.
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "release-robot-01"}, Data: credential("robot-01", "https://10.254.240.9:6443", "robots.rlark.internal").Data},
 		// One nobody can read, listed first, holds up neither the others nor the network.
-		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "a-broken-one"}, Data: map[string][]byte{MemberKubeconfigSecretKey: []byte("{")}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "a-broken-one"}, Data: map[string][]byte{memberclient.KubeconfigKey: []byte("{")}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "not-a-credential"}, Data: map[string][]byte{"token": []byte("x")}})
 	reconciler.MemberCredentialNamespaces = []string{"credentials"}
 	server := func(cluster string) (string, string) {
 		var secret corev1.Secret
-		if err := c.Get(context.Background(), client.ObjectKey{Namespace: "credentials", Name: MemberKubeconfigSecretName(cluster)}, &secret); err != nil {
+		if err := c.Get(context.Background(), client.ObjectKey{Namespace: "credentials", Name: memberclient.SecretName(cluster)}, &secret); err != nil {
 			t.Fatal(err)
 		}
-		config, err := clientcmd.Load(secret.Data[MemberKubeconfigSecretKey])
+		config, err := clientcmd.Load(secret.Data[memberclient.KubeconfigKey])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +76,7 @@ func TestMemberCredentialFollowsTheDeclaredName(t *testing.T) {
 	if err := c.Get(context.Background(), client.ObjectKey{Namespace: "credentials", Name: "release-robot-01"}, &release); err != nil {
 		t.Fatal(err)
 	}
-	if config, _ := clientcmd.Load(release.Data[MemberKubeconfigSecretKey]); config.Clusters["member"].Server != "https://10.254.240.5:6443" {
+	if config, _ := clientcmd.Load(release.Data[memberclient.KubeconfigKey]); config.Clusters["member"].Server != "https://10.254.240.5:6443" {
 		t.Fatalf("the release's credential is at %s", config.Clusters["member"].Server)
 	}
 	if kept, _ := server("robot-02"); kept != "https://10.254.240.8:6443" {

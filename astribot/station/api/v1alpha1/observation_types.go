@@ -2,31 +2,6 @@ package v1alpha1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// +kubebuilder:validation:Enum=Bound;Offline;Conflict;Retired
-type NodeState string
-
-const (
-	NodeStateBound    NodeState = "Bound"
-	NodeStateOffline  NodeState = "Offline"
-	NodeStateConflict NodeState = "Conflict"
-	NodeStateRetired  NodeState = "Retired"
-)
-
-// NetworkEnrollmentNode is what station-controller makes of the node's
-// reports (status.node).
-type NetworkEnrollmentNode struct {
-	State NodeState `json:"state,omitempty"`
-	// BootTime is the node's latest reported boot time.
-	BootTime     *metav1.Time `json:"bootTime,omitempty"`
-	LastSeenTime *metav1.Time `json:"lastSeenTime,omitempty"`
-	// Reboots counts the boots seen since the record was made or taken over by another Node.
-	// +kubebuilder:validation:Minimum=0
-	Reboots int64 `json:"reboots,omitempty"`
-	// +listType=map
-	// +listMapKey=type
-	Conditions []metav1.Condition `json:"conditions,omitempty"`
-}
-
 // NodeObservation is the latest report of a node's station-agent, as
 // station-api verified and stored it (status.observation).
 type NodeObservation struct {

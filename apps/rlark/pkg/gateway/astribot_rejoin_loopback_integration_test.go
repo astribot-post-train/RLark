@@ -54,11 +54,11 @@ func (loopbackClusterNamespaces) Namespace(_ context.Context, clusterID string) 
 	return rejoinFixtureNamespace, nil
 }
 
-func (loopbackClusterNamespaces) ResolveNamespace(_ context.Context, namespace string) (controller.ClusterRegistration, error) {
+func (loopbackClusterNamespaces) ClusterOfNamespace(_ context.Context, namespace string) (string, error) {
 	if namespace != rejoinFixtureNamespace {
-		return controller.ClusterRegistration{}, controller.ErrInvalidRegistration
+		return "", controller.ErrInvalidRegistration
 	}
-	return controller.ClusterRegistration{ClusterID: rejoinFixtureCluster, Namespace: namespace}, nil
+	return rejoinFixtureCluster, nil
 }
 
 type loopbackMachineInspector struct{}

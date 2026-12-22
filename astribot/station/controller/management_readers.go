@@ -17,15 +17,9 @@ import (
 // ErrInvalidRegistration indicates that a namespace is not mapped to the supplied cluster.
 var ErrInvalidRegistration = errors.New("invalid cluster registration")
 
-// ClusterRegistration is the trusted mapping from the agent namespace to a stable cluster ID.
-type ClusterRegistration struct {
-	ClusterID string
-	Namespace string
-}
-
-// ClusterResolver returns only trusted server-side registration data.
+// ClusterResolver names the cluster registered with a management namespace, from trusted server-side registration only.
 type ClusterResolver interface {
-	ResolveNamespace(context.Context, string) (ClusterRegistration, error)
+	ClusterOfNamespace(ctx context.Context, namespace string) (clusterID string, err error)
 }
 
 // NodeReadiness reads the RLark Node projection in a registered cluster's namespace.
@@ -42,26 +36,39 @@ func managementNode(namespace, name string) *rlarkv1alpha1.Node {
 // immutable Cluster object name. Duplicate claims fail closed.
 type ManagementClusterResolver struct{ Reader client.Reader }
 
-func (r ManagementClusterResolver) ResolveNamespace(ctx context.Context, namespace string) (ClusterRegistration, error) {
+func (r ManagementClusterResolver) ClusterOfNamespace(ctx context.Context, namespace string) (string, error) {
 	list := &rlarkv1alpha1.ClusterList{}
 	if err := r.Reader.List(ctx, list); err != nil {
-		return ClusterRegistration{}, fmt.Errorf("list RLark Clusters: %w", err)
+		return "", fmt.Errorf("list RLark Clusters: %w", err)
 	}
-	var registration ClusterRegistration
+	clusterID := ""
 	for i := range list.Items {
-		item := &list.Items[i]
-		if item.Spec.AgentNamespace != namespace {
+		if list.Items[i].Spec.AgentNamespace != namespace {
 			continue
 		}
-		if registration.ClusterID != "" {
-			return ClusterRegistration{}, fmt.Errorf("multiple RLark Clusters claim agent namespace %q", namespace)
+		if clusterID != "" {
+			return "", fmt.Errorf("multiple RLark Clusters claim agent namespace %q", namespace)
 		}
-		registration = ClusterRegistration{ClusterID: item.Name, Namespace: namespace}
+		clusterID = list.Items[i].Name
 	}
-	if registration.ClusterID == "" {
-		return ClusterRegistration{}, ErrInvalidRegistration
+	if clusterID == "" {
+		return "", ErrInvalidRegistration
 	}
-	return registration, nil
+	return clusterID, nil
+}
+
+// Namespace returns the management namespace of a registered cluster.
+func (r ManagementClusterResolver) Namespace(ctx context.Context, clusterID string) (string, error) {
+	list := &rlarkv1alpha1.ClusterList{}
+	if err := r.Reader.List(ctx, list); err != nil {
+		return "", fmt.Errorf("list RLark Clusters: %w", err)
+	}
+	for i := range list.Items {
+		if list.Items[i].Name == clusterID && list.Items[i].Spec.AgentNamespace != "" {
+			return list.Items[i].Spec.AgentNamespace, nil
+		}
+	}
+	return "", ErrInvalidRegistration
 }
 
 // ManagementNodeReadiness reads a namespaced RLark Node without trusting labels
@@ -101,18 +108,4 @@ func (r StationJoinedReadiness) Ready(ctx context.Context, namespace, nodeName, 
 		return false, nil
 	}
 	return r.Nodes.Ready(ctx, namespace, nodeName)
-}
-
-// Namespace returns the management namespace of a registered cluster.
-func (r ManagementClusterResolver) Namespace(ctx context.Context, clusterID string) (string, error) {
-	list := &rlarkv1alpha1.ClusterList{}
-	if err := r.Reader.List(ctx, list); err != nil {
-		return "", fmt.Errorf("list RLark Clusters: %w", err)
-	}
-	for i := range list.Items {
-		if list.Items[i].Name == clusterID && list.Items[i].Spec.AgentNamespace != "" {
-			return list.Items[i].Spec.AgentNamespace, nil
-		}
-	}
-	return "", ErrInvalidRegistration
 }

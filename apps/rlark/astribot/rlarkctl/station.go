@@ -10,6 +10,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 )
 
 // stationCommand registers a cluster the Gateway did not make with the site's Station: one whose control plane the
@@ -63,7 +64,7 @@ nothing that is as it should be.`,
 			if err := stationmember.Register(cmd.Context(), m, managementClient, r); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s is a member of Station; its credentials are %s\n", r.Cluster, stationmember.SecretName(r.Cluster))
+			fmt.Fprintf(cmd.OutOrStdout(), "%s is a member of Station; its credentials are %s\n", r.Cluster, memberclient.SecretName(r.Cluster))
 			return nil
 		},
 	}

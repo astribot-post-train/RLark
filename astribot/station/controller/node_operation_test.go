@@ -56,7 +56,7 @@ func TestNodeOperationFailureIsTerminalUntilANewOperation(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
 	stub := &nodeExecutorStub{done: true}
 	newReconciler := func() *NodeOperationReconciler {
-		r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: {ClusterID: "cluster-a", Namespace: testNamespace}}, stub)
+		r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: "cluster-a"}, stub)
 		return r
 	}
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}
@@ -131,7 +131,7 @@ func TestNodeOperationRejectsWrongClusterAndNodeUID(t *testing.T) {
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "other", NodeUID: "old"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
 	stub := &nodeExecutorStub{done: true, uid: "new"}
-	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: {ClusterID: "cluster-a", Namespace: testNamespace}}, stub)
+	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: "cluster-a"}, stub)
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}
 	if _, err := r.Reconcile(ctx, req); !errors.Is(err, ErrInvalidRegistration) || len(stub.calls) != 0 {
 		t.Fatalf("cluster validation: %v, %v", err, stub.calls)
@@ -198,7 +198,7 @@ func TestEachStageMovesTheTimeOfTheOperationsProgress(t *testing.T) {
 		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: "Preflight", Conditions: []metav1.Condition{
 			{Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", LastTransitionTime: metav1.NewTime(first)}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
-	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: {ClusterID: "cluster-a", Namespace: testNamespace}}, &nodeExecutorStub{done: true})
+	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: "cluster-a"}, &nodeExecutorStub{done: true})
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestAStageThatWritesToItsOperationIsRecorded(t *testing.T) {
 	}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
-	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: {ClusterID: "cluster-a", Namespace: testNamespace}}, operationWritingExecutor{c})
+	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: "cluster-a"}, operationWritingExecutor{c})
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}); err != nil {
 		t.Fatal(err)
 	}

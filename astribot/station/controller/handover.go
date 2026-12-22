@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -187,160 +184,13 @@ func (d *InstallerJoinDriver) park(ctx context.Context, op *stationv1alpha1.Node
 	return true, "", nil
 }
 
-// dialRobot logs in to a robot's computer for a change of hands, and says how its entry device is reached. A robot
-// whose entry device no longer answers on the site's network (it took another address there) is reached through its
-// tunnel, which it keeps in either hands, and the entry device through the computer, whose default route it is.
-func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (*ssh.Client, []byte, NodeSSHConfig, error) {
-	type dialed struct {
-		node  *ssh.Client
-		sudo  []byte
-		entry NodeSSHConfig
-		err   error
-	}
-	results := make(chan dialed, 2)
-	go func() {
-		node, sudo, _, err := dialNode(ctx, class, accounts, at)
-		results <- dialed{node, sudo, entryConfig(class, accounts, at), err}
-	}()
-	// An entry device that answers does so well within entryHeadStart; one that left its address takes the relay's
-	// whole timeout to say so, so the tunnel is tried beside it from then on, and the first login is used.
-	headStart := time.NewTimer(entryHeadStart)
-	defer headStart.Stop()
-	var failed error
-	tunnel := false
-	for pending := 1; pending > 0; {
-		select {
-		case <-headStart.C:
-		case got := <-results:
-			pending--
-			if got.err == nil {
-				go func(late int) { // a login that comes after is not used
-					for ; late > 0; late-- {
-						if other := <-results; other.err == nil {
-							other.node.Close()
-						}
-					}
-				}(pending)
-				return got.node, got.sudo, got.entry, nil
-			}
-			unreachable := errors.Is(got.err, ErrSSHJumpUnreachable)
-			if failed == nil || !unreachable {
-				failed = got.err // the entry device's own refusal says more than a dead route
-			}
-			if !unreachable && !tunnel {
-				return nil, nil, NodeSSHConfig{}, got.err
-			}
-		}
-		if !tunnel {
-			tunnel, pending = true, pending+1
-			go func() {
-				entry := entryConfig(class, accounts, at)
-				node, sudo, err := d.dialNodeTunnel(ctx, op, class, accounts, at, &entry)
-				results <- dialed{node, sudo, entry, err}
-			}()
-		}
-	}
-	return nil, nil, NodeSSHConfig{}, failed
-}
-
-// entryHeadStart is how long the login through the entry device is waited for before its tunnel is tried beside it.
-const entryHeadStart = 1500 * time.Millisecond
-
-// dialNodeTunnel logs in to the computer at its tunnel address and points entry at the entry device behind it.
-func (d *InstallerJoinDriver) dialNodeTunnel(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress, entry *NodeSSHConfig) (*ssh.Client, []byte, error) {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := d.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, admission); err != nil {
-		return nil, nil, fmt.Errorf("read NodeAdmission %s: %w", op.Spec.Admission, err)
-	}
-	if admission.Status.Address == "" {
-		return nil, nil, fmt.Errorf("%w: and the robot has no tunnel address", ErrSSHJumpUnreachable)
-	}
-	host := class.Spec.Access.Node
-	tunnel := NodeSSHConfig{Address: net.JoinHostPort(admission.Status.Address, strconv.Itoa(int(host.Port))), User: host.User,
-		HostKeyFingerprint: at.NodeHostKey, Password: accounts.node, HostKeyAlgorithms: classHostKeyAlgorithms}
-	node, err := DialNodeSSH(ctx, tunnel)
-	if err != nil {
-		// Neither way in answers: the robot is not there (off, unplugged), which a return can go on without.
-		var mismatch *SSHHostKeyMismatchError
-		if !errors.Is(err, ErrSSHCredentialRejected) && !errors.As(err, &mismatch) {
-			err = fmt.Errorf("%w: %v", ErrSSHJumpUnreachable, err)
-		}
-		return nil, nil, fmt.Errorf("the entry device does not answer and neither does the tunnel: %w", err)
-	}
-	route, err := RunNodeSSHStream(ctx, node, "ip -4 route show default", nil)
-	fields := strings.Fields(string(route))
-	if err != nil || len(fields) < 3 || fields[1] != "via" {
-		node.Close()
-		return nil, nil, fmt.Errorf("read the computer's default route to its entry device: %q %v", route, err)
-	}
-	entry.Address, entry.Via, entry.Jump = net.JoinHostPort(fields[2], strconv.Itoa(int(class.Spec.Access.Entry.Port))), "", &tunnel
-	return node, sudoPassword(ctx, node, accounts.sudo), nil
-}
-
 // hold makes the returned robot its vendor's, whose reports are HeldRobotReconciler's from here on. A return without
 // the robot leaves its handover owed; one with it pays what was owed.
 func (d *InstallerJoinDriver) hold(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
 	name := types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}
-	err := setRobotHolder(ctx, d.Reader, d.Writer, name, RobotHeldVendor, true)
-	if err == nil {
-		err = setHandoverOwed(ctx, d.Reader, d.Writer, name, op.Annotations[robotOfflineOperation] != "", d.Now())
-	}
+	err := updateRobotAdmission(ctx, d.Reader, d.Writer, name, func(admission *stationv1alpha1.NodeAdmission) {
+		holdRobot(admission, RobotHeldVendor, true)
+		oweHandover(admission, op.Annotations[robotOfflineOperation] != "", d.Now())
+	})
 	return err == nil, "", err
-}
-
-func setHandoverOwed(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, owed bool, now time.Time) error {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := reader.Get(ctx, name, admission); err != nil {
-		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
-	}
-	if owed == (admission.Annotations[HandoverOwedAnnotation] != "") {
-		return nil
-	}
-	if owed {
-		if admission.Annotations == nil {
-			admission.Annotations = map[string]string{}
-		}
-		admission.Annotations[HandoverOwedAnnotation] = now.UTC().Format(time.RFC3339)
-	} else {
-		delete(admission.Annotations, HandoverOwedAnnotation)
-	}
-	if err := writer.Update(ctx, admission); err != nil {
-		return fmt.Errorf("write the owed handover of %s: %w", name.Name, err)
-	}
-	return nil
-}
-
-// setRobotHolder writes who holds a robot on its NodeAdmission, as one of the
-// machine's own labels, and whether it has its node's components kept.
-func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, holder string, kept bool) error {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := reader.Get(ctx, name, admission); err != nil {
-		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
-	}
-	if admission.Spec.Labels[RobotHolderLabel] == holder && (holder == RobotHeldRLark || kept == (admission.Annotations[RobotKeptAnnotation] != "")) {
-		return nil
-	}
-	if admission.Spec.Labels == nil {
-		admission.Spec.Labels = map[string]string{}
-	}
-	if admission.Annotations == nil {
-		admission.Annotations = map[string]string{}
-	}
-	admission.Spec.Labels[RobotHolderLabel] = holder
-	// A takeover that stops on its way is asked for again with them: they go only when they are found gone.
-	if kept {
-		admission.Annotations[RobotKeptAnnotation] = "true"
-	} else if holder == RobotHeldVendor {
-		delete(admission.Annotations, RobotKeptAnnotation)
-	}
-	own := strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
-	if !slices.Contains(own, RobotHolderLabel) {
-		own = append(own, RobotHolderLabel)
-	}
-	slices.Sort(own)
-	admission.Annotations[machineLabelsAnnotation] = strings.Join(own, ",")
-	if err := writer.Update(ctx, admission); err != nil {
-		return fmt.Errorf("write the holder of %s: %w", name.Name, err)
-	}
-	return nil
 }

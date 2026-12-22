@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"slices"
 
@@ -18,16 +19,10 @@ const nodeResetNamespace = "rlark-system"
 
 // nodeResetScript runs on the host as a service of its own, so the reset
 // outlives the pod that started it: kubeadm reset stops the kubelet and
-// removes every container. It waits until the kubelet has reported the pod
-// done, and resets with the kubeadm and the container runtime the node was
-// joined with (an installer's in /opt/rlark/bin, or the machine's own).
-const nodeResetScript = `sleep 10
-PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-[ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || exit 1
-socket=$(sed -n 's|.*--container-runtime-endpoint=\(unix://[^ "]*\).*|\1|p' /var/lib/kubelet/kubeadm-flags.env 2>/dev/null)
-kubeadm reset --force ${socket:+--cri-socket "$socket"}
-rm -rf /etc/cni/net.d/*
-`
+// removes every container.
+//
+//go:embed scripts/node-reset.sh
+var nodeResetScript string
 
 // InClusterNodeReset resets a removed node from inside its cluster, with no
 // login to its machine: a pod Kubernetes places on that very Node starts
@@ -61,7 +56,8 @@ func (r InClusterNodeReset) Reset(ctx context.Context, op *stationv1alpha1.NodeO
 	if err != nil && !apierrors.IsNotFound(err) {
 		return false, fmt.Errorf("read the reset pod: %w", err)
 	}
-	if err == nil && pod.Status.Phase == corev1.PodFailed {
+	started := err == nil
+	if started && pod.Status.Phase == corev1.PodFailed {
 		return false, fmt.Errorf("the reset could not be started on the node: %s %s", pod.Status.Reason, pod.Status.Message)
 	}
 	// A kubelet that stopped reporting cannot run the reset pod. The machine
@@ -70,17 +66,16 @@ func (r InClusterNodeReset) Reset(ctx context.Context, op *stationv1alpha1.NodeO
 	if !nodeReady(node) {
 		return true, nil
 	}
-	if apierrors.IsNotFound(err) {
-		want, err := nodeResetPod(ctx, member, op)
-		if err != nil {
-			return false, err
-		}
-		if _, err := pods.Create(ctx, want, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-			return false, fmt.Errorf("start the reset on the node: %w", err)
-		}
-		return false, nil
+	if started {
+		return false, nil // the node still reports: wait for the reset to stop its kubelet
 	}
-	// The node still reports: wait for the reset to stop its kubelet.
+	want, err := nodeResetPod(ctx, member, op)
+	if err != nil {
+		return false, err
+	}
+	if _, err := pods.Create(ctx, want, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return false, fmt.Errorf("start the reset on the node: %w", err)
+	}
 	return false, nil
 }
 
@@ -117,8 +112,4 @@ func nodeResetPod(ctx context.Context, member kubernetes.Interface, op *stationv
 			}},
 		},
 	}, nil
-}
-
-type NodeResetDriver interface {
-	Reset(context.Context, *stationv1alpha1.NodeOperation) (bool, error)
 }
