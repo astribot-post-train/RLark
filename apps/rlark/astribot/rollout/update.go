@@ -108,7 +108,7 @@ func WaitsForImage(ctx context.Context, reader client.Reader, daemonSet *appsv1.
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if !slices.ContainsFunc(slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses), pullFails) {
+		if !slices.ContainsFunc(slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses), PullFails) {
 			continue
 		}
 		var node corev1.Node
@@ -123,7 +123,8 @@ func WaitsForImage(ctx context.Context, reader client.Reader, daemonSet *appsv1.
 	return false, nil
 }
 
-func pullFails(status corev1.ContainerStatus) bool {
+// PullFails reports whether the container waits for an image that could not be pulled.
+func PullFails(status corev1.ContainerStatus) bool {
 	waiting := status.State.Waiting
 	return waiting != nil && (waiting.Reason == "ErrImagePull" || waiting.Reason == "ImagePullBackOff")
 }

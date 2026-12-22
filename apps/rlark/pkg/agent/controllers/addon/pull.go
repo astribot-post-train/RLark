@@ -157,7 +157,7 @@ func (r *pullReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 		r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, err.Error())
 		return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
 	}
-	if err := r.replacePodsOnUnselectedNodes(ctx, &mgmtAddon); err != nil {
+	if err := r.replaceStrandedPods(ctx, &mgmtAddon); err != nil {
 		r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, fmt.Sprintf("placement: %v", err))
 		return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
 	}

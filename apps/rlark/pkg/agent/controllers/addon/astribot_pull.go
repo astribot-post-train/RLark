@@ -325,6 +325,47 @@ func desiredValueMatches(want, got interface{}) bool {
 	}
 }
 
+// replaceStrandedPods deletes the Addon's Pods that nothing else would replace.
+func (r *pullReconciler) replaceStrandedPods(ctx context.Context, mgmtAddon *rlarkv1alpha1.Addon) error {
+	if err := r.replacePodsOnUnselectedNodes(ctx, mgmtAddon); err != nil {
+		return err
+	}
+	return r.replaceOutdatedPodsWithoutImage(ctx, mgmtAddon)
+}
+
+// replaceOutdatedPodsWithoutImage deletes an OnDelete DaemonSet's Pod of an older template that runs nothing and
+// cannot pull its image (the registry moved, and the node lost the image in a reboot). Such a Pod is kept for what it
+// holds, csi-driver-rclone's for its node's mounts; with no container running it holds nothing, and never would start.
+func (r *pullReconciler) replaceOutdatedPodsWithoutImage(ctx context.Context, mgmtAddon *rlarkv1alpha1.Addon) error {
+	daemonSets := &appsv1.DaemonSetList{}
+	if err := r.c.LocalKubeClient.List(ctx, daemonSets, client.MatchingLabels{addons.LabelAddonName: mgmtAddon.Name}); err != nil {
+		return err
+	}
+	for _, ds := range daemonSets.Items {
+		if ds.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType || rollout.Rolled(&ds) {
+			continue
+		}
+		pods := &corev1.PodList{}
+		if err := r.c.LocalKubeClient.List(ctx, pods, client.InNamespace(ds.Namespace), client.MatchingLabels(ds.Spec.Selector.MatchLabels)); err != nil {
+			return err
+		}
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			containers := slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses)
+			running := slices.ContainsFunc(containers, func(s corev1.ContainerStatus) bool { return s.State.Running != nil })
+			outdated := pod.Labels["pod-template-generation"] != ds.Annotations[appsv1.DeprecatedTemplateGeneration]
+			if !outdated || running || !slices.ContainsFunc(containers, rollout.PullFails) || pod.DeletionTimestamp != nil {
+				continue
+			}
+			log.FromContext(ctx).Info("replacing an outdated Pod that cannot pull its image", "pod", pod.Name, "node", pod.Spec.NodeName)
+			if err := r.c.LocalKubeClient.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); client.IgnoreNotFound(err) != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // replacePodsOnUnselectedNodes deletes a Pod of an Addon Deployment that runs on a node its node selector no
 // longer matches, so the Deployment starts it again on a node that does. The scheduler reads the selector only
 // when it places a Pod; without this, moving a label (the node a site's image cache runs on, say) would leave
