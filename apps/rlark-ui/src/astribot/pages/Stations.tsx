@@ -23,7 +23,7 @@ import {
   type FleetGroup,
   type StationCardActions,
 } from "./StationListParts";
-import { NodeOperations } from "./StationRecords";
+import { NodeOperations } from "./NodeOperations";
 import {
   StationOverlays,
   StationsAdmissionsSection,

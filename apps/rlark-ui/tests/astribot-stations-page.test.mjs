@@ -632,7 +632,7 @@ test("robots keep their places whoever holds them, in a fixed order, and are wan
 });
 
 test("no page asks with window.confirm, which an embedded browser answers unseen", async () => {
-  for (const file of ["astribot/pages/Stations.tsx", "astribot/pages/StationRecords.tsx", "astribot/pages/RobotModels.tsx", "admin/Addons.tsx"]) {
+  for (const file of ["astribot/pages/Stations.tsx", "astribot/pages/AdmissionRecords.tsx", "astribot/pages/useAdmissionActions.ts", "astribot/pages/NodeOperations.tsx", "astribot/pages/RobotModels.tsx", "admin/Addons.tsx"]) {
     assert.doesNotMatch(await readFile(new URL(`../src/${file}`, import.meta.url), "utf8"), /window\.confirm/);
   }
 });
