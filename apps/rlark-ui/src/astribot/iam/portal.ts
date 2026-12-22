@@ -1,5 +1,6 @@
 import {
   clearAuthSession,
+  currentLanguage,
   storeAuthSession,
   UNAUTHORIZED_EVENT,
 } from "../../api.js";
@@ -125,7 +126,7 @@ function storeSession(session: PortalSession): void {
 }
 
 function leaveMessage(destination: "portal" | "console" | "sign-out"): string {
-  const t = bilingual(navigator.language.toLowerCase().startsWith("zh"));
+  const t = bilingual(currentLanguage() === "zh");
   if (destination === "sign-out") return t("正在退出登录…", "Signing out…");
   if (destination === "console") return t("正在前往控制台…", "Opening the console…");
   return t("正在前往登录页…", "Redirecting to sign in…");

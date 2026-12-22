@@ -48,7 +48,7 @@ export function hasAuthSession(role?: AuthRole) {
 // The Gateway renders human-readable messages in the caller's language, so
 // every request advertises the console's active UI language. The stored value is
 // the same one the language switcher writes.
-function currentLanguage(): "zh" | "en" {
+export function currentLanguage(): "zh" | "en" {
   try {
     const raw = localStorage.getItem(LANGUAGE_KEY);
     return raw && (JSON.parse(raw) as string) === "en" ? "en" : "zh";

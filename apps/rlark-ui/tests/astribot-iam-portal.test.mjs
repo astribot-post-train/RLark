@@ -297,6 +297,17 @@ for (const [name, logoutResult] of [
   });
 }
 
+test("the sign-out cover speaks the console's language, not the browser's", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => original ? Object.defineProperty(globalThis, "localStorage", original) : delete globalThis.localStorage);
+  for (const [stored, message] of [["zh", "正在退出登录…"], ["en", "Signing out…"]]) {
+    Object.defineProperty(globalThis, "localStorage", { value: storage({ "rlark-language": JSON.stringify(stored) }), configurable: true });
+    const tab = consoleTab({ session: adminSession() });
+    await tab.portal.signOut("/admin");
+    assert.deepEqual(tab.counters.covers, [message]);
+  }
+});
+
 test("native sign-out is intercepted before the native click listener", async () => {
   const tab = consoleTab({
     stored: { "rlark-auth-token": "session-token" },
