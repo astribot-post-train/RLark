@@ -11,20 +11,25 @@ export function useTrackedRequests<R, G>(lingerMs: number) {
   const [requests, setRequests] = useState<Record<string, R>>({});
   const generations = useRef(new Map<string, G>());
   const mounted = useRef(true);
-  const timers = useRef<number[]>([]);
+  const timers = useRef(new Set<number>());
 
   useEffect(() => {
     mounted.current = true;
+    const running = timers.current;
     return () => {
       mounted.current = false;
-      timers.current.forEach((timer) => window.clearTimeout(timer));
-      timers.current = [];
+      running.forEach((timer) => window.clearTimeout(timer));
+      running.clear();
     };
   }, []);
 
   const current = (key: string, generation: G) => mounted.current && generations.current.get(key) === generation;
   const schedule = (callback: () => void, delay: number) => {
-    timers.current.push(window.setTimeout(callback, delay));
+    const timer = window.setTimeout(() => {
+      timers.current.delete(timer);
+      return callback();
+    }, delay);
+    timers.current.add(timer);
   };
   const update = (key: string, generation: G, patch: Partial<R>) => {
     if (!current(key, generation)) return;
@@ -34,10 +39,7 @@ export function useTrackedRequests<R, G>(lingerMs: number) {
     schedule(() => {
       if (!current(key, generation)) return;
       generations.current.delete(key);
-      setRequests((all) => {
-        const { [key]: _gone, ...rest } = all;
-        return rest;
-      });
+      setRequests((all) => Object.fromEntries(Object.entries(all).filter(([other]) => other !== key)));
     }, lingerMs);
   const begin = (label: string) => {
     setPending(true);

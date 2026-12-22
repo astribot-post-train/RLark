@@ -138,7 +138,7 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /while \(next\)/);
   assert.match(stations, /publicInventory\s*\?\s*\{\s*metadata:\s*item\.metadata\s*\}/);
   assert.match(stations, /useRobotMachines\(!publicInventory && data\.items\.length > 0\)/);
-  assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower \}/);
+  assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower, refreshAll: refreshRobotPowerNodes \}/);
   assert.match(stations, /useNodeEvents\([\s\S]*?\),\s*!publicInventory,?\s*\)/);
   assert.match(stations, /fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
   assert.match(stations, /metadata\?\.labels \?\? robot\.labels/);

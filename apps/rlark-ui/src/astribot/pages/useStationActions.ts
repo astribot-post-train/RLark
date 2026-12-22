@@ -146,8 +146,7 @@ export function useStationActions({
   const power = useRobotPower(
     zh,
     load,
-    publicInventory ? undefined : { observe: observeRobotPower },
-    publicInventory ? {} : { onCoalescedRefresh: refreshRobotPowerNodes },
+    publicInventory ? undefined : { observe: observeRobotPower, refreshAll: refreshRobotPowerNodes },
   );
   const restart = useNodeRestart(zh, () => load());
   const { rejoinNotice, rejoinTasks, submitRobotRejoin } = useRobotRejoin({

@@ -3,10 +3,11 @@ import test from "node:test";
 import * as cameras from "../dist/test/astribot/lib/cameras.js";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
+import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import { ApiError } from "../dist/test/api.js";
-import { fakeWindow, mountHook, settled } from "./react-hooks.mjs";
+import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
 
 const bilingual = (zh) => (chinese, english) => (zh ? chinese : english);
 
@@ -191,4 +192,74 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   assert.equal(image.src, "");
   assert.equal(label.textContent, "Snapshots");
   assert.equal(browser.timers.size, 0);
+});
+
+function mountRestart(node) {
+  const browser = fakeWindow();
+  const sent = [];
+  const reloads = [];
+  const mounted = mountHook("components/useNodeRestart.ts", (react) => ({
+    "../../api": { ApiError },
+    "../../backend": { nodesApi: { get: async () => node.answer() } },
+    "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); } } },
+    "../i18n": { bilingual },
+    "../lib/nodeRestart": nodeRestart,
+    "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
+  }), (module) => module.useNodeRestart(false, () => reloads.push(1)), { performance: { now: () => 0 } });
+  const tick = async () => {
+    for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); }
+    await settled();
+  };
+  const start = async () => {
+    await mounted.current.start({ key: "site/s1u-01", node: "s1u-01", namespace: "site", nodeUID: "uid-1" });
+    await settled();
+  };
+  return { sent, reloads, tick, start, request: () => mounted.current.requests["site/s1u-01"], message: () => mounted.current.message };
+}
+
+const restartNode = (uid, requestID, state) => ({
+  metadata: {
+    name: "s1u-01", namespace: "site", resourceVersion: "7",
+    labels: requestID ? { "rlark.io/restart-request": requestID } : {},
+    annotations: state ? { "rlark.io/restart-request-state": JSON.stringify({ profile: requestID, ...state }) } : {},
+  },
+  status: { kubernetesNodeUID: uid },
+});
+
+test("a restart is written once to the machine the record is bound to, and followed to its end", async () => {
+  const node = { answer: () => restartNode("uid-1") };
+  const { sent, reloads, tick, start, request } = mountRestart(node);
+  await start();
+  const requestID = request().requestID;
+  assert.deepEqual(sent, [["s1u-01", "site", requestID, "7", "uid-1"]]);
+  assert.equal(request().phase, "submitted");
+  node.answer = () => { throw new ApiError(502, "unreachable"); };
+  await tick();
+  assert.equal(request().phase, "submitted");
+  node.answer = () => restartNode("uid-1", requestID, { said: "rebooting" });
+  await tick();
+  assert.deepEqual([request().phase, request().waiting], ["acting", "rebooting"]);
+  const before = reloads.length;
+  node.answer = () => restartNode("uid-1", requestID, { done: "2026-01-01T00:00:00Z" });
+  await tick();
+  assert.deepEqual([request().phase, request().doneAt], ["done", "2026-01-01T00:00:00Z"]);
+  assert.equal(reloads.length, before + 1);
+});
+
+test("a restart is not written to a replaced machine or over an unfinished request, and a replacement ends the watch", async () => {
+  const node = { answer: () => restartNode("uid-2") };
+  const { sent, tick, start, request, message } = mountRestart(node);
+  await start();
+  assert.match(message(), /does not match the station record's uid-1/);
+  node.answer = () => restartNode("uid-1", "ui-other");
+  await start();
+  assert.match(message(), /unfinished restart request ui-other \(submitted\)/);
+  assert.equal(sent.length, 0);
+  node.answer = () => restartNode("uid-1");
+  await start();
+  assert.equal(sent.length, 1);
+  node.answer = () => restartNode("uid-2");
+  await tick();
+  assert.equal(request().phase, "failed");
+  assert.match(request().error, /no longer matches the record's uid-1/);
 });

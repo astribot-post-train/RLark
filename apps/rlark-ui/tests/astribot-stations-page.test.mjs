@@ -182,7 +182,7 @@ test("a power request reports sending, acceptance and the robot's own observatio
   assert.match(power, /const OBSERVE_INTERVAL_MS = 500;/);
   assert.match(power, /await confirmInPage\(/);
   assert.match(power, /ACTION_WINDOW_MS/);
-  assert.match(power, /watchRef\.current\?\.observe/);
+  assert.match(power, /if \(watchRef\.current && succeeded\.length\) \{\s*observePower\(\{ tracked, watch: watchRef\.current,/);
   assert.match(power, /phase: "unconfirmed"/);
   assert.match(power, /phase: "observed"/);
   assert.match(page, /nodesApi\.get\(target\.node, \{ namespace: target\.namespace \}\)/);
@@ -489,7 +489,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(restartHook, /不会自动重试写入|not retried automatically/);
   // The same UID binding guards the preflight read and every observation.
   assert.match(restartHook, /restartUIDMatches\(target\.nodeUID, node\.status\?\.kubernetesNodeUID\)/);
-  assert.match(restartHook, /readable && !restartUIDMatches\(target\.nodeUID, observedUID\)/);
+  assert.match(restartHook, /!restartUIDMatches\(target\.nodeUID, observedUID\)/);
   // An older, untracked request on the Node is visible and blocks a second submission.
   assert.match(restartLib, /export function outstandingRestart/);
   assert.match(page, /outstandingRestart\(restart\.observation\)/);
@@ -595,7 +595,7 @@ test("the camera wall centers a real 16:9 frame instead of letterboxing a full-w
 
 test("the batch drawer shows failed robots and forwards retry and dismiss", async () => {
   const batchPanel = await readFile(new URL("../src/astribot/components/BatchProgressPanel.tsx", import.meta.url), "utf8");
-  assert.match(page, /onCoalescedRefresh:/);
+  assert.match(page, /refreshAll: refreshRobotPowerNodes/);
   assert.match(page, /<BatchProgressPanel[\s\S]*?batch=\{power\.batch\}/);
   assert.match(batchPanel, /item\.status === "failed"/);
   assert.match(batchPanel, /item\.error/);
