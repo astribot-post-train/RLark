@@ -86,11 +86,12 @@ func (r CameraRoutes) hardwareHistory(c *gin.Context) {
 		}
 	}
 	err = json.NewDecoder(io.LimitReader(res.Body, 128<<10)).Decode(&matrix)
-	if err != nil || res.StatusCode != 200 || matrix.Status != "success" || matrix.Data.ResultType != "matrix" || len(matrix.Data.Result) > 1 {
+	if err != nil || res.StatusCode != 200 || matrix.Status != "success" || matrix.Data.ResultType != "matrix" {
 		unavailable()
 		return
 	}
 	values := make([]*float64, (end-start)/step+1)
+	// A management Node made again gives the same member a second series: together they are its trace.
 	for _, series := range matrix.Data.Result {
 		if series.Metric["node"] != name || series.Metric["member_uid"] != uid || series.Metric["management_uid"] == "" {
 			unavailable()

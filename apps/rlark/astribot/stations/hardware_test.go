@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestHostThermalAndLogicalCPUs(t *testing.T) {
 
 func TestHostHistoryScopeAndGaps(t *testing.T) {
 	role, member := "operator", "m"
-	reads := 0
+	reads, recreated := 0, ""
 	routes := CameraRoutes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
 		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
@@ -114,7 +115,10 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 				q := u.Query()
 				require.Contains(t, q.Get("query"), `node="r",member_uid="m"`)
 				require.Equal(t, "300", q.Get("step"))
-				body = fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"member_uid":"%s","management_uid":"g","node":"r"},"values":[[%s,"0"],[%s,"75.3"]]}]}}`, member, q.Get("start"), q.Get("end"))
+				body = fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"member_uid":"%s","management_uid":"g","node":"r"},"values":[[%s,"0"],[%s,"75.3"]]}SECOND]}}`, member, q.Get("start"), q.Get("end"))
+				start, err := strconv.ParseInt(q.Get("start"), 10, 64)
+				require.NoError(t, err)
+				body = strings.Replace(body, "SECOND", strings.Replace(recreated, "%d", fmt.Sprint(start+300), 1), 1)
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 		}}
@@ -140,6 +144,9 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 	body := read(valid, 200)
 	require.Contains(t, body, `"values":[0,null,`)
 	require.Contains(t, body, `,75.3]`)
+	// The management Node was made again under another UID: the member's trace goes on in a second series.
+	recreated = `,{"metric":{"member_uid":"m","management_uid":"g2","node":"r"},"values":[[%d,"50"]]}`
+	require.Contains(t, read(valid, 200), `"values":[0,50,null,`)
 }
 
 func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
