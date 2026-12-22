@@ -46,7 +46,7 @@ func TestTheScriptsRunUnderShHaveNoBashSyntax(t *testing.T) {
 }
 
 // import_images, as dash runs it, imports the archives of images/ and of this machine's platform's directory, not
-// another platform's, and pins what each import unpacked.
+// another platform's, and has each import pin what it brings (what ctr prints names its images cut short).
 func TestImportImagesUnderDashTakesThisPlatformsArchives(t *testing.T) {
 	images, stubs := t.TempDir(), t.TempDir()
 	for _, archive := range []string{"node.tar", "linux-amd64/installer.tar", "linux-arm64/installer.tar"} {
@@ -64,13 +64,11 @@ func TestImportImagesUnderDashTakesThisPlatformsArchives(t *testing.T) {
 		}
 	}
 	stub("uname", `echo "$ARCH"`+"\n")
-	// ctr: an import says what it unpacked, as ctr does; every call is logged.
-	stub("ctr", `echo "$*" >> "$LOG"
-case "$*" in *" images import "*) for last; do :; done; echo "unpacking image-of-$(basename "$(dirname "$last")")-$(basename "$last") (sha256:00)...done" ;; esac
-`)
+	stub("ctr", `echo "$*" >> "$LOG"`+"\n")
+	const pinned = " --label io.cri-containerd.pinned=pinned "
 	for arch, want := range map[string][]string{
-		"x86_64":  {"import --platform linux/amd64 " + images + "/node.tar", "label image-of-" + filepath.Base(images) + "-node.tar", "import --platform linux/amd64 " + images + "/linux-amd64/installer.tar", "label image-of-linux-amd64-installer.tar"},
-		"aarch64": {"import --platform linux/arm64 " + images + "/node.tar", "label image-of-" + filepath.Base(images) + "-node.tar", "import --platform linux/arm64 " + images + "/linux-arm64/installer.tar", "label image-of-linux-arm64-installer.tar"},
+		"x86_64":  {"--platform linux/amd64" + pinned + images + "/node.tar", "--platform linux/amd64" + pinned + images + "/linux-amd64/installer.tar"},
+		"aarch64": {"--platform linux/arm64" + pinned + images + "/node.tar", "--platform linux/arm64" + pinned + images + "/linux-arm64/installer.tar"},
 	} {
 		log := filepath.Join(t.TempDir(), "ctr.log")
 		command := exec.Command("dash", "-c", `. ./lib.sh; B=$(mktemp -d); ctr_of() { echo "$STUBS/ctr"; }; import_images "$IMAGES"`)
@@ -84,13 +82,8 @@ case "$*" in *" images import "*) for last; do :; done; echo "unpacking image-of
 		}
 		var calls []string
 		for _, call := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-			fields := strings.Fields(call)
-			switch {
-			case slices.Contains(fields, "import"):
-				calls = append(calls, "import --platform "+fields[slices.Index(fields, "--platform")+1]+" "+fields[len(fields)-1])
-			case slices.Contains(fields, "label") && slices.Contains(fields, "io.cri-containerd.pinned=pinned"):
-				calls = append(calls, "label "+fields[slices.Index(fields, "label")+1])
-			}
+			_, options, _ := strings.Cut(call, " images import ")
+			calls = append(calls, options)
 		}
 		if !slices.Equal(calls, want) {
 			t.Errorf("%s: ctr was called for %q, want %q", arch, calls, want)

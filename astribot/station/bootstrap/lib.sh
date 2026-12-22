@@ -267,10 +267,7 @@ import_images() {
   # its registry out of reach, cannot get again.
   for archive in "$1"/*.tar "$1/$platform_dir"/*.tar; do
     [ -e "$archive" ] || continue
-    "$CTR" -a "$SOCKET" -n k8s.io images import --platform $platform "$archive" > "$B/import.log" || fail "import $archive"
-    for image in $(sed -n 's/^unpacking \([^ ]*\) .*/\1/p' "$B/import.log"); do
-      "$CTR" -a "$SOCKET" -n k8s.io images label "$image" io.cri-containerd.pinned=pinned >/dev/null
-    done
+    "$CTR" -a "$SOCKET" -n k8s.io images import --platform $platform --label io.cri-containerd.pinned=pinned "$archive" > "$B/import.log" || fail "import $archive"
   done
 }
 
