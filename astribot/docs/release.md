@@ -354,6 +354,10 @@ rlarkctl release apply -e environments/live.yaml --to /home/server/rl/management
   - `controller` 的门：同上一次，s1u-082、135、332 从没报过级别，文档级别没变（4），单独换 station-controller（原环境文件 `control-plane.env.bak-controller-0d5c63e1`）后继续。
   - `addons` 用了 30 分钟：等 ksyun-dev-2 换机器镜像后重新上线。
   - ksyun-dev-1 的 container-node 还是旧程序。
+- 2026-12-22 23:24–23:36（astribot/main 11b5388f，发布文件 `ci-11b5388-878bb50`）：整套发布，带重新打分后修的 59 个 bug。`s1u-robot` 版本不变（v1.10.16），镜像换成 77b8d630（33 台在线的一起换，14 台离线的开机后换）、`node-kernel` v0.1.1、控制面、四个集群的 agent、节点 agent、Station DaemonSet、控制台；`deviceImage` 不变（ca95db1a）。`astribot-station-operator` 两个服务单独换成同一发布的镜像。发布之前的状态 `runs/20261222-152412.952-before.json`。
+  - 深圳集群没换：`shenzhen-01` 能 ping 通，SSH 和 API 都不应答。发布时用户同意临时 `cluster delist`，换完已 `restore`。恢复后在同一目录执行同一条 `apply` 补上。
+  - 停过一次：`controller` 的门，s1u-082、135、332 从没报过级别，级别没变（4），单独换 station-controller（原环境文件 `control-plane.env.bak-controller-11b5388f`）后继续。新的 controller 报自己的级别，以后级别不变时不再查这道门。
+  - ksyun-dev-1、ksyun-dev-2 的 container-node 没换（换时该节点的容器全部重启），容器节点 `exec` 的修复要等换了才生效。
 - 2026-12-22 20:42：公网入口 51820/51821 的 Caddy（RLark Job `jo-406c9ae601c14e35`，配置写在 Job 的 prepare 脚本里，用 `rlarkctl job replace` 换）。登录页现在会结束浏览器里的旧会话。部署的是分支 `alexfu/public-entry` 的 f2696242：现网原文只加这一处。主线的 `rlark-fleet-public.Caddyfile` 还把 `/rlark/` 的白名单交给 18081，那份白名单允许管理员从公网上下电、动姿态、重启机器人，现网一直是 404，放不放开由用户定，没部署。换之前的 Job 定义在管理机 `/home/server/rl/management/nginx-public-https-job-before-20261222.json`。
 - 2026-12-22 20:49：公网 443 的 `nginx.conf` 换成主线 bb0db29f 的 `fleet-5090-public.nginx.conf`（SHA-256 a7f2f6f5…，用户同意用集群管理员身份改 Secret `fleet-5090-public-config`；`lab-layout.html.gz` 未动，nginx 重载，Pod 没重启）：数据平台的会话 cookie 带 `Secure`、`HttpOnly`，API 应答带 `Cache-Control: private, no-store`。换之前的配置在管理机 `/home/server/rl/management/fleet-5090-public-before-20261222-2100.conf`。
 - 2026-12-22 19:2x：删掉存储 `nas`（办公室 NAS `10.11.5.12`，管理机和金山云都连不上，挂它的 Pod 会一直卡在启动）。删前没有 Job、PVC、发布或站点网络声明引用它；NAS 上的文件没动。要再用时重新 `rlarkctl storage create`，并在 SiteNetwork 里通告、转发这个网段。
