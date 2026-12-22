@@ -39,7 +39,7 @@ export function RemovalOperationDrawer({ entry, onClose, onRetry, onDismiss, zh 
   const phase = operation?.status?.phase ?? "Pending";
   const active = !operation || removalIsActive(operation);
   const failed = operation ? removalOutcome(operation) === "failed" : false;
-  const { done, stuck, noProgressMs, stageLabel } = removalStuckState(operation, zh);
+  const { done, stuck, noProgressMs, currentLabel, completedLabel } = removalStuckState(operation, zh);
   const condition = operation?.status?.conditions ?? [];
   return (
     <>
@@ -62,15 +62,15 @@ export function RemovalOperationDrawer({ entry, onClose, onRetry, onDismiss, zh 
         <div className="removal-drawer-body">
           <div className="removal-drawer-summary">
             <small>{t("当前阶段", "Current stage")}</small>
-            <strong>{stageLabel}</strong>
+            <strong>{currentLabel}</strong>
           </div>
           {stuck && (
             <div className="removal-stuck-callout" role="status">
               <strong>{t(`长时间无进展 · 已 ${durationLabel(noProgressMs, true)}`, `No progress for ${durationLabel(noProgressMs, false)}`)}</strong>
               <span>
                 {t(
-                  `最后完成阶段：${stageLabel}。成员集群或机器可能不可达；操作仍在服务端等待。`,
-                  `Last completed stage: ${stageLabel}. The member cluster or machine may be unreachable. The operation is still waiting on the server.`,
+                  `最后完成阶段：${completedLabel}。成员集群或机器可能不可达；操作仍在服务端等待。`,
+                  `Last completed stage: ${completedLabel}. The member cluster or machine may be unreachable. The operation is still waiting on the server.`,
                 )}
               </span>
             </div>

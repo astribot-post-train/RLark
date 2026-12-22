@@ -316,7 +316,7 @@ function RemovalTaskCard({ entry, collapsed, onToggle, onOpen, zh }: {
 }) {
   const t = bilingual(zh);
   const { operation, nodeName } = entry;
-  const { stage, stageLabel, done, stuck, noProgressMs } = removalStuckState(operation, zh);
+  const { stage, currentLabel, completedLabel, done, stuck, noProgressMs } = removalStuckState(operation, zh);
   const outcome = operation ? removalOutcome(operation) : "active";
   const title = {
     succeeded: t(`${nodeName} 已删除`, `${nodeName} was removed`),
@@ -331,12 +331,12 @@ function RemovalTaskCard({ entry, collapsed, onToggle, onOpen, zh }: {
         </span>
         <div>
           <strong>{title[outcome]}</strong>
-          <small>{stageLabel} · {t("已用", "Elapsed")} {elapsed(entry.startedAt)}</small>
+          <small>{currentLabel} · {t("已用", "Elapsed")} {elapsed(entry.startedAt)}</small>
           {stuck && (
             <small className="removal-stuck-inline">
               {t(
-                `长时间无进展 · 已用 ${durationLabel(noProgressMs, true)} · 最后完成阶段：${stageLabel}`,
-                `No progress for ${durationLabel(noProgressMs, false)} · Last completed stage: ${stageLabel}`,
+                `长时间无进展 · 已用 ${durationLabel(noProgressMs, true)} · 最后完成阶段：${completedLabel}`,
+                `No progress for ${durationLabel(noProgressMs, false)} · Last completed stage: ${completedLabel}`,
               )}
             </small>
           )}

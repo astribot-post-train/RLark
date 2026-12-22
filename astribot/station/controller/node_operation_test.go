@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -183,6 +184,31 @@ type operationWritingExecutor struct{ client client.Client }
 
 func (e operationWritingExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (bool, string, error) {
 	return true, "", e.client.Patch(ctx, op, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"said":"`+stage+`"}}}`)))
+}
+
+func TestEachStageMovesTheTimeOfTheOperationsProgress(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	first := metav1.Now().Add(-time.Hour)
+	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, Generation: 1},
+		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin"},
+		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: "Preflight", Conditions: []metav1.Condition{
+			{Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", LastTransitionTime: metav1.NewTime(first)}}}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
+	r := NewNodeOperationReconciler(c, c, testRegistrations{testNamespace: {ClusterID: "cluster-a", Namespace: testNamespace}}, &nodeExecutorStub{done: true})
+	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
+		t.Fatal(err)
+	}
+	stored := &stationv1alpha1.NodeOperation{}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(op), stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status.Stage != "PowerOff" || time.Since(stored.Status.Conditions[0].LastTransitionTime.Time) > time.Minute {
+		t.Fatalf("stage %s, progress of %s", stored.Status.Stage, stored.Status.Conditions[0].LastTransitionTime)
+	}
 }
 
 func TestAStageThatWritesToItsOperationIsRecorded(t *testing.T) {

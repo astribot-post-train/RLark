@@ -88,6 +88,7 @@ export function removalStageProgress(stage: string | undefined): number {
   return Math.round((removalStagesDone(stage) / removalStages.length) * 100);
 }
 
+// Since the last completed stage, or since it was asked for while none is.
 export function removalNoProgressMs(
   operation: NodeOperation,
   now = Date.now(),
@@ -96,10 +97,8 @@ export function removalNoProgressMs(
   const progressing = operation.status?.conditions?.find(
     (condition) => condition.type === "Progressing",
   );
-  const lastTransition = Date.parse(progressing?.lastTransitionTime ?? "");
-  return Number.isFinite(lastTransition)
-    ? Math.max(0, now - lastTransition)
-    : undefined;
+  const since = Date.parse(progressing?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
+  return Number.isFinite(since) ? Math.max(0, now - since) : undefined;
 }
 
 export function removalLooksStuck(
@@ -251,11 +250,12 @@ export function durationLabel(milliseconds: number, zh: boolean): string {
 
 export function removalStuckState(operation: NodeOperation | undefined, zh: boolean) {
   const stage = operation?.status?.stage;
-  const stageLabel = removalStageLabel(stage ?? "Preflight", zh);
   const done = removalStagesDone(stage);
+  const currentLabel = removalStageLabel(removalStages[Math.min(done, removalStages.length - 1)], zh);
+  const completedLabel = stage ? removalStageLabel(stage, zh) : "—";
   const stuck = Boolean(operation && removalLooksStuck(operation));
   const noProgressMs = stuck ? removalNoProgressMs(operation!)! : 0;
-  return { stage, stageLabel, done, stuck, noProgressMs };
+  return { stage, currentLabel, completedLabel, done, stuck, noProgressMs };
 }
 
 export function stationDeletable(item: StationItem, hasNode: boolean): boolean {

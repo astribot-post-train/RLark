@@ -12,6 +12,7 @@ import {
   removalRequestID,
   removalLooksStuck,
   removalStageProgress,
+  removalStuckState,
   parseStoredRemovals,
 } from "../dist/test/astribot/lib/nodeRemoval.js";
 
@@ -73,7 +74,7 @@ test("failure copy preserves Progressing reason and message", () => {
   assert.equal(removalFailureMessage(failure), "PowerUnavailable · Robot did not power off");
 });
 
-test("long-running active operations are flagged from Progressing transition time only", () => {
+test("long-running active operations are flagged from the last completed stage, or from their start", () => {
   const now = Date.parse("2026-11-23T02:00:00Z");
   const operation = makeOperation("slow", "2026-11-23T00:00:00Z", {
     status: { phase: "Running", stage: "RemovePeer", conditions: [{ type: "Progressing", status: "True", lastTransitionTime: "2026-11-23T00:00:00Z" }] },
@@ -82,7 +83,19 @@ test("long-running active operations are flagged from Progressing transition tim
   assert.equal(removalLooksStuck(operation, now), true);
   assert.equal(removalLooksStuck({ ...operation, status: { ...operation.status, phase: "Failed" } }, now), false);
   assert.equal(removalLooksStuck({ ...operation, status: { ...operation.status, phase: "Succeeded" } }, now), false);
-  assert.equal(removalLooksStuck({ ...operation, status: { ...operation.status, conditions: [] } }, now), false);
+  // Nothing completed yet: it hangs in its first stage.
+  assert.equal(removalLooksStuck({ ...operation, status: undefined }, now), true);
+  assert.equal(removalLooksStuck({ ...operation, status: undefined }, Date.parse("2026-11-23T00:05:00Z")), false);
+});
+
+test("the stage under way is the one after the last completed", () => {
+  const labels = (stage) => {
+    const { currentLabel, completedLabel } = removalStuckState(makeOperation("op", undefined, { status: { stage } }), false);
+    return [currentLabel, completedLabel];
+  };
+  assert.deepEqual(labels(undefined), ["Checking", "—"]);
+  assert.deepEqual(labels("PowerOff"), ["Draining", "Powering the robot off"]);
+  assert.deepEqual(labels("VerifyRemoval"), ["Verifying", "Verifying"]);
 });
 
 test("stored sessions parse valid recent records and ignore unreadable or expired data", () => {

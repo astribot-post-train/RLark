@@ -176,6 +176,8 @@ func (r *NodeOperationReconciler) recordStage(ctx context.Context, op, target *s
 		message += ": the node is not in its cluster; what RLark keeps of " + op.Spec.NodeName + " is cleared"
 	}
 	apimeta.SetStatusCondition(&updated.Status.Conditions, metav1.Condition{Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", Message: message, ObservedGeneration: op.Generation})
+	// The time of this stage, by which the console tells an operation that hangs: SetStatusCondition keeps the first's.
+	apimeta.FindStatusCondition(updated.Status.Conditions, "Progressing").LastTransitionTime = metav1.Now()
 	if uid != "" {
 		updated.Status.NodeUID = uid
 	}
