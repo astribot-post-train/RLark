@@ -307,6 +307,18 @@ func TestBodies(t *testing.T) {
 	}
 }
 
+// The Gateway takes no cluster_id and the station operator no resource_version; each refuses a field it does not know.
+func TestMachineRestartIsOfTheAdministratorOrTheStationOperator(t *testing.T) {
+	f := console(t, map[string]any{"POST " + node1 + "/machine-restart": `{}`})
+	for _, own := range []string{"--resource-version=7", "--cluster-id=a"} {
+		if _, err := run("robot", "machine-restart", "s1u-1", "--namespace=agent-a", "--node-uid=uid-1", "--request-id=r", own, "-y"); err != nil {
+			t.Fatal(own, err)
+		}
+	}
+	want(t, strings.Join(f.sent(), "\n"), "POST "+node1+`/machine-restart?namespace=agent-a {"node_uid":"uid-1","request_id":"r","resource_version":"7"}`+"\n"+
+		"POST "+node1+`/machine-restart?namespace=agent-a {"cluster_id":"a","node_uid":"uid-1","request_id":"r"}`)
+}
+
 func TestSecretAnswersGoToAFile(t *testing.T) {
 	console(t, map[string]any{"POST /api/v1/service-accounts/fleet/token": `{"token":"rlsa.secret"}`})
 	out := filepath.Join(t.TempDir(), "token")
