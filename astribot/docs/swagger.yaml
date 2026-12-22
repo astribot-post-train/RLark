@@ -38,7 +38,7 @@ paths:
         - {name: peers, in: query, schema: {type: string}, description: Up to 99 additional comma-separated node names in this same namespace}
       responses:
         '200':
-          description: Last successful scrape up to 120 seconds old. Nodes without a matching live instance are omitted. Percentages may be null.
+          description: Last successful scrape up to 120 seconds old. Nodes without a matching live instance, and peers whose Node could not be read, are omitted. Percentages may be null.
           content:
             application/json:
               schema:

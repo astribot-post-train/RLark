@@ -10,9 +10,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -61,7 +63,9 @@ func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[
 	if result.Status != "success" || result.Data.ResultType != "vector" {
 		return nil, fmt.Errorf("invalid hardware vector")
 	}
-	rows := map[string]*hardwareReading{}
+	// A node joined again under a new UID has the old identity's series beside its own until they go stale.
+	type identity struct{ node, member, management string }
+	readings := map[identity]*hardwareReading{}
 	seen := map[string]bool{}
 	for _, sample := range result.Data.Result {
 		m := sample.Metric
@@ -72,12 +76,13 @@ func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[
 		if len(sample.Value) != 2 || m["member_uid"] == "" || m["management_uid"] == "" {
 			return nil, fmt.Errorf("incomplete sample")
 		}
-		row := rows[node]
+		of := identity{node, m["member_uid"], m["management_uid"]}
+		row := readings[of]
 		if row == nil {
-			row = &hardwareReading{Member: m["member_uid"], Management: m["management_uid"]}
-			rows[node] = row
+			row = &hardwareReading{Member: of.member, Management: of.management}
+			readings[of] = row
 		}
-		key := node + "/" + field
+		key := strings.Join([]string{node, of.member, of.management, field}, "/")
 		core := 0
 		if field == "core" {
 			id, err := strconv.Atoi(m["cpu"])
@@ -87,7 +92,7 @@ func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[
 			core = id
 			key += "/" + m["cpu"]
 		}
-		if seen[key] || row.Member != m["member_uid"] || row.Management != m["management_uid"] {
+		if seen[key] {
 			return nil, fmt.Errorf("ambiguous sample")
 		}
 		seen[key] = true
@@ -120,10 +125,14 @@ func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[
 			row.Disk = &value
 		}
 	}
-	for name, row := range rows {
+	rows := map[string]*hardwareReading{}
+	for of, row := range readings {
 		age := float64(now.Unix()) - row.Observed
 		if row.Observed == 0 || age > 120 || age < -5 {
-			delete(rows, name)
+			continue
+		}
+		if latest := rows[of.node]; latest == nil || row.Observed > latest.Observed {
+			rows[of.node] = row
 		}
 	}
 	return rows, nil
@@ -191,18 +200,34 @@ func (r CameraRoutes) hardwareSummary(c *gin.Context) {
 	}
 	// Never return a previous machine's samples after a same-name replacement.
 	// Fleet independently compares the management and member UIDs to its current directory.
+	var mu sync.Mutex
+	current := map[string]*hardwareReading{}
+	var group errgroup.Group
+	group.SetLimit(16)
 	for name, row := range rows {
-		answer, readErr := r.ReadMember(ctx, agent, "/api/v1/nodes/"+name)
-		if readErr != nil {
-			unavailable()
-			return
-		}
-		var node struct{ Metadata struct{ Name, UID string } }
-		decodeErr := json.NewDecoder(io.LimitReader(answer.Body, 1<<20)).Decode(&node)
-		_ = answer.Body.Close()
-		if decodeErr != nil || answer.StatusCode != 200 || node.Metadata.Name != name || node.Metadata.UID != row.Member {
-			delete(rows, name)
-		}
+		group.Go(func() error {
+			answer, err := r.ReadMember(ctx, agent, "/api/v1/nodes/"+name)
+			if err != nil {
+				// A peer that cannot be read is left out; it does not take the asked robot's samples with it.
+				if name == names[0] {
+					return err
+				}
+				return nil
+			}
+			defer func() { _ = answer.Body.Close() }()
+			var node struct{ Metadata struct{ Name, UID string } }
+			decodeErr := json.NewDecoder(io.LimitReader(answer.Body, 1<<20)).Decode(&node)
+			if decodeErr == nil && answer.StatusCode == 200 && node.Metadata.Name == name && node.Metadata.UID == row.Member {
+				mu.Lock()
+				defer mu.Unlock()
+				current[name] = row
+			}
+			return nil
+		})
 	}
-	c.JSON(200, gin.H{"nodes": rows})
+	if group.Wait() != nil {
+		unavailable()
+		return
+	}
+	c.JSON(200, gin.H{"nodes": current})
 }

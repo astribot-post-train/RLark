@@ -141,3 +141,43 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 	require.Contains(t, body, `"values":[0,null,`)
 	require.Contains(t, body, `,75.3]`)
 }
+
+func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
+	now := time.Now().Unix()
+	samples := []string{}
+	sample := func(node, member, field string, value int64) {
+		samples = append(samples, fmt.Sprintf(`{"metric":{"node":"%s","member_uid":"%s","management_uid":"r","field":"%s"},"value":[0,"%d"]}`, node, member, field, value))
+	}
+	sample("a", "old", "sample", now-90)
+	sample("a", "old", "cpu", 11)
+	sample("a", "new", "sample", now)
+	sample("a", "new", "cpu", 42)
+	sample("b", "b-uid", "sample", now)
+	unreadable := "b"
+	routes := CameraRoutes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
+		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
+		ReadMember: func(_ context.Context, _, path string) (*http.Response, error) {
+			body := `{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(samples, ",") + `]}}`
+			if name, ok := strings.CutPrefix(path, "/api/v1/nodes/"); ok {
+				if name == unreadable {
+					return nil, fmt.Errorf("fixture timeout")
+				}
+				body = `{"metadata":{"name":"a","uid":"new"}}`
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("auth.role", "admin") })
+	routes.Register(router.Group("/nodes"), func(c *gin.Context) { c.Next() })
+	read := func() *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest("GET", "/nodes/a/hardware-summary?namespace=rlark-robot-a&peers=b", nil))
+		return response
+	}
+	response := read()
+	require.Equal(t, 200, response.Code)
+	require.Contains(t, response.Body.String(), `"cpu":42`)
+	require.NotContains(t, response.Body.String(), `"b"`)
+	unreadable = "a"
+	require.Equal(t, 503, read().Code)
+}
