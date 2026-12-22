@@ -10,6 +10,7 @@ COPY api/go.mod api/go.sum ./api/
 COPY sdks/execution-go/go.mod sdks/execution-go/go.sum ./sdks/execution-go/
 COPY apps/rlark/go.mod apps/rlark/go.sum ./apps/rlark/
 COPY astribot/station/go.mod astribot/station/go.sum ./astribot/station/
+COPY astribot/station/network/tunneldoc/go.mod ./astribot/station/network/tunneldoc/
 RUN --mount=type=cache,target=/go/pkg/mod \
     GOMODCACHE=/go/pkg/mod go mod download -C apps/rlark
 COPY api/ ./api/
