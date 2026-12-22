@@ -3,6 +3,7 @@ import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
+import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
@@ -23,17 +24,22 @@ test("a record opened from the lists stays collapsed through the polls", async (
   const { react, render } = hookRuntime();
   let poll;
   const joins = ["a", "b"].map((name) => ({ metadata: { name }, spec: { machine: {} } }));
+  const { SSHJoinRecords } = loadPage("SSHJoinRecords.tsx", {
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    "../lib/nodeJoin": { joinStageLabel: () => "" },
+  });
   const { SSHJoin } = loadPage("SSHJoin.tsx", {
-    react, "react/jsx-runtime": jsxRuntime,
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./SSHJoinRecords": { SSHJoinRecords },
     "../api": { nodeJoinsApi: { list: async () => [...joins] } },
     "../components/useAction": { useAction: useActionOf(react) },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
-    "../lib/clusterProvision": { tunnelEndpointProblem: () => "" },
-    "../lib/nodeJoin": { joinStageLabel: () => "", nodeJoinView: () => ({ stages: [] }) },
   });
   let selectedOperation = { record: "a" };
-  const rows = () => findAll(render(() => SSHJoin({ zh: false, clusterID: "c", selectedOperation })),
-    ({ props }) => props.className?.startsWith("cert-list-row"));
+  const rows = () => {
+    const page = render(() => SSHJoin({ zh: false, clusterID: "c", selectedOperation }));
+    const [records] = findAll(page, ({ type }) => type === SSHJoinRecords);
+    return findAll(SSHJoinRecords(records.props), ({ props }) => props.className?.startsWith("cert-list-row"));
+  };
   const expanded = () => rows().map(({ props }) => props.className.endsWith("expanded"));
   rows();
   await poll();
@@ -72,10 +78,10 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
 
 test("the SSH ports are typed as text and the draft gets the numbers", () => {
   const { react, render } = hookRuntime();
-  const { SiteDiscoveryEditor } = loadPage("SiteDiscoveryEditor.tsx", { react, "react/jsx-runtime": jsxRuntime, "../lib/siteNetwork": siteNetwork });
+  const { UnclassifiedCandidates } = loadPage("SiteScanScope.tsx", { react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/siteNetwork": siteNetwork });
   let draft = { ranges: [""], from: {}, includeUnclassified: true, sshPorts: [22, 2222] };
-  const field = () => findAll(render(() => SiteDiscoveryEditor({
-    site: { name: "lab" }, display: { clusterNames: [] }, draft, hubs: [], siteHubs: [],
+  const field = () => findAll(render(() => UnclassifiedCandidates({
+    draft,
     onUpdateDraft: (update) => { draft = update(draft); },
   })), ({ props }) => props.placeholder === "22, 2222")[0].props;
   assert.equal(field().value, "22, 2222");
@@ -280,4 +286,26 @@ test("a robot model catalog that cannot be read is not called empty", async () =
   await settle();
   assert.deepEqual(plain(alerts(page())), ["502"]);
   assert.doesNotMatch(JSON.stringify(page()), /catalog is empty/);
+});
+
+test("a node removal has no target while its preflight runs or after it failed", async () => {
+  const { react, render } = hookRuntime();
+  let clusters = () => refused("502");
+  const { useRemovalPreflight } = loadPage("useRemovalPreflight.ts", {
+    react, "../i18n": i18n, "../lib/machine": machine, "../lib/nodeRemoval": nodeRemoval,
+    "../../backend": { clustersApi: { list: () => clusters() }, podsApi: { list: async () => [] } },
+    "../api": {
+      stationsApi: { list: async () => ({ items: [{ metadata: { namespace: "ns", name: "n1" }, spec: { nodeUID: "uid-1" } }] }) },
+      machinesApi: { list: async () => ({ items: [] }) },
+    },
+  });
+  const preflight = () => render(() => useRemovalPreflight({ metadata: { name: "n1", namespace: "ns" } }, false));
+  assert.deepEqual([preflight().loading, preflight().target], [true, null]);
+  await settle();
+  assert.deepEqual([preflight().loading, preflight().target, preflight().error], [false, null, "502"]);
+  clusters = async () => [{ id: "c1", agentNamespace: "ns" }];
+  preflight().retry();
+  assert.deepEqual([preflight().loading, preflight().target, preflight().error], [true, null, ""]);
+  await settle();
+  assert.deepEqual([preflight().target.cluster.id, preflight().target.nodeUID], ["c1", "uid-1"]);
 });

@@ -1,0 +1,50 @@
+import { useEffect, useState } from "react";
+import { registryBrowseApi, registryError, type RegistryTagDetailPage } from "../api";
+import type { RepositoryPreview } from "../lib/registryRows";
+
+// The open page of a repository's tags. initial, the first page the list already read, saves the first request.
+export function useRepositoryTags({
+  registryID,
+  repository,
+  initial,
+  zh,
+  onFirstPage,
+}: {
+  registryID: string;
+  repository: string;
+  initial?: RegistryTagDetailPage;
+  zh: boolean;
+  onFirstPage: (repository: string, preview: RepositoryPreview) => void;
+}) {
+  const [cursor, setCursor] = useState("");
+  const [page, setPage] = useState<RegistryTagDetailPage | null>(initial ?? null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(!initial);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!cursor && initial && retry === 0) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    registryBrowseApi
+      .tagDetails(registryID, repository, cursor, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setPage(result);
+        if (!cursor) onFirstPage(repository, { page: result });
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) setError(registryError(err, zh));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+    // `initial` only seeds the first page; later preview updates must not refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registryID, repository, cursor, retry, zh, onFirstPage]);
+
+  const reload = () => setRetry((value) => value + 1);
+  return { cursor, setCursor, page, error, loading, reload };
+}

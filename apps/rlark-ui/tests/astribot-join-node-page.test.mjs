@@ -9,6 +9,7 @@ const joinFiles = [
   "UnjoinedMachineRows.tsx",
   "ClassCredentialsPanel.tsx",
   "SSHJoin.tsx",
+  "SSHJoinForm.tsx",
   "JoinCode.tsx",
   "JoinCodeFields.tsx",
   "JoinCodeAdvanced.tsx",
