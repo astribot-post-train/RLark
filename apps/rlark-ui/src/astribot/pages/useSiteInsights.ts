@@ -25,10 +25,17 @@ function countPower(robots: SiteNode[]) {
   return counts;
 }
 
+// A robot whose report cannot be read is left out: one bad annotation must not take the page down.
+function readableCameras(robot: SiteNode) {
+  try {
+    return Object.values(publishedCameras(robot.cameras)?.cameras ?? {}).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 function countCameras(robots: SiteNode[]) {
-  const cameras = robots.flatMap((robot) =>
-    Object.values(publishedCameras(robot.cameras)?.cameras ?? {}),
-  );
+  const cameras = robots.flatMap(readableCameras);
   return { ok: cameras.filter((camera) => camera.state === "ok").length, total: cameras.length };
 }
 

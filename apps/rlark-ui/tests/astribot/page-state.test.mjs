@@ -228,10 +228,10 @@ test("the site insights keep what was read and name what cannot be", async () =>
     "../../backend": { clustersApi: { list: async () => [] } },
     "../api": {
       machinesApi: { list: () => down ? refused("403") : Promise.resolve({ items: [{ name: "m" }] }) },
-      siteNodesApi: { list: () => down ? refused("502") : Promise.resolve({ items: [{ cluster_id: "one", online: true }] }) },
+      siteNodesApi: { list: () => down ? refused("502") : Promise.resolve({ items: [{ cluster_id: "one", online: true, cameras: "not JSON" }] }) },
     },
     "../i18n": i18n,
-    "../lib/cameras": { publishedCameras: () => undefined },
+    "../lib/cameras": { publishedCameras: JSON.parse },
     "../lib/siteNetwork": siteNetwork,
     "../lib/machine.js": machine,
     "../lib/robotPower.js": { ...robotPower, isRobotNode: () => true },
@@ -248,6 +248,7 @@ test("the site insights keep what was read and name what cannot be", async () =>
   await insights().loadInsights(view);
   assert.deepEqual([insights().machinesRead, insights().robotsOnline], [true, 1]);
   assert.match(insights().error, /502/);
+  assert.deepEqual(plain(insights().cameraStats), { ok: 0, total: 0 });
 });
 
 test("the storage list keeps its rows and tells a failed refresh or delete", async () => {
