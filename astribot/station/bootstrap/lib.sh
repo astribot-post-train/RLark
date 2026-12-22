@@ -14,6 +14,12 @@ wait_for() {
 }
 # retry TRIES SECONDS FAILURE COMMAND...: wait_for, and the run fails with FAILURE.
 retry() { failure=$3; tries=$1 pause=$2; shift 3; wait_for "$tries" "$pause" "$@" || fail "$failure"; }
+# logged LOG FAILURE COMMAND...: COMMAND with its output in LOG; when it fails, the
+# end of LOG is shown and the run fails with FAILURE.
+logged() {
+  log=$1 failure=$2; shift 2
+  "$@" > "$log" 2>&1 || { tail -25 "$log" >&2; fail "$failure"; }
+}
 # replace_binary SRC DST: atomically install SRC over DST so a running binary is not overwritten in place.
 replace_binary() { install -m 755 "$1" "$2.new" && mv "$2.new" "$2"; }
 # restore_kubelet_binaries KEEP BIN: put back kubelet (and kubectl, if kept) from KEEP/bin into BIN.
@@ -29,8 +35,12 @@ kubelet_healthy() { curl -fsS -m 2 http://127.0.0.1:10248/healthz >/dev/null 2>&
 # on its own machine before any site network declares it. The file is written
 # over in place, so it is never missing or empty in between.
 hosts_name() {
-  [ "$(grep ' # rlark control-plane$' /etc/hosts)" != "${1:+$1 $2 # rlark control-plane}" ] || return 0
-  { grep -v ' # rlark control-plane$' /etc/hosts || true; [ -z "$1" ] || printf '%s %s # rlark control-plane\n' "$1" "$2"; } > "$B/hosts"
+  line=${1:+$1 $2 # rlark control-plane}
+  [ "$(grep ' # rlark control-plane$' /etc/hosts)" != "$line" ] || return 0
+  {
+    grep -v ' # rlark control-plane$' /etc/hosts || true
+    [ -z "$line" ] || echo "$line"
+  } > "$B/hosts"
   dd if="$B/hosts" of=/etc/hosts conv=notrunc 2>/dev/null && truncate -s "$(wc -c < "$B/hosts")" /etc/hosts
   changed=hosts
 }
@@ -64,7 +74,7 @@ kubelet_socket() {
 # failure is reported as WHAT.
 kube_reset() {
   systemctl stop kubelet 2>/dev/null || true
-  "$1" reset --force ${2:+--cri-socket "unix://$2"} > "$3" 2>&1 || { tail -20 "$3" >&2; fail "${4:-kubeadm reset}; its log is $3"; }
+  logged "$3" "${4:-kubeadm reset}; its log is $3" "$1" reset --force ${2:+--cri-socket "unix://$2"}
   rm -rf /etc/cni/net.d/*
 }
 
@@ -79,6 +89,19 @@ etcdctl() {
   etcd_pod=etcd-$1; shift
   kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system exec "$etcd_pod" -- etcdctl --endpoints https://127.0.0.1:2379 \
     --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key "$@"
+}
+
+# etcd_restore IMAGE SNAPSHOT NAME CLUSTER PEER_URLS: /var/lib/etcd made from the
+# file SNAPSHOT by the etcdutl of IMAGE, with the runtime at SOCKET. The revision
+# is raised past anything a client has seen: a kubelet that holds a later resource
+# version than the snapshot's would otherwise wait for it for ever.
+etcd_restore() {
+  "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io run --rm \
+    --mount "type=bind,src=/var/lib,dst=/var/lib,options=rbind:rw" \
+    --mount "type=bind,src=$(dirname "$2"),dst=/from,options=rbind:ro" \
+    "$1" rlark-etcd-restore etcdutl snapshot restore "/from/$(basename "$2")" --data-dir /var/lib/etcd \
+    --bump-revision 1000000000 --mark-compacted \
+    --name "$3" --initial-cluster "$4" --initial-advertise-peer-urls "$5"
 }
 
 # node_address HOST: the address this machine registers its node with, the one
@@ -126,12 +149,19 @@ keep_old_cluster() {
 restore_old_cluster() {
   rm -f /etc/systemd/system/kubelet.service /etc/systemd/system/kubelet.service.d/zz-rlark.conf
   [ ! -e "$OLD/units/kubelet.service" ] || cp -a "$OLD/units/kubelet.service" /etc/systemd/system/
-  [ ! -d "$OLD/units/kubelet.service.d" ] || { rm -rf /etc/systemd/system/kubelet.service.d && cp -a "$OLD/units/kubelet.service.d" /etc/systemd/system/; }
+  if [ -d "$OLD/units/kubelet.service.d" ]; then
+    rm -rf /etc/systemd/system/kubelet.service.d
+    cp -a "$OLD/units/kubelet.service.d" /etc/systemd/system/
+  fi
   rm -rf /etc/kubernetes && cp -a "$OLD/etc-kubernetes" /etc/kubernetes
   install -d /var/lib/kubelet && cp -a "$OLD/kubelet/." /var/lib/kubelet/
   # The directory itself stays: the container runtime watches it, and would
   # never see what is written into a new one in its place.
-  [ ! -d "$OLD/cni-net.d" ] || { install -d /etc/cni/net.d && rm -rf /etc/cni/net.d/* && cp -a "$OLD/cni-net.d/." /etc/cni/net.d/; }
+  if [ -d "$OLD/cni-net.d" ]; then
+    install -d /etc/cni/net.d
+    rm -rf /etc/cni/net.d/*
+    cp -a "$OLD/cni-net.d/." /etc/cni/net.d/
+  fi
   # The old cluster's own gateway pod takes the tunnel again.
   [ -e "$OLD/had-host-gateway" ] || systemctl disable --now rlark-station-gateway >/dev/null 2>&1 || true
   systemctl daemon-reload
@@ -204,8 +234,12 @@ own_runtime() {
   SOCKET=/run/containerd-fleet/containerd.sock
   [ ! -S $SOCKET ] || ! systemctl is-enabled containerd-fleet >/dev/null 2>&1 || return 0
   install -d /etc/containerd-fleet
-  /opt/rlark/bin/containerd config default | sed -e 's#/var/lib/containerd#/var/lib/containerd-fleet#g' -e 's#/run/containerd#/run/containerd-fleet#g' -e 's#/etc/containerd/conf.d#/etc/containerd-fleet/conf.d#' \
-    -e 's#SystemdCgroup = false#SystemdCgroup = true#' -e "s#registry.k8s.io/pause:[0-9.]*#$(cat "$B"/images/pause.ref)#" \
+  /opt/rlark/bin/containerd config default | sed \
+    -e 's#/var/lib/containerd#/var/lib/containerd-fleet#g' \
+    -e 's#/run/containerd#/run/containerd-fleet#g' \
+    -e 's#/etc/containerd/conf.d#/etc/containerd-fleet/conf.d#' \
+    -e 's#SystemdCgroup = false#SystemdCgroup = true#' \
+    -e "s#registry.k8s.io/pause:[0-9.]*#$(cat "$B"/images/pause.ref)#" \
     -e "s#^\\( *config_path = \\).*#\\1'/etc/containerd-fleet/certs.d'#" \
     > /etc/containerd-fleet/config.toml
   cat > /etc/systemd/system/containerd-fleet.service <<UNIT
@@ -238,21 +272,28 @@ UNIT
 }
 
 # registry: the bundle's certs.d, the machine's first trust in the site's registry,
-# where the kubelet's runtime reads it (config_path may list several directories: the first). That runtime then asks the registry for an
-# image without a credential: "not authorized" is the answer of a registry that
-# was reached and is trusted. A site that names no registry has none to ask.
+# where the kubelet's runtime reads it (config_path may list several directories:
+# the first). That runtime then asks the registry for an image without a
+# credential: "not authorized" is the answer of a registry that was reached and
+# is trusted. A site that names no registry has none to ask.
 REGISTRY=registry.rlark.internal:5443
 registry() {
   CTR=$(ctr_of "$SOCKET")
   config=$(tr '\0' '\n' < "/proc/$(socket_pid "$SOCKET")/cmdline" | sed -n '/^--config$/{n;p}')
-  hosts=$("$(dirname "$CTR")/containerd" ${config:+--config "$config"} config dump | sed -n "s/^ *config_path = ['\"]\([^'\":]*\).*/\1/p" | head -1)
-  [ ! -d "$B"/certs.d ] || [ -z "$hosts" ] || { install -d "$hosts" && cp -r "$B"/certs.d/. "$hosts"/; }
+  hosts=$("$(dirname "$CTR")/containerd" ${config:+--config "$config"} config dump |
+    sed -n "s/^ *config_path = ['\"]\([^'\":]*\).*/\1/p" | head -1)
+  if [ -d "$B/certs.d" ] && [ -n "$hosts" ]; then
+    install -d "$hosts"
+    cp -r "$B/certs.d/." "$hosts/"
+  fi
   grep -q "[[:space:]]${REGISTRY%:*} # rlark names\$" /etc/hosts || return 0
   answer=$("$CTR" -a "$SOCKET" -n k8s.io images pull ${hosts:+--hosts-dir "$hosts"} "$REGISTRY/rlark/probe:none" 2>&1 | tail -1 || true)
   case $answer in
   *401*|*nauthorized*|*"authorization failed"*|*"access denied"*) ;;
-  *x509*|*certificate*) fail "the container runtime at $SOCKET does not trust the site's registry $REGISTRY (it reads its registries' certificates in ${hosts:-no directory: config_path is not set in ${config:-/etc/containerd/config.toml}}): $answer" ;;
-  *) fail "the container runtime at $SOCKET does not reach the site's registry $REGISTRY ($(getent hosts "${REGISTRY%:*}" | awk '{print $1}')): $answer" ;;
+  *x509*|*certificate*)
+    fail "the container runtime at $SOCKET does not trust the site's registry $REGISTRY (it reads its registries' certificates in ${hosts:-no directory: config_path is not set in ${config:-/etc/containerd/config.toml}}): $answer" ;;
+  *)
+    fail "the container runtime at $SOCKET does not reach the site's registry $REGISTRY ($(getent hosts "${REGISTRY%:*}" | awk '{print $1}')): $answer" ;;
   esac
 }
 
@@ -268,11 +309,10 @@ import_images() {
   # They are pinned: a kubelet under disk pressure removes the images no
   # container uses, and these are what the node cannot do without and, with
   # its registry out of reach, cannot get again.
-  # The bundle's ctr and --local: the ctr of a containerd 1.x has no --label,
-  # and its daemon may lack the transfer service.
   for archive in "$1"/*.tar "$1/$platform_dir"/*.tar; do
     [ -e "$archive" ] || continue
-    "$B/bin/ctr" -a "$SOCKET" -n k8s.io images import --local --platform $platform --label io.cri-containerd.pinned=pinned "$archive" > "$B/import.log" || fail "import $archive"
+    "$B/bin/ctr" -a "$SOCKET" -n k8s.io images import --local --platform $platform \
+      --label io.cri-containerd.pinned=pinned "$archive" > "$B/import.log" || fail "import $archive"
   done
 }
 
@@ -290,7 +330,9 @@ memorySwap:
 serializeImagePulls: false
 maxParallelImagePulls: 4
 CONF
-  cmp -s "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf || { cp "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf; changed=kubelet; }
+  cmp -s "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf && return 0
+  cp "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf
+  changed=kubelet
 }
 
 # disk [MIN_FREE_PERCENT]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
@@ -307,7 +349,8 @@ disk() {
   free=$(df -P -k /var/lib | awk -v need=$need 'NR == 2 {print int(($4 - need) * 100 / $2)}')
   at=$(df -P /var/lib | awk 'NR == 2 {print $6}')
   floor=${1:-20}
-  echo ",${NODE_VOLUMES:-}," | grep -q ':/var/lib/kubelet,' && echo ",${NODE_VOLUMES:-}," | grep -q ':/var/lib/containerd-fleet,' && floor=0
+  volume_at() { echo ",${NODE_VOLUMES:-}," | grep -q ":$1,"; }
+  if volume_at /var/lib/kubelet && volume_at /var/lib/containerd-fleet; then floor=0; fi
   [ "$free" -ge $floor ] ||
     fail "the filesystem of /var/lib ($at) has $free % free${NODE_VOLUMES:+ once the node's volumes are made ($NODE_VOLUMES)}: the installer requires at least $floor % free. Free space on it, or give the kubelet's data and its runtime their own volumes (NODE_VOLUMES)"
   [ $floor = 0 ] || [ "$at" != "$(df -P /home | awk 'NR == 2 {print $6}')" ] ||
@@ -357,9 +400,23 @@ volume_make() {
 # refused a path that holds data of its own; volumes.sh moves such data in).
 volume_mount() {
   path=$(volume_path "$1") unit=$(volume_unit "$1")
-  printf '[Unit]\nDescription=RLark node volume %s\n\n[Mount]\nWhat=%s\nWhere=%s\nType=ext4\nOptions=loop\n\n[Install]\nWantedBy=local-fs.target\n' \
-    "${1%%=*}" "$(volume_image "$1")" "$path" > "$B/$unit"
-  cmp -s "$B/$unit" "/etc/systemd/system/$unit" || { cp "$B/$unit" "/etc/systemd/system/$unit"; systemctl daemon-reload; }
+  cat > "$B/$unit" <<UNIT
+[Unit]
+Description=RLark node volume ${1%%=*}
+
+[Mount]
+What=$(volume_image "$1")
+Where=$path
+Type=ext4
+Options=loop
+
+[Install]
+WantedBy=local-fs.target
+UNIT
+  if ! cmp -s "$B/$unit" "/etc/systemd/system/$unit"; then
+    cp "$B/$unit" "/etc/systemd/system/$unit"
+    systemctl daemon-reload
+  fi
   systemctl enable "$unit" >/dev/null 2>&1
   mountpoint -q "$path" && return 0
   install -d "$path"
@@ -369,12 +426,17 @@ volume_mount() {
 # cgroup_v1 VERSION: from 1.35 a kubelet does not start on cgroup v1 unless told,
 # and kubeadm's system verification fails there. On a machine still on v1 a
 # drop-in tells the kubelet, and the check kubeadm is to skip is printed (for
-# ignorePreflightErrors); s1u-robot's node profile removes the drop-in on v2.
+# ignorePreflightErrors).
 CGROUP_V1_CONF=/etc/kubernetes/kubelet.conf.d/90-rlark-cgroup-v1.conf
 cgroup_v1() {
-  [ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ] && [ "$(echo "$1" | sed -E 's/^v1\.([0-9]+)\..*/\1/')" -ge 35 ] || return 0
+  minor=$(echo "$1" | sed -E 's/^v1\.([0-9]+)\..*/\1/')
+  [ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ] && [ "$minor" -ge 35 ] || return 0
   install -d "${CGROUP_V1_CONF%/*}"
-  printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nfailCgroupV1: false\n' > "$CGROUP_V1_CONF"
+  cat > "$CGROUP_V1_CONF" <<CONF
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+failCgroupV1: false
+CONF
   echo SystemVerification
 }
 
@@ -387,7 +449,14 @@ kubelet_unit() {
   # its network declares them (SiteNetwork, sites, dns), else the machine's
   # own. A robot's computer has none of its own to give.
   dns=/etc/kubernetes/kubelet.conf.d/15-rlark-dns.conf
-  [ -e $dns ] || { printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nresolvConf: /etc/rlark/station/resolv.conf\n' > $dns; changed=kubelet; }
+  if [ ! -e $dns ]; then
+    cat > $dns <<CONF
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+resolvConf: /etc/rlark/station/resolv.conf
+CONF
+    changed=kubelet
+  fi
   cat > "$B/kubelet.service" <<UNIT
 [Unit]
 Description=RLark kubelet
@@ -410,7 +479,8 @@ EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
 ExecStart=
 ExecStart=/opt/rlark/bin/kubelet \$KUBELET_KUBECONFIG_ARGS \$KUBELET_CONFIG_ARGS \$KUBELET_KUBEADM_ARGS
 UNIT
-  if ! cmp -s "$B/kubelet.service" /etc/systemd/system/kubelet.service || ! cmp -s "$B/zz-rlark.conf" /etc/systemd/system/kubelet.service.d/zz-rlark.conf; then
+  if ! cmp -s "$B/kubelet.service" /etc/systemd/system/kubelet.service ||
+    ! cmp -s "$B/zz-rlark.conf" /etc/systemd/system/kubelet.service.d/zz-rlark.conf; then
     cp "$B/kubelet.service" /etc/systemd/system/kubelet.service
     cp "$B/zz-rlark.conf" /etc/systemd/system/kubelet.service.d/zz-rlark.conf
     systemctl daemon-reload
