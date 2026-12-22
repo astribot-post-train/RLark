@@ -1,3 +1,4 @@
-# The Baidu machines' time (their cloud's own NTP servers are reachable only from inside it), over the tunnel.
-server 10.254.240.9 iburst prefer minpoll 4 maxpoll 6
-server 10.254.240.10 iburst prefer minpoll 4 maxpoll 6
+# The Kingsoft Cloud machines 10-0-2-57 and 10-0-2-196 (their cloud's own NTP servers are reachable only from inside
+# it), over the tunnel: far machines, whose clocks RLark only reads, so they do not follow this one in turn.
+server 10.254.240.2 iburst prefer minpoll 4 maxpoll 6
+server 10.254.240.4 iburst prefer minpoll 4 maxpoll 6
