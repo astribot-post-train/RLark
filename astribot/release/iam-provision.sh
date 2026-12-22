@@ -49,11 +49,12 @@ accounts=('astribot-iam-admin admin admin' 'astribot-iam-operator operator opera
 declare -A old_digest
 
 # Snapshot every old object before generating or applying any replacement; an
-# absent Secret leaves an empty snapshot and an empty digest.
+# absent Secret leaves an empty snapshot and an empty digest. A snapshot has no
+# resourceVersion: the server refuses a rollback that names the replaced one.
 for entry in "${accounts[@]}"; do
 	read -r name role token_key <<<"$entry"
-	kubectl --kubeconfig "$management_kubeconfig" -n "$namespace" get secret --ignore-not-found "rlark-service-account-$name" -o json \
-		>"$work_dir/$name.old.json"
+	kubectl --kubeconfig "$management_kubeconfig" -n "$namespace" get secret --ignore-not-found "rlark-service-account-$name" -o json |
+		jq 'del(.metadata.resourceVersion)' >"$work_dir/$name.old.json"
 	old_digest[$name]=""
 	if [[ -s $work_dir/$name.old.json ]]; then
 		old_digest[$name]=$(jq -er '.data["token-sha256"]' "$work_dir/$name.old.json" | base64 --decode)

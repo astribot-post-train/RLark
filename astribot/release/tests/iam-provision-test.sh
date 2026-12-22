@@ -33,7 +33,16 @@ if [[ ${MOCK_FAIL_APPLY_NAME:-} == "$name" && ! -e "$MOCK_SECRET_DIR/fail-once" 
   touch "$MOCK_SECRET_DIR/fail-once"
   exit 1
 fi
-cp "$manifest" "$MOCK_SECRET_DIR/$name.json"
+# As the API server does, an apply that names another resourceVersion than the current one is a conflict.
+current=0
+[[ ! -f "$MOCK_SECRET_DIR/$name.json" ]] || current=$(jq -r '.metadata.resourceVersion' "$MOCK_SECRET_DIR/$name.json")
+stated=$(jq -r '.metadata.resourceVersion // empty' "$manifest")
+if [[ -n $stated && $stated != "$current" ]]; then
+  printf 'Error from server (Conflict)\n' >&2
+  exit 1
+fi
+jq --arg version "$((current + 1))" '.metadata.resourceVersion = $version' "$manifest" >"$MOCK_SECRET_DIR/$name.new"
+mv "$MOCK_SECRET_DIR/$name.new" "$MOCK_SECRET_DIR/$name.json"
 MOCK
 chmod +x "$test_root/bin/kubectl"
 export PATH="$test_root/bin:$PATH"
