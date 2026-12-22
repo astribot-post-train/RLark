@@ -31,6 +31,7 @@ require (
 	github.com/prometheus/client_golang v1.23.2
 	github.com/rlinf/rlark/api v0.0.0
 	github.com/rlinf/rlark/astribot/station v0.0.0
+	github.com/rlinf/rlark/astribot/station/network/tunneldoc v0.0.0
 	github.com/sirupsen/logrus v1.9.4
 	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8
 	github.com/spf13/cobra v1.10.2
@@ -172,7 +173,6 @@ require (
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.59.0 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
-	github.com/rlinf/rlark/astribot/station/network/tunneldoc v0.0.0 // indirect
 	github.com/rlinf/rlark/sdks/execution-go v0.0.0
 	github.com/tmthrgd/go-hex v0.0.0-20190904060850-447a3041c3bc // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect

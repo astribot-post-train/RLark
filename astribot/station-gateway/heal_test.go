@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -16,13 +17,13 @@ import (
 // once; restarts that do not hold the tunnel wait twice as long each time.
 func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	l := link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}
+	l := link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}
 	at := func(d time.Duration) time.Time { return start.Add(d) }
 	steps := func(d time.Duration, answered bool, keepUplink string) string {
 		step := l.next(answered, at(d), keepUplink)
 		if step == "restart" {
 			l.Restarts++
-			l.Restart = &restartRequest{ID: l.Restarts, At: at(d).Unix()}
+			l.Restart = &nodeapi.LinkRestart{ID: l.Restarts, At: at(d).Unix()}
 		}
 		if step != "" {
 			l.Done = append(l.Done, step)
@@ -74,7 +75,7 @@ func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 // asked of: the record says once per outage that a person restarts it.
 func TestLinkAsksNoRestartOfAMachineWithoutAnOwner(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	l := link{State: "up", Since: start.Unix()}
+	l := link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}
 	for _, d := range []time.Duration{0, 4 * time.Minute, 19 * time.Minute, 49 * time.Minute} {
 		if step := l.next(false, start.Add(d), "whole"); step != "" && step != "wireguard" {
 			t.Fatalf("at %s: step %q", d, step)
@@ -82,7 +83,7 @@ func TestLinkAsksNoRestartOfAMachineWithoutAnOwner(t *testing.T) {
 			l.Done = append(l.Done, step)
 		}
 	}
-	var unowned []healAction
+	var unowned []nodeapi.LinkAction
 	for _, action := range l.Actions {
 		if action.Step == "unowned" || action.Step == "restart" {
 			unowned = append(unowned, action)
@@ -98,7 +99,7 @@ func TestLinkKeepsTheLastActions(t *testing.T) {
 	for i := range 25 {
 		l.record(time.Unix(int64(i), 0), "down", "")
 	}
-	if len(l.Actions) != healActions || l.Actions[0].At != 15 {
+	if len(l.Actions) != nodeapi.MaxLinkActions || l.Actions[0].At != 15 {
 		t.Fatalf("actions %+v", l.Actions)
 	}
 }

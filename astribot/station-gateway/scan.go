@@ -14,23 +14,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/crypto/ssh"
 )
-
-// discoveredHost is a host that showed the host key of a machine that has
-// not joined. Nothing but its key was asked of it.
-type discoveredHost struct {
-	Address string `json:"address"`
-	Port    int    `json:"port"`
-	// MAC is the host's hardware address: what stays when its lease changes.
-	// Empty for a host behind a router (a declared range the hub is not on).
-	MAC              string `json:"mac"`
-	HostKey          string `json:"host_key"`
-	HostKeyAlgorithm string `json:"host_key_algorithm,omitempty"`
-	Banner           string `json:"ssh_banner,omitempty"`
-	Unclassified     bool   `json:"unclassified,omitempty"`
-}
 
 // virtualLinks are the beginnings of the names of the interfaces whose
 // networks are not the site's: its tunnel, and those of containers and of
@@ -178,13 +165,13 @@ type siteScan struct {
 // 128 slots scan three empty /22 in about 25 s and keep the kernel's
 // unresolved neighbours under its table's default 1024.
 func (d *discovery) scan(ctx context.Context, attached []netip.Prefix, hardware func(string) string,
-	own ...netip.Addr) ([]discoveredHost, error) {
+	own ...netip.Addr) ([]nodeapi.Host, error) {
 	networks, err := d.networks(attached)
 	if err != nil {
 		return nil, err
 	}
 	look := siteScan{d, attached, hardware}
-	found := []discoveredHost{}
+	found := []nodeapi.Host{}
 	var mu sync.Mutex
 	var group sync.WaitGroup
 	slots := make(chan struct{}, 128)
@@ -242,23 +229,23 @@ func (d *discovery) scanTargets(networks []netip.Prefix, own []netip.Addr) []sca
 }
 
 // probe reads the host key at the target and says whether the host is one looked for.
-func (s siteScan) probe(ctx context.Context, target scanTarget) (discoveredHost, bool) {
+func (s siteScan) probe(ctx context.Context, target scanTarget) (nodeapi.Host, bool) {
 	observed := hostKey(ctx, net.JoinHostPort(target.address.String(), strconv.Itoa(target.port)), hostKeyAlgorithms)
 	known := slices.Contains(s.HostKeys, observed.Fingerprint)
 	if observed.Fingerprint == "" || (!known && !s.IncludeUnclassified) {
-		return discoveredHost{}, false
+		return nodeapi.Host{}, false
 	}
 	mac := s.hardware(target.address.String())
 	// On a network the hub is directly attached to, any other machine has a
 	// hardware address in the neighbour table; behind a router, it has none.
 	if mac == "" && slices.ContainsFunc(s.attached, func(prefix netip.Prefix) bool { return prefix.Contains(target.address) }) {
-		return discoveredHost{}, false
+		return nodeapi.Host{}, false
 	}
-	return discoveredHost{Address: target.address.String(), Port: target.port, MAC: mac, HostKey: observed.Fingerprint,
+	return nodeapi.Host{Address: target.address.String(), Port: target.port, MAC: mac, HostKey: observed.Fingerprint,
 		HostKeyAlgorithm: observed.Algorithm, Banner: observed.Banner, Unclassified: !known}, true
 }
 
-func byKnownKeyThenAddress(a, b discoveredHost) int {
+func byKnownKeyThenAddress(a, b nodeapi.Host) int {
 	if a.Unclassified != b.Unclassified {
 		if a.Unclassified {
 			return 1

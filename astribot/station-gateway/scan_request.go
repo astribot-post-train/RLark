@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -19,7 +20,7 @@ type discoveryRequest struct {
 
 type discoveryAttempt struct {
 	id      string
-	hosts   []discoveredHost
+	hosts   []nodeapi.Host
 	scanErr error
 }
 
@@ -37,12 +38,12 @@ func (attempt *discoveryAttempt) poll(declared *discovery, directory string, key
 	}
 	return attempt.run(func(path string, request map[string]any) (int, []byte, error) {
 		return askStationAPI(url, ca, key, path, request)
-	}, func(ctx context.Context) ([]discoveredHost, error) {
+	}, func(ctx context.Context) ([]nodeapi.Host, error) {
 		return declared.scan(ctx, attached(), neighbour, ownAddresses()...)
 	})
 }
 
-func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Context) ([]discoveredHost, error)) error {
+func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Context) ([]nodeapi.Host, error)) error {
 	status, body, err := request("/v1/network/discovery-scan", map[string]any{})
 	if err != nil {
 		return err
@@ -80,9 +81,9 @@ func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Co
 	})
 }
 
-func reportDiscoveryScan(scan discoveryRequest, found []discoveredHost, send func(map[string]any) (int, error)) error {
-	for start := 0; ; start += 256 {
-		end := min(start+256, len(found))
+func reportDiscoveryScan(scan discoveryRequest, found []nodeapi.Host, send func(map[string]any) (int, error)) error {
+	for start := 0; ; start += nodeapi.MaxHosts {
+		end := min(start+nodeapi.MaxHosts, len(found))
 		final := end == len(found)
 		status, err := send(map[string]any{"scan_id": scan.ID, "hosts": found[start:end], "final": final})
 		if err != nil || status == http.StatusConflict {

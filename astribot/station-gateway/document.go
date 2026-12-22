@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -32,10 +33,6 @@ type stationAPI struct {
 }
 
 const stationAPIFile = "station-api.json"
-
-// documentProofLabel begins what the node's proof is an HMAC of
-// (apps/rlark/astribot/stationidentity, NetworkDocuments).
-const documentProofLabel = "rlark station network document v1"
 
 // errNoStationAPI is a node that has no station-api.json: it asks nothing.
 var errNoStationAPI = errors.New(stationAPIFile + " is not there")
@@ -109,7 +106,7 @@ func askStationAPI(url string, ca []byte, key wgtypes.Key, path string, request 
 			return response.StatusCode, nil, fmt.Errorf("Station API at %s gave no key to prove this node's to: %v", url, err)
 		}
 		mac := hmac.New(sha256.New, shared)
-		mac.Write([]byte(documentProofLabel))
+		mac.Write([]byte(nodeapi.ProofLabel))
 		mac.Write(challenge)
 		request["challenge"], request["proof"] = answer.Challenge, base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	}
@@ -168,7 +165,7 @@ func ownDocument(directory string, key wgtypes.Key, computed string) string {
 }
 
 // reportLink posts link.json to Station API when it differs from sent, returning the latest sent
-// bytes and a status message ("" if unchanged). The rlark timestamp is stripped since it changes
+// bytes and a status message ("" if unchanged). It goes without the rlark timestamp, which changes
 // on every response, whereas the rest only changes with the tunnel.
 func reportLink(directory string, key wgtypes.Key, path string, sent []byte) ([]byte, string) {
 	data, err := os.ReadFile(path)
@@ -182,8 +179,7 @@ func reportLink(directory string, key wgtypes.Key, path string, sent []byte) ([]
 	if err != nil {
 		return sent, fmt.Sprintf("read %s: %v", path, err)
 	}
-	record.RLark = 0
-	data, _ = json.Marshal(record)
+	data, _ = json.Marshal(record.Link)
 	if bytes.Equal(data, sent) {
 		return sent, ""
 	}

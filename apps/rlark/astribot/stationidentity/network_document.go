@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -149,12 +150,7 @@ func NewNetworkDocuments(client dynamic.Interface, enrolled *KeyIndex) *NetworkD
 	return d
 }
 
-const (
-	documentChallengeLife = time.Minute
-	// DocumentProofLabel begins what the node's proof is an HMAC of; the
-	// challenge follows it.
-	DocumentProofLabel = "rlark station network document v1"
-)
+const documentChallengeLife = time.Minute
 
 type documentRequest struct {
 	PublicKey string `json:"public_key"`
@@ -187,7 +183,7 @@ func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest
 		// A key of low order has no secret with anyone: it proves nothing.
 		if shared, err := d.serverKey(challenge, publicKey).ECDH(node); err == nil {
 			mac := hmac.New(sha256.New, shared)
-			mac.Write([]byte(DocumentProofLabel))
+			mac.Write([]byte(nodeapi.ProofLabel))
 			mac.Write(challenge)
 			proven = hmac.Equal(mac.Sum(nil), proof)
 		}
