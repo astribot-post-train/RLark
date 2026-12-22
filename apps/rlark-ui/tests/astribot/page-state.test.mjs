@@ -287,6 +287,9 @@ test("a repair that waits for its first step shows its cause and what it waits f
     repairNote: JSON.stringify({ steps: [], history: [], waiting: "", cause: "", ...repair }),
   })));
   assert.match(text({ phase: "waiting", cause: "camera stuck", waiting: "emergency stop" }), /camera stuck.*emergency stop/);
+  const repaired = text({ phase: "repaired", cause: "camera stuck", waiting: "emergency stop" });
+  assert.match(repaired, /camera stuck/);
+  assert.doesNotMatch(repaired, /waiting: /);
   assert.doesNotMatch(text({ phase: "idle" }), /Automatic repair/);
 });
 

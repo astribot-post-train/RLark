@@ -98,7 +98,7 @@ function RobotRepairHistory({
     <div className="station-detail-diagnostics">
       <h5>
         {t("自动修复", "Automatic repair")} · {repair.phase} · {repair.cause}
-        {repair.waiting ? ` · ${t("等待：", "waiting: ")}${repair.waiting}` : ""}
+        {repair.phase === "waiting" ? ` · ${t("等待：", "waiting: ")}${repair.waiting}` : ""}
       </h5>
       <ol>
         {repair.steps.map((step, index) => (
