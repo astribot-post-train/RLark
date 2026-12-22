@@ -7,6 +7,8 @@ const login = await readFile(new URL("../../../astribot/release/login.html", imp
 const nginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const snippet = (name) => readFile(new URL(`../../../astribot/release/snippets/${name}.conf`, import.meta.url), "utf8");
 const iamSubrequest = await snippet("iam-subrequest");
+const iamLocations = await snippet("iam-locations");
+const pageGate = await snippet("page-gate");
 const gatewayCall = await snippet("gateway-call");
 const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
 const portalGateSource = await readFile(new URL("../src/astribot/iam/usePortalGate.tsx", import.meta.url), "utf8");
@@ -135,7 +137,10 @@ test("sign-in preserves deep links allowed for the role", () => {
 });
 
 test("a request without a session is redirected to the portal, carrying its address", () => {
-  assert.match(nginx, /location \/ \{\s+auth_request \/_iam_page;\s+error_page 401 = @iam_login;/);
+  assert.match(nginx, /location \/ \{\s+include snippets\/page-gate\.conf;/);
+  assert.match(pageGate, /^auth_request \/_iam_page;$/m);
+  assert.match(pageGate, /^error_page 401 = @iam_login;$/m);
+  assert.match(pageGate, /^error_page 403 = @iam_home;$/m);
   assert.match(nginx, /location @iam_login \{\s+return 302 \$rlark_login_path\?next=\$request_uri;\s+\}/);
   assert.match(nginx, /^\s+absolute_redirect off;$/m);
   // A redirect in the body of a 302 without Location keeps the address bar on the page that was refused.
@@ -145,15 +150,16 @@ test("a request without a session is redirected to the portal, carrying its addr
 test("the console shell is always confirmed with the server", () => {
   assert.match(
     nginx,
-    /location = \/index\.html \{\s+auth_request \/_iam_page;\s+error_page 401 = @iam_login;\s+error_page 403 = @iam_home;\s+(?:#[^\n]*\n\s+)?add_header Cache-Control "private, no-store" always;/,
+    /location = \/index\.html \{\s+include snippets\/page-gate\.conf;\s+(?:#[^\n]*\n\s+)?add_header Cache-Control "private, no-store" always;/,
   );
 });
 
 test("page and API authorization use separate internal IAM endpoints", () => {
   assert.match(nginx, /location = \/login \{[\s\S]*?add_header Set-Cookie "astribot_session=; Path=\/; Max-Age=0; HttpOnly; SameSite=Lax" always;[\s\S]*?try_files \/login\.html =404;/);
   assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;/);
-  assert.match(nginx, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;\s+include snippets\/iam-subrequest\.conf;/);
-  assert.match(nginx, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;\s+include snippets\/iam-subrequest\.conf;/);
+  assert.match(nginx, /^    include snippets\/iam-locations\.conf;$/m);
+  assert.match(iamLocations, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;\s+include snippets\/iam-subrequest\.conf;/);
+  assert.match(iamLocations, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;\s+include snippets\/iam-subrequest\.conf;/);
   assert.match(iamSubrequest, /proxy_set_header X-Original-URI \$rlark_upstream_uri;/);
 });
 

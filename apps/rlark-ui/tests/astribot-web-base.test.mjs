@@ -8,6 +8,8 @@ const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.ngi
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const compose = await readFile(new URL("../../../astribot/release/control-plane/rlark.compose.yaml", import.meta.url), "utf8");
 const iamSubrequest = await readFile(new URL("../../../astribot/release/snippets/iam-subrequest.conf", import.meta.url), "utf8");
+const iamLocations = await readFile(new URL("../../../astribot/release/snippets/iam-locations.conf", import.meta.url), "utf8");
+const pageGate = await readFile(new URL("../../../astribot/release/snippets/page-gate.conf", import.meta.url), "utf8");
 const streaming = await readFile(new URL("../../../astribot/release/snippets/streaming.conf", import.meta.url), "utf8");
 const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
 const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
@@ -72,7 +74,9 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(publicNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\/tags\$/);
   assert.doesNotMatch(publicNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\$/);
   assert.doesNotMatch(publicNginx, /jobs\/public-summary/);
-  assert.equal(publicNginx.match(/location = \/_iam_\w+ \{\s+internal;[^}]*include snippets\/iam-subrequest\.conf;/g)?.length, 4);
+  assert.match(publicNginx, /^    include snippets\/iam-locations\.conf;$/m);
+  for (const servers of [publicNginx, iamLocations])
+    assert.equal(servers.match(/location = \/_iam_\w+ \{\s+internal;[^}]*include snippets\/iam-subrequest\.conf;/g)?.length, 2);
   assert.match(iamSubrequest, /proxy_set_header X-Original-URI \$rlark_upstream_uri;/);
   assert.match(publicNginx, /location \/rlark\/api\/ \{\s+if \(\$public_admin_access = ""\) \{ return 404; \}/);
   assert.match(publicNginx, /location \/ \{\s+return 404;/);
@@ -95,7 +99,8 @@ test("one image starts the internal and VPN-facing servers", () => {
   assert.doesNotMatch(dockerfile, /^(ENTRYPOINT|CMD)/m, "the nginx image's own entrypoint renders both templates");
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
   assert.match(publicNginx, /listen 18081;/);
-  assert.match(publicNginx, /location ~ \^\/rlark\/\?\$ \{[\s\S]*?auth_request \/_iam_page;[\s\S]*?try_files \/public-prefix-does-not-serve-the-console =404;/);
+  assert.match(publicNginx, /location ~ \^\/rlark\/\?\$ \{[\s\S]*?include snippets\/page-gate\.conf;[\s\S]*?try_files \/public-prefix-does-not-serve-the-console =404;/);
+  assert.match(pageGate, /^auth_request \/_iam_page;$/m);
   assert.match(publicNginx, /location = \/rlark\/login/);
   assert.match(publicNginx, /location ~ \^\/rlark\/admin\/\?\$ \{\s+if \(\$request_method !~ \^\(GET\|HEAD\)\$\) \{ return 405; \}\s+return 302 \/rlark\/admin\/stations;/);
   assert.match(publicNginx, /location ~ \^\/rlark\/api\/iam\/\(\?<iam_read>me\|sessions\|users\|audit\)\$ \{[\s\S]*?auth_request \/_iam_admin_page;/);
