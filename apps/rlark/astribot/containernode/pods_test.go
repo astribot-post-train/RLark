@@ -162,6 +162,40 @@ func TestFinishedContainersStayFinishedAfterAnAgentRestart(t *testing.T) {
 	}
 }
 
+// The emptyDirs an init container filled were on the replaced machine's disk.
+func TestInitContainersRunAgainOnAReplacedMachine(t *testing.T) {
+	completed := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+	waiting := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "PodInitializing"}}
+	for _, tc := range []struct {
+		name   string
+		policy corev1.RestartPolicy
+		main   corev1.ContainerState
+		dir    bool
+		again  bool
+	}{
+		{"replaced", corev1.RestartPolicyAlways, running, false, true},
+		{"agent restarted", corev1.RestartPolicyAlways, running, true, false},
+		{"replaced before main ran", corev1.RestartPolicyNever, waiting, false, true},
+		{"replaced, main ends for good", corev1.RestartPolicyNever, running, false, false},
+	} {
+		pod := testPod("main")
+		pod.Spec.RestartPolicy = tc.policy
+		pod.Spec.InitContainers = []corev1.Container{{Name: "tools"}}
+		pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "tools", State: completed}}
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "main", State: tc.main}}
+		p, _ := testPods(t, Config{}, pod)
+		if tc.dir {
+			if err := os.MkdirAll(filepath.Join(p.cfg.WorkDirectory, "pods", string(pod.UID)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tools := newWorker(context.Background(), p, pod).containers["tools"]; (tools.state.Waiting != nil) != tc.again {
+			t.Fatalf("%s: init container %+v, want it to run again: %t", tc.name, tools.state, tc.again)
+		}
+	}
+}
+
 func TestRestartPolicyAndBackOff(t *testing.T) {
 	exited := func(code int32) corev1.ContainerState {
 		return corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, StartedAt: metav1.Unix(0, 0), FinishedAt: metav1.Unix(5, 0)}}

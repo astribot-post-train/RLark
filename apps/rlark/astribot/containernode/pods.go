@@ -206,7 +206,9 @@ func (st *container) backOff() {
 // newWorker takes the containers' history from the pod's status. A container
 // that ran under an earlier agent was killed at its start: it ends as exit 137
 // and its restart policy decides, as for any exit; a Provided DaemonSet's
-// containers are reported running.
+// containers are reported running. What a finished init container prepared is
+// on local disk: on a replaced machine it runs again, unless the pod's policy
+// already ends it.
 func newWorker(ctx context.Context, p *pods, pod *corev1.Pod) *podWorker {
 	w := &podWorker{p: p, uid: pod.UID, key: pod.Namespace + "/" + pod.Name, dir: filepath.Join(p.cfg.WorkDirectory, "pods", string(pod.UID)),
 		pod: pod, wake: make(chan struct{}, 1), containers: map[string]*container{}}
@@ -217,6 +219,9 @@ func newWorker(ctx context.Context, p *pods, pod *corev1.Pod) *podWorker {
 	for _, s := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		previous[s.Name] = s
 	}
+	_, dirErr := os.Stat(w.dir)
+	initAgain := os.IsNotExist(dirErr) && !(pod.Spec.RestartPolicy == corev1.RestartPolicyNever &&
+		slices.ContainsFunc(pod.Status.ContainerStatuses, func(s corev1.ContainerStatus) bool { return s.State.Running != nil || s.State.Terminated != nil }))
 	for i, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
 		init := i < len(pod.Spec.InitContainers)
 		st := &container{state: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}}
@@ -234,6 +239,8 @@ func newWorker(ctx context.Context, p *pods, pod *corev1.Pod) *podWorker {
 			st.state = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "Error", ContainerID: s.ContainerID,
 				Message: "stopped when the node agent restarted", StartedAt: s.State.Running.StartedAt, FinishedAt: metav1.Now().Rfc3339Copy()}}
 			st.last, st.restarts, st.ran, st.id, st.imageID = s.LastTerminationState, s.RestartCount, true, s.ContainerID, s.ImageID
+		case init && initAgain && s.State.Terminated != nil:
+			st.last, st.restarts, st.ran = s.State, s.RestartCount, true
 		case s.State.Terminated != nil:
 			st.state, st.last, st.restarts, st.ran, st.id, st.imageID = s.State, s.LastTerminationState, s.RestartCount, true, s.ContainerID, s.ImageID
 		default:

@@ -191,6 +191,34 @@ func TestMountDirectoriesAndClaims(t *testing.T) {
 	}
 }
 
+func TestRefreshGoesOnPastAVolumeWhoseSourceIsGone(t *testing.T) {
+	v, client, _ := testVolumes(t,
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "gone", Namespace: "jobs"}, Data: map[string][]byte{"key": []byte("x")}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: "jobs"}, Data: map[string]string{"mode": "slow"}})
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: "uid"}, Spec: corev1.PodSpec{Volumes: []corev1.Volume{
+		{Name: "gone", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "gone"}}},
+		{Name: "settings", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "settings"}}}},
+	}}}
+	ctx := context.Background()
+	paths, err := v.mount(ctx, pod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CoreV1().Secrets("jobs").Delete(ctx, "gone", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CoreV1().ConfigMaps("jobs").Update(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: "jobs"},
+		Data: map[string]string{"mode": "fast"}}, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.refresh(ctx, pod); err == nil {
+		t.Fatal("the missing Secret is not reported")
+	}
+	if data, err := os.ReadFile(filepath.Join(paths["settings"], "mode")); err != nil || string(data) != "fast" {
+		t.Fatalf("the volume after it: %q, %v", data, err)
+	}
+}
+
 func TestEnvironment(t *testing.T) {
 	v, _, _ := testVolumes(t,
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "jobs"}, Data: map[string][]byte{"password": []byte("pw")}},

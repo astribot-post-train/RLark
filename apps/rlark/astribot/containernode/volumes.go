@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -143,17 +144,17 @@ func mountSource(paths map[string]string, m corev1.VolumeMount) (string, error) 
 }
 
 // refresh rewrites the rendered volumes, so changed Secrets, ConfigMaps and
-// labels reach running containers and bound tokens are renewed in time.
+// labels reach running containers and bound tokens are renewed in time. A
+// volume whose source is gone does not keep the others from being rewritten.
 func (v *volumes) refresh(ctx context.Context, pod *corev1.Pod) error {
+	var errs []error
 	for _, vol := range pod.Spec.Volumes {
 		if vol.Secret != nil || vol.ConfigMap != nil || vol.DownwardAPI != nil || vol.Projected != nil {
 			dir := filepath.Join(v.cfg.WorkDirectory, "pods", string(pod.UID), "volumes", vol.Name)
-			if err := v.render(ctx, pod, vol, dir); err != nil {
-				return err
-			}
+			errs = append(errs, v.render(ctx, pod, vol, dir))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (v *volumes) remove(pod types.UID) error {
