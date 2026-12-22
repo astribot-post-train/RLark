@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -142,25 +143,42 @@ func TestStopEscalatesAndReachesTheGroup(t *testing.T) {
 	}
 }
 
-func TestStopSignalsEachProcessOnce(t *testing.T) {
-	s := testSpec(t, `trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done`)
-	cmd, err := start(fakeProot(t), s)
-	if err != nil {
+// Two SIGTERMs sent back to back merge into one, real-time signals queue: a
+// traced process stops once for each, and the last one ends the count.
+func TestSignalAllSignalsEachProcessOnce(t *testing.T) {
+	runtime.LockOSThread() // ptrace requests must come from the thread that started the process
+	defer runtime.UnlockOSThread()
+	const counted, last = syscall.Signal(40), syscall.Signal(41)
+	marker := "uid-" + strconv.Itoa(os.Getpid()) + "/" + t.Name()
+	cmd := exec.Command("sleep", "1000")
+	cmd.Env = []string{markerVariable + "=" + marker}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Ptrace: true}
+	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	logged := func() string {
-		var out bytes.Buffer
-		readLog(s.Log, corev1.PodLogOptions{}, &out, nil)
-		return out.String()
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	pid := cmd.Process.Pid
+	var status syscall.WaitStatus
+	if _, err := syscall.Wait4(pid, &status, 0, nil); err != nil { // the stop at exec
+		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); logged() == "" && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
+	signalAll(func(m string) bool { return m == marker }, map[int]bool{}, counted)
+	syscall.Kill(pid, last)
+	count := 0
+	for {
+		if err := syscall.PtraceCont(pid, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := syscall.Wait4(pid, &status, 0, nil); err != nil {
+			t.Fatal(err)
+		}
+		if status.StopSignal() == last {
+			break
+		}
+		count++
 	}
-	stop(s.Marker, 500*time.Millisecond)
-	cmd.Wait()
-	waitLogged(t, s)
-	if got := logged(); strings.Count(got, "term\n") != 1 {
-		t.Fatalf("log %q, want one SIGTERM", got)
+	if count != 1 {
+		t.Fatalf("signalled %d times, want once", count)
 	}
 }
 
