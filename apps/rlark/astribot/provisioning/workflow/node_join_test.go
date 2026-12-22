@@ -531,6 +531,52 @@ func TestATunnelWhosePeersHoldTheKeyButDoNotShakeHandsSaysUDP(t *testing.T) {
 	}
 }
 
+// A tunnel retried long after its declaration (the network was repaired meanwhile) is waited for as long as a new one.
+func TestARetriedTunnelIsWaitedForAnew(t *testing.T) {
+	s, report := tunnelScene(t, time.Second)
+	report(map[string]interface{}{"name": "cluster-a/box"})
+	status := newJoinStatus("SHA256:box")
+	status.Phase = rlarkv1alpha1.ClusterProvisionFailed
+	status.Facts = rlarkv1alpha1.NodeJoinFacts{Route: rlarkv1alpha1.NodeJoinRouteTunnel, DeclaredHub: true, TunnelAddress: "10.254.240.6", PublicKey: joinKey}
+	addTiming(&status.Facts, "status.declared", time.Now().Add(-time.Hour))
+	setStage(&status.Stages, &status.Stage, stageTunnel, rlarkv1alpha1.ClusterProvisionStageFailed, "", "no answer")
+	if _, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Create(context.Background(), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box"},
+		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	s.probe = func(round int) string {
+		if round < 3 {
+			return "status={\"peers\":[]}\nreached=no\n"
+		}
+		return "status={\"peers\":[]}\nreached=yes\n"
+	}
+	s.follow = sshJoinExit + "1"
+	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
+		t.Fatalf("retry = %d %v", code, out)
+	}
+	if tunnel := joinStageOf(s.wait(), stageTunnel); tunnel.State != rlarkv1alpha1.ClusterProvisionStageDone || s.rounds != 3 {
+		t.Fatalf("tunnel %+v after %d rounds", tunnel, s.rounds)
+	}
+}
+
+// An installer that failed after its Node registered is said to have failed, on the stage and the admission, also when
+// the member API does not confirm the Node. Its last line may hold colours and be longer than an annotation keeps.
+func TestAnInstallersFailureIsKeptWhenItsNodeIsNotConfirmed(t *testing.T) {
+	s := newJoinScene(t, joinNetwork(nil, nil))
+	s.nativeNodeUID("another-uid")
+	s.reach["10.11.14.128:18443"] = true
+	s.follow = "RLARK_SSH_JOIN created-join-1\nRLARK_JOIN_NODE_UID box original-native-uid\n\x1b[31mFAILED: " + strings.Repeat("镜像", 300) + "\n" + sshJoinExit + "1"
+	s.create()
+	install := joinStageOf(s.wait(), stageInstall)
+	if !strings.Contains(install.Message, "the installer stopped (exit 1): \x1b[31mFAILED") || !strings.Contains(install.Message, "UID") {
+		t.Fatalf("install %+v", install)
+	}
+	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
+	if !strings.Contains(admission.GetAnnotations()[stationidentity.AdmissionInstallFailureAnnotation], "FAILED: 镜像") {
+		t.Fatalf("annotations %v", admission.GetAnnotations())
+	}
+}
+
 // A line whose end was not followed (the Gateway lost the machine) is retried by following the unit that still runs,
 // with no new code.
 func TestARetryOfInstallFollowsTheUnitThatStillRuns(t *testing.T) {

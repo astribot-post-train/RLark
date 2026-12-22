@@ -53,11 +53,8 @@ func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 		return "", err
 	}
 	started := provisioning.LastLine(out, "tunnel service started")
-	since, declared := timingOf(j.Status.Facts, "status.declared")
-	if !declared {
-		since = joinClock()
-	}
-	readback, err := r.g.awaitTunnel(ctx, machine, j.Spec.ClusterID+"/"+j.Spec.NodeName, document, endpoint, since, &j.Status.Facts,
+	// The wait counts from here, not from the declaration: a retry after the network was repaired waits as long.
+	readback, err := r.g.awaitTunnel(ctx, machine, j.Spec.ClusterID+"/"+j.Spec.NodeName, document, endpoint, joinClock(), &j.Status.Facts,
 		func(message string) { r.line(ctx, stageTunnel, message) })
 	return started + "; " + readback, err
 }

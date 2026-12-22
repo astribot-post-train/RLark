@@ -197,15 +197,6 @@ func addTiming(facts *rlarkv1alpha1.NodeJoinFacts, event string, at time.Time) {
 	}
 }
 
-func timingOf(facts rlarkv1alpha1.NodeJoinFacts, event string) (time.Time, bool) {
-	for _, t := range facts.Timings {
-		if t.Event == event {
-			return t.At.Time, true
-		}
-	}
-	return time.Time{}, false
-}
-
 func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
 	machine, err := r.needMachine(ctx)
 	if err != nil {
@@ -422,7 +413,7 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	// The log of an earlier join goes first: what is followed is this one's.
 	if out, err := machine.Run(ctx, "rm -f "+sshJoinLog+" && systemd-run --unit="+sshJoinUnit+" --collect --quiet /bin/sh -c "+
 		nodessh.Quote(joinInstallCommand(j, issued.Command)), nil, nil); err != nil {
-		return fmt.Errorf("start the join on the machine (is one already running?): %s", strings.TrimSpace(out))
+		return fmt.Errorf("start the join on the machine (is one already running?): %s: %w", strings.TrimSpace(out), err)
 	}
 	return nil
 }
@@ -445,18 +436,18 @@ func (r *nodeJoinRun) followInstall(ctx context.Context, machine provisioning.Ma
 			r.line(ctx, stageInstall, line)
 		}
 	})
-	if err := r.g.recordJoinedNodeUID(ctx, j, strings.Join(receipts, "\n")); err != nil {
-		return "", err
-	}
+	uidErr := r.g.recordJoinedNodeUID(ctx, j, strings.Join(receipts, "\n"))
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("lost the join on the machine before its end (see %s on the machine): %w", sshJoinLog, err)
+		return "", errors.Join(fmt.Errorf("lost the join on the machine before its end (see %s on the machine): %w", sshJoinLog, err), uidErr)
 	case status == "":
-		return "", fmt.Errorf("the join on the machine wrote no end (see %s on the machine); its last line: %s", sshJoinLog, last)
+		return "", errors.Join(fmt.Errorf("the join on the machine wrote no end (see %s on the machine); its last line: %s", sshJoinLog, last), uidErr)
 	case status != "0":
 		failure := "the installer stopped (exit " + status + "): " + last
 		r.g.markInstallFailure(admission, failure)
-		return r.installReadback(ctx, admission, sshJoinExit+status), errors.New(failure)
+		return r.installReadback(ctx, admission, sshJoinExit+status), errors.Join(errors.New(failure), uidErr)
+	case uidErr != nil:
+		return "", uidErr
 	}
 	return r.installReadback(ctx, admission, sshJoinExit+"0; "+last), nil
 }
@@ -479,9 +470,9 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if len(failure) > 1000 {
-		failure = failure[:1000]
+		failure = strings.ToValidUTF8(failure[:1000], "")
 	}
-	patch := []byte(fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`, stationidentity.AdmissionInstallFailureAnnotation, failure))
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{stationidentity.AdmissionInstallFailureAnnotation: failure}}})
 	if _, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(admission.Namespace).Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", admission.String())
 	}
