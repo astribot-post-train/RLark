@@ -18,11 +18,11 @@
 | `apps/rlark-ui/src/astribot/` | 控制台我们的页面；测试 `apps/rlark-ui/tests/astribot-*.test.mjs` 和 `apps/rlark-ui/tests/astribot/` |
 | `apps/rlark/pkg/addons/catalog/` | 我们加的 Addon：`csi-driver-nodepath`、`node-ingress-shaping`、`node-kernel`、`node-ssh-keys`、`nvidia-gpu`、`package-proxy`、`rdma-device-plugin`、`registry-trust`、`s1u-robot`、`site-registry`、`storage-relay` |
 
-官方 Go 包里我们加的文件都叫 `astribot_<名字>.go`，所以 `git ls-files '*astribot*'` 列出我们的代码。例外只有生成的代码、上面的 Addon 目录和数据库迁移文件（文件名是迁移顺序）。改了哪些官方文件、为什么，见 [upstream.md](docs/upstream.md)。
+官方 Go 包里我们加的文件都叫 `astribot_<名字>.go`，所以 `git ls-files '*astribot*'` 列出我们的代码。共用脚本在 `astribot_shared/`。例外只有生成的代码、上面的 Addon 目录和数据库迁移文件（文件名是迁移顺序）。改了哪些官方文件、为什么，见 [upstream.md](docs/upstream.md)。
 
 ## 不能随手改的字节
 
-- **已发布的 Addon 版本不可变**。同一个“名字@版本”内容一变，Gateway 就回 409。改 `apps/rlark/pkg/addons/catalog/<名字>/` 下任何文件，同时升它 `addon.yaml` 的 `version`。
+- **已发布的 Addon 版本不可变**。同一个“名字@版本”内容一变，Gateway 就回 409。改 `apps/rlark/pkg/addons/catalog/<名字>/` 下任何文件，同时升它 `addon.yaml` 的 `version`；几个 Addon 共用的脚本在 `apps/rlark/pkg/addons/astribot_shared/`（清单里写 `@shared <文件>`），改了它就升每个用到它的 Addon。
 - **Orin 上联脚本**。`astribot/s1u/orin/orin.py --uplink-setup` 的输出必须逐字节等于 `apps/rlark/pkg/addons/catalog/s1u-robot/bootstrap/orin-uplink.sh`（`astribot/s1u/tests/test_s1u.py` 检查），所以那里的注释还写着旧路径 `extensions/s1u`。改 `orin.py` 的这段输出或 `s1u-orin-uplink.service`，就重新生成这个文件（`python3 astribot/s1u/orin/orin.py --uplink-setup > apps/rlark/pkg/addons/catalog/s1u-robot/bootstrap/orin-uplink.sh`）并升 `s1u-robot` 的版本。
 - **生成物**（CRD、clientset、deepcopy、控制台的 `src/generated`、`reference/crd.md`）不手改：`make generate`，`make verify-generated` 检查。
 

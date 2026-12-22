@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"testing"
 
@@ -103,7 +104,8 @@ func TestRcloneControllerFollowsItsSelector(t *testing.T) {
 }
 
 // Item.Render repeats the official embeddedAddon.Render (parameter defaults, template data and functions). Every
-// built-in item must come out of both the same (the bytes, or the error of a value a template cannot take), so a change official RLark makes to its own shows here.
+// built-in item must come out of both the same (the bytes, or the error of a value a template cannot take), so a change
+// official RLark makes to its own shows here. The official one knows no @shared lines: they are filled in after it.
 func TestItemsRenderAsTheOfficialRegistryDoes(t *testing.T) {
 	for name, item := range Catalog.builtIn {
 		values := map[string]string{}
@@ -114,6 +116,12 @@ func TestItemsRenderAsTheOfficialRegistryDoes(t *testing.T) {
 		}
 		official, _ := Registry.Get(name)
 		want, wantErr := official.Render(values, "rlark-system", name, "uid")
+		for i := range want {
+			var err error
+			if want[i].Raw, err = withShared(want[i].Raw, os.DirFS("astribot_shared")); err != nil {
+				t.Fatal(err)
+			}
+		}
 		got, err := item.Render(values, "rlark-system", name, "uid")
 		if fmt.Sprint(err) != fmt.Sprint(wantErr) || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s renders differently from the official registry: official %v, item %v", name, wantErr, err)
