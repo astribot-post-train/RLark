@@ -243,3 +243,16 @@ test("a storage edit that does not go through says the save failed", async () =>
   await findAll(page(), ({ type }) => type === "form")[0].props.onSubmit({ preventDefault() {} });
   assert.match(JSON.stringify(alerts(page())), /Failed to save storage class/);
 });
+
+test("a robot model catalog that cannot be read is not called empty", async () => {
+  const { react, render } = hookRuntime();
+  const { RobotModelsPage } = loadPage("RobotModels.tsx", {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    "../api": { robotModelsApi: { list: () => refused("502") } },
+  }, { Error });
+  const page = () => render(() => RobotModelsPage({ zh: false }));
+  page();
+  await settle();
+  assert.deepEqual(plain(alerts(page())), ["502"]);
+  assert.doesNotMatch(JSON.stringify(page()), /catalog is empty/);
+});

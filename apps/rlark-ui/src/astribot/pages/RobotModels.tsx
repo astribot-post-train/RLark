@@ -175,6 +175,7 @@ export function RobotModelsPage({
     );
     if (!(await confirmInPage(prompt, t("删除", "Delete"), zh))) return;
     setBusy(model.name);
+    setError("");
     robotModelsApi.delete(model.name)
       .then(() => {
         setModels((current) => current.filter((entry) => entry.name !== model.name));
@@ -229,7 +230,7 @@ export function RobotModelsPage({
           {t("加载中…", "Loading…")}
         </p>
       ) : models.length === 0 ? (
-        <p className="muted">{t("目录为空。", "The catalog is empty.")}</p>
+        !error && <p className="muted">{t("目录为空。", "The catalog is empty.")}</p>
       ) : (
         <div className="robot-model-grid">
           {models.map((model) => (
