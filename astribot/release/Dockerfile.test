@@ -9,13 +9,13 @@ ARG GOFLAGS
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    { for module in api apps/rlark apps/embodied-runtime sdks/execution-go test/e2e; do \
+    ( for module in api apps/rlark apps/embodied-runtime sdks/execution-go test/e2e; do \
         (cd $module && go vet ./... && go test ./...) || exit 1; \
       done; \
       # Station's two modules are not in go.work: each is built by itself.
       for module in astribot/station astribot/station-gateway; do \
         (cd $module && GOWORK=off go vet ./... && GOWORK=off go test ./...) || exit 1; \
-      done; } > /go-tests.log 2>&1 || { cat /go-tests.log; exit 1; }
+      done ) > /go-tests.log 2>&1 || { cat /go-tests.log; exit 1; }
 
 FROM ${NODE_IMAGE} AS console
 ARG NPM_REGISTRY=https://registry.npmjs.org/
