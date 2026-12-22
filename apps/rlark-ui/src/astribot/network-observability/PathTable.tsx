@@ -67,7 +67,7 @@ function PathRow({ item, state, lang, clusterNameById, onSelect }: PathRowProps)
       <td className="netobs-mono">{business ? formatDirectionalRate(item.business) : "—"}</td>
       <td className="netobs-mono">{diagnostic ? formatNoReplyRate(item.probe) : "—"}</td>
       <td className="netobs-mono">{diagnostic ? formatRttMs(item.probe?.rttP95Ms) : "—"}</td>
-      <td className="netobs-mono">{formatRttMs(item.probe?.connectP95Ms)}</td>
+      <td className="netobs-mono">{diagnostic ? formatRttMs(item.probe?.connectP95Ms) : "—"}</td>
       <td className="netobs-mono">{formatUtcClock(item.probe?.lastUpdatedAt ?? item.business?.lastUpdatedAt)}</td>
     </tr>
   );

@@ -38,14 +38,14 @@ interface StationCardProps {
   labels?: Record<string, string>;
   powerNote?: string;
   siteDataState: "loading" | "ready" | "unavailable";
-  now: number;
+  now?: number;
   zh: boolean;
   expanded: boolean;
   chosen: boolean;
   power: StationPower;
   restart?: StationRestart;
-  recheck: StationRecheck;
-  rejoin: StationRejoinControl;
+  recheck?: StationRecheck;
+  rejoin?: StationRejoinControl;
   variant: StationCardVariant;
   liveEnabled: boolean;
   fps: CameraFps;
@@ -54,7 +54,8 @@ interface StationCardProps {
   holderMachine?: Machine;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
   // "guest" is the robot operator's page: power, driver, hold-to-home and restart, plus JPEG
-  // snapshots of a bound robot. None of the administrator's other controls.
+  // snapshots of a bound robot. None of the administrator's other controls, nor the facts and recovery
+  // line, which take now, recheck and rejoin: the operator API reports nothing for them.
   surface?: "admin" | "guest";
   guestActions?: ReactNode;
   chooseDisabled?: boolean;
@@ -79,13 +80,14 @@ export const StationCard = memo(function StationCard(props: StationCardProps) {
 });
 
 // What a rejoin under way last published for the card; until then, what the page read.
-function useRejoinObservation({ liveKey, task }: StationRejoinControl) {
+function useRejoinObservation(rejoin?: StationRejoinControl) {
+  const liveKey = rejoin?.liveKey ?? "";
   const subscribe = useCallback(
     (listener: () => void) => subscribeRejoinObservation(liveKey, listener),
     [liveKey],
   );
   const read = useCallback(() => readRejoinObservation(liveKey), [liveKey]);
-  return useSyncExternalStore(subscribe, read, () => undefined) ?? task;
+  return useSyncExternalStore(subscribe, read, () => undefined) ?? rejoin?.task;
 }
 
 function placeholderText({ held, offline }: StationTileState, zh: boolean): string | undefined {
@@ -112,7 +114,7 @@ function StationTile({
   const commands = useRobotCommands(station, labels, annotations, zh);
   const observedRejoin = useRejoinObservation(rejoin);
 
-  const published = publishedCameras(siteNode?.cameras ?? cameraReport);
+  const published = publishedCameras(cameraReport ?? siteNode?.cameras);
   const versions = robotVersions(annotations, published, zh);
   const fetchPictures = admin || guestMediaActive === true;
   const reportedCells = admin
@@ -124,7 +126,7 @@ function StationTile({
   const poseRobot = {
     key: `${namespace}/${name}`, node: name, namespace, labels: placeholder ? {} : labels, powerNote,
   };
-  const recoveryHint = offline && !retired ? stationRecoveryHint(station, now, zh) : "";
+  const recoveryHint = admin && offline && !retired ? stationRecoveryHint(station, now!, zh) : "";
   const faulted = tile.power === "fault" || tile.power === "estop" || robotSelfCheckState(labels) === "failed";
   const tileAlert = (!offline && faulted) || Boolean(robotMaintenanceState(labels));
   const shared = { tile, poseRobot, annotations, desiredPose, commands, restart, admin, zh };
@@ -158,13 +160,15 @@ function StationTile({
           power={power} guestActions={guestActions}
         />
       </footer>
-      <dl className="station-tile-facts">
-        {stationFacts(station, cluster, now, zh).slice(0, 3).map((fact) => (
-          <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>
-        ))}
-      </dl>
-      {admin && (recoveryHint || rejoin.notice || observedRejoin) && (
-        <StationTileRecovery hint={recoveryHint} recheck={recheck} rejoin={rejoin} observed={observedRejoin} zh={zh} />
+      {admin && (
+        <dl className="station-tile-facts">
+          {stationFacts(station, cluster, now!, zh).slice(0, 3).map((fact) => (
+            <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>
+          ))}
+        </dl>
+      )}
+      {admin && (recoveryHint || rejoin!.notice || observedRejoin) && (
+        <StationTileRecovery hint={recoveryHint} recheck={recheck!} rejoin={rejoin!} observed={observedRejoin} zh={zh} />
       )}
     </article>
   );

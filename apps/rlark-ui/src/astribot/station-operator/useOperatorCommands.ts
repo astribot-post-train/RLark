@@ -181,7 +181,13 @@ async function sendOperatorAction(token: string, action: Action, commands: Prepa
     const { name, ...body } = data;
     const query = new URLSearchParams({ namespace: target.metadata.namespace });
     const path = `${API_BASE}/nodes/${encodeURIComponent(name)}/machine-restart?${query}`;
-    return [await readJSON<Receipt>(path, { method: "POST", ...jsonCommand(token, body) })];
+    // The server refuses a restart with its receipt under the refusal's HTTP status; the batches answer 200.
+    const receipt = await readJSON<Receipt>(path, { method: "POST", ...jsonCommand(token, body) })
+      .catch((error: { body?: Receipt }) => {
+        if (!error.body?.reason) throw error;
+        return error.body;
+      });
+    return [receipt];
   }
   const robots = commands.map((command) => command.data);
   if (action === "stop") {
@@ -232,7 +238,6 @@ export function useOperatorCommands(session: Session | undefined, setMessage: (m
       const accepted = `已接收 ${commands.length - refused.length} / ${commands.length} 条指令`;
       setMessage(refused.length ? `${accepted}；未接收：${refused.join("、")}` : accepted);
     } catch (error) {
-      if ((error as { status?: number }).status === 409) commands.forEach(({ key }) => requests.current.delete(key));
       setMessage((error as Error).message);
     } finally {
       inFlight.current = false;

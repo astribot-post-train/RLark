@@ -8,14 +8,15 @@ import {
 
 export function buildStationKpis(
   metaByKey: Map<string, StationFleetMeta>,
+  robotPlaces: Set<string>,
   metrics: StationSummary,
   robotCount: number,
   zh: boolean,
 ): { id: SummaryFilter; label: string; count: number }[] {
   const t = bilingual(zh);
-  const metas = [...metaByKey.values()];
+  const metas = [...metaByKey];
   const matching = (filter: SummaryFilter) =>
-    metas.filter((meta) => matchesSummaryFilter(meta, "", filter)).length;
+    metas.filter(([key, meta]) => matchesSummaryFilter(meta, "", filter, robotPlaces.has(key))).length;
   return [
     { id: "robots", label: t("机器人总数", "Robots"), count: robotCount },
     { id: "allClear", label: t("完全正常", "All clear"), count: matching("allClear") },

@@ -154,3 +154,22 @@ test("a stage update is published only to that card", () => {
   stopB();
   clearRejoinObservations();
 });
+
+test("the demo's rejoin goes through the stages in order", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  globalThis.sessionStorage ??= { getItem: () => null, setItem() {} };
+  const { rejoinRoute } = await import("../dist/test/astribot/mockRejoin.js");
+  const { mockStationClusterNames } = await import("../dist/test/astribot/mockStations.js");
+  const call = async (method, path, body) => (await rejoinRoute(method, path,
+    new Request(`http://console.test${path}`, { method, body: body && JSON.stringify(body) }))).json();
+  const { data } = await call("POST", "/api/v1/station/machines/machine-s1u-02/rejoin",
+    { cluster_id: mockStationClusterNames.robot, request_id: "demo" });
+  const lines = [];
+  for (let second = 0; second < 7; second++) {
+    const { status } = await call("GET", `/api/v1/station/node-operations/${data.metadata.name}`);
+    lines.push(describeRejoin(status.phase, status.stage, "", false).text);
+    t.mock.timers.tick(1000);
+  }
+  assert.deepEqual([...new Set(lines)], [["Pending"], ["Running", "Preflight"], ["Running", "VerifyNode"], ["Succeeded", "VerifyRLark"]]
+    .map(([phase, completed]) => describeRejoin(phase, completed, "", false).text));
+});

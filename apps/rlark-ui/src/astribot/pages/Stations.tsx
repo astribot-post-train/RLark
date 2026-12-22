@@ -160,7 +160,7 @@ function WallControls({ page }: { page: StationsPageModel }) {
 function filterControl(page: StationsPageModel): StationsFilterControl {
   const { filters, fleet, zh } = page;
   return {
-    kpis: buildStationKpis(fleet.metaByKey, fleet.metrics, fleet.robotCount, zh),
+    kpis: buildStationKpis(fleet.metaByKey, fleet.robotPlaces, fleet.metrics, fleet.robotCount, zh),
     summary: filters.summaryFilter,
     onSummary: (id) => filters.setSummaryFilter(id === filters.summaryFilter ? "" : id),
     alertOnly: filters.alertOnly,

@@ -631,7 +631,7 @@ export function JobsPage({
           phases={phaseFilter}
           onPhases={setPhaseFilter}
           gpuOnly={gpuOnly}
-          onGPUOnly={setGPUOnly}
+          onGPUOnly={publicSummary ? undefined : setGPUOnly}
           zh={zh}
         />
       </PageToolbar>

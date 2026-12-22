@@ -6,7 +6,7 @@ import { isActiveGPUJob } from "../lib/jobQuickFilters";
 import "./jobQuickFilters.css";
 
 // The one-click filters beside the Job search. Running is the status column's own filter, so the two never disagree;
-// the GPU filter combines with every other one.
+// the GPU filter combines with every other one, and is left out (no onGPUOnly) where the Jobs do not say their GPUs.
 export function JobQuickFilters({
   jobs,
   phases,
@@ -19,7 +19,7 @@ export function JobQuickFilters({
   phases: string[];
   onPhases: (phases: string[]) => void;
   gpuOnly: boolean;
-  onGPUOnly: (on: boolean) => void;
+  onGPUOnly?: (on: boolean) => void;
   zh: boolean;
 }) {
   const t = bilingual(zh);
@@ -39,20 +39,22 @@ export function JobQuickFilters({
           {jobs.filter((job) => effectiveJobPhase(job) === "Running").length}
         </strong>
       </button>
-      <button
-        type="button"
-        className="secondary-button job-quick-filter"
-        aria-pressed={gpuOnly}
-        title={t(
-          "只看申请了 GPU 且还没结束的任务（运行、排队、停止中），再点一次取消",
-          "Only unfinished jobs that ask for GPUs (running, queued or stopping); press again to clear",
-        )}
-        onClick={() => onGPUOnly(!gpuOnly)}
-      >
-        <Cpu size={14} />
-        {t("GPU 任务", "GPU jobs")}
-        <strong>{jobs.filter(isActiveGPUJob).length}</strong>
-      </button>
+      {onGPUOnly && (
+        <button
+          type="button"
+          className="secondary-button job-quick-filter"
+          aria-pressed={gpuOnly}
+          title={t(
+            "只看申请了 GPU 且还没结束的任务（运行、排队、停止中），再点一次取消",
+            "Only unfinished jobs that ask for GPUs (running, queued or stopping); press again to clear",
+          )}
+          onClick={() => onGPUOnly(!gpuOnly)}
+        >
+          <Cpu size={14} />
+          {t("GPU 任务", "GPU jobs")}
+          <strong>{jobs.filter(isActiveGPUJob).length}</strong>
+        </button>
+      )}
     </>
   );
 }

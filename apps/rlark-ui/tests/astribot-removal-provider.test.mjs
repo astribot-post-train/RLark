@@ -33,7 +33,13 @@ async function mountProvider({ pages, removeNode }) {
   progress().registerClusters(["cluster"]);
   await settled();
   const toast = () => mounted.current.props.children[2]?.props?.toast;
-  return { progress, requestIDs, toast, entry: () => progress().entryFor("cluster", "worker-1") };
+  // The drawer of the node's removal; it is the last of what the provider draws.
+  const drawer = async () => {
+    progress().openDrawer("cluster", "worker-1");
+    await settled();
+    return mounted.current.props.children[3].props;
+  };
+  return { browser, drawer, progress, requestIDs, toast, entry: () => progress().entryFor("cluster", "worker-1") };
 }
 
 const refuse = async () => { throw new Error("Station API request failed"); };
@@ -63,8 +69,8 @@ test("a retry is followed although the list still answers with the failed remova
     pages: () => [{ items }], removeNode: () => new Promise((resolve) => { answer = resolve; }),
   });
   const retried = progress().retry("cluster", "worker-1");
-  // A node refresh reads the list again while the request is out.
-  progress().registerClusters(["cluster"]);
+  // A new node reads the list again while the request is out.
+  progress().registerNodes("cluster", [{ name: "worker-9" }]);
   await settled();
   assert.equal(entry().operation, undefined);
   answer(removal("new", "Running", { ageHours: 0 }));
@@ -93,7 +99,33 @@ test("each press asks under an ID of its own", async () => {
 test("reading ended removals that no longer apply redraws nothing", async () => {
   const { progress } = await mountProvider({ pages: () => [{ items: [removal("ancient", "Failed", { ageHours: 48 })] }], removeNode: refuse });
   const before = progress().entries;
-  progress().registerClusters(["cluster"]);
+  progress().registerNodes("cluster", [{ name: "worker-9" }]);
   await settled();
   assert.equal(progress().entries, before);
+});
+
+test("a dismissed removal stays away while the server lists it, and a later one shows", async () => {
+  let items = [removal("older", "Failed", { ageHours: 3 }), removal("old", "Failed")];
+  const { drawer, entry, progress } = await mountProvider({ pages: () => [{ items }], removeNode: refuse });
+  (await drawer()).onDismiss();
+  progress().registerNodes("cluster", [{ name: "worker-9" }]);
+  await settled();
+  assert.equal(entry(), undefined);
+  items = [...items, removal("new", "Blocked", { ageHours: 0 })];
+  progress().registerNodes("cluster", []);
+  await settled();
+  assert.equal(entry().operation.metadata.name, "new");
+});
+
+test("a node refresh without a new cluster leaves the poller alone, which still sees removals started elsewhere", async () => {
+  let items = [];
+  let reads = 0;
+  const { browser, entry, progress } = await mountProvider({ pages: () => (reads++, [{ items }]), removeNode: refuse });
+  progress().registerClusters(["cluster"]);
+  await settled();
+  assert.equal(reads, 1);
+  items = [removal("elsewhere", "Running", { ageHours: 0 })];
+  [...browser.timers.values()].at(-1)();
+  await settled();
+  assert.equal(entry().operation.metadata.name, "elsewhere");
 });

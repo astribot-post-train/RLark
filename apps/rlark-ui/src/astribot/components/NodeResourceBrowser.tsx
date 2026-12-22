@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, LayoutGrid } from "lucide-react";
+import { hasAuthSession } from "../../api";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { ColumnFilterButton, PageToolbar, Pagination, RefreshOverlay, useColumnFilter } from "../../components/shared";
 import type { Phase } from "../../data";
@@ -199,7 +200,8 @@ export function NodeResourceBrowser({
   const { openKey, anchorRect, openFor, close } = useColumnFilter();
   const browser = useNodeBrowserFilters({ nodes, clusters, nodeWorkloads, nodeNetworks, c, zh, initialCategory, initialQuery });
   const { pagedNodes } = browser;
-  const { machines: holderMachines, lan } = useRobotMachines(nodes.length > 0, true);
+  // Operators and viewers open this page too; IAM refuses them the Machines and records every refusal.
+  const { machines: holderMachines, lan } = useRobotMachines(hasAuthSession("admin") && nodes.length > 0, true);
   const onlineCount = browser.filteredNodes.filter((node) => node.status?.phase === "Online").length;
   const selectable = Boolean(selectedNodeKeys && onSelectionChange);
   const pagedKeys = pagedNodes.map(nodeKey);

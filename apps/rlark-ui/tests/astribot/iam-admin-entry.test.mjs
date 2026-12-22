@@ -31,7 +31,7 @@ async function openPortal(pathname, role) {
     cover() {},
     onUnauthorized() {},
     onPageShow() {},
-    onLogoutBroadcast() {},
+    onBroadcast() {},
     broadcastLogout() {},
   });
 

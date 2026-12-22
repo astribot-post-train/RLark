@@ -32,8 +32,6 @@ const phaseTabs = [
   { value: "Conflict", label: "冲突" },
 ];
 const modes: [FleetViewMode, string][] = [["cards", "卡片"], ["wall", "监控墙"]];
-const idleRecheck = { pending: false, run: () => {} };
-const idleRejoin = { liveKey: "guest-operator", notice: "", pending: false, reason: "", press: () => {}, manual: () => {} };
 
 export interface GuestStationsPageProps {
   stations: RobotStation[];
@@ -62,7 +60,6 @@ type GuestCardControls = Pick<GuestStationsPageProps,
   selected: string[];
   onToggleSelect: (key: string, checked: boolean) => void;
   onZoom: (zoom: GuestZoom) => void;
-  now: number;
 };
 
 interface GuestZoom {
@@ -104,15 +101,14 @@ function GuestRobotActions({ station, controls }: { station: RobotStation; contr
 }
 
 function GuestStationCard({ station, controls }: { station: GuestStation; controls: GuestCardControls }) {
-  const { detail, busy, selected, onOperate, onToggleSelect, onZoom, now } = controls;
+  const { detail, busy, selected, onOperate, onToggleSelect, onZoom } = controls;
   const key = guestStationKey(station);
   return <StationCard surface="guest" variant="robot" zh station={station} node={{ metadata: { name: station.metadata.name } }}
-    nodeUID={station.spec.nodeUID} labels={station.labels} siteDataState="unavailable" now={now}
+    nodeUID={station.spec.nodeUID} labels={station.labels} siteDataState="unavailable"
     mediaClient={guestCameraMedia} mediaActive liveEnabled={false} fps={DEFAULT_CAMERA_FPS}
     expanded={detail !== undefined && guestStationKey(detail) === key}
     chosen={selected.includes(key)} chooseDisabled={!guestSelectable(station)}
     power={{ pending: busy, press: (action) => onOperate(robotPowerAfter(action, robotPowerDesired(station.labels)), [station]) }}
-    recheck={idleRecheck} rejoin={idleRejoin}
     onToggle={() => controls.onOpenDetail(station)}
     onChoose={(checked) => onToggleSelect(key, checked)}
     onZoom={(view) => onZoom({ station, view, cell: guestPictureCells(station).find((cell) => cell.view === view) })}
@@ -222,7 +218,6 @@ export function GuestStationsPage({
   const selection = useGuestSelection(stations);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [zoom, setZoom] = useState<GuestZoom>();
-  const [now] = useState(Date.now);
   const { visible, filters, filter } = fleet;
 
   const toggleGroup = (id: string) => {
@@ -237,7 +232,7 @@ export function GuestStationsPage({
         setZoom({ station, view, cell: guestHeadWallCells(station).find((cell) => cell.view === view) })} />;
     if (visible.length === 0) return <div className="stations-state muted">没有匹配的场站节点</div>;
     return <GuestStationGroups fleet={fleet} collapsed={collapsed} onToggleGroup={toggleGroup}
-      controls={{ ...robotControls, selected: selection.selected, onToggleSelect: selection.toggle, onZoom: setZoom, now }} />;
+      controls={{ ...robotControls, selected: selection.selected, onToggleSelect: selection.toggle, onZoom: setZoom }} />;
   };
 
   // This entry has no admin shell. The shared main column is the scrollport;

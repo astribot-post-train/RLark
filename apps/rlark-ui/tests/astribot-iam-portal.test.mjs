@@ -32,11 +32,12 @@ function consoleTab({ path = "/admin/iam", hash = "", stored = {}, session, sess
   Object.defineProperty(globalThis, "sessionStorage", { value: store, configurable: true, writable: true });
   const calls = [];
   const navigations = [];
+  const reloads = [];
   const unauthorizedListeners = [];
   const native = { unauthorized: 0 };
   const counters = { covers: [], broadcasts: 0 };
   let pageShow = () => {};
-  let logoutBroadcast = () => {};
+  let broadcast = () => {};
   const [pathname, ...query] = path.split("?");
   const portal = createIamPortal({
     location: {
@@ -44,6 +45,7 @@ function consoleTab({ path = "/admin/iam", hash = "", stored = {}, session, sess
       search: query.length ? `?${query.join("?")}` : "",
       hash,
       replace: (url) => void navigations.push(url),
+      reload: () => void reloads.push(pathname),
     },
     fetch: async (url, init = {}) => {
       calls.push({ url, method: init.method ?? "GET", headers: init.headers ?? {}, signal: init.signal });
@@ -56,7 +58,7 @@ function consoleTab({ path = "/admin/iam", hash = "", stored = {}, session, sess
     onUnauthorized: (listener) => void unauthorizedListeners.push(listener),
     cover: (message) => counters.covers.push(message),
     onPageShow: (callback) => { pageShow = callback; },
-    onLogoutBroadcast: (callback) => { logoutBroadcast = callback; },
+    onBroadcast: (callback) => { broadcast = callback; },
     broadcastLogout: () => { counters.broadcasts += 1; },
   });
 
@@ -74,9 +76,9 @@ function consoleTab({ path = "/admin/iam", hash = "", stored = {}, session, sess
   }
 
   return {
-    portal, calls, navigations, store, native, counters,
+    portal, calls, navigations, reloads, store, native, counters,
     pageshow: (persisted) => pageShow(persisted),
-    receiveLogoutBroadcast: () => logoutBroadcast(),
+    receive: (message) => broadcast(message),
     registerNativeHandler,
     unauthorized,
   };
@@ -319,12 +321,20 @@ test("bfcache restoration synchronizes the session and leaves on 401", async () 
 test("a logout broadcast leaves this tab without another logout or broadcast", async () => {
   const tab = consoleTab({ stored: { "rlark-auth-token": "session-token" }, session: adminSession() });
   await tab.portal.enter();
-  tab.receiveLogoutBroadcast();
-  tab.receiveLogoutBroadcast();
+  tab.receive("logout");
+  tab.receive("logout");
   await settle();
   assert.deepEqual(tab.navigations, ["/login?next=%2Fadmin%2Fiam"]);
   assert.equal(tab.calls.filter((call) => call.url === "/api/iam/logout").length, 0);
   assert.equal(tab.counters.broadcasts, 0);
+});
+
+test("a sign-in in another tab starts this one over from the cookie's session", async () => {
+  const tab = consoleTab({ session: adminSession("admin", "token-a", "account-a") });
+  await tab.portal.enter();
+  tab.receive("login");
+  assert.deepEqual(tab.reloads, ["/admin/iam"]);
+  assert.deepEqual(tab.navigations, []);
 });
 
 // The page and the hook that holds its session.

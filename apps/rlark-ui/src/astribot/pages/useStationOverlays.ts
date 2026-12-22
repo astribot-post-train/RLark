@@ -103,7 +103,7 @@ export function useStationOverlays() {
     },
   ) => {
     const cells = cameraCells(
-      publishedCameras(context.siteNode?.cameras ?? context.cameraAnnotation),
+      publishedCameras(context.cameraAnnotation ?? context.siteNode?.cameras),
       context.zh,
       context.camerasAvailable,
     );
