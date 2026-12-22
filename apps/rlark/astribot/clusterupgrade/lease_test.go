@@ -101,3 +101,12 @@ func TestExpiredReleaseLeaseCanBeRecoveredAndFencesOriginalWriter(t *testing.T) 
 }
 
 func neverExited(context.Context, string, string) (bool, error) { return false, nil }
+
+func TestPermanentMemberAPIErrorIsReportedOnce(t *testing.T) {
+	err := retryMemberAPI(t.Context(), func(ctx context.Context) error {
+		return retryMemberAPI(ctx, func(context.Context) error { return ErrLeaseLost })
+	})
+	if !errors.Is(err, ErrLeaseLost) || err.Error() != ErrLeaseLost.Error() {
+		t.Fatalf("permanent error %q", err)
+	}
+}

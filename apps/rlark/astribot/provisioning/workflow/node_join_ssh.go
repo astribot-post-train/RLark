@@ -88,12 +88,12 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 // dialNodeJoinMachine logs in to the join's machine. A scanned machine must show its scanned host key, and is reached
 // through its site's relay when the management plane cannot dial it directly.
 func (g *Service) dialNodeJoinMachine(ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte) (provisioning.Machine, string, error) {
-	machine, name := joinMachine(j), j.Annotations[nodeJoinMachineAnnotation]
-	if name == "" {
-		return g.provisionDial(ctx, machine, password, j.Status.HostKey)
-	}
 	if len(sudoPassword) == 0 {
 		sudoPassword = password
+	}
+	machine, name := joinMachine(j), j.Annotations[nodeJoinMachineAnnotation]
+	if name == "" {
+		return g.provisionDial(ctx, machine, password, sudoPassword, j.Status.HostKey)
 	}
 	hostKey, algorithm := j.Annotations[nodeJoinHostKeyAnnotation], j.Annotations[nodeJoinHostKeyAlgorithmAnnotation]
 	connected, shown, err := provisioning.DialMachinePinned(ctx, machine, password, sudoPassword, hostKey, algorithm)

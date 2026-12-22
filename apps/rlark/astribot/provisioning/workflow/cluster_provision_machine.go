@@ -16,9 +16,10 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// DialFunc logs in to the machine with its password. A hostKey (SHA256 fingerprint) that is not empty is
-// the key the machine must show; an empty one takes the key it shows, which is answered.
-type DialFunc func(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password []byte, hostKey string) (provisioning.Machine, string, error)
+// DialFunc logs in to the machine with its password; sudoPassword is what its sudo asks for. A hostKey (SHA256
+// fingerprint) that is not empty is the key the machine must show; an empty one takes the key it shows, which is
+// answered.
+type DialFunc func(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey string) (provisioning.Machine, string, error)
 
 func (r *provisionRun) precheck(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
 	machine, err := r.needMachine(ctx)

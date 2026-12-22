@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -100,6 +101,8 @@ type joinScene struct {
 	issued bool
 	// authorized is the script that put RLark's login key on the machine.
 	authorized string
+	// sudo is the sudo password of each login.
+	sudo []string
 }
 
 func joinNetwork(nodes []interface{}, declared []interface{}) *unstructured.Unstructured {
@@ -140,7 +143,8 @@ func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...run
 	s.g = &Service{kubeClient: kube, rawClient: kubefake.NewSimpleClientset(provisionTestRecord()), stationClient: station, stationBootstrap: s.bootstrap, http: testHTTP()}
 	s.g.namespace = "default"
 	s.box = &joinBox{answer: s.answer}
-	s.g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, password []byte, _ string) (provisioning.Machine, string, error) {
+	s.g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, _ string) (provisioning.Machine, string, error) {
+		s.sudo = append(s.sudo, string(sudoPassword))
 		if string(password) != joinPassword {
 			return nil, "", &nodessh.Error{Reason: nodessh.LoginRejected, Err: errors.New("the machine refused the password")}
 		}
@@ -625,6 +629,65 @@ func TestALineThatEndedWhileTheGatewayWasDownIsNotRunAgain(t *testing.T) {
 	}
 	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || j.Annotations[nodeJoinNodeUID] != "original-native-uid" || len(s.box.scripts("systemd-run")) != 1 {
 		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("systemd-run")))
+	}
+}
+
+// The machine is lost after the code's issue is written and before its line clears the log: the log's end is an
+// earlier join's, and the retry installs the machine instead of taking that end for its own.
+func TestAnEarlierJoinsLogDoesNotEndThisInstall(t *testing.T) {
+	s := newJoinScene(t, joinNetwork(nil, nil), readyNode(0))
+	s.nativeNodeUID("original-native-uid")
+	s.reach["10.11.14.128:18443"] = true
+	s.enrolled()
+	s.last = sshJoinExit + "0"
+	earlier, own := "RLARK_SSH_JOIN earlier-join\n", "RLARK_SSH_JOIN created-join-1\nRLARK_JOIN_NODE_UID box original-native-uid\n"+s.follow
+	s.follow = earlier
+	lost := true
+	s.box.answer = func(script string) (string, error) {
+		if strings.Contains(script, "systemd-run") {
+			if lost {
+				lost = false
+				return "", errors.New("connection lost")
+			}
+			s.follow = own
+		}
+		return s.answer(script)
+	}
+	s.create()
+	if j := s.wait(); j.Status.Stage != stageInstall || j.Status.Facts.AdmissionIssuedAt == nil {
+		t.Fatalf("status %+v", j.Status)
+	}
+	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
+		t.Fatalf("retry = %d %v", code, out)
+	}
+	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("systemd-run")) != 2 {
+		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("systemd-run")))
+	}
+}
+
+// A machine entered by hand is logged in to with the sudo password given, when it is created and when it is retried;
+// without one, sudo takes the login password. Neither is kept.
+func TestAHandEnteredMachineTakesItsSudoPassword(t *testing.T) {
+	const sudoPassword = "Sudo-Password-Of-The-Machine"
+	s := newJoinScene(t, joinNetwork(nil, nil))
+	s.reach["10.11.14.128:18443"] = true
+	s.follow = "10:00:00 loading the installer"
+	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","user":"ops","password":"`+joinPassword+`","sudo_password":"`+sudoPassword+`"}`); code != http.StatusCreated {
+		t.Fatalf("create = %d %v", code, out)
+	}
+	s.wait()
+	for _, body := range []string{`{"password":"` + joinPassword + `","sudo_password":"` + sudoPassword + `"}`, `{"password":"` + joinPassword + `"}`} {
+		if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", body); code != http.StatusAccepted {
+			t.Fatalf("retry = %d %v", code, out)
+		}
+		s.wait()
+	}
+	if !slices.Equal(s.sudo, []string{sudoPassword, sudoPassword, joinPassword}) {
+		t.Fatalf("sudo passwords of the logins %q", s.sudo)
+	}
+	stored, _ := json.Marshal(s.wait())
+	if strings.Contains(string(stored)+strings.Join(s.box.ran, "\n"), sudoPassword) {
+		t.Fatalf("the sudo password is kept or on a command line: %s", stored)
 	}
 }
 

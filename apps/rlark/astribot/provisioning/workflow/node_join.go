@@ -362,6 +362,7 @@ func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		return "", err
 	}
 	state := provisioning.OutputValues(out)
+	succeeded := false
 	if facts.AdmissionIssuedAt != nil {
 		receipt, err := machine.Run(ctx, "grep -E '^("+joinAttemptLogPrefix+"|"+joinNodeUIDLogPrefix+")' "+sshJoinLog+" || true", nil, nil)
 		if err != nil {
@@ -370,11 +371,13 @@ func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		if err := r.g.recordJoinedNodeUID(ctx, j, receipt); err != nil {
 			return "", err
 		}
+		// Until this join's line starts, the log on the machine may be an earlier join's.
+		succeeded = state["last"] == sshJoinExit+"0" && strings.Contains(receipt, joinAttemptLogPrefix+string(j.UID)+"\n")
 	}
 	switch {
 	case state["active"] == "yes":
 		// Follow the original unit after a Gateway restart.
-	case facts.AdmissionIssuedAt != nil && state["last"] == sshJoinExit+"0":
+	case succeeded:
 		return r.installReadback(ctx, admission, sshJoinExit+"0"), nil
 	default:
 		if err := r.startInstall(ctx, machine, j); err != nil {

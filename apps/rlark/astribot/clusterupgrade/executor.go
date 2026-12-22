@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	apps "k8s.io/client-go/kubernetes/typed/apps/v1"
@@ -57,13 +58,18 @@ var ErrRollbackFailed = errors.New("upgrade failed and rollback did not complete
 func (e Executor) Run(ctx context.Context, target Images, nodeImage string, autoRollback bool) error {
 	checkLease := e.CheckLease
 	e.CheckLease = func(ctx context.Context) error { return retryMemberAPI(ctx, checkLease) }
-	checkpoint, exists, err := e.Checkpoints.Load(ctx)
+	var checkpoint Checkpoint
+	var exists bool
+	err := retryMemberAPI(ctx, func(call context.Context) (err error) {
+		checkpoint, exists, err = e.Checkpoints.Load(call)
+		return err
+	})
 	if err != nil {
-		return fmt.Errorf("load upgrade checkpoint: %w", err)
+		return fmt.Errorf("load upgrade checkpoint: %w", executorInterrupted(ctx, err))
 	}
 	if !exists {
 		if checkpoint, err = e.newCheckpoint(ctx, target, nodeImage); err != nil {
-			return err
+			return executorInterrupted(ctx, err)
 		}
 	} else if checkpoint.Target != target || checkpoint.NodeImage != nodeImage || checkpoint.Deployment.Name != e.ExpectedDeployment {
 		return errors.New("upgrade request differs from the persisted checkpoint")
@@ -108,15 +114,21 @@ func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage st
 	if err := e.CheckLease(ctx); err != nil {
 		return Checkpoint{}, err
 	}
-	deployment, err := ReadDeploymentTarget(ctx, e.Deployments)
-	if err != nil {
+	var deployment DeploymentTarget
+	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
+		deployment, err = ReadDeploymentTarget(call, e.Deployments)
+		return err
+	}); err != nil {
 		return Checkpoint{}, err
 	}
 	if e.ExpectedDeployment != deployment.Name {
 		return Checkpoint{}, ErrTargetChanged
 	}
-	nodes, err := e.NodeAgents.Read(ctx)
-	if err != nil {
+	var nodes NodeAgentTarget
+	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
+		nodes, err = e.NodeAgents.Read(call)
+		return err
+	}); err != nil {
 		return Checkpoint{}, err
 	}
 	if (nodes.ClusterUID == "") != (nodeImage == "") {
@@ -132,9 +144,12 @@ func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage st
 // verifyCompleted lets a replacement Pod confirm a recorded completion
 // without writing again.
 func (e Executor) verifyCompleted(ctx context.Context, checkpoint Checkpoint) error {
-	deployment, err := e.Deployments.Get(ctx, checkpoint.Deployment.Name, metav1.GetOptions{})
-	if err != nil {
+	var deployment *appsv1.Deployment
+	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
+		deployment, err = e.Deployments.Get(call, checkpoint.Deployment.Name, metav1.GetOptions{})
 		return err
+	}); err != nil {
+		return executorInterrupted(ctx, err)
 	}
 	ready, err := DeploymentAtTarget(deployment, checkpoint.Deployment, checkpoint.Target)
 	if err != nil {

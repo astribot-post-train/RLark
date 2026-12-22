@@ -164,7 +164,7 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 	case len(password) == 0 || p.Status.HostKey == "":
 		return "machine " + p.Spec.Machine.Address + " untouched (no password, or gone): undo its old control plane on it before using it again", nil
 	}
-	machine, _, err := g.provisionDial(ctx, *p.Spec.Machine, password, p.Status.HostKey)
+	machine, _, err := g.provisionDial(ctx, *p.Spec.Machine, password, password, p.Status.HostKey)
 	if err != nil {
 		return "", fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}

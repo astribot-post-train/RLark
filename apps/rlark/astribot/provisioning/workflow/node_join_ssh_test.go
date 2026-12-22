@@ -16,6 +16,7 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
@@ -159,6 +160,56 @@ func serveSSHOnConn(conn net.Conn, signer ssh.Signer) {
 				_ = request.Reply(true, nil)
 			}
 		}()
+	}
+}
+
+// On a machine entered by hand sudo reads the sudo password given, or the login password when none is.
+func TestHandEnteredMachineSudoReadsItsOwnPassword(t *testing.T) {
+	signer := sshTestSigner(t)
+	for given, want := range map[string]string{"sudo-password": "sudo-password", "": "login-password"} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = listener.Close() }()
+		read := make(chan string, 1)
+		go func() {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			config := &ssh.ServerConfig{PasswordCallback: func(_ ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+				if string(password) != "login-password" {
+					return nil, errors.New("refused")
+				}
+				return nil, nil
+			}}
+			config.AddHostKey(signer)
+			_, channels, requests, err := ssh.NewServerConn(conn, config)
+			if err != nil {
+				return
+			}
+			go ssh.DiscardRequests(requests)
+			channel, channelRequests, err := (<-channels).Accept()
+			if err != nil {
+				return
+			}
+			_ = (<-channelRequests).Reply(true, nil)
+			line, _ := bufio.NewReader(channel).ReadString('\n')
+			read <- strings.TrimSpace(line)
+			_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 0}))
+			_ = channel.Close()
+		}()
+		addr := listener.Addr().(*net.TCPAddr)
+		join := &rlarkv1alpha1.NodeJoin{Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: "ops"}}}
+		connected, _, err := (&Service{provisionDial: provisioning.DialMachine}).dialNodeJoinMachine(context.Background(), join, []byte("login-password"), []byte(given))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = connected.Close()
+		if got := <-read; got != want {
+			t.Fatalf("sudo password given %q: sudo read %q", given, got)
+		}
 	}
 }
 

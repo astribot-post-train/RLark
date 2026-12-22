@@ -21,9 +21,9 @@ type provisionSSH struct {
 }
 
 // DialMachine logs in and checks the account may use sudo.
-func DialMachine(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password []byte, hostKey string) (Machine, string, error) {
+func DialMachine(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey string) (Machine, string, error) {
 	client, shown, err := nodessh.DialPinned(ctx, machine.Address, int(machine.Port), machine.User, hostKey, "", password)
-	return withSudo(ctx, client, shown, err, machine.User, password)
+	return withSudo(ctx, client, shown, err, machine.User, sudoPassword)
 }
 
 // DialMachinePinned logs in to a host that must show the pinned key.
