@@ -1,8 +1,8 @@
 import { useMemo } from "react";
-import { Activity, ClipboardList, Search, UsersRound, X } from "lucide-react";
+import { Activity, Search, UsersRound, X } from "lucide-react";
 import { iamText as text } from "./i18n";
 import type { AuditEvent } from "./api";
-import { dateLabel, eventLabels, initials, Stats } from "./parts";
+import { dateLabel, eventLabel, eventLabels, initials, Stats } from "./parts";
 
 export type AuditFilters = { query: string; actor: string; action: string; result: "" | AuditEvent["result"]; hours: string };
 export const noAuditFilters: AuditFilters = { query: "", actor: "", action: "", result: "", hours: "" };
@@ -26,12 +26,11 @@ export function IAMAudit({ zh, events, filters, setFilters, onSelect }: {
   }), [events, filters]);
   const today = new Date().toDateString();
   const recentActors = new Set(events.filter((entry) => Date.now() - Date.parse(entry.time) < 7 * 24 * 60 * 60 * 1000).map((entry) => entry.actor)).size;
-  return <div className="iam-content"><div className="iam-page-heading"><div><span className="iam-eyebrow">{text(zh, "managementEyebrow")}</span><h1>{text(zh, "audit")}</h1><p>{text(zh, "auditDescription")}</p></div></div>
+  return <div className="iam-content"><div className="iam-page-heading"><div><span className="iam-eyebrow">{text(zh, "managementEyebrow")}</span><h1>{text(zh, "audit")}</h1><p>{text(zh, "auditDescription")} {text(zh, "auditScope")}{events.length}</p></div></div>
     <Stats items={[
       { label: text(zh, "todayEvents"), value: events.filter((entry) => new Date(entry.time).toDateString() === today).length, icon: Activity },
       { label: text(zh, "failedEvents"), value: events.filter((entry) => entry.result === "failure").length, icon: X, tone: "danger" },
       { label: text(zh, "activeActors"), value: recentActors, icon: UsersRound, tone: "accent" },
-      { label: text(zh, "retentionDays"), value: 90, icon: ClipboardList },
     ]} />
     <div className="iam-toolbar iam-audit-toolbar">
       <label className="iam-search"><Search size={17} /><span className="iam-visually-hidden">{text(zh, "searchAudit")}</span><input type="search" value={filters.query} onChange={(event) => filter({ query: event.target.value })} placeholder={text(zh, "searchAudit")} /></label>
@@ -45,7 +44,7 @@ export function IAMAudit({ zh, events, filters, setFilters, onSelect }: {
         ? <div className="iam-state"><Search size={26} /><strong>{text(zh, "noMatch")}</strong></div>
         : <div className="iam-table-wrap"><table className="iam-table iam-audit-table"><thead><tr>{(["time", "actor", "action", "target", "result", "ip"] as const).map((key) => <th key={key} scope="col">{text(zh, key)}</th>)}</tr></thead><tbody>{filteredEvents.map((entry) => <tr key={entry.id} className="iam-clickable-row" tabIndex={0} aria-label={`${text(zh, "eventDetails")}: ${entry.action} · ${entry.target}`} onClick={(event) => onSelect(entry.id, event.currentTarget)} onKeyDown={(event) => { if (event.key === "Enter") onSelect(entry.id, event.currentTarget); }}>
           <td data-label={text(zh, "time")}>{dateLabel(entry.time, zh)}</td><td data-label={text(zh, "actor")}><span className="iam-actor-cell"><span className="iam-avatar is-small">{initials(entry.actor)}</span>{entry.actor}</span></td>
-          <td data-label={text(zh, "action")}>{text(zh, eventLabels[entry.action] ?? "action")}</td><td data-label={text(zh, "target")}>{entry.target}</td>
+          <td data-label={text(zh, "action")}>{eventLabel(zh, entry.action)}</td><td data-label={text(zh, "target")}>{entry.target}</td>
           <td data-label={text(zh, "result")}><span className={`iam-pill ${entry.result === "success" ? "is-active" : "is-disabled"}`}>{text(zh, entry.result)}</span></td>
           <td data-label={text(zh, "ip")}><code>{entry.ip}</code></td>
         </tr>)}</tbody></table></div>}

@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from "react";
 import type { UsersRound } from "lucide-react";
-import type { IAMMessage } from "./i18n";
+import { iamText, type IAMMessage } from "./i18n";
 
 // Pieces the IAM views share: dates, avatars, audit action names, the stat
 // strip and the keyboard trap of the dialog and the drawer.
@@ -15,7 +15,10 @@ export const initials = (name: string) =>
 
 export const eventLabels: Record<string, IAMMessage> = {
   login: "login", logout: "logout", create: "createUser", edit: "edit", reset: "reset", disable: "disable", enable: "enable", delete: "delete", password: "changePassword", revokeSessions: "revokeSessions",
+  authorization: "authorization",
 };
+
+export const eventLabel = (zh: boolean, action: string) => (eventLabels[action] ? iamText(zh, eventLabels[action]) : action);
 
 export function Stats({ items }: { items: Array<{ label: string; value: number | string; icon: typeof UsersRound; tone?: string }> }) {
   return (

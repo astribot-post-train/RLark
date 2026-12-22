@@ -46,7 +46,7 @@
 .iam-tabs-spacer { flex: 1; }
 .iam-current-user { color: var(--iam-muted); font-size: 12px; white-space: nowrap; }
 .iam-tabs .iam-signout { min-height: 36px; color: var(--iam-danger); }
-.iam-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+.iam-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 11px; }
 .iam-stat { min-width: 0; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--iam-line); border-radius: 12px; background: var(--iam-panel); }
 .iam-stat-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; background: var(--iam-subtle); color: var(--iam-muted); }
 .iam-stat-icon.success { background: var(--iam-success-bg); color: var(--iam-success); }

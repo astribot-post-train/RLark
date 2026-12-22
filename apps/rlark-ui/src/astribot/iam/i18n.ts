@@ -16,6 +16,7 @@ const messages = {
     "追踪登录与账户管理操作。",
     "Track sign-ins and account-management actions.",
   ],
+  auditScope: ["统计和筛选覆盖的最近事件数：", "Counts and filters cover the latest events, this many: "],
   profileDescription: [
     "账户详情、安全状态与密码管理。",
     "Account details, security and password management.",
@@ -27,7 +28,6 @@ const messages = {
   todayEvents: ["今日事件", "Events today"],
   failedEvents: ["失败事件", "Failed"],
   activeActors: ["活跃操作者", "Active actors"],
-  retentionDays: ["保留天数", "Retention"],
   userColumn: ["用户", "User"],
   roleCardAdmin: [
     "拥有所有平台和身份管理权限。",
@@ -233,6 +233,7 @@ const messages = {
     "该账号已停用，请联系管理员。",
     "This account is disabled. Contact an administrator.",
   ],
+  authorization: ["访问被拒", "Access denied"],
   revokeSessions: ["撤销其他会话", "Revoke other sessions"],
   otherSessionsRevoked: ["其他会话已撤销。", "Other sessions revoked."],
   passwordRules: ["密码要求", "Password requirements"],

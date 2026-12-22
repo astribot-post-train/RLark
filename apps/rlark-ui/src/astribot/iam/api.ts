@@ -243,7 +243,8 @@ export const iamApi = {
     );
   },
   async audit() {
-    const response = await request<IAMAuditResponse>("/api/iam/audit");
+    // The most the server gives at once.
+    const response = await request<IAMAuditResponse>("/api/iam/audit?limit=500");
     return response.events.map(eventFromDto);
   },
   changePassword(input: { currentPassword: string; newPassword: string }) {

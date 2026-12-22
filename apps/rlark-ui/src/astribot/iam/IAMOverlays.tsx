@@ -2,7 +2,7 @@ import { useRef, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { iamRoleText, iamText as text, type IAMMessage } from "./i18n";
 import type { AuditEvent, IAMRole, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabels, initials, useFocusTrap } from "./parts";
+import { dateLabel, eventLabel, initials, useFocusTrap } from "./parts";
 import { userActions, type UserAction } from "./IAMUsers";
 
 export type DialogKind = "create" | UserAction;
@@ -20,7 +20,6 @@ function IAMDrawerUser({ zh, user, sessions, currentUserId, onAction }: {
   zh: boolean; user: IAMUser; sessions: IAMSessionView[]; currentUserId: string | null;
   onAction: (kind: DialogKind, user: IAMUser, trigger: HTMLElement) => void;
 }) {
-  const userSessions = sessions.filter((s) => s.userId === user.id);
   return (
     <>
       <div className="iam-drawer-person">
@@ -37,24 +36,27 @@ function IAMDrawerUser({ zh, user, sessions, currentUserId, onAction }: {
           <div><dt>{text(zh, "lastLogin")}</dt><dd>{dateLabel(user.lastLoginAt, zh)}</dd></div>
         </dl>
       </section>
-      <section className="iam-drawer-section">
-        <div className="iam-session-heading">
-          <h3>{text(zh, "sessionList")}</h3>
-          <span>{userSessions.filter((s) => !s.revokedAt).length} {text(zh, "activeSession")}</span>
-        </div>
-        <div className="iam-session-list">
-          {userSessions.length === 0 ? <p>{text(zh, "noSessions")}</p> : userSessions.map((s) => (
-            <div className="iam-session-row" key={s.id}>
-              <span className={`iam-session-dot ${s.revokedAt ? "is-revoked" : ""}`} />
-              <span>
-                <strong>{s.userAgent || text(zh, "consoleSession")}</strong>
-                <small>{dateLabel(s.lastSeenAt ?? s.createdAt, zh)} · {s.ip ?? "—"}</small>
-              </span>
-              <em>{text(zh, s.revokedAt ? "revokedSession" : "activeSession")}</em>
-            </div>
-          ))}
-        </div>
-      </section>
+      {/* The server lists the caller's own sessions only. */}
+      {user.id === currentUserId && (
+        <section className="iam-drawer-section">
+          <div className="iam-session-heading">
+            <h3>{text(zh, "sessionList")}</h3>
+            <span>{sessions.filter((s) => !s.revokedAt).length} {text(zh, "activeSession")}</span>
+          </div>
+          <div className="iam-session-list">
+            {sessions.length === 0 ? <p>{text(zh, "noSessions")}</p> : sessions.map((s) => (
+              <div className="iam-session-row" key={s.id}>
+                <span className={`iam-session-dot ${s.revokedAt ? "is-revoked" : ""}`} />
+                <span>
+                  <strong>{s.userAgent || text(zh, "consoleSession")}</strong>
+                  <small>{dateLabel(s.lastSeenAt ?? s.createdAt, zh)} · {s.ip ?? "—"}</small>
+                </span>
+                <em>{text(zh, s.revokedAt ? "revokedSession" : "activeSession")}</em>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="iam-drawer-actions">
         {user.id === currentUserId ? (
           <span className="iam-self-pill">{text(zh, "you")}</span>
@@ -75,7 +77,7 @@ function IAMDrawerEvent({ zh, event }: { zh: boolean; event: AuditEvent }) {
     <>
       <div className="iam-event-summary">
         <span className={`iam-pill ${event.result === "success" ? "is-active" : "is-disabled"}`}>{text(zh, event.result)}</span>
-        <strong>{text(zh, eventLabels[event.action] ?? "action")}</strong>
+        <strong>{eventLabel(zh, event.action)}</strong>
         <small>{dateLabel(event.time, zh)}</small>
       </div>
       <section className="iam-drawer-section">
@@ -83,7 +85,7 @@ function IAMDrawerEvent({ zh, event }: { zh: boolean; event: AuditEvent }) {
         <dl className="iam-facts">
           <div><dt>{text(zh, "actor")}</dt><dd><span className="iam-actor-cell"><span className="iam-avatar is-small">{initials(event.actor)}</span>{event.actor}</span></dd></div>
           <div><dt>{text(zh, "target")}</dt><dd>{event.target}</dd></div>
-          <div><dt>{text(zh, "action")}</dt><dd>{text(zh, eventLabels[event.action] ?? "action")}</dd></div>
+          <div><dt>{text(zh, "action")}</dt><dd>{eventLabel(zh, event.action)}</dd></div>
           <div><dt>{text(zh, "time")}</dt><dd>{dateLabel(event.time, zh)}</dd></div>
           <div><dt>{text(zh, "ip")}</dt><dd><code>{event.ip}</code></dd></div>
           <div><dt>ID</dt><dd><code>{event.id}</code></dd></div>

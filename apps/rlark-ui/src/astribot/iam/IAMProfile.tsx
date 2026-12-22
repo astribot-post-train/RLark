@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Check, KeyRound, ShieldCheck } from "lucide-react";
 import { iamRoleText, iamText as text } from "./i18n";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabels, initials } from "./parts";
+import { dateLabel, eventLabel, initials } from "./parts";
 
 export type PasswordChange = { current: string; next: string; confirm: string };
 
@@ -168,7 +168,7 @@ function ActivityCard({
         <ul className="iam-profile-activity-list">
           {events.map((event) => (
             <li className="iam-profile-activity-row" key={event.id}>
-              <span className="iam-profile-activity-action">{text(zh, eventLabels[event.action] ?? "action")}</span>
+              <span className="iam-profile-activity-action">{eventLabel(zh, event.action)}</span>
               <span className="iam-profile-activity-target">{event.target}</span>
               <time className="iam-profile-activity-time" dateTime={event.time}>{dateLabel(event.time, zh)}</time>
               <span className="iam-profile-activity-ip">{event.ip}</span>
