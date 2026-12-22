@@ -18,7 +18,6 @@ import (
 type NodeSSHConfig struct {
 	Address, User, HostKeyFingerprint string
 	Password                          []byte
-	Timeout                           time.Duration
 	// HostKeyAlgorithms are the host key types the host is asked for; a
 	// fingerprint a scan read is that of one type (ED25519).
 	HostKeyAlgorithms []string
@@ -33,6 +32,9 @@ type NodeSSHConfig struct {
 	// reached through a device whose key was verified.
 	LearnedHostKey *string
 }
+
+// nodeSSHTimeout bounds each step of a dial: a connection, a relay's answer, a handshake.
+const nodeSSHTimeout = 15 * time.Second
 
 // What a dial can say of a machine; everything else is a fault of the dial.
 var (
@@ -132,22 +134,27 @@ func (w *boundedNodeOutput) Write(p []byte) (int, error) {
 
 // DialNodeSSH pins the host key before authentication and honors cancellation
 // during both TCP connect and SSH handshake. It never logs credentials.
-// Closing the client of a host behind a jump host closes the jump host's too.
 func DialNodeSSH(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
-	if cfg.Jump == nil && cfg.Via != "" {
+	if cfg.Jump != nil {
+		return dialBehindJump(ctx, cfg)
+	}
+	if cfg.Via != "" {
 		conn, err := dialRelay(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
 		return nodeSSHHandshake(ctx, conn, cfg)
 	}
-	if cfg.Jump == nil {
-		conn, err := (&net.Dialer{Timeout: nodeSSHTimeout(cfg)}).DialContext(ctx, "tcp", cfg.Address)
-		if err != nil {
-			return nil, fmt.Errorf("connect SSH: %w", err)
-		}
-		return nodeSSHHandshake(ctx, conn, cfg)
+	conn, err := (&net.Dialer{Timeout: nodeSSHTimeout}).DialContext(ctx, "tcp", cfg.Address)
+	if err != nil {
+		return nil, fmt.Errorf("connect SSH: %w", err)
 	}
+	return nodeSSHHandshake(ctx, conn, cfg)
+}
+
+// dialBehindJump logs in to the jump host and through it to the host.
+// Closing the client closes the jump host's too.
+func dialBehindJump(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 	jump, err := DialNodeSSH(ctx, *cfg.Jump)
 	if err != nil {
 		var mismatch *SSHHostKeyMismatchError
@@ -156,7 +163,7 @@ func DialNodeSSH(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 		}
 		return nil, fmt.Errorf("%w: %v", ErrSSHJumpUnreachable, err)
 	}
-	dialing, cancel := context.WithTimeout(ctx, nodeSSHTimeout(cfg))
+	dialing, cancel := context.WithTimeout(ctx, nodeSSHTimeout)
 	defer cancel()
 	conn, err := jump.DialContext(dialing, "tcp", cfg.Address)
 	if err != nil {
@@ -178,38 +185,40 @@ func DialNodeSSH(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 // dialRelay connects to Address through the relay of its site's hub, which
 // answers one line before what follows is the host's.
 func dialRelay(ctx context.Context, cfg NodeSSHConfig) (net.Conn, error) {
-	conn, err := (&net.Dialer{Timeout: nodeSSHTimeout(cfg)}).DialContext(ctx, "tcp", cfg.Via)
+	conn, err := (&net.Dialer{Timeout: nodeSSHTimeout}).DialContext(ctx, "tcp", cfg.Via)
 	if err != nil {
 		return nil, fmt.Errorf("%w: connect to its relay %s: %v", ErrSSHRelayUnreachable, cfg.Via, err)
 	}
-	_ = conn.SetDeadline(time.Now().Add(nodeSSHTimeout(cfg)))
-	answer := make([]byte, 0, 16)
-	if _, err = io.WriteString(conn, cfg.Address+"\n"); err == nil {
-		// One byte at a time: what follows the line is the host's.
-		for one := make([]byte, 1); err == nil && !bytes.HasSuffix(answer, []byte("\n")) && len(answer) < cap(answer); {
-			if _, err = conn.Read(one); err == nil {
-				answer = append(answer, one[0])
-			}
-		}
+	_ = conn.SetDeadline(time.Now().Add(nodeSSHTimeout))
+	answer, err := askRelay(conn, cfg.Address)
+	if err == nil && answer == "ok\n" {
+		return conn, nil
 	}
-	if err != nil || string(answer) != "ok\n" {
-		_ = conn.Close()
-		switch string(answer) {
-		case "unreachable\n":
-			return nil, fmt.Errorf("%w: %s, through relay %s", ErrSSHSiteHostUnreachable, cfg.Address, cfg.Via)
-		case "refused\n":
-			return nil, fmt.Errorf("the relay %s refuses %s: the address or port is outside its site's discovery", cfg.Via, cfg.Address)
-		}
-		return nil, fmt.Errorf("%w: its relay %s answered %q: %v", ErrSSHRelayUnreachable, cfg.Via, strings.TrimSpace(string(answer)), err)
+	_ = conn.Close()
+	switch answer {
+	case "unreachable\n":
+		return nil, fmt.Errorf("%w: %s, through relay %s", ErrSSHSiteHostUnreachable, cfg.Address, cfg.Via)
+	case "refused\n":
+		return nil, fmt.Errorf("the relay %s refuses %s: the address or port is outside its site's discovery", cfg.Via, cfg.Address)
 	}
-	return conn, nil
+	return nil, fmt.Errorf("%w: its relay %s answered %q: %v", ErrSSHRelayUnreachable, cfg.Via, strings.TrimSpace(answer), err)
 }
 
-func nodeSSHTimeout(cfg NodeSSHConfig) time.Duration {
-	if cfg.Timeout <= 0 {
-		return 15 * time.Second
+// askRelay names the host to a relay and reads its one line of answer, a byte
+// at a time: what follows the line is the host's.
+func askRelay(conn net.Conn, address string) (string, error) {
+	if _, err := io.WriteString(conn, address+"\n"); err != nil {
+		return "", err
 	}
-	return cfg.Timeout
+	const longest = 16
+	answer, one := "", make([]byte, 1)
+	for len(answer) < longest && !strings.HasSuffix(answer, "\n") {
+		if _, err := conn.Read(one); err != nil {
+			return answer, err
+		}
+		answer += string(one)
+	}
+	return answer, nil
 }
 
 func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*ssh.Client, error) {
@@ -218,15 +227,14 @@ func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*s
 		_ = conn.Close()
 		return nil, errors.New("SSH address, user and verified host fingerprint are required")
 	}
-	ctx, cancel := context.WithTimeout(ctx, nodeSSHTimeout(cfg))
+	ctx, cancel := context.WithTimeout(ctx, nodeSSHTimeout)
 	defer cancel()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	var mismatch *SSHHostKeyMismatchError
 	shown := false
-	config := &ssh.ClientConfig{User: cfg.User, Auth: []ssh.AuthMethod{ssh.Password(string(cfg.Password))}, HostKeyAlgorithms: cfg.HostKeyAlgorithms, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+	pinHostKey := func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		actual := ssh.FingerprintSHA256(key)
 		shown = true
 		if learns {
@@ -238,7 +246,8 @@ func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*s
 			return mismatch
 		}
 		return nil
-	}}
+	}
+	config := &ssh.ClientConfig{User: cfg.User, Auth: []ssh.AuthMethod{ssh.Password(string(cfg.Password))}, HostKeyAlgorithms: cfg.HostKeyAlgorithms, HostKeyCallback: pinHostKey}
 	transport, channels, requests, err := ssh.NewClientConn(conn, cfg.Address, config)
 	if err != nil {
 		stop()

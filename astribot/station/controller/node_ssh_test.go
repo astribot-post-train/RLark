@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"net"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -50,7 +49,7 @@ func TestDialNodeSSHPinsHostKey(t *testing.T) {
 			_ = server.Close()
 		}
 	}()
-	cfg := NodeSSHConfig{Address: listener.Addr().String(), User: "user", Password: []byte("test"), HostKeyFingerprint: "SHA256:wrong", Timeout: time.Second}
+	cfg := NodeSSHConfig{Address: listener.Addr().String(), User: "user", Password: []byte("test"), HostKeyFingerprint: "SHA256:wrong"}
 	if client, err := DialNodeSSH(context.Background(), cfg); err == nil {
 		_ = client.Close()
 		t.Fatal("accepted wrong host key")

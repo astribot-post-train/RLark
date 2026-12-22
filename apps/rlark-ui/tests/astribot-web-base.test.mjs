@@ -140,7 +140,7 @@ test("51821 and the internal station registration are not rewritten", async () =
   const files = [
     ["../../../astribot/station-gateway/main_test.go", /d\.ListenPort = 51821/],
     ["../../../astribot/station/hack/e2e/e2e.sh", /listenPort: 51821/],
-    ["../../../astribot/station/controller/testdata/site-network.live-20261112.yaml", /listenPort: 51821/],
+    ["../../../astribot/station/controller/testdata/site-network.three-sites.yaml", /listenPort: 51821/],
     ["../../../astribot/station-gateway/testdata/computed-s1u-01-x86.json", /36\.103\.180\.169:51821/],
   ];
   for (const [path, marker] of files) {
@@ -149,7 +149,7 @@ test("51821 and the internal station registration are not rewritten", async () =
     assert.equal(text.includes("/rlark/"), false, path);
   }
   const live = await readFile(
-    new URL("../../../astribot/station/controller/testdata/site-network.live-20261112.yaml", import.meta.url),
+    new URL("../../../astribot/station/controller/testdata/site-network.three-sites.yaml", import.meta.url),
     "utf8",
   );
   assert.match(live, /36\.103\.180\.169:51821/);

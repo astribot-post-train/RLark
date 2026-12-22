@@ -41,30 +41,58 @@ func NewNodeOperationReconciler(writer client.Client, reader client.Reader, regi
 // handoverPoll is how often a change of hands looks again: people wait for it.
 const handoverPoll = 500 * time.Millisecond
 
+// The stages of the operations, as a NodeOperation's status names them.
+const (
+	stagePreflight          = "Preflight"
+	stageUplink             = "Uplink"
+	stagePush               = "Push"
+	stageInstall            = "Install"
+	stageVerifyNode         = "VerifyNode"
+	stageVerifyRLark        = "VerifyRLark"
+	stageVerifyAddons       = "VerifyAddons"
+	stageRotateEntryHostKey = "RotateEntryHostKey"
+
+	stagePowerOff      = "PowerOff"
+	stageDrain         = "Drain"
+	stageRemovePeer    = "RemovePeer"
+	stageReset         = "Reset"
+	stageDeleteNode    = "DeleteNode"
+	stageVerifyRemoval = "VerifyRemoval"
+
+	// The change of a robot's hands (handover.go).
+	stageIdle        = "Idle"
+	stageResume      = "Resume"
+	stageDeclare     = "Declare"
+	stageSettle      = "Settle"
+	stageSchedulable = "Schedulable"
+	stagePark        = "Park"
+	stageHold        = "Hold"
+)
+
 var nodeOperationStages = map[string][]string{
 	"Join":   installerStages,
-	"Remove": {"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode", "VerifyRemoval"},
+	"Remove": {stagePreflight, stagePowerOff, stageDrain, stageRemovePeer, stageReset, stageDeleteNode, stageVerifyRemoval},
 	// The node leaves its cluster and keeps its peer and its components (handover.go).
-	"Return": {"Preflight", "Park", "Drain", "DeleteNode", "Hold"},
+	"Return": {stagePreflight, stagePark, stageDrain, stageDeleteNode, stageHold},
 }
 
 func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
 	// A return without the robot: what is done on it (Park) is owed (HandoverOwedAnnotation).
 	if op.Spec.Action == "Return" && op.Annotations[robotOfflineOperation] != "" {
-		return []string{"Preflight", "Drain", "DeleteNode", "Hold"}, true
+		return []string{stagePreflight, stageDrain, stageDeleteNode, stageHold}, true
 	}
 	if isRejoin(op) {
-		return []string{"Preflight", "VerifyNode", "VerifyRLark"}, true
+		return []string{stagePreflight, stageVerifyNode, stageVerifyRLark}, true
 	}
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldVendor {
-		return []string{"Preflight", "Uplink", "Push", "Install"}, true
+		return []string{stagePreflight, stageUplink, stagePush, stageInstall}, true
 	}
 	// The entry device keeps its keys: what the vendor's software trusts of it stays.
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldRLark && op.Annotations[robotKeptOperation] != "" {
-		return []string{"Resume", "VerifyNode", "Declare", "VerifyRLark", "Schedulable"}, true
+		return []string{stageResume, stageVerifyNode, stageDeclare, stageVerifyRLark, stageSchedulable}, true
 	}
 	if op.Spec.Action == "Join" && op.Spec.Holder == RobotHeldRLark {
-		return []string{"Idle", "Preflight", "Uplink", "Push", "Install", "VerifyNode", "VerifyRLark", "Settle", "VerifyAddons", "Schedulable"}, true
+		return []string{stageIdle, stagePreflight, stageUplink, stagePush, stageInstall, stageVerifyNode, stageVerifyRLark, stageSettle, stageVerifyAddons, stageSchedulable}, true
 	}
 	stages, ok := nodeOperationStages[op.Spec.Action]
 	return stages, ok
@@ -98,30 +126,27 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	if !ok {
 		return reconcile.Result{}, errors.New("unsupported node operation action")
 	}
-	next := 0
+	next := 0 // the stage after the last one done
 	if op.Status.Stage != "" {
 		if next = slices.Index(stages, op.Status.Stage) + 1; next == 0 {
 			return reconcile.Result{}, errors.New("unknown node operation stage")
 		}
 	}
 	if next == len(stages) {
-		updated := op.DeepCopy()
-		updated.Status.Phase = "Succeeded"
-		updated.Status.ObservedGeneration = op.Generation
-		now := metav1.Now()
-		updated.Status.CompletedAt = &now
-		if err := r.client.Status().Patch(ctx, updated, client.MergeFromWithOptions(op, client.MergeFromWithOptimisticLock{})); err != nil {
-			return reconcile.Result{}, fmt.Errorf("complete node operation: %w", err)
-		}
-		return reconcile.Result{}, nil
+		return reconcile.Result{}, r.complete(ctx, op)
 	}
+	return r.runStage(ctx, op, stages[next])
+}
+
+// runStage takes the operation's next stage one pass further.
+func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (reconcile.Result, error) {
 	// A removal named by the node's name alone is of the Node its Preflight
 	// found, or, when it found none, of what RLark keeps of the name.
 	target := op.DeepCopy()
 	if target.Spec.Action != "Join" && target.Spec.NodeUID == "" {
 		target.Spec.NodeUID = op.Status.NodeUID
 	}
-	done, uid, err := r.executor.Execute(ctx, target, stages[next])
+	done, uid, err := r.executor.Execute(ctx, target, stage)
 	if err != nil {
 		if ctx.Err() != nil {
 			return reconcile.Result{}, ctx.Err()
@@ -129,26 +154,40 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 		if apierrors.IsConflict(err) { // another writer got there first: the stage reads again
 			return reconcile.Result{RequeueAfter: handoverPoll}, nil
 		}
-		if patchErr := r.block(ctx, op, stages[next], err); patchErr != nil {
+		if patchErr := r.block(ctx, op, stage, err); patchErr != nil {
 			return reconcile.Result{}, patchErr
 		}
-		return reconcile.Result{}, fmt.Errorf("node operation %s: %w", stages[next], err)
+		return reconcile.Result{}, fmt.Errorf("node operation %s: %w", stage, err)
 	}
-	if !done && op.Spec.Holder != "" {
+	if !done && op.Spec.Holder != "" { // a change of hands
 		return reconcile.Result{RequeueAfter: handoverPoll}, nil
 	}
 	if !done {
 		return reconcile.Result{RequeueAfter: 5 * time.Second}, nil
 	}
-	if uid != "" && (op.Spec.NodeUID != "" && op.Spec.NodeUID != uid || op.Status.NodeUID != "" && op.Status.NodeUID != uid) {
+	asked, found := op.Spec.NodeUID, op.Status.NodeUID
+	if uid != "" && (asked != "" && asked != uid || found != "" && found != uid) {
 		return reconcile.Result{}, ErrNodeIdentityChanged
 	}
-	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stages[next],
+	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stage,
 		"seconds", time.Since(op.CreationTimestamp.Time).Round(100*time.Millisecond).Seconds())
-	if err := r.recordStage(ctx, op, target, stages[next], uid); err != nil {
+	if err := r.recordStage(ctx, op, target, stage, uid); err != nil {
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{Requeue: true}, nil
+}
+
+// complete ends an operation whose stages are all done.
+func (r *NodeOperationReconciler) complete(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
+	updated := op.DeepCopy()
+	updated.Status.Phase = "Succeeded"
+	updated.Status.ObservedGeneration = op.Generation
+	now := metav1.Now()
+	updated.Status.CompletedAt = &now
+	if err := r.client.Status().Patch(ctx, updated, client.MergeFromWithOptions(op, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("complete node operation: %w", err)
+	}
+	return nil
 }
 
 // block stops the operation at stage with why.

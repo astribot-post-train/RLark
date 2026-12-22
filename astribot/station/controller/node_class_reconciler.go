@@ -13,6 +13,7 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -25,7 +26,7 @@ const (
 	// nodeClassLabelsAnnotation lists, on a management Node, the label keys
 	// its class gave it, so that a key the class drops is taken off again.
 	nodeClassLabelsAnnotation = "station.rlark.io/node-class-labels"
-	// stationLabel is the robot Station a node stands at (336; S01 for the first ones).
+	// stationLabel is the robot Station a node stands at: its number in three digits, or a name.
 	stationLabel = "rlark.io/station"
 )
 
@@ -74,62 +75,95 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		if admission.Spec.NodeClass != class.Name {
 			continue
 		}
-		// The labels the machine has values of its own for (its number, a
-		// body that is not the usual one) stay the machine's.
-		own := strings.Split(admission.Annotations[machineLabelsAnnotation], ",")
-		wanted := map[string]string{}
-		for key, value := range admission.Spec.Labels {
-			if slices.Contains(own, key) {
-				wanted[key] = value
-			}
-		}
-		for key, value := range class.Spec.Labels {
-			if !slices.Contains(own, key) {
-				wanted[key] = value
-			}
-		}
+		wanted := classLabels(&class, admission)
 		if !reflect.DeepEqual(admission.Spec.Labels, wanted) || !reflect.DeepEqual(admission.Spec.Taints, class.Spec.Taints) {
 			admission.Spec.Labels, admission.Spec.Taints = wanted, class.Spec.Taints
 			if err := r.Client.Update(ctx, admission); err != nil {
 				return reconcile.Result{}, fmt.Errorf("bring NodeAdmission %s/%s to NodeClass %s: %w", admission.Namespace, admission.Name, class.Name, err)
 			}
 		}
-		node := managementNode(admission.Spec.ClusterID, admission.Name)
-		if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
-			continue // the machine has not joined yet
-		} else if err != nil {
-			return reconcile.Result{}, fmt.Errorf("read RLark Node %s/%s: %w", admission.Spec.ClusterID, admission.Name, err)
-		}
-		declared := strings.Join(slices.Sorted(maps.Keys(wanted)), ",")
-		labels := map[string]any{}
-		for _, key := range strings.Split(node.GetAnnotations()[nodeClassLabelsAnnotation], ",") {
-			if _, still := wanted[key]; key != "" && !still && node.GetLabels()[key] != "" {
-				labels[key] = nil
-			}
-		}
-		for key, value := range wanted {
-			if node.GetLabels()[key] != value {
-				labels[key] = value
-			}
-		}
-		change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
-		number, dup, numbered := namedNumber(&class, admission.Name)
-		if numbered && class.Spec.Naming.DisplayName != "" && node.Spec.DisplayName == "" {
-			shown := fmt.Sprintf(class.Spec.Naming.DisplayName, number)
-			if dup > 1 {
-				shown = fmt.Sprintf("%s/%d", shown, dup)
-			}
-			change["spec"] = map[string]any{"displayName": shown}
-		} else if len(labels) == 0 && node.GetAnnotations()[nodeClassLabelsAnnotation] == declared {
-			continue
-		}
-		patch, _ := json.Marshal(change)
-		if err := r.Client.Patch(ctx, node, client.RawPatch(types.MergePatchType, patch)); err != nil {
-			return reconcile.Result{}, fmt.Errorf("label RLark Node %s/%s as NodeClass %s: %w", admission.Spec.ClusterID, admission.Name, class.Name, err)
+		if err := r.labelNode(ctx, &class, admission); err != nil {
+			return reconcile.Result{}, err
 		}
 	}
 	// A label changed by hand on a management Node is put back at the next pass.
 	return reconcile.Result{RequeueAfter: 5 * time.Minute}, nil
+}
+
+// ownLabels are the keys of the labels the machine has values of its own for:
+// its number, a body that is not the usual one.
+func ownLabels(admission *stationv1alpha1.NodeAdmission) []string {
+	return strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
+}
+
+// classLabels are the class's labels with the machine's own over them.
+func classLabels(class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission) map[string]string {
+	own := ownLabels(admission)
+	labels := map[string]string{}
+	for key, value := range admission.Spec.Labels {
+		if slices.Contains(own, key) {
+			labels[key] = value
+		}
+	}
+	for key, value := range class.Spec.Labels {
+		if !slices.Contains(own, key) {
+			labels[key] = value
+		}
+	}
+	return labels
+}
+
+// labelNode brings the admission's labels, and the name the class shows a node
+// under, to its management Node, once the machine has joined.
+func (r *NodeClassReconciler) labelNode(ctx context.Context, class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission) error {
+	node := managementNode(admission.Spec.ClusterID, admission.Name)
+	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("read RLark Node %s/%s: %w", admission.Spec.ClusterID, admission.Name, err)
+	}
+	wanted, given := admission.Spec.Labels, node.Annotations[nodeClassLabelsAnnotation]
+	declared := strings.Join(slices.Sorted(maps.Keys(wanted)), ",")
+	labels := map[string]any{}
+	for _, key := range strings.Split(given, ",") {
+		if _, still := wanted[key]; !still && node.Labels[key] != "" {
+			labels[key] = nil
+		}
+	}
+	for key, value := range wanted {
+		if node.Labels[key] != value {
+			labels[key] = value
+		}
+	}
+	change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
+	shown := ""
+	if node.Spec.DisplayName == "" {
+		shown = displayName(class, admission.Name)
+	}
+	if shown != "" {
+		change["spec"] = map[string]any{"displayName": shown}
+	}
+	if len(labels) == 0 && given == declared && shown == "" {
+		return nil
+	}
+	patch, _ := json.Marshal(change)
+	if err := r.Client.Patch(ctx, node, client.RawPatch(types.MergePatchType, patch)); err != nil {
+		return fmt.Errorf("label RLark Node %s/%s as NodeClass %s: %w", admission.Spec.ClusterID, admission.Name, class.Name, err)
+	}
+	return nil
+}
+
+// displayName is what the class shows a node of the name as, empty when it says nothing of it.
+func displayName(class *stationv1alpha1.NodeClass, name string) string {
+	number, dup, numbered := namedNumber(class, name)
+	if !numbered || class.Spec.Naming.DisplayName == "" {
+		return ""
+	}
+	shown := fmt.Sprintf(class.Spec.Naming.DisplayName, number)
+	if dup > 1 {
+		shown = fmt.Sprintf("%s/%d", shown, dup)
+	}
+	return shown
 }
 
 // namedNumber is the number and duplicate index (1 for plain, 2+ for -2/-3) a node's name carries.
@@ -137,7 +171,7 @@ func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, int, bool)
 	if class.Spec.Naming == nil {
 		return 0, 0, false
 	}
-	// fmt.Sscanf reads no more digits than the verb's width: "%02d" of s1u-336-x86 is 33.
+	// fmt.Sscanf reads no more digits than the verb's width: "%02d" reads 33 of 336.
 	prefix, rest, _ := strings.Cut(class.Spec.Naming.NodeName, "%")
 	_, suffix, _ := strings.Cut(rest, "d")
 	base, dup := name, 1
@@ -152,8 +186,8 @@ func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, int, bool)
 
 // giveStations gives every robot of the class that has none a Station of its
 // own in its cluster, as one of the machine's own labels: its node's number in
-// three digits (s1u-336-x86 stands at 336) while no other admission of the
-// cluster has that, else the first free one. A Station changed since (the Gateway's PUT
+// three digits while no other admission of the cluster has that, else the
+// first free one. A Station changed since (the Gateway's PUT
 // nodes/{name}/station) stays. One reconcile at a time: two robots never take
 // the same.
 func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.NodeAdmission) error {
@@ -168,34 +202,36 @@ func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1
 		if admission.Spec.NodeClass != class.Name || admission.Spec.Labels[stationLabel] != "" {
 			continue
 		}
-		station := ""
-		if number, dup, ok := namedNumber(class, admission.Name); ok {
-			candidate := fmt.Sprintf("%03d", number)
-			if dup > 1 {
-				candidate = fmt.Sprintf("%03d-%d", number, dup)
-			}
-			if !taken[admission.Namespace+"/"+candidate] {
-				station = candidate
-			}
-		}
-		for number := 1; station == ""; number++ {
-			if candidate := fmt.Sprintf("%03d", number); !taken[admission.Namespace+"/"+candidate] {
-				station = candidate
-			}
-		}
+		station := freeStation(class, admission, taken)
 		taken[admission.Namespace+"/"+station] = true
 		if admission.Spec.Labels == nil {
 			admission.Spec.Labels = map[string]string{}
 		}
 		admission.Spec.Labels[stationLabel] = station
-		if admission.Annotations == nil {
-			admission.Annotations = map[string]string{}
-		}
-		own := strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
-		admission.Annotations[machineLabelsAnnotation] = strings.Join(slices.Sorted(slices.Values(append(own, stationLabel))), ",")
+		own := slices.Sorted(slices.Values(append(ownLabels(admission), stationLabel)))
+		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, machineLabelsAnnotation, strings.Join(own, ","))
 		if err := r.Client.Update(ctx, admission); err != nil {
 			return fmt.Errorf("give NodeAdmission %s/%s the Station %s: %w", admission.Namespace, admission.Name, station, err)
 		}
 	}
 	return nil
+}
+
+// freeStation is the Station of the node's number, or else the first that is
+// not taken ("<namespace>/<station>").
+func freeStation(class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission, taken map[string]bool) string {
+	if number, dup, ok := namedNumber(class, admission.Name); ok {
+		station := fmt.Sprintf("%03d", number)
+		if dup > 1 {
+			station = fmt.Sprintf("%03d-%d", number, dup)
+		}
+		if !taken[admission.Namespace+"/"+station] {
+			return station
+		}
+	}
+	for number := 1; ; number++ {
+		if station := fmt.Sprintf("%03d", number); !taken[admission.Namespace+"/"+station] {
+			return station
+		}
+	}
 }
