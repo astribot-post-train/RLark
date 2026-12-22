@@ -13,6 +13,7 @@ import { RemovalProgressContext, type RemovalEntry, type RemovalNotification } f
 import "./RemovalProgress.css";
 
 const STORAGE_KEY = "rlark-node-removals-v1";
+const DISMISSED_KEY = "rlark-dismissed-node-removals-v1";
 
 const keyOf = (entry: RemovalEntry) => removalOperationKey(entry.clusterID, entry.nodeName);
 const isUnfinished = (entry: RemovalEntry) => !entry.operation || removalIsActive(entry.operation);
@@ -20,7 +21,8 @@ const without = (entries: RemovalEntry[], key: string) => entries.filter((entry)
 const dropNotification = (key: string) => (notifications: RemovalNotification[]) =>
   notifications.filter((item) => item.key !== key);
 
-// Reads each cluster's operations, every 3 s while one of its removals is unfinished and less often after failed reads.
+// Reads each cluster's operations: every 3 s while one of its removals is unfinished, less often after failed reads, and
+// otherwise every 30 s, for the removals started elsewhere.
 function useRemovalPoller(
   clusterIDs: string[],
   entriesRef: MutableRefObject<RemovalEntry[]>,
@@ -45,7 +47,7 @@ function useRemovalPoller(
       if (controller.signal.aborted) return;
       const failures = failedPolls.current[clusterID];
       const pending = entriesRef.current.some((entry) => entry.clusterID === clusterID && isUnfinished(entry));
-      if (failures || pending) again(failures ? removalNextPollDelayMs(failures) : 3000);
+      again(failures ? removalNextPollDelayMs(failures) : pending ? 3000 : 30_000);
     };
     clusterIDs.forEach((clusterID) => void poll(clusterID));
     return () => {
@@ -68,6 +70,9 @@ function persistRemovals(next: RemovalEntry[]) {
     /* Storage can be unavailable in private browsing. */
   }
 }
+
+// The removals dismissed in this tab, by operation name: the server goes on listing them.
+const readDismissed = () => new Set<string>(JSON.parse(sessionStorage.getItem(DISMISSED_KEY) ?? "[]"));
 
 function useRemovalNotifications(zh: boolean) {
   const [completionRevision, setCompletionRevision] = useState(0);
@@ -137,13 +142,15 @@ function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotificat
 
   const mergeList = useCallback(
     (clusterID: string, operations: NodeOperation[]) => {
+      const dismissed = readDismissed();
       const removals = operations.filter((operation) => operation.spec.action === "Remove");
       for (const name of new Set(removals.map((removal) => removal.spec.nodeName))) {
         // While a removal is being asked for, the list still has the one before it.
         const asking = entriesRef.current.some(
           (entry) => entry.clusterID === clusterID && entry.nodeName === name && !entry.operation && !entry.operationName,
         );
-        if (!asking) mergeOperation(clusterID, latestRemovalOperation(removals, name)!);
+        const latest = latestRemovalOperation(removals, name)!;
+        if (!asking && !dismissed.has(latest.metadata.name)) mergeOperation(clusterID, latest);
       }
       // A stored operation the list no longer has was deleted: forget it.
       const listed = new Set(removals.map((removal) => removal.metadata.name));
@@ -171,7 +178,7 @@ function useRemovalStore(zh: boolean) {
   const [pollRevision, setPollRevision] = useState(0);
 
   const registerClusters = useCallback((ids: string[]) => {
-    setClusterIDs((current) => [...new Set([...current, ...ids])]);
+    setClusterIDs((current) => ids.every((id) => current.includes(id)) ? current : [...new Set([...current, ...ids])]);
   }, []);
 
   // Every press is a request of its own: the server keeps ended removals and answers a repeated ID with the old one,
@@ -196,6 +203,8 @@ function useRemovalStore(zh: boolean) {
 
   const dismiss = useCallback((clusterID: string, nodeName: string) => {
     const key = removalOperationKey(clusterID, nodeName);
+    const operation = entriesRef.current.find((entry) => keyOf(entry) === key)!.operation!;
+    sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...readDismissed(), operation.metadata.name]));
     save(without(entriesRef.current, key));
     setNotifications(dropNotification(key));
   }, [entriesRef, save, setNotifications]);
