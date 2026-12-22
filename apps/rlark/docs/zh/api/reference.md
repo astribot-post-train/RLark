@@ -175,4 +175,4 @@ StorageClass 接口管理控制面声明。Replication 和 Delivery 控制器会
 
 ## 整机重启
 
-`POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/machine-restart` 是仅管理员可调用、绑定 Node UID 的 S1U 整机重启请求。查询参数传入 `namespace`，JSON 请求体包含 `request_id`、`node_uid` 和预读 Node 时的 `resource_version`。`202 Accepted` 表示请求已记录并交给场站 tuner。节点配置、占用和急停守卫仍然生效，响应不代表机器已重启。Node 已变化、不符合条件或之前的请求仍未完成时返回 `409 Conflict`。
+`POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/machine-restart` 是仅管理员可调用、绑定 Node UID 的 S1U 整机重启请求。查询参数传入 `namespace`，JSON 请求体包含 `request_id`、`node_uid` 和预读 Node 时的 `resource_version`。`202 Accepted` 表示请求已记录并交给场站 tuner。节点配置和急停守卫仍然生效，响应不代表机器已重启。Run 占用机器人时照样重启。Node 已变化、不符合条件、机器人归厂商持有或之前的请求仍未完成时返回 `409 Conflict`。

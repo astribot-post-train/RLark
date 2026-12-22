@@ -434,7 +434,7 @@ func (o *options) robotReboot() *cobra.Command {
 					return fmt.Errorf("restart %s is not over (%s %s)", request, phase, why)
 				}
 			}
-			if err := o.confirm(cmd, "Restart the whole machine "+name+": its driver stops, the arms come down, the power goes off, and it boots again. A Run that holds it makes it wait."); err != nil {
+			if err := o.confirm(cmd, "Restart the whole machine "+name+": its driver stops, the arms come down, the power goes off, and it boots again. A Run that uses it is interrupted."); err != nil {
 				return err
 			}
 			request := "ctl-" + uuid.NewString()[:13]

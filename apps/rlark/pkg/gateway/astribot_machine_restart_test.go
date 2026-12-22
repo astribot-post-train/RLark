@@ -20,13 +20,14 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
+// A Run's claim on the robot holds none of it back.
 func TestMachineRestartBlocksOutstandingRequestAndRecoversAfterCompletion(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const name, uid, oldRequest = "s1u-01-x86", "node-uid", "request-old"
 	namespace := apis.RLarkAgentNamespacePrefix + "agent-a"
 	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name: name, Namespace: namespace, ResourceVersion: "7",
-		Labels: map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/restart-request": oldRequest},
+		Labels: map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/restart-request": oldRequest, "rlark.io/robot-claim": "run-1"},
 	}, Status: rlarkv1alpha1.NodeStatus{KubernetesNodeUID: uid}}
 	enrollment := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment",

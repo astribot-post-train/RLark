@@ -622,8 +622,8 @@ export const StationCard = memo(function StationCard({
               type="button" className="station-tile-action is-restart"
               disabled={power.pending || restart.pending || Boolean(restartBlocked)}
               title={restartBlocked || (zh
-                ? "写入一次性 Node 标签 rlark.io/restart-request：robot tuner 按节点配置、占用与急停条件执行一次（节点只差 kubelet 重启时只重启 kubelet），结果写进 rlark.io/restart-request-state"
-                : "Writes the one-shot Node label rlark.io/restart-request: the robot tuner runs it once under its node-profile, occupancy and emergency-stop guards (only kubelet when that is all the node profile needs) and records the outcome in rlark.io/restart-request-state")}
+                ? "写入一次性 Node 标签 rlark.io/restart-request：robot tuner 按节点配置与急停条件执行一次（节点只差 kubelet 重启时只重启 kubelet），结果写进 rlark.io/restart-request-state"
+                : "Writes the one-shot Node label rlark.io/restart-request: the robot tuner runs it once under its node-profile and emergency-stop guards (only kubelet when that is all the node profile needs) and records the outcome in rlark.io/restart-request-state")}
               onClick={restart.start}
             >
               {restart.pending ? (zh ? "提交中…" : "Requesting…") : (zh ? "整机重启" : "Restart")}

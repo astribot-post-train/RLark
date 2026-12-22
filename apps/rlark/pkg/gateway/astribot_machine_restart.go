@@ -52,8 +52,8 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		return
 	}
 	if node.ResourceVersion != input.Version || !strings.EqualFold(node.Labels["rlark.io/robot-model"], "s1u") ||
-		node.Labels["rlark.io/robot-holder"] == "vendor" || node.Labels["rlark.io/robot-claim"] != "" {
-		respondError(c, http.StatusConflict, CodeResourceConflict, "node changed, is not an S1U, or is in use")
+		node.Labels["rlark.io/robot-holder"] == "vendor" {
+		respondError(c, http.StatusConflict, CodeResourceConflict, "node changed, is not an S1U, or is held by its vendor")
 		return
 	}
 	if previous != "" {

@@ -1733,7 +1733,7 @@ paths:
       summary: Request a whole-machine restart
       description: >-
         Administrator-only. Records a UID-bound, one-shot restart request for an enrolled S1U Node. The station tuner
-        applies its node-profile, occupancy, and emergency-stop guards. A 202 response means the request was accepted,
+        applies its node-profile and emergency-stop guards; a Run that uses the robot does not hold it back. A 202 response means the request was accepted,
         not that the machine rebooted. The supplied resourceVersion prevents overwriting a Node changed after the
         caller's preflight read.
       operationId: requestMachineRestart
@@ -1756,7 +1756,7 @@ paths:
         '400': {description: Missing or invalid request fields}
         '403': {description: Caller is not an administrator or cannot access the Node tenant}
         '404': {description: Node or enrolled station member not found}
-        '409': {description: Node changed, is not an eligible S1U, is in use, or has an unfinished restart request}
+        '409': {description: Node changed, is not an eligible S1U, is held by its vendor, or has an unfinished restart request}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/station:
     put:
       tags: [Node]
