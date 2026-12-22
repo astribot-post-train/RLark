@@ -1,5 +1,4 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { ApiError } from "../../api";
 import { machinesApi, nodeJoinsApi } from "../api";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
@@ -10,8 +9,8 @@ import {
   type JoinCredentialGroup,
   type JoinCredentialInput,
 } from "../lib/machineJoin";
-import { sshJoinFailure } from "../lib/siteNodeDisplay";
-import type { MachineKindChoice, ServerForm } from "./JoinMachinesFields";
+import { sshJoinFailure, sshJoinFailureReason } from "../lib/joinForm";
+import type { MachineKindChoice, ServerForm } from "./useJoinMachinesForm";
 
 export interface JoinValidationInput {
   canSubmitMachines: boolean;
@@ -28,12 +27,23 @@ export interface JoinValidationInput {
   zh: boolean;
 }
 
-export function validateJoinSubmit({
-  canSubmitMachines,
-  machineType,
+type MachineWithHostKey = Machine & { host_key: string; host_key_algorithm: string };
+
+const hasHostKey = (machine: Machine | undefined): machine is MachineWithHostKey =>
+  Boolean(machine?.host_key && machine.host_key_algorithm);
+
+function serverJoinProblem({ selectedMachine, server, zh }: JoinValidationInput): string {
+  const complete = server.user.trim() && server.password && hasHostKey(selectedMachine);
+  return complete
+    ? ""
+    : bilingual(zh)(
+        "单独选择一台带有已扫描 SSH 主机密钥的机器，并填写账号和口令。",
+        "Select one machine with a scanned SSH host key and enter its account and password.",
+      );
+}
+
+function robotJoinProblem({
   machines,
-  selectedMachine,
-  server,
   unclassified,
   nodeClass,
   selectedRobotModel,
@@ -43,30 +53,6 @@ export function validateJoinSubmit({
   zh,
 }: JoinValidationInput): string {
   const t = bilingual(zh);
-  if (!canSubmitMachines) {
-    return t(
-      "所选机器的发现记录已过期或已不可加入。请返回列表重新选择。",
-      "A selected machine is no longer recently seen or joinable. Return to the list and select again.",
-    );
-  }
-  if (machineType === "Unknown") {
-    return t("请选择机器人或普通服务器。", "Choose Robot or Server.");
-  }
-  if (machineType === "Server") {
-    if (
-      !selectedMachine ||
-      !server.user.trim() ||
-      !server.password ||
-      !selectedMachine.host_key ||
-      !selectedMachine.host_key_algorithm
-    ) {
-      return t(
-        "单独选择一台带有已扫描 SSH 主机密钥的机器，并填写账号和口令。",
-        "Select one machine with a scanned SSH host key and enter its account and password.",
-      );
-    }
-    return "";
-  }
   if ((unclassified || machines.length === 1) && (!nodeClass || !selectedRobotModel)) {
     return t("请选择机器人配置和型号。", "Select a robot class profile and model.");
   }
@@ -87,43 +73,87 @@ export function validateJoinSubmit({
   return "";
 }
 
-export function useJoinMachinesSubmit({
-  zh,
-  clusterID,
-  machines,
-  labels,
-  machineType,
-  selectedMachine,
-  unclassified,
-  nodeClass,
-  selectedRobotModel,
+export function validateJoinSubmit(input: JoinValidationInput): string {
+  const t = bilingual(input.zh);
+  if (!input.canSubmitMachines) {
+    return t(
+      "所选机器的发现记录已过期或已不可加入。请返回列表重新选择。",
+      "A selected machine is no longer recently seen or joinable. Return to the list and select again.",
+    );
+  }
+  if (input.machineType === "Unknown") {
+    return t("请选择机器人或普通服务器。", "Choose Robot or Server.");
+  }
+  return input.machineType === "Server" ? serverJoinProblem(input) : robotJoinProblem(input);
+}
+
+const relayFailures = ["Unreachable", "RelayUnavailable", "RelayRejected"];
+
+// A new password is written to the class, for this join and the later ones of the class.
+async function saveClassPasswords({
   groups,
   credentials,
-  numbers,
-  server,
-  setServer,
-  canSubmitMachines,
-  onJoined,
-  onClose,
-}: {
-  zh: boolean;
+}: Pick<JoinValidationInput, "groups" | "credentials">) {
+  for (const group of groups) {
+    const typed = credentials[group.name];
+    if (!typed?.password.trim()) continue;
+    await machinesApi.setClassAccess(group.name, {
+      node_password: typed.password,
+      ...(typed.sudo.trim() ? { sudo_password: typed.sudo } : {}),
+    });
+  }
+}
+
+const serverJoinRequest = (
+  clusterID: string,
+  selectedMachine: MachineWithHostKey,
+  server: ServerForm,
+) => ({
+  cluster_id: clusterID,
+  machine_name: selectedMachine.name,
+  machine_type: "Server" as const,
+  ...(selectedMachine.machine_model ? { machine_model: selectedMachine.machine_model } : {}),
+  address: selectedMachine.address ?? "",
+  port: selectedMachine.port ?? 22,
+  host_key: selectedMachine.host_key,
+  host_key_algorithm: selectedMachine.host_key_algorithm,
+  user: server.user.trim(),
+  password: server.password,
+  ...(server.sudo ? { sudo_password: server.sudo } : {}),
+  ...(server.nodeName.trim() ? { node_name: server.nodeName.trim() } : {}),
+});
+
+type JoinSubmitInput = Omit<JoinValidationInput, "canSubmitMachines"> & {
   clusterID: string;
-  machines: Machine[];
   labels: Record<string, string>;
-  machineType: MachineKindChoice;
-  selectedMachine?: Machine;
-  unclassified: boolean;
-  nodeClass: string;
-  selectedRobotModel: string;
-  groups: JoinCredentialGroup[];
-  credentials: Record<string, JoinCredentialInput>;
-  numbers: Record<string, string>;
-  server: ServerForm;
   setServer: Dispatch<SetStateAction<ServerForm>>;
+  // Asked at the moment of the press.
   canSubmitMachines: () => boolean;
   onJoined: (joined: string[]) => Promise<unknown>;
   onClose: () => void;
-}) {
+};
+
+const robotAdmitRequest = ({
+  clusterID,
+  machines,
+  labels,
+  nodeClass,
+  selectedRobotModel,
+  numbers,
+}: JoinSubmitInput) => ({
+  cluster_id: clusterID,
+  machines: machines.map(({ name }) => ({
+    name,
+    ...(numbers[name]?.trim() ? { number: Number(numbers[name]) } : {}),
+  })),
+  machine_type: "Robot" as const,
+  ...(nodeClass ? { node_class: nodeClass } : {}),
+  ...(selectedRobotModel ? { machine_model: selectedRobotModel } : {}),
+  ...(Object.keys(labels).length ? { labels } : {}),
+});
+
+export function useJoinMachinesSubmit(input: JoinSubmitInput) {
+  const { zh, clusterID, machineType, onJoined, onClose } = input;
   const [answers, setAnswers] = useState<AdmittedMachine[]>([]);
   const [problem, setProblem] = useState("");
   const [offerCode, setOfferCode] = useState(false);
@@ -138,32 +168,15 @@ export function useJoinMachinesSubmit({
   }, [pending, machineType]);
 
   const submitServerJoin = async () => {
-    if (!selectedMachine?.host_key || !selectedMachine.host_key_algorithm) return;
+    const { selectedMachine, server, setServer } = input;
+    if (!hasHostKey(selectedMachine)) return;
     try {
-      await nodeJoinsApi.create({
-        cluster_id: clusterID,
-        machine_name: selectedMachine.name,
-        machine_type: "Server",
-        ...(selectedMachine.machine_model ? { machine_model: selectedMachine.machine_model } : {}),
-        address: selectedMachine.address ?? "",
-        port: selectedMachine.port ?? 22,
-        host_key: selectedMachine.host_key,
-        host_key_algorithm: selectedMachine.host_key_algorithm,
-        user: server.user.trim(),
-        password: server.password,
-        ...(server.sudo ? { sudo_password: server.sudo } : {}),
-        ...(server.nodeName.trim() ? { node_name: server.nodeName.trim() } : {}),
-      });
+      await nodeJoinsApi.create(serverJoinRequest(clusterID, selectedMachine, server));
       await onJoined([selectedMachine.name]);
       onClose();
     } catch (reason) {
-      const reasonName =
-        reason instanceof ApiError
-          ? (reason.body as { reason?: string } | undefined)?.reason
-          : undefined;
-      if (reasonName && ["Unreachable", "RelayUnavailable", "RelayRejected"].includes(reasonName)) {
-        setOfferCode(true);
-      }
+      const reasonName = sshJoinFailureReason(reason);
+      if (reasonName && relayFailures.includes(reasonName)) setOfferCode(true);
       throw new Error(sshJoinFailure(reasonName, (reason as Error).message, zh));
     } finally {
       setServer((current) => ({ ...current, password: "", sudo: "" }));
@@ -171,25 +184,8 @@ export function useJoinMachinesSubmit({
   };
 
   const submitRobotJoin = async () => {
-    for (const group of groups) {
-      const typed = credentials[group.name];
-      if (!typed?.password.trim()) continue;
-      await machinesApi.setClassAccess(group.name, {
-        node_password: typed.password,
-        ...(typed.sudo.trim() ? { sudo_password: typed.sudo } : {}),
-      });
-    }
-    const result = await machinesApi.admit({
-      cluster_id: clusterID,
-      machines: machines.map(({ name }) => ({
-        name,
-        ...(numbers[name]?.trim() ? { number: Number(numbers[name]) } : {}),
-      })),
-      machine_type: "Robot",
-      ...(nodeClass ? { node_class: nodeClass } : {}),
-      ...(selectedRobotModel ? { machine_model: selectedRobotModel } : {}),
-      ...(Object.keys(labels).length ? { labels } : {}),
-    });
+    await saveClassPasswords(input);
+    const result = await machinesApi.admit(robotAdmitRequest(input));
     setAnswers(result.machines);
     await onJoined(result.machines.filter((answer) => answer.admitted).map((answer) => answer.name));
     if (result.machines.every((answer) => answer.admitted)) onClose();
@@ -198,18 +194,8 @@ export function useJoinMachinesSubmit({
   const submit = () => {
     if (pending) return;
     const validationError = validateJoinSubmit({
-      canSubmitMachines: canSubmitMachines(),
-      machineType,
-      machines,
-      selectedMachine,
-      server,
-      unclassified,
-      nodeClass,
-      selectedRobotModel,
-      numbers,
-      groups,
-      credentials,
-      zh,
+      ...input,
+      canSubmitMachines: input.canSubmitMachines(),
     });
     if (validationError) {
       setProblem(validationError);

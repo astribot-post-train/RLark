@@ -1,4 +1,6 @@
 import type { CRDNode } from "../../types.js";
+import type { RobotRollCallPhase } from "../api.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // A robot's desired power is kept on its Node: the label rlark.io/robot-power (off | powered | ready, with the time it
@@ -27,17 +29,18 @@ export function robotPowerDesired(
   return value === "off" || value === "powered" ? value : "ready";
 }
 
+// Its vendor's software has the robot: RLark runs nothing on it.
+export const vendorHolds = (labels?: Record<string, string>) =>
+  labels?.["rlark.io/robot-holder"] === "vendor";
+
 // A node is a robot when it carries a robot model: its desired power can be set whether or not its model Addon
 // reports the power yet (one that has not started).
 // One its vendor holds is not RLark's to command.
 export function isRobotNode(labels?: Record<string, string>): boolean {
-  return (
-    !!labels?.["rlark.io/robot-model"] &&
-    labels["rlark.io/robot-holder"] !== "vendor"
-  );
+  return !!labels?.["rlark.io/robot-model"] && !vendorHolds(labels);
 }
 
-const powerStates: Record<RobotPowerState, [string, string]> = {
+const powerStates: Record<RobotPowerState, ZhEn> = {
   off: ["未上电", "Off"],
   powered: ["已上电，驱动未启动", "Powered, driver stopped"],
   ready: ["已上电，驱动在跑", "Powered, driver running"],
@@ -51,7 +54,7 @@ export function robotPowerStateLabel(state: RobotPowerState, zh: boolean): strin
 }
 
 // Short 2-3 word power-state labels for dense surfaces (station cards and fleet table).
-export const robotPowerShortLabels: Record<RobotPowerState, readonly [string, string]> = {
+export const robotPowerShortLabels: Record<RobotPowerState, ZhEn> = {
   ready: ["运行中", "Running"],
   powered: ["已上电", "Powered"],
   off: ["未上电", "Off"],
@@ -107,16 +110,15 @@ export function robotPowerAfter(
   )[action];
 }
 
-type Said = [zh: string, en: string];
 // What keeps every action but power-off from acting in an alarm state, and the driver actions before power is reported.
-const powerAlerts: Record<string, Said> = {
+const powerAlerts: Record<string, ZhEn> = {
   estop: ["急停已按下，先解除急停", "The emergency stop is pressed; release it first"],
   fault: ["电源状态为硬件报错", "The power reports a hardware error"],
   unknown: ["读不到电源状态，电源服务会拒绝", "The power state is unreadable; the power service will refuse"],
   "": ["电源状态未上报", "The power state has not been reported"],
 };
 // Per action, the states with their own answer: what is in the way, or null where the action can be used.
-const powerActionBlocks: Record<RobotPowerAction, Record<string, Said | null>> = {
+const powerActionBlocks: Record<RobotPowerAction, Record<string, ZhEn | null>> = {
   power_on: { powered: ["已上电", "Already powered"], ready: ["已上电，驱动在跑", "Powered; the driver is running"], off: null, "": null },
   power_off: { off: ["已下电", "Already off"], powered: null, ready: null, estop: null, fault: null, "": null },
   driver_on: { off: ["先上电", "Power it on first"], ready: ["驱动已在跑", "The driver is already running"], powered: null },
@@ -132,7 +134,7 @@ export function robotPowerActionBlocked(action: RobotPowerAction, state: RobotPo
   return said ? said[zh ? 0 : 1] : "";
 }
 
-const powerActionTimings: Record<RobotPowerAction, Said> = {
+const powerActionTimings: Record<RobotPowerAction, ZhEn> = {
   power_on: ["上电约十几秒", "power-on takes seconds to tens of seconds"],
   power_off: ["下电约十几秒", "power-off takes seconds to tens of seconds"],
   driver_on: ["驱动启动约几秒", "the driver starts in a few seconds"],
@@ -150,14 +152,14 @@ export function robotPowerActionWait(
   zh: boolean,
 ): string {
   const timing = robotPowerActionTiming(action, zh);
-  return action === "power_on"
-    ? zh
-      ? `${timing}；刚下电后约 10 秒内不能再上电`
-      : `${timing}; after a power-off, powering on waits about 10 s`
-    : timing;
+  if (action !== "power_on") return timing;
+  return bilingual(zh)(
+    `${timing}；刚下电后约 10 秒内不能再上电`,
+    `${timing}; after a power-off, powering on waits about 10 s`,
+  );
 }
 
-const powerStateNotes: Record<string, [string, string]> = {
+const powerStateNotes: Record<string, ZhEn> = {
   off: ["未上电：启动驱动与回位需先上电", "Power is off: start the driver and home need power first"],
   estop: [
     "急停已按下：上电与启动驱动不可用，下电仍可下发",
@@ -196,7 +198,7 @@ export function robotPowerNote(annotation?: string): {
     available?: boolean;
     request_id?: string;
     node_uid?: string;
-    phase?: import("../api.js").RobotRollCallPhase;
+    phase?: RobotRollCallPhase;
     reason?: string;
   } | null;
 } {
@@ -220,7 +222,7 @@ export function robotMaintenanceState(labels?: Record<string, string>): string {
   return state === "none" ? "" : state;
 }
 
-const maintenanceStates: Record<string, [string, string]> = {
+const maintenanceStates: Record<string, ZhEn> = {
   waiting: ["要做，在等（有人在用、没轮到或急停）", "Due, waiting (in use, not its turn, or stopped)"],
   queued: ["排队中", "Queued"],
   lowering: ["正在降下来（停驱动、下电）", "Coming down (driver, motors)"],
@@ -239,11 +241,8 @@ export function robotSelfCheckState(labels?: Record<string, string>): string {
 
 // What the robot's last self-check failed on, "相机 head 没有帧" each (the annotation rlark.io/self-check).
 export function robotSelfCheckFailures(annotation?: string): string[] {
-  return annotation
-    ? (
-        JSON.parse(annotation) as { failed: { name: string; detail: string }[] }
-      ).failed.map((item) => `${item.name} ${item.detail}`)
-    : [];
+  const report = parseAnnotation<{ failed: { name: string; detail: string }[] }>(annotation, { failed: [] });
+  return report.failed.map((item) => `${item.name} ${item.detail}`);
 }
 
 const selfCheckStates: Record<string, string> = { ok: "通过", failed: "没过", pending: "还没有结果" };
@@ -262,11 +261,10 @@ export interface ControlledRobot {
   powerNote?: string;
 }
 
-// A robot's RLark Node as the robot controls take it.
 // A robot its vendor holds has its tunnel and no kubelet.
-export const heldByVendor = (node: CRDNode) =>
-  node.metadata.labels?.["rlark.io/robot-holder"] === "vendor";
+export const heldByVendor = (node: CRDNode) => vendorHolds(node.metadata.labels);
 
+// A robot's RLark Node as the robot controls take it.
 export const controlledRobot = (node: CRDNode): ControlledRobot => ({
   key: `${node.metadata.namespace ?? ""}/${node.metadata.name}`,
   node: node.metadata.name,
@@ -274,81 +272,3 @@ export const controlledRobot = (node: CRDNode): ControlledRobot => ({
   labels: node.metadata.labels,
   powerNote: node.metadata.annotations?.["rlark.io/power"],
 });
-
-// The robot's repair pipeline as its power service reports it (annotation rlark.io/repair, repair.py): the steps
-// tried in turn while a fault stays (driver, power, reboot, call), each with what the robot showed at it.
-export interface RobotRepairStep {
-  step: string;
-  at: number;
-  ended_at: number | null;
-  result: string;
-  evidence: string;
-  verdict?: string;
-}
-export interface RobotRepair {
-  phase:
-    | "idle"
-    | "waiting"
-    | "acting"
-    | "verifying"
-    | "repaired"
-    | "called"
-    | "acknowledged";
-  cause: string;
-  steps: RobotRepairStep[];
-  waiting: string;
-  started_at: number | null;
-  history: {
-    started_at: number | null;
-    cause: string;
-    phase: string;
-    steps: string[];
-  }[];
-}
-
-export function robotRepair(annotation?: string): RobotRepair | null {
-  return parseAnnotation<RobotRepair | null>(annotation, null);
-}
-
-const repairSteps: Record<string, [string, string]> = {
-  driver: ["重启驱动", "Driver restart"],
-  power: ["下电再上电", "Power cycle"],
-  reboot: ["整机重启", "Machine restart"],
-  call: ["呼叫现场", "Call the site"],
-};
-
-export function robotRepairStepLabel(step: string, zh: boolean): string {
-  return repairSteps[step]?.[zh ? 0 : 1] ?? step;
-}
-
-const repairTags: Record<string, { text: [zh: string, en: string]; tone: "warning" | "alert"; showsStep?: boolean }> = {
-  called: { text: ["自动修复失败，已呼叫", "Repair failed, calling"], tone: "alert" },
-  acknowledged: { text: ["故障，待现场处理", "Fault, awaiting the site"], tone: "alert" },
-  waiting: { text: ["待修复", "Repair waits"], tone: "warning" },
-  acting: { text: ["修复中", "Repairing"], tone: "warning", showsStep: true },
-  verifying: { text: ["验证中", "Verifying"], tone: "warning", showsStep: true },
-};
-
-// The card's tag for a pipeline under way or one that ended in a call; none when idle or repaired.
-export function robotRepairTag(
-  repair: RobotRepair | null,
-  zh: boolean,
-): { text: string; tone: "warning" | "alert"; title: string } | null {
-  const tag = repair && repairTags[repair.phase];
-  if (!repair || !tag) return null;
-  const language = zh ? 0 : 1;
-  const colon = zh ? "：" : ": ";
-  const done = repair.steps
-    .map((item) => `${robotRepairStepLabel(item.step, zh)}${colon}${item.verdict || item.result || "…"}`)
-    .join(zh ? "；" : "; ");
-  const title = [
-    `${zh ? "故障" : "Fault"}${colon}${repair.cause}`,
-    done,
-    repair.waiting && `${zh ? "等待" : "Waiting"}${colon}${repair.waiting}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const step = repair.steps[repair.steps.length - 1]?.step ?? "";
-  const text = tag.text[language] + (tag.showsStep ? `${colon}${robotRepairStepLabel(step, zh)}` : "");
-  return { text, tone: tag.tone, title };
-}

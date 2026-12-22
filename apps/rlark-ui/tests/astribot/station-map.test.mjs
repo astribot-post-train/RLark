@@ -1,21 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  buildStationMap,
   recordStationLinkHistory,
-  stationCard,
-  stationLinkLabel,
-  stationLinkMetrics,
+  stationLinkPlotStart,
+  stationLinkTrace,
+  stationLinkTrafficPending,
+  stationLinkTrendMetrics,
+} from "../../dist/test/astribot/pages/network-observability/linkHistory.js";
+import {
+  stationSiteFlowPage,
+  stationSiteNetwork,
+} from "../../dist/test/astribot/pages/network-observability/siteFlows.js";
+import {
+  buildStationMap,
   stationDisplayDirection,
   stationLinkDistribution,
-  stationSiteNetwork,
-  stationSiteFlowPage,
-  stationLinkTrafficPending,
-  stationLinkPlotStart,
-  stationLinkTrendMetrics,
+  stationLinkMetrics,
   stationLinkPriority,
+  stationLinkRows,
   stationLinkTone,
 } from "../../dist/test/astribot/pages/network-observability/stationMap.js";
+import {
+  stationCard,
+  stationLinkLabel,
+} from "../../dist/test/astribot/pages/network-observability/stationMapLayout.js";
 
 const row = (
   source,
@@ -46,10 +54,10 @@ test("groups physical peers and preserves directed samples", () => {
   const map = buildStationMap(paths);
   assert.deepEqual(
     map.cards.map((card) => card.id),
-    ["site:Cloud", "site:Lab", "site:Office"],
+    ["Cloud", "Lab", "Office"],
   );
   assert.equal(
-    map.cards.find((card) => card.id === "site:Office").localPaths,
+    map.cards.find((card) => card.id === "Office").localPaths,
     1,
   );
   const shared = map.edges.find((edge) => edge.paths.length === 2);
@@ -92,15 +100,15 @@ test("keeps enrolled sites visible and displays the dominant site with a wide li
     member("d/01", "Isolated"),
   ];
   const map = buildStationMap(paths, inventory);
-  const office = map.cards.find(({ id }) => id === "site:Office");
-  const east = map.cards.filter(({ id }) => id !== "site:Office");
+  const office = map.cards.find(({ id }) => id === "Office");
+  const east = map.cards.filter(({ id }) => id !== "Office");
   assert.ok(map.width >= 1000 && map.height >= 500);
   assert.ok(
     east.every((card) => card.x - (office.x + stationCard.width) > 200),
   );
-  assert.equal(east.find(({ id }) => id === "site:Isolated").members.length, 1);
+  assert.equal(east.find(({ id }) => id === "Isolated").members.length, 1);
   assert.ok(
-    !map.edges.some(({ to, from }) => [to, from].includes("site:Isolated")),
+    !map.edges.some(({ to, from }) => [to, from].includes("Isolated")),
   );
   for (const edge of map.edges) {
     for (const card of map.cards) {
@@ -147,13 +155,13 @@ test("summarizes fresh directional traffic without counting both sides of a peer
       stale: true,
     }),
   ];
-  assert.deepEqual(stationLinkMetrics(samples, "site:Office"), {
+  assert.deepEqual(stationLinkMetrics(samples, "Office"), {
     traffic: 36,
     outbound: 10,
     inbound: 26,
     maxRttMs: 14,
   });
-  assert.deepEqual(stationLinkMetrics([...samples].reverse(), "site:Cloud"), {
+  assert.deepEqual(stationLinkMetrics([...samples].reverse(), "Cloud"), {
     traffic: 36,
     outbound: 26,
     inbound: 10,
@@ -167,14 +175,14 @@ test("distinguishes zero traffic from missing or stale rate samples", () => {
     sentDelta: 0,
     responseUs: 0,
   });
-  assert.deepEqual(stationLinkMetrics([base], "site:Office"), {
+  assert.deepEqual(stationLinkMetrics([base], "Office"), {
     traffic: undefined,
     outbound: undefined,
     inbound: undefined,
     maxRttMs: 0,
   });
   assert.deepEqual(
-    stationLinkMetrics([{ ...base, sampleSeconds: 10 }], "site:Office"),
+    stationLinkMetrics([{ ...base, sampleSeconds: 10 }], "Office"),
     {
       traffic: 0,
       outbound: 0,
@@ -185,7 +193,7 @@ test("distinguishes zero traffic from missing or stale rate samples", () => {
   assert.deepEqual(
     stationLinkMetrics(
       [{ ...base, sampleSeconds: 10, stale: true }],
-      "site:Office",
+      "Office",
     ),
     {
       traffic: undefined,
@@ -207,13 +215,13 @@ test("site trends preserve sampled values, skip repeated reports, and leave a ga
     sampleSeconds: 30,
   });
   const [edge] = buildStationMap([report]).edges;
-  const first = recordStationLinkHistory(undefined, [report], [], now);
+  const first = recordStationLinkHistory(undefined, [report], now);
   assert.deepEqual(first.get(edge.id).points, [
     { time: now, traffic: 20, outbound: undefined, inbound: 20, maxRttMs: 2.4 },
   ]);
-  const duplicate = recordStationLinkHistory(first, [report], [], now + 10_000);
+  const duplicate = recordStationLinkHistory(first, [report], now + 10_000);
   assert.deepEqual(duplicate, first);
-  const failed = recordStationLinkHistory(duplicate, [], [], now + 30_000);
+  const failed = recordStationLinkHistory(duplicate, [], now + 30_000);
   assert.deepEqual(failed.get(edge.id).points.at(-1), {
     time: now + 30_000,
     traffic: undefined,
@@ -230,7 +238,6 @@ test("site trends preserve sampled values, skip repeated reports, and leave a ga
   const recovered = recordStationLinkHistory(
     failed,
     [update],
-    [],
     now + 60_000,
   );
   assert.deepEqual(
@@ -238,7 +245,7 @@ test("site trends preserve sampled values, skip repeated reports, and leave a ga
     [20, undefined, 0],
   );
   assert.equal(
-    recordStationLinkHistory(recovered, [], [], now + 361_000).size,
+    recordStationLinkHistory(recovered, [], now + 361_000).size,
     0,
   );
 });
@@ -325,13 +332,13 @@ test("lists all enrolled nodes on the selected sites and mirrors each measured r
 
 test("animates only while a fresh counter is awaiting a comparable sample", () => {
   const now = 1_000_000;
-  const key = JSON.stringify(["site:Cloud", "site:Office"]);
+  const key = JSON.stringify(["Cloud", "Office"]);
   const path = row("a/01", "b/01", "Office", "Cloud", {
     wireguardPeer: true,
     sentBytes: 42,
   });
   const update = (report, start, time = now) =>
-    recordStationLinkHistory(start, [report], [], time);
+    recordStationLinkHistory(start, [report], time);
   const first = update(path);
   assert.ok(stationLinkTrafficPending(first.get(key), now));
   const repeated = update(path, first, now + 90_000);
@@ -433,4 +440,26 @@ test("fleet flow pages keep directional matching and clamp after reports disappe
   assert.equal(filtered.visible[0].source, robots[47]);
   assert.equal(stationSiteFlowPage(inbound, "inbound", "office-hub", 0).total, 0);
   assert.equal(stationSiteFlowPage(outbound.slice(0, 2), "outbound", "", 7).page, 0);
+});
+
+test("a link's line breaks at a missing reading and after a missed poll", () => {
+  const at = (time, outbound) => ({ time, outbound });
+  const samples = [at(0, 0), at(30_000, 10), at(60_000), at(90_000, 5), at(160_000, 10)];
+  const { line, points } = stationLinkTrace(samples, "outbound", 10, (time) => time / 1000);
+  assert.equal(line, "M 0 100 L 30 0 M 90 50 M 160 0 ");
+  assert.deepEqual(points.map(({ time, value }) => [time, value]), [[0, 0], [30_000, 10], [90_000, 5], [160_000, 10]]);
+  assert.equal(stationLinkTrace([at(0, 0)], "outbound", 0, () => 0).line, "M 0 100 ");
+});
+
+test("a link reads from its left site, whichever end its paths start at", () => {
+  const report = row("a/01", "b/01", "Office", "Cloud", {
+    wireguardPeer: true, sentDelta: 100, sampleSeconds: 10,
+  });
+  const edge = { ...buildStationMap([report]).edges[0], from: "Cloud", to: "Office" };
+  const card = (id, x, y) => ({ id, x, y });
+  const read = (cards) => stationLinkRows({ cards, edges: [edge] }, (site) => site.toUpperCase())[0];
+  const right = read([card("Cloud", 600, 0), card("Office", 0, 0)]);
+  assert.deepEqual([right.label, right.outbound, right.inbound], ["OFFICE ↔ CLOUD", 10, undefined]);
+  const above = read([card("Cloud", 0, 0), card("Office", 0, 90)]);
+  assert.deepEqual([above.label, above.outbound, above.inbound], ["CLOUD ↔ OFFICE", undefined, 10]);
 });

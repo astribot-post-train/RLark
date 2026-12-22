@@ -31,7 +31,8 @@ const { StationMapInspector } = await import(`${outDir}/inspector.js`);
 function tableRow(state) {
   const item = {
     metadata: { namespace: "ns", name: "s1u-001" },
-    labels: { "rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready", "rlark.io/camera-fault": "head" },
+    labels: { "rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready" },
+    annotations: { "rlark.io/cameras": JSON.stringify({ state: "degraded", cameras: { head: { state: "stale" } } }) },
     spec: {},
     status: { node: { state } },
   };
@@ -57,17 +58,13 @@ test("the table shows an offline robot's power and cameras as offline, not as la
 });
 
 test("the link list names the sites in the order of the other views", () => {
-  const edge = { id: "a-b", from: "a", to: "b", tone: "good", paths: [] };
+  const link = { edge: { id: "a-b", from: "a", to: "b", tone: "good", paths: [] }, sites: ["b", "a"], label: "b ↔ a" };
   const html = renderToStaticMarkup(React.createElement(StationMapInspector, {
     id: "map",
     zh: false,
-    edges: [edge],
-    observedLinks: [{ edge }],
-    linkMetrics: new Map(),
-    siteLabel: (key) => key,
-    edgeSites: () => ["b", "a"],
-    edgeLabel: () => "b ↔ a",
-    rtt: () => "—",
+    links: [link],
+    observed: [link],
+    siteLabel: (site) => site,
   }));
   assert.match(html, /<span>b<\/span><span>a<\/span>/);
 });

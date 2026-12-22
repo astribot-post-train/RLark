@@ -1,0 +1,166 @@
+/* The account and event drawer, and the dialogs over it. */
+
+.iam-drawer-backdrop,
+.iam-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  justify-content: flex-end;
+  background: color-mix(in srgb, #111 35%, transparent);
+}
+
+/* Keep the full-screen overlays above the sticky console topbar. */
+.iam-drawer-backdrop {
+  z-index: 1260;
+}
+
+.iam-modal-backdrop {
+  z-index: 1261;
+}
+
+.iam-drawer {
+  width: min(480px, 100vw);
+  height: 100%;
+  overflow-y: auto;
+  padding: 22px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.iam-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.iam-drawer-head h2 {
+  margin-top: 4px;
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+
+.iam-drawer-person {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 17px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.iam-drawer-person > div {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.iam-drawer-person > div strong {
+  font-size: 15px;
+}
+
+.iam-drawer-person > div span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.iam-drawer-section {
+  display: grid;
+  gap: 12px;
+  padding: 17px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.iam-drawer-section > h3 {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.iam-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-top: 16px;
+}
+
+.iam-drawer-actions button {
+  min-height: 36px;
+  padding-inline: 10px;
+  font-size: 11px;
+}
+
+.iam-event-summary {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.iam-event-summary strong {
+  font-size: 16px;
+}
+
+.iam-event-summary small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.iam-modal {
+  width: min(480px, 100vw);
+  height: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 23px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.iam-modal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.iam-modal-heading h2 {
+  font-size: 20px;
+}
+
+.iam-modal-actions {
+  display: flex;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 5px;
+}
+
+@media (max-width: 620px) {
+  .iam-drawer,
+  .iam-modal {
+    width: 100vw;
+    padding: 18px 15px;
+    border-left: 0;
+  }
+
+  .iam-drawer-backdrop,
+  .iam-modal-backdrop {
+    align-items: flex-end;
+  }
+
+  .iam-drawer {
+    height: 100dvh;
+  }
+}

@@ -1,8 +1,8 @@
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { Activity } from "lucide-react";
 import { stationsApi } from "../api";
 import { bilingual } from "../i18n";
-import { partLabel, type StationBodyState } from "../lib/bodyCapabilities";
+import { partLabel, type BodyCapabilities, type StationBodyState } from "../lib/bodyCapabilities";
 import "./StationBodyStatePanel.css";
 
 const SAMPLE_STATUS_LABELS: Record<string, [string, string]> = {
@@ -168,6 +168,69 @@ function EndpointPosesTable({
   );
 }
 
+type JointGroup = BodyCapabilities["jointGroups"][number] & {
+  sample?: NonNullable<StationBodyState["snapshot"]>["joints"][number];
+};
+
+function JointsHead({ groups, zh }: { groups: JointGroup[]; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <thead>
+      <tr>
+        <th scope="col" rowSpan={2}>
+          {t("编号", "Joint no.")}
+        </th>
+        {groups.map((group) => (
+          <th scope="colgroup" colSpan={2} key={group.id}>
+            <span className="station-body-joint-group">
+              <span className="station-body-group-label">{partLabel(group.id, zh)}</span>
+              <span className="station-body-dimension">
+                {group.dimensions}
+                {t(" 维", " values")}
+              </span>
+              <SampleStatus state={group.sample?.state} age={group.sample?.ageSeconds} zh={zh} />
+            </span>
+          </th>
+        ))}
+      </tr>
+      <tr>
+        {groups.map((group) => (
+          <Fragment key={group.id}>
+            <th className="station-body-group-start" scope="col">
+              {t("位置", "Position")} <small>{group.positionUnit ?? t("原始值", "raw")}</small>
+            </th>
+            <th scope="col">
+              {t("速度", "Velocity")} <small>{group.velocityUnit ?? t("原始值", "raw")}</small>
+            </th>
+          </Fragment>
+        ))}
+      </tr>
+    </thead>
+  );
+}
+
+// One joint's position and velocity in its group's two columns; empty when the group has fewer joints.
+function JointCells({ group, joint, zh }: { group: JointGroup; joint: number; zh: boolean }) {
+  if (joint >= group.dimensions) {
+    const label = bilingual(zh)("不适用", "Not applicable");
+    return (
+      <>
+        <td className="station-body-group-start" data-missing={true} aria-label={label} />
+        <td data-missing={true} aria-label={label} />
+      </>
+    );
+  }
+  const live = group.sample?.state === "live" ? group.sample : undefined;
+  return (
+    <>
+      <td className="station-body-group-start" data-missing={false}>
+        {formatAxisValue(live?.position?.[joint])}
+      </td>
+      <td data-missing={false}>{formatAxisValue(live?.velocity?.[joint])}</td>
+    </>
+  );
+}
+
 function JointsTable({
   headingId,
   data,
@@ -178,11 +241,11 @@ function JointsTable({
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const jointGroups = (data.capabilities?.jointGroups ?? []).map((group) => ({
+  const groups: JointGroup[] = (data.capabilities?.jointGroups ?? []).map((group) => ({
     ...group,
     sample: data.snapshot?.joints.find((item) => item.id === group.id),
   }));
-  const jointRows = Math.max(0, ...jointGroups.map((group) => group.dimensions));
+  const jointRows = Math.max(0, ...groups.map((group) => group.dimensions));
   return (
     <>
       <h5 id={`${headingId}-joints`}>{t("关节位置与速度", "Joint position and velocity")}</h5>
@@ -199,67 +262,17 @@ function JointsTable({
           <colgroup>
             <col className="station-body-label-col" />
           </colgroup>
-          {jointGroups.map((group) => (
+          {groups.map((group) => (
             <colgroup key={group.id} span={2} />
           ))}
-          <thead>
-            <tr>
-              <th scope="col" rowSpan={2}>
-                {t("编号", "Joint no.")}
-              </th>
-              {jointGroups.map((group) => (
-                <th scope="colgroup" colSpan={2} key={group.id}>
-                  <span className="station-body-joint-group">
-                    <span className="station-body-group-label">{partLabel(group.id, zh)}</span>
-                    <span className="station-body-dimension">
-                      {group.dimensions}
-                      {t(" 维", " values")}
-                    </span>
-                    <SampleStatus
-                      state={group.sample?.state}
-                      age={group.sample?.ageSeconds}
-                      zh={zh}
-                    />
-                  </span>
-                </th>
-              ))}
-            </tr>
-            <tr>
-              {jointGroups.flatMap((group) => [
-                <th className="station-body-group-start" scope="col" key={`${group.id}-p`}>
-                  {t("位置", "Position")}{" "}
-                  <small>{group.positionUnit ?? t("原始值", "raw")}</small>
-                </th>,
-                <th scope="col" key={`${group.id}-v`}>
-                  {t("速度", "Velocity")}{" "}
-                  <small>{group.velocityUnit ?? t("原始值", "raw")}</small>
-                </th>,
-              ])}
-            </tr>
-          </thead>
+          <JointsHead groups={groups} zh={zh} />
           <tbody>
-            {Array.from({ length: jointRows }, (_, i) => (
-              <tr key={i}>
-                <th scope="row">{i + 1}</th>
-                {jointGroups.flatMap((group) => {
-                  const missing = i >= group.dimensions;
-                  const sample =
-                    !missing && group.sample?.state === "live" ? group.sample : undefined;
-                  const missingLabel = missing ? t("不适用", "Not applicable") : undefined;
-                  return [
-                    <td
-                      className="station-body-group-start"
-                      data-missing={missing}
-                      aria-label={missingLabel}
-                      key={`${group.id}-p`}
-                    >
-                      {missing ? null : formatAxisValue(sample?.position?.[i])}
-                    </td>,
-                    <td data-missing={missing} aria-label={missingLabel} key={`${group.id}-v`}>
-                      {missing ? null : formatAxisValue(sample?.velocity?.[i])}
-                    </td>,
-                  ];
-                })}
+            {Array.from({ length: jointRows }, (_, joint) => (
+              <tr key={joint}>
+                <th scope="row">{joint + 1}</th>
+                {groups.map((group) => (
+                  <JointCells key={group.id} group={group} joint={joint} zh={zh} />
+                ))}
               </tr>
             ))}
           </tbody>

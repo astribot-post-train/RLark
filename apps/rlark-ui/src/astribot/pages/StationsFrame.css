@@ -1,0 +1,114 @@
+.stations-page .stations-groups {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.stations-page .stations-group.stations-robot-group {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 2px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.stations-page .stations-card-grid {
+  display: grid;
+  justify-content: start;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+}
+
+.stations-page .station-card-check {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--blue);
+}
+
+/* Full-bleed: the shell's page gutters collapse for this page and the wall runs edge to edge. */
+.stations-page.page-content { padding: 18px 12px 26px; }
+
+.stations-page .stations-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  max-width: none;
+  margin-inline: auto;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: stations-frame;
+}
+
+/* Robot tiles: fixed four tracks that fill the row (no orphan track on wide screens). */
+.stations-page .stations-card-grid.is-robot-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* Phase tabs: quiet underline tabs, left aligned, not a stretched pill bar. */
+.stations-page .stations-phase-tabs {
+  width: max-content;
+  max-width: 100%;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  overflow-x: auto;
+}
+
+.stations-page .stations-phase-tabs button {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  position: relative;
+}
+
+.stations-page .stations-phase-tabs button:hover { color: var(--ink); background: transparent; }
+
+.stations-page .stations-phase-tabs button[aria-pressed="true"] {
+  background: transparent;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.stations-page .stations-phase-tabs button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: -1px;
+  left: 6px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--blue);
+}
+
+/* Toolbar: one quiet row, actions gathered on the right. */
+.stations-page .stations-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.stations-page .stations-toolbar .page-toolbar { margin-inline-end: auto; }
+
+/* Column counts follow the frame's real width (sidebar and zoom included), not the window's. */
+@container stations-frame (max-width: 1160px) {
+  .stations-page .stations-card-grid.is-robot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container stations-frame (max-width: 720px) {
+  .stations-page .stations-card-grid.is-robot-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.stations-page .stations-frame > :is(.stations-fleet-filters, .stations-selection, .stations-table-clusters) { margin-block: 0; }
+
+/* The batch row's count of chosen robots wanted home that are not there; each one's why in its title. */
+.stations-page .stations-not-home { align-self: center; color: color-mix(in srgb, var(--orange) 80%, var(--ink)); font-size: 12px; }

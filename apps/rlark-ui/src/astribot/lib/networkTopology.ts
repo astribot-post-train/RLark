@@ -1,4 +1,4 @@
-import type { NetworkSamplePoint, NetworkSourceState } from "../../api.js";
+import type { NetworkSamplePoint } from "../../api.js";
 import { calculateNoReplyRate, type NetworkTrendMetric } from "./networkObservability.js";
 
 export interface TopologyLabelAnchor {
@@ -17,84 +17,65 @@ export interface TopologyLabelObstacle extends TopologyLabelPosition {
   height: number;
 }
 
+const EDGE_MARGIN = 8;
+
+/** Eight more positions on every ring around an anchor; ring 0 is the anchor itself. */
+function ringPositions(anchor: TopologyLabelPosition, ring: number, step: number): TopologyLabelPosition[] {
+  if (ring === 0) return [{ x: anchor.x, y: anchor.y }];
+  const distance = ring * step;
+  return Array.from({ length: ring * 8 }, (_, index) => {
+    const angle = (index * Math.PI * 2) / (ring * 8);
+    return { x: anchor.x + Math.cos(angle) * distance, y: anchor.y + Math.sin(angle) * distance };
+  });
+}
+
+const apart = (a: TopologyLabelPosition, b: TopologyLabelPosition, width: number, height: number) =>
+  Math.abs(a.x - b.x) >= width || Math.abs(a.y - b.y) >= height;
+
 /** Place fixed-size edge labels clear of centered obstacles and other labels. */
 export function layoutTopologyLabels(
   anchors: TopologyLabelAnchor[],
   width: number,
-  obstacles: readonly TopologyLabelObstacle[] = [],
-  labelWidth = 122,
-  labelHeight = 40,
-  gap = 8,
+  obstacles: readonly TopologyLabelObstacle[],
+  labelWidth: number,
+  labelHeight: number,
+  gap: number,
 ): { positions: Map<string, TopologyLabelPosition>; height: number } {
   const positions = new Map<string, TopologyLabelPosition>();
-  const occupied: TopologyLabelPosition[] = [];
-  const step = labelHeight + gap;
-  const margin = labelWidth / 2 + 8;
-  const obstacleBottom = obstacles.reduce(
-    (bottom, obstacle) => Math.max(bottom, obstacle.y + obstacle.height / 2),
-    0,
-  );
+  const below = labelHeight / 2 + EDGE_MARGIN;
+  const margin = labelWidth / 2 + EDGE_MARGIN;
+  const obstacleBottom = Math.max(0, ...obstacles.map((obstacle) => obstacle.y + obstacle.height / 2));
+  const maxRing = anchors.length * 2 + 4;
   let height = 0;
 
+  const isFree = (at: TopologyLabelPosition) =>
+    at.x >= margin &&
+    at.x <= width - margin &&
+    at.y >= below &&
+    obstacles.every((obstacle) => apart(at, obstacle, (labelWidth + obstacle.width) / 2, (labelHeight + obstacle.height) / 2)) &&
+    [...positions.values()].every((label) => apart(at, label, labelWidth + gap, labelHeight + gap));
+
   for (const anchor of anchors) {
-    const maxRing = anchors.length * 2 + 4;
     let position: TopologyLabelPosition | undefined;
-    for (let ring = 0; ring <= maxRing && !position; ring++) {
-      const candidates =
-        ring === 0
-          ? [{ x: anchor.x, y: anchor.y }]
-          : Array.from({ length: ring * 8 }, (_, index) => {
-              const angle = (index * Math.PI * 2) / (ring * 8);
-              const distance = ring * step;
-              return {
-                x: anchor.x + Math.cos(angle) * distance,
-                y: anchor.y + Math.sin(angle) * distance,
-              };
-            });
-      position = candidates.find(
-        (candidate) =>
-          candidate.x >= margin &&
-          candidate.x <= width - margin &&
-          candidate.y >= labelHeight / 2 + 8 &&
-          obstacles.every(
-            (obstacle) =>
-              Math.abs(candidate.x - obstacle.x) >=
-                (labelWidth + obstacle.width) / 2 ||
-              Math.abs(candidate.y - obstacle.y) >=
-                (labelHeight + obstacle.height) / 2,
-          ) &&
-          occupied.every(
-            (other) =>
-              Math.abs(candidate.x - other.x) >= labelWidth + gap ||
-              Math.abs(candidate.y - other.y) >= labelHeight + gap,
-          ),
-      );
-    }
-    position ??= {
-      x: width / 2,
-      y: Math.max(obstacleBottom + labelHeight / 2 + 8, height + step),
-    };
+    for (let ring = 0; ring <= maxRing && !position; ring++) position = ringPositions(anchor, ring, labelHeight + gap).find(isFree);
+    // No room around the anchor: under everything placed so far.
+    position ??= { x: width / 2, y: Math.max(obstacleBottom + below, height + labelHeight + gap) };
     positions.set(anchor.id, position);
-    occupied.push(position);
-    height = Math.max(height, position.y + labelHeight / 2 + 8);
+    height = Math.max(height, position.y + below);
   }
-  return { positions, height: Math.max(height, labelHeight + 16) };
+  return { positions, height: Math.max(height, labelHeight + 2 * EDGE_MARGIN) };
 }
 
 export interface TrendSeriesPoint {
   windowStart: string;
-  windowEnd: string;
   value: number | null;
   stale: boolean;
-  sourceState: NetworkSourceState | null;
 }
 
 export interface TrendSeries {
   points: TrendSeriesPoint[];
   maxValue: number | null;
   hasValues: boolean;
-  staleCount: number;
-  missingCount: number;
 }
 
 function trendValue(point: NetworkSamplePoint, metric: NetworkTrendMetric): number | null {
@@ -107,29 +88,23 @@ function trendValue(point: NetworkSamplePoint, metric: NetworkTrendMetric): numb
   return bps == null ? null : Number((bps / 1_000_000).toFixed(3));
 }
 
+// Loss is a percentage, capped at 100; the others get a quarter of headroom, and an all-zero series a unit scale.
+function axisMaximum(largest: number, metric: NetworkTrendMetric): number {
+  if (metric === "loss") return Math.min(100, Math.max(1, largest * 1.25));
+  return largest === 0 ? 1 : largest * 1.25;
+}
+
 export function extractTrendSeries(points: NetworkSamplePoint[], metric: NetworkTrendMetric): TrendSeries {
-  const mapped: TrendSeriesPoint[] = points.map((point) => {
-    const source = metric === "rtt" || metric === "loss" ? point.probe : point.business;
-    return {
-      windowStart: point.windowStart,
-      windowEnd: point.windowEnd,
-      value: trendValue(point, metric),
-      stale: source?.state === "stale",
-      sourceState: source?.state ?? null,
-    };
-  });
-  const numericValues = mapped
-    .map((item) => item.value)
-    .filter((value): value is number => value != null && Number.isFinite(value));
-  const rawMax = numericValues.length > 0 ? Math.max(...numericValues) : null;
-  // Loss is a percentage, capped at 100; the others get a quarter of headroom, and an all-zero series a unit scale.
-  let maxValue: number | null = null;
-  if (rawMax != null) maxValue = metric === "loss" ? Math.min(100, Math.max(1, rawMax * 1.25)) : rawMax === 0 ? 1 : rawMax * 1.25;
+  const probed = metric === "rtt" || metric === "loss";
+  const mapped = points.map((point) => ({
+    windowStart: point.windowStart,
+    value: trendValue(point, metric),
+    stale: (probed ? point.probe : point.business)?.state === "stale",
+  }));
+  const values = mapped.flatMap((point) => point.value ?? []);
   return {
     points: mapped,
-    maxValue,
-    hasValues: numericValues.length > 0,
-    staleCount: mapped.filter((item) => item.stale).length,
-    missingCount: mapped.filter((item) => item.value == null).length,
+    maxValue: values.length ? axisMaximum(Math.max(...values), metric) : null,
+    hasValues: values.length > 0,
   };
 }

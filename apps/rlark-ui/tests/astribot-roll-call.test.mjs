@@ -5,15 +5,18 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ApiError } from "../dist/test/api.js";
-import {
-  RobotRollCall,
-  requestRollCall,
-  rollCallBlockReason,
-} from "../dist/test/astribot/components/RobotRollCall.js";
+import { RobotRollCall } from "../dist/test/astribot/components/RobotRollCall.js";
+import { requestRollCall, rollCallBlockReason } from "../dist/test/astribot/lib/robotRollCall.js";
+import { readStationCard } from "./read-station-card.mjs";
 
-const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
+const card = await readStationCard();
 const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
 ])).join("\n");
 
@@ -88,7 +91,7 @@ test("the roll call button stays disabled and shows that reason", () => {
   assert.match(card, /<RobotRollCall/);
   assert.match(card, /uid=\{station\.spec\.nodeUID\}/);
   assert.match(card, /number=\{labels\?\.\["rlark\.io\/robot-id"\]\}/);
-  assert.match(card, /powerNow !== "ready" \? \(zh \? "驱动未就绪"/);
+  assert.match(card, /powerNow !== "ready" \? t\("驱动未就绪"/);
   assert.match(stations, /nodesByKey\[key\]\?\.metadata\.annotations\?\.\["rlark\.io\/power"\]\s*\?\?\s*fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
 });
 

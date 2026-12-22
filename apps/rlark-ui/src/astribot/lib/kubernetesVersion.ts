@@ -1,4 +1,5 @@
 import type { CRDNode } from "../../types";
+import { bilingual } from "../i18n.js";
 
 // station-controller reads these from the member cluster onto each RLark Node (astribot/station/controller/kubernetes_versions.go).
 const kubernetesVersionAnnotation = "station.rlark.io/kubernetes-version";
@@ -42,13 +43,10 @@ export function kubernetesVersionText(
   zh: boolean,
 ): string {
   if (!versions?.version && !versions?.unreadable) return "—";
-  return [
-    ...(versions.version ? [versions.version] : []),
-    ...versions.apart.map(({ version, nodes }) =>
-      zh
-        ? `${nodes} 节点 ${version}`
-        : `${nodes} ${nodes === 1 ? "node" : "nodes"} ${version}`,
-    ),
-    ...(versions.unreadable ? [zh ? "未能读取" : "unreadable"] : []),
-  ].join(" · ");
+  const t = bilingual(zh);
+  const apart = versions.apart.map(({ version, nodes }) =>
+    t(`${nodes} 节点 ${version}`, `${nodes} ${nodes === 1 ? "node" : "nodes"} ${version}`),
+  );
+  const unreadable = versions.unreadable && t("未能读取", "unreadable");
+  return [versions.version, ...apart, unreadable].filter(Boolean).join(" · ");
 }

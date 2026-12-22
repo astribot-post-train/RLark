@@ -1,4 +1,5 @@
 import type { NodeOperation } from "../api.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { machineJoinSteps } from "./machineJoin.js";
 import type { Machine } from "./machine.js";
 
@@ -17,10 +18,6 @@ export interface RobotRejoinTrack {
   operationName: string;
 }
 
-export function rejoinTrackKey(clusterID: string, nodeName: string): string {
-  return `${clusterID}\n${nodeName}`;
-}
-
 export function isRejoinTerminal(phase: string | undefined): boolean {
   return TERMINAL.has(phase ?? "");
 }
@@ -31,13 +28,15 @@ const rejoinStages = ["Preflight", "VerifyNode", "VerifyRLark"];
 // The stage under way: the one after the last completed, "" when all are.
 function rejoinStageLabel(completed: string | undefined, zh: boolean): string {
   const current = rejoinStages[rejoinStages.indexOf(completed ?? "") + 1];
-  return machineJoinSteps.find((step) => step.name === current)?.[zh ? "zh" : "en"] ?? "";
+  const step = machineJoinSteps.find(({ name }) => name === current);
+  return step ? bilingual(zh)(step.zh, step.en) : "";
 }
 
 const rejoinPhases = ["Running", "Succeeded", "Failed", "Blocked"] as const;
+type RejoinPhase = "Pending" | (typeof rejoinPhases)[number];
 
 // Pending until the operation reports one of the phases the card knows.
-export function rejoinPhase(operation: NodeOperation | undefined): "Pending" | (typeof rejoinPhases)[number] {
+export function rejoinPhase(operation: NodeOperation | undefined): RejoinPhase {
   return rejoinPhases.find((phase) => phase === operation?.status?.phase) ?? "Pending";
 }
 
@@ -57,7 +56,7 @@ export function rejoinConditionReason(operation: NodeOperation | undefined): str
   return said(failed ?? conditions.at(-1));
 }
 
-const rejoinLabels: Record<string, [zh: string, en: string]> = {
+const rejoinLabels: Record<RejoinPhase, ZhEn> = {
   Succeeded: ["重接完成", "Rejoin finished"],
   Failed: ["重接失败", "Rejoin failed"],
   Blocked: ["重接被阻断", "Rejoin blocked"],
@@ -66,34 +65,34 @@ const rejoinLabels: Record<string, [zh: string, en: string]> = {
 };
 
 export function describeRejoin(
-  phase: string,
+  phase: RejoinPhase,
   stage: string | undefined,
   reason: string,
   zh: boolean,
 ): { text: string; title: string; alert: boolean } {
+  const t = bilingual(zh);
   const step = rejoinStageLabel(stage, zh);
-  const label = (rejoinLabels[phase] ?? rejoinLabels.Pending)[zh ? 0 : 1];
+  const label = t(...rejoinLabels[phase]);
   const alert = phase === "Failed" || phase === "Blocked";
   let text = label;
-  if (alert && reason) text = `${label}${zh ? "：" : ": "}${reason}`;
+  if (alert && reason) text = `${label}${t("：", ": ")}${reason}`;
   else if (phase !== "Succeeded" && step) text = `${label} · ${step}`;
   return { alert, title: text, text };
 }
 
-// The Gateway names a rejoin Join "join-rejoin-…" and prefixes its request id with "rejoin-".
+// The Gateway prefixes the request id of a rejoin's Join with "rejoin-".
 // clusterID is required: an operation that does not name this cluster is another task.
 export function isRobotRejoinOperation(
   operation: NodeOperation,
   clusterID: string,
   nodeName: string,
 ): boolean {
-  const requestID = operation.spec.requestID ?? "";
+  const { action, requestID } = operation.spec;
   return (
-    operation.spec.action === "Join" &&
+    action === "Join" &&
     operation.spec.nodeName === nodeName &&
     operation.spec.clusterID === clusterID &&
-    requestID.startsWith("rejoin-") &&
-    operation.metadata.name.startsWith("join-rejoin-")
+    Boolean(requestID?.startsWith("rejoin-"))
   );
 }
 
@@ -143,128 +142,42 @@ export function rejoinObservation(
   task: RobotRejoinCardState,
   zh: boolean,
 ): RobotRejoinObservation {
+  const t = bilingual(zh);
+  const operation = task.confirmed ? task.operation : undefined;
   if (task.submitting && !task.track) {
-    const text = zh ? "正在提交重接…" : "Submitting rejoin…";
+    const text = t("正在提交重接…", "Submitting rejoin…");
     return { phase: "submitting", text, title: text, alert: false };
   }
-  if (task.error && !(task.confirmed && task.operation)) {
-    return {
-      phase: "Failed",
-      text: task.error,
-      title: task.error,
-      alert: true,
-    };
+  if (operation) {
+    const phase = rejoinPhase(operation);
+    return { phase, ...describeRejoin(phase, operation.status?.stage, rejoinConditionReason(operation), zh) };
   }
-  if (task.confirmed && task.operation) {
-    const phase = rejoinPhase(task.operation);
-    return {
-      phase,
-      ...describeRejoin(
-        phase,
-        task.operation.status?.stage,
-        rejoinConditionReason(task.operation),
-        zh,
-      ),
-    };
-  }
+  if (task.error) return { phase: "Failed", text: task.error, title: task.error, alert: true };
   if (task.track) {
-    const text = zh
-      ? `重接已接受，正在读取 ${task.track.operationName}`
-      : `Rejoin accepted, reading ${task.track.operationName}`;
-    return {
-      phase: "Pending",
-      text,
-      title: task.track.operationName,
-      alert: false,
-    };
+    const name = task.track.operationName;
+    const text = t(`重接已接受，正在读取 ${name}`, `Rejoin accepted, reading ${name}`);
+    return { phase: "Pending", text, title: name, alert: false };
   }
-  const text = zh ? "正在准备重接…" : "Preparing rejoin…";
+  const text = t("正在准备重接…", "Preparing rejoin…");
   return { phase: "Pending", text, title: text, alert: false };
 }
 
 // Follow a Station list's continue token to its last page.
 export async function readOperationPages(
   readPage: (pageToken: string | undefined) => Promise<{ items: NodeOperation[]; continue?: string }>,
-  maxPages = 20,
 ): Promise<NodeOperation[]> {
   const items: NodeOperation[] = [];
-  const seen = new Set<string>();
   let pageToken: string | undefined;
-  for (let page = 0; page < maxPages; page += 1) {
-    const response = await readPage(pageToken);
-    items.push(...response.items);
-    const next = response.continue;
-    if (!next || seen.has(next)) return items;
-    seen.add(next);
-    pageToken = next;
-  }
+  do {
+    const page = await readPage(pageToken);
+    items.push(...page.items);
+    pageToken = page.continue;
+  } while (pageToken);
   return items;
 }
 
-// Stage text is published here, not through the page's state. One card subscribes to its own key.
-const rejoinObservations = new Map<string, RobotRejoinObservation>();
-const rejoinListeners = new Map<string, Set<() => void>>();
-
-export function readRejoinObservation(
-  key: string,
-): RobotRejoinObservation | undefined {
-  return rejoinObservations.get(key);
-}
-
-export function subscribeRejoinObservation(
-  key: string,
-  listener: () => void,
-): () => void {
-  let targets = rejoinListeners.get(key);
-  if (!targets) {
-    targets = new Set();
-    rejoinListeners.set(key, targets);
-  }
-  targets.add(listener);
-  const bucket = targets;
-  return () => {
-    bucket.delete(listener);
-    if (bucket.size === 0) rejoinListeners.delete(key);
-  };
-}
-
-export function publishRejoinObservation(
-  key: string,
-  observation: RobotRejoinObservation | undefined,
-): void {
-  const current = rejoinObservations.get(key);
-  if (observation === undefined) {
-    if (current === undefined) return;
-    rejoinObservations.delete(key);
-  } else if (
-    current &&
-    current.phase === observation.phase &&
-    current.text === observation.text &&
-    current.title === observation.title &&
-    current.alert === observation.alert
-  ) {
-    return;
-  } else {
-    rejoinObservations.set(key, observation);
-  }
-  const targets = rejoinListeners.get(key);
-  if (!targets) return;
-  for (const listener of [...targets]) listener();
-}
-
-export function clearRejoinObservations(): void {
-  const keys = [...rejoinObservations.keys()];
-  rejoinObservations.clear();
-  for (const key of keys) {
-    const targets = rejoinListeners.get(key);
-    if (!targets) continue;
-    for (const listener of [...targets]) listener();
-  }
-}
-
 function createdAt(operation: NodeOperation): number {
-  const parsed = Date.parse(operation.metadata.creationTimestamp ?? "");
-  return Number.isFinite(parsed) ? parsed : 0;
+  return Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
 }
 
 // The task for this cluster and node only. A stored id that still runs wins; otherwise the newest non-terminal rejoin,
@@ -278,28 +191,16 @@ export function pickRejoinOperation(
   now: number,
   stored: boolean,
 ): NodeOperation | undefined {
-  const mine = operations.filter((operation) =>
-    isRobotRejoinOperation(operation, clusterID, nodeName),
-  );
-  const named = operationName
-    ? mine.find((operation) => operation.metadata.name === operationName)
-    : undefined;
-  if (named && !isRejoinTerminal(named.status?.phase)) return named;
-  const visible = mine.filter(
-    (operation) =>
-      !isRejoinTerminal(operation.status?.phase) ||
-      stored ||
-      now - createdAt(operation) < SHOWN_FOR_MS,
-  );
-  const active = visible.filter(
-    (operation) => !isRejoinTerminal(operation.status?.phase),
-  );
-  const pool = active.length ? active : visible;
-  const latest = pool
-    .slice()
-    .sort((a, b) => createdAt(a) - createdAt(b))
-    .at(-1);
-  return latest?.status?.phase === "Succeeded" && !stored ? undefined : latest;
+  const running = (operation: NodeOperation) => !isRejoinTerminal(operation.status?.phase);
+  const mine = operations.filter((operation) => isRobotRejoinOperation(operation, clusterID, nodeName));
+  const active = mine.filter(running);
+  const named = active.find((operation) => operation.metadata.name === operationName);
+  if (named) return named;
+  const newest = (candidates: NodeOperation[]) =>
+    [...candidates].sort((a, b) => createdAt(a) - createdAt(b)).at(-1);
+  if (active.length) return newest(active);
+  const ended = newest(mine.filter((operation) => stored || now - createdAt(operation) < SHOWN_FOR_MS));
+  return ended?.status?.phase === "Succeeded" && !stored ? undefined : ended;
 }
 
 // One joined robot Machine for this cluster and node. Zero or several means the card must not guess.
@@ -348,13 +249,13 @@ export function readRejoinTracks(storage: Pick<Storage, "getItem">): RobotRejoin
   }
 }
 
+const tracksWithout = (storage: Pick<Storage, "getItem">, clusterID: string, nodeName: string) =>
+  readRejoinTracks(storage).filter((track) => track.clusterID !== clusterID || track.nodeName !== nodeName);
+
 export function writeRejoinTrack(storage: Pick<Storage, "getItem" | "setItem">, track: RobotRejoinTrack): void {
-  const key = rejoinTrackKey(track.clusterID, track.nodeName);
-  const tracks = readRejoinTracks(storage).filter((item) => rejoinTrackKey(item.clusterID, item.nodeName) !== key);
-  storage.setItem(STORAGE_KEY, JSON.stringify([...tracks, track]));
+  storage.setItem(STORAGE_KEY, JSON.stringify([...tracksWithout(storage, track.clusterID, track.nodeName), track]));
 }
 
 export function removeRejoinTrack(storage: Pick<Storage, "getItem" | "setItem">, clusterID: string, nodeName: string): void {
-  const key = rejoinTrackKey(clusterID, nodeName);
-  storage.setItem(STORAGE_KEY, JSON.stringify(readRejoinTracks(storage).filter((item) => rejoinTrackKey(item.clusterID, item.nodeName) !== key)));
+  storage.setItem(STORAGE_KEY, JSON.stringify(tracksWithout(storage, clusterID, nodeName)));
 }

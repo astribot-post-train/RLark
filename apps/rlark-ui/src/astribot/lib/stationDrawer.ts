@@ -1,10 +1,11 @@
 import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { type NodeAdmission, admissionStateLabel } from "./siteNodeDisplay.js";
 import { formatRelativeTime, stationUptime } from "./stationDisplay.js";
 import { stationDeletable, stationHasNodeUIDConflict } from "./nodeRemoval.js";
 
-const conditionNames: Record<string, [string, string]> = {
+const conditionNames: Record<string, ZhEn> = {
   Observed: ["已观测", "Observed"],
   IdentityMatched: ["身份匹配", "Identity matched"],
   NetworkVerified: ["网络已验证", "Network verified"],
@@ -44,26 +45,27 @@ export function stationFacts(
   zh: boolean,
 ) {
   const node = item.status?.node;
+  const t = bilingual(zh);
   return [
     {
       key: "uptime",
-      label: zh ? "运行时间" : "Uptime",
+      label: t("运行时间", "Uptime"),
       value: stationUptime(node?.bootTime, now, zh),
     },
     {
       key: "reboots",
-      label: zh ? "重启次数" : "Reboots",
+      label: t("重启次数", "Reboots"),
       value: String(node?.reboots ?? 0),
     },
     {
       key: "lastSeen",
-      label: zh ? "最近上报" : "Last seen",
+      label: t("最近上报", "Last seen"),
       value: formatRelativeTime(node?.lastSeenTime, now, zh),
     },
     {
       key: "cluster",
-      label: zh ? "集群" : "Cluster",
-      value: cluster?.name ?? (zh ? "集群未确定" : "Cluster unresolved"),
+      label: t("集群", "Cluster"),
+      value: cluster?.name ?? t("集群未确定", "Cluster unresolved"),
     },
   ];
 }
@@ -73,18 +75,16 @@ export function stationDeleteReason(
   hasNode: boolean,
   zh: boolean,
 ): string {
+  const t = bilingual(zh);
   if (stationDeletable(item, hasNode)) return "";
   if (stationHasNodeUIDConflict(item))
-    return zh
-      ? "缺少登记 UID，请刷新后重试。"
-      : "Refresh to obtain the enrollment UID.";
+    return t("缺少登记 UID，请刷新后重试。", "Refresh to obtain the enrollment UID.");
   if (hasNode)
-    return zh
-      ? "集群中仍有同名 Node，需先完成节点移除后才能删除记录。"
-      : "A Node with this name is still present in the cluster. Remove it before deleting this record.";
-  return zh
-    ? "当前记录状态不允许删除。"
-    : "The current record state does not allow deletion.";
+    return t(
+      "集群中仍有同名 Node，需先完成节点移除后才能删除记录。",
+      "A Node with this name is still present in the cluster. Remove it before deleting this record.",
+    );
+  return t("当前记录状态不允许删除。", "The current record state does not allow deletion.");
 }
 
 export function admissionLabels(
@@ -93,7 +93,7 @@ export function admissionLabels(
 ) {
   if (!admission)
     return {
-      state: zh ? "未使用入网码" : "No admission code",
+      state: bilingual(zh)("未使用入网码", "No admission code"),
       issuer: "—",
       expires: "—",
     };

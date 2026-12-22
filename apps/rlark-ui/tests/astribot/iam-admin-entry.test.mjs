@@ -29,8 +29,7 @@ async function openPortal(pathname, role) {
       });
     },
     cover() {},
-    intercept() {},
-    onNativeSignIn() {},
+    onUnauthorized() {},
     onPageShow() {},
     onLogoutBroadcast() {},
     broadcastLogout() {},

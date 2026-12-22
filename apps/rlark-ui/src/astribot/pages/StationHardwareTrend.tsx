@@ -1,0 +1,142 @@
+import { useState } from "react";
+import type { HostHistory, HostMetric } from "../api";
+import { bilingual } from "../i18n";
+
+const VIEW_WIDTH = 1000;
+const VIEW_HEIGHT = 180;
+
+export function formatMetric(value: number | null | undefined, metric: HostMetric) {
+  return value == null ? "—" : value.toFixed(1) + (metric === "temperature" ? "°C" : "%");
+}
+
+// The scale ends at 100, and further up in steps of 20 for a CPU hotter than that.
+function scaleTop(values: HostHistory["values"], metric: HostMetric) {
+  if (metric !== "temperature") return 100;
+  return Math.max(100, ...values.map((value) => Math.ceil((value ?? 0) / 20) * 20));
+}
+
+function TrendPlot({
+  values,
+  top,
+  index,
+  color,
+  label,
+}: {
+  values: HostHistory["values"];
+  top: number;
+  index: number;
+  color: string;
+  label: string;
+}) {
+  const x = (i: number) => (VIEW_WIDTH * i) / (values.length - 1);
+  const y = (value: number) => VIEW_HEIGHT * (1 - value / top);
+  // A gap in the samples breaks the line; a sample between two gaps is drawn as a dot.
+  const line = values
+    .map((value, i) =>
+      value == null ? "" : `${values[i - 1] == null ? "M" : "L"}${x(i)},${y(value)}`,
+    )
+    .join(" ");
+  return (
+    <svg
+      viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={label}
+    >
+      {[0, 45, 90, 135, 180].map((height) => (
+        <path
+          key={height}
+          d={`M0 ${height} H${VIEW_WIDTH}`}
+          stroke="var(--line)"
+          strokeDasharray="4 4"
+        />
+      ))}
+      <path
+        d={line}
+        fill="none"
+        stroke={color}
+        strokeWidth="2"
+        vectorEffect="non-scaling-stroke"
+      />
+      {values.map((value, i) =>
+        value != null && values[i - 1] == null && values[i + 1] == null ? (
+          <circle key={i} cx={x(i)} cy={y(value)} r="3" fill={color} />
+        ) : null,
+      )}
+      <path d={`M${x(index)} 0 V${VIEW_HEIGHT}`} stroke={color} opacity=".55" />
+    </svg>
+  );
+}
+
+export function StationHardwareTrend({
+  series,
+  metric,
+  color,
+  zh,
+}: {
+  series: HostHistory;
+  metric: HostMetric;
+  color: string;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  const [point, setPoint] = useState<number>();
+  const { values, start, step } = series;
+  const last = values.length - 1;
+  if (last < 1 || values.every((value) => value === null)) {
+    return <p>{t("此时段暂无样本", "No samples in this period")}</p>;
+  }
+
+  const time = (i: number) =>
+    new Date((start + step * i) * 1000).toLocaleTimeString(zh ? "zh-CN" : "en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  const top = scaleTop(values, metric);
+  const index = Math.min(point ?? last, last);
+  const reading = formatMetric(values[index], metric);
+  return (
+    <div className="host-plot">
+      <div className="host-scale">
+        {[4, 3, 2, 1, 0].map((i) => (
+          <span key={i}>
+            {(top * i) / 4}
+            {metric === "temperature" ? "°" : "%"}
+          </span>
+        ))}
+      </div>
+      <div>
+        <output>
+          {time(index)} · {reading}
+        </output>
+        <TrendPlot
+          values={values}
+          top={top}
+          index={index}
+          color={color}
+          label={t("历史趋势", "Historical trend")}
+        />
+        <input
+          type="range"
+          aria-label={t("查看时间点", "Inspect time")}
+          aria-valuetext={`${time(index)} ${reading}`}
+          min={0}
+          max={last}
+          value={index}
+          onChange={(event) => setPoint(Number(event.target.value))}
+          onPointerMove={(event) => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            const share = (event.clientX - bounds.left) / bounds.width;
+            setPoint(Math.max(0, Math.round(last * share)));
+          }}
+        />
+        <div className="host-ticks">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <span key={i}>{time(Math.round((last * i) / 4))}</span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,82 @@
+.station-link-distribution {
+  border-top: 1px solid var(--station-map-border);
+  padding: 14px 16px;
+}
+.station-link-distribution h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.station-link-distribution p {
+  margin: 4px 0 12px;
+  color: var(--station-map-muted);
+  font-size: 12px;
+}
+.station-distribution-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.station-distribution-site {
+  min-width: 0;
+  border: 1px solid var(--station-map-border);
+  border-radius: 6px;
+}
+.station-distribution-site header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 9px 10px;
+}
+.station-distribution-site h4 {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.station-distribution-site small {
+  color: var(--station-map-muted);
+}
+.station-distribution-scroll {
+  max-height: 320px;
+  overflow: auto;
+}
+.station-distribution-site table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+#root .station-distribution-site :is(th, td) {
+  padding: 6px 9px;
+  text-align: start;
+  height: auto;
+  min-height: 0;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--station-map-border);
+}
+#root .station-distribution-site thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--station-map-card);
+  color: var(--station-map-muted);
+}
+#root .station-distribution-site tbody th {
+  background: transparent;
+  font-size: 12px;
+}
+@container (max-width: 690px) {
+  .station-distribution-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.station-distribution-site td:nth-child(2) .station-stat-track i {
+  background: var(--station-egress);
+}
+.station-distribution-site td:last-child .station-stat-track i {
+  background: var(--station-ingress);
+}
+.station-link-diagnosis > .station-link-distribution {
+  border: 0;
+  padding: 2px 0 14px;
+}

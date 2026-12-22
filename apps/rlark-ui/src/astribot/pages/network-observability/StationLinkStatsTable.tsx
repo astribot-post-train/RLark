@@ -1,97 +1,99 @@
+import type { ReactNode } from "react";
+import { bilingual } from "../../i18n";
 import { LinkMetricBar } from "./StationLinkDistribution";
-import type { EdgeMetricSummary } from "./StationMapCanvas";
-import { formatByteRate, type StationMapEdge } from "./stationMap";
+import { formatByteRate, formatRttMs, linkWords, type StationLinkRow } from "./stationMap";
 
-type ChartRow = EdgeMetricSummary & { edge: StationMapEdge };
+const collapsedRows = 6;
 
 type Props = {
   id: string;
-  rows: ChartRow[];
+  links: StationLinkRow[];
   expanded: boolean;
-  selectedEdgeID?: string;
+  selectedLinkID?: string;
   zh: boolean;
-  edgeSites: (edge: StationMapEdge) => string[];
-  edgeLabel: (edge: StationMapEdge) => string;
-  rtt: (ms?: number) => string;
-  onSelectEdge: (edgeID: string) => void;
+  onSelectLink: (linkID: string) => void;
   onToggleExpand: () => void;
 };
 
+function MetricCell({ label, direction, children }: { label: string; direction?: string; children: ReactNode }) {
+  return (
+    <td role="cell" data-direction={direction}>
+      <span className="station-stat-mobile-label" aria-hidden="true">
+        {label}
+      </span>
+      {children}
+    </td>
+  );
+}
+
 export function StationLinkStatsTable({
   id,
-  rows,
+  links,
   expanded,
-  selectedEdgeID,
+  selectedLinkID,
   zh,
-  edgeSites,
-  edgeLabel,
-  rtt,
-  onSelectEdge,
+  onSelectLink,
   onToggleExpand,
 }: Props) {
-  if (!rows.length) return null;
-  const visible = expanded ? rows : rows.slice(0, 6);
-  const maxTraffic = Math.max(0, ...rows.flatMap(({ outbound, inbound }) => [outbound ?? 0, inbound ?? 0]));
-  const maxRtt = Math.max(0, ...rows.map(({ maxRttMs }) => maxRttMs ?? 0));
-  const outboundLabel = zh ? "出站" : "Outbound";
-  const inboundLabel = zh ? "入站" : "Inbound";
-  const rttLabel = zh ? "最高 HTTP RTT" : "Highest HTTP RTT";
+  if (!links.length) return null;
+  const t = bilingual(zh);
+  const visible = expanded ? links : links.slice(0, collapsedRows);
+  const maxTraffic = Math.max(0, ...links.flatMap(({ outbound, inbound }) => [outbound ?? 0, inbound ?? 0]));
+  const maxRtt = Math.max(0, ...links.map(({ maxRttMs }) => maxRttMs ?? 0));
+  const rttLabel = t("最高 HTTP RTT", "Highest HTTP RTT");
 
   return (
     <section className="station-link-stats" aria-labelledby={`${id}-link-stats`}>
       <h3 id={`${id}-link-stats`} tabIndex={-1}>
-        {zh ? "站间链路统计" : "Inter-site link statistics"}
+        {t("站间链路统计", "Inter-site link statistics")}
       </h3>
       <table role="table" aria-labelledby={`${id}-link-stats`}>
         <thead role="rowgroup">
           <tr role="row">
-            <th scope="col">{zh ? "站点链路" : "Site link"}</th>
-            <th scope="col">{outboundLabel}</th>
-            <th scope="col">{inboundLabel}</th>
+            <th scope="col">{t("站点链路", "Site link")}</th>
+            <th scope="col">{t(...linkWords.outbound)}</th>
+            <th scope="col">{t(...linkWords.inbound)}</th>
             <th scope="col">{rttLabel}</th>
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {visible.map(({ edge, outbound, inbound, maxRttMs }) => {
-            const [first, second] = edgeSites(edge);
+          {visible.map((link) => {
+            const { edge, sites, label, maxRttMs } = link;
             return (
-              <tr role="row" key={edge.id} data-selected={edge.id === selectedEdgeID}>
+              <tr role="row" key={edge.id} data-selected={edge.id === selectedLinkID}>
                 <th scope="row">
                   <button
                     type="button"
                     data-tone={edge.tone}
-                    aria-label={edgeLabel(edge)}
-                    onClick={() => onSelectEdge(edge.id)}
+                    aria-label={label}
+                    onClick={() => onSelectLink(edge.id)}
                   >
                     <i aria-hidden="true" />
                     <span>
-                      {first}
-                      <small>{second}</small>
+                      {sites[0]}
+                      <small>{sites[1]}</small>
                     </span>
                   </button>
                 </th>
-                {([[outboundLabel, outbound, "outbound"], [inboundLabel, inbound, "inbound"]] as const).map(
-                  ([title, value, direction]) => (
-                    <td role="cell" key={direction} data-direction={direction}>
-                      <span className="station-stat-mobile-label" aria-hidden="true">
-                        {title}
-                      </span>
-                      <LinkMetricBar value={value} max={maxTraffic} text={formatByteRate(value, zh)} zh={zh} />
-                    </td>
-                  ),
-                )}
-                <td role="cell">
-                  <span className="station-stat-mobile-label" aria-hidden="true">
-                    {rttLabel}
-                  </span>
-                  <LinkMetricBar value={maxRttMs} max={maxRtt} text={rtt(maxRttMs)} zh={zh} />
-                </td>
+                {(["outbound", "inbound"] as const).map((direction) => (
+                  <MetricCell key={direction} label={t(...linkWords[direction])} direction={direction}>
+                    <LinkMetricBar
+                      value={link[direction]}
+                      max={maxTraffic}
+                      text={formatByteRate(link[direction], zh)}
+                      zh={zh}
+                    />
+                  </MetricCell>
+                ))}
+                <MetricCell label={rttLabel}>
+                  <LinkMetricBar value={maxRttMs} max={maxRtt} text={formatRttMs(maxRttMs, zh)} zh={zh} />
+                </MetricCell>
               </tr>
             );
           })}
         </tbody>
       </table>
-      {rows.length > 6 && (
+      {links.length > collapsedRows && (
         <button
           type="button"
           className="station-stat-toggle"
@@ -99,8 +101,8 @@ export function StationLinkStatsTable({
           onClick={onToggleExpand}
         >
           {expanded
-            ? (zh ? "收起链路" : "Show fewer links")
-            : (zh ? `展开全部 ${rows.length} 条` : `Show all ${rows.length} links`)}
+            ? t("收起链路", "Show fewer links")
+            : t(`展开全部 ${links.length} 条`, `Show all ${links.length} links`)}
         </button>
       )}
     </section>

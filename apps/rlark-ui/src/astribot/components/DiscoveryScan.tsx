@@ -4,9 +4,25 @@ import { ApiError } from "../../api";
 import { useAutoRefresh } from "../../hooks";
 import { siteNetworkApi, type SiteDiscoveryScan } from "../api";
 import { bilingual } from "../i18n";
-import "./DiscoveryScan.css";
 import { randomUUID } from "../lib/randomUUID";
+import "./DiscoveryScan.css";
 
+function startFailure(reason: Error, zh: boolean): string {
+  const t = bilingual(zh);
+  if (reason instanceof ApiError && reason.status === 409) {
+    return t(
+      "站点还没有可扫描的 Hub。请检查扫描设置，等待配置下发后重试。",
+      "No Hub is ready to scan. Check the site settings and retry after they apply.",
+    );
+  }
+  // An answer without a body has no message.
+  const detail = reason.message;
+  if (!detail) return t("发起扫描失败，请重试。", "Could not start the scan. Try again.");
+  return t(`发起扫描失败：${detail}`, `Could not start the scan: ${detail}`);
+}
+
+// A site's latest discovery scan, read every 3 s while it runs and every 10 s otherwise, and the press that starts one.
+// A start whose answer was lost is asked again under the same ID.
 export function useDiscoveryScan(site: string, zh: boolean) {
   const t = bilingual(zh);
   const [scan, setScan] = useState<SiteDiscoveryScan | null>();
@@ -28,13 +44,12 @@ export function useDiscoveryScan(site: string, zh: boolean) {
       read.current = controller;
       try {
         const current = await siteNetworkApi.getScan(site, controller.signal);
-        if (!controller.signal.aborted) {
-          setScan(current);
-          setLoadError("");
-          if (current?.id === requestID.current) {
-            requestID.current = undefined;
-            setStartError("");
-          }
+        if (controller.signal.aborted) return;
+        setScan(current);
+        setLoadError("");
+        if (current?.id === requestID.current) {
+          requestID.current = undefined;
+          setStartError("");
         }
       } catch {
         if (!controller.signal.aborted) setLoadError(t("读取扫描状态失败。", "Could not load scan status."));
@@ -60,21 +75,7 @@ export function useDiscoveryScan(site: string, zh: boolean) {
       requestID.current = undefined;
       setLoadError("");
     } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 409) {
-        setStartError(
-          t(
-            "站点还没有可扫描的 Hub。请检查扫描设置，等待配置下发后重试。",
-            "No Hub is ready to scan. Check the site settings and retry after they apply.",
-          ),
-        );
-      } else {
-        const detail = reason instanceof Error ? reason.message : "";
-        setStartError(
-          detail
-            ? t(`发起扫描失败：${detail}`, `Could not start the scan: ${detail}`)
-            : t("发起扫描失败，请重试。", "Could not start the scan. Try again."),
-        );
-      }
+      setStartError(startFailure(reason as Error, zh));
     } finally {
       writing.current = false;
       setStarting(false);

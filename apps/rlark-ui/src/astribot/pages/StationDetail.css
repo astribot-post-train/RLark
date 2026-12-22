@@ -1,0 +1,337 @@
+/* The panel fills its dialog and scrolls inside it. It is its own size container so its columns follow its width, not
+   the window's. */
+.stations-page .station-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  height: 100%;
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  background: var(--panel);
+  container-type: inline-size;
+}
+
+/* The head stays in view over the scrolled panel, across the panel's own padding. */
+.stations-page .station-detail-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: -16px -20px 0;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.stations-page .station-detail-title { display: grid; gap: 3px; min-width: 0; }
+
+.stations-page .station-detail-eyebrow {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.stations-page .station-detail-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stations-page .station-detail-name h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-detail-name h3:focus { outline: none; }
+.stations-page .station-detail-name h3:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+
+.stations-page .station-detail-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.stations-page .station-detail-actions { display: grid; gap: 5px; justify-items: end; min-width: 0; }
+.stations-page .station-detail-action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+
+.stations-page .station-detail-actions .station-detail-reason {
+  max-width: 54ch;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-detail-alert {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* The same recovery boundary as the tile's line: a station the plane does not see as Bound says what a re-check can
+   reach and that a machine and site link both down need someone on site or an out-of-band path. */
+.stations-page .station-detail-recovery {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--orange) 7%, var(--panel));
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.stations-page .station-detail-conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--red) 9%, var(--panel));
+}
+
+.stations-page .station-detail-conflict > svg { flex: none; margin-top: 2px; color: var(--red); }
+.stations-page .station-detail-conflict strong { font-size: 13px; }
+.stations-page .station-detail-conflict p { margin: 3px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+
+.stations-page .station-detail-conflict-ids {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+  margin: 8px 0 0;
+}
+
+.stations-page .station-detail-conflict-ids dt { color: var(--muted); font-size: 11px; }
+.stations-page .station-detail-conflict-ids dd { margin: 2px 0 0; min-width: 0; }
+
+.stations-page .station-detail-columns {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: grid;
+  align-items: start;
+  gap: 20px 24px;
+  min-width: 0;
+}
+
+.stations-page .station-detail-column {
+  min-width: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-detail-column h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 20px;
+}
+
+.stations-page .station-detail-column h4 svg { color: var(--muted); }
+.stations-page .station-detail-fields { display: grid; gap: 10px; margin: 0; }
+
+.stations-page .station-detail-column .station-detail-fields.is-network {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.stations-page .station-detail-field { display: grid; gap: 3px; min-width: 0; }
+.stations-page .station-detail-field.is-wide { grid-column: 1 / -1; }
+.stations-page .station-detail-field dt { color: var(--muted); font-size: 11px; line-height: 16px; }
+.stations-page .station-detail-field dd { margin: 0; min-width: 0; font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+.stations-page .station-detail-field dd strong { font-weight: 650; }
+.stations-page .station-detail-field code.inline-code { font-size: 12px; }
+.stations-page .station-detail-panel .station-copy-value { align-items: flex-start; }
+
+.stations-page .station-detail-panel .station-detail-columns .station-copy-value {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.stations-page .station-detail-panel .station-copy-value code {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-detail-panel .station-copy-value .icon-button { width: 38px; min-height: 38px; height: 38px; }
+
+.stations-page .station-detail-panel .station-detail-columns .station-copy-value .icon-button {
+  width: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  height: 30px;
+}
+
+.stations-page .station-detail-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+
+.stations-page .station-detail-robot {
+  display: grid;
+  gap: 10px;
+}
+
+.stations-page .station-detail-robot-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stations-page .station-detail-robot-head h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.stations-page .station-detail-power-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.stations-page .station-detail-power-facts span { display: inline-flex; align-items: baseline; gap: 4px; }
+.stations-page .station-detail-power-facts small { color: var(--muted); font-size: 11px; }
+.stations-page .station-detail-power-facts strong { font-size: 12px; font-weight: 650; }
+
+.stations-page .station-detail-power-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-detail-rules { color: var(--muted); font-size: 11px; }
+.stations-page .station-detail-rules summary { cursor: pointer; }
+.stations-page .station-detail-rules p { margin: 5px 0 0; }
+.stations-page .station-detail-panel .node-cameras { margin-top: 2px; }
+.stations-page .station-detail-panel .node-cameras-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.stations-page .station-detail-panel .node-camera-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: zoom-in;
+}
+
+@container (width < 960px) {
+  .stations-page .station-detail-panel .node-cameras-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stations-page .station-detail-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stations-page .station-detail-column:last-child { grid-column: 1 / -1; }
+}
+
+@container (width < 640px) {
+  .stations-page .station-detail-columns,
+  .stations-page .station-detail-conflict-ids,
+  .stations-page .station-detail-column .station-detail-fields.is-network { grid-template-columns: minmax(0, 1fr); }
+  .stations-page .station-detail-head { flex-direction: column; }
+  .stations-page .station-detail-actions { justify-items: start; }
+  .stations-page .station-detail-actions .station-detail-reason { text-align: left; }
+}
+
+/* On a wide panel the identity fields run two-up so the column does not strand whitespace. */
+@container (width > 1500px) {
+  .stations-page .station-detail-column .station-detail-fields:not(.is-network) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 11px 26px;
+  }
+  .stations-page .station-detail-column .station-detail-fields .station-detail-field.is-wide { grid-column: 1 / -1; }
+}
+
+@media (max-width: 760px) {
+  .stations-page .station-detail-panel { padding: 12px; }
+  .stations-page .station-detail-head { flex-direction: column; }
+  .stations-page .station-detail-actions { justify-items: start; }
+  .stations-page .station-detail-actions .station-detail-reason { text-align: left; }
+  .stations-page .station-detail-conflict-ids { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The open station in a native modal. */
+.stations-page .station-detail-dialog {
+  width: min(1560px, calc(100vw - 48px));
+  height: min(92dvh, calc(100dvh - 48px));
+  max-width: calc(100vw - 24px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.stations-page .station-detail-dialog::backdrop { background: rgb(9 13 18 / .55); }
+
+.stations-page .station-detail-dismiss {
+  flex: none;
+  min-width: 34px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+@media (max-width: 760px) {
+  .stations-page .station-detail-dialog {
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+/* The identity field's verification note sits on its own line under the type and model. */
+.stations-page .station-detail-field dd strong small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* An identity mismatch is an alert everywhere else on the page (tile tag, inventory row); it stays one here
+   instead of reading as a grey footnote. */
+.stations-page .station-detail-field dd strong small.is-alert {
+  color: color-mix(in srgb, var(--red) 78%, var(--ink));
+  font-weight: 650;
+}
+
+.stations-page .station-detail-metadata {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.stations-page .station-detail-metadata > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 13px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stations-page .station-detail-metadata > summary::-webkit-details-marker { display: none; }
+.stations-page .station-detail-metadata > summary span { display: inline-flex; align-items: center; gap: 7px; }
+.stations-page .station-detail-metadata > summary svg { color: var(--muted); flex: none; }
+.stations-page .station-detail-metadata[open] > summary { border-bottom: 1px solid var(--line); }
+.stations-page .station-detail-metadata[open] > summary > svg { transform: rotate(180deg); }
+.stations-page .station-detail-metadata > :not(summary) { margin: 13px; }

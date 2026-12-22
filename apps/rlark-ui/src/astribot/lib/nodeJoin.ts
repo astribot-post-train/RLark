@@ -1,5 +1,5 @@
 import type { INodeJoin } from "../../generated/rlark/rlinf.io/v1alpha1/NodeJoin.js";
-import { stagesView, type Lang } from "./clusterProvision.js";
+import { stagesView, stageUpTo, type Lang } from "./clusterProvision.js";
 
 export type NodeJoin = INodeJoin;
 
@@ -32,10 +32,7 @@ export const joinStages: { name: string; zh: string; en: string }[] = [
 // A retry from this stage logs in to the machine again: every stage up to install (the declaration's tunnel follows
 // it at once).
 export function joinStageNeedsPassword(stage: string): boolean {
-  const index = joinStages.findIndex((s) => s.name === stage);
-  return (
-    index >= 0 && index <= joinStages.findIndex((s) => s.name === "install")
-  );
+  return stageUpTo(joinStages, stage, "install");
 }
 
 export function joinStageLabel(stage: string, lang: Lang): string {

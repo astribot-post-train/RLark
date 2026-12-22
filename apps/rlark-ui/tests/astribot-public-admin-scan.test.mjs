@@ -5,18 +5,30 @@ import test from "node:test";
 import { ApiError } from "../dist/test/api.js";
 import { siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
 import { parseAdminRoute } from "../dist/test/utils/route.js";
+import { readStationCard } from "./read-station-card.mjs";
 
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationFilters.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationOverlays.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useSiteNodes.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationAdmissions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useRobotFleetToggles.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/stationFleetView.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/stationKpis.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");
-const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
+const card = await readStationCard();
 const holder = await readFile(new URL("../src/astribot/components/RobotHolderSwitch.tsx", import.meta.url), "utf8");
 const guest = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
@@ -25,7 +37,11 @@ const guest = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const scan = await readFile(new URL("../src/astribot/components/DiscoveryScan.tsx", import.meta.url), "utf8");
-const settings = await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8");
+const settings = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/SiteNetworkSettings.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/SiteTabs.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useSiteDrafts.ts", import.meta.url), "utf8"),
+])).join("\n");
 const apiSource = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 
 function storage() {
@@ -127,7 +143,8 @@ test("administrator robot actions use existing routes and expose write receipts 
   assert.equal(JSON.parse(calls[3].body).action, "roll_call");
   assert.match(card, /呼叫已发出/);
   assert.match(card, /期望回位已保存/);
-  assert.match(card, /role=\{commandFailed \? "alert" : "status"\}/);
+  assert.match(card, /alert=\{commands\.failed\}/);
+  assert.match(card, /role=\{alert \? "alert" : "status"\}/);
   assert.match(holder, /已发出接管/);
   assert.match(holder, /role=\{error \? "alert" : "status"\}/);
 });
@@ -138,14 +155,14 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /while \(next\)/);
   assert.match(stations, /publicInventory\s*\?\s*\{\s*metadata:\s*item\.metadata\s*\}/);
   assert.match(stations, /useRobotMachines\(!publicInventory && data\.items\.length > 0\)/);
-  assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower \}/);
+  assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower, refreshAll: refreshRobotPowerNodes \}/);
   assert.match(stations, /useNodeEvents\([\s\S]*?\),\s*!publicInventory,?\s*\)/);
   assert.match(stations, /fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
   assert.match(stations, /metadata\?\.labels \?\? robot\.labels/);
   assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
   const restartAPI = apiSource.slice(apiSource.indexOf("requestRestart(node:"), apiSource.indexOf("// Home (初始姿势)"));
   assert.match(restartAPI, /if \(webBase\(\) === "\/rlark"\)/);
-  assert.match(restartAPI, /\/machine-restart`[\s\S]*?method: "POST"/);
+  assert.match(restartAPI, /nodePath\(node, "machine-restart", namespace\)[\s\S]*?method: "POST"/);
   assert.match(restartAPI, /return nodesApi\.patch\(node,[\s\S]*?RESTART_REQUEST_LABEL/);
   assert.match(apiSource, /machine-restart/);
   assert.match(apiSource, /labels: \{ \[RESTART_REQUEST_LABEL\]: requestID \}/);
@@ -174,7 +191,7 @@ test("admin scan and robot endpoints are in the method-and-path allowlist", () =
 });
 
 test("guest and station-operator cannot see or call administrator operations", () => {
-  const allow = guest.slice(guest.indexOf("function isGuestAllowedRequest"), guest.indexOf("async function guestFetch"));
+  const allow = guest.slice(guest.indexOf("const guestCalls"), guest.indexOf("async function guestFetch"));
   assert.match(allow, /\/api\/v1\/station\/stations/);
   assert.match(allow, /cameras/);
   assert.doesNotMatch(allow, /site-network/);

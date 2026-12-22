@@ -3,13 +3,23 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { assessRobotRejoin } from "../dist/test/astribot/lib/robotRejoin.js";
+import { readStationCard } from "./read-station-card.mjs";
 
 const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
 ])).join("\n");
-const rejoinHook = await readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8");
-const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
+const rejoinHook = (await Promise.all([
+  readFile(new URL("../src/astribot/lib/robotRejoinRequest.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8"),
+])).join("\n");
+const card = await readStationCard();
 const api = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 const joinNode = await readFile(new URL("../src/astribot/pages/JoinNode.tsx", import.meta.url), "utf8");
 
@@ -43,15 +53,7 @@ test("a robot carrying a Server SSH join record is told not to use that entry", 
 });
 
 test("a joined robot that is offline may submit one rejoin of its existing configuration", () => {
-  const result = assess(admission("Joined", { self_healed: "节点移除后又以同一个 Node 入网" }));
-  assert.equal(result.kind, "joined-offline");
-  assert.match(result.message, /已经入网/);
-  assert.match(result.message, /Machine 与 NodeClass/);
-  assert.match(result.message, /request_id/);
-  assert.match(result.message, /真实阶段/);
-  assert.match(result.message, /刷新或返回场站后按集群、节点和任务标识恢复/);
-  assert.match(result.message, /RLark 已自动处理过：节点移除后又以同一个 Node 入网/);
-  assert.doesNotMatch(result.message, /不会替你发起新的接入/);
+  assert.deepEqual(assess(admission("Joined")), { kind: "joined-offline", message: "" });
 });
 
 test("a stopped robot join names the Machine/NodeClass path and does not pretend it is idempotent", () => {
@@ -62,7 +64,7 @@ test("a stopped robot join names the Machine/NodeClass path and does not pretend
   assert.match(result.message, /不能当成幂等重连盲目触发/);
   assert.match(result.message, /原因：3 分钟后节点还不是 Ready/);
   assert.equal(assess(admission("Redeemed", { stuck: true })).kind, "join-stopped");
-  assert.equal(assess(admission("SomeState")).kind, "join-stopped");
+  assert.match(assess(admission("Redeemed", { self_healed: "节点移除后又以同一个 Node 入网" })).message, /RLark 已自动处理过：节点移除后又以同一个 Node 入网/);
 });
 
 test("a code still waiting or expired points at reissue, not at an automatic command", () => {
@@ -79,7 +81,8 @@ test("a code still waiting or expired points at reissue, not at an automatic com
 
 test("the card's Rejoin submits a joined robot and never navigates; the manual entry is Add node's machine workspace", () => {
   assert.match(rejoinHook, /assessRobotRejoin\(\{/);
-  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{assessment\.message\}` \}\)\)/);
+  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{message\}` \}\)\)/);
+  assert.match(rejoinHook, /if \(assessment\.kind !== "joined-offline"\) \{\s*explain\(assessment\.message\);\s*return;/);
   assert.match(page, /const manualRobotRejoin = \(item: StationItem\) =>/);
   assert.match(page, /onJoin\(undefined, \{ \.\.\.\(cluster \? \{ clusterID: cluster\.id \} : \{\}\), method: "machines" \}\)/);
   assert.doesNotMatch(page, /nodeJoinsApi/);
@@ -103,5 +106,5 @@ test("the card's Rejoin submits a joined robot and never navigates; the manual e
 test("the add-node page honours the machine-workspace target without pre-filling SSH", () => {
   // A target with method "machines" opens the scan/machine workspace and still selects its cluster.
   assert.match(joinNode, /sshJoin\?\.method \?\? \(sshJoin \? "ssh" : "machines"\)/);
-  assert.match(joinNode, /useState\(reissued\?\.admission\.cluster_id \?\? sshJoin\?\.clusterID \?\? ""\)/);
+  assert.match(joinNode, /useJoinDestination\(reissued\?\.admission\.cluster_id \?\? sshJoin\?\.clusterID \?\? ""\)/);
 });

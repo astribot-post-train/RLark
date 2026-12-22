@@ -2,12 +2,8 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { request } from "../../api";
 import { cameraStreamPath, type CameraFps, type CameraView } from "../lib/cameras";
 import { cameraWhepScheduler } from "../lib/cameraMediaScheduler";
-import {
-  phaseAfterWhepFailure,
-  startScheduledStationWhepPreview,
-  whepRetryBlocked,
-  type WhepUiPhase,
-} from "../lib/cameraWhep";
+import { phaseAfterWhepFailure, whepRetryBlocked, type WhepUiPhase } from "../lib/cameraWhepPlan";
+import { startScheduledStationWhepPreview } from "../lib/cameraWhepSession";
 
 export function useStationWhep(
   videoRef: RefObject<HTMLVideoElement | null>,
@@ -54,7 +50,6 @@ export function useStationWhep(
     if (!video) return;
     setPhase("connecting");
     const preview = startScheduledStationWhepPreview({
-      enabled: true,
       streamPath: cameraStreamPath(node, namespace, view, fps, nodeUID),
       namespace,
       origin: window.location.origin,

@@ -4,19 +4,17 @@ import test, { mock } from "node:test";
 import { ApiError } from "../dist/test/api.js";
 import { createCameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
 import { cameraStreamPath } from "../dist/test/astribot/lib/cameras.js";
+import { cameraTransportPlan, phaseAfterWhepFailure, stationWhepEnabled } from "../dist/test/astribot/lib/cameraWhepPlan.js";
 import {
+  StationWhepPreview,
   WHEP_DELETE_TIMEOUT_MS,
   WHEP_FIRST_FRAME_BUDGET_MS,
   WHEP_ICE_GATHERING_TIMEOUT_MS,
   WHEP_RENEW_INTERVAL_MS,
-  cameraTransportPlan,
   cameraWhepPath,
-  phaseAfterWhepFailure,
   resolveWhepSession,
   startScheduledStationWhepPreview,
-  startStationWhepPreview,
-  stationWhepEnabled,
-} from "../dist/test/astribot/lib/cameraWhep.js";
+} from "../dist/test/astribot/lib/cameraWhepSession.js";
 
 globalThis.requestAnimationFrame ??= (callback) => setImmediate(callback);
 globalThis.cancelAnimationFrame ??= (handle) => clearImmediate(handle);
@@ -97,7 +95,6 @@ function peer(options = {}) {
       for (const fn of [...(listeners.get(type) ?? [])]) fn({ type, track: this.track });
     },
     getReceivers() { return [{ track: this.track }]; },
-    getSenders() { return [{ track: null }]; },
     close() { this.closed = true; },
     completeIce(extra = "") {
       if (this.localDescription) {
@@ -142,6 +139,11 @@ function callsOf(calls, method) {
   return calls.filter((call) => call.method === method);
 }
 
+// The browser's constructor gives this peer to every session opened from now on.
+function usePeer(created) {
+  globalThis.RTCPeerConnection = function RTCPeerConnection() { return created; };
+}
+
 async function settle() {
   for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
 }
@@ -173,15 +175,14 @@ function harness(route, options = {}) {
     if (!options.rawStatus && !response.ok) throw new ApiError(response.status, response.statusText || `HTTP ${response.status}`);
     return response;
   };
-  const startPreview = options.scheduled ? startScheduledStationWhepPreview : startStationWhepPreview;
+  usePeer(pc);
+  const startPreview = options.scheduled ? startScheduledStationWhepPreview : (preview) => new StationWhepPreview(preview);
   const preview = startPreview({
-    enabled: options.enabled ?? true,
     streamPath: options.streamPath ?? cameraStreamPath("stream-01", NAMESPACE, "head", 30),
     namespace: options.namespace ?? NAMESPACE,
     origin: ORIGIN,
     request,
-    video: options.video === null ? null : element,
-    createPeerConnection: options.createPeerConnection ?? (() => pc),
+    video: element,
     onPlaying: () => {
       playing = true;
       resolvePlaying();
@@ -213,22 +214,7 @@ test("the whep path replaces only the final /stream and keeps only namespace", (
   assert.equal(stationWhepEnabled("station-1", { VITE_STATION_WHEP: "1", VITE_STATION_WHEP_NODES: "station-2, station-1" }), true);
 });
 
-test("a flag other than 1 performs no WHEP POST and leaves the JPEG plan in place", async () => {
-  let posts = 0;
-  let peers = 0;
-  const preview = startStationWhepPreview({
-    enabled: stationWhepEnabled("station-1", { VITE_STATION_WHEP: undefined }),
-    streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 5),
-    namespace: NAMESPACE,
-    origin: ORIGIN,
-    request: async () => { posts += 1; return new Response(null, { status: 201 }); },
-    video: video(),
-    createPeerConnection: () => { peers += 1; return peer(); },
-  });
-  await settle();
-  await preview.stop();
-  assert.equal(posts, 0);
-  assert.equal(peers, 0);
+test("a flag other than 1 plans no WHEP POST and leaves the JPEG plan in place", () => {
   const jpeg = cameraTransportPlan({ whepEnabled: false, phase: "off", mjpegGranted: false });
   assert.equal(jpeg.postWhep, false);
   assert.equal(jpeg.requestSnapshot, true);
@@ -493,12 +479,14 @@ test("late cleanup from an old WHEP session preserves a newer video stream", asy
     postCount++;
     return new Response("v=0\\r\\nanswer", { status: 201, headers: { Location: sessionLocation(postCount === 1 ? SESSION_ID : "123e4567-e89b-42d3-a456-426614174001") } });
   };
-  const oldPreview = startStationWhepPreview({ enabled: true, streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 30), namespace: NAMESPACE, origin: ORIGIN, request, video: element, createPeerConnection: () => oldPeer });
+  usePeer(oldPeer);
+  const oldPreview = new StationWhepPreview({ streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 30), namespace: NAMESPACE, origin: ORIGIN, request, video: element, onPlaying: () => {}, onFailure: () => {} });
   await settle();
   oldPeer.completeIce();
   await settle();
   const oldStop = oldPreview.stop();
-  const newPreview = startStationWhepPreview({ enabled: true, streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 30), namespace: NAMESPACE, origin: ORIGIN, request, video: element, createPeerConnection: () => newPeer });
+  usePeer(newPeer);
+  const newPreview = new StationWhepPreview({ streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 30), namespace: NAMESPACE, origin: ORIGIN, request, video: element, onPlaying: () => {}, onFailure: () => {} });
   await settle();
   newPeer.completeIce();
   await settle();
@@ -886,10 +874,16 @@ test("unmute and metadata dimensions are not a frame until current video data is
 test("the card and dialog gate WHEP on the flag and keep the JPEG stream path", async () => {
   const card = (await Promise.all([
     readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
   ])).join("\n");
-  const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
+  const dialog = (await Promise.all([
+    readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCameraDialogMedia.ts", import.meta.url), "utf8"),
+  ])).join("\n");
   const hook = await readFile(new URL("../src/astribot/components/useStationWhep.ts", import.meta.url), "utf8");
+  for (const surface of [card, dialog]) assert.match(surface, /= useCameraTransport\(whepVideo/);
   assert.match(card, /stationWhepEnabled\(node\)/);
   assert.match(dialog, /stationWhepEnabled\(node\)/);
   assert.match(hook, /if \(!enabled \|\| !granted \|\| !view\) return/);

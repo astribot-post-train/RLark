@@ -1,32 +1,25 @@
-import type { RobotHolder } from "./lib/robotHolder";
-import type { RobotVR } from "./lib/robotVR.js";
 // The console's requests to the Gateway routes this fork adds. backend.ts keeps RLark's own.
-import { ApiError, request, requestJson, withQuery } from "../api.js";
-import { webBase } from "./lib/webBase.js";
+import { request, requestJson, withQuery } from "../api.js";
 import { nodesApi } from "../backend.js";
-import { withSlashes } from "./lib/slashes.js";
-import type {IssuedNodeAdmission, NodeAdmission, SiteNode} from "./lib/siteNodeDisplay.js";
-import type {RobotPowerDesired} from "./lib/robotPower.js";
-import { type NodeClassAccess, type MachineList, type AdmittedMachine } from "./lib/machine.js";
-import type { NodeJoin } from "./lib/nodeJoin.js";
-import type { ClusterProvision, NewClusterForm } from "./lib/clusterProvision.js";
-import type { BodyCapabilities, StationBodyState } from "./lib/bodyCapabilities.js";
 import type { CRDNode } from "../types.js";
+import type { BodyCapabilities, StationBodyState } from "./lib/bodyCapabilities.js";
+import type { ClusterProvision, NewClusterForm } from "./lib/clusterProvision.js";
+import type { AdmittedMachine, MachineList, NodeClassAccess } from "./lib/machine.js";
+import type { NodeJoin } from "./lib/nodeJoin.js";
 import { RESTART_REQUEST_LABEL } from "./lib/nodeRestart.js";
-import { parseStationSummary } from "./lib/stationFleet.js";
-import { bilingual } from "./i18n.js";
+import type { RobotHolder } from "./lib/robotHolder.js";
+import type { RobotPowerDesired } from "./lib/robotPower.js";
+import type { RobotVR } from "./lib/robotVR.js";
+import type { IssuedNodeAdmission, NodeAdmission, SiteNode } from "./lib/siteNodeDisplay.js";
+import { webBase } from "./lib/webBase.js";
 
-// What a failed read of a registry says to the person browsing it.
-export function registryError(error: unknown, zh: boolean): string {
-  const t = bilingual(zh);
-  if (error instanceof ApiError && error.status === 403) {
-    return t("浏览镜像仓库需要管理员权限。", "Registry browsing requires administrator access.");
-  }
-  return t(
-    "读取仓库失败，请检查 Gateway 白名单、网络、证书和仓库认证后重试。",
-    "Cannot read the registry. Check the Gateway allowlist, network, certificate and registry credentials, then retry.",
-  );
-}
+// The Gateway's route for one field or action of a management-plane Node.
+const nodePath = (node: string, sub: string, namespace: string, query: Record<string, string | number> = {}) =>
+  withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/${sub}`, { namespace, ...query });
+
+// What a station reports of the node it runs on; nodeUID pins the read to that node.
+const stationPath = (name: string, sub: string, clusterID: string, nodeUID: string) =>
+  withQuery(`/api/v1/station/stations/${encodeURIComponent(name)}/${sub}`, { cluster_id: clusterID, node_uid: nodeUID });
 
 interface Condition {
   type: string;
@@ -206,17 +199,14 @@ export const stationsApi = {
     const { powerState, alertOnly, ...rest } = query;
     return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", { ...rest, power_state: powerState, alert_only: alertOnly }), { signal });
   },
-  async summary(clusterId?: string, signal?: AbortSignal): Promise<StationSummary | undefined> {
-    const response = await requestJson<unknown>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
-    return parseStationSummary(response);
+  summary(clusterId?: string, signal?: AbortSignal) {
+    return requestJson<StationSummary>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
   },
   bodyState(name: string, clusterID: string, nodeUID: string, signal: AbortSignal) {
-    const path = `/api/v1/station/stations/${encodeURIComponent(name)}/body-state`;
-    return requestJson<StationBodyState>(withQuery(path, { cluster_id: clusterID, node_uid: nodeUID }), { signal });
+    return requestJson<StationBodyState>(stationPath(name, "body-state", clusterID, nodeUID), { signal });
   },
   runningImages(name: string, clusterID: string, nodeUID: string, signal?: AbortSignal) {
-    const path = `/api/v1/station/stations/${encodeURIComponent(name)}/running-images`;
-    return requestJson<{ items: StationRunningImage[] }>(withQuery(path, { cluster_id: clusterID, node_uid: nodeUID }), { signal });
+    return requestJson<{ items: StationRunningImage[] }>(stationPath(name, "running-images", clusterID, nodeUID), { signal });
   },
   listNodeOperations(clusterID: string, signal?: AbortSignal, pageToken?: string) {
     return requestJson<Page<NodeOperation>>(withQuery("/api/v1/station/node-operations", { cluster_id: clusterID, limit: 100, continue: pageToken || undefined }), { signal });
@@ -244,19 +234,19 @@ export const stationsApi = {
   // Who is to hold a robot: its vendor's software or RLark.
   // offline: a return of a robot that does not answer, whose handover on the robot RLark does once it answers again.
   setRobotHolder(node: string, namespace: string, holder: RobotHolder, offline = false) {
-    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-holder`, { namespace }), { method: "PUT", body: offline ? { holder, offline } : { holder } });
+    return request(nodePath(node, "robot-holder", namespace), { method: "PUT", body: offline ? { holder, offline } : { holder } });
   },
   // Toggle a robot's locate call: a red lamp, with a voice every 10 s unless its calls are muted.
   setRobotCall(node: string, namespace: string, active: boolean) {
-    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call`, { namespace }), { method: "PUT", body: { active } });
+    return request(nodePath(node, "robot-call", namespace), { method: "PUT", body: { active } });
   },
   // Set desired call mute state on a robot Node (rlark.io/robot-call-mute): true = red lamp only, false = lamp + voice.
   setRobotCallMute(node: string, namespace: string, muted: boolean) {
-    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-call-mute`, { namespace }), { method: "PUT", body: { muted } });
+    return request(nodePath(node, "robot-call-mute", namespace), { method: "PUT", body: { muted } });
   },
   // Set desired pose state on a robot Node (rlark.io/robot-pose, the Gateway writes "home.<when>"): "home" = keep at HOME when idle, "" = any pose.
   setRobotPose(node: string, namespace: string, desired: "" | "home") {
-    return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-pose`, { namespace }), { method: "PUT", body: { desired } });
+    return request(nodePath(node, "robot-pose", namespace), { method: "PUT", body: { desired } });
   },
   // A whole-machine restart is a one-shot Node label, not a command: the robot's node tuner runs it once per value,
   // under its node-profile, emergency-stop and fault guards, and reports the outcome in
@@ -265,7 +255,7 @@ export const stationsApi = {
   // outstanding-request check makes the write conditional: a 409 means another request changed the Node first.
   requestRestart(node: string, namespace: string, requestID: string, resourceVersion?: string, nodeUID?: string) {
     if (webBase() === "/rlark") {
-      return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/machine-restart`, { namespace }), {
+      return request(nodePath(node, "machine-restart", namespace), {
         method: "POST", body: { request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion },
       });
     }
@@ -520,7 +510,15 @@ export const machinesApi = {
   list(site = "", signal?: AbortSignal) {
     return requestJson<MachineList>(withQuery("/api/v1/station/machines", { site }), { signal });
   },
-  admit(input: { cluster_id: string; machines: { name: string; number?: number }[]; node_class?: string; machine_type?: "Robot" | "Server"; machine_model?: string; model?: string; labels?: Record<string, string> }) {
+  admit(input: {
+    cluster_id: string;
+    machines: { name: string; number?: number }[];
+    node_class?: string;
+    machine_type?: "Robot" | "Server";
+    machine_model?: string;
+    model?: string;
+    labels?: Record<string, string>;
+  }) {
     return requestJson<{ machines: AdmittedMachine[] }>("/api/v1/station/machines/admit", {
       method: "POST",
       body: input,
@@ -529,11 +527,10 @@ export const machinesApi = {
   // One retry of a robot that already joined this cluster. The Gateway returns 202 and the NodeOperation to follow;
   // the same request_id returns the same operation. No SSH password is sent.
   async rejoin(name: string, input: { cluster_id: string; request_id: string; robot_model?: string }, signal?: AbortSignal) {
-    const response = await requestJson<{ data?: NodeOperation }>(
+    const response = await requestJson<{ data: NodeOperation }>(
       `/api/v1/station/machines/${encodeURIComponent(name)}/rejoin`,
       { method: "POST", body: input, signal },
     );
-    if (!response.data?.metadata?.name) throw new ApiError(502, "rejoin response has no operation", response);
     return response.data;
   },
   // Takes back a join or change of hands that stopped: a node stays one, another machine waits to be admitted again.
@@ -591,45 +588,13 @@ export const selfHealApi = {
   },
 };
 
-/** One tag with image metadata read by the Gateway; `error` marks unreadable metadata. */
-export interface RegistryTagDetail {
-  tag: string;
-  digest?: string;
-  created?: string;
-  size?: number;
-  platforms?: string[];
-  error?: "unavailable";
-}
-
-export interface RegistryTagDetailPage {
-  items: RegistryTagDetail[];
-  next: string;
-}
-
 // A Node's display name: an empty one clears it; its metadata.name never changes.
 export const displayNameApi = {
   node(name: string, namespace: string, displayName: string) {
-    return requestJson<CRDNode>(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(name)}/display-name`, { namespace }), {
+    return requestJson<CRDNode>(nodePath(name, "display-name", namespace), {
       method: "PUT",
       body: { displayName },
     });
-  },
-};
-
-// Read-only browsing of a configured image registry through the Gateway: its password, repositories and tags; pages continue from `next` as `last`.
-const registryQuery = (values: Record<string, string>) => withSlashes(withQuery("", values));
-export const registryBrowseApi = {
-  password(id: string, signal?: AbortSignal) {
-    return requestJson<{ password: string }>(`/api/v1/image-registries/${encodeURIComponent(id)}/password`, { signal });
-  },
-  repositories(id: string, last = "", signal?: AbortSignal) {
-    return requestJson<{ items: string[]; next: string }>(`/api/v1/image-registries/${encodeURIComponent(id)}/repositories${registryQuery({ last })}`, { signal });
-  },
-  tags(id: string, repository: string, last = "", signal?: AbortSignal) {
-    return requestJson<{ items: string[]; next: string }>(`/api/v1/image-registries/${encodeURIComponent(id)}/tags${registryQuery({ repository, last })}`, { signal });
-  },
-  tagDetails(id: string, repository: string, last = "", signal?: AbortSignal) {
-    return requestJson<RegistryTagDetailPage>(`/api/v1/image-registries/${encodeURIComponent(id)}/tag-details${registryQuery({ repository, last })}`, { signal });
   },
 };
 
@@ -661,14 +626,14 @@ export type HostHistory = {
 
 export function readHost(node: string, namespace: string, signal: AbortSignal) {
   return requestJson<{ nodes: Record<string, HostSummary> }>(
-    withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/hardware-summary`, { namespace }),
+    nodePath(node, "hardware-summary", namespace),
     { signal },
   );
 }
 
 export function readTrend(node: string, namespace: string, metric: HostMetric, hours: number, signal: AbortSignal) {
   return requestJson<HostHistory>(
-    withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/hardware-history`, { namespace, metric, hours }),
+    nodePath(node, "hardware-history", namespace, { metric, hours }),
     { signal },
   );
 }

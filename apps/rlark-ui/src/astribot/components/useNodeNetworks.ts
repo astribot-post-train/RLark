@@ -4,12 +4,7 @@ import { clustersApi } from "../../backend";
 import { siteNodesApi } from "../api";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { forEachLimited } from "../lib/forEachLimited";
-import {
-  nodeNetworkKey,
-  nodeSelfLink,
-  type NodeNetworkDisplay,
-  type SiteNodeLinks,
-} from "../lib/nodeNetwork";
+import { nodeNetworkKey, nodeSelfLink, type NodeNetworkDisplay, type SiteNodeLinks } from "../lib/nodeNetwork";
 import { clusterForStation } from "../lib/stationDisplay";
 
 type Summary = Omit<NonNullable<NodeNetworkDisplay["wireguard"]>, "state"> & {
@@ -18,80 +13,83 @@ type Summary = Omit<NonNullable<NodeNetworkDisplay["wireguard"]>, "state"> & {
 
 const unavailable: NodeNetworkDisplay = { wireguard: { state: "unavailable" } };
 
+async function readNetwork(
+  clusterID: string | undefined,
+  name: string,
+  signal: AbortSignal,
+): Promise<NodeNetworkDisplay> {
+  if (!clusterID) return unavailable;
+  const path = withQuery(`/api/v1/node-networks/${encodeURIComponent(name)}`, { cluster_id: clusterID });
+  try {
+    const summary = await requestJson<Summary>(path, { signal });
+    return summary.state === "unreported" ? {} : { wireguard: summary as NodeNetworkDisplay["wireguard"] };
+  } catch {
+    return unavailable;
+  }
+}
+
+async function readSites(clusterID: string, signal: AbortSignal): Promise<[name: string, site: SiteNodeLinks][]> {
+  const { items } = await siteNodesApi.list(clusterID, signal).catch(() => ({ items: [] }));
+  return items.map((item) => [
+    item.node_name,
+    {
+      online: item.online,
+      links: item.network?.links ?? [],
+      summary: item.network?.link_summary ?? "",
+      self: nodeSelfLink(item.link),
+      clock: item.clock,
+    },
+  ]);
+}
+
+async function readNetworks(targets: [namespace: string, name: string][], signal: AbortSignal) {
+  const clusters = await clustersApi.list<ClusterSummary>().catch(() => []);
+  const clusterOf = (namespace: string) => clusterForStation(clusters, namespace)?.id;
+  const networks: Record<string, NodeNetworkDisplay> = {};
+  const sites: Record<string, SiteNodeLinks> = {};
+  const readNode = async ([namespace, name]: [string, string]) => {
+    networks[nodeNetworkKey({ metadata: { namespace, name } })] = await readNetwork(clusterOf(namespace), name, signal);
+  };
+  const readNamespace = async (namespace: string) => {
+    const clusterID = clusterOf(namespace);
+    if (!clusterID) return;
+    for (const [name, site] of await readSites(clusterID, signal))
+      sites[nodeNetworkKey({ metadata: { namespace, name } })] = site;
+  };
+  await Promise.all([
+    forEachLimited(targets, 6, signal, readNode),
+    ...[...new Set(targets.map(([namespace]) => namespace))].map(readNamespace),
+  ]);
+  for (const [key, site] of Object.entries(sites)) networks[key] = { ...networks[key], site };
+  return networks;
+}
+
 // The networks of the nodes, read again every 30 s. Every node gets an entry once read, so a page tells "read,
 // nothing reported" from "not read yet"; a node whose cluster or report cannot be read is unavailable, and a
 // cluster whose Station API does not answer shows no link state.
 export function useNodeNetworks(nodes: CRDNode[]) {
-  const [networks, setNetworks] = useState<Record<string, NodeNetworkDisplay>>(
-    {},
-  );
-  const keys = useMemo(
-    () => JSON.stringify(nodes.map(nodeNetworkKey).sort()),
+  const [networks, setNetworks] = useState<Record<string, NodeNetworkDisplay>>({});
+  // The same nodes in another order or with other states keep what was read.
+  const targetsKey = useMemo(
+    () => JSON.stringify(nodes.map(({ metadata }) => [metadata.namespace ?? "", metadata.name]).sort()),
     [nodes],
   );
   useEffect(() => {
-    const targets = (JSON.parse(keys) as string[]).map((key) => {
-      const slash = key.indexOf("/");
-      return [key, key.slice(0, slash), key.slice(slash + 1)] as const;
-    });
+    const targets: [string, string][] = JSON.parse(targetsKey);
     const controller = new AbortController();
-    const { signal } = controller;
     let timer = 0;
-    async function refresh() {
-      const clusters = await clustersApi.list<ClusterSummary>().catch(() => []);
-      const clusterOf = (namespace: string) =>
-        clusterForStation(clusters, namespace)?.id;
-      const next: Record<string, NodeNetworkDisplay> = {};
-      const sites: Record<string, SiteNodeLinks> = {};
-      const read = async ([key, namespace, name]: readonly [string, string, string]) => {
-        const clusterID = clusterOf(namespace);
-        next[key] = clusterID
-          ? await requestJson<Summary>(
-              withQuery(`/api/v1/node-networks/${encodeURIComponent(name)}`, {
-                cluster_id: clusterID,
-              }),
-              { signal },
-            ).then(
-              (summary) =>
-                summary.state === "unreported"
-                  ? {}
-                  : { wireguard: summary as NodeNetworkDisplay["wireguard"] },
-              () => unavailable,
-            )
-          : unavailable;
-      };
-      const readSites = async (namespace: string) => {
-        const clusterID = clusterOf(namespace);
-        if (!clusterID) return;
-        const { items } = await siteNodesApi
-          .list(clusterID, signal)
-          .catch(() => ({ items: [] }));
-        for (const item of items)
-          sites[nodeNetworkKey({ metadata: { namespace, name: item.node_name } } as CRDNode)] = {
-            online: item.online,
-            links: item.network?.links ?? [],
-            summary: item.network?.link_summary ?? "",
-            self: nodeSelfLink(item.link),
-            clock: item.clock,
-          };
-      };
-      await Promise.all([
-        forEachLimited(targets, 6, signal, read),
-        ...[...new Set(targets.map(([, namespace]) => namespace))].map(readSites),
-      ]);
-      for (const [key, site] of Object.entries(sites))
-        next[key] = { ...next[key], site };
-      if (!signal.aborted) {
-        setNetworks(next);
-        timer = window.setTimeout(refresh, 30000);
-      }
-    }
+    const refresh = async () => {
+      const next = await readNetworks(targets, controller.signal);
+      if (controller.signal.aborted) return;
+      setNetworks(next);
+      timer = window.setTimeout(refresh, 30000);
+    };
     setNetworks({});
     void refresh();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [keys]);
+  }, [targetsKey]);
   return networks;
 }

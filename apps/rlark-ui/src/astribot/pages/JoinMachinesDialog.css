@@ -153,34 +153,6 @@
   font-weight: 600;
 }
 
-.join-machines-field input,
-.join-machines-field select {
-  width: 100%;
-  height: 40px;
-  min-width: 0;
-  padding: 0 11px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background-color: var(--sunken);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 400;
-  outline: none;
-}
-
-.join-machines-field select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 9px 36px 9px 11px;
-  line-height: 20px;
-}
-
-.join-machines-field input:focus,
-.join-machines-field select:focus {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
-}
-
 .join-machines-field input::placeholder {
   color: var(--soft);
 }

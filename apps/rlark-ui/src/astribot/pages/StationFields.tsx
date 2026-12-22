@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { CircleCheck, CircleHelp, CircleX } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
+import { bilingual } from "../i18n";
 import type { StationNetworkState } from "../lib/stationDisplay";
 
 const networkBadges: Record<
@@ -23,7 +24,7 @@ export function NetworkBadge({
   return (
     <span className={`station-network station-network-${state}`}>
       <Icon size={14} aria-hidden="true" />
-      {label[zh ? 0 : 1]}
+      {bilingual(zh)(...label)}
     </span>
   );
 }

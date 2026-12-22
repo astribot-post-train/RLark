@@ -3,21 +3,23 @@ import test from "node:test";
 
 import {
   clearRejoinObservations,
+  publishRejoinObservation,
+  readRejoinObservation,
+  subscribeRejoinObservation,
+} from "../dist/test/astribot/lib/rejoinObservations.js";
+import {
   describeRejoin,
   isRobotRejoinOperation,
   machinesForRejoin,
   newRejoinRequestID,
   pickRejoinOperation,
-  publishRejoinObservation,
   readOperationPages,
-  readRejoinObservation,
   readRejoinTracks,
   rejoinBusy,
   rejoinCoarseKey,
   rejoinConditionReason,
   rejoinObservation,
   robotModelForRejoin,
-  subscribeRejoinObservation,
   writeRejoinTrack,
 } from "../dist/test/astribot/lib/robotRejoinTask.js";
 

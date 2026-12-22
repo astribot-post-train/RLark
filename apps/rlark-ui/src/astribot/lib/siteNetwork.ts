@@ -3,6 +3,7 @@ import type {
   SiteNetworkSite,
   SiteNetworkView,
 } from "../api.js";
+import { bilingual } from "../i18n.js";
 
 export function siteDisplay(
   site: SiteNetworkSite,
@@ -26,45 +27,44 @@ export function parseSSHPorts(text: string) {
     .map((item) => (Number.isInteger(Number(item)) ? Number(item) : 0));
 }
 
+// The network an IPv4 prefix of /22 or smaller names, the same for every address in it; undefined for anything else.
+function ipv4Network(range: string): string | undefined {
+  const match = range.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+  if (!match) return undefined;
+  const [a, b, c, d, bits] = match.slice(1).map(Number);
+  if (Math.max(a, b, c, d) > 255 || bits < 22 || bits > 32) return undefined;
+  const address = ((a * 256 + b) * 256 + c) * 256 + d;
+  return `${Math.floor(address / 2 ** (32 - bits))}/${bits}`;
+}
+
+const validPorts = (ports: number[]) =>
+  ports.length <= 4 &&
+  ports.every((port) => Number.isInteger(port) && port >= 1 && port <= 65535) &&
+  new Set(ports).size === ports.length;
+
 export function validateDiscovery(
   discovery: SiteNetworkDiscovery,
   zh: boolean,
 ) {
+  const t = bilingual(zh);
   const ranges = discovery.ranges.map((range) => range.trim()).filter(Boolean);
   if (ranges.length < 1 || ranges.length > 8)
-    return zh ? "网段数量必须为 1 到 8 条。" : "Enter between 1 and 8 ranges.";
-  const networks = new Set<string>();
-  for (const range of ranges) {
-    const match = range.match(
-      /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/,
+    return t("网段数量必须为 1 到 8 条。", "Enter between 1 and 8 ranges.");
+  const invalid = ranges.find((range) => !ipv4Network(range));
+  if (invalid)
+    return t(
+      `${invalid} 不是有效的 IPv4 /22 或更小网段。`,
+      `${invalid} must be a valid IPv4 prefix of /22 or smaller.`,
     );
-    if (
-      !match ||
-      match.slice(1, 5).some((octet) => Number(octet) > 255) ||
-      Number(match[5]) < 22 ||
-      Number(match[5]) > 32
-    ) {
-      return zh
-        ? `${range} 不是有效的 IPv4 /22 或更小网段。`
-        : `${range} must be a valid IPv4 prefix of /22 or smaller.`;
-    }
-    const [a, b, c, d, bits] = match.slice(1).map(Number);
-    networks.add(`${Math.floor((((a * 256 + b) * 256 + c) * 256 + d) / 2 ** (32 - bits))}/${bits}`);
-  }
-  if (networks.size !== ranges.length)
-    return zh ? "网段不能重复。" : "Ranges must be unique.";
+  if (new Set(ranges.map(ipv4Network)).size !== ranges.length)
+    return t("网段不能重复。", "Ranges must be unique.");
   if (!discovery.from.clusterID || !discovery.from.nodeName)
-    return zh ? "请选择管理面拨号 Hub。" : "Select a management-plane Hub.";
-  const ports = discovery.sshPorts ?? [];
-  if (
-    ports.length > 4 ||
-    ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535) ||
-    new Set(ports).size !== ports.length
-  ) {
-    return zh
-      ? "SSH 端口必须是 1–65535 的不重复整数，最多 4 个。"
-      : "SSH ports must be unique integers from 1 to 65535, with at most 4 ports.";
-  }
+    return t("请选择管理面拨号 Hub。", "Select a management-plane Hub.");
+  if (!validPorts(discovery.sshPorts ?? []))
+    return t(
+      "SSH 端口必须是 1–65535 的不重复整数，最多 4 个。",
+      "SSH ports must be unique integers from 1 to 65535, with at most 4 ports.",
+    );
   return "";
 }
 

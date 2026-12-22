@@ -2,6 +2,7 @@ import type { ClusterSummary } from "../../types";
 import { clusterForStation } from "./stationDisplay.js";
 import { isValidJobDisplayName } from "../../utils/job.js";
 import { ApiError } from "../../api.js";
+import { bilingual } from "../i18n.js";
 
 // A Cluster's or Node's spec.displayName is only what the console shows: its
 // metadata.name (the cluster ID, the Kubernetes Node name) is what routes,
@@ -100,15 +101,25 @@ export function displayNameMessage(
   kind: "cluster" | "node",
   zh: boolean,
 ) {
+  const t = bilingual(zh);
   if (refusal.status === 400)
-    return zh
-      ? "名称格式不正确：最多 64 个字符，仅支持中英文、数字以及-_."
-      : "Invalid name: at most 64 Chinese/English letters, digits, -, _ and .";
+    return t(
+      "名称格式不正确：最多 64 个字符，仅支持中英文、数字以及-_.",
+      "Invalid name: at most 64 Chinese/English letters, digits, -, _ and .",
+    );
   if (kind === "cluster")
-    return zh
-      ? `该名称已被集群 ${refusal.usedBy} 使用（作为显示名或 ID）`
-      : `Already used by cluster ${refusal.usedBy} (as its display name or ID)`;
-  return zh
-    ? `该名称已被节点 ${refusal.usedBy} 使用（作为显示名或 Kubernetes 名）`
-    : `Already used by node ${refusal.usedBy} (as its display name or Kubernetes name)`;
+    return t(
+      `该名称已被集群 ${refusal.usedBy} 使用（作为显示名或 ID）`,
+      `Already used by cluster ${refusal.usedBy} (as its display name or ID)`,
+    );
+  return t(
+    `该名称已被节点 ${refusal.usedBy} 使用（作为显示名或 Kubernetes 名）`,
+    `Already used by node ${refusal.usedBy} (as its display name or Kubernetes name)`,
+  );
+}
+
+// What a form says when saving a display name failed: why it was refused, or the error itself.
+export function displayNameFailure(error: unknown, kind: "cluster" | "node", zh: boolean) {
+  const refusal = displayNameRefusal(error);
+  return refusal ? displayNameMessage(refusal, kind, zh) : (error as Error).message;
 }

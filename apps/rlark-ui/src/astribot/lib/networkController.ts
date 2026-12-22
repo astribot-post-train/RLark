@@ -59,28 +59,9 @@ export interface NetworkObservabilityState {
   lastUpdatedAt: string | null;
 }
 
-export interface VisibilityTarget {
-  readonly hidden: boolean;
-  addEventListener: (type: "visibilitychange", listener: () => void) => void;
-  removeEventListener: (type: "visibilitychange", listener: () => void) => void;
-}
-
-export interface TimerAdapter {
-  setTimeout: (
-    callback: () => void,
-    delayMs: number,
-  ) => ReturnType<typeof setTimeout>;
-  clearTimeout: (handle: ReturnType<typeof setTimeout>) => void;
-}
-
-export interface NetworkObservabilityControllerOptions {
-  api: NetworkObservabilityClient;
-  initialScope?: Partial<NetworkObservabilityScope>;
-  pollIntervalMs?: number;
-  visibilityTarget?: VisibilityTarget | null;
-  timers?: TimerAdapter;
-  onDisabled?: () => void;
-}
+// What a cycle reads first; it reads everything that hangs off that too. The cached overview serves the later starts
+// while it still belongs to the scope.
+type CycleStart = "overview" | "paths" | "samples";
 
 const DEFAULT_TABLE_QUERY: NetworkTableQuery = {
   transport: "",
@@ -122,12 +103,6 @@ function pickSelectedPathId(
 export class NetworkObservabilityController {
   private state: NetworkObservabilityState;
   private readonly listeners = new Set<(next: NetworkObservabilityState) => void>();
-  private readonly api: NetworkObservabilityClient;
-  private readonly pollIntervalMs: number;
-  private readonly visibilityTarget: VisibilityTarget | null;
-  private readonly timers: TimerAdapter;
-  private readonly onDisabled?: () => void;
-  private disposed = false;
   private started = false;
   private activeAbort: AbortController | null = null;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -135,27 +110,18 @@ export class NetworkObservabilityController {
   // Scope the cached overview was read for; a scope change forces a new overview.
   private overviewScope: NetworkObservabilityScope | null = null;
 
-  constructor(options: NetworkObservabilityControllerOptions) {
-    this.api = options.api;
-    this.pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
-    this.visibilityTarget =
-      options.visibilityTarget === undefined ? (typeof document !== "undefined" ? document : null) : options.visibilityTarget;
-    this.timers = options.timers ?? {
-      setTimeout: (callback, delay) => setTimeout(callback, delay),
-      clearTimeout: (handle) => clearTimeout(handle),
-    };
-    this.onDisabled = options.onDisabled;
+  constructor(
+    private readonly api: NetworkObservabilityClient,
+    scope: NetworkObservabilityScope,
+  ) {
     this.state = {
-      scope: {
-        cluster: (options.initialScope?.cluster ?? "").trim(),
-        node: (options.initialScope?.node ?? "").trim(),
-      },
+      scope,
       tableQuery: { ...DEFAULT_TABLE_QUERY },
       selectedPathId: null,
       rangeSeconds: 300,
       overlays: { business: true, diagnostic: true },
       paused: false,
-      hidden: Boolean(this.visibilityTarget?.hidden),
+      hidden: document.hidden,
       disabled: false,
       loading: false,
       refreshing: false,
@@ -180,36 +146,26 @@ export class NetworkObservabilityController {
   }
 
   start() {
-    if (this.started || this.disposed) return;
     this.started = true;
-    this.visibilityTarget?.addEventListener("visibilitychange", this.handleVisibilityChange);
-    if (this.canPoll()) void this.runCycle({ fetchOverview: true });
+    document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    if (this.canPoll()) void this.runCycle("overview");
   }
 
   stop() {
-    if (!this.started) return;
     this.started = false;
     this.requestSeq += 1;
     this.clearPollTimer();
     this.abortInFlight();
-    this.visibilityTarget?.removeEventListener("visibilitychange", this.handleVisibilityChange);
-  }
-
-  dispose() {
-    if (this.disposed) return;
-    this.stop();
-    this.disposed = true;
-    this.listeners.clear();
+    document.removeEventListener("visibilitychange", this.handleVisibilityChange);
   }
 
   async refreshNow() {
-    await this.runCycle({ fetchOverview: true });
+    await this.runCycle("overview");
   }
 
   async retryAfterDisabled() {
-    if (this.disposed) return;
     this.update({ disabled: false, error: null });
-    await this.runCycle({ fetchOverview: true });
+    await this.runCycle("overview");
   }
 
   async setScope(next: Partial<NetworkObservabilityScope>, pathId?: string) {
@@ -219,7 +175,7 @@ export class NetworkObservabilityController {
       selectedPathId: pathId ?? selectedPathId,
       tableQuery: { ...tableQuery, cursor: "" },
     });
-    await this.runCycle({ fetchOverview: true });
+    await this.runCycle("overview");
   }
 
   async setTableQuery(next: Partial<NetworkTableQuery>) {
@@ -229,21 +185,17 @@ export class NetworkObservabilityController {
     this.update({
       tableQuery: { ...tableQuery, ...next, cursor: next.cursor ?? (filterChanged ? "" : tableQuery.cursor) },
     });
-    await this.runCycle({ fetchOverview: this.state.overview === null });
+    await this.runCycle("paths");
   }
 
-  async selectPath(pathId: string | null) {
+  async selectPath(pathId: string) {
     this.update({ selectedPathId: pathId });
-    if (!pathId) {
-      this.update({ samples: null });
-      return;
-    }
-    await this.refreshSamples();
+    await this.runCycle("samples");
   }
 
   async setRangeSeconds(rangeSeconds: NetworkSampleRangeSeconds) {
     this.update({ rangeSeconds });
-    if (this.state.selectedPathId) await this.refreshSamples();
+    if (this.state.selectedPathId) await this.runCycle("samples");
   }
 
   setPaused(paused: boolean) {
@@ -257,11 +209,8 @@ export class NetworkObservabilityController {
   }
 
   private readonly handleVisibilityChange = () => {
-    if (this.disposed || !this.visibilityTarget) return;
-    const hidden = Boolean(this.visibilityTarget.hidden);
-    if (hidden === this.state.hidden) return;
-    this.update({ hidden });
-    this.haltOrResume(hidden);
+    this.update({ hidden: document.hidden });
+    this.haltOrResume(document.hidden);
   };
 
   // Pausing or hiding the tab stops polling and drops the request in flight; undoing it reloads at once.
@@ -271,7 +220,7 @@ export class NetworkObservabilityController {
       this.abortInFlight();
       if (this.state.refreshing || this.state.loading) this.update({ loading: false, refreshing: false });
     } else if (this.canSchedulePoll()) {
-      void this.runCycle({ fetchOverview: true });
+      void this.runCycle("overview");
     }
   }
 
@@ -282,7 +231,7 @@ export class NetworkObservabilityController {
 
   private clearPollTimer() {
     if (this.pollTimer === null) return;
-    this.timers.clearTimeout(this.pollTimer);
+    clearTimeout(this.pollTimer);
     this.pollTimer = null;
   }
 
@@ -292,7 +241,7 @@ export class NetworkObservabilityController {
   }
 
   private canPoll(): boolean {
-    return !this.disposed && !this.state.disabled && !this.state.paused && !this.state.hidden;
+    return !this.state.disabled && !this.state.paused && !this.state.hidden;
   }
 
   private canSchedulePoll(): boolean {
@@ -302,23 +251,22 @@ export class NetworkObservabilityController {
   private scheduleNextPoll() {
     this.clearPollTimer();
     if (!this.canSchedulePoll()) return;
-    this.pollTimer = this.timers.setTimeout(() => {
+    this.pollTimer = setTimeout(() => {
       this.pollTimer = null;
-      if (this.canSchedulePoll()) void this.runCycle({ fetchOverview: true });
-    }, this.pollIntervalMs);
+      if (this.canSchedulePoll()) void this.runCycle("overview");
+    }, POLL_INTERVAL_MS);
   }
 
   private overviewMatchesScope(): boolean {
     return this.overviewScope?.cluster === this.state.scope.cluster && this.overviewScope?.node === this.state.scope.node;
   }
 
-  // Only the samples change when the cached overview still belongs to the current scope.
-  private refreshSamples() {
-    const cached = this.state.overview !== null && this.overviewMatchesScope();
-    return this.runCycle({ fetchOverview: !cached, samplesOnly: cached });
+  private fetchOverview(signal: AbortSignal) {
+    const { cluster, node } = this.state.scope;
+    return this.api.getOverview({ cluster: cluster || undefined, node: node || undefined }, { signal });
   }
 
-  private async fetchSnapshotChildren(overview: NetworkOverviewResponse, signal: AbortSignal) {
+  private async readSnapshot(overview: NetworkOverviewResponse, signal: AbortSignal) {
     const { tableQuery: query, scope } = this.state;
     const paths = await this.api.getPaths(
       {
@@ -338,61 +286,52 @@ export class NetworkObservabilityController {
     );
     const selectedPathId = pickSelectedPathId(this.state.selectedPathId, paths, overview);
     const samples = selectedPathId ? await this.fetchSamples(selectedPathId, overview, signal) : null;
-    return { paths, selectedPathId, samples };
+    return { overview, paths, selectedPathId, samples, lastUpdatedAt: overview.serverTime };
   }
 
   private fetchSamples(pathId: string, overview: NetworkOverviewResponse, signal: AbortSignal) {
     return this.api.getPathSamples(pathId, { snapshotId: overview.snapshotId, rangeSeconds: this.state.rangeSeconds }, { signal });
   }
 
-  private async runCycle({ fetchOverview, samplesOnly = false }: { fetchOverview: boolean; samplesOnly?: boolean }) {
-    if (this.disposed || this.state.disabled) return;
+  private async load(from: CycleStart, signal: AbortSignal): Promise<Partial<NetworkObservabilityState>> {
+    const { selectedPathId } = this.state;
+    const cached = from !== "overview" && this.overviewMatchesScope() ? this.state.overview : null;
+    const overview = cached ?? (await this.fetchOverview(signal));
+    try {
+      if (cached && from === "samples" && selectedPathId) return { samples: await this.fetchSamples(selectedPathId, cached, signal) };
+      return await this.readSnapshot(overview, signal);
+    } catch (error) {
+      if (!isStatusError(error, 409)) throw error;
+      // The snapshot expired between requests: take a new one and read everything from it.
+      const renewed = await this.fetchOverview(signal);
+      const staleRefresh = { count: this.state.staleRefresh.count + 1, lastRefreshedAt: renewed.serverTime };
+      return { ...(await this.readSnapshot(renewed, signal)), staleRefresh };
+    }
+  }
+
+  private async runCycle(from: CycleStart) {
+    if (this.state.disabled) return;
     this.clearPollTimer();
     this.abortInFlight();
-
     const seq = ++this.requestSeq;
     const controller = new AbortController();
     this.activeAbort = controller;
-    const { signal } = controller;
-    const requestScope = this.state.scope;
-    const superseded = () => seq !== this.requestSeq || this.disposed || signal.aborted;
-    const loadOverview = () =>
-      this.api.getOverview({ cluster: requestScope.cluster || undefined, node: requestScope.node || undefined }, { signal });
+    const superseded = () => seq !== this.requestSeq || controller.signal.aborted;
+    const { overview, scope } = this.state;
+    const settled = { loading: false, refreshing: false, error: null };
 
-    this.update({ loading: this.state.overview === null, refreshing: this.state.overview !== null });
+    this.update({ loading: overview === null, refreshing: overview !== null });
     try {
-      let overview = fetchOverview || !this.state.overview || !this.overviewMatchesScope() ? await loadOverview() : this.state.overview;
-      let staleRefresh = this.state.staleRefresh;
-      let children;
-      try {
-        if (samplesOnly && this.state.selectedPathId) {
-          const samples = await this.fetchSamples(this.state.selectedPathId, overview, signal);
-          if (!superseded()) this.update({ loading: false, refreshing: false, samples, error: null });
-          return;
-        }
-        children = await this.fetchSnapshotChildren(overview, signal);
-      } catch (error) {
-        // The snapshot expired between requests: take a new one and read everything from it.
-        if (!isStatusError(error, 409)) throw error;
-        overview = await loadOverview();
-        staleRefresh = { count: staleRefresh.count + 1, lastRefreshedAt: overview.serverTime };
-        children = await this.fetchSnapshotChildren(overview, signal);
-      }
+      const loaded = await this.load(from, controller.signal);
       if (superseded()) return;
-      this.overviewScope = requestScope;
-      this.update({ loading: false, refreshing: false, overview, ...children, staleRefresh, lastUpdatedAt: overview.serverTime, error: null });
+      if (loaded.overview) this.overviewScope = scope;
+      this.update({ ...settled, ...loaded });
     } catch (error) {
-      if (superseded() || (error instanceof Error && error.name === "AbortError")) return;
-      if (isStatusError(error, 404)) {
-        this.clearPollTimer();
-        this.update({ loading: false, refreshing: false, disabled: true, error: null });
-        this.onDisabled?.();
-        return;
-      }
-      this.update({ loading: false, refreshing: false, error: toObservabilityError(error) });
+      if (superseded()) return;
+      this.update(isStatusError(error, 404) ? { ...settled, disabled: true } : { ...settled, error: toObservabilityError(error) });
     } finally {
       if (this.activeAbort === controller) this.activeAbort = null;
-      if (seq === this.requestSeq && !this.disposed && !this.state.disabled) this.scheduleNextPoll();
+      if (seq === this.requestSeq) this.scheduleNextPoll();
     }
   }
 }

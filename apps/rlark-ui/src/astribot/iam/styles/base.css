@@ -1,0 +1,343 @@
+/* The IAM page's elements and frame: controls, tabs, headings, panels and notices. */
+
+.iam-page {
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  font-family: Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+.iam-page *,
+.iam-page *::before,
+.iam-page *::after {
+  box-sizing: border-box;
+}
+
+/* Counts as one class, so a button's own class below overrides any of this. */
+.iam-page :where(button) {
+  font: inherit;
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink-2);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.iam-page
+  button:hover:not(:disabled, .iam-primary, .iam-danger, .iam-role-card, .iam-visibility-button) {
+  background: var(--panel-2);
+}
+
+.iam-page button:disabled {
+  cursor: not-allowed;
+  opacity: 0.56;
+}
+
+.iam-page button:focus-visible,
+.iam-page input:focus-visible,
+.iam-page select:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* Preserve the shared select arrow and its positioning in both themes. */
+.iam-page input,
+.iam-page select {
+  font: inherit;
+  width: 100%;
+  height: 42px;
+  min-width: 0;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background-color: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.iam-page h1,
+.iam-page h2,
+.iam-page h3,
+.iam-page p {
+  margin: 0;
+}
+
+.iam-page code {
+  font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.iam-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--panel);
+}
+
+.iam-primary:hover:not(:disabled) {
+  opacity: 0.88;
+  background: var(--ink);
+}
+
+.iam-danger {
+  background: var(--danger-soft);
+  border-color: transparent;
+  color: var(--danger);
+}
+
+.iam-content {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 27px 32px 46px;
+  display: grid;
+  align-content: start;
+  gap: 17px;
+}
+
+.iam-eyebrow {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.iam-page-heading {
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.iam-page-heading h1 {
+  margin-top: 4px;
+  color: var(--ink);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.iam-page-heading p {
+  max-width: 760px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.iam-page-heading > button {
+  min-height: 42px;
+  padding-inline: 15px;
+}
+
+.iam-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--panel);
+  box-shadow: var(--shadow-soft);
+}
+
+.iam-tabs {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 30px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.iam-tabs > button[role="tab"] {
+  min-height: 38px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.iam-tabs > button[role="tab"].is-active {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+
+.iam-tabs-spacer {
+  flex: 1;
+}
+
+.iam-current-user {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.iam-tabs .iam-signout {
+  min-height: 36px;
+  color: var(--danger);
+}
+
+.iam-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: iam-spin 0.8s linear infinite;
+}
+
+@keyframes iam-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.iam-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.iam-console-cobrand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.iam-console-cobrand i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+.iam-icon-button {
+  width: 38px;
+  min-width: 38px;
+  padding: 0;
+}
+
+.iam-toast {
+  position: fixed;
+  z-index: 1400;
+  right: 22px;
+  bottom: 22px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+
+.iam-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 1150px) {
+  .iam-content {
+    padding-inline: 20px;
+  }
+}
+
+@media (max-width: 800px) {
+  .iam-content {
+    padding: 20px 15px 34px;
+  }
+
+  .iam-tabs {
+    flex-wrap: wrap;
+    padding: 7px 14px;
+  }
+
+  .iam-tabs-spacer {
+    flex-basis: 100%;
+    height: 0;
+  }
+
+  .iam-current-user {
+    margin-left: 4px;
+  }
+
+  .iam-console-cobrand {
+    display: none;
+  }
+}
+
+@media (max-width: 620px) {
+  .iam-content {
+    padding: 18px 11px 28px;
+    gap: 13px;
+  }
+
+  .iam-tabs {
+    gap: 2px;
+    padding-inline: 8px;
+  }
+
+  .iam-tabs > button[role="tab"] {
+    min-height: 35px;
+    padding-inline: 9px;
+    font-size: 11px;
+  }
+
+  .iam-page-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .iam-page-heading h1 {
+    font-size: 25px;
+  }
+
+  .iam-page-heading > button {
+    align-self: stretch;
+  }
+}
+
+@media (max-width: 390px) {
+  .iam-current-user {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iam-page *,
+  .iam-page *::before,
+  .iam-page *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

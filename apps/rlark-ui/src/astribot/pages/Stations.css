@@ -1,10 +1,8 @@
-/* Site nodes page rules. Shared layout, table, toolbar, status pills and drawer shell live in base styles. */
+/* The site-node page's frame: toolbar, status tabs, view options, fleet summary and filters. Shared layout, table,
+   toolbar and status pills live in the base styles; what acts on chosen robots is in StationsSelection.css and the
+   records under the stations in StationRecords.css. */
 
 .stations-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 9px;
   margin-bottom: 14px;
   padding: 0;
 }
@@ -30,14 +28,6 @@
   max-width: none;
 }
 
-.stations-table td {
-  white-space: nowrap;
-}
-
-.stations-table tbody tr.selected {
-  background: color-mix(in srgb, var(--blue) 7%, transparent);
-}
-
 .stations-state {
   display: grid;
   min-height: 160px;
@@ -51,41 +41,6 @@
   gap: 5px;
   font-size: 12px;
   font-weight: 600;
-}
-
-/* Drawer */
-.addon-drawer.station-drawer {
-  width: 540px;
-}
-
-.station-drawer-header {
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.station-drawer-header h3 {
-  margin: 6px 0 8px;
-  font-size: 18px;
-  overflow-wrap: anywhere;
-}
-
-.station-drawer-body {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.station-drawer-section {
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-}
-
-.station-drawer-section .node-detail-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .station-copy-value {
@@ -108,180 +63,6 @@
   height: 26px;
 }
 
-.station-condition-side {
-  justify-items: end;
-  text-align: right;
-}
-
-.station-operation-history {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: auto;
-  min-height: 38px;
-  height: auto;
-  padding: 0 11px;
-  border-radius: 10px;
-}
-
-.station-operation-history-panel {
-  margin-bottom: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-}
-
-.station-operation-history-heading,
-.station-operation-history-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.station-operation-history-list {
-  display: grid;
-  margin-top: 8px;
-}
-
-.station-operation-history-row {
-  width: 100%;
-  min-height: 48px;
-  padding: 7px 0;
-  border: 0;
-  border-top: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
-
-.station-operation-history-row > span:first-child {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.station-operation-history-row > span:first-child > * {
-  overflow-wrap: anywhere;
-}
-
-.station-operation-drawer {
-  z-index: 1243;
-}
-
-.station-join-progress {
-  display: grid;
-  gap: 9px;
-}
-
-.station-join-condition {
-  display: grid;
-  gap: 3px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-
-.stations-operation-overlay {
-  z-index: 1242;
-}
-
-/* The admission records under the table. */
-.station-admissions {
-  margin-top: 16px;
-}
-
-.station-admissions .station-operation-history-heading {
-  display: grid;
-  gap: 4px;
-  padding: 12px 14px;
-}
-
-.station-admission-ssh {
-  display: block;
-  overflow-wrap: anywhere;
-}
-
-.station-admission-join {
-  display: block;
-  margin-top: 4px;
-}
-
-.station-admission-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-
-.station-admission-step,
-.station-admission-healed {
-  display: block;
-  max-width: 36em;
-  margin-top: 4px;
-  overflow-wrap: anywhere;
-}
-
-.station-admission-healed {
-  color: var(--green);
-}
-
-.stations-page .stations-admission-section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  min-height: auto;
-  padding: 0 2px 10px;
-  border: 0;
-  background: transparent;
-}
-
-.stations-page .stations-admission-section-heading h3 {
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 750;
-}
-
-.stations-page .stations-admission-section-heading small {
-  display: block;
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 10px;
-}
-
-.stations-page .stations-table-count {
-  flex: none;
-  padding: 4px 9px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--canvas);
-  color: var(--muted);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-}
-
-.stations-page .robot-controls {
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--canvas);
-}
-
-.stations-page .robot-controls > span {
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 750;
-}
-
-.stations-page .robot-controls .secondary-button {
-  min-height: 32px;
-  height: auto;
-  padding: 5px 10px;
-}
-
 .stations-page .stations-table-scroll {
   width: 100%;
   min-width: 0;
@@ -289,36 +70,9 @@
   overscroll-behavior-inline: contain;
 }
 
-.stations-page .stations-admission-section {
-  margin-top: 16px;
-}
-
-.stations-page .stations-admission-section .station-admissions {
-  margin-top: 0;
-  border-radius: 18px;
-}
-
-.stations-page .stations-admission-section .station-operation-history-heading {
-  display: none;
-}
-
-.stations-page
-  .stations-admission-section
-  .station-admissions
-  > .stations-table {
-  min-width: 1100px;
-}
-
 .stations-page .stations-phase-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 12px;
-  padding: 4px;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--canvas);
   scrollbar-width: none;
 }
 
@@ -330,14 +84,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--muted);
-  background: transparent;
   font: inherit;
-  font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -348,9 +95,6 @@
 }
 
 .stations-page .stations-phase-tabs button[aria-pressed="true"] {
-  border-color: var(--line);
-  color: var(--ink);
-  background: var(--panel);
   box-shadow: var(--shadow-soft);
 }
 
@@ -380,23 +124,6 @@
 }
 
 @media (max-width: 620px) {
-  .station-operation-history-row {
-    align-items: flex-start;
-  }
-
-  .addon-drawer.station-drawer {
-    width: 100vw;
-    max-width: 100vw;
-  }
-
-  .stations-toolbar {
-    align-items: stretch;
-  }
-
-  .stations-toolbar .page-toolbar {
-    flex-basis: 100%;
-  }
-
   .stations-cluster-filter {
     flex: 1 1 100%;
     width: 100%;
@@ -421,9 +148,6 @@
 
 .stations-tabs-row {
   flex-wrap: wrap;
-}
-.stations-page .stations-tabs-row .stations-phase-tabs {
-  margin-bottom: 0;
 }
 .stations-tabs-row > .stations-view-options {
   margin: 0 0 0 auto;
@@ -479,15 +203,13 @@
 .stations-kpis [data-metric="calling"] strong {
   color: var(--red);
 }
-.stations-kpis [data-metric="driver"] strong {
+.stations-kpis [data-metric="driver"] strong,
+.stations-kpis [data-metric="home"] strong {
   color: var(--green);
 }
 .stations-kpis [data-metric="powered"] strong,
 .stations-kpis [data-metric="notHome"] strong {
   color: var(--orange);
-}
-.stations-kpis [data-metric="home"] strong {
-  color: var(--green);
 }
 .stations-kpis button[aria-pressed="true"],
 .stations-fleet-filters button[aria-pressed="true"],
@@ -528,20 +250,12 @@
   .stations-frame
   :is(.stations-cluster-filter, .stations-fleet-filters, .stations-view-options)
   select {
-  -webkit-appearance: none;
-  -moz-appearance: none;
   appearance: none;
   padding-right: 8px !important;
   background-image: linear-gradient(transparent, transparent);
   background-repeat: no-repeat;
   background-position: center;
   background-size: 100% 100%;
-}
-.stations-page
-  .stations-frame
-  :is(.stations-cluster-filter, .stations-fleet-filters, .stations-view-options)
-  select::-ms-expand {
-  display: none;
 }
 .stations-page .stations-fleet-filters select:focus-visible {
   outline: 2px solid var(--blue);
@@ -580,142 +294,4 @@
 .stations-robot-group > .stations-group-toggle {
   align-self: flex-start;
   margin-bottom: 8px;
-}
-.stations-selection:empty {
-  display: none;
-}
-/* The bars' buttons share one line: what a bar says goes to the end of it, and only a failure may add a line. */
-.stations-page .stations-selection {
-  gap: 6px;
-}
-.stations-page .stations-selection .secondary-button {
-  padding-inline: 8px;
-}
-.stations-page .stations-selection > .robot-controls {
-  display: contents;
-}
-/* The count and the all-or-none button keep their width, so the buttons after them stay put as the choice changes. */
-.stations-page .stations-selection > .robot-controls > span {
-  min-width: 102px;
-}
-.stations-page .stations-selection > .robot-controls > span + button {
-  min-width: 88px;
-  justify-content: center;
-}
-.stations-page .stations-selection small {
-  order: 1;
-  font-size: 11px;
-}
-.stations-page .stations-selection small:not([role="alert"]) {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Always at hand, whatever the page is scrolled or filtered to; left of the toasts and the progress panel. */
-.stations-stop-all {
-  /* An open dialog's .station-toast-host, which it moves into, takes no clicks itself. */
-  pointer-events: auto;
-  position: fixed;
-  z-index: 90;
-  right: min(500px, 50vw);
-  bottom: 48px;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-end;
-  gap: 6px;
-  max-width: 420px;
-}
-.confirm-dialog .stations-stop-all {
-  position: static;
-  max-width: none;
-}
-.stations-stop-all .robot-stop-button {
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
-}
-.stations-stop-all .robot-controls-error {
-  max-height: 40vh;
-  overflow: auto;
-  padding: 8px 10px;
-  border: 1px solid var(--red);
-  border-radius: 10px;
-  background: var(--panel);
-}
-/* On a phone the toasts and the panel are as wide as the page: the stop stays below them. */
-@media (max-width: 900px) {
-  .stations-stop-all {
-    right: 20px;
-  }
-  #root .stations-page :is(.stations-batch-panel, .stations-power-toast) {
-    bottom: 100px;
-  }
-}
-.stations-batch-panel {
-  position: fixed;
-  z-index: 30;
-  inset: auto 20px 20px auto;
-  width: min(420px, calc(100vw - 40px));
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: 0 8px 30px rgb(0 0 0 / 0.18);
-  color: var(--ink);
-  font-size: 12px;
-}
-.stations-batch-panel-header,
-.stations-batch-counts,
-.stations-batch-panel-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.stations-batch-expand,
-.stations-batch-close {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  padding: 4px;
-}
-.stations-batch-expand[aria-expanded="true"] svg {
-  transform: rotate(180deg);
-}
-.stations-batch-close {
-  margin-inline-start: auto;
-}
-.stations-batch-panel progress {
-  display: block;
-  width: 100%;
-  margin: 6px 0;
-  accent-color: var(--green);
-}
-.stations-batch-counts {
-  flex-wrap: wrap;
-  font-variant-numeric: tabular-nums;
-}
-.stations-batch-panel-actions {
-  margin-top: 8px;
-}
-.stations-batch-items {
-  max-height: min(36vh, 240px);
-  overflow: auto;
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.stations-batch-items li {
-  display: flex;
-  gap: 8px;
-  padding: 5px 0;
-  border-top: 1px solid var(--line);
-}
-.stations-batch-items li span {
-  overflow-wrap: anywhere;
-  color: var(--muted);
 }

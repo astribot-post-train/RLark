@@ -4,8 +4,7 @@
 #root .metric-card,
 #root .storage-overview-card,
 #root .form-section,
-#root .cluster-enrollment-card,
-#root .storage-create-form .form-section {
+#root .cluster-enrollment-card {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -122,7 +121,7 @@
 
 #root .status-failed,
 #root .status-offline {
-  color: var(--red-ink, var(--danger));
+  color: var(--red-ink);
   background: var(--danger-soft);
   border-color: color-mix(in srgb, var(--red) 24%, var(--line));
 }
@@ -281,35 +280,22 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
 }
 
-/* ---------- dark surfaces with literal light colors ---------- */
+/* ---------- dark surfaces that differ by more than a token ---------- */
 #root .theme-dark .topbar {
   background: color-mix(in srgb, var(--canvas) 94%, transparent);
 }
 
 #root .theme-dark .segmented-control,
-#root .theme-dark .cluster-picker,
-#root .theme-dark .secondary-button,
 #root .theme-dark .icon-button {
-  background: var(--panel);
   color: var(--ink-2);
 }
 
-#root .theme-dark .icon-button:hover,
-#root .theme-dark .secondary-button:hover,
-#root .theme-dark .cluster-picker:hover {
-  background: var(--panel-2);
+#root .theme-dark .icon-button:hover {
   color: var(--ink);
 }
 
 #root .theme-dark .primary-button {
-  background: var(--ink);
-  border-color: var(--ink);
   color: #1a1a18;
-}
-
-#root .theme-dark .sidebar nav button:hover,
-#root .theme-dark .sidebar-bottom > button:hover {
-  background: var(--panel-2);
 }
 
 #root .theme-dark .sidebar nav button.active,
@@ -319,31 +305,12 @@
   color: #e7fff8;
 }
 
-#root .theme-dark .sidebar nav button.active::before,
-#root .theme-dark .nav-children button.active::before {
-  background: var(--blue);
-}
-
 #root .theme-dark th {
   background: var(--panel-2);
 }
 
 #root .theme-dark tbody tr:hover {
   background: color-mix(in srgb, var(--panel-2) 55%, transparent);
-}
-
-#root .theme-dark .storage-create-form input:not([type="checkbox"]),
-#root .theme-dark .storage-create-form select,
-#root .theme-dark .storage-create-form textarea,
-#root .theme-dark .modal-body input,
-#root .theme-dark .modal-body select,
-#root .theme-dark .modal-body textarea {
-  background: var(--sunken);
-  color: var(--ink);
-}
-
-#root .theme-dark .admin-login-field input {
-  background: var(--sunken);
 }
 
 #root .theme-dark .modal-backdrop {

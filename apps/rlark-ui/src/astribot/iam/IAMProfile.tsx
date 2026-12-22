@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Check, KeyRound, ShieldCheck } from "lucide-react";
-import { iamRoleText, iamText as text } from "./i18n";
+import { iamText as text } from "./i18n";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabel, initials } from "./parts";
+import { dateLabel, eventLabel, initials, PageHeading } from "./parts";
 
 export type PasswordChange = { current: string; next: string; confirm: string };
 
@@ -17,7 +17,7 @@ function ProfileHero({ zh, user, activeCount }: { zh: boolean; user: IAMUser; ac
           <h2>{user.displayName}</h2>
           <span className="iam-profile-username">@{user.username}</span>
           <div className="iam-profile-badges">
-            <span className={`iam-profile-role ${user.role}`}>{iamRoleText(zh, user.role)}</span>
+            <span className={`iam-profile-role ${user.role}`}>{text(zh, user.role)}</span>
             <span className={`iam-profile-status ${user.status}`}><i />{text(zh, user.status)}</span>
           </div>
         </div>
@@ -122,7 +122,7 @@ function SessionsCard({
           {text(zh, "revokeSessions")}
         </button>
       </div>
-      <div className="iam-session-list iam-profile-session-list">
+      <div className="iam-session-list">
         {sessions.length === 0 ? (
           <p>{text(zh, "noSessions")}</p>
         ) : (
@@ -136,8 +136,8 @@ function SessionsCard({
                     {session.userAgent || text(zh, "browserSession")}
                     {current && <em>{text(zh, "currentSession")}</em>}
                   </strong>
-                  <small>{text(zh, "lastSeen")} · {dateLabel(session.lastSeenAt ?? session.createdAt, zh)}</small>
-                  <small>IP · {session.ip ?? "—"}</small>
+                  <small>{text(zh, "lastSeen")} · {dateLabel(session.lastSeenAt, zh)}</small>
+                  <small>IP · {session.ip}</small>
                 </span>
                 <span className={`iam-session-state ${session.revokedAt ? "is-revoked" : ""}`}>
                   {text(zh, session.revokedAt ? "revokedSession" : "activeSession")}
@@ -198,13 +198,11 @@ export function IAMProfile({
 
   return (
     <div className="iam-content iam-profile-content">
-      <div className="iam-page-heading">
-        <div>
-          <span className="iam-eyebrow">{text(zh, "businessEyebrow")}</span>
-          <h1>{text(zh, "profile")}</h1>
-          <p>{text(zh, "profileDescription")}</p>
-        </div>
-      </div>
+      <PageHeading
+        eyebrow={text(zh, "businessEyebrow")}
+        title={text(zh, "profile")}
+        description={text(zh, "profileDescription")}
+      />
       <ProfileHero zh={zh} user={user} activeCount={activeCount} />
       {user.role !== "admin" && <p className="iam-profile-guidance">{text(zh, "ordinaryUserNote")}</p>}
       <div className="iam-profile-settings">

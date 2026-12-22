@@ -92,12 +92,6 @@
 .removal-task-card.is-collapsed {
   width: min(360px, calc(100vw - 32px));
 }
-.removal-task-card.is-collapsed .removal-task-progress,
-.removal-task-card.is-collapsed ol,
-.removal-task-card.is-collapsed .removal-stuck-callout,
-.removal-task-card.is-collapsed footer {
-  display: none;
-}
 .removal-toast {
   position: fixed;
   z-index: 1262;
