@@ -1,0 +1,31 @@
+"""What the robot's programs leave each other on the host, under its /run/rlark: who marks the robot in use, the Run
+that holds it, and the node tuner's lease for a maintenance."""
+import contextlib
+import json
+import time
+from pathlib import Path
+
+IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
+MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
+CLAIM_FILE = Path("/host/claim")  # the Run that holds the robot, in the host's /run/rlark/s1u
+DEVICE_MARK = "s1u-device"  # the device layer's (deviceImage) mark while a session is admitted or attached
+
+
+def marks():
+    """Each component's mark under /run/rlark/in-use: {name: why}."""
+    found = {}
+    for path in sorted(IN_USE.glob("*")):
+        # A component removes its mark whenever it is done, also between the listing and the read: it is gone.
+        with contextlib.suppress(FileNotFoundError):
+            found[path.name] = path.read_text().strip()[:200]
+    return found
+
+
+def maintenance():
+    """The node tuner's lease as it stands now: None before the tuner's first word since the host booted, else
+    {"kind": "" (no maintenance) | host | kubelet | payload, "power", "why", "held"}. A lease the tuner has not
+    renewed until its "until" is over."""
+    if not MAINTENANCE.exists():
+        return None
+    lease = json.loads(MAINTENANCE.read_text())
+    return lease if lease["kind"] and time.time() < lease["until"] else dict(kind="")

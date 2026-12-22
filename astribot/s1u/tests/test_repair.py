@@ -8,10 +8,13 @@ import time
 import pytest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
+import host  # noqa: E402
 import power  # noqa: E402
 import power_service  # noqa: E402
 import repair  # noqa: E402
+from robots import power_of  # noqa: E402
 
 STUCK = {"rlark.io/camera-state": "stuck", "rlark.io/self-check-state": "failed"}
 GOOD = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "ok"}
@@ -35,7 +38,7 @@ def no_power_off_wait(monkeypatch):
 def robot(tmp_path, refused=""):
     """A robot ready, its vendor's services answering by changing its codes at once."""
     calls = []
-    service = power.Power(None)
+    service = power_of(None, tmp_path)
 
     def call(name, value):
         calls.append((name.rsplit("/", 1)[1], value))
@@ -66,12 +69,12 @@ def finish(pipeline):
 def test_a_step_takes_the_robot_from_its_run_and_gives_it_back(tmp_path, monkeypatch):
     """User 12-10: a Run that holds or uses the robot is no reason to wait. The step withholds its claim from the device
     layer, waits for the session to be released, repairs, and gives the claim back."""
-    monkeypatch.setattr(power, "CLAIM_FILE", tmp_path / "claim")
-    monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
-    monkeypatch.setattr(power, "MAINTENANCE", tmp_path / "maintenance")
+    monkeypatch.setattr(host, "CLAIM_FILE", tmp_path / "claim")
+    monkeypatch.setattr(host, "IN_USE", tmp_path / "in-use")
+    monkeypatch.setattr(host, "MAINTENANCE", tmp_path / "maintenance")
     (tmp_path / "in-use").mkdir()
     (tmp_path / "maintenance").write_text(json.dumps(dict(kind="", until=time.time() + 600)))
-    device = tmp_path / "in-use" / power.DEVICE_MARK
+    device = tmp_path / "in-use" / host.DEVICE_MARK
     device.write_text("a session of Run run-a is attached to the device layer")
     service, pipeline, clock, calls, events = robot(tmp_path)
     service.node.update(labels={power.CLAIM: "run-a"})
@@ -88,10 +91,10 @@ def test_a_step_takes_the_robot_from_its_run_and_gives_it_back(tmp_path, monkeyp
 def test_a_session_that_is_not_released_does_not_hold_up_the_step(tmp_path, monkeypatch):
     """s1u-313 12-10: a Run's session stuck being admitted kept its mark while the driver could not start; the steps
     waited for it, failed, and nothing was repaired. They go on after RELEASE_SECONDS."""
-    monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
+    monkeypatch.setattr(host, "IN_USE", tmp_path / "in-use")
     monkeypatch.setattr(power, "RELEASE_SECONDS", 0.0)
     (tmp_path / "in-use").mkdir()
-    (tmp_path / "in-use" / power.DEVICE_MARK).write_text("a session of Run run-a is being admitted to the device layer")
+    (tmp_path / "in-use" / host.DEVICE_MARK).write_text("a session of Run run-a is being admitted to the device layer")
     service, pipeline, clock, calls, events = robot(tmp_path)
     pipeline.tick(STUCK, CAMERAS)
     finish(pipeline)
@@ -129,7 +132,7 @@ def test_a_joint_past_its_limit_is_widened_for_moved_home_and_put_back(tmp_path,
     (errors / "log_error_2026_12_10_14_35.log").write_text(
         "[2026-12-10 14:35:01.075584][error][1747021][astribot_controller.cpp:2236] astribot_arm_right joint 5 "
         "0.8601082286987305 0.858668180480957 joint encoder position out of limit\n")
-    ended = power.Power(None)
+    ended = power_of(None, tmp_path)
     ended.ended()  # what the driver ended on, from its start's error log
     assert ended.past_limit == ("astribot_arm_right", 5, 0.8601082286987305)
     service, pipeline, clock, calls, events = robot(tmp_path)
@@ -214,7 +217,8 @@ def test_a_robot_whose_restart_was_asked_for_is_kept_down_until_it_goes_down(tmp
             service.converge("ready", 0.0, dict(kind=""))
             waited.append((service.waiting, calls[-1]))
             # The x86 goes down here: the next service judges the step as asked for.
-            again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json", wall=clock)
+            again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json",
+                                  tmp_path / "repairs.jsonl", wall=clock)
             waited.append((again.now["phase"], again.now["steps"][-1]["result"]))
 
     pipeline.sleep = sleep
@@ -346,7 +350,8 @@ def test_a_step_under_way_when_the_service_restarted_is_judged(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     pipeline.now.update(phase="acting", steps=[dict(step="reboot", at=clock.now, ended_at=None, result="", evidence="")])
     pipeline.save()
-    again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json", wall=clock)
+    again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json",
+                          tmp_path / "repairs.jsonl", wall=clock)
     assert again.now["phase"] == "verifying" and again.now["steps"][0]["ended_at"] == clock.now
 
 
@@ -406,7 +411,7 @@ def test_a_fault_that_comes_back_after_a_call_is_called_again_and_nothing_is_cyc
     """s1u-291 12-03: a hardware code that came and went made each return start the steps anew, rebooting the robot."""
     service, pipeline, clock, calls, events = robot(tmp_path)
     pipeline.now["next"] = repair.STEPS.index("call")
-    pipeline.begin("hardware errors 12230800", repair.STEPS.index("call"), STUCK, CAMERAS)
+    pipeline.begin("hardware errors 12230800", repair.STEPS.index("call"), CAMERAS)
     assert pipeline.now["phase"] == "called"
     pipeline.tick(GOOD, {})  # the code is gone for a moment
     assert pipeline.now["phase"] == "repaired"
