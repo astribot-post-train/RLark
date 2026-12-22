@@ -1536,7 +1536,7 @@ def handover(tmp_path, script, running=(), codes="11000000", before="", stays=Fa
                            tmp_path, "stays" if stays else "", tmp_path),
                        "systemd-run": 'echo "systemd-run $*" >> %s/systemctl' % tmp_path,
                        "cset": "exit 0", "udevadm": "exit 0", "systemctl": 'echo "$@" >> %s/systemctl' % tmp_path,
-                       "systemd-tmpfiles": "exit 0", "sleep": "exit 0",
+                       "systemd-tmpfiles": "exit 0", "sleep": "exit 0", "chown": "exit 0", "sudo": 'echo "$*" >> %s/sudo' % tmp_path,
                        "getent": "echo robot:x:1:1::%s/home:/bin/sh" % tmp_path,
                        "bash": "exit 1" if codes is None else "echo 'data: \"%s\"'; echo ---" % codes}.items():
         (commands / name).write_text("#!/bin/sh\n%s\n" % body)
@@ -1648,9 +1648,33 @@ def test_a_returned_orin_keeps_only_its_stopped_payloads_files(tmp_path):
     (home / "rl/.rlark-payloads").write_text("quest-bridge\n")
     (home / ".ssh/authorized_keys").write_text("ssh-ed25519 A vendor\nssh-ed25519 B s1u-robot\n")
     (home / "Documents/system_setup.sh").write_text("#s1u-stopped# python3 led1.py\n")
+    import camera_timestamps
+    kept = home / camera_timestamps.KEPT.relative_to(Path.home())
+    kept.mkdir()
+    files = {name: home / path.relative_to(Path.home()) for name, path in camera_timestamps.FILES}
+    for name, path in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("ours")
+        (kept / name).write_text("vendor's " + name)
+    ours = hashlib.md5(b"ours").hexdigest()
+    (kept / "written.json").write_text(json.dumps(dict.fromkeys(files, ours)))
+    files["camera_config.vendor.yaml"].write_text("the vendor's next version")
+    head = files["camera_config.vendor.yaml"].parent / "per_camera_config" / camera_timestamps.HEAD_SDK
+    head.write_text("ours")
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc/hosts").write_text("127.0.0.1 localhost\n192.168.0.10 ntp.example # s1u-robot\n")
     handover(tmp_path, "release-entry.sh", SUDO_USER="robot")
+    assert {name: path.read_text() for name, path in files.items()} == {
+        name: "the vendor's next version" if name == "camera_config.vendor.yaml" else "vendor's " + name for name in files}
+    assert not head.exists() and (tmp_path / "etc/hosts").read_text() == "127.0.0.1 localhost\n"
+    while not (tmp_path / "sudo").exists() or "debug_low_camera.sh" not in (tmp_path / "sudo").read_text():
+        time.sleep(0.01)  # started on its own
+    stopped, started = (tmp_path / "sudo").read_text().splitlines()
+    assert "debug_stop_camera.sh" in stopped and "ROS_IP=%s ROS_MASTER_URI=http://%s:11311" % (
+        PROFILE["S1U_ORIN_IP_ADDRESS"], PROFILE["S1U_ROS_IP_ADDRESS"]) in started
     assert (tmp_path / "asked").read_text() == "remove\n"
-    assert sorted(path.name for path in (home / "rl").iterdir()) == [".rlark-payloads", "quest-bridge", "quest-bridge.0123456789abcdef"]
+    assert sorted(path.name for path in (home / "rl").iterdir()) == [
+        ".rlark-payloads", "camera-timestamps", "quest-bridge", "quest-bridge.0123456789abcdef"]
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 A vendor\n"
     assert (home / "Documents/system_setup.sh").read_text() == "python3 led1.py\n"
     # It says what orin.py's own removal does.
@@ -1962,6 +1986,7 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     monkeypatch.setattr(patch, "LIBRARY", tmp_path / "lib.so")
     monkeypatch.setattr(patch, "CONFIG", tmp_path / "camera_config.yaml")
     monkeypatch.setattr(patch, "KEPT", tmp_path / "kept")
+    monkeypatch.setattr(patch, "WRITTEN", tmp_path / "kept/written.json")
     stopped, started = [], []
     monkeypatch.setattr(patch, "stop", lambda: stopped.append(True))
     monkeypatch.setattr(patch.subprocess, "run", lambda *arguments, **options: None)
@@ -2029,6 +2054,26 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert not own.exists() and (tmp_path / patch.D405).read_text() == d405
     assert all((tmp_path / name).read_text() == text for name, text in wrists.items())
     assert all(path.read_text() == vendor_parameters for path in patch.PARAMETERS)
+    # The vendor's next version, installed over the patched one: its files are the originals from then on, one it did
+    # not touch keeps the original there is, and neither is taken for the other when they are put back.
+    patch.apply(patch.HEAD_SDK)
+    newer = bytearray(vendor)
+    newer[-1] = 1
+    newer_patched = bytearray(patched)
+    newer_patched[-1] = 1
+    monkeypatch.setattr(patch, "BUILDS", {**patch.BUILDS, hashlib.md5(newer).hexdigest(): (0x100, 0x200, hashlib.md5(newer_patched).hexdigest())})
+    monkeypatch.setattr(patch, "PATCHED", {*patch.PATCHED, hashlib.md5(newer_patched).hexdigest()})
+    patch.LIBRARY.write_bytes(newer)
+    (tmp_path / patch.D405).write_text(d405 + "  Gain: 1\n")
+    patch.apply(patch.HEAD_SDK)
+    assert patch.LIBRARY.read_bytes() == newer_patched and (tmp_path / patch.D405).read_text().endswith("Sharpness: 0.0\n  Gain: 1\n")
+    assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == newer
+    assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
+    patch.CONFIG.write_text(config + "# newer\n")
+    patch.restore("192.168.0.11", "192.168.0.10")
+    assert patch.LIBRARY.read_bytes() == newer and patch.CONFIG.read_text() == config + "# newer\n"
+    assert (tmp_path / patch.D405).read_text() == d405 + "  Gain: 1\n"
+    patch.CONFIG.write_text(config)
     # A release the table does not know, or one laid out otherwise than its build says: left as it is.
     patch.LIBRARY.write_bytes(b"other")
     with pytest.raises(SystemExit):

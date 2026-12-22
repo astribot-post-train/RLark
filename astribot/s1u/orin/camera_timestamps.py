@@ -35,6 +35,7 @@ LIBRARY = DRIVER / "astribot_camera/lib/libastribot_camera_lib.so"
 CONFIG = DRIVER / "astribot_camera/config/camera_config/camera_config.yaml"
 SCRIPTS = Path.home() / "astribot_workspace/astribot_scripts/scripts/debug_scripts"
 KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's files as they were
+WRITTEN = KEPT / "written.json"  # the md5 of each file as apply left it, by its name in KEPT
 HEAD_DEPTH, HEAD_COLOR, HEAD_SDK = "head_depth_camera.yaml", "head_depth_camera_color.yaml", "rlark_head_color_depth.yaml"
 # The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have it.
 HEAD_SDK_CONFIG = """Location: "Head"
@@ -82,6 +83,10 @@ FILES = [("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.y
          *(("camera_params." + path.name, path) for path in PARAMETERS)]
 
 
+def md5(path):
+    return hashlib.md5(path.read_bytes()).hexdigest()
+
+
 def patch(data, call, routine):
     """The vendor library ``data`` calling ROUTINE at ``routine`` from ``call``, the first PT_LOAD grown to hold it."""
     data = bytearray(data)
@@ -119,12 +124,16 @@ def stop():
 
 
 def apply(head):
-    vendor = hashlib.md5(LIBRARY.read_bytes()).hexdigest()
+    vendor = md5(LIBRARY)
     if vendor not in BUILDS and vendor not in PATCHED:
         sys.exit("the camera library %s is no build the patch knows: left alone" % vendor)
     KEPT.mkdir(parents=True, exist_ok=True)
+    written = json.loads(WRITTEN.read_text()) if WRITTEN.exists() else {}
     for kept, path in FILES:
-        if not (KEPT / kept).exists():
+        # A file that is not as apply left it is the vendor's: another version of its software, or put back by restore.
+        # Without a record of it, only a library the vendor built is known to be.
+        vendors = md5(path) != written[kept] if kept in written else path == LIBRARY and vendor in BUILDS
+        if vendors or not (KEPT / kept).exists():
             (KEPT / kept).write_bytes(path.read_bytes())
     if vendor in BUILDS:
         call, routine, patched = BUILDS[vendor]
@@ -145,13 +154,16 @@ def apply(head):
     for path in PARAMETERS:
         parameters = json.loads((KEPT / ("camera_params." + path.name)).read_text())
         replace(path, json.dumps(dict(parameters, wrist_width=width, wrist_height=height), indent=4).encode())
+    WRITTEN.write_text(json.dumps({kept: md5(path) for kept, path in FILES}))
     stop()  # last: whatever starts the driver next starts it on these files
 
 
 def restore(orin, robot):
     subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    written = json.loads(WRITTEN.read_text()) if WRITTEN.exists() else {}
     for kept, path in FILES:
-        if (KEPT / kept).exists():
+        # One the vendor has replaced since is newer than the kept one and stays.
+        if (KEPT / kept).exists() and written.get(kept, md5(path)) == md5(path):
             replace(path, (KEPT / kept).read_bytes())
     (CONFIG.parent / "per_camera_config" / HEAD_SDK).unlink(missing_ok=True)
     environment = dict(os.environ, ASTRIBOT_ROS="1", ASTRIBOT_ROS_INSTALL_PATH="/opt/ros/noetic", ROS_IP=orin,
