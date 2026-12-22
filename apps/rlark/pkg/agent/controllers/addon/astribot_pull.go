@@ -238,7 +238,7 @@ func (r *pullReconciler) injectImagePullSecrets(ctx context.Context, obj *unstru
 // alreadyApplied says whether existing needs no update: applied from this Addon revision with the specified
 // fields still as rendered (the revision annotation alone does not prove that). Another instance's object is
 // never adopted; obj keeps the live image pull credentials while the workload's Pods are all ready (a
-// DaemonSet's on nodes that are off do not count).
+// DaemonSet's: while none on a Ready node fails to pull an image).
 func (r *pullReconciler) alreadyApplied(ctx context.Context, obj, existing *unstructured.Unstructured, mgmtAddon *rlarkv1alpha1.Addon) (bool, error) {
 	owner := existing.GetLabels()
 	if owner[addons.LabelAddonName] != mgmtAddon.Name || owner[addons.LabelAddonUID] != string(mgmtAddon.UID) {
@@ -247,21 +247,22 @@ func (r *pullReconciler) alreadyApplied(ctx context.Context, obj, existing *unst
 	sameGeneration := existing.GetAnnotations()[AddonGenerationAnnotation] == addonGeneration(mgmtAddon)
 	ready, _, _ := unstructured.NestedInt64(existing.Object, "status", "readyReplicas")
 	pods, _, _ := unstructured.NestedInt64(existing.Object, "status", "replicas")
-	allReady := ready == pods
+	keepPulls := ready == pods
 	if obj.GetKind() == "DaemonSet" {
 		var daemonSet appsv1.DaemonSet
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(existing.Object, &daemonSet); err != nil {
 			return false, fmt.Errorf("read DaemonSet %s: %w", existing.GetName(), err)
 		}
-		var err error
-		if allReady, err = rollout.ReadyNodesServed(ctx, r.c.LocalKubeClient, &daemonSet); err != nil {
+		waits, err := rollout.WaitsForImage(ctx, r.c.LocalKubeClient, &daemonSet)
+		if err != nil {
 			return false, err
 		}
+		keepPulls = !waits
 	}
-	if sameGeneration && allReady {
+	if sameGeneration && keepPulls {
 		// The credentials given by image name are not a reason to replace the ready Pods of an Addon that has not
 		// changed (a credential that comes to match, or is deleted): they are taken with the Addon's next change,
-		// or at once while a Pod is not ready, which may be waiting for the very credential.
+		// or at once while a Pod may be waiting for the very credential.
 		if pulls, found, _ := unstructured.NestedFieldCopy(existing.Object, "spec", "template", "spec", "imagePullSecrets"); found {
 			_ = unstructured.SetNestedField(obj.Object, pulls, "spec", "template", "spec", "imagePullSecrets")
 		} else {
@@ -434,7 +435,7 @@ func (r *pullReconciler) podState(ctx context.Context, namespace string, selecto
 		return ""
 	}
 	for _, pod := range pods.Items {
-		if rollout.PodReady(&pod) {
+		if podReady(&pod) {
 			continue
 		}
 		for _, s := range pod.Status.InitContainerStatuses {
@@ -476,7 +477,7 @@ func (r *pullReconciler) daemonSetWaitingOn(ctx context.Context, ds *appsv1.Daem
 	}
 	var waiting []string
 	for _, pod := range pods.Items {
-		ready := rollout.PodReady(&pod)
+		ready := podReady(&pod)
 		outdated := policy != nil && pod.Labels["pod-template-generation"] != ds.Annotations[appsv1.DeprecatedTemplateGeneration]
 		if ready && !outdated {
 			continue
@@ -518,6 +519,15 @@ func notScheduled(pod *corev1.Pod) string {
 		}
 	}
 	return ""
+}
+
+func podReady(pod *corev1.Pod) bool {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReady {
+			return condition.Status == corev1.ConditionTrue
+		}
+	}
+	return false
 }
 
 func podWaitReason(pod *corev1.Pod, node *corev1.Node) string {

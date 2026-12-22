@@ -58,8 +58,9 @@ func TestProviderListInstancesProjectsDaemonSetPodNodeReadinessAndImages(t *test
 	}
 }
 
-// A new cluster Agent's tools image replaces no Pod of an unchanged per-node Task while a robot is off; a Pod that
-// is not ready on a Ready node may be waiting for that image, and the Task takes it.
+// A new cluster Agent's tools image replaces no Pod of an unchanged per-node Task while a robot is off, nor while its
+// Pod starts after the robot is switched on; a Pod that cannot pull on a Ready node may be waiting for that image, and
+// the Task takes it.
 func TestApplyKeepsThePlatformImageWhileANodeIsOff(t *testing.T) {
 	daemonSet := func(tools string) *appsv1.DaemonSet {
 		annotations := managementAnnotations("task-uid")
@@ -73,12 +74,18 @@ func TestApplyKeepsThePlatformImageWhileANodeIsOff(t *testing.T) {
 		}
 	}
 	for _, test := range []struct {
-		node corev1.ConditionStatus
-		want string
-	}{{corev1.ConditionUnknown, "tools:v1"}, {corev1.ConditionTrue, "tools:v2"}} {
+		node    corev1.ConditionStatus
+		waiting string
+		want    string
+	}{
+		{corev1.ConditionUnknown, "ImagePullBackOff", "tools:v1"},
+		{corev1.ConditionTrue, "PodInitializing", "tools:v1"},
+		{corev1.ConditionTrue, "ImagePullBackOff", "tools:v2"},
+	} {
 		running := daemonSet("tools:v1")
 		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "robot-b"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: test.node}}}}
-		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "task-b", Namespace: "runtime", Labels: map[string]string{"app": "task"}}, Spec: corev1.PodSpec{NodeName: "robot-b"}}
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "task-b", Namespace: "runtime", Labels: map[string]string{"app": "task"}}, Spec: corev1.PodSpec{NodeName: "robot-b"},
+			Status: corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{Name: "tools", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: test.waiting}}}}}}
 		provider := testProvider(testScheme(t), running, node, pod)
 		if _, err := provider.Apply(context.Background(), agentruntime.ApplyRequest{Task: taskIdentity(), Desired: desiredObject(t, daemonSet("tools:v2"))}); err != nil {
 			t.Fatal(err)
@@ -88,7 +95,7 @@ func TestApplyKeepsThePlatformImageWhileANodeIsOff(t *testing.T) {
 			t.Fatal(err)
 		}
 		if image := got.Spec.Template.Spec.Containers[1].Image; image != test.want {
-			t.Errorf("node Ready=%s: the network sidecar runs %s, want %s", test.node, image, test.want)
+			t.Errorf("node Ready=%s, Pod %s: the network sidecar runs %s, want %s", test.node, test.waiting, image, test.want)
 		}
 	}
 }

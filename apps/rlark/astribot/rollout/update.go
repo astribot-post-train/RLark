@@ -99,25 +99,16 @@ func NodeReady(node *corev1.Node) bool {
 	return false
 }
 
-func PodReady(pod *corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
-}
-
-// ReadyNodesServed reports whether every Pod of daemonSet on a Ready node is ready. The DaemonSet's own counts do
-// not say: they include the nodes that are off. A Pod the scheduler placed on no node waits for no image.
-func ReadyNodesServed(ctx context.Context, reader client.Reader, daemonSet *appsv1.DaemonSet) (bool, error) {
+// WaitsForImage reports whether a Pod of daemonSet on a Ready node cannot pull an image. A Pod that is only starting
+// (its robot was just switched on) or not ready for another reason does not count.
+func WaitsForImage(ctx context.Context, reader client.Reader, daemonSet *appsv1.DaemonSet) (bool, error) {
 	var pods corev1.PodList
 	if err := reader.List(ctx, &pods, client.InNamespace(daemonSet.Namespace), client.MatchingLabels(daemonSet.Spec.Selector.MatchLabels)); err != nil {
 		return false, fmt.Errorf("list the DaemonSet's Pods: %w", err)
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if PodReady(pod) || pod.Spec.NodeName == "" {
+		if !slices.ContainsFunc(slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses), pullFails) {
 			continue
 		}
 		var node corev1.Node
@@ -126,10 +117,15 @@ func ReadyNodesServed(ctx context.Context, reader client.Reader, daemonSet *apps
 		}
 		// A node that is gone has no Ready condition.
 		if NodeReady(&node) {
-			return false, nil
+			return true, nil
 		}
 	}
-	return true, nil
+	return false, nil
+}
+
+func pullFails(status corev1.ContainerStatus) bool {
+	waiting := status.State.Waiting
+	return waiting != nil && (waiting.Reason == "ErrImagePull" || waiting.Reason == "ImagePullBackOff")
 }
 
 // podAvailable reports whether pod has been ready for minReadySeconds.

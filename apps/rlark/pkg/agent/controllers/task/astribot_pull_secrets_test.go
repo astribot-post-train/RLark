@@ -85,11 +85,12 @@ func TestACredentialThatComesToMatchDoesNotReplaceRunningPods(t *testing.T) {
 		t.Fatalf("after the Task changed it pulls with %v", third.Spec.Template.Spec.ImagePullSecrets)
 	}
 
-	// A Pod that is not ready may be waiting for the credential: the unchanged Task takes it at once.
+	// A Pod that cannot pull may be waiting for the credential: the unchanged Task takes it at once.
 	if err := local.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "robot"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := local.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "waiting", Namespace: third.Namespace, Labels: selector.MatchLabels}, Spec: corev1.PodSpec{NodeName: "robot"}}); err != nil {
+	if err := local.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "waiting", Namespace: third.Namespace, Labels: selector.MatchLabels}, Spec: corev1.PodSpec{NodeName: "robot"},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "main", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := local.Create(ctx, &corev1.Secret{
@@ -100,6 +101,6 @@ func TestACredentialThatComesToMatchDoesNotReplaceRunningPods(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fourth := pass(); !slices.Contains(fourth.Spec.Template.Spec.ImagePullSecrets, corev1.LocalObjectReference{Name: "ir-late"}) {
-		t.Fatalf("with a Pod not ready it pulls with %v", fourth.Spec.Template.Spec.ImagePullSecrets)
+		t.Fatalf("with a Pod that cannot pull it pulls with %v", fourth.Spec.Template.Spec.ImagePullSecrets)
 	}
 }

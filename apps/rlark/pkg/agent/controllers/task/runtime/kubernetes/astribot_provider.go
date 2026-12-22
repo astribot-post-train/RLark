@@ -87,25 +87,26 @@ func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.Instan
 
 // keepPlatformAdditions keeps platform-added images and pull credentials as the workload has them while the Task is
 // unchanged and all Pods are ready, so they never replace ready Pods; a changed Task or a Pod not ready (maybe
-// waiting for that very image) takes the current ones. A per-node Task's Pods on nodes that are off do not count.
-// A Job has no template to update.
+// waiting for that very image) takes the current ones. Robots are switched off and on all the time, so a per-node
+// Task takes them only for a Pod that cannot pull an image on a Ready node. A Job has no template to update.
 func (p *Provider) keepPlatformAdditions(ctx context.Context, current, desired client.Object, task agentruntime.TaskIdentity) error {
 	if current.GetAnnotations()[kubernetesobjects.ManagementTaskGenerationAnnotation] != strconv.FormatInt(task.Generation, 10) {
 		return nil
 	}
-	allReady := false
+	keep := false
 	switch existing := current.(type) {
 	case *appsv1.Deployment:
-		allReady = existing.Status.ReadyReplicas == existing.Status.Replicas
+		keep = existing.Status.ReadyReplicas == existing.Status.Replicas
 	case *appsv1.DaemonSet:
-		var err error
-		if allReady, err = rollout.ReadyNodesServed(ctx, p.client, existing); err != nil {
+		waits, err := rollout.WaitsForImage(ctx, p.client, existing)
+		if err != nil {
 			return fault.Wrap(fault.Internal, "read the DaemonSet's Pods", err)
 		}
+		keep = !waits
 	case *appsv1.StatefulSet:
-		allReady = existing.Status.ReadyReplicas == existing.Status.Replicas
+		keep = existing.Status.ReadyReplicas == existing.Status.Replicas
 	}
-	if allReady {
+	if keep {
 		currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
 		keepPlatformImages(currentTemplate, desiredTemplate)
 		desiredTemplate.Spec.ImagePullSecrets = currentTemplate.Spec.ImagePullSecrets
