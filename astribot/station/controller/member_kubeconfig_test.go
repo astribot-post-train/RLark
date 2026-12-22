@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -22,8 +24,8 @@ func TestSecretKubeconfigSourceChecksOwnershipAndCopiesData(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: MemberKubeconfigSecretName("cluster-a"), Annotations: map[string]string{ClusterIDAnnotation: "cluster-a"}},
-		Data:       map[string][]byte{MemberKubeconfigSecretKey: []byte("kubeconfig")},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: memberclient.SecretName("cluster-a"), Annotations: map[string]string{memberclient.ClusterIDAnnotation: "cluster-a"}},
+		Data:       map[string][]byte{memberclient.KubeconfigKey: []byte("kubeconfig")},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
 	source := SecretKubeconfigSource{Reader: c, Namespace: "station-system"}
@@ -32,7 +34,7 @@ func TestSecretKubeconfigSourceChecksOwnershipAndCopiesData(t *testing.T) {
 		t.Fatalf("read kubeconfig=%q err=%v", data, err)
 	}
 	data[0] = 'X'
-	if string(secret.Data[MemberKubeconfigSecretKey]) != "kubeconfig" {
+	if string(secret.Data[memberclient.KubeconfigKey]) != "kubeconfig" {
 		t.Fatal("returned kubeconfig aliases Secret data")
 	}
 	if _, err := source.Kubeconfig(context.Background(), "cluster-b"); err == nil {
@@ -112,7 +114,7 @@ func TestSecureRESTConfigRejectsUnverifiedOrHostPathCredentials(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := secureRESTConfigFromKubeconfig(data); err == nil {
+			if _, err := newMemberClient(data); err == nil {
 				t.Fatal("accepted unsupported credential or transport configuration")
 			}
 		})
@@ -129,12 +131,12 @@ func TestSecureRESTConfigBoundsEveryMemberAPIRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config, err := secureRESTConfigFromKubeconfig(data)
+	member, err := newMemberClient(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Timeout != memberAPITimeout {
-		t.Fatalf("member API timeout=%v want=%v", config.Timeout, memberAPITimeout)
+	if timeout := member.CoreV1().RESTClient().(*rest.RESTClient).Client.Timeout; timeout != memberAPITimeout {
+		t.Fatalf("member API timeout=%v want=%v", timeout, memberAPITimeout)
 	}
 }
 

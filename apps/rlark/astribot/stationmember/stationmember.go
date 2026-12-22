@@ -6,8 +6,6 @@ package stationmember
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -81,12 +80,12 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 	if err != nil {
 		return err
 	}
-	name := SecretName(r.Cluster)
-	annotations := map[string]string{"station.rlark.io/cluster-id": r.Cluster}
+	name := memberclient.SecretName(r.Cluster)
+	annotations := map[string]string{memberclient.ClusterIDAnnotation: r.Cluster}
 	if err := putCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: credentialNamespace, Annotations: annotations},
 		Data: map[string][]byte{
-			"kubeconfig": readerConfig, "service-account-namespace": []byte(Namespace), "service-account-name": []byte("station-agent"),
+			memberclient.KubeconfigKey: readerConfig, "service-account-namespace": []byte(Namespace), "service-account-name": []byte("station-agent"),
 			"service-account-uid": []byte(agent.UID), "audience": []byte("station.rlark.io"),
 		},
 	}); err != nil {
@@ -105,7 +104,7 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 	}
 	if err := putCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: operationCredentialNamespace, Annotations: annotations},
-		Data:       map[string][]byte{"kubeconfig": operatorConfig},
+		Data:       map[string][]byte{memberclient.KubeconfigKey: operatorConfig},
 	}); err != nil {
 		return fmt.Errorf("store Station's node operation credential: %w", err)
 	}
@@ -136,13 +135,6 @@ func installAgents(ctx context.Context, m *Member, r Registration) error {
 		return fmt.Errorf("Station's agents: %w", err)
 	}
 	return nil
-}
-
-// SecretName is the name of a cluster's Station credentials in kcp, as station-controller looks them up
-// (member_credential_names.go).
-func SecretName(cluster string) string {
-	digest := sha256.Sum256([]byte(cluster))
-	return "station-member-" + strings.ToLower(strings.TrimRight(base32.StdEncoding.EncodeToString(digest[:10]), "="))
 }
 
 // Member is a member cluster, reached as its administrator.

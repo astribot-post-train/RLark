@@ -2,10 +2,8 @@ package stationidentity
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -15,25 +13,17 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 )
 
 const (
-	memberKubeconfigKey     = "kubeconfig"
 	memberServiceAccountNS  = "service-account-namespace"
 	memberServiceAccount    = "service-account-name"
 	memberServiceAccountUID = "service-account-uid"
 	memberAudience          = "audience"
-	memberClusterIDKey      = "station.rlark.io/cluster-id"
 )
 
 type MemberClientFactory func([]byte) (kubernetes.Interface, error)
-
-type memberClientEntry struct {
-	digest [32]byte
-	client kubernetes.Interface
-}
 
 // KubernetesClusterRegistry resolves a requested cluster ID only through the
 // management API's Cluster object and its dedicated credential Secret.
@@ -43,14 +33,13 @@ type KubernetesClusterRegistry struct {
 	CredentialsNS   string
 	NewMemberClient MemberClientFactory
 
-	mu    sync.Mutex
-	cache map[string]memberClientEntry
+	clients memberclient.Cache
 }
 
 func NewKubernetesClusterRegistry(management dynamic.Interface, core kubernetes.Interface, credentialsNamespace string) *KubernetesClusterRegistry {
 	return &KubernetesClusterRegistry{
 		Management: management, Core: core, CredentialsNS: credentialsNamespace,
-		NewMemberClient: newMemberKubernetesClient, cache: make(map[string]memberClientEntry),
+		NewMemberClient: newMemberKubernetesClient,
 	}
 }
 
@@ -81,7 +70,7 @@ func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID st
 		return registeredReader{}, ErrClusterNotRegistered
 	}
 
-	secretName := stationmember.SecretName(clusterID)
+	secretName := memberclient.SecretName(clusterID)
 	secret, err := r.Core.CoreV1().Secrets(r.CredentialsNS).Get(ctx, secretName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return registeredReader{}, ErrClusterNotRegistered
@@ -89,11 +78,11 @@ func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID st
 	if err != nil {
 		return registeredReader{}, fmt.Errorf("read member credential Secret: %w", err)
 	}
-	if secret.Annotations[memberClusterIDKey] != clusterID {
+	if secret.Annotations[memberclient.ClusterIDAnnotation] != clusterID {
 		return registeredReader{}, errors.New("member credential Secret ownership mismatch")
 	}
 	data := secret.Data
-	kubeconfig := data[memberKubeconfigKey]
+	kubeconfig := data[memberclient.KubeconfigKey]
 	reg := Registration{
 		ClusterID: clusterID, Namespace: string(data[memberServiceAccountNS]),
 		ServiceAccount: string(data[memberServiceAccount]), ServiceAccountUID: string(data[memberServiceAccountUID]),
@@ -102,20 +91,11 @@ func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID st
 	if len(kubeconfig) == 0 || reg.Namespace == "" || reg.ServiceAccount == "" || reg.ServiceAccountUID == "" || reg.Audience == "" {
 		return registeredReader{}, errors.New("member credential Secret is incomplete")
 	}
-	digest := sha256.Sum256(kubeconfig)
-	r.mu.Lock()
-	entry, ok := r.cache[clusterID]
-	if !ok || entry.digest != digest {
-		memberClient, createErr := r.NewMemberClient(append([]byte(nil), kubeconfig...))
-		if createErr != nil {
-			r.mu.Unlock()
-			return registeredReader{}, fmt.Errorf("create registered member client: %w", createErr)
-		}
-		entry = memberClientEntry{digest: digest, client: memberClient}
-		r.cache[clusterID] = entry
+	client, err := r.clients.Client(clusterID, kubeconfig, r.NewMemberClient)
+	if err != nil {
+		return registeredReader{}, fmt.Errorf("create registered member client: %w", err)
 	}
-	r.mu.Unlock()
-	return registeredReader{registration: reg, client: entry.client}, nil
+	return registeredReader{registration: reg, client: client}, nil
 }
 
 func newMemberKubernetesClient(kubeconfig []byte) (kubernetes.Interface, error) {

@@ -31,7 +31,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
+	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -565,7 +565,7 @@ func TestAMakingRunningWhenTheGatewayStartsIsMarkedStopped(t *testing.T) {
 
 func TestStationMemberSecretNameIsStationControllers(t *testing.T) {
 	// The name station-controller looks a cluster's credentials up by (base32 of the first 10 bytes of its SHA-256).
-	if got := stationmember.SecretName("rlark-baidu-gpu"); got != "station-member-accwi2jhtyczaq3d" {
+	if got := memberclient.SecretName("rlark-baidu-gpu"); got != "station-member-accwi2jhtyczaq3d" {
 		t.Fatalf("name = %s", got)
 	}
 }
@@ -613,7 +613,7 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	g := provisionGateway(t, network, stopped, &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "original-cluster", Annotations: map[string]string{ownership.ProvisionUID: "provision"}}})
 	ctx := context.Background()
 	secrets := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace)
-	credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: stationmember.SecretName("rlark-baidu-gpu"), Namespace: stationMemberCredentialNamespace,
+	credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: memberclient.SecretName("rlark-baidu-gpu"), Namespace: stationMemberCredentialNamespace,
 		UID: "original-credential", ResourceVersion: "1", Annotations: map[string]string{ownership.ProvisionUID: "provision"}}}
 	if _, err := secrets.Create(ctx, credential, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -658,7 +658,7 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, "rlark-baidu-gpu", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the Cluster the making listed: %v", err)
 	}
-	if _, err := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace).Get(ctx, stationmember.SecretName("rlark-baidu-gpu"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace).Get(ctx, memberclient.SecretName("rlark-baidu-gpu"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("Station's member credential: %v", err)
 	}
 	if left, _ := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
@@ -774,7 +774,7 @@ func TestClearClusterKeepsReplacementCredentialAfterOriginalClusterIsGone(t *tes
 	ctx := context.Background()
 	secrets := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace)
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-		Name: stationmember.SecretName(name), Namespace: stationMemberCredentialNamespace, UID: "old-secret",
+		Name: memberclient.SecretName(name), Namespace: stationMemberCredentialNamespace, UID: "old-secret",
 		Annotations: map[string]string{ownership.ProvisionUID: "attempt"},
 	}}
 	if _, err := secrets.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
