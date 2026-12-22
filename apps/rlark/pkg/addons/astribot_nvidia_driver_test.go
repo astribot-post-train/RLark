@@ -79,6 +79,23 @@ func TestNvidiaDriverSwitches(t *testing.T) {
 	}
 }
 
+// A download the proxy cuts off for good is kept for the next pass to resume; one the server refuses to resume is not.
+func TestNvidiaDriverKeepsPartialDownload(t *testing.T) {
+	for curlStatus, kept := range map[string]bool{"7": true, "22": false} {
+		test := driverCase{loaded: "1.0", uncached: true}
+		node := fakeDriverNode(t, test)
+		curl := "#!/bin/sh\nwhile [ $1 != -o ]; do shift; done; echo half > $2; exit " + curlStatus + "\n"
+		if err := os.WriteFile(filepath.Join(node, "bin/curl"), []byte(curl), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		output := runDriverPass(t, node, test)
+		_, missing := os.Stat(filepath.Join(node, "cache/rlark-nvidia-driver/NVIDIA-Linux-x86_64-2.0.run.part"))
+		if kept != (missing == nil) || !strings.Contains(output, "download of 2.0 failed") {
+			t.Errorf("curl exits %s: partial download %v, log:\n%s", curlStatus, missing, output)
+		}
+	}
+}
+
 // fakeDriverNode lays out the files of a node and the commands the script runs on it, and returns the directory.
 func fakeDriverNode(t *testing.T, test driverCase) string {
 	t.Helper()
@@ -143,7 +160,7 @@ func runDriverPass(t *testing.T, node string, test driverCase) string {
 	objects := render(t, "nvidia-driver", map[string]string{"image": "busybox", "version": "2.0", "runUrl": "run", "runSha256": "x"})
 	script := objects[0].(*appsv1.DaemonSet).Spec.Template.Spec.Containers[0].Args[0]
 	script = strings.NewReplacer("/proc/", node+"/proc/", "/run/modprobe.d", node+"/modprobe.d", "/var/cache", node+"/cache", "/tmp/ready", node+"/ready",
-		"sleep 60 & wait $!", "echo next pass; exit", "sleep 3600 & wait $!", "exit").Replace(script)
+		"sleep 10 & wait $!", ":", "sleep 60 & wait $!", "echo next pass; exit", "sleep 3600 & wait $!", "exit").Replace(script)
 	digest := func(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
 	command := exec.Command("sh", "-c", "echo $$ > $NODE/pid\n"+script)
 	command.Env = append(os.Environ(), "PATH="+node+"/bin:"+os.Getenv("PATH"), "NODE="+node, "VERSION=2.0", "RUN_URL=run", "RUN_SHA256="+digest(test.run),

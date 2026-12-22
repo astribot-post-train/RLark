@@ -70,15 +70,21 @@ spec:
                 url=$1 file=$2 sha256=$3
                 on_node test -f "$file" && verified "$file" "$sha256" 2>/dev/null && return
                 on_node mkdir -p $CACHE
-                # Resumed where a dropped connection left it: proxies cut a large download midway.
+                # Resumed where a dropped connection left it: proxies cut a large download midway. A loop, because curl's
+                # own --retry throws away what the failed attempt got.
                 for attempt in $(seq 30); do
-                  on_node ${PROXY:+https_proxy=$PROXY http_proxy=$PROXY} curl -fsSL -C - -o "$file.part" "$url" &
-                  wait $! && break
+                  on_node ${PROXY:+https_proxy=$PROXY http_proxy=$PROXY} curl -fsSL --connect-timeout 15 \
+                    --speed-limit 1 --speed-time 60 -C - -o "$file.part" "$url" &
+                  wait $!
+                  status=$?
+                  [ $status = 0 ] && break
+                  sleep 10 & wait $!
                 done
-                if ! verified "$file.part" "$sha256" || ! on_node mv "$file.part" "$file"; then
-                  on_node rm -f "$file.part"
-                  return 1
-                fi
+                verified "$file.part" "$sha256" && on_node mv "$file.part" "$file" && return
+                # After a failed connection the next pass resumes it. 22 is an HTTP error, also the answer to resuming a
+                # file that is already whole: with the wrong sha256 it would never be replaced.
+                case $status in 0|22) on_node rm -f "$file.part" ;; esac
+                return 1
               }
               fetch_packages() {
                 fetch "$RUN_URL" "$RUN" "$RUN_SHA256" || return 1
