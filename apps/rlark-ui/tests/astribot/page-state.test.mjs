@@ -7,7 +7,7 @@ import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
 import { copy } from "../../dist/test/i18n.js";
-import { findAll, hookRuntime, jsxRuntime, loadPage, settle } from "./hooks.mjs";
+import { expand, findAll, hookRuntime, jsxRuntime, loadPage, settle } from "./hooks.mjs";
 
 const refused = (message) => Promise.reject(new Error(message));
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -239,7 +239,7 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
     "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
     "../lib/storageClass": storageClass,
   });
-  const page = () => render(() => StorageClassesPage({ copy: copy.en }));
+  const page = () => expand(render(() => StorageClassesPage({ copy: copy.en })));
   const find = (match) => findAll(page(), match)[0]?.props;
   const rows = () => findAll(page(), ({ props }) => props.className === "storage-name-cell").length;
   page();
