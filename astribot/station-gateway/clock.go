@@ -27,6 +27,8 @@ import (
 //     it saws by tens of ms, so nothing is measured, a vendor-held hardware
 //     clock runs at its own rate, and the time served here is unsynchronised;
 //   - an S1U RLark holds: nothing, its Addon's clock container steers it;
+//   - an S1U whose phc2sys does not run (yet): nothing, a time daemon given
+//     the server would contest the clock with phc2sys once that starts;
 //   - another machine near the time service: its time daemon is given it;
 //   - a machine further away: nothing, its own daemon is closer to public time.
 const (
@@ -212,6 +214,7 @@ func follow(server netip.Addr) string {
 			return "give the time daemon its server: " + err.Error()
 		}
 		if output, err := reload.CombinedOutput(); err != nil {
+			_ = os.Remove(path) // written but not read: the next pass tries again
 			return fmt.Sprintf("give the time daemon its server: %s: %v: %s", reload, err, strings.TrimSpace(string(output)))
 		}
 	}
@@ -265,6 +268,12 @@ func keepClock(read func() *desired, directory string) {
 				state = fmt.Sprintf("set the rate of %s: %v", device, err)
 			}
 			say(state)
+			continue
+		}
+		owner, _ := os.ReadFile(filepath.Join(directory, "restart-owner"))
+		if device == "" && (held || strings.TrimSpace(string(owner)) == "s1u-robot") {
+			near = 0
+			say("no phc2sys runs on this robot: its clock is left alone")
 			continue
 		}
 		if device != "" && servo == nil {
