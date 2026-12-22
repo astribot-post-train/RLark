@@ -40,8 +40,11 @@ function stationMapPaths(
 
 async function listStations(signal: AbortSignal) {
   const items: StationItem[] = [];
+  const seen = new Set<string>();
   let next: string | undefined;
   do {
+    if (next && seen.has(next)) throw new Error("Station pagination did not advance");
+    if (next) seen.add(next);
     const page = await stationsApi.list({ limit: "200", continue: next }, signal);
     items.push(...page.items);
     next = page.continue;
