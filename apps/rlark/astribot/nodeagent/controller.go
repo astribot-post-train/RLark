@@ -5,6 +5,8 @@ package nodeagent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -45,6 +47,9 @@ const (
 	// it over.
 	ManagedByLabel = "app.kubernetes.io/managed-by"
 	ManagedBy      = "rlark-agent"
+
+	// renderedHashAnnotation is the hash of the spec last rendered into the DaemonSet.
+	renderedHashAnnotation = "rlark.io/node-agent-spec-hash"
 )
 
 // Connection is how the cluster Agent itself reaches the Server. Its node Agents connect the same way,
@@ -151,16 +156,24 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ reconcile.Request) (reconc
 	}); err != nil {
 		return reconcile.Result{}, err
 	}
+	rendered, err := json.Marshal(daemonSet.Spec)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(rendered))
 	existing := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: Name, Namespace: r.Namespace}}
 	return reconcile.Result{}, r.apply(ctx, existing, func() {
 		existing.Labels = labels.Merge(existing.Labels, daemonSet.Labels)
 		existing.Annotations = labels.Merge(existing.Annotations, daemonSet.Annotations)
 		// The API server fills in what the rendering leaves out, so the stored spec never equals the
-		// rendered one. Replace it only when it lacks something rendered or keeps a selector key the
-		// declaration dropped; an unchanged declaration then writes nothing.
-		if !equality.Semantic.DeepDerivative(daemonSet.Spec, existing.Spec) ||
+		// rendered one. Replace it only when the rendering changed (also when it only dropped something,
+		// such as a flag), or the stored spec lacks something rendered or has another node selector; an
+		// unchanged declaration then writes nothing.
+		if existing.Annotations[renderedHashAnnotation] != hash ||
+			!equality.Semantic.DeepDerivative(daemonSet.Spec, existing.Spec) ||
 			!equality.Semantic.DeepEqual(daemonSet.Spec.Template.Spec.NodeSelector, existing.Spec.Template.Spec.NodeSelector) {
 			existing.Spec = daemonSet.Spec
+			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, renderedHashAnnotation, hash)
 		}
 	})
 }

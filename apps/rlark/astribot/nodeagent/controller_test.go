@@ -244,6 +244,20 @@ func TestReconcileCreatesUpdatesAndRemoves(t *testing.T) {
 		t.Fatalf("an unchanged declaration rewrote the DaemonSet (resourceVersion %s -> %s)", defaulted, ds.ResourceVersion)
 	}
 
+	// A flag the cluster Agent no longer has leaves its node Agents too, though the rest stays the same.
+	for _, insecure := range []bool{true, false} {
+		r.Connection.InsecureSkipTLSVerify = insecure
+		if _, err := r.Reconcile(ctx, reconcile.Request{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Local.Get(ctx, client.ObjectKey{Namespace: namespace, Name: Name}, &ds); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(ds.Spec.Template.Spec.Containers[0].Args, "--insecure-skip-tls-verify"); got != insecure {
+			t.Fatalf("node Agents skip TLS verification: %t, want %t", got, insecure)
+		}
+	}
+
 	// The node Agents' image is the one declared for them: declaring another rolls them.
 	var another rlarkv1alpha1.Cluster
 	if err := r.Management.Get(ctx, client.ObjectKey{Name: r.ClusterName}, &another); err != nil {
