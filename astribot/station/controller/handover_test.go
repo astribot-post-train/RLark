@@ -37,7 +37,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(addons, "s1u-robot", "bootstrap", "handover"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"idle.sh", "settle.sh", "resume.sh", "release.sh", "release-entry.sh", "restore.sh"} {
+	for _, name := range []string{"vendor.sh", "idle.sh", "settle.sh", "resume.sh", "release.sh", "release-entry.sh", "restore.sh"} {
 		if err := os.WriteFile(filepath.Join(addons, "s1u-robot", "bootstrap", "handover", name), []byte("# "+name+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +132,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	}
 	said["# release.sh"] = "busy=\n"
 	if done, err := run("Park"); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") || holder() != RobotHeldRLark ||
-		!strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# restore.sh") {
+		!strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# vendor.sh\n# restore.sh\n") {
 		t.Fatalf("park: %v %v %q", done, err, robot.entryScripts)
 	}
 	// Its Orin took another address on the site's network: the x86 is reached through its tunnel, the Orin through it.
@@ -215,7 +215,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if err := management.Delete(ctx, managed); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := run("Idle"); !done || err != nil || holder() != RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# idle.sh") {
+	if done, err := run("Idle"); !done || err != nil || holder() != RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# vendor.sh\n# idle.sh\n") {
 		t.Fatalf("idle before the robot is a Node: %v %v, held by %s", done, err, holder())
 	}
 }

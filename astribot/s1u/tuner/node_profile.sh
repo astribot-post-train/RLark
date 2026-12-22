@@ -354,7 +354,6 @@ park() {
 
 up() {  # up host|kubelet: says why that restart cannot be made yet and returns 0, or says nothing and returns 1
   source "$PROFILE"
-  exec 2> /dev/null  # what it says is the reason, and only that: a command's complaint is not one
   if driver_runs; then echo "$S1U_VENDOR_DRIVER runs"; return 0; fi
   [[ $1 == host ]] || return 1
   set +u; source /opt/ros/noetic/setup.bash; set -u  # ROS's setup reads variables it never set
@@ -365,7 +364,7 @@ up() {  # up host|kubelet: says why that restart cannot be made yet and returns 
     echo "its motors are powered"; return 0
   fi
   return 1
-}
+} 2> /dev/null  # what it says is the reason, and only that: a command's complaint is not one
 
 apply() {
   source "$PROFILE"

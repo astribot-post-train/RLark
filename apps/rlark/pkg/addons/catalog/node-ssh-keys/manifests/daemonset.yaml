@@ -48,10 +48,10 @@ spec:
           args:
             - |
               h() { nsenter -t 1 -m -- /usr/bin/env "$@"; }
-              # A node without an SSH service gets one, before its host keys are read, listening only on the address
-              # ssh_config names (the Node's InternalIP), keys only. The file sorts first so it beats distro drop-ins
-              # (sshd keeps the first value). The node's network namespace too: apt fetches packages.
-              if [ "$SSHD" = install ]; then
+              # A node without an SSH service gets one, listening only on the address ssh_config names (the Node's
+              # InternalIP), keys only. The file sorts first so it beats distro drop-ins (sshd keeps the first value). In the
+              # node's network namespace too: apt fetches packages.
+              install_sshd() {
                 nsenter -t 1 -m -n -- /usr/bin/env sh -ec '
                   mkdir -p /etc/ssh/sshd_config.d
                   printf "ListenAddress %s\\nPasswordAuthentication no\\n" "$1" > /etc/ssh/sshd_config.d/00-rlark.conf
@@ -59,7 +59,9 @@ spec:
                   systemctl disable -q --now ssh.socket 2> /dev/null || true
                   systemctl enable -q ssh
                   systemctl restart ssh' - "$NODE_ADDRESS"
-              fi
+              }
+              # Before the host keys are read: the installation makes them.
+              if [ "$SSHD" = install ]; then install_sshd; fi
               present=""  # the accounts this node has
               for name in $ACCOUNTS; do
                 if h getent passwd "$name" > /dev/null; then present="$present $name"; fi
@@ -110,6 +112,15 @@ spec:
               OPERATOR=" rlark-operator:"
               h() { nsenter -t 1 -m -- /usr/bin/env "$@"; }
               log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+              # The account's own lines of the file $1, then the page's.
+              composed() {
+                h grep -v "$OPERATOR" "$1" 2> /dev/null
+                [ -z "$want" ] || echo "$want"
+              }
+              # replace FILE ACCOUNT GROUP: stdin in FILE's place at once, the account's own.
+              replace() {
+                h sh -c 'cat > "$1.rlark" && chown "$2:$3" "$1.rlark" && chmod 600 "$1.rlark" && mv "$1.rlark" "$1"' - "$@"
+              }
               place() {
                 want=$(sort /ssh-keys/authorized_keys 2> /dev/null)
                 for name in $ACCOUNTS; do
@@ -118,10 +129,8 @@ spec:
                   file=$home/.ssh/authorized_keys
                   [ "$(h grep -h "$OPERATOR" "$file" 2> /dev/null | sort)" = "$want" ] && continue
                   group=$(h id -gn "$name")
-                  h install -d -m 700 -o "$name" -g "$group" "$home/.ssh" &&
-                    { h grep -v "$OPERATOR" "$file" 2> /dev/null; [ -z "$want" ] || echo "$want"; } |
-                    h sh -c 'cat > "$1.rlark" && chown "$2:$3" "$1.rlark" && chmod 600 "$1.rlark" && mv "$1.rlark" "$1"' - "$file" "$name" "$group" ||
-                    return 1
+                  h install -d -m 700 -o "$name" -g "$group" "$home/.ssh" || return 1
+                  composed "$file" | replace "$file" "$name" "$group" || return 1
                   log "$name: $(echo "$want" | grep -c "$OPERATOR") people's keys"
                 done
               }

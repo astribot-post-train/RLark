@@ -332,6 +332,8 @@ def test_a_restart_waits_for_the_drivers_stop(tmp_path):
             tmp_path / "library.sh", driver, command)], capture_output=True, text=True).stdout.strip()
 
     assert said("up kubelet", driver="true") == "astribot_driver runs" and said("up kubelet") == ""
+    # A restart that fails says why: up silences its own commands, not those of the caller.
+    assert said("exec 2>&1; up kubelet || echo refused >&2") == "refused"
 
 
 def test_a_node_conforms_when_every_item_of_the_specification_holds_and_like_nodes_have_one_fingerprint():
@@ -1582,9 +1584,11 @@ def handover(tmp_path, script, running=(), codes="11000000", before="", stays=Fa
                        "bash": "exit 1" if codes is None else "echo 'data: \"%s\"'; echo ---" % codes}.items():
         (commands / name).write_text("#!/bin/sh\n%s\n" % body)
         (commands / name).chmod(0o755)
-    text = before + (HANDOVER / script).read_text().replace("/sys/fs/cgroup", str(tmp_path / "cgroup")).replace(
+    vendor = (HANDOVER / "vendor.sh").read_text() if script in ("idle.sh", "restore.sh") else ""  # as RLark sends them
+    text = before + (vendor + (HANDOVER / script).read_text()).replace("/sys/fs/cgroup", str(tmp_path / "cgroup")).replace(
         "/etc/", "%s/etc/" % tmp_path).replace("/var/lib/", "%s/var/" % tmp_path).replace("/usr/local/sbin/", "%s/sbin/" % tmp_path).replace(
-        "/run/rlark-teleoperation.sh", "%s/teleoperation.sh" % tmp_path).replace("/run/rlark", "%s/run" % tmp_path)
+        "/run/rlark-teleoperation.sh", "%s/teleoperation.sh" % tmp_path).replace(
+        "/run/rlark-vendor.sh", "%s/vendor.sh" % tmp_path).replace("/run/rlark", "%s/run" % tmp_path)
     return subprocess.run(["sh", "-s"], input=text, capture_output=True, text=True, check=True,
                           env={"PATH": "%s:/usr/bin:/bin" % commands, **environment}).stdout
 
@@ -1613,10 +1617,13 @@ def test_a_robot_is_taken_over_as_it_is_and_the_vendors_teleoperation_is_ended_a
     assert handover(tmp_path, "restore.sh") == "busy=\n"
     assert "systemd-run --quiet --collect --unit rlark-teleoperation /bin/sh %s/teleoperation.sh" % tmp_path in (
         tmp_path / "systemctl").read_text().splitlines()
-    script = (tmp_path / "teleoperation.sh").read_text()
-    assert script.index("vr_start_vr_driver true") < script.index("vr_start_teleop_driver true") < script.index("rm -f $kept")
+    # It runs after the script's end, by itself: the same buttons, the VR driver first.
+    kept.write_text("teleoperation\nvr\n")
+    asked.unlink()
+    subprocess.run(["sh", str(tmp_path / "teleoperation.sh")], check=True, env={"PATH": "%s:/usr/bin:/bin" % (tmp_path / "bin")})
+    assert asked.read_text().splitlines() == ["vr_start_vr_driver true", "vr_start_teleop_driver true"]
     # Nothing of the vendor's teleoperation ran: nothing is started.
-    (tmp_path / "var/rlark/handover/teleoperation").unlink()
+    assert not kept.exists()
     (tmp_path / "systemctl").unlink()
     assert handover(tmp_path, "restore.sh") == "busy=\n" and not (tmp_path / "systemctl").exists()
     wired.write_text("factory")
