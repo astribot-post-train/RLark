@@ -1,7 +1,9 @@
 package addons
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -474,6 +476,90 @@ func TestNvidiaDriverRenders(t *testing.T) {
 	}
 	if out, err := exec.Command("sh", "-n", "-c", driver.Args[0]).CombinedOutput(); err != nil {
 		t.Fatalf("the script: %v %s", err, out)
+	}
+}
+
+// nvidia-driver's loop against a fake node: it never switches under a process with a GPU open, a failed switch leaves the
+// node's services running and is not taken for done, and Ready needs the fabric manager and every GPU's fabric.
+func TestNvidiaDriverSwitches(t *testing.T) {
+	run := "echo $VERSION > $NODE/installed"
+	digest := func(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
+	completed := "    Fabric\n        State       : Completed\n"
+	started := "systemctl start nvidia-persistenced nvidia-fabricmanager elfin-epc ksc-monitor-daemon"
+	for name, test := range map[string]struct {
+		loaded, fabricManager string // the node's versions before
+		gpuUnit               string // the cgroup of the process with a GPU open, "" when there is none
+		run, dpkg, fabric     string
+		want, not             string // in the log of the Pod and of the commands the node got
+		after                 string // the driver loaded in the end
+		ready                 bool
+	}{
+		"a GPU in use":              {loaded: "1.0", gpuUnit: "/kubepods.slice/x", run: run, want: "waits: GPU in use by 100:python", not: "systemctl", after: "1.0"},
+		"a host service holds it":   {loaded: "1.0", gpuUnit: "/system.slice/ksc-monitor-daemon.service", run: run, want: "driver 2.0 loaded", after: "2.0"},
+		"the installer fails":       {loaded: "1.0", run: "exit 1", want: started, not: "driver 1.0 loaded", after: "1.0"},
+		"the fabric manager fails":  {loaded: "1.0", run: run, dpkg: "[ $1 != -i ] || exit 1", want: started, not: "driver 2.0 loaded", after: "2.0"},
+		"no fabric manager yet":     {loaded: "2.0", run: run, want: "driver 2.0 loaded", after: "2.0"},
+		"one GPU's fabric not done": {loaded: "2.0", fabricManager: "2.0-1", fabric: completed + strings.Replace(completed, "Completed", "In Progress", 1), want: "fabric is not Completed", not: "systemctl", after: "2.0"},
+		"all done":                  {loaded: "2.0", fabricManager: "2.0-1", fabric: completed + completed, not: "systemctl", after: "2.0", ready: true},
+		"replaced while installing": {loaded: "1.0", run: run + "; kill -TERM $(cat $NODE/pid)", want: "driver 2.0 loaded", not: "next pass", after: "2.0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			node := t.TempDir()
+			write := func(path, content string) {
+				os.MkdirAll(filepath.Dir(filepath.Join(node, path)), 0o755)
+				if err := os.WriteFile(filepath.Join(node, path), []byte(content), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var script string
+			for _, object := range render(t, "nvidia-driver", map[string]string{"image": "busybox", "version": "2.0", "runUrl": "run", "runSha256": "x"}) {
+				script = object.(*appsv1.DaemonSet).Spec.Template.Spec.Containers[0].Args[0]
+			}
+			script = strings.NewReplacer("/proc/", node+"/proc/", "/run/modprobe.d", node+"/modprobe.d", "/var/cache", node+"/cache", "/tmp/ready", node+"/ready",
+				"sleep 60 & wait $!", "echo next pass; exit", "sleep 3600 & wait $!", "exit").Replace(script)
+			for stub, body := range map[string]string{
+				"nsenter":    "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"",
+				"systemctl":  "echo systemctl $*",
+				"nvidia-smi": "cat $NODE/fabric",
+				"modinfo":    "exit 1",
+				"rmmod":      "sed -i \"/^$1 /d\" $NODE/proc/modules; [ $1 != nvidia ] || rm $NODE/proc/driver/nvidia/version",
+				"modprobe":   "[ -f $NODE/modprobe.d/* ] && exit 1; echo \"NVRM version: NVIDIA UNIX Open Kernel Module  $(cat $NODE/installed)  Release\" > $NODE/proc/driver/nvidia/version",
+				"dpkg":       "echo dpkg $*; " + test.dpkg + "\n[ $1 = -l ] || echo 2.0-1 > $NODE/fabric-manager",
+				"dpkg-query": "echo \"install ok installed $(cat $NODE/fabric-manager)\"",
+			} {
+				write("bin/"+stub, "#!/bin/sh\n"+body+"\n")
+			}
+			write("ready", "")                               // from before the module changed
+			write("modprobe.d/rlark-nvidia-switch.conf", "") // from a Pod killed in a switch
+			write("installed", test.loaded)
+			write("proc/driver/nvidia/version", "NVRM version: NVIDIA UNIX Open Kernel Module  "+test.loaded+"  Release\n")
+			write("proc/modules", "nvidia 1 0\n")
+			write("proc/driver/nvidia-nvswitch/devices/0", "")
+			write("fabric", test.fabric)
+			write("fabric-manager", test.fabricManager)
+			write("cache/rlark-nvidia-driver/NVIDIA-Linux-x86_64-2.0.run", test.run)
+			write("cache/rlark-nvidia-driver/fabricmanager-2.0.deb", "deb")
+			for _, process := range []string{"100", "200"} { // the last one never has a GPU open
+				write("proc/"+process+"/comm", map[string]string{"100": "python", "200": "bash"}[process]+"\n")
+				write("proc/"+process+"/cgroup", "0::/init.scope\n")
+				os.Mkdir(filepath.Join(node, "proc", process, "fd"), 0o755)
+			}
+			if test.gpuUnit != "" {
+				write("proc/100/cgroup", "0::"+test.gpuUnit+"\n")
+				os.Symlink("/dev/nvidia0", filepath.Join(node, "proc/100/fd/3"))
+			}
+			command := exec.Command("sh", "-c", "echo $$ > $NODE/pid\n"+script)
+			command.Env = append(os.Environ(), "PATH="+node+"/bin:"+os.Getenv("PATH"), "NODE="+node, "VERSION=2.0", "RUN_URL=run", "RUN_SHA256="+digest(test.run),
+				"FM_URL=deb", "FM_SHA256="+digest("deb"), "HOST_SERVICES=elfin-epc ksc-monitor-daemon")
+			output, _ := command.CombinedOutput()
+			version, _ := os.ReadFile(filepath.Join(node, "proc/driver/nvidia/version"))
+			_, notReady := os.Stat(filepath.Join(node, "ready"))
+			_, unblocked := os.Stat(filepath.Join(node, "modprobe.d/rlark-nvidia-switch.conf"))
+			if !strings.Contains(string(output), test.want) || test.not != "" && strings.Contains(string(output), test.not) ||
+				!strings.Contains(string(version), " "+test.after+" ") || test.ready != (notReady == nil) || unblocked == nil {
+				t.Fatalf("driver %q, not ready: %v, modprobe unblocked: %v, log:\n%s", version, notReady, unblocked, output)
+			}
+		})
 	}
 }
 

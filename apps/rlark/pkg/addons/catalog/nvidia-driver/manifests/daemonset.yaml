@@ -7,7 +7,7 @@ metadata:
   labels:
     app: {{ .AddonName }}
   annotations:
-    rlark.io/not-ready-message: 节点驱动还不是声明的版本
+    rlark.io/not-ready-message: 节点驱动或 fabricmanager 还不是声明的版本，或 NVSwitch 的 fabric 未全部 Completed（见 Pod 日志）
 spec:
   selector:
     matchLabels:
@@ -40,18 +40,27 @@ spec:
             - |
               CACHE=/var/cache/rlark-nvidia-driver RUN=$CACHE/NVIDIA-Linux-x86_64-$VERSION.run FM=$CACHE/fabricmanager-$VERSION.deb
               # While it is there no modprobe loads the driver: NVML (nvidia-modprobe) of a restarting device plugin or
-              # monitoring agent would load the old module back the moment it is unloaded.
-              BLOCK=/etc/modprobe.d/rlark-nvidia-switch.conf
+              # monitoring agent would load the old module back the moment it is unloaded. In /run, a reboot clears it.
+              BLOCK=/run/modprobe.d/rlark-nvidia-switch.conf
               h() { nsenter -t 1 -m -u -i -n -- /usr/bin/env "$@"; }
               log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
               loaded() { sed -n 's/.*Kernel Module.*  \([0-9][0-9.]*\)  .*/\1/p' /proc/driver/nvidia/version 2>/dev/null; }
-              fabric_done() { [ ! -d /proc/driver/nvidia-nvswitch/devices ] || h nvidia-smi -q | grep -A1 'Fabric' | grep -q 'Completed'; }
+              # The declared driver is loaded, and the fabric manager is the same version where one is declared.
+              current() {
+                [ "$(loaded)" = "$VERSION" ] || return 1
+                [ -z "$FM_URL" ] || h dpkg-query -W -f '${Status} ${Version}\n' 'nvidia-fabricmanager*' 2>/dev/null | grep 'ok installed' | grep -qwF "$VERSION"
+              }
+              # nvidia-smi prints one Fabric section per GPU, its State first: every one has to be Completed.
+              fabric_done() {
+                [ ! -d /proc/driver/nvidia-nvswitch/devices ] ||
+                  h nvidia-smi -q | awk '/^ *Fabric$/ {getline; if (/Completed/) done++; else left++} END {exit !done || left}'
+              }
               fetch() {
                 h sh -c "[ -f '$2' ] && echo '$3  $2' | sha256sum -c --quiet" 2>/dev/null && return
                 h mkdir -p $CACHE
                 # Resumed where a dropped connection left it: proxies cut a large download midway.
                 for attempt in $(seq 30); do
-                  h env ${PROXY:+https_proxy=$PROXY http_proxy=$PROXY} curl -fsSL -C - -o "$2.part" "$1" && break
+                  h env ${PROXY:+https_proxy=$PROXY http_proxy=$PROXY} curl -fsSL -C - -o "$2.part" "$1" & wait $! && break
                 done
                 h sh -c "echo '$3  $2.part' | sha256sum -c --quiet && mv '$2.part' '$2'" || { h rm -f "$2.part"; return 1; }
               }
@@ -86,49 +95,49 @@ spec:
                 return 0
               }
               install() {
+                h sh -c "mkdir -p ${BLOCK%/*} && printf 'install %s /bin/false\\n' nvidia nvidia_uvm nvidia_modeset nvidia_drm nvidia_peermem > $BLOCK"
                 # The host's own services that hold a GPU (a cloud's monitoring agent) stop for the switch.
-                h sh -c "printf 'install %s /bin/false\\n' nvidia nvidia_uvm nvidia_modeset nvidia_drm nvidia_peermem > $BLOCK"
                 h systemctl stop nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES 2>/dev/null
-                if ! unload; then
+                if unload; then
+                  h sh "$RUN" --silent --no-questions --ui=none --skip-module-load --kernel-module-type="$KERNEL_MODULE_TYPE" &&
+                    if [ -n "$FM_URL" ]; then
+                      h sh -c "dpkg -l 'nvidia-fabricmanager*' | awk '/^ii/{print \$2}' | xargs -r dpkg --purge" && h dpkg -i "$FM"
+                    fi
+                  installed=$?
+                else
                   log "the nvidia module stays referenced (refcnt $(cat /sys/module/nvidia/refcnt)), held by: $(echo $(holders))"
-                  # The old driver back as it was, for the GPUs to work until the next try.
-                  h rm -f $BLOCK
-                  load
-                  h systemctl start nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES
-                  return 1
+                  installed=1
                 fi
-                h sh "$RUN" --silent --no-questions --ui=none --skip-module-load --kernel-module-type="$KERNEL_MODULE_TYPE"
-                installed=$?
+                # Also after a failure: the GPUs and the host's services work with the driver the node has until the next try.
                 h rm -f $BLOCK
-                [ $installed = 0 ] || return 1
-                if [ -n "$FM_URL" ]; then
-                  h sh -c "dpkg -l 'nvidia-fabricmanager*' | awk '/^ii/{print \$2}' | xargs -r dpkg --purge" &&
-                    h dpkg -i "$FM" || return 1
-                fi
-                load || return 1
+                load || installed=1
                 h systemctl daemon-reload
-                h systemctl enable --now nvidia-persistenced
-                [ -n "$FM_URL" ] && h systemctl enable --now nvidia-fabricmanager
+                h systemctl enable nvidia-persistenced
+                [ -n "$FM_URL" ] && h systemctl enable nvidia-fabricmanager
                 h systemctl restart nvidia-cdi-refresh.service 2>/dev/null
-                [ -n "$HOST_SERVICES" ] && h systemctl start $HOST_SERVICES
-                return 0
+                h systemctl start nvidia-persistenced nvidia-fabricmanager $HOST_SERVICES
+                return $installed
               }
               # A replaced Pod ends at once, except in the middle of an installation (the grace period covers it).
               trap 'exit 0' TERM INT
+              # Left by a Pod killed in the middle of a switch.
+              h rm -f $BLOCK
               while :; do
-                if [ "$(loaded)" = "$VERSION" ]; then
-                  fabric_done && touch /tmp/ready || rm -f /tmp/ready
+                current && fabric_done && touch /tmp/ready || rm -f /tmp/ready
+                if current; then
+                  [ -f /tmp/ready ] || log "driver $VERSION is loaded, but the NVSwitch fabric is not Completed on every GPU"
                 elif ! fetch "$RUN_URL" "$RUN" "$RUN_SHA256" || { [ -n "$FM_URL" ] && ! fetch "$FM_URL" "$FM" "$FM_SHA256"; }; then
                   log "download of $VERSION failed or its sha256 differs"
                 elif users=$(gpu_users); [ -n "$users" ]; then
                   log "driver $(loaded) -> $VERSION waits: GPU in use by $(echo $users)"
                 else
                   log "driver $(loaded) -> $VERSION: installing"
-                  trap '' TERM INT
-                  install; installed=$?
-                  trap 'exit 0' TERM INT
+                  # Only the subshell ignores TERM: the shell itself acts on one as soon as the installation is over.
                   # Each try stops the GPUs for a minute or two: a failed one waits an hour.
-                  [ $installed = 0 ] && log "driver $(loaded) loaded" || { log "installation of $VERSION failed, next try in an hour"; sleep 3600 & wait $!; }
+                  (
+                    trap '' TERM INT
+                    install && current && log "driver $(loaded) loaded" || { log "installation of $VERSION failed, next try in an hour"; exit 1; }
+                  ) || { sleep 3600 & wait $!; }
                 fi
                 sleep 60 & wait $!
               done
