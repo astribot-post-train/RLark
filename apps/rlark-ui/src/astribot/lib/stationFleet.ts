@@ -37,6 +37,8 @@ export interface FleetFilters {
 }
 export type StationSummaryMetrics = StationSummary;
 
+type ZhEn = readonly [zh: string, en: string];
+
 export interface StationFleetMeta {
   model: string;
   zone: string;
@@ -49,16 +51,23 @@ export interface StationFleetMeta {
   cameraFault: boolean;
   occupied: boolean;
   alertSeverity: number;
-  alertReason: string;
+  alertReason: ZhEn;
   // Nothing about it needs anyone: no alert of any severity, its driver ready, not calling, home where wanted.
   allClear: boolean;
   // Returned to its vendor's software (rlark.io/robot-holder): RLark runs nothing on it.
   vendorHeld: boolean;
   // What the reason is about: the self-check's failed items.
-  alertDetail: string;
+  alertDetail: ZhEn;
   heartbeatMs: number;
   restarts: number;
 }
+
+export function fleetAlertLabel(meta: StationFleetMeta, zh: boolean) {
+  const language = zh ? 0 : 1;
+  const detail = meta.alertDetail[language];
+  return meta.alertReason[language] + (detail && `${zh ? "：" : ": "}${detail}`);
+}
+
 export interface FleetStation extends StationItem {
   clusterName?: string;
   clusterID?: string;
@@ -118,6 +127,14 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
   const notHome = robotPoseDesired(labels) === "home" && labels["rlark.io/pose-state"] !== "home";
   // Called from RLark, or by the robot itself once its repair gave up.
   const calling = annotations["rlark.io/robot-call"] === "true" || robotRepair(annotations["rlark.io/repair"])?.phase === "called";
+  let alertDetail: ZhEn = ["", ""];
+  if (state === "fault") {
+    const codes = robotPowerCodes(annotations["rlark.io/power"]);
+    alertDetail = [vendorCodesLabel(codes, true), vendorCodesLabel(codes, false)];
+  } else if (selfCheckFailed && state !== "estop") {
+    const failures = robotSelfCheckFailures(annotations["rlark.io/self-check"]);
+    alertDetail = [failures.join("、"), failures.join(", ")];
+  }
   const lastSeen = Date.parse(item.status?.node?.lastSeenTime ?? "");
   const zone =
     item.site?.zone ||
@@ -161,27 +178,20 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
     vendorHeld: labels["rlark.io/robot-holder"] === "vendor",
     alertReason: severity
       ? state === "estop"
-        ? "Emergency stop"
+        ? ["急停", "Emergency stop"]
         : state === "fault"
-          ? "Hardware error"
+          ? ["硬件报错", "Hardware error"]
           : selfCheckFailed
-            ? "Self-check failed"
+            ? ["自检没过", "Self-check failed"]
             : phase === "Conflict"
-              ? "Conflict"
+              ? ["冲突", "Conflict"]
               : phase === "Offline"
-                ? "Offline"
+                ? ["离线", "Offline"]
                 : cameraFault
-                  ? "Camera fault"
-                  : "Maintenance"
-      : "",
-    alertDetail:
-      state === "fault"
-        ? vendorCodesLabel(robotPowerCodes(annotations["rlark.io/power"]), true)
-        : severity === 3 && state !== "estop"
-          ? robotSelfCheckFailures(annotations["rlark.io/self-check"]).join(
-              "、",
-            )
-          : "",
+                  ? ["相机异常", "Camera fault"]
+                  : ["维护中", "Maintenance"]
+      : ["", ""],
+    alertDetail,
     heartbeatMs: Number.isFinite(lastSeen) ? lastSeen : 0,
     restarts: item.status?.node?.reboots ?? 0,
   };

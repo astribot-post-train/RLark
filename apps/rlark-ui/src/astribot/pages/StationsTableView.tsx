@@ -10,6 +10,7 @@ import { NodeName } from "../components/NodeName";
 import type { CRDNode } from "../../types";
 import {
   computeVirtualWindow,
+  fleetAlertLabel,
   type FleetStation,
   type StationFleetMeta,
 } from "../lib/stationFleet";
@@ -33,12 +34,6 @@ const ROW_HEIGHT = 50;
 
 export const fleetKey = (item: FleetStation) =>
   `${item.metadata.namespace}/${item.metadata.name}`;
-
-export function fleetAlertLabel(meta: StationFleetMeta, zh: boolean) {
-  const language = zh ? 0 : 1;
-  const detail = meta.alertDetail[language];
-  return meta.alertReason[language] + (detail && `${zh ? "：" : ": "}${detail}`);
-}
 
 export function StationsTableView({
   items,

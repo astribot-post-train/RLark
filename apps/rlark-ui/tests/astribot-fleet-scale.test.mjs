@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
-import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
+import { computeFleetSummary, computeVirtualWindow, defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, fleetAlertLabel, selectFleetSummary } from "../dist/test/astribot/lib/stationFleet.js";
 
 const station = (name, state) => ({
   metadata: { name, namespace: "robots" }, spec: { nodeUID: name },
@@ -35,6 +35,18 @@ test("all clear is a ready robot with nothing to see to: no alert, no call, home
   const away = station("away", "ready");
   away.labels = { ...away.labels, "rlark.io/robot-pose": "home", "rlark.io/pose-state": "away" };
   assert.equal(extractStationMeta(away).allClear, false);
+});
+
+test("an alert reads as its reason and detail in the console's language, and as nothing without one", () => {
+  const label = (item, zh) => fleetAlertLabel(extractStationMeta(item), zh);
+  assert.equal(label(station("ok", "ready"), true), "");
+  assert.equal(label(station("estop", "estop"), true), "急停");
+  assert.equal(label(station("estop", "estop"), false), "Emergency stop");
+  const failed = station("failed", "ready");
+  failed.labels = { ...failed.labels, "rlark.io/self-check-state": "failed" };
+  failed.annotations = { "rlark.io/self-check": JSON.stringify({ failed: [{ name: "disk", detail: "full" }, { name: "clock", detail: "off" }] }) };
+  assert.equal(label(failed, true), "自检没过：disk full、clock off");
+  assert.equal(label(failed, false), "Self-check failed: disk full, clock off");
 });
 
 test("a robot returned to its vendor counts as with the vendor", () => {

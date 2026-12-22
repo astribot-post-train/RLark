@@ -7,14 +7,14 @@ import {
   type CameraMediaClient,
   type CameraView,
 } from "../lib/cameras";
-import { stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
+import { fleetAlertLabel, stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
 import {
   stationPhase,
   stationPhaseLabel,
   stationStatusClass,
 } from "../lib/stationDisplay";
 import { CameraWall } from "./CameraWall";
-import { fleetAlertLabel, fleetKey } from "./StationsTableView";
+import { fleetKey } from "./StationsTableView";
 
 export function FleetPagination({
   page,
