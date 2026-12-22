@@ -319,7 +319,7 @@ rlarkctl release apply -e environments/live.yaml --to /home/server/rl/management
   从 `v0.2.0-ks3.3`、`ks3.4` 换到 `ks3.5` 的步骤（用户定好时间再做）：
   1. 在管理机构建镜像、推站点仓库、拷进金山云仓库，摘要写进 `pinned.yaml`；两个集群的 Addon 换 `rcloneImage`。两边现在都是 `OnDelete`，这一步不影响在用的挂载。
   2. 换 Gateway：它启动时重新渲染 StorageClass，SMB 的 `transfers` 从 8 变 32。已有的 PV 保留旧选项（8，插件换新后才真正是 8），重起的 Job 拿到新的。
-  3. 停掉用 rclone 卷的 Job（机器人集群的 `kpfs`、`nas`、`ks3`，金山云集群的 `nas`、`ks3`），先让机器人停几分钟。这时还是旧插件，卸载最多等约 30 秒，之后没写回的就丢，所以要先看到 KPFS 上的文件齐了（Run 页的对话轮数追上来）再停 Job。
+  3. 停掉用 rclone 卷的 Job（机器人集群的 `kpfs`、`ks3`，金山云集群的 `ks3`），先让机器人停几分钟。这时还是旧插件，卸载最多等约 30 秒，之后没写回的就丢，所以要先看到 KPFS 上的文件齐了（Run 页的对话轮数追上来）再停 Job。
   4. 确认节点上没有 Pod 在用 rclone 卷，一起删掉所有 `csi-driver-rclone-node` Pod，DaemonSet 用新镜像重建。还挂着的卷会断（`Transport endpoint is not connected`），用它的 Pod 要重起。
   5. 核对：插件日志开头的 `version` 是 `v0.2.0-ks3.5`；起一个挂 `kpfs` 的维护 Job 写几百个小文件后停掉，文件齐全。
   影响：每个 SMB 挂载最多 32 条连接（原来 4）；S3 带写缓存的挂载从 4 路变成配置里的 8 路；`ks3` 的 `low-level-retries=30` 对读也生效；`buffer-size` 从写着 64M、实际 16M 改成写 16M，内存不变（所以先换 Gateway：旧选项配新插件，每个打开的文件和每路上传最多占 64M）；停 Job 可能多等一会，直到写回完成。
@@ -347,3 +347,4 @@ rlarkctl release apply -e environments/live.yaml --to /home/server/rl/management
 - 2026-12-22：管理机的 chrony 上游从百度换成金山云（`/etc/chrony/sources.d/ksyun.sources`，10.254.240.2 和 .4；旧文件在 `/home/server/rl/management/chrony-bak/`）。
 - 2026-12-22 15:42（astribot/main 1c19fb5f）：ksyun-dev-2 的 container-node 换成主线编译版（主进程退出码、只给主进程发 SIGTERM、镜像缓存清理），经开发机的 Jupyter 直传，`xl.py nb bg` 重起；proot 没变。那台的容器全部重启一次。旧程序在状态目录的 `bin/container-node.3b510ff`。ksyun-dev-1 离线，开机后要换。
 - 2026-12-22 18:57–19:07：集群 agent 换成 `registry.rlark.internal:5443/rlark/agent@sha256:bbbdc1e729093dfb9420d4b24fac54774cf5c2f0e86cbc71ef3fb6e9b5b09829`（1a653dc9 的 `agent` 叠在 ebc7423d 上），五个集群一起，发布 `ci-1a653dc-878bb50`（带上当天 17:00 热更新的 `deviceImage` ca95db1a）。agent 自动换掉 `OnDelete` 的 Addon 里旧模板、拉不到镜像、没有容器在跑的 Pod：10-0-2-57 的 `csi-driver-rclone-node` 由此恢复，实挂 `ks3` 正常。第一次 `apply` 因为看到这个 Pod 重建停在 `cluster-agents`，原样再执行一次走完。存储插件 `v0.2.0-ks3.5` 和 Gateway 没换。
+- 2026-12-22 19:2x：删掉存储 `nas`（办公室 NAS `10.11.5.12`，管理机和金山云都连不上，挂它的 Pod 会一直卡在启动）。删前没有 Job、PVC、发布或站点网络声明引用它；NAS 上的文件没动。要再用时重新 `rlarkctl storage create`，并在 SiteNetwork 里通告、转发这个网段。

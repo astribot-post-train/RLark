@@ -65,7 +65,7 @@
 | Pod 停在 Terminating，卷卸不掉 | 写缓存里还有文件没写回远端，插件不肯卸（`v0.2.0-ks3.5` 起；以前约 30 秒后照卸，没写回的就丢了） | 节点插件日志里 `N files not written back to … yet` 的 N 在减少就等着；不减少看同一日志里的 `failed to upload`，修好远端（空间、权限、网络）后自己会写完。急着放掉 Pod 可以强制删除它（`--grace-period=0 --force`），插件照样继续写回；不要重启或替换插件 Pod，缓存会丢 |
 | 经转发枢纽的叶子之间不通 | 枢纽主机的 `FORWARD` 策略是 `DROP`（docker 设的），网关只为 `forward` 的网段改防火墙 | 在转发枢纽上放行 `st-wg0`→`st-wg0` 的转发（RLark 还没有声明式的做法，这是给 RLark 的要求） |
 | 加入节点页“未加入的机器”是空的，机器人删掉后回不来 | 场地的发现 Hub 不在机器人所在网段（看 Machine 的 `status.entry.lastSeen` 停在哪天；Hub 本机 `ip -br addr` 有没有机器人网段的地址） | 把一台 Hub 接回机器人网段（或让机器人网段里的机器当 Hub）；Hub 没扫到入口时删除对话框会先警告 |
-| 某台云上节点挂不上办公室的 NAS（`dial tcp 10.11.5.12:445: operation was canceled`），另一台能 | 通告 NAS 的节点不替它转发：`advertise` 没写 `forward: true`，或那台的网关还不认得级别 3 的文档 | SiteNetwork 里给这条 `advertise` 加 `forward: true`；看通告节点的文档有没有 `forwards`、源里有没有这台的隧道地址，它的网关日志有没有 `reconcile failed` |
+| 某台云上节点连不上另一场站通告的网段（SMB 存储报 `dial tcp <地址>:445: operation was canceled`），另一台能 | 通告这个网段的节点不替它转发：`advertise` 没写 `forward: true`，或那台的网关还不认得级别 3 的文档 | SiteNetwork 里给这条 `advertise` 加 `forward: true`；看通告节点的文档有没有 `forwards`、源里有没有这台的隧道地址，它的网关日志有没有 `reconcile failed` |
 | 网关停在某条路由上不协调 | 自己接口上有文档里没有、带协议号 242 的路由 | 只有还没有这一版的旧网关、又没带 `--prune-routes` 时才会这样（现在总是删掉自己多出来的路由）；手删那条路由，换上新网关 |
 
 ## 相机
