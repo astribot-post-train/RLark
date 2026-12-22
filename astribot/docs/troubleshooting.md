@@ -51,7 +51,7 @@
 | Addon `Failed`：`version … has not been published to this cluster` | 集群管理命名空间里没有 `addon-package-<名字>-<版本>` | 经 Gateway 装或更新这个 Addon（会先发布包）；上线时用和发布同一提交编译的 `rlarkctl` |
 | Gateway 回 409，说 Addon 版本内容不同 | 改了 Addon 目录的文件没升版本 | 升 `addon.yaml` 的 `version` |
 | 上线停在某阶段，说有别的 Pod 新起 | 阶段只允许它声明的 Pod 重建；旁边的任务或滚动新起了 Pod | 确认是无关的 Pod，再执行同一条命令 |
-| 上线停在 `controller` 前，`gateways-understand` 不成立 | 有网关还没报到新文档级别（没换上新镜像、节点离线） | 看那台的 `station-agent-host`；离线的节点上线后会换 |
+| 上线停在 `controller` 前，`gateways-understand` 不成立 | 有网关还没报到新文档级别（没换上新镜像、节点离线） | 看那台的 `station-agent-host`；离线的节点上线后会换。节点长期离线、而这次的 `DocumentLevel` 和现网 controller 的一样时，按快速上线单独换 station-controller，再执行同一条命令 |
 | 节点 `x509: certificate signed by unknown authority` 拉镜像 | 节点上 kubelet 用的 containerd 没有仓库 CA | 看节点注解 `rlark.io/registry-trust.state` 和 `certs.d/registry.rlark.internal:5443/` |
 | 拉镜像时解析不到 `registry.rlark.internal` | 节点 `/etc/hosts` 没有这一行 | 看 SiteNetwork 本场站的 `names` 和该节点的网关 |
 | 不带账号访问仓库回 401 | 正常 | 管理机本机 `127.0.0.1:5443` 不要账号 |
