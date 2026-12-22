@@ -1,0 +1,308 @@
+/* The filter bars and tables of the accounts and audit tabs. */
+
+.iam-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.6fr) minmax(145px, 0.75fr) minmax(145px, 0.75fr);
+  align-items: end;
+  gap: 9px;
+}
+
+.iam-audit-toolbar {
+  grid-template-columns: minmax(210px, 1.5fr) repeat(4, minmax(125px, 0.8fr));
+}
+
+.iam-search,
+.iam-filter {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.iam-search {
+  position: relative;
+  align-items: center;
+}
+
+.iam-search > svg {
+  position: absolute;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.iam-search input {
+  padding-left: 36px;
+}
+
+.iam-filter > span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.iam-filter select {
+  height: 40px;
+}
+
+.iam-users-panel,
+.iam-audit-panel {
+  overflow: hidden;
+}
+
+.iam-panel-heading {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 15px;
+  border-bottom: 1px solid var(--line);
+}
+
+.iam-panel-heading > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.iam-panel-heading strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.iam-panel-heading small,
+.iam-panel-heading > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.iam-table-count {
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.iam-table-wrap {
+  width: 100%;
+  max-height: calc(100vh - 430px);
+  min-height: 225px;
+  overflow: auto;
+}
+
+.iam-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+  text-align: left;
+  font-size: 12px;
+}
+
+.iam-table th,
+.iam-table td {
+  height: 54px;
+  padding: 9px 13px;
+  vertical-align: middle;
+}
+
+.iam-table thead {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+}
+
+.iam-table thead th {
+  height: 40px;
+  background: color-mix(in srgb, var(--panel-2) 70%, var(--panel));
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.035em;
+}
+
+.iam-table tbody tr + tr td,
+.iam-table tbody tr + tr th {
+  border-top: 1px solid var(--line);
+}
+
+.iam-table td {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.iam-table td strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.iam-clickable-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.iam-clickable-row:hover,
+.iam-clickable-row:focus-visible {
+  background: color-mix(in srgb, var(--panel-2) 55%, transparent);
+  outline: none;
+}
+
+.iam-user-cell {
+  min-width: 180px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.iam-user-cell > span:last-child {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.iam-user-cell strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iam-user-cell small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.iam-actor-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.iam-action-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.iam-action-menu > button {
+  min-height: 34px;
+  padding-inline: 9px;
+  background: transparent;
+  font-size: 11px;
+}
+
+.iam-action-popover {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 3px);
+  right: 0;
+  width: 170px;
+  display: grid;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.iam-action-popover button {
+  min-height: 36px;
+  justify-content: flex-start;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+}
+
+.iam-action-popover button.is-danger {
+  color: var(--danger);
+}
+
+@media (max-width: 1150px) {
+  .iam-audit-toolbar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .iam-audit-toolbar .iam-search {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 620px) {
+  .iam-toolbar,
+  .iam-audit-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .iam-toolbar .iam-search,
+  .iam-audit-toolbar .iam-search {
+    grid-column: 1 / -1;
+  }
+
+  .iam-table-wrap {
+    max-height: none;
+    min-height: 180px;
+    overflow: visible;
+  }
+
+  .iam-table:not(.iam-compare-table),
+  .iam-table:not(.iam-compare-table) tbody {
+    display: block;
+  }
+
+  .iam-table:not(.iam-compare-table) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .iam-table:not(.iam-compare-table) tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    padding: 13px;
+    border-top: 1px solid var(--line);
+  }
+
+  .iam-table:not(.iam-compare-table) tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .iam-table:not(.iam-compare-table) tbody td {
+    min-width: 0;
+    height: auto;
+    display: grid;
+    gap: 4px;
+    padding: 0;
+    border: 0 !important;
+    font-size: 11px;
+  }
+
+  .iam-table:not(.iam-compare-table) tbody td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 9px;
+  }
+
+  .iam-table:not(.iam-compare-table) tbody td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .iam-users-table tbody td:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 390px) {
+  .iam-toolbar,
+  .iam-audit-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .iam-toolbar .iam-search,
+  .iam-audit-toolbar .iam-search {
+    grid-column: auto;
+  }
+}

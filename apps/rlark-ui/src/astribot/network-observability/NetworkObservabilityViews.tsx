@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import {
   Activity,
   AlertTriangle,
-  ArrowUpDown,
   Eye,
   EyeOff,
   Pause,
@@ -13,15 +12,13 @@ import {
 } from "lucide-react";
 import type {
   NetworkNodeRef,
-  NetworkPathSummary,
-  NetworkPathsSort,
   NetworkProbeState,
   NetworkTransport,
 } from "../../api";
 import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
-import {classifyPathStatus, describeSourceState, formatAge, formatDirectionalRate, formatNoReplyRate, formatRateMbps, formatRttMs, formatUtcClock, type NetworkTone} from "../lib/networkObservability";
-import { type NetworkTableQuery, type NetworkObservabilityState } from "../lib/networkController.js";
+import { formatUtcClock, type NetworkTone, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
+import type { NetworkObservabilityError, NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
 import type { NetworkObservabilityScope } from "../../utils/route";
 import { recordedTransportLabel } from "../pages/network-observability/model";
 
@@ -38,13 +35,7 @@ const PROBE_STATE_OPTIONS = [
   { value: "unknown", zh: "未知", en: "Unknown" },
 ] satisfies Array<{ value: NetworkProbeState | ""; zh: string; en: string }>;
 
-const SORTABLE_COLUMNS: Record<string, [NetworkPathsSort, string, string]> = {
-  state: ["state", "状态", "State"],
-  rate: ["upBps", "上行 / 下行", "Up / Down"],
-  noReply: ["noReplyRate", "无应答率", "No Reply Rate"],
-  rtt: ["rttP95Ms", "RTT P95", "RTT P95"],
-  updated: ["updatedAt", "更新时间", "Updated"],
-};
+type Translate = ReturnType<typeof bilingual>;
 
 function NodeOptions({ nodes }: { nodes: NetworkNodeRef[] }) {
   return nodes.map((node) => (
@@ -52,6 +43,48 @@ function NodeOptions({ nodes }: { nodes: NetworkNodeRef[] }) {
       {node.name} ({node.clusterId})
     </option>
   ));
+}
+
+function pollingStatus(
+  { error, paused, hidden, refreshing }: NetworkObservabilityState,
+  t: Translate,
+): { tone: NetworkTone; text: string } {
+  const tone = error ? "bad" : paused || hidden ? "muted" : "good";
+  if (hidden) return { tone, text: t("页面隐藏 · 轮询已暂停", "Tab hidden · Polling paused") };
+  if (paused) return { tone, text: t("已暂停自动刷新", "Auto-refresh paused") };
+  if (refreshing) return { tone, text: t("正在刷新快照…", "Refreshing snapshot…") };
+  return { tone, text: t("实时数据 · 每 5 秒串行刷新", "Live · 5s serial refresh") };
+}
+
+function ErrorBanner({ error, keepsSnapshot, t, onRetry }: {
+  error: NetworkObservabilityError;
+  keepsSnapshot: boolean;
+  t: Translate;
+  onRetry: () => void;
+}) {
+  const titles = {
+    unavailable: t("观测依赖暂时不可用 (HTTP 503)", "Telemetry dependency unavailable (HTTP 503)"),
+    stale_snapshot: t("快照已过期 (HTTP 409)", "Snapshot expired (HTTP 409)"),
+    error: t("网络观测数据拉取失败", "Failed to load network observability data"),
+  };
+  return (
+    <div className="netobs-error-banner" role="alert">
+      <div className="netobs-error-main">
+        <AlertTriangle size={16} />
+        <div>
+          <strong>{titles[error.kind]}</strong>
+          <p>
+            {error.message}
+            {keepsSnapshot && t(" · 当前保留最后一次有效快照。", " · Retaining last good snapshot.")}
+          </p>
+        </div>
+      </div>
+      <button type="button" className="netobs-btn netobs-btn-primary" onClick={onRetry}>
+        <RotateCcw size={14} />
+        <span>{t("重试", "Retry")}</span>
+      </button>
+    </div>
+  );
 }
 
 // The title, whether polling is live, paused or failing, the snapshot it shows, and the error banner.
@@ -62,20 +95,8 @@ export function PageHeader({ state, lang, onPause, onRefresh }: {
   onRefresh: () => void;
 }) {
   const t = bilingual(lang === "zh");
-  const overview = state.overview;
-  const statusDotTone: NetworkTone = state.error ? "bad" : state.paused || state.hidden ? "muted" : "good";
-  const liveStatusText = state.hidden
-    ? t("页面隐藏 · 轮询已暂停", "Tab hidden · Polling paused")
-    : state.paused
-      ? t("已暂停自动刷新", "Auto-refresh paused")
-      : state.refreshing
-        ? t("正在刷新快照…", "Refreshing snapshot…")
-        : t("实时数据 · 每 5 秒串行刷新", "Live · 5s serial refresh");
-  const errorTitle = {
-    unavailable: t("观测依赖暂时不可用 (HTTP 503)", "Telemetry dependency unavailable (HTTP 503)"),
-    stale_snapshot: t("快照已过期 (HTTP 409)", "Snapshot expired (HTTP 409)"),
-    error: t("网络观测数据拉取失败", "Failed to load network observability data"),
-  };
+  const { overview, error, paused, staleRefresh } = state;
+  const status = pollingStatus(state, t);
   return (
     <>
       <header className="netobs-head">
@@ -87,21 +108,21 @@ export function PageHeader({ state, lang, onPause, onRefresh }: {
           <h1>{t("网络观测", "Network Observability")}</h1>
         </div>
         <div className="netobs-status-bar">
-          <span className={`netobs-dot netobs-dot-${statusDotTone}`} />
-          <span className="netobs-status-text">{liveStatusText}</span>
+          <span className={`netobs-dot netobs-dot-${status.tone}`} />
+          <span className="netobs-status-text">{status.text}</span>
           {overview?.snapshotId && (
             <span className="netobs-pill netobs-mono" title={overview.snapshotId}>
               {t("快照", "Snapshot")} {formatUtcClock(overview.serverTime)}
             </span>
           )}
-          {state.staleRefresh.count > 0 && (
+          {staleRefresh.count > 0 && (
             <span className="netobs-pill netobs-pill-warn">
-              {`${t("已自动刷新过期快照", "Stale snapshot refreshed")} (${state.staleRefresh.count})`}
+              {`${t("已自动刷新过期快照", "Stale snapshot refreshed")} (${staleRefresh.count})`}
             </span>
           )}
           <button type="button" className="netobs-btn" onClick={onPause}>
-            {state.paused ? <Play size={14} /> : <Pause size={14} />}
-            <span>{state.paused ? t("恢复", "Resume") : t("暂停", "Pause")}</span>
+            {paused ? <Play size={14} /> : <Pause size={14} />}
+            <span>{paused ? t("恢复", "Resume") : t("暂停", "Pause")}</span>
           </button>
           <button type="button" className="netobs-btn" onClick={onRefresh} disabled={state.loading}>
             <RefreshCw size={14} className={state.refreshing ? "netobs-spin" : ""} />
@@ -109,25 +130,35 @@ export function PageHeader({ state, lang, onPause, onRefresh }: {
           </button>
         </div>
       </header>
-      {state.error && (
-        <div className="netobs-error-banner" role="alert">
-          <div className="netobs-error-main">
-            <AlertTriangle size={16} />
-            <div>
-              <strong>{errorTitle[state.error.kind]}</strong>
-              <p>
-                {state.error.message}
-                {overview && t(" · 当前保留最后一次有效快照。", " · Retaining last good snapshot.")}
-              </p>
-            </div>
-          </div>
-          <button type="button" className="netobs-btn netobs-btn-primary" onClick={onRefresh}>
-            <RotateCcw size={14} />
-            <span>{t("重试", "Retry")}</span>
-          </button>
-        </div>
-      )}
+      {error && <ErrorBanner error={error} keepsSnapshot={Boolean(overview)} t={t} onRetry={onRefresh} />}
     </>
+  );
+}
+
+function OverlayToggles({ shown, t, onOverlay }: {
+  shown: OverlayLayers;
+  t: Translate;
+  onOverlay: (layer: OverlayLayerName) => void;
+}) {
+  const layers = [
+    ["diagnostic", t("诊断覆盖层", "Diagnostic Overlay")],
+    ["business", t("业务覆盖层", "Business Overlay")],
+  ] as const;
+  return (
+    <div className="netobs-overlay-controls" role="group" aria-label={t("独立数据覆盖层", "Independent data overlays")}>
+      {layers.map(([layer, label]) => (
+        <button
+          key={layer}
+          type="button"
+          className={`netobs-toggle ${shown[layer] ? "active" : ""}`}
+          aria-pressed={shown[layer]}
+          onClick={() => onOverlay(layer)}
+        >
+          {shown[layer] ? <Eye size={14} /> : <EyeOff size={14} />}
+          <span>{label}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -141,12 +172,11 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
   nodeName: string;
   backToGlobal: ReactNode;
   onScope: (scope: NetworkObservabilityScope) => void;
-  onOverlay: (layer: "diagnostic" | "business") => void;
+  onOverlay: (layer: OverlayLayerName) => void;
 }) {
   const t = bilingual(lang === "zh");
   const scopeParts = [clusterName && `${t("集群", "Cluster")} ${clusterName}`, nodeName && `${t("节点", "Node")} ${nodeName}`]
     .filter(Boolean);
-  const overlays = [["diagnostic", t("诊断覆盖层", "Diagnostic Overlay")], ["business", t("业务覆盖层", "Business Overlay")]] as const;
   return (
     <>
       <section className="netobs-scope-bar" aria-label={t("观测范围与覆盖层", "Scope and overlays")}>
@@ -176,20 +206,7 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
           </label>
           {backToGlobal}
         </div>
-        <div className="netobs-overlay-controls" role="group" aria-label={t("独立数据覆盖层", "Independent data overlays")}>
-          {overlays.map(([layer, label]) => (
-            <button
-              key={layer}
-              type="button"
-              className={`netobs-toggle ${state.overlays[layer] ? "active" : ""}`}
-              aria-pressed={state.overlays[layer]}
-              onClick={() => onOverlay(layer)}
-            >
-              {state.overlays[layer] ? <Eye size={14} /> : <EyeOff size={14} />}
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
+        <OverlayToggles shown={state.overlays} t={t} onOverlay={onOverlay} />
       </section>
       <p className="netobs-scope-caption">
         {t("当前范围：", "Scope: ")}
@@ -252,179 +269,6 @@ export function PathFilters({ tableQuery, nodes, lang, searchText, onSearch, onQ
         <option value="">{t("全部目的节点", "All destinations")}</option>
         <NodeOptions nodes={nodes} />
       </select>
-    </div>
-  );
-}
-
-export function KpiTiles({ state, lang, clusterCount, onLocateAnomaly }: {
-  state: NetworkObservabilityState;
-  lang: Lang;
-  clusterCount: number;
-  onLocateAnomaly: () => void;
-}) {
-  const t = bilingual(lang === "zh");
-  const coverage = state.overview?.coverage ?? null;
-  const { diagnostic, business } = state.overlays;
-  const businessHidden = t("业务覆盖层已隐藏", "Business overlay hidden");
-  const muted = (shown: boolean) => `netobs-tile ${shown ? "" : "netobs-tile-muted"}`;
-  return (
-    <section className="netobs-kpis" aria-label={t("观测摘要", "Observability Summary")}>
-      <div className="netobs-tile">
-        <span className="netobs-tile-label">{t("登记节点", "Registered Nodes")}</span>
-        <strong className="netobs-mono">{coverage ? coverage.registeredNodes : "—"}</strong>
-        <small>
-          {state.scope.cluster ? t("当前所选集群", "Selected cluster") : t(`${clusterCount} 个集群`, `${clusterCount} clusters`)}
-        </small>
-      </div>
-
-      <div className={muted(diagnostic)}>
-        <span className="netobs-tile-label">{t("探测覆盖", "Probe Coverage")}</span>
-        <strong className="netobs-mono">{coverage ? `${coverage.freshProbes} / ${coverage.configuredProbes}` : "—"}</strong>
-        <small>
-          {!diagnostic
-            ? t("诊断覆盖层已隐藏", "Diagnostic overlay hidden")
-            : coverage?.probeUpdatedAt
-              ? `${t("新鲜 / 已配置 · 更新", "Fresh / configured ·")} ${formatUtcClock(coverage.probeUpdatedAt)}`
-              : t("暂无新鲜探测", "No fresh probe yet")}
-        </small>
-      </div>
-
-      <div className={muted(business)}>
-        <span className="netobs-tile-label">{t("业务采集覆盖", "Business Coverage")}</span>
-        <strong className="netobs-mono">
-          {coverage ? `${coverage.freshBusinessPaths} / ${coverage.expectedBusinessPaths}` : "—"}
-        </strong>
-        <small>{t("业务覆盖仅包含已配置路径", "Business coverage includes only configured paths")}</small>
-        <small>
-          {!business
-            ? businessHidden
-            : coverage?.businessUpdatedAt
-              ? `${t("有效新鲜 / 预期 · 更新", "Fresh valid / expected ·")} ${formatUtcClock(coverage.businessUpdatedAt)}`
-              : t("暂无有效业务读数", "No fresh business reading")}
-        </small>
-      </div>
-
-      <button
-        type="button"
-        className="netobs-tile netobs-tile-button"
-        disabled={!coverage || coverage.anomalies === 0}
-        onClick={onLocateAnomaly}
-      >
-        <span className="netobs-tile-label">{t("异常路径", "Anomalous Paths")}</span>
-        <strong className={`netobs-mono ${coverage && coverage.anomalies > 0 ? "netobs-text-warn" : ""}`}>
-          {coverage ? coverage.anomalies : "—"}
-        </strong>
-        <small>{t("新鲜探测降级、超时或不可达 · 点击定位", "Fresh degraded, timeout or unreachable · Click to locate")}</small>
-      </button>
-
-      <div className={muted(business)}>
-        <span className="netobs-tile-label">{t("业务转发速率", "Business Forwarding Rate")}</span>
-        <strong className="netobs-mono">{business && coverage ? `${formatRateMbps(coverage.businessRateBps)} Mbps` : "—"}</strong>
-        <small>
-          {!business
-            ? businessHidden
-            : coverage && coverage.freshBusinessPaths > 0
-              ? t(
-                  `${coverage.freshBusinessPaths} 条有效路径 · 完整窗口之和`,
-                  `${coverage.freshBusinessPaths} valid paths · complete window sum`,
-                )
-              : t("暂无有效业务窗口", "No valid business window")}
-        </small>
-      </div>
-    </section>
-  );
-}
-
-export function PathTable({ items, state, lang, clusterNameById, onSort, onSelect }: {
-  items: NetworkPathSummary[];
-  state: NetworkObservabilityState;
-  lang: Lang;
-  clusterNameById: Map<string, string>;
-  onSort: (column: NetworkPathsSort) => void;
-  onSelect: (pathId: string) => void;
-}) {
-  const zh = lang === "zh";
-  const t = bilingual(zh);
-  const clusterName = (id: string) => clusterNameById.get(id) ?? id;
-  const sortHeader = (key: keyof typeof SORTABLE_COLUMNS) => {
-    const [column, zhLabel, enLabel] = SORTABLE_COLUMNS[key];
-    return (
-      <th scope="col">
-        <button type="button" className="netobs-sort-btn" onClick={() => onSort(column)}>
-          <span>{t(zhLabel, enLabel)}</span>
-          <ArrowUpDown size={12} />
-        </button>
-      </th>
-    );
-  };
-  const { diagnostic, business } = state.overlays;
-  return (
-    <div className="netobs-table-scroll">
-      <table className="netobs-table">
-        <thead>
-          <tr>
-            <th scope="col">{t("源 → 目的", "Source → Destination")}</th>
-            <th scope="col">{t("链路", "Transport")}</th>
-            {sortHeader("state")}
-            <th scope="col" title={t("诊断新鲜度", "Diagnostic freshness")}>{t("探测", "Probe")}</th>
-            <th scope="col" title={t("业务新鲜度", "Business freshness")}>{t("业务", "Business")}</th>
-            {sortHeader("rate")}
-            {sortHeader("noReply")}
-            {sortHeader("rtt")}
-            <th scope="col" className="netobs-mono">{t("建连 P95", "Connect P95")}</th>
-            {sortHeader("updated")}
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => {
-            const status = classifyPathStatus(item, lang);
-            const isSelected = item.pathId === state.selectedPathId;
-            const sources = [
-              { key: "diagnostic", enabled: item.probeConfigured, sample: item.probe, label: t("诊断", "Diagnostic") },
-              { key: "business", enabled: item.businessExpected, sample: item.business, label: t("业务", "Business") },
-            ] as const;
-            return (
-              <tr key={item.pathId} className={isSelected ? "selected" : ""} onClick={() => onSelect(item.pathId)}>
-                <td>
-                  <div className="netobs-path-cell">
-                    <button type="button" className="netobs-path-button netobs-mono" aria-pressed={isSelected}>
-                      {item.source.name} → {item.destination.name}
-                    </button>
-                    <small>{clusterName(item.source.clusterId)} → {clusterName(item.destination.clusterId)}</small>
-                  </div>
-                </td>
-                <td><span className="netobs-pill">{recordedTransportLabel(item.transport, zh)}</span></td>
-                <td><span className={`netobs-chip netobs-chip-${status.tone}`} title={status.hint}>{status.label}</span></td>
-                {sources.map(({ key, enabled, sample, label }) => {
-                  const shown = state.overlays[key] && enabled;
-                  const badge = describeSourceState(sample?.state, lang);
-                  const freshness = !state.overlays[key]
-                    ? t("已隐藏", "Overlay hidden")
-                    : !enabled
-                      ? t("未配置", "Unconfigured")
-                      : `${badge.label} · ${formatAge(sample?.lastUpdatedAt, state.overview?.serverTime, lang)}`;
-                  return (
-                    <td key={key}>
-                      <span
-                        className={`netobs-dot netobs-dot-${shown ? badge.tone : "muted"}`}
-                        role="img"
-                        title={`${label} · ${freshness}`}
-                        aria-label={`${label} · ${freshness}`}
-                        data-freshness={shown ? (sample?.state ?? "missing") : undefined}
-                      />
-                    </td>
-                  );
-                })}
-                <td className="netobs-mono">{business ? formatDirectionalRate(item.business) : "—"}</td>
-                <td className="netobs-mono">{diagnostic ? formatNoReplyRate(item.probe) : "—"}</td>
-                <td className="netobs-mono">{diagnostic ? formatRttMs(item.probe?.rttP95Ms) : "—"}</td>
-                <td className="netobs-mono">{formatRttMs(item.probe?.connectP95Ms)}</td>
-                <td className="netobs-mono">{formatUtcClock(item.probe?.lastUpdatedAt ?? item.business?.lastUpdatedAt)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
     </div>
   );
 }

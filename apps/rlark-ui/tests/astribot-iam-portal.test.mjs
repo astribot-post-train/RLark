@@ -32,10 +32,9 @@ function consoleTab({ path = "/admin/iam", hash = "", stored = {}, session, sess
   Object.defineProperty(globalThis, "sessionStorage", { value: store, configurable: true, writable: true });
   const calls = [];
   const navigations = [];
-  const listeners = new Map();
-  const native = { click: 0, unauthorized: 0 };
+  const unauthorizedListeners = [];
+  const native = { unauthorized: 0 };
   const counters = { covers: [], broadcasts: 0 };
-  let nativeSignIn = () => {};
   let pageShow = () => {};
   let logoutBroadcast = () => {};
   const [pathname, ...query] = path.split("?");
@@ -54,25 +53,20 @@ function consoleTab({ path = "/admin/iam", hash = "", stored = {}, session, sess
       }
       return new Response(null, { status: 204 });
     },
-    intercept: (type, listener) => {
-      const values = listeners.get(type) ?? [];
-      values.push(listener);
-      listeners.set(type, values);
-    },
+    onUnauthorized: (listener) => void unauthorizedListeners.push(listener),
     cover: (message) => counters.covers.push(message),
-    onNativeSignIn: (callback) => { nativeSignIn = callback; },
     onPageShow: (callback) => { pageShow = callback; },
     onLogoutBroadcast: (callback) => { logoutBroadcast = callback; },
     broadcastLogout: () => { counters.broadcasts += 1; },
   });
 
-  function registerNativeHandlers() {
-    listeners.get("click").push((event) => { native.click += 1; });
-    listeners.get("rlark:unauthorized").push((event) => { native.unauthorized += 1; });
+  function registerNativeHandler() {
+    unauthorizedListeners.push(() => { native.unauthorized += 1; });
   }
 
-  function dispatch(type, event) {
-    for (const listener of listeners.get(type) ?? []) {
+  function unauthorized() {
+    const event = { immediateStopped: false, stopImmediatePropagation() { this.immediateStopped = true; } };
+    for (const listener of unauthorizedListeners) {
       listener(event);
       if (event.immediateStopped) break;
     }
@@ -81,29 +75,11 @@ function consoleTab({ path = "/admin/iam", hash = "", stored = {}, session, sess
 
   return {
     portal, calls, navigations, store, native, counters,
-    bringUpNativeSignIn: () => nativeSignIn(),
     pageshow: (persisted) => pageShow(persisted),
     receiveLogoutBroadcast: () => logoutBroadcast(),
-    registerNativeHandlers,
-    click: (target) => dispatch("click", keptEvent(target)),
-    unauthorized: () => dispatch("rlark:unauthorized", keptEvent()),
+    registerNativeHandler,
+    unauthorized,
   };
-}
-
-function keptEvent(target) {
-  return {
-    target,
-    defaultPrevented: false,
-    propagationStopped: false,
-    immediateStopped: false,
-    preventDefault() { this.defaultPrevented = true; },
-    stopPropagation() { this.propagationStopped = true; },
-    stopImmediatePropagation() { this.immediateStopped = true; this.propagationStopped = true; },
-  };
-}
-
-function nativeButton(label) {
-  return { closest: (selector) => (selector === ".account-popover button" ? { textContent: label } : null) };
 }
 
 test("cookie session synchronization replaces an older token and role", async () => {
@@ -308,35 +284,10 @@ test("the sign-out cover speaks the console's language, not the browser's", asyn
   }
 });
 
-test("native sign-out is intercepted before the native click listener", async () => {
-  const tab = consoleTab({
-    stored: { "rlark-auth-token": "session-token" },
-    session: adminSession(),
-  });
-  await tab.portal.enter();
-  tab.registerNativeHandlers();
-  const event = tab.click(nativeButton("Sign out"));
-  assert.equal(event.defaultPrevented, true);
-  assert.equal(event.immediateStopped, true);
-  assert.equal(tab.native.click, 0);
-  await settle();
-  assert.equal(tab.calls.filter((call) => call.url === "/api/iam/logout").length, 1);
-});
-
-test("other account-menu actions reach the native click listener", async () => {
-  const tab = consoleTab({ stored: { "rlark-auth-token": "session-token" }, session: adminSession() });
-  await tab.portal.enter();
-  tab.registerNativeHandlers();
-  const event = tab.click(nativeButton("个人资料"));
-  assert.equal(event.defaultPrevented, false);
-  assert.equal(tab.native.click, 1);
-  assert.deepEqual(tab.navigations, []);
-});
-
 test("unauthorized dispatch is stopped before the native handler and leaves only once", async () => {
   const tab = consoleTab({ stored: { "rlark-auth-token": "session-token" }, session: adminSession() });
   await tab.portal.enter();
-  tab.registerNativeHandlers();
+  tab.registerNativeHandler();
   const event = tab.unauthorized();
   assert.equal(event.immediateStopped, true);
   assert.equal(tab.native.unauthorized, 0);
@@ -344,21 +295,6 @@ test("unauthorized dispatch is stopped before the native handler and leaves only
   await settle();
   assert.deepEqual(tab.navigations, ["/login?next=%2Fadmin%2Fiam"]);
   assert.equal(tab.counters.covers.length, 1);
-});
-
-test("a native sign-in leaves for the portal once, and a role mismatch returns home", async () => {
-  const signedOut = consoleTab({ sessionStatus: 401 });
-  void signedOut.portal.enter();
-  await settle();
-  const previousCount = signedOut.navigations.length;
-  signedOut.bringUpNativeSignIn();
-  assert.equal(signedOut.navigations.length, previousCount);
-
-  const otherRole = consoleTab({ stored: { "rlark-auth-token": "user-token", "rlark-auth-role": "user" }, session: adminSession("user") });
-  await otherRole.portal.enter();
-  otherRole.bringUpNativeSignIn();
-  assert.deepEqual(otherRole.navigations, ["/"]);
-  assert.equal(otherRole.counters.covers.length, 1);
 });
 
 test("bfcache restoration synchronizes the session and leaves on 401", async () => {
@@ -389,16 +325,6 @@ test("a logout broadcast leaves this tab without another logout or broadcast", a
   assert.deepEqual(tab.navigations, ["/login?next=%2Fadmin%2Fiam"]);
   assert.equal(tab.calls.filter((call) => call.url === "/api/iam/logout").length, 0);
   assert.equal(tab.counters.broadcasts, 0);
-});
-
-test("the observer cannot navigate a second time after startup already left", async () => {
-  const tab = consoleTab({ sessionStatus: 401 });
-  void tab.portal.enter();
-  await settle();
-  const previousCount = tab.navigations.length;
-  tab.bringUpNativeSignIn();
-  await settle();
-  assert.equal(tab.navigations.length, previousCount);
 });
 
 // The page and the hook that holds its session.

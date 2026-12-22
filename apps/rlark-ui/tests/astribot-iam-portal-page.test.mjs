@@ -190,6 +190,11 @@ test("the admin console never mounts its native form behind the portal", () => {
   assert.match(adminAppSource, /if \(portal\) \{\s+void signOutOfConsole\(addressPath\(window\.location\)\)/);
 });
 
+test("the account menu of both consoles signs out through the portal", () => {
+  for (const source of [appSource, adminAppSource])
+    assert.match(source, /onLogout=\{\(\) => \{\s+if \(portal(?:View)?\) \{\s+void signOutOfConsole\(addressPath\(window\.location\)\);\s+return;/);
+});
+
 test("both native forms switch themselves off in the portal build", () => {
   assert.match(userLoginSource, /if \(iamPortalEnabled\(\)\) return null;/);
   assert.match(adminAppSource, /if \(iamPortalEnabled\(\)\) return null;/);

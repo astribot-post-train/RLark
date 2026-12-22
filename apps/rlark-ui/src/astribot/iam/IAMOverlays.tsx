@@ -2,7 +2,8 @@ import { useRef, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { iamText as text, type IAMMessage } from "./i18n";
 import type { AuditEvent, IAMRole, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabel, initials, useFocusTrap } from "./parts";
+import { dateLabel, eventLabel, initials, useModalKeyboard } from "./parts";
+import { trapFocus } from "../components/dialogKeyboard";
 import { userActions } from "./IAMUsers";
 import type { DialogKind, IamOverlays, UserForm } from "./useIamOverlays";
 
@@ -172,7 +173,7 @@ export function IAMDrawer({
   const drawerRef = useRef<HTMLDivElement>(null);
   // Under a dialog the drawer leaves the keyboard to it, so one Escape closes only the dialog.
   const shown = drawerUser ? `user:${drawerUser.id}` : drawerEvent && `event:${drawerEvent.id}`;
-  useFocusTrap(drawerRef, covered ? null : shown, onClose);
+  useModalKeyboard(drawerRef, covered ? null : shown, onClose);
   if (!drawerUser && !drawerEvent) return null;
   return (
     <div
@@ -181,7 +182,7 @@ export function IAMDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <aside className="iam-drawer" ref={drawerRef} role="dialog" aria-modal="true" aria-labelledby="iam-drawer-title">
+      <aside className="iam-drawer" ref={drawerRef} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="iam-drawer-title">
         <div className="iam-drawer-head">
           <div>
             <span className="iam-eyebrow">{text(zh, drawerUser ? "accountInfo" : "eventDetails")}</span>
@@ -398,7 +399,7 @@ export function IAMDialog({
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const { dialog, modalError, closeDialog } = overlays;
-  useFocusTrap(dialogRef, dialog, closeDialog);
+  useModalKeyboard(dialogRef, dialog, closeDialog);
   // The account may have gone with the last reload of the list.
   if (!dialog || (dialog.kind !== "create" && !targetUser)) return null;
 
@@ -439,7 +440,7 @@ export function IAMDialog({
         if (e.target === e.currentTarget) closeDialog();
       }}
     >
-      <div className="iam-modal" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="iam-dialog-title">
+      <div className="iam-modal" ref={dialogRef} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="iam-dialog-title">
         <div className="iam-modal-heading">
           <h2 id="iam-dialog-title">{text(zh, dialogLabels[dialog.kind])}</h2>
           <button type="button" className="iam-icon-button" aria-label={text(zh, "close")} onClick={closeDialog}>

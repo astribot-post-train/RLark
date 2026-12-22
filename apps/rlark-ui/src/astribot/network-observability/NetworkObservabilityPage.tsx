@@ -8,9 +8,12 @@ import {
 import { nodesApi } from "../../backend";
 import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
-import { NetworkObservabilityController } from "../lib/networkController";
+import {
+  NetworkObservabilityController,
+  type NetworkObservabilityState,
+  type NetworkTableQuery,
+} from "../lib/networkController";
 import { isAnomalousPath } from "../lib/networkObservability";
-import { type NetworkTableQuery, type NetworkObservabilityState } from "../lib/networkController.js";
 import {
   buildNetworkObservabilityPath,
   parseNetworkObservabilityScope,
@@ -19,8 +22,10 @@ import {
 import { withWebBase } from "../lib/webBase";
 import { StationTelemetry } from "../pages/network-observability/StationTelemetry";
 import { shouldShowRegistryFallback } from "../pages/network-observability/model";
-import { KpiTiles, PageHeader, PathFilters, PathTable, ScopeBar } from "./NetworkObservabilityViews";
+import { KpiTiles } from "./KpiTiles";
+import { PageHeader, PathFilters, ScopeBar } from "./NetworkObservabilityViews";
 import { PathDetail } from "./PathDetail";
+import { PathTable } from "./PathTable";
 
 // The page's controller and its address: a scope change is pushed to the URL and back/forward follows it; a new
 // scope, filter or sort starts paging over from the first page.
@@ -65,13 +70,10 @@ function useNetworkObservability() {
   const sort = (column: NetworkPathsSort) =>
     query({ sort: column, order: state.tableQuery.sort === column && state.tableQuery.order === "asc" ? "desc" : "asc" });
   const nextPage = () => {
-    const nextCursor = state.paths?.nextCursor;
-    if (!nextCursor) return;
     setCursorHistory((prev) => [...prev, state.tableQuery.cursor]);
-    void controller.setTableQuery({ cursor: nextCursor });
+    void controller.setTableQuery({ cursor: state.paths!.nextCursor! });
   };
   const previousPage = () => {
-    if (cursorHistory.length === 0) return;
     setCursorHistory((prev) => prev.slice(0, -1));
     void controller.setTableQuery({ cursor: cursorHistory[cursorHistory.length - 1] });
   };
@@ -138,13 +140,61 @@ function derivePodMetricsView(state: NetworkObservabilityState, searchText: stri
   return { overview, coverage, clusters, nodes, clusterNameById, filteredTableItems, selectedPath, anomalousPaths, hasPodMetrics, selectedNodeLabel };
 }
 
+// The paths of the chosen scope: search and filters, the table, and its pages.
+function PathsPanel({ lang, network, view, searchText, onSearch }: {
+  lang: Lang;
+  network: ReturnType<typeof useNetworkObservability>;
+  view: ReturnType<typeof derivePodMetricsView>;
+  searchText: string;
+  onSearch: (text: string) => void;
+}) {
+  const t = bilingual(lang === "zh");
+  const { controller, state, hasPreviousPage } = network;
+  const items = view.filteredTableItems;
+  const hasNextPage = Boolean(state.paths?.nextCursor);
+  return (
+    <section className="netobs-panel" aria-labelledby="netobs-paths-heading">
+      <div className="netobs-panel-head">
+        <div className="netobs-panel-title">
+          <h2 id="netobs-paths-heading">{t("Pod 路径指标", "Pod Path Metrics")}</h2>
+          <span className="netobs-pill netobs-mono">{state.paths ? `${items.length} / ${state.paths.total}` : "0"}</span>
+        </div>
+        <PathFilters
+          tableQuery={state.tableQuery} nodes={view.nodes} lang={lang}
+          searchText={searchText} onSearch={onSearch} onQuery={network.query}
+        />
+      </div>
+      <PathTable
+        items={items} state={state} lang={lang} clusterNameById={view.clusterNameById}
+        onSort={network.sort} onSelect={(pathId) => void controller.selectPath(pathId)}
+      />
+      {items.length === 0 && (
+        <p className="netobs-empty-state">
+          {state.loading ? t("正在加载路径列表…", "Loading paths…") : t("当前筛选条件没有匹配路径。", "No paths match the current filters.")}
+        </p>
+      )}
+      {(hasPreviousPage || hasNextPage) && (
+        <div className="netobs-pagination">
+          <button type="button" className="netobs-btn" disabled={!hasPreviousPage} onClick={network.previousPage}>
+            {t("上一页", "Previous")}
+          </button>
+          <button type="button" className="netobs-btn" disabled={!hasNextPage} onClick={network.nextPage}>
+            {t("下一页", "Next")}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function NetworkObservabilityPage({ lang }: { lang: Lang }) {
   const zh = lang === "zh";
   const t = bilingual(zh);
   const [searchText, setSearchText] = useState("");
   const [showEmptyPodMetrics, setShowEmptyPodMetrics] = useState(false);
   const anomalyCursorRef = useRef(0);
-  const { controller, state, syncScope, query, sort, nextPage, previousPage, hasPreviousPage } = useNetworkObservability();
+  const network = useNetworkObservability();
+  const { controller, state, syncScope } = network;
   const podPathUnavailable = shouldShowRegistryFallback({ disabled: state.disabled, errorStatus: state.error?.status ?? null });
   const fallbackNode = useRegistryNodeName(podPathUnavailable, state.scope.node);
   const view = useMemo(() => derivePodMetricsView(state, searchText), [state, searchText]);
@@ -191,30 +241,7 @@ export function NetworkObservabilityPage({ lang }: { lang: Lang }) {
             onOverlay={(layer) => controller.toggleOverlay(layer)}
           />
           <KpiTiles state={state} lang={lang} clusterCount={view.clusters.length} onLocateAnomaly={handleLocateAnomaly} />
-          <section className="netobs-panel" aria-labelledby="netobs-paths-heading">
-            <div className="netobs-panel-head">
-              <div className="netobs-panel-title">
-                <h2 id="netobs-paths-heading">{t("Pod 路径指标", "Pod Path Metrics")}</h2>
-                <span className="netobs-pill netobs-mono">{state.paths ? `${view.filteredTableItems.length} / ${state.paths.total}` : "0"}</span>
-              </div>
-              <PathFilters tableQuery={state.tableQuery} nodes={view.nodes} lang={lang} searchText={searchText} onSearch={setSearchText} onQuery={query} />
-            </div>
-            <PathTable
-              items={view.filteredTableItems} state={state} lang={lang} clusterNameById={view.clusterNameById}
-              onSort={sort} onSelect={(pathId) => void controller.selectPath(pathId)}
-            />
-            {view.filteredTableItems.length === 0 && (
-              <p className="netobs-empty-state">
-                {state.loading ? t("正在加载路径列表…", "Loading paths…") : t("当前筛选条件没有匹配路径。", "No paths match the current filters.")}
-              </p>
-            )}
-            {(hasPreviousPage || Boolean(state.paths?.nextCursor)) && (
-              <div className="netobs-pagination">
-                <button type="button" className="netobs-btn" disabled={!hasPreviousPage} onClick={previousPage}>{t("上一页", "Previous")}</button>
-                <button type="button" className="netobs-btn" disabled={!state.paths?.nextCursor} onClick={nextPage}>{t("下一页", "Next")}</button>
-              </div>
-            )}
-          </section>
+          <PathsPanel lang={lang} network={network} view={view} searchText={searchText} onSearch={setSearchText} />
           {view.selectedPath && (
             <PathDetail
               lang={lang} selectedPath={view.selectedPath}
