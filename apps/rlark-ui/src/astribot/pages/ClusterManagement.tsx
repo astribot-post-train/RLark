@@ -18,11 +18,11 @@ import { clustersApi, nodesApi } from "../../backend";
 import { clusterTypes } from "../api";
 import type { ClusterAction } from "../lib/clusterActions";
 import {
-  ClusterDetail,
   clusterPhaseLabels,
   ourClusterTypeLabel,
   type ClusterSummary,
-} from "./ClusterDetail";
+} from "../lib/clusterDisplay";
+import { ClusterDetail } from "./ClusterDetail";
 import { ClusterActionConfirmDialog } from "./ClusterActionConfirmDialog";
 import { ClusterTable } from "./ClusterTable";
 import "./ClusterManagement.css";

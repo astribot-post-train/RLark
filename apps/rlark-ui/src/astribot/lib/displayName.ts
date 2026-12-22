@@ -112,3 +112,9 @@ export function displayNameMessage(
     ? `该名称已被节点 ${refusal.usedBy} 使用（作为显示名或 Kubernetes 名）`
     : `Already used by node ${refusal.usedBy} (as its display name or Kubernetes name)`;
 }
+
+// What a form says when saving a display name failed: why it was refused, or the error itself.
+export function displayNameFailure(error: unknown, kind: "cluster" | "node", zh: boolean) {
+  const refusal = displayNameRefusal(error);
+  return refusal ? displayNameMessage(refusal, kind, zh) : (error as Error).message;
+}
