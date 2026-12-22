@@ -4,6 +4,9 @@ import test from "node:test";
 
 const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
@@ -24,7 +27,9 @@ const card = (await Promise.all([
 ])).join("\n");
 const robotPowerLib = await readFile(new URL("../src/astribot/lib/robotPower.ts", import.meta.url), "utf8");
 const panel = (await Promise.all([
-  readFile(new URL("../src/astribot/pages/StationDetailSections.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationDetailHeader.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationRobotSection.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationMetadataColumns.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationDetailPanel.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
@@ -54,7 +59,8 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
   assert.match(shared, /className="stations-phase-tabs"/);
   assert.match(shared, /className="stations-toolbar"/);
   assert.match(shared, /className="stations-group stations-robot-group"/);
-  assert.match(page, /<StationGroup key=\{group\.id\}/);
+  assert.match(page, /<StationCardGroup key=\{group\.id\}/);
+  assert.match(page, /<StationGroup \{\.\.\.page\.groupToggle\(group\)\}/);
   assert.match(page, /className="stations-table-clusters"/);
   assert.match(page, /<CardGrid/);
   assert.match(page, /<StationDetailPanel/);
@@ -74,7 +80,7 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
 
 test("one station opens at a time and its detail opens as a dialog", () => {
   assert.match(page, /const \[openKey, setOpenKey\] = useState\(""\)/);
-  assert.match(page, /expanded:\s*overlayState\.openKey === key/);
+  assert.match(page, /expanded=\{overlayState\.openKey === key\}/);
   assert.match(page, /aria-expanded=\{expanded\}/);
   assert.match(page, /const toggleOpen =/);
   assert.match(page, /const closePanel =/);
@@ -334,7 +340,7 @@ test("one rate and one live-stream maximum are set on the page, not on a picture
   for (const picture of [card, dialog]) assert.doesNotMatch(picture, /<select/);
   assert.match(page, /<CameraPreviewDialog[\s\S]*?fps=\{fps\}/);
   assert.match(page, /<CameraWallView[\s\S]*?fps=\{fps\}/);
-  assert.match(page, /liveEnabled:\s*viewState\.cardLive,\s*fps:\s*viewState\.fps/);
+  assert.match(page, /liveEnabled=\{viewState\.cardLive\}\s*fps=\{viewState\.fps\}/);
 });
 
 test("changing the rate restarts the card's single stream at the new fps", () => {
@@ -428,8 +434,7 @@ test("an offline robot offers a bounded re-check and says where the browser stop
   assert.match(page, /const \[recheckKey, setRecheckKey\] = useState\(""\)/);
   assert.match(page, /const recheck = async \(item: StationItem\)/);
   assert.match(page, /await load\(\);\s*\} finally \{\s*setRecheckKey\(""\);/);
-  assert.match(page, /recheckPending=\{actions\.recheckKey === key\}/);
-  assert.match(page, /recheck=\{\{ pending: recheckPending, run: actions\.run \}\}/);
+  assert.match(page, /recheck=\{\{\s*pending: actions\.recheckKey === key,\s*run: \(\) => void actions\.recheck\(item\),\s*\}\}/);
   // The open detail repeats the note and offers the same re-read.
   assert.match(panel, /stationRecoveryHint\(station, now, zh\)/);
   assert.match(panel, /station-detail-recovery/);
@@ -452,7 +457,7 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
   assert.match(page, /const manualRobotRejoin = \(item: StationItem\) =>/);
   assert.match(page, /clusterForStation\(clusters, item\.metadata\.namespace\)/);
   assert.match(page, /method: "machines"/);
-  assert.match(page, /onManual:\s*\(\) => actions\.manualRobotRejoin\(item\)/);
+  assert.match(page, /manual:\s*\(\) => actions\.manualRobotRejoin\(item\)/);
   // Explaining a robot still does not open SSH or delete a record. Submitting a joined robot uses the rejoin API.
   const robotRejoinBody = rejoinHook.slice(rejoinHook.indexOf("const explainRobotRejoin"));
   assert.ok(robotRejoinBody);
@@ -462,7 +467,7 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
 
 test("an online S1U robot offers a confirmed whole-machine restart through the one-shot Node label", () => {
   // The entry exists only for a Bound S1U robot: the tuner that acts on the label is the robot Addon's.
-  assert.match(page, /machineModel\(labels\)\.toLowerCase\(\) === "s1u"/);
+  assert.match(page, /machineModel\(fleet\.labelsOf\(item\)\)\.toLowerCase\(\) === "s1u"/);
   assert.match(page, /stationPhase\(item\) === "Bound"/);
   assert.match(page, /const restartPress = async \(item: StationItem\)/);
   // The confirmation says someone must be on site and that a Run is interrupted, not waited for.
@@ -490,9 +495,9 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(restartHook, /readable && !restartUIDMatches\(target\.nodeUID, observedUID\)/);
   // An older, untracked request on the Node is visible and blocks a second submission.
   assert.match(restartLib, /export function outstandingRestart/);
-  assert.match(page, /outstandingRestart\(restart\.observation\)/);
-  assert.match(page, /restartBlocked/);
-  assert.match(page, /restart\.requests\[key\]/);
+  assert.match(page, /outstandingRestart\(observation\)/);
+  assert.match(page, /blocked:\s*outstanding &&/);
+  assert.match(page, /restart\.requests\[keyOf\(item\)\]/);
   // The card shows the state and the control group; the request is followed on the Node by name on a bounded series.
   assert.match(card, /station-tile-restart/);
   assert.match(card, /station-tile-action-group is-restart/);
@@ -623,7 +628,7 @@ test("the offline recovery line explains the robot boundary and keeps an explici
 
 test("robots keep their places whoever holds them, in a fixed order, and are wanted home together", () => {
   assert.match(page, /useState<FleetSortKey>\("name"\)/);
-  assert.match(page, /pageItems\.filter\(\s*\(item\) => isRobotPlace\(item\)/);
+  assert.match(page, /robots = workers\.filter\(isRobotPlace\)/);
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);
   assert.match(page, /<RobotControls[\s\S]*?robots=\{entries\}[\s\S]*?chosen=\{chosenEntries\}[\s\S]*?power=\{power\}[\s\S]*?zh=\{zh\}[\s\S]*?showMessage=\{false\}[\s\S]*?showCount=\{entries\.length !== holderItems\.length\}[\s\S]*?showStop=\{false\}[\s\S]*?showHome=\{false\}[\s\S]*?\/>/);

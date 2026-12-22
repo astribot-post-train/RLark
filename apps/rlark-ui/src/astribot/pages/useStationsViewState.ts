@@ -24,8 +24,8 @@ import {
   type FleetSortKey,
   type FleetStation,
   type FleetViewMode,
+  type SummaryFilter,
 } from "../lib/stationFleet";
-import type { SummaryFilter } from "./StationsSharedView";
 import { keyOf, selectionKey } from "./useStationsData";
 
 const VIEW_STORAGE_KEY = "rlark.stations.view";

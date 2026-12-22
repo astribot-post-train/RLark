@@ -1,37 +1,48 @@
 import { useState } from "react";
-import { StationHardware } from "./StationHardware";
 import { ChevronDown, Fingerprint } from "lucide-react";
-import type { ClusterSummary } from "../../types";
-import { isControlPlaneLabels } from "../../utils/nodeVisibility";
 import type { StationItem } from "../api";
 import { NodeLinks } from "../components/NodeLinks";
 import { bilingual } from "../i18n";
-import { cameraCells, publishedCameras, type CameraView } from "../lib/cameras";
+import type { CameraView } from "../lib/cameras";
 import { nodeSelfLink } from "../lib/nodeNetwork";
 import { stationHasNodeUIDConflict } from "../lib/nodeRemoval";
-import { isRobotNode } from "../lib/robotPower.js";
-import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
+import { isRobotNode, type RobotPowerAction } from "../lib/robotPower.js";
+import type { SiteNode } from "../lib/siteNodeDisplay";
 import { stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
-import { conditionView, stationDeleteReason } from "../lib/stationDrawer";
+import { stationDetailsID } from "../lib/stationElementIDs";
 import { StationBodyStatePanel } from "./StationBodyStatePanel";
 import {
   StationConflictBanner,
   StationDetailHeader,
-  StationMetadataColumns,
-  StationRobotSection,
-  type StationPower,
-} from "./StationDetailSections";
+  type StationRecordActionsProps,
+} from "./StationDetailHeader";
+import { StationHardware } from "./StationHardware";
+import { StationMetadataColumns } from "./StationMetadataColumns";
+import { StationRobotSection } from "./StationRobotSection";
 import { StationRunningImages } from "./StationRunningImages";
 
-export type { StationPower };
+interface StationOverviewProps
+  extends Pick<
+    StationRecordActionsProps,
+    "station" | "cluster" | "admission" | "zh" | "onRefresh"
+  > {
+  siteNode?: SiteNode;
+  labels?: Record<string, string>;
+  powerNote?: string;
+  repairNote?: string;
+  siteDataState: "loading" | "ready" | "unavailable";
+  refreshError: string;
+  now: number;
+  cameraActive: boolean;
+  onPower: (action: RobotPowerAction, label: string) => void;
+  onZoom: (view: CameraView, trigger: HTMLElement) => void;
+}
 
-// The open station inside StationDetailDialog: identity, network, admission, conditions, robot power and cameras.
-export function StationDetailPanel({
+function StationOverview({
   station,
   cluster,
   siteNode,
   admission,
-  hasNode,
   labels,
   powerNote,
   repairNote,
@@ -39,122 +50,18 @@ export function StationDetailPanel({
   refreshError,
   now,
   zh,
-  power,
-  deleting,
-  admissionPending,
-  onDismiss,
-  onDelete,
-  onReissue,
-  onRevoke,
+  cameraActive,
+  onPower,
   onRefresh,
   onZoom,
-  cameraActive,
-}: {
-  station: StationItem;
-  cluster?: ClusterSummary;
-  siteNode?: SiteNode;
-  admission?: NodeAdmission;
-  hasNode: boolean;
-  labels?: Record<string, string>;
-  powerNote?: string;
-  // The annotation rlark.io/repair: the robot's repair pipeline (repair.py).
-  repairNote?: string;
-  siteDataState: "loading" | "ready" | "unavailable";
-  refreshError: string;
-  now: number;
-  zh: boolean;
-  power: StationPower;
-  deleting: boolean;
-  admissionPending: "reissue" | "revoke" | "";
-  onDismiss: () => void;
-  onDelete: () => void;
-  onReissue: () => void;
-  onRevoke: () => void;
-  onRefresh: () => void;
-  onZoom: (view: CameraView, trigger: HTMLElement) => void;
-  // False while the camera zoom dialog owns the picture: the wall pauses its loops and resumes on return.
-  cameraActive: boolean;
-}) {
+}: StationOverviewProps) {
   const t = bilingual(zh);
   const phase = stationPhase(station);
   const retired = phase === "Retired";
   const robot = isRobotNode(labels) && !retired;
-  const controlPlane = isControlPlaneLabels(labels);
-  const uidConflict = stationHasNodeUIDConflict(station);
-  const canMonitor = robot && !uidConflict && !!station.spec.nodeUID;
-  const [monitor, setMonitor] = useState(() =>
-    new URLSearchParams(window.location.search).get("hardware") ===
-      `${station.metadata.namespace}/${station.metadata.name}`,
-  );
-  const deleteReason = stationDeleteReason(station, hasNode, zh);
-  const detailsID = `station-details-${station.metadata.namespace}-${station.metadata.name}`;
-  const titleID = `${detailsID}-title`;
-  const deleteReasonID = `${detailsID}-delete-reason`;
-
-  const conditions = conditionView(station, now, zh);
-  const cameraList = cameraCells(
-    publishedCameras(siteNode?.cameras),
-    zh,
-    siteDataState !== "unavailable",
-  );
   const bodyStateClusterID = cluster?.id ?? station.spec.clusterID;
-  const cameraIssues = robot
-    ? cameraList.filter(
-        (cell) =>
-          cell.present !== false &&
-          (cell.tone === "failed" ||
-            cell.tone === "pending" ||
-            Boolean(cell.note) ||
-            Boolean(cell.advice)),
-      )
-    : [];
-
-  const reissueDisabled = !cluster || admissionPending === "reissue" || deleting;
-  const revokeDisabled = !cluster || !admission || admissionPending === "revoke" || deleting;
-  const deleteDisabled = Boolean(deleteReason) || deleting || Boolean(admissionPending);
-  const unresolvedCluster = t("集群未确定。", "The cluster is unresolved.");
-  const reissueReason = !cluster ? unresolvedCluster : "";
-  const revokeReason = !cluster
-    ? unresolvedCluster
-    : !admission
-      ? t("该节点没有入网记录。", "This node has no admission record.")
-      : "";
-
   return (
-    <section id={detailsID} className="station-detail-panel" data-monitoring={canMonitor && monitor} aria-labelledby={titleID}>
-      <StationDetailHeader
-        station={station}
-        detailsID={detailsID}
-        titleID={titleID}
-        deleteReasonID={deleteReasonID}
-        phase={phase}
-        controlPlane={controlPlane}
-        uidConflict={uidConflict}
-        reissueDisabled={reissueDisabled}
-        revokeDisabled={revokeDisabled}
-        deleteDisabled={deleteDisabled}
-        reissueReason={reissueReason}
-        revokeReason={revokeReason}
-        deleteReason={deleteReason}
-        admissionPending={admissionPending}
-        deleting={deleting}
-        zh={zh}
-        onRefresh={onRefresh}
-        onReissue={onReissue}
-        onRevoke={onRevoke}
-        onDelete={onDelete}
-        onDismiss={onDismiss}
-      />
-
-      {canMonitor && (
-        <div className="host-tabs">
-          <button type="button" aria-pressed={!monitor} onClick={() => setMonitor(false)}>{t("概览", "Overview")}</button>
-          <button type="button" aria-pressed={monitor} onClick={() => setMonitor(true)}>{t("硬件监控", "Hardware")}</button>
-        </div>
-      )}
-      {canMonitor && monitor ? (
-        <StationHardware key={station.spec.nodeUID} station={station} zh={zh} />
-      ) : <>
+    <>
       {refreshError && (
         <div className="cert-error station-detail-alert" role="alert">
           <span>{refreshError}</span>
@@ -185,9 +92,9 @@ export function StationDetailPanel({
           labels={labels}
           powerNote={powerNote}
           repairNote={repairNote}
-          power={power}
           cameraActive={cameraActive}
           zh={zh}
+          onPower={onPower}
           onZoom={onZoom}
         />
       )}
@@ -214,9 +121,9 @@ export function StationDetailPanel({
           cluster={cluster}
           siteNode={siteNode}
           admission={admission}
+          labels={labels}
           siteDataState={siteDataState}
-          cameraIssues={cameraIssues}
-          conditions={conditions}
+          now={now}
           zh={zh}
         />
         {siteNode && (
@@ -243,7 +150,51 @@ export function StationDetailPanel({
           zh={zh}
         />
       )}
-      </>}
+    </>
+  );
+}
+
+// A link with ?hardware=<namespace>/<name> opens that station on its hardware tab.
+function linkedToHardware({ metadata }: StationItem) {
+  const target = new URLSearchParams(window.location.search).get("hardware");
+  return target === `${metadata.namespace}/${metadata.name}`;
+}
+
+// The open station inside StationDetailDialog: identity, network, admission, conditions, robot power and cameras.
+export function StationDetailPanel(props: StationOverviewProps & StationRecordActionsProps) {
+  const { station, labels, zh } = props;
+  const t = bilingual(zh);
+  const [monitor, setMonitor] = useState(() => linkedToHardware(station));
+  const detailsID = stationDetailsID(station);
+  const canMonitor =
+    isRobotNode(labels) &&
+    stationPhase(station) !== "Retired" &&
+    !stationHasNodeUIDConflict(station) &&
+    Boolean(station.spec.nodeUID);
+  const monitoring = canMonitor && monitor;
+  return (
+    <section
+      id={detailsID}
+      className="station-detail-panel"
+      data-monitoring={monitoring}
+      aria-labelledby={`${detailsID}-title`}
+    >
+      <StationDetailHeader {...props} />
+      {canMonitor && (
+        <div className="host-tabs">
+          <button type="button" aria-pressed={!monitor} onClick={() => setMonitor(false)}>
+            {t("概览", "Overview")}
+          </button>
+          <button type="button" aria-pressed={monitor} onClick={() => setMonitor(true)}>
+            {t("硬件监控", "Hardware")}
+          </button>
+        </div>
+      )}
+      {monitoring ? (
+        <StationHardware key={station.spec.nodeUID} station={station} zh={zh} />
+      ) : (
+        <StationOverview {...props} />
+      )}
     </section>
   );
 }

@@ -7,13 +7,13 @@ import { type RobotPowerAction, robotPowerDesired, robotPowerAfter } from "../li
 import { stationPhase } from "../lib/stationDisplay";
 import {
   computeFleetSummary, extractStationMeta, filterAndSortFleetItems, matchesSummaryFilter,
-  type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode,
+  type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode, type SummaryFilter,
 } from "../lib/stationFleet";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
 import { CameraWallView, FleetPagination, WALL_PAGE_SIZE } from "../pages/CameraWallView";
 import { StationCard } from "../pages/StationCard";
 import { StationDetailDialog } from "../pages/StationDetailDialog";
-import { CardGrid, StationGroup, StationsSharedView, type SummaryFilter } from "../pages/StationsSharedView";
+import { CardGrid, StationGroup, StationsSharedView } from "../pages/StationsSharedView";
 import {
   actionLabels,
   asFleet,
@@ -316,7 +316,7 @@ export function GuestStationsPage({
   // This entry has no admin shell. The shared main column is the scrollport;
   // #root stays overflow:hidden and would clip the list otherwise.
   return <main className="main-area"><StationsSharedView
-    role="guest" zh copy={copy.zh}
+    zh copy={copy.zh}
     phase={{
       value: filters.phase,
       tabs: phaseTabs,
