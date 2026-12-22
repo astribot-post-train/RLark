@@ -32,12 +32,6 @@ preflight_settings() {
 # from here on, comes back with it after a reboot, is answered there, and is where
 # the site network says the control plane is.
 preflight_tunnel() {
-  # Admitted by a code: what an earlier membership computed is older than the
-  # code's document, and would be preferred to it (install.sh does the same).
-  if [ -n "${TUNNEL_ADDRESS:-}" ]; then
-    rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
-    tunnel_of_before "$TUNNEL_ADDRESS"
-  fi
   ADDRESS=$(tunnel_address | head -1) || true
   [ -n "$ADDRESS" ] ||
     fail "this machine has no address in the site tunnel: $TUNNEL_INTERFACE has none, and neither /var/lib/station/wg/last-applied.json nor /etc/rlark/station/bootstrap.json holds a tunnel configuration. The nodes reach the control plane through the tunnel: enroll the machine in the site network first"
@@ -46,8 +40,10 @@ preflight_tunnel() {
   systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 ||
     [ -e /var/lib/station/wg/last-applied.json ] || [ -e /etc/rlark/station/bootstrap.json ] ||
     fail "the tunnel on $TUNNEL_INTERFACE is run by a pod of the cluster this machine would leave, and its configuration is not kept on the machine (/var/lib/station/wg/last-applied.json): the tunnel would not come back after a reboot"
-  # A tunnel that is up already is asked now; one this installer starts, when it has.
-  ! ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 || ! unanswered ||
+  # A tunnel that is up already is asked now; one this installer starts, when it
+  # has, also in the place of an earlier membership's, which holds another address.
+  held=$(tunnel_ip | head -1)
+  ! ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 || [ "${held:-$ADDRESS}" != "$ADDRESS" ] || ! unanswered ||
     fail "no peer of the site tunnel that this machine dials has answered it on $TUNNEL_INTERFACE: no node would reach a control plane here. $B/bin/station-gateway --config $(tunnel_document) --status"
   # The node a control plane was handed over to does not wait to be named: the
   # other nodes learn the name's new address from their agents, whom Station
