@@ -71,7 +71,7 @@ export function JoinNodePage({
     );
   }, []);
   useEffect(() => {
-    siteNetworkApi.get().then(setSiteNetwork).catch(() => setSiteNetwork(undefined));
+    siteNetworkApi.get().then(setSiteNetwork, (reason) => setError((reason as Error).message));
   }, []);
 
   // In one update with the cluster: the panels remount for it and must not start from another cluster's record.
@@ -97,6 +97,11 @@ export function JoinNodePage({
     : zh
       ? "未关联站点"
       : "No linked site";
+  const scanDisabledReason = !siteNetwork
+    ? zh ? "还没读到站点网络" : "Site network not read yet"
+    : siteDiscovery?.enabled
+      ? undefined
+      : zh ? "请先配置站点扫描" : "Configure site discovery first";
   const clusterName = clusters.find((cluster) => cluster.id === clusterID)?.name ?? clusterID;
   const sshJoinOnCluster = sshJoin?.clusterID !== undefined && clusterID === sshJoin.clusterID;
   const sshInitial = sshJoinOnCluster ? sshJoin?.name : undefined;
@@ -140,9 +145,11 @@ export function JoinNodePage({
           </select>
         </label>
         <div className="join-toolbar-context">
-          <span className={`astribot-status-pill join-site-hint${siteDiscovery?.enabled ? " is-ok" : clusterSite ? " is-warn" : ""}`}>
-            {siteHint}
-          </span>
+          {siteNetwork && (
+            <span className={`astribot-status-pill join-site-hint${siteDiscovery?.enabled ? " is-ok" : clusterSite ? " is-warn" : ""}`}>
+              {siteHint}
+            </span>
+          )}
           {clusterSite && !siteDiscovery?.enabled && (
             <button type="button" className="join-inline-link" onClick={onScanSettings}>
               {zh ? "前往配置" : "Configure"}
@@ -190,7 +197,7 @@ export function JoinNodePage({
                 clusterID={clusterID}
                 clusterName={clusterName}
                 site={clusterSite}
-                scanEnabled={Boolean(siteDiscovery?.enabled)}
+                scanDisabledReason={scanDisabledReason}
                 ticked={machineSelection}
                 setTicked={setMachineSelection}
                 onViewProgress={() =>

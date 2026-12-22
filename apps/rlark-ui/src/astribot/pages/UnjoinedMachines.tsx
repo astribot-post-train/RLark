@@ -56,7 +56,7 @@ export function UnjoinedMachines({
   clusterID,
   clusterName,
   site,
-  scanEnabled,
+  scanDisabledReason,
   ticked,
   setTicked,
   onViewProgress,
@@ -67,7 +67,7 @@ export function UnjoinedMachines({
   clusterID: string;
   clusterName: string;
   site: string;
-  scanEnabled: boolean;
+  scanDisabledReason?: string;
   ticked: string[];
   setTicked: (update: string[] | ((current: string[]) => string[])) => void;
   onViewProgress: () => void;
@@ -235,13 +235,7 @@ export function UnjoinedMachines({
             <DiscoveryScanControl
               {...discovery}
               zh={zh}
-              disabledReason={
-                !scanEnabled
-                  ? zh
-                    ? "请先配置站点扫描"
-                    : "Configure site discovery first"
-                  : undefined
-              }
+              disabledReason={scanDisabledReason}
             />
             <button
               type="button"
