@@ -32,7 +32,11 @@ const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog
 const dialogShell = await readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8");
 const fields = await readFile(new URL("../src/astribot/pages/StationFields.tsx", import.meta.url), "utf8");
 const nodeLinks = await readFile(new URL("../src/astribot/components/NodeLinks.tsx", import.meta.url), "utf8");
-const cardsStyles = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");
+const cardsIndex = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");
+const cardsStyles = (await Promise.all(
+  [...cardsIndex.matchAll(/@import "\.\/([\w]+\.css)";/g)].map(([, file]) =>
+    readFile(new URL(`../src/astribot/pages/${file}`, import.meta.url), "utf8")),
+)).join("\n");
 const stationsStyles = await readFile(new URL("../src/astribot/pages/Stations.css", import.meta.url), "utf8");
 const power = await readFile(new URL("../src/astribot/components/useRobotPower.ts", import.meta.url), "utf8");
 const trackedRequests = await readFile(new URL("../src/astribot/components/useTrackedRequests.ts", import.meta.url), "utf8");

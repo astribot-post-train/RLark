@@ -1,0 +1,101 @@
+/* Power, driver and pose commands are one-shot: a fixed toast shows that the command is being sent and then
+   whether the Gateway accepted it. The card's desired state and the next refresh show the robot catching up. */
+.stations-page .stations-power-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 80;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: min(460px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 16px 40px rgb(0 0 0 / .18);
+}
+
+.stations-page .stations-power-toast.is-error {
+  border-color: color-mix(in srgb, var(--red) 42%, var(--line));
+  background: color-mix(in srgb, var(--red) 5%, var(--panel));
+}
+
+.stations-page .stations-power-toast-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 10%, var(--canvas));
+}
+
+.stations-page .stations-power-toast.is-error .stations-power-toast-icon {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 10%, var(--canvas));
+}
+
+.stations-page .stations-power-toast-icon.is-pending {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, var(--canvas));
+}
+
+.stations-page .stations-power-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in srgb, var(--blue) 25%, transparent);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: stations-power-spin .8s linear infinite;
+}
+
+@keyframes stations-power-spin {
+  to { transform: rotate(360deg); }
+}
+
+.stations-page .stations-power-toast-copy { display: grid; flex: 1; gap: 3px; min-width: 0; }
+.stations-page .stations-power-toast-copy strong { font-size: 13px; }
+.stations-page .stations-power-toast-copy p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+
+.stations-page .stations-power-toast-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.stations-page .stations-power-toast-close:hover { color: var(--ink); background: var(--canvas); }
+
+@media (max-width: 520px) {
+  .stations-page .stations-power-toast { right: 12px; bottom: 12px; }
+}
+
+/* The power toast, portalled into whichever dialog is topmost, docks to that dialog's corner. */
+.stations-page .station-detail-dialog > .station-toast-host,
+.stations-page .station-camera-dialog .station-toast-host {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  left: 14px;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.stations-page .stations-power-toast-in-dialog {
+  position: static;
+  width: min(460px, 100%);
+  pointer-events: auto;
+}
+
+.stations-page .station-camera-dialog .station-toast-host { right: 14px; bottom: 52px; }

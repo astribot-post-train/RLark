@@ -93,6 +93,9 @@ test("Station link labels paint above the hit areas of crossing wires", async ()
   const label = source.indexOf('className="station-map-link"');
   assert.ok(wire >= 0 && label > wire);
   assert.match(source.slice(label), /role="button"/);
+  const drawnWires = source.indexOf("<LinkWire");
+  const drawnLabels = source.indexOf("<LinkLabel");
+  assert.ok(drawnWires >= 0 && drawnLabels > drawnWires);
 });
 
 test("site drill-down expands after the global topology with independent traffic directions", async () => {

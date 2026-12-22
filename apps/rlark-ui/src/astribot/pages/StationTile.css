@@ -1,0 +1,267 @@
+.stations-page .station-tile {
+  display: grid;
+  grid-auto-rows: min-content;
+  gap: 10px;
+  min-width: 0;
+  align-self: stretch;
+  /* Rows keep their own height: a shorter tile leaves the extra room at its end instead of a dock stretched
+     around empty space, so every card's controls stay as compact as its own content. */
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-tile.is-retired { opacity: .62; }
+.stations-page .station-tile-media { display: grid; gap: 8px; min-width: 0; }
+
+.stations-page .station-tile-main {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #101418;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.stations-page .station-tile.is-alert .station-tile-main {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--orange) 62%, transparent), 0 10px 30px color-mix(in srgb, var(--orange) 14%, transparent);
+}
+
+.stations-page .station-tile.is-expanded .station-tile-main {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--blue) 58%, transparent);
+}
+
+/* The only overlay: identity and state on a top gradient. The picture's lower edge stays free; the hardware controls
+   live in the dock under it. It lets clicks through to the picture except on its own controls. */
+.stations-page .station-tile-overlay.is-top {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 34px;
+  color: #fff;
+  background: linear-gradient(rgb(9 13 18 / .9) 0%, rgb(9 13 18 / .84) 52%, rgb(9 13 18 / .5) 80%, rgb(9 13 18 / 0) 100%);
+  pointer-events: none;
+}
+
+.stations-page .station-tile-overlay.is-top :is(button, input, select, a, .station-tile-measured-fps) { pointer-events: auto; }
+
+/* The top line wraps instead of squeezing the state label: identity keeps a usable width, and the camera line
+   drops below the robot's name on a narrow card. */
+.stations-page .station-tile-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; min-width: 0; }
+
+.stations-page .station-tile .station-card-check { margin-top: 4px; }
+.stations-page .station-tile-name { display: grid; flex: 1 1 170px; gap: 2px; min-width: 0; }
+
+/* The camera line always has its own line under the name, one line high whether or not it has text: values that
+   change every frame never re-wrap the name or move the lines below. */
+.stations-page .station-tile-title { display: grid; gap: 2px; min-width: 0; }
+
+.stations-page .station-tile-name h3,
+.stations-page .station-tile-name h3 .node-name {
+  margin: 0;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  text-shadow: 0 1px 10px rgb(0 0 0 / .65);
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-tile-name small { display: flex; flex-wrap: wrap; gap: 2px 6px; color: rgb(255 255 255 / .72); font-size: 11px; }
+
+.stations-page .station-tile-name .station-tile-camera-metrics {
+  display: block;
+  min-width: 0;
+  min-height: 1.4em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgb(255 255 255 / .9);
+  font-variant-numeric: tabular-nums;
+}
+
+.stations-page .station-tile-name small .inline-code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(255 255 255 / .78);
+  font-size: 11px;
+}
+
+/* The rate the browser actually received, or that the picture is snapshots: one short mono value to the left of the
+   online label. */
+.stations-page .station-tile-measured-fps {
+  flex: none;
+  width: 8.5em;
+  text-align: right;
+  color: rgb(255 255 255 / .82);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 6px rgb(0 0 0 / .6);
+}
+
+.stations-page .station-tile-phase {
+  flex: none;
+  font-size: 12px;
+  font-weight: 650;
+  text-shadow: 0 1px 6px rgb(0 0 0 / .6);
+}
+
+/* The tile's details entry: a short labelled capsule that stays legible on any frame behind it, and never wraps
+   into the robot's name or the rate beside it. */
+.stations-page .station-tile-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 28px;
+  padding: 0 9px 0 10px;
+  border: 1px solid rgb(255 255 255 / .36);
+  border-radius: 9px;
+  background: rgb(6 10 12 / .44);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(2px);
+  text-shadow: 0 1px 6px rgb(0 0 0 / .5);
+}
+
+.stations-page .station-tile-expand-label { line-height: 1.2; }
+.stations-page .station-tile-expand:hover { background: rgb(6 10 12 / .66); border-color: rgb(255 255 255 / .52); }
+.stations-page .station-tile-expand:focus-visible { outline: 2px solid rgb(255 255 255 / .72); outline-offset: 2px; }
+.stations-page .station-tile-tags { display: flex; flex-wrap: wrap; gap: 4px 12px; color: rgb(255 255 255 / .82); font-size: 11px; }
+.stations-page .station-tile-tag { display: inline-flex; align-items: center; gap: 5px; }
+.stations-page .station-tile-tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: rgb(255 255 255 / .55); }
+
+.stations-page .station-tile-tag.is-good::before,
+.stations-page .station-tile-tag.is-status-online::before { background: #58d68d; }
+
+.stations-page .station-tile-tag.is-warning { color: rgb(255 226 178 / .96); }
+.stations-page .station-tile-tag.is-warning::before { background: var(--orange); }
+.stations-page .station-tile-rtt.is-slow { color: rgb(255 226 178 / .96); }
+.stations-page .station-tile-tag.is-alert { color: rgb(255 205 210 / .96); }
+.stations-page .station-tile-tag.is-alert::before { background: var(--red); }
+.stations-page .station-tile-tag.is-muted { color: rgb(255 255 255 / .5); }
+
+.stations-page .station-tile-tag.is-muted::before,
+.stations-page .station-tile-tag.is-status-offline::before { background: rgb(255 255 255 / .45); }
+
+/* The dock answers the tile's state too, so the ring that flags a problem ends where the operator acts. */
+.stations-page .station-tile.is-alert .station-tile-dock { border-color: color-mix(in srgb, var(--orange) 52%, var(--line)); }
+
+.stations-page .station-tile.is-expanded .station-tile-dock { border-color: color-mix(in srgb, var(--blue) 44%, var(--line)); }
+.stations-page .station-tile-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+
+/* The tile's fact row is one three-column grid so neighboring tiles line up too. */
+.stations-page .station-tile-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 18px;
+  margin: 0;
+  padding: 0 2px;
+}
+
+.stations-page .station-tile-facts div,
+.stations-page .station-inv-facts div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+
+.stations-page .station-tile-facts dt,
+.stations-page .station-inv-facts dt { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+
+.stations-page .station-tile-facts dd,
+.stations-page .station-inv-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A station the plane does not see as Bound: the last report and tunnel state are above, and this line says what the
+   manual re-check does and where it stops (a machine and a site link both unreachable need someone on site). */
+.stations-page .station-tile-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--orange) 7%, var(--panel));
+}
+
+.stations-page .station-tile-recovery-note { flex: 1 1 220px; min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.stations-page .station-tile-recovery-actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
+
+.stations-page .station-tile-recheck {
+  flex: none;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stations-page .station-tile-recheck:hover:not(:disabled) { border-color: color-mix(in srgb, var(--blue) 48%, var(--line)); }
+.stations-page .station-tile-recheck:disabled { opacity: .6; cursor: default; }
+
+/* A robot's Rejoin shows the assessed recovery path: the line takes the orange "needs an operator" tone, and the
+   explicit manual entry sits beside the button rather than being the button's default action. */
+.stations-page .station-tile-recovery.is-unavailable {
+  border-color: color-mix(in srgb, var(--orange) 55%, var(--line));
+}
+
+.stations-page .station-tile-rejoin-manual { border-style: dashed; }
+
+.stations-page .station-tile-recovery.is-failed {
+  border-color: color-mix(in srgb, var(--red) 55%, var(--line));
+  background: color-mix(in srgb, var(--red) 8%, var(--panel));
+}
+
+.stations-page .station-tile-rejoin-status { color: color-mix(in srgb, var(--blue) 76%, var(--ink)); }
+.stations-page .station-tile-rejoin-status.is-Running { color: color-mix(in srgb, var(--orange) 76%, var(--ink)); }
+.stations-page .station-tile-rejoin-status.is-Succeeded { color: var(--green-ink); }
+
+.stations-page .station-tile-rejoin-status.is-Failed,
+.stations-page .station-tile-rejoin-status.is-Blocked { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
+
+@container stations-frame (max-width: 720px) {
+  /* A phone card is too narrow for a gradient that leaves the picture readable: the identity and controls get
+     their own dark band above the picture instead, and the frame keeps its own brightness. Desktop keeps the
+     overlay over the picture. */
+  .stations-page .station-tile > .station-tile-media > .station-tile-main {
+    display: flex;
+    flex-direction: column;
+  }
+  .stations-page .station-tile-overlay.is-top {
+    position: static;
+    order: -1;
+    padding: 10px 12px 12px;
+    background: #0b1016;
+  }
+  .stations-page .station-tile > .station-tile-media > .station-tile-main > .station-camera { order: 0; }
+}
+
+/* A tile's picture is dark while there is none yet, as it is under one, and a robot that is away keeps its place. */
+.stations-page .station-tile .station-camera-frame { background: #101418; }
+
+.stations-page .station-tile-placeholder { color: rgb(255 255 255 / .62); font-size: 14px; font-weight: 600; }
+
+/* The robot's vendor page, a tag that opens it in a new tab. */
+.stations-page a.station-tile-vendor { color: inherit; text-decoration: none; }
+
+.stations-page a.station-tile-vendor:hover { text-decoration: underline; }

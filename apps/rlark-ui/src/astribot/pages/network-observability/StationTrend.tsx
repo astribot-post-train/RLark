@@ -5,6 +5,7 @@ import {
   type stationSegmentTrend,
   type StationTrendMetric,
 } from "../../lib/stationTrends";
+import "./station-trend.css";
 
 type Props = {
   samples: ReturnType<typeof stationSegmentTrend>;

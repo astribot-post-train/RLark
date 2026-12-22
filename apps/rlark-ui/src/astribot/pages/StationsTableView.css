@@ -93,13 +93,6 @@
 .stations-table-row > [role="cell"] > .stations-table-alert {
   color: var(--red);
 }
-.stations-table-row .station-tile-pill {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  padding: 2px 7px;
-  white-space: nowrap;
-}
 .stations-table-row .station-tile-pill.is-ready {
   color: var(--green);
 }

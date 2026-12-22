@@ -1,0 +1,105 @@
+/* The picture is the cell. Each video box is a real 16:9 rectangle, sized from the
+   content area (below the filters, above the footer) and centered. object-fit: contain
+   fills that box for a 16:9 frame, so the layout does not add side bars. Offline,
+   conflict, empty and error states use the same box. The name and status line match
+   the picture width and sit on its bottom edge. */
+.stations-page .stations-wall {
+  --wall-gap: 10px;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+
+.stations-wall-grid {
+  display: grid;
+  grid-template-columns: repeat(5, var(--wall-video, minmax(0, 1fr)));
+  gap: var(--wall-gap, 10px);
+  align-items: start;
+  justify-content: center;
+  width: max-content;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+.stations-wall-tile {
+  display: flex;
+  flex-direction: column;
+  width: var(--wall-video, 100%);
+  min-width: 0;
+  height: auto;
+  overflow: hidden;
+  border: 0;
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.stations-wall-tile[data-severity="3"] { box-shadow: inset 0 0 0 1px var(--red); }
+
+.stations-page .stations-wall-tile .station-tile-media {
+  flex: 0 0 auto;
+  display: block;
+  width: 100%;
+  min-height: 0;
+}
+
+.stations-page .stations-wall-tile .station-tile-main {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  min-height: 0;
+  border-radius: 0;
+  background: #101418;
+}
+
+/* The button fills the ratio box in both the live and the failed states, so a missing
+   frame, a still, or a broken image cannot change the cell size. */
+.stations-page .stations-wall-tile .station-camera.is-big {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.stations-page .stations-wall-tile .station-camera-frame,
+.stations-page .stations-wall-tile .station-camera.is-big .station-camera-frame,
+.stations-page .stations-wall-tile .station-camera.is-missing .station-camera-frame,
+.stations-page .stations-wall-tile .station-camera.is-empty .station-camera-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #101418;
+}
+
+.stations-page .stations-wall-tile .station-camera-frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  background: transparent;
+}
+
+.stations-wall-tile footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.stations-wall-tile footer strong { overflow: hidden; text-overflow: ellipsis; }
+.stations-wall-tile footer .status { margin-inline-start: auto; }
+.stations-wall-tile footer .stations-table-alert { overflow: hidden; text-overflow: ellipsis; }

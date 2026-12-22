@@ -1,0 +1,132 @@
+.stations-page .station-camera {
+  position: relative;
+  display: block;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: var(--canvas);
+  color: var(--ink);
+  text-align: left;
+  cursor: zoom-in;
+}
+
+.stations-page .station-camera-frame {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--canvas);
+  color: var(--muted);
+}
+
+.stations-page .station-camera-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The big view's <img> waits in the DOM for its first streamed frame; the explicit rule beats the frame's
+   display:block so no empty image box shows before then. */
+.stations-page .station-camera-frame img[hidden] { display: none; }
+
+.stations-page .station-camera-frame svg { color: var(--muted); }
+
+.stations-page .station-camera.is-missing {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+}
+
+.stations-page .station-camera.is-missing .station-camera-frame { background: transparent; }
+
+.stations-page .station-camera-caption {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 14px 7px 6px;
+  border-radius: 0 0 10px 10px;
+  color: #fff;
+  background: linear-gradient(transparent, rgb(0 0 0 / .86));
+  font-size: 12px;
+}
+
+.stations-page .station-camera-caption strong { color: #fff; font-size: 12px; font-weight: 650; }
+
+.stations-page .station-camera-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 72%;
+  overflow: hidden;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stations-page .station-camera-state i { flex: none; width: 5px; height: 5px; border-radius: 50%; background: #a8efd0; }
+.stations-page .station-camera-state.is-pending i { background: #ffd181; }
+.stations-page .station-camera-state.is-failed i { background: #ff9eae; }
+.stations-page .station-camera-state.is-stopped i { background: #c9ced6; }
+.stations-page .station-camera.is-missing .station-camera-caption { background: transparent; color: var(--muted); }
+.stations-page .station-camera.is-missing .station-camera-caption strong { color: var(--muted); }
+.stations-page .station-camera.is-missing .station-camera-state { color: var(--muted); }
+
+.stations-page .station-camera.is-big {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.stations-page .station-camera.is-big .station-camera-frame { aspect-ratio: 16 / 10; border-radius: 0; }
+.stations-page .station-camera.is-big.is-missing { border: 0; }
+.stations-page .station-camera.is-big.is-empty { cursor: default; }
+.stations-page .station-camera.is-big.is-empty .station-camera-frame { color: rgb(255 255 255 / .4); }
+
+.stations-page .station-camera-pin {
+  position: absolute;
+  z-index: 2;
+  bottom: 8px;
+  right: 8px;
+  padding: 4px 8px;
+  border: 1px solid rgb(255 255 255 / .30);
+  border-radius: 999px;
+  background: rgb(12 16 22 / .82);
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+}
+
+.stations-page button.station-camera-pin { cursor: pointer; }
+
+/* A small camera's frame age and fetch time, and its version on a line of its own, over the top of its picture. */
+.stations-page .station-camera-metrics {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 4px 7px 10px;
+  border-radius: 10px 10px 0 0;
+  color: #e8edf3;
+  background: linear-gradient(rgb(0 0 0 / .72), transparent);
+  font-size: 10.5px;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.stations-page .station-camera-metrics > span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

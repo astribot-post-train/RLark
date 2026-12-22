@@ -1,0 +1,108 @@
+.stations-page .station-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stations-page :is(.station-expand, .station-tile-expand, .station-inv-expand) svg { transition: transform 150ms ease; }
+.stations-page :is(.station-expand, .station-tile-expand, .station-inv-expand) svg.is-open { transform: rotate(180deg); }
+
+.stations-page .station-control-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+  max-width: 920px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.stations-page .station-control-row.is-expanded { border-color: color-mix(in srgb, var(--blue) 46%, var(--line)); }
+
+.stations-page .station-control-name {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 150px;
+}
+
+.stations-page .station-control-name h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-control-name small { color: var(--muted); font-size: 11px; }
+.stations-page .station-control-row > .status { flex: none; }
+.stations-page .station-control-row .station-expand { flex: none; margin-left: auto; }
+
+/* Inventory rows: the quiet list. */
+.stations-page .stations-inv-list { display: grid; min-width: 0; }
+
+.stations-page .station-inv-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 11px 10px;
+  border-bottom: 1px solid var(--line);
+  transition: background 140ms ease;
+}
+
+.stations-page .station-inv:hover .station-inv-row,
+.stations-page .station-inv:focus-within .station-inv-row { background: color-mix(in srgb, var(--canvas) 55%, var(--panel)); }
+
+.stations-page .station-inv.is-retired { opacity: .62; }
+
+.stations-page .station-inv-icon,
+.stations-page .station-inv-expand {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.stations-page .station-inv-icon {
+  background: color-mix(in srgb, var(--canvas) 70%, var(--panel));
+}
+
+.stations-page .station-inv-name { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.stations-page .station-inv-name h3 { margin: 0; color: var(--ink); font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.stations-page .station-inv-name small { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--muted); font-size: 11px; }
+.stations-page .station-inv-name small .is-alert { color: color-mix(in srgb, var(--red) 72%, var(--ink)); font-weight: 600; }
+.stations-page .station-inv-status { flex: none; font-size: 12px; }
+.stations-page .station-inv-status i { width: 7px; height: 7px; }
+
+/* Fixed-width fact columns so 运行时间 / 重启次数 / 最近上报 line up across every row. */
+.stations-page .station-inv-facts { display: grid; flex: none; grid-template-columns: repeat(3, 158px); margin: 0; }
+
+.stations-page .station-inv-facts dt { width: 58px; }
+
+.stations-page .station-inv-facts dd {
+  flex: 1;
+}
+
+.stations-page .station-inv-expand {
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.stations-page .station-inv-expand:hover { color: var(--ink); background: var(--canvas); }
+
+/* Column counts follow the frame's real width (sidebar and zoom included), not the window's. */
+@container stations-frame (max-width: 1160px) {
+  .stations-page .station-inv-row { flex-wrap: wrap; gap: 8px 14px; }
+  .stations-page .station-inv-facts { flex-basis: 100%; order: 5; padding-left: 44px; }
+  .stations-page .station-inv-expand { margin-left: auto; }
+}
