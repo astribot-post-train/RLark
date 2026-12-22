@@ -406,3 +406,35 @@ test("a refused cluster action stays told in its dialog through the polls", asyn
   await poll();
   assert.equal(only("ClusterActionConfirmDialog").error, "jobs are running");
 });
+
+test("a relay is switched on the site network as it is now, whatever was written since the page opened", async () => {
+  const { react, render } = hookRuntime();
+  const hub = (nodeName, relay) => ({ clusterID: "c", nodeName, relay, endpoints: [{ scope: "Public", address: nodeName }] });
+  let version = 1, nodes = [hub("a", true), hub("b", false)];
+  const spec = () => ({ resourceVersion: String(version), nodes });
+  const { PublicRelays } = loadPage("../components/PublicRelays.tsx", {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    "./useAction": { useAction: useActionOf(react) },
+    "../api": { siteNetworkApi: {
+      spec: async () => spec(),
+      updateSpec: async (sent) => {
+        if (sent.resourceVersion !== String(version)) return refused("the SiteNetwork changed meanwhile");
+        nodes = sent.nodes;
+        version += 1;
+        const saved = spec();
+        version += 1; // the station controller's status
+        return saved;
+      },
+    } },
+  });
+  const page = () => render(() => PublicRelays({ zh: false, disabled: false }));
+  const switches = () => findAll(page(), ({ type }) => type === "input").map(({ props }) => props);
+  page();
+  await settle();
+  for (const [index, checked] of [[1, true], [0, false]]) {
+    switches()[index].onChange({ target: { checked } });
+    await settle();
+  }
+  assert.deepEqual(alerts(page()), []);
+  assert.deepEqual(nodes.map((node) => node.relay), [false, true]);
+});

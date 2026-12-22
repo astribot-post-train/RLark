@@ -47,6 +47,22 @@ test("a refresh keeps what is typed, and a save sends it for the version shown",
   assert.equal(page.hook.current.notices.lab.text, "Settings saved.");
 });
 
+test("a save goes through when only the controller's status was written since the page read", async () => {
+  const page = await edited(() => view("3", ["10.0.1.0/24"]));
+  page.server.set(view("2", ["10.0.0.0/24"]));
+  page.hook.current.save(page.site());
+  await settled();
+  assert.equal(page.server.sent[0].resourceVersion, "2");
+});
+
+test("settings another administrator saved since the page read are not written over", async () => {
+  const page = await edited((server) => { throw new ApiError(server.sent[0].resourceVersion === "2" ? 500 : 409, "conflict"); });
+  page.server.set(view("2", ["10.0.9.0/24"]));
+  page.hook.current.save(page.site());
+  await settled();
+  assert.deepEqual([ranges(page), page.hook.current.notices.lab.tone, page.errors], [["10.0.9.0/24"], "warning", []]);
+});
+
 test("a save another administrator was ahead of shows their settings and says so", async () => {
   const page = await edited((server) => { server.set(view("2", ["10.0.9.0/24"])); throw new ApiError(409, "conflict"); });
   page.hook.current.save(page.site());
