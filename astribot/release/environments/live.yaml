@@ -39,10 +39,6 @@ station:
   # that joins reaches it before it has a tunnel.
   bootstrapDir: /home/server/rl/management/station-bootstrap
   bootstrapURL: https://192.168.60.173:18443
-  # rlark-ksyun-gpu's container node reads the unit's drop-in line by line (f145e5bc); the next full release carries that
-  # in its station-wireguard and drops this entry.
-  gatewayPrograms:
-    rlark-ksyun-gpu: registry.rlark.internal:5443/rlark/station-wireguard@sha256:b3012f13f2547f1c68a1d26f2a9f12bab050637b49bf884c632409dd535f22ab
 # The installer Station API serves: the release's installer-live, which a release's build makes of the release's tree
 # (astribot/release/run.sh, Dockerfile.installer) over this base, with the site registry's CA, the first trust a machine it
 # installs has. The base gives Kubernetes v1.36.6, containerd, the CNI and the image archives (install-v1.36.6-ff8958a,
