@@ -16,10 +16,16 @@
 #   reboot              the vendor's restart of the robot (Orin and x86) unless the driver runs or the motors are on
 set -Eeuo pipefail
 
+HERE=$(dirname "$(realpath "${BASH_SOURCE[0]}")")  # what install takes is beside this script
 PROFILE=/etc/rlark/s1u/node_profile.env
+BODIES=/etc/rlark/s1u/bodies.json  # each body's cameras: the one list the device layer and the video read
 SELF=/usr/local/sbin/rlark-s1u-profile
+HOST_CPUS=/usr/local/sbin/rlark-s1u-host-cpus
+BOOT_REPORT=/usr/local/sbin/rlark-s1u-boot-report
+UNITS=/etc/systemd/system
+KUBELET_CONFIG=/etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf
+CPU_MANAGER_STATE=/var/lib/kubelet/cpu_manager_state
 STATE=/run/rlark/s1u
-PORTS=/etc/sysctl.d/90-rlark-s1u.conf
 SCHEDULER=/sys/kernel/debug/sched  # the fair scheduler's tunables (kernel 5.13 on)
 NOMACHINE_CONFIG=/usr/NX/etc/server.cfg  # NoMachine's server, the vendor's remote desktop
 BEFORE=$STATE/before  # the host's values as apply found them this boot
@@ -49,44 +55,65 @@ allowed() {  # the CPUs a thread may run on: allowed /proc/PID or /proc/PID/task
 }
 
 install_profile() {
-  # The profile given, else the one beside this script (the repository's), else the one already installed.
-  local source=${1:-$(dirname "$(realpath "$0")")/node_profile.env}
-  [[ -f $source ]] || source=$PROFILE
   mkdir -p "$BACKUP" "$STATE"
-  write "$PROFILE" 644 < "$source"
-  # Each body's cameras, for the robot's device layer and video (the one list both read).
-  write "${PROFILE%/*}/bodies.json" 644 < "$(dirname "$source")/bodies.json"
-  [[ $(realpath "$0") == "$SELF" ]] || write "$SELF" 755 < "$0"
+  write "$PROFILE" 644 < "${1:-$HERE/node_profile.env}"
   source "$PROFILE"
-  # k8s's daemons (kubelet and its container runtime), whose containers start on their CPUs. kubelet reads
-  # /etc/kubernetes/kubelet.conf.d (below), as RLark's installer starts it.
-  local unit start
+  write "$BODIES" 644 < "$HERE/bodies.json"
+  write "$HOST_CPUS" 755 < "$HERE/host_cpus.py"
+  write "$SELF" 755 < "$HERE/node_profile.sh"
   # systemd's view of the units as they are on disk: a drop-in that removes itself at kubelet's start (an
   # uninstall's) is still loaded until a reload.
   systemctl daemon-reload
+  install_cpu_drop_ins
+  local configuration; configuration=$(kubelet_configuration)
+  write "$KUBELET_CONFIG" 644 <<< "$configuration"
+  # At boot, before k8s is up: what apply sets.
+  write $UNITS/rlark-s1u-profile.service 644 < "$HERE/rlark-s1u-profile.service"
+  # Every boot timed from the power button, milestone by milestone.
+  write "$BOOT_REPORT" 755 < "$HERE/boot_report.py"
+  write $UNITS/rlark-s1u-boot-report.service 644 < "$HERE/rlark-s1u-boot-report.service"
+  systemctl daemon-reload
+  systemctl enable --quiet rlark-s1u-profile.service rlark-s1u-boot-report.service
+  rmdir "$BACKUP" 2>/dev/null || true
+  if ((${#changed[@]})); then
+    printf 'installed: %s\n' "${changed[@]}"
+    [[ ! -d $BACKUP ]] || echo "backups: $BACKUP"
+  fi
+}
+
+install_cpu_drop_ins() {
+  # k8s's daemons (kubelet and its container runtime), whose containers start on their CPUs. "-": kubelet starts
+  # whatever its step says (RLark's installer may have reset the node meanwhile).
+  local unit start
   for unit in $(kubernetes_units); do
     start=
-    # "-": kubelet starts whatever this step says (RLark's installer may have reset the node meanwhile).
     [[ $unit != kubelet ]] || start="ExecStartPre=-$SELF kubelet"
-    write /etc/systemd/system/$unit.service.d/rlark-s1u-cpu.conf 644 <<UNIT
+    write $UNITS/$unit.service.d/rlark-s1u-cpu.conf 644 <<UNIT
 # scripts/deploy/robot/node_profile.sh: S1U_KUBERNETES_CPUS.
 [Service]
 CPUAffinity=$(cpus "$S1U_KUBERNETES_CPUS")
 $start
 UNIT
   done
+}
+
+kubelet_configuration() {
   # The Pods' CPUs, by kubelet's own CPU manager: S1U_SDK_CPUS, S1U_DEVICE_CPUS and S1U_KUBERNETES_CPUS are
   # the Pods' pool, everything else of the host is reserved and kept out of it. Within the pool the device layer
   # keeps itself to the first two by its own affinity; kubelet cannot be made to give it exactly those (it hands
-  # out this CPU's single-thread cores first: device_pod.yaml). Their memory together: S1U_KUBERNETES_MEMORY_MIB.
+  # out this CPU's single-thread cores first: device_pod.yaml). Pods without exclusive CPUs run on all but the
+  # exclusive ones, the reserved CPUs too unless strict-cpu-reservation takes them out.
+  # The Pods' memory together: S1U_KUBERNETES_MEMORY_MIB.
+  # A changed byte here is a restart of every robot's kubelet, its comment lines included.
   local total; total=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
-  write /etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf 644 <<CONFIG
+  cat <<CONFIG
 # scripts/deploy/robot/node_profile.sh, of the host's $total MiB and $(nproc --all) CPUs.
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 cpuManagerPolicy: static
 reservedSystemCPUs: "$(reserved)"
-$(strict)
+cpuManagerPolicyOptions:
+  strict-cpu-reservation: "true"
 systemReserved:
   memory: $((total - S1U_KUBERNETES_MEMORY_MIB))Mi
 # Stated whole: a kubelet given some thresholds drops its defaults for the others.
@@ -100,43 +127,6 @@ imageGCHighThresholdPercent: $S1U_IMAGE_GC_HIGH_PERCENT
 imageGCLowThresholdPercent: $S1U_IMAGE_GC_LOW_PERCENT
 imageMaximumGCAge: $S1U_IMAGE_GC_MAXIMUM_AGE
 CONFIG
-  # At boot, before k8s is up: what apply sets.
-  write /etc/systemd/system/rlark-s1u-profile.service 644 <<UNIT
-[Unit]
-Description=s1u-robot: the robot x86 follows its node profile ($PROFILE)
-Before=kubelet.service
-# The fair scheduler's tunables are files of debugfs.
-After=sys-kernel-debug.mount
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=$SELF apply
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-  # Every boot timed from the power button, milestone by milestone (boot_report.py).
-  write /usr/local/sbin/rlark-s1u-boot-report 755 < "$(dirname "$(realpath "$0")")/boot_report.py"
-  write /etc/systemd/system/rlark-s1u-boot-report.service 644 <<UNIT
-[Unit]
-Description=s1u-robot: how long this boot took, milestone by milestone ($STATE/boot_report.json)
-DefaultDependencies=no
-After=local-fs.target
-
-[Service]
-ExecStart=/usr/bin/python3 /usr/local/sbin/rlark-s1u-boot-report
-
-[Install]
-WantedBy=sysinit.target
-UNIT
-  systemctl daemon-reload
-  systemctl enable --quiet rlark-s1u-profile.service rlark-s1u-boot-report.service
-  rmdir "$BACKUP" 2>/dev/null || true
-  if ((${#changed[@]})); then
-    printf 'installed: %s\n' "${changed[@]}"
-    [[ -d $BACKUP ]] && echo "backups: $BACKUP"
-  fi
 }
 
 kubernetes_units() {  # kubelet and the container runtime it talks to (kubelet's configuration names its socket)
@@ -144,15 +134,6 @@ kubernetes_units() {  # kubelet and the container runtime it talks to (kubelet's
   socket=$(sed -n 's|^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\}$|\1|p' /var/lib/kubelet/config.yaml)
   pid=$(ss -Hxlp | awk -v socket="$socket" '$5 == socket' | grep -o 'pid=[0-9]*' | head -1)
   echo "kubelet $(ps -o unit= -p "${pid#pid=}" | sed 's/\.service$//')"
-}
-
-strict() {
-  # The static CPU manager's shared pool, which every Pod without exclusive CPUs runs on, is all CPUs but the
-  # exclusive ones: the reserved CPUs too, unless strict-cpu-reservation takes them out (on by default from kubelet
-  # 1.33; an unknown option stops an older kubelet): else such Pods get every CPU instead of S1U_KUBERNETES_CPUS.
-  local minor
-  minor=$("/proc/$(systemctl show -p MainPID --value kubelet)/exe" --version | sed -E 's/.*v1\.([0-9]+).*/\1/')
-  ((minor < 33)) || printf 'cpuManagerPolicyOptions:\n  strict-cpu-reservation: "true"\n'
 }
 
 ranges() {  # "3-5,8-9" as the kernel prints a CPU list
@@ -173,15 +154,14 @@ kubelet() {
   # options than its configuration's now (a profile written since, e.g. for a newer kubelet): it then starts from
   # none and assigns the running containers again. Which configuration the state is of is kept beside it (kubelet
   # rewrites the state at every container, so its age says nothing); status reads it as what kubelet runs with.
-  local state=/var/lib/kubelet/cpu_manager_state
-  if ! grep -q '"policyName":"static"' $state 2>/dev/null || [[ $(configured) != "$(cat $state.profile 2>/dev/null)" ]]; then
-    rm -f $state
+  if ! grep -q '"policyName":"static"' $CPU_MANAGER_STATE 2>/dev/null || ! started_with_its_configuration; then
+    rm -f $CPU_MANAGER_STATE
   fi
-  configured > $state.profile
+  sha256sum < $KUBELET_CONFIG > $CPU_MANAGER_STATE.profile
 }
 
-configured() {
-  sha256sum < /etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf
+started_with_its_configuration() {
+  [[ $(sha256sum < $KUBELET_CONFIG) == "$(cat $CPU_MANAGER_STATE.profile 2>/dev/null)" ]]
 }
 
 uninstall() {
@@ -189,47 +169,45 @@ uninstall() {
   mkdir -p "$BACKUP"
   [[ ! -f $PROFILE ]] || { source "$PROFILE"; operator_keys remove; }
   systemctl disable --quiet rlark-s1u-profile.service rlark-s1u-boot-report.service 2>/dev/null || true
-  local path original
-  for path in "$PROFILE" "${PROFILE%/*}/bodies.json" \
-      /etc/systemd/system/*.service.d/rlark-s1u-cpu.conf \
-      /etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf \
-      /etc/systemd/system/rlark-s1u-profile.service /etc/systemd/system/rlark-s1u-boot-report.service \
-      /usr/local/sbin/rlark-s1u-boot-report "$SELF" /var/lib/kubelet/cpu_manager_state.profile; do
+  local path
+  # The last line is an earlier profile version's: the sysctl drop-in, the CPU drop-ins of system.conf.d and slice.d.
+  for path in "$PROFILE" "$BODIES" $UNITS/*.service.d/rlark-s1u-cpu.conf $KUBELET_CONFIG \
+      $UNITS/rlark-s1u-profile.service $UNITS/rlark-s1u-boot-report.service \
+      "$BOOT_REPORT" "$HOST_CPUS" "$SELF" $CPU_MANAGER_STATE.profile \
+      /etc/sysctl.d/90-rlark-s1u.conf /etc/systemd/system.conf.d/rlark-s1u.conf $UNITS/*.slice.d/rlark-s1u-cpu.conf; do
     [[ -f $path ]] || continue
     install -D -m 600 "$path" "$BACKUP$path"
     rm "$path"
     changed+=("$path")
   done
-  rmdir --ignore-fail-on-non-empty /etc/rlark/s1u /etc/systemd/system/*.service.d 2>/dev/null || true
+  rmdir --ignore-fail-on-non-empty /etc/rlark/s1u $UNITS/*.service.d $UNITS/*.slice.d 2>/dev/null || true
   rm -rf /var/lib/rlark/s1u
-  # Compat: robots installed by an earlier profile version may still carry the sysctl drop-in ($PORTS),
-  # system.conf.d/slice.d CPU drop-ins, or a backed-up /etc/default/grub that the current install no longer writes.
-  for path in $PORTS /etc/systemd/system.conf.d/rlark-s1u.conf /etc/systemd/system/*.slice.d/rlark-s1u-cpu.conf; do
-    [[ -f $path ]] || continue
-    install -D -m 600 "$path" "$BACKUP$path"
-    rm "$path"
-    changed+=("$path")
-  done
-  rmdir --ignore-fail-on-non-empty /etc/systemd/system/*.slice.d 2>/dev/null || true
-  original=$(ls /var/backups/rlark-s1u/*/etc/default/grub 2>/dev/null | head -1)
-  if [[ -n $original ]] && ! cmp -s "$original" /etc/default/grub; then
-    install -D -m 600 /etc/default/grub "$BACKUP/etc/default/grub"
-    install -m 644 "$original" /etc/default/grub
-    update-grub
-    changed+=("/etc/default/grub: $(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub) (from $original)")
-  fi
+  restore_grub
   # kubelet refuses to start without the static policy on the state the static policy left. For its next start
   # only: the state goes, and this line with it.
-  if [[ -f /var/lib/kubelet/cpu_manager_state ]] && ! grep -q '"policyName":"none"' /var/lib/kubelet/cpu_manager_state; then
-    install -D -m 644 /dev/stdin /etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf <<UNIT
+  if [[ -f $CPU_MANAGER_STATE ]] && ! grep -q '"policyName":"none"' $CPU_MANAGER_STATE; then
+    install -D -m 644 /dev/stdin $UNITS/kubelet.service.d/rlark-s1u-cpu.conf <<UNIT
 # Left by rlark-s1u-profile uninstall for kubelet's next start, which removes it.
 [Service]
-ExecStartPre=-/bin/rm -f /var/lib/kubelet/cpu_manager_state /etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf
+ExecStartPre=-/bin/rm -f $CPU_MANAGER_STATE $UNITS/kubelet.service.d/rlark-s1u-cpu.conf
 UNIT
   fi
   systemctl daemon-reload
   rmdir "$BACKUP" 2>/dev/null || true
   ((${#changed[@]} == 0)) || printf 'removed: %s\n' "${changed[@]}"
+}
+
+restore_grub() {
+  # An earlier profile version set the kernel's command line: the vendor's, where that version backed it up.
+  local backups original
+  backups=(/var/backups/rlark-s1u/*/etc/default/grub)
+  original=${backups[0]}
+  if [[ -f $original ]] && ! cmp -s "$original" /etc/default/grub; then
+    install -D -m 600 /etc/default/grub "$BACKUP/etc/default/grub"
+    install -m 644 "$original" /etc/default/grub
+    update-grub
+    changed+=("/etc/default/grub: $(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub) (from $original)")
+  fi
 }
 
 facts() {
@@ -241,7 +219,6 @@ facts() {
   pid=$(systemctl show -p MainPID --value "$runtime")
   kubelet=$(systemctl show -p MainPID --value kubelet)
   config=$(tr '\0' '\n' < "/proc/$pid/cmdline" | grep -A1 -x -- --config | tail -1)
-  config=${config:-/etc/containerd/config.toml}
   echo "model os=$(. /etc/os-release; echo "$ID $VERSION_ID")"
   echo "model kernel=$(uname -r)"
   echo "model machine=$(cat /sys/class/dmi/id/product_name), $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs), $(nproc --all) CPUs, $(awk '/^MemTotal:/ {print int($2 / 1048576 + 0.5)}' /proc/meminfo) GiB"
@@ -253,7 +230,7 @@ facts() {
   # Its arguments but the ones that are this node's: its name, its address, the labels it registers with.
   echo "model kubelet arguments=$(tr '\0' '\n' < "/proc/$kubelet/cmdline" | tail -n +2 | grep -v -e '^--node-ip=' -e '^--hostname-override=' -e '^--node-labels=' | xargs)"
   echo "model kernel isolation=$(tr ' ' '\n' < /proc/cmdline | grep -E '^(isolcpus|rcu_nocbs|systemd.unified_cgroup_hierarchy)=' | xargs)"
-  echo "model node profile=$(cat "$PROFILE" /etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf | sha256sum | cut -c1-16)"
+  echo "model node profile=$(cat "$PROFILE" "$KUBELET_CONFIG" | sha256sum | cut -c1-16)"
   # A credential is a value: a key of containerd's registry configuration given one (its empty section header
   # [...registry.auths] is none), or kubelet's own file.
   echo "model registry credentials on the node=$(
@@ -290,59 +267,23 @@ shares_of() {  # a unit's CPU shares, as systemd has them (its default is no num
 }
 
 drop_ins() {  # the units install gave their CPUs: kubelet and its container runtime, running or not
-  local path; for path in /etc/systemd/system/*.service.d/rlark-s1u-cpu.conf; do
+  local path; for path in $UNITS/*.service.d/rlark-s1u-cpu.conf; do
     path=${path%.service.d/*}; echo "${path##*/}"
   done
 }
 
-host_cpus() {  # host_cpus move|check|reset: the CPUs the host's own threads run on
-  # The CPUs S1U_SDK_CPUS and S1U_DEVICE_CPUS are the robot's device layer's. move takes every thread of the host off
-  # them (kernel threads, the Pods' and, of the vendor driver, its realtime threads aside: those belong on
-  # S1U_VENDOR_REALTIME_CPUS, where they pin themselves until a CPU shield of the vendor's teleoperation moved them),
-  # systemd itself among them, whose children inherit it; kubelet and its container runtime go to S1U_KUBERNETES_CPUS.
-  # check prints those move would move. reset gives the host's threads back the CPUs the kernel gives them.
-  python3 - "$1" "$(cpus "$S1U_HOST_CPUS")" "$(cpus "$S1U_VENDOR_REALTIME_CPUS")" "$(cpus "$S1U_SDK_CPUS,$S1U_DEVICE_CPUS")" \
-    "$(cpus "$S1U_KUBERNETES_CPUS")" "$S1U_VENDOR_DRIVER" "$(drop_ins)" <<'PYTHON'
-import glob, os, sys
-verb, driver, units = sys.argv[1], sys.argv[6], ["/%s.service" % unit for unit in sys.argv[7].split()]
-host, realtime, device, kubernetes = ({int(cpu) for cpu in text.split()} for text in sys.argv[2:6])
-isolated = {cpu for part in open("/sys/devices/system/cpu/isolated").read().strip().split(",") if part
-            for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)}
-moved = {}
-for status in glob.glob("/proc/[0-9]*/task/[0-9]*/stat"):
-    process, task = status.split("/")[2], int(status.split("/")[4])
-    try:
-        text = open(status).read()
-        if int(text.rsplit(")", 1)[1].split()[6]) & 0x00200000:  # PF_KTHREAD
-            continue
-        group, name = open("/proc/%s/cgroup" % process).read(), open("/proc/%s/comm" % process).read().strip()
-        now, fifo = os.sched_getaffinity(task), os.sched_getscheduler(task) in (os.SCHED_FIFO, os.SCHED_RR)
-    except OSError:  # it ended meanwhile
-        continue
-    ours = any(line.endswith(unit) for unit in units for line in group.splitlines())
-    if "kubepods" in group:
-        continue
-    if verb == "reset":
-        wanted = set(range(os.cpu_count())) - isolated if now == host or ours and now == kubernetes else now
-    elif ours:
-        wanted = now if now <= kubernetes else kubernetes
-    elif name == driver and fifo:
-        wanted = now if now <= realtime else realtime
-    else:
-        wanted = (now - device - realtime or host) if now & device else now
-    if wanted != now:
-        if verb != "check":
-            try:
-                os.sched_setaffinity(task, wanted)
-            except OSError:
-                continue
-        moved[name] = moved.get(name, 0) + 1
-print(" ".join("%s:%d" % item for item in sorted(moved.items()))[:300])
-PYTHON
+host_cpus() {  # host_cpus move|check|reset: the CPUs the host's own threads run on (host_cpus.py)
+  python3 "$HOST_CPUS" "$1" --host "$S1U_HOST_CPUS" --realtime "$S1U_VENDOR_REALTIME_CPUS" \
+    --device "$S1U_SDK_CPUS,$S1U_DEVICE_CPUS" --kubernetes "$S1U_KUBERNETES_CPUS" \
+    --driver "$S1U_VENDOR_DRIVER" --units "$(drop_ins)"
 }
 
 queueing() {  # the qdiscs that hold an interface's packets (a multiqueue root, mq, only spreads them over its queues)
   tc qdisc show dev "$1" | awk '$2 != "mq" {print $2}' | sort -u | xargs
+}
+
+precise_slices() {  # HRTICK or NO_HRTICK
+  tr ' ' '\n' < $SCHEDULER/features | grep -x -e HRTICK -e NO_HRTICK
 }
 
 before() {  # before NAME VALUE: keeps the first value of NAME this boot
@@ -433,7 +374,7 @@ apply() {
   before governor "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2> /dev/null)"
   before ports "$(sysctl -n net.ipv4.ip_local_reserved_ports)"
   for name in latency_ns min_granularity_ns wakeup_granularity_ns; do before $name "$(cat $SCHEDULER/$name)"; done
-  before features "$(tr ' ' '\n' < $SCHEDULER/features | grep -x -e HRTICK -e NO_HRTICK)"
+  before features "$(precise_slices)"
   # A host without frequency scaling (switched off in its firmware; a virtual machine) has no governor to set, which
   # status reports: the rest of what apply does is not the governor's to hold up.
   for governor in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
@@ -449,14 +390,7 @@ apply() {
   done < <(shares)
   moved=$(host_cpus move)
   [[ -z $moved ]] || echo "moved to their CPUs: $moved"
-  # NoMachine's download of its own updates keeps a core of the host busy for days (nxrunner --update): the server
-  # checks for none, and a download under way is stopped.
-  if [[ -f $NOMACHINE_CONFIG ]] && ! grep -qx 'UpdateFrequency 0' "$NOMACHINE_CONFIG"; then
-    sed -i '/^#\?UpdateFrequency /d' "$NOMACHINE_CONFIG"
-    echo 'UpdateFrequency 0' >> "$NOMACHINE_CONFIG"
-    echo "NoMachine checks for no updates"
-  fi
-  ! pkill -f '^/usr/NX/bin/nxrunner.bin --update' || echo "stopped NoMachine's update download"
+  stop_nomachine_updates
   [[ ! -s $STATE/orin_host_keys ]] || orin_keys place
   [[ ! -f $STATE/operator_keys ]] || operator_keys place
   echo "$S1U_SCHEDULER_PERIOD_NS" > $SCHEDULER/latency_ns
@@ -465,90 +399,144 @@ apply() {
   echo HRTICK > $SCHEDULER/features
 }
 
+stop_nomachine_updates() {
+  # NoMachine's download of its own updates keeps a core of the host busy for days (nxrunner --update): the server
+  # checks for none, and a download under way is stopped.
+  if [[ -f $NOMACHINE_CONFIG ]] && ! grep -qx 'UpdateFrequency 0' "$NOMACHINE_CONFIG"; then
+    sed -i '/^#\?UpdateFrequency /d' "$NOMACHINE_CONFIG"
+    echo 'UpdateFrequency 0' >> "$NOMACHINE_CONFIG"
+    echo "NoMachine checks for no updates"
+  fi
+  ! pkill -f '^/usr/NX/bin/nxrunner.bin --update' || echo "stopped NoMachine's update download"
+}
+
+robot_interface() {  # the interface on the robot's own network
+  ip -4 -o addr show to "$S1U_ROS_IP_ADDRESS" | awk '{print $2}'
+}
+
+connection_of() {  # NetworkManager's connection of an interface
+  nmcli -g GENERAL.CONNECTION device show "$1"
+}
+
 network() {
   # Everything but the robot's own network leaves through the Orin: the default route, in NetworkManager's
   # connection for the next boot and on the running host.
   local device
-  device=$(ip -4 -o addr show to "$S1U_ROS_IP_ADDRESS" | awk '{print $2}')
-  if [[ -n $device && -z $(ip -4 route show default via "$S1U_ORIN_IP_ADDRESS" dev "$device") ]]; then
-    nmcli connection modify "$(nmcli -g GENERAL.CONNECTION device show "$device")" ipv4.gateway "$S1U_ORIN_IP_ADDRESS"
+  device=$(robot_interface)
+  [[ -n $device ]] || return 0
+  if [[ -z $(ip -4 route show default via "$S1U_ORIN_IP_ADDRESS" dev "$device") ]]; then
+    nmcli connection modify "$(connection_of "$device")" ipv4.gateway "$S1U_ORIN_IP_ADDRESS"
     ip route replace default via "$S1U_ORIN_IP_ADDRESS" dev "$device" proto static metric 100
     echo "default route via $S1U_ORIN_IP_ADDRESS on $device"
   fi
-  # And it holds its own address there, nothing else: what an earlier site left in the connection (addresses, and
-  # routes with such an address as source, which the Orin does not forward under) is taken out of it, for the next
-  # boot, and off the running host. RLark's own routes on the interface are not the connection's and stay.
-  local connection kept address route via
-  if [[ -n $device ]]; then
-    connection=$(nmcli -g GENERAL.CONNECTION device show "$device")
-    kept=$(nmcli -g ipv4.addresses,ipv4.routes connection show "$connection" | xargs)
-    if [[ $kept != "$S1U_ROS_IP_ADDRESS/24" ]]; then
-      while read -r route via _; do  # "198.19.0.0/24 192.168.0.11 0 src=198.19.31.251", as NetworkManager lists them
-        [[ -z $route ]] || ip route del "$route" via "$via" dev "$device" proto static 2> /dev/null || true
-      done < <(nmcli -g ipv4.routes connection show "$connection" | tr ',' '\n')
-      nmcli connection modify "$connection" ipv4.addresses "$S1U_ROS_IP_ADDRESS/24" ipv4.routes ""
-      echo "the connection $connection keeps $S1U_ROS_IP_ADDRESS/24 and no route (it kept: $kept)"
-    fi
-    for address in $(ip -4 -o addr show dev "$device" | awk '{print $4}'); do
-      if [[ ${address%/*} != "$S1U_ROS_IP_ADDRESS" ]]; then
-        ip addr del "$address" dev "$device"
-        echo "address $address taken off $device"
-      fi
-    done
-    # The episode stream and the inference requests leave here in one tunnel: fq_codel gives each inner flow its
-    # turn (WireGuard keeps the inner packet's flow hash), so a request does not queue behind the stream.
-    if [[ $(queueing "$device") != fq_codel ]]; then
-      tc qdisc replace dev "$device" root fq_codel
-      echo "fq_codel on $device"
-    fi
+  keep_own_address "$device"
+  # The episode stream and the inference requests leave here in one tunnel: fq_codel gives each inner flow its
+  # turn (WireGuard keeps the inner packet's flow hash), so a request does not queue behind the stream.
+  if [[ $(queueing "$device") != fq_codel ]]; then
+    tc qdisc replace dev "$device" root fq_codel
+    echo "fq_codel on $device"
   fi
+}
+
+keep_own_address() {
+  # The interface holds the robot's own address, nothing else: what an earlier site left in the connection (addresses,
+  # and routes with such an address as source, which the Orin does not forward under) is taken out of it, for the next
+  # boot, and off the running host. RLark's own routes on the interface are not the connection's and stay.
+  local device=$1 connection kept address route via
+  connection=$(connection_of "$device")
+  kept=$(nmcli -g ipv4.addresses,ipv4.routes connection show "$connection" | xargs)
+  if [[ $kept != "$S1U_ROS_IP_ADDRESS/24" ]]; then
+    while read -r route via _; do  # "198.19.0.0/24 192.168.0.11 0 src=198.19.31.251", as NetworkManager lists them
+      [[ -z $route ]] || ip route del "$route" via "$via" dev "$device" proto static 2> /dev/null || true
+    done < <(nmcli -g ipv4.routes connection show "$connection" | tr ',' '\n')
+    nmcli connection modify "$connection" ipv4.addresses "$S1U_ROS_IP_ADDRESS/24" ipv4.routes ""
+    echo "the connection $connection keeps $S1U_ROS_IP_ADDRESS/24 and no route (it kept: $kept)"
+  fi
+  for address in $(ip -4 -o addr show dev "$device" | awk '{print $4}'); do
+    if [[ ${address%/*} != "$S1U_ROS_IP_ADDRESS" ]]; then
+      ip addr del "$address" dev "$device"
+      echo "address $address taken off $device"
+    fi
+  done
 }
 
 driver_runs() {
   pgrep -x "$S1U_VENDOR_DRIVER" > /dev/null
 }
 
+rule() {  # rule NAME ACTUAL EXPECTED [KUBELET]: status's $drift where it does not hold; KUBELET: until kubelet restarts
+  if [[ $2 == "$3" ]]; then
+    echo "ok     $1: ${2:-none}"
+  else
+    echo "${4:-DRIFT}  $1: ${2:-none} (profile: ${3:-none})"
+    drift=1
+  fi
+}
+
 status() {
   source "$PROFILE"
-  local drift=0 unit
-  rule() {  # rule NAME ACTUAL EXPECTED [KUBELET]: where only a restart of kubelet makes it hold
-    if [[ $2 == "$3" ]]; then echo "ok     $1: ${2:-none}"; else echo "${4:-DRIFT}  $1: ${2:-none} (profile: ${3:-none})"; drift=1; fi
-  }
+  local drift=0
+  status_cpus
+  status_network
+  status_orin_addresses
+  status_scheduler
+  status_keys
+  status_services
+  status_kubelet
+  status_disk
+  status_notes
+  return $drift
+}
+
+status_cpus() {
   rule "CPUs the vendor isolates (kernel command line)" "$(cat /sys/devices/system/cpu/isolated)" "$(ranges "$S1U_VENDOR_REALTIME_CPUS")"
   rule "systemd's CPUs (what it starts inherits them)" "$(allowed /proc/1)" "$(ranges "$S1U_HOST_CPUS")"
   rule "threads of the host not on their CPUs" "$(host_cpus check)" ""
   rule "governor of every CPU" \
     "$(cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort -u | xargs)" "$S1U_CPU_GOVERNOR"
+}
+
+status_network() {
   # The uplink: this host holds its address on the robot's network and no other, everything else leaves through
   # the Orin, which forwards it under its own address (s1u-orin-uplink.service there, kept by orin.py), whatever
   # address and uplink the Orin has.
-  local device
-  device=$(ip -4 -o addr show to "$S1U_ROS_IP_ADDRESS" | awk '{print $2}')
-  rule "addresses on the robot's interface $device" "$(ip -4 -o addr show dev "$device" | awk '{print $4}' | cut -d/ -f1 | xargs)" \
-    "$S1U_ROS_IP_ADDRESS"
-  rule "what the connection of $device keeps for the next boot (addresses, routes)" \
-    "$(nmcli -g ipv4.addresses,ipv4.routes connection show "$(nmcli -g GENERAL.CONNECTION device show "$device")" | xargs)" \
-    "$S1U_ROS_IP_ADDRESS/24"
+  local device addresses kept
+  device=$(robot_interface)
+  addresses=$(ip -4 -o addr show dev "$device" | awk '{print $4}' | cut -d/ -f1 | xargs) || true
+  kept=$(nmcli -g ipv4.addresses,ipv4.routes connection show "$(connection_of "$device")" | xargs) || true
+  rule "addresses on the robot's interface $device" "$addresses" "$S1U_ROS_IP_ADDRESS"
+  rule "what the connection of $device keeps for the next boot (addresses, routes)" "$kept" "$S1U_ROS_IP_ADDRESS/24"
   rule "queueing of $device's transmit queues" "$(queueing "$device")" fq_codel
   rule "default route" "$(ip -4 route show default | grep -o 'via [0-9.]*' | sort -u | xargs)" "via $S1U_ORIN_IP_ADDRESS"
   # As an image pull reaches it, with the source address the routes pick.
   rule "the site's registry answers this host (${S1U_IMAGE_REGISTRY%:*})" \
     "$(ping -c 1 -W 2 "${S1U_IMAGE_REGISTRY%:*}" > /dev/null 2>&1 && echo yes || echo no)" yes
+}
+
+status_orin_addresses() {
   # The Orin's uplink addresses as its container last read them (orin.py): the x86 holding one of them answers
   # for the Orin or is hidden by it.
-  if [[ -f $STATE/orin_addresses ]]; then
-    rule "addresses of the Orin's uplink that this host holds too" \
-      "$(comm -12 <(tr ' ' '\n' < $STATE/orin_addresses | sort) <(hostname -I | tr ' ' '\n' | sort) | xargs)" ""
-    # All the uplink asks of a site: an address for the Orin that is not of the robot's own network (the Orin
-    # could not tell the site from the robot), and a way from there to the Hubs, which the tunnel itself shows.
-    rule "addresses of the Orin's uplink inside the robot's own network ${S1U_ROS_IP_ADDRESS%.*}.0/24" \
-      "$(tr ' ' '\n' < $STATE/orin_addresses | grep "^${S1U_ROS_IP_ADDRESS%.*}\." | xargs)" ""
-  else
+  if [[ ! -f $STATE/orin_addresses ]]; then
     echo "note   addresses of the Orin's uplink: not read yet (the Orin's container)"
+    return
   fi
-  rule "fair scheduler: period, slice, wakeup lead (ns), precise slices" \
-    "$(cat $SCHEDULER/latency_ns) $(cat $SCHEDULER/min_granularity_ns) $(cat $SCHEDULER/wakeup_granularity_ns) $(tr ' ' '\n' < $SCHEDULER/features | grep -x -e HRTICK -e NO_HRTICK)" \
+  local own=${S1U_ROS_IP_ADDRESS%.*}
+  rule "addresses of the Orin's uplink that this host holds too" \
+    "$(comm -12 <(tr ' ' '\n' < $STATE/orin_addresses | sort) <(hostname -I | tr ' ' '\n' | sort) | xargs)" ""
+  # All the uplink asks of a site: an address for the Orin that is not of the robot's own network (the Orin
+  # could not tell the site from the robot), and a way from there to the Hubs, which the tunnel itself shows.
+  rule "addresses of the Orin's uplink inside the robot's own network $own.0/24" \
+    "$(tr ' ' '\n' < $STATE/orin_addresses | grep "^$own\." | xargs)" ""
+}
+
+status_scheduler() {
+  local tunables
+  tunables="$(cat $SCHEDULER/latency_ns) $(cat $SCHEDULER/min_granularity_ns) $(cat $SCHEDULER/wakeup_granularity_ns)" || true
+  rule "fair scheduler: period, slice, wakeup lead (ns), precise slices" "$tunables $(precise_slices)" \
     "$S1U_SCHEDULER_PERIOD_NS $S1U_SCHEDULER_SLICE_NS $S1U_SCHEDULER_WAKEUP_NS HRTICK"
+}
+
+status_keys() {
   if [[ -s $STATE/orin_host_keys ]]; then
     rule "accounts that know the Orin by other ssh host keys than it has" "$(orin_keys check | xargs)" ""
   else
@@ -557,6 +545,10 @@ status() {
   if [[ -f $STATE/operator_keys ]]; then
     rule "people's ssh keys of $S1U_OPERATOR_ACCOUNT as RLark's SSH key page has them" "$(operator_keys check && echo same || echo other)" same
   fi
+}
+
+status_services() {
+  local unit
   if [[ -f $NOMACHINE_CONFIG ]]; then
     rule "NoMachine's update checks and downloads" "$(grep -x 'UpdateFrequency [0-9]*' "$NOMACHINE_CONFIG" | xargs)$(
       pgrep -f '^/usr/NX/bin/nxrunner.bin --update' > /dev/null && echo ', downloading')" "UpdateFrequency 0"
@@ -564,17 +556,23 @@ status() {
   rule "local ports kept from outgoing connections" "$(sysctl -n net.ipv4.ip_local_reserved_ports)" "$S1U_LOCAL_PORTS"
   rule "CPU shares (login sessions, system services, the vendor's units)" \
     "$(while read -r unit _; do shares_of "$unit"; done < <(shares) | xargs)" "$(shares | cut -d' ' -f2 | xargs)"
+}
+
+status_kubelet() {
+  local unit policy started="started before its configuration"
   for unit in $(kubernetes_units); do
     rule "$unit's affinity" "$(allowed "/proc/$(systemctl show -p MainPID --value $unit)")" "$S1U_KUBERNETES_CPUS" \
       "$([[ $unit != kubelet ]] || echo KUBELET)"
   done
   # kubelet reads its configuration when it starts: one written since holds only after a restart.
-  rule "kubelet's CPU manager" "$(grep -o '"policyName":"[a-z]*"' /var/lib/kubelet/cpu_manager_state | cut -d'"' -f4), $(
-    [[ $(configured) == "$(cat /var/lib/kubelet/cpu_manager_state.profile 2>/dev/null)" ]] \
-      && echo "started with its configuration" || echo "started before its configuration")" \
-    "static, started with its configuration" KUBELET
+  policy=$(grep -o '"policyName":"[a-z]*"' $CPU_MANAGER_STATE | cut -d'"' -f4) || true
+  ! started_with_its_configuration || started="started with its configuration"
+  rule "kubelet's CPU manager" "$policy, $started" "static, started with its configuration" KUBELET
   rule "Pods' memory limit (MiB)" \
     "$(($(cat /sys/fs/cgroup/memory/kubepods.slice/memory.limit_in_bytes) / 1048576))" "$S1U_KUBERNETES_MEMORY_MIB" KUBELET
+}
+
+status_disk() {
   # Room on the disk, before kubelet removes images and evicts Pods for it: each filesystem of kubelet's state and
   # its container runtime's.
   local target free
@@ -582,19 +580,21 @@ status() {
     if ((free >= S1U_DISK_FREE_PERCENT)); then
       echo "ok     free space on $target: $free %"
     else
-      echo "DRIFT  free space on $target: $free % (profile: at least $S1U_DISK_FREE_PERCENT %)"; drift=1
+      echo "DRIFT  free space on $target: $free % (profile: at least $S1U_DISK_FREE_PERCENT %)"
+      drift=1
     fi
   done < <(df --output=target,pcent /var/lib /var/lib/kubelet | tail -n +2 | sort -u | awk '{print $1, 100 - $2}')
-  # The SDK core is in the Pods' pool, so another Pod's thread is allowed there: a note, not a rule kubelet can hold.
+}
+
+status_notes() {  # what no rule can hold
+  local pool clock
+  # The SDK core is in the Pods' pool, so another Pod's thread is allowed there.
   echo "note   CPUs $S1U_SDK_CPUS (the SDK's) are in the Pods' pool: kept free by the host's threads' affinity and the device layer's own, not by kubelet"
-  # Not a rule (a kubelet before 1.33 cannot hold it): where the Pods without exclusive CPUs may run.
-  echo "note   the shared pool of Pods without exclusive CPUs: $(grep -o '"defaultCpuSet":"[^"]*"' \
-    /var/lib/kubelet/cpu_manager_state | cut -d'"' -f4) (profile: $S1U_KUBERNETES_CPUS, kubelet $([[ -n $(strict) ]] \
-    && echo "keeps the reserved CPUs out" || echo "before 1.33 lets them use the reserved CPUs too"))"
-  # Not a rule either (a robot cut off from the site keeps its device layer): the clock against the site's time.
-  echo "note   clock against the site's time source ${S1U_SITE_TIME_SOURCE:-(none in the profile)}: $(cat "$STATE/clock.json" 2>/dev/null || echo not measured)"
-  mkdir -p "$STATE"
-  return $drift
+  pool=$(grep -o '"defaultCpuSet":"[^"]*"' $CPU_MANAGER_STATE | cut -d'"' -f4) || true
+  echo "note   the shared pool of Pods without exclusive CPUs: $pool (profile: $S1U_KUBERNETES_CPUS, kubelet keeps the reserved CPUs out)"
+  # A robot cut off from the site keeps its device layer, whatever its clock's offset.
+  clock=$(cat "$STATE/clock.json" 2>/dev/null || echo not measured)
+  echo "note   clock against the site's time source ${S1U_SITE_TIME_SOURCE:-(none in the profile)}: $clock"
 }
 
 case "${1:-}" in

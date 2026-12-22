@@ -39,6 +39,9 @@ HOST = "/host"  # the host's /run/rlark/s1u
 INSTALL_SPEC, INSTALL_STATE = "rlark.io/node-install-spec", "rlark.io/node-install-state"
 READER = ThreadPoolExecutor(1)
 ON_HOST = "/run/rlark/s1u"
+# What node_profile.sh install takes from beside itself, itself included.
+HOST_FILES = ("node_profile.sh", "node_profile.env", "bodies.json", "host_cpus.py", "boot_report.py",
+              "rlark-s1u-profile.service", "rlark-s1u-boot-report.service")
 STATE, REPORT = "rlark.io/node-profile-state", "rlark.io/node-profile-report"
 BOOT = "rlark.io/boot-report"
 CATEGORY = "rlark.io/node-category"
@@ -482,7 +485,7 @@ def watch(requested):
 
 def main():
     keep_api_server()
-    for name in ("node_profile.sh", "node_profile.env", "boot_report.py", "bodies.json"):
+    for name in HOST_FILES:
         shutil.copy(f"{SOURCE}/{name}", f"{HOST}/{name}")
     category = kube.node_metadata().get("labels", {}).get(CATEGORY)
     if category != "robot":
@@ -508,7 +511,7 @@ def main():
     with open(RESTART_OWNER, "w") as owner:
         owner.write("s1u-robot\n")
     profile = hashlib.sha256(b"".join(open(f"{SOURCE}/{name}", "rb").read() for name in (
-        "node_profile.sh", "node_profile.env", "node_spec.py"))).hexdigest()[:16]
+        *HOST_FILES, "node_spec.py"))).hexdigest()[:16]
     # The Addon's timeSource: declared, the clock must be locked to it. An empty one comes as no variable at all.
     source = os.environ.get("S1U_SITE_TIME_SOURCE", "")
     # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too: what this container runs

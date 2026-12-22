@@ -465,19 +465,17 @@ esac
     for name in ("ip", "nmcli", "ping", "hostname", "tc"):
         (tmp_path / name).chmod(0o755)
     environment = {"PATH": "%s:/usr/bin:/bin" % tmp_path, "STUB": str(tmp_path)}
-    rules = "#" + script.split("  # The uplink: this host holds its address", 1)[1].split('  rule "fair scheduler', 1)[0]
-
     def drift(addresses):
         (tmp_path / "orin_addresses").write_text(addresses + "\n")
-        return subprocess.run(["bash", "-c", 'source %s; source $PROFILE; rule() { [[ $2 == "$3" ]] || echo "$1: $2"; }\ncheck() {\n%s\n}\ncheck'
-                               % (tmp_path / "library.sh", rules)], capture_output=True, text=True, env=environment).stdout.splitlines()
+        return subprocess.run(["bash", "-c", 'source %s; source $PROFILE; rule() { [[ $2 == "$3" ]] || echo "$1: $2"; }\n'
+                                             "status_network; status_orin_addresses" % (tmp_path / "library.sh")],
+                              capture_output=True, text=True, env=environment).stdout.splitlines()
 
     assert drift("192.168.31.5") == ["queueing of enp2s0's transmit queues: pfifo_fast", "default route: ",
                                      "the site's registry answers this host (registry.rlark.internal): no"]
-    default = "#" + script.split("  # Everything but the robot's own network leaves through the Orin", 1)[1].split("\n}\n", 1)[0]
+    network = "source %s; source $PROFILE; network" % (tmp_path / "library.sh")
     for _ in range(2):
-        subprocess.run(["bash", "-c", "source %s; source $PROFILE\ndefault() {\n%s\n}\ndefault" % (tmp_path / "library.sh", default)],
-                       check=True, env=environment)
+        subprocess.run(["bash", "-c", network], check=True, env=environment)
     assert (tmp_path / "calls").read_text() == ("nmcli connection modify Wired connection 3 ipv4.gateway 192.168.0.11\n"
                                                 "tc qdisc replace dev enp2s0 root fq_codel\n")
     (tmp_path / "masquerade").touch()
@@ -491,8 +489,8 @@ esac
         "what the connection of enp2s0 keeps for the next boot (addresses, routes): 192.168.0.10/24, 192.168.31.250/32 "
         "198.19.0.0/24 192.168.0.11 0 src=192.168.31.250, 10.11.0.0/16 192.168.0.11"]
     (tmp_path / "calls").unlink()
-    said = [subprocess.run(["bash", "-c", "source %s; source $PROFILE\ndefault() {\n%s\n}\ndefault" % (tmp_path / "library.sh", default)],
-                           check=True, env=environment, capture_output=True, text=True).stdout for _ in range(2)]
+    said = [subprocess.run(["bash", "-c", network], check=True, env=environment, capture_output=True, text=True).stdout
+            for _ in range(2)]
     assert (tmp_path / "calls").read_text().splitlines() == [
         "ip route del 198.19.0.0/24 via 192.168.0.11 dev enp2s0 proto static",
         "ip route del 10.11.0.0/16 via 192.168.0.11 dev enp2s0 proto static",
@@ -506,18 +504,55 @@ esac
 printf 'Mounted on Use%%\\n/ %s%%\\n/ %s%%\\n' "$(cat $STUB/used)" "$(cat $STUB/used)"
 """)
     (tmp_path / "df").chmod(0o755)
-    space = "#" + script.split("  # Room on the disk, before kubelet removes images", 1)[1].split('  echo "note   CPUs', 1)[0]
 
     def room(used):
         (tmp_path / "used").write_text(str(used))
-        return subprocess.run(["bash", "-c", "source %s; source $PROFILE\ncheck() {\n%s\n}\ncheck"
-                               % (tmp_path / "library.sh", space)], capture_output=True, text=True, env=environment).stdout.splitlines()
+        return subprocess.run(["bash", "-c", "source %s; source $PROFILE; status_disk" % (tmp_path / "library.sh")],
+                              capture_output=True, text=True, env=environment).stdout.splitlines()
 
     assert room(60) == ["ok     free space on /: 40 %"]
     assert room(81) == ["DRIFT  free space on /: 19 % (profile: at least 20 %)"]
     assert drift("192.168.31.251") == ["addresses of the Orin's uplink that this host holds too: 192.168.31.251"]
     assert drift("192.168.0.57 10.9.9.9") == [
         "addresses of the Orin's uplink inside the robot's own network 192.168.0.0/24: 192.168.0.57"]
+
+
+def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
+    """Everything install writes is gone after uninstall, backed up, on a robot no earlier version changed the boot of."""
+    root = tmp_path / "root"
+    script = (TUNER / "node_profile.sh").read_text().rsplit('case "${1:-}" in', 1)[0]
+    for path in ("/etc/", "/usr/local/", "/run/", "/var/"):
+        script = script.replace(path, "%s%s" % (root, path))
+    (tmp_path / "library.sh").write_text(script.replace('HERE=$(dirname "$(realpath "${BASH_SOURCE[0]}")")', "HERE=%s" % TUNER))
+    for name, body in (("systemctl", 'echo "$*" >> %s/calls' % tmp_path), ("update-grub", "exit 1")):
+        (tmp_path / name).write_text("#!/bin/sh\n%s\n" % body)
+        (tmp_path / name).chmod(0o755)
+
+    def run(command):
+        return subprocess.run(["bash", "-c", "source %s; kubernetes_units() { echo kubelet containerd-fleet; }; operator_keys() { :; }; %s" % (
+            tmp_path / "library.sh", command)], capture_output=True, text=True, env={"PATH": "%s:/usr/bin:/bin" % tmp_path})
+
+    installed = run("install_profile")
+    assert installed.returncode == 0, installed.stderr
+    files = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
+    assert files == [
+        "etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf", "etc/rlark/s1u/bodies.json", "etc/rlark/s1u/node_profile.env",
+        "etc/systemd/system/containerd-fleet.service.d/rlark-s1u-cpu.conf",
+        "etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf", "etc/systemd/system/rlark-s1u-boot-report.service",
+        "etc/systemd/system/rlark-s1u-profile.service", "usr/local/sbin/rlark-s1u-boot-report",
+        "usr/local/sbin/rlark-s1u-host-cpus", "usr/local/sbin/rlark-s1u-profile"]
+    assert installed.stdout.startswith("installed: ") and len(installed.stdout.splitlines()) == len(files)
+    assert run("install_profile").stdout == ""  # as it is: nothing is written
+    # The static policy's state: kubelet starts without it once, by a drop-in that removes itself.
+    (root / "var/lib/kubelet").mkdir(parents=True)
+    (root / "var/lib/kubelet/cpu_manager_state").write_text('{"policyName":"static"}')
+    (tmp_path / "calls").unlink()
+    removed = run("uninstall")
+    assert removed.returncode == 0, removed.stderr
+    left = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file() and "backups" not in path.parts)
+    assert left == ["etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf", "var/lib/kubelet/cpu_manager_state"]
+    assert len([path for path in (root / "var/backups").rglob("*") if path.is_file()]) == len(files)
+    assert (tmp_path / "calls").read_text().splitlines()[-1] == "daemon-reload"
 
 
 def test_a_registry_credential_is_a_value_not_the_empty_section_containerd_keeps_for_it(tmp_path):
@@ -1379,8 +1414,10 @@ def test_the_hosts_threads_leave_the_device_layers_cpus_and_get_theirs_back(tmp_
     """The robot passes between its vendor and RLark without a restart, so the kernel isolates nothing for the device
     layer: every thread that may run on its CPUs is moved off them, one its owner pinned elsewhere is left alone, and
     park gives them back what the kernel gives them. Two processes of this test stand for the host's."""
+    (tmp_path / "host_cpus.py").write_text((TUNER / "host_cpus.py").read_text().replace(
+        'glob.glob("/proc/[0-9]*/task/[0-9]*/stat")', '["/proc/%s/task/%s/stat" % (pid, pid) for pid in os.environ["PIDS"].split()]'))
     script = (TUNER / "node_profile.sh").read_text().rsplit('case "${1:-}" in', 1)[0].replace(
-        'glob.glob("/proc/[0-9]*/task/[0-9]*/stat")', '["/proc/%s/task/%s/stat" % (pid, pid) for pid in os.environ["PIDS"].split()]')
+        "HOST_CPUS=/usr/local/sbin/rlark-s1u-host-cpus", "HOST_CPUS=%s" % (tmp_path / "host_cpus.py"))
     host, pinned, device = sorted(os.sched_getaffinity(0))[:3]
     (tmp_path / "library.sh").write_text(script)
     wide, one = (subprocess.Popen(["sleep", "30"]) for _ in range(2))

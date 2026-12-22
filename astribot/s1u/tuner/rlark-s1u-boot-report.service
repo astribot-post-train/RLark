@@ -1,0 +1,10 @@
+[Unit]
+Description=s1u-robot: how long this boot took, milestone by milestone (/run/rlark/s1u/boot_report.json)
+DefaultDependencies=no
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/sbin/rlark-s1u-boot-report
+
+[Install]
+WantedBy=sysinit.target

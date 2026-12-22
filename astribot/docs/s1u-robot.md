@@ -135,7 +135,8 @@ and annotation `s1u.rlark.io/orin`.
 
 ## Node tuner (`tuner/node_tuner.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
 
-Copies `node_profile.sh`, `node_profile.env`, `boot_report.py`, and `bodies.json` to `/run/rlark/s1u`, runs `install`
+Copies `node_profile.sh` and what its `install` places (`node_profile.env`, `bodies.json`, `host_cpus.py`, `boot_report.py`,
+the two `rlark-s1u-*.service` boot units; `node_tuner.HOST_FILES`) to `/run/rlark/s1u`, runs `install`
 once and `apply`/`status` every minute inside the host namespaces via `nsenter`, and publishes:
 
 - Profile state: label `rlark.io/node-profile-state` (`ok | drift | kubelet-restart-required | removed`) and annotation
