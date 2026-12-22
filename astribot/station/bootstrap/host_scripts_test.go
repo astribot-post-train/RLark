@@ -127,3 +127,28 @@ func TestTheNetworkIsRestartedByALaterRun(t *testing.T) {
 		t.Fatalf("%d restarts, want one:\n%s", restarts, h.calls())
 	}
 }
+
+// The runtime endpoint of a node made by kubeadm 1.34 or later, which has no flag for it, and one that has.
+func TestTheRuntimeEndpointOfALeftInstallation(t *testing.T) {
+	for file, content := range map[string]string{
+		"kubeadm-flags.env":    `KUBELET_KUBEADM_ARGS="--container-runtime-endpoint=unix:///run/containerd-fleet/containerd.sock --node-ip=10.0.0.1"` + "\n",
+		"instance-config.yaml": "containerRuntimeEndpoint: unix:///run/containerd-fleet/containerd.sock\n",
+	} {
+		h := newHost(t)
+		h.write("var/lib/kubelet/"+file, content)
+		if output, err := h.run(". ./lib.sh; runtime_endpoint"); err != nil || output != "/run/containerd-fleet/containerd.sock\n" {
+			t.Errorf("%s: %q, %v", file, output, err)
+		}
+	}
+}
+
+// A machine that was a node before names the volumes its kubelet's and its runtime's data are in.
+func TestTheVolumesAMachineKept(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/rlark/volumes/kubelet.img", "1234")
+	h.command("findmnt", `case "$*" in *kubelet) echo /dev/loop7 ;; *) exit 1 ;; esac`)
+	h.command("losetup", `[ "$4" = /dev/loop7 ] && echo `+h.path("var/lib/rlark/volumes/kubelet.img"))
+	if output, err := h.run(". ./lib.sh; volumes_kept"); err != nil || output != "kubelet=4:"+h.path("var/lib/kubelet")+"\n" {
+		t.Fatalf("%q, %v", output, err)
+	}
+}

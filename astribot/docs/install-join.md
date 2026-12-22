@@ -73,6 +73,8 @@
 - 普通工作节点安装前，`/var/lib` 所在文件系统在扣除新节点卷所需空间后需至少有 10% 可用。kubelet 和 containerd 都配置独立卷时，宿主文件系统需要能容纳这些卷。控制面安装仍要求 20%，运行时磁盘压力阈值由 kubelet 配置决定。
 - kubelet ≥1.35 默认不在 cgroup v1 上启动。机器是 v1（机器人）时，安装器写 `90-rlark-cgroup-v1.conf`（`failCgroupV1: false`）并让 kubeadm 跳过 `SystemVerification`；原来由 `s1u-robot` 换到 v2 后删，现在机器人一直留在 v1它。
 - kubeadm 预检忽略 `Swap`：机器的 swap 不动。
+- 兑换入网码时 Station API 答 503 或 429，安装器打印原因并重试，满两分钟才退出；其余拒绝立即退出。
+- 没给 `NODE_VOLUMES` 时，机器上还挂着的 kubelet 和 containerd 节点卷照旧使用，并写进节点注解。
 - 加入失败的 `kubeadm join` 会当场 `reset`，下次可以直接重来。
 
 控制面（`station-bootstrap control-plane`）：`CONTROL_PLANE_NAME`、`POD_SUBNET`、`SERVICE_SUBNET` 必填；端点是名字，etcd 听隧道地址；每天 etcd 快照到 `/var/backups/rlark-etcd`（留 14 份）；`WORKLOADS=yes` 时控制面也跑工作负载。`control-plane check` 只预检，`control-plane undo` 撤掉；`handover` 中途失败时用 `control-plane resume` 恢复。控制面不知道机器自己网络的地址，所以机器可以换网络。

@@ -45,11 +45,16 @@ port_pid() { ss -Hltnp "sport = :$1" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head
 # machine's containerd need not be in the PATH, nor be the only one.
 ctr_of() { echo "$(dirname "$(readlink "/proc/$(socket_pid "$1")/exe")")/ctr"; }
 
-# kubelet_socket: the runtime socket of this node's kubelet: its flag, or where
-# kubeadm 1.34 on keeps it (NodeLocalCRISocket: instance-config.yaml, merged into config.yaml).
+# runtime_endpoint: the runtime socket this node's kubelet is configured with,
+# or nothing: its flag, or where kubeadm 1.34 on keeps it (NodeLocalCRISocket:
+# instance-config.yaml, merged into config.yaml).
+runtime_endpoint() {
+  { sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env
+    sed -n 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml; } 2>/dev/null | head -1
+}
+# kubelet_socket: that socket, which is there.
 kubelet_socket() {
-  socket=$({ sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env
-    sed -n 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml 2>/dev/null; } | head -1)
+  socket=$(runtime_endpoint)
   [ -S "$socket" ] || fail "cannot find the node's container runtime socket"
   echo "$socket"
 }
@@ -318,6 +323,14 @@ volumes() {
     volume_make "$volume"
     volume_mount "$volume"
   done
+}
+# volumes_kept: the volumes the kubelet's data and its runtime's are in already,
+# as NODE_VOLUMES names them: a machine that was a node before has them still.
+volumes_kept() {
+  for path in /var/lib/kubelet /var/lib/containerd-fleet; do
+    image=$(losetup -n -O BACK-FILE "$(findmnt -n -o SOURCE --mountpoint "$path")" 2>/dev/null) || continue
+    case $image in /var/lib/rlark/volumes/*.img) echo "$(basename "$image" .img)=$(stat -c %s "$image"):$path" ;; esac
+  done | paste -s -d , -
 }
 volume_bytes() { numfmt --from=iec "$(echo "${1#*=}" | cut -d: -f1)"; }
 volume_image() { echo "/var/lib/rlark/volumes/${1%%=*}.img"; }

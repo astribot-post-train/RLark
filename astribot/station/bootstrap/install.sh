@@ -23,6 +23,7 @@ SOCKET=/run/containerd-fleet/containerd.sock
 # (name, tunnel address, labels) is not among them.
 SETTINGS="worker api=$JOIN_API_SERVER interface=$TUNNEL_INTERFACE"
 modprobe wireguard || fail "the kernel has no wireguard module"
+[ -n "$NODE_VOLUMES" ] || NODE_VOLUMES=$(volumes_kept)
 disk 10
 
 # 0. A machine that is a node already leaves its cluster first (RLARK_MIGRATE,
@@ -41,7 +42,7 @@ if [ -z "${RLARK_MIGRATE:-}" ] && { [ -e /etc/kubernetes/kubelet.conf ] || [ -e 
       fail "this machine is still node $old of the cluster at $(sed -n 's/^ *server: *//p' /etc/kubernetes/kubelet.conf | head -1); remove that node first"
     fi
   fi
-  kube_reset "$B"/bin/kubeadm "$(sed -n 's|.*--container-runtime-endpoint=unix://\([^ "]*\).*|\1|p' /var/lib/kubelet/kubeadm-flags.env 2>/dev/null)" "$B"/reset.log \
+  kube_reset "$B"/bin/kubeadm "$(runtime_endpoint)" "$B"/reset.log \
     "kubeadm reset of the installation left on this machine"
   stamp "cleared the installation of node ${old:-unknown} left on this machine: its cluster has no such node or cannot be reached"
 fi
