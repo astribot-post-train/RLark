@@ -7,7 +7,7 @@ metadata:
   labels:
     app: {{ .AddonName }}
   annotations:
-    rlark.io/not-ready-message: 节点驱动或 fabricmanager 还不是声明的版本，或 NVSwitch 的 fabric 未全部 Completed（见 Pod 日志）
+    rlark.io/not-ready-message: 节点驱动（版本或内核模块类型）或 fabricmanager 还不是声明的，或 NVSwitch 的 fabric 未全部 Completed（见 Pod 日志）
 spec:
   selector:
     matchLabels:
@@ -50,10 +50,14 @@ spec:
               on_node() { nsenter -t 1 -m -u -i -n -- /usr/bin/env "$@"; }
               log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 
-              loaded() { sed -n 's/.*Kernel Module.*  \([0-9][0-9.]*\)  .*/\1/p' /proc/driver/nvidia/version 2>/dev/null; }
+              # The loaded driver's version and kernelModuleType, such as "615.71.10 open".
+              loaded() {
+                sed -n 's/.*Open Kernel Module.*  \([0-9][0-9.]*\)  .*/\1 open/p
+                  s/.*Kernel Module.*  \([0-9][0-9.]*\)  .*/\1 proprietary/p' /proc/driver/nvidia/version 2>/dev/null
+              }
               # The declared driver is loaded, and the fabric manager is the same version where one is declared.
               current() {
-                [ "$(loaded)" = "$VERSION" ] || return 1
+                [ "$(loaded)" = "$VERSION $KERNEL_MODULE_TYPE" ] || return 1
                 [ -z "$FM_URL" ] ||
                   on_node dpkg-query -W -f '${Status} ${Version}\n' 'nvidia-fabricmanager*' 2>/dev/null |
                     grep 'ok installed' | grep -qwF "$VERSION"
@@ -181,10 +185,10 @@ spec:
                 fi
                 users=$(gpu_users)
                 if [ -n "$users" ]; then
-                  log "driver $(loaded) -> $VERSION waits: GPU in use by $(echo $users)"
+                  log "driver $(loaded) -> $VERSION $KERNEL_MODULE_TYPE waits: GPU in use by $(echo $users)"
                   return
                 fi
-                log "driver $(loaded) -> $VERSION: installing"
+                log "driver $(loaded) -> $VERSION $KERNEL_MODULE_TYPE: installing"
                 # Only the subshell ignores TERM: the shell itself acts on one as soon as the installation is over.
                 # Each try stops the GPUs for a minute or two: a failed one waits an hour.
                 (

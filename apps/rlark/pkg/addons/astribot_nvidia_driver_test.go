@@ -40,6 +40,7 @@ func TestNvidiaDriverRenders(t *testing.T) {
 // driverCase is a node before a pass of nvidia-driver and what the pass has to do to it.
 type driverCase struct {
 	loaded, fabricManager string // the node's versions before
+	proprietary           bool   // the module loaded before, where the declared one is open
 	gpuUnit               string // the cgroup of the process with a GPU open, "" when there is none
 	run, dpkg, fabric     string
 	uncached              bool   // the packages are still to be downloaded
@@ -56,14 +57,16 @@ func TestNvidiaDriverSwitches(t *testing.T) {
 	started := "systemctl start nvidia-persistenced nvidia-fabricmanager elfin-epc ksc-monitor-daemon"
 	for name, test := range map[string]driverCase{
 		"a GPU in use":              {loaded: "1.0", gpuUnit: "/kubepods.slice/x", run: run, want: "waits: GPU in use by 100:python", not: "systemctl", after: "1.0"},
-		"a host service holds it":   {loaded: "1.0", gpuUnit: "/system.slice/ksc-monitor-daemon.service", run: run, want: "driver 2.0 loaded", after: "2.0"},
-		"the installer fails":       {loaded: "1.0", run: "exit 1", want: started, not: "driver 1.0 loaded", after: "1.0"},
-		"the fabric manager fails":  {loaded: "1.0", run: run, dpkg: "[ $1 != -i ] || exit 1", want: started, not: "driver 2.0 loaded", after: "2.0"},
-		"no fabric manager yet":     {loaded: "2.0", run: run, want: "driver 2.0 loaded", after: "2.0"},
+		"a host service holds it":   {loaded: "1.0", gpuUnit: "/system.slice/ksc-monitor-daemon.service", run: run, want: "driver 2.0 open loaded", after: "2.0"},
+		"the installer fails":       {loaded: "1.0", run: "exit 1", want: started, not: "driver 1.0 open loaded", after: "1.0"},
+		"the fabric manager fails":  {loaded: "1.0", run: run, dpkg: "[ $1 != -i ] || exit 1", want: started, not: "driver 2.0 open loaded", after: "2.0"},
+		"no fabric manager yet":     {loaded: "2.0", run: run, want: "driver 2.0 open loaded", after: "2.0"},
 		"one GPU's fabric not done": {loaded: "2.0", fabricManager: "2.0-1", fabric: completed + strings.Replace(completed, "Completed", "In Progress", 1), want: "fabric is not Completed", not: "systemctl", after: "2.0"},
 		"all done":                  {loaded: "2.0", fabricManager: "2.0-1", fabric: completed + completed, not: "systemctl", after: "2.0", ready: true},
-		"the first download":        {loaded: "1.0", run: run, uncached: true, want: "driver 2.0 loaded", not: ".run: ", after: "2.0"},
-		"replaced while installing": {loaded: "1.0", run: run + "; kill -TERM $(cat $NODE/pid)", want: "driver 2.0 loaded", not: "next pass", after: "2.0"},
+		"another module type":       {loaded: "2.0", fabricManager: "2.0-1", proprietary: true, run: run, want: "driver 2.0 proprietary -> 2.0 open: installing", after: "2.0"},
+		"module type, GPU in use":   {loaded: "2.0", fabricManager: "2.0-1", proprietary: true, gpuUnit: "/kubepods.slice/x", run: run, want: "waits: GPU in use by 100:python", not: "systemctl", after: "2.0"},
+		"the first download":        {loaded: "1.0", run: run, uncached: true, want: "driver 2.0 open loaded", not: ".run: ", after: "2.0"},
+		"replaced while installing": {loaded: "1.0", run: run + "; kill -TERM $(cat $NODE/pid)", want: "driver 2.0 open loaded", not: "next pass", after: "2.0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			node := fakeDriverNode(t, test)
@@ -133,6 +136,9 @@ func fakeDriverNode(t *testing.T, test driverCase) string {
 		files["cache/rlark-nvidia-driver/NVIDIA-Linux-x86_64-2.0.run"] = test.run
 		files["cache/rlark-nvidia-driver/fabricmanager-2.0.deb"] = "deb"
 	}
+	if test.proprietary {
+		files["proc/driver/nvidia/version"] = "NVRM version: NVIDIA UNIX x86_64 Kernel Module  " + test.loaded + "  Release\n"
+	}
 	if test.gpuUnit != "" {
 		files["proc/100/cgroup"] = "0::" + test.gpuUnit + "\n"
 	}
@@ -164,7 +170,7 @@ func runDriverPass(t *testing.T, node string, test driverCase) string {
 	digest := func(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
 	command := exec.Command("sh", "-c", "echo $$ > $NODE/pid\n"+script)
 	command.Env = append(os.Environ(), "PATH="+node+"/bin:"+os.Getenv("PATH"), "NODE="+node, "VERSION=2.0", "RUN_URL=run", "RUN_SHA256="+digest(test.run),
-		"FM_URL=deb", "FM_SHA256="+digest("deb"), "HOST_SERVICES=elfin-epc ksc-monitor-daemon")
+		"FM_URL=deb", "FM_SHA256="+digest("deb"), "KERNEL_MODULE_TYPE=open", "HOST_SERVICES=elfin-epc ksc-monitor-daemon")
 	output, _ := command.CombinedOutput()
 	return string(output)
 }
