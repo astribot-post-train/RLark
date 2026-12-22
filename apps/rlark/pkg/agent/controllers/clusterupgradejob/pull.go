@@ -2,19 +2,15 @@ package clusterupgradejob
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
 	"time"
 
 	"github.com/go-logr/logr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -42,37 +38,9 @@ func (r *pullReconciler) newDriver(ctx context.Context, job *rlarkv1alpha1.Clust
 	}
 	driver := NewK8sDriver(r.c.LocalKubeClient, r.c.ManagementNamespace)
 	driver.management = r.c.ManagementClient
-	if job.Status.Phase == rlarkv1alpha1.ClusterUpgradeJobUpgrading {
-		// A running Job already selected its mode. Read its outcome even
-		// when the member's policy was changed or temporarily unavailable.
-		switch job.Status.JobName {
-		case clusterupgrade.JobName(string(job.UID)):
-			driver.policy = &clusterupgrade.JobPolicy{}
-		case clusterupgrade.LockedStockJobName(string(job.UID)):
-			driver.policy = &clusterupgrade.JobPolicy{Mode: clusterupgrade.DriverStock}
-		}
-		return driver, nil
-	}
-	policy, err := clusterupgrade.ResolveJobPolicy(ctx, r.c.LocalKubeClient)
+	policy, err := r.jobPolicy(ctx, job)
 	if err != nil {
 		return nil, err
-	}
-	stock := policy == nil || policy.Mode == clusterupgrade.DriverStock
-	targetUID := job.Annotations[clusterupgrade.ChildClusterUIDAnnotation]
-	if stock || targetUID != "" {
-		var cluster rlarkv1alpha1.Cluster
-		if err := r.c.ManagementClient.Get(ctx, client.ObjectKey{Name: r.c.ManagementNamespace}, &cluster); err != nil {
-			return nil, fmt.Errorf("verify upgrade cluster: %w", err)
-		}
-		if stock {
-			if err := clusterupgrade.ValidateStockTarget(cluster); err != nil {
-				return nil, err
-			}
-		}
-		if targetUID != "" && (policy == nil || policy.Mode != clusterupgrade.ManagedNodeMode ||
-			targetUID != string(cluster.UID) || cluster.Annotations[clusterupgrade.ManagedBatchAnnotation] != "enabled") {
-			return nil, fmt.Errorf("managed upgrade policy or cluster identity does not match the approved child")
-		}
 	}
 	driver.policy = policy
 	return driver, nil
@@ -104,11 +72,7 @@ func (r *pullReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	driver, err := r.newDriver(ctx, &clusterUpgradeJob)
 	if err != nil {
 		run.log.Error(err, "failed to create upgrade driver")
-		var networkErr net.Error
-		var status apierrors.APIStatus
-		if apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err) ||
-			apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) || apierrors.IsForbidden(err) ||
-			(errors.As(err, &status) && (status.Status().Code == 502 || status.Status().Code == 504)) || errors.As(err, &networkErr) {
+		if policyUnreadable(err) {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{}, run.updateStatus(ctx, &clusterUpgradeJob, rlarkv1alpha1.ClusterUpgradeJobFailed, "", err.Error())

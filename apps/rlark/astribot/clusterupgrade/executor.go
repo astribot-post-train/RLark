@@ -78,7 +78,7 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 	if err == nil {
 		checkpoint.Completed = true
 		if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
-			if temporaryAPIError(err) {
+			if TemporaryAPIError(err) {
 				// The rollout has already converged. Retain the original
 				// baseline and let the same Job verify and record it again.
 				err = errors.Join(ErrExecutorInterrupted, err)
@@ -193,7 +193,7 @@ func (e Executor) apply(ctx context.Context, checkpoint Checkpoint, from, to Ima
 		}
 		deployment, err := e.Deployments.Get(ctx, checkpoint.Deployment.Name, metav1.GetOptions{})
 		if err != nil {
-			if temporaryAPIError(err) {
+			if TemporaryAPIError(err) {
 				return false, nil
 			}
 			return false, err
