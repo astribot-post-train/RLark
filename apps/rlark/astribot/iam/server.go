@@ -421,20 +421,12 @@ func validRole(role Role) bool {
 }
 
 // clientIP is the address audit records and the login backoff key on. The
-// service sits behind the console's nginx in every supported deployment, so
-// the proxy's X-Real-IP / X-Forwarded-For name the real client; the socket
-// address is only the fallback for direct calls.
+// service sits behind the console's nginx in every supported deployment, which
+// sets X-Real-IP on every request it sends here; the socket address is only
+// the fallback for direct calls.
 func clientIP(r *http.Request) string {
 	if real := strings.TrimSpace(r.Header.Get("X-Real-IP")); real != "" && net.ParseIP(real) != nil {
 		return real
-	}
-	forwarded := r.Header.Get("X-Forwarded-For")
-	if forwarded != "" {
-		first, _, _ := strings.Cut(forwarded, ",")
-		first = strings.TrimSpace(first)
-		if net.ParseIP(first) != nil {
-			return first
-		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil {

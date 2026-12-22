@@ -221,8 +221,9 @@ class PublicProxyTest(unittest.TestCase):
         }
 
     def test_internal_and_public_listeners_keep_their_paths_and_auth(self):
-        status, _, calls = self.request("GET", "/", internal=True, Cookie="astribot_session=admin")
+        status, _, calls = self.request("GET", "/", internal=True, Cookie="astribot_session=admin", **{"X-Real-IP": "1.2.3.4"})
         self.assertEqual(status, 200)
+        self.assertEqual(calls[0][3]["X-Real-IP"], "127.0.0.1")
         self.assertEqual(calls[0][3]["X-Original-URI"], "/")
         status, _, calls = self.request("GET", "/rlark/")
         self.assertEqual(status, 302)
@@ -269,6 +270,7 @@ class PublicProxyTest(unittest.TestCase):
                 status, _, calls = self.request(method, path, **credentials, **{
                     "X-IAM-User": "spoof", "X-RLark-Submitter": "spoof",
                     "X-Original-URI": "/ignored", "X-Original-Method": "PATCH",
+                    "X-Real-IP": "1.2.3.4",
                 })
                 self.assertEqual(status, 200)
                 iam, gateway = calls
@@ -276,6 +278,7 @@ class PublicProxyTest(unittest.TestCase):
                 self.assertEqual(iam[:3], ("iam", "GET", "/internal/admin/authorize"))
                 self.assertEqual(iam[3]["X-Original-Method"], method)
                 self.assertEqual(iam[3]["X-Original-URI"], canonical)
+                self.assertEqual(iam[3]["X-Real-IP"], "127.0.0.1")
                 self.assertEqual(iam[4], b"")
                 self.assertEqual(gateway[:3], ("gateway", method, canonical))
                 self.assertEqual(gateway[3]["Authorization"], "Bearer gateway-admin")
