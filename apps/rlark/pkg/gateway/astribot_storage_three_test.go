@@ -241,12 +241,19 @@ func TestHostPathStorageRelayMountsTheRelayShare(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, options, "vfs-read-chunk-streams=16")
 
-	// An update that omits the relay and its password keeps them.
+	// An update that omits the relay and its login, as the console's does, keeps them.
 	delete(request, "cluster_mount_endpoints")
+	delete(request, "username")
 	delete(request, "password")
 	response = performJSONRequest(t, router, http.MethodPut, "/storage/kpfs", request)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Len(t, endpointSecrets(t, g), 1)
+
+	// Removing the relayed cluster removes its relay.
+	request["clusters"] = []string{"rlark-ksyun-gpu"}
+	response = performJSONRequest(t, router, http.MethodPut, "/storage/kpfs", request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Empty(t, endpointSecrets(t, g))
 }
 
 func TestHostPathStorageValidation(t *testing.T) {

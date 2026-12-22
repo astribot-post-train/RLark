@@ -226,11 +226,16 @@ func (req *ClassRequest) ApplyUpdateDefaults(existing StoredClass) error {
 			req.Password = existing.Password
 		}
 	case storageref.TypeHostPath:
+		if req.Username == "" {
+			req.Username = existing.Username
+		}
 		if req.Password == "" {
 			req.Password = existing.Password
 		}
 		if req.ClusterMountEndpoints == nil {
 			endpoints := maps.Clone(existing.ClusterMountEndpoints)
+			// The relay of a cluster the update removes goes with it.
+			maps.DeleteFunc(endpoints, func(cluster, _ string) bool { return !slices.Contains(req.Clusters, cluster) })
 			req.ClusterMountEndpoints = &endpoints
 		}
 	case storageref.TypeS3:
