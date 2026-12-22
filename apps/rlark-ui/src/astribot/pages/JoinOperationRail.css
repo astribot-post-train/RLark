@@ -139,34 +139,20 @@
 
 .join-node-page .join-operation-progress progress::-webkit-progress-value {
   border-radius: 99px;
-  background: var(--blue);
+  background: var(--join-progress, var(--blue));
 }
 
 .join-node-page .join-operation-progress progress::-moz-progress-bar {
   border-radius: 99px;
-  background: var(--blue);
+  background: var(--join-progress, var(--blue));
 }
 
-.join-node-page
-  .join-operation.is-failed
-  .join-operation-progress
-  progress::-webkit-progress-value,
-.join-node-page
-  .join-operation.is-failed
-  .join-operation-progress
-  progress::-moz-progress-bar {
-  background: var(--red);
+.join-node-page .join-operation.is-failed {
+  --join-progress: var(--red);
 }
 
-.join-node-page
-  .join-operation.is-success
-  .join-operation-progress
-  progress::-webkit-progress-value,
-.join-node-page
-  .join-operation.is-success
-  .join-operation-progress
-  progress::-moz-progress-bar {
-  background: var(--green);
+.join-node-page .join-operation.is-success {
+  --join-progress: var(--green);
 }
 
 .join-node-page .join-operation-reason {
