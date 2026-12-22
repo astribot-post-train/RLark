@@ -22,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
@@ -238,24 +239,29 @@ func (m *Member) Kubeconfig(name, token string) ([]byte, error) {
 
 // DaemonSetReady waits until a DaemonSet runs its current Pods on every node it wants.
 func (m *Member) DaemonSetReady(ctx context.Context, namespace, name string, within time.Duration) (string, error) {
-	var ds *appsv1.DaemonSet
-	var err error
-	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
-		if ds, err = m.Client.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{}); err != nil {
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			return "", err
+	var found *appsv1.DaemonSet
+	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, within, true, func(ctx context.Context) (bool, error) {
+		ds, err := m.Client.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			found = nil
+			return false, nil
 		}
+		if err != nil {
+			return false, err
+		}
+		found = ds
 		s := ds.Status
-		if s.ObservedGeneration >= ds.Generation && s.DesiredNumberScheduled > 0 && s.NumberReady == s.DesiredNumberScheduled && s.UpdatedNumberScheduled == s.DesiredNumberScheduled {
-			return fmt.Sprintf("%s %d/%d", name, s.NumberReady, s.DesiredNumberScheduled), nil
-		}
-	}
-	if ds == nil {
+		return s.ObservedGeneration >= ds.Generation && s.DesiredNumberScheduled > 0 && s.NumberReady == s.DesiredNumberScheduled && s.UpdatedNumberScheduled == s.DesiredNumberScheduled, nil
+	})
+	switch {
+	case err != nil && (ctx.Err() != nil || !wait.Interrupted(err)):
+		return "", err
+	case found == nil:
 		return "", fmt.Errorf("DaemonSet %s/%s is not there after %s", namespace, name, within)
+	case err != nil:
+		return "", fmt.Errorf("DaemonSet %s/%s is %d/%d ready after %s", namespace, name, found.Status.NumberReady, found.Status.DesiredNumberScheduled, within)
 	}
-	return "", fmt.Errorf("DaemonSet %s/%s is %d/%d ready after %s", namespace, name, ds.Status.NumberReady, ds.Status.DesiredNumberScheduled, within)
+	return fmt.Sprintf("%s %d/%d", name, found.Status.NumberReady, found.Status.DesiredNumberScheduled), nil
 }
 
 // putCredential writes a member cluster's credential into kcp, in a namespace of such credentials, owned
