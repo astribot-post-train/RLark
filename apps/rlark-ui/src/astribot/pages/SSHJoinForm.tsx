@@ -1,10 +1,9 @@
 import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-import { ApiError } from "../../api";
 import { nodeJoinsApi } from "../api";
 import { bilingual } from "../i18n";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
-import { sshJoinFailure } from "../lib/siteNodeDisplay";
+import { sshJoinFailure, sshJoinFailureReason } from "../lib/siteNodeDisplay";
 import { JoinAdvancedSummary } from "./JoinMethodShared";
 
 const emptyForm = (prefill?: NodeJoinTarget) => ({
@@ -195,11 +194,8 @@ export function SSHJoinForm({
         const made = await nodeJoinsApi.create(joinRequest(clusterID, form));
         await onStarted(made.metadata?.name ?? "");
       } catch (reason) {
-        const code =
-          reason instanceof ApiError
-            ? (reason.body as { reason?: string } | undefined)?.reason
-            : undefined;
-        throw new Error(sshJoinFailure(code, (reason as Error).message, zh));
+        const said = (reason as Error).message;
+        throw new Error(sshJoinFailure(sshJoinFailureReason(reason), said, zh));
       } finally {
         update({ password: "", sudoPassword: "" });
       }

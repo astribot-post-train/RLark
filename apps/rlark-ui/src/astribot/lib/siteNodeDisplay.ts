@@ -1,5 +1,6 @@
 // GET /api/v1/site-nodes?cluster_id=: what the console reads of one machine's heartbeat, labels and site-network
 // membership, joined by the Gateway.
+import { ApiError } from "../../api.js";
 import type { NodeClock, SiteNodeLink } from "./nodeNetwork.js";
 
 export interface SiteNode {
@@ -52,6 +53,13 @@ export interface NodeAdmission {
   // Where the node's SSH join stands (its NodeJoin), when it was joined so.
   join_phase?: string;
   join_stage?: string;
+}
+
+// The Gateway's reason for refusing an SSH join; undefined for any other error.
+export function sshJoinFailureReason(error: unknown) {
+  return error instanceof ApiError
+    ? (error.body as { reason?: string } | undefined)?.reason
+    : undefined;
 }
 
 // What a refused SSH join says to an administrator, by the Gateway's reason.

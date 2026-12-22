@@ -1,5 +1,4 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { ApiError } from "../../api";
 import { machinesApi, nodeJoinsApi } from "../api";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
@@ -10,7 +9,7 @@ import {
   type JoinCredentialGroup,
   type JoinCredentialInput,
 } from "../lib/machineJoin";
-import { sshJoinFailure } from "../lib/siteNodeDisplay";
+import { sshJoinFailure, sshJoinFailureReason } from "../lib/siteNodeDisplay";
 import type { MachineKindChoice, ServerForm } from "./useJoinMachinesForm";
 
 export interface JoinValidationInput {
@@ -89,9 +88,6 @@ export function validateJoinSubmit(input: JoinValidationInput): string {
 }
 
 const relayFailures = ["Unreachable", "RelayUnavailable", "RelayRejected"];
-
-const failureReason = (error: unknown) =>
-  error instanceof ApiError ? (error.body as { reason?: string } | undefined)?.reason : undefined;
 
 // A new password is written to the class, for this join and the later ones of the class.
 async function saveClassPasswords({
@@ -179,7 +175,7 @@ export function useJoinMachinesSubmit(input: JoinSubmitInput) {
       await onJoined([selectedMachine.name]);
       onClose();
     } catch (reason) {
-      const reasonName = failureReason(reason);
+      const reasonName = sshJoinFailureReason(reason);
       if (reasonName && relayFailures.includes(reasonName)) setOfferCode(true);
       throw new Error(sshJoinFailure(reasonName, (reason as Error).message, zh));
     } finally {
