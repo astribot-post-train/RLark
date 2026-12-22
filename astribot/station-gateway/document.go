@@ -157,10 +157,11 @@ func ownDocument(directory string, key wgtypes.Key, computed string) string {
 	if err := os.Chmod(filepath.Dir(computed), 0700); err != nil {
 		return fmt.Sprintf("protect the document: %v", err)
 	}
-	if had, _ := os.ReadFile(computed); !bytes.Equal(had, answer.Config) {
-		if err := replaceFile(computed, bytes.NewReader(answer.Config), 0644); err != nil {
-			return fmt.Sprintf("store the document: %v", err)
-		}
+	stored, err := storeFile(computed, answer.Config, 0644)
+	if err != nil {
+		return fmt.Sprintf("store the document: %v", err)
+	}
+	if stored {
 		return "took another document from Station API at " + url + ": " + answer.ConfigHash
 	}
 	return "has the document of Station API at " + url + ": " + answer.ConfigHash

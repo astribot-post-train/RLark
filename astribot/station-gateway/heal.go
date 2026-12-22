@@ -206,11 +206,8 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 	if step := h.next(answered, now, keepUplink); step != "" {
 		h.take(step, d.Interface, now)
 	}
-	data, err := json.Marshal(h.link)
-	if err == nil {
-		err = replaceFile(h.path, bytes.NewReader(data), 0644)
-	}
-	if err != nil {
+	data, _ := json.Marshal(h.link)
+	if err := replaceFile(h.path, bytes.NewReader(data), 0644); err != nil {
 		log.Printf("link: keep %s: %v", h.path, err)
 	}
 }

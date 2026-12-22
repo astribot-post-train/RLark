@@ -162,14 +162,14 @@ func follow(server netip.Addr) string {
 	default:
 		return "no time daemon runs here"
 	}
-	if current, _ := os.ReadFile(path); string(current) != content {
-		err := os.MkdirAll(filepath.Dir(path), 0755)
-		if err == nil {
-			err = replaceFile(path, strings.NewReader(content), 0644)
-		}
-		if err != nil {
-			return "give the time daemon its server: " + err.Error()
-		}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return "give the time daemon its server: " + err.Error()
+	}
+	written, err := storeFile(path, []byte(content), 0644)
+	if err != nil {
+		return "give the time daemon its server: " + err.Error()
+	}
+	if written {
 		if output, err := reload.CombinedOutput(); err != nil {
 			_ = os.Remove(path) // written but not read: the next pass tries again
 			return fmt.Sprintf("give the time daemon its server: %s: %v: %s", reload, err, strings.TrimSpace(string(output)))

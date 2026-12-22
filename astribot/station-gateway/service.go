@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"log"
 	"os"
@@ -139,10 +138,7 @@ func followDocument(d *desired) {
 }
 
 func (t *tunnel) keepLastApplied(data []byte) {
-	if saved, err := os.ReadFile(t.from.lastApplied); err == nil && bytes.Equal(saved, data) {
-		return
-	}
-	if err := replaceFile(t.from.lastApplied, bytes.NewReader(data), 0600); err != nil {
+	if _, err := storeFile(t.from.lastApplied, data, 0600); err != nil {
 		log.Printf("keep last applied configuration: %v", err)
 	}
 }

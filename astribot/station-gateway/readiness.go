@@ -22,10 +22,7 @@ type readiness struct {
 // container-local and is replaced atomically so a concurrent probe cannot see
 // a partial update.
 func writeReady(path string, data []byte, now time.Time) error {
-	content, err := json.Marshal(readiness{ConfigHash: sha256.Sum256(data), CheckedAt: now.UTC()})
-	if err != nil {
-		return err
-	}
+	content, _ := json.Marshal(readiness{ConfigHash: sha256.Sum256(data), CheckedAt: now.UTC()})
 	return replaceFile(path, bytes.NewReader(content), 0600)
 }
 

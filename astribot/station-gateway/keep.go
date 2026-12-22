@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -169,11 +168,8 @@ ExecStartPre=/bin/sh -c '\
 
 func (k *keeper) guard() error {
 	content := strings.ReplaceAll(fmt.Sprintf(trialGuard, k.name), "\\\n", "")
-	path := filepath.Join(k.dropIn, "10-trial.conf")
-	if had, _ := os.ReadFile(path); string(had) == content {
-		return nil
-	}
-	return replaceFile(path, strings.NewReader(content), 0644)
+	_, err := storeFile(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
+	return err
 }
 
 // lay keeps station-api.json and its CA (written first) beside the service's
@@ -189,11 +185,7 @@ func (k *keeper) lay() error {
 		name    string
 		content []byte
 	}{{"ca.crt", ca}, {stationAPIFile, append(pointer, '\n')}} {
-		path := filepath.Join(k.apiDirectory, file.name)
-		if had, _ := os.ReadFile(path); bytes.Equal(had, file.content) {
-			continue
-		}
-		if err := replaceFile(path, bytes.NewReader(file.content), 0644); err != nil {
+		if _, err := storeFile(filepath.Join(k.apiDirectory, file.name), file.content, 0644); err != nil {
 			return err
 		}
 	}

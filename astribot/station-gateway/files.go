@@ -49,13 +49,20 @@ func keyFile(path string) (wgtypes.Key, error) {
 // publishIdentity lets the agent container enroll the public key. The file
 // holds nothing secret.
 func publishIdentity(path string, key wgtypes.Key) error {
-	content, err := json.Marshal(struct {
+	content, _ := json.Marshal(struct {
 		PublicKey string `json:"publicKey"`
 	}{key.PublicKey().String()})
-	if err != nil {
-		return err
-	}
 	return replaceFile(path, bytes.NewReader(content), 0644)
+}
+
+// storeFile makes the file at path hold content, and says whether it was
+// written: a file that holds it already is left as it is.
+func storeFile(path string, content []byte, mode os.FileMode) (bool, error) {
+	if had, err := os.ReadFile(path); err == nil && bytes.Equal(had, content) {
+		return false, nil
+	}
+	err := replaceFile(path, bytes.NewReader(content), mode)
+	return err == nil, err
 }
 
 // replaceFile puts what content reads at path in one rename. Content is
