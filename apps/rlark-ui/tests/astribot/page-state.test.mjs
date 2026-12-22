@@ -200,3 +200,46 @@ test("the site insights keep what was read and name what cannot be", async () =>
   assert.deepEqual([insights().machinesRead, insights().robotsOnline], [true, 1]);
   assert.match(insights().error, /502/);
 });
+
+test("the storage list keeps its rows and tells a failed refresh or delete", async () => {
+  const { react, render } = hookRuntime();
+  let list = async () => ({ ks3: { name: "ks3" } });
+  const asked = [];
+  const { StorageClassesPage } = loadPage("Storage.tsx", {
+    react, "react/jsx-runtime": jsxRuntime,
+    "../../backend": { storageClassesApi: { list: () => list(), remove: () => refused("in use") } },
+    "../../components/shared": { PageToolbar: "Toolbar", useColumnFilter: () => ({ openFor() {} }) },
+    "../../i18n": { copy }, "../i18n": i18n,
+    "../components/ConfirmDialog": { confirmInPage: async (text) => asked.push(text) },
+    "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
+    "../lib/storageClass": storageClass,
+  });
+  const page = () => render(() => StorageClassesPage({ copy: copy.en }));
+  const find = (match) => findAll(page(), match)[0]?.props;
+  const rows = () => findAll(page(), ({ props }) => props.className === "storage-name-cell").length;
+  page();
+  await settle();
+  list = () => refused("502");
+  await find(({ type }) => type === "Toolbar").onRefresh();
+  assert.deepEqual([rows(), plain(alerts(page()))], [1, ["502"]]);
+  find(({ props }) => props.className === "icon-button danger").onClick({ stopPropagation() {} });
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.deepEqual(plain(alerts(page())), ["in use"]);
+});
+
+test("a storage edit that does not go through says the save failed", async () => {
+  const { react, render } = hookRuntime();
+  const { StorageClassCreatePage } = loadPage("StorageClassCreatePage.tsx", {
+    react, "react/jsx-runtime": jsxRuntime,
+    "../../api": { ApiError },
+    "../../backend": { clustersApi: { list: async () => [] }, storageClassesApi: { providers: async () => [], update: () => refused("Failed to fetch") } },
+    "../../i18n": { copy }, "../i18n": i18n,
+    "../components/dialogKeyboard": { useEscape: () => {} },
+    "../lib/storageClass": storageClass,
+  });
+  const initialStorageClass = storageClass.normalizeStorageClass({ name: "ks3" });
+  const page = () => render(() => StorageClassCreatePage({ copy: copy.en, initialStorageClass }));
+  await findAll(page(), ({ type }) => type === "form")[0].props.onSubmit({ preventDefault() {} });
+  assert.match(JSON.stringify(alerts(page())), /Failed to save storage class/);
+});

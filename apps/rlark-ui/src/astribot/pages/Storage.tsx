@@ -10,6 +10,7 @@ import {
   useColumnFilter,
 } from "../../components/shared";
 import { copy, type Copy } from "../../i18n";
+import { confirmInPage } from "../components/ConfirmDialog";
 import { storageCopy } from "../i18n";
 import { storageLocation, storageProviderLabel } from "../lib/smbStorage";
 import { normalizeStorageClass, type StorageClass } from "../lib/storageClass";
@@ -38,6 +39,7 @@ export function StorageClassesPage({
   const zh = c === copy.zh;
   const [realClasses, setRealClasses] = useState<StorageClass[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [providerFilter, setProviderFilter] = useState<string[]>([]);
   const [page, setPage] = useState(1);
@@ -59,8 +61,9 @@ export function StorageClassesPage({
         normalizeStorageClass,
       );
       setRealClasses(list);
-    } catch {
-      setRealClasses([]);
+      setError("");
+    } catch (reason) {
+      setError((reason as Error).message);
     } finally {
       setLoading(false);
     }
@@ -73,12 +76,13 @@ export function StorageClassesPage({
   useEffect(() => setPage(1), [search, providerFilter, pageSize]);
 
   const handleDelete = async (id: string, name: string) => {
-    if (!confirm(s.deleteConfirm(name))) return;
+    if (!(await confirmInPage(s.deleteConfirm(name), s.deleteLabel, zh))) return;
+    setError("");
     try {
       await storageClassesApi.remove(id || name);
       fetchClasses();
-    } catch (e) {
-      console.error("Failed to delete storage class:", e);
+    } catch (reason) {
+      setError((reason as Error).message);
     }
   };
 
@@ -124,6 +128,11 @@ export function StorageClassesPage({
           </button>
         </div>
       </div>
+      {error && (
+        <div className="cert-error" role="alert">
+          {error}
+        </div>
+      )}
       <section className="storage-overview-grid" aria-label={s.overviewAria}>
         <div className="storage-overview-card purple">
           <span>
@@ -183,7 +192,7 @@ export function StorageClassesPage({
             </tr>
           </thead>
           <tbody>
-            {filtered.length === 0 && (
+            {filtered.length === 0 && (loading || !error) && (
               <tr>
                 <td colSpan={5} className="storage-empty-cell">
                   {loading ? s.loading : s.noData}

@@ -44,6 +44,7 @@ const storageClass = {
     pathStyleEnabled: "Path Style 已启用",
     standardAccess: "标准访问模式",
     saving: "保存中...",
+    saveFailed: "保存存储类失败",
     creating: "创建中...",
     saveChanges: "保存修改",
     overviewAria: "存储资源概况",
@@ -77,6 +78,7 @@ const storageClass = {
     noClustersAvailable: "暂无可选集群",
     descriptionPlaceholder: "描述存储类的用途和特性",
     dismissError: "关闭错误提示",
+    deleteLabel: "删除",
     cancel: "取消",
   },
   en: {
@@ -120,6 +122,7 @@ const storageClass = {
     pathStyleEnabled: "Path Style enabled",
     standardAccess: "Standard access",
     saving: "Saving...",
+    saveFailed: "Failed to save storage class",
     creating: "Creating...",
     saveChanges: "Save changes",
     overviewAria: "Storage overview",
@@ -153,6 +156,7 @@ const storageClass = {
     noClustersAvailable: "No clusters available",
     descriptionPlaceholder: "Describe the purpose and characteristics of the storage class",
     dismissError: "Dismiss error",
+    deleteLabel: "Delete",
     cancel: "Cancel",
   },
 };

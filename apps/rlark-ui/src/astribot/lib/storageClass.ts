@@ -112,12 +112,11 @@ export function storageClassPayload(form: StorageClassFormState) {
 }
 
 // A list entry as the Gateway sends it (storage_handler.go StorageClassData): core fields have no omitempty,
-// while id/namespace and type-specific fork fields may be omitted.
+// while id and type-specific fork fields may be omitted.
 export function normalizeStorageClass(raw: StorageClass): StorageClass {
   return {
     ...raw,
     id: raw.id ?? raw.name,
-    namespace: raw.namespace ?? "default",
     clusters: raw.clusters ?? [],
     type: raw.type ?? "s3",
     mount_endpoint: raw.mount_endpoint ?? "",

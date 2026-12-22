@@ -63,7 +63,7 @@ function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>
     .map(([name, value]) => `${name}${name === storage.default_profile ? " *" : ""}: ${value}`)
     .join("\n");
   const usage: DetailRow[] = [
-    [s.profiles, profiles || (storage.type === "hostpath" ? "default, read" : "—"), true],
+    [s.profiles, profiles || "—", true],
     ["YAML", storageVolumeExample(storage.name), true],
   ];
   return [
@@ -99,7 +99,6 @@ export function StorageClassDetailPage({
             {storageProviderLabel(storageClass)} · {storageLocation(storageClass)}
           </p>
           <div className="storage-detail-badges">
-            <span>{storageClass.namespace}</span>
             <span>{storageBadgeLabel(storageClass, s)}</span>
           </div>
         </div>

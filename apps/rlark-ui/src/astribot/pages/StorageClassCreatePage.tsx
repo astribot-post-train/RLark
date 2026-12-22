@@ -208,7 +208,7 @@ export function StorageClassCreatePage({
       onCreated?.();
       onBack();
     } catch (err) {
-      setError(storageClassSubmissionError(err, s, s.createFailed));
+      setError(storageClassSubmissionError(err, s, isEdit ? s.saveFailed : s.createFailed));
     } finally {
       setSubmitting(false);
     }
