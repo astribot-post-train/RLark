@@ -1,4 +1,4 @@
-# The live site as astribot/docs/release.md records it on 2026-12-21, written back and not built: the last full release
+# The live site as astribot/docs/release.md records it on 2026-12-21, with the deviceImage of 2026-12-22, written back and not built: the last full release
 # (RLark ec56f36, Fleet c3cba1d) with what was deployed over it since: s1u-robot, fleet-robot (its deviceImage),
 # node-ssh-keys, rlark-gateway, rlark-controller-manager, station-controller and rlark-ui. source names the commits of
 # s1u-robot and fleet-robot. astribot-iam is an image of its own, as before: the station operator's scope still names
@@ -66,7 +66,7 @@ images:
   csi-provisioner: registry.rlark.internal:5443/csi-rclone/csi-provisioner@sha256:da2f5c41881009b963c121d3605c68ad9127490f2c209a849b4eb26074b0038b
   csi-rclone: registry.rlark.internal:5443/csi-rclone/csi-driver-rclone@sha256:4909777afbfaa6df954861fe757a929a35f1fc73a477b5f771349b9d2d988d70
   fleet-episode-relay: registry.rlark.internal:5443/fleet/robot@sha256:b182b1f1b37e1df77b4d652a9c2cb4d6b7bb03b55fc90e4e0d022f3d0c1a32ab
-  fleet-robot: registry.rlark.internal:5443/fleet/robot@sha256:7a1a91d66e25fd5295d1a5f370bb5645a720997db0dd52b9efff1a608dcaafa3
+  fleet-robot: registry.rlark.internal:5443/fleet/robot@sha256:655bb0f4bc24bf0f312249337c613ee5ca420688e25a1cb10be61ca8f5768b56
   installer-live: registry.rlark.internal:5443/rlark/staging-artifact@sha256:6c3a95a2a4bf7f17c5f75c955d8f90cfca795aeed85387b2693be371d29b6a15
   lamp-bridge: registry.rlark.internal:5443/fleet/lamp-bridge@sha256:32d26a104155df12a4d751444e93c1e70b25975570d05e16cb9c9838d5c6529d
   node-agent: registry.rlark.internal:5443/rlark/agent@sha256:705c77c0dbafe9efb30c674c90dddb06fec500d6d0f049b43d0f7854956ec260
@@ -89,7 +89,7 @@ images:
   station-controller: localhost:5555/station-controller@sha256:d5943cb91479029da906364b42b2efcf2424a562a107d88f18bf56e2d3d75299
   station-wireguard: registry.rlark.internal:5443/rlark/station-wireguard@sha256:5fd902250a52fc6f03de3b661aba063f09ecab7cb73e9c8f8e21855e6fdb315f
   tools: registry.rlark.internal:5443/rlark/agent@sha256:18794643fc1884fc58890eaca06cd65803d88210f6eb47d1afab912d07659b75
-name: ci-c771af5-375847f
+name: ci-c771af5-085db0a
 source:
-  fleet: 375847f569f26b5178f4ad1783e0750572086e74
+  fleet: 085db0aca1064fcc5104003117349f6596a562e3
   rlark: c771af5c1174664ca12b2ec93a965782f3df268a

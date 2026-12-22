@@ -3,7 +3,7 @@
 # credential for it there (rlark-release-member-credentials/release-<cluster>).
 name: live
 # What a run without -r applies and the next build starts from: what is deployed past a release is written back into it.
-release: ../releases/ci-c771af5-375847f.yaml
+release: ../releases/ci-c771af5-085db0a.yaml
 management:
   # The command's own identity in kcp (rlarkadm identity issue --station --output-dir /home/server/rl/management/runtime/identity).
   kubeconfig: /home/server/rl/management/runtime/identity/rlark-release/kubeconfig
