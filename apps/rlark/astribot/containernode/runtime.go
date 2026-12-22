@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"os/exec"
@@ -15,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -137,12 +140,17 @@ func start(cfg Config, s containerSpec) (*exec.Cmd, error) {
 		return nil, err
 	}
 	cmd := command(cfg, s, s.Argv)
-	var files []*os.File // per stream: FIFO read end, FIFO write end, log
+	var files []*os.File // the log, then per stream: FIFO read end, FIFO write end
 	closeAll := func() {
 		for _, f := range files {
 			f.Close()
 		}
 	}
+	file, err := openLog(s.Log)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, file)
 	for _, stream := range []string{"stdout", "stderr"} {
 		fifo := s.Log + "." + stream
 		os.Remove(fifo)
@@ -153,33 +161,79 @@ func start(cfg Config, s containerSpec) (*exec.Cmd, error) {
 		// Non-blocking, so opening the read end does not wait for a writer.
 		reader, readerErr := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		writer, writerErr := os.OpenFile(fifo, os.O_WRONLY, 0)
-		log, logErr := os.OpenFile(s.Log, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
-		files = append(files, reader, writer, log)
-		if err := errors.Join(readerErr, writerErr, logErr); err != nil {
+		files = append(files, reader, writer)
+		if err := errors.Join(readerErr, writerErr); err != nil {
 			closeAll()
 			return nil, err
 		}
 	}
-	cmd.Stdout, cmd.Stderr = files[1], files[4]
+	cmd.Stdout, cmd.Stderr = files[2], files[4]
 	if err := cmd.Start(); err != nil {
 		closeAll()
 		return nil, err
 	}
-	files[1].Close()
+	files[2].Close()
 	files[4].Close()
-	go copyLog(files[0], files[2], "stdout")
-	go copyLog(files[3], files[5], "stderr")
+	log := &runLog{path: s.Log, file: file}
+	var streams sync.WaitGroup
+	streams.Go(func() { copyLog(files[1], log, "stdout") })
+	streams.Go(func() { copyLog(files[3], log, "stderr") })
+	go func() {
+		streams.Wait()
+		log.file.Close()
+	}()
 	return cmd, nil
+}
+
+// logLimit is the size at which a run's log is rotated. One older file is kept
+// (<log>.1), so at least as much stays as the kubelet's five files of 10 MiB.
+const logLimit = 50 << 20
+
+// runLog is the log file of one run, written by both of its streams.
+type runLog struct {
+	path string
+	mu   sync.Mutex
+	file *os.File
+	size int
+}
+
+func openLog(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
+}
+
+func (l *runLog) write(record []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.size >= logLimit {
+		os.Rename(l.path, l.path+".1")
+		if file, err := openLog(l.path); err == nil {
+			l.file.Close()
+			l.file, l.size = file, 0
+		}
+	}
+	l.file.Write(record)
+	l.size += len(record)
+}
+
+// removeOldLogs keeps in a container's log directory the logs of run and of
+// the run before it, as the kubelet does.
+func removeOldLogs(dir string, run int32) {
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		name, _, _ := strings.Cut(entry.Name(), ".")
+		if n, err := strconv.Atoi(name); err == nil && n < int(run)-1 {
+			os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
 }
 
 // copyLog writes the lines of one stream in the CRI log format the kubelet
 // reads: "<time> <stream> F <line>", and a line longer than 16 KiB as "P"
 // parts followed by its "F" end. Each record is one append write, so the two
 // streams interleave by whole records.
-func copyLog(stream *os.File, log *os.File, name string) {
+func copyLog(stream *os.File, log *runLog, name string) {
 	defer os.Remove(stream.Name())
 	defer stream.Close()
-	defer log.Close()
 	reader := bufio.NewReaderSize(stream, 16<<10)
 	for {
 		line, err := reader.ReadSlice('\n')
@@ -188,7 +242,7 @@ func copyLog(stream *os.File, log *os.File, name string) {
 			tag, line = "F", bytes.TrimSuffix(line, []byte("\n"))
 		}
 		if len(line) > 0 || err == nil {
-			log.Write(fmt.Appendf(nil, "%s %s %s %s\n", time.Now().Format(time.RFC3339Nano), name, tag, line))
+			log.write(fmt.Appendf(nil, "%s %s %s %s\n", time.Now().Format(time.RFC3339Nano), name, tag, line))
 		}
 		if err != nil && err != bufio.ErrBufferFull {
 			return
@@ -261,24 +315,29 @@ func stop(marker string, grace time.Duration) {
 
 // killLeftovers kills the containers of an earlier agent on this machine: the
 // agent does not know their state, so their pods start them again. It waits
-// until they are gone, so their GPUs are free.
-func killLeftovers() {
+// until they are gone, so their GPUs are free, or until ctx ends: a process
+// stuck in the kernel (a hung GPU driver or mount) outlives SIGKILL.
+func killLeftovers(ctx context.Context) {
 	all := func(string) bool { return true }
-	for len(processes(all)) > 0 {
+	logged := time.Now()
+	for pids := processes(all); len(pids) > 0 && ctx.Err() == nil; pids = processes(all) {
 		signalAll(all, map[int]bool{}, syscall.SIGKILL)
+		if time.Since(logged) > 5*time.Second {
+			slog.Warn("processes of an earlier run do not end; the node waits for them", "pids", pids)
+			logged = time.Now()
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
-// signalAll signals every process match marks and the process groups they
-// were in, which also reaches children that dropped their environment. groups
-// keeps the groups across calls, after their marked processes are gone.
+// signalAll signals the process groups of every process match marks, which
+// also reaches children that dropped their environment, each process once.
+// groups keeps the groups across calls, after their marked processes are gone.
 func signalAll(match func(marker string) bool, groups map[int]bool, sig syscall.Signal) {
 	for _, pid := range processes(match) {
 		if group, err := syscall.Getpgid(pid); err == nil {
 			groups[group] = true
 		}
-		syscall.Kill(pid, sig)
 	}
 	for group := range groups {
 		syscall.Kill(-group, sig)
@@ -288,13 +347,14 @@ func signalAll(match func(marker string) bool, groups map[int]bool, sig syscall.
 // readLog writes a CRI log as the kubelet serves it: the content of each
 // record, with its time first when asked. With opts.Follow it keeps reading
 // while follow reports that the container may write more, then reads once
-// more so the last lines are not lost.
+// more so the last lines are not lost, and goes on in the new file when the
+// log is rotated.
 func readLog(path string, opts corev1.PodLogOptions, w io.Writer, follow func() bool) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { file.Close() }()
 	if opts.TailLines != nil {
 		offset, err := tailOffset(file, *opts.TailLines)
 		if err != nil {
@@ -317,12 +377,25 @@ func readLog(path string, opts corev1.PodLogOptions, w io.Writer, follow func() 
 	}
 	reader := bufio.NewReader(file)
 	var pending []byte
+	var next *os.File // the new file, once the log was rotated; file is read to its end first
 	last := false
 	for {
 		data, err := reader.ReadBytes('\n')
 		pending = append(pending, data...)
 		if err == io.EOF {
-			if !opts.Follow || last {
+			if !opts.Follow {
+				return nil
+			}
+			if next != nil {
+				file.Close()
+				file, next = next, nil
+				reader.Reset(file)
+				continue
+			}
+			if next = rotated(file, path); next != nil {
+				continue
+			}
+			if last {
 				return nil
 			}
 			if last = !follow(); !last {
@@ -354,6 +427,21 @@ func readLog(path string, opts corev1.PodLogOptions, w io.Writer, follow func() 
 			return err
 		}
 	}
+}
+
+// rotated opens the log at path when it is no longer file, else returns nil.
+func rotated(file *os.File, path string) *os.File {
+	current, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	was, wasErr := file.Stat()
+	is, isErr := current.Stat()
+	if wasErr != nil || isErr != nil || os.SameFile(was, is) {
+		current.Close()
+		return nil
+	}
+	return current
 }
 
 // tailOffset is where the last lines of file start. It reads backwards from

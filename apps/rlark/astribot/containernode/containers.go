@@ -83,6 +83,7 @@ func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *con
 	spec.Binds = slices.Concat(gpuBinds, spec.Binds, [][2]string{{spec.Root, spec.Root}})
 	spec.Marker = string(pod.UID) + "/" + c.Name
 	spec.Log = filepath.Join(w.dir, "logs", c.Name, fmt.Sprintf("%d.log", restarts))
+	removeOldLogs(filepath.Dir(spec.Log), restarts)
 	if err := w.prepareRoot(img, spec, len(indices) > 0); err != nil {
 		fail("CreateContainerError", err)
 		return

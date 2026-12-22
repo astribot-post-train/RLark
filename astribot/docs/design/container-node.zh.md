@@ -97,6 +97,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
   - CRI 格式，放在 `<work>/pods/<uid>/logs/<容器>/<重启次数>.log`；
   - `kubectl logs` 支持 `--previous`、`--tail`、`--since`、`--timestamps`、`--limit-bytes` 和 `-f`；
   - 容器里 `>> /proc/1/fd/1` 会写进它的日志。
+  - 日志到 50 MiB 轮转一次，留一个旧文件（`<restart>.log.1`）；只保留本次和上一次运行的日志。`kubectl logs` 和 kubelet 一样只读当前文件。
 - **GPU：** 和 NVIDIA 容器运行时一样，每个容器只看到分给它的 GPU（从 0 编号），以及驱动的库和工具；也像它的 update-ldcache 钩子，容器启动前在它的根目录里跑一次 `ldconfig`，驱动的库就在链接器缓存里。
 - **kubelet API：**
   - 提供 `/healthz`、`/containerLogs`、`/exec`（SPDY，`v4.channel.k8s.io`，支持 tty）和 `/stats/summary`；
@@ -185,8 +186,9 @@ proot 程序没有声明式下发：每个 container-node 节点在自己的状�
   - kubelet 证书；
   - 系统 UUID：场站对节点的记录以它为键，换了会冲突。
 
-  镜像、容器根目录和日志在本地，会重建。已经不存在的 Pod 占着的 GPU 在启动时释放。
+  镜像、容器根目录和日志在本地，会重建。emptyDir 是空的，所以仍绑在本节点的 Pod 会重跑 init 容器，除非它的重启策略（Never）已经让它结束。已经不存在的 Pod 占着的 GPU 在启动时释放。
 - **隧道断了。** `station-gateway` 每次退出后 2 秒重启。每次启动前，和 systemd 一样先跑它的 drop-in 里的 `ExecStartPre=` 行。网关保管器升级时可能替换程序并停掉它。
 - **API server 连不上。** 状态和 Lease 每 10 秒重试。运行中的容器继续跑；Lease 过期后，集群会把 Node 看成 NotReady。
+- **镜像仓库没有动静。** 拉镜像时 3 分钟收不到任何数据就算失败，由容器的退避重试。
 - **启动步骤失败**（拉镜像、挂载、配置）。容器显示和 kubelet 一样的原因：`ErrImagePull`、`ImagePullBackOff`、`CreateContainerConfigError`、`CreateContainerError`、`RunContainerError`。挂载每 10 秒重试一次，并发出 `FailedMount` 事件。
 - **入网被拒，或答复的是别的节点或集群。** 命令带着原因退出，什么也不保存。重新发码。

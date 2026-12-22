@@ -142,6 +142,28 @@ func TestStopEscalatesAndReachesTheGroup(t *testing.T) {
 	}
 }
 
+func TestStopSignalsEachProcessOnce(t *testing.T) {
+	s := testSpec(t, `trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done`)
+	cmd, err := start(fakeProot(t), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := func() string {
+		var out bytes.Buffer
+		readLog(s.Log, corev1.PodLogOptions{}, &out, nil)
+		return out.String()
+	}
+	for deadline := time.Now().Add(5 * time.Second); logged() == "" && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop(s.Marker, 500*time.Millisecond)
+	cmd.Wait()
+	waitLogged(t, s)
+	if got := logged(); strings.Count(got, "term\n") != 1 {
+		t.Fatalf("log %q, want one SIGTERM", got)
+	}
+}
+
 func TestStopReturnsWhenTheContainerExits(t *testing.T) {
 	s := testSpec(t, `sleep 1000`)
 	cmd, err := start(fakeProot(t), s)
@@ -165,7 +187,7 @@ func TestKillLeftovers(t *testing.T) {
 	}
 	done := make(chan error)
 	go func() { done <- cmd.Wait() }()
-	go killLeftovers()
+	go killLeftovers(t.Context())
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
@@ -224,6 +246,51 @@ func TestReadLog(t *testing.T) {
 			t.Fatalf("got %q", out.String())
 		}
 	})
+}
+
+func TestARunsLogIsRotatedUnderItsReader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "3.log")
+	file, err := openLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &runLog{path: path, file: file}
+	record := func(text string) []byte {
+		return []byte(time.Now().Format(time.RFC3339Nano) + " stdout F " + text + "\n")
+	}
+	log.write(record("one"))
+	calls := 0
+	follow := func() bool {
+		if calls++; calls == 1 {
+			log.write(record("two"))
+			log.size = logLimit
+			log.write(record("three"))
+		}
+		return calls < 3
+	}
+	var out bytes.Buffer
+	if err := readLog(path, corev1.PodLogOptions{Follow: true}, &out, follow); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "one\ntwo\nthree\n" {
+		t.Fatalf("followed %q", out.String())
+	}
+	if old, err := os.ReadFile(path + ".1"); err != nil || strings.Count(string(old), "\n") != 2 {
+		t.Fatalf("rotated log %q, %v", old, err)
+	}
+	log.file.Close()
+
+	for _, name := range []string{"1.log", "1.log.1", "2.log", "2.log.1"} {
+		os.WriteFile(filepath.Join(filepath.Dir(path), name), nil, 0o644)
+	}
+	removeOldLogs(filepath.Dir(path), 3)
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*"))
+	for i := range left {
+		left[i] = filepath.Base(left[i])
+	}
+	if !slices.Equal(left, []string{"2.log", "2.log.1", "3.log", "3.log.1"}) {
+		t.Fatalf("logs left: %q", left)
+	}
 }
 
 func TestMountPointsAreMadeInsideTheRoot(t *testing.T) {

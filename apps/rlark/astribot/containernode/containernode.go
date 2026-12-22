@@ -131,7 +131,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	// Processes an earlier agent left behind (containers, GPU keepers, the
 	// gateway) hold GPUs and the tunnel; their pods start them again.
-	killLeftovers()
+	killLeftovers(ctx)
 	group, ctx := errgroup.WithContext(ctx)
 	group.Go(func() error { return m.runTunnel(ctx) })
 	// Joining runs in the group so that a failure also stops the tunnel.

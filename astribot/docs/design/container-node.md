@@ -70,7 +70,7 @@ The same works for a node that has enrolled already: the key in its SiteNetwork 
   - **Deletion:** the pod is stopped and cleaned up, its final status is written (Succeeded if every container exited 0, otherwise Failed, with Terminated container states), and it is deleted with grace 0 and a UID precondition, as the kubelet does. A Job with a podFailurePolicy releases its pod only once the phase is final.
 - **Mount points:** each bind's mount point is made in the container's root before it starts, following the image's symlinks inside the root, as runc does. The root is also bound at its own host path inside the container: proot does not translate `/proc/self/maps`, whose library paths programs open again (vLLM finds `libcudart` so).
 - **Images:** pulled from the registry with `imagePullSecrets` and the registry CAs, linux/amd64 from an index, verified by digest, cached per digest under `<work>/images`. Pods that need the same image share one download, which goes on when the pod that started it is deleted.
-- **Logs:** CRI format under `<work>/pods/<uid>/logs/<container>/<restart>.log`. `kubectl logs` supports `--previous`, `--tail`, `--since`, `--timestamps`, `--limit-bytes` and `-f`. `>> /proc/1/fd/1` inside a container reaches its log.
+- **Logs:** CRI format under `<work>/pods/<uid>/logs/<container>/<restart>.log`. `kubectl logs` supports `--previous`, `--tail`, `--since`, `--timestamps`, `--limit-bytes` and `-f`. `>> /proc/1/fd/1` inside a container reaches its log. A log is rotated at 50 MiB with one older file kept (`<restart>.log.1`), and only the current run's and the previous run's logs are kept; `kubectl logs` reads the current file, as with a kubelet.
 - **GPUs:** each container sees only the GPUs it was given, numbered from 0, and the driver's libraries and tools, as with the NVIDIA container runtime; like its update-ldcache hook, `ldconfig` runs in the container's root before it starts, so the libraries are in its linker cache.
 - **The kubelet API:** `/healthz`, `/containerLogs`, `/exec` (SPDY, `v4.channel.k8s.io`, with tty) and `/stats/summary`. Callers must present a client certificate from the cluster CA and be the API server (`kube-apiserver-kubelet-client`) or an administrator group.
 
@@ -180,8 +180,9 @@ Known gaps of the patch, found by review, neither hit by Fleet's workloads:
   - the kubelet certificates;
   - the system UUID. Station's record of the node keys on it, and a new UUID would conflict.
 
-  Images, container roots and logs are local and rebuilt. GPU assignments of pods that no longer exist are released at start.
+  Images, container roots and logs are local and rebuilt. The emptyDirs are empty, so a pod still bound to the node runs its init containers again, unless its restart policy (Never) already ends it. GPU assignments of pods that no longer exist are released at start.
 - **The tunnel drops.** `station-gateway` is restarted 2 s after any exit, and the `ExecStartPre=` lines of its drop-ins run before each start, as systemd would. The gateway keeper may replace the program and stop it to upgrade.
 - **The API server is unreachable.** Status and Lease rounds are retried every 10 s. Running containers keep running, and the Node becomes NotReady in the cluster's view after the Lease expires.
+- **A registry goes silent.** A pull that receives nothing for 3 minutes fails, and the container's back-off tries again.
 - **A start step fails** (pull, mount, config). The container shows the kubelet's reason (`ErrImagePull`, `ImagePullBackOff`, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`). Mounts are retried every 10 s with a `FailedMount` event.
 - **The admission is refused**, or names another node or cluster. The command exits with the reason and keeps nothing. Issue a new code.
