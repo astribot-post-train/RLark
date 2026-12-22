@@ -43,6 +43,7 @@ https://36.103.180.169:51820 {
 }
 
 (rlark_session) {
+	header_up -Authorization
 	header_up Cookie "astribot_session={http.request.cookie.__Host-Http-astribot_session}; rlark_account_switch={http.request.cookie.rlark_account_switch}"
 	header_down -Access-Control-Allow-Origin
 	header_down -Access-Control-Allow-Credentials
@@ -90,6 +91,16 @@ https://36.103.180.169:51821 {
 	# The answers that set or end the session: the login page ends it too, even when IAM could not confirm the logout.
 	@session_change path /rlark/login /rlark/api/iam/login /rlark/api/iam/logout
 	@ambiguous_path expression {http.request.orig_uri}.matches('(?i)^/(fleet|rlark)/[^?]*(%2f|%5c|%2e|%25|%00|//|/[.])')
+	@rlark {
+		method GET HEAD
+		path /rlark/admin/stations /rlark/admin/jobs /rlark/admin/iam /rlark/login-hero.jpg /rlark/astribot-logo-light.png /rlark/rlark-logo-zh-light.png /rlark/rlark-logo-en-light.png /rlark/favicon.png /rlark/assets/* /rlark/api/iam/session /rlark/api/v1/station/stations
+	}
+	@station_read {
+		method GET HEAD
+		path_regexp ^/rlark/api/v1/(station/stations/[^/]+/(body-state|operations/[^/]+)|rlinf[.]io/v1alpha1/nodes/[^/]+/(hardware-summary|hardware-history|cameras(/[^/]+(/stream)?)?))$
+	}
+	@public_admin_read expression ({http.request.method} == "GET" && ({http.request.uri.path} == "/rlark/api/v1/rlinf.io/v1alpha1/job-summaries" || {http.request.uri.path} == "/rlark/api/v1/rlinf.io/v1alpha1/jobs/tags")) || (({http.request.method} == "GET" || {http.request.method} == "HEAD") && ({http.request.uri.path} == "/rlark/api/iam/me" || {http.request.uri.path} == "/rlark/api/iam/sessions" || {http.request.uri.path} == "/rlark/api/iam/users" || {http.request.uri.path} == "/rlark/api/iam/audit"))
+
 	route {
 		respond @ambiguous_path 404
 		respond @foreign_origin 403
@@ -102,7 +113,6 @@ https://36.103.180.169:51821 {
 		handle @fleet {
 			reverse_proxy http://10.254.240.1:33334 {
 				import rlark_session
-				header_up -Authorization
 				header_up -X-Fleet-Run-Identifier
 				header_up -X-Fleet-Run-Secret
 				header_up -X-Fleet-Public-Proxy
@@ -116,8 +126,22 @@ https://36.103.180.169:51821 {
 				header_down Set-Cookie "(?i)^astribot_session=(.*); Path=/rlark/(.*)$" "__Host-Http-astribot_session=$1; Path=/$2; Secure"
 			}
 		}
-		# The allowlist of pages, reads and administrator writes is rlark-ui.public-server.nginx.conf's, on 18081.
-		handle /rlark/* {
+		handle @rlark {
+			reverse_proxy http://10.254.240.1:18081 {
+				import rlark_session
+				header_down -Set-Cookie
+			}
+		}
+		handle @public_admin_read {
+			reverse_proxy http://10.254.240.1:18081 {
+				header_up Cookie "astribot_session={http.request.cookie.__Host-Http-astribot_session}; rlark_account_switch={http.request.cookie.rlark_account_switch}"
+				header_up Authorization "Bearer {http.request.cookie.__Host-Http-astribot_session}"
+				header_down -Access-Control-Allow-Origin
+				header_down -Access-Control-Allow-Credentials
+				header_down -Set-Cookie
+			}
+		}
+		handle @station_read {
 			reverse_proxy http://10.254.240.1:18081 {
 				import rlark_session
 				header_down -Set-Cookie
