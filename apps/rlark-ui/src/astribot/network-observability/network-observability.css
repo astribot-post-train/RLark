@@ -380,6 +380,17 @@
   color: var(--muted);
 }
 
+.network-observability-page .netobs-path-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
 .network-observability-page .netobs-chip {
   display: inline-flex;
   align-items: center;
@@ -518,17 +529,26 @@
   stroke: var(--muted);
 }
 
+.network-observability-page .netobs-trend-point {
+  fill: #5575a8;
+  stroke: #fff;
+  stroke-width: 1.5px;
+}
+
+.network-observability-page .netobs-trend-point.stale {
+  fill: var(--muted);
+}
+
+.network-observability-page .netobs-trend-tick {
+  stroke: var(--muted);
+  stroke-width: 1px;
+}
+
 .network-observability-page .netobs-empty-state {
   padding: 28px 16px;
   text-align: center;
   font-size: 13px;
   color: var(--muted);
-}
-
-.network-observability-page .netobs-actions-row {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
 }
 
 .theme-dark .network-observability-page .netobs-chip-good {
@@ -553,38 +573,4 @@
   .network-observability-page .netobs-detail-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-.network-observability-page .netobs-path-button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font-size: inherit;
-  font-weight: 700;
-  text-align: left;
-  cursor: pointer;
-}
-
-.network-observability-page .netobs-dot[data-freshness="stale"] {
-  background: var(--muted);
-}
-
-.network-observability-page .netobs-dot[data-freshness="unavailable"] {
-  background: var(--orange);
-}
-
-.network-observability-page .netobs-trend-point {
-  fill: #5575a8;
-  stroke: var(--surface, #fff);
-  stroke-width: 1.5px;
-}
-
-.network-observability-page .netobs-trend-point.stale {
-  fill: var(--muted);
-}
-
-.network-observability-page .netobs-trend-tick {
-  stroke: var(--muted);
-  stroke-width: 1px;
 }

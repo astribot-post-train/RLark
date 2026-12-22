@@ -11,6 +11,7 @@ import {
   formatRttMs,
   formatUtcClock,
   formatWindowRange,
+  type NetworkTone,
   type NetworkTrendMetric,
   type OverlayLayers,
 } from "../lib/networkObservability";
@@ -27,25 +28,90 @@ interface PathDetailProps {
   onRange: (range: NetworkSampleRangeSeconds) => void;
 }
 
-export function PathDetail({ lang, selectedPath, samples, overlays, serverTime, rangeSeconds, onRange }: PathDetailProps) {
+type SourceCardProps = Pick<PathDetailProps, "lang" | "selectedPath" | "overlays" | "serverTime">;
+
+function Fact({ label, children, mono = true }: { label: string; children: ReactNode; mono?: boolean }) {
+  return (
+    <div className="netobs-kv">
+      <span>{label}</span>
+      <b className={mono ? "netobs-mono" : undefined}>{children}</b>
+    </div>
+  );
+}
+
+function SourceCard({ title, shown, tone, state, children }: {
+  title: string;
+  shown: boolean;
+  tone: NetworkTone;
+  state: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`netobs-source-card ${shown ? "" : "netobs-tile-muted"}`}>
+      <div className="netobs-source-head">
+        <h3>{title}</h3>
+        <span className={`netobs-chip netobs-chip-${tone}`}>{state}</span>
+      </div>
+      <div className="netobs-kv-list">{children}</div>
+    </div>
+  );
+}
+
+function ProbeCard({ lang, selectedPath, overlays, serverTime }: SourceCardProps) {
+  const t = bilingual(lang === "zh");
+  const { probe, probeConfigured } = selectedPath;
+  const badge = describeSourceState(probe?.state, lang);
+  return (
+    <SourceCard
+      title={t("诊断探测（独立数据源）", "Diagnostic Probe")} shown={overlays.diagnostic}
+      tone={badge.tone} state={probeConfigured ? badge.label : t("未配置", "Unconfigured")}
+    >
+      <Fact label={t("探测状态", "Probe State")}>{classifyPathStatus(selectedPath, lang).label}</Fact>
+      <Fact label="RTT P50 / P95">{`${formatRttMs(probe?.rttP50Ms)} / ${formatRttMs(probe?.rttP95Ms)}`}</Fact>
+      <Fact label={t("建连 P50 / P95", "Connect P50 / P95")}>
+        {`${formatRttMs(probe?.connectP50Ms)} / ${formatRttMs(probe?.connectP95Ms)}`}
+      </Fact>
+      <Fact label={t("无应答率", "No Reply Rate")}>{formatNoReplyRate(probe, true)}</Fact>
+      <Fact label={t("采集窗口", "Window")}>{formatWindowRange(probe)}</Fact>
+      <Fact label={t("最近更新", "Last Updated")}>
+        {`${formatUtcClock(probe?.lastUpdatedAt)} (${formatAge(probe?.lastUpdatedAt, serverTime, lang)})`}
+      </Fact>
+    </SourceCard>
+  );
+}
+
+function BusinessCard({ lang, selectedPath, overlays, serverTime }: SourceCardProps) {
+  const t = bilingual(lang === "zh");
+  const { business, businessExpected } = selectedPath;
+  const badge = describeSourceState(business?.state, lang);
+  return (
+    <SourceCard
+      title={t("业务采集（独立数据源）", "Business Forwarding")} shown={overlays.business}
+      tone={badge.tone} state={businessExpected ? badge.label : t("仅诊断", "Probe only")}
+    >
+      <Fact label={t("上行 / 下行", "Up / Down")}>{formatDirectionalRate(business)}</Fact>
+      <Fact label={t("采集窗口", "Window")}>{formatWindowRange(business)}</Fact>
+      <Fact label={t("最近更新", "Last Updated")}>
+        {`${formatUtcClock(business?.lastUpdatedAt)} (${formatAge(business?.lastUpdatedAt, serverTime, lang)})`}
+      </Fact>
+      <Fact label={t("统计口径", "Scope")} mono={false}>
+        {t("仅统计完整窗口内源侧转发应用字节，不含探针与控制流量", "Source-forwarded application bytes over complete windows only")}
+      </Fact>
+    </SourceCard>
+  );
+}
+
+// One path: its trend over the chosen range, and what each of the two sources last said.
+export function PathDetail({ samples, rangeSeconds, onRange, ...source }: PathDetailProps) {
+  const { lang, selectedPath } = source;
   const zh = lang === "zh";
   const t = bilingual(zh);
   const [trendMetric, setTrendMetric] = useState<NetworkTrendMetric>("rtt");
-  const { probe, business, health } = selectedPath;
-  const probeBadge = describeSourceState(probe?.state, lang);
-  const businessBadge = describeSourceState(business?.state, lang);
-  const online = (value: boolean | null) => (value === null ? t("未知", "Unknown") : value ? t("在线", "Online") : t("离线", "Offline"));
-  const kv = (label: string, value: ReactNode, mono = true) => (
-    <div className="netobs-kv">
-      <span>{label}</span>
-      <b className={mono ? "netobs-mono" : undefined}>{value}</b>
-    </div>
-  );
-  const lastUpdated = (at: string | null | undefined) =>
-    kv(
-      t("最近更新", "Last Updated"),
-      `${formatUtcClock(at)} (${formatAge(at, serverTime, lang)})`,
-    );
+  const { health } = selectedPath;
+  const online = (value: boolean | null) => {
+    if (value === null) return t("未知", "Unknown");
+    return value ? t("在线", "Online") : t("离线", "Offline");
+  };
   return (
     <section className="netobs-panel netobs-detail" aria-labelledby="netobs-detail-heading">
       <div className="netobs-panel-head">
@@ -82,41 +148,8 @@ export function PathDetail({ lang, selectedPath, samples, overlays, serverTime, 
 
       <TrendChart selectedPath={selectedPath} samples={samples} metric={trendMetric} zh={zh} />
       <div className="netobs-detail-grid">
-        <div className={`netobs-source-card ${!overlays.diagnostic ? "netobs-tile-muted" : ""}`}>
-          <div className="netobs-source-head">
-            <h3>{t("诊断探测（独立数据源）", "Diagnostic Probe")}</h3>
-            <span className={`netobs-chip netobs-chip-${probeBadge.tone}`}>
-              {selectedPath.probeConfigured ? probeBadge.label : t("未配置", "Unconfigured")}
-            </span>
-          </div>
-          <div className="netobs-kv-list">
-            {kv(t("探测状态", "Probe State"), classifyPathStatus(selectedPath, lang).label)}
-            {kv("RTT P50 / P95", `${formatRttMs(probe?.rttP50Ms)} / ${formatRttMs(probe?.rttP95Ms)}`)}
-            {kv(t("建连 P50 / P95", "Connect P50 / P95"), `${formatRttMs(probe?.connectP50Ms)} / ${formatRttMs(probe?.connectP95Ms)}`)}
-            {kv(t("无应答率", "No Reply Rate"), formatNoReplyRate(probe, true))}
-            {kv(t("采集窗口", "Window"), formatWindowRange(probe))}
-            {lastUpdated(probe?.lastUpdatedAt)}
-          </div>
-        </div>
-
-        <div className={`netobs-source-card ${!overlays.business ? "netobs-tile-muted" : ""}`}>
-          <div className="netobs-source-head">
-            <h3>{t("业务采集（独立数据源）", "Business Forwarding")}</h3>
-            <span className={`netobs-chip netobs-chip-${businessBadge.tone}`}>
-              {selectedPath.businessExpected ? businessBadge.label : t("仅诊断", "Probe only")}
-            </span>
-          </div>
-          <div className="netobs-kv-list">
-            {kv(t("上行 / 下行", "Up / Down"), formatDirectionalRate(business))}
-            {kv(t("采集窗口", "Window"), formatWindowRange(business))}
-            {lastUpdated(business?.lastUpdatedAt)}
-            {kv(
-              t("统计口径", "Scope"),
-              t("仅统计完整窗口内源侧转发应用字节，不含探针与控制流量", "Source-forwarded application bytes over complete windows only"),
-              false,
-            )}
-          </div>
-        </div>
+        <ProbeCard {...source} />
+        <BusinessCard {...source} />
       </div>
     </section>
   );
