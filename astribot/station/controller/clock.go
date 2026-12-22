@@ -141,7 +141,8 @@ func clockOf(before *stationv1alpha1.NodeClock, sample ClockSample, failure erro
 		return clock
 	}
 	clock.Since = before.Since
-	if failure != nil || before.MeasuredAt != nil && now.Sub(before.MeasuredAt.Time) < clockRefresh {
+	// A node may go from one failure to another, as from no answer to Contested: its reason follows.
+	if failure != nil && clock.Reason == before.Reason || failure == nil && before.MeasuredAt != nil && now.Sub(before.MeasuredAt.Time) < clockRefresh {
 		return nil
 	}
 	return clock

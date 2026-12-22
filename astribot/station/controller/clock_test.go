@@ -78,6 +78,11 @@ func TestANodesClockIsMeasuredAgainstTheExpectation(t *testing.T) {
 	if clock := pass(); clock.State != stationv1alpha1.NodeClockUnknown || clock.Reason != "no answer" || clock.OffsetMicroseconds != -40000 {
 		t.Fatalf("a node that does not answer: %+v", clock)
 	}
+	silent := pass().Since
+	failure, now = errors.New(clockContestedReason), now.Add(time.Minute)
+	if clock := pass(); clock.Reason != clockContestedReason || !clock.Since.Equal(&silent) {
+		t.Fatalf("a node that answers with a contested clock: %+v", clock)
+	}
 	failure = nil
 	if clock := pass(); clock.State != stationv1alpha1.NodeClockAligned || clock.Reason != "" {
 		t.Fatalf("a node that answers again: %+v", clock)
