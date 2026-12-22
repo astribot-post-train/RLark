@@ -5,11 +5,13 @@ import {
   admissionStateLabel,
   keyFingerprint,
   machineModel,
+} from "../dist/test/astribot/lib/siteNodeDisplay.js";
+import {
   parseLabelLines,
   parseTaintLines,
-  sshJoinFailure,
   robotIDOfNode,
-} from "../dist/test/astribot/lib/siteNodeDisplay.js";
+  sshJoinFailure,
+} from "../dist/test/astribot/lib/joinForm.js";
 import {
   classPasswordLabel,
   hasRegisteredRobotClass,

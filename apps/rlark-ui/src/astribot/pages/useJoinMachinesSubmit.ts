@@ -10,7 +10,7 @@ import {
   type JoinCredentialGroup,
   type JoinCredentialInput,
 } from "../lib/machineJoin";
-import { sshJoinFailure } from "../lib/siteNodeDisplay";
+import { sshJoinFailure } from "../lib/joinForm";
 import type { MachineKindChoice, ServerForm } from "./JoinMachinesFields";
 
 export interface JoinValidationInput {

@@ -8,7 +8,7 @@ import { useAction } from "../components/useAction";
 import { useAutoRefresh } from "../../hooks";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
 import { joinStageLabel, nodeJoinView, type NodeJoin, type NodeJoinTarget } from "../lib/nodeJoin";
-import { sshJoinFailure } from "../lib/siteNodeDisplay";
+import { sshJoinFailure } from "../lib/joinForm";
 import { JoinAdvancedSummary, MethodGuide } from "./JoinMethodShared";
 
 export function SSHJoin({
