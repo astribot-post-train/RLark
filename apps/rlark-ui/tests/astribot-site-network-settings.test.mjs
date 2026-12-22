@@ -32,6 +32,8 @@ const readSiteSettingsSources = async () =>
   (await Promise.all([
     "../src/astribot/pages/SiteNetworkSettings.tsx",
     "../src/astribot/pages/SiteDiscoveryEditor.tsx",
+    "../src/astribot/pages/SiteScanScope.tsx",
+    "../src/astribot/pages/SiteManagementRelay.tsx",
     "../src/astribot/pages/NetworkDiagnostics.tsx",
     "../src/astribot/pages/useSiteInsights.ts",
   ].map((p) => readFile(new URL(p, import.meta.url), "utf8")))).join("\n");

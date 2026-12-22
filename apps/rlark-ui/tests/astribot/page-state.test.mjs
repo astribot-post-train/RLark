@@ -78,10 +78,10 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
 
 test("the SSH ports are typed as text and the draft gets the numbers", () => {
   const { react, render } = hookRuntime();
-  const { SiteDiscoveryEditor } = loadPage("SiteDiscoveryEditor.tsx", { react, "react/jsx-runtime": jsxRuntime, "../lib/siteNetwork": siteNetwork });
+  const { UnclassifiedCandidates } = loadPage("SiteScanScope.tsx", { react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/siteNetwork": siteNetwork });
   let draft = { ranges: [""], from: {}, includeUnclassified: true, sshPorts: [22, 2222] };
-  const field = () => findAll(render(() => SiteDiscoveryEditor({
-    site: { name: "lab" }, display: { clusterNames: [] }, draft, hubs: [], siteHubs: [],
+  const field = () => findAll(render(() => UnclassifiedCandidates({
+    draft,
     onUpdateDraft: (update) => { draft = update(draft); },
   })), ({ props }) => props.placeholder === "22, 2222")[0].props;
   assert.equal(field().value, "22, 2222");
