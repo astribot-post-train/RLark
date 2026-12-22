@@ -1184,6 +1184,18 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 	if err != nil || reading != "" {
 		t.Fatalf("%q %v", reading, err)
 	}
+	// A third node of the DaemonSet, whose Pod was deleted and is not made again yet.
+	daemonSets := member.AppsV1().DaemonSets(agentNamespace)
+	daemonSet, _ := daemonSets.Get(context.Background(), nodeAgentDaemon, metav1.GetOptions{})
+	for desired, want := range map[int32]string{2: "", 3: "rlark-system/rlark-agent-node: 1 nodes have no Pod yet"} {
+		daemonSet.Status.DesiredNumberScheduled = desired
+		if _, err := daemonSets.UpdateStatus(context.Background(), daemonSet, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark}); err != nil || reading != want {
+			t.Fatalf("%d nodes desired: %q %v", desired, reading, err)
+		}
+	}
 	// Pods the scheduler found no room for, made for the node in service and for the cordoned one.
 	for _, node := range []string{"serving", "cordoned"} {
 		if _, err := member.CoreV1().Pods(agentNamespace).Create(context.Background(), &corev1.Pod{
