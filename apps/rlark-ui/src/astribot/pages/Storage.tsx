@@ -256,7 +256,46 @@ function useStorageClasses(refreshKey: number) {
     void refresh();
   }, [refreshKey]);
 
-  return { classes, loading, error, setError, refresh };
+  const remove = async (storage: StorageClass) => {
+    setError("");
+    try {
+      await storageClassesApi.remove(storage.id);
+      void refresh();
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  };
+
+  return { classes, loading, error, refresh, remove };
+}
+
+// What the search, the provider filter and the page size leave of the storages, one page at a time.
+function useStorageListing(classes: StorageClass[], zh: boolean) {
+  const [search, setSearch] = useState("");
+  const [providerFilter, setProviderFilter] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  useEffect(() => setPage(1), [search, providerFilter, pageSize]);
+
+  const providers = Array.from(new Set(classes.map(storageProviderLabel)));
+  const matching = classes
+    .filter((sc) => matchesStorage(sc, search, providerFilter))
+    .sort((a, b) => a.name.localeCompare(b.name, zh ? "zh-CN" : "en", { numeric: true }));
+  const totalPages = Math.max(1, Math.ceil(matching.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  return {
+    search,
+    setSearch,
+    providers,
+    providerFilter,
+    setProviderFilter,
+    total: matching.length,
+    rows: matching.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    currentPage,
+    setPage,
+    pageSize,
+    setPageSize,
+  };
 }
 
 export function StorageClassesPage({
@@ -276,27 +315,15 @@ export function StorageClassesPage({
 }) {
   const s = storageCopy(c);
   const zh = c === copy.zh;
-  const { classes, loading, error, setError, refresh } = useStorageClasses(refreshKey);
-  const [search, setSearch] = useState("");
-  const [providerFilter, setProviderFilter] = useState<string[]>([]);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const { classes, loading, error, refresh, remove } = useStorageClasses(refreshKey);
+  const listing = useStorageListing(classes, zh);
   const columnFilter = useColumnFilter();
   const [editingClass, setEditingClass] = useState<StorageClass | null>(null);
 
   const selected = classes.find((sc) => sc.id === selectedName);
 
-  useEffect(() => setPage(1), [search, providerFilter, pageSize]);
-
   const handleDelete = async (storage: StorageClass) => {
-    if (!(await confirmInPage(s.deleteConfirm(storage.name), s.deleteLabel, zh))) return;
-    setError("");
-    try {
-      await storageClassesApi.remove(storage.id);
-      void refresh();
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
+    if (await confirmInPage(s.deleteConfirm(storage.name), s.deleteLabel, zh)) await remove(storage);
   };
 
   if (selected) {
@@ -304,15 +331,6 @@ export function StorageClassesPage({
       <StorageClassDetailPage copy={c} storageClass={selected} onBack={() => onSelect()} />
     );
   }
-
-  const filtered = classes.filter((sc) => matchesStorage(sc, search, providerFilter));
-  const providers = Array.from(new Set(classes.map((sc) => storageProviderLabel(sc))));
-  const sortedClasses = [...filtered].sort((a, b) =>
-    a.name.localeCompare(b.name, zh ? "zh-CN" : "en", { numeric: true }),
-  );
-  const totalPages = Math.max(1, Math.ceil(sortedClasses.length / pageSize));
-  const currentPage = Math.min(page, totalPages);
-  const pagedClasses = sortedClasses.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <div className="page-content resource-page storage-class-page">
@@ -322,24 +340,24 @@ export function StorageClassesPage({
           {error}
         </div>
       )}
-      <StorageOverview classCount={classes.length} providers={providers} s={s} />
+      <StorageOverview classCount={classes.length} providers={listing.providers} s={s} />
       <PageToolbar
         placeholder={s.search}
-        value={search}
-        onChange={setSearch}
-        count={filtered.length}
+        value={listing.search}
+        onChange={listing.setSearch}
+        count={listing.total}
         copy={c}
         onRefresh={refresh}
         refreshing={loading}
       />
       <StorageClassTable
-        rows={pagedClasses}
-        total={filtered.length}
+        rows={listing.rows}
+        total={listing.total}
         loading={loading}
         failed={Boolean(error)}
         s={s}
         browseLabel={c.files.eyebrow}
-        providerFilterCount={providerFilter.length}
+        providerFilterCount={listing.providerFilter.length}
         onOpenProviderFilter={columnFilter.openFor("provider")}
         onSelect={onSelect}
         onBrowseFiles={onBrowseFiles}
@@ -347,19 +365,19 @@ export function StorageClassesPage({
         onDelete={(storage) => void handleDelete(storage)}
       />
       <Pagination
-        page={currentPage}
-        pageSize={pageSize}
-        total={filtered.length}
-        onPageChange={setPage}
-        onPageSizeChange={setPageSize}
+        page={listing.currentPage}
+        pageSize={listing.pageSize}
+        total={listing.total}
+        onPageChange={listing.setPage}
+        onPageSizeChange={listing.setPageSize}
         zh={zh}
       />
       {columnFilter.openKey === "provider" && (
         <ColumnFilterPopover
           label={s.provider}
-          options={providers.map((p) => ({ value: p, label: p }))}
-          selected={providerFilter}
-          onChange={setProviderFilter}
+          options={listing.providers.map((p) => ({ value: p, label: p }))}
+          selected={listing.providerFilter}
+          onChange={listing.setProviderFilter}
           anchorRect={columnFilter.anchorRect}
           onClose={columnFilter.close}
           zh={zh}

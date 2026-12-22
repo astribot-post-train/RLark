@@ -38,6 +38,44 @@ interface StationOverviewProps
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
 }
 
+// What needs attention before anything else: a failed refresh, how to bring the station back, an identity conflict.
+function StationNotices({
+  station,
+  refreshError,
+  now,
+  zh,
+  onRefresh,
+}: Pick<StationOverviewProps, "station" | "refreshError" | "now" | "zh" | "onRefresh">) {
+  const t = bilingual(zh);
+  const phase = stationPhase(station);
+  return (
+    <>
+      {refreshError && (
+        <div className="cert-error station-detail-alert" role="alert">
+          <span>{refreshError}</span>
+          <button type="button" className="secondary-button" onClick={onRefresh}>
+            {t("重试", "Retry")}
+          </button>
+        </div>
+      )}
+
+      {phase !== "Retired" && phase !== "Bound" && (
+        <p className="station-detail-recovery" role="note">
+          {stationRecoveryHint(station, now, zh)}
+        </p>
+      )}
+
+      {phase === "Conflict" && (
+        <StationConflictBanner
+          recordedUID={station.spec.nodeUID}
+          conflictUID={station.status?.observation?.nodeUID}
+          zh={zh}
+        />
+      )}
+    </>
+  );
+}
+
 function StationOverview({
   station,
   cluster,
@@ -56,34 +94,18 @@ function StationOverview({
   onZoom,
 }: StationOverviewProps) {
   const t = bilingual(zh);
-  const phase = stationPhase(station);
-  const retired = phase === "Retired";
+  const retired = stationPhase(station) === "Retired";
   const robot = isRobotNode(labels) && !retired;
   const bodyStateClusterID = cluster?.id ?? station.spec.clusterID;
   return (
     <>
-      {refreshError && (
-        <div className="cert-error station-detail-alert" role="alert">
-          <span>{refreshError}</span>
-          <button type="button" className="secondary-button" onClick={onRefresh}>
-            {t("重试", "Retry")}
-          </button>
-        </div>
-      )}
-
-      {!retired && phase !== "Bound" && (
-        <p className="station-detail-recovery" role="note">
-          {stationRecoveryHint(station, now, zh)}
-        </p>
-      )}
-
-      {phase === "Conflict" && (
-        <StationConflictBanner
-          recordedUID={station.spec.nodeUID}
-          conflictUID={station.status?.observation?.nodeUID}
-          zh={zh}
-        />
-      )}
+      <StationNotices
+        station={station}
+        refreshError={refreshError}
+        now={now}
+        zh={zh}
+        onRefresh={onRefresh}
+      />
 
       {robot && (
         <StationRobotSection

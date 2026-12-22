@@ -155,6 +155,51 @@ function StorageBasicFields({
   );
 }
 
+function StorageConnectionFields({
+  copy: c,
+  isEdit,
+  value,
+  onChange,
+}: {
+  copy: Copy;
+  isEdit: boolean;
+  value: StorageClassFormState;
+  onChange: (patch: Partial<StorageClassFormState>) => void;
+}) {
+  if (value.type === "hostpath") {
+    return <HostPathStorageFields s={storageCopy(c)} value={value} onChange={onChange} />;
+  }
+  const Fields = value.type === "smb" ? SmbStorageFields : S3StorageFields;
+  return (
+    <Fields copy={c} zh={c === copy.zh} isEdit={isEdit} value={value} onChange={onChange} />
+  );
+}
+
+function StorageFormError({
+  message,
+  s,
+  onDismiss,
+}: {
+  message: string;
+  s: StorageStrings;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="storage-create-error" role="alert">
+      <AlertCircle size={18} aria-hidden="true" />
+      <span>{message}</span>
+      <button
+        type="button"
+        className="storage-create-error-close"
+        aria-label={s.dismissError}
+        onClick={onDismiss}
+      >
+        <X size={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 function useStorageFormOptions() {
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
@@ -220,13 +265,6 @@ export function StorageClassCreatePage({
     }
   };
 
-  const connection = {
-    copy: c,
-    zh: c === copy.zh,
-    isEdit,
-    value: form,
-    onChange: patchForm,
-  };
   return (
     // Keep backdrop clicks from discarding unsaved form input; close via button or Escape.
     <div className="modal-backdrop storage-create-backdrop">
@@ -249,11 +287,7 @@ export function StorageClassCreatePage({
             onClose={() => setClustersMenuOpen(false)}
             onChange={(selected) => patchForm({ clusters: selected })}
           />
-          {form.type === "smb" && <SmbStorageFields {...connection} />}
-          {form.type === "hostpath" && (
-            <HostPathStorageFields s={s} value={form} onChange={patchForm} />
-          )}
-          {form.type === "s3" && <S3StorageFields {...connection} />}
+          <StorageConnectionFields copy={c} isEdit={isEdit} value={form} onChange={patchForm} />
           <div className="form-section">
             <label>
               {s.description}
@@ -265,20 +299,7 @@ export function StorageClassCreatePage({
               />
             </label>
           </div>
-          {error && (
-            <div className="storage-create-error" role="alert">
-              <AlertCircle size={18} aria-hidden="true" />
-              <span>{error}</span>
-              <button
-                type="button"
-                className="storage-create-error-close"
-                aria-label={s.dismissError}
-                onClick={() => setError("")}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-          )}
+          {error && <StorageFormError message={error} s={s} onDismiss={() => setError("")} />}
           <div className="form-actions">
             <button type="button" className="secondary-button" onClick={onBack}>
               {s.cancel}

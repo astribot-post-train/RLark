@@ -266,7 +266,7 @@ test("a storage edit that does not go through says the save failed", async () =>
   const initialStorageClass = storageClass.normalizeStorageClass({ name: "ks3" });
   const page = () => render(() => StorageClassCreatePage({ copy: copy.en, initialStorageClass }));
   await findAll(page(), ({ type }) => type === "form")[0].props.onSubmit({ preventDefault() {} });
-  assert.match(JSON.stringify(alerts(page())), /Failed to save storage class/);
+  assert.match(JSON.stringify(alerts(expand(page()))), /Failed to save storage class/);
 });
 
 test("a robot model catalog that cannot be read is not called empty", async () => {
