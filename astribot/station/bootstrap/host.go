@@ -22,8 +22,10 @@ import (
 // each name once (the last value stands): the systemd of Ubuntu 20.04 refuses
 // a unit whose environment names a variable twice (PATH: the container's and
 // ours) or holds a line break (RLARK_CA) with "Invalid environment block".
+// A script that fails fails this program, and so its Job: the failed unit stays
+// loaded (no --collect), and the next run of it clears it.
 func asUnit(unit, logFile string, settings []string, command []string, begin ...string) {
-	arguments := []string{"--unit", unit, "--collect", "--quiet", "--property=StandardOutput=file:" + logFile, "--property=StandardError=inherit"}
+	arguments := []string{"--unit", unit, "--quiet", "--property=StandardOutput=file:" + logFile, "--property=StandardError=inherit"}
 	chosen, order := map[string]string{}, []string{}
 	for _, setting := range settings {
 		name := strings.SplitN(setting, "=", 2)[0]
@@ -38,17 +40,23 @@ func asUnit(unit, logFile string, settings []string, command []string, begin ...
 		arguments = append(arguments, "--setenv="+chosen[name])
 	}
 	_ = os.Remove(logFile)
+	_ = exec.Command("systemctl", "reset-failed", unit).Run()
 	arguments = append(append(arguments, "/bin/sh"), command...)
 	if output, err := exec.Command("systemd-run", arguments...).CombinedOutput(); err != nil {
 		log.Fatalf("start %s (settings %s): %v: %s", unit, strings.Join(order, " "), err, output)
 	}
 	log.Printf("running as %s.service; its log is %s", unit, logFile)
 	for shown := 0; ; time.Sleep(time.Second) {
+		// Asked before the log is read: the last lines are there once it has ended.
+		state, _ := exec.Command("systemctl", "is-active", unit).Output()
 		if data, err := os.ReadFile(logFile); err == nil && len(data) > shown {
 			os.Stdout.Write(data[shown:])
 			shown = len(data)
 		}
-		if state, _ := exec.Command("systemctl", "is-active", unit).Output(); strings.TrimSpace(string(state)) != "active" && strings.TrimSpace(string(state)) != "activating" {
+		switch strings.TrimSpace(string(state)) {
+		case "failed":
+			log.Fatalf("%s.service failed; its log is %s", unit, logFile)
+		case "inactive":
 			return
 		}
 	}
@@ -103,7 +111,7 @@ func onHost(script string, arguments ...string) {
 	if os.Getenv("RLARK_DETACH") != "" {
 		name := strings.TrimSuffix(script, ".sh")
 		asUnit("rlark-"+name, stage+"/"+name+".log", settings, append([]string{stage + "/" + script}, arguments...),
-			"CONTROL_PLANE_", "POD_", "SERVICE_", "FROM_", "SUCCESSOR", "ETCD_", "SYSTEM_RESERVED_", "NODE_NAME", "NODE_VOLUMES", "TUNNEL_INTERFACE", "PATH")
+			"CONTROL_PLANE_", "POD_", "SERVICE_", "FROM_", "SUCCESSOR", "ETCD_", "SYSTEM_RESERVED_", "NODE_NAME", "NODE_VOLUMES", "WORKLOADS", "TUNNEL_INTERFACE", "PATH")
 		return
 	}
 	runOnHost(script, settings, arguments...)
