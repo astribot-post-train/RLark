@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -397,6 +399,31 @@ func TestBootstrapServesTheInstallersSHA256AndReadsTheFileAgainOnlyWhenItChanges
 	two := sha256.Sum256([]byte("installer two!"))
 	if _, body := get(); body != hex.EncodeToString(two[:])+"\n" {
 		t.Fatalf("a new installer: %q", body)
+	}
+}
+
+// The digest of a new installer takes longer to read than the server's write timeout for API calls.
+func TestBootstrapDigestOutlastsTheServersWriteTimeout(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "bundle.tar")
+	if err := syscall.Mkfifo(bundle, 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(&Bootstrap{BundleFile: bundle})
+	server.Config.WriteTimeout = 50 * time.Millisecond
+	server.Start()
+	defer server.Close()
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = os.WriteFile(bundle, []byte("installer"), 0600)
+	}()
+	response, err := http.Get(server.URL + "/v1/bootstrap/bundle.sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	want := sha256.Sum256([]byte("installer"))
+	if body, err := io.ReadAll(response.Body); err != nil || string(body) != hex.EncodeToString(want[:])+"\n" {
+		t.Fatalf("%q, %v", body, err)
 	}
 }
 

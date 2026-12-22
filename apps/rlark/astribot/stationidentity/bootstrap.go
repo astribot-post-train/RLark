@@ -114,6 +114,8 @@ func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-tar")
 		http.ServeFile(w, r, b.BundleFile)
 	case r.Method == http.MethodGet && path == "/v1/bootstrap/bundle.sha256":
+		// The first answer after the installer changes reads all of it.
+		_ = http.NewResponseController(w).SetWriteDeadline(clock(b.Now).Add(30 * time.Minute))
 		digest, err := b.BundleDigest()
 		if err != nil {
 			log.Printf("installer digest: %v", err)
