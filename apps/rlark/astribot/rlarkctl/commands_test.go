@@ -880,6 +880,25 @@ func TestJobLogsFollowPrintsEachLineOnce(t *testing.T) {
 	}
 }
 
+func TestJobLogsFollowPrintsNothingFromBeforeItsStart(t *testing.T) {
+	console(t, map[string]any{"GET " + crds + "jobs/j/logs": `{"entries":[{"timestamp":"2026-12-01T00:00:20Z","line":"new","labels":{"pod":"w"}}]}`})
+	c, err := (&target{}).client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	cmd.SetOut(io.Discard)
+	cmd.SetContext(t.Context())
+	printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(io.Discard)}
+	for from, next := range map[string]string{"2026-12-01T00:00:10Z": "2026-12-01T00:00:10Z", "2026-11-30T00:00:00Z": "2026-11-30T23:59:50Z"} {
+		parameters := url.Values{"from": {from}}
+		if err := printer.read(c, jobPath("j")+"/logs", parameters); err != nil {
+			t.Fatal(err)
+		}
+		want(t, parameters.Get("from"), next)
+	}
+}
+
 func TestJobLogsReadsEveryPageOnce(t *testing.T) {
 	entry := func(second int, line string) string {
 		return fmt.Sprintf(`{"timestamp":"2026-12-01T00:00:%02dZ","line":"%s","labels":{"pod":"w","task":"j-learner"}}`, second, line)

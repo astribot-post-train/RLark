@@ -160,8 +160,8 @@ func (p *logPrinter) line(timestamp, worker, role, message string) {
 	fmt.Fprintln(p.cmd.OutOrStdout(), strings.TrimLeft(timestamp+" ["+worker+"] "+strings.TrimRight(message, "\n"), " "))
 }
 
-// read prints every page from parameters' from on, and moves from to shortly before the last entry: lines reach the
-// log store late, and told leaves out what an earlier read printed.
+// read prints every page from parameters' from on, and moves from forward to shortly before the last entry: lines
+// reach the log store late, and told leaves out what an earlier read printed.
 func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 	defer p.csv.Flush()
 	defer parameters.Del("cursor")
@@ -203,8 +203,9 @@ func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 			}
 		}
 		if text(answer, "hasMore") != "true" || text(answer, "nextCursor") == "" {
-			if !last.IsZero() {
-				parameters.Set("from", last.Add(-30*time.Second).UTC().Format(time.RFC3339))
+			from, _ := time.Parse(time.RFC3339, parameters.Get("from"))
+			if next := last.Add(-30 * time.Second); next.After(from) {
+				parameters.Set("from", next.UTC().Format(time.RFC3339))
 			}
 			return nil
 		}
