@@ -64,7 +64,8 @@ function useSelfServiceMutations(zh: boolean, session: IamSessionHandle, notify:
       session.setCurrentSessionId(null);
       return "";
     } catch (error) {
-      session.handleApiError(error);
+      // The form shows the refusal; only an ended session is the page's to handle.
+      if (error instanceof ApiError && error.status === 401) session.handleApiError(error);
       return error instanceof Error ? error.message : text(zh, "requestFailed");
     } finally {
       session.setApiLoading(false);

@@ -83,7 +83,8 @@ function UserRow({ zh, user, self, menuOpen, setMenuOpen, onAction, onSelect }: 
         onSelect(user.id, event.currentTarget);
       }}
       onKeyDown={(event) => {
-        if (event.key === "Enter") onSelect(user.id, event.currentTarget);
+        // Enter on the actions menu inside the row is the menu's own.
+        if (event.key === "Enter" && event.target === event.currentTarget) onSelect(user.id, event.currentTarget);
       }}
     >
       <td data-label={text(zh, "userColumn")}>
