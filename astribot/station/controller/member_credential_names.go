@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -23,7 +24,10 @@ import (
 // The address and not the name is what the credential holds because its
 // readers run in the management machine's network, whose /etc/hosts a
 // container copies once when it starts.
+//
+// A credential that cannot be kept is in the error, and the others are kept.
 func (r *NetworkReconciler) keepMemberCredentials(ctx context.Context, spec stationv1alpha1.SiteNetworkSpec) error {
+	var errs []error
 	address := map[string]string{}
 	for _, name := range spec.Names {
 		address[name.Name] = name.Address
@@ -31,7 +35,8 @@ func (r *NetworkReconciler) keepMemberCredentials(ctx context.Context, spec stat
 	for _, namespace := range r.MemberCredentialNamespaces {
 		var secrets corev1.SecretList
 		if err := r.reader.List(ctx, &secrets, client.InNamespace(namespace)); err != nil {
-			return fmt.Errorf("list the member credentials of %s: %w", namespace, err)
+			errs = append(errs, fmt.Errorf("list the member credentials of %s: %w", namespace, err))
+			continue
 		}
 		for i := range secrets.Items {
 			secret := &secrets.Items[i]
@@ -40,7 +45,8 @@ func (r *NetworkReconciler) keepMemberCredentials(ctx context.Context, spec stat
 			}
 			config, err := clientcmd.Load(secret.Data[MemberKubeconfigSecretKey])
 			if err != nil {
-				return fmt.Errorf("the credential %s/%s: %w", namespace, secret.Name, err)
+				errs = append(errs, fmt.Errorf("the credential %s/%s: %w", namespace, secret.Name, err))
+				continue
 			}
 			moved := false
 			for _, api := range config.Clusters {
@@ -56,12 +62,13 @@ func (r *NetworkReconciler) keepMemberCredentials(ctx context.Context, spec stat
 				continue
 			}
 			if secret.Data[MemberKubeconfigSecretKey], err = clientcmd.Write(*config); err != nil {
-				return fmt.Errorf("the credential %s/%s: %w", namespace, secret.Name, err)
+				errs = append(errs, fmt.Errorf("the credential %s/%s: %w", namespace, secret.Name, err))
+				continue
 			}
 			if err := r.client.Update(ctx, secret); err != nil {
-				return fmt.Errorf("move the credential %s/%s: %w", namespace, secret.Name, err)
+				errs = append(errs, fmt.Errorf("move the credential %s/%s: %w", namespace, secret.Name, err))
 			}
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }

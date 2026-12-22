@@ -6,6 +6,7 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -38,6 +39,8 @@ func TestMemberCredentialFollowsTheDeclaredName(t *testing.T) {
 		credential("robot-02", "https://10.254.240.8:6443", "elsewhere.example"),
 		// The release's, named its own way, without the cluster's annotation.
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "release-robot-01"}, Data: credential("robot-01", "https://10.254.240.9:6443", "robots.rlark.internal").Data},
+		// One nobody can read, listed first, holds up neither the others nor the network.
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "a-broken-one"}, Data: map[string][]byte{MemberKubeconfigSecretKey: []byte("{")}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "not-a-credential"}, Data: map[string][]byte{"token": []byte("x")}})
 	reconciler.MemberCredentialNamespaces = []string{"credentials"}
 	server := func(cluster string) (string, string) {
@@ -63,6 +66,10 @@ func TestMemberCredentialFollowsTheDeclaredName(t *testing.T) {
 	moved, version := server("robot-01")
 	if moved != "https://10.254.240.5:6443" {
 		t.Fatalf("robot-01 is reached at %s", moved)
+	}
+	var computed stationv1alpha1.SiteNetwork
+	if err := c.Get(context.Background(), testNetworkKey, &computed); err != nil || !apimeta.IsStatusConditionTrue(computed.Status.Conditions, "Ready") {
+		t.Fatalf("the network was not computed: %+v %v", computed.Status, err)
 	}
 	var release corev1.Secret
 	if err := c.Get(context.Background(), client.ObjectKey{Namespace: "credentials", Name: "release-robot-01"}, &release); err != nil {

@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -184,6 +185,8 @@ type networkNodes struct {
 	// holderOf is the node an address is by its admission. A node the SiteNetwork
 	// declares at such an address is left out, never let take it from the node that has it.
 	holderOf map[string]string
+	// noAddress is why an admission has no tunnel address, or its code none.
+	noAddress map[string]error
 }
 
 // networkMembers are the members, and how each one takes part.
@@ -240,8 +243,9 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 		return strings.Compare(a.Spec.ClusterID+"/"+a.Name, b.Spec.ClusterID+"/"+b.Name)
 	})
 	spec := siteNetwork.Spec
+	// The network does not wait for a credential that cannot be kept; it is tried again with the next pass.
 	if err := r.keepMemberCredentials(ctx, spec); err != nil {
-		return reconcile.Result{}, err
+		log.FromContext(ctx).Error(err, "keep the member credentials")
 	}
 	topology, sites, err := r.topology(ctx, spec)
 	if err != nil {
@@ -286,8 +290,15 @@ func (p *networkPass) compute(topology network.Topology, previous stationv1alpha
 	if err != nil {
 		ready = metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "InvalidTopology", Message: err.Error()}
 		for _, member := range p.members {
-			if !p.declaredOnly[member.ID] {
-				p.answers[member.ID].Phase, p.answers[member.ID].Reason = stationv1alpha1.NetworkEnrollmentPending, "the SiteNetwork is invalid: "+err.Error()
+			if p.declaredOnly[member.ID] {
+				continue
+			}
+			answer, last := p.answers[member.ID], p.enrollmentOf[member.ID].Status
+			answer.Phase, answer.Reason = stationv1alpha1.NetworkEnrollmentPending, "the SiteNetwork is invalid: "+err.Error()
+			// An enrolled node keeps the document it has until the declaration is valid again: it may have to fetch it.
+			if last.Phase == stationv1alpha1.NetworkEnrollmentEnrolled {
+				answer.Phase, answer.PublicKey, answer.Config, answer.ConfigHash = last.Phase, last.PublicKey, last.Config, last.ConfigHash
+				answer.Address, answer.TunnelAddress = last.Address, last.TunnelAddress
 			}
 		}
 	}

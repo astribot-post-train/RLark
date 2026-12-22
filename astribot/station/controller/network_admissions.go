@@ -18,7 +18,7 @@ import (
 // own status before anything uses it. An admission is the declaration of a
 // node that joins by a one-time code.
 func (r *NetworkReconciler) allocateAddresses(ctx context.Context, spec stationv1alpha1.SiteNetworkSpec, admissionList []stationv1alpha1.NodeAdmission) (networkNodes, error) {
-	nodes := networkNodes{declared: map[string]stationv1alpha1.SiteNetworkNode{}, admissions: map[string]*stationv1alpha1.NodeAdmission{}, holderOf: map[string]string{}}
+	nodes := networkNodes{declared: map[string]stationv1alpha1.SiteNetworkNode{}, admissions: map[string]*stationv1alpha1.NodeAdmission{}, holderOf: map[string]string{}, noAddress: map[string]error{}}
 	var taken []string
 	for _, node := range spec.Nodes {
 		nodes.declared[node.ClusterID+"/"+node.NodeName] = node
@@ -48,15 +48,17 @@ func (r *NetworkReconciler) allocateAddresses(ctx context.Context, spec stationv
 			address = node.Address
 		}
 		if address == "" {
-			free, err := network.Allocate(spec.Pool, taken)
-			if err != nil {
-				continue
+			if free, err := network.Allocate(spec.Pool, taken); err != nil {
+				nodes.noAddress[id] = err
+			} else {
+				address, taken = free, append(taken, free)
 			}
-			address, taken = free, append(taken, free)
 		}
 		joinAddress := admission.Status.JoinAddress
 		if r.joins(admission) && joinAddress == "" {
-			if free, err := network.Allocate(spec.Pool, taken); err == nil {
+			if free, err := network.Allocate(spec.Pool, taken); err != nil {
+				nodes.noAddress[id] = err
+			} else {
 				joinAddress, taken = free, append(taken, free)
 			}
 		}
@@ -158,6 +160,9 @@ func (r *NetworkReconciler) answerAdmissions(ctx context.Context, p *networkPass
 		// as an enrollment that could be rejected: its admission says it.
 		if site := p.siteOf(admission.Spec.ClusterID, admission.Name); site != "" && !p.siteDeclared[site] && answer.Phase != stationv1alpha1.NodeAdmissionJoined {
 			answer.Reason = "the node names the site " + site + ", which the SiteNetwork does not have"
+		}
+		if err := p.noAddress[id]; err != nil {
+			answer.Reason = "no tunnel address: " + err.Error()
 		}
 		if reflect.DeepEqual(answer, admission.Status) {
 			continue

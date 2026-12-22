@@ -289,6 +289,67 @@ func TestNetworkWithoutSiteOrKey(t *testing.T) {
 	}
 }
 
+// A declaration that cannot be computed takes no enrolled node its document, which the node may have to fetch.
+func TestAnInvalidDeclarationKeepsTheDocumentsOfEnrolledNodes(t *testing.T) {
+	r, c := newNetworkTest(t, append([]client.Object{testSiteNetwork()}, testMember("robot-01", "s1u-01-x86", "key-1")...)...)
+	reconcileNetwork(t, r)
+	before := enrollmentStatus(t, c, "robot-01", "s1u-01-x86")
+	declare := func(reaches ...string) {
+		t.Helper()
+		var declared stationv1alpha1.SiteNetwork
+		if err := c.Get(context.Background(), testNetworkKey, &declared); err != nil {
+			t.Fatal(err)
+		}
+		declared.Spec.Sites[1].Reaches = reaches
+		if err := c.Update(context.Background(), &declared); err != nil {
+			t.Fatal(err)
+		}
+	}
+	declare("offce")
+	for _, late := range testMember("robot-02", "s1u-02-x86", "key-2") {
+		if err := c.Create(context.Background(), late); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcileNetwork(t, r)
+	got := enrollmentStatus(t, c, "robot-01", "s1u-01-x86")
+	if got.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || got.Config == "" || got.Config != before.Config || got.ConfigHash != before.ConfigHash ||
+		got.PublicKey != "key-1" || got.TunnelAddress != before.TunnelAddress || !strings.Contains(got.Reason, "the SiteNetwork is invalid") {
+		t.Fatalf("an enrolled node under an invalid declaration: %+v", got)
+	}
+	if late := enrollmentStatus(t, c, "robot-02", "s1u-02-x86"); late.Phase != stationv1alpha1.NetworkEnrollmentPending || late.Config != "" {
+		t.Fatalf("a node that never enrolled: %+v", late)
+	}
+	declare("office")
+	reconcileNetwork(t, r)
+	if got := enrollmentStatus(t, c, "robot-01", "s1u-01-x86"); got.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || got.Reason != "" {
+		t.Fatalf("once it is valid again: %+v", got)
+	}
+}
+
+// A pool with no address left is said on the admission that waits for one, and stops nobody else's answer.
+func TestAnAdmissionSaysThatThePoolIsExhausted(t *testing.T) {
+	siteNetwork := testSiteNetwork()
+	siteNetwork.Spec.Pool = "10.254.240.0/29" // four of its six addresses are declared
+	objects := append([]client.Object{siteNetwork}, testMember("robot-01", "s1u-01-x86", "key-1")...)
+	for _, name := range []string{"a", "b", "c"} {
+		objects = append(objects, &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "ns-dev", Name: name, Generation: 1},
+			Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "dev", CodeHash: strings.Repeat("0", 64), PublicKey: "key-" + name, ExpiresAt: metav1.NewTime(time.Unix(1_800_000_600, 0))}})
+	}
+	r, c := newNetworkTest(t, objects...)
+	reconcileNetwork(t, r)
+	var left stationv1alpha1.NodeAdmission
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: "ns-dev", Name: "c"}, &left); err != nil {
+		t.Fatal(err)
+	}
+	if left.Status.Address != "" || left.Status.Phase != stationv1alpha1.NodeAdmissionRedeemed || !strings.Contains(left.Status.Reason, "pool 10.254.240.0/29 is exhausted") {
+		t.Fatalf("the admission left without an address: %+v", left.Status)
+	}
+	if got := enrollmentStatus(t, c, "robot-01", "s1u-01-x86"); got.Phase != stationv1alpha1.NetworkEnrollmentEnrolled {
+		t.Fatalf("another node's answer: %+v", got)
+	}
+}
+
 // The declaration shipped for the live site must enroll all six nodes of
 // 2026-11-12 with the addresses and peers they have today.
 func TestLiveSiteDeclarationEnrollsTheSixNodes(t *testing.T) {
