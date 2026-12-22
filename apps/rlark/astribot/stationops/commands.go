@@ -8,12 +8,29 @@ import (
 	"net/http"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 var (
 	ErrTarget   = errors.New("station target no longer matches the requested robot")
 	ErrConflict = errors.New("request ID already used for a different command")
+
+	errStale          = conflictError("the earlier command of this request ID is too old to be delivered; ask again")
+	errRestartPending = conflictError("an earlier restart of this robot is still pending")
+)
+
+// conflictError is an ErrConflict whose reason is not a reused request ID.
+type conflictError string
+
+func (e conflictError) Error() string        { return string(e) }
+func (e conflictError) Is(target error) bool { return target == ErrConflict }
+
+// A batch of robots is taken a few at a time, and answered within the gateway's
+// 15 s write timeout: a robot not reached by then is answered 503.
+const (
+	batchConcurrency = 16
+	batchTimeout     = 10 * time.Second
 )
 
 type Target struct {
@@ -143,10 +160,19 @@ func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind, value
 			return
 		}
 	}
-	results := make([]receipt, 0, len(requests))
-	for _, request := range requests {
-		results = append(results, h.submit(r, *request, kind, value, ""))
+	ctx, cancel := context.WithTimeout(r.Context(), batchTimeout)
+	defer cancel()
+	r = r.WithContext(ctx)
+	results := make([]receipt, len(requests))
+	var group errgroup.Group
+	group.SetLimit(batchConcurrency)
+	for i, request := range requests {
+		group.Go(func() error {
+			results[i] = h.submit(r, *request, kind, value, "")
+			return nil
+		})
 	}
+	_ = group.Wait()
 	writeJSON(w, http.StatusOK, results)
 }
 
@@ -198,7 +224,7 @@ func (h CommandRoutes) submit(r *http.Request, request Request, kind, value, nam
 	created, err := journal.Submit(r.Context(), Command{Request: request, Kind: kind, Value: value, Actor: actor}, time.Now().UTC())
 	switch {
 	case errors.Is(err, ErrConflict), errors.Is(err, ErrTarget):
-		result.Status, result.Reason = http.StatusConflict, ErrConflict.Error()
+		result.Status, result.Reason = http.StatusConflict, err.Error()
 	case err == nil:
 		result.Status, result.Reason, result.Created = http.StatusAccepted, "", created
 	}

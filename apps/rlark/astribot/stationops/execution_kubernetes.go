@@ -17,9 +17,10 @@ type KubernetesExecutionJournal struct {
 }
 
 const stateKey = "state"
+const executionSuffix = "-execution"
 
 func executionName(request Request) string {
-	return commandName(request) + "-execution"
+	return commandName(request) + executionSuffix
 }
 
 func (j KubernetesExecutionJournal) Lookup(ctx context.Context, request Request) (ExecutionState, error) {
@@ -72,6 +73,14 @@ func (j KubernetesExecutionJournal) Finish(ctx context.Context, request Request,
 	}
 	result.Data[stateKey] = string(state)
 	_, err = j.Results.Update(ctx, result, metav1.UpdateOptions{})
+	return err
+}
+
+func (j KubernetesExecutionJournal) Forget(ctx context.Context, command string) error {
+	err := j.Results.Delete(ctx, command+executionSuffix, metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
 	return err
 }
 

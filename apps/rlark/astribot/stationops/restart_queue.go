@@ -61,7 +61,7 @@ func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) err
 		if marker := node.Labels[stationLabelPrefix+"restart"]; marker != "" &&
 			node.Labels[stationLabelPrefix+"restart-uid"] == command.NodeUID &&
 			node.Labels[restartCompletedLabel] != marker && node.Labels[restartExpiredLabel] != marker {
-			return ErrConflict
+			return errRestartPending
 		}
 		_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Name: name},
@@ -81,7 +81,7 @@ func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) err
 		// A retry can finish publishing the command after a partial failure.
 		// An old retry cannot publish fresh motion intent.
 		if time.Since(previous.At) >= 5*time.Second {
-			return ErrConflict
+			return errStale
 		}
 		next.At = previous.At
 		return nil
@@ -91,7 +91,7 @@ func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) err
 		return err
 	}
 	if !released {
-		return ErrConflict
+		return errRestartPending
 	}
 	current.Data["reservation"] = string(payload)
 	_, err = q.Reservations.Update(ctx, current, metav1.UpdateOptions{})

@@ -120,7 +120,7 @@ metadata:
   name: station-operator-deliver
   namespace: station-operator-commands
 rules:
-  - {apiGroups: [""], resources: ["configmaps"], verbs: ["list"]}
+  - {apiGroups: [""], resources: ["configmaps"], verbs: ["list", "delete"]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -137,7 +137,7 @@ metadata:
   name: station-operator-results
   namespace: station-operator-results
 rules:
-  - {apiGroups: [""], resources: ["configmaps"], verbs: ["get", "create", "update"]}
+  - {apiGroups: [""], resources: ["configmaps"], verbs: ["get", "create", "update", "delete"]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -86,7 +86,7 @@ export async function readJSON<T>(path: string, options: RequestInit = {}): Prom
     window.location.replace(withWebBase("/login"));
     throw new Error("会话已失效");
   }
-  if (!response.ok) throw new Error(`请求失败（${response.status}）`);
+  if (!response.ok) throw Object.assign(new Error(`请求失败（${response.status}）`), { status: response.status });
   return response.json() as Promise<T>;
 }
 

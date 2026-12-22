@@ -15,6 +15,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -57,9 +58,9 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("load station management identity: %w", err)
 	}
 	config.Timeout = 8 * time.Second
-	// The dispatcher shares the management client with command delivery.
-	// Reserve enough capacity for two credential reads per hold renewal.
-	config.QPS, config.Burst = 35, 50
+	// A command or hold renewal costs about a dozen management calls, and holds share the client with the largest
+	// batch. The load is bounded by how many are delivered at once; this limit must not delay a hold past its lease.
+	config.QPS, config.Burst = 200, 200
 	management, err := dynamic.NewForConfig(config)
 	if err != nil {
 		return err
@@ -124,7 +125,7 @@ func runGateway(
 }
 
 // runDispatcher delivers station holds every half second and the command
-// journal every two seconds until ctx ends.
+// journal every two seconds, and sweeps old records every hour, until ctx ends.
 func runDispatcher(ctx context.Context, dispatcher stationops.Dispatcher, holds coreclient.ConfigMapInterface) {
 	go func() {
 		ticker := time.NewTicker(500 * time.Millisecond)
@@ -143,6 +144,11 @@ func runDispatcher(ctx context.Context, dispatcher stationops.Dispatcher, holds 
 			}
 		}
 	}()
+	go wait.UntilWithContext(ctx, func(ctx context.Context) {
+		if err := dispatcher.Sweep(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("old station commands not swept", "error", err)
+		}
+	}, time.Hour)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {

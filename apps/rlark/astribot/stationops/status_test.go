@@ -66,3 +66,22 @@ func TestObservedOperationDoesNotUseUnrelatedDeviceResult(t *testing.T) {
 		t.Fatalf("verified stop reported %s", state)
 	}
 }
+
+func TestCommandNeverDeliveredReportsExpired(t *testing.T) {
+	issued := time.Now().Add(-2 * time.Minute)
+	for _, one := range []struct {
+		kind     string
+		delivery ExecutionState
+		want     string
+	}{
+		{"power", ExecutionPending, "expired"},
+		{"machine-restart", ExecutionPending, "expired"},
+		{"machine-restart", ExecutionSucceeded, "delivered"},
+		{"power", ExecutionSucceeded, "observation-timeout"},
+		{"pose-hold", ExecutionPending, "observation-timeout"},
+	} {
+		if state := deliveredOperation(Command{Kind: one.kind}, issued, one.delivery); state != one.want {
+			t.Errorf("%s %s: %s, want %s", one.kind, one.delivery, state, one.want)
+		}
+	}
+}

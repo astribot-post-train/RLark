@@ -143,6 +143,9 @@ type KubernetesJournal struct {
 const commandDataKey = "command.json"
 const issuedDataKey = "issued-at"
 
+// deliveryWindow is how long after it was issued a command may still be sent to its robot.
+const deliveryWindow = 45 * time.Second
+
 func commandName(request Request) string {
 	sum := sha256.Sum256([]byte(request.ClusterID + "\x00" + request.NodeUID + "\x00" + request.ID))
 	return "station-command-" + hex.EncodeToString(sum[:])
@@ -188,6 +191,9 @@ func (j KubernetesJournal) recorded(ctx context.Context, command Command) (bool,
 	if existing.Immutable == nil || !*existing.Immutable || existing.Labels["station.rlark.io/robot-operation"] != "true" ||
 		json.Unmarshal([]byte(existing.Data[commandDataKey]), &stored) != nil || stored != command {
 		return false, ErrConflict
+	}
+	if issued, err := time.Parse(time.RFC3339Nano, existing.Data[issuedDataKey]); err != nil || time.Since(issued) > deliveryWindow {
+		return false, errStale
 	}
 	return true, nil
 }

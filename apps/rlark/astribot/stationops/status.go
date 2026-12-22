@@ -89,6 +89,9 @@ func deliveredOperation(command Command, issued time.Time, delivery ExecutionSta
 	switch {
 	case delivery == ExecutionRefused:
 		return "refused"
+	// The dispatcher no longer sends it. A hold is not the dispatcher's to claim: it never has a result.
+	case delivery == ExecutionPending && command.Kind != "pose-hold" && time.Since(issued) > time.Minute:
+		return "expired"
 	case time.Since(issued) > window:
 		return "observation-timeout"
 	case delivery == ExecutionSucceeded:

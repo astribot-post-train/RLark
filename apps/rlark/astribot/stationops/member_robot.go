@@ -5,15 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
@@ -86,19 +88,37 @@ type patchOperation struct {
 	Value     any    `json:"value"`
 }
 
+// write puts one intent on the Node. Another writer of the Node (kubelet, the device's labels) between the read and
+// the patch fails the patch's resourceVersion test: the Node is read and the order checked again.
 func (r MemberRobot) write(ctx context.Context, uid, kind, value, capability string) error {
-	if r.IssuedAt.IsZero() || time.Since(r.IssuedAt) < -5*time.Second || time.Since(r.IssuedAt) > 45*time.Second {
-		return errors.New("operator intent expired or does not have a valid issuance time")
+	if r.IssuedAt.IsZero() || time.Since(r.IssuedAt) < -5*time.Second || time.Since(r.IssuedAt) > deliveryWindow {
+		return fmt.Errorf("operator intent expired or does not have a valid issuance time: %w", ErrNotSent)
 	}
+	err := retry.OnError(retry.DefaultRetry, patchRefused, func() error {
+		return r.writeOnce(ctx, uid, kind, value, capability)
+	})
+	if patchRefused(err) {
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
+	}
+	return err
+}
+
+// patchRefused is an answer by which the API server applied nothing: a failed test of the JSON patch and a denial of
+// the admission policy are both 422.
+func patchRefused(err error) bool {
+	return apierrors.IsInvalid(err) || apierrors.IsConflict(err) || apierrors.IsForbidden(err)
+}
+
+func (r MemberRobot) writeOnce(ctx context.Context, uid, kind, value, capability string) error {
 	node, err := r.read(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	if string(node.UID) != uid {
 		return ErrTarget
 	}
 	if node.Labels[capability] != uid {
-		return errors.New("current device has not advertised the operator protocol")
+		return fmt.Errorf("current device has not advertised the operator protocol: %w", ErrNotSent)
 	}
 	if unchanged, err := r.checkOrder(node.Labels, kind, uid, value); unchanged || err != nil {
 		return err

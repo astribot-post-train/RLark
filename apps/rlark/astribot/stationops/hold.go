@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -93,6 +94,9 @@ func (h Holds) Update(ctx context.Context, request Request, actor, action string
 
 func (d Dispatcher) DeliverHolds(ctx context.Context, records coreclient.ConfigMapInterface) error {
 	options := metav1.ListOptions{LabelSelector: holdSelector, Limit: 100}
+	var group errgroup.Group
+	group.SetLimit(deliveryConcurrency)
+	defer func() { _ = group.Wait() }()
 	for {
 		items, err := records.List(ctx, options)
 		if err != nil {
@@ -112,12 +116,15 @@ func (d Dispatcher) DeliverHolds(ctx context.Context, records coreclient.ConfigM
 			} else if !hold.Armed || hold.Until <= now.UnixMilli() || hold.Until > now.Add(holdTTL).UnixMilli() {
 				continue
 			}
-			step, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
-			err := d.deliverHold(step, hold)
-			cancel()
-			if err != nil && !errors.Is(err, ErrTarget) && !errors.Is(err, ErrConflict) && !apierrors.IsConflict(err) {
-				slog.Warn("station hold delivery deferred", "cluster_id", hold.ClusterID, "node", hold.Name, "error", err)
-			}
+			group.Go(func() error {
+				step, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+				defer cancel()
+				err := d.deliverHold(step, hold)
+				if err != nil && !errors.Is(err, ErrTarget) && !errors.Is(err, ErrConflict) && !apierrors.IsConflict(err) {
+					slog.Warn("station hold delivery deferred", "cluster_id", hold.ClusterID, "node", hold.Name, "error", err)
+				}
+				return nil
+			})
 		}
 		if items.Continue == "" {
 			return nil

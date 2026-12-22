@@ -181,7 +181,8 @@ export function useOperatorCommands(session: Session | undefined, setMessage: (m
     if (!session || inFlight.current || targets.length === 0) return;
     releaseHold.current();
     if (action !== "stop" && !(await confirmInPage(`确认对 ${targets.length} 台机器人执行「${actionLabels[action]}」？`, actionLabels[action], true))) return;
-    // A retry of the same command on the same robot reuses its request ID, so the device runs it once.
+    // A retry of the same command on the same robot reuses its request ID, so the device runs it once. A request
+    // refused with 409 will not be taken any more: the next press is a request of its own.
     const commands: PreparedCommand[] = targets.map((target) => {
       const key = JSON.stringify([action, guestStationKey(target)]);
       const id = requests.current.get(key) ?? commandID();
@@ -195,6 +196,7 @@ export function useOperatorCommands(session: Session | undefined, setMessage: (m
       if (receipts.length !== commands.length) throw new Error("操作回执数量不匹配，请重试");
       let queued = 0;
       receipts.forEach((receipt, index) => {
+        if (receipt.status === 409) requests.current.delete(commands[index].key);
         if (receipt.status !== 202) return;
         requests.current.delete(commands[index].key);
         track(commands[index].data, actionLabels[action]);
@@ -202,6 +204,7 @@ export function useOperatorCommands(session: Session | undefined, setMessage: (m
       });
       setMessage(`已接收 ${queued} / ${commands.length} 条指令`);
     } catch (error) {
+      if ((error as { status?: number }).status === 409) commands.forEach(({ key }) => requests.current.delete(key));
       setMessage(error instanceof Error ? error.message : "操作提交失败");
     } finally {
       inFlight.current = false;

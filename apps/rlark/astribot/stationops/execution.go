@@ -14,12 +14,17 @@ const (
 	ExecutionRefused   ExecutionState = "refused"
 )
 
+// ErrNotSent is an action that certainly did not reach the robot.
+var ErrNotSent = errors.New("nothing was sent to the robot")
+
 // ExecutionJournal must durably record the start before the actuator can run.
 // An unknown outcome remains executing until it is reconciled with the device.
 type ExecutionJournal interface {
 	Lookup(context.Context, Request) (ExecutionState, error)
 	Claim(context.Context, Request) (ExecutionState, bool, error)
 	Finish(context.Context, Request, ExecutionState) error
+	// Forget deletes the record of a command, by the command's record name.
+	Forget(context.Context, string) error
 }
 
 // LocalRobot operates the robot on the worker's own machine. CurrentUID must
@@ -67,13 +72,13 @@ func (e Executor) Execute(ctx context.Context, command Command) (ExecutionState,
 	// replacement during journal I/O. The device endpoint also checks UID.
 	uid, err = e.Robot.CurrentUID(ctx)
 	if err != nil {
-		return ExecutionExecuting, err
+		return e.complete(ctx, command.Request, ExecutionRefused, err)
 	}
 	if uid == "" || uid != command.NodeUID {
 		return e.complete(ctx, command.Request, ExecutionRefused, ErrTarget)
 	}
 	if err = run(ctx); err != nil {
-		if errors.Is(err, ErrConflict) || errors.Is(err, ErrTarget) {
+		if errors.Is(err, ErrConflict) || errors.Is(err, ErrTarget) || errors.Is(err, ErrNotSent) {
 			return e.complete(ctx, command.Request, ExecutionRefused, err)
 		}
 		// A failed response may have lost a successful physical action.
