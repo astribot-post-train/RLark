@@ -49,7 +49,10 @@ func retryMemberAPI(ctx context.Context, action func(context.Context) error) err
 		}
 		return last == nil, last
 	})
-	return errors.Join(err, last)
+	if TemporaryAPIError(last) {
+		return errors.Join(err, last)
+	}
+	return last
 }
 
 const executorAnnotation = "rlark.io/upgrade-executor"
