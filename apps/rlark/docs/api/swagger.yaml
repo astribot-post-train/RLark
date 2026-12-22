@@ -151,7 +151,7 @@ paths:
     post:
       tags: [Node]
       summary: Withdraw a stopped machine join
-      description: Takes back a join or change of hands that stopped (its NodeOperation Blocked or Failed). The request is removed first, then the stopped operation; a machine that is a node stays one, held as its NodeAdmission says, and another machine waits to be admitted again. A scanned server that joins over SSH is refused; POST /api/v1/station/node-joins/{name}/clear takes its join and its admission back.
+      description: Takes back a join or change of hands that stopped (its NodeOperation Blocked or Failed). The request is removed first, then the stopped operation; a machine that is a node stays one, held as its NodeAdmission says, and another machine waits to be admitted again. A scanned server is refused while its SSH join exists; POST /api/v1/station/node-joins/{name}/clear takes that join and the admission back.
       operationId: withdrawStationMachineJoin
       parameters:
         - name: name

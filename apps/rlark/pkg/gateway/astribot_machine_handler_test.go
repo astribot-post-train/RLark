@@ -466,24 +466,28 @@ func TestOnlyAStoppedJoinIsWithdrawnAndTheNodeStays(t *testing.T) {
 		return &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
 			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a"}, "status": map[string]interface{}{"phase": phase}}}
 	}
-	// A scanned server: its status.operation names a NodeJoin, no NodeOperation.
+	// Scanned servers: status.operation names a NodeJoin, no NodeOperation. The NodeJoin of lab-05 went with its node.
 	server := admitted("lab-04", "Admitted", "cluster-a.server")
 	server.Object["status"].(map[string]interface{})["nodeJoin"] = map[string]interface{}{"phase": "Running"}
+	removed := admitted("lab-05", "Admitted", "cluster-a.removed")
+	removed.Object["status"].(map[string]interface{})["nodeJoin"] = map[string]interface{}{"phase": "Pending", "reason": "JoinNotStarted"}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		stationClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeOperationGVR: "NodeOperationList"},
-		stationHandlerCluster("cluster-a", "agent-a"), server, admitted("lab-01", "Admitted", "join-s1u-301-4"), admitted("lab-02", "Admitted", "join-s1u-302-4"), admitted("lab-03", "Joined", "join-s1u-303-1"),
+		stationHandlerCluster("cluster-a", "agent-a"), server, removed, admitted("lab-01", "Admitted", "join-s1u-301-4"), admitted("lab-02", "Admitted", "join-s1u-302-4"), admitted("lab-03", "Joined", "join-s1u-303-1"),
 		operation("join-s1u-301-4", "Blocked"), operation("join-s1u-302-4", "Running"), operation("join-s1u-303-1", "Succeeded"))
-	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
-	for name, want := range map[string]int{"lab-01": http.StatusOK, "lab-02": http.StatusConflict, "lab-03": http.StatusConflict, "lab-04": http.StatusConflict, "lab-09": http.StatusNotFound} {
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(&rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.server"}}), astribotState: astribotState{stationClient: client}}
+	for name, want := range map[string]int{"lab-01": http.StatusOK, "lab-02": http.StatusConflict, "lab-03": http.StatusConflict, "lab-04": http.StatusConflict, "lab-05": http.StatusOK, "lab-09": http.StatusNotFound} {
 		if status, body := nodeAdmissionCall(t, g.handleWithdrawMachineJoin, "POST", "/api/v1/station/machines/"+name+"/withdraw", name, ""); status != want {
 			t.Fatalf("%s: %d %s", name, status, body)
 		}
 	}
 	machines := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
-	withdrawn, _ := machines.Get(context.Background(), "lab-01", metav1.GetOptions{})
 	running, _ := machines.Get(context.Background(), "lab-02", metav1.GetOptions{})
-	if _, found, _ := unstructured.NestedMap(withdrawn.Object, "spec", "admit"); found {
-		t.Fatalf("the stopped request must go: %v", withdrawn.Object["spec"])
+	for _, name := range []string{"lab-01", "lab-05"} {
+		withdrawn, _ := machines.Get(context.Background(), name, metav1.GetOptions{})
+		if _, found, _ := unstructured.NestedMap(withdrawn.Object, "spec", "admit"); found {
+			t.Fatalf("%s: the stopped request must go: %v", name, withdrawn.Object["spec"])
+		}
 	}
 	if _, found, _ := unstructured.NestedMap(running.Object, "spec", "admit"); !found {
 		t.Fatal("a join under way keeps its request")

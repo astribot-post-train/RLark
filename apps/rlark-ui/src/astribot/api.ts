@@ -257,7 +257,7 @@ export const stationsApi = {
     return request(withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/robot-pose`, { namespace }), { method: "PUT", body: { desired } });
   },
   // A whole-machine restart is a one-shot Node label, not a command: the robot's node tuner runs it once per value,
-  // under its node-profile, occupancy and emergency-stop guards, and reports the outcome in
+  // under its node-profile and emergency-stop guards, and reports the outcome in
   // rlark.io/restart-request-state. Only this label is written; the claim holder's rlark.io/robot-restart annotation is
   // never touched, and no Wake-on-LAN or shell path is involved. The resourceVersion of the read that passed the
   // outstanding-request check makes the write conditional: a 409 means another request changed the Node first.

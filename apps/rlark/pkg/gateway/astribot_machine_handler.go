@@ -380,10 +380,18 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 		respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the machine has no stopped join to withdraw")
 		return
 	}
-	// Then status.operation names a NodeJoin, whose own clear also takes the admission back.
+	// Then status.operation names a NodeJoin, whose own clear also takes the admission back. Once that NodeJoin is gone
+	// (its node was removed), only a withdrawal still can.
 	if machine.Status.NodeJoin != nil {
-		respondError(c, http.StatusConflict, "MACHINE_JOINS_OVER_SSH", "the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
-		return
+		_, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, machine.Status.Operation, metav1.GetOptions{})
+		if err == nil {
+			respondError(c, http.StatusConflict, "MACHINE_JOINS_OVER_SSH", "the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
+			return
+		}
+		if !apierrors.IsNotFound(err) {
+			respondError(c, http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
+			return
+		}
 	}
 	namespace, err := g.stationNamespace(c, machine.Status.ClusterID)
 	if err != nil {
