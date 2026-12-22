@@ -181,7 +181,7 @@ func TestKeeperTakesBackATrialOfAnotherVersion(t *testing.T) {
 	}
 }
 
-// The unit's drop-in, run as systemd runs it: a trial of an earlier boot is
+// The unit's drop-in, run as systemd and a container node run it: a trial of an earlier boot is
 // taken back before the service starts, one of this boot is left alone.
 func TestGuardTakesATrialBackAfterARestartOfTheMachine(t *testing.T) {
 	m := newMachine(t, "new", "old")
@@ -190,8 +190,9 @@ func TestGuardTakesATrialBackAfterARestartOfTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit, _ := os.ReadFile(filepath.Join(m.k.dropIn, "10-trial.conf"))
-	joined := strings.ReplaceAll(string(unit), "\\\n", " ")
-	line := strings.TrimSuffix(strings.SplitN(joined, "ExecStartPre=/bin/sh -c '", 2)[1], "'\n")
+	// Up to the line's end: a container node reads the drop-in line by line.
+	line, _, _ := strings.Cut(strings.SplitN(string(unit), "ExecStartPre=/bin/sh -c '", 2)[1], "\n")
+	line = strings.TrimSuffix(line, "'")
 	run := func() {
 		if out, err := exec.Command("/bin/sh", "-c", strings.ReplaceAll(line, "$$", "$")).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)

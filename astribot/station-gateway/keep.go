@@ -152,7 +152,8 @@ func (k *keeper) reconciling() bool {
 // trialGuard is the unit's drop-in, read by systemd at boot: a trial of an
 // earlier boot gives way to the program before it. The first trial a restart
 // cuts short is tried again (.interrupted), the second is the version's last
-// (.rejected). This boot's trials are the keeper's.
+// (.rejected). This boot's trials are the keeper's. It is written with its
+// continued lines joined: a container node reads the drop-in line by line.
 const trialGuard = `# Written by station-gateway --keep-host-program (station-agent-host).
 [Service]
 ExecStartPre=/bin/sh -c '\
@@ -167,7 +168,7 @@ ExecStartPre=/bin/sh -c '\
 `
 
 func (k *keeper) guard() error {
-	content := fmt.Sprintf(trialGuard, k.name)
+	content := strings.ReplaceAll(fmt.Sprintf(trialGuard, k.name), "\\\n", "")
 	path := filepath.Join(k.dropIn, "10-trial.conf")
 	if had, _ := os.ReadFile(path); string(had) == content {
 		return nil
