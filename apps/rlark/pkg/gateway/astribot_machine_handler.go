@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -62,40 +63,50 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, "MACHINE_LOOKUP_FAILED", "machine lookup failed")
 		return
 	}
-	nodeName := machine.Status.NodeName
-	serial := machine.Status.Serial
-	// A Machine admitted without choosing a class keeps the class discovery saw on it in spec.nodeClass (the CRD's
-	// rule: an empty spec.admit.nodeClass uses spec.nodeClass).
-	admittedClass := ""
-	if machine.Spec.Admit != nil {
-		admittedClass = machine.Spec.Admit.NodeClass
-	}
-	className := cmp.Or(admittedClass, machine.Spec.NodeClass)
-	rejoin := machineRejoin{machineRejoinRequest: request, namespace: namespace, nodeName: nodeName, serial: serial, className: className}
-	if machine.Status.ClusterID != request.ClusterID || rejoin.nodeName == "" || rejoin.serial == "" {
-		respondError(c, http.StatusConflict, "MACHINE_NOT_JOINED", "machine is not joined to the requested cluster")
-		return
-	}
-	if machine.Spec.RejoinRequestID == request.RequestID {
+	for retried := false; ; retried = true {
+		nodeName := machine.Status.NodeName
+		serial := machine.Status.Serial
+		// A Machine admitted without choosing a class keeps the class discovery saw on it in spec.nodeClass (the CRD's
+		// rule: an empty spec.admit.nodeClass uses spec.nodeClass).
+		admittedClass := ""
+		if machine.Spec.Admit != nil {
+			admittedClass = machine.Spec.Admit.NodeClass
+		}
+		className := cmp.Or(admittedClass, machine.Spec.NodeClass)
+		rejoin := machineRejoin{machineRejoinRequest: request, namespace: namespace, nodeName: nodeName, serial: serial, className: className}
+		if machine.Status.ClusterID != request.ClusterID || rejoin.nodeName == "" || rejoin.serial == "" {
+			respondError(c, http.StatusConflict, "MACHINE_NOT_JOINED", "machine is not joined to the requested cluster")
+			return
+		}
+		if machine.Spec.RejoinRequestID == request.RequestID {
+			g.respondRejoinPending(c, &machine, rejoin)
+			return
+		}
+		if !g.rejoinRetryable(c, &machine, namespace) || !g.rejoinIdentityMatches(c, &machine, rejoin) {
+			return
+		}
+		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": map[string]any{"rejoinRequestID": request.RequestID, "rejoinRequestedBy": c.GetString(authSubjectKey)}})
+		if _, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+			latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name)
+			// A retry of the same request that raced this one has set it already.
+			if readErr == nil && latest.Spec.RejoinRequestID == request.RequestID {
+				g.respondRejoinPending(c, &latest, rejoin)
+				return
+			}
+			// Discovery and the Machine's reconciler write its status all the time: judge the new one once more, unless
+			// somebody else asked for something meanwhile.
+			if readErr == nil && apierrors.IsConflict(err) && !retried && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec) {
+				machine = latest
+				continue
+			}
+			respondError(c, http.StatusConflict, "REJOIN_REQUEST_CONFLICT", "machine changed while the rejoin was being requested")
+			return
+		}
+		machine.Spec.RejoinRequestID = request.RequestID
+		machine.Spec.RejoinRequestedBy = c.GetString(authSubjectKey)
 		g.respondRejoinPending(c, &machine, rejoin)
 		return
 	}
-	if !g.rejoinRetryable(c, &machine, namespace) || !g.rejoinIdentityMatches(c, &machine, rejoin) {
-		return
-	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": map[string]any{"rejoinRequestID": request.RequestID, "rejoinRequestedBy": c.GetString(authSubjectKey)}})
-	if _, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		// A retry of the same request that raced this one has set it already.
-		if latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name); readErr == nil && latest.Spec.RejoinRequestID == request.RequestID {
-			g.respondRejoinPending(c, &latest, rejoin)
-			return
-		}
-		respondError(c, http.StatusConflict, "REJOIN_REQUEST_CONFLICT", "machine changed while the rejoin was being requested")
-		return
-	}
-	machine.Spec.RejoinRequestID = request.RequestID
-	machine.Spec.RejoinRequestedBy = c.GetString(authSubjectKey)
-	g.respondRejoinPending(c, &machine, rejoin)
 }
 
 // rejoinRetryable refuses while another rejoin is under way, and a machine neither joined nor admitted after a join
@@ -377,52 +388,63 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, "MACHINE_LOOKUP_FAILED", "machine lookup failed")
 		return
 	}
-	if machine.Status.Phase != stationv1alpha1.MachineAdmitted || machine.Status.Operation == "" {
-		respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the machine has no stopped join to withdraw")
-		return
-	}
-	// Then status.operation names a NodeJoin, whose own clear also takes the admission back. Once that NodeJoin is gone
-	// (its node was removed), only a withdrawal still can.
-	if machine.Status.NodeJoin != nil {
-		_, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, machine.Status.Operation, metav1.GetOptions{})
-		if err == nil {
-			respondError(c, http.StatusConflict, "MACHINE_JOINS_OVER_SSH", "the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
+	for retried := false; ; retried = true {
+		if machine.Status.Phase != stationv1alpha1.MachineAdmitted || machine.Status.Operation == "" {
+			respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the machine has no stopped join to withdraw")
 			return
 		}
-		if !apierrors.IsNotFound(err) {
-			respondError(c, http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
+		// Then status.operation names a NodeJoin, whose own clear also takes the admission back. Once that NodeJoin is gone
+		// (its node was removed), only a withdrawal still can.
+		if machine.Status.NodeJoin != nil {
+			_, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, machine.Status.Operation, metav1.GetOptions{})
+			if err == nil {
+				respondError(c, http.StatusConflict, "MACHINE_JOINS_OVER_SSH", "the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
+				return
+			}
+			if !apierrors.IsNotFound(err) {
+				respondError(c, http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
+				return
+			}
+		}
+		namespace, err := g.stationNamespace(c, machine.Status.ClusterID)
+		if err != nil {
 			return
 		}
-	}
-	namespace, err := g.stationNamespace(c, machine.Status.ClusterID)
-	if err != nil {
-		return
-	}
-	operations := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
-	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, operations, machine.Status.Operation)
-	if err != nil && !apierrors.IsNotFound(err) {
-		respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
-		return
-	}
-	found := err == nil
-	if found && operation.Status.Phase != "Blocked" && operation.Status.Phase != "Failed" {
-		respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the join is under way: let it stop first")
-		return
-	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": map[string]any{"admit": nil}})
-	if _, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		respondError(c, http.StatusConflict, "MACHINE_CHANGED", "machine changed while its join was being withdrawn; try again")
-		return
-	}
-	if found {
-		uid := operation.UID
-		if err := operations.Delete(ctx, operation.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
-			respondError(c, http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed")
+		operations := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
+		operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, operations, machine.Status.Operation)
+		if err != nil && !apierrors.IsNotFound(err) {
+			respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
 			return
 		}
+		found := err == nil
+		if found && operation.Status.Phase != "Blocked" && operation.Status.Phase != "Failed" {
+			respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the join is under way: let it stop first")
+			return
+		}
+		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": map[string]any{"admit": nil}})
+		if _, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+			// As for a rejoin: a status write only is judged once more, with the join it now names.
+			if apierrors.IsConflict(err) && !retried {
+				latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name)
+				if readErr == nil && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec) {
+					machine = latest
+					continue
+				}
+			}
+			respondError(c, http.StatusConflict, "MACHINE_CHANGED", "machine changed while its join was being withdrawn; try again")
+			return
+		}
+		if found {
+			uid := operation.UID
+			if err := operations.Delete(ctx, operation.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+				respondError(c, http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed")
+				return
+			}
+		}
+		log.FromContext(ctx).WithName("audit").Info("machine", "action", "withdraw-join", "actor", c.GetString(authSubjectKey), "machine", machine.Name, "operation", machine.Status.Operation)
+		c.JSON(http.StatusOK, gin.H{"name": machine.Name})
+		return
 	}
-	log.FromContext(ctx).WithName("audit").Info("machine", "action", "withdraw-join", "actor", c.GetString(authSubjectKey), "machine", machine.Name, "operation", machine.Status.Operation)
-	c.JSON(http.StatusOK, gin.H{"name": machine.Name})
 }
 
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=: the
