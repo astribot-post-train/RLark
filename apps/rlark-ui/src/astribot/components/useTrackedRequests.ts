@@ -59,6 +59,15 @@ export function useTrackedRequests<R, G>(lingerMs: number) {
 
   return {
     view: { pending, message, activeLabel, failed, requests, clear },
-    setPending, setRequests, generations, mounted, current, schedule, update, linger, begin, report,
+    setPending,
+    setRequests,
+    generations,
+    mounted,
+    current,
+    schedule,
+    update,
+    linger,
+    begin,
+    report,
   };
 }

@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import { bilingual } from "../i18n";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import {
-  fetchCameraSnapshot,
-  openCameraPreview,
-  type CameraSnapshot,
-  type FrameTimes,
-} from "../lib/cameraPreview";
+import { fetchCameraSnapshot, openCameraPreview, type CameraSnapshot, type FrameTimes } from "../lib/cameraPreview";
 import {
   cameraFramePath,
   cameraStreamPath,
@@ -143,9 +138,7 @@ export function useCameraSnapshots({
     };
 
     // The first one at once where there is no picture yet; jitter keeps a wall of cards from asking together.
-    const allCached = snapshotViews.every((view) =>
-      lastShots.has(shotKeyOf(namespace, node, view)),
-    );
+    const allCached = snapshotViews.every((view) => lastShots.has(shotKeyOf(namespace, node, view)));
     timer = window.setTimeout(() => void ask(), Math.random() * (allCached ? 1500 : 300));
     return () => {
       stopped = true;

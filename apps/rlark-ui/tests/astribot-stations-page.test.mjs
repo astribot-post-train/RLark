@@ -607,7 +607,8 @@ test("the batch drawer shows failed robots and forwards retry and dismiss", asyn
 test("the offline recovery line explains the robot boundary and keeps an explicit manual entry", () => {
   // The page assesses from data it already holds and never starts a Server SSH NodeJoin for a robot.
   assert.match(rejoinHook, /assessRobotRejoin\(\{/);
-  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{assessment\.message\}` \}\)\)/);
+  assert.match(rejoinHook, /setRejoinNotice\(\(current\) => \(\{ \.\.\.current, \[key\]: `\$\{stationRecoveryHint\(item, now, zh\)\} \$\{message\}` \}\)\)/);
+  assert.match(rejoinHook, /if \(assessment\.kind !== "joined-offline"\) \{\s*explain\(assessment\.message\);\s*return;/);
   assert.match(page, /onJoin\(undefined, \{ \.\.\.\(cluster \? \{ clusterID: cluster\.id \} : \{\}\), method: "machines" \}\)/);
   assert.doesNotMatch(page, /nodeJoinsApi/);
   assert.doesNotMatch(rejoinHook, /nodeJoinsApi/);

@@ -28,7 +28,11 @@ function apiCode(reason: unknown): string {
   return body?.code ?? "";
 }
 
-function taskOf({ clusterID, nodeName }: RejoinRobot, operation: NodeOperation, machineName = ""): RobotRejoinCardState {
+function taskOf(
+  { clusterID, nodeName }: RejoinRobot,
+  operation: NodeOperation,
+  machineName = "",
+): RobotRejoinCardState {
   const track = {
     clusterID,
     nodeName,

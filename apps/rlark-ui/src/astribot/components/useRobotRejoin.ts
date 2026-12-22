@@ -134,7 +134,12 @@ function useRejoinPolling({ tasks, latest, say, commit }: RejoinTasks) {
 // Takes up the robots' rejoins each time the station snapshot settles.
 function useRejoinDiscovery(
   { latest, commit }: RejoinTasks,
-  { items, clusters, siteDataState, isRobotItem }: {
+  {
+    items,
+    clusters,
+    siteDataState,
+    isRobotItem,
+  }: {
     items: StationItem[];
     clusters: ClusterSummary[];
     siteDataState: SiteDataState;
@@ -214,14 +219,20 @@ export function useRobotRejoin({
       siteDataState: siteDataStateOf(item),
       admission: admissionOf(item),
     });
+    const explain = (message: string) =>
+      setRejoinNotice((current) => ({ ...current, [key]: `${stationRecoveryHint(item, now, zh)} ${message}` }));
     if (assessment.kind !== "joined-offline") {
-      setRejoinNotice((current) => ({ ...current, [key]: `${stationRecoveryHint(item, now, zh)} ${assessment.message}` }));
+      explain(assessment.message);
       return;
     }
     const cluster = clusterForStation(clusters, item.metadata.namespace);
     if (!cluster) {
-      const missing = store.say("没有唯一的集群记录，没有提交重接。", "There is no single cluster record, so no rejoin was submitted.");
-      setRejoinNotice((current) => ({ ...current, [key]: `${stationRecoveryHint(item, now, zh)} ${missing}` }));
+      explain(
+        store.say(
+          "没有唯一的集群记录，没有提交重接。",
+          "There is no single cluster record, so no rejoin was submitted.",
+        ),
+      );
       return;
     }
     const signal = store.page.current!.signal;

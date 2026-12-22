@@ -72,7 +72,12 @@ function submitFailure(reason: unknown, t: Text): string {
 }
 
 // Where the request stands by the Node's own records, which only speak for the machine the station record is bound to.
-function readProgress(node: CRDNode, target: NodeRestartTarget, requestID: string, t: Text): Partial<NodeRestartRequest> {
+function readProgress(
+  node: CRDNode,
+  target: NodeRestartTarget,
+  requestID: string,
+  t: Text,
+): Partial<NodeRestartRequest> {
   const observedUID = node.status?.kubernetesNodeUID;
   if (!restartUIDMatches(target.nodeUID, observedUID))
     return {
@@ -143,10 +148,12 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     try {
       node = await nodesApi.get(target.node, { namespace: target.namespace });
     } catch (reason) {
-      fail(t(
-        `读不到管理 Node ${target.node}，无法确认这台机器：${(reason as Error).message}`,
-        `The management Node ${target.node} cannot be read, so this machine cannot be confirmed: ${(reason as Error).message}`,
-      ));
+      fail(
+        t(
+          `读不到管理 Node ${target.node}，无法确认这台机器：${(reason as Error).message}`,
+          `The management Node ${target.node} cannot be read, so this machine cannot be confirmed: ${(reason as Error).message}`,
+        ),
+      );
       return;
     }
     const refusal = restartRefusal(node, target, t);
@@ -161,8 +168,12 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     tracked.setRequests((all) => ({
       ...all,
       [target.key]: {
-        key: target.key, node: target.node, namespace: target.namespace,
-        requestID, phase: "sending", startedAt: performance.now(),
+        key: target.key,
+        node: target.node,
+        namespace: target.namespace,
+        requestID,
+        phase: "sending",
+        startedAt: performance.now(),
         observation: readNodeRestart(node.metadata.labels, node.metadata.annotations),
       },
     }));
@@ -176,10 +187,13 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     }
     if (!mounted.current) return;
     update(target.key, requestID, { phase: "submitted" });
-    report(t(
-      `已写入整机重启请求 ${requestID}（${target.node}）。急停、故障或其他维护会让它排队，节点配置不成立时会被拒绝；卡片会显示等待、重启中或已重启。`,
-      `The restart request ${requestID} is written for ${target.node}. An emergency stop, a fault or another maintenance holds it back, and a node profile that does not hold refuses it; the card shows waiting, restarting, or restarted.`,
-    ), false);
+    report(
+      t(
+        `已写入整机重启请求 ${requestID}（${target.node}）。急停、故障或其他维护会让它排队，节点配置不成立时会被拒绝；卡片会显示等待、重启中或已重启。`,
+        `The restart request ${requestID} is written for ${target.node}. An emergency stop, a fault or another maintenance holds it back, and a node profile that does not hold refuses it; the card shows waiting, restarting, or restarted.`,
+      ),
+      false,
+    );
     await onChanged?.();
     observeRestart(tracked, target, requestID, zh, onChanged);
   };
