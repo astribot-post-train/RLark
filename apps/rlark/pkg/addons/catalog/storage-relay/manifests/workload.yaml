@@ -60,7 +60,7 @@ spec:
                 log level = 1
               [{{ .Values.share }}]
                 path = /share
-                read only = {{ if eq (printf "%v" .Values.readOnly) "true" }}yes{{ else }}no{{ end }}
+                read only = {{ if eq .Values.readOnly "true" }}yes{{ else }}no{{ end }}
                 valid users = $user
                 force user = root
                 browseable = no

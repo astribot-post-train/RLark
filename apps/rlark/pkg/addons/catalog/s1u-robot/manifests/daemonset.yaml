@@ -1,6 +1,6 @@
-# The S1U robot x86's model configuration (extensions/s1u): the node tuner, the Orin, the power, the cameras, the clock,
-# the robot's device layer, its Station and its episode outbox, one Pod on every S1U robot. Privileged in the host's PID namespace (tuner,
-# clock): it writes the host's /etc, /boot/grub and sysfs.
+# The S1U robot x86's model configuration (astribot/s1u): the node tuner, the Orin, the power, the cameras, the clock,
+# the robot's device layer, its Station and its episode outbox, one Pod on every S1U robot. The tuner and the clock are
+# privileged in the host's PID namespace: they write the host's /etc, /boot/grub and sysfs.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -78,13 +78,13 @@ spec:
           volumeMounts:
             - {name: device-data, mountPath: /device-data}
         {{- end }}
-        {{- if .Values.orinPayloads }}
         # Each payload's /payload into this Pod, for the orin container to place on the Orin.
         {{- range $i, $payload := splitList "," .Values.orinPayloads }}
+        {{- $name := index (splitList "=" $payload) 0 }}
         - name: payload-{{ $i }}
           image: {{ index (splitList "=" $payload) 1 }}
           imagePullPolicy: IfNotPresent
-          command: [/bin/sh, -ec, 'rm -rf /payloads/{{ index (splitList "=" $payload) 0 }} && mkdir -p /payloads/{{ index (splitList "=" $payload) 0 }} && cp -a /payload/. /payloads/{{ index (splitList "=" $payload) 0 }}/']
+          command: [/bin/sh, -ec, 'rm -rf /payloads/{{ $name }} && mkdir -p /payloads/{{ $name }} && cp -a /payload/. /payloads/{{ $name }}/']
           securityContext:
             allowPrivilegeEscalation: false
           resources:
@@ -92,7 +92,6 @@ spec:
             limits: {memory: 64Mi}
           volumeMounts:
             - {name: payloads, mountPath: /payloads}
-        {{- end }}
         {{- end }}
       {{- end }}
       containers:
@@ -237,7 +236,6 @@ spec:
             limits: {cpu: "1", memory: 256Mi}
           volumeMounts:
             - {name: camera, mountPath: /camera}
-            # Whether the robot is in use: a stuck camera's driver is restarted only while it is not.
             - {name: in-use, mountPath: /in-use, readOnly: true}
         # The robot's clock held to the site's time (clock/clock.py): it trims the frequency of the NIC hardware clock
         # at the root of the vendor's own time chain. Privileged for that clock's device (/dev/ptpN) and to end the
@@ -259,7 +257,7 @@ spec:
             limits: {memory: 64Mi}
           volumeMounts:
             - {name: host, mountPath: /host}
-            # Whether the robot is in use: the clock jumps only while it is not.
+            # Whether the vendor holds the robot: its clock is then only slewed, never jumped.
             - {name: in-use, mountPath: /in-use, readOnly: true}
             # The oscillator's learned rate, which must outlast a power cut.
             - {name: state, mountPath: /state}
