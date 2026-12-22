@@ -1,19 +1,15 @@
+import { ApiError } from "../../api.js";
+import type { DemoAccount } from "./client.js";
 import {
   initialAuditEvents,
   initialSessions,
   initialUsers,
+  type MockIAMSession,
   type MockIAMUser,
 } from "./mockData.js";
-import {
-  IAMApiError,
-  type AuditEvent,
-  type DemoAccount,
-  type iamApi,
-  type IAMLoginResponse,
-  type IAMSessionView,
-  type IAMUser,
-  type IAMUserDto,
-} from "./api.js";
+import type { AuditEvent, iamApi, IAMLoginResponse, IAMUser, IAMUserDto } from "./api.js";
+
+type StoredSession = MockIAMSession & { ip: string };
 
 const mockSessionIPs: Record<string, string> = {
   "session-admin-1": "192.0.2.10",
@@ -39,7 +35,7 @@ function toDto(user: IAMUser): IAMUserDto {
 
 function createMockStore() {
   let users = initialUsers.map((u) => ({ ...u }));
-  let sessions: IAMSessionView[] = initialSessions.map((s) => ({
+  let sessions: StoredSession[] = initialSessions.map((s) => ({
     ...s,
     ip: mockSessionIPs[s.id] ?? "192.0.2.20",
   }));
@@ -78,10 +74,10 @@ export function createMockIamApi(): typeof iamApi {
       const now = new Date().toISOString();
       if (!user) {
         store.record("login", username, "failure", "Invalid credentials or disabled account.");
-        throw new IAMApiError(401, "invalid credentials");
+        throw new ApiError(401, "invalid credentials");
       }
       store.users = store.users.map((u) => (u.id === user.id ? { ...u, lastLoginAt: now } : u));
-      const session: IAMSessionView = { id: createId("session"), userId: user.id, createdAt: now, revokedAt: null, ip: "192.0.2.20" };
+      const session: StoredSession = { id: createId("session"), userId: user.id, createdAt: now, revokedAt: null, ip: "192.0.2.20" };
       store.sessions = [...store.sessions, session];
       store.currentUserId = user.id;
       store.currentSessionId = session.id;
@@ -90,7 +86,7 @@ export function createMockIamApi(): typeof iamApi {
     },
     async me() {
       const user = store.users.find((u) => u.id === store.currentUserId);
-      if (!user) throw new IAMApiError(401, "not signed in");
+      if (!user) throw new ApiError(401, "not signed in");
       return { user: toDto(user) };
     },
     async logout() {
@@ -99,7 +95,9 @@ export function createMockIamApi(): typeof iamApi {
       store.currentSessionId = null;
     },
     async sessions(userId) {
-      return store.sessions.filter((s) => s.userId === userId).map((s) => ({ ...s, current: s.id === store.currentSessionId }));
+      return store.sessions.filter((s) => s.userId === userId).map((s) => ({
+        ...s, lastSeenAt: s.createdAt, expiresAt: s.createdAt, userAgent: "", current: s.id === store.currentSessionId,
+      }));
     },
     async revokeOtherSessions() {
       const now = new Date().toISOString();
@@ -136,7 +134,7 @@ export function createMockIamApi(): typeof iamApi {
     async audit() { return [...store.events]; },
     async changePassword({ currentPassword, newPassword }) {
       const user = store.users.find((u) => u.id === store.currentUserId);
-      if (!user || user.password !== currentPassword) throw new IAMApiError(400, "wrong current password");
+      if (!user || user.password !== currentPassword) throw new ApiError(400, "wrong current password");
       store.users = store.users.map((u) => (u.id === user.id ? { ...u, password: newPassword } : u));
       store.record("password", user.username);
     },

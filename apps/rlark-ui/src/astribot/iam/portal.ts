@@ -1,4 +1,5 @@
 import {
+  AUTH_TOKEN_KEY,
   clearAuthSession,
   currentLanguage,
   storeAuthSession,
@@ -6,7 +7,6 @@ import {
 } from "../../api.js";
 import { stripWebBase, withWebBase } from "../lib/webBase.js";
 import { bilingual } from "../i18n.js";
-import { tokenKey } from "./api.js";
 
 const sessionPath = "/api/iam/session";
 const logoutPath = "/api/iam/logout";
@@ -205,7 +205,7 @@ export function createIamPortal(host: PortalHost) {
 
   async function signOut(path: string): Promise<void> {
     if (!beginDeparture(leaveMessage("sign-out"))) return;
-    const token = sessionStorage.getItem(tokenKey);
+    const token = sessionStorage.getItem(AUTH_TOKEN_KEY);
     try {
       await host.fetch(withWebBase(logoutPath), {
         method: "POST",
@@ -236,7 +236,7 @@ export function createIamPortal(host: PortalHost) {
       leave(addressPath(host.location));
     });
     host.onNativeSignIn(() => {
-      if (sessionStorage.getItem(tokenKey)) {
+      if (sessionStorage.getItem(AUTH_TOKEN_KEY)) {
         if (!beginDeparture(leaveMessage("console"))) return;
         host.location.replace(withWebBase("/"));
         return;

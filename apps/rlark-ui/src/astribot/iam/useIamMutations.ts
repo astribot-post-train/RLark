@@ -1,10 +1,11 @@
 import type { FormEvent } from "react";
-import { clearAuthSession } from "../../api";
+import { ApiError, clearAuthSession } from "../../api";
 import { iamText as text, type IAMMessage } from "./i18n";
-import { IAMApiError, iamClient, type AuditEvent, type IAMSessionView, type IAMUser } from "./api";
+import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
+import { iamClient } from "./client";
 import { iamPortalEnabled, signOutOfConsole } from "./portal";
 import type { PasswordChange } from "./IAMProfile";
-import type { DialogState, UserForm } from "./IAMOverlays";
+import type { DialogState, UserForm } from "./useIamOverlays";
 
 export interface IamSessionHandle {
   users: IAMUser[];
@@ -107,7 +108,7 @@ export function useIamMutations({
     try {
       await work();
     } catch (error) {
-      if (error instanceof IAMApiError && error.status === 401) session.handleApiError(error);
+      if (error instanceof ApiError && error.status === 401) session.handleApiError(error);
       else setModalError(error instanceof Error ? error.message : text(zh, "requestFailed"));
       session.setApiLoading(false);
       return;
