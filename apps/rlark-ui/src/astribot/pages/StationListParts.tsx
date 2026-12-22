@@ -25,17 +25,8 @@ import {
   stationStatusClass,
 } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
-import type { FleetStation } from "../lib/stationFleet";
+import { keyOf } from "../lib/stationKeys";
 import { StationCard, type StationCardVariant } from "./StationCard";
-import { keyOf } from "./useStationsData";
-
-export interface FleetGroup {
-  id: string;
-  name: string;
-  items: FleetStation[];
-  online: number;
-  alerts: number;
-}
 
 export type StationCardActions = Pick<
   ComponentProps<typeof StationCard>,

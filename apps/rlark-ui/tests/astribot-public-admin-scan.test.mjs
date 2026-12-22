@@ -10,9 +10,17 @@ const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.p
 const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationFilters.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationOverlays.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useSiteNodes.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationAdmissions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useRobotFleetToggles.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/stationFleetView.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/stationKpis.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");

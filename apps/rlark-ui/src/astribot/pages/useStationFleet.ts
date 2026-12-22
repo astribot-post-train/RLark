@@ -1,97 +1,67 @@
-import { useMemo, useRef } from "react";
-import type { ClusterSummary, CRDNode } from "../../types";
-import type { StationItem, StationSummary } from "../api";
-import { nodeLabel } from "../lib/displayName";
+import { useEffect, useMemo, useRef } from "react";
+import type { CRDNode } from "../../types";
+import type { StationItem } from "../api";
 import type { Machine } from "../lib/machine";
 import { readNodeRestart } from "../lib/nodeRestart";
-import { controlledRobot, isRobotNode } from "../lib/robotPower.js";
-import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
-import { clusterForStation, stationPhase } from "../lib/stationDisplay";
+import { isRobotNode } from "../lib/robotPower.js";
+import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { clusterForStation } from "../lib/stationDisplay";
 import {
   computeFleetSummary,
   extractStationMeta,
-  filterAndSortFleetItems,
-  matchesSummaryFilter,
   selectFleetSummary,
-  type FleetOccupancyFilter,
-  type FleetPowerFilter,
-  type FleetSortKey,
   type FleetStation,
 } from "../lib/stationFleet";
+import {
+  filterFleet,
+  groupFleet,
+  groupOf,
+  heldRobotsOf,
+  isRetired,
+  pageFleet,
+  robotOf,
+  type FleetLayout,
+  type StationFilterValues,
+} from "../lib/stationFleetView";
+import { keyOf, selectionKey } from "../lib/stationKeys";
 import { WALL_PAGE_SIZE } from "./CameraWallView";
-import type { FleetGroup } from "./StationListParts";
-import type { SummaryFilter } from "./StationsSharedView";
-import { keyOf, selectionKey } from "./useStationsData";
+import type { useStationsData } from "./useStationsData";
 
-export function useStationFleet({
-  items,
-  clusters,
-  nodesByKey,
-  siteNodes,
+type StationsData = Pick<
+  ReturnType<typeof useStationsData>,
+  "items" | "clusters" | "nodesByKey" | "siteNodes" | "serverSummary"
+>;
+
+const asOffline = (item: StationItem): StationItem => ({
+  ...item,
+  status: { ...item.status, node: { ...item.status?.node, state: "Offline" } },
+});
+
+// The site nodes with what their cluster, Node, site view and admission say of them. A robot whose record is gone
+// while its machine is still known (it changes hands) keeps its place, shown offline.
+function useFleetItems({
+  data: { items, clusters, nodesByKey, siteNodes },
   admissionsByKey,
   holderMachines,
-  serverSummary,
   publicInventory,
   clusterID,
-  phase,
-  search,
-  summaryFilter,
-  alertOnly,
-  model,
-  zone,
-  powerFilter,
-  occupancy,
-  sort,
-  collapsed,
-  cardPage,
-  cardPageSize,
-  wallKeys,
-  wallPage,
-  chosen,
 }: {
-  items: StationItem[];
-  clusters: ClusterSummary[];
-  nodesByKey: Record<string, CRDNode>;
-  siteNodes: Record<string, SiteNode>;
+  data: StationsData;
   admissionsByKey: Map<string, NodeAdmission>;
   holderMachines: Record<string, Machine>;
-  serverSummary?: StationSummary;
   publicInventory: boolean;
   clusterID: string;
-  phase: string;
-  search: string;
-  summaryFilter: SummaryFilter;
-  alertOnly: boolean;
-  model: string;
-  zone: string;
-  powerFilter: FleetPowerFilter;
-  occupancy: FleetOccupancyFilter;
-  sort: FleetSortKey;
-  collapsed: Set<string>;
-  cardPage: number;
-  cardPageSize: number;
-  wallKeys: Set<string>;
-  wallPage: number;
-  chosen: Set<string>;
 }) {
-  const robotPlaces = useRef(new Map<string, StationItem>());
+  const seenRobots = useRef(new Map<string, StationItem>());
   const places = useMemo(() => {
     const present = new Set(items.map(keyOf));
-    const away = [...robotPlaces.current].filter(
-      ([key, item]) =>
-        !present.has(key) &&
-        holderMachines[item.metadata.name] &&
-        (!clusterID || clusterForStation(clusters, item.metadata.namespace)?.id === clusterID),
-    );
-    return [
-      ...items,
-      ...away.map(
-        ([, item]): StationItem => ({
-          ...item,
-          status: { ...item.status, node: { ...item.status?.node, state: "Offline" } },
-        }),
-      ),
-    ];
+    const away = [...seenRobots.current].flatMap(([key, item]) => {
+      const inScope =
+        !clusterID || clusterForStation(clusters, item.metadata.namespace)?.id === clusterID;
+      const known = Boolean(holderMachines[item.metadata.name]);
+      return !present.has(key) && known && inScope ? [asOffline(item)] : [];
+    });
+    return [...items, ...away];
   }, [items, holderMachines, clusterID, clusters]);
 
   const fleet = useMemo(
@@ -118,86 +88,94 @@ export function useStationFleet({
       }),
     [places, clusters, siteNodes, admissionsByKey, nodesByKey, publicInventory],
   );
-  for (const item of fleet) {
-    if (item.labels?.["rlark.io/robot-model"]) robotPlaces.current.set(keyOf(item), item);
-  }
 
+  const robotPlaces = useMemo(() => {
+    const isRobotPlace = (item: FleetStation) =>
+      Boolean(item.labels?.["rlark.io/robot-model"]) ||
+      seenRobots.current.has(keyOf(item)) ||
+      Boolean(holderMachines[item.metadata.name]);
+    return new Set(fleet.filter((item) => isRobotPlace(item) && !isRetired(item)).map(keyOf));
+  }, [fleet, holderMachines]);
+  useEffect(() => {
+    for (const item of fleet) {
+      if (item.labels?.["rlark.io/robot-model"]) seenRobots.current.set(keyOf(item), item);
+    }
+  }, [fleet]);
+
+  return { places, fleet, robotPlaces };
+}
+
+// What the page asks of one station, by its key.
+function useFleetLookups(
+  fleet: FleetStation[],
+  robotPlaces: Set<string>,
+  nodesByKey: Record<string, CRDNode>,
+) {
   const fleetByKey = useMemo(() => new Map(fleet.map((item) => [keyOf(item), item])), [fleet]);
   const metaByKey = useMemo(
     () => new Map(fleet.map((item) => [keyOf(item), extractStationMeta(item)])),
     [fleet],
   );
   const labelsOf = (item: StationItem) => fleetByKey.get(keyOf(item))?.labels;
-  const isRobotItem = (item: StationItem) =>
-    isRobotNode(labelsOf(item)) && stationPhase(item) !== "Retired";
-  const isRobotPlace = (item: StationItem) =>
-    (robotPlaces.current.has(keyOf(item)) || Boolean(holderMachines[item.metadata.name])) &&
-    stationPhase(item) !== "Retired";
-  const restartObservationOf = (item: StationItem) => {
-    const node = nodesByKey[keyOf(item)];
-    return readNodeRestart(node?.metadata?.labels, node?.metadata?.annotations);
+  return {
+    fleetByKey,
+    metaByKey,
+    labelsOf,
+    isRobotItem: (item: StationItem) => isRobotNode(labelsOf(item)) && !isRetired(item),
+    isRobotPlace: (item: StationItem) => robotPlaces.has(keyOf(item)),
+    isHolderItem: (item: StationItem) =>
+      Boolean(labelsOf(item)?.["rlark.io/robot-holder"]) && !isRetired(item),
+    restartObservationOf: (item: StationItem) => {
+      const node = nodesByKey[keyOf(item)];
+      return readNodeRestart(node?.metadata?.labels, node?.metadata?.annotations);
+    },
+    powerNoteOf: (key: string) =>
+      nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ??
+      fleetByKey.get(key)?.annotations?.["rlark.io/power"],
   };
-  const powerNoteOf = (key: string) =>
-    nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ??
-    fleetByKey.get(key)?.annotations?.["rlark.io/power"];
+}
+
+const distinct = (values: string[]) => [...new Set(values.filter(Boolean))].sort();
+
+export function useStationFleet({
+  data,
+  admissionsByKey,
+  holderMachines,
+  publicInventory,
+  filters,
+  layout,
+  chosen,
+}: {
+  data: StationsData;
+  admissionsByKey: Map<string, NodeAdmission>;
+  holderMachines: Record<string, Machine>;
+  publicInventory: boolean;
+  filters: StationFilterValues;
+  layout: FleetLayout;
+  chosen: Set<string>;
+}) {
+  const { clusters, nodesByKey } = data;
+  const { places, fleet, robotPlaces } = useFleetItems({
+    data,
+    admissionsByKey,
+    holderMachines,
+    publicInventory,
+    clusterID: filters.clusterID,
+  });
+  const lookups = useFleetLookups(fleet, robotPlaces, nodesByKey);
+  const { metaByKey, isRobotItem, isHolderItem } = lookups;
 
   const localSummary = useMemo(() => computeFleetSummary(fleet, clusters), [fleet, clusters]);
-  const metrics = selectFleetSummary(serverSummary, localSummary);
-  const robotCount = metrics.robots;
+  const metrics = selectFleetSummary(data.serverSummary, localSummary);
 
-  const visible = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
-    const candidates = !query
-      ? fleet
-      : fleet.filter((item) => {
-          const node = nodesByKey[keyOf(item)];
-          const meta = metaByKey.get(keyOf(item))!;
-          return [
-            item.metadata.name,
-            item.metadata.namespace,
-            item.clusterName,
-            item.spec.nodeUID,
-            item.status?.observation?.systemUUID,
-            node && nodeLabel(node),
-            meta.model,
-            meta.zone,
-          ].some((value) => value?.toLocaleLowerCase().includes(query));
-        });
-    return filterAndSortFleetItems(
-      candidates,
-      { cluster: clusterID, model, zone, power: powerFilter, occupancy, alertOnly, sort },
-      clusters,
-    ).filter((item) => {
-      const itemPhase = stationPhase(item);
-      if (phase && itemPhase !== phase) return false;
-      return matchesSummaryFilter(
-        metaByKey.get(keyOf(item))!,
-        itemPhase,
-        summaryFilter,
-        isRobotPlace(item),
-      );
-    });
-  }, [
-    fleet,
-    nodesByKey,
-    metaByKey,
-    search,
-    phase,
-    clusterID,
-    model,
-    zone,
-    powerFilter,
-    occupancy,
-    alertOnly,
-    sort,
-    clusters,
-    summaryFilter,
-  ]);
-
-  const models = [...new Set([...metaByKey.values()].map((meta) => meta.model).filter(Boolean))].sort();
-  const zones = [...new Set([...metaByKey.values()].map((meta) => meta.zone).filter(Boolean))].sort();
-  const groupOf = (item: FleetStation) => item.clusterID ?? item.metadata.namespace;
-  const robotClusterIDs = useMemo(() => new Set(fleet.filter(isRobotPlace).map(groupOf)), [fleet]);
+  const visible = useMemo(
+    () => filterFleet({ fleet, clusters, nodesByKey, metaByKey, robotPlaces, filters }),
+    [fleet, clusters, nodesByKey, metaByKey, robotPlaces, filters],
+  );
+  const robotClusterIDs = useMemo(
+    () => new Set(fleet.filter((item) => robotPlaces.has(keyOf(item))).map(groupOf)),
+    [fleet, robotPlaces],
+  );
   const orderedClusters = useMemo(
     () =>
       [...clusters].sort(
@@ -207,93 +185,35 @@ export function useStationFleet({
       ),
     [clusters, robotClusterIDs],
   );
+  const { groupedItems, groups } = groupFleet(visible, metaByKey, robotClusterIDs, filters.sort);
 
-  const groups = new Map<string, FleetGroup>();
-  const groupedItems = [...visible].sort(
-    (a, b) =>
-      Number(robotClusterIDs.has(groupOf(b))) - Number(robotClusterIDs.has(groupOf(a))) ||
-      (sort === "name" ? groupOf(a).localeCompare(groupOf(b)) : 0),
-  );
-  for (const item of groupedItems) {
-    const id = groupOf(item);
-    const group = groups.get(id) ?? {
-      id,
-      name: item.clusterName ?? item.metadata.namespace,
-      items: [],
-      online: 0,
-      alerts: 0,
-    };
-    group.items.push(item);
-    if (stationPhase(item) === "Bound") group.online++;
-    if (metaByKey.get(keyOf(item))!.alertSeverity) group.alerts++;
-    groups.set(id, group);
-  }
-
-  const unfolded = groupedItems.filter((item) => !collapsed.has(groupOf(item)));
-  const cardPages = Math.max(1, Math.ceil(unfolded.length / cardPageSize));
-  const currentCardPage = Math.min(cardPage, cardPages);
-  const cardKeys = new Set(
-    unfolded.slice((currentCardPage - 1) * cardPageSize, currentCardPage * cardPageSize).map(keyOf),
-  );
   const visibleRobots = visible.filter(isRobotItem);
-  const wallItems = wallKeys.size
-    ? fleet.filter((item) => isRobotItem(item) && wallKeys.has(selectionKey(item)))
-    : visibleRobots;
-  const wallPages = Math.max(1, Math.ceil(wallItems.length / WALL_PAGE_SIZE));
-  const currentWallPage = Math.min(wallPage, wallPages);
-
-  const isHolderItem = (item: StationItem) =>
-    Boolean(labelsOf(item)?.["rlark.io/robot-holder"]) && stationPhase(item) !== "Retired";
-  const holderItems = visible.filter(isHolderItem);
   const chosenItems = visibleRobots.filter((item) => chosen.has(selectionKey(item)));
-  const robotOf = (item: FleetStation) => ({
-    key: keyOf(item),
-    node: item.metadata.name,
-    namespace: item.metadata.namespace,
-    labels: item.labels,
-    powerNote: item.annotations?.["rlark.io/power"],
-  });
-  const entries = visibleRobots.map(robotOf);
-  const retired = new Set(items.filter((item) => stationPhase(item) === "Retired").map(keyOf));
-  const heldRobots = [
-    ...new Map(
-      [
-        ...Object.values(nodesByKey).map(controlledRobot),
-        ...fleet.filter((item) => publicInventory || nodesByKey[keyOf(item)]).map(robotOf),
-      ].map((robot) => [robot.key, robot]),
-    ).values(),
-  ].filter((robot) => isRobotNode(robot.labels) && !retired.has(robot.key));
-  const chosenEntries = chosenItems.map(robotOf);
+  const metas = [...metaByKey.values()];
 
   return {
+    ...lookups,
+    ...pageFleet({
+      fleet,
+      groupedItems,
+      visibleRobots,
+      isRobotItem,
+      layout,
+      wallPageSize: WALL_PAGE_SIZE,
+    }),
     places,
-    fleetByKey,
-    metaByKey,
-    labelsOf,
-    isRobotItem,
-    isRobotPlace,
-    isHolderItem,
-    restartObservationOf,
-    powerNoteOf,
     metrics,
-    robotCount,
+    robotCount: metrics.robots,
     visible,
-    models,
-    zones,
+    models: distinct(metas.map((meta) => meta.model)),
+    zones: distinct(metas.map((meta) => meta.zone)),
     orderedClusters,
     groups,
-    unfolded,
-    cardPages,
-    currentCardPage,
-    cardKeys,
     visibleRobots,
-    wallItems,
-    wallPages,
-    currentWallPage,
-    holderItems,
+    holderItems: visible.filter(isHolderItem),
     chosenItems,
-    entries,
-    heldRobots,
-    chosenEntries,
+    entries: visibleRobots.map(robotOf),
+    heldRobots: heldRobotsOf(data, fleet, publicInventory),
+    chosenEntries: chosenItems.map(robotOf),
   };
 }

@@ -14,13 +14,15 @@ import { outstandingRestart } from "../lib/nodeRestart";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import type { FleetViewMode } from "../lib/stationFleet";
+import type { FleetGroup } from "../lib/stationFleetView";
+import { keyOf, selectionKey } from "../lib/stationKeys";
+import { buildStationKpis } from "../lib/stationKpis";
 import { publicEdition } from "../lib/webBase";
 import { FleetPagination } from "./CameraWallView";
 import type { StationCardVariant } from "./StationCard";
 import {
   StationCardItem,
   StationInventoryRow,
-  type FleetGroup,
   type StationCardActions,
 } from "./StationListParts";
 import { NodeOperations } from "./StationRecords";
@@ -31,16 +33,11 @@ import {
   StationsSelectionBar,
 } from "./StationsBodyParts";
 import { StationsSharedView } from "./StationsSharedView";
+import { useRobotFleetToggles } from "./useRobotFleetToggles";
 import { useStationActions } from "./useStationActions";
+import { useStationAdmissions } from "./useStationAdmissions";
 import { useStationFleet } from "./useStationFleet";
-import {
-  buildStationKpis,
-  keyOf,
-  selectionKey,
-  useRobotFleetToggles,
-  useStationAdmissions,
-  useStationsData,
-} from "./useStationsData";
+import { useStationsData } from "./useStationsData";
 import { useStationsViewState, useStationsViewSync } from "./useStationsViewState";
 import "./Stations.css";
 import "./StationsCards.css";
@@ -83,29 +80,12 @@ export function StationsPage({
   const holderMachines = useRobotMachines(!publicInventory && data.items.length > 0).machines;
 
   const fleet = useStationFleet({
-    items: data.items,
-    clusters: data.clusters,
-    nodesByKey: data.nodesByKey,
-    siteNodes: data.siteNodes,
+    data,
     admissionsByKey: admissions.admissionsByKey,
     holderMachines,
-    serverSummary: data.serverSummary,
     publicInventory,
-    clusterID: filters.clusterID,
-    phase: filters.phase,
-    search: filters.search,
-    summaryFilter: filters.summaryFilter,
-    alertOnly: filters.alertOnly,
-    model: filters.model,
-    zone: filters.zone,
-    powerFilter: filters.powerFilter,
-    occupancy: filters.occupancy,
-    sort: filters.sort,
-    collapsed: viewState.collapsed,
-    cardPage: viewState.cardPage,
-    cardPageSize: viewState.cardPageSize,
-    wallKeys: viewState.wallKeys,
-    wallPage: viewState.wallPage,
+    filters: filters.values,
+    layout: viewState,
     chosen: selection.chosen,
   });
 

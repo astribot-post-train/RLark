@@ -5,6 +5,7 @@ import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
+import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
 import { copy } from "../../dist/test/i18n.js";
 import { findAll, hookRuntime, jsxRuntime, loadPage, settle } from "./hooks.mjs";
@@ -151,13 +152,13 @@ test("only a machine that can join here is told to click Join", () => {
 
 test("a cluster whose site nodes cannot be read keeps them and leaves the others live", async () => {
   const { react, render } = hookRuntime();
-  let broken = "";
+  let broken = "", poll;
   const station = (name, namespace) => ({ metadata: { name, namespace }, spec: {} });
   const clusters = [{ id: "one", agentNamespace: "ns-one" }, { id: "two", agentNamespace: "ns-two" }];
-  const { useStationsData } = loadPage("useStationsData.ts", {
+  const modules = {
     react, "../../api": { ApiError },
     "../../backend": { clustersApi: { list: async () => clusters }, nodesApi: { list: async () => [] } },
-    "../../hooks": { useAutoRefresh: () => {} },
+    "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
     "../api": {
       siteNodesApi: { list: (id) => id === broken ? refused("502") : Promise.resolve({ items: [{ cluster_id: id, node_name: "robot", online: true }] }) },
       stationsApi: { summary: async () => ({}), list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
@@ -165,9 +166,14 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
     "../components/useNodeEvents": { useNodeEvents: () => {} },
     "../i18n": i18n,
     "../lib/stationDisplay": { clusterForStation: (list, namespace) => list.find((cluster) => cluster.agentNamespace === namespace) },
+    "../lib/stationKeys": stationKeys,
+  };
+  const { useStationsData } = loadPage("useStationsData.ts", {
+    ...modules, "./useSiteNodes": loadPage("useSiteNodes.ts", modules),
   });
   const data = () => render(() => useStationsData({ clusterID: "", publicInventory: false, zh: false }));
   data();
+  await poll();
   await settle();
   broken = "two";
   await data().load();
@@ -179,7 +185,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
 
 test("a refused delete is told in the station's own dialog", async () => {
   const { react, render } = hookRuntime();
-  const { useStationActions } = loadPage("useStationActions.ts", {
+  const modules = {
     react,
     "../../backend": { nodesApi: {} },
     "../api": { selfHealApi: { deleteStation: () => refused("still reports") } },
@@ -190,7 +196,10 @@ test("a refused delete is told in the station's own dialog", async () => {
     "../i18n": i18n,
     "../lib/nodeRemoval": { stationDeletable: () => true, stationHasNodeUIDConflict: () => false },
     "../lib/stationDisplay": { clusterForStation: () => ({ id: "one" }) },
-    "./useStationsData": { keyOf: ({ metadata }) => metadata.name },
+    "../lib/stationKeys": { keyOf: ({ metadata }) => metadata.name },
+  };
+  const { useStationActions } = loadPage("useStationActions.ts", {
+    ...modules, "./useStationRecordActions": loadPage("useStationRecordActions.ts", modules),
   });
   const actions = () => render(() => useStationActions({ nodesByKey: {}, zh: false, load: async () => {} }));
   await actions().removeRecord({ metadata: { name: "robot" }, spec: { nodeUID: "uid" } });

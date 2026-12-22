@@ -13,6 +13,7 @@ import type { useRobotPower } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
 import type { CameraCell, CameraFps, CameraView } from "../lib/cameras";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
+import type { ControlledRobot } from "../lib/robotPower.js";
 import type { IssuedNodeAdmission, NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import {
@@ -21,16 +22,17 @@ import {
   type FleetViewMode,
   type StationFleetMeta,
 } from "../lib/stationFleet";
+import type { FleetGroup } from "../lib/stationFleetView";
+import { keyOf, selectionKey } from "../lib/stationKeys";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";
 import { CameraWallView } from "./CameraWallView";
 import type { StationCardVariant } from "./StationCard";
 import { StationDetailDialog } from "./StationDetailDialog";
 import { StationDetailPanel } from "./StationDetailPanel";
-import { OperationToast, type FleetGroup } from "./StationListParts";
+import { OperationToast } from "./StationListParts";
 import { AdmissionRecords } from "./StationRecords";
 import { CardGrid, StationGroup, StationGroupToggle } from "./StationsSharedView";
 import { StationsTableView } from "./StationsTableView";
-import { keyOf, selectionKey, type FleetRobotEntry } from "./useStationsData";
 
 export function StationOverlays({
   overlay,
@@ -52,7 +54,7 @@ export function StationOverlays({
     nodesByKey: Record<string, CRDNode>;
     siteDataStateOf: (item: StationItem) => "loading" | "ready" | "unavailable";
     loadError: string;
-    heldRobots: FleetRobotEntry[];
+    heldRobots: ControlledRobot[];
     fps: CameraFps;
     now: number;
     zh: boolean;
@@ -198,9 +200,9 @@ export function StationsSelectionBar({
   fleet: {
     holderItems: FleetStation[];
     holderNode: (item: StationItem) => CRDNode;
-    entries: FleetRobotEntry[];
-    chosenEntries: FleetRobotEntry[];
-    heldRobots: FleetRobotEntry[];
+    entries: ControlledRobot[];
+    chosenEntries: ControlledRobot[];
+    heldRobots: ControlledRobot[];
   };
   power: ReturnType<typeof useRobotPower>;
   toggles: {
