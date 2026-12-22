@@ -137,8 +137,10 @@ func unpackSnapshot(from io.Reader, dir string) error {
 	return nil
 }
 
+// writeFile gives the file its name once it is whole: a pki.tar that is there says that the snapshot was taken
+// (control-plane.sh, handed_over_snapshot).
 func writeFile(path string, from io.Reader) error {
-	to, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	to, err := os.OpenFile(path+".part", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
@@ -146,5 +148,5 @@ func writeFile(path string, from io.Reader) error {
 	if err := errors.Join(err, to.Close()); err != nil {
 		return fmt.Errorf("the snapshot ended early: %w", err)
 	}
-	return nil
+	return os.Rename(path+".part", path)
 }
