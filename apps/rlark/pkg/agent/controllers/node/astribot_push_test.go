@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -73,6 +74,43 @@ func TestReconcileKeepsTheTenantOfTheManagementNode(t *testing.T) {
 	}
 	if node.Labels["rlark.io/tenant-id"] != "default" || node.Status.ObservedNodeLabels["example.com/gone"] != "" || node.Labels["rlark.io/enabled"] != "true" {
 		t.Fatalf("labels of the management Node after the report: %v", node.Labels)
+	}
+}
+
+// A management Node made from a read of a local Node deleted meanwhile is never pushed again: the sweeper takes only
+// one that names the Kubernetes Node it is of.
+func TestANewManagementNodeNamesItsKubernetesNodeAtOnce(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := rlarkv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	local := fake.NewClientBuilder().WithScheme(scheme).WithIndex(&corev1.Pod{}, podNodeNameField, func(obj client.Object) []string {
+		return []string{obj.(*corev1.Pod).Spec.NodeName}
+	}).WithObjects(
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a", UID: "native", Labels: map[string]string{"rlark.io/enabled": "true"}}},
+	).Build()
+	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&rlarkv1alpha1.Node{}).WithInterceptorFuncs(interceptor.Funcs{
+		// The API server takes no status with a Create; the fake one does.
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			obj.(*rlarkv1alpha1.Node).Status = rlarkv1alpha1.NodeStatus{}
+			return c.Create(ctx, obj, opts...)
+		},
+	}).Build()
+	r := &pushNodeReconciler{c: &Controller{Controller: base.Controller{
+		LocalKubeClient: local, ManagementClient: management, ManagementNamespace: "cluster-a", AgentType: string(rlarkv1alpha1.AgentTypeKubernetes),
+	}}}
+	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "node-a"}}); err != nil {
+		t.Fatal(err)
+	}
+	var node rlarkv1alpha1.Node
+	if err := management.Get(context.Background(), types.NamespacedName{Name: "node-a", Namespace: "cluster-a"}, &node); err != nil {
+		t.Fatal(err)
+	}
+	if node.Status.KubernetesNodeUID != "native" || node.Labels["rlark.io/enabled"] != "true" {
+		t.Fatalf("the management Node after its first report: %+v", node)
 	}
 }
 

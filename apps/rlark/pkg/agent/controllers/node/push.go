@@ -412,11 +412,14 @@ func (r *pushNodeReconciler) updateManagementNode(ctx context.Context, logger lo
 
 	if err != nil {
 		logger.Info("creating Node on management cluster")
-		if err := r.c.ManagementClient.Create(ctx, desiredNode); err != nil {
+		// Its status is written below in the same pass: with the UID of the
+		// Kubernetes Node, the sweeper can delete a management Node made
+		// from a read of a local Node that was deleted meanwhile.
+		mgmtNode = rlarkv1alpha1.Node{ObjectMeta: *desiredNode.ObjectMeta.DeepCopy()}
+		if err := r.c.ManagementClient.Create(ctx, &mgmtNode); err != nil {
 			logger.Error(err, "failed to create management Node")
 			return reconcile.Result{RequeueAfter: HeartbeatInterval}, err
 		}
-		return reconcile.Result{RequeueAfter: HeartbeatInterval}, nil
 	}
 
 	report := beginNodeReport(&mgmtNode)
