@@ -14,7 +14,8 @@ import {
 import { robotRepair } from "./robotRepair.js";
 import { robotPoseDesired } from "./robotPose.js";
 import { vendorCodesLabel } from "./vendorCodes.js";
-import { cameraCells, publishedCameras } from "./cameras.js";
+import { cameraCells, publishedCameras, type CameraCell } from "./cameras.js";
+import { stationTileState } from "./stationTile.js";
 
 export type FleetViewMode = "table" | "cards" | "wall";
 export type FleetSortKey = "alert" | "name" | "heartbeat" | "restarts";
@@ -276,9 +277,19 @@ export function matchesSummaryFilter(
   }
 }
 
+// A camera of a robot the plane does not see: its last report is not shown as live, and no frame is asked for.
+export function offlineCell(cell: CameraCell, zh: boolean): CameraCell {
+  if (cell.present === false) return cell;
+  return {
+    ...cell, badge: bilingual(zh)("离线", "Offline"), tone: "stopped", age: "—",
+    frames: false, note: undefined, advice: undefined,
+  };
+}
+
 export function stationCameraCells(item: FleetStation, zh: boolean) {
-  return cameraCells(
+  const cells = cameraCells(
     publishedCameras(item.site?.cameras ?? item.annotations?.["rlark.io/cameras"]),
     zh,
   );
+  return stationTileState(item, item.labels).offline ? cells.map((cell) => offlineCell(cell, zh)) : cells;
 }
