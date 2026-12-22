@@ -45,8 +45,8 @@ PAYLOADS = Path("/payloads")  # one directory per declared payload, filled by th
 # this container runs as root without any capability and writes only what root owns.
 KEPT = "/state/orin_trust.json"
 CAMERA_RULE = '/etc/udev/rules.d/70-s1u-camera.rules'
-# The camera driver's stop and start one at a time across the Pod's containers (power.CAMERA_SWITCH): the video
-# container's revival waits instead of starting the driver while the head is still away.
+# The camera driver's stop and start one at a time across the Pod's containers (camera_driver.CAMERA_SWITCH): the
+# video container's revival waits instead of starting the driver while the head is still away.
 CAMERA_SWITCH = "/camera/driver-switch.lock"
 HOST = "/host"  # the host's /run/rlark/s1u, the node profile's state
 HOST_KEY, TRUST, CONFIRM = ("s1u.rlark.io/orin-host-key", "s1u.rlark.io/orin-host-key-trust",

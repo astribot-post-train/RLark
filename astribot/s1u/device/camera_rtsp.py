@@ -103,17 +103,15 @@ def publish(camera_frame, destination, fps, lease_active):
 
 
 class SourceLease:
-    """Keep at most one publisher active on this robot."""
+    """Keep at most one publisher active on this robot, under credentials kept out of ``destination_prefix``."""
 
-    def __init__(self, frame, destination_prefix, node, fps=8, username="", password=""):
+    def __init__(self, frame, destination_prefix, node, username, password, fps=8):
         self.frame = frame
         target = urlsplit(destination_prefix.rstrip("/"))
-        if username and (target.username or target.password):
+        if target.username or target.password:
             raise ValueError("RTSP credentials must be outside the URL")
-        if username:
-            netloc = "%s:%s@%s" % (quote(username, safe=""), quote(password, safe=""), target.netloc)
-            target = target._replace(netloc=netloc)
-        self.destination_prefix = urlunsplit(target)
+        netloc = "%s:%s@%s" % (quote(username, safe=""), quote(password, safe=""), target.netloc)
+        self.destination_prefix = urlunsplit(target._replace(netloc=netloc))
         self.path = publisher_path(self.destination_prefix, node)
         self.fps = fps
         self.lock = threading.Lock()

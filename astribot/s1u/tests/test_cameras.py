@@ -21,6 +21,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 import cameras  # noqa: E402
+import camera_frames  # noqa: E402
+import camera_recovery  # noqa: E402
 import camera_rtsp  # noqa: E402
 
 BODIES = json.loads((Path(__file__).resolve().parents[1] / "tuner/bodies.json").read_text())
@@ -46,9 +48,9 @@ def test_capture_timestamp_is_taken_from_the_matching_ros_frame():
     jpeg, _, _, capture = camera.next("head", None)
     assert jpeg == b"test jpeg"
     assert capture == pytest.approx(1795000000000, abs=0.001)
-    assert cameras.capture_time_ms(raw, (wall + 6) * 1000) is None
-    assert cameras.capture_time_ms(raw, (wall - 1) * 1000) is None
-    assert cameras.capture_time_ms(bytes(16), wall * 1000) is None
+    assert camera_frames.capture_time_ms(raw, (wall + 6) * 1000) is None
+    assert camera_frames.capture_time_ms(raw, (wall - 1) * 1000) is None
+    assert camera_frames.capture_time_ms(bytes(16), wall * 1000) is None
 
 
 class Robot:
@@ -82,15 +84,15 @@ class Robot:
 
 
 def test_the_views_are_four_in_the_walls_order_and_a_body_has_its_own():
-    assert cameras.VIEWS == ("head", "torso", "wrist_left", "wrist_right")
+    assert camera_recovery.VIEWS == ("head", "torso", "wrist_left", "wrist_right")
     assert cameras.VENDOR == {"head": "head_rgbd", "torso": "torso_rgbd", "wrist_left": "left_wrist_rgbd",
                               "wrist_right": "right_wrist_rgbd"}
-    assert cameras.Cameras(BODIES["s1u"]).views == cameras.VIEWS
+    assert cameras.Cameras(BODIES["s1u"]).views == camera_recovery.VIEWS
     assert cameras.Cameras(BODIES["s1u_observer"]).views == ("head", "torso")
     assert cameras.Cameras(["wrist_left", "head"]).views == ("head", "wrist_left")  # the wall's order, however listed
     assert cameras.TOPIC % cameras.VENDOR["torso"] == "/astribot_camera/torso_rgbd/color_compress/compressed"
     raw, jpeg = message()
-    assert cameras.jpeg_of(raw) == jpeg  # the camera's own JPEG, taken out of the message without decoding
+    assert camera_frames.jpeg_of(raw) == jpeg  # the camera's own JPEG, taken out of the message without decoding
 
 
 def test_a_camera_is_ok_slow_stale_or_absent_by_its_topic_alone(tmp_path):
@@ -159,7 +161,7 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     robot.run(1)
     said = robot.said()
     assert said["state"] == "stuck" and said["cameras"]["head"]["step"] == 3 and said["cameras"]["head"]["next_attempt_at"] is None
-    assert said["cameras"]["head"]["last_result"] == "相机需要断电或 USB 复位" == cameras.STUCK
+    assert said["cameras"]["head"]["last_result"] == "相机需要断电或 USB 复位" == camera_recovery.STUCK
     # What the Orin shows of it is asked for; the Event says both once the orin container answers.
     asked = json.loads((tmp_path / "diagnose-request").read_text())
     assert asked["cameras"] == ["head_rgbd"] and robot.events[-1][0] == "CameraDriverRestart"
@@ -181,7 +183,7 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
         robot.run(1)
     assert robot.restarts[-1] == robot.now and robot.events[-1] == (
         "CameraDriverRestart", "the camera driver restarted for head (stuck)", "Normal")
-    assert robot.said()["state"] == "stuck" and robot.said()["cameras"]["head"]["last_result"] == cameras.STUCK
+    assert robot.said()["state"] == "stuck" and robot.said()["cameras"]["head"]["last_result"] == camera_recovery.STUCK
     retried = robot.now
     # A moment of frames is not out of stuck: stalled again, stuck again at once, and nothing until the next hour.
     robot.sending.add("head")
@@ -342,7 +344,7 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     # Asked every 45 s from 90 s, no backoff and no USB reset; after 5 minutes of it the cameras are stuck, which
     # the robot's repair takes up, and the driver is asked on.
     assert head["state"] == "absent" and head["step"] == 3 and head["attempts"] == 0 and robot.said()["state"] == "stuck"
-    assert head["last_result"] == cameras.NO_SERVICE % ("vendor service failed: " + robot.fails)
+    assert head["last_result"] == camera_recovery.NO_SERVICE % ("vendor service failed: " + robot.fails)
     assert not (tmp_path / "reset-request").exists()
     assert len([event for event in robot.events if event[0] == "CameraDriverRestart"]) == 21
     # The monitor is up: the driver starts on the restart's True within 45 s, and the cameras send.
@@ -382,7 +384,7 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
                                                            detail="no USB device of torso_rgbd")))
     robot.run(1)
     torso = robot.said()["cameras"]["torso"]
-    assert robot.said()["state"] == "stuck" and torso["last_result"] == cameras.NO_DEVICE and len(robot.restarts) == 3
+    assert robot.said()["state"] == "stuck" and torso["last_result"] == camera_recovery.NO_DEVICE and len(robot.restarts) == 3
     assert json.loads((tmp_path / "diagnose-request").read_text())["cameras"] == ["torso_rgbd"]
 
 
@@ -397,7 +399,7 @@ def test_a_usb_reset_the_kernel_refused_is_stuck_at_once(tmp_path):
                                                            failed={"torso_rgbd": "No such device"}, detail="torso_rgbd: No such device")))
     robot.run(1)
     torso = robot.said()["cameras"]["torso"]
-    assert robot.said()["state"] == "stuck" and torso["last_result"] == cameras.RESET_FAILED % "No such device"
+    assert robot.said()["state"] == "stuck" and torso["last_result"] == camera_recovery.RESET_FAILED % "No such device"
 
 
 def test_the_driver_restart_after_a_usb_reset_counts_for_every_camera_down_with_restarts_to_go(tmp_path):
@@ -562,7 +564,7 @@ def test_camera_source_lease_authentication_concurrency_and_expiry(tmp_path, mon
     cameras_ = cameras.Cameras(BODIES["s1u_observer"], clock=lambda: clock.now)
     raw, jpeg = message()
     cameras_.receive("head", raw)
-    source = camera_rtsp.SourceLease(cameras_.jpeg, "rtsps://media.internal/robot/s1u-01/", "s1u-01")
+    source = camera_rtsp.SourceLease(cameras_.jpeg, "rtsps://media.internal/robot/s1u-01/", "s1u-01", "publisher", "password")
     with camera_http(tmp_path, source_lease=source, source_key=key) as (_, port):
         first, second = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
 
@@ -594,7 +596,7 @@ def test_camera_source_lease_authentication_concurrency_and_expiry(tmp_path, mon
             assert change("PUT", reader=second) == 204
             worker, frame, destination, fps, active = workers.get(timeout=2)
             assert frame == (jpeg, 0, 1)
-            assert destination == "rtsps://media.internal/robot/s1u-01/head"
+            assert destination == "rtsps://publisher:password@media.internal/robot/s1u-01/head"
             assert fps == 8 and active()
             assert change("PUT", view="torso") == 409
             assert change("DELETE", reader=first) == 204
@@ -750,7 +752,7 @@ def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(serve
 def test_a_camera_driver_that_is_gone_is_started_at_once_and_once_for_each_time(tmp_path, monkeypatch):
     robot, started, told = Robot(tmp_path), [], []
     # Each look's (seconds, cameras sending); at 2.2 s the vendor's monitor is away, asked again, and it takes.
-    looks = iter([(0.1, cameras.VIEWS), (0.6, ()), (0.1, ()), (5.0, ()), (0.1, ("head",)), (0.6, ()), (0.1, ())])
+    looks = iter([(0.1, camera_recovery.VIEWS), (0.6, ()), (0.1, ()), (5.0, ()), (0.1, ("head",)), (0.6, ()), (0.1, ())])
     failing = iter([True, False, False])
 
     def start():
@@ -769,10 +771,10 @@ def test_a_camera_driver_that_is_gone_is_started_at_once_and_once_for_each_time(
             robot.cameras.receive(view, bytes(12))
 
     monkeypatch.setattr(cameras.time, "sleep", look)
-    for view in cameras.VIEWS:
+    for view in camera_recovery.VIEWS:
         robot.cameras.receive(view, bytes(12))
     with pytest.raises(SystemExit):
-        cameras.revive(robot.cameras, start, lambda *event: told.append(event[0]))
+        cameras.revive(robot.cameras, start, lambda *event: told.append(event[0]), lambda: -float("inf"))
     assert started == [0.7, 0.8, 6.5] and told == ["CameraDriverStart"] * 2
 
 
@@ -801,7 +803,7 @@ def test_cameras_that_go_silent_together_lost_their_driver_and_none_is_reset(tmp
     again = Robot(tmp_path)
     again.sending = set()
     again.run(90 + 300 + 50)
-    assert again.said()["state"] == "stuck" and again.said()["cameras"]["torso"]["last_result"] == cameras.ALL_SILENT
+    assert again.said()["state"] == "stuck" and again.said()["cameras"]["torso"]["last_result"] == camera_recovery.ALL_SILENT
 
 
 def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not_feed_each_other(tmp_path):
@@ -820,7 +822,7 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
         blank_until[0] = robot.now + 40
 
     robot.recovery.restart = restart
-    robot.recovery.retried_at = robot.now - cameras.STUCK_RETRY_SECONDS
+    robot.recovery.retried_at = robot.now - camera_recovery.STUCK_RETRY_SECONDS
     retried = robot.now + 1
     for _ in range(600):
         robot.sending = {"torso", "wrist_left", "wrist_right"} if robot.now >= blank_until[0] else set()
