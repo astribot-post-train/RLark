@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractStationMeta } from "../../dist/test/astribot/lib/stationFleet.js";
+import { extractStationMeta, stationCameraCells } from "../../dist/test/astribot/lib/stationFleet.js";
 import { filterFleet, groupFleet, heldRobotsOf, pageFleet } from "../../dist/test/astribot/lib/stationFleetView.js";
+import { buildStationKpis } from "../../dist/test/astribot/lib/stationKpis.js";
 import { keyOf } from "../../dist/test/astribot/lib/stationKeys.js";
 
 const robotLabels = { "rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot" };
@@ -44,4 +45,27 @@ test("the filters, the groups with robots first and the pages follow one another
   });
   assert.deepEqual([pages.cardPages, pages.currentCardPage, [...pages.cardKeys]], [2, 2, ["ns-b/s1u-3"]]);
   assert.deepEqual(names(pages.wallItems), ["s1u-2"]);
+});
+
+test("a server the site inventory names is no free robot", () => {
+  const server = { ...station("gpu-2", "a", "Bound", {}), site: { declared_type: "Server" } };
+  const items = [server, station("s1u-2", "b")];
+  const metas = new Map(items.map((item) => [keyOf(item), extractStationMeta(item)]));
+  const robotPlaces = new Set(["ns-b/s1u-2"]);
+  const kpis = buildStationKpis(metas, robotPlaces, { byPhase: {} }, 1, true);
+  assert.equal(kpis.find((kpi) => kpi.id === "free").count, 1);
+  const free = filterFleet({ fleet: items, nodesByKey: {}, metaByKey: metas, robotPlaces, filters: { ...filters, summaryFilter: "free" } });
+  assert.deepEqual(names(free), ["s1u-2"]);
+});
+
+test("a station's zone is the site its record names", () => {
+  const item = station("s1u-2", "b");
+  assert.equal(extractStationMeta({ ...item, status: { ...item.status, site: "dongguan" } }).zone, "dongguan");
+});
+
+test("the camera alert and the camera cells read the same report", () => {
+  const report = (state) => JSON.stringify({ state, updated_at: 0, cameras: { head: { state, fps: 30, age_seconds: 0 } } });
+  const item = { ...station("s1u-2", "b"), annotations: { "rlark.io/cameras": report("absent") }, site: { cameras: report("ok") } };
+  assert.equal(extractStationMeta(item).cameraFault, true);
+  assert.equal(stationCameraCells(item, true)[0].tone, "failed");
 });

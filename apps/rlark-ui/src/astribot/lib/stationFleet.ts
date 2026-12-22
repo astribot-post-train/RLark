@@ -153,7 +153,7 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
       item.site?.declared_type ||
       item.site?.observed_type ||
       "",
-    zone: labels["rlark.io/zone"] ?? "",
+    zone: item.status?.site ?? "",
     powerBucket: powerBuckets[power] ?? "unknown",
     driverReady: power === "ready",
     home: wantedHome && atHome,
@@ -270,7 +270,7 @@ export function matchesSummaryFilter(
     case "calling": return meta.calling;
     case "camera": return meta.cameraFault;
     case "occupied": return meta.occupied;
-    case "free": return Boolean(meta.model) && !meta.occupied;
+    case "free": return Boolean(isRobot) && !meta.occupied;
     case "offline": return phase === "Offline";
     default: return true;
   }
@@ -278,7 +278,7 @@ export function matchesSummaryFilter(
 
 export function stationCameraCells(item: FleetStation, zh: boolean) {
   return cameraCells(
-    publishedCameras(item.site?.cameras ?? item.annotations?.["rlark.io/cameras"]),
+    publishedCameras(item.annotations?.["rlark.io/cameras"] ?? item.site?.cameras),
     zh,
   );
 }

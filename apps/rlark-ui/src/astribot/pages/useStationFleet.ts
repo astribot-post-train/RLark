@@ -205,6 +205,7 @@ export function useStationFleet({
     }),
     places,
     metrics,
+    robotPlaces,
     robotCount: metrics.robots,
     visible,
     models: distinct(metas.map((meta) => meta.model)),
