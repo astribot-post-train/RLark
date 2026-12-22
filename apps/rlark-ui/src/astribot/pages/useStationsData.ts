@@ -156,7 +156,8 @@ export function useStationsData({
     setServerSummary(undefined);
     return () => activeRequest.current?.abort();
   }, [clusterID]);
-  useAutoRefresh(load, 30000, [clusterID]);
+  // What waits minutes before it reloads (a restart) still reads the cluster chosen by then.
+  const { refresh } = useAutoRefresh(load, 30000, [clusterID]);
 
   return {
     items,
@@ -169,6 +170,6 @@ export function useStationsData({
     setRefreshing,
     error,
     now,
-    load,
+    load: refresh,
   };
 }

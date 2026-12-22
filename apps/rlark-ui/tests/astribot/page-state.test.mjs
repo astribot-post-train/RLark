@@ -9,7 +9,11 @@ import * as machineSelection from "../../dist/test/astribot/lib/machineSelection
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
+import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
+import * as siteNodeDisplay from "../../dist/test/astribot/lib/siteNodeDisplay.js";
+import * as stationDisplay from "../../dist/test/astribot/lib/stationDisplay.js";
+import * as stationElementIDs from "../../dist/test/astribot/lib/stationElementIDs.js";
 import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
 import { copy } from "../../dist/test/i18n.js";
@@ -178,7 +182,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
   const modules = {
     react, "../../api": { ApiError },
     "../../backend": { clustersApi: { list: async () => clusters }, nodesApi: { list: async () => [] } },
-    "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
+    "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; return { refresh: fetcher }; } },
     "../api": {
       siteNodesApi: { list: (id) => id === broken ? refused("502") : Promise.resolve({ items: [{ cluster_id: id, node_name: "robot", online: true }] }) },
       stationsApi: { summary: async () => ({}), list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
@@ -201,6 +205,92 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
   const { items, siteDataStateOf, siteNodeOf } = data();
   assert.deepEqual(plain(items.map(siteDataStateOf)), ["ready", "unavailable"]);
   assert.deepEqual(plain(items.map((item) => siteNodeOf(item)?.online)), [true, true]);
+});
+
+test("a reload asked for before the cluster filter changed reads the cluster chosen now", async () => {
+  const { react, render } = hookRuntime();
+  const read = [];
+  const { useAutoRefresh } = loadPage("../../hooks.ts", { react }, {
+    window: { setInterval() {}, clearInterval() {}, addEventListener() {}, removeEventListener() {} },
+    document: { hidden: true, addEventListener() {}, removeEventListener() {} },
+  });
+  const { useStationsData } = loadPage("useStationsData.ts", {
+    react, "../../hooks": { useAutoRefresh }, "../../api": { ApiError }, "../i18n": i18n, "../lib/stationKeys": stationKeys,
+    "../api": { stationsApi: { list: async ({ cluster_id }) => { read.push(cluster_id); return { items: [] }; } } },
+    "../components/useNodeEvents": { useNodeEvents: () => {} },
+    "./useSiteNodes": { useSiteNodes: () => ({ setSiteDataState() {} }) },
+  });
+  const data = (clusterID) => render(() => useStationsData({ clusterID, publicInventory: true, zh: false }));
+  const { load } = data("a");
+  data("b");
+  read.length = 0;
+  await load();
+  assert.deepEqual(read, ["b"]);
+});
+
+test("a robot that keeps its place without a record opens its details, in its own cluster", () => {
+  const { react, render } = hookRuntime();
+  let scope;
+  const kept = { metadata: { namespace: "ns-one", name: "s1u-001" }, spec: {} };
+  const { useStationsPage } = loadPage("useStationsPage.ts", {
+    react,
+    "../components/useRobotMachines": { useRobotMachines: () => ({ machines: {} }) },
+    "../lib/stationDisplay": stationDisplay, "../lib/stationKeys": stationKeys, "../lib/webBase": { publicEdition: () => false },
+    "./useRobotFleetToggles": { useRobotFleetToggles: () => ({}) },
+    "./useStationActions": { useStationActions: () => ({}) },
+    "./useStationAdmissions": { useStationAdmissions: ({ admissionsScope }) => { scope = admissionsScope; return { admissionsByKey: new Map() }; } },
+    "./useStationFleet": { useStationFleet: () => ({ fleetByKey: new Map([["ns-one/s1u-001", kept]]) }) },
+    "./useStationsData": { useStationsData: () => ({ items: [], clusters: [{ id: "one", agentNamespace: "ns-one" }] }) },
+    "./useStationsViewState": {
+      useStationsViewState: () => ({ filters: {}, viewState: {}, selection: {}, overlays: { openKey: "ns-one/s1u-001" } }),
+      useStationsViewSync: () => ({}),
+    },
+  });
+  assert.equal(render(() => useStationsPage(copy.en, () => {})).detailItem, kept);
+  assert.equal(scope, "one");
+});
+
+test("a failed trend read is tried again soon, a good one at the period's own pace", async () => {
+  for (const [answer, delay] of [[() => refused("503"), 15_000], [async () => ({ member_uid: "uid" }), 300_000]]) {
+    const { react, render } = hookRuntime();
+    const delays = [];
+    const { StationHardware } = loadPage("StationHardware.tsx", {
+      react, "react/jsx-runtime": jsxRuntime, "../../api": { ApiError }, "../i18n": i18n,
+      "../api": { readHost: () => new Promise(() => {}), readTrend: answer },
+      "./StationHardwareTrend": { formatMetric: () => "", StationHardwareTrend: "Trend" },
+    }, { window: { setTimeout: (_, ms) => delays.push(ms), clearTimeout() {} } });
+    render(() => withParts(StationHardware({ zh: false, station: { metadata: { name: "robot", namespace: "ns" }, spec: { nodeUID: "uid" } } })));
+    await settle();
+    assert.deepEqual(delays, [delay]);
+  }
+});
+
+test("a repair that waits for its first step shows its cause and what it waits for", () => {
+  const { StationRobotSection } = loadPage("StationRobotSection.tsx", {
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
+  });
+  const text = (repair) => JSON.stringify(withParts(StationRobotSection({
+    zh: false, station: { metadata: { name: "robot", namespace: "ns" } },
+    repairNote: JSON.stringify({ steps: [], history: [], waiting: "", cause: "", ...repair }),
+  })));
+  assert.match(text({ phase: "waiting", cause: "camera stuck", waiting: "emergency stop" }), /camera stuck.*emergency stop/);
+  assert.doesNotMatch(text({ phase: "idle" }), /Automatic repair/);
+});
+
+test("the failed self-check items are listed in the console's language", () => {
+  const { StationTileOverlay } = loadPage("StationTileOverlay.tsx", {
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
+    "../lib/nodeNetwork": { vendorPageURL: () => "" }, "../lib/siteNodeDisplay": siteNodeDisplay,
+    "../lib/stationDisplay": stationDisplay, "../lib/stationElementIDs": stationElementIDs,
+  });
+  const selfCheck = JSON.stringify({ failed: [{ name: "camera head", detail: "no frame" }, { name: "driver", detail: "down" }] });
+  const text = (zh) => JSON.stringify(withParts(StationTileOverlay({
+    zh, station: { metadata: { name: "robot", namespace: "ns" }, spec: {} }, tile: {}, versions: {},
+    labels: { "rlark.io/self-check-state": "failed" },
+    node: { metadata: { name: "robot", annotations: { "rlark.io/self-check": selfCheck } } },
+  })));
+  assert.ok(text(false).includes("camera head no frame, driver down"));
+  assert.ok(text(true).includes("camera head no frame、driver down"));
 });
 
 test("a refused delete is told in the station's own dialog", async () => {

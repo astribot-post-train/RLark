@@ -180,7 +180,7 @@ export function StationRobotSection({
         <RobotStopButton robots={[poseRobot]} zh={zh} />
         <RobotPoseStatus robot={poseRobot} zh={zh} />
       </div>
-      {repair && repair.steps.length > 0 && <RobotRepairHistory repair={repair} zh={zh} />}
+      {repair && repair.phase !== "idle" && <RobotRepairHistory repair={repair} zh={zh} />}
       {powerNote && (
         <p className="station-detail-power-note">
           <strong>{t("电源服务：", "Power service: ")}</strong>

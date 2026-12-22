@@ -27,7 +27,7 @@ interface Reading<T> {
   failure?: "denied" | "unavailable";
 }
 
-// Reads at once and again refreshMs after each answer. Another read function starts over from nothing.
+// Reads at once and again refreshMs after each answer, or LIVE_REFRESH_MS after a failure. Another read function starts over from nothing.
 function useRepeatedRead<T>(read: (signal: AbortSignal) => Promise<T>, refreshMs: number) {
   const [reading, setReading] = useState<Reading<T>>({});
   useEffect(() => {
@@ -45,7 +45,7 @@ function useRepeatedRead<T>(read: (signal: AbortSignal) => Promise<T>, refreshMs
       }
       if (signal.aborted) return;
       setReading(next);
-      timer = window.setTimeout(refresh, refreshMs);
+      timer = window.setTimeout(refresh, next.failure ? LIVE_REFRESH_MS : refreshMs);
     }
     void refresh();
     return () => {
