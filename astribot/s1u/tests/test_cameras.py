@@ -324,6 +324,24 @@ def test_each_cameras_usb_position_is_reported_and_a_wrist_on_the_heads_root_por
     assert all(camera["usb_advice"] is None for camera in robot.said()["cameras"].values())
 
 
+def test_a_head_whose_stream_stops_and_comes_back_is_said_so_and_degraded_when_it_does_often(tmp_path):
+    robot = Robot(tmp_path)
+
+    def stopped(stops):
+        (tmp_path / "usb").write_text(json.dumps({"head_rgbd": dict(usb("2-1.3.3"), stops=stops)}))
+        robot.run(1)
+        return robot.said()["state"], robot.said()["cameras"]["head"]["usb_advice"]
+
+    robot.run(400)
+    assert stopped(0) == ("ok", None)
+    state, advice = stopped(1)
+    assert state == "ok" and "停了 1 次" in advice and advice.endswith(camera_recovery.HEAD_CHECKS)
+    assert stopped(camera_recovery.LINK_STOPS)[0] == "degraded"
+    robot.run(400)
+    assert not robot.restarts and not robot.events and not robot.recovery.stuck  # it sends: no step of the ladder
+    assert stopped(0) == ("ok", None)
+
+
 def test_a_wrist_that_loses_its_frames_to_the_head_on_its_root_port_is_stuck_until_the_plugs_are_moved(tmp_path):
     """Its outages are too short for the ladder: it flapped between ok and recovering, and nobody was called."""
     robot = Robot(tmp_path)

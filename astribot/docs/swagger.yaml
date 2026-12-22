@@ -2496,11 +2496,12 @@ components:
             device: {type: integer}
             speed: {type: integer, description: Mbit/s}
             hubs: {type: array, items: {type: string}, description: 'vendor:product of each hub from the root port down'}
-        usb_advice: {type: string, nullable: true, description: 'A wrist on the USB root port of the head: which plugs to swap (advice; a state only once the wrist loses frames)'}
+            stops: {type: integer, description: 'The head only: how often in the last hour its stream stopped on a USB error and was brought back'}
+        usb_advice: {type: string, nullable: true, description: 'A wrist on the USB root port of the head: which plugs to swap (advice; a state only once the wrist loses frames). The head, once its stream stopped in the last hour: how often, and what to check'}
     RobotCameras:
       type: object
       properties:
-        state: {type: string, enum: [ok, recovering, degraded, stuck], description: 'recovering: a camera has no frames; degraded: only slow cameras; stuck: 相机需要断电或 USB 复位'}
+        state: {type: string, enum: [ok, recovering, degraded, stuck], description: 'recovering: a camera has no frames; degraded: only slow cameras, or the head''s stream stopped and was brought back at least 5 times in the last hour; stuck: 相机需要断电或 USB 复位'}
         cameras:
           type: object
           description: The views of the robot's body (s1u head, torso, wrist_left, wrist_right; s1u_observer head, torso)

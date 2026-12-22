@@ -32,7 +32,8 @@ export interface CameraReport {
   diagnosis: string | null;
   // Where it is on the Orin's USB, null before the Orin is read or while it is not on the bus.
   usb: CameraUsb | null;
-  // Advice when its hub holds fewer cameras than another hub on its USB root port; no state of its own.
+  // A wrist on the head's USB root port: which plugs to swap. The head, when its stream stopped in the last hour: how
+  // often, and what to check. No state of its own.
   usb_advice: string | null;
 }
 
@@ -45,6 +46,8 @@ export interface CameraUsb {
   // Its USB product id and device release (bcdDevice), which moves with its firmware.
   product?: string;
   release?: string;
+  // The head only: how often in the last hour its stream stopped on a USB error and was brought back.
+  stops?: number;
 }
 
 export interface CamerasReport {

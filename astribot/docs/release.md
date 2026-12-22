@@ -84,7 +84,7 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 
 - `s1u-robot` v1.9.2（三处修复，不依赖 Fleet）：电源容器读在用标记时，列出后、读之前被删掉的标记文件跳过（以前 FileNotFoundError 让容器崩溃重启）；时钟差 100 ms 以上的跳一次不再受 `reboot` 管，`never` 的站点里没人认领、没在用的机器人也停驱动、跳、再按期望拉回（只降到上电），跳之前有 Run 认领或在用标记出现就立刻放开租约、等 Run 结束再跳（不等 120 s 超时，机器人在 Run 开始时就能确认）；相机恢复里卡住相机的每小时重启只在厂商服务失败时才缩到 45 秒，不再因为“全部一起断”的重启而缩短，两者不再互相触发。电源服务也和 tuner、Orin、时钟一样只跑在 Pod 的 CPU（`S1U_KUBERNETES_CPUS`，16-19）上，不再落到 SDK 核和设备层的 CPU（VR 与录帧线程）。要重建 `rlark/s1u-robot` 镜像（`astribot/s1u` 的 `power.py`、`node_tuner.py`、`cameras.py`），Addon 版本 v1.9.2 编在 `rlarkctl` 和 agent 镜像里：快速上线 `--image s1u-robot=…`，`rlarkctl` 按这个提交编译；`addons` 阶段所有机器人一起换。
 
-- `s1u-robot` v1.10.17（不依赖 Fleet，和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：`power` 容器只读挂 `/etc/astribot_config/motor_config`。修复跳过对故障没用的步骤，呼叫写明部件，连续 5 分钟没有故障才结束呼叫；不应答的电机修好后要在 RLark 重新设一次期望状态才启动驱动。呼叫中发现关节超限会做一次 `limit` 步骤，让机器人自己回位：第一次上线前先清开人，Station 有停用或维修标记时不做，解除标记后才做。
+- `s1u-robot` v1.10.17（不依赖 Fleet，和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：`power` 容器只读挂 `/etc/astribot_config/motor_config`。修复跳过对故障没用的步骤，呼叫写明部件，连续 5 分钟没有故障才结束呼叫；不应答的电机修好后要在 RLark 重新设一次期望状态才启动驱动。呼叫中发现关节超限会做一次 `limit` 步骤，让机器人自己回位：第一次上线前先清开人，Station 有停用或维修标记时不做，解除标记后才做。Orin 上加载 `uvckeep.so`（头部的流遇到 USB 错误自动接回）：每台机器人的相机驱动重启一次，约 20–40 秒没有画面；上线前先确认每台 Orin 上 `debug_low_camera.sh`、`debug_high_camera.sh` 都在，而且没有被临时挂载盖住。
 - `s1u-robot` v1.10.16（不依赖 Fleet）：去掉参数 `orinRetiredUnits` 和它的环境变量 `S1U_ORIN_RETIRED_UNITS`（现网都是空的），缩短参数说明；ClusterRole 对 Node 的 `list` 保留，关机期间没换 Pod 的机器人开机先跑的旧镜像可能还要它。和这棵树构建的 `rlark/s1u-robot` 镜像一起上线。
 
 ## Station 的两个服务

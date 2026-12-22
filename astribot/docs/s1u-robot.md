@@ -81,6 +81,10 @@ A wrist on the head's USB root port loses frames to the head's depth bursts, for
 the ladder. `usb_advice` names the plugs to swap; once the wrist averages under `SHORT_FPS` over `MEAN_SECONDS` while the
 head does not, it is `stuck` without any retry until the wiring changes.
 
+The head's stream stops that `uvckeep.c` recovered cost a few frames each, which no frame rate shows. From one in the last
+hour the head's `usb_advice` says so with what to check; from `LINK_STOPS` an hour the state is `degraded`. That is for
+people to see: the repair pipeline and Fleet's admission act on `stuck` alone.
+
 Stuck cameras leave stuck after streaming for `HEALTHY_SECONDS` (`recovering` until then) or moving to a different USB
 port; while stuck, their driver or USB port is retried once per hour. Node state: label `rlark.io/camera-state` (`ok | recovering | degraded | stuck`)
 and annotation `rlark.io/cameras`.

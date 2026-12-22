@@ -37,6 +37,10 @@ RESET_FAILED = "USB 复位失败（%s），需要断电"
 MISWIRED = ("头部相机与 %s 接在同一个 USB 根口（头部 %s，%s %s），头部深度突发挤掉它的帧：断电后对调头部 hub 的上行插头与单独占一个根口的"
             "相机插头，使头部单独一个根口，躯干和两个腕部在另一个")
 MEAN_SECONDS, SHORT_FPS = 300, 20.0  # under it over this long, of 30: two driver restarts' blanks do not reach it
+# The head's stream stopped on USB errors and was brought back (orin/uvckeep.c): a few frames each time, which the frame
+# rate does not show. Said from the first; from LINK_STOPS an hour the robot reads degraded.
+STOPPED = "头部相机的数据流近一小时因 USB 错误停了 %d 次，每次都已自动接回、丢了几帧"
+LINK_STOPS = 5
 
 
 def wiring_advice(paths):
@@ -72,6 +76,7 @@ class Recovery:
         self.diagnosing = None  # the stuck cameras' facts asked for and not answered yet: (id, when, views)
         self.usb = {}  # each camera's USB device as the orin container last found it, by the vendor's name
         self.paths = {}  # each camera's USB path as last found on the bus
+        self.stops = 0  # how often the head's stream stopped in the last hour and was brought back
         for action in ("reset", "diagnose"):  # an earlier run's request, which nobody waits for
             (self.directory / (action + "-request")).unlink(missing_ok=True)
 
@@ -104,7 +109,7 @@ class Recovery:
         return result
 
     def locate(self):
-        """Each camera's USB device as the orin container wrote it, and how it is better wired (wiring_advice)."""
+        """Each camera's USB device as the orin container wrote it, and what is wrong with its link or wiring."""
         try:
             usb = json.loads((self.directory / "usb").read_text())
         except OSError:  # not found on the Orin yet
@@ -120,6 +125,9 @@ class Recovery:
         advice = wiring_advice(paths)
         for view in self.miswired - advice.keys():
             self.start_over(view, "it no longer shares the head's USB root port")
+        self.stops = usb.get(VENDOR["head"], {}).get("stops", 0)
+        if self.stops:
+            advice["head"] = STOPPED % self.stops + HEAD_CHECKS
         for view in self.cameras.views:
             self.records[view].update(usb=usb.get(VENDOR[view]), usb_advice=advice.get(view))
 
@@ -227,7 +235,7 @@ class Recovery:
         """Whether a wrist was found losing its frames to the head on its root port: stuck, for the plugs to be moved."""
         if now - self.started < MEAN_SECONDS or self.cameras.fps("head", MEAN_SECONDS) < SHORT_FPS:
             return False
-        advice = {view: self.records[view]["usb_advice"] for view in self.cameras.views
+        advice = {view: self.records[view]["usb_advice"] for view in self.cameras.views  # not the head's: it is not short
                   if self.records[view]["usb_advice"] and self.cameras.fps(view, MEAN_SECONDS) < SHORT_FPS}
         self.miswired = set(advice)
         found = {view: why for view, why in advice.items()

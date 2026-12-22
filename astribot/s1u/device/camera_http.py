@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
 from camera_frames import scaled
-from camera_recovery import VIEWS
+from camera_recovery import LINK_STOPS, VIEWS
 
 BOUNDARY = "s1ucamera"
 STREAMS = 16  # open streams at most
@@ -26,7 +26,7 @@ def report(cameras, recovery, now, wall):
     elif down or recovery.stuck:  # a stuck camera that sends is not back before it has sent for HEALTHY_SECONDS
         overall = "recovering"
     else:
-        overall = "degraded" if "slow" in states.values() else "ok"
+        overall = "degraded" if "slow" in states.values() or recovery.stops >= LINK_STOPS else "ok"
     return dict(state=overall, updated_at=round(wall(), 1), cameras={
         view: dict(recovery.records[view], state=states[view], fps=cameras.fps(view), age_seconds=cameras.age(view, now))
         for view in cameras.views})
