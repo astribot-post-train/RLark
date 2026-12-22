@@ -284,3 +284,57 @@ test("a restart is not written to a replaced machine or over an unfinished reque
   assert.equal(request().phase, "failed");
   assert.match(request().error, /no longer matches the record's uid-1/);
 });
+
+test("the IAM page asks again on a retry, and signs in and out of a console without the portal", async () => {
+  const ann = { id: "u1", username: "ann", displayName: "Ann", role: "admin", disabled: false, createdAt: "", lastLoginAt: null };
+  let me = async () => { throw new ApiError(502, "unreachable"); };
+  const told = [];
+  const stored = new Map();
+  const iamClient = {
+    me: () => me(),
+    login: async () => ({ ok: true, token: "t", role: "admin", user: ann }),
+    logout: async () => { throw new ApiError(401, "not signed in"); },
+    sessions: async (userId) => [{ id: "s1", userId, current: true }],
+    userDirectory: async () => ({ users: [{ id: "u1", username: "ann" }, { id: "u2", username: "bob" }], stationOperatorEnabled: true }),
+    audit: async () => [{ id: "1" }],
+  };
+  const sessionStorage = { getItem: (key) => stored.get(key) ?? null };
+  const browser = { addEventListener() {}, removeEventListener() {} };
+  const mounted = mountHook("iam/useIamSession.ts", (react) => {
+    const shared = {
+      react,
+      "../../api": { ApiError, AUTH_TOKEN_KEY: "token", clearAuthSession: () => stored.clear() },
+      "./api": { standardRoles: ["admin"], userFromDto: ({ id, role }) => ({ id, role }) },
+      "./client": { iamClient },
+      "./i18n": { iamText: (_, key) => key },
+      "./portal": { iamPortalEnabled: () => false, persistNativeSession: (token) => stored.set("token", token) },
+    };
+    return { ...shared, "./useStandaloneSignIn": loadModule("iam/useStandaloneSignIn.ts", shared, { document: browser, window: browser }) };
+  }, (module) => module.useIamSession(false, {
+    onSignedIn: (user) => told.push(`in ${user.id}`), onSignedOut: () => told.push("out"),
+  }), { sessionStorage, window: browser });
+  const session = () => mounted.current;
+
+  await settled();
+  assert.deepEqual([session().sessionChecked, session().apiLoading, session().apiError, session().currentUser], [true, false, "unreachable", null]);
+
+  me = async () => { throw new ApiError(401, "not signed in"); };
+  stored.set("token", "old");
+  session().retrySession();
+  await settled();
+  assert.deepEqual([session().apiError, session().login.error, stored.size], ["", "loginExpired", 0]);
+
+  session().login.setName("ann");
+  session().login.setPassword("secret");
+  await settled();
+  await session().login.signIn({ preventDefault() {} });
+  await settled();
+  assert.equal(session().currentUser.username, "ann");
+  assert.deepEqual([session().users.length, session().events.length, session().currentSessionId], [2, 1, "s1"]);
+  assert.deepEqual([session().stationOperatorEnabled, session().login.password, stored.get("token")], [true, "", "t"]);
+
+  await session().signOut();
+  await settled();
+  assert.deepEqual([session().currentUser, session().login.name, session().apiError, stored.size], [null, "", "", 0]);
+  assert.deepEqual(told, ["in u1", "out"]);
+});
