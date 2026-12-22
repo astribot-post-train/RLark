@@ -22,63 +22,88 @@ K=$1 TO=$2 IMAGE=$3
 . "$(dirname "$0")/lib.sh"
 k() { kubectl --kubeconfig "$K" "$@"; }
 mgmt() { kubectl --kubeconfig "$KCP" "$@"; }
-
-from=$(k get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
 address() { k get node "$1" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'; }
-old=$(address "$from") new=$(address "$TO")
-configuration=$(k -n kube-system get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}')
+# setting NAME: a value of the cluster's kubeadm configuration.
 setting() { echo "$configuration" | sed -n "s/^ *$1: *//p" | tr -d '"'; }
-name=$(setting controlPlaneEndpoint) name=${name%:*} pods=$(setting podSubnet) services=$(setting serviceSubnet)
-nodes=$(k get nodes -o name | grep -v -x "node/$from")
-stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
 
-# Everything that can refuse does so while the old control plane runs.
-names=$(mgmt -n station-system get sitenetwork default -o jsonpath='{range .spec.names[*]}{.name}{"\n"}{end}')
-index=$(echo "$names" | grep -n -x -F "$name" | cut -d: -f1) || fail "the site network does not declare $name (SiteNetwork default, spec.names): the nodes could not be told where it goes. Nothing was changed"
-
-# The new one first: it waits for the snapshot, then for the name.
-k -n "$NS" delete job "control-plane-to-$TO" --ignore-not-found >/dev/null
-node_job k "control-plane-to-$TO" "$TO" rlark-control-plane control-plane control-plane <<ENV
+# start_successor: the new one goes first: it passes its pre-flight, then waits
+# for the snapshot, then for the name.
+start_successor() {
+  k -n "$NS" delete job "$to_job" --ignore-not-found >/dev/null
+  node_job k "$to_job" "$TO" rlark-control-plane control-plane control-plane <<ENV
 - {name: RLARK_DETACH, value: "yes"}
 - {name: CONTROL_PLANE_NAME, value: "$name"}
 - {name: POD_SUBNET, value: "$pods"}
 - {name: SERVICE_SUBNET, value: "$services"}
 - {name: FROM_CONTROL_PLANE, value: "$old"}
 ENV
-job_failed() { [[ $(k -n "$NS" get job "$1" -o jsonpath='{.status.failed}') -ge 1 ]]; }
-passed() { [[ $(k -n "$NS" logs "job/control-plane-to-$TO") == *"pre-flight passed"* ]]; }
-answered() { passed || job_failed "control-plane-to-$TO"; }
-wait_seconds 480 answered || true
-passed || { k -n "$NS" logs "job/control-plane-to-$TO" --tail=8 >&2 || true; fail "$TO has not passed its pre-flight: $from goes on as the control plane"; }
-# The old one is not waited for: its Job's first act is to stop the API this would ask.
-k -n "$NS" delete job "control-plane-from-$from" --ignore-not-found >/dev/null
-node_job k "control-plane-from-$from" "$from" rlark-control-plane control-plane control-plane handover <<ENV
+  wait_seconds 480 answered || true
+  passed || { job_log_end k "$to_job"; fail "$TO has not passed its pre-flight: $from goes on as the control plane"; }
+}
+passed() { [[ $(k -n "$NS" logs "job/$to_job") == *"pre-flight passed"* ]]; }
+answered() { passed || job_failed k "$to_job"; }
+
+# start_handover: the old one is not waited for: its Job's first act is to stop
+# the API this would ask.
+start_handover() {
+  k -n "$NS" delete job "$from_job" --ignore-not-found >/dev/null
+  node_job k "$from_job" "$from" rlark-control-plane control-plane control-plane handover <<ENV
 - {name: RLARK_DETACH, value: "yes"}
 - {name: SUCCESSOR, value: "$TO"}
 ENV
+}
+
+# wait_for_api_to_stop: until the old control plane's API has stopped. One call
+# without an answer may be the network's: it has stopped after 15 in a row.
+wait_for_api_to_stop() {
+  local unanswered=0
+  while (( unanswered < 15 )); do
+    sleep 2
+    if ! api_ready k; then unanswered=$((unanswered + 1)); continue; fi
+    unanswered=0
+    if job_failed k "$from_job"; then
+      job_log_end k "$from_job"
+      fail "$from did not hand over; $name stays with it"
+    fi
+    if (( $(date +%s) - started > 300 )); then
+      k -n "$NS" delete job "$from_job" --ignore-not-found >/dev/null
+      fail "the API at $from still answers 5 min after its handover was started. Its Job is deleted and $name stays with it; whether a handover still runs there is in $from: $LOG"
+    fi
+  done
+}
+
+# give_name INDEX: the site network's name number INDEX (from 0), which must still be $name, is at the new machine.
+give_name() {
+  mgmt -n station-system patch sitenetwork default --type=json -p "[
+    {\"op\": \"test\", \"path\": \"/spec/names/$1/name\", \"value\": \"$name\"},
+    {\"op\": \"replace\", \"path\": \"/spec/names/$1/address\", \"value\": \"$new\"}]" >/dev/null ||
+    fail "the site network was not told: give $name the address $new (SiteNetwork default, spec.names), the nodes look for the control plane at $old until then"
+}
+nodes_ready() { api_ready k && k wait --for=condition=Ready "node/$TO" $nodes --timeout=10s; }
+
+LOG=/var/lib/rlark/bootstrap/control-plane.log
+from=$(k get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+to_job=control-plane-to-$TO from_job=control-plane-from-$from
+old=$(address "$from") new=$(address "$TO")
+configuration=$(k -n kube-system get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}')
+name=$(setting controlPlaneEndpoint) name=${name%:*}
+pods=$(setting podSubnet) services=$(setting serviceSubnet)
+nodes=$(k get nodes -o name | grep -v -x "node/$from")
+stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
+
+# Everything that can refuse does so while the old control plane runs.
+names=$(mgmt -n station-system get sitenetwork default -o jsonpath='{range .spec.names[*]}{.name}{"\n"}{end}')
+line=$(echo "$names" | grep -n -x -F "$name" | cut -d: -f1) ||
+  fail "the site network does not declare $name (SiteNetwork default, spec.names): the nodes could not be told where it goes. Nothing was changed"
+start_successor
+start_handover
 started=$(date +%s)
 stamp "$from hands over; $TO waits for its snapshot"
-# One call without an answer may be the network's: the API has stopped after 15 in a row.
-unanswered=0
-while (( unanswered < 15 )); do
-  sleep 2
-  if ! api_ready k; then unanswered=$((unanswered + 1)); continue; fi
-  unanswered=0
-  if job_failed "control-plane-from-$from"; then
-    k -n "$NS" logs "job/control-plane-from-$from" --tail=8 >&2 || true
-    fail "$from did not hand over; $name stays with it"
-  fi
-  if (( $(date +%s) - started > 300 )); then
-    k -n "$NS" delete job "control-plane-from-$from" --ignore-not-found >/dev/null
-    fail "the API at $from still answers 5 min after its handover was started. Its Job is deleted and $name stays with it; whether a handover still runs there is in $from: /var/lib/rlark/bootstrap/control-plane.log"
-  fi
-done
+wait_for_api_to_stop
 stamp "the API at $from has stopped; the site network is told that $name is $new"
-mgmt -n station-system patch sitenetwork default --type=json -p "[{\"op\": \"test\", \"path\": \"/spec/names/$((index - 1))/name\", \"value\": \"$name\"}, {\"op\": \"replace\", \"path\": \"/spec/names/$((index - 1))/address\", \"value\": \"$new\"}]" >/dev/null ||
-  fail "the site network was not told: give $name the address $new (SiteNetwork default, spec.names), the nodes look for the control plane at $old until then"
-nodes_ready() { api_ready k && k wait --for=condition=Ready "node/$TO" $nodes --timeout=10s; }
+give_name $((line - 1))
 wait_seconds $(( started + ${TIMEOUT:-600} - $(date +%s) )) nodes_ready ||
-  fail "the nodes are not Ready under $TO after ${TIMEOUT:-600} s. On $TO and on $from: /var/lib/rlark/bootstrap/control-plane.log. Back: give $name the address $old again, \"control-plane resume\" on $from, \"control-plane undo\" on $TO"
+  fail "the nodes are not Ready under $TO after ${TIMEOUT:-600} s. On $TO and on $from: $LOG. Back: give $name the address $old again, \"control-plane resume\" on $from, \"control-plane undo\" on $TO"
 stamp "the nodes are Ready under $TO $(( $(date +%s) - started )) s after the handover began"
 k get nodes -o wide
 echo "$from keeps what it had, stopped. When the cluster is seen to be well: \"$IMAGE control-plane undo\" on $from."
