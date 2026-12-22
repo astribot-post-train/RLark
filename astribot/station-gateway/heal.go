@@ -194,24 +194,34 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 	if peer, ok := peerTo(url, d); ok {
 		watched = map[wgtypes.Key]bool{peer: true}
 	}
-	answered := false
-	if current != nil {
-		for _, p := range current.Peers {
-			answered = answered || watched[p.PublicKey] && !p.LastHandshakeTime.IsZero() && now.Sub(p.LastHandshakeTime) < handshakeAge
-		}
-	}
+	answered := current != nil && slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
+		return watched[p.PublicKey] && now.Sub(p.LastHandshakeTime) < handshakeAge
+	})
 	keepUplink, whole := uplinkState(dialled[0])
 	if whole != "" && answered {
 		h.Uplink = whole // whole and answered, it is the one remembered
 	}
 	declared, _ := os.ReadFile(filepath.Join(filepath.Dir(h.path), "restart-owner"))
 	h.RestartOwner = string(bytes.TrimSpace(declared))
-	step := h.next(answered, now, keepUplink)
+	if step := h.next(answered, now, keepUplink); step != "" {
+		h.take(step, d.Interface, now)
+	}
+	data, err := json.Marshal(h.link)
+	if err == nil {
+		err = replaceFile(h.path, bytes.NewReader(data), 0644)
+	}
+	if err != nil {
+		log.Printf("link: keep %s: %v", h.path, err)
+	}
+}
+
+// take does one step of next's, or asks for it, and records what came of it.
+func (h *healer) take(step, device string, now time.Time) {
 	switch step {
 	case "uplink":
 		h.record(now, step, uplinkAgain(h.Uplink))
 	case "wireguard":
-		h.record(now, step, deviceAgain(d.Interface))
+		h.record(now, step, deviceAgain(device))
 	case "restart":
 		h.Restarts++
 		id := 1
@@ -223,16 +233,7 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 		h.record(now, step, fmt.Sprintf("restart %d asked of %s (the next no sooner than %s later)",
 			id, h.RestartOwner, h.restartWait()))
 	}
-	if step != "" {
-		h.Done = append(h.Done, step)
-	}
-	data, err := json.Marshal(h.link)
-	if err == nil {
-		err = replaceFile(h.path, bytes.NewReader(data), 0644)
-	}
-	if err != nil {
-		log.Printf("link: keep %s: %v", h.path, err)
-	}
+	h.Done = append(h.Done, step)
 }
 
 // uplinkState says why the uplink is to be kept as it is ("" when it is not)
