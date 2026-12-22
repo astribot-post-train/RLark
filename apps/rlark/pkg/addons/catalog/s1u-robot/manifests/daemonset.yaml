@@ -8,11 +8,9 @@ metadata:
   namespace: rlark-system
   labels:
     app.kubernetes.io/name: s1u-robot
-  # How a new version reaches the robots is RLark's own rollout of what it places (the cluster agent's): every Ready
-  # robot at once, no canary and no waves, whether or not a Run uses it (RLark's own work waits for no Run; its
-  # Station takes the robot up again). A robot that is away has no place in it and gets the version when it is back
-  # (under Kubernetes' own rollout, an unreachable robot stalled updates to the rest).
-  # Replacing the Pod changes nothing of the robot's power: its desired state is on its Node and on the host.
+  # RLark's own rollout (the cluster agent's): every Ready robot at once, whether or not a Run uses it. A robot that is
+  # away gets the version when it is back; under Kubernetes' own rollout an unreachable one held up the rest. The Pod's
+  # replacement changes nothing of the robot's power: its desired state is on its Node and on the host.
   annotations:
     rlark.io/rollout: '{}'
 spec:
@@ -51,11 +49,9 @@ spec:
       {{- if or .Values.orinPayloads .Values.deviceImage }}
       initContainers:
         {{- if .Values.deviceImage }}
-        # The device layer's data directory is root's, all of it, and open to read, whoever made it: kubelet makes
-        # it so, one that was on the robot before this Addon may be anybody's with what is in it (on a robot set up by
-        # hand, run/captures/cache directories owned by the vendor account prevented the device layer from writing its
-        # socket directory). The device layer runs as root without DAC_OVERRIDE and writes there only as the owner.
-        # What is root's and the owner's to write already is not touched; other filesystems mounted below are not entered.
+        # The device layer runs as root without DAC_OVERRIDE and writes its data directory only as the owner: a directory that
+        # was on the robot before this Addon may be another account's, with what is in it. What is root's and the owner's to
+        # write already is not touched; filesystems mounted below are not entered.
         - name: device-data
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
@@ -182,12 +178,9 @@ spec:
             # The lock the video container holds while it stops or starts the camera driver, which a repair step's
             # restart of that driver holds too.
             - {name: camera, mountPath: /camera}
-        # The robot's cameras (device/cameras.py): the body's cameras from the vendor's ROS topics, read from start to
-        # stop, served read-only on the node's address (port 18891: the state, each view's JPEG and stream, the wall),
-        # which RLark's Gateway reaches through the API server's proxy of this Pod; cameras without frames brought
-        # back (the vendor's driver restarted, a USB reset asked of the orin container through /camera) or left stuck
-        # with the orin container's diagnosis, the state on the Node (rlark.io/camera-state, rlark.io/cameras). No
-        # capability: ROS over the host's network.
+        # The robot's cameras (device/cameras.py), served read-only on the node's address (port 18891), which RLark's Gateway
+        # reaches through the API server's proxy of this Pod, and their recovery, which asks the orin container for a USB reset
+        # through /camera. No capability: ROS over the host's network.
         - name: video
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
@@ -266,15 +259,9 @@ spec:
             # followed at the next measurement without the Pod started again.
             - {name: hosts, mountPath: /etc/hosts, readOnly: true}
         {{- if .Values.deviceImage }}
-        # The robot's device layer (the Addon's deviceImage, whose /device/start it runs): the program that holds the
-        # robot's SDK connection for the sessions of the site's application, which attach to it on the host
-        # (/run/fleet). It starts once the tuner has written which robot this x86 is (/run/rlark/s1u/robot.json, the
-        # Node's labels rlark.io/robot-id and rlark.io/robot-body), reads the node profile and the bodies' cameras
-        # read-only, powers an unpowered robot for a session through the power service's socket (and never off),
-        # marks the robot in use and leaves the robot's self-check under /run/rlark/s1u. The cameras' drivers and
-        # their recovery are the video container's, not the device layer's. Its command thread runs alone at
-        # SCHED_FIFO on the profile's SDK core (SYS_NICE for that, and nothing else); its other threads keep to the
-        # device layer's CPUs by themselves.
+        # The robot's device layer (deviceImage's /device/start): it holds the robot's SDK connection for the sessions of the
+        # site's application, which attach to it in /run/fleet, and waits for the tuner's /run/rlark/s1u/robot.json. SYS_NICE:
+        # its command thread runs at SCHED_FIFO on the profile's SDK core.
         - name: device
           image: {{ .Values.deviceImage }}
           imagePullPolicy: IfNotPresent
@@ -302,14 +289,10 @@ spec:
             - {name: host, mountPath: /run/rlark/s1u}
             - {name: services, mountPath: /run/rlark/services}
             - {name: in-use, mountPath: /run/rlark/in-use}
-        # The robot's standing Station (/device/start --station, the device layer's image: the two change together):
-        # while a Run holds the robot (the claim the power container keeps in /run/rlark/s1u/claim) it asks the site's
-        # application at stationControlURL, with the site token, how to join that Run, and runs a Ray node and the
-        # Run's env worker, which attaches to the device layer (/run/fleet); it marks the robot in use meanwhile. Its
-        # own memory limit, so that an env worker that runs away ends this container alone: this Pod's limits together
-        # stay within what the node profile leaves the Pods (S1U_KUBERNETES_MEMORY_MIB, kubepods.slice's memory.max),
-        # else the kernel ends an arbitrary one of its node-critical containers first; its own /dev/shm for Ray's
-        # object store (256 MiB, counted in this container's memory).
+        # The robot's standing Station, of the device layer's image: the two change together. While a Run holds the robot it
+        # runs that Run's Ray node and env worker. Its own memory limit, so that an env worker that runs away ends this
+        # container alone: this Pod's limits together stay within the node profile's S1U_KUBERNETES_MEMORY_MIB, else the kernel
+        # ends an arbitrary container first. Its own /dev/shm for Ray's object store (256 MiB, counted in its memory).
         - name: station
           image: {{ .Values.deviceImage }}
           imagePullPolicy: IfNotPresent
@@ -331,12 +314,9 @@ spec:
             - {name: profile, mountPath: /etc/rlark/s1u, readOnly: true}
             - {name: host, mountPath: /run/rlark/s1u, readOnly: true}
             - {name: in-use, mountPath: /run/rlark/in-use}
-        # The robot's standing episode outbox (/device/start --episodes, the device layer's image): it encodes every
-        # episode a session sealed in the data directory, sends it to its Run's first data hop with the site token and
-        # removes it once that hop holds it, whether a Station or a Run is there or not, so it is a container of its
-        # own beside the Station. It keeps itself to the profile's CPUs for Pods at idle priority (lowering its own
-        # priority takes no capability) and encodes one camera at a time (~0.55 GiB peak); its memory
-        # limit is what the Pod's others leave of the node profile's memory for Pods less the cluster's own 256 MiB.
+        # The robot's standing episode outbox, of the device layer's image: a container of its own, since it sends whether a
+        # Station or a Run is there or not. It encodes one camera at a time (~0.55 GiB peak); its memory limit is what the Pod's
+        # others leave of the node profile's memory for Pods less the cluster's own 256 MiB.
         - name: episodes
           image: {{ .Values.deviceImage }}
           imagePullPolicy: IfNotPresent
