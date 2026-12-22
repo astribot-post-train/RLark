@@ -108,15 +108,22 @@ func (g *Gateway) rejoinRetryable(c *gin.Context, machine *stationv1alpha1.Machi
 		}
 		return phase == stationv1alpha1.MachineJoined
 	}
-	previousPhase := ""
-	if previous, err := getTyped[stationv1alpha1.NodeOperation](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace), machine.Status.Operation); err == nil {
+	// A rejoin that was withdrawn leaves no operation, or the name of one that is gone.
+	withdrawn, previousPhase := machine.Status.Operation == "", ""
+	if !withdrawn {
+		previous, err := getTyped[stationv1alpha1.NodeOperation](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace), machine.Status.Operation)
+		withdrawn = apierrors.IsNotFound(err)
+		if err != nil && !withdrawn {
+			respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
+			return false
+		}
 		previousPhase = previous.Status.Phase
 	}
-	if machine.Status.RejoinRequestID != rejoinID || !nodeOperationEnded(previousPhase) {
+	if machine.Status.RejoinRequestID != rejoinID || !withdrawn && !nodeOperationEnded(previousPhase) {
 		respondError(c, http.StatusConflict, "REJOIN_IN_PROGRESS", "another rejoin request is active")
 		return false
 	}
-	if phase != stationv1alpha1.MachineJoined && (phase != stationv1alpha1.MachineAdmitted || previousPhase == "Succeeded") {
+	if phase != stationv1alpha1.MachineJoined && (phase != stationv1alpha1.MachineAdmitted || withdrawn || previousPhase == "Succeeded") {
 		respondError(c, http.StatusConflict, "MACHINE_NOT_JOINED", "machine is not in a retryable joined state")
 		return false
 	}
@@ -371,6 +378,11 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 	}
 	if machine.Status.Phase != stationv1alpha1.MachineAdmitted || machine.Status.Operation == "" {
 		respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the machine has no stopped join to withdraw")
+		return
+	}
+	// Then status.operation names a NodeJoin, whose own clear also takes the admission back.
+	if machine.Status.NodeJoin != nil {
+		respondError(c, http.StatusConflict, "MACHINE_JOINS_OVER_SSH", "the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
 		return
 	}
 	namespace, err := g.stationNamespace(c, machine.Status.ClusterID)

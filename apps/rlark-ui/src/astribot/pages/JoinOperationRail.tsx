@@ -135,6 +135,8 @@ export function JoinOperationRail({
     const status: OperationStatus =
       row.state === "joined" ? "success" : row.state === "failed" ? "failed" : "running";
     const stepIndex = Math.min(row.done, total - 1);
+    // A scanned server joins over SSH: it is cleared from its SSH record.
+    const overSSH = sshJoins.some((join) => join.metadata?.name === row.machine.operation);
     return {
       key: `batch:${row.machine.name}`,
       name: row.machine.node_name || row.machine.serial || row.machine.name,
@@ -147,7 +149,7 @@ export function JoinOperationRail({
       updated: row.machine.requested_at ? seenTime(row.machine.requested_at, now) : "—",
       reason: status === "failed" ? row.text : "",
       detail: stageStates(machineJoinSteps.map((s) => s[lang]), stepIndex, status),
-      clear: status === "failed" ? () => machinesApi.withdraw(row.machine.name) : undefined,
+      clear: status === "failed" && !overSSH ? () => machinesApi.withdraw(row.machine.name) : undefined,
     };
   });
 

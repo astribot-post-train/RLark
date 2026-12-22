@@ -31,6 +31,8 @@ export interface Machine {
   discovery_scan_id?: string;
   cluster_id?: string;
   node_name?: string;
+  // The NodeOperation of its join, or the NodeJoin of one that joins over SSH.
+  operation?: string;
   // It can be ticked: it was read and has no problem, or its request was refused, or its join stopped.
   admissible: boolean;
   // An administrator's request for it is being acted on, until the join it starts succeeds or stops.
