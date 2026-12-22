@@ -60,7 +60,8 @@ var (
 // controller-manager, gateway and console, Station's API and controller, one
 // compose service each.
 type ControlPlane interface {
-	// Images is service -> the image its running container was started from.
+	// Images is service -> the image of its container, running or not, or the env file's where it has none: the state
+	// recorded before a run names an image for every service, which a run back needs.
 	Images(ctx context.Context) (map[string]string, error)
 	// Configs is service -> the hash of the definition its running container was made from.
 	Configs(ctx context.Context) (map[string]string, error)
