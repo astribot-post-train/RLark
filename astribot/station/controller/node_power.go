@@ -82,8 +82,11 @@ func (p RobotPowerOff) note(ctx context.Context, op *stationv1alpha1.NodeOperati
 		return nil
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{PowerOffAnnotation: text}}})
-	if err := p.Management.Patch(ctx, op.DeepCopy(), client.RawPatch(types.MergePatchType, patch)); err != nil {
+	noted := op.DeepCopy()
+	if err := p.Management.Patch(ctx, noted, client.RawPatch(types.MergePatchType, patch)); err != nil {
 		return fmt.Errorf("record the power off on the operation: %w", err)
 	}
+	// The stage is recorded on top of the note. The rest of op stays: its Node UID may be the one Preflight found.
+	op.Annotations, op.ResourceVersion = noted.Annotations, noted.ResourceVersion
 	return nil
 }
