@@ -103,15 +103,12 @@ func (c Compose) Hashes(ctx context.Context, compose ComposeFile, images map[str
 	if err := os.WriteFile(env, envFile(variables), 0o600); err != nil {
 		return nil, err
 	}
-	var stderr strings.Builder
-	command := exec.CommandContext(ctx, "docker", "compose", "-p", c.Project, "-f", file, "--env-file", env, "config", "--hash", "*")
-	command.Stderr = &stderr
-	out, err := command.Output()
+	out, err := docker(ctx, "compose", "-p", c.Project, "-f", file, "--env-file", env, "config", "--hash", "*")
 	if err != nil {
-		return nil, fmt.Errorf("docker compose config --hash: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("docker compose config --hash: %w", err)
 	}
 	hashes := map[string]string{}
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(out) {
 		if service, hash, found := strings.Cut(strings.TrimSpace(line), " "); found {
 			hashes[service] = hash
 		}
@@ -167,24 +164,23 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 		return err
 	}
 	compose := []string{"compose", "-p", c.Project, "-f", c.File, "--env-file", c.Env}
-	services, err := exec.CommandContext(ctx, "docker", append(compose, "config", "--services")...).Output()
+	services, err := docker(ctx, append(compose, "config", "--services")...)
 	if err != nil {
 		return fmt.Errorf("docker compose config --services: %w", err)
 	}
-	if !slices.Contains(strings.Fields(string(services)), service) {
+	if !slices.Contains(strings.Fields(services), service) {
 		return c.removeOrphan(ctx, service)
 	}
 	variables[composeVariables[service]] = image
 	if err := replaceFile(c.Env, envFile(variables), 0o600); err != nil {
 		return err
 	}
-	out, err := exec.CommandContext(ctx, "docker", append(compose, "up", "-d", "--quiet-pull", "--no-deps", service)...).CombinedOutput()
-	if err != nil {
+	if out, err := exec.CommandContext(ctx, "docker", append(compose, "up", "-d", "--quiet-pull", "--no-deps", service)...).CombinedOutput(); err != nil {
 		return fmt.Errorf("docker compose up %s: %w: %s", service, err, out)
 	}
 	// A service that depends on this one holds the address of the container it replaced (the console's nginx
 	// resolves rlark-gateway once, at its start): compose does not restart it for an up of the dependency alone.
-	out, err = exec.CommandContext(ctx, "docker", append(compose, "config", "--format", "json")...).Output()
+	rendered, err := docker(ctx, append(compose, "config", "--format", "json")...)
 	if err != nil {
 		return fmt.Errorf("docker compose config: %w", err)
 	}
@@ -193,7 +189,7 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 			DependsOn map[string]any `json:"depends_on"`
 		} `json:"services"`
 	}
-	if err := json.Unmarshal(out, &config); err != nil {
+	if err := json.Unmarshal([]byte(rendered), &config); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(config.Services)) {
@@ -224,12 +220,24 @@ func (c Compose) removeOrphan(ctx context.Context, service string) error {
 
 // inspect is what format reads of the container service, trimmed; found is false when there is no such container.
 func inspect(ctx context.Context, format, service string) (string, bool, error) {
-	out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", format, service).CombinedOutput()
-	if err != nil && strings.Contains(strings.ToLower(string(out)), "no such object") {
+	out, err := docker(ctx, "inspect", "--format", format, service)
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such object") {
 		return "", false, nil
 	}
 	if err != nil {
 		return "", false, fmt.Errorf("docker inspect %s: %w", service, err)
 	}
-	return strings.TrimSpace(string(out)), true, nil
+	return strings.TrimSpace(out), true, nil
+}
+
+// docker is what a docker command prints; one that fails says why with what it wrote to stderr.
+func docker(ctx context.Context, args ...string) (string, error) {
+	var stderr strings.Builder
+	command := exec.CommandContext(ctx, "docker", args...)
+	command.Stderr = &stderr
+	out, err := command.Output()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
 }

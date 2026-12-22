@@ -1385,6 +1385,17 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 	}
 }
 
+func TestDockersOwnErrorIsReported(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "docker"), []byte("#!/bin/sh\necho 'permission denied on the daemon socket' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := (Compose{}).Images(t.Context()); err == nil || !strings.Contains(err.Error(), "permission denied on the daemon socket") {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestComposeSetRemovesOnlyOwnedOrphans(t *testing.T) {
 	directory := t.TempDir()
 	composeFile := filepath.Join(directory, "compose.yaml")
