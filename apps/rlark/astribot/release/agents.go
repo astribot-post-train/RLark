@@ -17,8 +17,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// stationAgentChanges are the Station agents' images and pull account, and with a tree every field of a Station
-// DaemonSet that differs from what the tree states.
+// stationAgentChanges are the Station agents' images and pull account, and with a tree the retired namespaces the
+// clusters still have and every field of a Station DaemonSet that differs from what the tree states.
 func (r *Run) stationAgentChanges(ctx context.Context, current State) ([]Change, error) {
 	const stage = "station-agents"
 	changes := Changes(stage, current, r.Desired)
@@ -26,6 +26,13 @@ func (r *Run) stationAgentChanges(ctx context.Context, current State) ([]Change,
 		return changes, nil
 	}
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
+		retired, err := r.retired(ctx, cluster)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range retired {
+			changes = append(changes, Change{Stage: stage, What: cluster + " namespace " + name, From: "present"})
+		}
 		for _, name := range StationDaemonSets {
 			has, made, err := r.stationDaemonSet(ctx, cluster, name)
 			if err != nil {
@@ -89,10 +96,24 @@ func (r *Run) setNodeAgents(ctx context.Context, current State) error {
 	return nil
 }
 
-// setStationAgents writes each Station DaemonSet as the run makes it.
+// setStationAgents removes the retired namespaces (with a tree) and writes each Station DaemonSet as the run makes it.
 func (r *Run) setStationAgents(ctx context.Context, _ State) error {
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		member := r.Site.Members[name]
+		if r.Tree != nil {
+			retired, err := r.retired(ctx, name)
+			if err != nil {
+				return fmt.Errorf("cluster %s: %w", name, err)
+			}
+			for _, namespace := range retired {
+				if err := r.checkMemberLease(ctx, name); err != nil {
+					return err
+				}
+				if err := member.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+					return fmt.Errorf("cluster %s: namespace %s: %w", name, namespace, err)
+				}
+			}
+		}
 		for _, daemonSet := range StationDaemonSets {
 			// The DaemonSet's controller writes its status meanwhile: a write that conflicts reads it anew.
 			if err := r.retryWrite(ctx, func() error {
@@ -234,6 +255,22 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 		metav1.SetMetaDataAnnotation(&made.ObjectMeta, rolloutAnnotation, "{}")
 	}
 	return has, made, nil
+}
+
+// retired lists the RetiredNamespaces the cluster still has and is not removing already.
+func (r *Run) retired(ctx context.Context, cluster string) ([]string, error) {
+	var present []string
+	for _, name := range RetiredNamespaces {
+		namespace, err := r.Site.Members[cluster].CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) || err == nil && namespace.DeletionTimestamp != nil {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cluster %s: namespace %s: %w", cluster, name, err)
+		}
+		present = append(present, name)
+	}
+	return present, nil
 }
 
 // stationDaemonSetView is what a run compares of a Station DaemonSet, as JSON has it.

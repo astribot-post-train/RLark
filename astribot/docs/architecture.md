@@ -145,6 +145,8 @@
 - 容器里的网关用 kube-proxy 镜像带的 iptables，按 kube-proxy 的办法选节点在用的后端（nft 或 legacy）；主机服务形式的网关用机器自己的 `iptables`。
 - 收到通告的节点经隧道发出时源地址是它的隧道地址（路由不带源，内核取隧道接口的地址）；Pod 的流量由 calico 的 natOutgoing 换成同一地址。
 
+以前办公室手装的 `rlark-station-system/rlark-station-nas-forwarder`（station-forwarder，只放 196 一个源）由发布删除：`release.RetiredNamespaces`，见 [release.md](release.md)。
+
 ## 我们加的 Addon
 
 | Addon | 做什么 |

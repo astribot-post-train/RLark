@@ -40,6 +40,10 @@ const (
 	stationController = "station-controller"
 )
 
+// RetiredNamespaces are what a site ran by hand before Station took it over (station-forwarder, now station-gateway):
+// a release with a tree removes them from every member cluster that still has them, a delisted one when it returns.
+var RetiredNamespaces = []string{"rlark-station-system"}
+
 // StationDaemonSets are Station's DaemonSets in every member cluster;
 // stationContainers which image each container of them runs.
 var (
