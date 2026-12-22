@@ -23,20 +23,20 @@ func newManagementReader(objects ...client.Object) client.Client {
 func TestManagementClusterResolverUsesAgentNamespaceAndRejectsDuplicates(t *testing.T) {
 	cluster := &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a"}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "agent-a"}}
 	resolver := ManagementClusterResolver{Reader: newManagementReader(cluster)}
-	registration, err := resolver.ResolveNamespace(context.Background(), "agent-a")
+	clusterID, err := resolver.ClusterOfNamespace(context.Background(), "agent-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if registration.ClusterID != "cluster-a" || registration.Namespace != "agent-a" {
-		t.Fatalf("unexpected registration: %#v", registration)
+	if clusterID != "cluster-a" {
+		t.Fatalf("agent-a is of cluster %q", clusterID)
 	}
-	if _, err := resolver.ResolveNamespace(context.Background(), "unclaimed"); err == nil {
+	if _, err := resolver.ClusterOfNamespace(context.Background(), "unclaimed"); err == nil {
 		t.Fatal("resolved an unclaimed namespace")
 	}
 
 	duplicate := cluster.DeepCopy()
 	duplicate.Name = "cluster-b"
-	if _, err := (ManagementClusterResolver{Reader: newManagementReader(cluster, duplicate)}).ResolveNamespace(context.Background(), "agent-a"); err == nil {
+	if _, err := (ManagementClusterResolver{Reader: newManagementReader(cluster, duplicate)}).ClusterOfNamespace(context.Background(), "agent-a"); err == nil {
 		t.Fatal("accepted duplicate Cluster agentNamespace claims")
 	}
 }

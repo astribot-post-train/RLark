@@ -19,14 +19,14 @@ import (
 
 const testNamespace = "rlark-agent-test"
 
-type testRegistrations map[string]ClusterRegistration
+type testRegistrations map[string]string
 
-func (m testRegistrations) ResolveNamespace(_ context.Context, namespace string) (ClusterRegistration, error) {
-	registration, ok := m[namespace]
+func (m testRegistrations) ClusterOfNamespace(_ context.Context, namespace string) (string, error) {
+	clusterID, ok := m[namespace]
 	if !ok {
-		return ClusterRegistration{}, fmt.Errorf("unregistered namespace %q", namespace)
+		return "", fmt.Errorf("unregistered namespace %q", namespace)
 	}
-	return registration, nil
+	return clusterID, nil
 }
 
 type testNodeReadiness struct{ ready bool }

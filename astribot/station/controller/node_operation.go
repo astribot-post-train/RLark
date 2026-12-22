@@ -87,11 +87,11 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	if op.Status.Phase == "Succeeded" || op.Status.Phase == "Failed" || op.Status.Phase == "Blocked" {
 		return reconcile.Result{}, nil
 	}
-	registration, err := r.registrations.ResolveNamespace(ctx, op.Namespace)
+	clusterID, err := r.registrations.ClusterOfNamespace(ctx, op.Namespace)
 	if err != nil {
 		return reconcile.Result{}, fmt.Errorf("resolve cluster: %w", err)
 	}
-	if registration.ClusterID != op.Spec.ClusterID {
+	if clusterID != op.Spec.ClusterID {
 		return reconcile.Result{}, ErrInvalidRegistration
 	}
 	stages, ok := operationStages(op)
