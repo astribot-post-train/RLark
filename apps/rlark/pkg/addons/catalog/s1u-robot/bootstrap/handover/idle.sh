@@ -22,7 +22,8 @@ exec timeout 6 rostopic echo -n1 /astribot_error_code/multi_error_code' 2>/dev/n
 }
 read_codes
 took="codes $(since)"
-has() { echo "$codes" | grep -Eq "(^|[\",' ])$1[0-9]{6}"; }
+# has <pattern>: whether a status code of that form is among them.
+has() { echo "$codes" | grep -Eq "(^|[\",' ])$1"; }
 kept=/var/lib/rlark/handover/teleoperation
 running() { pgrep -f '[v]r_control_main[.]py' >/dev/null; }
 # vendor <message> <true|false>: a button of the vendor's page (its web server, on this machine).
@@ -32,14 +33,17 @@ web.urlopen(web.Request("http://192.168.0.10:5141/msg", data=json.dumps({"msg_id
 }
 if running; then
   install -d -m 700 /var/lib/rlark/handover
-  { echo teleoperation; if echo "$codes" | grep -Eq "(^|[\",' ])15[0-9]0[0-9]{4}"; then echo vr; fi; } > $kept
+  { echo teleoperation; if has '15[0-9]0[0-9]{4}'; then echo vr; fi; } > $kept
   # As the page's own switch does it: the VR driver (on the Orin), then the teleoperation.
   vendor vr_start_vr_driver false
   vendor vr_start_teleop_driver false
   # The program goes on after the page's messages and after SIGINT; SIGTERM ends it at once.
   n=0
   while running && [ $n -lt 30 ]; do
-    case $n in 5) pkill -TERM -f '[v]r_control_main[.]py' || true ;; 25) pkill -KILL -f '[v]r_control_main[.]py' || true ;; esac
+    case $n in
+      5) pkill -TERM -f '[v]r_control_main[.]py' || true ;;
+      25) pkill -KILL -f '[v]r_control_main[.]py' || true ;;
+    esac
     n=$((n + 1))
     sleep 0.1
   done
@@ -56,6 +60,6 @@ if [ ! -d $keep ] && [ -d /etc/NetworkManager/system-connections ]; then
   install -d -m 700 $keep
   cp -p /etc/NetworkManager/system-connections/* $keep/ 2>/dev/null || true
 fi
-if has 13; then echo "power=ready"; elif has 12; then echo "power=powered"; else echo "power=off"; fi
+if has '13[0-9]{6}'; then echo "power=ready"; elif has '12[0-9]{6}'; then echo "power=powered"; else echo "power=off"; fi
 echo "took=$took"
 echo "busy="
