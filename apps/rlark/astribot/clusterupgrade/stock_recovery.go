@@ -59,7 +59,7 @@ func (s *LockedStock) Run(requested string, fromState, autoRollback bool, prepar
 		if apierrors.IsNotFound(err) {
 			return errors.Join(ErrStockRecoveryUnverified, err)
 		}
-		return stockInterrupted(ctx, err)
+		return executorInterrupted(ctx, err)
 	}
 	effective, baseline, oldImage := requested, state.Data["deploy-config"], state.Data["image"]
 	if fromState {
@@ -113,7 +113,7 @@ func (s *LockedStock) verifySaved(ctx context.Context, state *corev1.ConfigMap, 
 		}
 		exited, err := s.previousJobExited(ctx, saved)
 		if err != nil {
-			return saved, false, stockInterrupted(ctx, err)
+			return saved, false, executorInterrupted(ctx, err)
 		}
 		if !exited {
 			return saved, false, ErrStockRecoveryUnverified
@@ -149,33 +149,33 @@ func (a *stockAttempt) run(ctx context.Context, runner StockOperations, resume b
 	var err error
 	if !resume {
 		if err := a.write(ctx, stockApplying); err != nil {
-			return stockInterrupted(ctx, err)
+			return executorInterrupted(ctx, err)
 		}
-		if err := stockInterrupted(ctx, a.beforeMutation(ctx)); err != nil {
+		if err := executorInterrupted(ctx, a.beforeMutation(ctx)); err != nil {
 			return err
 		}
 		err = runner.Upgrade(ctx)
 		if err == nil {
-			return stockInterrupted(ctx, a.write(ctx, stockCompleted))
+			return executorInterrupted(ctx, a.write(ctx, stockCompleted))
 		}
-		if interrupted := stockInterrupted(ctx, err); errors.Is(interrupted, ErrExecutorInterrupted) {
+		if interrupted := executorInterrupted(ctx, err); errors.Is(interrupted, ErrExecutorInterrupted) {
 			return interrupted
 		}
 		if !a.saved.Rollback {
-			return errors.Join(err, stockInterrupted(ctx, a.write(ctx, stockFailed)))
+			return errors.Join(err, executorInterrupted(ctx, a.write(ctx, stockFailed)))
 		}
 	}
 	if writeErr := a.write(ctx, stockRollingBack); writeErr != nil {
-		return stockInterrupted(ctx, errors.Join(ErrRollbackFailed, err, writeErr))
+		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, err, writeErr))
 	}
-	if err := stockInterrupted(ctx, a.beforeMutation(ctx)); err != nil {
+	if err := executorInterrupted(ctx, a.beforeMutation(ctx)); err != nil {
 		return err
 	}
 	if rollbackErr := runner.Rollback(ctx); rollbackErr != nil {
-		return stockInterrupted(ctx, errors.Join(ErrRollbackFailed, err, rollbackErr))
+		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, err, rollbackErr))
 	}
 	if writeErr := a.write(ctx, stockRolledBack); writeErr != nil {
-		return stockInterrupted(ctx, errors.Join(ErrRollbackFailed, err, writeErr))
+		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, err, writeErr))
 	}
 	return errors.Join(ErrRolledBack, err)
 }
@@ -215,7 +215,7 @@ func (a *stockAttempt) write(ctx context.Context, phase stockPhase) error {
 	})
 }
 
-func stockInterrupted(ctx context.Context, err error) error {
+func executorInterrupted(ctx context.Context, err error) error {
 	if context.Cause(ctx) != nil || errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrExecutorInterrupted) || temporaryAPIError(err) {
 		return errors.Join(ErrExecutorInterrupted, context.Cause(ctx), err)
 	}

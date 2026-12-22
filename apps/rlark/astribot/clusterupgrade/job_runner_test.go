@@ -1,6 +1,7 @@
 package clusterupgrade
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -18,7 +19,9 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	runtimefake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
@@ -60,8 +63,8 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 	}
 	reader := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).Build()
 	req := JobRequest{JobUID: childUID, Mode: ClusterOnlyMode, PodName: pod.Name, PodUID: "wrong", Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
-	if err := runImageJob(t.Context(), members, reader, req); err == nil {
-		t.Fatal("Job with wrong Pod UID was accepted")
+	if err := runImageJob(t.Context(), members, reader, req); err == nil || errors.Is(err, ErrExecutorInterrupted) {
+		t.Fatalf("Job with wrong Pod UID: %v", err)
 	}
 	lease.Spec.HolderIdentity = ptr.To("upgrade-job/" + childUID)
 	lease.Spec.RenewTime = ptr.To(metav1.NewMicroTime(time.Now().Add(-time.Hour)))
@@ -126,7 +129,17 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		}
 		req.PodName, req.PodUID = replacement.Name, string(replacement.UID)
 		outage = false
-		if err := runImageJob(ctx, members, reader, req); err != nil {
+		// Under the held Lease the member API is unavailable once: the read is made again.
+		unavailable := true
+		reader := interceptor.NewClient(reader, interceptor.Funcs{List: func(ctx context.Context, kube client.WithWatch, list client.ObjectList, options ...client.ListOption) error {
+			lease, err := leases.Get(ctx, LeaseName, metav1.GetOptions{})
+			if err == nil && unavailable && strings.HasPrefix(lease.Annotations[executorAnnotation], req.PodName+"/") {
+				unavailable = false
+				return apierrors.NewServiceUnavailable("the member API is restarting")
+			}
+			return kube.List(ctx, list, options...)
+		}})
+		if err := runImageJob(ctx, members, reader, req); err != nil || unavailable {
 			t.Fatalf("replacement Job Pod could not confirm completion: %v", err)
 		}
 	})

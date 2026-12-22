@@ -54,7 +54,7 @@ func holdStock(ctx context.Context, member kubernetes.Interface, reader client.R
 		policy, err = ResolveJobPolicy(call, reader)
 		return err
 	}); err != nil {
-		return nil, stockInterrupted(ctx, err)
+		return nil, executorInterrupted(ctx, err)
 	}
 	if policy == nil || policy.Mode != DriverStock {
 		return nil, errors.New("member has no enabled locked-stock upgrade policy")
@@ -67,7 +67,7 @@ func holdStock(ctx context.Context, member kubernetes.Interface, reader client.R
 		return pod, job, err
 	})
 	if err != nil {
-		return nil, stockInterrupted(ctx, err)
+		return nil, executorInterrupted(ctx, err)
 	}
 	return &LockedStock{
 		Context:           lease.work,

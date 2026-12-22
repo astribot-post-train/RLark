@@ -54,7 +54,7 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	}
 	policy, err := ResolveJobPolicy(ctx, reader)
 	if err != nil {
-		return err
+		return executorInterrupted(ctx, err)
 	}
 	if policy == nil || policy.Deployment != request.Deployment || policy.Mode != request.Mode {
 		return errors.New("no matching image-only upgrade executor policy")
@@ -66,7 +66,7 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	identity := ExecutorIdentity{ChildUID: request.JobUID, ChildName: request.ChildName, PodName: request.PodName, PodUID: request.PodUID}
 	pod, _, err := readExecutor(ctx, member, identity)
 	if err != nil {
-		return err
+		return executorInterrupted(ctx, err)
 	}
 	if err := policy.Validate(ctx, reader, executorImage(pod), request.DeployConfig); err != nil {
 		return err
@@ -88,9 +88,12 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		lease.release(ctx, "release member upgrade lease")
 	}()
 	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: request.JobUID, CheckLease: lease.check}
-	nodes, err := nodeAgentImages(lease.work, reader, policy, request.Cluster, identity, target, nodeImage, checkpoint)
-	if err != nil {
+	var nodes NodeAgentImages
+	if err := retryMemberAPI(lease.work, func(call context.Context) (err error) {
+		nodes, err = nodeAgentImages(call, reader, policy, request.Cluster, identity, target, nodeImage, checkpoint)
 		return err
+	}); err != nil {
+		return executorInterrupted(lease.work, err)
 	}
 	executor := Executor{
 		Deployments: member.AppsV1().Deployments(Namespace), ExpectedDeployment: request.Deployment,
