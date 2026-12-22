@@ -33,8 +33,8 @@
 }
 
 .robot-holder-switch[aria-checked="true"] {
-  background: var(--purple, #6d4ae0);
-  border-color: var(--purple, #6d4ae0);
+  background: var(--blue);
+  border-color: var(--blue);
 }
 
 .robot-holder-switch[aria-checked="true"] i {
@@ -49,7 +49,7 @@
 
 .robot-holder-switch.is-stopped,
 .robot-holder-switch.is-stopped[aria-checked="true"] {
-  border-color: var(--red, #c0392b);
+  border-color: var(--red);
 }
 
 .robot-holder-text {
@@ -60,7 +60,7 @@
 }
 
 .robot-holder-text.is-stopped {
-  color: var(--red, #c0392b);
+  color: var(--red);
 }
 
 .robot-holder-retry {

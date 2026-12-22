@@ -45,7 +45,7 @@
 
 .node-network-copy:hover,
 .node-network-copy:focus-visible {
-  color: var(--purple);
+  color: var(--blue);
   background: var(--canvas);
 }
 
@@ -53,7 +53,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--purple);
+  color: var(--blue);
 }
 
 .node-network-note.stale,
