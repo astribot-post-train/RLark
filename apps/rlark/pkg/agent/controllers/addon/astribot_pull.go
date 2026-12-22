@@ -97,12 +97,12 @@ func (r *pullReconciler) pruneUnrendered(ctx context.Context, mgmtAddon *rlarkv1
 }
 
 // preparer returns what is done to each rendered object before it is applied: its volumes that name an RLark
-// storage are resolved (the storage views are read once for the Addon), and its DaemonSet is made one RLark
-// rolls. The error is the Addon's status message.
-func (r *pullReconciler) preparer(ctx context.Context) func(*unstructured.Unstructured) error {
+// storage are resolved (from the storage views in cluster, the Addon's management namespace, read once for the
+// Addon), and its DaemonSet is made one RLark rolls. The error is the Addon's status message.
+func (r *pullReconciler) preparer(ctx context.Context, cluster string) func(*unstructured.Unstructured) error {
 	var storageViews []storageref.View
 	return func(obj *unstructured.Unstructured) error {
-		if err := r.resolveStorage(ctx, obj, apis.Namespace, &storageViews); err != nil {
+		if err := r.resolveStorage(ctx, obj, cluster, &storageViews); err != nil {
 			return fmt.Errorf("storage: %v", err)
 		}
 		if err := rollDaemonSet(obj); err != nil {

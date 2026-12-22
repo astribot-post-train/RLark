@@ -130,7 +130,7 @@ func (r *pullReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 	}
 
 	// Apply each manifest
-	prepare := r.preparer(ctx)
+	prepare := r.preparer(ctx, mgmtAddon.Namespace)
 	for i, m := range manifests {
 		objs, err := parseManifest(m.Raw)
 		if err != nil {

@@ -66,8 +66,7 @@ func TestAddonStorageVolumeResolvesFromTheClusterViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var views []storageref.View
-	if err := r.resolveStorage(context.Background(), objects[0], "rlark-ksyun-gpu", &views); err != nil {
+	if err := r.preparer(context.Background(), "rlark-ksyun-gpu")(objects[0]); err != nil {
 		t.Fatal(err)
 	}
 	spec, _, err := storageref.PodSpecOf(objects[0])
