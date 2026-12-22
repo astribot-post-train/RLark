@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { imageReferenceTag } from "../../dist/test/utils/imageReference.js";
+import { imageReferenceTag } from "../../dist/test/astribot/lib/imageReferenceTag.js";
 
 test("running image tags exclude the registry port and image digest", () => {
   assert.equal(imageReferenceTag("registry:5443/fleet/device:v1.2.3"), "v1.2.3");

@@ -20,7 +20,7 @@ test("shows explicitly managed control-plane nodes with workload resources", () 
 });
 
 test("a cluster's control plane is the node its Kubernetes role says, with its InternalIP", async () => {
-  const { isControlPlaneLabels } = await import("../dist/test/utils/nodeVisibility.js");
+  const { isControlPlaneLabels } = await import("../dist/test/astribot/lib/nodeRole.js");
   const { controlPlanesOf } = await import("../dist/test/astribot/lib/controlPlanes.js");
   const node = (name, namespace, labels, addresses) => ({ metadata: { name, namespace }, spec: {}, status: { addresses, observedNodeLabels: labels } });
   const nodes = [

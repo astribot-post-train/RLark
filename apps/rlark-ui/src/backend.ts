@@ -8,7 +8,7 @@ import type {
   SignAgentCertResponse,
 } from "./types.js";
 import type { CRDJob, CRDTask, CRDWorkflow } from "./crdModels.js";
-import type { PublicJobSummary } from "./utils/crd.js";
+import type { PublicJobSummary } from "./astribot/lib/jobSummary.js";
 import { withSlashes } from "./astribot/lib/slashes.js";
 
 type ItemList<T> = { items?: T[] };

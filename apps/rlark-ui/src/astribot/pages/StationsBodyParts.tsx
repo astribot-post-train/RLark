@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, House } from "lucide-react";
 import { RefreshOverlay } from "../../components/shared";
 import type { ClusterSummary, CRDNode } from "../../types";
-import { isControlPlaneLabels } from "../../utils/nodeVisibility";
+import { isControlPlaneLabels } from "../lib/nodeRole";
 import type { StationItem } from "../api";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { homeCaution, RobotControls, RobotStopButton } from "../components/RobotControls";

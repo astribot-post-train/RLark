@@ -2,7 +2,7 @@ import { useState } from "react";
 import { StationHardware } from "./StationHardware";
 import { ChevronDown, Fingerprint } from "lucide-react";
 import type { ClusterSummary } from "../../types";
-import { isControlPlaneLabels } from "../../utils/nodeVisibility";
+import { isControlPlaneLabels } from "../lib/nodeRole";
 import type { StationItem } from "../api";
 import { NodeLinks } from "../components/NodeLinks";
 import { bilingual } from "../i18n";
