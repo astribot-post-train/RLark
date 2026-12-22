@@ -223,16 +223,18 @@ class Repair:
         self.power, self.restart_cameras, self.event, self.refusal = power, restart_cameras, event, refusal
         self.record, self.log, self.wall, self.sleep = record, log, wall, sleep
         self.fault_since = self.clear_since = None
-        self.refused_at = 0.0  # when the robot was last not to be touched
+        self.refused_at = 0.0  # when the robot was last not to be touched, or not wanted ready
         self.now = dict(phase="idle", cause="", steps=[], waiting="", started_at=None, history=[], part="",
                         kind="",  # of KINDS: the fault its first step was for, "" while no step ran
                         silent=[], silent_label=None)  # the motors found silent under the call, the desired state's label then
-        self.last = None  # the last step of the last pipeline that ran any, when it ended and its kind: (index, at, kind)
+        # {kind: (index, at)}: the last step of the last pipeline that ran any for that kind, and when it ended. Of each
+        # kind, since one bad camera is a stuck camera and a failed self-check by turns.
+        self.tried = {}
         self.saving = threading.Lock()  # the step's thread writes too
         if record.exists():
             kept = json.loads(record.read_text())
             self.now.update(kept["now"])
-            self.last = kept["last"] and tuple(kept["last"])
+            self.tried = kept.get("tried", {})
             if self.now["phase"] == "acting":  # this service restarted under a step: judged as any
                 step = self.now["steps"][-1]
                 step.update(ended_at=self.wall(), result=step["result"] or "the power service restarted during it")
@@ -241,7 +243,8 @@ class Repair:
 
     def save(self):
         with self.saving:
-            kube.replace(str(self.record), json.dumps(dict(now=self.now, last=self.last), ensure_ascii=False))
+            # last: read by the version before, which a rollback starts on this record.
+            kube.replace(str(self.record), json.dumps(dict(now=self.now, last=None, tried=self.tried), ensure_ascii=False))
 
     def fault(self, labels):
         """Why the robot needs repair now, or ""."""
@@ -309,6 +312,8 @@ class Repair:
         elif self.power.past_limit and self.limit_allowed(cause, annotations):
             self.begin(cause, self.first_step(cause, annotations), annotations)
         if self.now["phase"] in CALLED and self.name_parts(cause, annotations):
+            if self.driver_refusal():  # also after the call was ended: the driver is held off for a part nobody was told of
+                self.now["phase"] = "called"
             self.event("RepairCalled", "found under the call: %s" % self.call_reason(), "Warning")
         if json.dumps(self.now) != before:
             self.save()
@@ -317,7 +322,7 @@ class Repair:
         """The fault's ``cause`` once it stayed FAULT_PERSIST_SECONDS, at once for a camera its ladder gave up and for a
         silent motor, which may answer again before that and drop out under the driver started on it; else ""."""
         now = self.wall()
-        if self.refusal():
+        if self.refusal() or self.power.desired != "ready":
             self.refused_at = now
         if not cause:
             self.fault_since = None
@@ -333,10 +338,10 @@ class Repair:
         if self.power.past_limit:
             return self.helping(STEPS.index("limit"), cause, annotations)
         first = STEPS.index("driver")
-        if self.last and self.last[2:] == (kind_of(cause),):
-            within = REPEAT_CALLED_SECONDS if STEPS[self.last[0]] == "call" else REPEAT_SECONDS
-            if self.wall() - self.last[1] < within:
-                first = self.last[0] + 1
+        if kind_of(cause) in self.tried:
+            last, at = self.tried[kind_of(cause)]
+            if self.wall() - at < (REPEAT_CALLED_SECONDS if STEPS[last] == "call" else REPEAT_SECONDS):
+                first = last + 1
         return self.helping(first, cause, annotations)
 
     def helping(self, first, cause, annotations):
@@ -367,9 +372,9 @@ class Repair:
         # Cameras still on their own ladder when the time is up have not come back: no repair.
         if not cause and labels.get("rlark.io/camera-state") == "recovering":
             cause = "cameras still without frames"
-        if not cause and self.driver_missing():
+        if not cause and not self.power.state()["driver"]:
             if self.wall() - self.refused_at < VERIFY_SECONDS:
-                return  # not started while the robot was not to be touched: it has its time from then on
+                return  # not started while not to be touched or not wanted ready: it has its time from then on
             cause = DRIVER_DOWN
         if not cause:
             return self.end()
@@ -478,7 +483,7 @@ class Repair:
             # A fault gone while the site was called (one that comes and goes) is no repair: the same one is called again
             # at once, not cycled anew by the steps that did not repair it, until a day after they were last tried.
             if self.now["kind"]:
-                self.last = (STEPS.index(repaired_by), self.wall(), self.now["kind"])
+                self.tried[self.now["kind"]] = (STEPS.index(repaired_by), self.wall())
             self.event("Repaired", "after %s: %s" % (repaired_by, self.now["cause"]), "Normal")
         self.now["phase"] = "repaired"
         self.write_log()

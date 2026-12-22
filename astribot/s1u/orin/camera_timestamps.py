@@ -82,6 +82,7 @@ PARAMETERS = [Path.home() / ("astribot_workspace/astribot_scripts/camera_params/
 WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n    config_file: "(?:left|right)_hand_camera_depth\.yaml"\n')
 WRIST = "1280x720"
 STARTS = [SCRIPTS / ("debug_%s_camera.sh" % mode) for mode in ("low", "high")]
+PRELOAD = re.compile(rb"^export LD_PRELOAD=.*\n", re.M)  # never the vendor's: ours, from an apply cut short
 # Each file the keeper changes and the name of the vendor's original in KEPT.
 FILES = [("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG),
          *((name.replace("/", "."), CONFIG.parent / name) for name in [*WRIST_FILES, D405]),
@@ -142,7 +143,7 @@ def apply(head, uvckeep=""):
         # Without a record of it, only a library the vendor built is known to be.
         vendors = md5(path) != written[kept] if kept in written else path == LIBRARY and vendor in BUILDS
         if vendors or not (KEPT / kept).exists():
-            (KEPT / kept).write_bytes(path.read_bytes())
+            (KEPT / kept).write_bytes(PRELOAD.sub(b"", path.read_bytes()) if path in STARTS else path.read_bytes())
     if vendor in BUILDS:
         call, routine, patched = BUILDS[vendor]
         data = patch(LIBRARY.read_bytes(), call, routine)

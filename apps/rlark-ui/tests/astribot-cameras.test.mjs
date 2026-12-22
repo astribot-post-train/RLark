@@ -117,3 +117,12 @@ test("a stuck camera says why and what the Orin showed, and a camera's USB advic
   const [back] = cameraCells({ state: "ok", updated_at: 0, cameras: { head: camera({ step: 3, last_result: "相机需要断电或 USB 复位" }) } }, true);
   assert.equal(back.note, undefined);
 });
+
+test("a camera that only hands bring back says which", () => {
+  const badges = (last_result) => [true, false].map((zh) =>
+    cameraCells({ state: "stuck", updated_at: 0, cameras: { head: camera({ state: "stale", step: 3, last_result }) } }, zh)[0].badge);
+  assert.deepEqual(badges("头部相机与 wrist_left 接在同一个 USB 根口（头部 2-1.3.3，wrist_left 2-1.2），头部深度突发挤掉它的帧"),
+    ["和头部相机插在同一个 USB 根口，请断电后对调插头", "On the head's USB port: power off and swap the plugs"]);
+  assert.deepEqual(badges("相机在 USB 2-3.2.3 有连接但不应答（USB3 链路坏）：先断整机总电再上电"),
+    ["有连接但不应答，请断总电重上，再查线和接头", "Connected but silent: cut the main power, then check its cable"]);
+});

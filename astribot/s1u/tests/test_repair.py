@@ -445,7 +445,7 @@ def test_cameras_still_recovering_when_the_time_is_up_are_no_repair(tmp_path):
     finish(pipeline)
     assert [step["step"] for step in pipeline.now["steps"]] == ["driver", "reboot"]
     assert pipeline.now["steps"][0]["verdict"] == "fault remains: cameras still without frames"
-    assert pipeline.last is None  # nothing repaired it: a later fault starts from the first step
+    assert not pipeline.tried  # nothing repaired it: a later fault starts from the first step
 
 
 def test_a_call_ended_at_rlark_is_quiet_and_the_fault_stays_marked(tmp_path):
@@ -512,6 +512,44 @@ def test_a_fault_that_comes_back_after_a_call_is_called_again_and_nothing_is_cyc
     assert steps() == ["call"] and steps() == ["call"]
     clock.now = ended + repair.REPEAT_CALLED_SECONDS  # since the steps were last tried, not since the last call
     assert steps() == ["driver", "reboot", "call"]
+
+
+def test_a_camera_that_is_a_failed_self_check_by_turns_has_the_steps_once_a_day_for_each(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    ran = []
+    for labels in (STUCK, dict(GOOD, **{"rlark.io/self-check-state": "failed"})) * 3:
+        pipeline.tick(labels, CAMERAS)
+        clock.now += repair.FAULT_PERSIST_SECONDS
+        while not pipeline.calling():
+            service.receive("12000000,13000000")
+            pipeline.tick(labels, CAMERAS)
+            finish(pipeline)
+            clock.now += repair.REBOOT_VERIFY_SECONDS
+        ran.append([step["step"] for step in pipeline.now["steps"]])
+        clear(pipeline, clock)
+        pipeline = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json",
+                                 tmp_path / "repairs.jsonl", wall=clock, sleep=lambda seconds: None)
+    assert ran == [["driver", "reboot", "call"], ["driver", "power", "reboot", "call"]] + [["call"]] * 4
+
+
+def test_a_robot_no_longer_wanted_ready_is_not_judged_repaired(tmp_path, monkeypatch):
+    """Its codes go with its motors, so none of them says that the step helped."""
+    monkeypatch.setattr(power, "FAULT_SECONDS", 0.0)
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    codes(service, pipeline, clock, "12280000")
+    finish(pipeline)
+    service.desired = "off"
+    service.receive("")
+    clock.now += repair.VERIFY_SECONDS
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "verifying"
+    service.desired = "ready"
+    clock.now += repair.VERIFY_SECONDS - 1
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "verifying"  # its time to come up
+    service.receive("12000000,13000000")
+    pipeline.tick(GOOD, {})
+    assert pipeline.now["phase"] == "repaired"
 
 
 def test_a_fault_that_the_first_step_repairs_each_time_goes_no_further(tmp_path):
@@ -610,6 +648,13 @@ def test_a_motor_silent_for_a_moment_is_called_for_and_named_under_a_call_for_so
     pipeline.tick(GOOD, {})  # the camera mended: only the motor is named
     pipeline.tick(GOOD, {})
     assert pipeline.now["part"].startswith("左臂第 5 关节") and "camera" not in pipeline.call_reason()
+    # Another one, after a person ended the call: nobody was told why the driver stays off.
+    pipeline.acknowledge()
+    pipeline.tick(GOOD, {})
+    assert not pipeline.calling()
+    service.receive("12000000,12230800")
+    pipeline.tick(GOOD, {})
+    assert pipeline.calling() and "左夹爪" in events[-1][1]
     # Alone, and as short.
     (tmp_path / "alone").mkdir()
     service, pipeline, clock, calls, events = robot(tmp_path / "alone")

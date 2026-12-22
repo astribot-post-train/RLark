@@ -110,11 +110,14 @@ the driver is not up. Steps that cannot help against the cause are passed over (
 | Other vendor error codes, failed self-check | `driver`, `power`, `reboot`, `call` |
 
 The same kind of fault (`KINDS`) back within `REPEAT_SECONDS` (30 minutes) goes on after the step that last repaired it.
-Back within `REPEAT_CALLED_SECONDS` (a day) of a pipeline whose steps ended in a call, it is called at once.
+Back within `REPEAT_CALLED_SECONDS` (a day) of a pipeline whose steps ended in a call, it is called at once. Each kind is
+remembered by itself, so a camera that shows by turns as stuck and as a failed self-check does not restart the steps.
+A step's effect is not judged while the robot is not wanted ready and its driver is off: some errors show only under it.
 
 A call names what to look at (`part`, also in `RepairCalled` and `call_reason`): the stuck cameras with their reasons, the
 joints past their limits, the silent motors by joint from `/etc/astribot_config`. It takes up what is found later, and a
-motor or joint found then is a `RepairCalled` event of its own. It ends after `CLEAR_SECONDS` without a fault, with the driver
+motor or joint found then is a `RepairCalled` event of its own; a silent motor found after the call was acknowledged calls
+again. It ends after `CLEAR_SECONDS` without a fault, with the driver
 running after hardware errors. A silent motor is called for once its code stood 3 s, and the driver stays off (also for a Run) until the desired state
 is set again at RLark. A joint found past its limit while the robot is called still gets the `limit` step, once. That
 step moves the robot: it waits while the Station is marked (`rlark.io/station-mark-set`), and is not begun out of an

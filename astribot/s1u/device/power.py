@@ -141,7 +141,8 @@ class Power:
         self.restart = Restart(self, record.with_name("restarts.json"))
         # What the vendor's monitor and hardware say.
         self.codes, self.codes_at, self.powered_off_at = [], -float("inf"), None
-        self.errors_since = None  # since when the vendor's codes have held an error without a break
+        # Since when the vendor's codes have held an error without a break: an emergency stop or a silent monitor is one.
+        self.errors_since = None
         self.last_errors = []  # the error codes of the last publication that had any: why a driver that fell did
         self.driver_at = self.gone_at = -float("inf")  # when the driver was last seen running, and its process to end
         self.hardware_at, self.unreported = None, 0  # the hardware's own last code, the publications since
@@ -386,14 +387,14 @@ class Power:
     def summary(self):
         """What the robot is now, in a word (the Node's label STATE)."""
         state = self.state()
+        if not state["errors"] or not state["monitor"] or state["emergency_stop"]:
+            self.errors_since = None
+        elif self.errors_since is None:
+            self.errors_since = time.monotonic()
         if not state["monitor"]:
             return "unknown"
         if state["emergency_stop"]:
             return "estop"
-        if not state["errors"]:
-            self.errors_since = None
-        elif self.errors_since is None:
-            self.errors_since = time.monotonic()
         if self.errors_since is not None and time.monotonic() - self.errors_since >= FAULT_SECONDS:
             return "fault"
         if state["driver"]:

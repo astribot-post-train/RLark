@@ -2199,6 +2199,12 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert (patch.KEPT / "vendor_camera_config.realsense_D405.yaml").read_text() == d405
     assert (patch.KEPT / "camera_params.parameter_low.json").read_text() == vendor_parameters
     assert "CameraType: 3" in own.read_text()
+    # Cut short before written.json said that the preload line is ours.
+    patch.WRITTEN.unlink()
+    for path in patch.STARTS:
+        (patch.KEPT / path.name).unlink()
+    patch.apply(patch.HEAD_SDK, "uvckeep")
+    assert all(path.read_text().count("LD_PRELOAD") == 1 for path in patch.STARTS)
     patch.apply(patch.HEAD_SDK)  # the stream keeper off: the vendor's start scripts
     assert all(path.read_text() == vendor_start and path.stat().st_mode & 0o777 == 0o755 for path in patch.STARTS)
     patch.apply(patch.HEAD_SDK, "uvckeep")

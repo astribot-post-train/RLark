@@ -91,13 +91,15 @@ export const cameraViewNames: Record<CameraView, ZhEn> = {
   wrist_right: ["右腕", "Right wrist"],
 };
 
-// A stuck camera's reason (astribot/s1u/device/cameras.py's NO_DEVICE, SUSPECT, NO_SERVICE, ALL_SILENT), said as
-// what the person sent to the robot does about it.
+// A stuck camera's reason (astribot/s1u/device/camera_recovery.py's NO_DEVICE, SUSPECT, NO_SERVICE, ALL_SILENT,
+// MISWIRED, UNANSWERING), said as what the person sent to the robot does about it.
 const stuckBadges: [string, string, string][] = [
   ["Orin 的 USB 上没有这路相机", "USB 上找不到这路相机，请现场查线和接头", "Not on the USB: check its cable and connector"],
   ["疑似硬件", "复位后又停，疑似相机坏了，请现场检查", "Stops again after each reset: likely hardware"],
   ["相机驱动重启不了", "相机驱动连不上机器人，需整机重启", "Its driver cannot reach the robot: restart the robot"],
   ["相机驱动重启后所有相机仍然没有画面", "驱动重启后所有相机都没画面，需整机重启", "No camera sends after a driver restart: restart the robot"],
+  ["头部相机与", "和头部相机插在同一个 USB 根口，请断电后对调插头", "On the head's USB port: power off and swap the plugs"],
+  ["相机在 USB", "有连接但不应答，请断总电重上，再查线和接头", "Connected but silent: cut the main power, then check its cable"],
 ];
 
 const cameraSilent = (camera: CameraReport) => camera.state === "stale" || camera.state === "absent";

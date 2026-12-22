@@ -1128,6 +1128,11 @@ def test_an_emergency_stop_or_a_hardware_error_is_a_named_state_and_nothing_is_p
     assert vendor.sent == [] and service.summary() == "powered" and service.waiting == "errors 12200201"
     service.errors_since -= power.FAULT_SECONDS
     assert service.summary() == "fault"
+    # Nor does it hold through an emergency stop: its time starts anew at the release.
+    service.receive("12200100,12200201")
+    assert service.summary() == "estop"
+    service.receive("12200201")
+    assert service.summary() == "powered"
     # Cleared, it converges.
     service.receive("12000000")
     service.converge("ready", 70.0, NONE)
