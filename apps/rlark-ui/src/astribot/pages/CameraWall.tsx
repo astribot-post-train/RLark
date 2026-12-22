@@ -13,7 +13,7 @@ import {
   type CameraMediaClient,
   type CameraView,
 } from "../lib/cameras";
-import { cameraTransportPlan, stationWhepEnabled, whepRetryBlocked } from "../lib/cameraWhep";
+import { cameraTransportPlan, stationWhepEnabled, whepRetryBlocked } from "../lib/cameraWhepPlan";
 
 // A robot's cameras as the tile's media surface: the main view streams at the page's preview rate,
 // and the strip of smaller views refreshes a still frame every few seconds. A frame click enlarges
