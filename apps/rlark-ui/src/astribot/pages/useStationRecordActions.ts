@@ -8,6 +8,29 @@ import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import { keyOf } from "../lib/stationKeys";
 
+function confirmRemoval(item: StationItem, uidConflict: boolean, zh: boolean) {
+  const t = bilingual(zh);
+  const { name } = item.metadata;
+  const uid = item.spec.nodeUID.slice(0, 8);
+  return uidConflict
+    ? confirmInPage(
+        t(
+          `清除 ${name} 的旧场站登记？\n\n同名新节点会保留。`,
+          `Clear the old enrollment for ${name}?\n\nThe replacement Node will be preserved.`,
+        ),
+        t("清除", "Clear"),
+        zh,
+      )
+    : confirmInPage(
+        t(
+          `删除场站节点记录 ${name}（节点 UID ${uid}）？\n\n删除后不能恢复；这个名字的节点如果还在上报，会按新机器重新登记。`,
+          `Delete the site node record ${name} (Node UID ${uid})?\n\nIt cannot be brought back; a node of the name that still reports registers again as a new machine.`,
+        ),
+        t("删除", "Delete"),
+        zh,
+      );
+}
+
 // What RLark keeps of a node: its station record and its join code.
 export function useStationRecordActions({
   clusters,
@@ -30,35 +53,13 @@ export function useStationRecordActions({
   }>();
   const [actionError, setActionError] = useState<{ key: string; message: string }>();
 
-  const confirmRemoval = (item: StationItem, uidConflict: boolean) => {
-    const { name } = item.metadata;
-    const uid = item.spec.nodeUID.slice(0, 8);
-    return uidConflict
-      ? confirmInPage(
-          t(
-            `清除 ${name} 的旧场站登记？\n\n同名新节点会保留。`,
-            `Clear the old enrollment for ${name}?\n\nThe replacement Node will be preserved.`,
-          ),
-          t("清除", "Clear"),
-          zh,
-        )
-      : confirmInPage(
-          t(
-            `删除场站节点记录 ${name}（节点 UID ${uid}）？\n\n删除后不能恢复；这个名字的节点如果还在上报，会按新机器重新登记。`,
-            `Delete the site node record ${name} (Node UID ${uid})?\n\nIt cannot be brought back; a node of the name that still reports registers again as a new machine.`,
-          ),
-          t("删除", "Delete"),
-          zh,
-        );
-  };
-
   const removeRecord = async (item: StationItem) => {
     const itemCluster = clusterForStation(clusters, item.metadata.namespace);
     const key = keyOf(item);
     const hasNode = key in nodesByKey;
     const uidConflict = stationHasNodeUIDConflict(item);
     if (deletePending || !itemCluster || !stationDeletable(item, hasNode)) return;
-    if (!(await confirmRemoval(item, uidConflict))) return;
+    if (!(await confirmRemoval(item, uidConflict, zh))) return;
     setDeletePending(key);
     setActionError(undefined);
     try {

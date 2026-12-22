@@ -17,6 +17,20 @@ function useRequestedSwitch(reported: boolean) {
   return { on: requested ?? reported, pending, setPending, setRequested };
 }
 
+function confirmHome(robots: ControlledRobot[], zh: boolean) {
+  const t = bilingual(zh);
+  const label = t(
+    `期望回位：${robots.length} 台`,
+    `Want home: ${robots.length} robots`,
+  );
+  const names = robots.map((robot) => robot.node).join(t("、", ", "));
+  const hint = t(
+    "它们空闲时会自己回位，直到取消。",
+    "They home by themselves whenever idle until this is turned off.",
+  );
+  return confirmInPage(`${label}\n\n${names}\n${hint}${homeCaution(zh)}`, label, zh, true);
+}
+
 export function useRobotFleetToggles({
   heldRobots,
   chosenEntries,
@@ -85,21 +99,9 @@ export function useRobotFleetToggles({
       stationsApi.setRobotCallMute(robot.node, robot.namespace, !mute.on),
     );
 
-  const confirmHome = () => {
-    const label = t(
-      `期望回位：${chosenEntries.length} 台`,
-      `Want home: ${chosenEntries.length} robots`,
-    );
-    const names = chosenEntries.map((robot) => robot.node).join(t("、", ", "));
-    const hint = t(
-      "它们空闲时会自己回位，直到取消。",
-      "They home by themselves whenever idle until this is turned off.",
-    );
-    return confirmInPage(`${label}\n\n${names}\n${hint}${homeCaution(zh)}`, label, zh, true);
-  };
   const toggleDesiredPose = async () => {
     const home = !pose.on;
-    if (home && !(await confirmHome())) return;
+    if (home && !(await confirmHome(chosenEntries, zh))) return;
     await switchRobots(chosenEntries, pose, home, (robot) =>
       stationsApi.setRobotPose(robot.node, robot.namespace, home ? "home" : ""),
     );

@@ -2,7 +2,7 @@ import { KeyRound, Terminal } from "lucide-react";
 import { bilingual } from "../i18n";
 import type { JoinMethod } from "./JoinMethodShared";
 
-type SetTicked = (update: string[] | ((current: string[]) => string[])) => void;
+export type SetTicked = (update: string[] | ((current: string[]) => string[])) => void;
 
 export function MachineColumnHeads({
   zh,

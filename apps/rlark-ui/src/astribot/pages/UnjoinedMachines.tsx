@@ -26,15 +26,21 @@ import {
   MachineColumnHeads,
   MachineSelectionBar,
   NoJoinableNotice,
+  type SetTicked,
 } from "./UnjoinedMachineSelection";
 import { useUnjoinedMachines } from "./useUnjoinedMachines";
 
-function emptyMachinesHint(
+function placeholderText(
+  { list, error, discovery: { scan } }: ReturnType<typeof useUnjoinedMachines>,
   source: MachineSource,
-  scan: { id: string; phase: string } | null | undefined,
   zh: boolean,
 ) {
   const t = bilingual(zh);
+  if (!list) {
+    return error
+      ? t("机器列表读取失败…", "Could not load machines…")
+      : t("正在读取机器…", "Loading machines…");
+  }
   if (source === "manual") {
     return t(
       "没有手动添加的机器。点击右上角“添加普通电脑/GPU”打开 SSH 入网表单。",
@@ -158,8 +164,6 @@ function MachineGrid({
   );
 }
 
-type SetTicked = (update: string[] | ((current: string[]) => string[])) => void;
-
 // The machines being confirmed, as they were when chosen, and the labels typed for them; none while it is closed.
 function useJoinDialog({
   clusterID,
@@ -196,9 +200,56 @@ function useJoinDialog({
       setMachines(targets);
       setLabels(targetLabels);
     },
-    close: () => setMachines([]),
+    onClose: () => setMachines([]),
   };
 }
+
+// The ticked machines of the scan that can join, and the label form about them.
+function useTickedMachines({
+  clusterID,
+  machines: { list, scanned },
+  ticked,
+  setTicked,
+}: {
+  clusterID: string;
+  machines: ReturnType<typeof useUnjoinedMachines>;
+  ticked: string[];
+  setTicked: SetTicked;
+}) {
+  const [labels, setLabels] = useState<Record<string, string>>({});
+  const chosen = scanned.filter(
+    (machine) => canJoinCluster(machine, clusterID) && ticked.includes(machine.name),
+  );
+  const labelChoices = machineLabelChoices(chosen, list?.classes ?? {});
+  return {
+    chosen,
+    labels,
+    labelChoices,
+    setLabel: (key: string, value: string) => setLabels((cur) => ({ ...cur, [key]: value })),
+    toggle: (name: string) =>
+      setTicked((cur) =>
+        cur.includes(name) ? cur.filter((item) => item !== name) : [...cur, name],
+      ),
+    // The label form is about the ticked machines: a row's own Join of another machine takes none of it.
+    labelsFor: (targets: Machine[]) =>
+      targets.every((machine) => ticked.includes(machine.name))
+        ? labelOverrides(labels, labelChoices)
+        : {},
+  };
+}
+
+type Props = {
+  zh: boolean;
+  clusterID: string;
+  clusterName: string;
+  site: string;
+  scanDisabledReason?: string;
+  ticked: string[];
+  setTicked: SetTicked;
+  onViewProgress: () => void;
+  onUseMethod: (method: JoinMethod) => void;
+  onOpenSSHJoin: (record: string) => void;
+};
 
 export function UnjoinedMachines({
   zh,
@@ -211,24 +262,13 @@ export function UnjoinedMachines({
   onViewProgress,
   onUseMethod,
   onOpenSSHJoin,
-}: {
-  zh: boolean;
-  clusterID: string;
-  clusterName: string;
-  site: string;
-  scanDisabledReason?: string;
-  ticked: string[];
-  setTicked: SetTicked;
-  onViewProgress: () => void;
-  onUseMethod: (method: JoinMethod) => void;
-  onOpenSSHJoin: (record: string) => void;
-}) {
-  const t = bilingual(zh);
+}: Props) {
   const machines = useUnjoinedMachines({ clusterID, site, zh });
-  const { list, now, error, load, discovery, scanned, manual } = machines;
-  const [labels, setLabels] = useState<Record<string, string>>({});
+  const { list, now, error, load, scanned, manual } = machines;
   const [filter, setFilter] = useState<MachineFilter>({ source: "all", kind: "all", query: "" });
-  const joinDialog = useJoinDialog({ clusterID, machines, setTicked });
+  const selection = useTickedMachines({ clusterID, machines, ticked, setTicked });
+  const { open: openDialog, ...dialog } = useJoinDialog({ clusterID, machines, setTicked });
+  const openJoinDialog = (targets: Machine[]) => openDialog(targets, selection.labelsFor(targets));
 
   const classes = list?.classes ?? {};
   const visible = filterMachines(scanned, manual, filter);
@@ -236,24 +276,6 @@ export function UnjoinedMachines({
   const joinable = visible.scanned
     .filter((machine) => canJoinCluster(machine, clusterID))
     .map((machine) => machine.name);
-  const chosen = scanned.filter(
-    (machine) => canJoinCluster(machine, clusterID) && ticked.includes(machine.name),
-  );
-  const labelChoices = machineLabelChoices(chosen, classes);
-
-  const loadingHint = error
-    ? t("机器列表读取失败…", "Could not load machines…")
-    : t("正在读取机器…", "Loading machines…");
-
-  const toggle = (name: string) =>
-    setTicked((cur) =>
-      cur.includes(name) ? cur.filter((item) => item !== name) : [...cur, name],
-    );
-  // The label form is about the ticked machines: a row's own Join of another machine takes none of it.
-  const openJoinDialog = (targets: Machine[]) => {
-    const areTicked = targets.every((machine) => ticked.includes(machine.name));
-    joinDialog.open(targets, areTicked ? labelOverrides(labels, labelChoices) : {});
-  };
 
   return (
     <>
@@ -277,7 +299,7 @@ export function UnjoinedMachines({
         <MachineColumnHeads zh={zh} joinable={joinable} ticked={ticked} setTicked={setTicked} />
         {!list || visibleCount === 0 ? (
           <div className="join-machines-empty muted" role={list ? undefined : "status"}>
-            {list ? emptyMachinesHint(filter.source, discovery.scan, zh) : loadingHint}
+            {placeholderText(machines, filter.source, zh)}
           </div>
         ) : (
           <MachineGrid
@@ -288,7 +310,7 @@ export function UnjoinedMachines({
             classes={classes}
             machines={visible}
             ticked={ticked}
-            onToggle={toggle}
+            onToggle={selection.toggle}
             onJoin={(machine) => openJoinDialog([machine])}
             onViewProgress={onViewProgress}
             onOpenSSHJoin={onOpenSSHJoin}
@@ -301,20 +323,20 @@ export function UnjoinedMachines({
         {joinable.length > 0 && (
           <MachineSelectionBar
             zh={zh}
-            count={chosen.length}
+            count={selection.chosen.length}
             joinDisabled={!clusterID}
             onClear={() => setTicked([])}
-            onJoin={() => openJoinDialog(chosen)}
+            onJoin={() => openJoinDialog(selection.chosen)}
           />
         )}
       </section>
 
-      {Object.keys(labelChoices).length > 0 && (
+      {Object.keys(selection.labelChoices).length > 0 && (
         <ClassDifferencesForm
           zh={zh}
-          choices={labelChoices}
-          labels={labels}
-          onChange={(key, value) => setLabels((cur) => ({ ...cur, [key]: value }))}
+          choices={selection.labelChoices}
+          labels={selection.labels}
+          onChange={selection.setLabel}
         />
       )}
       {error && (
@@ -322,19 +344,15 @@ export function UnjoinedMachines({
           {error}
         </div>
       )}
-      {joinDialog.machines.length > 0 && (
+      {dialog.machines.length > 0 && (
         <JoinMachinesDialog
+          {...dialog}
           zh={zh}
           clusterID={clusterID}
           clusterName={clusterName}
-          machines={joinDialog.machines}
           classes={classes}
-          labels={joinDialog.labels}
-          canSubmitMachines={joinDialog.canSubmitMachines}
-          onClose={joinDialog.close}
-          onJoined={joinDialog.onJoined}
           onUseCode={() => {
-            joinDialog.close();
+            dialog.onClose();
             onUseMethod("code");
           }}
         />
