@@ -281,3 +281,29 @@ test("a robot model catalog that cannot be read is not called empty", async () =
   assert.deepEqual(plain(alerts(page())), ["502"]);
   assert.doesNotMatch(JSON.stringify(page()), /catalog is empty/);
 });
+
+test("switching the edited storage in an open dialog saves the new storage's own fields", async () => {
+  const { react, render } = hookRuntime();
+  const updates = [];
+  const { StorageClassCreatePage } = loadPage("StorageClassCreatePage.tsx", {
+    react, "react/jsx-runtime": jsxRuntime,
+    "../../api": { ApiError },
+    "../../backend": {
+      clustersApi: { list: async () => [] },
+      storageClassesApi: { providers: async () => [], update: async (name, { bucket, ...payload }) => { updates.push([name, payload.name, bucket]); } },
+    },
+    "../components/dialogKeyboard": { useEscape: () => {} },
+    "../i18n": i18n,
+    "../lib/storageClass": storageClass,
+  });
+  const storage = (name) => storageClass.normalizeStorageClass({ name, bucket: `bucket-${name}` });
+  let initialStorageClass = storage("a");
+  const page = () => render(() => StorageClassCreatePage({ copy: copy.en, onBack: () => {}, initialStorageClass }));
+  page();
+  await settle();
+  initialStorageClass = storage("b");
+  page();
+  const [form] = findAll(page(), ({ type }) => type === "form");
+  await form.props.onSubmit({ preventDefault: () => {} });
+  assert.deepEqual(updates, [["b", "b", "bucket-b"]]);
+});

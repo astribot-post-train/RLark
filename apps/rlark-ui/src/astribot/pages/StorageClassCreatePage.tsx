@@ -243,6 +243,11 @@ export function StorageClassCreatePage({
   const [clustersMenuOpen, setClustersMenuOpen] = useState(false);
   const patchForm = (patch: Partial<StorageClassFormState>) => setForm({ ...form, ...patch });
 
+  // The list can switch to another storage while the dialog stays mounted.
+  useEffect(() => {
+    setForm(storageClassToForm(initialStorageClass));
+  }, [initialStorageClass]);
+
   useEscape(() => {
     if (clustersMenuOpen) setClustersMenuOpen(false);
     else if (!submitting) onBack();
