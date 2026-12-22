@@ -2,7 +2,8 @@ import { useCallback, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { machinesApi, nodeAdmissionsApi, nodeJoinsApi, selfHealApi } from "../api";
 import { useAutoRefresh } from "../../hooks";
-import { joinStageLabel, joinStages, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
+import { useAction } from "../components/useAction";
+import { joinStageLabel, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
 import { machineJoinProgress, machineJoinSteps } from "../lib/machineJoin";
 import {type IssuedNodeAdmission, type NodeAdmission} from "../lib/siteNodeDisplay";
 import { type Machine, seenTime } from "../lib/machine.js";
@@ -62,6 +63,13 @@ const stageMeta: Record<StageState, { icon: string; label: readonly [string, str
   pending: { icon: "", label: ["", ""] },
 };
 
+// What RLark sees of a join by code: the installer on the machine reports no stage of its own.
+const codeSteps = [
+  { zh: "兑换入网码", en: "Code redeemed" },
+  { zh: "安装", en: "Install" },
+  { zh: "入网完成", en: "Joined" },
+];
+
 function stageStates(
   labels: string[],
   activeIndex: number,
@@ -99,13 +107,15 @@ export function JoinOperationRail({
   const [open, setOpen] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
-  const [actionPending, setActionPending] = useState("");
+  const { pending: actionPending, error: actionError, run: runAction } = useAction();
 
   const lang = zh ? "zh" : "en";
   const langIdx = zh ? 0 : 1;
   const joinedLabel = zh ? "入网完成" : "Joined";
   const waitingCodeLabel = zh ? "等待机器使用入网码" : "Waiting for the machine to use the code";
   const expiredCodeLabel = zh ? "入网码已过期或被作废" : "Join code expired or revoked";
+  const redeemedLabel = zh ? "已兑换，正在安装" : "Redeemed, installing";
+  const stoppedLabel = zh ? "入网停住" : "Join stopped";
 
   const refresh = useCallback(async () => {
     const [machineResult, sshResult, admissionResult] = await Promise.allSettled([
@@ -121,13 +131,6 @@ export function JoinOperationRail({
     setLoaded(true);
   }, [clusterID]);
   useAutoRefresh(refresh, 3000, [clusterID]);
-
-  const runAction = (key: string, work: () => Promise<unknown>) => {
-    setActionPending(key);
-    void work()
-      .catch((reason: unknown) => setError((reason as Error).message))
-      .finally(() => setActionPending(""));
-  };
 
   const now = Date.now();
   const machineProgress = machineJoinProgress(machines, clusterID, now, zh);
@@ -196,14 +199,13 @@ export function JoinOperationRail({
     const waiting = admission.state === "Pending";
     const success = admission.state === "Joined";
     const expired = admission.state === "Expired";
-    const total = joinStages.length;
-    const stageIndex = joinStages.findIndex((stage) => stage.name === admission.join_stage);
-    const number = success ? total : waiting || expired ? 0 : Math.max(1, stageIndex + 1);
+    const total = codeSteps.length;
+    const number = success ? total : waiting || expired ? 0 : 2;
     const status: OperationStatus = waiting
       ? "waiting"
       : success
         ? "success"
-        : expired || admission.stuck || admission.join_phase === "Failed"
+        : expired || admission.stuck
           ? "failed"
           : "running";
     items.push({
@@ -217,16 +219,18 @@ export function JoinOperationRail({
           ? joinedLabel
           : expired
             ? expiredCodeLabel
-            : joinStageLabel(admission.join_stage ?? "", lang),
+            : admission.stuck
+              ? stoppedLabel
+              : redeemedLabel,
       number,
       total,
       at: admission.issued_at ? Date.parse(admission.issued_at) || 0 : 0,
       updated: seenTime(admission.issued_at, now),
       reason:
         status === "failed"
-          ? admission.reason ?? (expired ? expiredCodeLabel : zh ? "入网停住" : "Join stopped")
+          ? admission.reason ?? (expired ? expiredCodeLabel : stoppedLabel)
           : "",
-      detail: stageStates(joinStages.map((s) => s[lang]), number - 1, status),
+      detail: stageStates(codeSteps.map((s) => s[lang]), number - 1, status),
       // An expired code may be a reissued one of a node that runs: only a record without a node is cleared.
       clear: expired ? () => selfHealApi.clearNodeRecord(clusterID, admission.node_name, `clear-${randomUUID()}`) : undefined,
     });
@@ -286,8 +290,8 @@ export function JoinOperationRail({
           <button
             type="button"
             className="table-action-button"
-            disabled={!!actionPending}
-            onClick={() => runAction(item.key, () => nodeAdmissionsApi.reissue(item.name, clusterID).then(onReissue))}
+            disabled={actionPending}
+            onClick={() => void runAction(() => nodeAdmissionsApi.reissue(item.name, clusterID).then(onReissue))}
           >
             {zh ? "重发入网码" : "Reissue code"}
           </button>
@@ -296,8 +300,8 @@ export function JoinOperationRail({
           <button
             type="button"
             className="table-action-button danger"
-            disabled={!!actionPending}
-            onClick={() => runAction(item.key, () => item.clear!().then(refresh))}
+            disabled={actionPending}
+            onClick={() => void runAction(() => item.clear!().then(refresh))}
           >
             {zh ? "清除记录" : "Clear record"}
           </button>
@@ -306,8 +310,8 @@ export function JoinOperationRail({
           <button
             type="button"
             className="table-action-button danger"
-            disabled={!!actionPending}
-            onClick={() => runAction(item.key, () => nodeAdmissionsApi.revoke(item.name, clusterID).then(refresh))}
+            disabled={actionPending}
+            onClick={() => void runAction(() => nodeAdmissionsApi.revoke(item.name, clusterID).then(refresh))}
           >
             {zh ? "作废" : "Revoke"}
           </button>
@@ -369,6 +373,11 @@ export function JoinOperationRail({
       {error && (
         <div className="cert-error" role="alert">
           {zh ? `操作记录读取失败：${error}` : `Could not load operations: ${error}`}
+        </div>
+      )}
+      {actionError && (
+        <div className="cert-error" role="alert">
+          {zh ? `操作失败：${actionError}` : `Action failed: ${actionError}`}
         </div>
       )}
       {active.length > 0 && <div className="join-rail-list">{active.map(renderItem)}</div>}
