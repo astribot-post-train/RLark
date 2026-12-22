@@ -35,6 +35,8 @@
 #   control-plane.sh reboot NODE        a machine restarts; its calico-node comes back by itself
 #   control-plane.sh vip NODE...        the API's Service address from a robot's host network
 #   control-plane.sh down
+# KUBE_DIR holds <version>/{kubeadm,kubelet,kubectl}, CONTAINERD_BIN the static containerd,
+# containerd-shim-runc-v2, ctr and runc (bootstrap/build.sh), CALICO is the project's manifest.
 # Functions are run by name: the machines, tunnels and images they stand on and
 # the scenarios themselves are in control-plane/*.sh.
 set -euo pipefail
@@ -42,11 +44,12 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../../.." && pwd)
 P=${CPR_PREFIX:-cpr}
 D=${CPR_DIR:-$REPO/../cp-rehearsal/run}
-VERSION=${VERSION:-v1.33.13}
+VERSION=${VERSION:-v1.36.6}
 KUBE_DIR=${KUBE_DIR:-$REPO/../kube}
-CALICO=${CALICO:-$REPO/../calico/v3.30.7/calico.yaml}
-CALICO_VERSION=v3.30.7
-NODE_IMAGE=${NODE_IMAGE:-kindest/node:v1.31.0}
+CONTAINERD_BIN=${CONTAINERD_BIN:-$REPO/../containerd}
+CALICO=${CALICO:-$REPO/../calico/v3.32.3/calico.yaml}
+CALICO_VERSION=v3.32.3
+NODE_IMAGE=${NODE_IMAGE:-kindest/node:v1.35.0}
 INSTALLER=rlark/node-bootstrap:${TAG:-$P-$VERSION}
 GATEWAY_IMAGE=station-v2/station-wireguard:$P
 ROBOT=cp.cpr-robot.rlark.internal OFFICE=cp.cpr-office.rlark.internal

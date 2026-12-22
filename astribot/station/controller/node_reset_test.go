@@ -79,6 +79,29 @@ func TestANodeThatNoLongerReportsIsLeftForItsNextJoin(t *testing.T) {
 	}
 }
 
+// A container node has no host to enter: no reset pod is made that would fail there, and its removal goes on when it
+// stops reporting, not before (its agent would register the Node again).
+func TestAContainerNodeIsNotReset(t *testing.T) {
+	ctx := context.Background()
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "node-uid", Labels: map[string]string{containerNodeLabel: "true"}},
+		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}
+	member := k8sfake.NewSimpleClientset(node)
+	reset := InClusterNodeReset{Members: nodeMemberClients{"cluster-a": member}}
+	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{UID: "01234567-89ab-cdef-0123-456789abcdef"},
+		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "node-uid"}}
+	if done, err := reset.Reset(ctx, op); done || err != nil {
+		t.Fatalf("a container node that still reports: %v %v", done, err)
+	}
+	if pods, _ := member.CoreV1().Pods("").List(ctx, metav1.ListOptions{}); len(pods.Items) != 0 {
+		t.Fatal("a reset pod was made for a container node")
+	}
+	node.Status.Conditions[0].Status = corev1.ConditionUnknown
+	_, _ = member.CoreV1().Nodes().UpdateStatus(ctx, node, metav1.UpdateOptions{})
+	if done, err := reset.Reset(ctx, op); !done || err != nil {
+		t.Fatalf("a container node that stopped reporting: %v %v", done, err)
+	}
+}
+
 // A reset pod started while the node still reported stays Pending once the
 // machine is powered off. The node is reset when it joins again; the pod must
 // not keep the removal Running forever.

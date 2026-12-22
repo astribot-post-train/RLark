@@ -77,7 +77,7 @@
 - 没给 `NODE_VOLUMES` 时，机器上还挂着的 kubelet 和 containerd 节点卷照旧使用，并写进节点注解。
 - 加入失败的 `kubeadm join` 会当场 `reset`，下次可以直接重来。
 
-控制面（`station-bootstrap control-plane`）：`CONTROL_PLANE_NAME`、`POD_SUBNET`、`SERVICE_SUBNET` 必填；端点是名字，etcd 听隧道地址；每天 etcd 快照到 `/var/backups/rlark-etcd`（留 14 份）；`WORKLOADS=yes` 时控制面也跑工作负载。`control-plane check` 只预检，`control-plane undo` 撤掉；`handover` 中途失败时用 `control-plane resume` 恢复。控制面不知道机器自己网络的地址，所以机器可以换网络。
+控制面（`station-bootstrap control-plane`）：`CONTROL_PLANE_NAME`、`POD_SUBNET`、`SERVICE_SUBNET` 必填；端点是名字，etcd 听隧道地址；每天 etcd 快照到 `/var/backups/rlark-etcd`（留 14 份）；`WORKLOADS=yes` 时控制面也跑工作负载。`control-plane check` 只预检，`control-plane undo` 撤掉；`handover` 中途失败时用 `control-plane resume` 恢复；已经交出后带 `SUCCESSOR=<节点>` 再跑一次 `handover`，把最后的快照改给这台节点。用入网码建控制面时，预检通过、离开旧集群之后，才删掉旧成员留下的隧道文档和别的地址的 `st-wg0`；预检拒绝时隧道不动。控制面不知道机器自己网络的地址，所以机器可以换网络。
 
 ## 运维脚本（`astribot/station/hack/`）
 
@@ -85,7 +85,7 @@
 |---|---|
 | `admit-node.sh` | 发入网码，打印机器上要执行的一行 |
 | `migrate-node.sh` | 把节点从一个集群迁到另一个，不登录机器；保留运行时、镜像、WireGuard 密钥和隧道地址 |
-| `move-control-plane.sh` | 把控制面交给集群里另一台节点（`handover`、`FROM_CONTROL_PLANE`）；接手的节点预检通过后才停旧控制面，`SiteNetwork` 的 `spec.names` 里要有控制面的名字 |
+| `move-control-plane.sh` | 把控制面交给集群里另一台节点（`handover`、`FROM_CONTROL_PLANE`）；接手的节点预检通过后才停旧控制面；是否也跑工作负载（`WORKLOADS`）照旧控制面节点的污点，留给系统的内存和 CPU 按新机器的大小取默认值，要别的值就给 `SYSTEM_RESERVED_MEMORY`、`SYSTEM_RESERVED_CPU`；`SiteNetwork` 的 `spec.names` 里要有控制面的名字 |
 | `upgrade-cluster.sh` | 逐台升级 Kubernetes，镜像是发布构建的 `rlark/node-bootstrap:ci-<r7>-installer-live` |
 | `node-volumes.sh` | 把旧节点的数据挪进声明的节点卷（节点停一次） |
 | `e2e/` | 一次性的隔离演练环境（kind） |
@@ -97,6 +97,7 @@
 `Preflight` → `PowerOff`（机器人先下电；被 Run 或会话占用时也照做，设备层先结束它的会话）→ `Drain`（按 PDB 排空，不看 `rlark.io/in-use`）→ `RemovePeer`（场站节点记录标 `retired`，全网去掉它的 WireGuard 对端，地址回池；去掉节点的 `station.rlark.io/network` 标签）→ `Reset`（kubelet 还在时，由放在它上面的 Pod 执行 `kubeadm reset`）→ `DeleteNode` → `VerifyRemoval`（确认管理面的节点没了之后删掉它的场站节点记录）。
 
 - 不带 `node_uid`：删这个名字下的东西。集群里有这个 Node 就取它的 UID；没有就只把这个名字的场站节点记录标 `retired`、删没成节点的入网记录，集群不碰。
+- 容器节点（`rlark.io/container-node=true`）没有自己的宿主机，不起 reset 的 Pod：等它的隧道断开、不再上报就继续删。
 - 不上报的节点不会被 reset；下次入网时安装器清掉旧安装。
 - 删除记录：`DELETE /api/v1/station/stations/{name}?cluster_id=`（控制台场站节点页的“删除记录”），`name` 是节点名。记录已 `retired`、`status.node.state` 是 `Conflict`、或节点不在上报（`status.node.state` 不是 `Bound`）且 RLark 里已没有这个名字的节点时删掉，否则回 409；读到之后记录又变了也回 409，重看一次再删。之后再上报的节点按新机器重新登记。
 

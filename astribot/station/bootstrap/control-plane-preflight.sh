@@ -40,8 +40,10 @@ preflight_tunnel() {
   systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 ||
     [ -e /var/lib/station/wg/last-applied.json ] || [ -e /etc/rlark/station/bootstrap.json ] ||
     fail "the tunnel on $TUNNEL_INTERFACE is run by a pod of the cluster this machine would leave, and its configuration is not kept on the machine (/var/lib/station/wg/last-applied.json): the tunnel would not come back after a reboot"
-  # A tunnel that is up already is asked now; one this installer starts, when it has.
-  ! ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 || ! unanswered ||
+  # A tunnel that is up already is asked now; one this installer starts, when it
+  # has, also in the place of an earlier membership's, which holds another address.
+  held=$(tunnel_ip | head -1)
+  ! ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 || [ "${held:-$ADDRESS}" != "$ADDRESS" ] || ! unanswered ||
     fail "no peer of the site tunnel that this machine dials has answered it on $TUNNEL_INTERFACE: no node would reach a control plane here. $B/bin/station-gateway --config $(tunnel_document) --status"
   # The node a control plane was handed over to does not wait to be named: the
   # other nodes learn the name's new address from their agents, whom Station

@@ -1,24 +1,26 @@
 #!/bin/bash
 # Isolated run of hack/upgrade-cluster.sh: a kind cluster of a control-plane
-# node and a worker at v1.31 goes to v1.32 and v1.33. A static pod on each
+# node and a worker at v1.35 goes to v1.36, one minor version at a time. A static pod on each
 # node stands for what must keep running (a robot's device layer): its
 # container must be the same one before and after.
 #
 #   upgrade.sh bundle VERSION   build the upgrade bundle of VERSION (pulls its images once)
-#   upgrade.sh up               the v1.31 cluster with the static pods
+#   upgrade.sh up               the v1.35 cluster (NODE_IMAGE) with the static pods
 #   upgrade.sh moved            make the control-plane node one whose address changed after the cluster was made
 #   upgrade.sh to VERSION       load the bundle into the nodes and upgrade
 #   upgrade.sh back VERSION     roll the cluster back to VERSION, the version before the last upgrade
 #   upgrade.sh witness          the static pods' container IDs and start times
 #   upgrade.sh down
 #
-# KUBE_DIR holds <version>/{kubeadm,kubelet,kubectl}. Not covered here: cgroup
+# KUBE_DIR holds <version>/{kubeadm,kubelet,kubectl}, CONTAINERD_BIN the static containerd,
+# containerd-shim-runc-v2, ctr and runc (bootstrap/build.sh). Not covered here: cgroup
 # v1, a vendor's containerd, Calico (kind uses kindnet), a registry pull.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../../.." && pwd)
 D=${E2E_DIR:-$HOME/.cache/station-e2e-upgrade}
 KUBE_DIR=${KUBE_DIR:-$REPO/../kube}
+CONTAINERD_BIN=${CONTAINERD_BIN:-$REPO/../containerd}
 NAME=e2e-up
 K=$D/kubeconfig
 . "$HERE/../lib.sh"
@@ -31,7 +33,7 @@ bundle() {
   refs=$("$KUBE_DIR/$version/kubeadm" config images list --kubernetes-version "$version")
   for ref in $refs; do docker image inspect "$ref" >/dev/null 2>&1 || docker pull -q "$ref"; done
   docker save $refs -o "$images/control-plane.tar"
-  KUBE_BIN=$KUBE_DIR/$version CNI_BIN= IMAGES=$images "$REPO/astribot/station/bootstrap/build.sh" "$(image "$version")" "$D/bundle-$version.tar"
+  KUBE_BIN=$KUBE_DIR/$version CONTAINERD_BIN=$CONTAINERD_BIN CNI_BIN= IMAGES=$images "$REPO/astribot/station/bootstrap/build.sh" "$(image "$version")" "$D/bundle-$version.tar"
 }
 
 up() {
@@ -46,7 +48,7 @@ nodes:
 - role: worker
   extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]
 KIND
-  kind create cluster --name $NAME --image "${NODE_IMAGE:-kindest/node:v1.31.0}" --config "$D/kind.yaml" --kubeconfig "$K" --wait 120s 2>&1 | tail -1
+  kind create cluster --name $NAME --image "${NODE_IMAGE:-kindest/node:v1.35.0}" --config "$D/kind.yaml" --kubeconfig "$K" --wait 120s 2>&1 | tail -1
   pause=$(docker exec $NAME-control-plane ctr -n k8s.io images ls -q | grep '/pause:' | grep -v sha256 | head -1)
   for node in $NAME-control-plane $NAME-worker; do
     docker exec -i "$node" sh -c 'cat > /etc/kubernetes/manifests/witness.yaml' <<POD

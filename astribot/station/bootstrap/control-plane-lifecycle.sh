@@ -1,12 +1,25 @@
 #!/bin/sh
 # control-plane.sh lifecycle commands: handover, resume, undo. Sourced by control-plane.sh.
 
-# handover: the control plane's static pods are taken from the kubelet ($S/held),
-# a last snapshot is made, and what was running is ended: nothing of a control
-# plane that is handed over goes on beside the one that takes its place.
+# handover: the control plane is stopped, and its last snapshot given to SUCCESSOR
+# if one is named. Run again, it stops nothing, and gives the snapshot to the
+# SUCCESSOR named now.
 handover() {
   initialized || fail "this machine is not a control plane made by this installer"
-  [ ! -e "$S/handed-over" ] || { echo "Nothing to do: handed over $(cat "$S/handed-over"). The last snapshot is in $(cat "$S/snapshot-dir")."; exit 0; }
+  if [ -e "$S/handed-over" ]; then stamp "nothing to stop: handed over $(cat "$S/handed-over")"; else stop_control_plane; fi
+  address=$(tunnel_address | head -1)
+  if [ -n "${SUCCESSOR:-}" ]; then
+    serve_snapshot
+    next="run the installer on $SUCCESSOR with FROM_CONTROL_PLANE=$address, and give $(cat "$S/name") the tunnel address of $SUCCESSOR in the site network (SiteNetwork, names)"
+  else
+    next="carry $(cat "$S/snapshot-dir") (the snapshots and pki.tar; root only) to the machine that takes over, give $(cat "$S/name") its tunnel address in the site network (SiteNetwork, names), and run the installer there with FROM_SNAPSHOT"
+  fi
+  echo "Done. Next: $next. This machine keeps everything until \"control-plane undo\"; \"control-plane resume\" takes up here again."
+}
+# stop_control_plane: the control plane's static pods are taken from the kubelet ($S/held),
+# a last snapshot is made, and what was running is ended: nothing of a control
+# plane that is handed over goes on beside the one that takes its place.
+stop_control_plane() {
   SOCKET=$(cat "$S/socket")
   install -d "$S/held"
   # No more writes: the API, and what writes through it. etcd answers on.
@@ -25,14 +38,6 @@ handover() {
   done
   date '+%F %T' > "$S/handed-over"
   stamp "handed over. The last snapshot: $(cat "$S/last-snapshot")"
-  address=$(tunnel_address | head -1)
-  if [ -n "${SUCCESSOR:-}" ]; then
-    serve_snapshot
-    next="run the installer on $SUCCESSOR with FROM_CONTROL_PLANE=$address, and give $(cat "$S/name") the tunnel address of $SUCCESSOR in the site network (SiteNetwork, names)"
-  else
-    next="carry $(cat "$S/snapshot-dir") (the snapshots and pki.tar; root only) to the machine that takes over, give $(cat "$S/name") its tunnel address in the site network (SiteNetwork, names), and run the installer there with FROM_SNAPSHOT"
-  fi
-  echo "Done. Next: $next. This machine keeps everything until \"control-plane undo\"; \"control-plane resume\" takes up here again."
 }
 # hold_pod COMPONENT: its static pod is taken from the kubelet.
 hold_pod() { [ ! -e "$K/manifests/$1.yaml" ] || mv "$K/manifests/$1.yaml" "$S/held/"; }
@@ -51,7 +56,8 @@ RestartSec=2
 WantedBy=multi-user.target
 UNIT
   systemctl daemon-reload
-  systemctl enable --now rlark-control-plane-handover >/dev/null 2>&1 ||
+  # Restarted: one that runs already serves the node named before.
+  { systemctl enable rlark-control-plane-handover && systemctl restart rlark-control-plane-handover; } >/dev/null 2>&1 ||
     fail "the snapshot is not served: journalctl -u rlark-control-plane-handover"
 }
 stop_serving_snapshot() {

@@ -65,6 +65,10 @@
 #   POD_SUBNET, SERVICE_SUBNET   required
 #   NODE_NAME               this node's name (the one it has, else the hostname)
 #   TUNNEL_INTERFACE        st-wg0
+#   TUNNEL_ADDRESS          the address this machine was admitted with by a code (join.go), whose document is
+#                           bootstrap.json: the tunnel of an earlier membership goes once the machine
+#                           has left its old cluster. Without it, the
+#                           machine's tunnel is the one it has
 #   POD_MTU                 1360
 #   WORKLOADS               yes: the machine runs its cluster's work too (a new site's first machine, its
 #                           GPUs the site's): no control-plane taint, and the reservations below default to
@@ -113,9 +117,10 @@ etcd 100m 1 384 1536
 kube-controller-manager 100m 1 192 1024
 kube-scheduler 50m 500m 96 512'
 
-# tunnel_address: this machine's address in the site tunnel: the interface's, or
-# the one its document gives it.
+# tunnel_address: this machine's address in the site tunnel: the one a code admitted
+# it with, else the interface's, or the one its document gives it.
 tunnel_address() {
+  [ -z "${TUNNEL_ADDRESS:-}" ] || { echo "$TUNNEL_ADDRESS"; return; }
   tunnel_ip | grep . && return 0
   for document in /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
     # The machine's own is the one with a prefix length; the names' have none.
@@ -123,8 +128,10 @@ tunnel_address() {
     tr -d ' \t\n' < "$document" | grep -o '"address":"[0-9.]*/' | head -1 | cut -d'"' -f4 | cut -d/ -f1 | grep . && return 0
   done
 }
-# tunnel_document: the document the machine's tunnel runs on (station-gateway's order).
+# tunnel_document: the document the machine's tunnel runs on: the one of the code that
+# admitted it, else the first there is (station-gateway's order).
 tunnel_document() {
+  [ -z "${TUNNEL_ADDRESS:-}" ] || { echo /etc/rlark/station/bootstrap.json; return; }
   for document in /run/station-network/config.json /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
     [ ! -s "$document" ] || { echo "$document"; return; }
   done
@@ -227,6 +234,13 @@ install_tunnel() {
     cmp -s "$binary" "/opt/rlark/bin/$(basename "$binary")" || { install -m 755 "$binary" /opt/rlark/bin/; changed=binaries; }
   done
   [ ! -d "$B/cni" ] || cp -n "$B"/cni/* /opt/cni/bin/
+  # Admitted by a code: what an earlier membership computed is older than the code's
+  # document, and would be preferred to it. It goes here, as in install.sh: until the
+  # machine has left its old cluster, it reaches it over that tunnel.
+  if [ -n "${TUNNEL_ADDRESS:-}" ]; then
+    rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
+    tunnel_of_before "$TUNNEL_ADDRESS"
+  fi
   tunnel_service
   "$B/bin/station-gateway" --config "$(tunnel_document)" --await-peers ||
     fail "no peer of the site tunnel that this machine dials has answered it: no node would reach a control plane here. station-gateway --config $(tunnel_document) --status"

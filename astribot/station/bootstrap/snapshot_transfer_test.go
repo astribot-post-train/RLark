@@ -22,7 +22,8 @@ func TestTheSnapshotIsForTheNamedNodeAlone(t *testing.T) {
 		t.Fatalf("another node was answered %d", refused.Code)
 	}
 	sendSnapshot(sent, "system:node:w1", "w1", from)
-	cut := sent.Body.Bytes()[:1024]
+	// A tar entry is a header of 512 bytes and its content: one cut before the keys, one inside them.
+	beforeKeys, insideKeys := bytes.Clone(sent.Body.Bytes()[:1024]), bytes.Clone(sent.Body.Bytes()[:1024+512+2])
 	if err := unpackSnapshot(sent.Body, to); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,13 @@ func TestTheSnapshotIsForTheNamedNodeAlone(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(to, "etcd-20200102-040000.db")); string(data) != "new" {
 		t.Fatalf("the snapshot holds %q", data)
 	}
-	if err := unpackSnapshot(bytes.NewReader(cut), t.TempDir()); err == nil {
-		t.Fatal("a snapshot that was cut short was taken for a whole one")
+	for _, cut := range [][]byte{beforeKeys, insideKeys} {
+		dir := t.TempDir()
+		if err := unpackSnapshot(bytes.NewReader(cut), dir); err == nil {
+			t.Fatal("a snapshot that was cut short was taken for a whole one")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "pki.tar")); err == nil {
+			t.Fatal("keys that were cut short lie where the next try looks for whole ones")
+		}
 	}
 }

@@ -104,6 +104,80 @@ kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_m
 	}
 }
 
+// admittedAgain is a machine with the tunnel of an earlier membership at 198.18.99.7, admitted by a code at 198.18.99.8.
+func admittedAgain(t *testing.T) (h host, environment []string) {
+	h = newHost(t)
+	document := func(address string) string {
+		return `{"address":"` + address + `/32","peers":[{"endpoint":"192.0.2.1:51820"}],"names":[{"name":"cp.test.rlark.internal","address":"` + address + `"}]}`
+	}
+	h.write("etc/rlark/station/bootstrap.json", document("198.18.99.8"))
+	h.write("var/lib/station/wg/last-applied.json", document("198.18.99.7"))
+	h.write("run/station-network/config.json", document("198.18.99.7"))
+	h.command("ip", `[ -e `+h.path("gone")+` ] && address=198.18.99.8 || address=198.18.99.7
+case "$*" in "link del st-wg0") touch `+h.path("gone")+` ;; "-4 -o addr show dev st-wg0") echo "4: st-wg0 inet $address/32" ;; esac`)
+	h.command("df", "echo 99999999")
+	// The old tunnel has no answer from the peers of the new document.
+	h.command("station-gateway", "")
+	return h, []string{"CONTROL_PLANE_NAME=cp.test.rlark.internal", "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "TUNNEL_ADDRESS=198.18.99.8"}
+}
+
+// tunnelOfBefore reports whether the earlier membership's tunnel is as it was.
+func (h host) tunnelOfBefore() bool {
+	return h.exists("var/lib/station/wg/last-applied.json") && h.exists("run/station-network/config.json") &&
+		!strings.Contains(h.calls(), "ip link del") && !strings.Contains(h.calls(), "systemctl stop")
+}
+
+// A machine admitted by a code goes by the address of that code. The tunnel an earlier membership left on it, over which
+// it reaches its old cluster, stays through the pre-flight and goes when the new one is installed.
+func TestAControlPlaneAdmittedByACodeLeavesTheTunnelOfBefore(t *testing.T) {
+	h, environment := admittedAgain(t)
+	const functions = `sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; disk() { :; }; `
+	output, err := h.run(functions+`preflight_tunnel; echo "at $ADDRESS on $(tunnel_document)"`, environment...)
+	if err != nil || !strings.Contains(output, "at 198.18.99.8 on "+h.path("etc/rlark/station/bootstrap.json")) {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	if !h.tunnelOfBefore() {
+		t.Fatalf("the pre-flight changed the tunnel:\n%s", h.calls())
+	}
+	output, err = h.run(functions+`tunnel_service() { :; }; ADDRESS=198.18.99.8; install_tunnel`, environment...)
+	if err != nil || h.exists("var/lib/station/wg/last-applied.json") || h.exists("run/station-network/config.json") || !strings.Contains(h.calls(), "ip link del st-wg0") {
+		t.Fatalf("%v\n%s\n%s", err, output, h.calls())
+	}
+}
+
+// A control plane given another cluster's code by mistake refuses it and keeps its own tunnel.
+func TestAControlPlaneRefusesAnotherClustersCodeWithItsTunnelUp(t *testing.T) {
+	h, environment := admittedAgain(t)
+	h.write("var/lib/rlark/control-plane/init-started", "")
+	h.write("var/lib/rlark/control-plane/initialized", "")
+	h.write("var/lib/rlark/control-plane/cluster", "name=cp.live.rlark.internal address=198.18.99.7")
+	output, err := h.run("./control-plane.sh", append(environment, "SYSTEM_RESERVED_MEMORY=0Mi", "NODE_NAME=w1")...)
+	if err == nil || !strings.Contains(output, "is a control plane already") {
+		t.Fatalf("not refused as a control plane: %v\n%s", err, output)
+	}
+	if !h.tunnelOfBefore() {
+		t.Fatalf("the refusal changed the tunnel:\n%s", h.calls())
+	}
+}
+
+// A control plane handed over already gives its snapshot to the successor a later handover names.
+func TestAHandoverRunAgainServesTheSuccessorItNames(t *testing.T) {
+	h := newHost(t)
+	for name, content := range map[string]string{"initialized": "", "handed-over": "2026-01-01 00:00:00", "name": "cp.test.rlark.internal", "snapshot-dir": "/snapshots"} {
+		h.write("var/lib/rlark/control-plane/"+name, content)
+	}
+	h.write("etc/systemd/system/.keep", "")
+	h.command("ip", `echo "4: st-wg0 inet 198.18.99.1/32"`)
+	output, err := h.run("./control-plane.sh handover", "SUCCESSOR=w2")
+	unit, _ := os.ReadFile(h.path("etc/systemd/system/rlark-control-plane-handover.service"))
+	if err != nil || !strings.Contains(string(unit), "snapshot-serve 198.18.99.1:6444 w2 /snapshots") || !strings.Contains(h.calls(), "systemctl restart rlark-control-plane-handover") {
+		t.Fatalf("%v\n%s\n%s", err, output, unit)
+	}
+	if strings.Contains(h.calls(), "disable --now kubelet") {
+		t.Fatalf("the control plane was stopped twice:\n%s", h.calls())
+	}
+}
+
 // A handover that failed after the API was stopped is taken back by resume.
 func TestResumeTakesUpAHandoverThatStoppedHalfway(t *testing.T) {
 	h := newHost(t)

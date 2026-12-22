@@ -224,6 +224,10 @@ func (r *MachineReconciler) reconcileSeen(ctx context.Context, machine *stationv
 		return r.follow(ctx, machine, class, node)
 	case stationv1alpha1.MachineJoined:
 		if done, err := r.joined(ctx, machine, class, node, factoryKey && showsLoginKey); done || err != nil {
+			if status.Phase == stationv1alpha1.MachineJoined {
+				// It stays joined and nobody looks at it anew: a problem its class had goes here once the class is repaired.
+				status.Problem, status.Message = "", ""
+			}
 			return reconcile.Result{}, err
 		}
 	}
