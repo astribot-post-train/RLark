@@ -56,7 +56,7 @@ export function JoinNodePage({
     reissued ? "code" : sshJoin?.method ?? (sshJoin ? "ssh" : "machines"),
   );
   const [error, setError] = useState("");
-  const [selectedSSH, setSelectedSSH] = useState("");
+  const [selectedSSH, setSelectedSSH] = useState<{ record: string }>();
   const [railReissued, setRailReissued] = useState<IssuedNodeAdmission>();
   const [machineSelection, setMachineSelection] = useState<string[]>([]);
 
@@ -72,7 +72,7 @@ export function JoinNodePage({
   }, []);
   useEffect(() => {
     setMachineSelection([]);
-    setSelectedSSH("");
+    setSelectedSSH(undefined);
     setRailReissued(undefined);
   }, [clusterID]);
   useEffect(() => {
@@ -195,7 +195,7 @@ export function JoinNodePage({
                 }
                 onUseMethod={setMethod}
                 onOpenSSHJoin={(record) => {
-                  setSelectedSSH(record);
+                  setSelectedSSH({ record });
                   setMethod("ssh");
                 }}
               />
@@ -224,7 +224,7 @@ export function JoinNodePage({
             zh={zh}
             clusterID={clusterID}
             onOpenSSH={(name) => {
-              setSelectedSSH(name);
+              setSelectedSSH({ record: name });
               setMethod("ssh");
             }}
             onOpenMachines={() => setMethod("machines")}

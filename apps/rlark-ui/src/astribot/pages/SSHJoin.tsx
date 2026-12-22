@@ -21,7 +21,8 @@ export function SSHJoin({
   zh: boolean;
   clusterID: string;
   initial?: string;
-  selectedOperation?: string;
+  // The record opened from the lists: a new object on each click, so opening the same one again shows it again.
+  selectedOperation?: { record: string };
   prefill?: NodeJoinTarget;
 }) {
   const advancedID = useId();
@@ -43,11 +44,10 @@ export function SSHJoin({
   const [cleared, setCleared] = useState<string[]>([]);
 
   useEffect(() => {
-    if (selectedOperation && joins.some((join) => join.metadata?.name === selectedOperation)) {
-      chosen.current = true;
-      setSelected(selectedOperation);
-    }
-  }, [selectedOperation, joins]);
+    if (!selectedOperation) return;
+    chosen.current = true;
+    setSelected(selectedOperation.record);
+  }, [selectedOperation]);
 
   const update = (patch: Partial<typeof form>) => setForm((cur) => ({ ...cur, ...patch }));
   const port = Number(form.port);
