@@ -32,6 +32,8 @@ VITE_STATION_WHEP=${VITE_STATION_WHEP:-0} VITE_STATION_WHEP_NODES=${VITE_STATION
 LOCAL=127.0.0.1:5443 REGISTRY=registry.rlark.internal:5443
 TREE=$WORK/rlark RELEASE=$WORK/rlark/astribot/release
 RLARKCTL=$WORK/rlarkctl
+# Where Go modules and npm packages come from; a Dockerfile without the argument takes no notice.
+PACKAGE_MIRRORS=(--opt build-arg:GOPROXY=https://goproxy.cn --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/)
 # What the build has made so far: the release's components (--image component=reference …), and every reference pushed.
 images=() built=()
 
@@ -53,8 +55,12 @@ failed() { tail -50 "$WORK/$1"; echo "FAILED: $2 ($WORK/$1)"; exit 1; }
 # yaml_value <file> <section> <key>: the plain value of a key directly in a top-level section.
 yaml_value() { awk -v section="$2:" -v key="$3:" '/^[^ #]/ {inside = $1 == section; next} inside && $1 == key {print $2; exit}' "$1"; }
 
-# mirrored <pattern>: the first image of the file mirror whose name matches, as repository@digest.
-mirrored() { awk -v p="$1" '$1 ~ p {split($1, n, ":"); split($2, s, "@"); print n[1] "@" s[2]; exit}' "$RELEASE/mirror"; }
+# mirrored <name, or its repository alone>: that image of the file mirror, as repository@digest.
+mirrored() {
+  awk -v name="$1" '{split($1, image, ":"); split($2, source, "@")} $1 == name || image[1] == name {print image[1] "@" source[2]; exit}' "$RELEASE/mirror"
+}
+# base_image <the Dockerfile's argument> <name in the file mirror>: BuildKit's option for an image a build starts from.
+base_image() { echo "--opt=build-arg:$1=$REGISTRY/$(mirrored "$2")"; }
 
 # wait_for_memory <what waits>
 wait_for_memory() {
@@ -111,7 +117,7 @@ start_buildkit() {
 [registry."$LOCAL"]
   http = true
 TOML
-  buildkit=$(mirrored '^mirror/buildkit:')
+  buildkit=$(mirrored mirror/buildkit)
   docker rm -f rlark-build > /dev/null 2>&1 || true
   docker run -d --name rlark-build --privileged --network host \
     --memory "${MEMORY}g" --memory-swap "${MEMORY}g" --cpus "$CPUS" \
@@ -133,20 +139,19 @@ build_base() {
 # 2. Tests, then images.
 run_tests() {
   build astribot/release/Dockerfile.test \
-    --opt "build-arg:GO_IMAGE=$REGISTRY/$(mirrored '^mirror/golang:1\.26$')" \
-    --opt "build-arg:NODE_IMAGE=$REGISTRY/$(mirrored '^mirror/node:')" \
-    --opt build-arg:GOPROXY=https://goproxy.cn --opt "build-arg:GOFLAGS=-p=$PARALLELISM" \
-    --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/ \
+    "$(base_image GO_IMAGE mirror/golang:1.26)" "$(base_image NODE_IMAGE mirror/node)" \
+    "${PACKAGE_MIRRORS[@]}" --opt "build-arg:GOFLAGS=-p=$PARALLELISM" \
     --output "type=local,dest=$WORK/tests" > "$WORK/tests.log" 2>&1 || failed tests.log "RLark's tests"
   build astribot/s1u/Dockerfile --opt target=test > "$WORK/tests-s1u.log" 2>&1 || failed tests-s1u.log "s1u-robot's tests"
   echo "tests passed: $(grep -c '^ok' "$WORK/tests/go-tests.log") Go packages, the console's, s1u-robot's ($(grep -o '[0-9]* passed' "$WORK/tests-s1u.log" | tail -1))"
 }
 
 build_images() {
-  local repository dockerfile components options component reference log
-  while read -r repository dockerfile components options; do
+  local repository dockerfile components bases base options component reference log
+  while read -r repository dockerfile components bases; do
     [[ -n $repository && $repository != \#* ]] || continue
-    read -ra options <<< "${options:-}"
+    options=("${PACKAGE_MIRRORS[@]}")
+    for base in $bases; do options+=("$(base_image "${base%%=*}" "${base#*=}")"); done
     if [[ $repository == rlark/rlark-ui ]]; then
       options+=(--opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP" --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
     fi
@@ -159,19 +164,15 @@ build_images() {
   done < "$RELEASE/images"
 }
 
-# 3. The release's command, out of the last layer of the rlark-server image that holds it.
+# 3. The release's command, out of the rlark-server image just built.
 extract_rlarkctl() {
-  local server manifest layer
+  local server local_server container
   server=$(printf '%s\n' "${images[@]}" | sed -n 's/^rlark-server=//p')
-  rm -rf "$WORK/server"
-  skopeo --insecure-policy copy -q --src-tls-verify=false "docker://$LOCAL/${server#"$REGISTRY"/}" "oci:$WORK/server:release"
-  manifest=$(jq -r '.manifests[0].digest' "$WORK/server/index.json")
-  for layer in $(jq -r '.layers[].digest' "$WORK/server/blobs/sha256/${manifest#sha256:}" | tac); do
-    tar -xf "$WORK/server/blobs/sha256/${layer#sha256:}" -O usr/local/bin/rlarkctl > "$RLARKCTL" 2> /dev/null && [[ -s $RLARKCTL ]] && break
-  done
-  [[ -s $RLARKCTL ]] || { echo "FAILED: $server holds no usr/local/bin/rlarkctl"; exit 1; }
-  chmod 755 "$RLARKCTL"
-  rm -rf "$WORK/server"
+  local_server=$LOCAL/${server#"$REGISTRY"/}
+  container=$(docker create "$local_server" rlarkctl)
+  docker cp "$container:/usr/local/bin/rlarkctl" "$RLARKCTL" || { echo "FAILED: $server holds no usr/local/bin/rlarkctl"; exit 1; }
+  docker rm "$container" > /dev/null
+  docker rmi "$local_server" > /dev/null
   echo "the release's command: rlarkctl of $server"
 }
 
