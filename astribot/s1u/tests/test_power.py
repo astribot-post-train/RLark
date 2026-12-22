@@ -997,6 +997,28 @@ def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
     following.join(2)
 
 
+def test_a_step_held_up_by_a_sessions_bring_up_goes_by_what_the_robot_is_after_it(tmp_path, monkeypatch):
+    service, vendor = robot(tmp_path, monkeypatch)
+    monkeypatch.setattr(node_link, "vital", lambda target, *args: None)
+    leases = []
+    monkeypatch.setattr(node_link, "maintenance", lambda: leases.append(1) or NONE)
+    monkeypatch.setattr(service.changed, "wait", lambda pause: sys.exit())
+    service.node.update(labels={node_link.WANTED: "ready.1"}, annotations={})
+
+    def follow():
+        with pytest.raises(SystemExit):
+            node_link.follow(service)
+
+    following = threading.Thread(target=follow)
+    with service.lock:  # act("bring_up"), as it waits for the motors and the driver
+        following.start()
+        following.join(0.3)
+        assert following.is_alive() and not leases
+        service.receive("12000000,13000000")
+    following.join(2)
+    assert not following.is_alive() and vendor.sent == []
+
+
 def test_motors_that_lost_their_power_are_seen_by_the_hardwares_silence_and_a_stall_of_this_program_is_none(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch)
     for _ in range(3):
@@ -1566,11 +1588,17 @@ def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
     watched = {"uid": "original", "labels": dict(labels)}
     live = {"uid": "replacement", "labels": dict(labels)}
     monkeypatch.setattr(node_link.kube, "node_metadata", lambda timeout=10: live)
-    assert node_link.check_operator_power(watched, "ready.18000") is None
+    assert node_link.check_operator_power(watched, "ready.18000", None) is None
     live["uid"] = "original"
-    assert node_link.check_operator_power(watched, "ready.18000") == "off.19000"
+    assert node_link.check_operator_power(watched, "ready.18000", None) == "off.19000"
     live["labels"]["rlark.io/robot-holder"] = "vendor"
-    assert node_link.check_operator_power(watched, "ready.18000") is None
+    assert node_link.check_operator_power(watched, "ready.18000", ("original", "ready.18000")) is None
+    # Verified once: followed without another read, the API server away or not, until the vendor holds the robot.
+    monkeypatch.setattr(node_link.kube, "node_metadata", lambda timeout=10: pytest.fail("read again"))
+    verified = ("original", "off.19000")
+    assert node_link.check_operator_power(watched, "ready.18000", verified) == "off.19000"
+    watched["labels"]["rlark.io/robot-holder"] = "vendor"
+    assert node_link.check_operator_power(watched, "ready.18000", verified) is None
 
 
 def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypatch):

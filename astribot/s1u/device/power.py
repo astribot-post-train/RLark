@@ -490,7 +490,7 @@ class Power:
         """One step towards the desired state: that of ``label`` (the Node's label WANTED, "<state>" or
         "<state>.<when>"; anything else reads ready), or ready while the label is still the one a Run used the robot
         under; under a held ``lease`` (maintenance()) the lower of it and the lease's. ``now`` is a monotonic time. At
-        most one of the vendor's services is called; ``waiting`` says why none is."""
+        most one of the vendor's services is called; ``waiting`` says why none is. The caller holds ``lock``."""
         self.waiting = ("the Node has not been read: the desired state is not known" if label is None else
                         "restart %s: %s" % (self.restart["id"], self.restart["phase"]) if self.restarting() else
                         "repair: %s" % self.repairing if self.repairing else "")
@@ -517,8 +517,7 @@ class Power:
         if bool(lowered) != self.leased:
             self.leased = bool(lowered)
             self.mirror()
-        with self.lock:
-            self.waiting = self.step(state, desired, lease["power"] if lowered else desired, lowered, now, lease)
+        self.waiting = self.step(state, desired, lease["power"] if lowered else desired, lowered, now, lease)
 
     def step(self, state, wanted, desired, lowered, now, lease):
         """converge's step under the lock towards ``desired`` (``wanted``, or a held lease's lower state): why none."""

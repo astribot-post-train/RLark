@@ -55,13 +55,16 @@ def operator_target(metadata):
             and labels.get("rlark.io/robot-model") == "s1u" and labels.get("rlark.io/robot-holder") != "vendor")
 
 
-def check_operator_power(metadata, legacy):
+def check_operator_power(metadata, legacy, verified):
     """The desired state: the operator's power command where it is newer than ``legacy``; None (no step) while the
-    Node it was issued for may not be commanded or changed before the live re-read."""
+    Node it was issued for may not be commanded or changed before the live re-read. ``verified``: the (uid, desired
+    state) the last pass followed, not read again: it stays in force while the API server is away."""
     uid = metadata.get("uid")
     desired = operator_power(metadata.get("labels", {}), uid, legacy)
     if desired == legacy:
         return legacy
+    if (uid, desired) == verified:
+        return desired if operator_target(metadata) else None
     live = kube.node_metadata(timeout=3)
     if not operator_target(live) or live.get("uid") != uid:
         return None
@@ -156,14 +159,16 @@ def follow(power):
     as last watched (the last one seen while the API server is away), one step towards it, and what the robot is, why
     it is not converging and the restart's progress reported when they change (tell)."""
     seen, told, reported = power.node, [None], threading.Event()
-    was_called = False
+    was_called, verified = False, None
     vital(watch, power)
     vital(tell, power, told, reported)
     while True:
         operator = seen.get("operator_node", {})
         legacy = seen["labels"].get(WANTED, "") if "labels" in seen else power.label
         try:
-            label = check_operator_power(operator, legacy)
+            label = check_operator_power(operator, legacy, verified)
+            if label is not None:
+                verified = (operator.get("uid"), label)
         except (OSError, ValueError, KeyError, HTTPException) as error:
             print("cannot verify operator power: %s" % error, flush=True)
             label = None
@@ -171,7 +176,9 @@ def follow(power):
             power.restart_step(json.loads(seen["annotations"][RESTART]))
         try:
             if label is not None:
-                power.converge(label, time.monotonic(), maintenance())
+                # A session's bring_up holds the lock for minutes: what the step goes by is read after it.
+                with power.lock:
+                    power.converge(label, time.monotonic(), maintenance())
             pause = LOOK_SECONDS
         except Exception as error:  # the vendor's service is gone or failed: said, and tried again
             power.waiting, pause = "vendor service failed: %s" % error, SERVICE_SECONDS
