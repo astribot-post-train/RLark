@@ -156,7 +156,7 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
             <select
               aria-label={t("集群范围", "Cluster scope")}
               value={state.scope.cluster}
-              onChange={(event) => onScope({ cluster: event.target.value, node: state.scope.node })}
+              onChange={(event) => onScope({ cluster: event.target.value, node: "" })}
             >
               <option value="">{t("全部集群", "All clusters")}</option>
               {clusters.map((cluster) => <option key={cluster.id} value={cluster.id}>{cluster.name || cluster.id}</option>)}
