@@ -4,7 +4,7 @@ import type { ClusterSummary } from "../../types";
 import { stationsApi, type StationItem } from "../api";
 import { bilingual } from "../i18n";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
-import { clusterForStation, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
+import { clusterForStation, stationKey, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
 import { assessRobotRejoin } from "../lib/robotRejoin";
 import { findRejoins, submitRejoin, type RejoinRobot } from "../lib/robotRejoinRequest";
 import {
@@ -26,8 +26,6 @@ const REJOIN_MISS_LIMIT = 10;
 
 type SiteDataState = "loading" | "ready" | "unavailable";
 type RejoinTasks = ReturnType<typeof useRejoinTasks>;
-
-const keyOf = (item: StationItem) => `${item.metadata.namespace}/${item.metadata.name}`;
 
 // The cards' tasks by station key. A stage change goes only to the card that shows it, through the published
 // observations: the page is drawn again for a change of the coarse key alone.
@@ -164,7 +162,7 @@ function useRejoinDiscovery(
       if (!isRobotItem(item) || stationPhase(item) === "Retired") continue;
       const cluster = clusterForStation(clusters, item.metadata.namespace);
       if (!cluster) continue;
-      const key = keyOf(item);
+      const key = stationKey(item);
       if (stationPhase(item) !== "Bound") {
         robots.set(key, { clusterID: cluster.id, nodeName: item.metadata.name });
       } else if (!rejoinBusy(latest.current[key])) {

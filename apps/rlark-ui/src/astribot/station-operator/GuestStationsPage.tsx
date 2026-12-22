@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { copy } from "../../i18n";
 import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraView } from "../lib/cameras";
 import { robotPowerAfter, robotPowerDesired } from "../lib/robotPower.js";
-import { stationPhase } from "../lib/stationDisplay";
+import { stationKey, stationPhase } from "../lib/stationDisplay";
 import type { FleetStation, FleetViewMode } from "../lib/stationFleet";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
 import { CameraWallView, FleetPagination } from "../pages/CameraWallView";
@@ -22,7 +22,7 @@ import {
   type GuestStation,
   type RobotStation,
 } from "./client";
-import { stationMetaKey, useGuestFleet } from "./useGuestFleet";
+import { useGuestFleet } from "./useGuestFleet";
 
 const phaseTabs = [
   { value: "", label: "全部" },
@@ -129,7 +129,7 @@ function GuestStationGroups({ fleet, collapsed, onToggleGroup, controls }: {
       <StationGroup
         key={id} name={id} zh
         online={items.filter((item) => stationPhase(item) === "Bound").length} total={items.length}
-        alerts={items.filter((item) => fleet.metaByKey.get(stationMetaKey(item))!.alertSeverity > 0).length}
+        alerts={items.filter((item) => fleet.metaByKey.get(stationKey(item))!.alertSeverity > 0).length}
         collapsed={collapsed.has(id)} onToggle={() => onToggleGroup(id)}
       >
         <CardGrid items={items} className="is-robot-grid"

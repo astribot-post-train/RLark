@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
-import type { StationItem } from "../api";
-import { stationPhase } from "../lib/stationDisplay";
+import { stationKey, stationPhase } from "../lib/stationDisplay";
 import {
   computeFleetSummary,
   extractStationMeta,
@@ -35,8 +34,6 @@ const noFilters: GuestFilters = {
   sort: "name",
 };
 
-export const stationMetaKey = (item: StationItem) => `${item.metadata.namespace}/${item.metadata.name}`;
-
 function memberClusters(stations: RobotStation[]) {
   const namespaces = new Map(stations.map(({ spec, metadata }) => [spec.clusterID, metadata.namespace]));
   return [...namespaces].map(([id, agentNamespace]) => ({ id, name: id, agentNamespace }));
@@ -68,7 +65,7 @@ function visibleStations(fleet: GuestStation[], metaByKey: Map<string, StationFl
     sort: filters.sort,
   }).filter((item) => {
     const phase = stationPhase(item);
-    const meta = metaByKey.get(stationMetaKey(item))!;
+    const meta = metaByKey.get(stationKey(item))!;
     return (!filters.phase || phase === filters.phase) && matchesSummaryFilter(meta, phase, filters.summaryFilter);
   });
 }
@@ -99,7 +96,7 @@ export function useGuestFleet(stations: RobotStation[]) {
 
   const known = useMemo(() => {
     const fleet = stations.map(asFleet);
-    const metaByKey = new Map(fleet.map((item) => [stationMetaKey(item), extractStationMeta(item)]));
+    const metaByKey = new Map(fleet.map((item) => [stationKey(item), extractStationMeta(item)]));
     return { fleet, metaByKey, clusters: memberClusters(stations), kpis: fleetKpis(fleet, [...metaByKey.values()]) };
   }, [stations]);
   const visible = useMemo(() => visibleStations(known.fleet, known.metaByKey, filters), [known, filters]);

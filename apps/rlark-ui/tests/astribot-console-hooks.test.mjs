@@ -6,6 +6,7 @@ import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
 import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
+import { stationKey } from "../dist/test/astribot/lib/stationDisplay.js";
 import { ApiError } from "../dist/test/api.js";
 import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
 
@@ -46,7 +47,7 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
       "../../api.js": { ApiError }, "../api.js": api, "./robotRejoinTask.js": robotRejoinTask,
       "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./robotRejoinTask.js": robotRejoinTask }),
     }),
-    "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
+    "../lib/stationDisplay": { stationKey, stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
     "../lib/robotRejoinTask": robotRejoinTask,
   }, (module) => module.useRobotRejoin({

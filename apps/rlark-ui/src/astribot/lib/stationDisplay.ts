@@ -1,6 +1,9 @@
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
 
+// A station by its namespace and name: the key its card, its tasks and its node are held under.
+export const stationKey = ({ metadata }: StationItem) => `${metadata.namespace}/${metadata.name}`;
+
 export function clusterForStation(
   clusters: ClusterSummary[],
   namespace: string,
