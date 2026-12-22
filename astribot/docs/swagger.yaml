@@ -326,7 +326,8 @@ paths:
       description: >-
         Clears the resources owned by this provisioning attempt. Cluster deletion requires the recorded original UID.
         A replacement or a missing binding for a live Cluster returns 409. Credentials, site declarations and host
-        rollback require matching ownership evidence. Independent Station records are retained. Returns the steps taken.
+        rollback require matching ownership evidence. Independent Station records are retained. With the machine's
+        password RLark's login key is taken off it; its tunnel key and installer stay. Returns the steps taken.
       parameters:
         - {name: name, in: path, required: true, schema: {type: string}}
       requestBody:
@@ -539,7 +540,8 @@ paths:
       tags: [Station]
       summary: Take away a join that is not running, with what it left (administrator only)
       description: >-
-        Clears verified tunnel state for a join that stopped before installation. An interrupted join that reached
+        Clears verified tunnel state for a join that stopped before installation, and with it RLark's login key on the
+        machine. An interrupted join that reached
         installation requires the original native Node UID and submits an asynchronous UID-bound Remove operation.
         Clearing a successful join removes its history only. Returns the steps taken.
       parameters:

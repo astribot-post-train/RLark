@@ -53,6 +53,15 @@ func AuthorizeLoginKey(ctx context.Context, machine Machine, key ssh.Signer) err
 	return err
 }
 
+// ForgetLoginKey takes RLark's login key off a machine that is put back, by the name AuthorizeLoginKey gave it.
+func ForgetLoginKey(ctx context.Context, machine Machine) error {
+	_, err := machine.Run(ctx, "[ ! -e /root/.ssh/authorized_keys ] || sed -i --follow-symlinks '/ rlark-login$/d' /root/.ssh/authorized_keys", nil, nil)
+	if err != nil {
+		return fmt.Errorf("take RLark's login key off the machine: %w", err)
+	}
+	return nil
+}
+
 // withSudo finishes a login: the account must be able to use sudo with sudoPassword.
 func withSudo(client *ssh.Client, shown string, dialErr *nodessh.Error, user string, sudoPassword []byte) (Machine, string, error) {
 	if dialErr != nil {

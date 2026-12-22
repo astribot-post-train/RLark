@@ -78,14 +78,11 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil {
 		p.Spec.Machine.User = user
 	}
-	if !reached {
-		password = nil
-	}
 	var clusterUID types.UID
 	if listed {
 		clusterUID = cluster.UID
 	}
-	steps, err := g.clearProvision(ctx, p, password, clusterUID)
+	steps, err := g.clearProvision(ctx, p, reached, password, clusterUID)
 	if err != nil {
 		status := http.StatusBadGateway
 		if apierrors.IsConflict(err) {
@@ -99,7 +96,7 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 
 // clearProvision releases verified host and management state, then removes
 // the original Cluster and provisioning record with delete preconditions.
-func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, password []byte, clusterUID types.UID) ([]string, error) {
+func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, reached bool, password []byte, clusterUID types.UID) ([]string, error) {
 	network, _, err := g.getSiteNetwork(ctx)
 	if err != nil {
 		return nil, err
@@ -107,7 +104,7 @@ func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	if _, err := verifyProvisionNetwork(p, network); err != nil {
 		return nil, err
 	}
-	step, err := g.clearProvisionMachine(ctx, p, password)
+	step, err := g.clearProvisionMachine(ctx, p, reached, password)
 	if err != nil {
 		return nil, err
 	}
@@ -152,8 +149,9 @@ func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	return append(steps, "deleted the record of this making"), nil
 }
 
-// clearProvisionMachine undoes what the stages did on the machine, when its password is given.
-func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, password []byte) (string, error) {
+// clearProvisionMachine undoes what the stages did on the machine, when its password is given. A making that never
+// reached the control-plane stage has only its installer and RLark's login key there.
+func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, reached bool, password []byte) (string, error) {
 	switch {
 	case p.Spec.Machine == nil:
 		if err := g.withdrawCode(ctx, p); err != nil {
@@ -161,6 +159,8 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 		}
 		return "machine " + p.Spec.NodeName + ": its code and what it handed over are deleted; if it already is the control plane, run sudo " +
 			provisioning.BootstrapDir + "/station-bootstrap control-plane undo on it", nil
+	case (len(password) == 0 || p.Status.HostKey == "") && !reached:
+		return "machine " + p.Spec.Machine.Address + " untouched (no password, or gone): the making had begun no control plane on it; RLark's login key may be in root's authorized_keys", nil
 	case len(password) == 0 || p.Status.HostKey == "":
 		return "machine " + p.Spec.Machine.Address + " untouched (no password, or gone): undo its old control plane on it before using it again", nil
 	}
@@ -169,11 +169,17 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 		return "", fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}
 	defer func() { _ = machine.Close() }()
+	if !reached {
+		return "machine " + p.Spec.Machine.Address + ": removed RLark's login key; the making had begun no control plane on it, and its installer stays", provisioning.ForgetLoginKey(ctx, machine)
+	}
 	out, err := machine.Run(ctx, hostScript("clear-provision-host", hostScriptParams{Owner: string(p.UID)}), nil, nil)
 	if err != nil {
 		return "", fmt.Errorf("put the machine back: %w", err)
 	}
-	return "machine " + p.Spec.Machine.Address + ": removed the control plane and tunnel this making created (" +
+	if err := provisioning.ForgetLoginKey(ctx, machine); err != nil {
+		return "", err
+	}
+	return "machine " + p.Spec.Machine.Address + ": removed RLark's login key and the control plane and tunnel this making created (" +
 		provisioning.LastLine(out, "control plane") + "); the tunnel key and installer stay on the machine", nil
 }
 

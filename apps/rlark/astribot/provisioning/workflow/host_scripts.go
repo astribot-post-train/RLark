@@ -162,8 +162,7 @@ done
 pkill -x kubeadm || true
 if [ -x $B/station-bootstrap ] && [ -d /var/lib/rlark/control-plane ]; then (cd $B && ./station-bootstrap control-plane undo); fi
 systemctl disable --now rlark-station-gateway >/dev/null 2>&1 || true
-rm -f /etc/systemd/system/rlark-station-gateway.service /etc/rlark/station/bootstrap.json
-rm -rf /var/lib/station/wg
+rm -f /etc/systemd/system/rlark-station-gateway.service /etc/rlark/station/bootstrap.json /var/lib/station/wg/last-applied.json
 ip link del st-wg0 2>/dev/null || true
 systemctl daemon-reload
 {{- template "finish-clear"}}{{end}}

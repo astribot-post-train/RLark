@@ -48,11 +48,14 @@ type fakeMachine struct {
 	answers map[string]string
 	ran     []string
 	stdin   []string
-	closed  bool
+	// keys are the scripts that changed root's authorized_keys.
+	keys   []string
+	closed bool
 }
 
 func (m *fakeMachine) Run(_ context.Context, script string, stdin io.Reader, line func(string)) (string, error) {
 	if strings.Contains(script, "/root/.ssh/authorized_keys") {
+		m.keys = append(m.keys, script)
 		return "", nil
 	}
 	m.ran = append(m.ran, script)
@@ -649,8 +652,8 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	if code != http.StatusOK || len(out["steps"].([]interface{})) != 5 {
 		t.Fatalf("clear = %d %v", code, out)
 	}
-	if shown != "SHA256:first" || len(machine.ran) != 1 || !machine.closed {
-		t.Fatalf("the machine: host key %q, scripts %d, closed %v", shown, len(machine.ran), machine.closed)
+	if shown != "SHA256:first" || len(machine.ran) != 1 || len(machine.keys) != 1 || !machine.closed {
+		t.Fatalf("the machine: host key %q, scripts %d, login key %q, closed %v", shown, len(machine.ran), machine.keys, machine.closed)
 	}
 	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, "rlark-baidu-gpu", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the Cluster the making listed: %v", err)
@@ -679,6 +682,35 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	}
 	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, "rlark-baidu-gpu", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the record of the making: %v", err)
+	}
+}
+
+// A making that stopped before the control plane has only RLark's login key on its machine: clearing with the password
+// takes the key off, leaving every other, and runs nothing else there.
+func TestClearingAMakingWithoutAControlPlaneTakesTheLoginKeyOff(t *testing.T) {
+	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision"},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 22, User: "root"}},
+		Status: rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: stageDeclare, HostKey: "SHA256:first",
+			Stages: pendingStages(provisionStages)},
+	})
+	machine := &fakeMachine{}
+	g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, _ []byte, hostKey string) (provisioning.Machine, string, error) {
+		return machine, hostKey, nil
+	}
+	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/clear", "", `{"password":"p"}`)
+	if code != http.StatusOK || len(machine.ran) != 0 || len(machine.keys) != 1 || !strings.Contains(out["steps"].([]interface{})[0].(string), "no control plane") {
+		t.Fatalf("clear = %d %v; ran %q, login key %q", code, out, machine.ran, machine.keys)
+	}
+	authorized := filepath.Join(t.TempDir(), "authorized_keys")
+	if err := os.WriteFile(authorized, []byte("ssh-ed25519 AAAA alice\nssh-ed25519 BBBB rlark-login\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sh", "-c", strings.ReplaceAll(machine.keys[0], "/root/.ssh/authorized_keys", authorized)).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	if left, _ := os.ReadFile(authorized); string(left) != "ssh-ed25519 AAAA alice\n" {
+		t.Fatalf("left %q", left)
 	}
 }
 

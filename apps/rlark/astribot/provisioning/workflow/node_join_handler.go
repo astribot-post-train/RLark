@@ -567,7 +567,7 @@ func (g *Service) clearUnredeemedJoin(ctx context.Context, j *rlarkv1alpha1.Node
 		if err := g.clearJoinTunnel(ctx, j, password, sudoPassword); err != nil {
 			return steps, fmt.Errorf("remove the tunnel on the machine: %w", err)
 		}
-		steps = append(steps, "machine "+j.Spec.Machine.Address+": removed the tunnel this join built; the tunnel key and installer stay on the machine")
+		steps = append(steps, "machine "+j.Spec.Machine.Address+": removed the tunnel this join built and RLark's login key; the tunnel key and installer stay on the machine")
 	case machineTouched:
 		steps = append(steps, "machine "+j.Spec.Machine.Address+" untouched (no password, or gone): its tunnel service is still there")
 	}
@@ -616,7 +616,10 @@ func (g *Service) clearJoinTunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin
 		}
 		_, err = machine.Run(ctx, hostScript("clear-legacy-tunnel", params), nil, nil)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return provisioning.ForgetLoginKey(ctx, machine)
 }
 
 // removeJoinedNode submits a repeatable removal of the native Node recorded by the installer.
