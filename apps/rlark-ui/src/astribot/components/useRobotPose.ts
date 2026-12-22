@@ -28,20 +28,20 @@ const publish = (changed: [string, PoseAsk][]) => {
   listeners.forEach((listener) => listener());
 };
 
-async function send(
-  asked: ControlledRobot[],
-  action: "home" | "stop",
-  signal: AbortSignal,
-) {
+// Without an answer a robot may have been told to start, and may not have been told to stop.
+function unansweredStatus(error: unknown, action: PoseAsk["action"]): number {
+  if (error instanceof ApiError && error.status < 500) return error.status;
+  return action === "home" ? 504 : 502;
+}
+
+async function send(asked: ControlledRobot[], action: PoseAsk["action"], signal: AbortSignal) {
   const robots = asked.map((robot) => latest.get(robot.key) ?? robot);
   const sent = robots.map((robot): PoseAsk => ({
     action,
     status: 0,
     reason: "",
     reportedAt: robotPowerNote(robot.powerNote).pose?.at,
-    moving: Boolean(
-      robotPoseView(robot, asks.get(robot.key), Date.now(), false)?.moving,
-    ),
+    moving: Boolean(robotPoseView(robot, asks.get(robot.key), Date.now(), false)?.moving),
     at: Date.now(),
   }));
   publish(robots.map((robot, index) => [robot.key, sent[index]]));
@@ -51,35 +51,15 @@ async function send(
       action,
       signal,
     )
-    // Without an answer a robot may have been told to start, and may not have been told to stop.
     .catch((error) =>
-      robots.map(() => ({
-        status:
-          error instanceof ApiError && error.status < 500
-            ? error.status
-            : action === "home"
-              ? 504
-              : 502,
-        reason: (error as Error).message,
-      })),
+      robots.map(() => ({ status: unansweredStatus(error, action), reason: (error as Error).message })),
     );
+  const answered = robots.map(({ key }, index): [string, PoseAsk] => {
+    const { status, reason } = answers[index];
+    return [key, { ...sent[index], status, reason }];
+  });
   // What was asked of a robot meanwhile stands.
-  publish(
-    robots.flatMap((robot, index): [string, PoseAsk][] =>
-      asks.get(robot.key) === sent[index]
-        ? [
-            [
-              robot.key,
-              {
-                ...sent[index],
-                status: answers[index].status,
-                reason: answers[index].reason,
-              },
-            ],
-          ]
-        : [],
-    ),
-  );
+  publish(answered.filter(([key], index) => asks.get(key) === sent[index]));
 }
 
 export async function askHome(robots: ControlledRobot[]) {
@@ -92,8 +72,7 @@ export async function askHome(robots: ControlledRobot[]) {
 // Home requests on their way are given up first, so that they start no robot any more.
 export async function askStop(robots: ControlledRobot[]) {
   const keys = new Set(robots.map((robot) => robot.key));
-  for (const home of homesUnderWay)
-    if (home.robots.some((robot) => keys.has(robot.key))) home.abort.abort();
+  for (const home of homesUnderWay) if (home.robots.some((robot) => keys.has(robot.key))) home.abort.abort();
   await send(robots, "stop", AbortSignal.timeout(STOP_TIMEOUT_MS));
 }
 
@@ -102,9 +81,7 @@ export function usePoseViews(robots: ControlledRobot[], zh: boolean) {
   const current = useSyncExternalStore(subscribe, readAsks);
   const [, look] = useState(0);
   for (const robot of robots) latest.set(robot.key, robot);
-  const views = robots.map((robot) =>
-    robotPoseView(robot, current.get(robot.key), Date.now(), zh),
-  );
+  const views = robots.map((robot) => robotPoseView(robot, current.get(robot.key), Date.now(), zh));
   const moving = views.some((view) => view?.moving);
   useEffect(() => {
     if (!moving) return;
