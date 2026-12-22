@@ -1,6 +1,7 @@
 import type { Copy } from "../../i18n";
 import { bilingual, storageCopy } from "../i18n";
 import type { StorageClassFormState } from "../lib/storageClass";
+import { StorageTextField } from "./StorageTextField";
 
 type SmbStorageFormFields = Pick<
   StorageClassFormState,
@@ -8,13 +9,7 @@ type SmbStorageFormFields = Pick<
 >;
 
 /** Connection fields of an SMB/NAS storage class. */
-export function SmbStorageFields({
-  copy: c,
-  zh,
-  isEdit,
-  value,
-  onChange,
-}: {
+export function SmbStorageFields({ copy: c, zh, isEdit, value: form, onChange }: {
   copy: Copy;
   zh: boolean;
   isEdit: boolean;
@@ -27,60 +22,31 @@ export function SmbStorageFields({
     <div className="form-section">
       <strong>{s.connection}</strong>
       <div className="form-grid">
-        <label>
-          {s.host} *
-          <input
-            required
-            value={value.host}
-            onChange={(e) => onChange({ host: e.target.value })}
-            placeholder="10.0.0.10"
-          />
-        </label>
-        <label>
-          {s.share} *
-          <input
-            required
-            value={value.share}
-            onChange={(e) => onChange({ share: e.target.value })}
-            placeholder="shared"
-          />
-        </label>
-        <label>
-          {s.subPath}
-          <input
-            value={value.sub_path}
-            onChange={(e) => onChange({ sub_path: e.target.value })}
-            placeholder={t("可选，例如 team/data", "Optional, e.g. team/data")}
-          />
-        </label>
-        <label>
-          {s.domain}
-          <input
-            value={value.domain}
-            onChange={(e) => onChange({ domain: e.target.value })}
-            placeholder={t("可选，例如 corp.example.com", "Optional, e.g. corp.example.com")}
-          />
-        </label>
-        <label>
-          {s.username} *
-          <input
-            required
-            autoComplete="off"
-            value={value.username}
-            onChange={(e) => onChange({ username: e.target.value })}
-          />
-        </label>
-        <label>
-          {s.password} *
-          <input
-            required={!isEdit}
-            type="password"
-            autoComplete="new-password"
-            value={value.password}
-            onChange={(e) => onChange({ password: e.target.value })}
-            placeholder={isEdit ? t("留空则保持原密码", "Leave blank to keep the existing password") : "••••••••••••"}
-          />
-        </label>
+        <StorageTextField
+          label={`${s.host} *`} required placeholder="10.0.0.10"
+          value={form.host} onChange={(host) => onChange({ host })}
+        />
+        <StorageTextField
+          label={`${s.share} *`} required placeholder="shared"
+          value={form.share} onChange={(share) => onChange({ share })}
+        />
+        <StorageTextField
+          label={s.subPath} placeholder={t("可选，例如 team/data", "Optional, e.g. team/data")}
+          value={form.sub_path} onChange={(sub_path) => onChange({ sub_path })}
+        />
+        <StorageTextField
+          label={s.domain} placeholder={t("可选，例如 corp.example.com", "Optional, e.g. corp.example.com")}
+          value={form.domain} onChange={(domain) => onChange({ domain })}
+        />
+        <StorageTextField
+          label={`${s.username} *`} required autoComplete="off"
+          value={form.username} onChange={(username) => onChange({ username })}
+        />
+        <StorageTextField
+          label={`${s.password} *`} required={!isEdit} type="password" autoComplete="new-password"
+          placeholder={isEdit ? t("留空则保持原密码", "Leave blank to keep the existing password") : "••••••••••••"}
+          value={form.password} onChange={(password) => onChange({ password })}
+        />
       </div>
       <p className="muted">{s.smbHint}</p>
     </div>
