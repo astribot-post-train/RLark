@@ -1,12 +1,12 @@
-"""Run the public 443 listener on loopback, without TLS, with a stub for DataTools."""
+"""Run the public 443 listener on loopback, without TLS, with stubs for DataTools and the navigation page."""
 
 from contextlib import ExitStack
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+import gzip
 import queue
 import re
-import shutil
 import tempfile
 import unittest
 
@@ -41,15 +41,16 @@ class PublicListenerTest(unittest.TestCase):
         cls.addClassCleanup(stack.close)
         directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         directory.chmod(0o755)
-        cls.calls = queue.Queue()
+        cls.calls, cls.navigation = queue.Queue(), queue.Queue()
         cls.port = port()
         config = (RELEASE / "fleet-5090-public.nginx.conf").read_text()
         servers = re.search(r"^http \{\n(.*)^\}", config, re.DOTALL | re.MULTILINE)[1]
         servers = re.sub(r"^ +(ssl_\w+|access_log) .*\n", "", servers, flags=re.MULTILINE)
         servers = servers.replace("listen 10.0.2.57:48443 ssl;", f"listen 127.0.0.1:{cls.port};")
         servers = servers.replace("10.254.240.2:20003", data_tools_stub(cls.calls, stack).removeprefix("http://"))
-        servers = servers.replace("/usr/share/nginx/html", nginx_path(directory))
-        shutil.copy(RELEASE / "fleet-5090-public.navigation.html", directory / "navigation.html")
+        servers = servers.replace("10.254.240.2:20000", data_tools_stub(cls.navigation, stack).removeprefix("http://"))
+        servers = servers.replace("root /conf;", f"root {nginx_path(directory)};")
+        (directory / "lab-layout.html.gz").write_bytes(gzip.compress(b"layout"))
         start_nginx(directory, servers, [cls.port], stack)
 
     def request(self, method, path, **headers):
@@ -95,6 +96,18 @@ class PublicListenerTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.request("GET", path).status, 404)
         self.assertTrue(self.calls.empty())
+
+    def test_navigation_and_lab_layout_are_read_only_and_learn_no_cookie(self):
+        self.navigation.queue.clear()  # another test asks for / too
+        for path in ("/", "/assets/a.js", "/api/services"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request("GET", path, Cookie="access_token=fixture").status, 200)
+                seen, headers = self.navigation.get_nowait()
+                self.assertEqual((seen, headers.get("Cookie")), (path, None))
+                self.assertEqual(self.request("POST", path).status, 405)
+        self.assertEqual(self.request("GET", "/lab-layout.html").status, 200)
+        self.assertEqual(self.request("POST", "/lab-layout.html").status, 405)
+        self.assertEqual(self.request("GET", "/lab-layout.html.gz").status, 404)
 
 
 if __name__ == "__main__":
