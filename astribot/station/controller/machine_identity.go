@@ -6,32 +6,32 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // effectiveNodeClassIdentity is a class's kind and model. A class without
-// spec.kind/model (the s1u class in production) is identified by its
-// rlark.io/robot-model and rlark.io/node-category labels.
+// spec.kind/model is identified by its rlark.io/robot-model and
+// rlark.io/node-category labels.
 func effectiveNodeClassIdentity(class *stationv1alpha1.NodeClass) (kind, model string) {
 	kind, model = string(class.Spec.Kind), class.Spec.Model
 	if model == "" {
-		model = class.Spec.Labels["rlark.io/robot-model"]
+		model = class.Spec.Labels[robotModelKey]
 	}
-	if kind == "" && (model != "" || class.Spec.Labels["rlark.io/node-category"] == "robot") {
+	if kind == "" && (model != "" || class.Spec.Labels[nodeCategoryKey] == "robot") {
 		kind = string(stationv1alpha1.MachineCategoryRobot)
 	}
 	return kind, model
 }
 
-// robotModelRegistered says whether the RobotModel a class names explicitly
-// exists; a class identified by its labels names none.
-func robotModelRegistered(ctx context.Context, reader client.Reader, class *stationv1alpha1.NodeClass) (bool, error) {
-	if class.Spec.Model == "" {
+// robotModelRegistered says whether a RobotModel named explicitly exists; a class identified by its labels names none.
+func robotModelRegistered(ctx context.Context, reader client.Reader, model string) (bool, error) {
+	if model == "" {
 		return true, nil
 	}
-	err := reader.Get(ctx, types.NamespacedName{Name: class.Spec.Model}, &stationv1alpha1.RobotModel{})
+	err := reader.Get(ctx, types.NamespacedName{Name: model}, &stationv1alpha1.RobotModel{})
 	if apierrors.IsNotFound(err) {
 		return false, nil
 	}
@@ -39,48 +39,42 @@ func robotModelRegistered(ctx context.Context, reader client.Reader, class *stat
 }
 
 func machineIdentityCondition(ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission, observation *stationv1alpha1.NodeObservation, fresh bool) (metav1.Condition, error) {
-	unknown := func(reason, message string) metav1.Condition {
-		return metav1.Condition{Type: "IdentityVerified", Status: metav1.ConditionUnknown, Reason: reason, Message: message}
+	verified := func(status metav1.ConditionStatus, reason, message string) (metav1.Condition, error) {
+		return metav1.Condition{Type: "IdentityVerified", Status: status, Reason: reason, Message: message}, nil
 	}
 	if !fresh {
-		return unknown("ObservationStale", "identity report is outside the authenticated observation freshness window"), nil
-	}
-	if observation == nil || observation.Identity == nil || observation.Identity.Category == "" {
-		return unknown("NotReported", "the authenticated node has not reported its machine type"), nil
-	}
-	wantKind, wantModel, desiredReason, err := desiredMachineIdentity(ctx, reader, admission)
-	if err != nil {
-		return metav1.Condition{}, err
-	}
-	if desiredReason != "" {
-		return metav1.Condition{Type: "IdentityVerified", Status: metav1.ConditionFalse, Reason: desiredReason, Message: "the selected machine identity is incomplete or references an unknown RobotModel"}, nil
-	}
-	if wantKind == "" {
-		return unknown("DesiredUnknown", "this legacy admission has no unambiguous desired machine identity"), nil
+		return verified(metav1.ConditionUnknown, "ObservationStale", "identity report is outside the authenticated observation freshness window")
 	}
 	got := observation.Identity
-	if got.Category != wantKind || wantModel != "" && got.Model != wantModel {
-		return metav1.Condition{Type: "IdentityVerified", Status: metav1.ConditionFalse, Reason: "Mismatch",
-			Message: fmt.Sprintf("selected identity is %s/%s; authenticated Node reports %s/%s", wantKind, wantModel, got.Category, got.Model)}, nil
+	if got == nil || got.Category == "" {
+		return verified(metav1.ConditionUnknown, "NotReported", "the authenticated node has not reported its machine type")
 	}
-	return metav1.Condition{Type: "IdentityVerified", Status: metav1.ConditionTrue, Reason: "Matched", Message: "authenticated Node identity matches the selected machine identity"}, nil
+	wantKind, wantModel, problem, err := desiredMachineIdentity(ctx, reader, admission)
+	switch {
+	case err != nil:
+		return metav1.Condition{}, err
+	case problem != "":
+		return verified(metav1.ConditionFalse, problem, "the selected machine identity is incomplete or references an unknown RobotModel")
+	case wantKind == "":
+		return verified(metav1.ConditionUnknown, "DesiredUnknown", "this legacy admission has no unambiguous desired machine identity")
+	case got.Category != wantKind || wantModel != "" && got.Model != wantModel:
+		return verified(metav1.ConditionFalse, "Mismatch", fmt.Sprintf("selected identity is %s/%s; authenticated Node reports %s/%s", wantKind, wantModel, got.Category, got.Model))
+	}
+	return verified(metav1.ConditionTrue, "Matched", "authenticated Node identity matches the selected machine identity")
 }
 
-func desiredMachineIdentity(ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission) (kind, model, reason string, err error) {
+// desiredMachineIdentity is what an admission says its machine is: by its own spec.machine, else its class, else its
+// labels. The problem is why what it names cannot be told; without one, an empty kind means that it says nothing.
+func desiredMachineIdentity(ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission) (kind, model, problem string, err error) {
 	if admission == nil {
 		return "", "", "", nil
 	}
 	if selected := admission.Spec.Machine; selected != nil {
 		kind, model = string(selected.Category), selected.Model
-		if selected.Category == stationv1alpha1.MachineCategoryRobot && model != "" {
-			catalog := &stationv1alpha1.RobotModel{}
-			if err := reader.Get(ctx, types.NamespacedName{Name: model}, catalog); apierrors.IsNotFound(err) {
-				return kind, model, "UnknownModel", nil
-			} else if err != nil {
-				return "", "", "", err
-			}
+		if selected.Category != stationv1alpha1.MachineCategoryRobot {
+			return kind, model, "", nil
 		}
-		return kind, model, "", nil
+		return checkedIdentity(ctx, reader, kind, model, model)
 	}
 	if admission.Spec.NodeClass != "" {
 		class := &stationv1alpha1.NodeClass{}
@@ -90,26 +84,39 @@ func desiredMachineIdentity(ctx context.Context, reader client.Reader, admission
 			return "", "", "", err
 		}
 		kind, model = effectiveNodeClassIdentity(class)
-		if registered, err := robotModelRegistered(ctx, reader, class); err != nil {
-			return "", "", "", err
-		} else if !registered {
-			return kind, model, "UnknownModel", nil
-		}
 		if model != "" {
-			return kind, model, "", nil
+			return checkedIdentity(ctx, reader, kind, model, class.Spec.Model)
 		}
 	}
-	// Admissions with neither spec.machine nor a class (servers joined by hand) are identified by their labels.
-	labels := admission.Spec.Labels
-	if model = labels["rlark.io/robot-model"]; model != "" || labels["rlark.io/node-category"] == "robot" {
-		return "Robot", model, "", nil
-	}
-	if labels["station.rlark.io/machine-type"] == "server" || labels["rlark.io/node-category"] != "" {
-		return "Server", labels["station.rlark.io/machine-model"], "", nil
-	}
-	return "", "", "", nil
+	kind, model = labelledIdentity(admission.Spec.Labels)
+	return kind, model, "", nil
 }
 
+// checkedIdentity is an identity whose RobotModel, where one is named, has to be registered.
+func checkedIdentity(ctx context.Context, reader client.Reader, kind, model, named string) (string, string, string, error) {
+	registered, err := robotModelRegistered(ctx, reader, named)
+	if err != nil {
+		return "", "", "", err
+	}
+	if !registered {
+		return kind, model, "UnknownModel", nil
+	}
+	return kind, model, "", nil
+}
+
+// labelledIdentity identifies an admission with neither spec.machine nor a class that names a model (a server joined by hand).
+func labelledIdentity(labels map[string]string) (kind, model string) {
+	model, category := labels[robotModelKey], labels[nodeCategoryKey]
+	switch {
+	case model != "" || category == "robot":
+		return string(stationv1alpha1.MachineCategoryRobot), model
+	case labels["station.rlark.io/machine-type"] == "server" || category != "":
+		return string(stationv1alpha1.MachineCategoryServer), labels["station.rlark.io/machine-model"]
+	}
+	return "", ""
+}
+
+// observeMachineIdentity copies onto the Machine what its node reported of its type and how that compared.
 func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine *stationv1alpha1.Machine) error {
 	status := &machine.Status
 	if status.ClusterID == "" || status.NodeName == "" {
@@ -131,12 +138,9 @@ func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine 
 		status.ObservedIdentity = &stationv1alpha1.MachineIdentity{Category: identity.Category, Model: identity.Model, Source: identity.Source,
 			ReportedAt: identity.ReportedAt.DeepCopy()}
 	}
-	if enrollment.Status.Node != nil {
-		for _, condition := range enrollment.Status.Node.Conditions {
-			if condition.Type == "IdentityVerified" {
-				status.IdentityVerified, status.IdentityReason = string(condition.Status), condition.Reason
-				break
-			}
+	if node := enrollment.Status.Node; node != nil {
+		if verified := apimeta.FindStatusCondition(node.Conditions, "IdentityVerified"); verified != nil {
+			status.IdentityVerified, status.IdentityReason = string(verified.Status), verified.Reason
 		}
 	}
 	return nil

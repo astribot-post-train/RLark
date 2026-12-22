@@ -31,6 +31,7 @@ const (
 	RobotHeldRLark   = "rlark"
 
 	nodeCategoryKey = "rlark.io/node-category"
+	robotModelKey   = "rlark.io/robot-model"
 
 	// The RLark agent's own lease of a node's heartbeat, which the management plane judges a node by.
 	nodeHeartbeatLeasePrefix = "node-heartbeat-"

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -14,67 +15,51 @@ import (
 
 // projectNodeJoin says on a Server Machine how the NodeJoin the Gateway made for it goes.
 func (r *MachineReconciler) projectNodeJoin(ctx context.Context, machine *stationv1alpha1.Machine) error {
-	serverAdmission := machine.Spec.Admit != nil && machine.Spec.Admit.Type == stationv1alpha1.MachineCategoryServer
+	status, admit := &machine.Status, machine.Spec.Admit
 	joins := &rlarkv1alpha1.NodeJoinList{}
 	if err := r.Reader.List(ctx, joins, client.MatchingLabels{MachineLabel: machine.Name}); err != nil {
 		return fmt.Errorf("list NodeJoins for Machine %s: %w", machine.Name, err)
 	}
-	clusterID := ""
-	if machine.Spec.Admit != nil {
-		clusterID = machine.Spec.Admit.ClusterID
-	}
-	var selected *rlarkv1alpha1.NodeJoin
-	for i := range joins.Items {
-		join := &joins.Items[i]
-		if clusterID != "" && join.Spec.ClusterID != clusterID ||
-			machine.Status.NodeName != "" && join.Spec.NodeName != machine.Status.NodeName {
-			continue
-		}
-		if selected != nil {
-			machine.Status.Problem, machine.Status.Message = stationv1alpha1.MachineJoinBlocked, "more than one NodeJoin claims this Machine; resolve the conflicting joins"
-			machine.Status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: "Conflict", Reason: "MultipleNodeJoins"}
-			return nil
-		}
-		selected = join
-	}
-	if selected == nil {
-		if !serverAdmission {
-			machine.Status.Phase = stationv1alpha1.MachineDiscovered
-			machine.Status.ClusterID, machine.Status.NodeName = "", ""
-			machine.Status.Operation, machine.Status.NodeJoin = "", nil
-			machine.Status.Problem, machine.Status.Message = "", ""
-			return nil
-		}
-		machine.Status.Phase = stationv1alpha1.MachineAdmitted
-		machine.Status.Problem, machine.Status.Message = stationv1alpha1.MachineJoinNotStarted, "Server admission exists but its NodeJoin has not been created"
-		machine.Status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: "Pending", Reason: "JoinNotStarted"}
-		return nil
-	}
-	machine.Status.Operation = selected.Name
-	machine.Status.ClusterID = selected.Spec.ClusterID
-	machine.Status.NodeName = selected.Spec.NodeName
-	projection := &stationv1alpha1.MachineNodeJoinStatus{Phase: string(selected.Status.Phase), Stage: selected.Status.Stage}
-	machine.Status.NodeJoin = projection
-	switch projection.Phase {
-	case "Succeeded":
-		machine.Status.Phase = stationv1alpha1.MachineJoined
-		machine.Status.Problem, machine.Status.Message = "", ""
-	case "Failed", "Blocked":
-		machine.Status.Phase = stationv1alpha1.MachineAdmitted
-		projection.Reason = "NodeJoinFailed"
-		machine.Status.Problem, machine.Status.Message = stationv1alpha1.MachineJoinBlocked, ""
-		for _, stage := range selected.Status.Stages {
-			if stage.Name == selected.Status.Stage {
-				machine.Status.Message = stage.Message[:min(len(stage.Message), 512)] // the field's limit
-			}
-		}
+	ofMachine := slices.DeleteFunc(joins.Items, func(join rlarkv1alpha1.NodeJoin) bool {
+		otherCluster := admit != nil && admit.ClusterID != "" && join.Spec.ClusterID != admit.ClusterID
+		return otherCluster || status.NodeName != "" && join.Spec.NodeName != status.NodeName
+	})
+	switch {
+	case len(ofMachine) > 1:
+		status.Problem, status.Message = stationv1alpha1.MachineJoinBlocked, "more than one NodeJoin claims this Machine; resolve the conflicting joins"
+		status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: "Conflict", Reason: "MultipleNodeJoins"}
+	case len(ofMachine) == 1:
+		projectProgress(status, &ofMachine[0])
+	case admit != nil && admit.Type == stationv1alpha1.MachineCategoryServer:
+		status.Phase = stationv1alpha1.MachineAdmitted
+		status.Problem, status.Message = stationv1alpha1.MachineJoinNotStarted, "Server admission exists but its NodeJoin has not been created"
+		status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: "Pending", Reason: "JoinNotStarted"}
 	default:
-		machine.Status.Phase = stationv1alpha1.MachineAdmitted
-		machine.Status.Problem, machine.Status.Message = "", ""
+		noNode(status)
+		status.NodeJoin, status.Problem, status.Message = nil, "", ""
 	}
 	return nil
 }
 
+// projectProgress says how far the machine's one NodeJoin is.
+func projectProgress(status *stationv1alpha1.MachineStatus, join *rlarkv1alpha1.NodeJoin) {
+	status.Operation, status.ClusterID, status.NodeName = join.Name, join.Spec.ClusterID, join.Spec.NodeName
+	status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: string(join.Status.Phase), Stage: join.Status.Stage}
+	status.Phase, status.Problem, status.Message = stationv1alpha1.MachineAdmitted, "", ""
+	switch status.NodeJoin.Phase {
+	case "Succeeded":
+		status.Phase = stationv1alpha1.MachineJoined
+	case "Failed", "Blocked":
+		status.NodeJoin.Reason, status.Problem = "NodeJoinFailed", stationv1alpha1.MachineJoinBlocked
+		for _, stage := range join.Status.Stages {
+			if stage.Name == join.Status.Stage {
+				status.Message = stage.Message[:min(len(stage.Message), 512)] // the field's limit
+			}
+		}
+	}
+}
+
+// collectCandidate removes a candidate that expired, unless a NodeJoin is of it.
 func (r *MachineReconciler) collectCandidate(ctx context.Context, machine *stationv1alpha1.Machine) (reconcile.Result, error) {
 	joins := &rlarkv1alpha1.NodeJoinList{}
 	if err := r.Reader.List(ctx, joins, client.MatchingLabels{MachineLabel: machine.Name}); err != nil {
