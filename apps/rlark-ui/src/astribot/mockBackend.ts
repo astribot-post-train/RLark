@@ -428,12 +428,9 @@ const stationRoute: Route = async (method, path, request) => {
         admission: { cluster_id: cluster ?? "", node_name: name, state: "Expired", expires_at: new Date().toISOString() },
       });
     return json({
-      node_name: name,
-      cluster_id: cluster ?? "",
+      admission: { cluster_id: cluster ?? "", node_name: name, state: "Pending", expires_at: new Date(Date.now() + 86400_000).toISOString() },
       code: "MOCK-JOIN-CODE",
-      expires_at: new Date(Date.now() + 86400_000).toISOString(),
-      public_key: "",
-      tunnel_address: "",
+      command: "mock-join MOCK-JOIN-CODE",
     });
   }
   if (method === "DELETE" && /^\/api\/v1\/station\/stations\/[^/]+$/.test(path)) return json({});

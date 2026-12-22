@@ -46,3 +46,12 @@ test("clearing logs in to the machine only to take away a tunnel its code's line
   assert.equal(installed.clearReachesMachine, false);
   assert.equal(nodeJoinView(join("Failed", "precheck", [{ name: "precheck", state: "Failed" }]), "zh").clearReachesMachine, false);
 });
+
+test("the mock reissues a join code in the Gateway's form", async () => {
+  const { astribotMockRoute } = await import("../dist/test/astribot/mockBackend.js");
+  const path = "/api/v1/station/node-admissions/gpu-1/reissue";
+  const response = await astribotMockRoute("POST", path, new Request(`http://console.test${path}?cluster_id=lab`, { method: "POST" }), {});
+  const issued = await response.json();
+  assert.deepEqual([issued.admission.node_name, issued.admission.cluster_id, issued.admission.state], ["gpu-1", "lab", "Pending"]);
+  assert.ok(issued.code && issued.command);
+});
