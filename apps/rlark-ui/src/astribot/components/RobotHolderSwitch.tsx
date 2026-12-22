@@ -66,8 +66,9 @@ export function RobotHolderSwitch({ node, machine, zh }: { node: CRDNode; machin
   const { pending, error, receipt, asking, setAsking, press, clear } = useHolderChange(zh);
   const [askingOffline, setAskingOffline] = useState(false);
   const state = robotHolderState(node, machine, zh);
-  // The receipt stands until the robot's own state moves: from then on that is what the row says.
-  useEffect(clear, [clear, state?.text]);
+  // The receipt stands until the robot's own state moves: from then on that is what the row says. A retry may stop
+  // again for the same reason between two reads, which only its new operation tells.
+  useEffect(clear, [clear, state?.text, machine?.operation]);
   if (!state) return null;
   const t = bilingual(zh);
   const right = state.desired === "rlark";

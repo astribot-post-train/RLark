@@ -100,16 +100,25 @@ test("the receipt of a takeover gives way to the robot's own state", async () =>
   }, (module) => module.RobotHolderSwitch({ ...props, zh: false }));
   const children = () => mounted.current.props.children;
   const line = () => children()[1].props.children;
-  children()[0].props.onClick();
-  await settled();
-  // The question's answer: yes.
-  children().at(-1).props.onAnswer(true);
-  await settled();
-  assert.equal(line(), "Takeover sent");
-  props.machine = { holder: "rlark", phase: "Admitted", problem: "NodeUnreachable", message: "no route" };
-  mounted.render();
-  await settled();
-  assert.equal(line(), "Takeover stopped: no route");
+  const press = async (button) => {
+    button.props.onClick();
+    await settled();
+    // The question's answer: yes.
+    children().at(-1).props.onAnswer(true);
+    await settled();
+    assert.equal(line(), "Takeover sent");
+  };
+  const stops = async (operation) => {
+    props.machine = { holder: "rlark", phase: "Admitted", problem: "NodeUnreachable", message: "no route", operation };
+    mounted.render();
+    await settled();
+    assert.equal(line(), "Takeover stopped: no route");
+  };
+  await press(children()[0]);
+  await stops("takeover-1");
+  // A retry that stops again for the same reason before the next read.
+  await press(children()[2]);
+  await stops("takeover-2");
 });
 
 test("the robots' keys say why they are missing, except to one who may not read them", async () => {
