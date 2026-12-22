@@ -1,0 +1,5 @@
+server = "https://registry.rlark.internal:5443"
+
+[host."https://registry.rlark.internal:5443"]
+  capabilities = ["pull", "resolve"]
+  ca = "ca.crt"
