@@ -74,7 +74,7 @@ def stub(role, calls, stack):
                     status = 503
                 elif token == "missing-token":
                     pass
-                elif token not in {"admin", "guest", "operator", "viewer"}:
+                elif token not in {"admin", "guest", "operator", "viewer", "unadmitted-guest"}:
                     status = 401
                 elif self.path.startswith("/internal/admin/") and token != "admin":
                     status = 403
@@ -84,6 +84,10 @@ def stub(role, calls, stack):
                     and headers.get("X-Original-URI") == "/admin/iam"
                 ):
                     status = 403
+                elif self.path == "/internal/admit" and token in {"operator", "viewer"}:
+                    status = 403
+                elif self.path == "/internal/admit" and token == "unadmitted-guest":
+                    status, response = 403, {"X-IAM-Page-Redirect": "/login"}
                 else:
                     response = {"X-IAM-Upstream": f"gateway-{token}", "X-IAM-User": token}
                     if token == "guest":
@@ -248,6 +252,16 @@ class PublicProxyTest(unittest.TestCase):
         self.assertEqual(calls[0][3]["X-Original-URI"], "/admin/stations/network")
         self.assertEqual(self.request("GET", PAGE)[0], 302)
         self.assertEqual(self.request("POST", PAGE, **self.credentials())[0], 403)
+
+    def test_a_refused_account_ends_at_a_page_and_not_in_a_redirect_loop(self):
+        for path in ("/rlark/", "/rlark/admin/stations"):
+            for role in ("operator", "viewer"):
+                with self.subTest(path=path, role=role):
+                    status, body, _ = self.request("GET", path, Cookie=f"astribot_session={role}")
+                    self.assertEqual(status, 403)
+                    self.assertIn(b"no access to the public console", body)
+            status, _, _ = self.request("GET", path, Cookie="astribot_session=unadmitted-guest")
+            self.assertEqual((status, self.last_headers.get("Location")), (302, "/rlark/login"))
 
     def test_exact_public_admin_aliases_redirect_to_stations(self):
         for path in ("/rlark/admin", "/rlark/admin/"):
