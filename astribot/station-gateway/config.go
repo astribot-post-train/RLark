@@ -220,6 +220,7 @@ type sources struct {
 	static string
 }
 
+// passedOver is what read last said of an unusable document. Only the passes of the tunnel read more than once.
 var passedOver string
 
 // read returns the first document that exists and parses, and its origin.

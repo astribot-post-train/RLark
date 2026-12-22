@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -155,28 +156,25 @@ func runTunnel(from sources) {
 		log.Fatalf("read this program: %v", err)
 	}
 	linkPath := filepath.Join(filepath.Dir(*keyPath), "link.json")
-	latest := func() *desired {
-		_, d, _, _ := from.read()
-		return d
-	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	t := tunnel{from: from, key: key, links: newHealer(linkPath, time.Now()), program: program}
+	t.pass() // the first document is there for what follows
 	if *computedPath != "" {
 		go askOwn(key, linkPath)
 		// A hub of a site that declares discovery looks for machines that have not joined.
-		go discover(latest, filepath.Dir(*configPath), key)
+		go discover(t.latest.Load, filepath.Dir(*configPath), key)
 	}
-	go timeService(latest)
-	go keepClock(latest, filepath.Dir(*keyPath))
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	go timeService(t.latest.Load)
+	go keepClock(t.latest.Load, filepath.Dir(*keyPath))
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
-	t := tunnel{from: from, key: key, links: newHealer(linkPath, time.Now()), program: program}
 	for {
-		t.pass()
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
+			t.pass()
 		}
 	}
 }
@@ -210,6 +208,8 @@ func askOwn(key wgtypes.Key, linkPath string) {
 
 // tunnel is what the passes of runTunnel share.
 type tunnel struct {
+	// latest is the document the last pass read, nil when none was usable: what the other goroutines go by.
+	latest  atomic.Pointer[desired]
 	from    sources
 	key     wgtypes.Key
 	links   *healer
@@ -221,6 +221,7 @@ type tunnel struct {
 // what came of it.
 func (t *tunnel) pass() {
 	data, d, source, err := t.from.read()
+	t.latest.Store(d)
 	if err == nil {
 		if source != t.origin {
 			t.origin = source
