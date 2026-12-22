@@ -632,6 +632,39 @@ func TestALineThatEndedWhileTheGatewayWasDownIsNotRunAgain(t *testing.T) {
 	}
 }
 
+// The machine is lost after the code's issue is written and before its line clears the log: the log's end is an
+// earlier join's, and the retry installs the machine instead of taking that end for its own.
+func TestAnEarlierJoinsLogDoesNotEndThisInstall(t *testing.T) {
+	s := newJoinScene(t, joinNetwork(nil, nil), readyNode(0))
+	s.nativeNodeUID("original-native-uid")
+	s.reach["10.11.14.128:18443"] = true
+	s.enrolled()
+	s.last = sshJoinExit + "0"
+	earlier, own := "RLARK_SSH_JOIN earlier-join\n", "RLARK_SSH_JOIN created-join-1\nRLARK_JOIN_NODE_UID box original-native-uid\n"+s.follow
+	s.follow = earlier
+	lost := true
+	s.box.answer = func(script string) (string, error) {
+		if strings.Contains(script, "systemd-run") {
+			if lost {
+				lost = false
+				return "", errors.New("connection lost")
+			}
+			s.follow = own
+		}
+		return s.answer(script)
+	}
+	s.create()
+	if j := s.wait(); j.Status.Stage != stageInstall || j.Status.Facts.AdmissionIssuedAt == nil {
+		t.Fatalf("status %+v", j.Status)
+	}
+	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
+		t.Fatalf("retry = %d %v", code, out)
+	}
+	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("systemd-run")) != 2 {
+		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("systemd-run")))
+	}
+}
+
 // A machine entered by hand is logged in to with the sudo password given, when it is created and when it is retried;
 // without one, sudo takes the login password. Neither is kept.
 func TestAHandEnteredMachineTakesItsSudoPassword(t *testing.T) {
