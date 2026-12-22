@@ -289,7 +289,7 @@ func TestReadyAddonSchedulesDriftReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds.Status.ObservedGeneration = ds.Generation
-	ds.Status.DesiredNumberScheduled, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady = 1, 1, 1
+	ds.Status.DesiredNumberScheduled, ds.Status.CurrentNumberScheduled, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady = 1, 1, 1, 1
 	if err := local.Status().Update(ctx, &ds); err != nil {
 		t.Fatal(err)
 	}
@@ -585,12 +585,17 @@ func TestCheckReadySaysWhyInTheWorkloadsWords(t *testing.T) {
 		Spec:   appsv1.DeploymentSpec{Replicas: &replicas, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "site-registry"}}},
 		Status: appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 1, UpdatedReplicas: 1},
 	}
+	// The Pod of the template before still runs, and is listed first.
+	old := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "site-registry-a", Namespace: "rlark-system", Labels: map[string]string{"app": "site-registry"}},
+		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "site-registry-x", Namespace: "rlark-system", Labels: map[string]string{"app": "site-registry"}},
 		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "registry",
 			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff", Message: "back-off 40s"}}}}},
 	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(deployment, pod).Build()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(deployment, old, pod).Build()
 	r := &pullReconciler{c: &Controller{Controller: base.Controller{LocalKubeClient: cl}}}
 	ready, msg, err := r.checkReady(ctx, &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: "site-registry"}})
 	want := "站点缓存不可用: Deployment site-registry: 1/1 updated, 0 ready; container registry CrashLoopBackOff: back-off 40s"
@@ -687,6 +692,8 @@ func TestCheckReadyRolledDaemonSetCountsReadyNodesOnly(t *testing.T) {
 			Status:     corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: ready}}},
 		}
 	}
+	unplaced := pod("", "2", corev1.ConditionFalse)
+	unplaced.Status = corev1.PodStatus{Phase: corev1.PodPending, Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Message: "Insufficient cpu"}}}
 	for _, test := range []struct {
 		name    string
 		policy  string
@@ -700,6 +707,12 @@ func TestCheckReadyRolledDaemonSetCountsReadyNodesOnly(t *testing.T) {
 			want:    "DaemonSet robot: waiting on r2 (to be updated)"},
 		{name: "whenIdle and a node in use", policy: `{"whenIdle":true}`,
 			objects: []client.Object{node("r1", corev1.ConditionTrue, ""), pod("r1", "2", corev1.ConditionTrue), node("r2", corev1.ConditionTrue, "fleet-station"), pod("r2", "1", corev1.ConditionTrue)}},
+		{name: "a Pod the scheduler placed nowhere", policy: `{}`,
+			objects: []client.Object{node("r1", corev1.ConditionTrue, ""), pod("r1", "2", corev1.ConditionTrue), unplaced},
+			want:    "DaemonSet robot: waiting on Pod p- (not scheduled: Insufficient cpu)"},
+		{name: "a node whose Pod was not made", policy: `{}`,
+			objects: []client.Object{node("r1", corev1.ConditionTrue, ""), pod("r1", "2", corev1.ConditionTrue), node("r2", corev1.ConditionTrue, "")},
+			want:    "DaemonSet robot: waiting on 1 node(s) without a Pod"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ds := &appsv1.DaemonSet{
@@ -709,6 +722,11 @@ func TestCheckReadyRolledDaemonSetCountsReadyNodesOnly(t *testing.T) {
 					Template:       corev1.PodTemplateSpec{Spec: corev1.PodSpec{NodeSelector: map[string]string{"rlark.io/robot-model": "s1u"}}},
 					UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType}},
 				Status: appsv1.DaemonSetStatus{ObservedGeneration: 2, DesiredNumberScheduled: 2, UpdatedNumberScheduled: 1, NumberReady: 1},
+			}
+			for _, object := range test.objects {
+				if _, isPod := object.(*corev1.Pod); isPod {
+					ds.Status.CurrentNumberScheduled++
+				}
 			}
 			cl := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(append(test.objects, ds)...).WithStatusSubresource(ds).Build()
 			r := &pullReconciler{c: &Controller{Controller: base.Controller{LocalKubeClient: cl}}}

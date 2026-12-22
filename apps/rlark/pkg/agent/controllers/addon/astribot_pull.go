@@ -397,8 +397,14 @@ func (r *pullReconciler) daemonSetNotReady(ctx context.Context, ds *appsv1.Daemo
 			return "", err
 		}
 		waiting, err := r.daemonSetWaitingOn(ctx, ds, &policy)
-		if err != nil || len(waiting) == 0 {
+		if err != nil {
 			return "", err
+		}
+		if missing := ds.Status.DesiredNumberScheduled - ds.Status.CurrentNumberScheduled; missing > 0 {
+			waiting = append(waiting, fmt.Sprintf("%d node(s) without a Pod", missing))
+		}
+		if len(waiting) == 0 {
+			return "", nil
 		}
 		return fmt.Sprintf("DaemonSet %s: waiting on %s", ds.Name, strings.Join(waiting, ", ")), nil
 	}
@@ -419,31 +425,33 @@ func (r *pullReconciler) daemonSetNotReady(ctx context.Context, ds *appsv1.Daemo
 	return "", nil
 }
 
-// podState says why a workload's Pod is not ready: the init container still running and the last line it
-// logged (a prewarm reports its progress there), a container waiting on an image pull or a crash, or the
-// scheduler's reason. Empty when nothing more specific is known.
+// podState says why a workload is not ready, from its first not-ready Pod that tells: the init container still
+// running and the last line it logged (a prewarm reports its progress there), a container waiting on an image pull
+// or a crash, or the scheduler's reason. Empty when nothing more specific is known.
 func (r *pullReconciler) podState(ctx context.Context, namespace string, selector map[string]string) string {
 	pods := &corev1.PodList{}
-	if err := r.c.LocalKubeClient.List(ctx, pods, client.InNamespace(namespace), client.MatchingLabels(selector)); err != nil || len(pods.Items) == 0 {
+	if err := r.c.LocalKubeClient.List(ctx, pods, client.InNamespace(namespace), client.MatchingLabels(selector)); err != nil {
 		return ""
 	}
-	pod := pods.Items[0]
-	for _, s := range pod.Status.InitContainerStatuses {
-		if s.State.Running != nil {
-			return fmt.Sprintf("init container %s running since %s: %s", s.Name, s.State.Running.StartedAt.Format("15:04:05"), r.lastLogLine(ctx, &pod, s.Name))
+	for _, pod := range pods.Items {
+		if rollout.PodReady(&pod) {
+			continue
 		}
-		if s.State.Waiting != nil {
-			return fmt.Sprintf("init container %s %s: %s", s.Name, s.State.Waiting.Reason, s.State.Waiting.Message)
+		for _, s := range pod.Status.InitContainerStatuses {
+			if s.State.Running != nil {
+				return fmt.Sprintf("init container %s running since %s: %s", s.Name, s.State.Running.StartedAt.Format("15:04:05"), r.lastLogLine(ctx, &pod, s.Name))
+			}
+			if s.State.Waiting != nil {
+				return fmt.Sprintf("init container %s %s: %s", s.Name, s.State.Waiting.Reason, s.State.Waiting.Message)
+			}
 		}
-	}
-	for _, s := range pod.Status.ContainerStatuses {
-		if s.State.Waiting != nil {
-			return fmt.Sprintf("container %s %s: %s", s.Name, s.State.Waiting.Reason, s.State.Waiting.Message)
+		for _, s := range pod.Status.ContainerStatuses {
+			if s.State.Waiting != nil {
+				return fmt.Sprintf("container %s %s: %s", s.Name, s.State.Waiting.Reason, s.State.Waiting.Message)
+			}
 		}
-	}
-	for _, c := range pod.Status.Conditions {
-		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
-			return "not scheduled: " + c.Message
+		if why := notScheduled(&pod); why != "" {
+			return why
 		}
 	}
 	return ""
@@ -460,7 +468,7 @@ func (r *pullReconciler) lastLogLine(ctx context.Context, pod *corev1.Pod, conta
 
 // daemonSetWaitingOn names, sorted, the nodes a DaemonSet waits for and why. Without a rollout policy every Pod
 // that is not ready counts. One RLark rolls waits only on Ready nodes: for a Pod not ready, or of the old template
-// once its node is idle if the policy asks for that.
+// once its node is idle if the policy asks for that. A Pod the scheduler placed on no node is named itself.
 func (r *pullReconciler) daemonSetWaitingOn(ctx context.Context, ds *appsv1.DaemonSet, policy *rlarkv1alpha1.RolloutPolicy) ([]string, error) {
 	pods := &corev1.PodList{}
 	if err := r.c.LocalKubeClient.List(ctx, pods, client.InNamespace(ds.Namespace), client.MatchingLabels(ds.Spec.Selector.MatchLabels)); err != nil {
@@ -468,9 +476,13 @@ func (r *pullReconciler) daemonSetWaitingOn(ctx context.Context, ds *appsv1.Daem
 	}
 	var waiting []string
 	for _, pod := range pods.Items {
-		ready := podReady(&pod)
+		ready := rollout.PodReady(&pod)
 		outdated := policy != nil && pod.Labels["pod-template-generation"] != ds.Annotations[appsv1.DeprecatedTemplateGeneration]
 		if ready && !outdated {
+			continue
+		}
+		if pod.Spec.NodeName == "" {
+			waiting = append(waiting, fmt.Sprintf("Pod %s (%s)", pod.Name, notScheduled(&pod)))
 			continue
 		}
 		node := &corev1.Node{}
@@ -498,13 +510,14 @@ func (r *pullReconciler) daemonSetWaitingOn(ctx context.Context, ds *appsv1.Daem
 	return waiting, nil
 }
 
-func podReady(pod *corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
+// notScheduled is the scheduler's reason for a Pod it placed on no node.
+func notScheduled(pod *corev1.Pod) string {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
+			return "not scheduled: " + c.Message
 		}
 	}
-	return false
+	return ""
 }
 
 func podWaitReason(pod *corev1.Pod, node *corev1.Node) string {
