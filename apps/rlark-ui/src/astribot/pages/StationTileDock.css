@@ -1,0 +1,216 @@
+/* The card's control dock, under the picture: a surface of the page's own palette, one status line above one row of
+   grouped controls. */
+.stations-page .station-tile-dock {
+  container: station-dock / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 4px;
+  min-width: 0;
+  padding: 8px 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 94%, var(--canvas));
+}
+
+.stations-page .station-tile-dock-status {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  min-width: 0;
+}
+
+/* Desired and actual are two capsules of the same height: the muted label names the question, the value answers
+   it, and only the robot's own report carries the semantic dot and tint. */
+.stations-page .station-tile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 23px;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--canvas) 58%, var(--panel));
+  white-space: nowrap;
+}
+
+.stations-page .station-tile-pill small { color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .05em; }
+.stations-page .station-tile-pill strong { color: var(--ink); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stations-page .station-tile-pill strong.is-muted { color: var(--muted); font-weight: 600; }
+.stations-page .station-tile-pill.is-vr span { font-size: 11px; font-weight: 600; }
+.stations-page .station-tile-pill.is-vr.is-ready { border-color: color-mix(in srgb, var(--green) 34%, var(--line)); }
+.stations-page .station-tile-pill.is-vr.is-ready span { color: var(--green-ink); }
+.stations-page .station-tile-pill.is-vr.is-warn { border-color: color-mix(in srgb, var(--orange) 40%, var(--line)); }
+.stations-page .station-tile-pill.is-vr.is-warn span { color: color-mix(in srgb, var(--orange) 80%, var(--ink)); }
+.stations-page .station-tile-pill.is-desired strong { color: color-mix(in srgb, var(--ink) 78%, var(--muted)); font-weight: 600; }
+
+.stations-page .station-tile-pill.is-actual::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.stations-page .station-tile-pill.is-actual.is-ready {
+  border-color: color-mix(in srgb, var(--green) 34%, var(--line));
+  background: color-mix(in srgb, var(--green) 9%, var(--panel));
+}
+
+.stations-page .station-tile-pill.is-actual.is-ready::before { background: var(--green); }
+.stations-page .station-tile-pill.is-actual.is-ready strong { color: var(--green-ink); }
+
+.stations-page .station-tile-pill.is-actual.is-powered {
+  border-color: color-mix(in srgb, var(--blue) 30%, var(--line));
+  background: color-mix(in srgb, var(--blue) 8%, var(--panel));
+}
+
+.stations-page .station-tile-pill.is-actual.is-powered::before { background: var(--blue); }
+.stations-page .station-tile-pill.is-actual.is-powered strong { color: color-mix(in srgb, var(--blue) 74%, var(--ink)); }
+
+.stations-page .station-tile-pill.is-actual.is-alert {
+  border-color: color-mix(in srgb, var(--red) 42%, var(--line));
+  background: color-mix(in srgb, var(--red) 10%, var(--panel));
+}
+
+.stations-page .station-tile-pill.is-actual.is-alert::before { background: var(--red); }
+.stations-page .station-tile-pill.is-actual.is-alert strong { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
+.stations-page .station-tile-pill.is-actual.is-unknown::before { background: var(--orange); }
+.stations-page .station-tile-pill.is-actual.is-unknown strong { color: color-mix(in srgb, var(--orange) 78%, var(--ink)); }
+
+.stations-page .station-tile-pill.is-actual.is-offline {
+  border-color: color-mix(in srgb, var(--orange) 34%, var(--line));
+  background: color-mix(in srgb, var(--orange) 9%, var(--panel));
+}
+
+.stations-page .station-tile-pill.is-actual.is-offline::before { background: var(--orange); }
+
+/* What was asked of the robot and how far it got, one chip each on the status line, with the long text in a tooltip. */
+.stations-page :is(.station-tile-restart, .station-tile-request, .station-tile-desired-pose, .station-tile-rejoin-status) {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stations-page :is(.station-tile-restart, .station-tile-request) {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The administrator's whole-machine restart, on the card: a chip carrying the state the Node records (submitted,
+   waiting with the tuner's reason, restarting, restarted, failed) and one control group of its own. */
+.stations-page .station-tile-restart.is-sending,
+.stations-page .station-tile-restart.is-submitted { color: color-mix(in srgb, var(--blue) 76%, var(--ink)); }
+
+.stations-page .station-tile-restart.is-waiting { color: color-mix(in srgb, var(--orange) 82%, var(--ink)); }
+.stations-page .station-tile-restart.is-acting { color: color-mix(in srgb, var(--orange) 76%, var(--ink)); }
+.stations-page .station-tile-restart.is-done { color: var(--green-ink); }
+
+.stations-page .station-tile-restart.is-failed,
+.stations-page .station-tile-restart.is-unconfirmed { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
+
+.stations-page .station-tile-action-group.is-restart { border-color: color-mix(in srgb, var(--orange) 46%, var(--line)); }
+.stations-page .station-tile-action-group.is-restart.is-blocked { opacity: .72; }
+.stations-page .station-tile-action.is-restart { color: color-mix(in srgb, var(--orange) 70%, var(--ink)); }
+.stations-page .station-tile-action.is-restart:hover:not(:disabled) { background: color-mix(in srgb, var(--orange) 14%, transparent); }
+
+/* A dock wide enough sets the state and the controls on one line, kept to the left so a text that comes or goes
+   never moves a button under the pointer. */
+@container station-dock (min-width: 600px) {
+  .stations-page .station-tile-dock-status { flex: 0 1 auto; margin-right: 6px; }
+}
+
+/* The dock's controls: power, driver, home and stop, and restart, each a capsule that wraps as a unit. The buttons name
+   themselves; the group's name is for assistive technology. Every action is always present; one the current state
+   cannot act on is disabled and explains itself. The wrappers are not boxes, so the texts follow the last button. */
+.stations-page .station-tile-actions,
+.stations-page .station-tile-action-group.is-pose { display: contents; }
+
+.stations-page .station-tile-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--canvas) 52%, var(--panel));
+}
+
+.stations-page .station-tile-action {
+  min-height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.stations-page .station-tile-action:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 12%, transparent); }
+
+/* The second half of each pair is the one that takes the machine down, so it answers in red on hover. */
+.stations-page .station-tile-action-group.is-power .station-tile-action + .station-tile-action:hover:not(:disabled),
+.stations-page .station-tile-action-group.is-driver .station-tile-action + .station-tile-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+  color: color-mix(in srgb, var(--red) 74%, var(--ink));
+}
+
+.stations-page .station-tile-action:focus-visible { outline: 2px solid color-mix(in srgb, var(--blue) 62%, transparent); outline-offset: 1px; }
+.stations-page .station-tile-action:disabled { opacity: .42; cursor: default; }
+
+#root .stations-page .station-tile-actions :is(.robot-pose-button, .robot-stop-button) {
+  justify-content: center;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--canvas) 52%, var(--panel));
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .stations-page .station-tile-actions .robot-pose-button:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 12%, transparent); }
+#root .stations-page .station-tile-actions .robot-pose-button:disabled { opacity: .52; }
+
+/* A robot wanted home that is not there: why, in the status line. */
+.stations-page .station-tile-desired-pose { color: color-mix(in srgb, var(--orange) 80%, var(--ink)); }
+
+/* The request's own progress: sending, accepted, then the robot's report or the reason it has not arrived. */
+.stations-page .station-tile-request.is-accepted,
+.stations-page .station-tile-request.is-sending { color: color-mix(in srgb, var(--blue) 76%, var(--ink)); }
+
+.stations-page .station-tile-request.is-observed { color: var(--green-ink); }
+.stations-page .station-tile-request.is-unconfirmed { color: color-mix(in srgb, var(--orange) 80%, var(--ink)); }
+.stations-page .station-tile-request.is-failed { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
+
+.stations-page .station-tile-action-note {
+  order: 1;
+  max-width: 100%;
+  color: color-mix(in srgb, var(--orange) 74%, var(--ink));
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+/* The call sits on the state line, at its end, where a calling robot is seen first. */
+.stations-page .station-tile-dock-status .station-tile-action.is-call { margin-left: auto; border: 1px solid var(--line); }
+
+.stations-page .station-tile-action.is-call.is-active {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #fff;
+}
