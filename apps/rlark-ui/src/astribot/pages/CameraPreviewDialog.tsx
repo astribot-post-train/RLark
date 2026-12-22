@@ -1,21 +1,23 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { Camera } from "lucide-react";
 import { request } from "../../api";
-import {
-  cameraFramePath, camerasPath, cameraStreamPath, type CameraCell, type CameraFps, type CameraMediaClient, type CameraView,
-} from "../lib/cameras";
-import { cameraFrames } from "../lib/cameraStream";
-import { cameraDisplayLatency } from "../lib/cameraLatency";
-import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import {
-  cameraTransportPlan, stationWhepEnabled, whepRetryBlocked, type WhepUiPhase,
-} from "../lib/cameraWhep";
-import { useCameraClock } from "../components/useCameraClock";
-import { useStationWhep } from "../components/useStationWhep";
+import { useCameraDialogMedia, type PreviewShot } from "../components/useCameraDialogMedia";
+import { useCameraTransport, usePageForeground } from "../components/useCameraTransport";
+import { bilingual } from "../i18n";
+import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";
+import type { WhepUiPhase } from "../lib/cameraWhep";
 import "./CameraPreviewDialog.css";
 
 function PreviewFrame({
-  whepOn, whepPlaying, whepPhase, whepVideo, cell, view, frame, zh, onLoad,
+  whepOn,
+  whepPlaying,
+  whepPhase,
+  whepVideo,
+  cell,
+  view,
+  frame,
+  zh,
+  onLoad,
 }: {
   whepOn: boolean;
   whepPlaying: boolean;
@@ -23,39 +25,99 @@ function PreviewFrame({
   whepVideo: RefObject<HTMLVideoElement | null>;
   cell?: CameraCell;
   view: CameraView;
-  frame?: { url: string; capturedAtMs?: number };
+  frame?: PreviewShot;
   zh: boolean;
-  onLoad: (image: HTMLImageElement, shown: { url: string; capturedAtMs?: number }) => void;
+  onLoad: (image: HTMLImageElement, shown: PreviewShot) => void;
 }) {
+  const t = bilingual(zh);
   const present = cell?.present !== false;
+  const picture = () => {
+    if (whepPhase === "unauthorized") {
+      return (
+        <div className="station-camera-dialog-blank">
+          <span className="status status-stopped"><i />{t("无权查看", "Not authorized")}</span>
+        </div>
+      );
+    }
+    if (frame) {
+      return <img src={frame.url} alt={cell?.name ?? view} onLoad={(event) => onLoad(event.currentTarget, frame)} />;
+    }
+    return (
+      <div className="station-camera-dialog-blank">
+        <Camera size={28} aria-hidden="true" />
+        <span>
+          {present
+            ? t("等待画面", "Waiting for a frame")
+            : t("这台机器人没有安装此相机", "This camera is not fitted")}
+        </span>
+      </div>
+    );
+  };
   return (
     <div className="station-camera-dialog-frame">
       {whepOn && present && <video ref={whepVideo} autoPlay playsInline muted hidden={!whepPlaying} />}
-      {!whepPlaying && (
-        whepPhase === "unauthorized" ? (
-          <div className="station-camera-dialog-blank">
-            <span className="status status-stopped"><i />{zh ? "无权查看" : "Not authorized"}</span>
-          </div>
-        ) : frame ? (
-          <img src={frame.url} alt={cell?.name ?? view} onLoad={(event) => onLoad(event.currentTarget, frame)} />
-        ) : (
-          <div className="station-camera-dialog-blank">
-            <Camera size={28} aria-hidden="true" />
-            <span>
-              {present
-                ? (zh ? "等待画面" : "Waiting for a frame")
-                : (zh ? "这台机器人没有安装此相机" : "This camera is not fitted")}
-            </span>
-          </div>
-        )
-      )}
+      {!whepPlaying && picture()}
     </div>
+  );
+}
+
+function PreviewFooter({
+  cell,
+  media: { actualFps, latency, reconnecting, refusal },
+  zh,
+}: {
+  cell?: CameraCell;
+  media: ReturnType<typeof useCameraDialogMedia>;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  const present = cell?.present !== false;
+  return (
+    <footer className="station-camera-dialog-foot">
+      {cell && present && <span className={`status status-${cell.tone}`}><i />{cell.badge}</span>}
+      {present && (
+        <small className="station-preview-actual-fps">
+          {t("实测", "Measured")} {actualFps === null ? "—" : `${actualFps.toFixed(1)} FPS`}
+        </small>
+      )}
+      {present && (
+        <small
+          className="station-preview-latency"
+          title={t(
+            "从 ROS 采集时间戳到浏览器绘制机会的估算。± 为浏览器对时误差。",
+            "Estimate from ROS capture time to the browser paint opportunity. ± is the browser clock uncertainty.",
+          )}
+        >
+          {t("端到端延迟", "End-to-end latency")}{" "}
+          {latency ? `≈ ${Math.round(latency.elapsedMs)} ms (±${Math.ceil(latency.uncertaintyMs)} ms)` : "—"}
+        </small>
+      )}
+      {reconnecting && (
+        <small role="status">
+          {t("视频流中断，正在重连", "Stream interrupted, reconnecting")}
+          {refusal && ` · ${refusal}`}
+        </small>
+      )}
+      {cell?.note && <small>{cell.note}</small>}
+      {cell?.advice && <small>{cell.advice}</small>}
+    </footer>
   );
 }
 
 // Open a single stream for the selected camera at the page's preview rate. A page with its own media client and no
 // WHEP (the guest operator page) gets still frames only, and only of a camera that has sent one.
-export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDismiss, allowWhep = true, mediaClient, nodeUID }: {
+export function CameraPreviewDialog({
+  node,
+  namespace,
+  view,
+  cell,
+  zh,
+  fps,
+  onDismiss,
+  allowWhep = true,
+  mediaClient,
+  nodeUID,
+}: {
   node: string;
   namespace: string;
   view: CameraView;
@@ -67,29 +129,15 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
   mediaClient?: CameraMediaClient;
   nodeUID?: string;
 }) {
-  const load = mediaClient?.request ?? request;
-  const fetchable = cell?.present !== false && (!mediaClient || Boolean(cell?.frames));
+  const t = bilingual(zh);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [frame, setFrame] = useState<{ url: string; capturedAtMs?: number }>();
-  const [actualFps, setActualFps] = useState<number | null>(null);
-  const [latency, setLatency] = useState<ReturnType<typeof cameraDisplayLatency>>();
-  const paint = useRef(0);
-  const [liveGranted, setLiveGranted] = useState(false);
-  const [reconnecting, setReconnecting] = useState(false);
-  const [refusal, setRefusal] = useState("");
-  const whepOn = allowWhep && stationWhepEnabled(node);
-  const guestSnapshot = Boolean(mediaClient && !allowWhep);
-  const previewIdentity = guestSnapshot ? [namespace, node, nodeUID].filter(Boolean).join(" · ") : node;
-  const [foreground, setForeground] = useState(!document.hidden);
   const whepVideo = useRef<HTMLVideoElement>(null);
+  const foreground = usePageForeground();
+  const present = cell?.present !== false;
+  const fetchable = present && (!mediaClient || Boolean(cell?.frames));
+  const stillsOnly = Boolean(mediaClient && !allowWhep);
 
-  useEffect(() => {
-    const visibility = () => setForeground(!document.hidden);
-    document.addEventListener("visibilitychange", visibility);
-    return () => document.removeEventListener("visibilitychange", visibility);
-  }, []);
-
-  const { granted: whepGranted, phase: whepPhase } = useStationWhep(whepVideo, {
+  const transport = useCameraTransport(whepVideo, {
     leaseID: `dialog:${namespace}/${node}/${view}`,
     priority: "dialog",
     node,
@@ -97,26 +145,27 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
     view,
     fps,
     nodeUID,
-    enabled: whepOn && foreground && cell?.present !== false,
+    mediaClient,
+    allowWhep,
+    whepWanted: foreground && present,
+    mjpegWanted: fetchable && !stillsOnly,
+    showing: true,
   });
-
-  const whepQueued = whepOn && !whepGranted && whepPhase !== "mjpeg" && !whepRetryBlocked(whepPhase);
-  const whepPlaying = whepGranted && whepPhase === "playing";
-  const whepTransport = whepOn
-    ? cameraTransportPlan({ whepEnabled: true, phase: whepQueued ? "rate-limited" : whepPhase, mjpegGranted: liveGranted })
-    : undefined;
-  const mjpegWanted = !guestSnapshot && (whepOn ? Boolean(whepTransport?.requestMjpeg) : true);
-  const cameraClock = useCameraClock(node, namespace, fetchable && liveGranted && mjpegWanted, {
-    requestJson: mediaClient?.requestJson,
-    path: camerasPath(node, namespace, nodeUID),
-    cacheKey: nodeUID ? `${namespace}/${node}/${nodeUID}` : undefined,
+  const media = useCameraDialogMedia({
+    node,
+    namespace,
+    view,
+    fps,
+    nodeUID,
+    fetchable,
+    requestMjpeg: transport.requestMjpeg,
+    liveGranted: transport.liveGranted,
+    // Technical and 429 fallbacks use the still-frame endpoint, as does the guest's snapshot-only preview. 401/403
+    // never reach it.
+    wantsStills: foreground && fetchable && (stillsOnly || transport.whepNeedsStill),
+    load: mediaClient?.request ?? request,
+    cameraClock: transport.cameraClock,
   });
-
-  useEffect(() => {
-    if (guestSnapshot || !fetchable) return;
-    if (whepOn && !cameraTransportPlan({ whepEnabled: true, phase: whepPhase, mjpegGranted: false }).requestMjpeg) return;
-    return cameraMediaScheduler.acquire(`dialog:${namespace}/${node}/${view}`, "dialog", setLiveGranted);
-  }, [node, namespace, view, fetchable, whepOn, whepPhase, guestSnapshot]);
 
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
@@ -128,161 +177,37 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
     return () => element.removeEventListener("close", closed);
   }, []);
 
-  useEffect(() => {
-    setFrame(undefined);
-    setActualFps(null);
-    setLatency(undefined);
-    setReconnecting(false);
-    if (!fetchable || guestSnapshot || !liveGranted || !mjpegWanted) return;
-    let connection: AbortController | undefined;
-    let retry = 0;
-    let sample = 0;
-    let url = "";
-    let previousUrl = "";
-
-    const connect = async () => {
-      if (document.hidden || connection) return;
-      const controller = new AbortController();
-      connection = controller;
-      let distinct = 0;
-      let measuredAt = 0;
-      let reason = "";
-      try {
-        sample = window.setInterval(() => {
-          if (!measuredAt) return;
-          const now = performance.now();
-          setActualFps(distinct * 1000 / (now - measuredAt));
-          setLatency((value) => value && now - value.displayAt < 2000 ? value : undefined);
-          distinct = 0;
-          measuredAt = now;
-        }, 1000);
-        for await (const { jpeg, capturedAtMs } of cameraFrames(cameraStreamPath(node, namespace, view, fps, nodeUID), controller.signal)) {
-          if (connection !== controller || controller.signal.aborted) break;
-          setReconnecting(false);
-          if (measuredAt) distinct++;
-          else measuredAt = performance.now();
-          if (previousUrl) URL.revokeObjectURL(previousUrl);
-          previousUrl = url;
-          url = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
-          setFrame({ url, capturedAtMs });
-        }
-      } catch (error) {
-        reason = (error as Error).message;
-      } finally {
-        controller.abort();
-        if (connection === controller) {
-          window.clearInterval(sample);
-          connection = undefined;
-          setActualFps(null);
-          setLatency(undefined);
-          setReconnecting(true);
-          setRefusal(reason);
-          if (!document.hidden) retry = window.setTimeout(() => void connect(), 1500);
-        }
-      }
-    };
-
-    const disconnect = () => {
-      window.clearTimeout(retry);
-      window.clearInterval(sample);
-      window.cancelAnimationFrame(paint.current);
-      const active = connection;
-      connection = undefined;
-      active?.abort();
-    };
-    const visibility = () => {
-      if (document.hidden) {
-        disconnect();
-        setActualFps(null);
-        setLatency(undefined);
-      } else {
-        void connect();
-      }
-    };
-    document.addEventListener("visibilitychange", visibility);
-    // Give the background stream time to close before opening the dialog stream.
-    retry = window.setTimeout(() => void connect(), 100);
-    return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      disconnect();
-      if (url) URL.revokeObjectURL(url);
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
-    };
-  }, [node, namespace, view, fetchable, guestSnapshot, fps, liveGranted, mjpegWanted, nodeUID]);
-
-  // Technical and 429 fallbacks use the still-frame endpoint, as does the guest's snapshot-only preview. 401/403
-  // never reach it.
-  useEffect(() => {
-    if (!foreground || !fetchable || (!guestSnapshot && (!whepOn || !whepTransport?.requestSnapshot))) return;
-    let stopped = false;
-    let timer = 0;
-    let inFlight: AbortController | undefined;
-    let url = "";
-    const ask = async () => {
-      if (inFlight) return;
-      const controller = new AbortController();
-      inFlight = controller;
-      try {
-        const response = await load(cameraFramePath(node, namespace, view, nodeUID), {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
-        });
-        const blob = await response.blob();
-        if (controller.signal.aborted) return;
-        if (url) URL.revokeObjectURL(url);
-        url = URL.createObjectURL(blob);
-        setFrame({ url });
-        setReconnecting(false);
-      } catch {
-        // Keep the last snapshot; do not open a WHEP offer from here.
-      } finally {
-        if (inFlight === controller) inFlight = undefined;
-        if (!stopped) timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
-      }
-    };
-    timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs(1800, 300));
-    return () => {
-      stopped = true;
-      inFlight?.abort();
-      window.clearTimeout(timer);
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [foreground, fetchable, guestSnapshot, whepOn, whepTransport?.requestSnapshot, node, namespace, view, nodeUID, load]);
-
-  const measurePaint = (image: HTMLImageElement, shown: { url: string; capturedAtMs?: number }) => {
-    window.cancelAnimationFrame(paint.current);
-    paint.current = window.requestAnimationFrame(() => {
-      if (document.hidden || !image.isConnected || image.currentSrc !== shown.url) return;
-      setLatency(cameraDisplayLatency(shown.capturedAtMs, performance.now(), cameraClock.current));
-    });
-  };
-
-  const title = `${cell?.name ?? view} · ${zh ? "相机" : "Camera"}`;
-  return <dialog ref={dialog} className="station-camera-dialog" aria-labelledby="station-camera-dialog-title">
-    <header className="station-camera-dialog-head">
-      <div><span className="station-camera-dialog-eyebrow">{previewIdentity}</span><h3 id="station-camera-dialog-title">{title}</h3></div>
-      <button type="button" className="secondary-button station-camera-dialog-close" onClick={() => dialog.current?.close()} aria-label={zh ? "关闭" : "Close"} autoFocus>×</button>
-    </header>
-    <PreviewFrame
-      whepOn={whepOn}
-      whepPlaying={whepPlaying}
-      whepPhase={whepPhase}
-      whepVideo={whepVideo}
-      cell={cell}
-      view={view}
-      frame={frame}
-      zh={zh}
-      onLoad={measurePaint}
-    />
-    <footer className="station-camera-dialog-foot">
-      {cell && cell.present !== false && <span className={`status status-${cell.tone}`}><i />{cell.badge}</span>}
-      {cell?.present !== false && <small className="station-preview-actual-fps">{zh ? "实测" : "Measured"} {actualFps === null ? "—" : `${actualFps.toFixed(1)} FPS`}</small>}
-      {cell?.present !== false && <small className="station-preview-latency" title={zh ? "从 ROS 采集时间戳到浏览器绘制机会的估算。± 为浏览器对时误差。" : "Estimate from ROS capture time to the browser paint opportunity. ± is the browser clock uncertainty."}>
-        {zh ? "端到端延迟" : "End-to-end latency"} {latency ? `≈ ${Math.round(latency.elapsedMs)} ms (±${Math.ceil(latency.uncertaintyMs)} ms)` : "—"}
-      </small>}
-      {reconnecting && <small role="status">{zh ? "视频流中断，正在重连" : "Stream interrupted, reconnecting"}{refusal && ` · ${refusal}`}</small>}
-      {cell?.note && <small>{cell.note}</small>}
-      {cell?.advice && <small>{cell.advice}</small>}
-    </footer>
-    <div className="station-toast-host" aria-live="polite" />
-  </dialog>;
+  const identity = stillsOnly ? [namespace, node, nodeUID].filter(Boolean).join(" · ") : node;
+  return (
+    <dialog ref={dialog} className="station-camera-dialog" aria-labelledby="station-camera-dialog-title">
+      <header className="station-camera-dialog-head">
+        <div>
+          <span className="station-camera-dialog-eyebrow">{identity}</span>
+          <h3 id="station-camera-dialog-title">{`${cell?.name ?? view} · ${t("相机", "Camera")}`}</h3>
+        </div>
+        <button
+          type="button"
+          className="secondary-button station-camera-dialog-close"
+          onClick={() => dialog.current?.close()}
+          aria-label={t("关闭", "Close")}
+          autoFocus
+        >
+          ×
+        </button>
+      </header>
+      <PreviewFrame
+        whepOn={transport.whepOn}
+        whepPlaying={transport.whepPlaying}
+        whepPhase={transport.whepPhase}
+        whepVideo={whepVideo}
+        cell={cell}
+        view={view}
+        frame={media.frame}
+        zh={zh}
+        onLoad={media.measurePaint}
+      />
+      <PreviewFooter cell={cell} media={media} zh={zh} />
+      <div className="station-toast-host" aria-live="polite" />
+    </dialog>
+  );
 }

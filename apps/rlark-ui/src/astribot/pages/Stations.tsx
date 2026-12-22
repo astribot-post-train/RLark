@@ -15,7 +15,7 @@ import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import type { FleetViewMode } from "../lib/stationFleet";
 import { publicEdition } from "../lib/webBase";
-import { FleetPagination } from "./CameraWallView";
+import { FleetPagination } from "../components/FleetPagination";
 import type { StationCardVariant } from "./StationCard";
 import {
   StationCardItem,

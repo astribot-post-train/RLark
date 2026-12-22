@@ -18,7 +18,7 @@ import {
   type FleetSortKey,
   type FleetStation,
 } from "../lib/stationFleet";
-import { WALL_PAGE_SIZE } from "./CameraWallView";
+import { WALL_PAGE_SIZE } from "../lib/cameraWallLayout";
 import type { FleetGroup } from "./StationListParts";
 import type { SummaryFilter } from "./StationsSharedView";
 import { keyOf, selectionKey } from "./useStationsData";

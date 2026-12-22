@@ -19,6 +19,8 @@ const operator = (await Promise.all([
 const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
 const card = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/CameraStrip.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
 ])).join("\n");
@@ -27,7 +29,11 @@ const panel = (await Promise.all([
   readFile(new URL("../src/astribot/pages/StationDetailSections.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationDetailPanel.tsx", import.meta.url), "utf8"),
 ])).join("\n");
-const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
+const dialog = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useCameraDialogMedia.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
+])).join("\n");
 const dialogShell = await readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8");
 const fields = await readFile(new URL("../src/astribot/pages/StationFields.tsx", import.meta.url), "utf8");
 const nodeLinks = await readFile(new URL("../src/astribot/components/NodeLinks.tsx", import.meta.url), "utf8");
@@ -562,22 +568,31 @@ test("fleet views share KPI filters and select across all loaded pages", () => {
 
 test("only virtual rows mount and live connections use shared view budgets and dialog priority", async () => {
   const table = await readFile(new URL("../src/astribot/pages/StationsTableView.tsx", import.meta.url), "utf8");
-  const wall = await readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8");
+  const wall = (await Promise.all([
+    readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/lib/cameraWallLayout.ts", import.meta.url), "utf8"),
+  ])).join("\n");
   assert.match(table, /computeVirtualWindow\([\s\S]*?overscan: 8/);
   assert.match(table, /items\.slice\(startIndex, endIndex\)/);
   assert.doesNotMatch(table, /cameraStreamPath|useCameraClock/);
   assert.match(card, /memo\(\s*function StationCard/);
   assert.match(card, /cameraMediaScheduler\.acquire\(leaseID/);
   assert.match(card, /cameraMediaScheduler\.promote\(leaseID, "pinned"\)/);
-  assert.match(card, /useCameraClock\(node, namespace, mediaActive && streaming,/);
+  assert.match(card, /const wantsLive = mediaActive && previewActive/);
+  assert.match(card, /mjpegWanted: wantsLive/);
+  assert.match(card, /useCameraClock\(node, namespace, streaming,/);
   assert.match(wall, /WALL_PAGE_SIZE = WALL_COLUMNS \* WALL_ROWS/);
   assert.match(wall, /setMaxLiveStreams\(WALL_PAGE_SIZE\)/);
   assert.match(page, /if \(view !== "wall"\) cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
-  assert.match(dialog, /cameraMediaScheduler\.acquire\(.*"dialog", setLiveGranted\)/);
+  assert.match(dialog, /priority: "dialog"/);
+  assert.match(dialog, /cameraMediaScheduler\.acquire\(leaseID, priority, setLiveGranted\)/);
 });
 
 test("the camera wall centers a real 16:9 frame instead of letterboxing a full-width cell", async () => {
-  const wall = await readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8");
+  const wall = (await Promise.all([
+    readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/lib/cameraWallLayout.ts", import.meta.url), "utf8"),
+  ])).join("\n");
   assert.match(wall, /function wallFrameSize/);
   assert.match(wall, /const widthFit = \(contentWidth - padX - \(columns - 1\) \* gap\) \/ columns/);
   assert.match(wall, /const heightFit\s*=\s*\(contentHeight - \(rows - 1\) \* gap\) \/ rows - statusH/);

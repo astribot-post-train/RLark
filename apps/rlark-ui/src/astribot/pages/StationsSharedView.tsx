@@ -17,7 +17,7 @@ import type {
   FleetViewMode,
   SummaryFilter,
 } from "../lib/stationFleet";
-import { FleetPagination } from "./CameraWallView";
+import { FleetPagination } from "../components/FleetPagination";
 
 export type { SummaryFilter };
 
