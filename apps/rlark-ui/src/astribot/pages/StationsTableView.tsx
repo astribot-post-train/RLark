@@ -146,6 +146,22 @@ function PowerButtons({ item, busy, zh, onPower }: Pick<RowProps, "item" | "busy
   });
 }
 
+function RecoveryButtons({
+  item, rechecking, zh, onRecheck, onRejoin,
+}: Pick<RowProps, "item" | "rechecking" | "zh" | "onRecheck" | "onRejoin">) {
+  const t = bilingual(zh);
+  return (
+    <>
+      <button type="button" disabled={rechecking} onClick={() => onRecheck(item)}>
+        {t("重新检测", "Re-check")}
+      </button>
+      <button type="button" onClick={() => onRejoin(item)}>
+        {t("重新接入", "Rejoin")}
+      </button>
+    </>
+  );
+}
+
 function LastReport({ heartbeatMs, zh }: { heartbeatMs: number; zh: boolean }) {
   if (!heartbeatMs) return <small>—</small>;
   const lastSeen = new Date(heartbeatMs);
@@ -237,14 +253,7 @@ function StationRow({
           <PowerButtons item={item} busy={busy} zh={zh} onPower={onPower} />
         )}
         {phase === "Offline" && (
-          <>
-            <button type="button" disabled={rechecking} onClick={() => onRecheck(item)}>
-              {t("重新检测", "Re-check")}
-            </button>
-            <button type="button" onClick={() => onRejoin(item)}>
-              {t("重新接入", "Rejoin")}
-            </button>
-          </>
+          <RecoveryButtons item={item} rechecking={rechecking} zh={zh} onRecheck={onRecheck} onRejoin={onRejoin} />
         )}
         <button
           id={`station-expand-${namespace}-${name}`}
