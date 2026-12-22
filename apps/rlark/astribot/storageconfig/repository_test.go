@@ -72,6 +72,10 @@ func TestAddSiteClassRepairsEndpointAfterPartialWrite(t *testing.T) {
 		return false, nil, nil
 	})
 	others := []string{"rlark-one"}
+	corrupt := identity.DeepCopy()
+	corrupt.Name, corrupt.Data, corrupt.StringData = "sc-corrupt", nil, nil
+	_, err = AddClusterToSiteClasses(ctx, fake.NewSimpleClientset(corrupt), namespace, cluster, others)
+	require.ErrorContains(t, err, "sc-corrupt")
 	_, err = AddClusterToSiteClasses(ctx, client, namespace, cluster, others)
 	require.True(t, apierrors.IsServiceUnavailable(err))
 	added, err := AddClusterToSiteClasses(ctx, client, namespace, cluster, others)

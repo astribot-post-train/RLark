@@ -175,7 +175,10 @@ func addClusterToClass(ctx context.Context, client kubernetes.Interface, namespa
 		return "", nil
 	}
 	id, stored, err := ClassFromSecret(current)
-	if err != nil || stored.Type != storageref.TypeS3 {
+	if err != nil {
+		return "", err
+	}
+	if stored.Type != storageref.TypeS3 {
 		return "", nil
 	}
 	if !slices.Contains(stored.Clusters, cluster) {
