@@ -1,0 +1,87 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// host is a machine for the scripts that work on absolute paths: the bundle's scripts with /etc, /var, /run and /opt
+// moved under a directory, and the commands they call as stubs.
+type host struct {
+	t    *testing.T
+	root string
+}
+
+func newHost(t *testing.T) host {
+	h := host{t, t.TempDir()}
+	// A stand-in answers with success and nothing, unless a test says otherwise.
+	for _, command := range []string{"systemctl", "kubeadm", "kubelet", "kubectl", "ip", "mount", "umount", "sleep", "mkfs.ext4", "debugfs", "ctr", "findmnt", "numfmt", "modprobe"} {
+		h.command(command, "")
+	}
+	h.command("id", "echo 0")
+	h.write("var/lib/rlark/bootstrap/import.log", "")
+	moved := strings.NewReplacer("/etc/", h.root+"/etc/", "/var/", h.root+"/var/", "/run/", h.root+"/run/", "/opt/", h.root+"/opt/")
+	scripts, _ := filepath.Glob("*.sh")
+	for _, script := range scripts {
+		data, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.write("var/lib/rlark/bootstrap/"+script, moved.Replace(string(data)))
+	}
+	return h
+}
+
+func (h host) path(name string) string { return filepath.Join(h.root, name) }
+
+func (h host) write(name, content string) {
+	h.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(h.path(name)), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(h.path(name), []byte(content), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// command makes a stand-in for a program, on the PATH and in the bundle; each call is a line of the file calls.
+func (h host) command(name, body string) {
+	script := "#!/bin/sh\necho \"" + name + " $*\" >> " + h.path("calls") + "\n" + body + "\n"
+	h.write("bin/"+name, script)
+	h.write("var/lib/rlark/bootstrap/bin/"+name, script)
+}
+
+func (h host) exists(name string) bool {
+	_, err := os.Stat(h.path(name))
+	return err == nil
+}
+
+func (h host) calls() string {
+	data, _ := os.ReadFile(h.path("calls"))
+	return string(data)
+}
+
+// run gives a shell script to dash on the machine.
+func (h host) run(script string, environment ...string) (string, error) {
+	command := exec.Command("dash", "-c", "cd "+h.path("var/lib/rlark/bootstrap")+"\n"+script)
+	command.Env = append(append(os.Environ(), "PATH="+h.path("bin")+":"+os.Getenv("PATH")), environment...)
+	output, err := command.CombinedOutput()
+	return string(output), err
+}
+
+// the old control plane has stopped.
+func TestASuccessorRefusesBeforeItWaitsForTheSnapshot(t *testing.T) {
+	h := newHost(t)
+	h.write("etc/kubernetes/manifests/kube-apiserver.yaml", "")
+	h.write("var/lib/rlark/bootstrap/station-bootstrap", "#!/bin/sh\ntouch "+h.path("asked")+"\n")
+	output, err := h.run("./control-plane.sh", "CONTROL_PLANE_NAME=cp.test.rlark.internal", "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
+	if err == nil || !strings.Contains(output, "is the control plane of a cluster already") {
+		t.Fatalf("not refused: %v\n%s", err, output)
+	}
+	if h.exists("asked") {
+		t.Fatal("the snapshot was asked for before the machine refused")
+	}
+}

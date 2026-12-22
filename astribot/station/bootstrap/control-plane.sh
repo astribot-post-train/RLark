@@ -25,6 +25,8 @@
 #
 # In order:
 #   pre-flight  every refusal, before anything is changed
+#   snapshot    with FROM_CONTROL_PLANE, the wait for the old control plane to
+#               be handed over: it is not stopped for a machine that refuses
 #   leave       a machine that is a node of another cluster is drained there
 #               with its kubelet's credentials and leaves: its pods, the
 #               kubelet's state and the CNI configuration go; the container
@@ -132,9 +134,10 @@ unanswered() {
   grep -q '"endpoint"' "$(tunnel_document)" && ! "$B/bin/station-gateway" --config "$(tunnel_document)" --status 2>/dev/null | grep -q '"lastHandshake":"'
 }
 # same_cluster: this machine is a node of the very cluster whose control
-# plane it takes over (FROM_SNAPSHOT): the cluster's CA is the one it trusts.
+# plane it takes over: the cluster's CA is the one it trusts (FROM_SNAPSHOT); a
+# control plane that hands over gives its snapshot to a node of its own only.
 same_cluster() {
-  [ -n "${FROM_SNAPSHOT:-}" ] && [ -e $K/pki/ca.crt ] && tar -xOf "$FROM_SNAPSHOT/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt
+  [ -n "${FROM_CONTROL_PLANE:-}" ] || [ -n "${FROM_SNAPSHOT:-}" ] && [ -e $K/pki/ca.crt ] && tar -xOf "$FROM_SNAPSHOT/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt
 }
 # --- Pre-flight: every refusal comes before anything is changed.
 preflight_settings() {
@@ -143,15 +146,6 @@ preflight_settings() {
   { echo "$name" | grep -q -E '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' && echo "$name" | grep -q '[a-z]'; } ||
     fail "CONTROL_PLANE_NAME=$name is not a name. An address is not accepted: a control plane that is known by an address cannot move without every node's certificates and kubeconfig changing"
   [ -n "${POD_SUBNET:-}" ] && [ -n "${SERVICE_SUBNET:-}" ] || fail "POD_SUBNET and SERVICE_SUBNET are required: the cluster's pod and Service networks, which no other cluster of the site may use"
-  # The control plane that was handed over to this node gives it its last
-  # snapshot and the cluster's keys, for this node's kubelet certificate. It may
-  # be asked before it is handed over: this waits.
-  if [ -n "${FROM_CONTROL_PLANE:-}" ] && ! initialized; then
-    FROM_SNAPSHOT=$HANDOVER
-    fetched() { [ -e $HANDOVER/pki.tar ] || "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"; }
-    wait_for 120 5 fetched ||
-      fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min ($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with SUCCESSOR=$node)"
-  fi
   [ ! -e $K/manifests/kube-apiserver.yaml ] || [ -e "$S/init-started" ] ||
     fail "this machine is the control plane of a cluster already ($(sed -n 's/^ *server: //p' $K/admin.conf 2>/dev/null)): that cluster ends when it leaves, which is not this command's to decide"
   if [ -e $K/kubelet.conf ]; then
@@ -247,6 +241,19 @@ preflight_passed() {
     fi
     exit 0
   fi
+}
+
+# --- snapshot: the control plane that was handed over to this node gives it its
+# last snapshot and the cluster's keys, for this node's kubelet certificate. It
+# may be asked before it is handed over: this waits (move-control-plane.sh hands
+# it over once the pre-flight has passed here).
+handed_over_snapshot() {
+  { [ -n "${FROM_CONTROL_PLANE:-}" ] && ! initialized; } || return 0
+  FROM_SNAPSHOT=$HANDOVER
+  fetched() { [ -e $HANDOVER/pki.tar ] || "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"; }
+  wait_for 120 5 fetched ||
+    fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min ($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with SUCCESSOR=$node)"
+  snapshot=$(ls -1t "$FROM_SNAPSHOT"/etcd-*.db | head -1)
 }
 
 # --- leave: a node of another cluster is drained there and leaves it. This
@@ -570,6 +577,7 @@ preflight_settings
 preflight_resources
 preflight_machine
 preflight_passed "${1:-}"
+handed_over_snapshot
 install -d "$S" "$ETCD_SNAPSHOT_DIR"
 echo "$name" > "$S/name"
 echo "$ETCD_SNAPSHOT_DIR" > "$S/snapshot-dir"

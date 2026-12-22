@@ -83,7 +83,7 @@
 |---|---|
 | `admit-node.sh` | 发入网码，打印机器上要执行的一行 |
 | `migrate-node.sh` | 把节点从一个集群迁到另一个，不登录机器；保留运行时、镜像、WireGuard 密钥和隧道地址 |
-| `move-control-plane.sh` | 把控制面交给集群里另一台节点（`handover`、`FROM_CONTROL_PLANE`） |
+| `move-control-plane.sh` | 把控制面交给集群里另一台节点（`handover`、`FROM_CONTROL_PLANE`）；接手的节点预检通过后才停旧控制面，`SiteNetwork` 的 `spec.names` 里要有控制面的名字 |
 | `upgrade-cluster.sh` | 逐台升级 Kubernetes，镜像是发布构建的 `rlark/node-bootstrap:ci-<r7>-installer-live` |
 | `node-volumes.sh` | 把旧节点的数据挪进声明的节点卷（节点停一次） |
 | `calico*.sh` | Calico 直连 API 端点、升级 |

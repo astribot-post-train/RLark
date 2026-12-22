@@ -561,8 +561,8 @@ move_cp() {
 #!/bin/bash
 shift 2   # --kubeconfig FILE
 case "\$*" in
-*"get sitenetwork default"*) echo '{"spec":{"names":[{"name":"$ROBOT","address":"'\$(cat $D/name-address)'"},{"name":"$OFFICE","address":"${TUN[office]}"}]}}' ;;
-*"patch sitenetwork default"*) python3 -c 'import json,sys; print(next(n["address"] for n in json.load(sys.stdin)["spec"]["names"] if n["name"] == sys.argv[1]))' $ROBOT > $D/name-address
+*"get sitenetwork default"*) printf '%s\n' $ROBOT $OFFICE ;;
+*"patch sitenetwork default"*) python3 -c 'import json,sys; print(next(p["value"] for p in json.loads(sys.argv[1]) if p["op"] == "replace"))' "\${@: -1}" > $D/name-address
   for node in ${!TUN[*]}; do [[ \$(bash $0 tun \$node) != \$(cat $D/name-address) ]] || echo \$node > $D/robot-cp; done; bash $0 tunnels ;;
 *) exec docker exec -i -e PATH=/opt/rlark/bin:/usr/bin:/bin $P-robot2 kubectl --kubeconfig /root/admin.conf "\$@" ;;
 esac
