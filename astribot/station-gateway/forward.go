@@ -95,16 +95,22 @@ func tableScript(table, hook, chain string, rules, listed []string) string {
 			retired = append(retired, "-D"+strings.TrimPrefix(line, "-A"))
 		}
 	}
+	asStated := exists && entries == 1 && slices.Equal(has, rules) && len(retired) == 0
+	if len(rules) == 0 {
+		asStated = !exists && entries == 0
+	}
+	if asStated {
+		return ""
+	}
 	var script []string
-	switch {
-	case len(rules) == 0 && (exists || entries > 0):
+	if len(rules) == 0 {
 		for range entries {
 			script = append(script, "-D "+hook+" -j "+chain)
 		}
 		if exists {
 			script = append(script, "-F "+chain, "-X "+chain)
 		}
-	case len(rules) > 0 && (!exists || !slices.Equal(has, rules) || entries != 1 || len(retired) > 0):
+	} else {
 		// Declaring the chain empties it; the rules follow.
 		script = append(append(script, ":"+chain+" - [0:0]"), rules...)
 		for ; entries > 1; entries-- {
@@ -114,8 +120,6 @@ func tableScript(table, hook, chain string, rules, listed []string) string {
 			script = append(script, "-I "+hook+" 1 -j "+chain)
 		}
 		script = append(script, retired...)
-	default:
-		return ""
 	}
 	return "*" + table + "\n" + strings.Join(script, "\n") + "\nCOMMIT\n"
 }

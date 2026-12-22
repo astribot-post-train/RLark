@@ -16,8 +16,6 @@ import (
 )
 
 const owner = "rlark-station-gateway/v1"
-const routeProtocol = 242
-const routePriority = 49321
 
 // deviceConfig returns only what differs from the kernel device. An unchanged
 // peer is not sent at all, so adding or removing one node never touches the
@@ -48,9 +46,10 @@ func deviceConfig(d *desired, key wgtypes.Key, current *wgtypes.Device) (wgtypes
 	for _, want := range d.peers {
 		wanted[want.PublicKey] = true
 		got, ok := existing[want.PublicKey]
-		changed := !ok || want.Endpoint != nil && (got.Endpoint == nil || want.Endpoint.String() != got.Endpoint.String()) ||
-			*want.PersistentKeepaliveInterval != got.PersistentKeepaliveInterval
-		if changed || prefixesOf(want.AllowedIPs) != prefixesOf(got.AllowedIPs) {
+		endpointMoved := want.Endpoint != nil && (got.Endpoint == nil || want.Endpoint.String() != got.Endpoint.String())
+		keepaliveChanged := *want.PersistentKeepaliveInterval != got.PersistentKeepaliveInterval
+		prefixesChanged := prefixesOf(want.AllowedIPs) != prefixesOf(got.AllowedIPs)
+		if !ok || endpointMoved || keepaliveChanged || prefixesChanged {
 			cfg.Peers = append(cfg.Peers, want)
 		}
 	}
@@ -80,10 +79,9 @@ func (r *redial) due(d *desired, current *wgtypes.Device, now time.Time) bool {
 	for _, p := range d.peers {
 		dialled[p.PublicKey] = p.Endpoint != nil
 	}
-	unanswered := false
-	for _, p := range current.Peers {
-		unanswered = unanswered || dialled[p.PublicKey] && now.Sub(p.LastHandshakeTime) > handshakeAge
-	}
+	unanswered := slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
+		return dialled[p.PublicKey] && now.Sub(p.LastHandshakeTime) > handshakeAge
+	})
 	if !unanswered || r.since.IsZero() {
 		r.since, r.wait = now, redialFirst
 		return false
@@ -93,84 +91,6 @@ func (r *redial) due(d *desired, current *wgtypes.Device, now time.Time) bool {
 	}
 	r.since, r.wait = now, min(2*r.wait, redialLongest)
 	return true
-}
-
-// uplinkVia finds the interface and the source address of a route through
-// gateway: the interface that has an address in the gateway's network, and
-// that address. A node dials from an address its own network gave it.
-func uplinkVia(gateway net.IP) (netlink.Link, net.IP, error) {
-	links, err := netlink.LinkList()
-	if err != nil {
-		return nil, nil, fmt.Errorf("uplink interfaces: %w", err)
-	}
-	for _, link := range links {
-		addrs, err := netlink.AddrList(link, netlink.FAMILY_V4)
-		if err != nil {
-			return nil, nil, fmt.Errorf("uplink addresses: %w", err)
-		}
-		for _, a := range addrs {
-			if a.IPNet.Contains(gateway) {
-				return link, a.IP.To4(), nil
-			}
-		}
-	}
-	return nil, nil, fmt.Errorf("no address of this node is in the network of the uplink gateway %s", gateway)
-}
-
-// applyUplink keeps this program's routes (its protocol and metric) through
-// the uplink gateways as the document has them, replaced in one step and,
-// with prune, removed. A route of another origin at another metric is left
-// alone; while its metric is lower the kernel uses it.
-func applyUplink(routes []uplinkRoute, prune bool) error {
-	wanted := map[string]bool{}
-	for _, r := range routes {
-		_, dst, _ := net.ParseCIDR(r.Destination)
-		gw := net.ParseIP(r.Gateway).To4()
-		link, src, err := uplinkVia(gw)
-		if err != nil {
-			return err
-		}
-		wanted[dst.String()] = true
-		existing, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Dst: dst, Table: 254},
-			netlink.RT_FILTER_DST|netlink.RT_FILTER_TABLE)
-		if err != nil {
-			return fmt.Errorf("inspect uplink route: %w", err)
-		}
-		route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: dst, Gw: gw, Src: src,
-			Protocol: routeProtocol, Priority: routePriority, Table: 254}
-		current := false
-		for _, e := range existing {
-			if e.Priority == routePriority && e.Protocol != routeProtocol {
-				return fmt.Errorf("uplink route %s conflicts with a route of another origin at the same metric", dst)
-			}
-			current = current || e.Protocol == routeProtocol && e.Priority == routePriority &&
-				e.LinkIndex == route.LinkIndex && e.Gw.Equal(gw) && e.Src.Equal(src)
-		}
-		if current {
-			continue
-		}
-		if err := netlink.RouteReplace(&route); err != nil {
-			return fmt.Errorf("set uplink route %s: %w", dst, err)
-		}
-		log.Printf("uplink route %s via %s from %s", dst, gw, src)
-	}
-	if !prune {
-		return nil
-	}
-	mine, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Protocol: routeProtocol, Table: 254},
-		netlink.RT_FILTER_PROTOCOL|netlink.RT_FILTER_TABLE)
-	if err != nil {
-		return fmt.Errorf("inspect uplink routes: %w", err)
-	}
-	for i := range mine {
-		if r := mine[i]; r.Priority == routePriority && r.Gw != nil && r.Dst != nil && !wanted[r.Dst.String()] {
-			if err := netlink.RouteDel(&mine[i]); err != nil {
-				return fmt.Errorf("remove uplink route %s: %w", r.Dst, err)
-			}
-			log.Printf("uplink route %s removed", r.Dst)
-		}
-	}
-	return nil
 }
 
 // ownInterface returns the WireGuard interface of d, created and marked as
@@ -271,27 +191,10 @@ func apply(d *desired, key wgtypes.Key, prune bool) error {
 	if err = applyUplink(d.UplinkRoutes, prune); err != nil {
 		return err
 	}
-	// Preflight route removal before touching the device. Route protocol and
-	// metric are not proof of ownership on their own; together with the
-	// interface this program created and marked they are, and only then, and
-	// only when asked to prune, is a route removed.
-	existing, err := netlink.RouteListFiltered(netlink.FAMILY_ALL,
-		&netlink.Route{LinkIndex: link.Attrs().Index, Protocol: routeProtocol}, netlink.RT_FILTER_OIF|netlink.RT_FILTER_PROTOCOL)
+	// Preflight route removal before touching the device.
+	existing, stale, err := tunnelRoutes(link, d.routes, prune)
 	if err != nil {
 		return err
-	}
-	wanted := make(map[string]bool, len(d.routes))
-	for _, dst := range d.routes {
-		wanted[dst.String()] = true
-	}
-	var stale []netlink.Route
-	for _, r := range existing {
-		if r.Priority == routePriority && r.Dst != nil && !wanted[r.Dst.String()] {
-			if !prune {
-				return fmt.Errorf("route %s requires manual removal before changing configuration", r.Dst)
-			}
-			stale = append(stale, r)
-		}
 	}
 	if err = configureDevice(d, key); err != nil {
 		return err
@@ -305,23 +208,5 @@ func apply(d *desired, key wgtypes.Key, prune bool) error {
 	if err = netlink.LinkSetUp(link); err != nil {
 		return err
 	}
-	for _, dst := range d.routes {
-		if slices.ContainsFunc(existing, func(r netlink.Route) bool {
-			return r.Dst != nil && r.Dst.String() == dst.String() && r.Priority == routePriority &&
-				r.Gw == nil && r.Table == 254 && r.Type == 1
-		}) {
-			continue
-		}
-		route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: dst, Protocol: routeProtocol,
-			Priority: routePriority, Table: 254, Type: 1}
-		if err = netlink.RouteAdd(&route); err != nil {
-			return fmt.Errorf("add route %s: %w", dst, err)
-		}
-	}
-	for i := range stale {
-		if err = netlink.RouteDel(&stale[i]); err != nil {
-			return fmt.Errorf("remove route %s: %w", stale[i].Dst, err)
-		}
-	}
-	return nil
+	return replaceTunnelRoutes(link, d.routes, existing, stale)
 }
