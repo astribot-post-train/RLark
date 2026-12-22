@@ -1,0 +1,13 @@
+#!/bin/bash
+# kubectl as hack/move-control-plane.sh calls it in the isolated run, which has
+# no management plane: it answers for the SiteNetwork from the harness's own
+# record of the names (HARNESS, SITE_NAMES) and gives every other call to the
+# cluster, from the machine ADMIN_MACHINE.
+shift 2 # --kubeconfig FILE
+case "$*" in
+*"get sitenetwork default"*) tr ' ' '\n' <<<"$SITE_NAMES" ;;
+*"patch sitenetwork default"*)
+  address=$(python3 -c 'import json, sys; print(next(p["value"] for p in json.loads(sys.argv[1]) if p["op"] == "replace"))' "${@: -1}")
+  "$HARNESS" name_moved_to "$address" ;;
+*) exec docker exec -i -e PATH=/opt/rlark/bin:/usr/bin:/bin "$ADMIN_MACHINE" kubectl --kubeconfig /root/admin.conf "$@" ;;
+esac
