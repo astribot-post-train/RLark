@@ -21,7 +21,7 @@ import (
 // runtime's process and log handling is tested without proot.
 func fakeProot(t *testing.T) Config {
 	path := filepath.Join(t.TempDir(), "proot")
-	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -r|-w|-b) shift 2;; --kill-on-exit) shift;; *) break;; esac; done\n\"$@\" <&0 &\nwait $!\n"
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -r|-w|-b) shift 2;; --kill-on-exit) shift;; *) break;; esac; done\nexec 3<&0\n\"$@\" <&3 3<&- &\nwait $!\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
