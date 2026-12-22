@@ -46,7 +46,6 @@ func main() {
 	cmd.Flags().StringVar(&bootstrap.BundleFile, "bootstrap-bundle-file", "", "Installer served to admitted machines, as the tar it is unpacked from on the machine")
 	cmd.Flags().StringVar(&bootstrap.AddonsDir, "bootstrap-addons-dir", "/var/lib/rlark/addons", "Directory of what the addons publish; a NodeClass's uplink.setup names a file in it")
 	if err := cmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "station-api failed")
 		os.Exit(1)
 	}
 }
@@ -57,16 +56,16 @@ func run(ctx context.Context, kubeConfig configs.KubernetesClientConfig, address
 	}
 	config, err := kubeConfig.BuildRestConfig()
 	if err != nil {
-		return errors.New("load management API credentials")
+		return fmt.Errorf("load management API credentials: %w", err)
 	}
 	config.Timeout = 10 * time.Second
 	management, err := dynamic.NewForConfig(config)
 	if err != nil {
-		return errors.New("create management API client")
+		return fmt.Errorf("create management API client: %w", err)
 	}
 	core, err := kubernetes.NewForConfig(config)
 	if err != nil {
-		return errors.New("create management core API client")
+		return fmt.Errorf("create management core API client: %w", err)
 	}
 	registry := stationidentity.NewKubernetesClusterRegistry(management, core, credentialsNamespace)
 	enrolled := stationidentity.EnrolledKeys(management)
@@ -89,9 +88,12 @@ func run(ctx context.Context, kubeConfig configs.KubernetesClientConfig, address
 		},
 	}
 	if bootstrapCAFile != "" {
+		if bootstrap.BundleFile == "" {
+			return errors.New("node admission (--bootstrap-ca-file) needs the installer bundle (--bootstrap-bundle-file)")
+		}
 		ca, err := os.ReadFile(bootstrapCAFile)
-		if err != nil || bootstrap.BundleFile == "" {
-			return errors.New("node admission needs a readable CA file and the installer bundle")
+		if err != nil {
+			return fmt.Errorf("read the CA of node admission: %w", err)
 		}
 		bootstrap.CA, bootstrap.Management, bootstrap.Member = ca, management, registry.MemberClient
 		bootstrap.ControlPlanes = core.CoreV1().Secrets(stationidentity.ControlPlaneNamespace)

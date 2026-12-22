@@ -85,7 +85,9 @@ func main() {
 			}
 		}
 	}()
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -95,6 +97,8 @@ func main() {
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("serve IAM: %v", err)
 	}
+	// ListenAndServe returns as soon as Shutdown starts; requests in flight have until it ends.
+	<-drained
 }
 
 func loadUpstreamTokens(filename string) (map[iam.Role]string, error) {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -41,7 +40,6 @@ func main() {
 		_ = cmd.MarkFlagRequired(flag)
 	}
 	if err := cmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "station-agent failed")
 		os.Exit(1)
 	}
 }
