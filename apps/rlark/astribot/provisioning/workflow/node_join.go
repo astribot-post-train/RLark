@@ -332,18 +332,22 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		return "", err
 	}
 	readback := fmt.Sprintf("hub of site %s, tunnel address %s, endpoint %s", provisioning.SiteOf(network, cluster), address, endpoint)
-	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(joinWaitStep) {
+	document := ""
+	if err := await(2*time.Minute, func() string {
+		return fmt.Sprintf("station-controller published no tunnel document for %s in SiteNetwork status.declared within 2 min (generation %d)", node, generation)
+	}, func() (bool, error) {
 		network, err := r.g.siteNetwork(ctx)
 		if err != nil {
-			return readback, err
+			return false, err
 		}
-		if document := provisioning.Declared(network, cluster, node); document != "" && network.Status.ObservedGeneration >= generation {
-			addTiming(facts, "status.declared", time.Now())
-			sum := sha256.Sum256([]byte(document))
-			return fmt.Sprintf("%s; status.declared document %s… (published %s after the declaration)", readback, hex.EncodeToString(sum[:])[:12], time.Since(declaredAt).Round(time.Second)), nil
-		}
+		document = provisioning.Declared(network, cluster, node)
+		return document != "" && network.Status.ObservedGeneration >= generation, nil
+	}); err != nil {
+		return readback, err
 	}
-	return readback, fmt.Errorf("station-controller published no tunnel document for %s in SiteNetwork status.declared within 2 min (generation %d)", node, generation)
+	addTiming(facts, "status.declared", time.Now())
+	sum := sha256.Sum256([]byte(document))
+	return fmt.Sprintf("%s; status.declared document %s… (published %s after the declaration)", readback, hex.EncodeToString(sum[:])[:12], time.Since(declaredAt).Round(time.Second)), nil
 }
 
 func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
@@ -482,58 +486,56 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 var joinWaitStep = 5 * time.Second
 
 func (r *nodeJoinRun) nodeReady(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
-	phase := ""
-	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(joinWaitStep) {
+	phase, readback := "", ""
+	err := await(5*time.Minute, func() string {
+		return fmt.Sprintf("node %s is not Ready/Online after 5 min (phase %q): see its kubelet and node-agent", j.Spec.NodeName, phase)
+	}, func() (bool, error) {
 		node, err := r.g.kubeClient.RlinfV1alpha1().Nodes(j.Spec.ClusterID).Get(ctx, j.Spec.NodeName, metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return "", err
+		if err != nil {
+			return false, err
 		}
-		if err == nil {
-			if uid := j.Annotations[nodeJoinNodeUID]; uid != "" && node.Status.KubernetesNodeUID != "" && string(node.Status.KubernetesNodeUID) != uid {
-				return "", fmt.Errorf("the joined Node UID changed")
-			}
-			phase = string(node.Status.Phase)
-			ready := slices.ContainsFunc(node.Status.Conditions, func(c metav1.Condition) bool {
-				return c.Type == rlarkv1alpha1.ConditionTypeReady && c.Status == metav1.ConditionTrue
-			})
-			if ready && node.Status.Phase == rlarkv1alpha1.NodeOnline {
-				capacity := node.Status.Capacity
-				return fmt.Sprintf("Ready, %s; %s, kernel %s; %s CPU / %s memory", phase, node.Status.NodeInfo.OperatingSystem, node.Status.NodeInfo.KernelVersion,
-					capacity.Cpu().String(), capacity.Memory().String()), nil
-			}
+		if uid := j.Annotations[nodeJoinNodeUID]; uid != "" && node.Status.KubernetesNodeUID != "" && string(node.Status.KubernetesNodeUID) != uid {
+			return true, fmt.Errorf("the joined Node UID changed")
 		}
-		if time.Now().After(deadline) {
-			return "", fmt.Errorf("node %s is not Ready/Online after 5 min (phase %q): see its kubelet and node-agent", j.Spec.NodeName, phase)
-		}
+		phase = string(node.Status.Phase)
+		capacity := node.Status.Capacity
+		readback = fmt.Sprintf("Ready, %s; %s, kernel %s; %s CPU / %s memory", phase, node.Status.NodeInfo.OperatingSystem, node.Status.NodeInfo.KernelVersion,
+			capacity.Cpu().String(), capacity.Memory().String())
+		ready := slices.ContainsFunc(node.Status.Conditions, func(c metav1.Condition) bool {
+			return c.Type == rlarkv1alpha1.ConditionTypeReady && c.Status == metav1.ConditionTrue
+		})
+		return ready && node.Status.Phase == rlarkv1alpha1.NodeOnline, nil
+	})
+	if err != nil {
+		return "", err
 	}
+	return readback, nil
 }
 
 func (r *nodeJoinRun) station(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
 	node := j.Spec.NodeName
 	var phase stationv1alpha1.NetworkEnrollmentPhase
 	address, state := "", ""
-	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(joinWaitStep) {
+	if err := await(3*time.Minute, func() string {
+		return fmt.Sprintf("after 3 min the network enrollment is %q and the admission %q (see station-agent's log on the node)", phase, state)
+	}, func() (bool, error) {
 		enrollment, err := r.g.networkEnrollment(ctx, r.namespace, node)
 		if err != nil {
-			return "", err
+			return false, err
 		}
 		if enrollment != nil {
 			phase, address = enrollment.Status.Phase, enrollment.Status.Address
 		}
 		admission, err := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(r.namespace).Get(ctx, node, metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return "", err
+		if err != nil {
+			return false, err
 		}
-		if err == nil {
-			state = stationidentity.AdmissionView(admission, time.Now()).State
-		}
-		if phase == stationv1alpha1.NetworkEnrollmentEnrolled && state == "Joined" {
-			return fmt.Sprintf("Enrolled %s; admission Joined", address), nil
-		}
-		if time.Now().After(deadline) {
-			return "", fmt.Errorf("after 3 min the network enrollment is %q and the admission %q (see station-agent's log on the node)", phase, state)
-		}
+		state = stationidentity.AdmissionView(admission, time.Now()).State
+		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && state == "Joined", nil
+	}); err != nil {
+		return "", err
 	}
+	return fmt.Sprintf("Enrolled %s; admission Joined", address), nil
 }
 
 func (r *nodeJoinRun) gpu(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {

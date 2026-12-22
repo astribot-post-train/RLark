@@ -225,20 +225,14 @@ func (g *Service) declareNodeAgents(ctx context.Context, p *rlarkv1alpha1.Cluste
 // waitCluster waits until the Cluster's status is what reached tells, which what names.
 func (g *Service) waitCluster(ctx context.Context, name string, within time.Duration, what string, reached func(rlarkv1alpha1.ClusterStatus) bool) error {
 	phase := "absent"
-	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
+	return await(within, func() string { return fmt.Sprintf("cluster %s is %s after %s, not %s", name, phase, within, what) }, func() (bool, error) {
 		cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			continue
-		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		phase = string(cluster.Status.Phase)
-		if reached(cluster.Status) {
-			return nil
-		}
-	}
-	return fmt.Errorf("cluster %s is %s after %s, not %s", name, phase, within, what)
+		return reached(cluster.Status), nil
+	})
 }
 
 // station registers the cluster with the site's Station: what the cluster runs for it, and how the management
@@ -293,21 +287,23 @@ func (r *provisionRun) station(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 // bootstrap credential (forgetControlPlane).
 func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node string) (string, error) {
 	var phase stationv1alpha1.NetworkEnrollmentPhase
-	for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
+	if err := await(5*time.Minute, func() string {
+		return fmt.Sprintf("the network enrollment of %s is %q after 5 min (station-agent-host's log says why)", node, phase)
+	}, func() (bool, error) {
 		enrollment, err := g.networkEnrollment(ctx, cluster, node)
 		if err != nil {
-			return "", err
+			return false, err
 		}
 		if enrollment != nil {
 			phase = enrollment.Status.Phase
 		}
 		network, err := g.siteNetwork(ctx)
 		if err != nil {
-			return "", err
+			return false, err
 		}
-		if phase == stationv1alpha1.NetworkEnrollmentEnrolled && provisioning.Declared(network, cluster, node) == "" {
-			return "; " + node + " Enrolled", g.forgetControlPlane(ctx, cluster)
-		}
+		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && provisioning.Declared(network, cluster, node) == "", nil
+	}); err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("the network enrollment of %s is %q after 5 min (station-agent-host's log says why)", node, phase)
+	return "; " + node + " Enrolled", g.forgetControlPlane(ctx, cluster)
 }

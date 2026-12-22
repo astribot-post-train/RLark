@@ -412,14 +412,16 @@ func (g *Service) declareHub(ctx context.Context, cluster, node, privateAddress,
 
 // declaredDocument waits for the first tunnel document station-controller publishes for a node declared by its key.
 func (g *Service) declaredDocument(ctx context.Context, cluster, node string) (string, error) {
-	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(3 * time.Second) {
+	document := ""
+	err := await(2*time.Minute, func() string {
+		return "station-controller has published no tunnel document for " + node + " in 2 min (SiteNetwork status.declared)"
+	}, func() (bool, error) {
 		network, err := g.siteNetwork(ctx)
 		if err != nil {
-			return "", err
+			return false, err
 		}
-		if document := provisioning.Declared(network, cluster, node); document != "" {
-			return document, nil
-		}
-	}
-	return "", fmt.Errorf("station-controller has published no tunnel document for %s in 2 min (SiteNetwork status.declared)", node)
+		document = provisioning.Declared(network, cluster, node)
+		return document != "", nil
+	})
+	return document, err
 }

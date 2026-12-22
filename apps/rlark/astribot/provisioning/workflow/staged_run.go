@@ -146,6 +146,22 @@ func untilAnswered(logger logr.Logger, what string, call func() error) bool {
 	}
 }
 
+// await looks every joinWaitStep until look is done, for within at most. A look that failed is no end: the management API
+// is away for a moment when it restarts. When the time is up the error says late, and why the last look failed.
+func await(within time.Duration, late func() string, look func() (done bool, err error)) error {
+	for deadline := time.Now().Add(within); ; time.Sleep(joinWaitStep) {
+		done, err := look()
+		switch {
+		case done:
+			return err
+		case time.Now().After(deadline) && err != nil:
+			return fmt.Errorf("%s; the last look failed: %w", late(), err)
+		case time.Now().After(deadline):
+			return errors.New(late())
+		}
+	}
+}
+
 // line takes one line of a long stage's progress; the latest is written into the stage's message at most every
 // five seconds.
 func (r *stagedRun) line(ctx context.Context, stage, text string) {
