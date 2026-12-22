@@ -95,12 +95,7 @@ export function useSiteInsights(
     let ok = 0;
     let total = 0;
     for (const robot of robots) {
-      let report;
-      try {
-        report = publishedCameras(robot.cameras);
-      } catch {
-        report = undefined;
-      }
+      const report = publishedCameras(robot.cameras);
       if (!report) continue;
       for (const camera of Object.values(report.cameras)) {
         if (!camera) continue;
