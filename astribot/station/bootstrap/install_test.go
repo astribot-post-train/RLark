@@ -1,0 +1,77 @@
+package main
+
+import (
+	"net"
+	"os"
+	"strings"
+	"testing"
+)
+
+// install runs install.sh on a machine whose kubeadm join is a stand-in: JOIN_FAILS makes it, and the reset after it, fail.
+func install(t *testing.T, h host, environment ...string) (string, error) {
+	h.command("kubeadm", `case $1 in
+join) cp "$3" `+h.path("joined.yaml")+`; [ -z "${JOIN_FAILS:-}" ] ;;
+reset) [ -z "${JOIN_FAILS:-}" ] || [ ! -e `+h.path("joined.yaml")+` ] ;;
+esac`)
+	h.command("kubelet", "echo Kubernetes v1.36.6")
+	h.command("kubectl", `case "$*" in *bootID*) echo "uid-1 $(cat /proc/sys/kernel/random/boot_id) True" ;; esac`)
+	h.command("ip", `case "$*" in *"route get"*) echo "10.9.0.1 dev st-wg0 src 198.18.99.8 uid 0" ;; *"addr show"*) echo "4: st-wg0 inet 198.18.99.8/32" ;; esac`)
+	for command, body := range map[string]string{"getent": "echo 10.9.0.1 STREAM", "sysctl": "echo 1", "df": `printf 'h\n/dev/x 100 0 90 10%% /\n'`, "station-gateway": "", "containerd": "", "ss": ""} {
+		h.command(command, body)
+	}
+	for _, file := range []string{"etc/hosts", "etc/kubernetes/.keep", "etc/sysctl.d/.keep", "etc/modules-load.d/.keep", "etc/systemd/system/.keep", "var/lib/rlark/bootstrap/images/pause.ref",
+		"var/lib/rlark/bootstrap/images/node.tar", "var/lib/rlark/bootstrap/cni/bridge", "var/lib/rlark/bootstrap/tag"} {
+		h.write(file, "")
+	}
+	return h.run("./install.sh", append([]string{"JOIN_API_SERVER=cp.test.rlark.internal:6443", "JOIN_TOKEN=token", "JOIN_CA_HASH=hash", "NODE_NAME=n1", "NODE_LABELS=",
+		"NODE_TAINTS=", "NODE_VOLUMES=", "TUNNEL_ADDRESS=198.18.99.8", "TUNNEL_INTERFACE=st-wg0"}, environment...)...)
+}
+
+// A machine joins with its tunnel address, labels and taints, and says which Node it became.
+func TestAMachineJoins(t *testing.T) {
+	for taints, want := range map[string]string{
+		"":                                   "  taints: []\n",
+		"gpu=yes:NoSchedule,held=:NoExecute": "  taints:\n  - {key: \"gpu\", value: \"yes\", effect: \"NoSchedule\"}\n  - {key: \"held\", value: \"\", effect: \"NoExecute\"}\n",
+	} {
+		h := newHost(t)
+		output, err := install(t, h, "NODE_LABELS=a=b", "NODE_TAINTS="+taints)
+		if err != nil || !strings.Contains(output, "RLARK_JOIN_NODE_UID n1 uid-1\n") {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		joined, _ := os.ReadFile(h.path("joined.yaml"))
+		if !strings.HasSuffix(string(joined), want) || !strings.Contains(string(joined), `{name: node-ip, value: "198.18.99.8"}`) || !strings.Contains(string(joined), `"a=b,station.rlark.io/network=host"`) {
+			t.Fatalf("joined with\n%s", joined)
+		}
+	}
+}
+
+// A machine its vendor holds gets the tunnel and no kubelet.
+func TestAMachineItsVendorHoldsDoesNotJoin(t *testing.T) {
+	h := newHost(t)
+	h.write("etc/tmpfiles.d/.keep", "")
+	output, err := install(t, h, "RLARK_HOLDER=vendor")
+	if err != nil || h.exists("joined.yaml") || !h.exists("etc/tmpfiles.d/rlark-held.conf") || !strings.Contains(h.calls(), "systemctl disable --now kubelet containerd-fleet") {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+// A join that fails is said, also when the reset after it fails; a machine that left another cluster for it goes back.
+func TestAMachineWhoseJoinFailsGoesBackToItsCluster(t *testing.T) {
+	h := newHost(t)
+	listener, err := net.Listen("unix", h.path("c.sock"))
+	if err != nil {
+		t.Skipf("no unix socket at this path: %v", err)
+	}
+	defer listener.Close()
+	for name, content := range map[string]string{"config.yaml": "containerRuntimeEndpoint: unix://" + h.path("c.sock") + "\n", "kubeadm-flags.env": "", "pki/key": ""} {
+		h.write("var/lib/kubelet/"+name, content)
+	}
+	h.write("etc/kubernetes/kubelet.conf", "old")
+	output, err := install(t, h, "RLARK_MIGRATE=node", "JOIN_FAILS=1")
+	if err == nil || !strings.Contains(output, "FAILED: kubeadm join\n") || !strings.Contains(output, "the old kubelet is started with its old identity") {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	if kept, _ := os.ReadFile(h.path("etc/kubernetes/kubelet.conf")); string(kept) != "old" || !strings.Contains(h.calls(), "systemctl start kubelet") {
+		t.Fatalf("the machine is not back in its cluster:\n%s", output)
+	}
+}
