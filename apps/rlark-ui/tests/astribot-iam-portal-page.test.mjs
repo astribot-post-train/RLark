@@ -5,6 +5,9 @@ import { runInNewContext } from "node:vm";
 
 const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
 const nginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
+const snippet = (name) => readFile(new URL(`../../../astribot/release/snippets/${name}.conf`, import.meta.url), "utf8");
+const iamSubrequest = await snippet("iam-subrequest");
+const gatewayCall = await snippet("gateway-call");
 const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
 const adminAppSource = await readFile(new URL("../src/admin/AdminApp.tsx", import.meta.url), "utf8");
 const userLoginSource = await readFile(new URL("../src/pages/Login.tsx", import.meta.url), "utf8");
@@ -112,7 +115,7 @@ test("the way back is a path of this origin only", () => {
 const { landingPath } = loginPaths();
 
 test("the successful sign-in uses the IAM role to choose the default console", () => {
-  assert.match(login, /window\.location\.replace\(landingPath\(readNext\(\), o\.role\)\);/);
+  assert.match(login, /window\.location\.replace\(landingPath\(readNext\(\), role\)\);/);
   for (const search of ["", "?next=/", "?next=%2F", "?next=/?lang=zh", "?next=/overview", "?next=/overview?lang=zh"]) {
     assert.equal(landingPath(readNext(search), "admin"), "/admin", search);
     assert.equal(landingPath(readNext(search), "operator"), readNext(search), search);
@@ -148,13 +151,15 @@ test("the console shell is always confirmed with the server", () => {
 test("page and API authorization use separate internal IAM endpoints", () => {
   assert.match(nginx, /location = \/login \{[\s\S]*?add_header Set-Cookie "astribot_session=; Path=\/; Max-Age=0; HttpOnly; SameSite=Lax" always;[\s\S]*?try_files \/login\.html =404;/);
   assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;/);
-  assert.match(nginx, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;[\s\S]*?proxy_set_header X-Original-URI \$rlark_upstream_uri;/);
-  assert.match(nginx, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;[\s\S]*?proxy_set_header X-Original-URI \$rlark_upstream_uri;/);
+  assert.match(nginx, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;\s+include snippets\/iam-subrequest\.conf;/);
+  assert.match(nginx, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;\s+include snippets\/iam-subrequest\.conf;/);
+  assert.match(iamSubrequest, /proxy_set_header X-Original-URI \$rlark_upstream_uri;/);
 });
 
 test("the proxy takes the workload submitter assertion from IAM", () => {
-  assert.match(nginx, /auth_request_set \$iam_submitter \$upstream_http_x_rlark_submitter;/);
-  assert.match(nginx, /proxy_set_header X-RLark-Submitter \$iam_submitter;/);
+  assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;\s+include snippets\/gateway-call\.conf;/);
+  assert.match(gatewayCall, /auth_request_set \$iam_submitter \$upstream_http_x_rlark_submitter;/);
+  assert.match(gatewayCall, /proxy_set_header X-RLark-Submitter \$iam_submitter;/);
 });
 
 test("the portal page is always fetched, so that it can end the browser's session", () => {

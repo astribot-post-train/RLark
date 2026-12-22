@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import queue
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -88,6 +89,7 @@ class InternalFleetProxyTest(unittest.TestCase):
         directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         directory.chmod(0o755)
         cls.calls = queue.Queue()
+        shutil.copytree(RELEASE / "snippets", directory / "snippets")
         source = (RELEASE / "rlark-ui.nginx.conf").read_text()
         public_server = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
         if source.count(UPSTREAM) != 1 or ":20005" in source or "10.254.240.1:33334" in source:

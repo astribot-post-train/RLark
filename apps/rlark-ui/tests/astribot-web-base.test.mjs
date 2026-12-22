@@ -7,7 +7,8 @@ import { publicEdition, stripWebBase, webBase, withWebBase } from "../dist/test/
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const compose = await readFile(new URL("../../../astribot/release/control-plane/rlark.compose.yaml", import.meta.url), "utf8");
-const entrypoint = await readFile(new URL("../../../astribot/release/rlark-ui-entrypoint.sh", import.meta.url), "utf8");
+const iamSubrequest = await readFile(new URL("../../../astribot/release/snippets/iam-subrequest.conf", import.meta.url), "utf8");
+const streaming = await readFile(new URL("../../../astribot/release/snippets/streaming.conf", import.meta.url), "utf8");
 const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
 const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
 
@@ -63,14 +64,16 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(publicNginx, /location = \/rlark\/api\/v1\/station\/stations/);
   assert.match(publicNginx, /body-state\|operations/);
   assert.ok(publicNginx.includes(String.raw`cameras(/(head|torso|wrist_left|wrist_right)(\.jpg|/stream))?$`));
-  assert.match(publicNginx, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(publicNginx, /\/cameras\(.*\$ \{[\s\S]*?include snippets\/streaming\.conf;/);
+  assert.match(streaming, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(publicNginx, /location = \/rlark\/admin\/stations \{/);
   assert.ok(publicNginx.includes("location ~ ^/rlark/admin/(stations/network|jobs|iam)$ {"));
   assert.match(publicNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/job-summaries\$/);
   assert.match(publicNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\/tags\$/);
   assert.doesNotMatch(publicNginx, /GET:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/jobs\$/);
   assert.doesNotMatch(publicNginx, /jobs\/public-summary/);
-  assert.match(publicNginx, /proxy_set_header X-Original-URI \$rlark_upstream;/);
+  assert.equal(publicNginx.match(/location = \/_iam_\w+ \{\s+internal;[^}]*include snippets\/iam-subrequest\.conf;/g)?.length, 4);
+  assert.match(iamSubrequest, /proxy_set_header X-Original-URI \$rlark_upstream_uri;/);
   assert.match(publicNginx, /location \/rlark\/api\/ \{\s+if \(\$public_admin_access = ""\) \{ return 404; \}/);
   assert.match(publicNginx, /location \/ \{\s+return 404;/);
   assert.doesNotMatch(publicNginx, /location \/api\/ \{/);
@@ -85,11 +88,11 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
 });
 
 test("one image starts the internal and VPN-facing servers", () => {
-  assert.match(entrypoint, /cp \/etc\/nginx\/rlark-public-server\.conf\.template \/etc\/nginx\/templates\/99-rlark-public-server\.conf\.template/);
-  assert.doesNotMatch(entrypoint, /RLARK_WEB_BASE/);
   assert.doesNotMatch(dockerfile, /RLARK_WEB_BASE|VITE_BASE/);
-  assert.match(dockerfile, /\/etc\/nginx\/rlark-public-server\.conf\.template/);
-  assert.match(dockerfile, /ENTRYPOINT \["\/rlark-ui-entrypoint\.sh"\]/);
+  assert.match(dockerfile, /rlark-ui\.nginx\.conf \/etc\/nginx\/templates\/default\.conf\.template/);
+  assert.match(dockerfile, /rlark-ui\.public-server\.nginx\.conf \/etc\/nginx\/templates\/99-rlark-public-server\.conf\.template/);
+  assert.match(dockerfile, /astribot\/release\/snippets\/ \/etc\/nginx\/snippets\//);
+  assert.doesNotMatch(dockerfile, /^(ENTRYPOINT|CMD)/m, "the nginx image's own entrypoint renders both templates");
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
   assert.match(publicNginx, /listen 18081;/);
   assert.match(publicNginx, /location ~ \^\/rlark\/\?\$ \{[\s\S]*?auth_request \/_iam_page;[\s\S]*?try_files \/public-prefix-does-not-serve-the-console =404;/);
@@ -110,7 +113,7 @@ test("a prefix login keeps Location targets and next under /rlark, and root logi
   assert.ok(pathSource);
   const loginPaths = (pathname, search = "") =>
     new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({
-      location: { search, pathname },
+      location: { search, pathname, href: `https://console.example${pathname}${search}` },
     });
   const atRoot = loginPaths("/login");
   const atPrefix = loginPaths("/rlark/login");

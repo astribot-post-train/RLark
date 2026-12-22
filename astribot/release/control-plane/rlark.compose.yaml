@@ -137,6 +137,8 @@ services:
   astribot-iam:
     <<: *rlark
     # The release stages service images after writing the compose file; use a valid image until IAM is staged.
+    # A run back needs it too: its record has no image for a service that was not running, and without a default
+    # `docker compose config --hash` would stop the plan and nothing would be rolled back.
     image: ${ASTRIBOT_IAM_IMAGE:-${RLARK_SERVER_IMAGE}}
     container_name: astribot-iam
     command:

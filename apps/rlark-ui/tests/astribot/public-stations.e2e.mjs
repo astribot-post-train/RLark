@@ -162,6 +162,8 @@ before(async () => {
     "--volume",
     `${configPath}:/etc/nginx/conf.d/default.conf:ro`,
     "--volume",
+    `${fileURLToPath(new URL("snippets", release))}:/etc/nginx/snippets:ro`,
+    "--volume",
     `${dist}:/usr/share/nginx/html:ro`,
     "nginx:1.29.1",
   ]);

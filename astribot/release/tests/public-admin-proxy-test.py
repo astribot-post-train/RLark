@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -154,6 +155,7 @@ class PublicProxyTest(unittest.TestCase):
             '<script src="/assets/operator.js"></script>'
             '<link rel="stylesheet" href="/assets/operator.css">'
         )
+        shutil.copytree(RELEASE / "snippets", directory / "snippets")
         internal = (RELEASE / "rlark-ui.nginx.conf").read_text()
         public_server = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
         for name, value in values.items():

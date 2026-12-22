@@ -169,7 +169,7 @@ test("admin scan and robot endpoints are in the method-and-path allowlist", () =
   assert.match(publicNginx, /if \(\$public_admin_bearer = 0\) \{ return 401; \}/);
   assert.match(publicNginx, /if \(\$public_admin_origin = 0\) \{ return 403; \}/);
   assert.match(publicNginx, /map \$public_admin_token \$public_admin_gateway/);
-  assert.match(publicNginx, /proxy_pass \$public_admin_gateway\$rlark_upstream;/);
+  assert.match(publicNginx, /proxy_pass \$public_admin_gateway\$rlark_upstream_uri;/);
   assert.doesNotMatch(publicNginx, /node-events/);
 });
 

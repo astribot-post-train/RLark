@@ -27,12 +27,13 @@ printf 'FROM alpine:3.20\nCOPY . /\n' > "$W/rlark.Dockerfile"
 docker build -q -f "$W/rlark.Dockerfile" -t "station-v2/rlark:$TAG" "$W/rlark" >/dev/null
 # The console, built with the local npm and served as astribot/release/rlark-ui.Dockerfile serves it; nginx is the one base image.
 (cd "$REPO/apps/rlark-ui" && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null)
-mkdir -p "$W/rlark-ui" && cp -r "$REPO/apps/rlark-ui/dist" "$W/rlark-ui/" && cp "$REPO/astribot/release/rlark-ui.nginx.conf" "$W/rlark-ui/nginx.conf"
+mkdir -p "$W/rlark-ui" && cp -r "$REPO/apps/rlark-ui/dist" "$REPO/astribot/release/snippets" "$W/rlark-ui/" && cp "$REPO/astribot/release/rlark-ui.nginx.conf" "$W/rlark-ui/nginx.conf"
 cat > "$W/rlark-ui.Dockerfile" <<'DOCKERFILE'
 FROM nginx:1.29.1
 ENV RLARK_GATEWAY_URL=http://rlark-gateway.rlark-system.svc:8090
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY nginx.conf /etc/nginx/templates/default.conf.template
+COPY snippets /etc/nginx/snippets
 COPY dist /usr/share/nginx/html
 DOCKERFILE
 docker build -q -f "$W/rlark-ui.Dockerfile" -t "station-v2/rlark-ui:$TAG" "$W/rlark-ui" >/dev/null

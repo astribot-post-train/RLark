@@ -23,12 +23,29 @@ else
   [[ $fleet =~ ^[0-9a-f]{40}$ ]] || { echo "Fleet's commit is named in full (40 hex digits), not $fleet" >&2; exit 1; }
   name=ci-${rlark:0:7}-${fleet:0:7} run=(release)
 fi
-builds=/var/lib/rlark/release/builds work=/var/lib/rlark/release/builds/$name
+builds=/var/lib/rlark/release/builds
+work=$builds/$name
 run+=("$work" "$rlark" ${fleet:+"$fleet"})
-limits=$(env | grep -E '^BUILD_(MEMORY|RESERVE|CPUS|PARALLELISM|WAIT)=[0-9]+$' | tr '\n' ' ' || true)
-limits+=" VITE_STATION_WHEP=$VITE_STATION_WHEP VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES"
-remote="mkdir -p $builds && exec 9> $builds/lock && { flock -n 9 || { echo 'another build holds $builds/lock' >&2; exit 1; }; } && rm -rf $work && mkdir -p $work/rlark && cat > $work/rlark.tar && tar -C $work/rlark -xf $work/rlark.tar && exec env $limits $work/rlark/astribot/release/run.sh ${run[*]}"
-git archive "$rlark" | ssh -o ServerAliveInterval=30 "$entry" sudo bash -c "$(printf %q "$remote")"
+mapfile -t limits < <(env | grep -E '^BUILD_(MEMORY|RESERVE|CPUS|PARALLELISM|WAIT)=[0-9]+$')
+limits+=("VITE_STATION_WHEP=$VITE_STATION_WHEP" "VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
+# What the machine runs with the tree's archive on its standard input: BUILDS WORK [VARIABLE=VALUE ...] run.sh [ARGUMENT ...].
+# Without a single quote: it is sent inside a pair.
+unpack_and_run=$(cat <<'EOF'
+set -eu
+builds=$1 work=$2
+shift 2
+mkdir -p "$builds"
+exec 9> "$builds/lock"
+flock -n 9 || { echo "another build holds $builds/lock" >&2; exit 1; }
+rm -rf "$work"
+mkdir -p "$work/rlark"
+cat > "$work/rlark.tar"
+tar -C "$work/rlark" -xf "$work/rlark.tar"
+exec env "$@"
+EOF
+)
+git archive "$rlark" | ssh -o ServerAliveInterval=30 "$entry" sudo bash -c "'$unpack_and_run'" build "$builds" "$work" \
+  "${limits[@]}" "$work/rlark/astribot/release/run.sh" "${run[@]}"
 [[ $1 == base ]] && exit 0
 ssh "$entry" sudo cat "$work/rlark/astribot/release/releases/$name.yaml" > "astribot/release/releases/$name.yaml"
 echo "astribot/release/releases/$name.yaml: commit it once it is live, with environments/live.yaml's release: naming it"
