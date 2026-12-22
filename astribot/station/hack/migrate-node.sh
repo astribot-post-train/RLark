@@ -70,14 +70,19 @@ ready_since() {
 # is called failed in the old cluster some minutes later.)
 stayed() { [[ $(old -n "$NS" get job "$name" -o jsonpath='{.status.failed}') -ge 1 && $(old get node "$NODE" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}') == True ]]; }
 over() { ready_since || stayed; }
-if ! wait_seconds $(( started + ${TIMEOUT:-600} - $(date +%s) )) over; then
+# withdraw: the machine is the old cluster's again: a redeemed admission would keep its enrollment there rejected.
+withdraw() {
   mgmt -n "$(mgmt get clusters.rlinf.io "$CLUSTER" -o jsonpath='{.spec.agentNamespace}')" delete nodeadmissions.station.rlark.io "$NODE" --ignore-not-found >/dev/null
   new delete node "$NODE" --ignore-not-found >/dev/null
+}
+if ! wait_seconds $(( started + ${TIMEOUT:-600} - $(date +%s) )) over; then
+  withdraw
   fail "$NODE is not Ready in $CLUSTER after ${TIMEOUT:-600} s. The node returns to its old control plane by itself when its join fails: old get node $NODE"
 fi
-if ! ready_since; then
+if stayed && ! ready_since; then
   echo "$NODE did not move: the installer on it failed and the node is Ready under its old control plane. The end of its log:" >&2
   old -n "$NS" logs "job/$name" --tail=8 >&2 || true
+  withdraw
   exit 1
 fi
 stamp "$NODE: Ready in $CLUSTER after $(( $(date +%s) - started )) s"

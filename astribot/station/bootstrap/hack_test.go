@@ -75,3 +75,24 @@ esac`
 		})
 	}
 }
+
+// A node whose move failed and that is Ready where it was is not kept out of its cluster by the admission it redeemed.
+func TestAMoveThatFailedWithdrawsItsAdmission(t *testing.T) {
+	output, calls, err := hack(t, `
+case "$*" in
+*"get networkenrollments"*" -A "*) echo '{"items":[{"metadata":{"name":"n1","namespace":"old-ns"},"status":{"phase":"Enrolled","tunnelAddress":"198.18.99.3"}}]}' ;;
+*"get networkenrollments"*) echo old ;;
+*"get sitenetwork"*) echo '{"spec":{"nodes":[]}}' ;;
+*"get clusters.rlinf.io new"*) echo new-ns ;;
+*"get job"*) echo 1 ;;
+*lastHeartbeatTime*) exit 1 ;;
+*"get node n1"*) echo True ;;
+*"apply -f"*) cat >/dev/null ;;
+esac`, "migrate-node.sh", "old", "new", "new", "n1", "api:18443", "image")
+	if err == nil || !strings.Contains(output, "n1 did not move") {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	if !strings.Contains(calls, "-n new-ns delete nodeadmissions.station.rlark.io n1") {
+		t.Fatalf("the admission stays:\n%s", calls)
+	}
+}
