@@ -17,7 +17,7 @@ esac`)
 	h.command("kubelet", "echo Kubernetes v1.36.6")
 	h.command("kubectl", `case "$*" in *bootID*) echo "uid-1 $(cat /proc/sys/kernel/random/boot_id) True" ;; esac`)
 	h.command("ip", `case "$*" in *"route get"*) echo "10.9.0.1 dev st-wg0 src 198.18.99.8 uid 0" ;; *"addr show"*) echo "4: st-wg0 inet 198.18.99.8/32" ;; esac`)
-	for command, body := range map[string]string{"getent": "echo 10.9.0.1 STREAM", "sysctl": "echo 1", "df": `printf 'h\n/dev/x 100 0 90 10%% /\n'`, "station-gateway": "", "containerd": "", "ss": ""} {
+	for command, body := range map[string]string{"getent": "echo 10.9.0.1 STREAM", "sysctl": "echo 1", "df": `printf 'h\n/dev/x 100 0 90 10%% /\n'`, "station-gateway": "", "containerd": "", "ss": "", "systemd-tmpfiles": ""} {
 		h.command(command, body)
 	}
 	for _, file := range []string{"etc/hosts", "etc/kubernetes/.keep", "etc/sysctl.d/.keep", "etc/modules-load.d/.keep", "etc/systemd/system/.keep", "var/lib/rlark/bootstrap/images/pause.ref",
@@ -51,7 +51,7 @@ func TestAMachineItsVendorHoldsDoesNotJoin(t *testing.T) {
 	h := newHost(t)
 	h.write("etc/tmpfiles.d/.keep", "")
 	output, err := install(t, h, "RLARK_HOLDER=vendor")
-	if err != nil || h.exists("joined.yaml") || !h.exists("etc/tmpfiles.d/rlark-held.conf") || !strings.Contains(h.calls(), "systemctl disable --now kubelet containerd-fleet") {
+	if err != nil || h.exists("joined.yaml") || !h.exists("etc/tmpfiles.d/rlark-held.conf") || !strings.Contains(h.calls(), "systemctl disable --now kubelet containerd-fleet") || !strings.Contains(h.calls(), "systemd-tmpfiles --create") {
 		t.Fatalf("%v\n%s", err, output)
 	}
 }
