@@ -148,7 +148,8 @@ func serveExec(cfg Config, p podFiles, w http.ResponseWriter, r *http.Request) {
 	stdin, stdout, stderr := streams[corev1.StreamTypeStdin], streams[corev1.StreamTypeStdout], streams[corev1.StreamTypeStderr]
 
 	cmd := command(cfg, spec, query[corev1.ExecCommandParam])
-	// A process the command left behind may keep stdout or stderr open.
+	// A process the command left behind may keep stdout or stderr open. Output cut off here, also of a client that
+	// reads slowly, ends in ErrWaitDelay and is reported as a failure.
 	cmd.WaitDelay = time.Second
 	if tty {
 		cmd.SysProcAttr.Setpgid = false // pty.Start makes it a session leader instead
@@ -193,7 +194,7 @@ func serveExec(cfg Config, p podFiles, w http.ResponseWriter, r *http.Request) {
 		status = metav1.Status{Status: metav1.StatusFailure, Reason: remotecommand.NonZeroExitCodeReason,
 			Message: fmt.Sprintf("command terminated with non-zero exit code: %v", err),
 			Details: &metav1.StatusDetails{Causes: []metav1.StatusCause{{Type: remotecommand.ExitCodeCauseType, Message: strconv.Itoa(exit.ExitCode())}}}}
-	case err != nil && !errors.Is(err, osexec.ErrWaitDelay): // ErrWaitDelay: the command itself succeeded
+	case err != nil:
 		status = metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonInternalError, Message: err.Error()}
 	}
 	json.NewEncoder(streams[corev1.StreamTypeError]).Encode(status)
