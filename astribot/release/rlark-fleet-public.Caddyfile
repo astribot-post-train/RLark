@@ -87,10 +87,8 @@ https://36.103.180.169:51821 {
 	@fleet {
 		path /fleet /fleet/*
 	}
-	@iam_authentication {
-		method POST
-		path /rlark/api/iam/login /rlark/api/iam/logout
-	}
+	# The answers that set or end the session: the login page ends it too, even when IAM could not confirm the logout.
+	@session_change path /rlark/login /rlark/api/iam/login /rlark/api/iam/logout
 	@ambiguous_path expression {http.request.orig_uri}.matches('(?i)^/(fleet|rlark)/[^?]*(%2f|%5c|%2e|%25|%00|//|/[.])')
 	route {
 		respond @ambiguous_path 404
@@ -111,7 +109,7 @@ https://36.103.180.169:51821 {
 				header_down -Set-Cookie
 			}
 		}
-		handle @iam_authentication {
+		handle @session_change {
 			reverse_proxy http://10.254.240.1:18081 {
 				import rlark_session
 				header_up Authorization "Bearer {http.request.cookie.__Host-Http-astribot_session}"

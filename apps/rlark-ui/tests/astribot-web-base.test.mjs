@@ -6,6 +6,7 @@ import { publicEdition, stripWebBase, webBase, withWebBase } from "../dist/test/
 
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
+const caddyfile = await readFile(new URL("../../../astribot/release/rlark-fleet-public.Caddyfile", import.meta.url), "utf8");
 const compose = await readFile(new URL("../../../astribot/release/control-plane/rlark.compose.yaml", import.meta.url), "utf8");
 const iamSubrequest = await readFile(new URL("../../../astribot/release/snippets/iam-subrequest.conf", import.meta.url), "utf8");
 const iamLocations = await readFile(new URL("../../../astribot/release/snippets/iam-locations.conf", import.meta.url), "utf8");
@@ -89,6 +90,18 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(publicNginx, /POST:\/rlark\/api\/v1\/station\/site-network\/sites/);
   assert.match(publicNginx, /PUT:\/rlark\/api\/v1\/rlinf\\\.io\/v1alpha1\/robots\/power/);
   assert.match(publicNginx, /^    default "";$/m);
+});
+
+test("the public login page ends the session the browser keeps under its __Host-Http- name", () => {
+  const paths = caddyfile.match(/@session_change path (.*)/)[1].split(" ");
+  assert.deepEqual(paths, ["/rlark/login", "/rlark/api/iam/login", "/rlark/api/iam/logout"]);
+  const handler = caddyfile.match(/handle @session_change \{([\s\S]*?)\n\t\t\}/)[1];
+  const [, pattern, replacement] = handler.match(/header_down Set-Cookie "\(\?i\)(.*?)" "(.*?)"/);
+  const sent = publicNginx.match(/location = \/rlark\/login \{[\s\S]*?add_header Set-Cookie "(.*?)" always;/)[1];
+  assert.equal(
+    sent.replace(new RegExp(pattern, "i"), replacement),
+    "__Host-Http-astribot_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure",
+  );
 });
 
 test("one image starts the internal and VPN-facing servers", () => {
