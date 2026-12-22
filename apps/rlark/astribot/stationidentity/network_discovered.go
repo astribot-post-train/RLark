@@ -75,6 +75,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 	}
 	scan, hub, err := d.pendingDiscoveryScan(r.Context(), request.PublicKey)
 	if err != nil {
+		log.Printf("discovery scan: %v", err)
 		writeError(w, http.StatusServiceUnavailable, "discovery scan storage unavailable")
 		return
 	}

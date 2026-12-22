@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -177,6 +178,7 @@ func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) 
 	writeJSON(w, http.StatusOK, summary)
 }
 
+// authenticate returns ErrIdentityUnavailable when the identity could not be read; any other error denies it.
 func (a *API) authenticate(ctx context.Context, clusterID, token string) (Evidence, error) {
 	if clusterID == "" {
 		return Evidence{}, ErrIdentityDenied
@@ -184,16 +186,13 @@ func (a *API) authenticate(ctx context.Context, clusterID, token string) (Eviden
 	reader, err := a.Registry.Reader(ctx, clusterID)
 	if err != nil {
 		if errors.Is(err, ErrClusterNotRegistered) {
-			return Evidence{}, ErrIdentityDenied
+			return Evidence{}, err
 		}
-		return Evidence{}, ErrIdentityUnavailable
+		return Evidence{}, fmt.Errorf("%w: %w", ErrIdentityUnavailable, err)
 	}
 	e, err := reader.Authenticate(ctx, token)
 	if err != nil {
-		if errors.Is(err, ErrIdentityUnavailable) {
-			return Evidence{}, ErrIdentityUnavailable
-		}
-		return Evidence{}, ErrIdentityDenied
+		return Evidence{}, err
 	}
 	// The reader validated the evidence (Authenticate).
 	if e.ClusterID != clusterID {
@@ -209,7 +208,7 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 	}
 	e, err := a.authenticate(r.Context(), req.ClusterID, token)
 	if err != nil {
-		writeAuthError(w, err)
+		writeAuthError(w, req.ClusterID, err)
 		return
 	}
 	if err := validateObservation(req.Observation, clock(a.Now)); err != nil {
@@ -223,6 +222,7 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	if err := a.Observations.Store(r.Context(), e, req.Observation); err != nil {
+		log.Printf("observation of %s/%s: %v", req.ClusterID, e.NodeName, err)
 		writeError(w, http.StatusServiceUnavailable, "observation storage unavailable")
 		return
 	}
@@ -351,7 +351,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	}
 	return true
 }
-func writeAuthError(w http.ResponseWriter, err error) {
+func writeAuthError(w http.ResponseWriter, clusterID string, err error) {
+	log.Printf("identity for cluster %q: %v", clusterID, err)
 	if errors.Is(err, ErrIdentityUnavailable) {
 		writeError(w, http.StatusServiceUnavailable, "identity verification unavailable")
 		return

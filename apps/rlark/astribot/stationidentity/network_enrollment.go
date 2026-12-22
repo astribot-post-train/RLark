@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"slices"
@@ -53,7 +54,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 	}
 	e, err := a.authenticate(r.Context(), req.ClusterID, token)
 	if err != nil {
-		writeAuthError(w, err)
+		writeAuthError(w, req.ClusterID, err)
 		return
 	}
 	if key, err := base64.StdEncoding.DecodeString(req.PublicKey); err != nil || len(key) != 32 {
@@ -83,6 +84,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	if err != nil {
+		log.Printf("network enrollment of %s/%s: %v", req.ClusterID, e.NodeName, err)
 		writeError(w, http.StatusServiceUnavailable, "network enrollment storage unavailable")
 		return
 	}

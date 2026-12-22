@@ -140,6 +140,30 @@ func TestARefusedJoinCodeIsNotLogged(t *testing.T) {
 	}
 }
 
+func TestTheCauseOfAGenericRefusalIsLogged(t *testing.T) {
+	reader := &fakeReader{evidence: validEvidence()}
+	api := &API{Observations: &testObservationSink{err: errors.New("patch refused")}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
+		Enrollments: &testEnroller{err: errors.New("update refused")}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
+	registered := testRegistry{readers: map[string]IdentityReader{"c": reader}}
+	observation := `{"cluster_id":"c","observation":{` + testAgent + `}}`
+	enrollment := `{"cluster_id":"c","public_key":"` + testPublicKey + `"}`
+	for _, test := range []struct {
+		registry            testRegistry
+		identity            error
+		path, body, logLine string
+	}{
+		{registered, nil, "/v1/observations", observation, "observation of c/node: patch refused"},
+		{registered, nil, "/v1/network/enrollments", enrollment, "network enrollment of c/node: update refused"},
+		{testRegistry{err: errors.New("credential incomplete")}, nil, "/v1/observations", observation, `identity for cluster "c": identity verification unavailable: credential incomplete`},
+		{registered, errors.New("review rejected"), "/v1/network/enrollments", enrollment, `identity for cluster "c": review rejected`},
+	} {
+		api.Registry, reader.err = test.registry, test.identity
+		if out := logged(t, api, http.MethodPost, test.path, test.body, "token"); !strings.Contains(out, test.logLine) {
+			t.Errorf("logged %q, not %q", out, test.logLine)
+		}
+	}
+}
+
 func TestHTTPReadinessIsSeparateFromLiveness(t *testing.T) {
 	api := &API{}
 	if got := apiRequest(api, http.MethodGet, "/healthz", "", ""); got.Code != http.StatusOK {
