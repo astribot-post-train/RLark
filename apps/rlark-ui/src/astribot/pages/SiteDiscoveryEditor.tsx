@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { ChevronDown, Layers3, Plus, Radar, Trash2 } from "lucide-react";
 import { DiscoveryScanControl, useDiscoveryScan } from "../components/DiscoveryScan";
 import type { SiteNetworkDiscovery, SiteNetworkMember, SiteNetworkSite } from "../api";
+import { parseSSHPorts } from "../lib/siteNetwork";
 
 function SiteScan({
   site,
@@ -58,6 +60,10 @@ export function SiteDiscoveryEditor({
   onDiscard: () => void;
   onSave: () => void;
 }) {
+  // What was typed is shown while it still says the draft's ports; another site or a discard shows the draft's.
+  const [typedPorts, setTypedPorts] = useState("");
+  const draftPorts = (draft.sshPorts ?? []).join(", ");
+  const portsText = parseSSHPorts(typedPorts).join(", ") === draftPorts ? typedPorts : draftPorts;
   const savedFrom = site.discovery?.from;
   const selectedFrom =
     savedFrom && hubs.find((hub) => hub.clusterID === savedFrom.clusterID && hub.nodeName === savedFrom.nodeName);
@@ -192,20 +198,14 @@ export function SiteDiscoveryEditor({
                     <input
                       type="text"
                       inputMode="numeric"
-                      value={(draft.sshPorts ?? []).join(", ")}
+                      value={portsText}
                       disabled={readOnly || pending}
                       placeholder="22, 2222"
-                      onChange={(event) =>
-                        onUpdateDraft((cur) => ({
-                          ...cur,
-                          sshPorts: event.target.value.trim()
-                            ? event.target.value.split(",").map((item) => {
-                                const port = Number(item.trim());
-                                return Number.isInteger(port) ? port : 0;
-                              })
-                            : [],
-                        }))
-                      }
+                      onChange={(event) => {
+                        const sshPorts = parseSSHPorts(event.target.value);
+                        setTypedPorts(event.target.value);
+                        onUpdateDraft((cur) => ({ ...cur, sshPorts }));
+                      }}
                     />
                     <small>{zh ? "逗号分隔，最多 4 个端口；留空时扫描 22。" : "Comma-separated, up to 4 ports. Empty uses port 22."}</small>
                   </label>

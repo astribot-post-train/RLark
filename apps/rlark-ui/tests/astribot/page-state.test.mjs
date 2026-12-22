@@ -44,3 +44,21 @@ test("a record opened from the lists stays collapsed through the polls", async (
   selectedOperation = { record: "a" };
   assert.deepEqual(expanded(), [true, false], "opening the same record again shows it");
 });
+
+test("the SSH ports are typed as text and the draft gets the numbers", () => {
+  const { react, render } = hookRuntime();
+  const { SiteDiscoveryEditor } = loadPage("SiteDiscoveryEditor.tsx", { react, "react/jsx-runtime": jsxRuntime, "../lib/siteNetwork": siteNetwork });
+  let draft = { ranges: [""], from: {}, includeUnclassified: true, sshPorts: [22, 2222] };
+  const field = () => findAll(render(() => SiteDiscoveryEditor({
+    site: { name: "lab" }, display: { clusterNames: [] }, draft, hubs: [], siteHubs: [],
+    onUpdateDraft: (update) => { draft = update(draft); },
+  })), ({ props }) => props.placeholder === "22, 2222")[0].props;
+  assert.equal(field().value, "22, 2222");
+  for (const [text, ports] of [["22, ", [22]], ["22", [22]], ["22,x", [22, 0]], ["", []]]) {
+    field().onChange({ target: { value: text } });
+    assert.equal(field().value, text);
+    assert.deepEqual(plain(draft.sshPorts), ports);
+  }
+  draft = { ...draft, sshPorts: [2200] };
+  assert.equal(field().value, "2200", "a discard shows the draft's ports");
+});

@@ -17,6 +17,15 @@ export function siteDisplay(
   };
 }
 
+// The ports of the comma-separated field; anything that is no whole number becomes 0, which validateDiscovery refuses.
+export function parseSSHPorts(text: string) {
+  return text
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => (Number.isInteger(Number(item)) ? Number(item) : 0));
+}
+
 export function validateDiscovery(
   discovery: SiteNetworkDiscovery,
   zh: boolean,
