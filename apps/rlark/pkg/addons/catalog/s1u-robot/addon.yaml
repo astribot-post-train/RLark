@@ -1,7 +1,7 @@
 name: s1u-robot
 displayName: S1U 机器人节点
 category: other
-version: v1.10.15
+version: v1.10.16
 description: |
   S1U 机器人 x86 的机型配置：新机器入网后套上，之后一直保持。一个 DaemonSet（s1u-robot），镜像由 RLark 构建（astribot/s1u）；声明了 deviceImage 时再加设备层、Station 和发件箱。行为细节、标签的全部取值和注解的内容见仓库的 astribot/docs/s1u-robot.md 和 astribot/docs/architecture.md。
   1. 节点调优（tuner）：让宿主机符合节点规格并核对整台，把会打断使用的维护（重启、Orin 换载荷、跳时钟）一次一件做完：不等 Run 放手，急停或硬件报错时不开始，做完按原来的期望状态恢复。状态：rlark.io/node-profile-state、rlark.io/node-conformance、rlark.io/maintenance-state。

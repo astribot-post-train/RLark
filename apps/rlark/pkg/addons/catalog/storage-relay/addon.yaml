@@ -1,7 +1,7 @@
 name: storage-relay
 displayName: 存储中继
 category: storage
-version: v0.1.3
+version: v0.1.4
 description: |
   把一台节点上已挂好的目录（如金山云 KPFS 的 /mnt/xc_kpfs/regular）以 SMB 共享出去，给本身挂不上它的集群用：主机存储（host-path）的 cluster_mount_endpoints 写 smb://<address>/<share>，那个集群的 Pod 照样按存储名挂它，由 rclone 经这个共享挂在同一处。
   一个 Deployment（宿主机网络，钉在带 nodeSelector 标签的节点上），Samba 只应答 allowFrom 里的地址（默认站点隧道网段），SMB3、要账号；以 root 读写（目录里的文件属于各个用户），只读时设 readOnly。账号和口令不在参数里：rlark-system 里的站点级 Secret（secret，键 username、password，RLark 密钥对象分发），和存储声明里填的是同一组。就绪 = address:445 能连上；设了 marker 时，存活 = 共享里有这个文件：节点目录（如 KPFS）在 Pod 之后才挂上或被重挂时，容器里看到的还是底下的空目录，存活失败让 kubelet 重启容器，重新绑定就看到真正的挂载。

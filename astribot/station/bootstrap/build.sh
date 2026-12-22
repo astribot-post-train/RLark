@@ -50,7 +50,7 @@ cp "$IMAGES"/*.tar "$W/bundle/images/"
 [[ -z ${MANIFESTS:-} ]] || cp -r "$MANIFESTS" "$W/bundle/manifests"
 # The tag is what a node says it was installed from (rlark.io/node-install-spec).
 echo "${REF##*:}" > "$W/bundle/tag"
-# Byte for byte what registry-trust writes (v0.2.3): the CA beside hosts.toml,
+# Byte for byte what registry-trust writes (v0.2.4): the CA beside hosts.toml,
 # named relative to it, so that the two fit under any runtime's config_path.
 if [[ -n ${REGISTRY_CA:-} ]]; then
   certs="$W/bundle/certs.d/registry.rlark.internal:5443"
