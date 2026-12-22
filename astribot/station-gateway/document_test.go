@@ -102,7 +102,10 @@ func (s *documentServer) serve(w http.ResponseWriter, r *http.Request) {
 
 func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	directory := t.TempDir()
-	computed := filepath.Join(directory, "computed.json")
+	computed := filepath.Join(directory, "network", "computed.json")
+	if err := os.Mkdir(filepath.Dir(computed), 0755); err != nil {
+		t.Fatal(err)
+	}
 	key, err := wgtypes.GeneratePrivateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +121,9 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	stored, err := os.ReadFile(computed)
 	if err != nil || string(stored) != server.document {
 		t.Fatalf("stored %q, %v", stored, err)
+	}
+	if kept, _ := os.Stat(filepath.Dir(computed)); kept.Mode().Perm() != 0700 {
+		t.Fatalf("a hub's relay token is readable by others: %v", kept.Mode())
 	}
 	// The same document again is not written again: the file is the same file.
 	before, _ := os.Stat(computed)

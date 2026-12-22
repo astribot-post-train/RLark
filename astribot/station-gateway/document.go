@@ -152,6 +152,10 @@ func ownDocument(directory string, key wgtypes.Key, computed string) string {
 	if sum := sha256.Sum256(answer.Config); hex.EncodeToString(sum[:]) != answer.ConfigHash {
 		return "the document Station API at " + url + " gave does not match its hash"
 	}
+	// A hub's document holds its relay token: only root and the agent, whose directory it is, may read it.
+	if err := os.Chmod(filepath.Dir(computed), 0700); err != nil {
+		return fmt.Sprintf("protect the document: %v", err)
+	}
 	if had, _ := os.ReadFile(computed); !bytes.Equal(had, answer.Config) {
 		if err := replaceFile(computed, bytes.NewReader(answer.Config), 0644); err != nil {
 			return fmt.Sprintf("store the document: %v", err)

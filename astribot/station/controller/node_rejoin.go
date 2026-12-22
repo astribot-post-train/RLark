@@ -23,7 +23,7 @@ func isRejoin(op *stationv1alpha1.NodeOperation) bool {
 // restoreTunnelScript puts the tunnel document the node was enrolled with
 // (on stdin) back on the machine; the tunnel restarts only when it changed.
 const restoreTunnelScript = `set -eu
-install -d -m 0755 /run/station-network
+install -d -m 0700 /run/station-network
 cat > /run/station-network/config.json.new
 if cmp -s /run/station-network/config.json.new /run/station-network/config.json; then
   rm -f /run/station-network/config.json.new
