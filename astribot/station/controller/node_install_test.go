@@ -251,7 +251,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 		t.Fatalf("Install starts the installer: %v %v %d scripts", done, err, len(robot.nodeScripts))
 	}
 	start := robot.nodeScripts[1]
-	code := regexp.MustCompile(`RLARK_CODE=([a-z0-9]{24})\n`).FindStringSubmatch(start)
+	code := regexp.MustCompile(`RLARK_CODE='([a-z0-9]{24})'\n`).FindStringSubmatch(start)
 	stored := &stationv1alpha1.NodeAdmission{}
 	if err := c.Get(ctx, client.ObjectKeyFromObject(admission), stored); err != nil || code == nil {
 		t.Fatalf("the code in the start script: %v %v", code, err)
@@ -265,7 +265,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 			t.Fatalf("a command line carries a secret: %s", command)
 		}
 	}
-	if !strings.Contains(start, "tar -xf $B/installer.tar -C $B\n") || !strings.Contains(start, "RLARK_SERVER=https://10.11.14.128:18443\n") || !strings.Contains(start, "printf '%s' 'op-uid' > $B/operation") || !strings.Contains(start, "-----BEGIN CERTIFICATE-----\nCA\n") {
+	if !strings.Contains(start, "tar -xf $B/installer.tar -C $B\n") || !strings.Contains(start, "RLARK_SERVER='https://10.11.14.128:18443'\n") || !strings.Contains(start, "OPERATION='op-uid'\n") || !strings.Contains(start, "printf '%s' \"$OPERATION\" > $B/operation\n") || !strings.Contains(start, "-----BEGIN CERTIFICATE-----\nCA\n") {
 		t.Fatalf("the start script: %s", start)
 	}
 
