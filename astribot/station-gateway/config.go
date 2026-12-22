@@ -12,45 +12,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// documentLevel is the newest document this program understands (and every
-// one before it). parse refuses unknown fields, so a commit that adds a field
-// raises this by one; a controller writing it rolls out once every gateway
-// reports this level (stage controller in apps/rlark/astribot/release).
-const documentLevel = 4
-
+// config is the document as a machine may hold it. parse refuses unknown
+// fields: the ownership fields, which station-controller does not write, are
+// those of documents laid down by hand.
 type config struct {
-	Interface    string        `json:"interface"`
-	NodeUID      string        `json:"nodeUID,omitempty"`
-	PublicKey    string        `json:"publicKey,omitempty"`
-	Address      string        `json:"address"`
-	ListenPort   int           `json:"listenPort"`
-	MTU          int           `json:"mtu"`
-	Peers        []peer        `json:"peers"`
-	Routes       []string      `json:"routes"`
-	UplinkRoutes []uplinkRoute `json:"uplinkRoutes"`
-	Names        []hostName    `json:"names"`
-	DNS          []string      `json:"dns"`
-	Discovery    *discovery    `json:"discovery"`
-	Forwards     []forward     `json:"forwards"`
-}
-type hostName struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
-}
-type uplinkRoute struct {
-	Destination string `json:"destination"`
-	Gateway     string `json:"gateway"`
+	tunneldoc.NodeConfig
+	Peers     []peer `json:"peers"` // in place of NodeConfig's
+	NodeUID   string `json:"nodeUID,omitempty"`
+	PublicKey string `json:"publicKey,omitempty"`
 }
 type peer struct {
-	PublicKey        string   `json:"publicKey"`
-	NodeUID          string   `json:"nodeUID,omitempty"`
-	Endpoint         string   `json:"endpoint"`
-	AllowedIPs       []string `json:"allowedIPs"`
-	KeepaliveSeconds int      `json:"keepaliveSeconds"`
+	tunneldoc.Peer
+	NodeUID string `json:"nodeUID,omitempty"`
 }
 type desired struct {
 	config
@@ -104,7 +82,7 @@ func (c *config) validate() error {
 		return errors.New("invalid listen port or MTU")
 	}
 	if c.Discovery != nil {
-		if err := c.Discovery.validate(); err != nil {
+		if err := (*discovery)(c.Discovery).validate(); err != nil {
 			return err
 		}
 	}

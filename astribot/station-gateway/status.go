@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -88,7 +89,7 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 	sort.Strings(values)
 	observed := observation{ObservedAt: now.UTC(), Interface: d.Interface, PublicKey: device.PublicKey.String(),
 		Addresses: values, Peers: observedPeers(device)}
-	observed.Gateway.DocumentLevel, observed.Gateway.Digest = documentLevel, program
+	observed.Gateway.DocumentLevel, observed.Gateway.Digest = tunneldoc.DocumentLevel, program
 	content, err := json.Marshal(observed)
 	if err != nil {
 		return err

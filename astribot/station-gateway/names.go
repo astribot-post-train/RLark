@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // namesMarker ends every line of the node's hosts file that this program
@@ -15,7 +17,7 @@ const namesMarker = " # rlark names"
 // leaves every other line alone. The file is written in place (over from its
 // start, then cut), so a file bind-mounted at the path is followed and no
 // failure in between leaves it empty.
-func writeNames(path string, names []hostName) error {
+func writeNames(path string, names []tunneldoc.HostName) error {
 	current, err := os.ReadFile(path)
 	if err != nil {
 		return err

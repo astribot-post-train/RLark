@@ -10,16 +10,9 @@ import (
 	"strings"
 
 	"github.com/vishvananda/netlink"
-)
 
-// forward is a network beyond this node that it carries the tunnel's traffic
-// on to (SiteNetwork, advertise with forward): what comes in from the tunnel
-// from one of Sources, to Destination, leaves from the node's own address on
-// Destination's network, and its answers go back.
-type forward struct {
-	Destination string   `json:"destination"`
-	Sources     []string `json:"sources"`
-}
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+)
 
 // The chains this program owns, one in each table, each entered from the top
 // of its hook; nothing else of the tables is touched.
@@ -60,7 +53,7 @@ func egressOf(destination netip.Prefix, tunnel string) (egress, error) {
 }
 
 // forwardRules are the two chains as `iptables -S` lists them.
-func forwardRules(forwards []forward, ways []egress, tunnel string) (filter, nat []string) {
+func forwardRules(forwards []tunneldoc.Forward, ways []egress, tunnel string) (filter, nat []string) {
 	for i, f := range forwards {
 		way := ways[i]
 		destination := netip.MustParsePrefix(f.Destination).Masked().String()
@@ -143,7 +136,7 @@ func iptables(stdin string, args ...string) (string, error) {
 // applyForwards keeps the node's two chains what forwards states: rules for
 // these sources only, the packets leaving from the node's address on the way
 // to each network. A node that forwards nothing has neither chain.
-func applyForwards(forwards []forward, tunnel string) error {
+func applyForwards(forwards []tunneldoc.Forward, tunnel string) error {
 	ways := make([]egress, len(forwards))
 	for i, f := range forwards {
 		var err error

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 func TestConfigValidation(t *testing.T) {
@@ -35,7 +37,7 @@ func TestUnchangedPeerKeepsLearnedEndpoint(t *testing.T) {
 	peerKey, _ := wgtypes.GeneratePrivateKey()
 	_, prefix, _ := net.ParseCIDR("10.254.240.3/32")
 	keep := time.Duration(0)
-	d := &desired{config: config{ListenPort: 51820}, peers: []wgtypes.PeerConfig{{PublicKey: peerKey.PublicKey(), AllowedIPs: []net.IPNet{*prefix}, PersistentKeepaliveInterval: &keep}}}
+	d := &desired{config: config{NodeConfig: tunneldoc.NodeConfig{ListenPort: 51820}}, peers: []wgtypes.PeerConfig{{PublicKey: peerKey.PublicKey(), AllowedIPs: []net.IPNet{*prefix}, PersistentKeepaliveInterval: &keep}}}
 	endpoint := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1234}
 	current := &wgtypes.Device{PrivateKey: key, ListenPort: 51820, Peers: []wgtypes.Peer{{PublicKey: peerKey.PublicKey(), AllowedIPs: []net.IPNet{*prefix}, Endpoint: endpoint}}}
 	cfg, changed := deviceConfig(d, key, current)
@@ -63,7 +65,7 @@ func TestPeerChangesAreIncremental(t *testing.T) {
 	// The kernel has peers 0..2; the document drops 0, widens 1 and adds 3.
 	_, pool, _ := net.ParseCIDR("10.254.240.0/24")
 	peers[1].AllowedIPs = append(peers[1].AllowedIPs, *pool)
-	d := &desired{config: config{ListenPort: 51820}, peers: peers[1:]}
+	d := &desired{config: config{NodeConfig: tunneldoc.NodeConfig{ListenPort: 51820}}, peers: peers[1:]}
 	cfg, changed := deviceConfig(d, key, &wgtypes.Device{PrivateKey: key, ListenPort: 51820, Peers: current[:3]})
 	if !changed || cfg.ReplacePeers || cfg.PrivateKey != nil || cfg.ListenPort != nil || len(cfg.Peers) != 3 {
 		t.Fatalf("unexpected device update: %+v", cfg)

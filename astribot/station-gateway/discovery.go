@@ -12,22 +12,13 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 // discovery is what a hub looks for on its site's own network, and what it
-// lets the management plane reach there (astribot/station/network, Discovery).
-type discovery struct {
-	Ranges              []string `json:"ranges"`
-	IntervalSeconds     int      `json:"intervalSeconds"`
-	Ports               []int    `json:"ports"`
-	HostKeys            []string `json:"hostKeys"`
-	IncludeUnclassified bool     `json:"includeUnclassified,omitempty"`
-	SSHPorts            []int    `json:"sshPorts,omitempty"`
-	RelayToken          string   `json:"relayToken,omitempty"`
-	RelayPort           int      `json:"relayPort"`
-	RelayFrom           string   `json:"relayFrom"`
-}
+// lets the management plane reach there.
+type discovery tunneldoc.Discovery
 
 func (d *discovery) validate() error {
 	if d.RelayToken != "" {
@@ -84,7 +75,7 @@ func discover(read func() *desired, directory string, key wgtypes.Key) {
 		var declared *discovery
 		at := ""
 		if d != nil && d.Discovery != nil {
-			declared = d.Discovery
+			declared = (*discovery)(d.Discovery)
 			at = net.JoinHostPort(d.address.IP.String(), strconv.Itoa(declared.RelayPort))
 		}
 		if listener != nil && (listener.Addr().String() != at || !reflect.DeepEqual(serving, declared)) {

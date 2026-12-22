@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 const (
@@ -418,8 +420,8 @@ func TestDocumentLevelNamesTheDocument(t *testing.T) {
 	}
 	walk("", reflect.TypeOf(NodeConfig{}))
 	sort.Strings(fields)
-	if DocumentLevel >= len(levels) || strings.Join(fields, " ") != levels[DocumentLevel] {
-		t.Fatalf("DocumentLevel %d does not name the document: %s", DocumentLevel, strings.Join(fields, " "))
+	if tunneldoc.DocumentLevel >= len(levels) || strings.Join(fields, " ") != levels[tunneldoc.DocumentLevel] {
+		t.Fatalf("DocumentLevel %d does not name the document: %s", tunneldoc.DocumentLevel, strings.Join(fields, " "))
 	}
 }
 

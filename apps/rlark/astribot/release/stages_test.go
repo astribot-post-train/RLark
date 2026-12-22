@@ -53,7 +53,7 @@ func TestShippedStages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile("../../../../astribot/station/network/compute.go")
+	source, err := os.ReadFile("../../../../astribot/station/network/tunneldoc/document.go")
 	if err != nil {
 		t.Fatal(err)
 	}

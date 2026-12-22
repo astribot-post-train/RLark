@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"github.com/vishvananda/netlink"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // The protocol and metric of the routes this program installs, all in the
@@ -94,7 +96,7 @@ func uplinkVia(gateway net.IP) (netlink.Link, net.IP, error) {
 // the uplink gateways as the document has them, replaced in one step and,
 // with prune, removed. A route of another origin at another metric is left
 // alone; while its metric is lower the kernel uses it.
-func applyUplink(routes []uplinkRoute, prune bool) error {
+func applyUplink(routes []tunneldoc.UplinkRoute, prune bool) error {
 	wanted := map[string]bool{}
 	for _, r := range routes {
 		_, dst, _ := net.ParseCIDR(r.Destination)

@@ -172,6 +172,7 @@ require (
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.59.0 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
+	github.com/rlinf/rlark/astribot/station/network/tunneldoc v0.0.0 // indirect
 	github.com/rlinf/rlark/sdks/execution-go v0.0.0
 	github.com/tmthrgd/go-hex v0.0.0-20190904060850-447a3041c3bc // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
@@ -219,3 +220,5 @@ replace github.com/rlinf/rlark/api => ../../api
 replace github.com/rlinf/rlark/sdks/execution-go => ../../sdks/execution-go
 
 replace github.com/rlinf/rlark/astribot/station => ../../astribot/station
+
+replace github.com/rlinf/rlark/astribot/station/network/tunneldoc => ../../astribot/station/network/tunneldoc

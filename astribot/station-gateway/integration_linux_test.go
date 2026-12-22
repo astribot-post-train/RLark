@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -65,7 +66,7 @@ func TestKernelReconciliation(t *testing.T) {
 	if err = netlink.LinkSetUp(uplink); err != nil {
 		t.Fatal(err)
 	}
-	d.UplinkRoutes = []uplinkRoute{{Destination: "198.51.100.1/32", Gateway: "192.0.2.1"}}
+	d.UplinkRoutes = []tunneldoc.UplinkRoute{{Destination: "198.51.100.1/32", Gateway: "192.0.2.1"}}
 	if err = apply(d, key, false); err != nil {
 		t.Fatalf("add uplink: %v", err)
 	}
@@ -346,7 +347,7 @@ func TestKernelUplinkFollowsTheDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The site's declaration: the gateway alone.
-	if err := applyUplink([]uplinkRoute{{Destination: hub.String(), Gateway: "192.168.0.11"}}, true); err != nil {
+	if err := applyUplink([]tunneldoc.UplinkRoute{{Destination: hub.String(), Gateway: "192.168.0.11"}}, true); err != nil {
 		t.Fatal(err)
 	}
 	found := routes(hub)
@@ -365,7 +366,7 @@ func TestKernelUplinkFollowsTheDocument(t *testing.T) {
 	if left := routes(other); len(left) != 0 {
 		t.Fatalf("a route the document dropped stayed: %+v", left)
 	}
-	if err := applyUplink([]uplinkRoute{{Destination: hub.String(), Gateway: "192.168.1.1"}}, true); err == nil {
+	if err := applyUplink([]tunneldoc.UplinkRoute{{Destination: hub.String(), Gateway: "192.168.1.1"}}, true); err == nil {
 		t.Fatal("accepted a gateway in no network of the node")
 	}
 }

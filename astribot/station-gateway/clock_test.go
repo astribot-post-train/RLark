@@ -7,15 +7,17 @@ import (
 	"time"
 
 	"github.com/vishvananda/netlink"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 func TestTheTimeServerIsTheOneTheConfigurationNamesAndNeverThisNode(t *testing.T) {
 	address, _ := netlink.ParseAddr("10.254.240.12/32")
-	d := &desired{config: config{Names: []hostName{{Name: "gateway.rlark.internal", Address: "10.254.240.2"}, {Name: timeName, Address: "10.254.240.1"}}}, address: address}
+	d := &desired{config: config{NodeConfig: tunneldoc.NodeConfig{Names: []tunneldoc.HostName{{Name: "gateway.rlark.internal", Address: "10.254.240.2"}, {Name: timeName, Address: "10.254.240.1"}}}}, address: address}
 	if got := timeServer(d); got.String() != "10.254.240.1" {
 		t.Fatal(got)
 	}
-	if got := timeServer(&desired{config: config{Names: d.Names[:1]}, address: address}); got.String() != "10.254.240.2" {
+	if got := timeServer(&desired{config: config{NodeConfig: tunneldoc.NodeConfig{Names: d.Names[:1]}}, address: address}); got.String() != "10.254.240.2" {
 		t.Fatalf("a site that names no time service follows the management plane's machine: %s", got)
 	}
 	d.address, _ = netlink.ParseAddr("10.254.240.1/32")
