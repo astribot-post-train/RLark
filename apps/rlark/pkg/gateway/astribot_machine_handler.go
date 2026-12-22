@@ -284,6 +284,7 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.Mach
 		machineName := op.Labels[machineOperationLabel]
 		joinOf[machineName] = append(joinOf[machineName], &stations.MachineJoin{
 			Operation: op.Name, Generation: op.Annotations[machineRequestAnnotation], Phase: op.Status.Phase, Stage: op.Status.Stage,
+			Action: op.Spec.Action, Holder: op.Spec.Holder,
 		})
 	}
 	nodeJoins, err := g.kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, metav1.ListOptions{})

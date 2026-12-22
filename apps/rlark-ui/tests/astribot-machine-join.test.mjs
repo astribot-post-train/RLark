@@ -59,6 +59,22 @@ test("each admitted machine says the step it has reached, and the batch how many
   assert.match(of("blocked").text, /^停在第 5\/9 步「安装并入网」：入网停住了：the installer failed。勾选它再点加入/);
 });
 
+test("a robot that changes hands says so instead of a join's steps, and one given back is no join", () => {
+  const progress = machineJoinProgress([
+    machine("returning", { phase: "Admitted", holder: "vendor", node_name: "s1u-03-x86", join: { action: "Return", holder: "vendor", phase: "Running", stage: "Park" } }),
+    machine("stuck", { phase: "Admitted", holder: "vendor", node_name: "s1u-04-x86", problem: "NodeUnreachable", message: "no answer", join: { action: "Return", holder: "vendor", phase: "Blocked" } }),
+    machine("returned", { phase: "Joined", holder: "vendor", node_name: "s1u-05-x86", join: { action: "Return", holder: "vendor", phase: "Succeeded", stage: "Hold" } }),
+    machine("taken", { phase: "Admitted", holder: "rlark", node_name: "s1u-06-x86", join: { action: "Join", holder: "rlark", phase: "Running", stage: "Resume" } }),
+    machine("first join", { phase: "Admitted", holder: "vendor", node_name: "s1u-07-x86", join: { action: "Join", holder: "vendor", phase: "Running", stage: "Uplink" } }),
+  ], "robots", now, false);
+  assert.deepEqual(progress.rows.map((row) => [row.machine.name, row.state, row.done, row.text]), [
+    ["stuck", "failed", undefined, "Return stopped: no answer"],
+    ["returning", "running", undefined, "Returning · Draining"],
+    ["taken", "running", undefined, "Taking over · Waiting for the node"],
+    ["first join", "running", 3, "Step 4/9: Installer sent"],
+  ]);
+});
+
 test("a machine no hub has seen lately says so while it waits", () => {
   const progress = machineJoinProgress([machine("quiet", { last_seen: at(18, 11, 53) })], "robots", now, true);
   assert.equal(progress.rows[0].text, "第 1/9 步：登录读取、分配节点名（Hub 已 2 天没看到）");

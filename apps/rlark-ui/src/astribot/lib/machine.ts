@@ -15,6 +15,8 @@ export interface Machine {
   body_serial?: string;
   // Who is to hold the robot; its Node's label says who does now.
   holder?: "vendor" | "rlark";
+  // Its return goes on without the robot, which does not answer.
+  offline?: boolean;
   // When RLark last logged in to its entry device (the Orin) and reached the computer behind it (the x86), whose
   // host key it read.
   inspected_at?: string;
@@ -41,8 +43,9 @@ export interface Machine {
   requested_by?: string;
   requested_at?: string;
   admit_cluster_id?: string;
-  // Where the NodeOperation of the present request stands: its phase and the last stage it completed.
-  join?: { phase?: string; stage?: string };
+  // Where the NodeOperation of the present request stands: its phase and the last stage it completed; and what it does:
+  // Return gives a robot back to its vendor, a Join with a holder is for the one who is to hold it.
+  join?: { phase?: string; stage?: string; action?: string; holder?: "vendor" | "rlark" };
   node_join?: { phase?: string; stage?: string; reason?: string };
   observed_identity?: { category?: string; model?: string; source?: string };
   identity_verified?: "True" | "False" | "Unknown";

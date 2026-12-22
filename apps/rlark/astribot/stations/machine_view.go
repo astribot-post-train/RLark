@@ -60,6 +60,8 @@ type Machine struct {
 	AdmitClusterID string `json:"admit_cluster_id,omitempty"`
 	// Holder is who is to hold the robot, its vendor or RLark: the Node's label says who does now.
 	Holder string `json:"holder,omitempty"`
+	// Offline is that the robot's return goes on without it: it does not answer.
+	Offline bool `json:"offline,omitempty"`
 	// Operation is the NodeOperation the phase and the problem are of; a request made anew after it stopped has another.
 	Operation string `json:"operation,omitempty"`
 	// Join is where the NodeOperation of the administrator's present request
@@ -76,7 +78,10 @@ type Machine struct {
 type MachineJoin struct {
 	Phase string `json:"phase,omitempty"`
 	// Stage is the last stage it completed.
-	Stage        string `json:"stage,omitempty"`
+	Stage string `json:"stage,omitempty"`
+	// Action is the NodeOperation's, Join or Return, and Holder who holds the robot after it; a rejoin has none.
+	Action       string `json:"action,omitempty"`
+	Holder       string `json:"holder,omitempty"`
 	Reason       string `json:"reason,omitempty"`
 	MachineType  string `json:"machine_type,omitempty"`
 	MachineModel string `json:"machine_model,omitempty"`
@@ -154,7 +159,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 		Address: entry.Address, MAC: entry.MAC, LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
 		Port: int64(entry.Port), HostKeyAlgorithm: entry.HostKeyAlgorithm, Banner: entry.Banner,
 		ClusterID: status.ClusterID, NodeName: status.NodeName,
-		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder,
+		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
 		Operation:        status.Operation,
 		Join:             presentJoin(joins[machine.Name], status.Operation, machine.Generation),
 		ObservedIdentity: status.ObservedIdentity,

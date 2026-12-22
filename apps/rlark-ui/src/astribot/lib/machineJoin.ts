@@ -7,6 +7,7 @@ import {
   type MachineList,
   type NodeClassAccess,
 } from "./machine.js";
+import { holderChange } from "./robotHolder.js";
 
 // The steps of a ticked machine's join: station-controller logs in to read it and gives it its node name (the
 // Machine is Admitted), then the NodeOperation that joins it goes through its stages
@@ -51,8 +52,8 @@ export type MachineJoinState = "joined" | "running" | "failed";
 export interface MachineJoinRow {
   machine: Machine;
   state: MachineJoinState;
-  // How many of machineJoinSteps are done.
-  done: number;
+  // How many of machineJoinSteps are done; none for a robot that changes hands, which goes through other stages.
+  done?: number;
   // The step under way, or where and why it stopped.
   text: string;
 }
@@ -91,12 +92,18 @@ function cause(machine: Machine, now: number, zh: boolean): string {
   return machine.message ? label + ["：", ": "][language] + machine.message : label;
 }
 
+const returned = (machine: Machine) => machine.join?.action === "Return";
+
 function row(machine: Machine, now: number, zh: boolean): MachineJoinRow {
   const language = zh ? 0 : 1;
   const done = stepsDone(machine);
   if (machine.phase === "Joined") {
     const node = machine.node_name ?? "";
     return { machine, state: "joined", done, text: [`已加入，节点 ${node}`, `Joined as ${node}`][language] };
+  }
+  if (returned(machine) || machine.join?.holder === "rlark") {
+    const change = holderChange(machine, returned(machine) ? "vendor" : "rlark", zh);
+    return { machine, state: change.phase === "stopped" ? "failed" : "running", text: change.text };
   }
   const step = machineJoinSteps[Math.min(done, machineJoinSteps.length - 1)];
   const at = `${Math.min(done + 1, machineJoinSteps.length)}/${machineJoinSteps.length}`;
@@ -139,7 +146,7 @@ export function machineJoinProgress(
         machine.admit_cluster_id === clusterID &&
         !spent(machine) &&
         (machine.phase !== "Joined" ||
-          now - Date.parse(machine.requested_at ?? "") < shownFor),
+          (!returned(machine) && now - Date.parse(machine.requested_at ?? "") < shownFor)),
     )
     .map((machine) => row(machine, now, zh))
     .sort(

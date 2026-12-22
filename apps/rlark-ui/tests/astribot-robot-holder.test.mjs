@@ -12,6 +12,11 @@ test("a robot says who holds it, what it is changing to and why that stopped", (
   assert.equal(robotHolderState(node("vendor"), { holder: "rlark", phase: "Joined" }, true).text, "接管中 · 结束遥操作");
   assert.equal(robotHolderState(node("rlark"), { holder: "rlark", phase: "Admitted", join: { stage: "Uplink" } }, true).text, "接管中 · 发送安装包");
   assert.equal(robotHolderState(node("rlark"), { holder: "vendor", phase: "Admitted", join: { stage: "Park" } }, true).text, "归还中 · 清理任务");
+  // A kept robot's takeover declares its node; a return without the robot goes from the check to the drain.
+  assert.equal(robotHolderState(node("rlark"), { holder: "rlark", phase: "Admitted", join: { stage: "Declare" } }, true).text, "接管中 · 等节点登记");
+  const returning = { holder: "vendor", phase: "Admitted", join: { stage: "Preflight" } };
+  assert.equal(robotHolderState(node("rlark"), returning, true).text, "归还中 · 停节点组件");
+  assert.equal(robotHolderState(node("rlark"), { ...returning, offline: true }, true).text, "归还中 · 清理任务");
   const stopped = robotHolderState(node("vendor"), { holder: "rlark", phase: "Admitted", problem: "JoinBlocked", message: "the vendor's software has the robot: 厂商遥操作在跑" }, true);
   assert.equal(stopped.phase, "stopped");
   assert.match(stopped.text, /接管停住：厂商遥操作在跑/);

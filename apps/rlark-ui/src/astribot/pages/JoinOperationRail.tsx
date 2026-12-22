@@ -18,6 +18,7 @@ type OperationItem = {
   status: OperationStatus;
   step: string;
   number: number;
+  // 0: its stages are not counted, step says where it is.
   total: number;
   at: number;
   updated: string;
@@ -131,10 +132,11 @@ export function JoinOperationRail({
   const now = Date.now();
   const machineProgress = machineJoinProgress(machines, clusterID, now, zh);
   const items: OperationItem[] = machineProgress.rows.map((row) => {
-    const total = machineJoinSteps.length;
+    const total = row.done === undefined ? 0 : machineJoinSteps.length;
+    const done = row.done ?? 0;
     const status: OperationStatus =
       row.state === "joined" ? "success" : row.state === "failed" ? "failed" : "running";
-    const stepIndex = Math.min(row.done, total - 1);
+    const stepIndex = Math.min(done, total - 1);
     // A scanned server joins over SSH: it is cleared from its SSH record.
     const overSSH = sshJoins.some((join) => join.metadata?.name === row.machine.operation);
     return {
@@ -143,12 +145,12 @@ export function JoinOperationRail({
       source: "batch",
       status,
       step: row.text,
-      number: status === "success" ? total : Math.min(row.done + 1, total),
+      number: status === "success" ? total : Math.min(done + 1, total),
       total,
       at: row.machine.requested_at ? Date.parse(row.machine.requested_at) : 0,
       updated: row.machine.requested_at ? seenTime(row.machine.requested_at, now) : "—",
       reason: status === "failed" ? row.text : "",
-      detail: stageStates(machineJoinSteps.map((s) => s[lang]), stepIndex, status),
+      detail: total ? stageStates(machineJoinSteps.map((s) => s[lang]), stepIndex, status) : [],
       clear: status === "failed" && !overSSH ? () => machinesApi.withdraw(row.machine.name) : undefined,
     };
   });
@@ -261,10 +263,12 @@ export function JoinOperationRail({
         <span className="join-source">{sourceLabels[item.source][langIdx]}</span>
         <span>{item.step}</span>
       </div>
-      <div className="join-operation-progress">
-        <span>{item.number}/{item.total}</span>
-        <progress value={item.number} max={item.total} aria-label={`${item.number}/${item.total}`} />
-      </div>
+      {item.total > 0 && (
+        <div className="join-operation-progress">
+          <span>{item.number}/{item.total}</span>
+          <progress value={item.number} max={item.total} aria-label={`${item.number}/${item.total}`} />
+        </div>
+      )}
       {item.reason && <p className="join-operation-reason">{item.reason}</p>}
       <div className="join-operation-actions">
         <small>{zh ? "提交于" : "Started"} {item.updated}</small>
@@ -308,15 +312,17 @@ export function JoinOperationRail({
             {zh ? "作废" : "Revoke"}
           </button>
         )}
-        <button
-          type="button"
-          className="table-action-button"
-          aria-expanded={open.includes(item.key)}
-          onClick={() => toggle(item.key)}
-        >
-          {open.includes(item.key) ? (zh ? "收起" : "Hide") : zh ? "阶段" : "Stages"}
-          <ChevronDown size={13} />
-        </button>
+        {item.total > 0 && (
+          <button
+            type="button"
+            className="table-action-button"
+            aria-expanded={open.includes(item.key)}
+            onClick={() => toggle(item.key)}
+          >
+            {open.includes(item.key) ? (zh ? "收起" : "Hide") : zh ? "阶段" : "Stages"}
+            <ChevronDown size={13} />
+          </button>
+        )}
       </div>
       {open.includes(item.key) && (
         <ol className="join-operation-stages">

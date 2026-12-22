@@ -609,6 +609,7 @@ paths:
                         cluster_id: {type: string}
                         node_name: {type: string}
                         holder: {type: string, enum: [vendor, rlark], description: "Who is to hold the robot; the Node label rlark.io/robot-holder says who does now"}
+                        offline: {type: boolean, description: "The robot's return goes on without it: it does not answer"}
                         admissible: {type: boolean, description: "Whether the machine can be admitted now: one that is not a node, was read (serial, inspected_at, node_host_key_fingerprint) and has no problem, or one whose join stopped or whose request was refused (NumberTaken, BodySerialUnreadable, HostKeyChanged); never one that is joining"}
                         joining: {type: boolean, description: "An administrator's request for the machine is being acted on, from when it is written until the join it starts succeeds or stops, or the request is refused (NumberTaken, HostKeyChanged); it is not admitted again meanwhile"}
                         requested_by: {type: string}
@@ -621,6 +622,8 @@ paths:
                           properties:
                             phase: {type: string, enum: [Pending, Running, Blocked, Succeeded, Failed]}
                             stage: {type: string, description: The last stage it completed}
+                            action: {type: string, enum: [Join, Return], description: "Return gives the robot back to its vendor"}
+                            holder: {type: string, enum: [vendor, rlark], description: "Who holds the robot after it; absent for a rejoin, which changes no holder"}
                         node_join: {type: object, properties: {phase: {type: string}, stage: {type: string}, reason: {type: string}}}
                         observed_identity: {type: object, properties: {category: {type: string}, model: {type: string}, source: {type: string}}}
                         identity_verified: {type: string, enum: [True, False, Unknown]}

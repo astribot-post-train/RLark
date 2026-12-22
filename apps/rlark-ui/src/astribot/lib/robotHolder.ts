@@ -22,7 +22,8 @@ const takeover: Record<string, [string, string]> = {
   Push: ["安装节点组件", "Installing the node"],
   Install: ["等节点就绪", "Waiting for the node"],
   VerifyNode: ["等节点登记", "Waiting for its record"],
-  VerifyRLark: ["按节点规格重启 kubelet", "Restarting kubelet"],
+  Declare: ["等节点登记", "Waiting for its record"],
+  VerifyRLark: ["套用节点规格、放开调度", "Applying the node profile, opening it to work"],
   Settle: ["等机器人插件就绪", "Waiting for the robot's Addon"],
   VerifyAddons: ["收尾", "Finishing"],
 };
@@ -41,6 +42,25 @@ const holderTexts: Record<RobotHolderState["phase"], Record<RobotHolder, [string
   settled: { rlark: ["RLark 使用", "RLark"], vendor: ["已归还厂商", "Held by vendor"] },
 };
 
+// Where the change of hands of a robot stands: the step under way, or why it stopped.
+export function holderChange(
+  machine: Machine | undefined,
+  desired: RobotHolder,
+  zh: boolean,
+): Pick<RobotHolderState, "phase" | "text"> {
+  const index = zh ? 0 : 1;
+  if (machine?.phase === "Admitted" && machine.problem) {
+    const why = machine.message?.replace("the vendor's software has the robot: ", "");
+    const text = holderTexts.stopped[desired][index];
+    return { phase: "stopped", text: why ? `${text}${zh ? "：" : ": "}${why}` : text };
+  }
+  const stage = machine?.join?.stage ?? "";
+  // A return without the robot stops nothing on it (the operation has no Park stage).
+  const step = desired === "rlark" ? takeover[stage] : giveBack[machine?.offline && stage === "Preflight" ? "Park" : stage];
+  const text = holderTexts.changing[desired][index];
+  return { phase: "changing", text: step ? `${text} · ${step[index]}` : text };
+}
+
 export function robotHolderState(
   node: CRDNode,
   machine: Machine | undefined,
@@ -49,18 +69,9 @@ export function robotHolderState(
   const label = node.metadata.labels?.["rlark.io/robot-holder"];
   if (label !== "vendor" && label !== "rlark") return undefined;
   const desired = machine?.holder ?? label;
-  const index = zh ? 0 : 1;
-  if (machine?.phase === "Admitted" && machine.problem) {
-    const why = machine.message?.replace("the vendor's software has the robot: ", "");
-    const text = holderTexts.stopped[desired][index];
-    return { holder: label, desired, phase: "stopped", text: why ? `${text}${zh ? "：" : ": "}${why}` : text };
-  }
-  if (machine?.phase === "Admitted" || desired !== label) {
-    const step = (desired === "rlark" ? takeover : giveBack)[machine?.join?.stage ?? ""];
-    const text = holderTexts.changing[desired][index];
-    return { holder: label, desired, phase: "changing", text: step ? `${text} · ${step[index]}` : text };
-  }
-  return { holder: label, desired, phase: "settled", text: holderTexts.settled[label][index] };
+  if (machine?.phase === "Admitted" || desired !== label)
+    return { holder: label, desired, ...holderChange(machine, desired, zh) };
+  return { holder: label, desired, phase: "settled", text: holderTexts.settled[label][zh ? 0 : 1] };
 }
 
 export function robotHolderConfirm(
