@@ -29,6 +29,13 @@ test("summary reports generated cluster defaults and number of remaining fields"
   assert.equal(summary.remaining, 3);
 });
 
+test("the summary shows an address, port and tunnel endpoint only for a machine reached over SSH", () => {
+  const ssh = newClusterSummary({ ...form, joinBy: "ssh" }, "en");
+  assert.deepEqual([ssh.machine, ssh.port, ssh.tunnelEndpoint], ["1.2.3.4", "22", "1.2.3.4:51820"]);
+  const code = newClusterSummary({ ...form, joinBy: "code", nodeName: "desk", tunnelEndpoint: "5.6.7.8:51820" }, "en");
+  assert.deepEqual([code.machine, code.port, code.tunnelEndpoint], ["desk", "", "—"]);
+});
+
 test("provision progress counts done and skipped stages and exposes failure detail", () => {
   const result = provisionProgress({ status: { phase: "Failed", stage: "control-plane", stages: [
     { name: "precheck", state: "Done" }, { name: "bundle", state: "Skipped" }, { name: "control-plane", state: "Failed", message: "init failed" },

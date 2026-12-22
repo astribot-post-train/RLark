@@ -163,9 +163,11 @@ export async function putClusterField<T = unknown>(
 }
 
 export const clusterProvisionsApi = {
+  // Newest first; the Gateway answers by name.
   async list() {
     const response = await requestJson<{ data?: ClusterProvision[] }>("/api/v1/cluster-provisions");
-    return response.data ?? [];
+    const created = (provision: ClusterProvision) => Date.parse(provision.metadata!.creationTimestamp!);
+    return (response.data ?? []).sort((a, b) => created(b) - created(a));
   },
   // The new cluster's name, left empty, is rlark-<site>-<clusterType>.
   async create(form: NewClusterForm & { clusterType: ClusterType }) {

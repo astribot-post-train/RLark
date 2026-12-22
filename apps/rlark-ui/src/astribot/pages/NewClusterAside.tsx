@@ -150,16 +150,13 @@ export function NewClusterSummaryCard({
           <dt>{t("首台机器", "First machine")}</dt>
           <dd>
             {summary.machine}
-            {form.address && <small>:{form.port}</small>}
+            {summary.port && <small>:{summary.port}</small>}
           </dd>
         </div>
         <div>
           <dt>{t("隧道端点", "Tunnel endpoint")}</dt>
           <dd>
-            <code>
-              {form.tunnelEndpoint.trim() ||
-                (form.address.trim() ? `${form.address.trim()}:51820` : "—")}
-            </code>
+            <code>{summary.tunnelEndpoint}</code>
           </dd>
         </div>
       </dl>
@@ -342,11 +339,6 @@ export function NewClusterHistory({
     provision.metadata?.creationTimestamp
       ? new Date(provision.metadata.creationTimestamp).toLocaleString(zh ? "zh-CN" : "en-US")
       : "—";
-  const sorted = [...provisions].sort(
-    (a, b) =>
-      Date.parse(b.metadata?.creationTimestamp ?? "") -
-      Date.parse(a.metadata?.creationTimestamp ?? ""),
-  );
   return (
     <section className="signed-clusters-panel new-cluster-history">
       <div className="signed-clusters-heading">
@@ -356,7 +348,7 @@ export function NewClusterHistory({
         <span>{provisions.length}</span>
       </div>
       <div className="new-cluster-history-list">
-        {sorted.map((p) => {
+        {provisions.map((p) => {
           const selectedRow = p.metadata?.name === currentName;
           return (
             <button

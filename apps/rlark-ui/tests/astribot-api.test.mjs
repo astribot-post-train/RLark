@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { AUTH_TOKEN_KEY, ApiError, storeAuthSession } from "../dist/test/api.js";
 import { imageRegistriesApi, storageObjectsApi } from "../dist/test/backend.js";
-import { machinesApi, nodeJoinsApi, registryBrowseApi, robotModelsApi, siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
+import { clusterProvisionsApi, machinesApi, nodeJoinsApi, registryBrowseApi, robotModelsApi, siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
 
 test("Station APIs encode Cluster IDs, names, and pagination parameters", async () => {
   globalThis.sessionStorage = storage();
@@ -44,6 +44,16 @@ test("site network reads and updates only the selected site's discovery route", 
   assert.equal(calls[1].input, "/api/v1/station/site-network/sites/lab%2Fa/discovery");
   assert.equal(calls[1].init.method, "PUT");
   assert.deepEqual(JSON.parse(calls[1].init.body), input);
+});
+
+test("cluster provisions are listed newest first", async () => {
+  globalThis.sessionStorage = storage();
+  globalThis.window = { dispatchEvent() {} };
+  const provision = (name, creationTimestamp) => ({ metadata: { name, creationTimestamp } });
+  globalThis.fetch = async () => new Response(JSON.stringify({ data: [
+    provision("rlark-a", "2026-11-01T00:00:00Z"), provision("rlark-m", "2026-12-03T00:00:00Z"), provision("rlark-z", "2026-12-02T00:00:00Z"),
+  ] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  assert.deepEqual((await clusterProvisionsApi.list()).map((item) => item.metadata.name), ["rlark-m", "rlark-z", "rlark-a"]);
 });
 
 test("machine discovery lists only the selected cluster's site when one is given", async () => {

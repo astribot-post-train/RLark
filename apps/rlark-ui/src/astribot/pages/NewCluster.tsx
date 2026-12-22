@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -8,6 +7,7 @@ import {
   type MutableRefObject,
 } from "react";
 import { Eye, EyeOff, Server, Shield } from "lucide-react";
+import { useAutoRefresh } from "../../hooks";
 import type { Lang } from "../../i18n";
 import { clusterProvisionsApi, clusterTypes, type ClusterType } from "../api";
 import { useAction } from "../components/useAction";
@@ -459,41 +459,12 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
           ? value
           : (latest[0]?.metadata?.name ?? ""),
       );
-      return latest;
     } catch (reason) {
       setLoadError((reason as Error).message);
-      return undefined;
     }
   }, []);
 
-  useEffect(() => {
-    let timer: number | undefined;
-    let active = true;
-    const poll = async () => {
-      if (document.visibilityState !== "visible") return;
-      const latest = await refresh();
-      if (!active) return;
-      const selectedProvision =
-        latest?.find((item) => item.metadata?.name === selected) ?? latest?.[0];
-      if (document.visibilityState === "visible") {
-        timer = window.setTimeout(
-          () => void poll(),
-          selectedProvision?.status?.phase === "Running" ? 3000 : 20000,
-        );
-      }
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void poll();
-      else if (timer !== undefined) window.clearTimeout(timer);
-    };
-    void poll();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      active = false;
-      if (timer !== undefined) window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [refresh, selected]);
+  useAutoRefresh(refresh, current?.status?.phase === "Running" ? 3000 : 20000, [refresh]);
 
   const update = (key: NewClusterField, value: string) =>
     setForm((currentForm) => ({ ...currentForm, [key]: value }));
@@ -506,6 +477,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
       if (first) refs.current[first]?.focus();
       return;
     }
+    setCleared([]);
     void run(async () => {
       const made = await clusterProvisionsApi.create({
         ...form,
@@ -578,6 +550,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
           />
           {current && view && (
             <NewClusterProgressCard
+              key={current.metadata?.name}
               current={current}
               view={view}
               progress={progress}

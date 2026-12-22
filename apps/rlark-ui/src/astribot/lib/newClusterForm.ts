@@ -70,6 +70,8 @@ export function firstNewClusterProblem(
 
 export function newClusterSummary(form: NewClusterForm, lang: Lang) {
   const problems = newClusterFieldProblems(form, lang);
+  // A machine that joins by a code is given a name only: what was typed for SSH before is not sent.
+  const address = form.joinBy === "code" ? "" : form.address.trim();
   return {
     clusterType:
       form.clusterType || (lang === "zh" ? "未选择" : "Not selected"),
@@ -79,8 +81,10 @@ export function newClusterSummary(form: NewClusterForm, lang: Lang) {
       (form.clusterType
         ? defaultClusterName(form.site.trim() || "<site>", form.clusterType)
         : "—"),
-    machine:
-      (form.joinBy === "code" ? form.nodeName : form.address).trim() || "—",
+    machine: (form.joinBy === "code" ? form.nodeName.trim() : address) || "—",
+    port: address && form.port,
+    tunnelEndpoint:
+      (form.joinBy !== "code" && form.tunnelEndpoint.trim()) || (address ? `${address}:51820` : "—"),
     remaining: Object.keys(problems).length,
   };
 }
