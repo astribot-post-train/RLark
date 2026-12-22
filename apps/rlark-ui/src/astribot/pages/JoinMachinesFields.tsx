@@ -83,9 +83,10 @@ export function RobotProfileFields({
   model,
   customModel,
   models,
+  modelsError,
   selectedRobotModel,
   observedModel,
-  observedModelKnown,
+  observedModelUnknown,
   pending,
   zh,
   onNodeClassChange,
@@ -96,9 +97,10 @@ export function RobotProfileFields({
   model: string;
   customModel: string;
   models: RobotModelItem[];
+  modelsError: string;
   selectedRobotModel: string;
   observedModel?: string;
-  observedModelKnown: boolean;
+  observedModelUnknown: boolean;
   pending: boolean;
   zh: boolean;
   onNodeClassChange: (value: string) => void;
@@ -141,7 +143,12 @@ export function RobotProfileFields({
             ))}
           </select>
         )}
-        {observedModel && !observedModelKnown && (
+        {modelsError && (
+          <small className="join-machines-error">
+            {t(`型号目录读取失败：${modelsError}`, `Could not load the model catalog: ${modelsError}`)}
+          </small>
+        )}
+        {observedModelUnknown && (
           <small className="join-machines-error">
             {t(
               `观测型号 ${observedModel} 不在当前型号目录中。`,

@@ -3,7 +3,7 @@ import { KeyRound, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
 import { machinesApi, nodeAdmissionsApi, robotModelsApi, type RobotModelItem } from "../api";
 import { useAction } from "../components/useAction";
 import { useAutoRefresh } from "../../hooks";
-import {parseLabelLines, parseTaintLines, robotIDOfNode, robotTaint, type IssuedNodeAdmission, type NodeAdmission} from "../lib/siteNodeDisplay";
+import {admissionStateClass, admissionStateLabel, parseLabelLines, parseTaintLines, robotIDOfNode, robotTaint, type IssuedNodeAdmission, type NodeAdmission} from "../lib/siteNodeDisplay";
 import {type MachineList} from "../lib/machine.js";
 import { IssuedJoinCode, JoinAdvancedSummary, MethodGuide, ttlOptions } from "./JoinMethodShared";
 
@@ -12,13 +12,6 @@ type ClassProfile = MachineList["classes"][string];
 function classModel(profile: ClassProfile | undefined): string {
   return profile?.model || profile?.labels?.["rlark.io/robot-model"] || "";
 }
-
-const admissionStates = {
-  Joined: { label: ["已加入", "Joined"], tone: "status-online" },
-  Pending: { label: ["待使用", "Waiting"], tone: "status-pending" },
-  Expired: { label: ["已过期", "Expired"], tone: "status-failed" },
-  Redeemed: { label: ["已兑换", "Redeemed"], tone: "status-pending" },
-} as const;
 
 export function JoinCode({
   zh,
@@ -50,25 +43,27 @@ export function JoinCode({
   const [admissions, setAdmissions] = useState<NodeAdmission[]>([]);
   const [robotModels, setRobotModels] = useState<RobotModelItem[]>([]);
   const [classProfiles, setClassProfiles] = useState<MachineList["classes"]>({});
+  const [profileError, setProfileError] = useState("");
 
   const refreshAdmissions = useCallback(async () => {
     const result = await nodeAdmissionsApi.list(clusterID);
     setAdmissions(result.items.filter((admission) => !admission.ssh_login));
   }, [clusterID]);
 
-  useEffect(() => {
-    void Promise.all([robotModelsApi.list(), machinesApi.list()]).then(
-      ([models, machines]) => {
-        setRobotModels(models.items);
-        setClassProfiles(machines.classes);
-      },
-      () => {},
-    );
+  const refreshProfiles = useCallback(async () => {
+    try {
+      const [models, machines] = await Promise.all([robotModelsApi.list(), machinesApi.list()]);
+      setRobotModels(models.items);
+      setClassProfiles(machines.classes);
+      setProfileError("");
+    } catch (reason) {
+      setProfileError((reason as Error).message);
+    }
   }, []);
+  useAutoRefresh(refreshProfiles, 10000);
   useAutoRefresh(refreshAdmissions, 10000, [clusterID]);
 
   const update = (patch: Partial<typeof form>) => setForm((cur) => ({ ...cur, ...patch }));
-  const langIdx = zh ? 0 : 1;
   const robot = form.kind === "Robot";
   const robotID = form.robotID.trim() || robotIDOfNode(form.nodeName);
   const profile = classProfiles[form.nodeClass];
@@ -120,18 +115,6 @@ export function JoinCode({
       setIssued(answer);
       await refreshAdmissions();
     });
-
-  const admissionState = (admission: NodeAdmission) => {
-    const key =
-      admission.state === "Joined"
-        ? "Joined"
-        : admission.state === "Pending"
-          ? "Pending"
-          : admission.state === "Expired" || admission.stuck
-            ? "Expired"
-            : "Redeemed";
-    return { label: admissionStates[key].label[langIdx], tone: admissionStates[key].tone };
-  };
 
   const notes = [
     { icon: <KeyRound size={14} />, text: zh ? "RLark 只保存入网码的哈希。" : "Only the code's hash is kept." },
@@ -345,6 +328,11 @@ export function JoinCode({
               </div>
             </details>
             {error && <div className="cert-error" role="alert">{error}</div>}
+            {robot && profileError && (
+              <div className="cert-error" role="alert">
+                {zh ? `机器人型号和配置读取失败：${profileError}` : `Could not load robot models and profiles: ${profileError}`}
+              </div>
+            )}
             <div className="join-method-actions">
               {robotProfileMissing && form.nodeName.trim() && (
                 <span className="join-method-submit-hint">
@@ -379,16 +367,18 @@ export function JoinCode({
                 <span>{zh ? "状态" : "State"}</span>
                 <span>{zh ? "有效期" : "Valid until"}</span>
               </div>
-              {admissions.slice(0, 6).map((admission) => {
-                const state = admissionState(admission);
-                return (
-                  <div className="join-code-record" key={`${admission.cluster_id}/${admission.node_name}/${admission.issued_at ?? ""}`}>
-                    <strong>{admission.node_name}</strong>
-                    <span><span className={`status ${state.tone}`}><i />{state.label}</span></span>
-                    <small>{new Date(admission.expires_at).toLocaleString()}</small>
-                  </div>
-                );
-              })}
+              {admissions.slice(0, 6).map((admission) => (
+                <div className="join-code-record" key={`${admission.cluster_id}/${admission.node_name}/${admission.issued_at ?? ""}`}>
+                  <strong>{admission.node_name}</strong>
+                  <span title={admission.reason}>
+                    <span className={`status ${admission.stuck ? "status-failed" : admissionStateClass(admission.state)}`}>
+                      <i />
+                      {admission.stuck ? (zh ? "入网停住" : "Join stopped") : admissionStateLabel(admission.state, zh)}
+                    </span>
+                  </span>
+                  <small>{new Date(admission.expires_at).toLocaleString()}</small>
+                </div>
+              ))}
             </div>
           </section>
         )}

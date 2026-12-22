@@ -57,7 +57,8 @@ export function JoinMachinesDialog({
   const [nodeClass, setNodeClass] = useState(machines.length === 1 ? machines[0].node_class : "");
   const [numbers, setNumbers] = useState<Record<string, string>>({});
   const [customModel, setCustomModel] = useState("");
-  const [models, setModels] = useState<RobotModelItem[]>([]);
+  const [models, setModels] = useState<RobotModelItem[]>();
+  const [modelsError, setModelsError] = useState("");
   const [server, setServer] = useState<ServerForm>({
     user: "",
     password: "",
@@ -89,7 +90,8 @@ export function JoinMachinesDialog({
     "";
   const selectedRobotModel = model || customModel;
   const observedModel = selectedMachine?.observed_identity?.model;
-  const observedModelKnown = !observedModel || models.some((item) => item.name === observedModel);
+  const observedModelUnknown =
+    Boolean(observedModel) && models?.some((item) => item.name === observedModel) === false;
 
   const {
     pending,
@@ -122,7 +124,10 @@ export function JoinMachinesDialog({
   });
 
   useEffect(() => {
-    void robotModelsApi.list().then((result) => setModels(result.items)).catch(() => setModels([]));
+    robotModelsApi.list().then(
+      (result) => setModels(result.items),
+      (reason: unknown) => setModelsError((reason as Error).message),
+    );
   }, []);
   useNodeDialog(onClose, pending);
   useEffect(() => {
@@ -217,10 +222,11 @@ export function JoinMachinesDialog({
               robotClasses={robotClasses}
               model={model}
               customModel={customModel}
-              models={models}
+              models={models ?? []}
+              modelsError={modelsError}
               selectedRobotModel={selectedRobotModel}
               observedModel={observedModel}
-              observedModelKnown={observedModelKnown}
+              observedModelUnknown={observedModelUnknown}
               pending={pending}
               zh={zh}
               onNodeClassChange={setNodeClass}
