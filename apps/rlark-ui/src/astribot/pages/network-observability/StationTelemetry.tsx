@@ -1,4 +1,5 @@
-import { useId, useMemo, useState, type KeyboardEvent } from "react";
+import { useId, useMemo, useState } from "react";
+import { onTabKeyDown } from "../../components/tabKeyboard";
 import { useClusters } from "../../components/useClusters";
 import { bilingual } from "../../i18n";
 import { stationClusterLabels } from "../../lib/stationOverview";
@@ -27,20 +28,6 @@ function TopologyTabs({
   onView: (view: View) => void;
 }) {
   const t = bilingual(zh);
-  const other = view === "global" ? "station" : "global";
-  const keyTargets: Record<string, View | undefined> = {
-    ArrowLeft: other,
-    ArrowRight: other,
-    Home: "global",
-    End: "station",
-  };
-  const onKeyDown = (event: KeyboardEvent) => {
-    const next = keyTargets[event.key];
-    if (!next) return;
-    event.preventDefault();
-    onView(next);
-    document.getElementById(`${id}-${next}-tab`)?.focus();
-  };
   return (
     <div
       className="station-topology-tabs"
@@ -57,7 +44,7 @@ function TopologyTabs({
           aria-controls={`${id}-${tab}-panel`}
           tabIndex={view === tab ? 0 : -1}
           onClick={() => onView(tab)}
-          onKeyDown={onKeyDown}
+          onKeyDown={onTabKeyDown}
         >
           {t(...tabLabels[tab])}
         </button>
