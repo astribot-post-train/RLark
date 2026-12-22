@@ -1,0 +1,90 @@
+name: shared-workspace
+displayName: 共享工作区
+category: storage
+version: v0.1.0
+description: |
+  团队共用的一个目录：放在一台节点的独立卷上，挂到每个装了本 Addon 的集群的节点（人的电脑）上，处处同一路径，人直接当本地目录用。和存储不同：存储挂进 Job 的 Pod，它挂在节点自己的文件系统里。
+  role 为 server 的集群：在 nodeSelector 那台节点的 LVM 卷组里建一个独立逻辑卷（不占根盘，写满了也不影响节点），由 Samba 共享，这台节点自己也挂上；role 为 mount 的集群只挂。
+  访问只看来源地址：Samba 只应答 allowFrom 里的站点隧道地址（WireGuard 保证地址不能冒用），不设账号。加一台电脑 = 把它的隧道地址加进 server 的 allowFrom，再给它的集群装本 Addon（role=mount）。
+  挂上后每台电脑上文件都显示为本机那个人（accounts 里节点上有的第一个账户）所有，互相可读写。支持符号链接、大小写、可执行；文件锁只在同一台电脑内有效。共享那台连不上时，访问在一分钟左右报错而不是一直卡住，恢复后自动接上。
+  用节点内核自带的 cifs 挂载，节点不用装软件；掉了 30 秒内重挂，卸载 Addon 时卸下。卷和里面的文件不随 Addon 删除。没有备份。
+icon: folder
+
+parameters:
+  - name: role
+    displayName: 角色
+    description: server = 在本集群的一台节点上存放并共享，这台也挂上；mount = 只挂
+    type: enum
+    default: mount
+    options: [mount, server]
+    required: true
+
+  - name: image
+    displayName: 镜像
+    description: 带 busybox（nsenter、sh）的镜像，按 digest 引用，例如发布的 registry-trust 镜像
+    type: string
+    default: ""
+    required: true
+
+  - name: address
+    displayName: 共享地址
+    description: 存放工作区的节点的站点隧道地址
+    type: string
+    default: ""
+    required: true
+
+  - name: path
+    displayName: 挂载路径
+    description: 每台节点上的路径
+    type: string
+    default: /mnt/shared_workspace
+    required: true
+
+  - name: accounts
+    displayName: 账户
+    description: 人登录用的账户，空格分隔；文件显示为节点上有的第一个账户所有
+    type: string
+    default: ""
+    required: true
+
+  - name: nodeSelector
+    displayName: 节点选择
+    description: 节点标签 label=value；server 必填（存放的那台），mount 留空 = 集群的每个节点
+    type: string
+    default: ""
+    required: false
+
+  - name: serverImage
+    displayName: Samba 镜像
+    description: role=server 用：发布里的 rlark/storage-relay，带 digest
+    type: string
+    default: ""
+    required: false
+
+  - name: allowFrom
+    displayName: 允许的来源
+    description: role=server 用：能读写的节点的站点隧道地址，空格分隔，含 address 自己
+    type: string
+    default: ""
+    required: false
+
+  - name: volumeGroup
+    displayName: 卷组
+    description: role=server 用：节点上有空闲空间的 LVM 卷组
+    type: string
+    default: ubuntu-vg
+    required: false
+
+  - name: volumeSize
+    displayName: 卷大小
+    description: role=server 用：逻辑卷 shared_workspace 的大小，如 100G；建好后不再改
+    type: string
+    default: 100G
+    required: false
+
+  - name: imagePullSecret
+    displayName: 拉镜像的 Secret
+    description: role=server 用：rlark-system 里拉 serverImage 用的 Secret 名；仓库不要认证时留空
+    type: string
+    default: ""
+    required: false
