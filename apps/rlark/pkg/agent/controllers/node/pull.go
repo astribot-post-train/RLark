@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -99,32 +98,8 @@ func (r *pullNodeReconciler) reconcileSchedulingLabel(
 		delete(localNode.Labels, nodeUnschedulableLabel)
 		changed = true
 	}
-
-	// Site-owned labels are declared on the management Node. Preserve the
-	// upstream direct-relay model for all other labels.
-	siteLabels := make(map[string]string)
-	for key, value := range mgmtNode.Labels {
-		if isManagementOwnedNodeLabel(key) {
-			siteLabels[key] = value
-		}
-	}
-	for key, value := range mgmtNode.Annotations {
-		category := rlarkv1alpha1.LabelNodeCategory
-		if key == category || strings.HasPrefix(key, category+"-") {
-			siteLabels[key] = value
-		}
-	}
-	for key := range localNode.Labels {
-		if _, declared := siteLabels[key]; isManagementOwnedNodeLabel(key) && !declared {
-			delete(localNode.Labels, key)
-			changed = true
-		}
-	}
-	for key, value := range siteLabels {
-		if current, found := localNode.Labels[key]; !found || current != value {
-			localNode.Labels[key] = value
-			changed = true
-		}
+	if pullManagementLabels(mgmtNode, localNode) {
+		changed = true
 	}
 	if pullManagementAnnotations(mgmtNode, localNode) {
 		changed = true

@@ -35,10 +35,6 @@ const (
 	nodeUnschedulableLabel = "rlark.io/unschedulable"
 )
 
-func isManagementOwnedNodeLabel(key string) bool {
-	return key == rlarkv1alpha1.LabelNodeCategory || strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-") || isSiteOwnedNodeLabel(key)
-}
-
 // isManagementOwnedNodeAnnotation reports whether a Node annotation is authored
 // on the management plane. Categories live here so an administrator decision is
 // not overwritten by annotations found on the data-plane Kubernetes Node.
