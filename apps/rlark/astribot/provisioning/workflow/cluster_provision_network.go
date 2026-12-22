@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -303,13 +304,14 @@ func appendPrefixes(taken []netip.Prefix, cidrs ...string) []netip.Prefix {
 	return taken
 }
 
-// allocateProvisionNetwork gives the provision its tunnel address (the one the SiteNetwork declares for its node, or
-// the lowest free) and Pod and Service subnets free of every network in sight, once, and names its control plane.
+// allocateProvisionNetwork names the provision's control plane and gives it its tunnel address (the one the SiteNetwork
+// declares for it, or the lowest free) and, once, Pod and Service subnets free of every network in sight. An address
+// chosen before is held by the SiteNetwork alone: when the update that declared it was refused, another may have it.
 func allocateProvisionNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, taken []netip.Prefix, otherAddresses []string) error {
 	facts := &p.Status.Facts
-	if node, declared := provisioning.DeclaredNode(network, p.Name, facts.NodeName); declared && facts.TunnelAddress == "" {
-		facts.TunnelAddress = node.Address
-	}
+	facts.ControlPlaneName = controlPlaneName(p.Name)
+	node, _ := provisioning.DeclaredNode(network, p.Name, facts.NodeName)
+	facts.TunnelAddress = cmp.Or(provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName), node.Address)
 	var err error
 	if facts.TunnelAddress == "" {
 		if facts.TunnelAddress, err = provisioning.AllocateAddress(network, otherAddresses); err != nil {
@@ -326,10 +328,6 @@ func allocateProvisionNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1al
 		if facts.PodSubnet, facts.ServiceSubnet, err = provisioning.ChooseSubnets(taken); err != nil {
 			return err
 		}
-	}
-	facts.ControlPlaneName = controlPlaneName(p.Name)
-	if address := provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName); address != "" && address != facts.TunnelAddress {
-		return fmt.Errorf("the SiteNetwork's names give %s the address %s, not this cluster's control plane's", facts.ControlPlaneName, address)
 	}
 	return nil
 }

@@ -272,6 +272,42 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	}
 }
 
+// Another machine declared between the read and the write takes the address this making chose: it chooses again.
+func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T) {
+	fixture := provisionTestNetwork(map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "bd-gpu-1", "config": "{}"})
+	fixture.SetUID("network-uid")
+	g := provisionGateway(t, fixture)
+	station := g.stationClient.(*dynamicfake.FakeDynamicClient)
+	raced := false
+	station.PrependReactor("update", "sitenetworks", func(ktesting.Action) (bool, runtime.Object, error) {
+		if raced {
+			return false, nil, nil
+		}
+		raced = true
+		theirs := fixture.DeepCopy()
+		nodes, _, _ := unstructured.NestedSlice(theirs.Object, "spec", "nodes")
+		nodes = append(nodes, map[string]interface{}{"clusterID": "rlark-local-dev-gpu", "nodeName": "other", "role": "Hub", "address": "10.254.240.5", "publicKey": "OTHER"})
+		_ = unstructured.SetNestedSlice(theirs.Object, nodes, "spec", "nodes")
+		if err := station.Tracker().Update(stationidentity.SiteNetworkGVR, theirs, "station-system"); err != nil {
+			t.Error(err)
+		}
+		return true, nil, apierrors.NewConflict(stationidentity.SiteNetworkGVR.GroupResource(), "default", errors.New("changed"))
+	})
+	p := &rlarkv1alpha1.ClusterProvision{
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision-uid"},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", TunnelEndpoint: "1.2.3.4:51820"}},
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "bd-gpu-1", PublicKey: "KEY"}},
+	}
+	if _, err := testProvisionRun(g, nil).declare(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	network, _ := g.siteNetwork(context.Background())
+	own, _ := provisioning.DeclaredNode(network, "rlark-baidu-gpu", "bd-gpu-1")
+	if own.Address != "10.254.240.6" || p.Status.Facts.TunnelAddress != own.Address || len(network.Spec.Nodes) != 3 {
+		t.Fatalf("the making is at %q (facts %q), want 10.254.240.6: the other machine has 10.254.240.5", own.Address, p.Status.Facts.TunnelAddress)
+	}
+}
+
 // A private endpoint is dialled only on its own network: other sites there reach it and are reached, a cloud's hubs
 // never dial it.
 func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
