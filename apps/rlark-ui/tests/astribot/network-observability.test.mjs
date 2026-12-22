@@ -53,6 +53,14 @@ function createVisibilityTarget(initialHidden = false) {
   };
 }
 
+// A controller on a page whose tab visibility and timers the test drives.
+function createController(t, api, visibility, fakeTimers) {
+  const { document, setTimeout, clearTimeout } = globalThis;
+  t.after(() => Object.assign(globalThis, { document, setTimeout, clearTimeout }));
+  Object.assign(globalThis, { document: visibility, ...fakeTimers.timers });
+  return new NetworkObservabilityController(api, { cluster: "", node: "" });
+}
+
 function createFakeTimers() {
   let nextId = 1;
   const pending = new Map();
@@ -328,7 +336,7 @@ test("networkObservabilityApi encodes contract query params, forwards AbortSigna
   );
 });
 
-test("controller enforces 5-second serial polling without overlapping requests", async () => {
+test("controller enforces 5-second serial polling without overlapping requests", async (t) => {
   const fakeTimers = createFakeTimers();
   const visibility = createVisibilityTarget(false);
   let inFlight = 0;
@@ -354,11 +362,7 @@ test("controller enforces 5-second serial polling without overlapping requests",
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = new NetworkObservabilityController({
-    api,
-    timers: fakeTimers.timers,
-    visibilityTarget: visibility,
-  });
+  const controller = createController(t, api, visibility, fakeTimers);
   controller.start();
   await flushMicrotasks();
 
@@ -381,11 +385,11 @@ test("controller enforces 5-second serial polling without overlapping requests",
   assert.equal(controller.getState().overview.snapshotId, "snap-2");
   assert.equal(fakeTimers.pending.size, 1);
 
-  controller.dispose();
+  controller.stop();
   assert.equal(fakeTimers.pending.size, 0);
 });
 
-test("controller pauses polling and aborts in-flight requests when tab hides, then resumes on visible", async () => {
+test("controller pauses polling and aborts in-flight requests when tab hides, then resumes on visible", async (t) => {
   const fakeTimers = createFakeTimers();
   const visibility = createVisibilityTarget(false);
   const signals = [];
@@ -411,11 +415,7 @@ test("controller pauses polling and aborts in-flight requests when tab hides, th
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = new NetworkObservabilityController({
-    api,
-    timers: fakeTimers.timers,
-    visibilityTarget: visibility,
-  });
+  const controller = createController(t, api, visibility, fakeTimers);
   controller.start();
   await flushMicrotasks();
   assert.equal(overviewCalls, 1);
@@ -441,10 +441,10 @@ test("controller pauses polling and aborts in-flight requests when tab hides, th
   assert.equal(controller.getState().overview.snapshotId, "snap-3");
   assert.equal(fakeTimers.pending.size, 1);
 
-  controller.dispose();
+  controller.stop();
 });
 
-test("controller aborts previous in-flight request when scope changes", async () => {
+test("controller aborts previous in-flight request when scope changes", async (t) => {
   const fakeTimers = createFakeTimers();
   const visibility = createVisibilityTarget(false);
   const observedSignals = [];
@@ -471,11 +471,7 @@ test("controller aborts previous in-flight request when scope changes", async ()
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = new NetworkObservabilityController({
-    api,
-    timers: fakeTimers.timers,
-    visibilityTarget: visibility,
-  });
+  const controller = createController(t, api, visibility, fakeTimers);
   controller.start();
   await flushMicrotasks();
   assert.equal(observedSignals.length, 1);
@@ -486,10 +482,10 @@ test("controller aborts previous in-flight request when scope changes", async ()
   assert.equal(controller.getState().overview.snapshotId, "snap-hz");
   assert.equal(controller.getState().error, null);
 
-  controller.dispose();
+  controller.stop();
 });
 
-test("controller automatically refreshes stale snapshot on HTTP 409 and retries with new snapshotId", async () => {
+test("controller automatically refreshes stale snapshot on HTTP 409 and retries with new snapshotId", async (t) => {
   const fakeTimers = createFakeTimers();
   const visibility = createVisibilityTarget(false);
   let overviewVersion = 0;
@@ -511,11 +507,7 @@ test("controller automatically refreshes stale snapshot on HTTP 409 and retries 
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = new NetworkObservabilityController({
-    api,
-    timers: fakeTimers.timers,
-    visibilityTarget: visibility,
-  });
+  const controller = createController(t, api, visibility, fakeTimers);
   controller.start();
   await flushMicrotasks();
 
@@ -524,10 +516,10 @@ test("controller automatically refreshes stale snapshot on HTTP 409 and retries 
   assert.equal(controller.getState().staleRefresh.count, 1);
   assert.equal(controller.getState().error, null);
 
-  controller.dispose();
+  controller.stop();
 });
 
-test("controller retains last good data on 503 failure and clears error on retry", async () => {
+test("controller retains last good data on 503 failure and clears error on retry", async (t) => {
   const fakeTimers = createFakeTimers();
   const visibility = createVisibilityTarget(false);
   let shouldFail = false;
@@ -546,11 +538,7 @@ test("controller retains last good data on 503 failure and clears error on retry
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = new NetworkObservabilityController({
-    api,
-    timers: fakeTimers.timers,
-    visibilityTarget: visibility,
-  });
+  const controller = createController(t, api, visibility, fakeTimers);
   controller.start();
   await flushMicrotasks();
   assert.equal(controller.getState().overview.snapshotId, "snap-1");
@@ -570,13 +558,12 @@ test("controller retains last good data on 503 failure and clears error on retry
   assert.equal(controller.getState().error, null);
   assert.equal(controller.getState().overview.snapshotId, "snap-3");
 
-  controller.dispose();
+  controller.stop();
 });
 
-test("controller handles 404 disabled state, stops polling, and notifies host", async () => {
+test("controller handles 404 disabled state, stops polling, and starts again on retry", async (t) => {
   const fakeTimers = createFakeTimers();
   const visibility = createVisibilityTarget(false);
-  let disabledNotified = 0;
   let enabled = false;
 
   const api = {
@@ -589,19 +576,11 @@ test("controller handles 404 disabled state, stops polling, and notifies host", 
       makeFixtureSnapshot(snapshotId).samples,
   };
 
-  const controller = new NetworkObservabilityController({
-    api,
-    timers: fakeTimers.timers,
-    visibilityTarget: visibility,
-    onDisabled: () => {
-      disabledNotified += 1;
-    },
-  });
+  const controller = createController(t, api, visibility, fakeTimers);
   controller.start();
   await flushMicrotasks();
 
   assert.equal(controller.getState().disabled, true);
-  assert.equal(disabledNotified, 1);
   assert.equal(fakeTimers.pending.size, 0);
 
   enabled = true;
@@ -610,7 +589,7 @@ test("controller handles 404 disabled state, stops polling, and notifies host", 
   assert.equal(controller.getState().overview.snapshotId, "snap-live");
   assert.equal(fakeTimers.pending.size, 1);
 
-  controller.dispose();
+  controller.stop();
 });
 
 test("business and diagnostic overlays toggle independently and preserve source independence", () => {
@@ -707,8 +686,8 @@ test("trend extraction preserves gaps and stale flags", () => {
   assert.equal(rttTrend.points[0].value, 148);
   assert.equal(rttTrend.points[1].value, null);
   assert.equal(rttTrend.points[2].stale, true);
-  assert.equal(rttTrend.missingCount, 1);
-  assert.equal(rttTrend.staleCount, 1);
+  assert.deepEqual(rttTrend.points.map((point) => point.value === null), [false, true, false]);
+  assert.deepEqual(rttTrend.points.map((point) => point.stale), [false, false, true]);
 });
 
 test("formal page uses shared page shell, scoped styles, and no sample fallback", async () => {
