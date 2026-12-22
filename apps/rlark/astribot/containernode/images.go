@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/containerd/containerd/archive"
 	"github.com/containerd/containerd/archive/compression"
@@ -44,6 +45,11 @@ type images struct {
 	client kubernetes.Interface
 	flight singleflight.Group
 }
+
+// pullIdle is how long a registry may stay silent in a pull. A connection that
+// stays open without a byte would otherwise hold every pod of the image, which
+// all wait for the one download; the pods' back-off tries again.
+var pullIdle = 3 * time.Minute
 
 func newImages(cfg Config, c *cluster) *images {
 	return &images{cfg: cfg, client: c.client}
@@ -150,7 +156,7 @@ func (i *images) unpack(ctx context.Context, fetcher remotes.Fetcher, desc ocisp
 		options = append(options, archive.WithNoSameOwner())
 	}
 	for _, layer := range manifest.Layers {
-		blob, err := fetcher.Fetch(ctx, layer)
+		blob, err := fetchBlob(ctx, fetcher, layer)
 		if err != nil {
 			return image{}, err
 		}
@@ -163,6 +169,9 @@ func (i *images) unpack(ctx context.Context, fetcher remotes.Fetcher, desc ocisp
 		}
 		if err == nil {
 			_, err = io.Copy(io.Discard, compressed) // the verifier needs every byte
+		}
+		if blob.ctx.Err() != nil {
+			err = context.Cause(blob.ctx) // not what the decompressor made of the end
 		}
 		blob.Close()
 		if err != nil {
@@ -185,8 +194,40 @@ func (i *images) unpack(ctx context.Context, fetcher remotes.Fetcher, desc ocisp
 	return i.cached(desc.Digest)
 }
 
+// download is a blob whose Read fails when no byte arrives for pullIdle.
+type download struct {
+	io.ReadCloser
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+}
+
+func fetchBlob(ctx context.Context, fetcher remotes.Fetcher, desc ocispec.Descriptor) (download, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	body, err := fetcher.Fetch(ctx, desc)
+	if err != nil {
+		cancel(nil)
+		return download{}, err
+	}
+	return download{body, ctx, cancel}, nil
+}
+
+func (d download) Read(p []byte) (int, error) {
+	idle := time.AfterFunc(pullIdle, func() { d.cancel(fmt.Errorf("the registry sent nothing for %s", pullIdle)) })
+	defer idle.Stop()
+	n, err := d.ReadCloser.Read(p)
+	if d.ctx.Err() != nil {
+		err = context.Cause(d.ctx)
+	}
+	return n, err
+}
+
+func (d download) Close() error {
+	defer d.cancel(nil)
+	return d.ReadCloser.Close()
+}
+
 func fetchJSON(ctx context.Context, fetcher remotes.Fetcher, desc ocispec.Descriptor, v any) error {
-	blob, err := fetcher.Fetch(ctx, desc)
+	blob, err := fetchBlob(ctx, fetcher, desc)
 	if err != nil {
 		return err
 	}
@@ -242,6 +283,7 @@ func (i *images) resolver(ctx context.Context, pod *corev1.Pod) (remotes.Resolve
 			transport.Proxy = nil
 		}
 		transport.TLSClientConfig = &tls.Config{RootCAs: pool}
+		transport.ResponseHeaderTimeout = pullIdle
 		client := &http.Client{Transport: transport}
 		creds := func(host string) (string, string, error) { return auths[host][0], auths[host][1], nil }
 		authorizer := docker.NewDockerAuthorizer(docker.WithAuthClient(client), docker.WithAuthCreds(creds))

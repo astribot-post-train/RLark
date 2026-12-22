@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	specs "github.com/opencontainers/image-spec/specs-go"
@@ -172,6 +173,35 @@ func TestPullByTagDownloadsOnceForConcurrentContainers(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(i.cfg.WorkDirectory, "images", r.index.Encoded()+".partial")); !os.IsNotExist(err) {
 		t.Fatal("partial directory left behind")
+	}
+}
+
+// A layer whose connection goes silent fails its pull, and the next one works.
+func TestPullOfASilentLayerEnds(t *testing.T) {
+	defer func(idle time.Duration) { pullIdle = idle }(pullIdle)
+	pullIdle = 300 * time.Millisecond
+	r := newTestRegistry(t)
+	serve := r.server.Config.Handler
+	var silenced atomic.Bool
+	r.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		blob := req.URL.Path[strings.LastIndex(req.URL.Path, "/")+1:]
+		if r.types[digest.Digest(blob)] == ocispec.MediaTypeImageLayerGzip && req.Header.Get("Authorization") != "" && silenced.CompareAndSwap(false, true) {
+			w.Write(r.blobs[digest.Digest(blob)][:10])
+			w.(http.Flusher).Flush()
+			<-req.Context().Done()
+			return
+		}
+		serve.ServeHTTP(w, req)
+	})
+	i, pod, host := testImages(t, r)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ref := host + "/fleet/run@" + r.index.String()
+	if _, err := i.pull(ctx, pod, ref, corev1.PullIfNotPresent); err == nil || !strings.Contains(err.Error(), "sent nothing") {
+		t.Fatalf("pull of a silent layer: %v", err)
+	}
+	if _, err := i.pull(ctx, pod, ref, corev1.PullIfNotPresent); err != nil {
+		t.Fatal(err)
 	}
 }
 
