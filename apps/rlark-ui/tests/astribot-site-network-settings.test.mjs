@@ -17,6 +17,8 @@ test("discovery form accepts /22-or-smaller IPv4 ranges and configured limits", 
 
 test("discovery form explains duplicate ranges and missing dial-out Hub in both languages", () => {
   assert.match(validateDiscovery(discovery(["10.0.0.0/24", "10.0.0.0/24"]), false), /unique/);
+  assert.match(validateDiscovery(discovery(["10.0.0.1/24", "10.0.0.2/24"]), false), /unique/, "one network, written twice");
+  assert.equal(validateDiscovery(discovery(["10.0.0.0/24", "10.0.1.0/24", "10.0.0.0/25"]), false), "");
   assert.match(validateDiscovery({ ...discovery(), from: { clusterID: "", nodeName: "" } }, true), /请选择/);
 });
 

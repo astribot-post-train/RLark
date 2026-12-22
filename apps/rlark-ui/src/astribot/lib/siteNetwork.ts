@@ -24,6 +24,7 @@ export function validateDiscovery(
   const ranges = discovery.ranges.map((range) => range.trim()).filter(Boolean);
   if (ranges.length < 1 || ranges.length > 8)
     return zh ? "网段数量必须为 1 到 8 条。" : "Enter between 1 and 8 ranges.";
+  const networks = new Set<string>();
   for (const range of ranges) {
     const match = range.match(
       /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/,
@@ -38,8 +39,10 @@ export function validateDiscovery(
         ? `${range} 不是有效的 IPv4 /22 或更小网段。`
         : `${range} must be a valid IPv4 prefix of /22 or smaller.`;
     }
+    const [a, b, c, d, bits] = match.slice(1).map(Number);
+    networks.add(`${Math.floor((((a * 256 + b) * 256 + c) * 256 + d) / 2 ** (32 - bits))}/${bits}`);
   }
-  if (new Set(ranges).size !== ranges.length)
+  if (networks.size !== ranges.length)
     return zh ? "网段不能重复。" : "Ranges must be unique.";
   if (!discovery.from.clusterID || !discovery.from.nodeName)
     return zh ? "请选择管理面拨号 Hub。" : "Select a management-plane Hub.";
