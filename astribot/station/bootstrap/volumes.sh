@@ -101,15 +101,19 @@ recover() {
   trap - EXIT
   echo "$(date +%T) the move failed; the node goes back to its data as it was" >&2
   back
-  start
+  [ -z "$copying" ] || rm -f "$copying" "$copying.new"
+  (start) || { annotate "failed; the node did not come back"; exit $code; }
   annotate "failed; back to the data as it was"
   exit $code
 }
+# copying: the volume this run is making, until it holds all of its path's data.
+copying=
 trap recover EXIT
 stop
 for volume in $(echo "$NODE_VOLUMES" | tr , ' '); do
   path=$(volume_path "$volume")
   mountpoint -q "$path" && continue
+  [ -e "$(volume_image "$volume")" ] || copying=$(volume_image "$volume")
   volume_make "$volume"
   install -d /var/lib/rlark/volumes/.copy
   mount -o loop "$(volume_image "$volume")" /var/lib/rlark/volumes/.copy
@@ -117,6 +121,7 @@ for volume in $(echo "$NODE_VOLUMES" | tr , ' '); do
   [ ! -d "$path" ] || cp -a "$path/." /var/lib/rlark/volumes/.copy/ || fail "copy $path into the volume ${volume%%=*}"
   umount /var/lib/rlark/volumes/.copy
   [ ! -d "$path" ] || mv "$path" "$path.before-volume"
+  copying=
   volume_mount "$volume"
   stamp "$path: $(du -sh "$path" | cut -f1) in the volume ${volume%%=*}, copied in $(( $(date +%s) - t0 )) s"
 done

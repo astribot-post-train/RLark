@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,6 +73,7 @@ func (h host) run(script string, environment ...string) (string, error) {
 	return string(output), err
 }
 
+// A machine that cannot take a control plane over refuses before it waits for the snapshot, which is there only once
 // the old control plane has stopped.
 func TestASuccessorRefusesBeforeItWaitsForTheSnapshot(t *testing.T) {
 	h := newHost(t)
@@ -112,6 +114,7 @@ func TestUndoPutsBackAMachineThatStoppedWhileLeaving(t *testing.T) {
 	}
 }
 
+// The pods that hold the old control plane's address are started again by the run that finds the API answering, also
 // when that is not the run that made the control plane.
 func TestTheNetworkIsRestartedByALaterRun(t *testing.T) {
 	h := newHost(t)
@@ -162,5 +165,39 @@ func TestTheRegistryIsTrustedInTheFirstDirectoryOfAList(t *testing.T) {
 	output, err := h.run(`. ./lib.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; SOCKET=/run/c.sock; registry`)
 	if err != nil || !h.exists("certs.d/registry/ca.crt") {
 		t.Fatalf("the CA is not in the first directory: %v\n%s", err, output)
+	}
+}
+
+// A copy into a new volume that fails leaves no part of the volume behind, which a later run would take for a whole
+// one, and the node says that it failed also when it does not come back.
+func TestAFailedCopyRemovesTheVolumeItWasMaking(t *testing.T) {
+	for name, heartbeat := range map[string]string{"failed; back to the data as it was": "True 9999", "failed; the node did not come back": "Unknown 0"} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			listener, err := net.Listen("unix", filepath.Join(h.root, "c.sock"))
+			if err != nil {
+				t.Skipf("no unix socket at this path: %v", err)
+			}
+			defer listener.Close()
+			h.write("var/lib/kubelet/kubeadm-flags.env", "--container-runtime-endpoint=unix://"+listener.Addr().String())
+			h.write("var/lib/data/file", "1")
+			for command, body := range map[string]string{
+				"ss": "", "ps": "echo runtime.service", "numfmt": "echo 1000000", "mountpoint": "exit 1", "cp": "exit 1", "systemd-escape": "echo data.mount",
+				"fallocate": `touch "$3"`, "kubectl": `case "$*" in *" get node "*) echo "` + heartbeat + `" ;; esac`,
+			} {
+				h.command(command, body)
+			}
+			output, err := h.run("./volumes.sh", "NODE_NAME=n1", "NODE_VOLUMES=data=1M:"+h.path("var/lib/data"))
+			if err == nil || !strings.Contains(output, "FAILED: copy") {
+				t.Fatalf("the copy did not fail: %v\n%s", err, output)
+			}
+			if h.exists("var/lib/rlark/volumes/data.img") || !h.exists("var/lib/data/file") {
+				t.Fatalf("the part of the volume stayed, or the data did not:\n%s", output)
+			}
+			annotated := h.calls()[strings.LastIndex(h.calls(), "rlark.io/node-volumes="):]
+			if !strings.HasPrefix(annotated, "rlark.io/node-volumes="+name) {
+				t.Fatalf("the node says %q, want %q", annotated, name)
+			}
+		})
 	}
 }
