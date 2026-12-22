@@ -820,6 +820,40 @@ func TestAMachineSaysHowItsJoinGoesAndWhatIsWrongWithIt(t *testing.T) {
 	}
 }
 
+// A joined machine says its class is at fault as long as it is: nobody looks at a joined machine anew.
+func TestAJoinedMachineForgetsTheProblemOfItsRepairedClass(t *testing.T) {
+	ctx := context.Background()
+	machine := discoveredMachine(1, true)
+	machine.Status.Phase, machine.Status.ClusterID, machine.Status.NodeName = stationv1alpha1.MachineJoined, "robots", "s1u-01-x86"
+	machine.Status.Entry.HostKeyFingerprint = "SHA256:its-own"
+	r, c, inspections := machineFixture(t, machine, &stationv1alpha1.NodeAdmission{Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-01-x86", Annotations: map[string]string{EntryHostKeyAnnotation: "SHA256:its-own"}}})
+	class := &stationv1alpha1.NodeClass{}
+	if err := c.Get(ctx, types.NamespacedName{Name: "s1u"}, class); err != nil {
+		t.Fatal(err)
+	}
+	access := class.Spec.Access
+	for _, step := range []struct {
+		access  *stationv1alpha1.NodeClassAccess
+		problem string
+	}{{nil, stationv1alpha1.MachineClassIncomplete}, {access, ""}} {
+		class.Spec.Access = step.access
+		if err := c.Update(ctx, class); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		stored := &stationv1alpha1.Machine{}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+			t.Fatal(err)
+		}
+		if got := stored.Status; got.Problem != step.problem || (got.Message == "") != (step.problem == "") || got.Phase != stationv1alpha1.MachineJoined || inspections.calls != 0 {
+			t.Fatalf("want problem %q: %+v, %d inspections", step.problem, got, inspections.calls)
+		}
+	}
+}
+
 func TestAMachineIsLookedAtOnceItIsKnownWhereAndAgainAfterAFaultOfTheDial(t *testing.T) {
 	ctx := context.Background()
 	machine := discoveredMachine(1, false)
