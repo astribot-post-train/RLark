@@ -38,7 +38,8 @@ func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1
 	var failed error
 	select {
 	case login := <-logins:
-		if !errors.Is(login.err, ErrSSHJumpUnreachable) { // it is in, or was refused
+		// It is in, or was refused. A site's hub that does not answer says nothing of the robot, whose tunnel may.
+		if !errors.Is(login.err, ErrSSHJumpUnreachable) && !errors.Is(login.err, ErrSSHRelayUnreachable) {
 			return login.node, login.sudo, login.entry, login.err
 		}
 		failed, pending = login.err, 1

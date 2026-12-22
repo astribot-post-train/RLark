@@ -171,6 +171,11 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if done, _, err := driver.Execute(ctx, tunneled, "Settle"); !done || err != nil || time.Since(began) > 5*time.Second {
 		t.Fatalf("settle beside a silent entry device: %v %v after %s", done, err, time.Since(began))
 	}
+	// Nor does a site's hub that refuses at once, its relay starting anew, keep RLark from the tunnel.
+	tunneled.Spec.SSH.Jump.Via = "127.0.0.4:1"
+	if done, _, err := driver.Execute(ctx, tunneled, "Settle"); !done || err != nil {
+		t.Fatalf("settle beside a hub that does not answer: %v %v", done, err)
+	}
 	kept := func() string {
 		t.Helper()
 		stored := &stationv1alpha1.NodeAdmission{}
