@@ -245,8 +245,11 @@ func (t *tunnel) pass() {
 		}
 		return
 	}
-	// The tunnel does not depend on these files: a failure to write one is
-	// said, and tried again with the next pass.
+	// The tunnel does not depend on its forwards or on these files: what fails
+	// is said, and tried again with the next pass.
+	if err := applyForwards(d.Forwards, d.Interface); err != nil {
+		log.Printf("forward to the site's networks: %v", err)
+	}
 	if *hostsPath != "" {
 		if err := writeNames(*hostsPath, d.Names); err != nil {
 			log.Printf("keep the names in %s: %v", *hostsPath, err)

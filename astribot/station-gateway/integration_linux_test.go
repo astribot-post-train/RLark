@@ -112,6 +112,30 @@ func TestKernelReconciliation(t *testing.T) {
 	}
 }
 
+// A hub whose forwarded network has no way out still says that its tunnel is up.
+func TestKernelPassPublishesThoughAForwardFails(t *testing.T) {
+	if os.Getenv("STATION_NETNS_TEST") != "1" {
+		t.Skip("requires disposable privileged network namespace")
+	}
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	document := filepath.Join(directory, "bootstrap.json")
+	if err := os.WriteFile(document, []byte(`{"interface":"wg-forward","address":"10.253.7.1/32","listenPort":51827,"mtu":1420,
+		"forwards":[{"destination":"198.18.0.0/24","sources":["10.253.7.2"]}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	*observationPath = filepath.Join(directory, "wireguard.json")
+	defer func() { *observationPath = "" }()
+	tunnel := tunnel{from: sources{static: document}, key: key, links: newHealer(filepath.Join(directory, "link.json"), time.Now())}
+	tunnel.pass()
+	if _, err := os.Stat(*observationPath); err != nil {
+		t.Fatalf("the tunnel is up and not observed: %v", err)
+	}
+}
+
 func TestKernelStatus(t *testing.T) {
 	if os.Getenv("STATION_NETNS_TEST") != "1" {
 		t.Skip("requires disposable privileged network namespace")

@@ -323,5 +323,5 @@ func apply(d *desired, key wgtypes.Key, prune bool) error {
 			return fmt.Errorf("remove route %s: %w", stale[i].Dst, err)
 		}
 	}
-	return applyForwards(d.Forwards, d.Interface)
+	return nil
 }
