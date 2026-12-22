@@ -2,7 +2,8 @@
 # (astribot/release). The paths are the management machine's. The clusters are the management plane's, each reached by the release's
 # credential for it there (rlark-release-member-credentials/release-<cluster>).
 name: live
-release: ../releases/ci-ec56f36-c3cba1d.yaml
+# What a run without -r applies and the next build starts from: what is deployed past a release is written back into it.
+release: ../releases/ci-c771af5-375847f.yaml
 management:
   # The command's own identity in kcp (rlarkadm identity issue --station --output-dir /home/server/rl/management/runtime/identity).
   kubeconfig: /home/server/rl/management/runtime/identity/rlark-release/kubeconfig
