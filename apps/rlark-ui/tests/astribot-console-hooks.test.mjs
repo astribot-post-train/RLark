@@ -42,7 +42,7 @@ function mountRejoin(operations) {
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
     "../lib/robotRejoinTask": robotRejoinTask,
   }, (module) => module.useRobotRejoin({
-    items: props.items, clusters, siteDataState: "ready", now: Date.now(), zh: false,
+    items: props.items, clusters, siteDataState: "ready", siteDataStateOf: () => "ready", now: Date.now(), zh: false,
     isRobotItem: () => true, siteNodeOf: () => undefined, admissionOf: () => undefined, labelsOf: () => undefined,
   }), { window: browser.window });
   const show = async (phase) => { props.items = station(phase); mounted.render(); await settled(); };
