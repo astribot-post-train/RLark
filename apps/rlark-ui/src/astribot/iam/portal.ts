@@ -25,6 +25,7 @@ export interface PortalHost {
     search: string;
     hash?: string;
     replace(url: string): void;
+    reload(): void;
   };
   fetch(input: string, init: RequestInit): Promise<Response>;
   onUnauthorized(
@@ -32,7 +33,7 @@ export interface PortalHost {
   ): void;
   cover(message: string): void;
   onPageShow(callback: (persisted: boolean) => void): void;
-  onLogoutBroadcast(callback: () => void): void;
+  onBroadcast(callback: (message: "login" | "logout") => void): void;
   broadcastLogout(): void;
 }
 
@@ -205,7 +206,11 @@ export function createIamPortal(host: PortalHost) {
     host.onPageShow((persisted) => {
       if (persisted) void refresh();
     });
-    host.onLogoutBroadcast(() => leave(addressPath(host.location)));
+    host.onBroadcast((message) => {
+      if (message === "logout") leave(addressPath(host.location));
+      // Another account may have signed in: a reload drops the token and the data this page holds of the one before.
+      else if (beginDeparture(leaveMessage("console"))) host.location.reload();
+    });
     return refresh();
   }
 
@@ -244,10 +249,8 @@ function browserHost(): PortalHost {
     cover: coverPage,
     onPageShow: (callback) =>
       window.addEventListener("pageshow", (event) => callback(event.persisted)),
-    onLogoutBroadcast: (callback) => {
-      channel.onmessage = (event) => {
-        if (event.data === "logout") callback();
-      };
+    onBroadcast: (callback) => {
+      channel.onmessage = (event) => callback(event.data);
     },
     broadcastLogout: () => channel.postMessage("logout"),
   };
