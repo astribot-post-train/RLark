@@ -30,6 +30,7 @@ FAULT_PERSIST_SECONDS = 15.0  # hardware and self-check faults must stay this lo
 MIN_VERIFY_SECONDS = 45.0  # a camera driver restart blanks the cameras for about 25 s
 VERIFY_SECONDS = 150.0  # covers the self-check's minute after the cameras are back
 REBOOT_VERIFY_SECONDS = 480.0  # the Orin and the x86 boot, the cameras' first 90 s, the first powered self-check
+REBOOT_SECONDS = 300.0  # the vendor restarts the Orin, then the x86, within this long of its answer
 REPEAT_SECONDS = 1800.0
 HISTORY_LINES, HISTORY_BRIEF = 200, 5
 EVIDENCE_CHARACTERS = 1200
@@ -146,7 +147,8 @@ class Repair:
             kept = json.loads(record.read_text())
             self.now, self.last = kept["now"], kept["last"] and tuple(kept["last"])
             if self.now["phase"] == "acting":  # this service restarted under a step: judged as any
-                self.now["steps"][-1].update(ended_at=self.wall(), result="the power service restarted during it")
+                self.now["steps"][-1].update(ended_at=self.wall(), result=self.now["steps"][-1]["result"] or
+                                              "the power service restarted during it")
                 self.now["phase"] = "verifying"
         self.saving = threading.Lock()  # the step's thread writes too
         put_back()  # a limit step this service was stopped under
@@ -285,7 +287,10 @@ class Repair:
                 # The x86 goes down with this service; the next one verifies, and the convergence brings it up.
                 lower(power, True, self.sleep)
                 power.send("restart")
-                result = "reboot asked"
+                step["result"] = result = "reboot asked"
+                self.save()
+                # Kept down until then: motors powered up meanwhile would be cut under a robot coming up.
+                self.sleep(REBOOT_SECONDS)
             else:
                 lower(power, step["step"] == "power", self.sleep)
                 bring_up(power, self.sleep)

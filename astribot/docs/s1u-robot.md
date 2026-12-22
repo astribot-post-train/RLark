@@ -88,7 +88,8 @@ Runs inside the power service to recover faults that camera recovery and power c
 Steps run once in order: `limit` (only for joint-limit faults: temporarily widen limit, home, restore config), `driver`,
 `power`, `reboot`, and `call` (red lamp and voice until cleared or acknowledged). Each step verifies after
 `MIN_VERIFY_SECONDS`..`VERIFY_SECONDS` (`REBOOT_VERIFY_SECONDS` after reboot). Steps wait only for maintenance leases
-or emergency stop, never for a Run. Robots not desired `ready` skip physical steps and go straight to `call`.
+or emergency stop, never for a Run. After the reboot step the robot is kept down for up to `REBOOT_SECONDS`, until the
+vendor's restart takes the x86 down. Robots not desired `ready` skip physical steps and go straight to `call`.
 
 Node state: label `rlark.io/repair-state` (`idle | acting | verifying | waiting | repaired | called | acknowledged`),
 annotation `rlark.io/repair`, per-step Events, and `S1U_REPAIR_LOG` on the host.

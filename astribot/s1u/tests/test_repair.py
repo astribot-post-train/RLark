@@ -204,6 +204,26 @@ def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):
     assert [brief["phase"] for brief in pipeline.now["history"]] == ["repaired"]
 
 
+def test_a_robot_whose_restart_was_asked_for_is_kept_down_until_it_goes_down(tmp_path):
+    gone = {"rlark.io/cameras": json.dumps({"cameras": {"head": {"state": "absent", "step": 3, "last_result": repair.BEYOND_DRIVER[0]}}})}
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    waited = []
+
+    def sleep(seconds):
+        if seconds == repair.REBOOT_SECONDS:
+            service.converge("ready", 0.0, dict(kind=""))
+            waited.append((service.waiting, calls[-1]))
+            # The x86 goes down here: the next service judges the step as asked for.
+            again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json", wall=clock)
+            waited.append((again.now["phase"], again.now["steps"][-1]["result"]))
+
+    pipeline.sleep = sleep
+    pipeline.tick(STUCK, gone)  # the reboot at once
+    finish(pipeline)
+    assert waited == [("repair: reboot", ("reboot_command", True)), ("verifying", "reboot asked")]
+    assert service.repairing == ""  # not gone down in time: brought up again
+
+
 def test_a_driver_that_never_stays_up_is_power_cycled_by_the_pipeline(tmp_path):
     """An EtherCAT timeout (vendor code 12280000) ends the driver within a second of every start: the convergence's
     restarts never help, a power cycle does. After DRIVER_ATTEMPTS starts the pipeline begins at the power step."""
