@@ -722,7 +722,7 @@ def test_a_clock_back_after_a_power_cut_is_jumped_within_a_millisecond_and_keeps
     assert label == "slewing" and [step for _, _, step in time_chain.adjusted] == [None]
 
 
-def test_a_jump_is_not_repeated_before_the_system_clock_has_followed_it(time_chain, monkeypatch):
+def test_a_jump_is_not_repeated_before_the_system_clock_has_followed_it(time_chain, monkeypatch, capsys):
     # The system clock follows the hardware clock's jump only seconds later (phc2sys): measured before that, the
     # offset still reads as it was, and a second jump by it would double it, again and again.
     time_chain.vendor(100, 1000)
@@ -745,7 +745,36 @@ def test_a_jump_is_not_repeated_before_the_system_clock_has_followed_it(time_cha
     monkeypatch.setattr(clock.time, "sleep", sleep)
     with pytest.raises(KeyboardInterrupt):
         clock.main()
-    assert steps == [11.9]
+    assert steps == [11.9] and capsys.readouterr().out.count("Stepped") == 1
+
+
+def test_ntp_for_the_orin_is_served_once_the_robots_network_is_up(monkeypatch):
+    class Server:
+        bound = 0
+
+        def __init__(self, *_):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def bind(self, address):
+            Server.bound += 1
+            if Server.bound == 1:
+                raise OSError(99, "Cannot assign requested address")
+
+        def recvfrom(self, size):
+            raise KeyboardInterrupt
+
+    waits = []
+    monkeypatch.setattr(clock.socket, "socket", Server)
+    monkeypatch.setattr(clock.time, "sleep", waits.append)
+    with pytest.raises(KeyboardInterrupt):
+        clock.serve("192.168.0.10")
+    assert Server.bound == 2 and waits == [clock.PERIOD_SECONDS]
 
 
 def test_an_exchange_queued_on_a_busy_link_steers_nothing_and_a_silent_site_keeps_the_learned_rate(time_chain, monkeypatch):

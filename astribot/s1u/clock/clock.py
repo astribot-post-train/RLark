@@ -261,14 +261,20 @@ def answer(request, received, now):
 
 def serve(address):
     """NTP for the robot's own network (its Orin, whose start script sets its clock by NTP before its time chain
-    starts: S1U_ORIN_NTP_NAMES), from this host's clock, which this container holds to the site's."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
-        server.bind((address, 123))
-        while True:
-            request, client = server.recvfrom(512)
-            received = time.time()
-            if len(request) >= 48:
-                server.sendto(answer(request, received, time.time()), client)
+    starts: S1U_ORIN_NTP_NAMES), from this host's clock, which this container holds to the site's. The robot's network
+    may come up after this container or go away: served again once it is there."""
+    while True:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+                server.bind((address, 123))
+                while True:
+                    request, client = server.recvfrom(512)
+                    received = time.time()
+                    if len(request) >= 48:
+                        server.sendto(answer(request, received, time.time()), client)
+        except OSError as error:
+            print("NTP for the Orin is not served on %s, again in %d s: %s" % (address, PERIOD_SECONDS, error), flush=True)
+            time.sleep(PERIOD_SECONDS)
 
 
 def handle_contested(chain, device, driver, source, label):
@@ -301,8 +307,8 @@ def trim_clock(source, driver, device, servo, stepped):
         if time.monotonic() - stepped >= SETTLE_SECONDS:
             adjust(device, step=-offset)
             stepped = time.monotonic()
+            print("Stepped %s by %+.4f s (its driver stopped)" % (device, -offset), flush=True)
         now, ppm = "slewing", servo.held()
-        print("Stepped %s by %+.4f s (its driver stopped)" % (device, -offset), flush=True)
     else:
         ppm = servo.frequency(offset)
         now = "locked" if abs(offset) + round_trip / 2 <= LOCKED_SECONDS else "slewing"
