@@ -93,11 +93,7 @@ func (r *NetworkReconciler) admissionMembers(p *networkPass) {
 		if admission.Spec.PublicKey != "" && !p.enrolled[id] && !p.declaredOnly[id] {
 			node := p.declared[id]
 			p.declaredOnly[id] = true
-			member := network.Member{ID: id, Site: site, Role: network.RoleLeaf, PublicKey: admission.Spec.PublicKey, Address: admission.Status.Address, ListenPort: int(node.ListenPort)}
-			if node.Uplink != nil {
-				member.Uplink = &network.Uplink{Gateway: node.Uplink.Gateway}
-			}
-			p.members = append(p.members, member)
+			p.members = append(p.members, network.Member{ID: id, Site: site, Role: network.RoleLeaf, PublicKey: admission.Spec.PublicKey, Address: admission.Status.Address, ListenPort: int(node.ListenPort), Uplink: node.Uplink})
 		}
 		if r.joins(admission) && admission.Status.JoinAddress != "" {
 			p.joining[id+joinMember], p.declaredOnly[id+joinMember] = admission, true

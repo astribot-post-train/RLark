@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 const (
@@ -30,21 +32,21 @@ func liveTopology() (Topology, []Member) {
 	}
 	members := []Member{
 		{ID: "rlark-local-dev-gpu/cailiang", Site: "office", Role: RoleHub, PublicKey: keyDev, Address: "10.254.240.1",
-			Endpoints: []Endpoint{{Address: "10.11.14.128:51820", Scope: ScopeSite}},
-			Advertise: []Advertisement{{CIDR: "10.11.5.12/32", Sites: []string{"ksyun"}}}},
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.11.14.128:51820", Scope: ScopeSite}},
+			Advertise: []v1alpha1.SiteNetworkAdvertisement{{CIDR: "10.11.5.12/32", Sites: []string{"ksyun"}}}},
 		{ID: "rlark-ksyun-gpu/10-0-2-57", Site: "ksyun", Role: RoleHub, PublicKey: keyCloud, Address: "10.254.240.2", NodeAddress: "10.0.2.57",
-			Endpoints: []Endpoint{{Address: "36.103.180.169:51820", Scope: ScopePublic}},
-			Advertise: []Advertisement{{CIDR: "172.27.0.0/24", Sites: []string{"office"}}}},
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "36.103.180.169:51820", Scope: ScopePublic}},
+			Advertise: []v1alpha1.SiteNetworkAdvertisement{{CIDR: "172.27.0.0/24", Sites: []string{"office"}}}},
 		{ID: "rlark-robot-s1u-01/s1u-01-x86", Site: "lab", Role: RoleLeaf, PublicKey: keyRobot, Address: "10.254.240.3",
-			Uplink: &Uplink{Gateway: "192.168.0.11"}},
+			Uplink: &v1alpha1.SiteNetworkUplink{Gateway: "192.168.0.11"}},
 		{ID: "rlark-ksyun-gpu/10-0-2-196", Site: "ksyun", Role: RoleHub, PublicKey: keyTrain, Address: "10.254.240.4", NodeAddress: "10.0.2.196",
 			Interface: "st-hub0", ListenPort: 51821,
-			Endpoints: []Endpoint{{Address: "36.103.180.169:51821", Scope: ScopePublic}},
-			Advertise: []Advertisement{{CIDR: "172.27.1.0/24", Sites: []string{"office"}}}},
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "36.103.180.169:51821", Scope: ScopePublic}},
+			Advertise: []v1alpha1.SiteNetworkAdvertisement{{CIDR: "172.27.1.0/24", Sites: []string{"office"}}}},
 		{ID: "rlark-local-dev-gpu/alexfu", Site: "office", Role: RoleHub, PublicKey: key3090, Address: "10.254.240.5",
-			Endpoints: []Endpoint{{Address: "10.11.13.192:51820", Scope: ScopeSite}}},
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.11.13.192:51820", Scope: ScopeSite}}},
 		{ID: "rlark-local-dev-gpu/wendychen", Site: "office", Role: RoleHub, PublicKey: keyDesk, Address: "10.254.240.6",
-			Endpoints: []Endpoint{{Address: "10.11.14.135:51820", Scope: ScopeSite}}},
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.11.14.135:51820", Scope: ScopeSite}}},
 	}
 	return topology, members
 }
@@ -58,20 +60,20 @@ func collectionSite(robots int) (Topology, []Member) {
 	}
 	members := []Member{{
 		ID: "site/workstation", Site: "collection", Role: RoleHub, Relay: true, PublicKey: "workstation", Address: "10.254.240.1",
-		Endpoints: []Endpoint{{Address: "10.20.0.1:51820", Scope: ScopeSite}},
+		Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.20.0.1:51820", Scope: ScopeSite}},
 	}}
 	for i := 0; i < 3; i++ {
 		members = append(members, Member{
 			ID: fmt.Sprintf("ksyun/h100-%d", i), Site: "ksyun", Role: RoleHub, PublicKey: fmt.Sprintf("cloud-%d", i),
 			Address: fmt.Sprintf("10.254.240.%d", 2+i), NodeAddress: fmt.Sprintf("10.0.2.%d", 10+i),
-			Endpoints: []Endpoint{{Address: fmt.Sprintf("36.103.180.169:%d", 51820+i), Scope: ScopePublic}},
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: fmt.Sprintf("36.103.180.169:%d", 51820+i), Scope: ScopePublic}},
 		})
 	}
 	for i := 0; i < robots; i++ {
 		members = append(members, Member{
 			ID: fmt.Sprintf("robots/s1u-%02d-x86", i+1), Site: "collection", Role: RoleLeaf, PublicKey: fmt.Sprintf("robot-%02d", i+1),
 			Address: fmt.Sprintf("10.254.241.%d", i+1),
-			Uplink:  &Uplink{Gateway: "192.168.0.11"},
+			Uplink:  &v1alpha1.SiteNetworkUplink{Gateway: "192.168.0.11"},
 		})
 	}
 	return topology, members
@@ -137,7 +139,7 @@ func TestComputeSkipsInvalidMembers(t *testing.T) {
 	members[4].PublicKey = keyDev
 	members[2].Address = "10.254.241.3"
 	members = append(members, Member{ID: "x/leaf-with-endpoint", Site: "lab", Role: RoleLeaf, PublicKey: "k", Address: "10.254.240.9",
-		Endpoints: []Endpoint{{Address: "1.2.3.4:5", Scope: ScopePublic}}})
+		Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "1.2.3.4:5", Scope: ScopePublic}}})
 	result, err := Compute(topology, members)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +156,7 @@ func TestComputeSkipsInvalidMembers(t *testing.T) {
 
 func TestComputeDropsPrefixThatHidesAnEndpoint(t *testing.T) {
 	topology, members := liveTopology()
-	members[0].Advertise = append(members[0].Advertise, Advertisement{CIDR: "10.11.12.0/22"})
+	members[0].Advertise = append(members[0].Advertise, v1alpha1.SiteNetworkAdvertisement{CIDR: "10.11.12.0/22"})
 	result, err := Compute(topology, members)
 	if err != nil {
 		t.Fatal(err)
@@ -214,18 +216,18 @@ func TestComputedDocumentIsTheGatewayContract(t *testing.T) {
 }
 
 func TestNamesReachEveryMemberAndASitesOwnItsMembers(t *testing.T) {
-	everywhere := []HostName{{Name: "cp.robots.rlark.internal", Address: "10.254.240.5"}}
-	lab := []HostName{{Name: "registry.rlark.internal", Address: "10.11.14.128"}}
+	everywhere := []v1alpha1.SiteNetworkName{{Name: "cp.robots.rlark.internal", Address: "10.254.240.5"}}
+	lab := []v1alpha1.SiteNetworkName{{Name: "registry.rlark.internal", Address: "10.11.14.128"}}
 	topology := Topology{Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25, Names: everywhere, Sites: []Site{{Name: "lab", Names: lab}, {Name: "cloud"}}}
 	result, err := Compute(topology, []Member{
-		{ID: "robots/workstation", Site: "lab", Role: RoleHub, PublicKey: "a", Address: "10.254.240.5", Relay: true, Endpoints: []Endpoint{{Address: "192.168.31.55:51820", Scope: ScopeSite}}},
+		{ID: "robots/workstation", Site: "lab", Role: RoleHub, PublicKey: "a", Address: "10.254.240.5", Relay: true, Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "192.168.31.55:51820", Scope: ScopeSite}}},
 		{ID: "robots/robot", Site: "lab", Role: RoleLeaf, PublicKey: "b", Address: "10.254.240.7"},
-		{ID: "cloud/gpu", Site: "cloud", Role: RoleHub, PublicKey: "c", Address: "10.254.240.2", Endpoints: []Endpoint{{Address: "1.2.3.4:51820", Scope: ScopePublic}}},
+		{ID: "cloud/gpu", Site: "cloud", Role: RoleHub, PublicKey: "c", Address: "10.254.240.2", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "1.2.3.4:51820", Scope: ScopePublic}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	both := append(append([]HostName{}, everywhere...), lab...)
+	both := append(append([]v1alpha1.SiteNetworkName{}, everywhere...), lab...)
 	if !reflect.DeepEqual(result.Configs["robots/robot"].Names, both) || !reflect.DeepEqual(result.Configs["robots/workstation"].Names, both) || !reflect.DeepEqual(result.Configs["cloud/gpu"].Names, everywhere) {
 		t.Fatalf("names: %+v", result.Configs)
 	}
@@ -236,14 +238,14 @@ func TestNamesReachEveryMemberAndASitesOwnItsMembers(t *testing.T) {
 // the gateway's network), and a hub of the site does not.
 func TestLeavesOfASiteShareItsUplink(t *testing.T) {
 	topology, members := liveTopology()
-	topology.Sites[1].LeafUplink = &Uplink{Gateway: "192.168.0.11"}
+	topology.Sites[1].LeafUplink = &v1alpha1.SiteNetworkUplink{Gateway: "192.168.0.11"}
 	members[2].Uplink = nil
 	members = append(members,
 		Member{ID: "rlark-robot-s1u-01/s1u-02-x86", Site: "lab", Role: RoleLeaf, PublicKey: strings.Repeat("E", 43) + "=", Address: "10.254.240.7"},
 		Member{ID: "rlark-robot-s1u-01/own", Site: "lab", Role: RoleLeaf, PublicKey: strings.Repeat("F", 43) + "=", Address: "10.254.240.8",
-			Uplink: &Uplink{Gateway: "10.9.9.1"}},
+			Uplink: &v1alpha1.SiteNetworkUplink{Gateway: "10.9.9.1"}},
 		Member{ID: "rlark-robot-s1u-01/hub", Site: "lab", Role: RoleHub, PublicKey: strings.Repeat("G", 43) + "=", Address: "10.254.240.9",
-			Endpoints: []Endpoint{{Address: "10.11.13.200:51820", Scope: ScopeSite}}})
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.11.13.200:51820", Scope: ScopeSite}}})
 	result, err := Compute(topology, members)
 	if err != nil {
 		t.Fatal(err)
@@ -297,9 +299,9 @@ func TestUplinkRoutesReachTheSiteNameServers(t *testing.T) {
 func TestASiteNamesItsRelay(t *testing.T) {
 	topology := Topology{Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25, Sites: []Site{{Name: "field", Mesh: true}}}
 	members := []Member{
-		{ID: "robots/old", Site: "field", Role: RoleHub, Relay: true, PublicKey: "a", Address: "10.254.240.5", Endpoints: []Endpoint{{Address: "192.168.31.55:51820", Scope: ScopeSite}}},
-		{ID: "robots/new", Site: "field", Role: RoleHub, Relay: true, PublicKey: "b", Address: "10.254.240.6", Endpoints: []Endpoint{{Address: "192.168.31.56:51820", Scope: ScopeSite}}},
-		{ID: "robots/plain", Site: "field", Role: RoleHub, PublicKey: "c", Address: "10.254.240.4", Endpoints: []Endpoint{{Address: "192.168.31.54:51820", Scope: ScopeSite}}},
+		{ID: "robots/old", Site: "field", Role: RoleHub, Relay: true, PublicKey: "a", Address: "10.254.240.5", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "192.168.31.55:51820", Scope: ScopeSite}}},
+		{ID: "robots/new", Site: "field", Role: RoleHub, Relay: true, PublicKey: "b", Address: "10.254.240.6", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "192.168.31.56:51820", Scope: ScopeSite}}},
+		{ID: "robots/plain", Site: "field", Role: RoleHub, PublicKey: "c", Address: "10.254.240.4", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "192.168.31.54:51820", Scope: ScopeSite}}},
 		{ID: "robots/robot-1", Site: "field", Role: RoleLeaf, PublicKey: "d", Address: "10.254.240.7"},
 		{ID: "robots/robot-2", Site: "field", Role: RoleLeaf, PublicKey: "e", Address: "10.254.240.8"},
 	}
@@ -351,14 +353,14 @@ func TestLeavesLocalOnlyRelaysThroughSiteHub(t *testing.T) {
 	topology := Topology{
 		Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
 		Sites: []Site{
-			{Name: "lab", Mesh: true, LeavesLocalOnly: true, LeafUplink: &Uplink{Gateway: "192.168.0.11"}},
+			{Name: "lab", Mesh: true, LeavesLocalOnly: true, LeafUplink: &v1alpha1.SiteNetworkUplink{Gateway: "192.168.0.11"}},
 			{Name: "cloud", Mesh: true},
 		},
 	}
 	members := []Member{
-		{ID: "lab/hub", Site: "lab", Role: RoleHub, Relay: true, PublicKey: "hub", Address: "10.254.240.1", Endpoints: []Endpoint{{Address: "192.0.2.10:51820", Scope: ScopeSite}}},
+		{ID: "lab/hub", Site: "lab", Role: RoleHub, Relay: true, PublicKey: "hub", Address: "10.254.240.1", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "192.0.2.10:51820", Scope: ScopeSite}}},
 		{ID: "lab/robot", Site: "lab", Role: RoleLeaf, PublicKey: "robot", Address: "10.254.240.53"},
-		{ID: "cloud/gpu", Site: "cloud", Role: RoleHub, PublicKey: "gpu", Address: "10.254.240.2", NodeAddress: "10.0.2.57", Endpoints: []Endpoint{{Address: "203.0.113.20:51820", Scope: ScopePublic}}},
+		{ID: "cloud/gpu", Site: "cloud", Role: RoleHub, PublicKey: "gpu", Address: "10.254.240.2", NodeAddress: "10.0.2.57", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "203.0.113.20:51820", Scope: ScopePublic}}},
 	}
 	result, err := Compute(topology, members)
 	if err != nil {
@@ -429,8 +431,8 @@ func TestOnlyTheHubsOfASiteThatDeclaresDiscoveryLook(t *testing.T) {
 	topology := Topology{Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
 		Sites: []Site{{Name: "office"}, {Name: "lab", Reaches: []string{"office"}, Discovery: looked, DiscoveryFrom: "office/hub"}}}
 	members := []Member{
-		{ID: "office/hub", Site: "office", Role: RoleHub, PublicKey: key(1), Address: "10.254.240.1", Endpoints: []Endpoint{{Address: "10.11.14.128:51820", Scope: ScopeSite}}},
-		{ID: "robots/cp", Site: "lab", Role: RoleHub, Relay: true, PublicKey: key(2), Address: "10.254.240.5", Endpoints: []Endpoint{{Address: "10.11.13.192:51820", Scope: ScopeSite}}},
+		{ID: "office/hub", Site: "office", Role: RoleHub, PublicKey: key(1), Address: "10.254.240.1", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.11.14.128:51820", Scope: ScopeSite}}},
+		{ID: "robots/cp", Site: "lab", Role: RoleHub, Relay: true, PublicKey: key(2), Address: "10.254.240.5", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.11.13.192:51820", Scope: ScopeSite}}},
 		{ID: "robots/s1u-01-x86", Site: "lab", Role: RoleLeaf, PublicKey: key(3), Address: "10.254.240.3"},
 	}
 	result, err := Compute(topology, members)
@@ -460,13 +462,13 @@ func TestOnlyTheHubsOfASiteThatDeclaresDiscoveryLook(t *testing.T) {
 // node holds itself (its Pod network) is advertised and not forwarded.
 func TestAHubForwardsToWhatItAdvertisesForTheReceivingSites(t *testing.T) {
 	topology, members := liveTopology()
-	members[0].Advertise = []Advertisement{
+	members[0].Advertise = []v1alpha1.SiteNetworkAdvertisement{
 		{CIDR: "10.11.5.12/32", Sites: []string{"ksyun"}, Forward: true},
 		{CIDR: "10.11.4.7/32", Forward: true},
 		{CIDR: "10.11.4.7/32", Sites: []string{"lab"}, Forward: true},
 	}
 	members = append(members, Member{ID: "rlark-ksyun-gpu/10-0-2-9", Site: "ksyun", Role: RoleHub, PublicKey: "cloud-9", Address: "10.254.240.9",
-		NodeAddress: "10.0.2.9", Endpoints: []Endpoint{{Address: "36.103.180.169:51829", Scope: ScopePublic}}})
+		NodeAddress: "10.0.2.9", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "36.103.180.169:51829", Scope: ScopePublic}}})
 	result, err := Compute(topology, members)
 	if err != nil {
 		t.Fatal(err)

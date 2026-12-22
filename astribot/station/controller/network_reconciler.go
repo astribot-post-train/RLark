@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -94,57 +92,6 @@ func (r *NetworkReconciler) SetupWithManager(mgr manager.Manager) error {
 		Complete(r)
 }
 
-const (
-	relayTokenNamespace = "default"
-	relayTokenPrefix    = "station-relay-token-"
-)
-
-func relayTokenName(site string) string { return relayTokenPrefix + site }
-
-func validRelayToken(value []byte) bool {
-	decoded, err := base64.StdEncoding.DecodeString(string(value))
-	return err == nil && len(decoded) == 32 && base64.StdEncoding.EncodeToString(decoded) == string(value)
-}
-
-// gatewayRelayCondition reads one high-entropy token per discovery-enabled site.
-// The token is never put in status or error text, and only a document level
-// that explicitly supports it receives the value.
-func (r *NetworkReconciler) gatewayRelayCondition(ctx context.Context, spec stationv1alpha1.SiteNetworkSpec) (metav1.Condition, bool) {
-	enabled := false
-	var missing, invalid, unreadable []string
-	for _, site := range spec.Sites {
-		if site.Discovery == nil || !site.Discovery.Enabled {
-			continue
-		}
-		enabled = true
-		secret := &corev1.Secret{}
-		name := relayTokenName(site.Name)
-		if err := r.reader.Get(ctx, types.NamespacedName{Namespace: relayTokenNamespace, Name: name}, secret); apierrors.IsNotFound(err) {
-			missing = append(missing, name)
-		} else if err != nil {
-			unreadable = append(unreadable, name)
-		} else if !validRelayToken(secret.Data["token"]) {
-			invalid = append(invalid, name)
-		}
-	}
-	if !enabled {
-		return metav1.Condition{}, false
-	}
-	condition := metav1.Condition{Type: "GatewayRelayReady", Status: metav1.ConditionTrue, Reason: "TokensAvailable", Message: "Gateway relay tokens are configured for discovery-enabled sites"}
-	switch {
-	case len(unreadable) > 0:
-		condition.Status, condition.Reason = metav1.ConditionFalse, "SecretUnreadable"
-		condition.Message = "Gateway relay is unavailable; grant read access to Secret(s): " + strings.Join(unreadable, ", ")
-	case len(missing) > 0:
-		condition.Status, condition.Reason = metav1.ConditionFalse, "SecretMissing"
-		condition.Message = "Gateway relay is unavailable; create Secret(s): " + strings.Join(missing, ", ")
-	case len(invalid) > 0:
-		condition.Status, condition.Reason = metav1.ConditionFalse, "TokenInvalid"
-		condition.Message = "Gateway relay is unavailable; Secret token must be base64 for 32 random bytes: " + strings.Join(invalid, ", ")
-	}
-	return condition, true
-}
-
 // Reconcile answers every enrollment. station-api writes admissions while this
 // runs; losing such a race is not an error, the network is computed again.
 func (r *NetworkReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
@@ -161,7 +108,7 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req reconcile.Request
 // networkPass is what one reconcile knows of the network while it builds the
 // members and answers them. Each part is written by one step, in this order:
 // topology, allocateAddresses, the members (enrollmentMembers, declaredMembers,
-// admissionMembers), then answer; a step reads only the parts before it.
+// admissionMembers), then compute; a step reads only the parts before it.
 type networkPass struct {
 	spec stationv1alpha1.SiteNetworkSpec
 	networkSites
@@ -202,7 +149,7 @@ type networkMembers struct {
 	joining                   map[string]*stationv1alpha1.NodeAdmission
 }
 
-// networkAnswers are the documents answer gives the members an admission declares.
+// networkAnswers are the documents compute gives the members an admission declares.
 type networkAnswers struct {
 	admitted    map[string]stationv1alpha1.NodeAdmissionStatus
 	joinConfigs map[string]string
@@ -287,28 +234,12 @@ func (p *networkPass) compute(topology network.Topology, previous stationv1alpha
 		from, to, _ := strings.Cut(pair, " -> ")
 		return p.joining[from] != nil || p.joining[to] != nil
 	})
+	p.networkAnswers = networkAnswers{admitted: map[string]stationv1alpha1.NodeAdmissionStatus{}, joinConfigs: map[string]string{}}
 	if err != nil {
 		ready = metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "InvalidTopology", Message: err.Error()}
-		for _, member := range p.members {
-			if p.declaredOnly[member.ID] {
-				continue
-			}
-			answer, last := p.answers[member.ID], p.enrollmentOf[member.ID].Status
-			answer.Phase, answer.Reason = stationv1alpha1.NetworkEnrollmentPending, "the SiteNetwork is invalid: "+err.Error()
-			// An enrolled node keeps the document it has until the declaration is valid again: it may have to fetch it.
-			if last.Phase == stationv1alpha1.NetworkEnrollmentEnrolled {
-				answer.Phase, answer.PublicKey, answer.Config, answer.ConfigHash = last.Phase, last.PublicKey, last.Config, last.ConfigHash
-				answer.Address, answer.TunnelAddress = last.Address, last.TunnelAddress
-			}
-		}
-	}
-	memberOfKey := map[string]string{}
-	for _, member := range p.members {
-		memberOfKey[member.PublicKey] = member.ID
-	}
-	p.networkAnswers = networkAnswers{admitted: map[string]stationv1alpha1.NodeAdmissionStatus{}, joinConfigs: map[string]string{}}
-	for _, member := range p.members {
-		p.answer(member, result, err == nil, &status, memberOfKey, now)
+		p.keepLastAnswers(err)
+	} else {
+		p.answerMembers(result, &status, now)
 	}
 	if len(result.Unreachable) > 0 {
 		status.Unreachable = result.Unreachable[:min(32, len(result.Unreachable))]
@@ -339,68 +270,6 @@ func (r *NetworkReconciler) writeStatus(ctx context.Context, siteNetwork *statio
 		return fmt.Errorf("update SiteNetwork status: %w", err)
 	}
 	return nil
-}
-
-// topology is the SiteNetwork's sites as network.Compute takes them, with
-// what the hubs of a site with discovery look for: the factory host keys of
-// every NodeClass, at the SSH ports of their entry devices, and at each site
-// the keys its own machines' entry devices are known by. A machine that joined
-// was given a key of its own; looked for by it, it is seen at whatever address
-// its lease gives it next.
-func (r *NetworkReconciler) topology(ctx context.Context, spec stationv1alpha1.SiteNetworkSpec) (network.Topology, networkSites, error) {
-	var classes stationv1alpha1.NodeClassList
-	if err := r.reader.List(ctx, &classes); err != nil {
-		return network.Topology{}, networkSites{}, fmt.Errorf("list NodeClasses: %w", err)
-	}
-	looked := network.Discovery{RelayPort: network.DiscoveryRelayPort}
-	for _, class := range classes.Items {
-		if class.Spec.Discovery == nil || class.Spec.Access == nil {
-			continue
-		}
-		looked.HostKeys = append(looked.HostKeys, class.Spec.Discovery.HostKeyFingerprints...)
-		if port := int(class.Spec.Access.Entry.Port); !slices.Contains(looked.Ports, port) {
-			looked.Ports = append(looked.Ports, port)
-		}
-	}
-	slices.Sort(looked.Ports)
-	var machines stationv1alpha1.MachineList
-	if err := r.reader.List(ctx, &machines, client.InNamespace(r.network.Namespace)); err != nil {
-		return network.Topology{}, networkSites{}, fmt.Errorf("list Machines: %w", err)
-	}
-	machineKeys := map[string][]string{}
-	for _, machine := range machines.Items {
-		if key := machine.Status.Entry.HostKeyFingerprint; key != "" && machineClassName(&machine) != "" {
-			machineKeys[machine.Spec.Site] = append(machineKeys[machine.Spec.Site], key)
-		}
-	}
-	sites := networkSites{siteOfCluster: map[string]string{}, siteDeclared: map[string]bool{}}
-	topology := network.Topology{Pool: spec.Pool, MTU: int(spec.MTU), Interface: spec.Interface, ListenPort: int(spec.ListenPort), KeepaliveSeconds: int(spec.KeepaliveSeconds), Names: hostNames(spec.Names)}
-	for _, site := range spec.Sites {
-		computed := network.Site{Name: site.Name, Mesh: site.Mesh, Reaches: site.Reaches, Relay: site.Relay, Names: hostNames(site.Names), DNS: site.DNS, LeavesLocalOnly: site.LeavesLocalOnly}
-		if site.LeafUplink != nil {
-			computed.LeafUplink = &network.Uplink{Gateway: site.LeafUplink.Gateway}
-		}
-		if site.Discovery != nil && site.Discovery.Enabled && (len(looked.HostKeys) > 0 || site.Discovery.IncludeUnclassified) {
-			discovery := looked
-			discovery.HostKeys = append(slices.Clone(looked.HostKeys), machineKeys[site.Name]...)
-			slices.Sort(discovery.HostKeys)
-			discovery.HostKeys = slices.Compact(discovery.HostKeys)
-			discovery.Ranges, discovery.IntervalSeconds = site.Discovery.Ranges, int(site.Discovery.IntervalSeconds)
-			discovery.IncludeUnclassified = site.Discovery.IncludeUnclassified
-			discovery.SSHPorts = make([]int, len(site.Discovery.SSHPorts))
-			for i, port := range site.Discovery.SSHPorts {
-				discovery.SSHPorts[i] = int(port)
-			}
-			computed.DiscoveryFrom = site.Discovery.From.ClusterID + "/" + site.Discovery.From.NodeName
-			computed.Discovery = &discovery
-		}
-		topology.Sites = append(topology.Sites, computed)
-		sites.siteDeclared[site.Name] = true
-		for _, cluster := range site.Clusters {
-			sites.siteOfCluster[cluster] = site.Name
-		}
-	}
-	return topology, sites, nil
 }
 
 // enrollmentMembers answers every enrollment that cannot take part with why,
@@ -444,9 +313,7 @@ func (p *networkPass) enrollmentMembers(enrollments []stationv1alpha1.NetworkEnr
 				member.Endpoints[i].Address = net.JoinHostPort(enrollment.Spec.Addresses[0], strconv.Itoa(port))
 			}
 		}
-		if node.Uplink != nil {
-			member.Uplink = &network.Uplink{Gateway: node.Uplink.Gateway}
-		}
+		member.Uplink = node.Uplink
 		p.members = append(p.members, member)
 		p.enrolled[id] = true
 	}
@@ -492,17 +359,12 @@ func (p *networkPass) leftOut(answer *stationv1alpha1.NetworkEnrollmentStatus, e
 
 // nodeMember is the member a node of the SiteNetwork is, with its endpoints and advertisements as declared.
 func nodeMember(id, site string, role network.Role, publicKey, address string, node stationv1alpha1.SiteNetworkNode) network.Member {
-	member := network.Member{
+	return network.Member{
 		ID: id, Site: site, Role: role, Relay: node.Relay, PublicKey: publicKey,
 		Address: address, NodeAddress: node.NodeAddress, Interface: node.Interface, ListenPort: int(node.ListenPort),
+		// enrollmentMembers fills in the address of an endpoint that declares none.
+		Endpoints: slices.Clone(node.Endpoints), Advertise: node.Advertise,
 	}
-	for _, endpoint := range node.Endpoints {
-		member.Endpoints = append(member.Endpoints, network.Endpoint{Address: endpoint.Address, Scope: network.EndpointScope(endpoint.Scope)})
-	}
-	for _, advertisement := range node.Advertise {
-		member.Advertise = append(member.Advertise, network.Advertisement{CIDR: advertisement.CIDR, Sites: advertisement.Sites, Forward: advertisement.Forward})
-	}
-	return member
 }
 
 // declaredMembers: a declared node with a key takes part before it can enroll:
@@ -523,40 +385,69 @@ func (p *networkPass) declaredMembers() {
 	}
 }
 
-// answer gives a member its computed document: in its enrollment's answer,
-// or, declared ahead of its enrollment, in the SiteNetwork's or its
-// admission's status. A leaf's answer also says what its hubs see of it.
-func (p *networkPass) answer(member network.Member, result network.Result, valid bool, status *stationv1alpha1.SiteNetworkStatus, memberOfKey map[string]string, now time.Time) {
-	config, ok := result.Configs[member.ID]
-	if p.declaredOnly[member.ID] {
-		// It is in its peers' configurations and has no enrollment to answer.
-		if !ok {
-			return
+// keepLastAnswers answers the enrollments under a SiteNetwork that is invalid.
+func (p *networkPass) keepLastAnswers(invalid error) {
+	for _, member := range p.members {
+		if p.declaredOnly[member.ID] {
+			continue
 		}
-		data, hash := document(config)
-		if p.joining[member.ID] != nil {
-			p.joinConfigs[member.ID] = data
-			return
+		answer, last := p.answers[member.ID], p.enrollmentOf[member.ID].Status
+		answer.Phase, answer.Reason = stationv1alpha1.NetworkEnrollmentPending, "the SiteNetwork is invalid: "+invalid.Error()
+		// An enrolled node keeps the document it has until the declaration is valid again: it may have to fetch it.
+		if last.Phase == stationv1alpha1.NetworkEnrollmentEnrolled {
+			answer.Phase, answer.PublicKey, answer.Config, answer.ConfigHash = last.Phase, last.PublicKey, last.Config, last.ConfigHash
+			answer.Address, answer.TunnelAddress = last.Address, last.TunnelAddress
 		}
-		status.Members++
-		if p.keyDeclared[member.ID] {
-			clusterID, nodeName, _ := strings.Cut(member.ID, "/")
-			status.Declared = append(status.Declared, stationv1alpha1.SiteNetworkDeclaredConfig{ClusterID: clusterID, NodeName: nodeName, Config: data, ConfigHash: hash})
-		}
-		if p.admissions[member.ID] != nil {
-			p.admitted[member.ID] = stationv1alpha1.NodeAdmissionStatus{Config: data, ConfigHash: hash, PublicKey: member.PublicKey}
-		}
-		return
 	}
-	answer := p.answers[member.ID]
-	answer.Problems = result.Problems[member.ID]
-	answer.Relay = result.Relays[member.ID]
-	if !ok {
-		if valid {
+}
+
+// answerMembers gives every member its computed document.
+func (p *networkPass) answerMembers(result network.Result, status *stationv1alpha1.SiteNetworkStatus, now time.Time) {
+	memberOfKey := map[string]string{}
+	for _, member := range p.members {
+		memberOfKey[member.PublicKey] = member.ID
+	}
+	for _, member := range p.members {
+		config, configured := result.Configs[member.ID]
+		if p.declaredOnly[member.ID] {
+			if configured {
+				p.answerDeclared(member, config, status)
+			}
+			continue
+		}
+		answer := p.answers[member.ID]
+		answer.Problems, answer.Relay = result.Problems[member.ID], result.Relays[member.ID]
+		if !configured {
 			answer.Reason = "the node is not configurable: " + fmt.Sprint(answer.Problems)
+			continue
 		}
+		p.answerEnrolled(member, config, memberOfKey, now)
+		status.Members++
+	}
+}
+
+// answerDeclared gives a member declared ahead of its enrollment its document:
+// in the SiteNetwork's status, or for its admission's.
+func (p *networkPass) answerDeclared(member network.Member, config network.NodeConfig, status *stationv1alpha1.SiteNetworkStatus) {
+	data, hash := document(config)
+	if p.joining[member.ID] != nil {
+		p.joinConfigs[member.ID] = data
 		return
 	}
+	status.Members++
+	if p.keyDeclared[member.ID] {
+		clusterID, nodeName, _ := strings.Cut(member.ID, "/")
+		status.Declared = append(status.Declared, stationv1alpha1.SiteNetworkDeclaredConfig{ClusterID: clusterID, NodeName: nodeName, Config: data, ConfigHash: hash})
+	}
+	if p.admissions[member.ID] != nil {
+		p.admitted[member.ID] = stationv1alpha1.NodeAdmissionStatus{Config: data, ConfigHash: hash, PublicKey: member.PublicKey}
+	}
+}
+
+// answerEnrolled gives a member its document in its enrollment's answer; a
+// leaf's also says what its hubs see of it.
+func (p *networkPass) answerEnrolled(member network.Member, config network.NodeConfig, memberOfKey map[string]string, now time.Time) {
+	answer := p.answers[member.ID]
 	answer.Phase, answer.Reason = stationv1alpha1.NetworkEnrollmentEnrolled, ""
 	// Until the node reports the declared key it is off the tunnel: either
 	// it is being rekeyed or the declaration is stale; say so either way.
@@ -565,7 +456,6 @@ func (p *networkPass) answer(member network.Member, result network.Result, valid
 	}
 	answer.Config, answer.ConfigHash = document(config)
 	answer.TunnelAddress, answer.Address = member.Address, cmp.Or(member.NodeAddress, member.Address)
-	status.Members++
 	if member.Role == network.RoleLeaf {
 		answer.Links, answer.LinkSummary = p.links(member.ID, config, memberOfKey, now)
 	}
@@ -597,12 +487,4 @@ func document(config network.NodeConfig) (string, string) {
 	data, _ := json.Marshal(config)
 	digest := sha256.Sum256(data)
 	return string(data), hex.EncodeToString(digest[:])
-}
-
-func hostNames(declared []stationv1alpha1.SiteNetworkName) []network.HostName {
-	var names []network.HostName
-	for _, name := range declared {
-		names = append(names, network.HostName(name))
-	}
-	return names
 }
