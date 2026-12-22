@@ -1691,6 +1691,11 @@ def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkey
     assert ("reboot",) not in robot.calls
     robot.follow(seconds=120)
     assert ("reboot",) not in robot.calls and node_tuner.OPERATOR_EXPIRED not in robot.labels
+    # The command's label stays on the Node: a payload's switch, which powers nothing off, does not wait for that person.
+    robot.labels[node_tuner.POWER_STATE] = "ready"
+    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.follow(seconds=1)
+    assert robot.maintenance() == ("acting", "switching the Orin to quest-bridge 56ca")
 
 
 def test_a_node_the_installer_did_not_declare_is_declared_from_its_record_on_the_host(monkeypatch, tmp_path):

@@ -386,7 +386,7 @@ def waiting_reason(work, ctx):
         return ctx.paused
     if ctx.labels.get(POWER_STATE) in ("estop", "fault"):
         return "the robot is in %s" % ctx.labels[POWER_STATE]
-    if (ctx.request_record == OPERATOR_RESTART_STATE and ctx.labels.get(POWER_STATE) in ("powered", "ready")
+    if (work.get("record") == OPERATOR_RESTART_STATE and ctx.labels.get(POWER_STATE) in ("powered", "ready")
             and os.environ["S1U_NODE_POWER_OFF"] == "attended"):
         return ("its motors are on and powering them off is a person's (the Addon's parameter powerOff): power the "
                 "robot off on its node page")
@@ -465,10 +465,11 @@ def main():
     keep_api_server()
     for name in ("node_profile.sh", "node_profile.env", "boot_report.py", "bodies.json"):
         shutil.copy(f"{SOURCE}/{name}", f"{HOST}/{name}")
-    if kube.node_metadata().get("labels", {}).get(CATEGORY) != "robot":
+    category = kube.node_metadata().get("labels", {}).get(CATEGORY)
+    if category != "robot":
         # The profile rewrites a host's CPU affinities and kubelet: only a robot's (the robot cluster's control plane
         # is a workstation, and a selector by cluster would reach it).
-        print("this node is not a robot (%s): nothing is installed" % CATEGORY, flush=True)
+        print("this node is not a robot (%s): nothing is installed" % category, flush=True)
         while True:
             time.sleep(3600)
     if os.environ["S1U_NODE_WANTED"] == "removed":
