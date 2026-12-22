@@ -349,13 +349,18 @@ func verifyStationOperatorMembers(ctx context.Context, management dynamic.Interf
 		return err
 	}
 	var active []string
+	delisted := 0
 	for name, cluster := range clusters {
-		if !cluster.Spec.Delisted && cluster.DeletionTimestamp == nil && scope.Allows(name, string(cluster.UID)) {
+		switch {
+		case cluster.DeletionTimestamp != nil || !scope.Allows(name, string(cluster.UID)):
+		case cluster.Spec.Delisted: // the station operator's services leave it out, as a release does
+			delisted++
+		default:
 			active = append(active, name)
 		}
 	}
-	if count := scope.SelectedCount(); count != 0 && len(active) != count {
-		return errors.New("a selected station operator member is missing, delisted or replaced")
+	if count := scope.SelectedCount(); count != 0 && len(active)+delisted != count {
+		return errors.New("a selected station operator member is missing or replaced")
 	}
 	if len(active) == 0 {
 		return errors.New("station operator preflight found no active members")

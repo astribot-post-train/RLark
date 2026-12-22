@@ -36,7 +36,7 @@ func TestStationOperatorPreflightChecksOnlySelectedRegistrations(t *testing.T) {
 	}
 	inventory := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{clusterGVR: "ClusterList"},
-		cluster("selected", "uid-1"), cluster("excluded", "uid-2"))
+		cluster("selected", "uid-1"), cluster("excluded", "uid-2"), cluster("handed-back", "uid-3"))
 	core := kubefake.NewSimpleClientset()
 	check := func(wanted string) {
 		t.Helper()
@@ -46,16 +46,23 @@ func TestStationOperatorPreflightChecksOnlySelectedRegistrations(t *testing.T) {
 	}
 	check("read station operator scope")
 	for range 2 {
-		if err := SetStationOperatorScope(t.Context(), inventory, core, false, []string{"selected"}); err != nil {
+		if err := SetStationOperatorScope(t.Context(), inventory, core, false, []string{"selected", "handed-back"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := SetStationOperatorScope(t.Context(), inventory, core, false, []string{"excluded"}); err == nil {
 		t.Fatal("an existing immutable scope cannot be overwritten")
 	}
+	// Both are verified; one an administrator delists since is left out, one that is gone is not.
+	check("cluster handed-back reader:")
+	delisted := cluster("handed-back", "uid-3")
+	delisted.Object["spec"] = map[string]any{"delisted": true}
+	if _, err := inventory.Resource(clusterGVR).Update(t.Context(), delisted, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	check("cluster selected reader:")
 	if _, err := inventory.Resource(clusterGVR).Update(t.Context(), cluster("selected", "uid-replacement"), metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	check("missing, delisted or replaced")
+	check("missing or replaced")
 }
