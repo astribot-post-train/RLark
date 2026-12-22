@@ -107,6 +107,8 @@ test("the discovery page is one workbench with site activity cards at the bottom
   const styles = [
     await readFile(new URL("../src/astribot/styles/forms.css", import.meta.url), "utf8"),
     await readFile(new URL("../src/astribot/pages/SiteNetworkSettings.css", import.meta.url), "utf8"),
+    await readFile(new URL("../src/astribot/pages/SiteDiscoveryEditor.css", import.meta.url), "utf8"),
+    await readFile(new URL("../src/astribot/pages/NetworkDiagnostics.css", import.meta.url), "utf8"),
   ].join("\n");
   assert.ok(!styles.includes("var(--amber)"), "--amber is not defined in production tokens");
   assert.match(styles, /\.astribot-form-page\s*\{[^}]*width: 100%[^}]*max-width: none/);

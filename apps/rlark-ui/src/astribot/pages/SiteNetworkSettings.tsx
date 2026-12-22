@@ -11,6 +11,8 @@ import { useSiteDrafts } from "./useSiteDrafts";
 import { useSiteInsights } from "./useSiteInsights";
 import "../styles/forms.css";
 import "./SiteNetworkSettings.css";
+import "./SiteDiscoveryEditor.css";
+import "./NetworkDiagnostics.css";
 
 type Navigate = (id: string, sub?: string) => void;
 
