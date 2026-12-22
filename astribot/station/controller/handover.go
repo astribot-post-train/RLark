@@ -19,7 +19,8 @@ import (
 
 // A robot passes between its vendor and RLark by what its model's Addon
 // publishes for it, beside the uplink setup of its class: idle.sh, settle.sh,
-// resume.sh, release.sh and restore.sh run on its computer, release-entry.sh on its entry device.
+// resume.sh, release.sh and restore.sh run on its computer (idle.sh and restore.sh after vendor.sh, what the two know
+// of the vendor's software), release-entry.sh on its entry device.
 // Each is run as root and knows its model; RLark does not. Neither way
 // restarts the robot or touches its motors: a returned robot keeps its node's
 // components, stopped, and its node leaves the cluster; taken over again it
@@ -43,18 +44,23 @@ const (
 // ErrVendorBusy stops a handover the vendor's software, or a user of the robot, does not let go for.
 var ErrVendorBusy = errors.New("the vendor's software has the robot")
 
-// runHandover runs a handover script and answers the values it prints. A script that says what is in the way is an error.
-func (d *InstallerJoinDriver) runHandover(ctx context.Context, class *stationv1alpha1.NodeClass, machine *ssh.Client, sudo []byte, name, before string) (map[string]string, error) {
+// runHandover runs before and the named handover scripts as one, and answers the values they print. A script that says
+// what is in the way is an error.
+func (d *InstallerJoinDriver) runHandover(ctx context.Context, class *stationv1alpha1.NodeClass, machine *ssh.Client, sudo []byte, before string, names ...string) (map[string]string, error) {
 	if class.Spec.Uplink == nil {
 		return nil, fmt.Errorf("%w: NodeClass %s names no Addon that hands its robots over", ErrNodeStageUnavailable, class.Name)
 	}
-	script, err := d.published(class.Spec.Uplink.Setup.Addon, handoverDirectory+name)
-	if err != nil {
-		return nil, fmt.Errorf("read %s of addon %s: %w", handoverDirectory+name, class.Spec.Uplink.Setup.Addon, err)
+	script := before
+	for _, name := range names {
+		text, err := d.published(class.Spec.Uplink.Setup.Addon, handoverDirectory+name)
+		if err != nil {
+			return nil, fmt.Errorf("read %s of addon %s: %w", handoverDirectory+name, class.Spec.Uplink.Setup.Addon, err)
+		}
+		script += string(text)
 	}
-	output, err := RunNodeSudoScript(ctx, machine, before+string(script), sudo)
+	output, err := RunNodeSudoScript(ctx, machine, script, sudo)
 	if err != nil {
-		return nil, fmt.Errorf("run %s on the machine: %w", name, err)
+		return nil, fmt.Errorf("run %s on the machine: %w", names[len(names)-1], err)
 	}
 	said := map[string]string{}
 	for _, line := range strings.Split(string(output), "\n") {
@@ -84,7 +90,7 @@ func (d *InstallerJoinDriver) idle(ctx context.Context, op *stationv1alpha1.Node
 
 // take lets the vendor's software go and makes the robot RLark's.
 func (d *InstallerJoinDriver) take(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, node *ssh.Client, sudo []byte) (power string, err error) {
-	said, err := d.runHandover(ctx, class, node, sudo, "idle.sh", "")
+	said, err := d.runHandover(ctx, class, node, sudo, "", "vendor.sh", "idle.sh")
 	if err != nil {
 		return "", err
 	}
@@ -114,7 +120,7 @@ func (d *InstallerJoinDriver) resume(ctx context.Context, op *stationv1alpha1.No
 	if err != nil {
 		return false, "", err
 	}
-	said, err := d.runHandover(ctx, class, node, sudo, "resume.sh", "POWER="+power+"\n")
+	said, err := d.runHandover(ctx, class, node, sudo, "POWER="+power+"\n", "resume.sh")
 	if err != nil {
 		return false, "", err
 	}
@@ -154,7 +160,7 @@ func (d *InstallerJoinDriver) settle(ctx context.Context, op *stationv1alpha1.No
 		return false, "", err
 	}
 	defer node.Close()
-	said, err := d.runHandover(ctx, class, node, sudo, "settle.sh", "")
+	said, err := d.runHandover(ctx, class, node, sudo, "", "settle.sh")
 	return err == nil && said["wait"] == "", op.Status.NodeUID, err
 }
 
@@ -172,13 +178,13 @@ func (d *InstallerJoinDriver) park(ctx context.Context, op *stationv1alpha1.Node
 	defer entry.Close()
 	entrySudo := sudoPassword(ctx, entry, accounts.entry)
 	// What uses the robot keeps it, and the entry device's part with it: the computer first.
-	if _, err := d.runHandover(ctx, class, node, sudo, "release.sh", ""); err != nil {
+	if _, err := d.runHandover(ctx, class, node, sudo, "", "release.sh"); err != nil {
 		return false, "", err
 	}
-	if _, err := d.runHandover(ctx, class, entry, entrySudo, "release-entry.sh", ""); err != nil {
+	if _, err := d.runHandover(ctx, class, entry, entrySudo, "", "release-entry.sh"); err != nil {
 		return false, "", err
 	}
-	if _, err := d.runHandover(ctx, class, node, sudo, "restore.sh", ""); err != nil {
+	if _, err := d.runHandover(ctx, class, node, sudo, "", "vendor.sh", "restore.sh"); err != nil {
 		return false, "", err
 	}
 	return true, "", nil
