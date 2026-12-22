@@ -211,7 +211,6 @@ func (o *options) addonConfigure() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			kept, _ := lookup(installed, "data.spec.values").(map[string]any)
 			set := map[string]any{}
 			if values != "" {
 				changed, err := fieldValue("map", values)
@@ -220,10 +219,16 @@ func (o *options) addonConfigure() *cobra.Command {
 				}
 				set = changed.(map[string]any)
 			}
-			body := map[string]any{"addonName": text(installed, "data.spec.addonName"), "version": cmp.Or(version, text(installed, "data.spec.version")), "values": merge(kept, set)}
-			if err := o.confirm(cmd, fmt.Sprintf("Configure %s of %s: version %s to %s, values %v", args[1], args[0], text(installed, "data.spec.version"), body["version"], values)); err != nil {
+			was := text(installed, "data.spec.version")
+			if err := o.confirm(cmd, fmt.Sprintf("Configure %s of %s: version %s to %s, values %v", args[1], args[0], was, cmp.Or(version, was), values)); err != nil {
 				return err
 			}
+			// Someone else may have configured it while the question waited.
+			if installed, err = c.call(cmd.Context(), http.MethodGet, address, nil); err != nil {
+				return err
+			}
+			kept, _ := lookup(installed, "data.spec.values").(map[string]any)
+			body := map[string]any{"addonName": text(installed, "data.spec.addonName"), "version": cmp.Or(version, text(installed, "data.spec.version")), "values": merge(kept, set)}
 			_, err = c.call(cmd.Context(), http.MethodPut, address, body)
 			return err
 		},

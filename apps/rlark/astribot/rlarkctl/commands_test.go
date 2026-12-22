@@ -619,6 +619,19 @@ func TestSSHKeyIsFoundAgainAfterTheYes(t *testing.T) {
 	want(t, f.sent(), []string{"DELETE /api/v1/ssh-user-keys/0?user=alex"})
 }
 
+func TestAddonIsReadAgainAfterTheYes(t *testing.T) {
+	f := console(t, map[string]any{
+		"GET /api/v1/clusters/a/addons/x": in(
+			`{"data":{"spec":{"addonName":"x","version":"1","values":{"k":"v","l":"m"}}}}`,
+			`{"data":{"spec":{"addonName":"x","version":"2","values":{"k":"theirs","l":"m"}}}}`),
+		"PUT /api/v1/clusters/a/addons/x": `{}`,
+	})
+	if _, err := run("addon", "configure", "a", "x", "--values", "l=n", "-y"); err != nil {
+		t.Fatal(err)
+	}
+	want(t, f.sent(), []string{`PUT /api/v1/clusters/a/addons/x {"addonName":"x","values":{"k":"theirs","l":"n"},"version":"2"}`})
+}
+
 func TestAFailureDoesNotKeepTheOthersFromBeingDone(t *testing.T) {
 	uploads := 0
 	f := console(t, map[string]any{
