@@ -19,7 +19,8 @@ func (o *options) apiCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "api <METHOD> <path>", Short: "Make any request of the API", Args: cobra.ExactArgs(2),
 		Long: `Make any request of the API with the login's token. The answer is written as it comes, a stream line by line; JSON is
-indented at the end of it with -o json and converted with -o yaml. Every method but GET is asked about first. A robot's movement is refused.`,
+indented at the end of it with -o json and converted with -o yaml. Every method but GET is asked about first. A request that
+moves a robot at once (robots/pose) is refused; one that sets its robot-pose to home is not, and the robot then moves by itself once it is idle and ready.`,
 		Example: `  rlarkctl api GET /api/v1/rlinf.io/v1alpha1/jobs -q labelSelector=team=a -o json
   rlarkctl api PATCH /api/v1/rlinf.io/v1alpha1/jobs/<name> -d '{"spec":{"suspended":true}}'
   rlarkctl api GET /api/v1/station/node-events`,

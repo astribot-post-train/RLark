@@ -161,9 +161,10 @@ type apiError struct {
 
 func (e *apiError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.message) }
 
-// errMotion: a robot is moved by a person who sees it and has its emergency stop at hand. A command cannot show that
-// anyone does, so nothing here starts a movement.
-var errMotion = errors.New("robot motion is not a command: press the button in the console, next to the robot (robot stop-move stops it)")
+// errMotion: a robot is moved at once only by a person who sees it and has its emergency stop at hand. A command cannot
+// show that anyone does, so none here asks for it. robot pose --desired=home is not that: it leaves a desire, which the
+// robot's own power service follows once the robot is idle and ready, and its question says so.
+var errMotion = errors.New("moving a robot at once is not a command: press the button in the console, next to the robot (robot stop-move stops it)")
 
 // send makes the request and returns an answer of status 2xx, whose body the caller closes.
 func (c *client) send(ctx context.Context, method, address string, contentType string, body io.Reader) (*http.Response, error) {
@@ -223,7 +224,7 @@ func answerError(response *http.Response) error {
 	return &apiError{response.StatusCode, cmp.Or(message, response.Status)}
 }
 
-// poseBody lets through only a pose request that reads a roll call or stops: nothing here starts a movement.
+// poseBody lets through only a pose request that reads a roll call or stops (errMotion).
 func poseBody(body io.Reader) (io.Reader, error) {
 	if body == nil {
 		return nil, errMotion
