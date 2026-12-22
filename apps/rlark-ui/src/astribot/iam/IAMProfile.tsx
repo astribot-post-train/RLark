@@ -122,7 +122,7 @@ function SessionsCard({
           {text(zh, "revokeSessions")}
         </button>
       </div>
-      <div className="iam-session-list iam-profile-session-list">
+      <div className="iam-session-list">
         {sessions.length === 0 ? (
           <p>{text(zh, "noSessions")}</p>
         ) : (
