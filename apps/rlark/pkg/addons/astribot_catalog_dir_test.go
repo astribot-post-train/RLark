@@ -655,3 +655,35 @@ func TestStorageRelayRenders(t *testing.T) {
 		t.Fatalf("liveness %+v", probe)
 	}
 }
+
+// shared-workspace: every node mounts the share for its person; only role server also makes the volume and runs Samba,
+// on the chosen node and for the stated addresses. Its scripts are ones the shell accepts.
+func TestSharedWorkspaceRenders(t *testing.T) {
+	values := map[string]string{"image": "registry/rlark/busybox@sha256:1", "address": "10.254.240.1", "accounts": "alexfu cailiang"}
+	mounts := render(t, "shared-workspace", values)
+	if len(mounts) != 1 || mounts[0].(*appsv1.DaemonSet).Spec.Template.Spec.NodeSelector != nil {
+		t.Fatalf("role mount %+v", mounts)
+	}
+	maps.Copy(values, map[string]string{"role": "server", "serverImage": "registry/rlark/storage-relay@sha256:2",
+		"nodeSelector": "kubernetes.io/hostname=server008", "allowFrom": "10.254.240.1 10.254.240.6", "volumeSize": "100G"})
+	var mount, server corev1.PodSpec
+	for _, object := range render(t, "shared-workspace", values) {
+		switch object := object.(type) {
+		case *appsv1.DaemonSet:
+			mount = object.Spec.Template.Spec
+		case *appsv1.Deployment:
+			server = object.Spec.Template.Spec
+		}
+	}
+	volume, smbd := server.InitContainers[0], server.Containers[0]
+	if mount.NodeSelector["kubernetes.io/hostname"] != "server008" || server.NodeSelector["kubernetes.io/hostname"] != "server008" ||
+		!slices.Equal(volume.Args[2:], []string{"ubuntu-vg", "100G"}) || smbd.Image != values["serverImage"] ||
+		!strings.Contains(smbd.Command[2], "hosts allow = 10.254.240.1 10.254.240.6\n") || smbd.ReadinessProbe.TCPSocket.Host != "10.254.240.1" {
+		t.Fatalf("role server %+v\n%+v", mount, server)
+	}
+	for _, script := range []string{mount.Containers[0].Args[0], volume.Args[0], smbd.Command[2]} {
+		if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("a script: %v %s", err, out)
+		}
+	}
+}

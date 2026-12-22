@@ -137,7 +137,7 @@
 
 ### 转发到场站的网段
 
-`advertise` 写了 `forward: true` 的网段（如办公室的 NAS `10.11.5.12/32`）在通告它的节点的网络上、不回隧道，那台节点替收到通告的场站转发：
+`advertise` 写了 `forward: true` 的网段（如场站里的一台 NAS）在通告它的节点的网络上、不回隧道，那台节点替收到通告的场站转发：
 
 - controller 在通告节点的文档里写 `forwards`：每个这样的网段一条，`sources` 是收到通告的场站（`sites`，空为其他所有场站）全部成员的隧道地址。新节点入网后自动在里面，不用改声明。
 - 通告节点的网关按文档维护两条自己的链：`filter` 的 `RLARK-STATION-FORWARD`（`FORWARD` 第一条进入）只放这些源从隧道接口到这个网段、和回来的已建立连接；`nat` 的 `RLARK-STATION-SNAT`（`POSTROUTING` 第一条进入）把它们的源换成节点在这个网段上的地址（内核到这个网段的路由的接口和源地址），所以对面不用有回隧道的路由。链和文档不同就整条重写（`iptables-restore --noflush`，一次提交），相同就不动；文档里没有了就连同进入它的那条一起删掉。到这个网段的路由走回隧道或没有源地址时，这一轮协调失败。
@@ -157,6 +157,7 @@
 | `package-proxy` | 没有公网的站点取软件包的出口：只做 HTTP CONNECT、只放行 `allow` 里的域名，监听在节点的隧道地址上 |
 | `csi-driver-nodepath` | 节点上已挂好的文件系统（如 KPFS）当存储：核对挂载类型后 bind mount 进 Pod，给有它的节点打 `storage.rlark.io/<sc-id>=true` |
 | `storage-relay` | 把一台节点上已挂好的目录（如 KPFS）以 SMB（只应答站点隧道网段、要账号；Samba 绑不到 WireGuard 地址，所以听所有地址）共享给挂不上它的集群，见下面的“中继” |
+| `shared-workspace` | 团队共用目录 `/mnt/shared_workspace`：`role=server` 的集群在一台节点上建独立逻辑卷并用 Samba 共享，`role=mount` 的集群把它挂到每个节点（人的电脑）自己的文件系统里。只应答 `allowFrom` 里的站点隧道地址，不设账号；文件在每台电脑上都显示为本机那个人所有。节点用内核的 cifs 挂，不装软件，掉了 30 秒内重挂 |
 | `nvidia-gpu` | GPU 节点：NVIDIA Container Toolkit 装进运行时并设为默认，加设备插件；节点只需自带驱动 |
 | `node-ingress-shaping` | 云上推理节点的入向整形：IFB 加 CAKE 把所选网卡（默认路由那块）的入向限到略低于云给的带宽，队列从厂商的深缓冲移到本机，机器人的推理请求不再排在 KS3 大下载后面；`exempt` 网段（云内网）不限；没有 `sch_cake` 时用 htb 加 fq_codel。用节点自己的 `tc`（经 `nsenter`），镜像是发布的 busybox；被删掉就重新挂上，Pod 终止时全部撤掉 |
 | `node-kernel` | 已入网节点的内核模块和 sysctl（安装器的 `kernel()` 只在入网时跑）：在所选节点上 `modprobe`、设 sysctl，并写进节点的 `/etc/modules-load.d`、`/etc/sysctl.d` 保证重启后还在；每 60 s 核对，被改了就重设，Pod 就绪 = 全部读回是声明的值。relay 主机用它开 `tcp_bbr` 并设为默认拥塞控制。用节点自己的 `modprobe`、`sysctl`（经 `nsenter`），镜像是发布的 busybox |

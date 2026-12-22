@@ -1,0 +1,111 @@
+{{- if eq .Values.role "server" }}
+# The workspace itself: a logical volume of the node, shared by Samba on the node's own network, where the other
+# machines reach it by the node's address in the site tunnel.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .AddonName }}-server
+  namespace: rlark-system
+  labels:
+    app: {{ .AddonName }}-server
+  annotations:
+    rlark.io/not-ready-message: 共享工作区的 Samba 不可用
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ .AddonName }}-server
+  template:
+    metadata:
+      labels:
+        app: {{ .AddonName }}-server
+    spec:
+      hostNetwork: true
+      # The volume is made in the node's own namespaces (the init container).
+      hostPID: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      nodeSelector:
+        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      {{- if .Values.imagePullSecret }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret }}
+      {{- end }}
+      terminationGracePeriodSeconds: 5
+      initContainers:
+        # A logical volume, not a file on the root disk as the other node volumes are: what people put here must not
+        # bring the node to the kubelet's disk eviction. Mounted by the node's systemd, now and on every boot.
+        - name: make-volume
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command: [nsenter, -t, "1", -m, -u, -i, -n, -p, --, /bin/sh, -euc]
+          args:
+            - |
+              group=$1 size=$2 path=/var/lib/rlark/shared_workspace
+              device=/dev/$group/shared_workspace unit=var-lib-rlark-shared_workspace.mount
+              [ -e "$device" ] || lvcreate -y -L "$size" -n shared_workspace "$group"
+              blkid "$device" > /dev/null || mkfs.ext4 -q -m 0 -L shared_ws "$device"
+              printf '[Unit]\nDescription=RLark shared workspace\n\n[Mount]\nWhat=%s\nWhere=%s\nType=ext4\nOptions=nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n' "$device" "$path" > "/etc/systemd/system/$unit"
+              systemctl daemon-reload
+              systemctl enable -q "$unit"
+              install -d "$path"
+              systemctl start "$unit"
+              chown 1000:1000 "$path"
+            - make-volume
+            - {{ .Values.volumeGroup | printf "%q" }}
+            - {{ .Values.volumeSize | printf "%q" }}
+          securityContext:
+            privileged: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 256Mi}
+      containers:
+        - name: smbd
+          image: {{ .Values.serverImage }}
+          imagePullPolicy: IfNotPresent
+          # Whoever asks from an allowed address is the one account "workspace". Samba cannot bind to a WireGuard
+          # address, so it listens on every address and answers only allowFrom.
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              cat > /etc/samba/smb.conf <<CONF
+              [global]
+                server role = standalone server
+                hosts allow = {{ .Values.allowFrom }}
+                smb ports = 445
+                server min protocol = SMB3
+                guest account = workspace
+                load printers = no
+                disable spoolss = yes
+                log level = 1
+              [shared_workspace]
+                path = /share
+                read only = no
+                guest only = yes
+                guest ok = yes
+                case sensitive = yes
+                create mask = 0775
+                force create mode = 0775
+                directory mask = 0775
+              CONF
+              useradd -M -u 1000 -s /usr/sbin/nologin workspace
+              exec smbd --foreground --no-process-group --debug-stdout
+          readinessProbe:
+            tcpSocket: {host: {{ .Values.address | printf "%q" }}, port: 445}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: share, mountPath: /share}
+      volumes:
+        - name: share
+          hostPath: {path: /var/lib/rlark/shared_workspace, type: DirectoryOrCreate}
+{{- end }}

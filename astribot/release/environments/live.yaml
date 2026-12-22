@@ -89,13 +89,27 @@ addons:
     # log in as there; an account a node does not have is skipped. Baidu has none: it is released. Container nodes
     # (rlark.io/container-node, such as the Kingsoft cluster's ksyun-dev-1) have no host of their own and are skipped.
     node-ssh-keys: {accounts: server}
+    # The team's directory, on a logical volume of the management machine. allowFrom: that machine itself, then the
+    # tunnel addresses of cailiang, alexfu and shenzhen-01 (shuaisong).
+    shared-workspace:
+      role: server
+      nodeSelector: kubernetes.io/hostname=server008
+      address: 10.254.240.1
+      allowFrom: 10.254.240.1 10.254.240.5 10.254.240.6 10.254.240.17
+      volumeGroup: ubuntu-vg
+      volumeSize: 100G
+      accounts: server
+      serverImage: registry.rlark.internal:5443/rlark/storage-relay@sha256:ef55a5f947bcc6b16650246edb31a6515ba8c5c515d2f78af51655d81642f359
+      imagePullSecret: ir-8be41d25ef634987
   rlark-dongguan-dev:
     node-ssh-keys: {accounts: alexfu cailiang}
+    shared-workspace: {address: 10.254.240.1, accounts: alexfu cailiang}
   rlark-dongguan-encode:
     node-ssh-keys: {accounts: baidu}
   # shenzhen-01 is a workstation without an SSH service: the Addon installs one, on its tunnel address only.
   rlark-shenzhen-gpu:
     node-ssh-keys: {accounts: root, sshd: install}
+    shared-workspace: {address: 10.254.240.1, accounts: shuaisong}
   rlark-ksyun-gpu:
     node-ssh-keys: {accounts: root}
 # The records of runs. The release's Addons follow it in every cluster that has them installed; the robots' values
