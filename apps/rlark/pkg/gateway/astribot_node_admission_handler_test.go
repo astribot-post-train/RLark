@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-logr/logr/funcr"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -236,6 +238,29 @@ func TestRevokeEndsAnOpenCode(t *testing.T) {
 	}
 	if status, _ := nodeAdmissionCall(t, g.handleRevokeNodeAdmission, "POST", "/api/v1/station/node-admissions/none/revoke?cluster_id=cluster-a", "none", ""); status != 404 {
 		t.Fatalf("revoke of nothing %d", status)
+	}
+}
+
+// The audit goes to the gateway's own logger, the one its process sets up.
+func TestRevokingACodeAndDeletingARecordAreAudited(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	g, _ := nodeAdmissionGateway()
+	if status, body := nodeAdmissionCall(t, g.handleIssueNodeAdmission, "POST", "/api/v1/station/node-admissions", "",
+		`{"cluster_id":"cluster-a","node_name":"n1"}`); status != 201 {
+		t.Fatalf("issue %d: %s", status, body)
+	}
+	stationGateway := &Gateway{astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"), stationHandlerRecord("n1", "agent-a"))}}
+	for action, handler := range map[string]gin.HandlerFunc{"revoke": g.handleRevokeNodeAdmission, "delete": stationGateway.handleDeleteStation} {
+		var lines []string
+		logger := funcr.New(func(prefix, args string) { lines = append(lines, prefix+" "+args) }, funcr.Options{})
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest("POST", "/?cluster_id=cluster-a", nil).WithContext(log.WithLogger(t.Context(), logger))
+		ctx.Params = gin.Params{{Key: "name", Value: "n1"}}
+		ctx.Set(authSubjectKey, "alice")
+		handler(ctx)
+		if text := strings.Join(lines, "\n"); !strings.Contains(text, `"action"="`+action+`"`) || !strings.Contains(text, `"actor"="alice"`) {
+			t.Errorf("%s left no audit line: %q", action, text)
+		}
 	}
 }
 
