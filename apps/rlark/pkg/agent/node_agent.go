@@ -14,7 +14,6 @@ import (
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	"github.com/rlinf/rlark/api/kubeclients/informers/externalversions"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/container"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/imagepull"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/nodeevents"
@@ -193,31 +192,7 @@ func (n *nodeAgent) Build(ctx context.Context) error {
 		)
 
 		eg, nodeCtx := n.startAstribot(ctx)
-		if n.a.config.NetworkTelemetryConfig != "" {
-			telemetry, err := n.a.config.buildNetworkTelemetry()
-			if err != nil {
-				logger.Error(err, "Network telemetry is unavailable")
-			} else {
-				networkAdapter.ObserveRoutes()
-				nodeserver.ObserveBusiness(telemetry.collector.Observer)
-				for route, target := range telemetry.probes {
-					eg.Go(func() error {
-						telemetry.collector.RunProbe(nodeCtx, route, func(probeCtx context.Context) observability.ProbeResult {
-							return networkAdapter.ProbeNetwork(probeCtx, target.Domain, target.Pod, route)
-						})
-						return nil
-					})
-				}
-				eg.Go(func() error {
-					telemetry.collector.Run(nodeCtx, telemetry.send, func(err error) {
-						logger.V(1).Info("Network telemetry delivery issue", "error", err)
-					}, func() {
-						logger.Info("Network telemetry buffer full; discarded oldest batch")
-					})
-					return nil
-				})
-			}
-		}
+		n.startNetworkTelemetry(nodeCtx, eg, networkAdapter, nodeserver)
 		eg.Go(func() error {
 			return nodeserver.Run(nodeCtx, n.a)
 		})

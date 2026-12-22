@@ -20,6 +20,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth/cert"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 type telemetryDestination struct {
@@ -47,6 +48,43 @@ type networkTelemetryConfig struct {
 	Certificate  string                 `json:"certificate"`
 	Key          string                 `json:"key"`
 	Destinations []telemetryDestination `json:"destinations"`
+}
+
+// startNetworkTelemetry observes the node server's relays, probes the configured paths and reports both, when
+// --network-telemetry-config is set. The node serves its workloads whether or not telemetry can start.
+func (n *nodeAgent) startNetworkTelemetry(ctx context.Context, parts *together, network interface {
+	ObserveRoutes()
+	ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) observability.ProbeResult
+}, relays interface {
+	ObserveBusiness(func(observability.Route) func(bool, int))
+}) {
+	if n.a.config.NetworkTelemetryConfig == "" {
+		return
+	}
+	logger := log.FromContext(ctx).WithName("nodeAgent")
+	telemetry, err := n.a.config.buildNetworkTelemetry()
+	if err != nil {
+		logger.Error(err, "Network telemetry is unavailable")
+		return
+	}
+	network.ObserveRoutes()
+	relays.ObserveBusiness(telemetry.collector.Observer)
+	for route, target := range telemetry.probes {
+		parts.Go(func() error {
+			telemetry.collector.RunProbe(ctx, route, func(probeCtx context.Context) observability.ProbeResult {
+				return network.ProbeNetwork(probeCtx, target.Domain, target.Pod, route)
+			})
+			return nil
+		})
+	}
+	parts.Go(func() error {
+		telemetry.collector.Run(ctx, telemetry.send, func(err error) {
+			logger.V(1).Info("Network telemetry delivery issue", "error", err)
+		}, func() {
+			logger.Info("Network telemetry buffer full; discarded oldest batch")
+		})
+		return nil
+	})
 }
 
 func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {

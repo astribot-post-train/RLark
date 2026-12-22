@@ -58,6 +58,30 @@ func (a *networkAdmission) acquire(uid string) bool {
 	return false
 }
 
+// admitNetworkTelemetry holds a telemetry certificate to its one route and takes a slot and a deadline for its request;
+// every other certificate passes. It runs before the revocation check, so it also limits the database reads of that
+// check. A request that is not admitted has been answered.
+func (s *Server) admitNetworkTelemetry(ctx *gin.Context, meta map[string]string) (release func(), admitted bool) {
+	if meta[apis.MetaCertRole] != observability.CertificateRole {
+		return func() {}, true
+	}
+	if ctx.FullPath() != "/api/"+observability.BatchPath || ctx.Request.Method != http.MethodPost {
+		ctx.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate is scoped to telemetry intake"})
+		return nil, false
+	}
+	if !s.networkAdmission.acquire(meta[observability.CertMetaNodeUID]) {
+		ctx.Header("Retry-After", "1")
+		ctx.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry intake is busy"})
+		return nil, false
+	}
+	requestCtx, cancel := context.WithTimeout(ctx.Request.Context(), 10*time.Second)
+	ctx.Request = ctx.Request.WithContext(requestCtx)
+	return func() {
+		cancel()
+		<-s.networkAdmission.active
+	}, true
+}
+
 func decodeNetworkRequest(c *gin.Context, dst any, limit int64) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	decoder.DisallowUnknownFields()
