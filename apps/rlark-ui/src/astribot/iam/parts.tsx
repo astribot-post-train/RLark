@@ -1,9 +1,9 @@
-import { useEffect, type RefObject } from "react";
-import type { UsersRound } from "lucide-react";
+import { useEffect, type ReactNode, type RefObject } from "react";
+import { Search, type UsersRound } from "lucide-react";
 import { iamText, type IAMMessage } from "./i18n";
 
-// Pieces the IAM views share: dates, avatars, audit action names, the stat
-// strip and the keyboard trap of the dialog and the drawer.
+// Pieces the IAM views share: dates, avatars, audit action names, a page's
+// heading, its filters, the stat strip and the keyboard trap of the dialog and the drawer.
 
 export const dateLabel = (value: string | null, zh: boolean) =>
   value && !Number.isNaN(Date.parse(value))
@@ -19,6 +19,43 @@ export const eventLabels: Record<string, IAMMessage> = {
 };
 
 export const eventLabel = (zh: boolean, action: string) => (eventLabels[action] ? iamText(zh, eventLabels[action]) : action);
+
+export function PageHeading({ eyebrow, title, description, children }: {
+  eyebrow: string; title: string; description: ReactNode; children?: ReactNode;
+}) {
+  return (
+    <div className="iam-page-heading">
+      <div><span className="iam-eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>
+      {children}
+    </div>
+  );
+}
+
+export function SearchField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="iam-search">
+      <Search size={17} />
+      <span className="iam-visually-hidden">{label}</span>
+      <input type="search" value={value} onChange={(event) => onChange(event.target.value)} placeholder={label} />
+    </label>
+  );
+}
+
+// A filter of a list: "" is the choice named all, options are the others with their text.
+export function FilterSelect<Value extends string>({ label, all, value, options, onChange }: {
+  label: string; all: string; value: Value | ""; options: Array<[value: Value, text: string]>;
+  onChange: (value: Value | "") => void;
+}) {
+  return (
+    <label className="iam-filter">
+      <span>{label}</span>
+      <select value={value} onChange={(event) => onChange(event.target.value as Value | "")}>
+        <option value="">{all}</option>
+        {options.map(([option, text]) => <option key={option} value={option}>{text}</option>)}
+      </select>
+    </label>
+  );
+}
 
 export function Stats({ items }: { items: Array<{ label: string; value: number | string; icon: typeof UsersRound; tone?: string }> }) {
   return (
