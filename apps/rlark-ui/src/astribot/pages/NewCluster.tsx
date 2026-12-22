@@ -21,7 +21,6 @@ import {
 import {
   firstNewClusterProblem,
   newClusterFieldProblems,
-  newClusterProblem,
   newClusterSummary,
   provisionProgress,
   type NewClusterField,
@@ -439,11 +438,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
   const { pending: busy, error, setError, run } = useAction();
   const refs = useRef<Partial<Record<NewClusterField, HTMLElement | null>>>({});
 
-  const problem = newClusterProblem(form, lang);
-  const fieldProblems = useMemo(
-    () => (submitted ? newClusterFieldProblems(form, lang) : {}),
-    [submitted, form, lang],
-  );
+  const problems = useMemo(() => newClusterFieldProblems(form, lang), [form, lang]);
   const summary = newClusterSummary(form, lang);
   const current = provisions.find((p) => p.metadata?.name === selected) ?? provisions[0];
   const view = current ? provisionView(current, lang) : undefined;
@@ -472,9 +467,9 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmitted(true);
-    if (problem) {
-      const first = firstNewClusterProblem(newClusterFieldProblems(form, lang));
-      if (first) refs.current[first]?.focus();
+    const first = firstNewClusterProblem(problems);
+    if (first) {
+      refs.current[first]?.focus();
       return;
     }
     setCleared([]);
@@ -521,7 +516,7 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
       <div className="new-cluster-layout">
         <NewClusterFormPanel
           form={form}
-          fieldProblems={fieldProblems}
+          fieldProblems={submitted ? problems : {}}
           remaining={summary.remaining}
           submitted={submitted}
           showPassword={showPassword}
@@ -542,7 +537,6 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
             form={form}
             lang={lang}
             zh={zh}
-            problem={problem}
             submitted={submitted}
             summary={summary}
             busy={busy}

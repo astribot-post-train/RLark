@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { firstNewClusterProblem, newClusterFieldProblems, newClusterProblem, newClusterSummary, provisionProgress } from "../dist/test/astribot/lib/newClusterForm.js";
+import { tunnelEndpointProblem } from "../dist/test/astribot/lib/clusterProvision.js";
+import { firstNewClusterProblem, newClusterFieldProblems, newClusterSummary, provisionProgress } from "../dist/test/astribot/lib/newClusterForm.js";
 
 const form = { clusterType: "gpu", site: "baidu", cluster: "", address: "1.2.3.4", port: "22", user: "root", password: "secret", tunnelEndpoint: "" };
 
@@ -18,9 +19,8 @@ test("field problems identify all actionable errors and preserve the first focus
 
 test("valid and invalid form results agree with the final provision guard", () => {
   assert.deepEqual(newClusterFieldProblems(form, "en"), {});
-  assert.equal(newClusterProblem(form, "en"), "");
   const invalid = { ...form, tunnelEndpoint: "180.76.174.256:8100" };
-  assert.equal(newClusterFieldProblems(invalid, "en").tunnelEndpoint, newClusterProblem(invalid, "en"));
+  assert.deepEqual(newClusterFieldProblems(invalid, "en"), { tunnelEndpoint: tunnelEndpointProblem(invalid.tunnelEndpoint, "en") });
 });
 
 test("summary reports generated cluster defaults and number of remaining fields", () => {
@@ -46,7 +46,6 @@ test("provision progress counts done and skipped stages and exposes failure deta
 test("a machine that joins by a code needs a node name and no login", () => {
   const code = { ...form, joinBy: "code", nodeName: "desk", address: "", user: "", password: "" };
   assert.deepEqual(newClusterFieldProblems(code, "zh"), {});
-  assert.equal(newClusterProblem(code, "zh"), "");
   assert.ok(newClusterFieldProblems({ ...code, nodeName: "Desk 1" }, "en").nodeName);
-  assert.match(newClusterProblem({ ...code, nodeName: "" }, "en"), /node name/);
+  assert.match(newClusterFieldProblems({ ...code, nodeName: "" }, "en").nodeName, /node name/);
 });

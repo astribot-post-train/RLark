@@ -97,7 +97,6 @@ export function NewClusterSummaryCard({
   form,
   lang,
   zh,
-  problem,
   submitted,
   summary,
   busy,
@@ -106,14 +105,14 @@ export function NewClusterSummaryCard({
   form: NewClusterForm;
   lang: Lang;
   zh: boolean;
-  problem: string;
   submitted: boolean;
   summary: ReturnType<typeof newClusterSummary>;
   busy: boolean;
   onReset: () => void;
 }) {
   const t = bilingual(zh);
-  const statusLabel = problem ? t("待完善", "Incomplete") : t("已就绪", "Ready");
+  const incomplete = summary.remaining > 0;
+  const statusLabel = incomplete ? t("待完善", "Incomplete") : t("已就绪", "Ready");
   return (
     <section className="cluster-enrollment-card cluster-summary">
       <div className="cluster-summary-head">
@@ -121,7 +120,7 @@ export function NewClusterSummaryCard({
           <small>{t("创建摘要", "Creation summary")}</small>
           <h3>{t("集群信息", "Cluster details")}</h3>
         </div>
-        <span className={`status ${problem ? "status-pending" : "status-online"}`}>
+        <span className={`status ${incomplete ? "status-pending" : "status-online"}`}>
           <i />
           {statusLabel}
         </span>
