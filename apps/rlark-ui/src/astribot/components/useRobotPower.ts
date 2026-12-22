@@ -55,7 +55,7 @@ export interface RobotPowerWatch {
 const OBSERVE_INTERVAL_MS = 500;
 const OBSERVE_LIST_INTERVAL_MS = 2000;
 const OBSERVE_BY_NAME = 3;
-const OBSERVED_LINGER_MS = 20000;
+const LINGER_MS = 20000;
 const ACTION_WINDOW_MS: Record<RobotPowerAction, number> = {
   driver_on: 30000,
   driver_off: 30000,
@@ -141,7 +141,7 @@ function observePower(
 
 export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: RobotPowerWatch, options: RobotPowerOptions = {}) {
   const t = bilingual(zh);
-  const tracked = useTrackedRequests<RobotPowerRequest, number>(OBSERVED_LINGER_MS);
+  const tracked = useTrackedRequests<RobotPowerRequest, number>(LINGER_MS);
   const { generations, mounted, report, update: updateRequest } = tracked;
   const [batch, setBatch] = useState<RobotPowerBatchState | null>(null);
   const watchRef = useRef(watch);
@@ -178,6 +178,7 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     );
     for (const item of items) {
       updateRequest(item.key, generation, item.status === "succeeded" ? { phase: "accepted" } : { phase: "failed", error: item.error });
+      if (item.status === "failed") tracked.linger(item.key, generation);
     }
     if (!mounted.current) return;
     const succeeded = items.filter((item) => item.status === "succeeded");

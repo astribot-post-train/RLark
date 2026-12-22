@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
 import { nodeLabel } from "../lib/displayName";
@@ -37,7 +37,11 @@ function useHolderChange(zh: boolean) {
     setSent(failed ? "" : sentText);
     setPending(false);
   };
-  return { pending, error, receipt: error || sent, asking, setAsking, press };
+  const clear = useCallback(() => {
+    setError("");
+    setSent("");
+  }, []);
+  return { pending, error, receipt: error || sent, asking, setAsking, press, clear };
 }
 
 function HolderConfirm({ nodes, holder, zh, onAnswer }: {
@@ -59,9 +63,11 @@ function HolderConfirm({ nodes, holder, zh, onAnswer }: {
 
 // One robot's slider: to the right RLark holds it, to the left its vendor does.
 export function RobotHolderSwitch({ node, machine, zh }: { node: CRDNode; machine?: Machine; zh: boolean }) {
-  const { pending, error, receipt, asking, setAsking, press } = useHolderChange(zh);
+  const { pending, error, receipt, asking, setAsking, press, clear } = useHolderChange(zh);
   const [askingOffline, setAskingOffline] = useState(false);
   const state = robotHolderState(node, machine, zh);
+  // The receipt stands until the robot's own state moves: from then on that is what the row says.
+  useEffect(clear, [clear, state?.text]);
   if (!state) return null;
   const t = bilingual(zh);
   const right = state.desired === "rlark";

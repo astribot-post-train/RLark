@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ApiError } from "../../api.js";
 import { robotSSHApi, type RobotSSH, type RobotSSHKeys as Keys } from "../api.js";
 import { bilingual } from "../i18n.js";
 import { CopyButton } from "./CopyButton.js";
@@ -7,10 +8,11 @@ import "./robotSSHKeys.css";
 
 // The robots' half of the SSH key page: every key above logs in to each robot's x86 and Orin (the Addon s1u-robot
 // places them), and each robot's own keys are listed here, with the ssh_config and known_hosts that reach and trust
-// them all. Shown to operators only: the request is refused to others, and then nothing is shown.
+// them all. Shown to operators only: the request is refused to others (403), and then nothing is shown.
 export function RobotSSHKeys({ zh }: { zh: boolean }) {
   const t = bilingual(zh);
   const [robots, setRobots] = useState<RobotSSH[] | null>(null);
+  const [error, setError] = useState("");
   const [texts, setTexts] = useState({ ssh_config: "", known_hosts: "" });
 
   useEffect(() => {
@@ -24,10 +26,19 @@ export function RobotSSHKeys({ zh }: { zh: boolean }) {
         setRobots(list.items);
         setTexts({ ssh_config: sshConfig, known_hosts: knownHosts });
       })
-      .catch(() => undefined);
+      .catch((reason) => {
+        if (!controller.signal.aborted && (reason as ApiError).status !== 403) setError((reason as Error).message);
+      });
     return () => controller.abort();
   }, []);
 
+  if (error) {
+    return (
+      <div className="form-error-banner" role="alert">
+        {t("机器人 SSH 公钥和 VR 头显读取失败：", "The robots' SSH keys and VR headsets could not be read: ")}{error}
+      </div>
+    );
+  }
   if (robots === null) return null;
   const keys = (computer: Keys | null, kind: "host" | "clients") =>
     computer === null ? <span className="muted">{t("未上报", "not published")}</span> :

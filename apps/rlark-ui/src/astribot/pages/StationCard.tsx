@@ -218,7 +218,9 @@ export const StationCard = memo(function StationCard({
     : "";
   const stateNote = [held ? "" : robotPowerStateNote(powerNow, zh), runNote, codesNote]
     .filter(Boolean).join(zh ? "；" : "; ");
-  const requestView = power.request ? powerRequestText(power.request, zh) : undefined;
+  // A request whose window closed goes once the robot reaches the state after all.
+  const reachedLate = power.request?.phase === "unconfirmed" && powerNow === power.request.desired;
+  const requestView = power.request && !reachedLate ? powerRequestText(power.request, zh) : undefined;
   const detailsID = `station-details-${station.metadata.namespace}-${station.metadata.name}`;
   const nameID = `${detailsID}-card-name`;
   const expanderID = `station-expand-${station.metadata.namespace}-${station.metadata.name}`;

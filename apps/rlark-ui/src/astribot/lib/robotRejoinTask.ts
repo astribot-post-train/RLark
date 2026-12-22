@@ -267,8 +267,9 @@ function createdAt(operation: NodeOperation): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-// The task for this cluster and node only. A stored id wins; otherwise the newest non-terminal rejoin, then the
-// newest terminal one that is still worth showing. Another node's operation is never selected.
+// The task for this cluster and node only. A stored id that still runs wins; otherwise the newest non-terminal rejoin,
+// then the newest terminal one that is still worth showing: one that succeeded says nothing about a robot that is
+// offline again, unless this page waits for it. Another node's operation is never selected.
 export function pickRejoinOperation(
   operations: NodeOperation[],
   clusterID: string,
@@ -283,7 +284,7 @@ export function pickRejoinOperation(
   const named = operationName
     ? mine.find((operation) => operation.metadata.name === operationName)
     : undefined;
-  if (named) return named;
+  if (named && !isRejoinTerminal(named.status?.phase)) return named;
   const visible = mine.filter(
     (operation) =>
       !isRejoinTerminal(operation.status?.phase) ||
@@ -294,10 +295,11 @@ export function pickRejoinOperation(
     (operation) => !isRejoinTerminal(operation.status?.phase),
   );
   const pool = active.length ? active : visible;
-  return pool
+  const latest = pool
     .slice()
     .sort((a, b) => createdAt(a) - createdAt(b))
     .at(-1);
+  return latest?.status?.phase === "Succeeded" && !stored ? undefined : latest;
 }
 
 // One joined robot Machine for this cluster and node. Zero or several means the card must not guess.
@@ -350,4 +352,9 @@ export function writeRejoinTrack(storage: Pick<Storage, "getItem" | "setItem">, 
   const key = rejoinTrackKey(track.clusterID, track.nodeName);
   const tracks = readRejoinTracks(storage).filter((item) => rejoinTrackKey(item.clusterID, item.nodeName) !== key);
   storage.setItem(STORAGE_KEY, JSON.stringify([...tracks, track]));
+}
+
+export function removeRejoinTrack(storage: Pick<Storage, "getItem" | "setItem">, clusterID: string, nodeName: string): void {
+  const key = rejoinTrackKey(clusterID, nodeName);
+  storage.setItem(STORAGE_KEY, JSON.stringify(readRejoinTracks(storage).filter((item) => rejoinTrackKey(item.clusterID, item.nodeName) !== key)));
 }

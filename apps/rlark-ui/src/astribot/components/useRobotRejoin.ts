@@ -18,6 +18,7 @@ import {
   rejoinBusy,
   rejoinCoarseKey,
   rejoinObservation,
+  removeRejoinTrack,
   robotModelForRejoin,
   writeRejoinTrack,
   type RobotRejoinCardState,
@@ -74,7 +75,7 @@ export function useRobotRejoin({
   const rejoinStop = useRef<AbortController | null>(null);
 
   const rejoinActiveKey = Object.entries(rejoinTasks)
-    .filter(([, task]) => Boolean(task.track) && !(task.confirmed && isRejoinTerminal(task.operation?.status?.phase)))
+    .filter(([, task]) => task.track && rejoinBusy(task))
     .map(([key, task]) => `${key}:${task.track?.operationName}`)
     .sort()
     .join("|");
@@ -110,16 +111,25 @@ export function useRobotRejoin({
     if (siteDataState === "loading" || items.length === 0 || clusters.length === 0) return;
     const controller = new AbortController();
     const discover = async () => {
-      const stored = readRejoinTracks(window.sessionStorage);
       const clusterIDs = new Set<string>();
       const targets: { key: string; clusterID: string; nodeName: string }[] = [];
       for (const item of items) {
-        if (!isRobotItem(item) || stationPhase(item) === "Bound" || stationPhase(item) === "Retired") continue;
+        if (!isRobotItem(item) || stationPhase(item) === "Retired") continue;
         const cluster = clusterForStation(clusters, item.metadata.namespace);
         if (!cluster) continue;
-        targets.push({ key: `${item.metadata.namespace}/${item.metadata.name}`, clusterID: cluster.id, nodeName: item.metadata.name });
+        const key = `${item.metadata.namespace}/${item.metadata.name}`;
+        if (stationPhase(item) === "Bound") {
+          // The robot is back: its ended rejoin is not what a later time offline is about.
+          if (!rejoinBusy(rejoinTasksRef.current[key])) {
+            removeRejoinTrack(window.sessionStorage, cluster.id, item.metadata.name);
+            if (rejoinTasksRef.current[key]) commitRejoin(key, undefined);
+          }
+          continue;
+        }
+        targets.push({ key, clusterID: cluster.id, nodeName: item.metadata.name });
         clusterIDs.add(cluster.id);
       }
+      const stored = readRejoinTracks(window.sessionStorage);
       for (const track of stored) clusterIDs.add(track.clusterID);
       const byCluster = new Map<string, NodeOperation[]>();
       await Promise.all([...clusterIDs].map(async (cid) => {
@@ -143,7 +153,7 @@ export function useRobotRejoin({
       const seenAt = Date.now();
       for (const target of targets) {
         const existing = rejoinTasksRef.current[target.key];
-        if (existing?.submitting || existing?.error || existing?.track || existing?.operation) continue;
+        if (existing?.error || rejoinBusy(existing)) continue;
         const track = stored.find((item) => item.clusterID === target.clusterID && item.nodeName === target.nodeName);
         const operation = pickRejoinOperation(byCluster.get(target.clusterID) ?? [], target.clusterID, target.nodeName, track?.operationName, seenAt, Boolean(track));
         if (!operation) continue;
@@ -167,7 +177,7 @@ export function useRobotRejoin({
       if (running || controller.signal.aborted) return;
       running = true;
       try {
-        const active = Object.entries(rejoinTasksRef.current).filter(([, task]) => task.track && !(task.confirmed && isRejoinTerminal(task.operation?.status?.phase)));
+        const active = Object.entries(rejoinTasksRef.current).filter(([, task]) => task.track && rejoinBusy(task));
         await Promise.all(active.map(async ([key, task]) => {
           const track = task.track;
           if (!track) return;

@@ -157,7 +157,7 @@ test("five power targets use one fleet refresh per round and settle from the ret
 
 test("the power of 128 robots is one request, and a failed row stands alone", async () => {
   const calls = [];
-  const { power, batch, requests, message } = loadPower(async (robots, desired) => {
+  const { power, batch, requests, message, timers, clock } = loadPower(async (robots, desired) => {
     calls.push({ robots, desired });
     return robots.map((robot, index) => index === 5 ? { ...robot, status: 409, reason: "superseded" } : { ...robot, status: 200, reason: "" });
   });
@@ -170,6 +170,10 @@ test("the power of 128 robots is one request, and a failed row stands alone", as
   assert.equal(message.value, "robot-5: a later request is written already");
   assert.equal(requests.value["robots/robot-5"].phase, "failed");
   assert.equal(requests.value["robots/robot-6"].phase, "accepted");
+  // The failed row's line goes after a while; the page's message keeps the reason.
+  clock.now = 20000;
+  for (const { at, callback } of [...timers.values()]) if (at === clock.now) await callback();
+  assert.equal(requests.value["robots/robot-5"], undefined);
 });
 
 test("a power-off goes out while the power-on before it is unanswered, and stands when that is answered late", async () => {
