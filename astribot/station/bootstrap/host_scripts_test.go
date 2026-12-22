@@ -217,3 +217,23 @@ func TestAFailedCopyRemovesTheVolumeItWasMaking(t *testing.T) {
 		})
 	}
 }
+
+// The snapshot a control plane takes: etcd's under its time, the keys beside it, and the newest that are to stay.
+func TestTheSnapshotServiceKeepsTheNewest(t *testing.T) {
+	h := newHost(t)
+	h.command("ctr", `case "$*" in *"images ls"*) echo registry/etcd:3.6 ;; *"snapshot save"*) echo new > `+h.path("var/lib/etcd/rlark-snapshot.db")+` ;; esac`)
+	h.write("var/lib/etcd/member", "")
+	for _, key := range []string{"ca.crt", "ca.key", "sa.key", "sa.pub", "front-proxy-ca.crt", "front-proxy-ca.key", "etcd/ca.crt", "etcd/ca.key"} {
+		h.write("etc/kubernetes/pki/"+key, "")
+	}
+	h.write("snapshots/etcd-20200101-040000.db", "")
+	h.write("snapshots/etcd-20200102-040000.db", "")
+	settings := []string{"SOCKET=/run/c.sock", "CTR=" + h.path("bin/ctr"), "ETCD_SNAPSHOT_DIR=" + h.path("snapshots"), "ETCD_SNAPSHOT_KEEP=2"}
+	output, err := h.run("touch -d 2020-01-01 "+h.path("snapshots/etcd-20200101-040000.db")+"; touch -d 2020-01-02 "+h.path("snapshots/etcd-20200102-040000.db")+"; ./etcd-snapshot.sh", settings...)
+	if err != nil || !strings.HasPrefix(output, "etcd-") {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	if h.exists("snapshots/etcd-20200101-040000.db") || !h.exists("snapshots/etcd-20200102-040000.db") || !h.exists("snapshots/pki.tar") {
+		t.Fatalf("the snapshots that stay are not the newest two:\n%s", output)
+	}
+}
