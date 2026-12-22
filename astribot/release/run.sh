@@ -24,11 +24,11 @@
 # at once (2): the machine also runs the control plane and a cluster's node, and a
 # build step starts only once BUILD_MEMORY GB and BUILD_RESERVE GB (3) more for them are available, waited for
 # up to BUILD_WAIT minutes (120). Fleet's own BuildKit on this machine is not bounded by these: the two are not run at
-# once. The build's log is WORK/build.log.
+# once. VITE_STATION_WHEP and VITE_STATION_WHEP_NODES, the console's camera options, come from build.sh. The build's log
+# is WORK/build.log.
 set -euo pipefail
 what=$1 WORK=$2 RLARK_COMMIT=$3 FLEET_COMMIT=${4:-}
 MEMORY=${BUILD_MEMORY:-6} RESERVE=${BUILD_RESERVE:-3} CPUS=${BUILD_CPUS:-4} PARALLELISM=${BUILD_PARALLELISM:-2} WAIT=${BUILD_WAIT:-120}
-VITE_STATION_WHEP=${VITE_STATION_WHEP:-0} VITE_STATION_WHEP_NODES=${VITE_STATION_WHEP_NODES:-}
 LOCAL=127.0.0.1:5443 REGISTRY=registry.rlark.internal:5443
 TREE=$WORK/rlark RELEASE=$WORK/rlark/astribot/release
 RLARKCTL=$WORK/rlarkctl
