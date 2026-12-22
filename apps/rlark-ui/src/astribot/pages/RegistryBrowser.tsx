@@ -4,7 +4,7 @@ import type { ImageRegistryItem } from "../../backend";
 import { PageToolbar, RefreshOverlay } from "../../components/shared";
 import type { Copy } from "../../i18n";
 import { formatChinaDateTime } from "../../utils/time.js";
-import { registryBrowseApi, registryError } from "../api";
+import { registryBrowseApi, registryError } from "../registryApi";
 import { CopyButton } from "../components/CopyButton";
 import { bilingual } from "../i18n";
 import { forEachLimited } from "../lib/forEachLimited";

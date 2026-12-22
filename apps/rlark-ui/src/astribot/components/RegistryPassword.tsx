@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy as CopyIcon, Eye, EyeOff } from "lucide-react";
-import { registryBrowseApi } from "../api";
+import { registryBrowseApi } from "../registryApi";
 import { copyText } from "../../utils/clipboard";
 import { bilingual } from "../i18n";
 import "./RegistryPassword.css";

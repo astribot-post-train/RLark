@@ -1,4 +1,4 @@
-import type { RegistryTagDetail } from "../api";
+import type { RegistryTagDetail } from "../registryApi";
 
 /** Tags that resolve to the same manifest digest, shown as one image version. */
 export interface RegistryVersion {
