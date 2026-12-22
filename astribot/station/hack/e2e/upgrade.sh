@@ -37,7 +37,15 @@ bundle() {
 up() {
   mkdir -p "$D"
   # /boot: kubeadm's system verification reads the kernel configuration, which a node container lacks.
-  printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]\n- role: worker\n  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]\n' > "$D/kind.yaml"
+  cat > "$D/kind.yaml" <<'KIND'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]
+- role: worker
+  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]
+KIND
   kind create cluster --name $NAME --image "${NODE_IMAGE:-kindest/node:v1.31.0}" --config "$D/kind.yaml" --kubeconfig "$K" --wait 120s 2>&1 | tail -1
   pause=$(docker exec $NAME-control-plane ctr -n k8s.io images ls -q | grep '/pause:' | grep -v sha256 | head -1)
   for node in $NAME-control-plane $NAME-worker; do
@@ -51,11 +59,12 @@ spec:
 POD
   done
   # A setting of one node only, as a workstation's swap handling is: it must survive the upgrades.
-  docker exec $NAME-worker sh -c "sed -i '/^maxPods:/d' /var/lib/kubelet/config.yaml && echo 'maxPods: 77' >> /var/lib/kubelet/config.yaml && systemctl restart kubelet"
-  until [[ $(kubectl --kubeconfig "$K" get pods -o name 2>/dev/null | grep -c witness) == 2 ]]; do sleep 1; done
-  until [[ $(kubectl --kubeconfig "$K" get node $NAME-worker -o jsonpath='{.status.capacity.pods}') == 77 ]]; do sleep 1; done
-  kubectl --kubeconfig "$K" wait --for=condition=Ready node --all --timeout=90s >/dev/null
-  kubectl --kubeconfig "$K" wait --for=condition=Ready pod --all --timeout=60s >/dev/null
+  docker exec $NAME-worker sh -c "sed -i '/^maxPods:/d' /var/lib/kubelet/config.yaml &&
+    echo 'maxPods: 77' >> /var/lib/kubelet/config.yaml && systemctl restart kubelet"
+  until [[ $(k get pods -o name 2>/dev/null | grep -c witness) == 2 ]]; do sleep 1; done
+  until [[ $(k get node $NAME-worker -o jsonpath='{.status.capacity.pods}') == 77 ]]; do sleep 1; done
+  k wait --for=condition=Ready node --all --timeout=90s >/dev/null
+  k wait --for=condition=Ready pod --all --timeout=60s >/dev/null
   witness
 }
 
@@ -68,13 +77,18 @@ POD
 moved() {
   local cp=$NAME-control-plane new=${1:-172.18.0.250} old
   old=$(docker inspect $cp -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-  kubectl --kubeconfig "$K" -n kube-system get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' | sed "s/^  certSANs:/  certSANs:\n  - $old/" > "$D/ClusterConfiguration"
-  kubectl --kubeconfig "$K" -n kube-system create configmap kubeadm-config --from-file="ClusterConfiguration=$D/ClusterConfiguration" --dry-run=client -o yaml | kubectl --kubeconfig "$K" replace -f - >/dev/null
+  k -n kube-system get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' |
+    sed "s/^  certSANs:/  certSANs:\n  - $old/" > "$D/ClusterConfiguration"
+  k -n kube-system create configmap kubeadm-config --from-file="ClusterConfiguration=$D/ClusterConfiguration" --dry-run=client -o yaml |
+    k replace -f - >/dev/null
   for map in kube-system/kube-proxy kube-public/cluster-info; do
-    kubectl --kubeconfig "$K" -n ${map%/*} get configmap ${map#*/} -o yaml | sed "s#server: https://.*#server: https://$new:6443#" | kubectl --kubeconfig "$K" replace -f - >/dev/null
+    k -n ${map%/*} get configmap ${map#*/} -o yaml |
+      sed "s#server: https://.*#server: https://$new:6443#" | k replace -f - >/dev/null
   done
-  { printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\nlocalAPIEndpoint: {advertiseAddress: "%s"}\n---\n' "$new"; sed "s/^  certSANs:/  certSANs:\n  - $new/" "$D/ClusterConfiguration"; } |
-    docker exec -i $cp sh -c 'cat > /tmp/moved.yaml'
+  {
+    printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\nlocalAPIEndpoint: {advertiseAddress: "%s"}\n---\n' "$new"
+    sed "s/^  certSANs:/  certSANs:\n  - $new/" "$D/ClusterConfiguration"
+  } | docker exec -i $cp sh -c 'cat > /tmp/moved.yaml'
   docker exec $NAME-worker sed -i "s#server: https://.*#server: https://$new:6443#" /etc/kubernetes/kubelet.conf
   docker exec $NAME-worker systemctl restart kubelet
   docker exec $cp sh -ec "
@@ -88,20 +102,20 @@ moved() {
     mv /var/lib/kubelet/cpu_manager_state /tmp/moved/
     sed -i 's/$old/$new/g' /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/manifests/kube-apiserver.yaml
     systemctl restart kubelet"
-  until [[ $(kubectl --kubeconfig "$K" get node $cp -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null) == "$new" ]] &&
-    [[ $(kubectl --kubeconfig "$K" -n kube-system get pod etcd-$cp -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}' 2>/dev/null) == "https://$new:2379" ]]; do sleep 2; done
-  kubectl --kubeconfig "$K" wait --for=condition=Ready node --all --timeout=120s >/dev/null
-  kubectl --kubeconfig "$K" -n kube-system wait --for=condition=Ready pod etcd-$cp kube-apiserver-$cp --timeout=120s >/dev/null
-  kubectl --kubeconfig "$K" -n kube-system delete pod -l k8s-app=kube-proxy >/dev/null
+  until [[ $(k get node $cp -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null) == "$new" ]] &&
+    [[ $(k -n kube-system get pod etcd-$cp -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}' 2>/dev/null) == "https://$new:2379" ]]; do sleep 2; done
+  k wait --for=condition=Ready node --all --timeout=120s >/dev/null
+  k -n kube-system wait --for=condition=Ready pod etcd-$cp kube-apiserver-$cp --timeout=120s >/dev/null
+  k -n kube-system delete pod -l k8s-app=kube-proxy >/dev/null
   etcd() { node_etcdctl k "$cp" --endpoints https://127.0.0.1:2379 "$@"; }
   etcd member update "$(etcd member list | cut -d, -f1)" --peer-urls=https://127.0.0.1:2380 >/dev/null
   etcd member list
-  kubectl --kubeconfig "$K" get nodes -o wide
+  k get nodes -o wide
 }
 
 witness() {
-  kubectl --kubeconfig "$K" get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion} ready={.status.conditions[?(@.type=="Ready")].status} maxPods={.status.capacity.pods}{"\n"}{end}'
-  kubectl --kubeconfig "$K" get pods -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount} started={.status.containerStatuses[0].state.running.startedAt} id={.status.containerStatuses[0].containerID}{"\n"}{end}' | cut -c1-140
+  k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion} ready={.status.conditions[?(@.type=="Ready")].status} maxPods={.status.capacity.pods}{"\n"}{end}'
+  k get pods -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount} started={.status.containerStatuses[0].state.running.startedAt} id={.status.containerStatuses[0].containerID}{"\n"}{end}' | cut -c1-140
 }
 
 to() {
@@ -115,16 +129,16 @@ to() {
 # then the worker through the API.
 back() { # the version to return to; the bundle used is the one of the failed upgrade
   local image
-  image=$(image "$(kubectl --kubeconfig "$K" version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')")
-  kubectl --kubeconfig "$K" create configmap written-after-the-snapshot --from-literal=a=b >/dev/null
+  image=$(image "$(k version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')")
+  k create configmap written-after-the-snapshot --from-literal=a=b >/dev/null
   local t0=$(date +%s)
   docker run --rm --privileged --pid=container:$NAME-control-plane --net=container:$NAME-control-plane -e PHASE=rollback -e KUBE_VERSION="$1" "$image" 2>&1 | sed 's/^/    /'
-  until kubectl --kubeconfig "$K" get --raw /readyz >/dev/null 2>&1; do sleep 1; done
+  until k get --raw /readyz >/dev/null 2>&1; do sleep 1; done
   echo "$(date +%T) control plane back at $1 in $(( $(date +%s) - t0 )) s"
   ROLLBACK=yes "$REPO/astribot/station/hack/upgrade-cluster.sh" "$K" "$1" "$image"
   echo "$(date +%T) cluster back at $1 in $(( $(date +%s) - t0 )) s"
-  kubectl --kubeconfig "$K" get configmap written-after-the-snapshot 2>&1 | tail -1 || true
-  kubectl --kubeconfig "$K" -n kube-system get pods -o wide --no-headers | awk '{print $1, $2, $3}'
+  k get configmap written-after-the-snapshot 2>&1 | tail -1 || true
+  k -n kube-system get pods -o wide --no-headers | awk '{print $1, $2, $3}'
   witness
 }
 

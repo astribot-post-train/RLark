@@ -14,8 +14,8 @@
 # previous scheduling state. A node whose kubelet is at VERSION already is not
 # drained. The kubelet phase leaves a watchdog that puts the old kubelet back
 # after WATCHDOG_SECONDS (600) unless this script confirms it. It stops at the
-# first failed check; ROLLBACK=yes with the old version takes the workers back
-# once the control plane is back (upgrade.sh, PHASE=rollback). What a node
+# first failed check; ROLLBACK=yes with the old version takes every worker back
+# (NODES does not limit it) once the control plane is back (upgrade.sh, PHASE=rollback). What a node
 # replaced is kept on it in /var/backups/rlark-kube-upgrade/<old version>/;
 # the phases are described in bootstrap/upgrade.sh.
 # Environment: PULL_SECRET and JOB_NAMESPACE (lib.sh), NODES, WATCHDOG_SECONDS,
@@ -23,45 +23,39 @@
 # cluster under an RLark agent (the management plane and the cluster's namespace in it).
 set -euo pipefail
 K=$1 VERSION=$2 IMAGE=$3
-. "$(dirname "$0")/lib.sh"
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/lib.sh"
 k() { kubectl --kubeconfig "$K" "$@"; }
 minor() { echo "$1" | sed -E 's/^v1\.([0-9]+)\..*/\1/'; }
 server_version() { k version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'; }
-# node_state NODE: its kubelet's version and whether it is Ready.
-node_state() { k get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion} {.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null; }
-# upgraded NODE: Ready at VERSION.
-upgraded() { [[ $(node_state "$1") == "$VERSION True" ]]; }
-started=$(date +%s)
-watchdog=${WATCHDOG_SECONDS:-600}
+control_planes() { k get nodes -l node-role.kubernetes.io/control-plane -o name; }
+workers() { k get nodes -l '!node-role.kubernetes.io/control-plane' -o name; }
+kubelet_version() { k get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion}'; }
+# upgraded NODE: Ready at VERSION, both in one answer.
+upgraded() { [[ $(k get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion} {.status.conditions[?(@.type=="Ready")].status}') == "$VERSION True" ]]; }
 
-current=$(server_version)
-step=$(( $(minor "$VERSION") - $(minor "$current") ))
-[[ $step == 0 || $step == 1 ]] || fail "the cluster is at $current: kubeadm goes one minor version at a time, not to $VERSION"
-# Under an RLark agent a node's scheduling follows its management Node: without the management plane the run would
-# leave every drained node cordoned there, and the agent cordons it again.
-if [[ -z ${ROLLBACK:-} && -z ${MANAGEMENT_KUBECONFIG:-} ]] && k -n rlark-system get daemonset rlark-agent-node >/dev/null 2>&1; then
-  fail "this cluster runs under an RLark agent: give MANAGEMENT_KUBECONFIG and MANAGEMENT_NAMESPACE (the cluster's namespace there)"
-fi
-nodes="$(k get nodes -l node-role.kubernetes.io/control-plane -o name) $(k get nodes -l '!node-role.kubernetes.io/control-plane' -o name)"
-# NODES limits the run to these nodes ("node/a node/b", control plane first):
-# to go on after a stop, or to leave out a node that cannot be upgraded yet. A
-# kubelet may stay up to three minor versions behind the control plane.
-nodes=${NODES:-$nodes}
-if [[ -z ${ROLLBACK:-} ]]; then
+# check_cluster: what refuses the run before anything is changed.
+check_cluster() {
+  [[ $step == 0 || $step == 1 ]] || fail "the cluster is at $current: kubeadm goes one minor version at a time, not to $VERSION"
+  [[ -z ${ROLLBACK:-} ]] || return 0
+  local item
+  # Under an RLark agent a node's scheduling follows its management Node: without the management plane the run would
+  # leave every drained node cordoned there, and the agent cordons it again.
+  if [[ -z ${MANAGEMENT_KUBECONFIG:-} ]] && k -n rlark-system get daemonset rlark-agent-node >/dev/null 2>&1; then
+    fail "this cluster runs under an RLark agent: give MANAGEMENT_KUBECONFIG and MANAGEMENT_NAMESPACE (the cluster's namespace there)"
+  fi
   for item in $nodes; do
-    [[ $(k get "$item" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}') == True ]] || fail "${item#node/} is not Ready: a node must be Ready before its upgrade"
+    # Asked for as NODES gives it: an entry without "node/" is refused here. The steps below that look for
+    # "node/NAME" in NODES would pass over it, the certificates of a control plane among them.
+    [[ $(k get "$item" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}') == True ]] ||
+      fail "${item#node/} is not Ready: a node must be Ready before its upgrade"
   done
-fi
-stamp "cluster at $current -> $VERSION; order:$(echo $nodes | sed 's#node/# #g')"
-
-# A node that restarts must get its Pod network back without the kubernetes
-# Service's address (calico-endpoint.sh says why): set once for the cluster.
-[[ -n ${ROLLBACK:-} ]] || "$(dirname "$0")/calico-endpoint.sh" "$K"
+}
 
 # job runs one phase of upgrade.sh on one node and waits for it; the API may
 # be away for a while when the phase restarts the control plane.
 job() { # node phase
-  local node=$1 phase=$2 name status
+  local node=$1 phase=$2 name status began
   name=$(job_name "kube-upgrade-$phase-$node")
   # With its pods: one left of a failed run would be taken for this run's.
   k -n "$NS" delete job "$name" --ignore-not-found --cascade=foreground >/dev/null
@@ -71,15 +65,20 @@ job() { # node phase
 - {name: WATCHDOG_SECONDS, value: "$watchdog"}
 - {name: NODE_NAME, value: "$node"}
 ENV
-  local began=$(date +%s)
-  until status=$(k -n "$NS" get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null) && [[ $status == 1/* || $status == */1 ]]; do
+  ended() {
+    status=$(k -n "$NS" get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null) || return 1
+    [[ $status == 1/* || $status == */1 ]]
+  }
+  began=$(date +%s)
+  until ended; do
     # No phase takes this long. A kubelet phase that does not end has left a
     # node without a kubelet, the old one included: its Job never reports.
     if (( $(date +%s) - began > watchdog + 300 )); then
       fail "phase $phase on $node has not ended after $(( watchdog + 300 )) s: the node needs a person; on it, /var/lib/rlark/kube-upgrade/restored says what its watchdog did"
     fi
     # A node that cannot pull the bundle would be waited for for ever.
-    if k -n "$NS" get pods -l "job-name=$name" -o jsonpath='{.items[*].status.containerStatuses[*].state.waiting.reason}' 2>/dev/null | grep -q -E 'ErrImagePull|ImagePullBackOff'; then
+    if k -n "$NS" get pods -l "job-name=$name" -o jsonpath='{.items[*].status.containerStatuses[*].state.waiting.reason}' 2>/dev/null |
+      grep -q -E 'ErrImagePull|ImagePullBackOff'; then
       fail "$node cannot pull $IMAGE (phase $phase); nothing was changed on it by this phase"
     fi
     sleep 2
@@ -88,50 +87,56 @@ ENV
   [[ $status == 1/* ]] || fail "phase $phase failed on $node"
 }
 
-# Back to VERSION, the version before the last upgrade. The control plane
-# first, on its node, where the API cannot be used for it (upgrade.sh,
-# PHASE=rollback); then this, for every other node.
-if [[ -n ${ROLLBACK:-} ]]; then
+# roll_back_workers: back to VERSION, the version before the last upgrade. The
+# control plane first, on its node, where the API cannot be used for it
+# (upgrade.sh, PHASE=rollback); then this, for every other node.
+roll_back_workers() {
+  local item node
   # The snapshot the control plane came back from holds the note the failed
   # run left on its node; the scheduling state itself is the snapshot's.
   k annotate node --all rlark.io/unschedulable-before-upgrade- >/dev/null
-  for item in $(k get nodes -l '!node-role.kubernetes.io/control-plane' -o name); do
+  for item in $(workers); do
     node=${item#node/}
     job "$node" rollback
     wait_seconds 300 upgraded "$node" || fail "$node is not back at $VERSION and Ready after 5 min"
     stamp "$node: back at $VERSION and Ready"
   done
-  k get nodes -o wide
-  exit 0
-fi
+}
 
-# kubeadm reaches etcd at the address etcd advertises and verifies etcd's
-# certificate for it. On a control-plane node whose address has changed since
-# the cluster was made it fails there, with etcd already replaced: each
-# control-plane node first issues the certificates that lack an address of
+# renew_certificates: kubeadm reaches etcd at the address etcd advertises and
+# verifies etcd's certificate for it. On a control-plane node whose address has
+# changed since the cluster was made it fails there, with etcd already replaced:
+# each control-plane node first issues the certificates that lack an address of
 # the node (upgrade.sh, PHASE=certs; nothing is done where none does), and
 # nothing else starts unless etcd then answers where it advertises.
-for item in $(k get nodes -l node-role.kubernetes.io/control-plane -o name); do
-  [[ " $nodes " == *" $item "* ]] || continue
-  job "${item#node/}" certs
-  wait_seconds 300 api_ready k || fail "the API is not ready 5 min after certs phase on ${item#node/}"
-  url=$(k -n kube-system get pod "etcd-${item#node/}" -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}')
-  node_etcdctl k "${item#node/}" --endpoints "$url" endpoint health >/dev/null 2>&1 ||
-    fail "etcd on ${item#node/} does not answer at $url, the address it advertises, with a certificate valid for it: kubeadm would fail after replacing etcd"
-done
+renew_certificates() {
+  local item node url
+  for item in $(control_planes); do
+    [[ " $nodes " == *" $item "* ]] || continue
+    node=${item#node/}
+    job "$node" certs
+    wait_seconds 300 api_ready k || fail "the API is not ready 5 min after certs phase on $node"
+    url=$(k -n kube-system get pod "etcd-$node" -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}')
+    node_etcdctl k "$node" --endpoints "$url" endpoint health >/dev/null 2>&1 ||
+      fail "etcd on $node does not answer at $url, the address it advertises, with a certificate valid for it: kubeadm would fail after replacing etcd"
+  done
+}
 
-# The control plane's upgrade replaces kube-proxy on every node and may move
-# CoreDNS to any: each node that runs pods gets the images first.
-# A run that only brings NODES up to a control plane already at VERSION rolls
-# nothing out to the others.
-for node in $(k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | sed -n 's/ True$//p'); do
-  [[ $step == 1 || " $nodes " == *" node/$node "* ]] || continue
-  # IMAGES_SKIP: nodes left out here (one whose link takes too long for a bundle per hop); they get the images of
-  # their own run, and pull kube-proxy's meanwhile.
-  [[ " ${IMAGES_SKIP:-} " != *" $node "* ]] || { stamp "$node: images left to its own run (IMAGES_SKIP)"; continue; }
-  job "$node" images
-done
-stamp "images of $VERSION on every Ready node"
+# distribute_images: the control plane's upgrade replaces kube-proxy on every
+# node and may move CoreDNS to any: each node that runs pods gets the images
+# first. A run that only brings NODES up to a control plane already at VERSION
+# rolls nothing out to the others.
+distribute_images() {
+  local node
+  for node in $(k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | sed -n 's/ True$//p'); do
+    [[ $step == 1 || " $nodes " == *" node/$node "* ]] || continue
+    # IMAGES_SKIP: nodes left out here (one whose link takes too long for a bundle per hop); they get the images of
+    # their own run, and pull kube-proxy's meanwhile.
+    [[ " ${IMAGES_SKIP:-} " != *" $node "* ]] || { stamp "$node: images left to its own run (IMAGES_SKIP)"; continue; }
+    job "$node" images
+  done
+  stamp "images of $VERSION on every Ready node"
+}
 
 # switch_runtime NODE: the runtime every node's kubelet uses, the bundle's containerd-fleet
 # (upgrade.sh, PHASE=runtime). A switch from another runtime is made by a unit on
@@ -151,41 +156,55 @@ switch_runtime() {
 # may have lost its devices: a GPU device plugin then offers none, or cannot see
 # them. The node's device-plugin pods are made anew, and what the node offers checked.
 renew_device_plugins() {
-  local node=$1 plugins short old now less
-  plugins='
-import json, sys
-for p in json.load(sys.stdin)["items"]:
-    if any(o["kind"] == "DaemonSet" for o in p["metadata"].get("ownerReferences", [])) and any(v.get("hostPath", {}).get("path", "").rstrip("/") == "/var/lib/kubelet/device-plugins" for v in p["spec"].get("volumes", [])):
-        ready = any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"].get("conditions", []))
-        print(p["metadata"]["namespace"] + "/" + p["metadata"]["name"], ready)'
-  short='
-import json, sys
-s = json.load(sys.stdin)["status"]
-print(" ".join("%s %s/%s" % (r, s["allocatable"].get(r), c) for r, c in s["capacity"].items() if "/" in r and s["allocatable"].get(r) != c))'
-  old=$(k get pods -A --field-selector "spec.nodeName=$node" -o json | python3 -c "$plugins" | cut -d' ' -f1)
-  for pod in $old; do k -n "${pod%/*}" delete pod "${pod#*/}" >/dev/null; done
+  local node=$1 pod old now missing
+  plugin_pods() { k get pods -A --field-selector "spec.nodeName=$node" -o json | python3 "$HERE/device_plugins.py" pods; }
+  # plugins_back: as many as there were are Ready, and the node offers every device it has.
   plugins_back() {
-    now=$(k get pods -A --field-selector "spec.nodeName=$node" -o json | python3 -c "$plugins") && [[ $(echo "$now" | grep -c ' True$') == $(echo "$old" | grep -c .) ]] &&
-      less=$(k get node "$node" -o json | python3 -c "$short") && [[ -z $less ]]
+    now=$(plugin_pods) || return 1
+    [[ $(echo "$now" | grep -c ' True$') == $(echo "$old" | grep -c .) ]] || return 1
+    missing=$(k get node "$node" -o json | python3 "$HERE/device_plugins.py" missing) || return 1
+    [[ -z $missing ]]
   }
-  wait_seconds 180 plugins_back || fail "$node: 180 s after its device plugins were made anew they are not all Ready or the node offers fewer devices than it has: ${less:-}"
+  old=$(plugin_pods | cut -d' ' -f1)
+  for pod in $old; do k -n "${pod%/*}" delete pod "${pod#*/}" >/dev/null; done
+  wait_seconds 180 plugins_back ||
+    fail "$node: 180 s after its device plugins were made anew they are not all Ready or the node offers fewer devices than it has: ${missing:-}"
 }
 
-for item in $nodes; do
-  node=${item#node/}
+# note_scheduling NODE: sets $cordoned to what the node was before its upgrade,
+# empty for a node that is not drained, by this run or a failed one. It is kept
+# on the node: a run that goes on after a failed one finds the node cordoned by
+# that one's drain.
+note_scheduling() {
+  cordoned=$(k get node "$1" -o jsonpath='{.metadata.annotations.rlark\.io/unschedulable-before-upgrade}')
+  if [[ -z $cordoned && -n $drain ]]; then
+    cordoned=$(k get node "$1" -o jsonpath='{.spec.unschedulable}')
+    cordoned=${cordoned:-false}
+    k annotate node "$1" "rlark.io/unschedulable-before-upgrade=$cordoned" >/dev/null
+  fi
+}
+restore_scheduling() {
+  if [[ -n $cordoned && $cordoned != true ]]; then
+    # Under an RLark agent a node's scheduling state is its management Node's:
+    # the agent takes a cordon up to it and puts an uncordon made here back.
+    # Both are set: the agent itself may be a pod the drain took off this
+    # node, which cannot return to carry the management Node's state down.
+    [[ -z ${MANAGEMENT_KUBECONFIG:-} ]] ||
+      kubectl --kubeconfig "$MANAGEMENT_KUBECONFIG" -n "$MANAGEMENT_NAMESPACE" patch nodes.rlinf.io "$1" --type=merge -p '{"spec":{"unschedulable":false}}' >/dev/null
+    k uncordon "$1" >/dev/null
+  fi
+  k annotate node "$1" "rlark.io/unschedulable-before-upgrade-" >/dev/null
+}
+
+upgrade_node() {
+  local node=$1 drain= cordoned t0
   # A node whose kubelet runs VERSION already keeps it: its pods are not moved
   # off it (a run at the cluster's own version, which brings a bundle's node
   # settings, drains nothing). The kubelet phase does nothing there, and a
   # restart of the kubelet for its settings stops no container.
-  [[ $(k get node "$node" -o jsonpath='{.status.nodeInfo.kubeletVersion}') != "$VERSION" ]] && drain=yes || drain=
-  # The scheduling state to return to is kept on the node: a run that goes on
-  # after a failed one finds the node cordoned by that one's drain.
-  cordoned=$(k get node "$node" -o jsonpath='{.metadata.annotations.rlark\.io/unschedulable-before-upgrade}')
-  if [[ -z $cordoned && -n $drain ]]; then
-    cordoned=$(k get node "$node" -o jsonpath='{.spec.unschedulable}'); cordoned=${cordoned:-false}
-    k annotate node "$node" "rlark.io/unschedulable-before-upgrade=$cordoned" >/dev/null
-  fi
-  if k get nodes -l node-role.kubernetes.io/control-plane -o name | grep -qx "node/$node"; then
+  [[ $(kubelet_version "$node") == "$VERSION" ]] || drain=yes
+  note_scheduling "$node"
+  if control_planes | grep -qx "node/$node"; then
     node_etcdctl k "$node" --endpoints https://127.0.0.1:2379 snapshot save "/var/lib/etcd/rlark-snapshot-before-$VERSION.db" >/dev/null
     stamp "$node: etcd snapshot saved"
   fi
@@ -193,26 +212,38 @@ for item in $nodes; do
   job "$node" control
   wait_seconds 300 api_ready k || fail "the API is not ready 5 min after control phase on $node"
   stamp "$node: kubeadm phase done in $(( $(date +%s) - t0 )) s"
-  [[ -z $drain ]] || k drain "$node" --ignore-daemonsets --delete-emptydir-data --force --pod-selector='app!=rlark-kube-upgrade' --timeout=180s >/dev/null
-  [[ -z $drain ]] || switch_runtime "$node"
+  if [[ -n $drain ]]; then
+    k drain "$node" --ignore-daemonsets --delete-emptydir-data --force --pod-selector='app!=rlark-kube-upgrade' --timeout=180s >/dev/null
+    switch_runtime "$node"
+  fi
   t0=$(date +%s)
   job "$node" kubelet
-  wait_seconds $(( t0 + watchdog - $(date +%s) )) upgraded "$node" || fail "$node was not Ready at $VERSION within $watchdog s: its watchdog has put the old kubelet back"
+  wait_seconds $(( t0 + watchdog - $(date +%s) )) upgraded "$node" ||
+    fail "$node was not Ready at $VERSION within $watchdog s: its watchdog has put the old kubelet back"
   job "$node" confirm
   renew_device_plugins "$node"
-  # A node that was not drained, by this run or a failed one, keeps its state.
-  if [[ -n $cordoned && $cordoned != true ]]; then
-    # Under an RLark agent a node's scheduling state is its management Node's:
-    # the agent takes a cordon up to it and puts an uncordon made here back.
-    # Both are set: the agent itself may be a pod the drain took off this
-    # node, which cannot return to carry the management Node's state down.
-    [[ -z ${MANAGEMENT_KUBECONFIG:-} ]] ||
-      kubectl --kubeconfig "$MANAGEMENT_KUBECONFIG" -n "$MANAGEMENT_NAMESPACE" patch nodes.rlinf.io "$node" --type=merge -p '{"spec":{"unschedulable":false}}' >/dev/null
-    k uncordon "$node" >/dev/null
-  fi
-  k annotate node "$node" rlark.io/unschedulable-before-upgrade- >/dev/null
+  restore_scheduling "$node"
   stamp "$node: kubelet $VERSION and Ready in $(( $(date +%s) - t0 )) s"
-done
+}
+
+started=$(date +%s)
+watchdog=${WATCHDOG_SECONDS:-600}
+current=$(server_version)
+step=$(( $(minor "$VERSION") - $(minor "$current") ))
+# NODES limits the run to these nodes ("node/a node/b", control plane first):
+# to go on after a stop, or to leave out a node that cannot be upgraded yet. A
+# kubelet may stay up to three minor versions behind the control plane.
+nodes=${NODES:-$(control_planes) $(workers)}
+check_cluster
+stamp "cluster at $current -> $VERSION; order:$(echo $nodes | sed 's#node/# #g')"
+if [[ -n ${ROLLBACK:-} ]]; then
+  roll_back_workers
+  k get nodes -o wide
+  exit 0
+fi
+renew_certificates
+distribute_images
+for item in $nodes; do upgrade_node "${item#node/}"; done
 k get nodes -o wide
 [[ $(server_version) == "$VERSION" ]]
 stamp "cluster at $VERSION in $(( $(date +%s) - started )) s"
