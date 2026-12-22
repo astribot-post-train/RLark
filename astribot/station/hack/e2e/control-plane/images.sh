@@ -14,8 +14,8 @@ bundle() {
   rm -rf "$images" "$D/manifests"; mkdir -p "$images/control-plane" "$D/manifests" "$D/bin"
   refs=$("$KUBE_DIR/$VERSION/kubeadm" config images list --kubernetes-version "$VERSION")
   docker save --platform linux/amd64 $(echo "$refs" | grep -E '/(kube-proxy|pause):') -o "$images/node.tar"
-  docker save --platform linux/amd64 $(echo "$refs" | grep -v -E '/(kube-proxy|pause):') calico/kube-controllers:$CALICO_VERSION -o "$images/control-plane/control-plane.tar"
-  docker save --platform linux/amd64 calico/node:$CALICO_VERSION calico/cni:$CALICO_VERSION -o "$images/calico.tar"
+  docker save --platform linux/amd64 $(echo "$refs" | grep -v -E '/(kube-proxy|pause):') quay.io/calico/kube-controllers:$CALICO_VERSION -o "$images/control-plane/control-plane.tar"
+  docker save --platform linux/amd64 quay.io/calico/node:$CALICO_VERSION quay.io/calico/cni:$CALICO_VERSION -o "$images/calico.tar"
   echo "$refs" | grep '/pause:' > "$images/pause.ref"
   cp "$CALICO" "$D/manifests/calico.yaml"
   # What a site adds to every cluster it makes goes in after the CNI; here a mark that it did.
@@ -25,7 +25,7 @@ kind: ConfigMap
 metadata: {name: site-manifest-applied, namespace: kube-system}
 data: {by: "the bundle"}
 MARK
-  KUBE_BIN=$KUBE_DIR/$VERSION CNI_BIN=${CNI_BIN:-/opt/cni/bin} IMAGES=$images MANIFESTS=$D/manifests \
+  KUBE_BIN=$KUBE_DIR/$VERSION CONTAINERD_BIN=$CONTAINERD_BIN CNI_BIN=${CNI_BIN:-/opt/cni/bin} IMAGES=$images MANIFESTS=$D/manifests \
     "$REPO/astribot/station/bootstrap/build.sh" "$INSTALLER" "$D/installer.tar"
   program_image "$GATEWAY_IMAGE" station-gateway astribot/station-gateway .
   # station-gateway as the bundle has it: the administrator's first tunnel on a machine without one.
