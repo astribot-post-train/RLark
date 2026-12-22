@@ -72,7 +72,7 @@ func TestLoginIssuesJWTAndProtectedRoutesValidateIt(t *testing.T) {
 func TestLoginCanBeDisabledWithoutAffectingServiceAccountAuthentication(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	key := []byte("01234567890123456789012345678901")
-	g := &Gateway{config: Config{DisableNativeLogin: true, KubeClientConfig: configs.KubernetesClientConfig{Namespace: "test"}}, rawClient: fake.NewSimpleClientset(&corev1.Secret{
+	g := &Gateway{config: Config{AstribotConfig: AstribotConfig{DisableNativeLogin: true}, KubeClientConfig: configs.KubernetesClientConfig{Namespace: "test"}}, rawClient: fake.NewSimpleClientset(&corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-service-account-fleet", Namespace: "test", Labels: map[string]string{serviceAccountLabel: "true"}},
 		Data:       map[string][]byte{"name": []byte("fleet"), "role": []byte("user"), "tenant-ids": []byte("default")},
 	}), jwtSigningKey: key}

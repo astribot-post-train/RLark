@@ -45,7 +45,7 @@ func TestWorkloadCreateRecordsVerifiedSubmitter(t *testing.T) {
 		{name: "direct caller supplying assertion", subject: "bob", account: "astribot-iam-operator", signedPath: jobs, signingKey: private, status: 401},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := &Gateway{kubeClient: clientset.NewSimpleClientset(), submissionKey: public, tenants: tenant.StaticProvider{}, accessors: map[string]*resourceAccessor{
+			g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{submissionKey: public}, tenants: tenant.StaticProvider{}, accessors: map[string]*resourceAccessor{
 				"jobs": {create: func(_ context.Context, _ string, body json.RawMessage) (any, error) {
 					var job rlarkiov1alpha1.Job
 					return &job, json.Unmarshal(body, &job)

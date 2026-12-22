@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
+	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -35,10 +37,23 @@ type astribotState struct {
 	provisioningWorkflow *workflow.Service
 	cameraStreams        cameraStreamLimiter
 	cameraMedia          *cameraWHEP
+
+	// submissionKey verifies who a workload was submitted by; without it no assertion is accepted.
+	submissionKey ed25519.PublicKey
 }
 
-// AstribotConfig is our part of the Gateway's configuration; Config embeds it. Every field is required.
+// AstribotConfig is our part of the Gateway's configuration; Config embeds it.
 type AstribotConfig struct {
+	NetworkObservability bool
+	// DisableNativeLogin disables username/password login while retaining JWT and service-account authentication.
+	DisableNativeLogin bool
+	// SubmissionVerificationKeyPath enables verification of Astribot IAM submitter claims.
+	SubmissionVerificationKeyPath string
+	CameraMaxLiveStreams          int
+	CameraMaxLiveStreamsPerUser   int
+
+	// The fields from here on are required.
+
 	// RegistryBrowseAllowedHosts limits the registry origins the Gateway may query.
 	RegistryBrowseAllowedHosts   []string
 	StationAPIAddress            string
@@ -51,7 +66,16 @@ type AstribotConfig struct {
 	StationAPIBootstrapURL string
 }
 
+func defaultAstribotConfig() AstribotConfig {
+	return AstribotConfig{CameraMaxLiveStreams: 256, CameraMaxLiveStreamsPerUser: 96}
+}
+
 func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
+	fs.BoolVar(&c.NetworkObservability, "network-observability", c.NetworkObservability, "Expose administrator network observability preview")
+	fs.BoolVar(&c.DisableNativeLogin, "disable-native-login", c.DisableNativeLogin, "Disable username/password login at /api/v1/auth/login.")
+	fs.StringVar(&c.SubmissionVerificationKeyPath, "submission-verification-key", c.SubmissionVerificationKeyPath, "Optional Ed25519 public key PEM for Astribot IAM workload submission assertions.")
+	fs.IntVar(&c.CameraMaxLiveStreams, "camera-max-live-streams", c.CameraMaxLiveStreams, "Maximum concurrent robot camera streams, 0 for unlimited.")
+	fs.IntVar(&c.CameraMaxLiveStreamsPerUser, "camera-max-live-streams-per-user", c.CameraMaxLiveStreamsPerUser, "Maximum concurrent robot camera streams per user, 0 for unlimited.")
 	fs.StringSliceVar(&c.RegistryBrowseAllowedHosts, "registry-browse-allowed-hosts", nil, "Exact host[:port] values or IP CIDRs permitted for read-only HTTPS registry browsing")
 	fs.StringVar(&c.StationAPIAddress, "station-api-address", "", "Station API HTTPS origin, as the Gateway reaches it")
 	fs.StringVar(&c.StationAPICAFile, "station-api-ca-file", "", "Station API CA bundle")
@@ -72,6 +96,11 @@ func (g *Gateway) setupAstribot() {
 // initAstribot is init's part for our clients, right after the Kubernetes clients.
 func (g *Gateway) initAstribot(ctx context.Context, restConfig *rest.Config) error {
 	var err error
+	if path := g.config.SubmissionVerificationKeyPath; path != "" {
+		if g.submissionKey, err = submission.LoadPublicKey(path); err != nil {
+			return fmt.Errorf("load workload submission verification key: %w", err)
+		}
+	}
 	g.cameraMedia, err = newCameraWHEP()
 	if err != nil {
 		log.FromContext(ctx).Error(err, "Camera WHEP disabled because its configuration is invalid")
@@ -145,6 +174,13 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	adminAPI := api.Group("", requireAdmin())
 	rlinfv1alpha1 := api.Group("/rlinf.io/v1alpha1")
 	adminRlinfv1alpha1 := rlinfv1alpha1.Group("", requireAdmin())
+	if g.config.NetworkObservability {
+		network := adminAPI.Group("/network")
+		network.GET("/overview", g.getNetworkOverview)
+		network.GET("/paths", g.getNetworkPaths)
+		network.GET("/paths/:id/samples", g.getNetworkSamples)
+	}
+	adminRlinfv1alpha1.GET("/job-summaries", func(c *gin.Context) { g.listJobs(c, true) })
 	jobSecrets := adminAPI.Group("/secrets")
 	{
 		jobSecrets.GET("", g.listJobSecrets)

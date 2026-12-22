@@ -81,7 +81,7 @@ func TestARobotsCamerasArePassedOnFromItsPodPartByPart(t *testing.T) {
 	defer upstream.Close()
 
 	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-robot", Name: "s1u-03-x86"}}
-	g := &Gateway{config: Config{ServerAddress: upstream.URL, CameraMaxLiveStreams: 2, CameraMaxLiveStreamsPerUser: 1}, serverTransport: http.DefaultTransport.(*http.Transport),
+	g := &Gateway{config: Config{ServerAddress: upstream.URL, AstribotConfig: AstribotConfig{CameraMaxLiveStreams: 2, CameraMaxLiveStreamsPerUser: 1}}, serverTransport: http.DefaultTransport.(*http.Transport),
 		accessors: map[string]*resourceAccessor{"nodes": {get: func(_ context.Context, namespace, name string, _ metav1.GetOptions) (any, error) {
 			if namespace != node.Namespace || name != node.Name {
 				return nil, apierrors.NewNotFound(schema.GroupResource{Group: "rlinf.io", Resource: "nodes"}, name)

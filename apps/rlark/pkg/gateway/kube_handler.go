@@ -492,21 +492,13 @@ func (g *Gateway) handleListJobsKube(c *gin.Context, summary bool) {
 		}
 		jobs.Items = items
 	}
+	if summary {
+		respondJobSummaries(c, jobs, int(opts.Limit))
+		return
+	}
 	// tagSelector removes items after the server already applied the window, so
 	// the reported window no longer describes the returned set. hasMore still
 	// reflects the untruncated server list and total is left to the server.
-	if summary {
-		items := make([]any, 0, len(jobs.Items))
-		for _, job := range jobs.Items {
-			items = append(items, summarizePublicJob(job))
-		}
-		metadata := map[string]any{"continue": jobs.Continue}
-		if jobs.RemainingItemCount != nil {
-			metadata["remainingItemCount"] = float64(*jobs.RemainingItemCount)
-		}
-		c.JSON(http.StatusOK, withListEnvelope(map[string]any{"items": items, "metadata": metadata}, int(opts.Limit)))
-		return
-	}
 	c.JSON(http.StatusOK, withListEnvelope(normalizedTenantObject(jobs), int(opts.Limit)))
 }
 
@@ -831,14 +823,7 @@ func prepareTenantResourceForCreate(body []byte, tenantID, createdBy string, sub
 		metadata["annotations"] = annotations
 	}
 	annotations[tenant.CreatedByAnnotation] = createdBy
-	delete(annotations, tenant.SubmittedByAnnotation)
-	delete(annotations, tenant.SubmitterIDAnnotation)
-	if submitter.username != "" {
-		annotations[tenant.SubmittedByAnnotation] = submitter.username
-		if submitter.id != "" {
-			annotations[tenant.SubmitterIDAnnotation] = submitter.id
-		}
-	}
+	submitter.record(annotations)
 	return json.Marshal(object)
 }
 
@@ -1407,25 +1392,9 @@ func (g *Gateway) handleKubePatch(resource string) gin.HandlerFunc {
 				respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "invalid patch body")
 				return
 			}
-			if value, present := patch["metadata"]; present {
-				metadata, ok := value.(map[string]any)
-				if !ok {
-					respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "metadata patch must be an object")
-					return
-				}
-				if labels, ok := metadata["labels"].(map[string]any); ok {
-					delete(labels, tenant.IDLabel)
-				}
-				if value, present := metadata["annotations"]; present {
-					annotations, ok := value.(map[string]any)
-					if !ok {
-						respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "annotations patch must be an object")
-						return
-					}
-					delete(annotations, tenant.CreatedByAnnotation)
-					delete(annotations, tenant.SubmittedByAnnotation)
-					delete(annotations, tenant.SubmitterIDAnnotation)
-				}
+			if err := dropPatchedIdentity(patch); err != nil {
+				respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+				return
 			}
 			// Reject unsuspending a Task whose Cluster is cordoned, draining, or
 			// delisted. A merge patch sets spec.suspended only when the caller

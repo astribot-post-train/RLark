@@ -52,7 +52,7 @@ func TestNetworkObservabilityRoutesShareCapturedSnapshot(t *testing.T) {
 		return &v1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-a", Name: ref.Name, UID: types.UID(ref.UID)}}
 	}
 	gateway := &Gateway{
-		config:        Config{NetworkObservability: true, JWTTokenTTL: time.Hour},
+		config:        Config{AstribotConfig: AstribotConfig{NetworkObservability: true}, JWTTokenTTL: time.Hour},
 		jwtSigningKey: []byte("01234567890123456789012345678901"),
 		kubeClient:    versionedfake.NewSimpleClientset(cluster, node(source), node(destination)),
 		dbClient:      database,
