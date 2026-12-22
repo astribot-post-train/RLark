@@ -81,7 +81,6 @@ export function useManagedClusters({
     selectedNodes: workerOnly ? selectedNodes.filter(isBusinessWorkerNode) : selectedNodes,
     loading,
     error,
-    setError,
     reload: () => load(false),
   };
 }

@@ -7,6 +7,7 @@ import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
+import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
@@ -358,4 +359,82 @@ test("switching the edited storage in an open dialog saves the new storage's own
   const [form] = findAll(page(), ({ type }) => type === "form");
   await form.props.onSubmit({ preventDefault: () => {} });
   assert.deepEqual(updates, [["b", "b", "bucket-b"]]);
+});
+
+test("the pose asked of one robot is never shown for the next one chosen", async () => {
+  const { react, render } = hookRuntime();
+  const sent = [];
+  const { useRobotFleetToggles } = loadPage("useRobotFleetToggles.ts", {
+    react, "../i18n": i18n, "../lib/robotPose": robotPose,
+    "../api": { stationsApi: { setRobotPose: async (node, _, pose) => { sent.push([node, pose]); } } },
+    "../components/ConfirmDialog": { confirmInPage: async () => true },
+    "../components/RobotControls": { homeCaution: () => "" },
+  });
+  let chosenEntries = [{ key: "ns/a", node: "a", namespace: "ns" }];
+  const toggles = () => render(() => useRobotFleetToggles({ heldRobots: [], chosenEntries, nodesByKey: {}, zh: false, load: async () => {} }));
+  await toggles().toggleDesiredPose();
+  assert.equal(toggles().poseDesiredHome, true, "lit before the robot's label is read back");
+  chosenEntries = [{ key: "ns/b", node: "b", namespace: "ns" }];
+  assert.equal(toggles().poseDesiredHome, false);
+  await toggles().toggleDesiredPose();
+  assert.deepEqual(sent, [["a", "home"], ["b", "home"]]);
+});
+
+test("a refused cluster action stays told in its dialog through the polls", async () => {
+  const { react, render } = hookRuntime();
+  let poll;
+  const { ClusterManagementPage } = loadPage("ClusterManagement.tsx", {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    "../api": { clusterTypes: [] },
+    "../../components/shared": { useColumnFilter: () => ({}), PageToolbar: "PageToolbar", Pagination: "Pagination" },
+    "../components/useRobotPower": { useRobotPower: () => ({}) },
+    "./useClusterFilters": { useClusterFilters: () => ({ types: [], phases: [] }) },
+    "./useClusterLifecycle": loadPage("useClusterLifecycle.ts", {
+      react, "../../backend": { clustersApi: { lifecycle: () => refused("jobs are running") } },
+    }),
+    "./useManagedClusters": loadPage("useManagedClusters.ts", {
+      react,
+      "../../backend": { clustersApi: { list: async () => [] }, nodesApi: { list: async () => [] } },
+      "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
+    }),
+  });
+  const page = () => withParts(render(() => ClusterManagementPage({ copy: copy.en, onSelectCluster: () => {} })));
+  const only = (name) => findAll(page(), ({ type }) => type === name)[0].props;
+  only("ClusterTable").onClusterAction({ id: "c1" }, "cordon");
+  await only("ClusterActionConfirmDialog").onConfirm();
+  assert.equal(only("ClusterActionConfirmDialog").error, "jobs are running");
+  await poll();
+  assert.equal(only("ClusterActionConfirmDialog").error, "jobs are running");
+});
+
+test("a relay is switched on the site network as it is now, whatever was written since the page opened", async () => {
+  const { react, render } = hookRuntime();
+  const hub = (nodeName, relay) => ({ clusterID: "c", nodeName, relay, endpoints: [{ scope: "Public", address: nodeName }] });
+  let version = 1, nodes = [hub("a", true), hub("b", false)];
+  const spec = () => ({ resourceVersion: String(version), nodes });
+  const { PublicRelays } = loadPage("../components/PublicRelays.tsx", {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    "./useAction": { useAction: useActionOf(react) },
+    "../api": { siteNetworkApi: {
+      spec: async () => spec(),
+      updateSpec: async (sent) => {
+        if (sent.resourceVersion !== String(version)) return refused("the SiteNetwork changed meanwhile");
+        nodes = sent.nodes;
+        version += 1;
+        const saved = spec();
+        version += 1; // the station controller's status
+        return saved;
+      },
+    } },
+  });
+  const page = () => render(() => PublicRelays({ zh: false, disabled: false }));
+  const switches = () => findAll(page(), ({ type }) => type === "input").map(({ props }) => props);
+  page();
+  await settle();
+  for (const [index, checked] of [[1, true], [0, false]]) {
+    switches()[index].onChange({ target: { checked } });
+    await settle();
+  }
+  assert.deepEqual(alerts(page()), []);
+  assert.deepEqual(nodes.map((node) => node.relay), [false, true]);
 });

@@ -104,8 +104,13 @@ export function useSiteDrafts(zh: boolean) {
       setNotice(site.name);
       const ranges = draft.ranges.map((item) => item.trim()).filter(Boolean);
       try {
+        // The controller's status writes move the resourceVersion too: only settings other than those shown are another
+        // administrator's, and those keep the version read here, which the Gateway refuses.
+        const latest = await siteNetworkApi.get();
+        const latestSite = latest.sites.find((item) => item.name === site.name);
+        const unchanged = JSON.stringify(latestSite?.discovery) === JSON.stringify(site.discovery);
         const saved = await siteNetworkApi.updateDiscovery(site.name, {
-          resourceVersion: data!.resourceVersion,
+          resourceVersion: (unchanged ? latest : data!).resourceVersion,
           discovery: { ...draft, enabled: true, ranges },
         });
         showSaved(site.name, saved);

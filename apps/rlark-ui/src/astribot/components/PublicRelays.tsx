@@ -17,10 +17,14 @@ export function PublicRelays({ zh, disabled }: { zh: boolean; disabled: boolean 
     if (!disabled) void run(load);
   }, [disabled, load]); // eslint-disable-line react-hooks/exhaustive-deps
   const hubs = spec?.nodes.filter(publicEndpoint) ?? [];
+  // The controller's status writes move the resourceVersion too, so the switch is set on what is there now.
   const setRelay = (hub: SiteNetworkNode, relay: boolean) =>
     void run(async () => {
-      const nodes = spec!.nodes.map((node) => (node === hub ? { ...node, relay } : node));
-      setSpec(await siteNetworkApi.updateSpec({ resourceVersion: spec!.resourceVersion, nodes }));
+      const { resourceVersion, nodes: current } = await siteNetworkApi.spec();
+      const nodes = current.map((node) =>
+        node.clusterID === hub.clusterID && node.nodeName === hub.nodeName ? { ...node, relay } : node,
+      );
+      setSpec(await siteNetworkApi.updateSpec({ resourceVersion, nodes }));
     });
 
   return (
