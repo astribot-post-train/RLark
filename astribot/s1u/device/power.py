@@ -402,7 +402,7 @@ class Power:
         "<state>.<when>"; anything else reads ready), or ready while the label is still the one a Run used the robot
         under; under a held ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
         At most one of the vendor's services is called; ``waiting`` says why none is. The caller holds ``lock``."""
-        self.waiting = self.not_converging(label)
+        self.waiting = self.not_converging()
         if self.waiting:
             return
         desired = self.read_label(label)
@@ -428,10 +428,8 @@ class Power:
             self.converged = False
         self.waiting = self.step_up(state, target, now, lease)
 
-    def not_converging(self, label):
+    def not_converging(self):
         """What else has the robot, so that the convergence leaves it alone, or ""."""
-        if label is None:
-            return "the Node has not been read: the desired state is not known"
         if self.restart.running():
             return "restart %s: %s" % (self.restart.now["id"], self.restart.now["phase"])
         return "repair: %s" % self.repairing if self.repairing else ""

@@ -118,6 +118,30 @@ func TestStorageUpdateWithoutClusterEndpointsKeepsThem(t *testing.T) {
 	response := performJSONRequest(t, router, http.MethodPut, "/storage/ks3", update)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Len(t, endpointSecrets(t, g), 1)
+
+	// The endpoint of a cluster the update removes goes with it.
+	update["clusters"] = []string{"rlark-robot"}
+	response = performJSONRequest(t, router, http.MethodPut, "/storage/ks3", update)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Empty(t, endpointSecrets(t, g))
+}
+
+func TestStorageWithAnEndpointForEveryClusterHasAPrimaryWithoutTargets(t *testing.T) {
+	g, router := newStorageTestGateway(t)
+	request := ks3Request()
+	request["cluster_mount_endpoints"] = map[string]string{
+		"rlark-ksyun-gpu": "https://ks3-cn-ningxia-internal.ksyuncs.com", "rlark-robot": "https://ks3.example.com",
+	}
+	response := performJSONRequest(t, router, http.MethodPost, "/storage", request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Len(t, endpointSecrets(t, g), 2)
+	primary, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "ks3")
+	require.NoError(t, err)
+	replication, err := distribution.Parse(primary.Data)
+	require.NoError(t, err, "the engine prunes only what it can parse")
+	for _, namespace := range []string{"rlark-ksyun-gpu", "rlark-robot", "rlark-system"} {
+		assert.False(t, distribution.Matches(*replication.Config.Targets.Namespaces, namespace), namespace)
+	}
 }
 
 func TestStorageRenameKeepsIDAndRejectsTakenName(t *testing.T) {

@@ -54,7 +54,16 @@ spec:
                   entries | sed 's/=/ = /' | h sh -c "cat > $SYSCTL_FILE" &&
                   h sysctl -q -p "$SYSCTL_FILE"
               }
-              trap 'h rm -f "$MODULES_FILE" "$SYSCTL_FILE"; log "$MODULES_FILE and $SYSCTL_FILE removed"; exit 0' TERM INT
+              # A node that shuts down also ends the Pod: the files stay for its next boot. They go only while systemd
+              # says that the node is up (late in a shutdown it does not answer).
+              ended() {
+                if h systemctl is-system-running | grep -qxE 'running|degraded|starting'; then
+                  h rm -f "$MODULES_FILE" "$SYSCTL_FILE"
+                  log "$MODULES_FILE and $SYSCTL_FILE removed"
+                fi
+                exit 0
+              }
+              trap ended TERM INT
               first=1
               while :; do
                 if [ -n "$first" ] || ! held; then

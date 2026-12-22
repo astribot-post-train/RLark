@@ -148,7 +148,7 @@ func serveExec(cfg Config, p podFiles, w http.ResponseWriter, r *http.Request) {
 	stdin, stdout, stderr := streams[corev1.StreamTypeStdin], streams[corev1.StreamTypeStdout], streams[corev1.StreamTypeStderr]
 
 	cmd := command(cfg, spec, query[corev1.ExecCommandParam])
-	// The client may keep stdin open after the command ended.
+	// A process the command left behind may keep stdout or stderr open.
 	cmd.WaitDelay = time.Second
 	if tty {
 		cmd.SysProcAttr.Setpgid = false // pty.Start makes it a session leader instead
@@ -169,8 +169,21 @@ func serveExec(cfg Config, p podFiles, w http.ResponseWriter, r *http.Request) {
 			err = cmd.Wait()
 		}
 	} else {
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-		err = cmd.Run()
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		if stdin != nil {
+			// Not cmd.Stdin: Wait would wait for its copy to end, and the client may keep stdin open after the
+			// command ended.
+			var input io.WriteCloser
+			if input, err = cmd.StdinPipe(); err == nil {
+				go func() {
+					io.Copy(input, stdin)
+					input.Close()
+				}()
+			}
+		}
+		if err == nil {
+			err = cmd.Run()
+		}
 	}
 
 	status := metav1.Status{Status: metav1.StatusSuccess}
@@ -180,7 +193,7 @@ func serveExec(cfg Config, p podFiles, w http.ResponseWriter, r *http.Request) {
 		status = metav1.Status{Status: metav1.StatusFailure, Reason: remotecommand.NonZeroExitCodeReason,
 			Message: fmt.Sprintf("command terminated with non-zero exit code: %v", err),
 			Details: &metav1.StatusDetails{Causes: []metav1.StatusCause{{Type: remotecommand.ExitCodeCauseType, Message: strconv.Itoa(exit.ExitCode())}}}}
-	case err != nil:
+	case err != nil && !errors.Is(err, osexec.ErrWaitDelay): // ErrWaitDelay: the command itself succeeded
 		status = metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonInternalError, Message: err.Error()}
 	}
 	json.NewEncoder(streams[corev1.StreamTypeError]).Encode(status)

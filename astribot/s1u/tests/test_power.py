@@ -1165,12 +1165,16 @@ def test_a_robot_whose_desired_state_was_never_read_is_left_as_it_is(tmp_path, m
     wanted: it calls nothing, whatever the robot is, until the Node has been read."""
     service, vendor = robot(tmp_path, monkeypatch)
     for _ in range(3):
-        service.converge(service.label, 0.0, NONE)
+        node_link.converge(service, service.label)
     assert service.label is None and vendor.sent == [] and "has not been read" in service.waiting
     assert not (tmp_path / "power.json").exists()
     # Read: wanted off, and the robot is off already.
     service.converge("off.1794737413", 5.0, NONE)
     assert vendor.sent == [] and service.desired == "off" and service.waiting == ""
+    # An operator's command that is not verified takes no step, and says so.
+    service.node["labels"] = {}
+    node_link.converge(service, None)
+    assert vendor.sent == [] and service.waiting == "the operator's power command is not verified"
     # A restart while the API server is away keeps what was read.
     restarted = power_of(vendor, tmp_path)
     restarted.converge(restarted.label, 0.0, NONE)
