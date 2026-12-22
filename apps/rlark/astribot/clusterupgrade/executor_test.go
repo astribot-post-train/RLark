@@ -18,9 +18,15 @@ import (
 
 type fakeNodeImages struct {
 	image, failImage string
+	readErr          func() error
 }
 
 func (f *fakeNodeImages) Read(context.Context) (NodeAgentTarget, error) {
+	if f.readErr != nil {
+		if err := f.readErr(); err != nil {
+			return NodeAgentTarget{}, err
+		}
+	}
 	return NodeAgentTarget{ClusterUID: "cluster-uid", Before: f.image}, nil
 }
 func (f *fakeNodeImages) CompareAndSet(_ context.Context, target NodeAgentTarget, old, next string, _ bool) error {
@@ -142,6 +148,59 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 	}
 	if live.Spec.Template.Spec.Containers[0].Image != target.Agent || nodes.image != nodeTarget {
 		t.Fatalf("wrong rollback targets: cluster image %q, node image %q", live.Spec.Template.Spec.Containers[0].Image, nodes.image)
+	}
+}
+
+// A read outside the rollout that the member API refuses once is made again; one it keeps refusing leaves the attempt
+// to the Job's next Pod.
+func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
+	for _, read := range []string{"get configmaps", "list deployments", "read node Agents", "get deployments"} {
+		t.Run(read, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := fake.NewClientset(&appsv1.Deployment{
+					ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: Namespace, UID: "agent-uid"},
+					Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: "agent", Image: "old-agent", Args: []string{"--mode=cluster", "--image=old-tools"}}},
+					}}},
+					Status: appsv1.DeploymentStatus{Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
+				}, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: Namespace}})
+				failures := 0
+				refuse := func(called string) error {
+					if called != read || failures == 0 {
+						return nil
+					}
+					failures--
+					return apierrors.NewServiceUnavailable("the member API is restarting")
+				}
+				client.PrependReactor("*", "*", func(action ktesting.Action) (bool, runtime.Object, error) {
+					err := refuse(action.GetVerb() + " " + action.GetResource().Resource)
+					return err != nil, nil, err
+				})
+				held := func(context.Context) error { return nil }
+				executor := Executor{
+					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", CheckLease: held, HealthTimeout: time.Second,
+					NodeAgents:  &fakeNodeImages{image: "old-node", readErr: func() error { return refuse("read node Agents") }},
+					Checkpoints: ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "attempt", CheckLease: held},
+				}
+				run := func() error {
+					return executor.Run(t.Context(), Images{Agent: "next-agent", Tools: "next-tools"}, "next-node", true)
+				}
+				if read == "get deployments" {
+					// Only a completed upgrade reads its Deployment outside the rollout.
+					if err := run(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				failures = 1000
+				if err := run(); !errors.Is(err, ErrExecutorInterrupted) {
+					t.Fatalf("a lasting outage must leave the attempt to the next Pod: %v", err)
+				}
+				failures = 1
+				if err := run(); err != nil || failures != 0 {
+					t.Fatalf("one refused read ended the upgrade: %v", err)
+				}
+			})
+		})
 	}
 }
 
