@@ -163,8 +163,6 @@ function SiteSection({
   const defaultClusterHint = form.clusterType
     ? defaultClusterName(form.site || "<site>", form.clusterType)
     : t("选择类型后生成", "generated after type selection");
-  const clusterName =
-    form.cluster || (form.clusterType ? defaultClusterName(form.site, form.clusterType) : "");
   const address = form.address.trim() || "1.2.3.4";
   return (
     <section className="cluster-enrollment-card new-cluster-card">
@@ -192,7 +190,7 @@ function SiteSection({
         <NewClusterFieldInput
           {...field("cluster")}
           label={t("集群名", "Cluster name")}
-          value={clusterName}
+          placeholder={defaultClusterHint}
           helper={t(`默认：${defaultClusterHint}`, `Default: ${defaultClusterHint}`)}
         />
         {form.joinBy === "ssh" && (

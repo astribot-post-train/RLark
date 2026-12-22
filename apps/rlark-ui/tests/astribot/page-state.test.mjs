@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
+import * as api from "../../dist/test/astribot/api.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as cameras from "../../dist/test/astribot/lib/cameras.js";
+import * as clusterProvision from "../../dist/test/astribot/lib/clusterProvision.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
@@ -138,6 +140,7 @@ async function openMachines() {
     joinTicked: () => one(({ props }) => props.className === "primary-button").onClick(),
     dialog: () => one(({ type }) => type === "Dialog"),
     ticked: () => plain(ticked),
+    tick: (name) => one(({ type, props }) => type === "Card" && props.machine.name === name).onToggle(),
   };
 }
 
@@ -159,6 +162,16 @@ test("a refused machine stays in the dialog with its labels, and Cancel keeps th
   page.dialog().onClose();
   assert.equal(page.dialog(), undefined);
   assert.deepEqual(page.ticked(), ["c"]);
+});
+
+test("labels typed for one batch are not the next batch's", async () => {
+  const page = await openMachines();
+  page.joinTicked();
+  await page.dialog().onJoined(["a", "c"]);
+  page.dialog();
+  page.tick("b");
+  page.joinTicked();
+  assert.deepEqual(plain(page.dialog().labels), {});
 });
 
 test("only a machine that can join here is told to click Join", () => {
@@ -275,6 +288,17 @@ test("a repair that waits for its first step shows its cause and what it waits f
   })));
   assert.match(text({ phase: "waiting", cause: "camera stuck", waiting: "emergency stop" }), /camera stuck.*emergency stop/);
   assert.doesNotMatch(text({ phase: "idle" }), /Automatic repair/);
+});
+
+test("the cluster name can be emptied: the default is a hint, not its value", () => {
+  const { NewClusterFormPanel } = loadPage("NewClusterFormPanel.tsx", {
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../api": api, "../lib/clusterProvision": clusterProvision,
+  });
+  const form = withParts(NewClusterFormPanel({
+    form: { clusterType: "gpu", site: "baidu", cluster: "", joinBy: "ssh", address: "" }, problems: {}, cleared: [], zh: false,
+  }));
+  const { value, placeholder } = findAll(form, ({ props }) => props.id === "new-cluster-cluster")[0].props;
+  assert.deepEqual([value, placeholder], ["", "rlark-baidu-gpu"]);
 });
 
 test("the failed self-check items are listed in the console's language", () => {
