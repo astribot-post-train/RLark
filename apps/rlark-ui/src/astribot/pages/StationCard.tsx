@@ -16,7 +16,7 @@ import {
   type CameraFps, type CameraMediaClient, type CameraView,
 } from "../lib/cameras";
 import { robotVersions } from "../lib/robotVersions";
-import { readRejoinObservation, subscribeRejoinObservation } from "../lib/robotRejoinTask";
+import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
 import { stationFacts } from "../lib/stationDrawer";
 import {
   shortUID, stationNetworkState, stationPhase, stationPhaseLabel,
@@ -32,10 +32,11 @@ import {
 import {
   type RobotPowerAction, robotPowerActions, robotPowerShortLabel,
   robotSelfCheckState, robotSelfCheckLabel, robotSelfCheckFailures,
-  robotRepairTag, robotRepair, robotPowerStateNote, robotPowerCodes,
+  robotPowerStateNote, robotPowerCodes,
   robotPowerState, robotPowerDesired, robotPowerActionWait, robotPowerActionTiming,
   robotPowerActionBlocked, robotMaintenanceState, robotMaintenanceLabel,
 } from "../lib/robotPower.js";
+import { robotRepair, robotRepairTag } from "../lib/robotRepair";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import { vendorPageURL } from "../lib/nodeNetwork";
 import { vendorCodesLabel } from "../lib/vendorCodes";

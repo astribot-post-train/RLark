@@ -1,4 +1,5 @@
 import type { NodeOperation, StationItem } from "../api.js";
+import type { ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
 
 // The Kubernetes Node UID RLark verified for a node: its record's, unless the
@@ -49,7 +50,7 @@ export function removalWorkloadPreview(
   return { visible: pods.slice(0, limit), hiddenCount: Math.max(0, pods.length - limit) };
 }
 
-const stageLabels: Record<string, [zh: string, en: string]> = {
+const stageLabels: Record<string, ZhEn> = {
   Preflight: ["检查", "Checking"],
   PowerOff: ["机器人下电", "Powering the robot off"],
   Drain: ["清空节点", "Draining"],
@@ -88,16 +89,16 @@ export function removalStageProgress(stage: string | undefined): number {
   return Math.round((removalStagesDone(stage) / removalStages.length) * 100);
 }
 
+const progressing = (operation: NodeOperation) =>
+  operation.status?.conditions?.find((condition) => condition.type === "Progressing");
+
 // Since the last completed stage, or since it was asked for while none is.
 export function removalNoProgressMs(
   operation: NodeOperation,
   now = Date.now(),
 ): number | undefined {
   if (!removalIsActive(operation)) return undefined;
-  const progressing = operation.status?.conditions?.find(
-    (condition) => condition.type === "Progressing",
-  );
-  const since = Date.parse(progressing?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
+  const since = Date.parse(progressing(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
   return Number.isFinite(since) ? Math.max(0, now - since) : undefined;
 }
 
@@ -132,48 +133,34 @@ export function latestRemovalOperation(
     )[0];
 }
 
-// nodeUID is the member Kubernetes Node UID (a site-node record's
-// spec.nodeUID), never the management Node CR's metadata.uid.
+// Whether an operation of a node's name is about the node listed now: a removal that ended a day ago is history, and
+// one that succeeded before the listed node was created removed another machine.
 export function removalAppliesToNode(
   operation: NodeOperation,
-  nodeUID?: string,
   nodeCreationTimestamp?: string,
   now = Date.now(),
 ): boolean {
+  if (removalIsActive(operation)) return true;
   const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
-  if (
-    !removalIsActive(operation) &&
-    (!Number.isFinite(createdAt) || now - createdAt > maxRemovalAgeMs)
-  )
-    return false;
-  if (operation.spec.nodeUID && nodeUID && operation.spec.nodeUID !== nodeUID)
-    return false;
-  if (
-    operation.status?.phase === "Succeeded" &&
-    nodeCreationTimestamp &&
-    Number.isFinite(createdAt) &&
-    Date.parse(nodeCreationTimestamp) > createdAt
-  )
-    return false;
-  return true;
+  if (!Number.isFinite(createdAt) || now - createdAt > maxRemovalAgeMs) return false;
+  const nodeIsNewer = Date.parse(nodeCreationTimestamp ?? "") > createdAt;
+  return !(operation.status?.phase === "Succeeded" && nodeIsNewer);
 }
+
+const pollDelaysMs = [3000, 6000, 12000, 30000];
 
 export function removalNextPollDelayMs(
   failureCount: number,
   random = Math.random,
 ): number {
-  const delays = [3000, 6000, 12000, 30000];
-  const base =
-    delays[Math.min(Math.max(failureCount - 1, 0), delays.length - 1)];
+  const base = pollDelaysMs[Math.min(failureCount, pollDelaysMs.length) - 1];
   return Math.round(base * (0.8 + random() * 0.4));
 }
 
 export function removalFailureMessage(operation: NodeOperation): string {
-  const progressing = operation.status?.conditions?.find(
-    (condition) => condition.type === "Progressing",
-  );
+  const condition = progressing(operation);
   return (
-    [progressing?.reason, progressing?.message].filter(Boolean).join(" · ") ||
+    [condition?.reason, condition?.message].filter(Boolean).join(" · ") ||
     operation.status?.phase ||
     "Removal failed"
   );
@@ -211,8 +198,6 @@ export function stationsOfPhase(
   );
 }
 
-// A record an administrator may delete: its node was removed, another Node reports under its name, or its node
-// does not report and RLark has no Node of the name (hasNode).
 export function stationHasNodeUIDConflict(item: StationItem): boolean {
   return (
     item.status?.node?.state === "Conflict" &&
@@ -238,11 +223,13 @@ export function removalStuckState(operation: NodeOperation | undefined, zh: bool
   const done = removalStagesDone(stage);
   const currentLabel = removalStageLabel(removalStages[Math.min(done, removalStages.length - 1)], zh);
   const completedLabel = stage ? removalStageLabel(stage, zh) : "—";
-  const stuck = Boolean(operation && removalLooksStuck(operation));
-  const noProgressMs = stuck ? removalNoProgressMs(operation!)! : 0;
+  const noProgressMs = (operation && removalNoProgressMs(operation)) ?? 0;
+  const stuck = operation !== undefined && removalLooksStuck(operation);
   return { stage, currentLabel, completedLabel, done, stuck, noProgressMs };
 }
 
+// A record an administrator may delete: its node was removed, another Node reports under its name, or its node
+// does not report and RLark has no Node of the name (hasNode).
 export function stationDeletable(item: StationItem, hasNode: boolean): boolean {
   if (stationHasNodeUIDConflict(item)) return Boolean(item.metadata.uid);
   const state = item.status?.node?.state;

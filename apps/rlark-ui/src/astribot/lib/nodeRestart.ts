@@ -1,13 +1,13 @@
 // A whole-machine restart is asked for with the Node label rlark.io/restart-request, valued with the request's own id;
 // the robot's node tuner runs each value once, under its own guards (node profile, emergency stop, its wave). What became
 // of it is the annotation rlark.io/restart-request-state. The console only writes that label and reads the records.
+import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 import { formatRelativeTime } from "./stationDisplay.js";
 
 export const RESTART_REQUEST_LABEL = "rlark.io/restart-request";
 export const RESTART_STATE_ANNOTATION = "rlark.io/restart-request-state";
 export const MAINTENANCE_ANNOTATION = "rlark.io/maintenance";
-export const PROFILE_STATE_LABEL = "rlark.io/node-profile-state";
 
 // submitted: the label is written and the tuner has not picked it up; waiting: the tuner will do it but is held by
 // one of its guards (why says which); acting: the robot is being lowered or rebooted; done/failed are terminal.
@@ -45,8 +45,6 @@ export interface NodeRestartObservation {
   record?: NodeRestartRecord;
   // rlark.io/maintenance, the maintenance the tuner is on now (of "request <id>" for a requested restart).
   maintenance?: NodeRestartMaintenance;
-  // rlark.io/node-profile-state: ok, or what a restart would be refused for.
-  profileState?: string;
 }
 
 export interface NodeRestartOutstanding {
@@ -72,7 +70,6 @@ export function readNodeRestart(
     request: labels?.[RESTART_REQUEST_LABEL] || undefined,
     record: parseAnnotation<NodeRestartRecord | undefined>(annotations?.[RESTART_STATE_ANNOTATION], undefined),
     maintenance: parseAnnotation<NodeRestartMaintenance | undefined>(annotations?.[MAINTENANCE_ANNOTATION], undefined),
-    profileState: labels?.[PROFILE_STATE_LABEL] ?? "",
   };
 }
 
@@ -123,9 +120,7 @@ export function outstandingRestart(
   };
 }
 
-type Said = [zh: string, en: string];
-
-const restartPhases: Record<NodeRestartPhase, Said> = {
+const restartPhases: Record<NodeRestartPhase, ZhEn> = {
   submitted: ["已提交", "Submitted"],
   waiting: ["等待中", "Waiting"],
   acting: ["重启中", "Restarting"],
@@ -160,42 +155,69 @@ export function restartUIDMatches(
   return Boolean(recorded) && recorded === observed;
 }
 
-// The long explanation of a request's state, for the tile's tooltip.
-export function restartTooltip(
-  progress: NodeRestartProgress,
-  observation: NodeRestartObservation | undefined,
-  zh: boolean,
-): string {
-  const why = observation ? restartWhy(observation, progress.requestID) : "";
-  const whyLine = why && `Tuner${zh ? "：" : ": "}${why}`;
-  if (progress.phase === "sending")
-    return zh ? "正在写入一次性重启请求标签" : "Writing the one-shot restart request label";
-  if (progress.phase === "failed")
-    return progress.error || whyLine || (zh ? "这次重启失败，原因见节点记录" : "The restart failed; see the Node's records");
-  const doneAt = formatRelativeTime(progress.doneAt, Date.now(), zh);
-  const explanations: Record<Exclude<NodeRestartRequestPhase, "sending" | "failed">, Said> = {
-    submitted: [
+// What the tile says of a request in each phase, and the explanation its tooltip carries. The done explanation ends
+// with when it finished.
+const requestPhases: Record<NodeRestartRequestPhase, { chip: ZhEn; explanation: ZhEn }> = {
+  sending: {
+    chip: ["请求中…", "sending…"],
+    explanation: ["正在写入一次性重启请求标签", "Writing the one-shot restart request label"],
+  },
+  submitted: {
+    chip: ["已提交", "submitted"],
+    explanation: [
       "已写入节点标签 rlark.io/restart-request，等待 robot tuner 接手。节点配置不成立时它会拒绝，原因写在 rlark.io/restart-request-state。",
       "The Node label rlark.io/restart-request is written; the robot tuner has not picked it up yet. If the node profile does not hold it refuses, with the reason in rlark.io/restart-request-state.",
     ],
-    waiting: [
+  },
+  waiting: {
+    chip: ["等待中", "waiting"],
+    explanation: [
       "Tuner 已排上这次重启，但被轮次、急停、故障或人员值守的条件挡住",
       "The tuner has the restart scheduled but a guard (wave, emergency stop, fault, or attended power-off) holds it",
     ],
-    acting: [
+  },
+  acting: {
+    chip: ["正在重启", "restarting"],
+    explanation: [
       "Tuner 正在执行：停驱动、降下、下电并重启整机（节点只差 kubelet 重启时只重启 kubelet，不下电）",
       "The tuner is doing it: stopping the driver, lowering the robot, powering off and rebooting (only kubelet, without powering off, when that is all the node profile needs)",
     ],
-    done: [
-      `已重启（整机或只 kubelet，见 rlark.io/restart-request-state 的 kind），完成于 ${doneAt}`,
-      `Restarted (the machine, or only kubelet: see kind in rlark.io/restart-request-state) ${doneAt}`,
+  },
+  done: {
+    chip: ["已重启", "restarted"],
+    explanation: [
+      "已重启（整机或只 kubelet，见 rlark.io/restart-request-state 的 kind），完成于",
+      "Restarted (the machine, or only kubelet: see kind in rlark.io/restart-request-state)",
     ],
-    unconfirmed: [
+  },
+  failed: {
+    chip: ["失败", "failed"],
+    explanation: ["这次重启失败，原因见节点记录", "The restart failed; see the Node's records"],
+  },
+  unconfirmed: {
+    chip: ["未观测到结果", "not observed"],
+    explanation: [
       "观测窗口内没有看到完成或失败；请求标签仍在节点上，Tuner 仍可能按它执行。刷新详情查看最新记录。",
       "No completion or failure was observed in the window; the request label is still on the Node and the tuner may still act on it. Refresh the details for the latest record.",
     ],
-  };
-  return [explanations[progress.phase][zh ? 0 : 1], whyLine].filter(Boolean).join(" · ");
+  },
+};
+
+// The long explanation of a request's state, for the tile's tooltip.
+function restartTooltip(
+  { phase, requestID, error, doneAt }: NodeRestartProgress,
+  observation: NodeRestartObservation | undefined,
+  now: number,
+  zh: boolean,
+): string {
+  const t = bilingual(zh);
+  const explanation = t(...requestPhases[phase].explanation);
+  const why = observation && restartWhy(observation, requestID);
+  const whyLine = why ? t(`Tuner：${why}`, `Tuner: ${why}`) : "";
+  if (phase === "sending") return explanation;
+  if (phase === "failed") return error || whyLine || explanation;
+  const said = phase === "done" ? `${explanation} ${formatRelativeTime(doneAt, now, zh)}` : explanation;
+  return [said, whyLine].filter(Boolean).join(" · ");
 }
 
 // The tile's one-line state: a short chip whose tooltip carries the explanation.
@@ -205,26 +227,13 @@ export function restartProgressText(
   observation?: NodeRestartObservation,
   now = Date.now(),
 ): { text: string; title: string } {
-  const request = progress.requestID;
-  const chips: Record<NodeRestartRequestPhase, Said> = {
-    sending: ["整机重启 · 请求中…", "Restart · sending…"],
-    submitted: [`整机重启 · ${request} 已提交`, `Restart · ${request} submitted`],
-    waiting: ["整机重启 · 等待中", "Restart · waiting"],
-    acting: ["整机重启 · 正在重启", "Restart · restarting"],
-    done: ["整机重启 · 已重启", "Restart · restarted"],
-    failed: ["整机重启 · 失败", "Restart · failed"],
-    unconfirmed: ["整机重启 · 未观测到结果", "Restart · not observed"],
-  };
-  const detail =
-    progress.phase === "waiting"
-      ? progress.waiting
-      : progress.phase === "done" && progress.doneAt
-        ? formatRelativeTime(progress.doneAt, now, zh)
-        : "";
-  return {
-    text: [chips[progress.phase][zh ? 0 : 1], detail].filter(Boolean).join(" · "),
-    title: restartTooltip(progress, observation, zh),
-  };
+  const t = bilingual(zh);
+  const { phase, requestID, waiting, doneAt } = progress;
+  const chip = t(...requestPhases[phase].chip);
+  const parts = [t("整机重启", "Restart"), phase === "submitted" ? `${requestID} ${chip}` : chip];
+  if (phase === "waiting" && waiting) parts.push(waiting);
+  if (phase === "done" && doneAt) parts.push(formatRelativeTime(doneAt, now, zh));
+  return { text: parts.join(" · "), title: restartTooltip(progress, observation, now, zh) };
 }
 
 // The line for a request that predates this page view (another administrator's, or one left from earlier): shown on
@@ -233,13 +242,14 @@ export function outstandingRestartText(
   state: NodeRestartOutstanding,
   zh: boolean,
 ): { text: string; title: string } {
-  const label = restartPhaseLabel(state.phase, zh);
+  const t = bilingual(zh);
   return {
-    text: zh ? `整机重启 · ${state.request} ${label}` : `Restart · ${state.request} ${label}`,
+    text: `${t("整机重启", "Restart")} · ${state.request} ${restartPhaseLabel(state.phase, zh)}`,
     title:
       state.why ||
-      (zh
-        ? "节点上已有这次重启请求；等它结束后再提交新的请求。"
-        : "The Node already carries this restart request; wait for it to finish before asking again."),
+      t(
+        "节点上已有这次重启请求；等它结束后再提交新的请求。",
+        "The Node already carries this restart request; wait for it to finish before asking again.",
+      ),
   };
 }

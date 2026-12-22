@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { cameraMediaScheduler, cameraWhepScheduler, createCameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
-import { cameraTransportPlan } from "../dist/test/astribot/lib/cameraWhep.js";
+import { cameraTransportPlan } from "../dist/test/astribot/lib/cameraWhepPlan.js";
 
 test("higher priorities preempt, and release wakes the highest priority FIFO waiter", () => {
   const scheduler = createCameraMediaScheduler({ maxLiveStreams: 1 });

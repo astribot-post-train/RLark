@@ -1,5 +1,6 @@
 import type { IClusterProvision } from "../../generated/rlark/rlinf.io/v1alpha1/ClusterProvision.js";
 import type { ClusterType } from "../api.js";
+import { bilingual } from "../i18n.js";
 
 export type ClusterProvision = IClusterProvision;
 
@@ -34,25 +35,22 @@ export const provisionStages: { name: string; zh: string; en: string }[] = [
   { name: "accept", zh: "验收 Job", en: "Check Job" },
 ];
 
+function isIPv4Endpoint(value: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(value);
+  if (!match) return false;
+  const [port, ...octets] = match.slice(1).map(Number).reverse();
+  return octets.every((octet) => octet <= 255) && port >= 1 && port <= 65535;
+}
+
 // A tunnel endpoint is empty (the machine's IP at UDP 51820) or an IPv4 ip:port: for machines behind one public
 // address, that address and the UDP port the cloud forwards to the machine.
 export function tunnelEndpointProblem(endpoint: string, lang: Lang): string {
   const value = endpoint.trim();
-  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(
-    value,
+  if (value === "" || isIPv4Endpoint(value)) return "";
+  return bilingual(lang === "zh")(
+    "隧道公网端点写成 公网IP:UDP端口，例如 180.76.174.250:8100",
+    "The tunnel endpoint is public-ip:udp-port, e.g. 180.76.174.250:8100",
   );
-  if (
-    value === "" ||
-    (match &&
-      match.slice(1, 5).every((octet) => Number(octet) <= 255) &&
-      Number(match[5]) >= 1 &&
-      Number(match[5]) <= 65535)
-  ) {
-    return "";
-  }
-  return lang === "zh"
-    ? "隧道公网端点写成 公网IP:UDP端口，例如 180.76.174.250:8100"
-    : "The tunnel endpoint is public-ip:udp-port, e.g. 180.76.174.250:8100";
 }
 
 export function defaultClusterName(
@@ -62,13 +60,15 @@ export function defaultClusterName(
   return `rlark-${site.trim()}-${clusterType}`;
 }
 
+// Whether a stage of defs comes no later than the one named last; false for a stage defs does not have.
+export function stageUpTo(defs: { name: string }[], stage: string, last: string): boolean {
+  const names = defs.map((def) => def.name);
+  return names.slice(0, names.indexOf(last) + 1).includes(stage);
+}
+
 // A retry from this stage logs in to the machine again: every stage up to Station's.
 export function stageNeedsPassword(stage: string): boolean {
-  const index = provisionStages.findIndex((s) => s.name === stage);
-  return (
-    index >= 0 &&
-    index <= provisionStages.findIndex((s) => s.name === "station")
-  );
+  return stageUpTo(provisionStages, stage, "station");
 }
 
 export type StageState = "Pending" | "Running" | "Done" | "Skipped" | "Failed";
@@ -94,9 +94,8 @@ export function stagesView(
   recorded: RecordedStage[] | undefined,
   lang: Lang,
 ): StageView[] {
-  const byName = new Map((recorded ?? []).map((s) => [s.name, s]));
   return defs.map((stage) => {
-    const s = byName.get(stage.name);
+    const s = recorded?.find((item) => item.name === stage.name);
     return {
       name: stage.name,
       label: stage[lang],

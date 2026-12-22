@@ -1,5 +1,7 @@
 import type { StationItem } from "../api.js";
 
+type StationObservation = NonNullable<NonNullable<StationItem["status"]>["observation"]>;
+
 export type StationTelemetryPath = {
   source: string;
   sourceCluster: string;
@@ -44,82 +46,100 @@ export function enrolledStations(stations: StationItem[]) {
   );
 }
 
+const memberID = (station: StationItem) =>
+  `${station.spec.clusterID}/${station.metadata.name}`;
+
+function siteScope(from?: string, to?: string): StationTelemetryPath["scope"] {
+  if (!from || !to) return "unknown";
+  return from === to ? "same" : "cross";
+}
+
+function isStale(observedAt: string, now: number) {
+  const age = now - Date.parse(observedAt);
+  return !(age >= 0 && age <= stationTelemetryFreshnessMs);
+}
+
+// The enrolled stations by their tunnel address; null for an address two of them claim.
+function stationsByAddress(stations: StationItem[]) {
+  const byAddress = new Map<string, StationItem | null>();
+  for (const station of stations) {
+    const address = station.status?.tunnelAddress?.split("/")[0];
+    if (address) byAddress.set(address, byAddress.has(address) ? null : station);
+  }
+  return byAddress;
+}
+
+function unmeasuredPath(
+  station: StationItem,
+  observation: StationObservation,
+  destination: string,
+  peer: StationItem | undefined,
+  stale: boolean,
+): StationTelemetryPath {
+  const sourceSite = station.status?.site;
+  const destinationSite = peer?.status?.site;
+  return {
+    source: memberID(station),
+    sourceCluster: station.spec.clusterID!,
+    sourceNode: station.metadata.name,
+    sourceSite,
+    destination,
+    destinationSite,
+    scope: siteScope(sourceSite, destinationSite),
+    observedAt: observation.reportedAt!,
+    stale,
+    counterIdentity: JSON.stringify([
+      station.spec.nodeUID,
+      observation.bootTime,
+      observation.wireguard?.interface,
+      observation.wireguard?.publicKey,
+      peer?.spec.nodeUID,
+      peer?.spec.publicKey,
+    ]),
+  };
+}
+
 export function stationTelemetryPaths(
   stations: StationItem[],
   now: number,
 ): StationTelemetryPath[] {
   const current = enrolledStations(stations);
-  const member = (station: StationItem) =>
-    `${station.spec.clusterID}/${station.metadata.name}`;
-  const byMember = new Map(
-    current.map((station) => [member(station), station]),
-  );
-  const byAddress = new Map<string, StationItem | null>();
-  for (const station of current) {
-    const addr = station.status?.tunnelAddress?.split("/")[0];
-    if (addr) byAddress.set(addr, byAddress.has(addr) ? null : station);
-  }
+  const byMember = new Map(current.map((station) => [memberID(station), station]));
+  const byAddress = stationsByAddress(current);
   return current.flatMap((station) => {
     const observation = station.status?.observation;
-    if (observation?.nodeUID !== station.spec.nodeUID) return [];
-    const observedAt = observation?.reportedAt;
-    if (!observedAt) return [];
-    const age = now - Date.parse(observedAt);
-    const stale =
-      !Number.isFinite(age) || age < 0 || age > stationTelemetryFreshnessMs;
-    const rows = new Map<string, StationTelemetryPath>();
-    const row = (destination: string) => {
-      const existing = rows.get(destination);
-      if (existing) return existing;
-      const fromSite = station.status?.site;
-      const peer = byMember.get(destination);
-      const toSite = peer?.status?.site;
-      const result: StationTelemetryPath = {
-        source: member(station),
-        sourceCluster: station.spec.clusterID!,
-        sourceNode: station.metadata.name,
-        sourceSite: fromSite,
-        destination,
-        destinationSite: toSite,
-        scope:
-          fromSite && toSite
-            ? fromSite === toSite
-              ? "same"
-              : "cross"
-            : "unknown",
-        observedAt,
-        stale,
-        counterIdentity: JSON.stringify([
-          station.spec.nodeUID,
-          observation?.bootTime,
-          observation?.wireguard?.interface,
-          observation?.wireguard?.publicKey,
-          peer?.spec.nodeUID,
-          peer?.spec.publicKey,
-        ]),
-      };
-      rows.set(destination, result);
-      return result;
+    if (!observation?.reportedAt || observation.nodeUID !== station.spec.nodeUID) return [];
+    const stale = isStale(observation.reportedAt, now);
+    const paths = new Map<string, StationTelemetryPath>();
+    const pathTo = (destination: string) => {
+      const path =
+        paths.get(destination) ??
+        unmeasuredPath(station, observation, destination, byMember.get(destination), stale);
+      paths.set(destination, path);
+      return path;
     };
-    for (const peer of observation?.wireguard?.peers ?? []) {
-      const path = row(peer.name);
+    for (const peer of observation.wireguard?.peers ?? []) {
+      const path = pathTo(peer.name);
       path.wireguardPeer = true;
       path.latestHandshake = peer.latestHandshake;
       path.receivedBytes = peer.receivedBytes;
       path.sentBytes = peer.sentBytes;
     }
-    for (const probe of observation?.probes ?? []) {
+    for (const probe of observation.probes ?? []) {
       const target = byAddress.get(probe.target);
-      const path = row(target ? member(target) : probe.target);
+      const path = pathTo(target ? memberID(target) : probe.target);
       path.connected = probe.ok;
       if (probe.ok) {
         path.responseUs = probe.responseUs;
         path.connectMs = probe.rttMs;
       }
     }
-    return [...rows.values()];
+    return [...paths.values()];
   });
 }
+
+const counterDelta = (current?: number, previous?: number) =>
+  current === undefined || previous === undefined ? undefined : current - previous;
 
 export function stationTelemetrySample(
   previous: StationTelemetryPath[],
@@ -145,14 +165,8 @@ export function stationTelemetrySample(
       elapsed > stationTelemetryFreshnessMs
     )
       return row;
-    const received =
-      row.receivedBytes == null || last.receivedBytes == null
-        ? undefined
-        : row.receivedBytes - last.receivedBytes;
-    const sent =
-      row.sentBytes == null || last.sentBytes == null
-        ? undefined
-        : row.sentBytes - last.sentBytes;
+    const received = counterDelta(row.receivedBytes, last.receivedBytes);
+    const sent = counterDelta(row.sentBytes, last.sentBytes);
     if ((received ?? 0) < 0 || (sent ?? 0) < 0) return row;
     return {
       ...row,

@@ -9,7 +9,7 @@ import { cameraDisplayLatency } from "../lib/cameraLatency";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import {
   cameraTransportPlan, stationWhepEnabled, whepRetryBlocked, type WhepUiPhase,
-} from "../lib/cameraWhep";
+} from "../lib/cameraWhepPlan";
 import { useCameraClock } from "../components/useCameraClock";
 import { useStationWhep } from "../components/useStationWhep";
 import "./CameraPreviewDialog.css";

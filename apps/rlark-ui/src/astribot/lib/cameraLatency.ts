@@ -13,14 +13,8 @@ export function cameraClockSample(
   browserReceived: number,
   clock?: CameraClockReply,
 ): CameraClock | undefined {
-  if (
-    !clock ||
-    !Number.isFinite(clock.received_ms) ||
-    !Number.isFinite(clock.sent_ms) ||
-    clock.received_ms <= 0 ||
-    clock.sent_ms < clock.received_ms
-  )
-    return undefined;
+  // The robot's own clock was set back between the two readings.
+  if (!clock || clock.sent_ms < clock.received_ms) return undefined;
   const lower = clock.sent_ms - browserReceived;
   const upper = clock.received_ms - browserSent;
   const uncertaintyMs = (upper - lower) / 2;
@@ -37,14 +31,9 @@ export function cameraDisplayLatency(
   displayAt: number,
   clock?: CameraClock,
 ) {
-  if (
-    capturedAtMs === undefined ||
-    !clock ||
-    displayAt - clock.sampledAt > 30000
-  )
-    return undefined;
+  if (capturedAtMs === undefined || !clock) return undefined;
+  const clockIsOld = displayAt - clock.sampledAt > 30000;
   const elapsedMs = displayAt + clock.offsetMs - capturedAtMs;
-  if (!Number.isFinite(elapsedMs) || elapsedMs < 0 || elapsedMs > 15000)
-    return undefined;
+  if (clockIsOld || elapsedMs < 0 || elapsedMs > 15000) return undefined;
   return { elapsedMs, uncertaintyMs: clock.uncertaintyMs, displayAt };
 }

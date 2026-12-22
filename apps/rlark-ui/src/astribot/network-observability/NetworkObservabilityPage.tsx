@@ -27,7 +27,7 @@ import { PathDetail } from "./PathDetail";
 function useNetworkObservability() {
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
   const [controller] = useState(() =>
-    new NetworkObservabilityController({ api: networkObservabilityApi, initialScope: parseNetworkObservabilityScope() }),
+    new NetworkObservabilityController(networkObservabilityApi, parseNetworkObservabilityScope()),
   );
   const [state, setState] = useState<NetworkObservabilityState>(() => controller.getState());
 

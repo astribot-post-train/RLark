@@ -8,16 +8,15 @@ import { controlledRobot, isRobotNode } from "../lib/robotPower.js";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation, stationPhase } from "../lib/stationDisplay";
 import {
-  computeFleetSummary,
   extractStationMeta,
   filterAndSortFleetItems,
   matchesSummaryFilter,
-  selectFleetSummary,
   type FleetOccupancyFilter,
   type FleetPowerFilter,
   type FleetSortKey,
   type FleetStation,
 } from "../lib/stationFleet";
+import { computeFleetSummary, selectFleetSummary } from "../lib/stationSummary";
 import { WALL_PAGE_SIZE } from "./CameraWallView";
 import type { FleetGroup } from "./StationListParts";
 import type { SummaryFilter } from "./StationsSharedView";
@@ -141,7 +140,10 @@ export function useStationFleet({
     nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ??
     fleetByKey.get(key)?.annotations?.["rlark.io/power"];
 
-  const localSummary = useMemo(() => computeFleetSummary(fleet, clusters), [fleet, clusters]);
+  const localSummary = useMemo(
+    () => computeFleetSummary(fleet, (item) => metaByKey.get(keyOf(item))!),
+    [fleet, metaByKey],
+  );
   const metrics = selectFleetSummary(serverSummary, localSummary);
   const robotCount = metrics.robots;
 
@@ -165,8 +167,8 @@ export function useStationFleet({
         });
     return filterAndSortFleetItems(
       candidates,
+      (item) => metaByKey.get(keyOf(item))!,
       { cluster: clusterID, model, zone, power: powerFilter, occupancy, alertOnly, sort },
-      clusters,
     ).filter((item) => {
       const itemPhase = stationPhase(item);
       if (phase && itemPhase !== phase) return false;
@@ -190,7 +192,6 @@ export function useStationFleet({
     occupancy,
     alertOnly,
     sort,
-    clusters,
     summaryFilter,
   ]);
 

@@ -7,24 +7,24 @@ import {
   stageNeedsPassword,
   tunnelEndpointProblem,
 } from "../dist/test/astribot/lib/clusterProvision.js";
-import { newClusterProblem } from "../dist/test/astribot/lib/newClusterForm.js";
+import { newClusterFieldProblems } from "../dist/test/astribot/lib/newClusterForm.js";
 
 const form = { clusterType: "gpu", site: "baidu", cluster: "", address: "1.2.3.4", port: "22", user: "root", password: "p", tunnelEndpoint: "" };
 
 test("a new cluster is named after its site unless named", () => {
   assert.equal(defaultClusterName("baidu", "gpu"), "rlark-baidu-gpu");
   assert.equal(defaultClusterName("baidu", "robot"), "rlark-baidu-robot");
-  assert.equal(newClusterProblem(form, "en"), "");
-  assert.match(newClusterProblem({ ...form, clusterType: "" }, "zh"), /集群类型/);
-  assert.match(newClusterProblem({ ...form, cluster: "baidu" }, "en"), /rlark-/);
-  assert.match(newClusterProblem({ ...form, site: "Baidu" }, "en"), /site/);
-  assert.match(newClusterProblem({ ...form, address: "root@1.2.3.4" }, "en"), /IP/);
-  assert.match(newClusterProblem({ ...form, password: "" }, "zh"), /密码/);
-  assert.match(newClusterProblem({ ...form, port: "70000" }, "zh"), /SSH 端口/);
+  assert.deepEqual(newClusterFieldProblems(form, "en"), {});
+  assert.match(newClusterFieldProblems({ ...form, clusterType: "" }, "zh").clusterType, /集群类型/);
+  assert.match(newClusterFieldProblems({ ...form, cluster: "baidu" }, "en").cluster, /rlark-/);
+  assert.match(newClusterFieldProblems({ ...form, site: "Baidu" }, "en").site, /site/);
+  assert.match(newClusterFieldProblems({ ...form, address: "root@1.2.3.4" }, "en").address, /IP/);
+  assert.match(newClusterFieldProblems({ ...form, password: "" }, "zh").password, /密码/);
+  assert.match(newClusterFieldProblems({ ...form, port: "70000" }, "zh").port, /SSH 端口/);
 });
 
 test("machines behind one public IP give the UDP port forwarded to each", () => {
-  assert.equal(newClusterProblem({ ...form, port: "8023", tunnelEndpoint: "180.76.174.250:8100" }, "zh"), "");
+  assert.deepEqual(newClusterFieldProblems({ ...form, port: "8023", tunnelEndpoint: "180.76.174.250:8100" }, "zh"), {});
   assert.equal(tunnelEndpointProblem("", "en"), "");
   assert.match(tunnelEndpointProblem("180.76.174.250", "zh"), /公网IP:UDP端口/);
   assert.match(tunnelEndpointProblem("180.76.174.256:8100", "en"), /public-ip:udp-port/);

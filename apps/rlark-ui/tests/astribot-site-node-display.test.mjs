@@ -5,22 +5,22 @@ import {
   admissionStateLabel,
   keyFingerprint,
   machineModel,
-  parseLabelLines,
-  parseTaintLines,
-  sshJoinFailure,
-  robotIDOfNode,
 } from "../dist/test/astribot/lib/siteNodeDisplay.js";
 import {
+  parseLabelLines,
+  parseTaintLines,
+  robotIDOfNode,
+  sshJoinFailure,
+} from "../dist/test/astribot/lib/joinForm.js";
+import {
   classPasswordLabel,
-  hasRegisteredRobotClass,
   machineClassAccess,
   machineLabelChoices,
-  machineNotTickable,
-  machineReach,
   machineStateLabel,
   unseenMachineOf,
   unjoinedMachines,
 } from "../dist/test/astribot/lib/machine.js";
+import { hasRegisteredRobotClass, machineNotTickable, machineReach } from "../dist/test/astribot/lib/machineReach.js";
 import {
   isRobotNode,
   robotPowerActionBlocked,

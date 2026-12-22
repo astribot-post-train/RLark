@@ -6,6 +6,9 @@ export interface CameraFrame {
   ageSeconds?: number;
 }
 
+// A stream that sends nothing for this long has ended.
+const STREAM_WATCHDOG_MS = 8000;
+
 // A live camera stream over a WebSocket, which takes none of the six HTTP/1.1
 // connections the page's own requests share. Each message is one frame; it is
 // answered once the caller has taken it, so the Gateway never sends a viewer
@@ -38,14 +41,14 @@ export async function* cameraFrames(
   };
   signal.addEventListener("abort", end);
   let lastFrame: Uint8Array | undefined;
-  let watchdog = setTimeout(end, 8000);
+  let watchdog = setTimeout(end, STREAM_WATCHDOG_MS);
   try {
     while (!ended) {
       const message = messages.shift();
       if (message) {
         // Repeated pictures still prove the connection is alive and require an ACK.
         clearTimeout(watchdog);
-        watchdog = setTimeout(end, 8000);
+        watchdog = setTimeout(end, STREAM_WATCHDOG_MS);
         const frame = parseCameraFrame(message);
         if (!sameCameraFrame(lastFrame, frame.jpeg)) {
           lastFrame = frame.jpeg;
@@ -74,17 +77,16 @@ export function parseCameraFrame(message: ArrayBuffer): CameraFrame {
   const end = text.indexOf("\r\n\r\n");
   if (end < 0) throw new Error("Invalid camera frame");
   const headers = text.slice(0, end);
-  const stamp = Number(
-    /^x-camera-capture-ms:\s*(\d+(?:\.\d+)?)\s*$/im.exec(headers)?.[1],
-  );
-  const age = Number(
-    /^x-age-seconds:\s*(\d+(?:\.\d+)?)\s*$/im.exec(headers)?.[1],
-  );
   return {
     jpeg: new Uint8Array(message, end + 4),
-    capturedAtMs: Number.isFinite(stamp) && stamp > 0 ? stamp : undefined,
-    ageSeconds: Number.isFinite(age) && age >= 0 ? age : undefined,
+    capturedAtMs: numericHeader(headers, "x-camera-capture-ms") || undefined,
+    ageSeconds: numericHeader(headers, "x-age-seconds"),
   };
+}
+
+function numericHeader(headers: string, name: string): number | undefined {
+  const value = new RegExp(`^${name}:\\s*(\\d+(?:\\.\\d+)?)\\s*$`, "im").exec(headers)?.[1];
+  return value === undefined ? undefined : Number(value);
 }
 
 export function sameCameraFrame(

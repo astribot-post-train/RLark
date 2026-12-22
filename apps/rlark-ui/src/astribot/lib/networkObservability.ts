@@ -4,7 +4,8 @@ import type {
   NetworkProbeSample,
   NetworkSourceState,
 } from "../../api.js";
-import { formatDuration } from "./stationDisplay.js";
+import type { ZhEn } from "../i18n.js";
+import { formatAgo } from "./stationDisplay.js";
 
 // Shared vocabulary of the network observability page: path status, tones and value formatters.
 export type NetworkTone = "good" | "warn" | "bad" | "muted";
@@ -52,8 +53,8 @@ export function isAnomalousPath(path: NetworkPathSummary): boolean {
   );
 }
 
-type PathStatusRow = [key: string, tone: NetworkTone, label: [string, string], hint: [string, string]];
-const unknownLabel: [string, string] = ["未知", "Unknown"];
+type PathStatusRow = [key: string, tone: NetworkTone, label: ZhEn, hint: ZhEn];
+const unknownLabel: ZhEn = ["未知", "Unknown"];
 const PATH_STATUS = {
   sidecarUnconfirmed: ["unknown", "muted", unknownLabel, ["目的侧车未确认", "Destination sidecar unconfirmed"]],
   targetUnavailable: ["unknown", "muted", unknownLabel, ["回显工作负载不可用", "Echo workload unavailable"]],
@@ -179,8 +180,7 @@ export function formatAge(
   const referenceMs = serverTime ? Date.parse(serverTime) : Date.now();
   if (!Number.isFinite(updatedMs) || !Number.isFinite(referenceMs)) return "—";
   const seconds = Math.max(0, Math.round((referenceMs - updatedMs) / 1000));
-  const zh = lang === "zh";
-  return formatDuration(seconds, zh, 2) + (zh ? "前" : " ago");
+  return formatAgo(seconds, lang === "zh", 2);
 }
 
 export const formatPercent = (ratio: number) => `${(ratio * 100).toFixed(ratio === 0 || ratio === 1 ? 0 : 1)}%`;

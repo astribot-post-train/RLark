@@ -2,6 +2,8 @@
 // rlark.io/cameras (the site-node view's `cameras`), written when a camera's state changes, and the same JSON live
 // (rates and ages) from the Gateway's GET .../nodes/{name}/cameras.
 import { withQuery } from "../../api.js";
+import { bilingual, type ZhEn } from "../i18n.js";
+import { parseAnnotation } from "./annotation.js";
 import { formatAgo } from "./stationDisplay.js";
 
 // The views a robot may have, in the order of its camera wall: head, torso / wrist_left, wrist_right.
@@ -54,11 +56,11 @@ export interface CamerasReport {
   clock?: { received_ms: number; sent_ms: number };
 }
 
-// The robot's last published report, from its Node's annotation; undefined when there is none.
+// The robot's last published report, from its Node's annotation; undefined when there is none to read.
 export function publishedCameras(
   annotation: string | undefined,
 ): CamerasReport | undefined {
-  return annotation ? (JSON.parse(annotation) as CamerasReport) : undefined;
+  return parseAnnotation<CamerasReport | undefined>(annotation, undefined);
 }
 
 // The console's status class it shows as (status-<tone>).
@@ -79,7 +81,7 @@ export interface CameraCell {
   advice?: string;
 }
 
-export const cameraViewNames: Record<CameraView, [string, string]> = {
+export const cameraViewNames: Record<CameraView, ZhEn> = {
   head: ["头部", "Head"],
   torso: ["躯干", "Torso"],
   wrist_left: ["左腕", "Left wrist"],
@@ -95,23 +97,28 @@ const stuckBadges: [string, string, string][] = [
   ["相机驱动重启后所有相机仍然没有画面", "驱动重启后所有相机都没画面，需整机重启", "No camera sends after a driver restart: restart the robot"],
 ];
 
+const cameraSilent = (camera: CameraReport) => camera.state === "stale" || camera.state === "absent";
+
 // Recovery reached its last step (power cycle or USB reset) and the camera still sends nothing.
-const cameraStuck = (camera: CameraReport) =>
-  camera.step === 3 && (camera.state === "stale" || camera.state === "absent");
+const cameraStuck = (camera: CameraReport) => camera.step === 3 && cameraSilent(camera);
+
+function stuckBadge(camera: CameraReport, zh: boolean): string {
+  const t = bilingual(zh);
+  for (const [reason, zhText, enText] of stuckBadges)
+    if (camera.last_result?.startsWith(reason)) return t(zhText, enText);
+  return t("需要断电或 USB 复位", "Needs a power cycle or USB reset");
+}
 
 // A stuck camera that sends again is as its frames say: it leaves stuck once they have held for 5 minutes.
 export function cameraBadge(camera: CameraReport, zh: boolean): { badge: string; tone: CameraTone } {
-  if (cameraStuck(camera)) {
-    const said = stuckBadges.find(([reason]) => camera.last_result?.startsWith(reason));
-    return { badge: said ? said[zh ? 1 : 2] : zh ? "需要断电或 USB 复位" : "Needs a power cycle or USB reset", tone: "failed" };
-  }
-  if (camera.state === "stale" || camera.state === "absent") {
-    if (camera.step === 1 || camera.step === 2)
-      return { badge: zh ? `恢复中 第 ${camera.step} 步` : `Recovering, step ${camera.step}`, tone: "pending" };
-    return { badge: zh ? "无画面" : "No frames", tone: "failed" };
-  }
-  if (camera.state === "slow") return { badge: zh ? "帧率低" : "Low frame rate", tone: "pending" };
-  return { badge: zh ? "正常" : "OK", tone: "online" };
+  const t = bilingual(zh);
+  if (cameraStuck(camera)) return { badge: stuckBadge(camera, zh), tone: "failed" };
+  const recovering = camera.step === 1 || camera.step === 2;
+  if (cameraSilent(camera) && recovering)
+    return { badge: t(`恢复中 第 ${camera.step} 步`, `Recovering, step ${camera.step}`), tone: "pending" };
+  if (cameraSilent(camera)) return { badge: t("无画面", "No frames"), tone: "failed" };
+  if (camera.state === "slow") return { badge: t("帧率低", "Low frame rate"), tone: "pending" };
+  return { badge: t("正常", "OK"), tone: "online" };
 }
 
 export function cameraAge(
@@ -120,7 +127,8 @@ export function cameraAge(
 ): string {
   if (seconds == null) return "—";
   // Under ten seconds a tenth still tells a live camera from a stuck one.
-  return seconds < 10 ? (zh ? `${seconds.toFixed(1)} 秒前` : `${seconds.toFixed(1)}s ago`) : formatAgo(Math.round(seconds), zh);
+  if (seconds < 10) return bilingual(zh)(`${seconds.toFixed(1)} 秒前`, `${seconds.toFixed(1)}s ago`);
+  return formatAgo(Math.round(seconds), zh);
 }
 
 // The guest card's four cells. The station list often has no camera report; that is not a camera that never
@@ -131,12 +139,10 @@ export function guestSnapshotCells(
   zh: boolean,
   ask: boolean,
 ): CameraCell[] {
-  const cells = cameraCells(report, zh, Boolean(report));
-  if (!ask) return cells.map((cell) => ({ ...cell, frames: false }));
-  if (report) return cells;
-  return cells.map((cell) =>
-    cell.present === false ? cell : { ...cell, frames: true },
-  );
+  return cameraCells(report, zh, Boolean(report)).map((cell) => ({
+    ...cell,
+    frames: ask && (report ? cell.frames : true),
+  }));
 }
 
 // The wall's four cells, in its order, as the live report says them. While the report cannot be read (live false),
@@ -146,23 +152,26 @@ export function cameraCells(
   zh: boolean,
   live = true,
 ): CameraCell[] {
-  return CAMERA_VIEWS.map((view) => {
-    const dark = { view, name: cameraViewNames[view][zh ? 0 : 1], tone: "stopped" as const, age: "—", frames: false };
-    const unread = zh ? "读不到实时状态" : "Live state unavailable";
-    if (!report) return { ...dark, badge: live ? (zh ? "等待相机状态" : "Waiting for the cameras") : unread };
-    const camera = report.cameras[view];
-    if (!camera) return { ...dark, present: false, badge: zh ? "该本体没有这路相机" : "This body has no such camera" };
-    if (!live) return { ...dark, present: true, badge: unread };
-    return {
-      ...dark,
-      present: true,
-      ...cameraBadge(camera, zh),
-      age: cameraAge(camera.age_seconds, zh),
-      frames: camera.state !== "absent",
-      note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join("；") : undefined,
-      advice: camera.usb_advice ?? undefined,
-    };
-  });
+  return CAMERA_VIEWS.map((view) => cameraCell(view, report, zh, live));
+}
+
+function cameraCell(view: CameraView, report: CamerasReport | undefined, zh: boolean, live: boolean): CameraCell {
+  const t = bilingual(zh);
+  const dark = { view, name: t(...cameraViewNames[view]), tone: "stopped" as const, age: "—", frames: false };
+  const unread = t("读不到实时状态", "Live state unavailable");
+  if (!report) return { ...dark, badge: live ? t("等待相机状态", "Waiting for the cameras") : unread };
+  const camera = report.cameras[view];
+  if (!camera) return { ...dark, present: false, badge: t("该本体没有这路相机", "This body has no such camera") };
+  if (!live) return { ...dark, present: true, badge: unread };
+  return {
+    ...dark,
+    present: true,
+    ...cameraBadge(camera, zh),
+    age: cameraAge(camera.age_seconds, zh),
+    frames: camera.state !== "absent",
+    note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join("；") : undefined,
+    advice: camera.usb_advice ?? undefined,
+  };
 }
 
 // How a page fetches camera frames and reports. The console uses its own session; the guest operator page passes
@@ -172,12 +181,14 @@ export type CameraMediaClient = {
   requestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
 };
 
-// nodeUID pins a request to the node the page listed, so a node replaced under the same name is not shown instead.
+// What of a node's cameras is asked for: their report (""), or a path under it. nodeUID pins the request to the node
+// the page listed, so a node replaced under the same name is not shown instead.
+function nodeCamerasPath(node: string, resource: string, query: { namespace: string; fps?: number; node_uid?: string }): string {
+  return withQuery(`/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras${resource}`, query);
+}
+
 export function camerasPath(node: string, namespace: string, nodeUID?: string): string {
-  return withQuery(
-    `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras`,
-    { namespace, node_uid: nodeUID },
-  );
+  return nodeCamerasPath(node, "", { namespace, node_uid: nodeUID });
 }
 
 // A view's newest JPEG (its age in the header X-Age-Seconds; 404 the body has no such view, 503 no frame yet).
@@ -187,10 +198,7 @@ export function cameraFramePath(
   view: CameraView,
   nodeUID?: string,
 ): string {
-  return withQuery(
-    `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras/${view}.jpg`,
-    { namespace, node_uid: nodeUID },
-  );
+  return nodeCamerasPath(node, `/${view}.jpg`, { namespace, node_uid: nodeUID });
 }
 
 // The preview rates a camera can be streamed at, slowest first. A robot wall with several cards starts every
@@ -206,10 +214,7 @@ export function cameraStreamPath(
   fps: number,
   nodeUID?: string,
 ): string {
-  return withQuery(
-    `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras/${view}/stream`,
-    { namespace, fps, node_uid: nodeUID },
-  );
+  return nodeCamerasPath(node, `/${view}/stream`, { namespace, fps, node_uid: nodeUID });
 }
 
 export function readCameraAge(header: string | null): number | undefined {

@@ -551,7 +551,7 @@ test("restart records tell submitted, waiting, restarting, done and failed apart
 
 test("fleet views share KPI filters and select across all loaded pages", () => {
   assert.match(page, /stationsApi\s*\.summary\(clusterID/);
-  assert.match(page, /computeFleetSummary\(fleet, clusters\)/);
+  assert.match(page, /computeFleetSummary\(fleet, /);
   assert.match(page, /setSummaryFilter/);
   assert.match(page, /defaultViewModeForCount/);
   assert.match(page, /localStorage\.setItem\(VIEW_STORAGE_KEY, mode\)/);

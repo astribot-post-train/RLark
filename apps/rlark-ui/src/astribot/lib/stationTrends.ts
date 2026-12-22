@@ -37,8 +37,10 @@ export function recordStationTrends(
     if (last && time <= last.time) continue;
     const points =
       existing?.identity === path.counterIdentity ? existing.points : [];
-    const rtt = path.connected === true && path.responseUs !== undefined ? path.responseUs / 1000 : undefined;
-    next.set(id, { identity: path.counterIdentity, points: [...points, { time, rtt, ...stationLinkRates(path) }] });
+    const rtt =
+      path.connected && path.responseUs !== undefined ? path.responseUs / 1000 : undefined;
+    const point = { time, rtt, ...stationLinkRates(path) };
+    next.set(id, { identity: path.counterIdentity, points: [...points, point] });
   }
   return next;
 }

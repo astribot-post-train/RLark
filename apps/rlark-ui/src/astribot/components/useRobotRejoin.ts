@@ -6,13 +6,11 @@ import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
 import { assessRobotRejoin } from "../lib/robotRejoin";
 import {
-  clearRejoinObservations,
   isRejoinTerminal,
   isRobotRejoinOperation,
   machinesForRejoin,
   newRejoinRequestID,
   pickRejoinOperation,
-  publishRejoinObservation,
   readOperationPages,
   readRejoinTracks,
   rejoinBusy,
@@ -24,6 +22,7 @@ import {
   type RobotRejoinCardState,
   type RobotRejoinTrack,
 } from "../lib/robotRejoinTask";
+import { clearRejoinObservations, publishRejoinObservation } from "../lib/rejoinObservations";
 
 // How often a non-terminal rejoin is read, and how many misses mean the NodeOperation never appeared.
 const REJOIN_POLL_MS = 2000;

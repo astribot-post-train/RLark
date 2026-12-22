@@ -61,6 +61,7 @@ test("ages and the Gateway's paths", () => {
 test("while the live report cannot be read no view shows a state, the published report gives the body's views only", () => {
   const published = publishedCameras(JSON.stringify({ state: "ok", updated_at: 0, cameras: { head: camera(), torso: camera({ state: "stale" }) } }));
   assert.equal(publishedCameras(undefined), undefined);
+  assert.equal(publishedCameras("{"), undefined);
   assert.deepEqual(cameraCells(published, true, false).map((cell) => [cell.view, cell.present, cell.badge, cell.tone, cell.age, cell.frames]), [
     ["head", true, "读不到实时状态", "stopped", "—", false],
     ["torso", true, "读不到实时状态", "stopped", "—", false],

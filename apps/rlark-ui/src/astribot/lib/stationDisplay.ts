@@ -1,5 +1,6 @@
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
+import { bilingual, type ZhEn } from "../i18n.js";
 
 export function clusterForStation(
   clusters: ClusterSummary[],
@@ -81,8 +82,9 @@ export function formatDuration(seconds: number, zh: boolean, parts = 1): string 
   return shown.join(" ");
 }
 
-// "12 秒前", "3h ago": how long ago, in the largest unit.
-export const formatAgo = (seconds: number, zh: boolean) => formatDuration(seconds, zh) + (zh ? "前" : " ago");
+// "12 秒前", "3h ago": how long ago, in as many units as formatDuration is asked for.
+export const formatAgo = (seconds: number, zh: boolean, parts = 1) =>
+  formatDuration(seconds, zh, parts) + bilingual(zh)("前", " ago");
 
 // How long since the machine booted: "3 天 3 小时", "1h 30m", "45 分钟".
 export function stationUptime(bootTime: string | undefined, now: number, zh: boolean) {
@@ -101,7 +103,7 @@ export function shortUID(value: string | undefined) {
   return value.length > 13 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
 }
 
-const tunnelStates: Record<StationNetworkState, [string, string]> = {
+const tunnelStates: Record<StationNetworkState, ZhEn> = {
   verified: ["已验证", "verified"],
   failed: ["未通过", "not verified"],
   unknown: ["未验证", "unverified"],
@@ -118,8 +120,10 @@ export function stationRecoveryHint(
 ): string {
   const seen = formatRelativeTime(item.status?.node?.lastSeenTime, now, zh);
   const network = stationNetworkState(item);
-  const link = tunnelStates[network][zh ? 0 : 1];
-  return zh
-    ? `最近上报 ${seen}；隧道${link}。重新检测会重新读取节点与场站网络；若主机和站点链路都不可达，需到现场或走带外接入。`
-    : `Last report ${seen}; tunnel ${link}. Re-check reads the node and the site network again; if both the host and its site link are unreachable, someone must go to the machine or use an out-of-band path.`;
+  const t = bilingual(zh);
+  const link = t(...tunnelStates[network]);
+  return t(
+    `最近上报 ${seen}；隧道${link}。重新检测会重新读取节点与场站网络；若主机和站点链路都不可达，需到现场或走带外接入。`,
+    `Last report ${seen}; tunnel ${link}. Re-check reads the node and the site network again; if both the host and its site link are unreachable, someone must go to the machine or use an out-of-band path.`,
+  );
 }

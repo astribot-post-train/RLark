@@ -3,6 +3,7 @@ import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
+import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
@@ -140,7 +141,7 @@ test("a refused machine stays in the dialog with its labels, and Cancel keeps th
 });
 
 test("only a machine that can join here is told to click Join", () => {
-  const { ScannedMachineCard } = loadPage("UnjoinedMachineRows.tsx", { "react/jsx-runtime": jsxRuntime, "../lib/machine.js": machine });
+  const { ScannedMachineCard } = loadPage("UnjoinedMachineRows.tsx", { "react/jsx-runtime": jsxRuntime, "../lib/machine.js": machine, "../lib/machineReach.js": machineReach });
   const stopped = (extra) => JSON.stringify(ScannedMachineCard({
     zh: false, clusterID: "c1", now: Date.now(), classes: { s1u: {} },
     machine: { name: "m", node_class: "s1u", machine_type: "Robot", phase: "Admitted", ...extra },

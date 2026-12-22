@@ -13,12 +13,11 @@ import {
   robotPowerState,
   robotPowerStateClass,
   robotPowerStateLabel,
-  robotRepair,
-  robotRepairStepLabel,
   robotSelfCheckLabel,
   robotSelfCheckState,
   type RobotPowerAction,
 } from "../lib/robotPower.js";
+import { robotRepair, robotRepairStepLabel } from "../lib/robotRepair.js";
 import { admissionStateClass, type NodeAdmission, type SiteNode } from "../lib/siteNodeDisplay";
 import {
   shortUID,

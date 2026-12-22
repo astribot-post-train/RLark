@@ -6,9 +6,10 @@ import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraView } from "../lib/cam
 import { type RobotPowerAction, robotPowerDesired, robotPowerAfter } from "../lib/robotPower.js";
 import { stationPhase } from "../lib/stationDisplay";
 import {
-  computeFleetSummary, extractStationMeta, filterAndSortFleetItems, matchesSummaryFilter,
+  extractStationMeta, filterAndSortFleetItems, matchesSummaryFilter,
   type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode,
 } from "../lib/stationFleet";
+import { computeFleetSummary } from "../lib/stationSummary";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
 import { CameraWallView, FleetPagination, WALL_PAGE_SIZE } from "../pages/CameraWallView";
 import { StationCard } from "../pages/StationCard";
@@ -67,13 +68,14 @@ function computeGuestFleetData(
   const metaByKey = new Map(fleet.map((item) => [metaKey(item), extractStationMeta(item)]));
   const clusters = [...new Map(stations.filter((s) => s.spec.clusterID).map((s) =>
     [s.spec.clusterID, { id: s.spec.clusterID, name: s.spec.clusterID, agentNamespace: s.metadata.namespace || s.spec.clusterID }])).values()];
-  const metrics = computeFleetSummary(fleet);
-  const visible = filterAndSortFleetItems(fleet, {
+  const metaOf = (item: FleetStation) => metaByKey.get(metaKey(item))!;
+  const metrics = computeFleetSummary(fleet, metaOf);
+  const visible = filterAndSortFleetItems(fleet, metaOf, {
     q: filters.search, cluster: filters.clusterID, power: filters.powerFilter, alertOnly: filters.alertOnly, sort: filters.sort,
   }).filter((item) => {
     const itemPhase = stationPhase(item);
     return (!filters.phase || itemPhase === filters.phase)
-      && matchesSummaryFilter(metaByKey.get(metaKey(item))!, itemPhase, filters.summaryFilter);
+      && matchesSummaryFilter(metaOf(item), itemPhase, filters.summaryFilter);
   });
   const metas = [...metaByKey.values()];
   const cardPages = Math.max(1, Math.ceil(visible.length / cardPageSize));

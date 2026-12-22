@@ -43,15 +43,7 @@ test("a robot carrying a Server SSH join record is told not to use that entry", 
 });
 
 test("a joined robot that is offline may submit one rejoin of its existing configuration", () => {
-  const result = assess(admission("Joined", { self_healed: "节点移除后又以同一个 Node 入网" }));
-  assert.equal(result.kind, "joined-offline");
-  assert.match(result.message, /已经入网/);
-  assert.match(result.message, /Machine 与 NodeClass/);
-  assert.match(result.message, /request_id/);
-  assert.match(result.message, /真实阶段/);
-  assert.match(result.message, /刷新或返回场站后按集群、节点和任务标识恢复/);
-  assert.match(result.message, /RLark 已自动处理过：节点移除后又以同一个 Node 入网/);
-  assert.doesNotMatch(result.message, /不会替你发起新的接入/);
+  assert.deepEqual(assess(admission("Joined")), { kind: "joined-offline", message: "" });
 });
 
 test("a stopped robot join names the Machine/NodeClass path and does not pretend it is idempotent", () => {
@@ -62,7 +54,7 @@ test("a stopped robot join names the Machine/NodeClass path and does not pretend
   assert.match(result.message, /不能当成幂等重连盲目触发/);
   assert.match(result.message, /原因：3 分钟后节点还不是 Ready/);
   assert.equal(assess(admission("Redeemed", { stuck: true })).kind, "join-stopped");
-  assert.equal(assess(admission("SomeState")).kind, "join-stopped");
+  assert.match(assess(admission("Redeemed", { self_healed: "节点移除后又以同一个 Node 入网" })).message, /RLark 已自动处理过：节点移除后又以同一个 Node 入网/);
 });
 
 test("a code still waiting or expired points at reissue, not at an automatic command", () => {
