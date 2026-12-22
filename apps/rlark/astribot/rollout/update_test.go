@@ -301,6 +301,12 @@ func TestUpdaterPullsTheNewImagesBeforeItReplaces(t *testing.T) {
 		}
 		return pod
 	}
+	refused := func(age time.Duration) *corev1.Pod {
+		pod := pull("a", "2")
+		pod.CreationTimestamp = metav1.NewTime(now.Add(-age))
+		pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", Message: "The node had condition: [DiskPressure]."}
+		return pod
+	}
 	ended := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "StartError", ExitCode: 128}}
 	pulling := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}
 	failing := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "unauthorized"}}
@@ -313,6 +319,8 @@ func TestUpdaterPullsTheNewImagesBeforeItReplaces(t *testing.T) {
 		{name: "the node lacks them: a pull Pod is made, the old Pod stays", objects: []client.Object{robot("a", true, &idle), instance("a", "1", true)}, pulls: []string{"a/2"}},
 		{name: "still pulling", objects: []client.Object{robot("a", true, &idle), instance("a", "1", true), pull("a", "2", ended, pulling)}, pulls: []string{"a/2"}},
 		{name: "a pull that fails keeps the old Pod", objects: []client.Object{robot("a", true, &idle), instance("a", "1", true), pull("a", "2", ended, failing)}, pulls: []string{"a/2"}},
+		{name: "one kubelet refused goes, to be made anew", objects: []client.Object{robot("a", true, &idle), instance("a", "1", true), refused(time.Minute)}},
+		{name: "one refused just now stays: no loop of refusals", objects: []client.Object{robot("a", true, &idle), instance("a", "1", true), refused(time.Second)}, pulls: []string{"a/2"}},
 		{name: "pulled: the old Pod and the pull Pod go", objects: []client.Object{robot("a", true, &idle), instance("a", "1", true), pull("a", "2", ended, ended)}, replaced: true},
 		{name: "a node that lists them needs no pull", objects: []client.Object{holding(robot("a", true, &idle), station, wireguard), instance("a", "1", true)}, replaced: true},
 		{name: "a pull Pod of an earlier template goes, one of this template is made", objects: []client.Object{robot("a", true, &idle), instance("a", "1", true), pull("a", "1", ended, ended)}, pulls: []string{"a/2"}},

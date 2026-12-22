@@ -390,6 +390,16 @@ func (u *Updater) pulled(ctx context.Context, daemonSet *appsv1.DaemonSet, node 
 		return "pull Pod made", nil
 	}
 	if len(pull.Status.ContainerStatuses) < len(pull.Spec.Containers) {
+		// One kubelet refused (a node under disk pressure) stays Failed and has no containers. It is made anew no
+		// sooner than pendingInterval: its own events bring the next look at once.
+		if pull.Status.Phase == corev1.PodFailed && u.Now().Sub(pull.CreationTimestamp.Time) >= pendingInterval {
+			if err := u.Local.Delete(ctx, pull); client.IgnoreNotFound(err) != nil {
+				return "", fmt.Errorf("delete refused pull Pod %s: %w", pull.Name, err)
+			}
+		}
+		if pull.Status.Reason != "" {
+			return fmt.Sprintf("pull Pod %s: %s %s", pull.Status.Phase, pull.Status.Reason, pull.Status.Message), nil
+		}
 		return fmt.Sprintf("pull Pod %s", pull.Status.Phase), nil
 	}
 	var waiting []string
