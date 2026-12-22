@@ -11,7 +11,10 @@
 #   TO_NODE  a worker of the cluster, at the installer's Kubernetes version
 #   IMAGE    the installer image, present on both machines or pullable there
 # Environment: KCP (management kubeconfig), PULL_SECRET and JOB_NAMESPACE
-# (lib.sh), TIMEOUT (seconds from the handover to all nodes Ready; 600).
+# (lib.sh), TIMEOUT (seconds from the handover to all nodes Ready; 600),
+# SYSTEM_RESERVED_MEMORY and SYSTEM_RESERVED_CPU (control-plane.sh) for a machine
+# that is to keep more or less than its default. Whether the new control plane
+# runs the cluster's work too (WORKLOADS) is as on the old one: by its taint.
 # Afterwards the old machine keeps everything it had, stopped: once the
 # cluster is seen to be well, "IMAGE control-plane undo" there removes it.
 # Back, before that: give the name back (SiteNetwork, names), "control-plane
@@ -36,6 +39,9 @@ start_successor() {
 - {name: POD_SUBNET, value: "$pods"}
 - {name: SERVICE_SUBNET, value: "$services"}
 - {name: FROM_CONTROL_PLANE, value: "$old"}
+- {name: WORKLOADS, value: "$workloads"}
+- {name: SYSTEM_RESERVED_MEMORY, value: "${SYSTEM_RESERVED_MEMORY:-}"}
+- {name: SYSTEM_RESERVED_CPU, value: "${SYSTEM_RESERVED_CPU:-}"}
 ENV
   wait_seconds 480 answered || true
   passed || { job_log_end k "$to_job"; fail "$TO has not passed its pre-flight: $from goes on as the control plane"; }
@@ -89,7 +95,12 @@ configuration=$(k -n kube-system get configmap kubeadm-config -o jsonpath='{.dat
 name=$(setting controlPlaneEndpoint) name=${name%:*}
 pods=$(setting podSubnet) services=$(setting serviceSubnet)
 nodes=$(k get nodes -o name | grep -v -x "node/$from")
+# A control plane without the taint runs its cluster's work: so does the one that takes over.
+tainted=$(k get node "$from" -o jsonpath='{.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}')
+workloads=yes; [[ -z $tainted ]] || workloads=no
+offered=$(k get node "$from" -o jsonpath='{.status.allocatable.cpu} of {.status.capacity.cpu} CPUs, {.status.allocatable.memory} of {.status.capacity.memory} memory')
 stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
+stamp "the control plane runs the cluster's work too: $workloads, as now. $from gives Kubernetes $offered; $TO keeps for its system ${SYSTEM_RESERVED_MEMORY:-the default memory} and ${SYSTEM_RESERVED_CPU:-the default} CPUs for a machine of its size"
 
 # Everything that can refuse does so while the old control plane runs.
 names=$(mgmt -n station-system get sitenetwork default -o jsonpath='{range .spec.names[*]}{.name}{"\n"}{end}')

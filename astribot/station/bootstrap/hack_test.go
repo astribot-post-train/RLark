@@ -38,13 +38,14 @@ func hack(t *testing.T, kubectl string, script string, arguments ...string) (out
 func TestTheControlPlaneMovesOnlyWhenBothSidesAreReady(t *testing.T) {
 	const cluster = `
 case "$*" in
+"get node cp1"*spec.taints*) echo "$TAINT" ;;
 "get nodes -l"*) echo cp1 ;;
 "get nodes -o name") printf 'node/cp1\nnode/w1\n' ;;
 "get node cp1"*) echo 198.18.99.1 ;;
 "get node w1"*) echo 198.18.99.2 ;;
 *"configmap kubeadm-config"*) printf 'controlPlaneEndpoint: cp.test:6443\n  podSubnet: 10.1.0.0/16\n  serviceSubnet: 10.2.0.0/16\n' ;;
 *"get sitenetwork"*) printf 'other\n%s\n' "$NAME" ;;
-*"apply -f"*) cat >> "$D/jobs" ;;
+*"apply -f"*) cat >> "$D/calls" ;;
 *"logs job/control-plane-to-w1"*) echo "$SUCCESSOR" ;;
 *"get job control-plane-to-w1"*) echo "$REFUSED" ;;
 *"get job control-plane-from-cp1"*) echo "$HANDOVER_FAILED" ;;
@@ -55,16 +56,22 @@ esac`
 		settings, says string
 		handedOver     bool
 		moved          bool
+		workloads      string
 	}{
-		"both ready":           {"NAME=cp.test SUCCESSOR='pre-flight passed: w1' DOWN='" + stopped + "'", "the nodes are Ready under w1", true, true},
-		"the name is missing":  {"NAME=cp.else", "does not declare cp.test", false, false},
-		"the successor":        {"NAME=cp.test SUCCESSOR='FAILED: disk' REFUSED=1", "has not passed its pre-flight", false, false},
-		"the handover refuses": {"NAME=cp.test SUCCESSOR='pre-flight passed: w1' HANDOVER_FAILED=1 DOWN='0 1'", "cp1 did not hand over", true, false},
+		"both ready":            {"NAME=cp.test SUCCESSOR='pre-flight passed: w1' DOWN='" + stopped + "'", "the nodes are Ready under w1", true, true, "yes"},
+		"it runs no other work": {"NAME=cp.test TAINT=NoSchedule SUCCESSOR='pre-flight passed: w1' DOWN='" + stopped + "'", "the nodes are Ready under w1", true, true, "no"},
+		"the name is missing":   {"NAME=cp.else", "does not declare cp.test", false, false, ""},
+		"the successor":         {"NAME=cp.test SUCCESSOR='FAILED: disk' REFUSED=1", "has not passed its pre-flight", false, false, "yes"},
+		"the handover refuses":  {"NAME=cp.test SUCCESSOR='pre-flight passed: w1' HANDOVER_FAILED=1 DOWN='0 1'", "cp1 did not hand over", true, false, "yes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			output, calls, err := hack(t, test.settings+"\n"+cluster, "move-control-plane.sh", "kubeconfig", "w1", "image")
 			if (err == nil) != test.moved || !strings.Contains(output, test.says) {
 				t.Fatalf("%v, want %q:\n%s", err, test.says, output)
+			}
+			// The one that takes over runs the cluster's work exactly if the old one did.
+			if test.workloads != "" && !strings.Contains(calls, `{name: WORKLOADS, value: "`+test.workloads+`"}`) {
+				t.Errorf("want WORKLOADS=%s:\n%s", test.workloads, calls)
 			}
 			if handedOver := strings.Contains(calls, "delete job control-plane-from-cp1"); handedOver != test.handedOver {
 				t.Errorf("handed over: %v", handedOver)
