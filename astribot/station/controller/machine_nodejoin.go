@@ -61,13 +61,16 @@ func (r *MachineReconciler) projectNodeJoin(ctx context.Context, machine *statio
 		machine.Status.Problem, machine.Status.Message = "", ""
 	case "Failed", "Blocked":
 		machine.Status.Phase = stationv1alpha1.MachineAdmitted
-		machine.Status.Problem = stationv1alpha1.MachineJoinBlocked
-		if projection.Reason == "" {
-			projection.Reason = "NodeJoinFailed"
+		projection.Reason = "NodeJoinFailed"
+		machine.Status.Problem, machine.Status.Message = stationv1alpha1.MachineJoinBlocked, ""
+		for _, stage := range selected.Status.Stages {
+			if stage.Name == selected.Status.Stage {
+				machine.Status.Message = stage.Message[:min(len(stage.Message), 512)] // the field's limit
+			}
 		}
 	default:
 		machine.Status.Phase = stationv1alpha1.MachineAdmitted
-		machine.Status.Problem = ""
+		machine.Status.Problem, machine.Status.Message = "", ""
 	}
 	return nil
 }

@@ -87,6 +87,8 @@ func TestServerMachineProjectsNodeJoinWithoutRobotInspection(t *testing.T) {
 	machine := discoveredMachine(2, false)
 	machine.Spec.NodeClass = ""
 	machine.Spec.Admit = &stationv1alpha1.MachineAdmit{ClusterID: "robots", Type: stationv1alpha1.MachineCategoryServer, RequestedBy: "alice", RequestedAt: metav1.Now()}
+	// Looked at between its admission and its NodeJoin's creation.
+	machine.Status.Problem, machine.Status.Message = stationv1alpha1.MachineJoinNotStarted, "Server admission exists but its NodeJoin has not been created"
 	join := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "robots.server-02", Labels: map[string]string{MachineLabel: machine.Name}},
 		Spec:   rlarkv1alpha1.NodeJoinSpec{ClusterID: "robots", NodeName: "server-02"},
 		Status: rlarkv1alpha1.NodeJoinStatus{Phase: "Running", Stage: "Install"}}
@@ -100,6 +102,22 @@ func TestServerMachineProjectsNodeJoinWithoutRobotInspection(t *testing.T) {
 	}
 	if inspections.calls != 0 || stored.Status.Phase != stationv1alpha1.MachineAdmitted || stored.Status.NodeJoin == nil || stored.Status.NodeJoin.Phase != "Running" || stored.Status.NodeJoin.Stage != "Install" {
 		t.Fatalf("server NodeJoin projection: inspections=%d status=%+v", inspections.calls, stored.Status)
+	}
+	if stored.Status.Message != "" {
+		t.Fatalf("a join that runs keeps the text of one not created: %q", stored.Status.Message)
+	}
+	join.Status = rlarkv1alpha1.NodeJoinStatus{Phase: "Failed", Stage: "Install", Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: "Tunnel", Message: "up"}, {Name: "Install", Message: "no space left on device"}}}
+	if err := c.Update(ctx, join); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status.Problem != stationv1alpha1.MachineJoinBlocked || stored.Status.Message != "no space left on device" || stored.Status.NodeJoin.Reason != "NodeJoinFailed" {
+		t.Fatalf("a failed server join: %+v", stored.Status)
 	}
 }
 
@@ -1113,6 +1131,7 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			machine := discoveredMachine(1, true)
+			machine.UID, machine.CreationTimestamp = "machine-uid", metav1.Time{} // the fake API gives its operations no time either
 			r, c, inspections := machineFixture(t, machine)
 			inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
 			stored := &stationv1alpha1.Machine{}
@@ -1148,6 +1167,19 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 			returned := reconcile()
 			if returned.Spec.Action != "Return" || returned.Spec.Holder != RobotHeldVendor || returned.Status.Phase != "" {
 				t.Fatalf("no return of its own began: %s %+v %+v", stored.Status.Operation, returned.Spec, returned.Status)
+			}
+			// A pass whose status write was lost comes again: it finds the return it began.
+			if err := c.Get(ctx, client.ObjectKeyFromObject(machine), stored); err != nil {
+				t.Fatal(err)
+			}
+			stored.Status.Phase, stored.Status.Operation = stationv1alpha1.MachineJoined, joined.Name
+			if err := c.Status().Update(ctx, stored); err != nil {
+				t.Fatal(err)
+			}
+			now := r.Now()
+			r.Now = func() time.Time { return now.Add(2 * time.Second) }
+			if again := reconcile(); again.Name != returned.Name {
+				t.Fatalf("a second return began: %s beside %s", again.Name, returned.Name)
 			}
 		})
 	}

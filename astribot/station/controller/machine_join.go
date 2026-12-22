@@ -123,29 +123,29 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 	if offline {
 		operation.Annotations[robotOfflineOperation] = "true"
 	}
-	if err := r.Client.Create(ctx, operation); apierrors.IsAlreadyExists(err) {
-		// This request joined the machine already, as a node removed since:
-		// it is spent, and the machine waits to be admitted again.
+	for err := r.Client.Create(ctx, operation); err != nil; err = r.Client.Create(ctx, operation) {
+		if !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("start the join of Machine %s: %w", machine.Name, err)
+		}
 		joined := &stationv1alpha1.NodeOperation{}
 		if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(operation), joined); err != nil {
 			return fmt.Errorf("read the join of Machine %s: %w", machine.Name, err)
 		}
+		// This request joined the machine already, as a node removed since:
+		// it is spent, and the machine waits to be admitted again.
 		if joined.Status.Phase == "Succeeded" && AdmissionNodeRemoved(admission) {
 			status.Phase, status.ClusterID, status.NodeName, status.Operation = stationv1alpha1.MachineDiscovered, "", "", ""
 			status.Problem, status.Message = "", "its node was removed; admit it again to join"
 			return nil
 		}
-		if joined.Spec.RequestID != requestID || joined.CreationTimestamp.Before(&machine.CreationTimestamp) {
-			// Another request's record under this name, or an earlier Machine's of the same name: the Machine was
-			// made anew since (its generations begin again) and its earlier operations stayed. Following it would
-			// take that request's end for this one's, so this request gets a name of its own.
-			operation.Name += "-" + strconv.FormatInt(r.Now().Unix(), 36)
-			if err := r.Client.Create(ctx, operation); err != nil {
-				return fmt.Errorf("start the join of Machine %s: %w", machine.Name, err)
-			}
+		if operation.Name != operationName || joined.Spec.RequestID == requestID && !joined.CreationTimestamp.Before(&machine.CreationTimestamp) {
+			break // this request's own, made by a pass before
 		}
-	} else if err != nil {
-		return fmt.Errorf("start the join of Machine %s: %w", machine.Name, err)
+		// Another request's record under this name, or an earlier Machine's of the same name: the Machine was
+		// made anew since (its generations begin again) and its earlier operations stayed. Following it would
+		// take that request's end for this one's, so this request gets a name of its own, the same at every pass:
+		// a pass whose status was not written finds the operation it made.
+		operation.Name += "-" + string(machine.UID)
 	}
 	status.Phase, status.Operation, status.Problem, status.Message = stationv1alpha1.MachineAdmitted, operation.Name, "", ""
 	return nil
