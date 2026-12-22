@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as cameras from "../dist/test/astribot/lib/cameras.js";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
@@ -133,4 +134,61 @@ test("the robots' keys say why they are missing, except to one who may not read 
   };
   assert.equal(await drawn(new ApiError(403, "forbidden")), null);
   assert.match((await drawn(new ApiError(502, "Station API request failed"))).props.children.join(""), /Station API request failed/);
+});
+
+test("the card's stream writes its rate, its frame age and why it is refused, and leaves its last frame as the still", async () => {
+  const clock = { now: 1000 };
+  const browser = fakeWindow();
+  const frames = [];
+  const revoked = [];
+  const kept = [];
+  const keepShot = (view, shot) => kept.push([view, shot.url, shot.age]);
+  const image = { src: "", removeAttribute() { this.src = ""; } };
+  const metrics = { textContent: "" };
+  const label = { textContent: "", title: "" };
+  let preview;
+  const props = { streaming: true };
+  const mounted = mountHook("components/useCameraWallMedia.ts", {
+    "../i18n": { bilingual },
+    "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
+    "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
+  }, (module) => module.useCameraMjpegStream({
+    ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
+    bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
+    keepShot,
+  }), {
+    document: { hidden: false },
+    performance: { now: () => clock.now },
+    URL: { revokeObjectURL: (url) => revoked.push(url) },
+    window: { ...browser.window, requestAnimationFrame: (paint) => frames.push(paint), cancelAnimationFrame: () => {} },
+  });
+  const draw = () => frames.splice(0).forEach((paint) => paint());
+
+  preview.onDisconnected("stream limit reached");
+  assert.equal(label.textContent, "Snapshots");
+  assert.match(label.title, /did not start: stream limit reached/);
+
+  for (const url of ["one", "two", "three"]) {
+    preview.onFrame(url, { ageSeconds: 0.2, fetchMs: 30, receivedAt: clock.now });
+    clock.now += 500;
+  }
+  draw();
+  assert.equal(metrics.textContent, "Head · Frame age 200 ms · Fetch 30 ms");
+  assert.equal(image.src, "three");
+  assert.deepEqual(revoked, ["one"]);
+  for (const tick of browser.timers.values()) tick();
+  assert.equal(label.textContent, "Measured 1.3 FPS");
+  clock.now += 10000;
+  for (const tick of browser.timers.values()) tick();
+  assert.match(metrics.textContent, /Stale frame$/);
+  await settled();
+  assert.equal(mounted.current, true);
+
+  props.streaming = false;
+  mounted.render();
+  assert.deepEqual(kept, [["head", "three", 0.2]]);
+  assert.deepEqual(revoked, ["one", "two"]);
+  assert.equal(image.src, "");
+  assert.equal(label.textContent, "Snapshots");
+  assert.equal(browser.timers.size, 0);
 });

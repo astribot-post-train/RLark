@@ -3,10 +3,7 @@ import { requestJson } from "../../api";
 import { camerasPath, type CameraMediaClient, type CamerasReport } from "../lib/cameras";
 import { cameraClockSample, type CameraClock } from "../lib/cameraLatency";
 
-const clockCache = new Map<
-  string,
-  { sample: CameraClock; expiresAt: number }
->();
+const clockCache = new Map<string, { sample: CameraClock; expiresAt: number }>();
 
 async function sampleBestClock(
   path: string,
@@ -75,6 +72,6 @@ export function useCameraClock(
       document.removeEventListener("visibilitychange", visibility);
       stop();
     };
-  }, [node, namespace, enabled, cacheKey, path, loadJson]);
+  }, [enabled, cacheKey, path, loadJson]);
   return sample;
 }
