@@ -75,6 +75,15 @@ func TestPostgresMigrationBootstrapIdempotent(t *testing.T) {
 	if user, err := store.GetUser(ctx, created.ID); err != nil || user.Role != roleRobotOperator {
 		t.Fatalf("robot operator after migration role=%q, error=%v", user.Role, err)
 	}
+	if err := store.DeleteUser(ctx, "u_user"); err != nil {
+		t.Fatalf("delete built-in account: %v", err)
+	}
+	if err := store.MigrateAndBootstrap(ctx); err != nil {
+		t.Fatalf("restart after deleting a built-in account: %v", err)
+	}
+	if _, err := store.GetUser(ctx, "u_user"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a deleted built-in account came back: %v", err)
+	}
 	now := time.Now().UTC()
 	if err := store.TouchLogin(ctx, created.ID, now); err != nil {
 		t.Fatalf("touch login: %v", err)

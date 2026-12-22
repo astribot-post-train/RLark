@@ -4,7 +4,7 @@
 
 ## Runtime
 
-Run `astribot/cmd/astribot-iam` with `--db-config` pointing at the existing RLark PostgreSQL configuration. Startup applies the versioned `astribot_iam_*` migrations under an advisory transaction lock and idempotently bootstraps `admin` / `astribot` (`admin`, `u_admin`) and `user` / `123` (`operator`, `u_user`). Bootstrap passwords are bcrypt-hashed at cost 12. Change them after first login. User-created and reset passwords require at least eight characters and fit bcrypt's 72-byte input limit.
+Run `astribot/cmd/astribot-iam` with `--db-config` pointing at the existing RLark PostgreSQL configuration. Startup applies the versioned `astribot_iam_*` migrations under an advisory transaction lock and, only while there is no account at all, creates `admin` / `astribot` (`admin`, `u_admin`) and `user` / `123` (`operator`, `u_user`); a built-in account that was deleted stays deleted. Bootstrap passwords are bcrypt-hashed at cost 12. Change them after first login. User-created and reset passwords require at least eight characters and fit bcrypt's 72-byte input limit.
 
 The default listener is `:8081`. `--session-ttl` defaults to `168h`. Login issues a 32-byte opaque token, stores only its SHA-256 digest, and sets the HttpOnly `astribot_session` cookie with SameSite=Lax. Configure `--cookie-secure=true` when TLS terminates before the service.
 

@@ -4,7 +4,7 @@
 
 ## 运行
 
-运行 `astribot/cmd/astribot-iam`，通过 `--db-config` 指向现有 RLark PostgreSQL 配置。服务启动时使用 advisory transaction lock 执行版本化 `astribot_iam_*` 迁移，并幂等引导 `admin` / `astribot`（角色 `admin`，ID `u_admin`）和 `user` / `123`（角色 `operator`，ID `u_user`）。引导密码使用 bcrypt cost 12 哈希。首次登录后应修改默认密码。新建和重置密码至少为 8 个字符，且不超过 bcrypt 的 72 字节输入上限。
+运行 `astribot/cmd/astribot-iam`，通过 `--db-config` 指向现有 RLark PostgreSQL 配置。服务启动时使用 advisory transaction lock 执行版本化 `astribot_iam_*` 迁移，并只在还没有任何账号时创建 `admin` / `astribot`（角色 `admin`，ID `u_admin`）和 `user` / `123`（角色 `operator`，ID `u_user`），删掉的内置账号不会再出现。引导密码使用 bcrypt cost 12 哈希。首次登录后应修改默认密码。新建和重置密码至少为 8 个字符，且不超过 bcrypt 的 72 字节输入上限。
 
 默认监听地址为 `:8081`，`--session-ttl` 默认 `168h`。登录签发 32 字节不透明 token，仅保存其 SHA-256 摘要，并设置 HttpOnly、SameSite=Lax 的 `astribot_session` Cookie。TLS 在服务前终止时应设置 `--cookie-secure=true`。
 

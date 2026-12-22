@@ -69,6 +69,25 @@ func (s *PostgresStore) MigrateAndBootstrap(ctx context.Context) (result error) 
 			return fmt.Errorf("record IAM migration %d: %w", version, err)
 		}
 	}
+	if err := bootstrapUsers(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit IAM migrations: %w", err)
+	}
+	return nil
+}
+
+// bootstrapUsers creates the first accounts of an installation that has none. Once any account exists the built-in
+// ones are an administrator's to delete, and a restart must not bring them back with their documented passwords.
+func bootstrapUsers(ctx context.Context, tx bun.Tx) error {
+	var hasUsers bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM astribot_iam_users)`).Scan(&hasUsers); err != nil {
+		return fmt.Errorf("check IAM users: %w", err)
+	}
+	if hasUsers {
+		return nil
+	}
 	for _, account := range []struct {
 		id, username, display string
 		role                  Role
@@ -78,13 +97,9 @@ func (s *PostgresStore) MigrateAndBootstrap(ctx context.Context) (result error) 
 		if err != nil {
 			return fmt.Errorf("hash bootstrap password: %w", err)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO astribot_iam_users(id,username,display_name,role,password_hash) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, account.id, account.username, account.display, account.role, string(hash))
-		if err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO astribot_iam_users(id,username,display_name,role,password_hash) VALUES(?,?,?,?,?)`, account.id, account.username, account.display, account.role, string(hash)); err != nil {
 			return fmt.Errorf("bootstrap IAM user %s: %w", account.username, err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit IAM migrations: %w", err)
 	}
 	return nil
 }
