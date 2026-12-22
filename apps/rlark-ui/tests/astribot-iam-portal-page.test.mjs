@@ -115,7 +115,7 @@ test("the way back is a path of this origin only", () => {
 const { landingPath } = loginPaths();
 
 test("the successful sign-in uses the IAM role to choose the default console", () => {
-  assert.match(login, /window\.location\.replace\(landingPath\(readNext\(\), o\.role\)\);/);
+  assert.match(login, /window\.location\.replace\(landingPath\(readNext\(\), role\)\);/);
   for (const search of ["", "?next=/", "?next=%2F", "?next=/?lang=zh", "?next=/overview", "?next=/overview?lang=zh"]) {
     assert.equal(landingPath(readNext(search), "admin"), "/admin", search);
     assert.equal(landingPath(readNext(search), "operator"), readNext(search), search);

@@ -111,7 +111,7 @@ test("a prefix login keeps Location targets and next under /rlark, and root logi
   assert.ok(pathSource);
   const loginPaths = (pathname, search = "") =>
     new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({
-      location: { search, pathname },
+      location: { search, pathname, href: `https://console.example${pathname}${search}` },
     });
   const atRoot = loginPaths("/login");
   const atPrefix = loginPaths("/rlark/login");

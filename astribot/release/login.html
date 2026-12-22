@@ -240,22 +240,41 @@
 <script>
 (function () {
   var zh = (navigator.language || "").toLowerCase().indexOf("zh") === 0;
-  var t = {
-    title: zh ? "登陆" : "Sign in",
-    user: zh ? "用户名" : "Username",
-    pass: zh ? "密码" : "Password",
-    login: zh ? "登录" : "Sign in",
-    busy: zh ? "登录中…" : "Signing in…",
-    bad: zh ? "账号或密码错误" : "Invalid credentials",
-    disabled: zh ? "账号已停用" : "Account disabled",
-    rate: zh ? "尝试过于频繁，请稍后再试" : "Too many attempts, try again shortly",
-    sessionChanged: zh ? "浏览器未切换到刚登录的账号，请重试。" : "The browser did not switch to the account you just signed in with. Try again.",
-    failed: zh ? "暂时无法登录，请稍后重试" : "Sign-in is temporarily unavailable. Try again shortly.",
-    show: zh ? "显示" : "Show",
-    hide: zh ? "隐藏" : "Hide",
-    showPassword: zh ? "显示密码" : "Show password",
-    hidePassword: zh ? "隐藏密码" : "Hide password"
+  var texts = {
+    zh: {
+      title: "登陆",
+      user: "用户名",
+      pass: "密码",
+      login: "登录",
+      busy: "登录中…",
+      bad: "账号或密码错误",
+      disabled: "账号已停用",
+      rate: "尝试过于频繁，请稍后再试",
+      sessionChanged: "浏览器未切换到刚登录的账号，请重试。",
+      failed: "暂时无法登录，请稍后重试",
+      show: "显示",
+      hide: "隐藏",
+      showPassword: "显示密码",
+      hidePassword: "隐藏密码"
+    },
+    en: {
+      title: "Sign in",
+      user: "Username",
+      pass: "Password",
+      login: "Sign in",
+      busy: "Signing in…",
+      bad: "Invalid credentials",
+      disabled: "Account disabled",
+      rate: "Too many attempts, try again shortly",
+      sessionChanged: "The browser did not switch to the account you just signed in with. Try again.",
+      failed: "Sign-in is temporarily unavailable. Try again shortly.",
+      show: "Show",
+      hide: "Hide",
+      showPassword: "Show password",
+      hidePassword: "Hide password"
+    }
   };
+  var t = zh ? texts.zh : texts.en;
   if (!zh) {
     document.documentElement.lang = "en";
     document.title = "Astribot Post-Training RL Platform";
@@ -280,9 +299,11 @@
     if (/^%2f/i.test(value)) {
       try { value = decodeURIComponent(value); } catch (e) { return join("/"); }
     }
-    if (/[\x00-\x1f\x7f]/.test(value) || value.charAt(0) !== "/" || value.charAt(1) === "/" || value.charAt(1) === "\\") return join("/");
+    var controlCharacters = /[\x00-\x1f\x7f]/.test(value);
+    var ownPath = /^\/(?![\/\\])/.test(value);
+    if (controlCharacters || !ownPath) return join("/");
     if (root && /^\/fleet(?:[/?#]|$)/.test(value)) {
-      var target = new URL(value, window.location.href || "https://console.invalid/");
+      var target = new URL(value, window.location.href);
       return /^\/fleet(?:\/|$)/.test(target.pathname) ? target.pathname + target.search + target.hash : join("/");
     }
     return join(value);
@@ -315,6 +336,37 @@
     go.disabled = false;
     submitLabel.textContent = t.login;
   }
+  // What an earlier account left in this tab, and the other tabs, which follow the new session.
+  function forgetPreviousAccount() {
+    try {
+      ["rlark-auth-token", "rlark-auth-role", "rlark-admin-auth", "rlark-admin-user-name", "rlark-user-auth", "rlark-user-name"].forEach(function (key) {
+        sessionStorage.removeItem(key);
+      });
+    } catch (e) {}
+    try {
+      var channel = new BroadcastChannel("astribot-iam");
+      channel.postMessage("login");
+      channel.close();
+    } catch (e) {}
+  }
+  // Signs in and returns the account's role, or undefined once the failure is shown.
+  async function signIn(username, password) {
+    var response = await fetch(join("/api/iam/login"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ username: username, password: password })
+    });
+    if (!response.ok) {
+      var errors = { 401: t.bad, 403: t.disabled, 429: t.rate };
+      return fail(errors[response.status] || t.failed);
+    }
+    var signedIn = await response.json();
+    var verify = await fetch(join("/api/iam/session"), { credentials: "same-origin", cache: "no-store" });
+    var current = verify.ok && await verify.json();
+    if (!current || current.token !== signedIn.token || current.role !== signedIn.role) return fail(t.sessionChanged);
+    return signedIn.role;
+  }
   form.addEventListener("submit", async function (ev) {
     ev.preventDefault();
     if (go.disabled) return;
@@ -322,39 +374,10 @@
     go.disabled = true;
     submitLabel.textContent = t.busy;
     try {
-      var r = await fetch(join("/api/iam/login"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ username: document.getElementById("username").value.trim(), password: pwd.value })
-      });
-      if (!r.ok) {
-        var errors = { 401: t.bad, 403: t.disabled, 429: t.rate };
-        fail(errors[r.status] || t.failed);
-        return;
-      }
-      var o = await r.json();
-      if (!o || typeof o.token !== "string" || !o.token || ["admin", "operator", "viewer", "robot-operator"].indexOf(o.role) === -1) {
-        fail(t.failed);
-        return;
-      }
-      var verify = await fetch(join("/api/iam/session"), { credentials: "same-origin", cache: "no-store" });
-      var current = verify.ok && await verify.json();
-      if (!current || current.token !== o.token || current.role !== o.role) {
-        fail(t.sessionChanged);
-        return;
-      }
-      try {
-        ["rlark-auth-token", "rlark-auth-role", "rlark-admin-auth", "rlark-admin-user-name", "rlark-user-auth", "rlark-user-name"].forEach(function (key) {
-          sessionStorage.removeItem(key);
-        });
-      } catch (e) {}
-      try {
-        var channel = new BroadcastChannel("astribot-iam");
-        channel.postMessage("login");
-        channel.close();
-      } catch (e) {}
-      window.location.replace(landingPath(readNext(), o.role));
+      var role = await signIn(document.getElementById("username").value.trim(), pwd.value);
+      if (!role) return;
+      forgetPreviousAccount();
+      window.location.replace(landingPath(readNext(), role));
     } catch (e) {
       fail(t.failed);
     }
