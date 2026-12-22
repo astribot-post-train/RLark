@@ -17,32 +17,51 @@ export function useSiteInsights(
   savedEvents: ScanEvent[],
   zh: boolean,
 ) {
-  const [machines, setMachines] = useState<Machine[]>([]);
-  const [siteNodes, setSiteNodes] = useState<SiteNode[]>([]);
+  // Undefined until read once; a failed read keeps the values read before and is named in error.
+  const [readMachines, setMachines] = useState<Machine[]>();
+  const [nodesByCluster, setNodesByCluster] = useState<Record<string, SiteNode[]>>({});
   const [clusterDisplayNames, setClusterDisplayNames] = useState<Record<string, string>>({});
-  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
   const requestRef = useRef(0);
 
   const loadInsights = useCallback(async (view: SiteNetworkView) => {
     const request = ++requestRef.current;
     const clusterIDs = [...new Set(view.sites.flatMap((site) => site.clusters))];
-    const [machineResult, nodeResults, clusterSummaries] = await Promise.all([
-      machinesApi.list().catch(() => ({ items: [] as Machine[], classes: {} })),
-      Promise.all(clusterIDs.map((cluster) => siteNodesApi.list(cluster).catch(() => ({ items: [] as SiteNode[] })))),
-      clustersApi.list<ClusterSummary>().catch(() => [] as ClusterSummary[]),
+    const [[machineResult, clusterResult], nodeResults] = await Promise.all([
+      Promise.allSettled([machinesApi.list(), clustersApi.list<ClusterSummary>()]),
+      Promise.allSettled(clusterIDs.map((cluster) => siteNodesApi.list(cluster))),
     ]);
     if (request !== requestRef.current) return;
-    setMachines(machineResult.items);
-    setSiteNodes(nodeResults.flatMap((result) => result.items));
-    setClusterDisplayNames(
+    const failures: string[] = [];
+    const failed = (what: string, reason: unknown) => failures.push(`${what}: ${(reason as Error).message}`);
+    if (machineResult.status === "fulfilled") setMachines(machineResult.value.items);
+    else failed(zh ? "机器列表" : "machines", machineResult.reason);
+    if (clusterResult.status === "fulfilled") {
+      setClusterDisplayNames(
+        Object.fromEntries(
+          clusterResult.value
+            .map((cluster) => [cluster.id, cluster.name] as const)
+            .filter(([, name]) => Boolean(name)),
+        ),
+      );
+    } else failed(zh ? "集群名称" : "cluster names", clusterResult.reason);
+    const nodes: Record<string, SiteNode[]> = {};
+    nodeResults.forEach((result, index) => {
+      if (result.status === "fulfilled") nodes[clusterIDs[index]] = result.value.items;
+      else failed(zh ? `${clusterIDs[index]} 的场站节点` : `site nodes of ${clusterIDs[index]}`, result.reason);
+    });
+    setNodesByCluster((current) =>
       Object.fromEntries(
-        clusterSummaries
-          .map((cluster) => [cluster.id, cluster.name] as const)
-          .filter(([, name]) => Boolean(name)),
+        clusterIDs.flatMap((id) => {
+          const known = nodes[id] ?? current[id];
+          return known ? [[id, known]] : [];
+        }),
       ),
     );
-    setLoaded(true);
-  }, []);
+    setError(failures.join(zh ? "；" : "; "));
+  }, [zh]);
+  const machines = useMemo(() => readMachines ?? [], [readMachines]);
+  const siteNodes = useMemo(() => Object.values(nodesByCluster).flat(), [nodesByCluster]);
 
   const now = Date.now();
   const siteLoad = useMemo(
@@ -94,11 +113,11 @@ export function useSiteInsights(
 
   const siteOnline = useMemo(
     () =>
-      (data?.sites ?? []).map((site) => {
+      (data?.sites ?? []).filter((site) => site.clusters.some((id) => id in nodesByCluster)).map((site) => {
         const nodes = siteNodes.filter((node) => site.clusters.includes(node.cluster_id));
         return { name: site.name, online: nodes.filter((node) => node.online).length, total: nodes.length };
       }),
-    [data, siteNodes],
+    [data, siteNodes, nodesByCluster],
   );
 
   const joining = machines.filter((machine) => machine.joining).length;
@@ -116,7 +135,9 @@ export function useSiteInsights(
   }, [machines, savedEvents, now, zh]);
 
   return {
-    loaded,
+    error,
+    machinesRead: Boolean(readMachines),
+    nodesRead: Object.keys(nodesByCluster).length > 0,
     now,
     clusterDisplayNames,
     siteLoad,

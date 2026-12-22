@@ -69,6 +69,12 @@ export function NetworkDiagnostics({
   const observedGeneration = data.status?.observedGeneration;
   const hostKeyCount = data.nodeClasses.reduce((count, item) => count + (item.hostKeyFingerprints?.length ?? 0), 0);
 
+  const robotStatus = insights.error
+    ? { className: "status-failed", text: zh ? "部分读取失败" : "Partly unread" }
+    : insights.nodesRead
+      ? { className: "status-online", text: zh ? "实时" : "Live" }
+      : { className: "status-stopped", text: zh ? "读取中" : "Loading" };
+
   return (
     <details className="site-network-diagnostics astribot-panel-card astribot-disclosure">
       <summary className="site-network-diagnostics-summary">
@@ -204,6 +210,11 @@ export function NetworkDiagnostics({
             <span>{zh ? "扫描活动与设备状态" : "Scan activity and device status"}</span>
             <ChevronDown className="astribot-disclosure-chevron" size={15} aria-hidden="true" />
           </summary>
+          {insights.error && (
+            <p className="site-network-warning" role="alert">
+              {zh ? `读取失败，保留上次读到的数据：${insights.error}` : `Could not be read, showing the last data: ${insights.error}`}
+            </p>
+          )}
           <section className="site-network-bottom">
             <article className="site-network-card">
               <header className="site-network-card-head">
@@ -216,9 +227,9 @@ export function NetworkDiagnostics({
                 </button>
               </header>
               <ul className="site-network-event-list">
-                {!insights.loaded || insights.eventItems.length === 0 ? (
+                {!insights.machinesRead || insights.eventItems.length === 0 ? (
                   <li className="site-network-empty">
-                    {insights.loaded ? (zh ? "暂无扫描事件" : "No scan activity yet") : zh ? "正在读取…" : "Loading…"}
+                    {insights.machinesRead ? (zh ? "暂无扫描事件" : "No scan activity yet") : zh ? "正在读取…" : "Loading…"}
                   </li>
                 ) : (
                   insights.eventItems.map((event, index) => (
@@ -254,11 +265,11 @@ export function NetworkDiagnostics({
                         <small>{site.name}</small>
                       </span>
                       <span>
-                        {insights.loaded ? `${site.count} ${zh ? "台" : site.count === 1 ? "machine" : "machines"}` : "—"} <small>· {site.hubs} Hub</small>
+                        {insights.machinesRead ? `${site.count} ${zh ? "台" : site.count === 1 ? "machine" : "machines"}` : "—"} <small>· {site.hubs} Hub</small>
                       </span>
                     </span>
                     <span className="site-network-load-bar">
-                      <i style={{ width: `${insights.loaded ? Math.round((site.count / insights.maxLoad) * 100) : 0}%` }} />
+                      <i style={{ width: `${insights.machinesRead ? Math.round((site.count / insights.maxLoad) * 100) : 0}%` }} />
                     </span>
                   </button>
                 ))}
@@ -276,27 +287,27 @@ export function NetworkDiagnostics({
                   <h3><Server size={15} />{zh ? "Astribot 机器人" : "Astribot robots"}</h3>
                   <p>{zh ? "在线、电源、相机与站点" : "Online, power, cameras and sites"}</p>
                 </div>
-                <span className={`status ${insights.loaded ? "status-online" : "status-stopped"}`}>
+                <span className={`status ${robotStatus.className}`}>
                   <i />
-                  {insights.loaded ? (zh ? "实时" : "Live") : zh ? "读取中" : "Loading"}
+                  {robotStatus.text}
                 </span>
               </header>
               <div className="site-network-robot-hero">
-                <strong>{insights.loaded ? insights.robotsOnline : "—"}</strong>
+                <strong>{insights.nodesRead ? insights.robotsOnline : "—"}</strong>
                 <span>{zh ? "台在线" : "online"}</span>
                 <span className="status status-stopped">
-                  {zh ? `共 ${insights.robots.length} 台` : `${insights.robots.length} total`}
+                  {!insights.nodesRead ? "—" : zh ? `共 ${insights.robots.length} 台` : `${insights.robots.length} total`}
                 </span>
               </div>
               <dl className="site-network-robot-facts">
                 <div>
                   <dt>{zh ? "机器人在线" : "Robots online"}</dt>
-                  <dd>{insights.loaded ? `${insights.robotsOnline}/${insights.robots.length}` : "—"}</dd>
+                  <dd>{insights.nodesRead ? `${insights.robotsOnline}/${insights.robots.length}` : "—"}</dd>
                 </div>
                 <div>
                   <dt>{zh ? "电源" : "Power"}</dt>
                   <dd>
-                    {insights.loaded && insights.robots.length
+                    {insights.nodesRead && insights.robots.length
                       ? `${insights.power.ready} ${zh ? "正常" : "ok"} · ${insights.power.fault} ${zh ? "故障" : "fault"} · ${insights.power.other} ${zh ? "其他" : "other"}`
                       : "—"}
                   </dd>
@@ -304,19 +315,19 @@ export function NetworkDiagnostics({
                 <div>
                   <dt>{zh ? "相机" : "Cameras"}</dt>
                   <dd>
-                    {insights.loaded && insights.cameraStats.total
+                    {insights.nodesRead && insights.cameraStats.total
                       ? `${insights.cameraStats.ok}/${insights.cameraStats.total} ${zh ? "正常" : "ok"}`
                       : "—"}
                   </dd>
                 </div>
                 <div>
                   <dt>{zh ? "正在入网" : "Joining"}</dt>
-                  <dd>{insights.loaded ? insights.joining : "—"}</dd>
+                  <dd>{insights.machinesRead ? insights.joining : "—"}</dd>
                 </div>
                 <div>
                   <dt>{zh ? "站点在线" : "Sites online"}</dt>
                   <dd>
-                    {insights.loaded && insights.siteOnline.length
+                    {insights.nodesRead && insights.siteOnline.length
                       ? insights.siteOnline.map((item) => `${item.name} ${item.online}/${item.total}`).join(" · ")
                       : "—"}
                   </dd>

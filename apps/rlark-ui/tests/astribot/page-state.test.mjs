@@ -171,3 +171,32 @@ test("a refused delete is told in the station's own dialog", async () => {
   await actions().removeRecord({ metadata: { name: "robot" }, spec: { nodeUID: "uid" } });
   assert.deepEqual(plain(actions().actionError), { key: "robot", message: "still reports" });
 });
+
+test("the site insights keep what was read and name what cannot be", async () => {
+  const { react, render } = hookRuntime();
+  let down = true;
+  const { useSiteInsights } = loadPage("useSiteInsights.ts", {
+    react,
+    "../../backend": { clustersApi: { list: async () => [] } },
+    "../api": {
+      machinesApi: { list: () => down ? refused("403") : Promise.resolve({ items: [{ name: "m" }] }) },
+      siteNodesApi: { list: () => down ? refused("502") : Promise.resolve({ items: [{ cluster_id: "one", online: true }] }) },
+    },
+    "../lib/cameras": { publishedCameras: () => undefined },
+    "../lib/siteNetwork": siteNetwork,
+    "../lib/machine.js": machine,
+    "../lib/robotPower.js": { ...robotPower, isRobotNode: () => true },
+  });
+  const view = { sites: [{ name: "lab", clusters: ["one"] }] };
+  const insights = () => render(() => useSiteInsights(view, new Map(), [], false));
+  await insights().loadInsights(view);
+  assert.deepEqual([insights().machinesRead, insights().nodesRead], [false, false]);
+  assert.equal(insights().error, "machines: 403; site nodes of one: 502");
+  down = false;
+  await insights().loadInsights(view);
+  assert.equal(insights().error, "");
+  down = true;
+  await insights().loadInsights(view);
+  assert.deepEqual([insights().machinesRead, insights().robotsOnline], [true, 1]);
+  assert.match(insights().error, /502/);
+});
