@@ -84,7 +84,7 @@ func TestNvidiaDriverSwitches(t *testing.T) {
 
 // A download the proxy cuts off for good is kept for the next pass to resume; one the server refuses to resume is not.
 func TestNvidiaDriverKeepsPartialDownload(t *testing.T) {
-	for curlStatus, kept := range map[string]bool{"7": true, "22": false} {
+	for curlStatus, kept := range map[string]bool{"7": true, "22": false, "33": false} {
 		test := driverCase{loaded: "1.0", uncached: true}
 		node := fakeDriverNode(t, test)
 		curl := "#!/bin/sh\nwhile [ $1 != -o ]; do shift; done; echo half > $2; exit " + curlStatus + "\n"

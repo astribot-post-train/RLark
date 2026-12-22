@@ -85,9 +85,9 @@ spec:
                   sleep 10 & wait $!
                 done
                 verified "$file.part" "$sha256" && on_node mv "$file.part" "$file" && return
-                # After a failed connection the next pass resumes it. 22 is an HTTP error, also the answer to resuming a
-                # file that is already whole: with the wrong sha256 it would never be replaced.
-                case $status in 0|22) on_node rm -f "$file.part" ;; esac
+                # After a failed connection the next pass resumes it. After these it never could: 22 is an HTTP error, also
+                # the answer to resuming a file that is already whole; 33 is a server that cannot resume.
+                case $status in 0|22|33) on_node rm -f "$file.part" ;; esac
                 return 1
               }
               fetch_packages() {
