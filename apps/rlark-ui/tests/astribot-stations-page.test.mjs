@@ -448,7 +448,7 @@ test("an offline robot offers a bounded re-check and says where the browser stop
   assert.match(stationDisplay, /export function stationRecoveryHint/);
   assert.match(stationDisplay, /现场或走带外接入/);
   assert.match(stationDisplay, /out-of-band path/);
-  assert.match(card, /stationRecoveryHint\(station, now, zh\)/);
+  assert.match(card, /stationRecoveryHint\(station, now!, zh\)/);
   assert.match(card, /station-tile-recovery/);
   assert.match(card, /station-tile-recovery-note/);
   assert.match(card, /station-tile-recheck/);

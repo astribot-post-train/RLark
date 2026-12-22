@@ -115,7 +115,7 @@ function LocateCallButton({ commands, disabled, zh }: {
   );
 }
 
-function RestartNote({ restart, now, zh }: { restart: StationRestart; now: number; zh: boolean }) {
+function RestartNote({ restart, now, zh }: { restart: StationRestart; now?: number; zh: boolean }) {
   const { request, outstanding, observation } = restart;
   if (request) {
     const view = restartProgressText(request, zh, observation, now);
@@ -143,7 +143,7 @@ export function StationTileStatus({
   restart?: StationRestart;
   powerRequest?: RobotPowerRequest;
   admin: boolean;
-  now: number;
+  now?: number;
   zh: boolean;
 }) {
   const t = bilingual(zh);

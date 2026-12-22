@@ -52,7 +52,8 @@ async function operatorCommands(answer) {
     return null;
   }));
   globalThis.fetch = async (_path, options) => {
-    const { robots } = JSON.parse(options.body);
+    const body = JSON.parse(options.body);
+    const robots = body.robots ?? [body];
     sent.push(robots.map((robot) => robot.request_id));
     return answer(robots);
   };
@@ -84,6 +85,27 @@ test("a lost answer is retried under the same request ID, a later press is a new
   await operate("ready", [station("s1u-1")]);
   assert.equal(sent[1][0], sent[0][0]);
   assert.notEqual(sent[2][0], sent[0][0]);
+});
+
+test("a refused restart says why and the next press is a new request", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const { operate, messages, sent } = await operatorCommands(([robot]) => Response.json(
+    { ...robot, status: 409, reason: "station target no longer matches the requested robot", created: false }, { status: 409 }));
+  await operate("restart", [station("s1u-1")]);
+  assert.equal(messages.at(-1), "已接收 0 / 1 条指令；未接收：s1u-1（机器人已更换、未登记或归厂商使用）");
+  await operate("restart", [station("s1u-1")]);
+  assert.notEqual(sent[1][0], sent[0][0]);
+});
+
+test("a restart no server answered keeps its request ID and its HTTP status", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const { operate, messages, sent } = await operatorCommands(() => new Response("<html>", { status: 502 }));
+  await operate("restart", [station("s1u-1")]);
+  await operate("restart", [station("s1u-1")]);
+  assert.equal(messages.at(-1), "请求失败（502）");
+  assert.equal(sent[1][0], sent[0][0]);
 });
 
 test("the guest page sends its own calls and refuses any other", async (t) => {
@@ -121,7 +143,7 @@ test("the guest page offers only the controls its station list can back", async 
   }));
   assert.match(page, /s1u-1/);
   assert.match(page, /所有电源与驱动态/);
-  for (const absent of ["实时流", "FPS", "所有型号", "所有区域", "所有占用态", "value=\"restarts\"", "已移除"])
+  for (const absent of ["实时流", "FPS", "所有型号", "所有区域", "所有占用态", "重启次数", "运行时间", "最近上报", "value=\"restarts\"", "已移除"])
     assert.ok(!page.includes(absent), absent);
 });
 
