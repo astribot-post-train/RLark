@@ -50,39 +50,45 @@ function useSiteNetwork(zh: boolean) {
   return { data, setData, loading, refreshing, loadError, readOnly, setReadOnly, load };
 }
 
+// A site's typed discovery, with the settings and the version it was started from.
+type Draft = { typed: SiteNetworkDiscovery; startedFrom?: SiteNetworkDiscovery; resourceVersion: string };
+
 // The site network with what has been typed over each site's discovery and not saved yet.
 export function useSiteDrafts(zh: boolean) {
   const t = bilingual(zh);
   const { setData, setReadOnly, ...network } = useSiteNetwork(zh);
   const { data, readOnly, load } = network;
-  const [unsaved, setUnsaved] = useState<Record<string, SiteNetworkDiscovery | undefined>>({});
+  const [unsaved, setUnsaved] = useState<Record<string, Draft | undefined>>({});
   const [notices, setNotices] = useState<Record<string, SiteNotice | undefined>>({});
   const [savedEvents, setSavedEvents] = useState<ScanEvent[]>([]);
   const { pending, error: actionError, setError, run } = useAction();
 
-  const draftOf = (site: SiteNetworkSite) => unsaved[site.name] ?? site.discovery ?? blankDiscovery;
-  const setDraft = (site: string, draft?: SiteNetworkDiscovery) =>
-    setUnsaved((current) => ({ ...current, [site]: draft }));
+  const draftOf = (site: SiteNetworkSite) => unsaved[site.name]?.typed ?? site.discovery ?? blankDiscovery;
+  const dropDraft = (site: string) => setUnsaved((current) => ({ ...current, [site]: undefined }));
   const setNotice = (site: string, notice?: SiteNotice) =>
     setNotices((current) => ({ ...current, [site]: notice }));
 
   const updateDraft = (site: SiteNetworkSite, update: (current: SiteNetworkDiscovery) => SiteNetworkDiscovery) => {
-    setUnsaved((current) => ({
-      ...current,
-      [site.name]: update(current[site.name] ?? site.discovery ?? blankDiscovery),
-    }));
+    setUnsaved((current) => {
+      const draft = current[site.name] ?? {
+        typed: site.discovery ?? blankDiscovery,
+        startedFrom: site.discovery,
+        resourceVersion: data!.resourceVersion,
+      };
+      return { ...current, [site.name]: { ...draft, typed: update(draft.typed) } };
+    });
     setNotice(site.name);
   };
 
   const discard = (site: SiteNetworkSite) => {
-    setDraft(site.name);
+    dropDraft(site.name);
     setNotice(site.name);
     setError("");
   };
 
   const showSaved = (site: string, saved: SiteNetworkView) => {
     setData(saved);
-    setDraft(site);
+    dropDraft(site);
     setNotice(site, { text: t("设置已保存。", "Settings saved."), tone: "success" });
     const event: ScanEvent = {
       at: new Date().toLocaleTimeString(zh ? "zh-CN" : "en-GB", { hour12: false }),
@@ -100,17 +106,20 @@ export function useSiteDrafts(zh: boolean) {
       return;
     }
     if (readOnly) return;
+    // A blank site is saved without a draft: from the settings shown.
+    const { startedFrom, resourceVersion } =
+      unsaved[site.name] ?? { startedFrom: site.discovery, resourceVersion: data!.resourceVersion };
     void run(async () => {
       setNotice(site.name);
       const ranges = draft.ranges.map((item) => item.trim()).filter(Boolean);
       try {
-        // The controller's status writes move the resourceVersion too: only settings other than those shown are another
-        // administrator's, and those keep the version read here, which the Gateway refuses.
+        // The controller's status writes move the resourceVersion too: only settings other than those the draft started
+        // from are another administrator's, and those keep the draft's version, which the Gateway refuses.
         const latest = await siteNetworkApi.get();
         const latestSite = latest.sites.find((item) => item.name === site.name);
-        const unchanged = JSON.stringify(latestSite?.discovery) === JSON.stringify(site.discovery);
+        const unchanged = JSON.stringify(latestSite?.discovery) === JSON.stringify(startedFrom);
         const saved = await siteNetworkApi.updateDiscovery(site.name, {
-          resourceVersion: (unchanged ? latest : data!).resourceVersion,
+          resourceVersion: unchanged ? latest.resourceVersion : resourceVersion,
           discovery: { ...draft, enabled: true, ranges },
         });
         showSaved(site.name, saved);
@@ -125,7 +134,7 @@ export function useSiteDrafts(zh: boolean) {
             tone: "warning",
           });
           await load(true);
-          setDraft(site.name);
+          dropDraft(site.name);
           return;
         }
         if (reason instanceof ApiError && reason.status === 403) setReadOnly(true);

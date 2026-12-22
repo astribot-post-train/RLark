@@ -34,9 +34,9 @@ async function edited(update) {
 
 const ranges = (page) => [...page.hook.current.draftOf(page.site()).ranges];
 
-test("a refresh keeps what is typed, and a save sends it for the version shown", async () => {
+test("a refresh keeps what is typed, and a save sends it for the latest version", async () => {
   const page = await edited((server) => { const saved = view("3", ["10.0.1.0/24"]); server.set(saved); return saved; });
-  page.server.set(view("2", ["10.0.9.0/24"]));
+  page.server.set(view("2", ["10.0.0.0/24"]));
   await page.reload();
   page.hook.render();
   assert.deepEqual([ranges(page), page.hook.current.isDirty("lab")], [[" 10.0.1.0/24 "], true]);
@@ -58,6 +58,18 @@ test("a save goes through when only the controller's status was written since th
 test("settings another administrator saved since the page read are not written over", async () => {
   const page = await edited((server) => { throw new ApiError(server.sent[0].resourceVersion === "2" ? 500 : 409, "conflict"); });
   page.server.set(view("2", ["10.0.9.0/24"]));
+  page.hook.current.save(page.site());
+  await settled();
+  assert.deepEqual([ranges(page), page.hook.current.notices.lab.tone, page.errors], [["10.0.9.0/24"], "warning", []]);
+});
+
+test("settings another administrator saved are not written over after a refresh has read them under the draft", async () => {
+  const page = await edited((server) => { throw new ApiError(server.sent[0].resourceVersion === "2" ? 500 : 409, "conflict"); });
+  page.server.set(view("2", ["10.0.9.0/24"]));
+  await page.reload();
+  page.hook.render();
+  page.hook.current.updateDraft(page.site(), (draft) => ({ ...draft, intervalSeconds: 60 }));
+  page.hook.render();
   page.hook.current.save(page.site());
   await settled();
   assert.deepEqual([ranges(page), page.hook.current.notices.lab.tone, page.errors], [["10.0.9.0/24"], "warning", []]);
