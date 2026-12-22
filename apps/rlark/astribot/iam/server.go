@@ -76,6 +76,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := strings.ToLower(strings.TrimSpace(req.Username))
+	// No account has such a name, and it may be as long as the request body: it is neither counted nor recorded.
+	if !validUsername(username) {
+		s.audit(r, "anonymous", "", "login", "", "failure", map[string]any{"reason": "invalid username"})
+		writeError(w, 401, "invalid credentials")
+		return
+	}
 	ip := clientIP(r)
 	if s.limited(username, ip) {
 		s.audit(r, "anonymous", "", "login", username, "failure", nil)
@@ -94,11 +100,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, ErrNotFound) || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
 		s.failed(username, ip)
-		actor := username
-		if actor == "" {
-			actor = "anonymous"
-		}
-		s.audit(r, actor, "", "login", username, "failure", nil)
+		s.audit(r, username, "", "login", username, "failure", nil)
 		writeError(w, 401, "invalid credentials")
 		return
 	}
