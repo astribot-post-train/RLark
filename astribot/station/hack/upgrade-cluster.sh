@@ -138,20 +138,6 @@ distribute_images() {
   stamp "images of $VERSION on every Ready node"
 }
 
-# switch_runtime NODE: the runtime every node's kubelet uses, the bundle's containerd-fleet
-# (upgrade.sh, PHASE=runtime). A switch from another runtime is made by a unit on
-# the node after the phase's Job ended, and is over when the node is Ready on it;
-# a switch that fails puts the old runtime back by itself.
-switch_runtime() {
-  local node=$1 runtime
-  job "$node" runtime
-  runtime=$(k -n "$NS" logs "job/$(job_name "kube-upgrade-runtime-$node")" 2>/dev/null | sed -n 's/.*the kubelet will run on \(containerd:\/\/[^:]*\):.*/\1/p')
-  [[ -n $runtime ]] || return 0
-  on_runtime() { [[ $(k get node "$node" -o jsonpath='{.status.nodeInfo.containerRuntimeVersion} {.status.conditions[?(@.type=="Ready")].status}') == "$runtime True" ]]; }
-  wait_seconds 300 on_runtime || fail "$node is not Ready on $runtime 5 min after its switch began: /var/lib/rlark/kube-upgrade/runtime-switch.log on it says why (a kubelet not healthy there is back on its old runtime)"
-  stamp "$node: Ready on $runtime"
-}
-
 # renew_device_plugins NODE: a container that ran through the kubelet's replacement
 # may have lost its devices: a GPU device plugin then offers none, or cannot see
 # them. The node's device-plugin pods are made anew, and what the node offers checked.
@@ -214,7 +200,7 @@ upgrade_node() {
   stamp "$node: kubeadm phase done in $(( $(date +%s) - t0 )) s"
   if [[ -n $drain ]]; then
     k drain "$node" --ignore-daemonsets --delete-emptydir-data --force --pod-selector='app!=rlark-kube-upgrade' --timeout=180s >/dev/null
-    switch_runtime "$node"
+    job "$node" runtime
   fi
   t0=$(date +%s)
   job "$node" kubelet

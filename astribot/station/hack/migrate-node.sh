@@ -2,7 +2,7 @@
 # Move a node from the cluster it is in to another registered cluster, without
 # logging in to it: an admission into the new cluster is written, and a Job in
 # the old cluster runs the bootstrap image on the node, which leaves the old
-# cluster and joins the new one (install.sh, step 0). The node keeps its
+# cluster and joins the new one (install.sh, leave_old_cluster). The node keeps its
 # container runtime and images, its WireGuard key, its tunnel address and
 # uplink. The same command serves every node of every cluster.
 #
