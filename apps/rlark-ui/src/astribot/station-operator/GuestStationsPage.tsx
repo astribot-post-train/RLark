@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { copy } from "../../i18n";
-import type { StationItem } from "../api";
 import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraView } from "../lib/cameras";
 
 import { type RobotPowerAction, robotPowerDesired, robotPowerAfter } from "../lib/robotPower.js";
@@ -9,6 +8,7 @@ import {
   computeFleetSummary, extractStationMeta, filterAndSortFleetItems, matchesSummaryFilter,
   type FleetPowerFilter, type FleetSortKey, type FleetStation, type FleetViewMode, type SummaryFilter,
 } from "../lib/stationFleet";
+import { keyOf } from "../lib/stationKeys";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
 import { FleetPagination } from "../components/FleetPagination";
 import { WALL_PAGE_SIZE } from "../lib/cameraWallLayout";
@@ -39,7 +39,6 @@ const phaseTabs = [
 const modes: [FleetViewMode, string][] = [["cards", "卡片"], ["wall", "监控墙"]];
 const idleRecheck = { pending: false, run: () => {} };
 const idleRejoin = { liveKey: "guest-operator", notice: "", pending: false, reason: "", press: () => {}, manual: () => {} };
-const metaKey = (item: StationItem) => `${item.metadata.namespace}/${item.metadata.name}`;
 
 interface GuestFilterState {
   search: string;
@@ -66,7 +65,7 @@ function computeGuestFleetData(
 ) {
   const fleet = stations.map(asFleet);
   const stationByKey = new Map(stations.map((s) => [guestStationKey(s), s]));
-  const metaByKey = new Map(fleet.map((item) => [metaKey(item), extractStationMeta(item)]));
+  const metaByKey = new Map(fleet.map((item) => [keyOf(item), extractStationMeta(item)]));
   const clusters = [...new Map(stations.filter((s) => s.spec.clusterID).map((s) =>
     [s.spec.clusterID, { id: s.spec.clusterID, name: s.spec.clusterID, agentNamespace: s.metadata.namespace || s.spec.clusterID }])).values()];
   const metrics = computeFleetSummary(fleet);
@@ -75,7 +74,7 @@ function computeGuestFleetData(
   }).filter((item) => {
     const itemPhase = stationPhase(item);
     return (!filters.phase || itemPhase === filters.phase)
-      && matchesSummaryFilter(metaByKey.get(metaKey(item))!, itemPhase, filters.summaryFilter);
+      && matchesSummaryFilter(metaByKey.get(keyOf(item))!, itemPhase, filters.summaryFilter);
   });
   const metas = [...metaByKey.values()];
   const cardPages = Math.max(1, Math.ceil(visible.length / cardPageSize));
@@ -175,7 +174,7 @@ function GuestStationGroups({
       <StationGroup
         key={id} name={id} zh
         online={items.filter((item) => stationPhase(item) === "Bound").length} total={items.length}
-        alerts={items.filter((item) => metaByKey.get(metaKey(item))!.alertSeverity > 0).length}
+        alerts={items.filter((item) => metaByKey.get(keyOf(item))!.alertSeverity > 0).length}
         collapsed={collapsed.has(id)} onToggle={() => onToggleGroup(id)}
       >
         <CardGrid items={items} className="is-robot-grid" renderCard={(item) => {

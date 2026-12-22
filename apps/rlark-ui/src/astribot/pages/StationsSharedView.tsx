@@ -17,6 +17,7 @@ import type {
   FleetViewMode,
   SummaryFilter,
 } from "../lib/stationFleet";
+import { keyOf } from "../lib/stationKeys";
 import { FleetPagination } from "../components/FleetPagination";
 
 export interface StationsPhaseControl {
@@ -95,9 +96,7 @@ export function CardGrid<T extends StationItem>({
   return (
     <div className={`stations-card-grid ${className}`}>
       {items.map((item) => (
-        <Fragment key={`${item.metadata.namespace}/${item.metadata.name}`}>
-          {renderCard(item)}
-        </Fragment>
+        <Fragment key={keyOf(item)}>{renderCard(item)}</Fragment>
       ))}
     </div>
   );

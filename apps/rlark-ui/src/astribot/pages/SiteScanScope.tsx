@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { ChevronDown, Plus, Radar, Trash2 } from "lucide-react";
+import { Plus, Radar, Trash2 } from "lucide-react";
 import type { SiteNetworkDiscovery } from "../api";
+import { DisclosureSummary } from "../components/DisclosureSummary";
 import { bilingual } from "../i18n";
 import { parseSSHPorts } from "../lib/siteNetwork";
 
@@ -95,13 +96,11 @@ export function UnclassifiedCandidates({
       open={open}
       onToggle={(event) => onToggle(event.currentTarget.open)}
     >
-      <summary>
-        <span>{t("未分类 SSH 候选", "Unclassified SSH candidates")}</span>
+      <DisclosureSummary title={t("未分类 SSH 候选", "Unclassified SSH candidates")}>
         <span className={`site-network-toggle-pill${draft.includeUnclassified ? " is-on" : ""}`}>
           {draft.includeUnclassified ? t("已开启", "On") : t("已关闭", "Off")}
         </span>
-        <ChevronDown className="astribot-disclosure-chevron" size={15} aria-hidden="true" />
-      </summary>
+      </DisclosureSummary>
       <div className="site-network-advanced-fields">
         <label className="site-network-switch">
           <input

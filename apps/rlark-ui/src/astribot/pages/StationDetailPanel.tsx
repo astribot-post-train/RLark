@@ -10,6 +10,7 @@ import { isRobotNode, type RobotPowerAction } from "../lib/robotPower.js";
 import type { SiteNode } from "../lib/siteNodeDisplay";
 import { stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
 import { stationDetailsID } from "../lib/stationElementIDs";
+import { keyOf } from "../lib/stationKeys";
 import { StationBodyStatePanel } from "./StationBodyStatePanel";
 import {
   StationConflictBanner,
@@ -177,9 +178,8 @@ function StationOverview({
 }
 
 // A link with ?hardware=<namespace>/<name> opens that station on its hardware tab.
-function linkedToHardware({ metadata }: StationItem) {
-  const target = new URLSearchParams(window.location.search).get("hardware");
-  return target === `${metadata.namespace}/${metadata.name}`;
+function linkedToHardware(item: StationItem) {
+  return new URLSearchParams(window.location.search).get("hardware") === keyOf(item);
 }
 
 // The open station inside StationDetailDialog: identity, network, admission, conditions, robot power and cameras.
