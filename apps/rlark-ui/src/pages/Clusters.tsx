@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import type { Phase } from "../data";
 import type { Copy } from "../i18n";
-import type { CRDNode } from "../types";
+import type { ClusterSummary, CRDNode } from "../types";
 import type { CRDTask } from "../crdModels";
 import { useAutoRefresh } from "../hooks";
 import { copyText } from "../utils/clipboard";
@@ -60,7 +60,11 @@ import {
   StatusBadge,
   type SortDirection,
 } from "../components/shared";
-import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
+import { NodeResourceBrowser } from "../astribot/components/NodeResourceBrowser";
+import { ClusterName } from "../astribot/components/ClusterName";
+import { NodeName } from "../astribot/components/NodeName";
+import { useClusters } from "../astribot/components/useClusters";
+import { nodeLabel } from "../astribot/lib/displayName";
 import { formatChinaDateTime } from "../utils/time";
 import {
   formatDurationSince,
@@ -109,34 +113,19 @@ export function ClustersPage({
   initialView,
   selectedNodeName,
   onNavigate,
-  onTaskNavigate,
-  renderClusterName,
-  renderClusterDetail,
-  renderNodeBrowser,
   renderNodeDetail,
 }: {
   copy: Copy;
   initialView?: "clusters" | "nodes";
   selectedNodeName?: string;
   onNavigate?: (name?: string) => void;
-  onTaskNavigate?: (name: string) => void;
-  renderClusterName?: (namespace: string) => ReactNode;
-  renderClusterDetail?: (namespace: string, nodes: CRDNode[]) => ReactNode;
-  renderNodeBrowser?: (props: {
-    nodes: CRDNode[];
-    nodeWorkloads: Record<string, { jobs: string[]; workers: number }>;
-    initialCategory: "all" | "cloud" | "edge" | "robot" | "unknown";
-    initialQuery: string;
-    onRefresh: () => Promise<void>;
-    refreshing: boolean;
-    onSelectNode: (name: string) => void;
-  }) => ReactNode;
-  renderNodeDetail?: (
+  renderNodeDetail: (
     node: CRDNode,
     onNodeUpdated: (saved: CRDNode) => void,
   ) => ReactNode;
 }) {
   const zh = c.nav.overview === "总览";
+  const clusters = useClusters();
   const searchParams = new URLSearchParams(window.location.search);
   const requestedCategory = searchParams.get("category");
   const initialCategory =
@@ -294,23 +283,15 @@ export function ClustersPage({
             </span>
           </div>
         </div>
-        {renderNodeDetail ? (
-          renderNodeDetail(selectedNodeObj, (saved) =>
-            setRealNodes((current) =>
-              current.map((n) =>
-                n.metadata.namespace === saved.metadata.namespace &&
-                n.metadata.name === saved.metadata.name
-                  ? saved
-                  : n,
-              ),
+        {renderNodeDetail(selectedNodeObj, (saved) =>
+          setRealNodes((current) =>
+            current.map((n) =>
+              n.metadata.namespace === saved.metadata.namespace &&
+              n.metadata.name === saved.metadata.name
+                ? saved
+                : n,
             ),
-          )
-        ) : (
-          <NodeDetailReal
-            node={selectedNodeObj}
-            copy={c}
-            onTaskNavigate={onTaskNavigate}
-          />
+          ),
         )}
       </div>
     );
@@ -408,7 +389,7 @@ export function ClustersPage({
                     <span>
                       <CloudCog size={15} />
                     </span>
-                    <strong>{renderClusterName ? renderClusterName(ns) : ns}</strong>
+                    <strong><ClusterName clusters={clusters} namespace={ns} /></strong>
                     <small>
                       {nsNodes.length} {zh ? "节点" : "nodes"}
                     </small>
@@ -416,42 +397,27 @@ export function ClustersPage({
                 ))}
               </div>
             </div>
-            {renderClusterDetail ? (
-              renderClusterDetail(selectedCluster?.[0] ?? "", selectedClusterNodes)
-            ) : (
-              <ClusterDetailReal
-                namespace={selectedCluster?.[0] ?? ""}
-                nodes={selectedClusterNodes}
-                copy={c}
-              />
-            )}
+            <ClusterDetailReal
+              name={<ClusterName clusters={clusters} namespace={selectedCluster?.[0] ?? ""} />}
+              nodes={selectedClusterNodes}
+              copy={c}
+            />
           </section>
         </>
       )}
       {resourceView === "nodes" && (
         <section className="nodes-resource-section">
-          {renderNodeBrowser ? (
-            renderNodeBrowser({
-              nodes: workerNodes,
-              nodeWorkloads,
-              initialCategory,
-              initialQuery,
-              onRefresh: handleRefresh,
-              refreshing,
-              onSelectNode: (name) => onNavigate?.(name),
-            })
-          ) : (
-            <NodeResourceBrowser
-              nodes={workerNodes}
-              nodeWorkloads={nodeWorkloads}
-              copy={c}
-              initialCategory={initialCategory}
-              initialQuery={initialQuery}
-              onRefresh={handleRefresh}
-              refreshing={refreshing}
-              onSelectNode={(name) => onNavigate?.(name)}
-            />
-          )}
+          <NodeResourceBrowser
+            nodes={workerNodes}
+            clusters={clusters}
+            nodeWorkloads={nodeWorkloads}
+            copy={c}
+            initialCategory={initialCategory}
+            initialQuery={initialQuery}
+            onRefresh={handleRefresh}
+            refreshing={refreshing}
+            onSelectNode={(name) => onNavigate?.(name)}
+          />
         </section>
       )}
       <RefreshOverlay
@@ -486,19 +452,13 @@ function nodePhaseTitle(node: CRDNode, zh: boolean): string | undefined {
 }
 
 export function ClusterDetailReal({
-  namespace,
   name,
   nodes: clusterNodes,
   copy: c,
-  renderNodeName,
-  nodeSortKey,
 }: {
-  namespace?: string;
-  name?: ReactNode;
+  name: ReactNode;
   nodes: CRDNode[];
   copy: Copy;
-  renderNodeName?: (node: CRDNode) => ReactNode;
-  nodeSortKey?: (node: CRDNode) => string;
 }) {
   const zh = c.nav.overview === "总览";
   const onlineCount = clusterNodes.filter(
@@ -506,18 +466,16 @@ export function ClusterDetailReal({
   ).length;
   const phase: Phase = onlineCount > 0 ? "Online" : "Offline";
   const sortedNodes = [...clusterNodes].sort((a, b) =>
-    (nodeSortKey ? nodeSortKey(a) : a.metadata.name).localeCompare(
-      nodeSortKey ? nodeSortKey(b) : b.metadata.name,
-      zh ? "zh-CN" : "en",
-      { numeric: true },
-    ),
+    nodeLabel(a).localeCompare(nodeLabel(b), zh ? "zh-CN" : "en", {
+      numeric: true,
+    }),
   );
   return (
     <div className="panel selected-cluster-panel">
       <div className="cluster-detail-header">
         <div className="cluster-detail-title">
           <CloudCog size={18} />
-          <strong>{name ?? namespace}</strong>
+          <strong>{name}</strong>
           <StatusBadge phase={phase} copy={c} />
         </div>
         <div className="cluster-detail-meta">
@@ -565,7 +523,7 @@ export function ClusterDetailReal({
               return (
                 <tr key={node.metadata.name}>
                   <td>
-                    <strong>{renderNodeName ? renderNodeName(node) : node.metadata.name}</strong>
+                    <strong><NodeName node={node} /></strong>
                   </td>
                   <td>
                     <small>{zh ? categoryInfo.zh : categoryInfo.en}</small>
@@ -645,9 +603,7 @@ export function NodeDetailReal({
   copy: c,
   onTaskNavigate,
   showConditions = false,
-  renderClusterName,
-  renderNodeTitle,
-  nodeLabelText,
+  title,
   afterHeader,
   beforeSideInfo,
 }: {
@@ -655,13 +611,12 @@ export function NodeDetailReal({
   copy: Copy;
   onTaskNavigate?: (name: string) => void;
   showConditions?: boolean;
-  renderClusterName?: (namespace: string) => ReactNode;
-  renderNodeTitle?: (node: CRDNode) => ReactNode;
-  nodeLabelText?: string;
-  afterHeader?: ReactNode;
-  beforeSideInfo?: ReactNode;
+  title: ReactNode;
+  afterHeader: ReactNode;
+  beforeSideInfo: ReactNode;
 }) {
   const zh = c.nav.overview === "总览";
+  const clusters = useClusters();
   const [nodeWorkers, setNodeWorkers] = useState<NodeWorker[]>([]);
   useAutoRefresh(
     async () => {
@@ -912,12 +867,10 @@ export function NodeDetailReal({
               <span className="eyebrow">
                 {zh ? "节点运行概况" : "Node overview"}
               </span>
-              {renderNodeTitle ? renderNodeTitle(node) : <h3>{node.metadata.name}</h3>}
+              {title}
               <p>
                 <Network size={13} />{" "}
-                {renderClusterName
-                  ? renderClusterName(node.metadata.namespace ?? "default")
-                  : (node.metadata.namespace ?? "default")}
+                <ClusterName clusters={clusters} namespace={node.metadata.namespace ?? "default"} />
                 <span />
                 {internalAddress}
               </p>
@@ -1186,9 +1139,7 @@ export function NodeDetailReal({
                 <div>
                   <dt>{zh ? "所属集群" : "Cluster"}</dt>
                   <dd>
-                    {renderClusterName
-                      ? renderClusterName(node.metadata.namespace ?? "default")
-                      : (node.metadata.namespace ?? "default")}
+                    <ClusterName clusters={clusters} namespace={node.metadata.namespace ?? "default"} />
                   </dd>
                 </div>
                 <div>
@@ -1267,8 +1218,8 @@ export function NodeDetailReal({
           workers={nodeWorkers}
           copy={c}
           onTaskNavigate={onTaskNavigate}
-          renderClusterName={renderClusterName}
-          nodeLabelText={nodeLabelText}
+          clusters={clusters}
+          nodeName={nodeLabel(node)}
         />
       </section>
       {showConditions && (
@@ -1349,14 +1300,14 @@ function NodeWorkerTable({
   workers,
   copy: c,
   onTaskNavigate,
-  renderClusterName,
-  nodeLabelText,
+  clusters,
+  nodeName,
 }: {
   workers: NodeWorker[];
   copy: Copy;
   onTaskNavigate?: (name: string) => void;
-  renderClusterName?: (namespace: string) => ReactNode;
-  nodeLabelText?: string;
+  clusters: ClusterSummary[];
+  nodeName: string;
 }) {
   const zh = c.nav.overview === "总览";
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -1612,9 +1563,7 @@ function NodeWorkerTable({
                           <div>
                             <span>{zh ? "集群" : "Cluster"}</span>
                             <strong>
-                              {renderClusterName
-                                ? renderClusterName(worker.cluster)
-                                : worker.cluster}
+                              <ClusterName clusters={clusters} namespace={worker.cluster} />
                             </strong>
                           </div>
                           <div>
@@ -1623,7 +1572,7 @@ function NodeWorkerTable({
                           </div>
                           <div>
                             <span>{zh ? "节点" : "Node"}</span>
-                            <strong>{nodeLabelText ?? worker.node}</strong>
+                            <strong>{nodeName}</strong>
                           </div>
                           <div>
                             <span>{zh ? "申请 GPU" : "GPU request"}</span>

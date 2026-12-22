@@ -1,10 +1,9 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { Pencil } from "lucide-react";
 import type { Copy } from "../../i18n";
 import type { CRDNode } from "../../types";
 import { hasAuthSession } from "../../api";
 import {
-  ClusterDetailReal as UpstreamClusterDetailReal,
   ClustersPage as UpstreamClustersPage,
   NodeDetailReal as UpstreamNodeDetailReal,
 } from "../../pages/Clusters";
@@ -13,12 +12,8 @@ import {
   displayNameError,
   displayNameMessage,
   displayNameRefusal,
-  nodeLabel,
 } from "../lib/displayName";
 import { NodeName } from "../components/NodeName";
-import { ClusterName } from "../components/ClusterName";
-import { useClusters } from "../components/useClusters";
-import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
 import { NodeLinks } from "../components/NodeLinks";
 import { RobotNodeControls } from "../components/RobotControls";
 import { NodeCameras } from "../components/NodeCameras";
@@ -27,70 +22,25 @@ import { nodeNetworkKey } from "../lib/nodeNetwork";
 import "./Clusters.css";
 import "../components/nodeNetwork.css";
 
+export { ClusterDetailReal } from "../../pages/Clusters";
+
 export function ClustersPage({
-  copy: c,
-  initialView,
-  selectedNodeName,
-  onNavigate,
   onTaskNavigate,
-}: {
-  copy: Copy;
-  initialView?: "clusters" | "nodes";
-  selectedNodeName?: string;
-  onNavigate?: (name?: string) => void;
+  ...props
+}: Omit<ComponentProps<typeof UpstreamClustersPage>, "renderNodeDetail"> & {
   onTaskNavigate?: (name: string) => void;
 }) {
-  const clusters = useClusters();
-  const renderClusterName = (namespace: string) => (
-    <ClusterName clusters={clusters} namespace={namespace} />
-  );
-
   return (
     <UpstreamClustersPage
-      copy={c}
-      initialView={initialView}
-      selectedNodeName={selectedNodeName}
-      onNavigate={onNavigate}
-      onTaskNavigate={onTaskNavigate}
-      renderClusterName={renderClusterName}
-      renderClusterDetail={(namespace, nodes) => (
-        <ClusterDetailReal
-          name={renderClusterName(namespace)}
-          nodes={nodes}
-          copy={c}
-        />
-      )}
-      renderNodeBrowser={(props) => (
-        <NodeResourceBrowser {...props} clusters={clusters} copy={c} />
-      )}
+      {...props}
       renderNodeDetail={(node, onNodeUpdated) => (
         <NodeDetailReal
           node={node}
-          copy={c}
+          copy={props.copy}
           onTaskNavigate={onTaskNavigate}
           onDisplayNameSaved={hasAuthSession("admin") ? onNodeUpdated : undefined}
         />
       )}
-    />
-  );
-}
-
-export function ClusterDetailReal({
-  name,
-  nodes,
-  copy,
-}: {
-  name: ReactNode;
-  nodes: CRDNode[];
-  copy: Copy;
-}) {
-  return (
-    <UpstreamClusterDetailReal
-      name={name}
-      nodes={nodes}
-      copy={copy}
-      renderNodeName={(node) => <NodeName node={node} />}
-      nodeSortKey={nodeLabel}
     />
   );
 }
@@ -209,7 +159,6 @@ export function NodeDetailReal({
   showConditions?: boolean;
 }) {
   const zh = c.nav.overview === "总览";
-  const clusters = useClusters();
   const networks = useNodeNetworks(useMemo(() => [node], [node]));
 
   return (
@@ -218,13 +167,7 @@ export function NodeDetailReal({
       copy={c}
       onTaskNavigate={onTaskNavigate}
       showConditions={showConditions}
-      renderClusterName={(namespace) => (
-        <ClusterName clusters={clusters} namespace={namespace} />
-      )}
-      renderNodeTitle={(n) => (
-        <NodeDisplayNameEditor node={n} zh={zh} onSaved={onDisplayNameSaved} />
-      )}
-      nodeLabelText={nodeLabel(node)}
+      title={<NodeDisplayNameEditor node={node} zh={zh} onSaved={onDisplayNameSaved} />}
       afterHeader={
         <>
           <RobotNodeControls node={node} zh={zh} />
