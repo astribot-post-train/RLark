@@ -84,11 +84,10 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
   const whepVideo = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
-    if (!whepOn) return;
     const visibility = () => setForeground(!document.hidden);
     document.addEventListener("visibilitychange", visibility);
     return () => document.removeEventListener("visibilitychange", visibility);
-  }, [whepOn]);
+  }, []);
 
   const { granted: whepGranted, phase: whepPhase } = useStationWhep(whepVideo, {
     leaseID: `dialog:${namespace}/${node}/${view}`,
@@ -214,13 +213,13 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
   // Technical and 429 fallbacks use the still-frame endpoint, as does the guest's snapshot-only preview. 401/403
   // never reach it.
   useEffect(() => {
-    if (!fetchable || (!guestSnapshot && (!whepOn || !whepTransport?.requestSnapshot))) return;
+    if (!foreground || !fetchable || (!guestSnapshot && (!whepOn || !whepTransport?.requestSnapshot))) return;
     let stopped = false;
     let timer = 0;
     let inFlight: AbortController | undefined;
     let url = "";
     const ask = async () => {
-      if (inFlight || document.hidden) return;
+      if (inFlight) return;
       const controller = new AbortController();
       inFlight = controller;
       try {
@@ -237,7 +236,7 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
         // Keep the last snapshot; do not open a WHEP offer from here.
       } finally {
         if (inFlight === controller) inFlight = undefined;
-        if (!stopped && !document.hidden) timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
+        if (!stopped) timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
       }
     };
     timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs(1800, 300));
@@ -247,7 +246,7 @@ export function CameraPreviewDialog({ node, namespace, view, cell, zh, fps, onDi
       window.clearTimeout(timer);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [fetchable, guestSnapshot, whepOn, whepTransport?.requestSnapshot, node, namespace, view, nodeUID, load]);
+  }, [foreground, fetchable, guestSnapshot, whepOn, whepTransport?.requestSnapshot, node, namespace, view, nodeUID, load]);
 
   const measurePaint = (image: HTMLImageElement, shown: { url: string; capturedAtMs?: number }) => {
     window.cancelAnimationFrame(paint.current);
