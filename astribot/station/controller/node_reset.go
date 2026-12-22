@@ -17,6 +17,9 @@ import (
 // accounts it pulls with are the reset pod's.
 const nodeResetNamespace = "rlark-system"
 
+// containerNodeLabel is on the Node of a container that is a node without a kubelet or systemd (container-node).
+const containerNodeLabel = "rlark.io/container-node"
+
 // nodeResetScript runs on the host as a service of its own, so the reset
 // outlives the pod that started it: kubeadm reset stops the kubelet and
 // removes every container.
@@ -45,7 +48,8 @@ func nodeReady(node *corev1.Node) bool {
 }
 
 // Reset is done once the kubelet has stopped reporting: after the reset pod
-// has run, or at once on a node whose kubelet was gone before.
+// has run, or at once on a node whose kubelet was gone before. A container
+// node gets no reset pod: its reports end with its tunnel.
 func (r InClusterNodeReset) Reset(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
 	member, node, err := memberNode(ctx, r.Members, op, "node before reset")
 	if err != nil {
@@ -66,8 +70,10 @@ func (r InClusterNodeReset) Reset(ctx context.Context, op *stationv1alpha1.NodeO
 	if !nodeReady(node) {
 		return true, nil
 	}
-	if started {
-		return false, nil // the node still reports: wait for the reset to stop its kubelet
+	// A container node has no host to reset. It reports until the hubs have dropped its tunnel, and a Node
+	// deleted before that would be registered again by its agent, as another instance.
+	if started || node.Labels[containerNodeLabel] == "true" {
+		return false, nil // the node still reports: wait for that to end
 	}
 	want, err := nodeResetPod(ctx, member, op)
 	if err != nil {

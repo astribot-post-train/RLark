@@ -97,6 +97,7 @@
 `Preflight` → `PowerOff`（机器人先下电；被 Run 或会话占用时也照做，设备层先结束它的会话）→ `Drain`（按 PDB 排空，不看 `rlark.io/in-use`）→ `RemovePeer`（场站节点记录标 `retired`，全网去掉它的 WireGuard 对端，地址回池；去掉节点的 `station.rlark.io/network` 标签）→ `Reset`（kubelet 还在时，由放在它上面的 Pod 执行 `kubeadm reset`）→ `DeleteNode` → `VerifyRemoval`（确认管理面的节点没了之后删掉它的场站节点记录）。
 
 - 不带 `node_uid`：删这个名字下的东西。集群里有这个 Node 就取它的 UID；没有就只把这个名字的场站节点记录标 `retired`、删没成节点的入网记录，集群不碰。
+- 容器节点（`rlark.io/container-node=true`）没有自己的宿主机，不起 reset 的 Pod：等它的隧道断开、不再上报就继续删。
 - 不上报的节点不会被 reset；下次入网时安装器清掉旧安装。
 - 删除记录：`DELETE /api/v1/station/stations/{name}?cluster_id=`（控制台场站节点页的“删除记录”），`name` 是节点名。记录已 `retired`、`status.node.state` 是 `Conflict`、或节点不在上报（`status.node.state` 不是 `Bound`）且 RLark 里已没有这个名字的节点时删掉，否则回 409；读到之后记录又变了也回 409，重看一次再删。之后再上报的节点按新机器重新登记。
 
