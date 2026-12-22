@@ -30,15 +30,17 @@ class RenderMediaMTXConfigTest(unittest.TestCase):
         }
 
     def test_render_materializes_cidr_paths_and_role_permissions(self):
-        result = MODULE.render(self.settings, self.credentials)
-        self.assertIn('ips: ["192.0.2.16/28"]', result)
-        self.assertIn('path: "pilot-agent/pilot-node/head"', result)
-        self.assertIn('path: "pilot-agent/pilot-node/wrist_right"', result)
-        self.assertIn('webrtcAdditionalHosts: ["media.example.invalid"]', result)
-        self.assertIn('pass: "publish-test-only"', result)
-        self.assertEqual(result.count("action: publish"), 4)
-        self.assertEqual(result.count("action: read"), 4)
-        self.assertEqual(result.count("action: api"), 1)
+        config = json.loads(MODULE.render(self.settings, self.credentials))
+        publisher, reader, controller = config["authInternalUsers"]
+        paths = [f"pilot-agent/pilot-node/{view}" for view in ("head", "torso", "wrist_left", "wrist_right")]
+        self.assertEqual(publisher, {
+            "user": "publisher", "pass": "publish-test-only", "ips": ["192.0.2.16/28"],
+            "permissions": [{"action": "publish", "path": path} for path in paths],
+        })
+        self.assertEqual(reader["permissions"], [{"action": "read", "path": path} for path in paths])
+        self.assertEqual((reader["ips"], controller["ips"]), ([], []))
+        self.assertEqual(controller["permissions"], [{"action": "api"}])
+        self.assertEqual(config["webrtcAdditionalHosts"], ["media.example.invalid"])
 
     def test_rejects_invalid_cidr_and_shared_roles(self):
         invalid_settings = {**self.settings, "MEDIAMTX_STATION_SOURCE_CIDR": "not-a-cidr"}

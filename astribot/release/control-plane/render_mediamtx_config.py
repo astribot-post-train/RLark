@@ -27,75 +27,56 @@ def required(values, key):
     return value
 
 
-def yaml_string(value):
-    return json.dumps(value, ensure_ascii=True)
-
-
 def render(settings, credentials):
+    """The configuration as JSON, which MediaMTX reads as the YAML it is."""
     cidr = ipaddress.ip_network(required(settings, "MEDIAMTX_STATION_SOURCE_CIDR"), strict=False)
     agent = required(settings, "MEDIAMTX_PILOT_AGENT")
     node = required(settings, "MEDIAMTX_PILOT_NODE")
-
-    publish_user = required(credentials, "publishUser")
-    publish_password = required(credentials, "publishPassword")
-    reader_user = required(credentials, "readerUser")
-    reader_password = required(credentials, "readerPassword")
-    control_user = required(credentials, "controlUser")
-    control_password = required(credentials, "controlPassword")
-    if len({publish_user, reader_user, control_user}) != 3:
-        raise ValueError("MediaMTX roles must use distinct usernames")
-    ice_host = required(settings, "MEDIAMTX_ICE_ADDITIONAL_HOST")
     paths = [f"{agent}/{node}/{view}" for view in ("head", "torso", "wrist_left", "wrist_right")]
 
-    def permissions(action):
-        return "\n".join(f"        - action: {action}\n          path: {yaml_string(path)}" for path in paths)
+    def user(role, permissions, ips=()):
+        return {
+            "user": required(credentials, f"{role}User"),
+            "pass": required(credentials, f"{role}Password"),
+            "ips": list(ips),
+            "permissions": permissions,
+        }
 
-    return "\n".join(
-        [
-            "logLevel: info",
-            "rtsp: true",
-            "rtspAddress: :8554",
-            "rtspTransports: [tcp]",
-            "hls: false",
-            "rtmp: false",
-            "playback: false",
-            "srt: false",
-            "moq: false",
-            "api: true",
-            "apiAddress: :9997",
-            "metrics: false",
-            "pprof: false",
-            "authMethod: internal",
-            "authInternalUsers:",
-            f"  - user: {yaml_string(publish_user)}",
-            f"    pass: {yaml_string(publish_password)}",
-            f"    ips: [{yaml_string(str(cidr))}]",
-            "    permissions:",
-            permissions("publish"),
-            f"  - user: {yaml_string(reader_user)}",
-            f"    pass: {yaml_string(reader_password)}",
-            "    ips: []",
-            "    permissions:",
-            permissions("read"),
-            f"  - user: {yaml_string(control_user)}",
-            f"    pass: {yaml_string(control_password)}",
-            "    ips: []",
-            "    permissions:",
-            "      - action: api",
-            "webrtc: true",
-            "webrtcAddress: :8889",
-            "webrtcEncryption: false",
-            "webrtcAllowOrigins: []",
-            "webrtcLocalUDPAddress: :8189",
-            "webrtcLocalTCPAddress: :8189",
-            "webrtcIPsFromInterfaces: false",
-            f"webrtcAdditionalHosts: [{yaml_string(ice_host)}]",
-            "paths:",
-            "  all_others:",
-            "    source: publisher",
-            "",
-        ]
-    )
+    users = [
+        user("publish", [{"action": "publish", "path": path} for path in paths], ips=[str(cidr)]),
+        user("reader", [{"action": "read", "path": path} for path in paths]),
+        user("control", [{"action": "api"}]),
+    ]
+    if len({entry["user"] for entry in users}) != len(users):
+        raise ValueError("MediaMTX roles must use distinct usernames")
+
+    config = {
+        "logLevel": "info",
+        "rtsp": True,
+        "rtspAddress": ":8554",
+        "rtspTransports": ["tcp"],
+        "hls": False,
+        "rtmp": False,
+        "playback": False,
+        "srt": False,
+        "moq": False,
+        "api": True,
+        "apiAddress": ":9997",
+        "metrics": False,
+        "pprof": False,
+        "authMethod": "internal",
+        "authInternalUsers": users,
+        "webrtc": True,
+        "webrtcAddress": ":8889",
+        "webrtcEncryption": False,
+        "webrtcAllowOrigins": [],
+        "webrtcLocalUDPAddress": ":8189",
+        "webrtcLocalTCPAddress": ":8189",
+        "webrtcIPsFromInterfaces": False,
+        "webrtcAdditionalHosts": [required(settings, "MEDIAMTX_ICE_ADDITIONAL_HOST")],
+        "paths": {"all_others": {"source": "publisher"}},
+    }
+    return json.dumps(config, indent=2) + "\n"
 
 
 def write_private_file(path, content):
