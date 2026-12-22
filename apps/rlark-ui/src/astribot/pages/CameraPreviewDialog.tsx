@@ -104,6 +104,19 @@ function PreviewFooter({
   );
 }
 
+type CameraPreviewDialogProps = {
+  node: string;
+  namespace: string;
+  view: CameraView;
+  cell?: CameraCell;
+  zh: boolean;
+  fps: CameraFps;
+  onDismiss: () => void;
+  allowWhep?: boolean;
+  mediaClient?: CameraMediaClient;
+  nodeUID?: string;
+};
+
 // Open a single stream for the selected camera at the page's preview rate. A page with its own media client and no
 // WHEP (the guest operator page) gets still frames only, and only of a camera that has sent one.
 export function CameraPreviewDialog({
@@ -117,18 +130,7 @@ export function CameraPreviewDialog({
   allowWhep = true,
   mediaClient,
   nodeUID,
-}: {
-  node: string;
-  namespace: string;
-  view: CameraView;
-  cell?: CameraCell;
-  zh: boolean;
-  fps: CameraFps;
-  onDismiss: () => void;
-  allowWhep?: boolean;
-  mediaClient?: CameraMediaClient;
-  nodeUID?: string;
-}) {
+}: CameraPreviewDialogProps) {
   const t = bilingual(zh);
   const dialog = useRef<HTMLDialogElement>(null);
   const whepVideo = useRef<HTMLVideoElement>(null);

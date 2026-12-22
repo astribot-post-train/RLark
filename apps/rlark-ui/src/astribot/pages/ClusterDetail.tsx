@@ -149,6 +149,25 @@ function ClusterMetrics({ cluster, zh }: { cluster: ClusterSummary; zh: boolean 
   );
 }
 
+type ClusterDetailProps = {
+  cluster: ClusterSummary;
+  clusters: ClusterSummary[];
+  nodes: CRDNode[];
+  copy: Copy;
+  zh: boolean;
+  adminMode: boolean;
+  error: string;
+  refreshing: boolean;
+  chosenRobotKeys: Set<string>;
+  onError: (error: string) => void;
+  onChosenRobotKeys: (keys: Set<string>) => void;
+  robotPower: ReturnType<typeof useRobotPower>;
+  onBack: () => void;
+  onSelectNode: (name: string) => void;
+  onRefresh: () => Promise<void>;
+  onReload: () => Promise<void>;
+};
+
 export function ClusterDetail({
   cluster,
   clusters,
@@ -166,24 +185,7 @@ export function ClusterDetail({
   onSelectNode,
   onRefresh,
   onReload,
-}: {
-  cluster: ClusterSummary;
-  clusters: ClusterSummary[];
-  nodes: CRDNode[];
-  copy: Copy;
-  zh: boolean;
-  adminMode: boolean;
-  error: string;
-  refreshing: boolean;
-  chosenRobotKeys: Set<string>;
-  onError: (error: string) => void;
-  onChosenRobotKeys: (keys: Set<string>) => void;
-  robotPower: ReturnType<typeof useRobotPower>;
-  onBack: () => void;
-  onSelectNode: (name: string) => void;
-  onRefresh: () => Promise<void>;
-  onReload: () => Promise<void>;
-}) {
+}: ClusterDetailProps) {
   const t = bilingual(zh);
   const [renameOpen, setRenameOpen] = useState(false);
   const robots =

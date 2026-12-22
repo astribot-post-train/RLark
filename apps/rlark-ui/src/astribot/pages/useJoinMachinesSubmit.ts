@@ -11,7 +11,7 @@ import {
   type JoinCredentialInput,
 } from "../lib/machineJoin";
 import { sshJoinFailure } from "../lib/siteNodeDisplay";
-import type { MachineKindChoice, ServerForm } from "./JoinMachinesFields";
+import type { MachineKindChoice, ServerForm } from "./useJoinMachinesForm";
 
 export interface JoinValidationInput {
   canSubmitMachines: boolean;

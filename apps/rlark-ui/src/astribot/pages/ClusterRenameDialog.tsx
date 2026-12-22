@@ -47,6 +47,21 @@ function ClusterTextField({
   );
 }
 
+function RenameHead({ pending, zh, onClose }: { pending: boolean; zh: boolean; onClose: () => void }) {
+  const t = bilingual(zh);
+  return (
+    <div className="modal-head">
+      <div>
+        <span className="eyebrow">{t("集群显示名与物理位置", "Cluster display name and place")}</span>
+        <h2 id="cluster-rename-title">{t("名称与位置", "Name and place")}</h2>
+      </div>
+      <button className="icon-button" disabled={pending} onClick={onClose} aria-label={t("关闭", "Close")}>
+        ×
+      </button>
+    </div>
+  );
+}
+
 export function ClusterRenameDialog({
   cluster,
   clusters,
@@ -68,8 +83,7 @@ export function ClusterRenameDialog({
   const { pending, error, setError, run } = useAction();
 
   const store = async () => {
-    const nextName = displayName.trim();
-    const nextLocation = location.trim();
+    const [nextName, nextLocation] = [displayName.trim(), location.trim()];
     if (nextName !== savedName) {
       await putClusterField(cluster.id, "display-name", { displayName: nextName });
     }
@@ -99,15 +113,7 @@ export function ClusterRenameDialog({
         aria-modal="true"
         aria-labelledby="cluster-rename-title"
       >
-        <div className="modal-head">
-          <div>
-            <span className="eyebrow">{t("集群显示名与物理位置", "Cluster display name and place")}</span>
-            <h2 id="cluster-rename-title">{t("名称与位置", "Name and place")}</h2>
-          </div>
-          <button className="icon-button" disabled={pending} onClick={onClose} aria-label={t("关闭", "Close")}>
-            ×
-          </button>
-        </div>
+        <RenameHead pending={pending} zh={zh} onClose={onClose} />
         <div className="modal-body">
           <div className="form-section">
             <div className="form-section-head">

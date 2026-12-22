@@ -104,6 +104,20 @@ function pollCameraStills(fetchStill: (signal: AbortSignal) => Promise<Blob>, on
   };
 }
 
+type DialogMediaOptions = {
+  node: string;
+  namespace: string;
+  view: CameraView;
+  fps: CameraFps;
+  nodeUID?: string;
+  fetchable: boolean;
+  requestMjpeg: boolean;
+  liveGranted: boolean;
+  wantsStills: boolean;
+  load: CameraMediaClient["request"];
+  cameraClock: RefObject<CameraClock | undefined>;
+};
+
 // The dialog's picture and what its footer says of it: the MJPEG stream's measured rate and latency, or still frames.
 export function useCameraDialogMedia({
   node,
@@ -117,19 +131,7 @@ export function useCameraDialogMedia({
   wantsStills,
   load,
   cameraClock,
-}: {
-  node: string;
-  namespace: string;
-  view: CameraView;
-  fps: CameraFps;
-  nodeUID?: string;
-  fetchable: boolean;
-  requestMjpeg: boolean;
-  liveGranted: boolean;
-  wantsStills: boolean;
-  load: CameraMediaClient["request"];
-  cameraClock: RefObject<CameraClock | undefined>;
-}) {
+}: DialogMediaOptions) {
   const [frame, setFrame] = useState<PreviewShot>();
   const [actualFps, setActualFps] = useState<number | null>(null);
   const [latency, setLatency] = useState<ReturnType<typeof cameraDisplayLatency>>();

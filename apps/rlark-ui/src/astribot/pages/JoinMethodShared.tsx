@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Check, ChevronDown, SlidersHorizontal, TerminalSquare } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
+import { bilingual } from "../i18n";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 
 export type JoinMethod = "machines" | "ssh" | "code";
@@ -46,41 +47,38 @@ function Block({ title, value, zh }: { title: string; value: string; zh: boolean
 }
 
 export function IssuedJoinCode({ issued, zh }: { issued: IssuedNodeAdmission; zh: boolean }) {
+  const t = bilingual(zh);
+  const node = issued.admission.node_name;
+  const expires = new Date(issued.admission.expires_at).toLocaleString();
   return (
     <Result
-      title={zh ? `${issued.admission.node_name} 的入网码` : `Join code for ${issued.admission.node_name}`}
-      note={
-        zh
-          ? `有效至 ${new Date(issued.admission.expires_at).toLocaleString()}，用过一次即失效`
-          : `Valid until ${new Date(issued.admission.expires_at).toLocaleString()}, for one machine`
-      }
+      title={t(`${node} 的入网码`, `Join code for ${node}`)}
+      note={t(`有效至 ${expires}，用过一次即失效`, `Valid until ${expires}, for one machine`)}
     >
       <div className="cert-error join-code-once" role="note">
-        {zh
-          ? "入网码和命令只显示这一次，离开本页就看不到了；丢了就在入网记录里重发。"
-          : "The code and the command are shown this once. If they are lost, reissue from the admission records."}
+        {t(
+          "入网码和命令只显示这一次，离开本页就看不到了；丢了就在入网记录里重发。",
+          "The code and the command are shown this once. If they are lost, reissue from the admission records.",
+        )}
       </div>
       <p className="join-code-wait">
         <span className="status status-pending">
           <i />
-          {zh ? "等待机器使用入网码" : "Waiting for the machine to use the code"}
+          {t("等待机器使用入网码", "Waiting for the machine to use the code")}
         </span>
         <small>
-          {zh
-            ? "机器执行命令后，入网操作会出现在下面的列表。"
-            : "The join appears in the operations section below after the machine runs the command."}
+          {t(
+            "机器执行命令后，入网操作会出现在下面的列表。",
+            "The join appears in the operations section below after the machine runs the command.",
+          )}
         </small>
       </p>
       <Block
         zh={zh}
-        title={
-          zh
-            ? `在 ${issued.admission.node_name} 上以有 sudo 权限的用户执行`
-            : `Run on ${issued.admission.node_name} as a user with sudo`
-        }
+        title={t(`在 ${node} 上以有 sudo 权限的用户执行`, `Run on ${node} as a user with sudo`)}
         value={issued.command}
       />
-      <Block zh={zh} title={zh ? "入网码" : "Join code"} value={issued.code} />
+      <Block zh={zh} title={t("入网码", "Join code")} value={issued.code} />
     </Result>
   );
 }
@@ -92,7 +90,7 @@ export function JoinAdvancedSummary({ zh, hint }: { zh: boolean; hint: string })
         <SlidersHorizontal size={16} aria-hidden="true" />
       </span>
       <span className="join-advanced-heading">
-        <strong>{zh ? "高级设置" : "Advanced settings"}</strong>
+        <strong>{bilingual(zh)("高级设置", "Advanced settings")}</strong>
         <small>{hint}</small>
       </span>
       <ChevronDown className="astribot-disclosure-chevron" size={16} aria-hidden="true" />
@@ -109,10 +107,11 @@ export function MethodGuide({
   steps: string[];
   notes: Array<{ icon: ReactNode; text: string }>;
 }) {
+  const t = bilingual(zh);
   return (
     <aside className="join-method-side">
       <section className="join-method-side-card">
-        <h4>{zh ? "入网流程" : "Join flow"}</h4>
+        <h4>{t("入网流程", "Join flow")}</h4>
         <ol className="join-method-steps">
           {steps.map((step, index) => (
             <li key={index}>
@@ -123,7 +122,7 @@ export function MethodGuide({
         </ol>
       </section>
       <section className="join-method-side-card">
-        <h4>{zh ? "说明" : "Notes"}</h4>
+        <h4>{t("说明", "Notes")}</h4>
         {notes.map((note, index) => (
           <span className="join-method-note" key={index}>
             {note.icon}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { joinCodeRequest, newJoinCodeForm, readJoinCodeForm } from "../dist/test/astribot/lib/joinCodeForm.js";
 
 const joinFiles = [
   "JoinNode.tsx",
@@ -9,6 +10,9 @@ const joinFiles = [
   "ClassCredentialsPanel.tsx",
   "SSHJoin.tsx",
   "JoinCode.tsx",
+  "JoinCodeFields.tsx",
+  "JoinCodeAdvanced.tsx",
+  "../lib/joinCodeForm.ts",
   "JoinOperationRail.tsx",
   "JoinMethodShared.tsx",
 ];
@@ -20,6 +24,7 @@ const styles = [
 const dialog = (await Promise.all([
   readFile(new URL("../src/astribot/pages/JoinMachinesDialog.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/JoinMachinesFields.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/useJoinMachinesForm.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useJoinMachinesSubmit.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const dialogStyles = await readFile(new URL("../src/astribot/pages/JoinMachinesDialog.css", import.meta.url), "utf8");
@@ -119,16 +124,19 @@ test("SSH advanced settings use labeled controls with visible help and a stacked
   assert.match(styles, /@media \(max-width: 760px\)\s*\{[\s\S]*\.join-form-advanced \.join-ssh-advanced-fields[\s\S]*grid-template-columns: minmax\(0, 1fr\)/);
 });
 
-test("join code shows required robot fields in the main form and keeps optional fields under advanced settings", () => {
+test("join code shows required robot fields in the main form and keeps optional fields under advanced settings", async () => {
   const code = page.slice(page.indexOf("export function JoinCode("));
   const advancedStart = code.indexOf('<details className="join-node-advanced join-form-advanced astribot-disclosure" ref={advanced}>');
   const mainForm = code.slice(0, advancedStart);
-  const advanced = code.match(/<details className="join-node-advanced join-form-advanced astribot-disclosure" ref=\{advanced\}>([\s\S]*?)<\/details>/)?.[1];
-  assert.ok(advancedStart > 0 && advanced);
+  const advanced = await readFile(new URL("../src/astribot/pages/JoinCodeAdvanced.tsx", import.meta.url), "utf8");
+  const details = advanced.match(/<details className="join-node-advanced join-form-advanced astribot-disclosure" ref=\{advanced\}>([\s\S]*?)<\/details>/)?.[1];
+  assert.ok(advancedStart > 0 && details);
+  assert.match(code, /<JoinCodeFields[\s\S]*<JoinCodeAdvanced/);
   assert.match(mainForm, /机器人型号 \*/);
   assert.match(mainForm, /机器人配置（NodeClass）\*/);
-  assert.match(advanced, /<JoinAdvancedSummary zh=\{zh\} hint=\{advancedHint\}/);
-  assert.match(advanced, /robot && \([\s\S]*<fieldset[\s\S]*<legend>[\s\S]*机器人标识/);
+  assert.match(details, /<JoinAdvancedSummary zh=\{zh\} hint=\{advancedHint\}/);
+  assert.match(details, /\{robot && <RobotIdentity [\s\S]*<NetworkFields [\s\S]*<SchedulingFields /);
+  assert.match(advanced, /function RobotIdentity\([\s\S]*<fieldset[\s\S]*<legend>[\s\S]*机器人标识/);
   assert.match(advanced, /<legend>[\s\S]*网络[\s\S]*<legend>[\s\S]*节点调度/);
   assert.match(code, /schedulingInvalid && advanced.current\) advanced.current.open = true/);
   assert.match(code, /发码前请选择机器人型号和配置/);
@@ -155,4 +163,26 @@ test("a failed join record is cleared by RLark: a stopped batch join is withdraw
   assert.match(page, /clear: status === "failed" && !overSSH \? \(\) => machinesApi\.withdraw\(row\.machine\.name\)/);
   assert.match(page, /clear: expired \? \(\) => selfHealApi\.clearNodeRecord\(clusterID, admission\.node_name,/);
   assert.match(page, /\{zh \? "清除记录" : "Clear record"\}/);
+});
+
+test("a robot's code carries its class, model and default labels, and a typed value replaces the default", () => {
+  const classes = { s1u: { kind: "Robot", labels: { "rlark.io/robot-model": "s1u", zone: "lab" } } };
+  const form = { ...newJoinCodeForm, nodeName: " s1u-09-x86 ", nodeClass: "s1u" };
+  const request = (value) => joinCodeRequest("robots", value, readJoinCodeForm(value, classes));
+  assert.deepEqual(request(form), {
+    cluster_id: "robots",
+    node_name: "s1u-09-x86",
+    node_class: "s1u",
+    machine: { category: "Robot", model: "s1u" },
+    labels: { "rlark.io/robot-model": "s1u", zone: "lab", "rlark.io/node-category": "robot", "rlark.io/robot-id": "s1u-09" },
+    taints: ["rlark.io/node-category=robot:NoSchedule"],
+    ttl_seconds: 7200,
+  });
+  assert.deepEqual(request({ ...form, labels: "a=b", taints: "", site: " lab " }), {
+    cluster_id: "robots", node_name: "s1u-09-x86", site: "lab", node_class: "s1u",
+    machine: { category: "Robot", model: "s1u" }, labels: { a: "b" }, ttl_seconds: 7200,
+  });
+  assert.deepEqual(request({ ...newJoinCodeForm, kind: "Server", nodeName: "office", public: true }), {
+    cluster_id: "robots", node_name: "office", machine: { category: "Server" }, ttl_seconds: 7200, public: true,
+  });
 });
