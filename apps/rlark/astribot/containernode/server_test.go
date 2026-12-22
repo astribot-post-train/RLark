@@ -200,6 +200,21 @@ func TestServerExec(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitStatus() != 3 {
 		t.Fatalf("exit 3 gave %v", err)
 	}
+	// The client's stdin stays open after the command, which leaves a process holding its stdout.
+	open, closeInput := io.Pipe()
+	defer closeInput.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	query := url.Values{"command": {"sh", "-c", "sleep 5 & echo done"}, "input": {"1"}, "output": {"1"}}
+	executor, err := remotecommand.NewSPDYExecutor(config, "POST", &url.URL{Scheme: "https", Host: address[len("https://"):],
+		Path: "/exec/default/trainer/main", RawQuery: query.Encode()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left bytes.Buffer
+	if err := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: open, Stdout: &left}); err != nil || left.String() != "done\n" {
+		t.Fatalf("exec with stdin left open: %q, %v", left.String(), err)
+	}
 	stdout, _, err = run("tty >/dev/null && echo on a terminal", "", true)
 	if err != nil || !strings.Contains(stdout, "on a terminal") {
 		t.Fatalf("tty exec: %q, %v", stdout, err)
