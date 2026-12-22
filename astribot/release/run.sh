@@ -12,9 +12,9 @@
 #   4. the live environment's installer and upgrade bundle: Dockerfile.installer over environments/live.yaml's
 #      installer.base, with its registry's CA, over the tree's installer images of each platform (rlarkctl release
 #      archive), as an artifact (installer-live) and as an image (rlark/node-bootstrap, hack/upgrade-cluster.sh IMAGE);
-#   5. Fleet's images of FLEET_COMMIT, each the base release has, which Fleet's build Jobs push into the cloud's
-#      registry (fleet/<image>:<f7>), copied into the site's registry by their digests; one not there stops the build
-#      (a release of RLark alone names the base's Fleet commit, whose images are there);
+#   5. Fleet's robot image of FLEET_COMMIT, which Fleet's build Jobs push into the cloud's registry
+#      (fleet/robot:<f7>), copied into the site's registry by its digest; not there, it stops the build. Fleet's
+#      other images are the base release's, as all are when FLEET_COMMIT is the base's (a release of RLark alone);
 #   6. the release: environments/live.yaml's with these images and the tree's pins and Addon versions (rlarkctl
 #      release candidate), WORK/rlark/astribot/release/releases/<name>.yaml;
 #   7. every image built here copied by digest into the cloud's registry (registry.source), which the cloud's cluster
@@ -30,43 +30,77 @@ what=$1 WORK=$2 RLARK_COMMIT=$3 FLEET_COMMIT=${4:-}
 MEMORY=${BUILD_MEMORY:-6} RESERVE=${BUILD_RESERVE:-3} CPUS=${BUILD_CPUS:-4} PARALLELISM=${BUILD_PARALLELISM:-2} WAIT=${BUILD_WAIT:-120}
 VITE_STATION_WHEP=${VITE_STATION_WHEP:-0} VITE_STATION_WHEP_NODES=${VITE_STATION_WHEP_NODES:-}
 LOCAL=127.0.0.1:5443 REGISTRY=registry.rlark.internal:5443
-valid_node_list() {
+TREE=$WORK/rlark RELEASE=$WORK/rlark/astribot/release
+RLARKCTL=$WORK/rlarkctl
+# What the build has made so far: the release's components (--image component=reference …), and every reference pushed.
+images=() built=()
+
+check_camera_options() {
   local label='[a-z0-9]([-a-z0-9]*[a-z0-9])?'
   local node="$label(\.$label)*"
-  [[ $1 =~ ^$node(,$node)*$ ]]
+  case $VITE_STATION_WHEP in
+    0) VITE_STATION_WHEP_NODES= ;;
+    1) [[ $VITE_STATION_WHEP_NODES =~ ^$node(,$node)*$ ]] || {
+      echo "VITE_STATION_WHEP=1 requires comma-separated Kubernetes node names in VITE_STATION_WHEP_NODES" >&2
+      exit 1
+    } ;;
+    *) echo "VITE_STATION_WHEP must be 0 or 1" >&2; exit 1 ;;
+  esac
 }
-[[ $VITE_STATION_WHEP == 0 || $VITE_STATION_WHEP == 1 ]] || { echo "VITE_STATION_WHEP must be 0 or 1" >&2; exit 1; }
-if [[ $VITE_STATION_WHEP == 1 ]]; then
-  valid_node_list "$VITE_STATION_WHEP_NODES" || {
-    echo "VITE_STATION_WHEP=1 requires comma-separated Kubernetes node names in VITE_STATION_WHEP_NODES" >&2
-    exit 1
-  }
-else
-  VITE_STATION_WHEP_NODES=
-fi
-TREE=$WORK/rlark RELEASE=$WORK/rlark/astribot/release
-exec > >(tee -a "$WORK/build.log") 2>&1
+
 failed() { tail -50 "$WORK/$1"; echo "FAILED: $2 ($WORK/$1)"; exit 1; }
-memory() {
-  local available waited=0
-  while available=$(awk '/^MemAvailable:/ {print int($2 / 1048576)}' /proc/meminfo); (( available < MEMORY + RESERVE )); do
-    (( waited < WAIT * 60 )) ||
-      { echo "stopped before $1: $available GB of memory available after $WAIT minutes, $((MEMORY + RESERVE)) GB needed (BUILD_MEMORY, BUILD_RESERVE, BUILD_WAIT)"; return 1; }
-    (( waited % 600 )) || echo "waiting before $1: $available GB of memory available, $((MEMORY + RESERVE)) GB needed"
+
+# yaml_value <file> <section> <key>: the plain value of a key directly in a top-level section.
+yaml_value() { awk -v section="$2:" -v key="$3:" '/^[^ #]/ {inside = $1 == section; next} inside && $1 == key {print $2; exit}' "$1"; }
+
+# mirrored <pattern>: the first image of the file mirror whose name matches, as repository@digest.
+mirrored() { awk -v p="$1" '$1 ~ p {split($1, n, ":"); split($2, s, "@"); print n[1] "@" s[2]; exit}' "$RELEASE/mirror"; }
+
+# wait_for_memory <what waits>
+wait_for_memory() {
+  local available waited=0 needed=$((MEMORY + RESERVE))
+  while available=$(awk '/^MemAvailable:/ {print int($2 / 1048576)}' /proc/meminfo); (( available < needed )); do
+    if (( waited >= WAIT * 60 )); then
+      echo "stopped before $1: $available GB of memory available after $WAIT minutes, $needed GB needed (BUILD_MEMORY, BUILD_RESERVE, BUILD_WAIT)"
+      return 1
+    fi
+    (( waited % 600 )) || echo "waiting before $1: $available GB of memory available, $needed GB needed"
     sleep 30; waited=$((waited + 30))
   done
 }
 
+# Every file an image holds, and the image itself, is dated 0 (SOURCE_DATE_EPOCH, rewrite-timestamp): the same content
+# is the same image whichever commit it is of, and a release changes only the components whose content changed.
+# build <Dockerfile> [buildctl options]; once more if it fails: a package mirror that drops a connection (goproxy.cn's
+# GOAWAY) fails a download that the second attempt takes from BuildKit's cache onwards.
+build() {
+  local attempt
+  for attempt in 1 2; do
+    wait_for_memory "$1" || return 1
+    docker exec rlark-build buildctl build --progress plain --frontend dockerfile.v0 \
+      --local "context=$TREE" --local "dockerfile=$TREE/$(dirname "$1")" \
+      --opt "filename=$(basename "$1")" --opt build-arg:SOURCE_DATE_EPOCH=0 "${@:2}" && return
+  done
+  return 1
+}
+push() { echo "type=image,name=$LOCAL/$1,push=true,registry.insecure=true,rewrite-timestamp=true"; }
+digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$LOCAL/$1"; }
+
 # 1. The base images the registry lacks, copied as they are (Docker Hub limits what is asked of it).
-while read -r mirror source; do
-  [[ -n $mirror && $mirror != \#* ]] || continue
-  skopeo inspect --raw --tls-verify=false "docker://$LOCAL/${mirror%%:*}@${source#*@}" > /dev/null 2>&1 ||
-    skopeo --insecure-policy copy -q --preserve-digests --retry-times 3 --dest-tls-verify=false "docker://$source" "docker://$LOCAL/$mirror"
-done < "$TREE/astribot/release/mirror"
+mirror_base_images() {
+  local mirror source
+  while read -r mirror source; do
+    [[ -n $mirror && $mirror != \#* ]] || continue
+    skopeo inspect --raw --tls-verify=false "docker://$LOCAL/${mirror%%:*}@${source#*@}" > /dev/null 2>&1 ||
+      skopeo --insecure-policy copy -q --preserve-digests --retry-times 3 --dest-tls-verify=false "docker://$source" "docker://$LOCAL/$mirror"
+  done < "$RELEASE/mirror"
+}
 
 # BuildKit, bounded, reading the site's registry's mirror/… at its local entry.
-memory BuildKit || exit 1
-cat > "$WORK/buildkitd.toml" <<TOML
+start_buildkit() {
+  local buildkit
+  wait_for_memory BuildKit
+  cat > "$WORK/buildkitd.toml" <<TOML
 [worker.oci]
   max-parallelism = $PARALLELISM
   gc = true
@@ -77,110 +111,131 @@ cat > "$WORK/buildkitd.toml" <<TOML
 [registry."$LOCAL"]
   http = true
 TOML
-mirrored() { awk -v p="$1" '$1 ~ p {split($1, n, ":"); split($2, s, "@"); print n[1] "@" s[2]; exit}' "$TREE/astribot/release/mirror"; }
-buildkit=$(mirrored '^mirror/buildkit:')
-docker rm -f rlark-build > /dev/null 2>&1 || true
-docker run -d --name rlark-build --privileged --network host --memory "${MEMORY}g" --memory-swap "${MEMORY}g" --cpus "$CPUS" \
-  -v /var/lib/rlark/release/buildkit:/var/lib/buildkit -v "$WORK:$WORK" \
-  "$LOCAL/$buildkit" --config "$WORK/buildkitd.toml" --allow-insecure-entitlement network.host > /dev/null
-trap 'docker rm -f rlark-build > /dev/null' EXIT
-timeout 120 bash -c 'until docker exec rlark-build buildctl debug workers > /dev/null 2>&1; do sleep 1; done'
-# Every file an image holds, and the image itself, is dated 0 (SOURCE_DATE_EPOCH, rewrite-timestamp): the same content
-# is the same image whichever commit it is of, and a release changes only the components whose content changed.
-build() { # <Dockerfile> [buildctl options]; once more if it fails: a package mirror that drops a connection (goproxy.cn's
-  # GOAWAY) fails a download that the second attempt takes from BuildKit's cache onwards.
-  local attempt
-  for attempt in 1 2; do
-    memory "$1" || return 1
-    docker exec rlark-build buildctl build --progress plain --frontend dockerfile.v0 --local "context=$TREE" --local "dockerfile=$TREE/$(dirname "$1")" \
-      --opt "filename=$(basename "$1")" --opt build-arg:SOURCE_DATE_EPOCH=0 "${@:2}" && return
-  done
-  return 1
+  buildkit=$(mirrored '^mirror/buildkit:')
+  docker rm -f rlark-build > /dev/null 2>&1 || true
+  docker run -d --name rlark-build --privileged --network host \
+    --memory "${MEMORY}g" --memory-swap "${MEMORY}g" --cpus "$CPUS" \
+    -v /var/lib/rlark/release/buildkit:/var/lib/buildkit -v "$WORK:$WORK" \
+    "$LOCAL/$buildkit" --config "$WORK/buildkitd.toml" --allow-insecure-entitlement network.host > /dev/null
+  trap 'docker rm -f rlark-build > /dev/null' EXIT
+  timeout 120 bash -c 'until docker exec rlark-build buildctl debug workers > /dev/null 2>&1; do sleep 1; done'
 }
-push() { echo "type=image,name=$LOCAL/$1,push=true,registry.insecure=true,rewrite-timestamp=true"; }
-digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$LOCAL/$1"; }
 
-if [[ $what == base ]]; then
-  tag=install-$(sed -n 's/^ARG VERSION=//p' "$TREE/astribot/station/bootstrap/Dockerfile.base")-${RLARK_COMMIT:0:7}
+build_base() {
+  local dockerfile=astribot/station/bootstrap/Dockerfile.base tag
+  tag=install-$(sed -n 's/^ARG VERSION=//p' "$TREE/$dockerfile")-${RLARK_COMMIT:0:7}
   # Its images are read from the site's registry's local entry, which the build's steps reach on the host's network.
-  build astribot/station/bootstrap/Dockerfile.base --allow network.host \
+  build "$dockerfile" --allow network.host \
     --output "$(push "rlark/staging-artifact:$tag")" > "$WORK/build-base.log" 2>&1 || failed build-base.log "the installer's base"
   echo "base $REGISTRY/rlark/staging-artifact@$(digest "rlark/staging-artifact:$tag"): environments/live.yaml's installer.base, for the releases built after it"
+}
+
+# 2. Tests, then images.
+run_tests() {
+  build astribot/release/Dockerfile.test \
+    --opt "build-arg:GO_IMAGE=$REGISTRY/$(mirrored '^mirror/golang:1\.26$')" \
+    --opt "build-arg:NODE_IMAGE=$REGISTRY/$(mirrored '^mirror/node:')" \
+    --opt build-arg:GOPROXY=https://goproxy.cn --opt "build-arg:GOFLAGS=-p=$PARALLELISM" \
+    --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/ \
+    --output "type=local,dest=$WORK/tests" > "$WORK/tests.log" 2>&1 || failed tests.log "RLark's tests"
+  build astribot/s1u/Dockerfile --opt target=test > "$WORK/tests-s1u.log" 2>&1 || failed tests-s1u.log "s1u-robot's tests"
+  echo "tests passed: $(grep -c '^ok' "$WORK/tests/go-tests.log") Go packages, the console's, s1u-robot's ($(grep -o '[0-9]* passed' "$WORK/tests-s1u.log" | tail -1))"
+}
+
+build_images() {
+  local repository dockerfile components options component reference log
+  while read -r repository dockerfile components options; do
+    [[ -n $repository && $repository != \#* ]] || continue
+    read -ra options <<< "${options:-}"
+    if [[ $repository == rlark/rlark-ui ]]; then
+      options+=(--opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP" --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
+    fi
+    log=build-${repository#*/}.log
+    build "$dockerfile" "${options[@]}" --output "$(push "$repository:$TAG")" > "$WORK/$log" 2>&1 || failed "$log" "the image $repository"
+    reference=$REGISTRY/$repository@$(digest "$repository:$TAG")
+    built+=("$reference")
+    for component in ${components//,/ }; do images+=(--image "$component=$reference"); done
+    echo "image $reference"
+  done < "$RELEASE/images"
+}
+
+# 3. The release's command, out of the last layer of the rlark-server image that holds it.
+extract_rlarkctl() {
+  local server manifest layer
+  server=$(printf '%s\n' "${images[@]}" | sed -n 's/^rlark-server=//p')
+  rm -rf "$WORK/server"
+  skopeo --insecure-policy copy -q --src-tls-verify=false "docker://$LOCAL/${server#"$REGISTRY"/}" "oci:$WORK/server:release"
+  manifest=$(jq -r '.manifests[0].digest' "$WORK/server/index.json")
+  for layer in $(jq -r '.layers[].digest' "$WORK/server/blobs/sha256/${manifest#sha256:}" | tac); do
+    tar -xf "$WORK/server/blobs/sha256/${layer#sha256:}" -O usr/local/bin/rlarkctl > "$RLARKCTL" 2> /dev/null && [[ -s $RLARKCTL ]] && break
+  done
+  [[ -s $RLARKCTL ]] || { echo "FAILED: $server holds no usr/local/bin/rlarkctl"; exit 1; }
+  chmod 755 "$RLARKCTL"
+  rm -rf "$WORK/server"
+  echo "the release's command: rlarkctl of $server"
+}
+
+# 4. The live environment's installer and upgrade bundle.
+archive_installer_images() {
+  local platform name
+  rm -rf "$WORK/installer-images"
+  for platform in linux/amd64 linux/arm64; do
+    name=${platform/\//-}
+    mkdir -p "$WORK/installer-images/$name"
+    "$RLARKCTL" release archive --registry-address "http://$LOCAL" --tree "$WORK/rlark.tar" --platform "$platform" \
+      --output "$WORK/installer-images/$name/installer.tar" > "$WORK/installer-images-$name.log" 2>&1 ||
+      failed "installer-images-$name.log" "the installer's images of $platform"
+  done
+}
+
+# build_installer <Dockerfile.installer's target> <repository>: leaves what it pushed in $reference.
+build_installer() {
+  local target=$1 repository=$2 live=$RELEASE/environments/live.yaml log=build-installer-$1.log
+  build astribot/station/bootstrap/Dockerfile.installer \
+    --local "installer-images=$WORK/installer-images" --opt context:installer-images=local:installer-images \
+    --opt "target=$target" --opt "build-arg:BASE=$(yaml_value "$live" installer base)" --opt "build-arg:SUFFIX=${RLARK_COMMIT:0:7}-live" \
+    --opt "build-arg:REGISTRY_CA=$(base64 -w0 "$RELEASE/environments/$(yaml_value "$live" installer registryCA)")" \
+    --output "$(push "$repository:$TAG-installer-live")" > "$WORK/$log" 2>&1 || failed "$log" "the installer, $target"
+  reference=$REGISTRY/$repository@$(digest "$repository:$TAG-installer-live")
+  built+=("$reference")
+  echo "installer ($target) $reference"
+}
+
+# 5. Fleet's robot image; a release of RLark alone (the base's Fleet commit) keeps the base's.
+copy_fleet_image() {
+  local fleet=${FLEET_COMMIT:0:7} reference
+  if [[ $FLEET_COMMIT == "$(yaml_value "$BASE" source fleet)" ]]; then
+    echo "Fleet's images of $fleet: the base release's"
+    return
+  fi
+  reference=$("$RLARKCTL" release copy -e environments/live.yaml --to site "fleet/robot:$fleet") ||
+    { echo "FAILED: Fleet's robot of $fleet, copied from the cloud's registry"; exit 1; }
+  images+=(--image "fleet-robot=$reference")
+  echo "Fleet's robot of $fleet: $reference"
+}
+
+check_camera_options
+exec > >(tee -a "$WORK/build.log") 2>&1
+mirror_base_images
+start_buildkit
+if [[ $what == base ]]; then
+  build_base
   exit 0
 fi
 
-NAME=ci-${RLARK_COMMIT:0:7}-${FLEET_COMMIT:0:7} tag=ci-${RLARK_COMMIT:0:7}
+NAME=ci-${RLARK_COMMIT:0:7}-${FLEET_COMMIT:0:7} TAG=ci-${RLARK_COMMIT:0:7}
 BASE=$RELEASE/environments/$(awk '/^release:/ {print $2}' "$RELEASE/environments/live.yaml")
-# 2. Tests, then images.
-build astribot/release/Dockerfile.test --opt "build-arg:GO_IMAGE=$REGISTRY/$(mirrored '^mirror/golang:1\.26$')" \
-  --opt "build-arg:NODE_IMAGE=$REGISTRY/$(mirrored '^mirror/node:')" \
-  --opt build-arg:GOPROXY=https://goproxy.cn --opt "build-arg:GOFLAGS=-p=$PARALLELISM" --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/ \
-  --output "type=local,dest=$WORK/tests" > "$WORK/tests.log" 2>&1 || failed tests.log "RLark's tests"
-build astribot/s1u/Dockerfile --opt target=test > "$WORK/tests-s1u.log" 2>&1 || failed tests-s1u.log "s1u-robot's tests"
-echo "tests passed: $(grep -c '^ok' "$WORK/tests/go-tests.log") Go packages, the console's, s1u-robot's ($(grep -o '[0-9]* passed' "$WORK/tests-s1u.log" | tail -1))"
-images=() built=()
-while read -r repository dockerfile components options; do
-  [[ -n $repository && $repository != \#* ]] || continue
-  read -ra options <<< "${options:-}"
-  if [[ $repository == rlark/rlark-ui ]]; then
-    options+=(--opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP" --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
-  fi
-  build "$dockerfile" "${options[@]}" --output "$(push "$repository:$tag")" > "$WORK/build-${repository#*/}.log" 2>&1 || failed "build-${repository#*/}.log" "the image $repository"
-  reference=$REGISTRY/$repository@$(digest "$repository:$tag")
-  built+=("$reference")
-  for component in ${components//,/ }; do images+=(--image "$component=$reference"); done
-  echo "image $reference"
-done < "$TREE/astribot/release/images"
-
-# 3. The release's command.
-server=$(printf '%s\n' "${images[@]}" | sed -n 's/^rlark-server=//p')
-rm -rf "$WORK/server"
-skopeo --insecure-policy copy -q --src-tls-verify=false "docker://$LOCAL/${server#"$REGISTRY"/}" "oci:$WORK/server:release"
-manifest=$(jq -r '.manifests[0].digest' "$WORK/server/index.json")
-for layer in $(jq -r '.layers[].digest' "$WORK/server/blobs/sha256/${manifest#sha256:}" | tac); do
-  tar -xf "$WORK/server/blobs/sha256/${layer#sha256:}" -O usr/local/bin/rlarkctl > "$WORK/rlarkctl" 2> /dev/null && [[ -s $WORK/rlarkctl ]] && break
-done
-[[ -s $WORK/rlarkctl ]] || { echo "FAILED: $server holds no usr/local/bin/rlarkctl"; exit 1; }
-chmod 755 "$WORK/rlarkctl" && rm -rf "$WORK/server"
-RLARKCTL=$WORK/rlarkctl
-echo "the release's command: rlarkctl of $server"
-
-# 4. The live environment's installer and upgrade bundle.
-rm -rf "$WORK/installer-images"
-for platform in linux/amd64 linux/arm64; do
-  mkdir -p "$WORK/installer-images/${platform/\//-}"
-  "$RLARKCTL" release archive --registry-address "http://$LOCAL" --tree "$WORK/rlark.tar" --platform "$platform" \
-    --output "$WORK/installer-images/${platform/\//-}/installer.tar" > "$WORK/installer-images-${platform/\//-}.log" 2>&1 ||
-    failed "installer-images-${platform/\//-}.log" "the installer's images of $platform"
-done
-installer() { awk -v key="$1" '/^installer:/ {inside = 1; next} inside && /^[^ #]/ {exit} inside && $1 == key":" {print $2; exit}' "$RELEASE/environments/live.yaml"; }
-for target in artifact image; do
-  repository=rlark/staging-artifact; [[ $target == image ]] && repository=rlark/node-bootstrap
-  build astribot/station/bootstrap/Dockerfile.installer --local "installer-images=$WORK/installer-images" --opt context:installer-images=local:installer-images \
-    --opt "target=$target" --opt "build-arg:BASE=$(installer base)" --opt "build-arg:SUFFIX=${RLARK_COMMIT:0:7}-live" \
-    --opt "build-arg:REGISTRY_CA=$(base64 -w0 "$RELEASE/environments/$(installer registryCA)")" \
-    --output "$(push "$repository:$tag-installer-live")" > "$WORK/build-installer-$target.log" 2>&1 || failed "build-installer-$target.log" "the installer, $target"
-  reference=$REGISTRY/$repository@$(digest "$repository:$tag-installer-live")
-  built+=("$reference")
-  [[ $target == artifact ]] && images+=(--image "installer-live=$reference")
-  echo "installer ($target) $reference"
-done
+run_tests
+build_images
+extract_rlarkctl
+archive_installer_images
+build_installer artifact rlark/staging-artifact
+images+=(--image "installer-live=$reference")
+build_installer image rlark/node-bootstrap
 docker rm -f rlark-build > /dev/null && trap - EXIT
 rm -rf "$WORK/installer-images"
-
-# 5. Fleet's images, those the base release has; a release of RLark alone (the base's Fleet commit) keeps the base's.
 cd "$RELEASE"
-if [[ $FLEET_COMMIT == $(awk '/^source:/ {inside = 1; next} inside && $1 == "fleet:" {print $2; exit}' "$BASE") ]]; then
-  echo "Fleet's images of ${FLEET_COMMIT:0:7}: the base release's"
-else
-  for image in robot run-gpu; do
-    grep -q "^  fleet-$image:" "$BASE" || continue
-    reference=$("$RLARKCTL" release copy -e environments/live.yaml --to site "fleet/$image:${FLEET_COMMIT:0:7}") ||
-      { echo "FAILED: Fleet's $image of ${FLEET_COMMIT:0:7}, copied from the cloud's registry"; exit 1; }
-    images+=(--image "fleet-$image=$reference")
-    echo "Fleet's $image of ${FLEET_COMMIT:0:7}: $reference"
-  done
-fi
+copy_fleet_image
 
 # 6. The release.
 CANDIDATE=$("$RLARKCTL" release candidate --base "$BASE" --tree "$WORK/rlark.tar" --name "$NAME" --fleet "$FLEET_COMMIT" "${images[@]}")
