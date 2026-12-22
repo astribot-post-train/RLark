@@ -103,14 +103,6 @@ parameters:
     default: ""
     required: false
 
-  - name: orinRetiredUnits
-    displayName: Orin 上要撤掉的旧单元
-    description: |
-      换名以前留在 Orin 上、做同一件事的 systemd 单元名（不带 .service），多个用英文逗号分隔：停掉、删除，并立刻重启 s1u-orin-uplink（停旧单元会删掉两者共有的转发规则）。只在换名那一批用，之后清空。
-    type: string
-    default: ""
-    required: false
-
   - name: headDepth
     displayName: 头部相机出深度
     description: |
