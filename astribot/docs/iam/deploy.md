@@ -86,7 +86,7 @@ go -C apps/rlark test ./astribot/authorization ./astribot/iam ./astribot/station
 | Release wiring | `astribot/release/rlark.Dockerfile` (its `iam` target is the standalone IAM image), `astribot/release/rlark-ui.Dockerfile`, `astribot/release/images`, `astribot/release/control-plane/rlark.compose.yaml`, `astribot/release/rlark-ui.nginx.conf` |
 | Service-account provisioning | `astribot/release/iam-provision.sh` (bootstraps service-account Secret hashes through Kubernetes; plaintext tokens are written only to `${R}/iam/upstream-tokens.json`, mode 0600) |
 
-In compose, `astribot-iam` listens on 8081 inside the internal network only, with no host port; `rlark-ui` forwards via `ASTRIBOT_IAM_URL`. The service's image is `ASTRIBOT_IAM_IMAGE`, falling back to the release's `rlark-server` image, which carries the same binary. The gateway's `19000` stays as is (Fleet depends on it); tighten its sources later with a network policy.
+In compose, `astribot-iam` listens on 8081 inside the internal network only, with no host port; `rlark-ui` forwards via `ASTRIBOT_IAM_URL`. The service's image is `ASTRIBOT_IAM_IMAGE`, and compose stops when it is missing. The gateway's `19000` stays as is (Fleet depends on it); tighten its sources later with a network policy.
 
 Gateway stores only the SHA-256 hex digest in the management-namespace Secret `rlark-service-account-<name>` under `data.token-sha256`; the bearer token is `rlsa.<name>.<random>` and exists in plaintext only in the mode-0600 IAM token file.
 Set `RLARK_MANAGEMENT_NAMESPACE` to the namespace used by the Gateway's `--kube-namespace` setting when it is not `default`; the provisioning script must target the same namespace.
