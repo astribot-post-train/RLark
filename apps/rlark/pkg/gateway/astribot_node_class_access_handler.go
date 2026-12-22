@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -220,17 +221,20 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 // values as they are. missing is a secret that does not exist.
 func (g *Gateway) storeNodeClassPasswords(ctx context.Context, class, actor string, writes map[string]map[string]string) (missing string, err error) {
 	for secret, values := range writes {
-		declaration, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(secret), metav1.GetOptions{})
+		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			declaration, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(secret), metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			stored, err := readJobSecret(declaration)
+			if err != nil {
+				return err
+			}
+			maps.Copy(stored.Data, values)
+			return replaceJobSecret(ctx, g.rawClient, declaration, stored)
+		})
 		if apierrors.IsNotFound(err) {
 			return secret, nil
-		}
-		var stored jobSecretRequest
-		if err == nil {
-			stored, err = readJobSecret(declaration)
-		}
-		if err == nil {
-			maps.Copy(stored.Data, values)
-			err = putJobSecret(ctx, g.rawClient, g.managementNamespace(), actor, stored, true)
 		}
 		if err != nil {
 			log.FromContext(ctx).Error(err, "write the passwords of a NodeClass", "class", class, "secret", secret)

@@ -464,6 +464,9 @@ func (o *options) request(in invocation, arguments map[string]string, namespace 
 			if err != nil {
 				return nil, err
 			}
+			if failed := text(answer, "delivery_error"); failed != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "The token is not delivered to its clusters; rotate it to deliver again:", failed)
+			}
 			data, err := json.MarshalIndent(answer, "", "  ")
 			return io.NopCloser(bytes.NewReader(append(data, '\n'))), err
 		})

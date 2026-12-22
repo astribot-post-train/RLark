@@ -32,11 +32,9 @@ func (g *Gateway) requireJWT() gin.HandlerFunc {
 		}
 
 		if strings.HasPrefix(tokenString, serviceAccountTokenPrefix) {
-			if !g.authenticateServiceAccount(c, tokenString) {
-				respondError(c, http.StatusUnauthorized, CodeUnauthorized, "invalid or revoked service account token")
-				return
+			if g.authenticateServiceAccount(c, tokenString) {
+				c.Next()
 			}
-			c.Next()
 			return
 		}
 

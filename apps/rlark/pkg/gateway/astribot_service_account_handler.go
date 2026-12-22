@@ -16,8 +16,10 @@ import (
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
 
@@ -35,12 +37,12 @@ const (
 
 func serviceAccountSecretName(name string) string { return "rlark-service-account-" + name }
 
-func (g *Gateway) serviceAccountSecret(ctx context.Context, name string) (*v1.Secret, bool) {
+func (g *Gateway) serviceAccountSecret(ctx context.Context, name string) (*v1.Secret, error) {
 	secret, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, serviceAccountSecretName(name), metav1.GetOptions{})
-	if err != nil || secret.Labels[serviceAccountLabel] != "true" {
-		return nil, false
+	if errors.IsNotFound(err) || err == nil && secret.Labels[serviceAccountLabel] != "true" {
+		return nil, errors.NewNotFound(schema.GroupResource{Resource: "service account"}, name)
 	}
-	return secret, true
+	return secret, err
 }
 
 type serviceAccountRequest struct {
@@ -94,19 +96,28 @@ func newServiceAccountToken(name string) (string, string, error) {
 // authenticateServiceAccount accepts a bearer token of a service account. The
 // account is read on every request, so a rotated or deleted one stops working
 // at once. Its tenants become the request's scope directly: a service account
-// is not in the user directory.
+// is not in the user directory. On false it has answered.
 func (g *Gateway) authenticateServiceAccount(c *gin.Context, token string) bool {
-	name, _, ok := strings.Cut(strings.TrimPrefix(token, serviceAccountTokenPrefix), ".")
-	if !ok || len(validation.IsDNS1123Label(name)) != 0 {
+	refuse := func() bool {
+		respondError(c, http.StatusUnauthorized, CodeUnauthorized, "invalid or revoked service account token")
 		return false
 	}
-	secret, ok := g.serviceAccountSecret(c.Request.Context(), name)
-	if !ok {
+	name, _, ok := strings.Cut(strings.TrimPrefix(token, serviceAccountTokenPrefix), ".")
+	if !ok || len(validation.IsDNS1123Label(name)) != 0 {
+		return refuse()
+	}
+	secret, err := g.serviceAccountSecret(c.Request.Context(), name)
+	if errors.IsNotFound(err) {
+		return refuse()
+	}
+	if err != nil {
+		log.FromContext(c.Request.Context()).Error(err, "read the service account of a request", "name", name)
+		respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "the service account cannot be read now")
 		return false
 	}
 	digest := sha256.Sum256([]byte(token))
 	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(digest[:])), secret.Data["token-sha256"]) != 1 {
-		return false
+		return refuse()
 	}
 	account := serviceAccountFromSecret(secret)
 	c.Set(authSubjectKey, serviceAccountSubject+name)
@@ -118,12 +129,13 @@ func (g *Gateway) authenticateServiceAccount(c *gin.Context, token string) bool 
 }
 
 // issueServiceAccountToken stores a new token hash and, when the account is
-// delivered, replaces the job secret that carries the token.
-func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, secret *v1.Secret, create bool) (string, error) {
+// delivered, replaces the job secret that carries the token. The answer holds the token even when the delivery
+// failed (delivery_error): the previous token no longer works, and this one is stored nowhere else.
+func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, secret *v1.Secret, create bool) (gin.H, error) {
 	account := serviceAccountFromSecret(secret)
 	token, hash, err := newServiceAccountToken(account.Name)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	secret.Data["token-sha256"] = []byte(hash)
 	secrets := g.rawClient.CoreV1().Secrets(secret.Namespace)
@@ -133,15 +145,20 @@ func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, 
 		_, err = secrets.Update(ctx, secret, metav1.UpdateOptions{})
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	answer := gin.H{"success": true, "name": account.Name, "token": token}
 	if account.DeliverSecret != "" {
 		err = putJobSecret(ctx, g.rawClient, g.managementNamespace(), subject, jobSecretRequest{
 			Name: account.DeliverSecret, Description: "token of service account " + account.Name, Clusters: account.DeliverClusters,
 			Data: map[string]string{"token": token, "service-account": account.Name},
 		}, true)
+		if err != nil {
+			log.FromContext(ctx).Error(err, "deliver the token of a service account", "name", account.Name, "secret", account.DeliverSecret)
+			answer["delivery_error"] = err.Error()
+		}
 	}
-	return token, err
+	return answer, nil
 }
 
 func (g *Gateway) createServiceAccount(c *gin.Context) {
@@ -166,8 +183,17 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 	}
 	if req.Deliver != nil {
 		// Checked before anything is stored: the account and its delivery are one request.
-		if _, err := buildJobSecretReplication(g.managementNamespace(), jobSecretRequest{Name: req.Deliver.SecretName, Clusters: req.Deliver.Clusters, Data: map[string]string{"token": "x"}}); err != nil {
+		declaration, err := buildJobSecretReplication(g.managementNamespace(), jobSecretRequest{Name: req.Deliver.SecretName, Clusters: req.Deliver.Clusters, Data: map[string]string{"token": "x"}})
+		if err != nil {
 			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "deliver: "+err.Error())
+			return
+		}
+		// The account replaces and deletes the secret it is delivered as: never one that is somebody else's.
+		if _, err := g.rawClient.CoreV1().Secrets(declaration.Namespace).Get(c.Request.Context(), declaration.Name, metav1.GetOptions{}); err == nil {
+			respondError(c, http.StatusConflict, CodeInvalidRequest, "deliver: a secret of this name exists")
+			return
+		} else if !errors.IsNotFound(err) {
+			respondKubeError(c, fmt.Sprintf("read the secret to deliver as: %v", err), err)
 			return
 		}
 		data["deliver-clusters"], data["deliver-secret"] = []byte(strings.Join(req.Deliver.Clusters, ",")), []byte(req.Deliver.SecretName)
@@ -177,7 +203,7 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 		Type:       v1.SecretTypeOpaque, Data: data,
 	}
 	tenant.SetIdentity(secret, tenant.DefaultID, c.GetString(authSubjectKey))
-	token, err := g.issueServiceAccountToken(c.Request.Context(), c.GetString(authSubjectKey), secret, true)
+	answer, err := g.issueServiceAccountToken(c.Request.Context(), c.GetString(authSubjectKey), secret, true)
 	if errors.IsAlreadyExists(err) {
 		respondError(c, http.StatusConflict, CodeInvalidRequest, "a service account of this name exists")
 		return
@@ -187,22 +213,22 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 		return
 	}
 	// The only time the token is shown.
-	c.JSON(http.StatusCreated, gin.H{"success": true, "name": req.Name, "token": token})
+	c.JSON(http.StatusCreated, answer)
 }
 
 // rotateServiceAccountToken replaces the token; the previous one stops working at once.
 func (g *Gateway) rotateServiceAccountToken(c *gin.Context) {
-	secret, ok := g.serviceAccountSecret(c.Request.Context(), c.Param("name"))
-	if !ok {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "service account not found")
+	secret, err := g.serviceAccountSecret(c.Request.Context(), c.Param("name"))
+	if err != nil {
+		respondKubeError(c, err.Error(), err)
 		return
 	}
-	token, err := g.issueServiceAccountToken(c.Request.Context(), c.GetString(authSubjectKey), secret, false)
+	answer, err := g.issueServiceAccountToken(c.Request.Context(), c.GetString(authSubjectKey), secret, false)
 	if err != nil {
 		respondKubeError(c, fmt.Sprintf("rotate service account token: %v", err), err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "name": c.Param("name"), "token": token})
+	c.JSON(http.StatusOK, answer)
 }
 
 func (g *Gateway) listServiceAccounts(c *gin.Context) {
@@ -221,9 +247,9 @@ func (g *Gateway) listServiceAccounts(c *gin.Context) {
 
 // deleteServiceAccount revokes the token and removes its delivered secret.
 func (g *Gateway) deleteServiceAccount(c *gin.Context) {
-	secret, ok := g.serviceAccountSecret(c.Request.Context(), c.Param("name"))
-	if !ok {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "service account not found")
+	secret, err := g.serviceAccountSecret(c.Request.Context(), c.Param("name"))
+	if err != nil {
+		respondKubeError(c, err.Error(), err)
 		return
 	}
 	secrets := g.rawClient.CoreV1().Secrets(g.managementNamespace())

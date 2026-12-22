@@ -1029,6 +1029,7 @@ paths:
       responses:
         '200': {description: "Replaced"}
         '404': {description: "Secret not found"}
+        '409': {description: "The secret changed meanwhile; ask again"}
     delete:
       tags: [Secrets]
       summary: Delete a job secret from the management plane and its clusters (administrator only)
@@ -1049,7 +1050,8 @@ paths:
       description: >-
         A service account is how a program calls this API. Its token is sent as a Bearer token, does not expire,
         and stops working when it is rotated or the account is deleted. With deliver, the token is kept as a job
-        secret (keys token and service-account) on the given clusters.
+        secret (keys token and service-account) on the given clusters. When only the delivery fails, the answer still
+        carries the token, with delivery_error; rotating the token delivers again.
       requestBody:
         required: true
         content:
@@ -1070,7 +1072,7 @@ paths:
       responses:
         '201': {description: "Created; the response carries the token"}
         '400': {description: "Invalid name, role or delivery"}
-        '409': {description: "A service account of this name exists"}
+        '409': {description: "A service account of this name, or a secret of the name to deliver as, exists"}
   /api/v1/service-accounts/{name}/token:
     post:
       tags: [Service accounts]
@@ -1078,7 +1080,7 @@ paths:
       parameters:
         - {name: name, in: path, required: true, schema: {type: string}}
       responses:
-        '200': {description: "The new token"}
+        '200': {description: "The new token; with delivery_error when it could not be delivered to its clusters"}
         '404': {description: "Service account not found"}
   /api/v1/service-accounts/{name}:
     delete:

@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/yaml"
 )
 
@@ -155,6 +156,17 @@ func putJobSecret(ctx context.Context, client kubernetes.Interface, namespace, s
 	return err
 }
 
+// replaceJobSecret writes req over the declaration it was made from: a change of it since it was read is a Conflict.
+func replaceJobSecret(ctx context.Context, client kubernetes.Interface, current *v1.Secret, req jobSecretRequest) error {
+	secret, err := buildJobSecretReplication(current.Namespace, req)
+	if err != nil {
+		return &jobSecretInvalid{err}
+	}
+	current.Data = secret.Data
+	_, err = client.CoreV1().Secrets(current.Namespace).Update(ctx, current, metav1.UpdateOptions{})
+	return err
+}
+
 type jobSecretInvalid struct{ error }
 
 func (g *Gateway) respondJobSecretError(c *gin.Context, err error) {
@@ -208,7 +220,7 @@ func (g *Gateway) updateJobSecret(c *gin.Context) {
 			req.Description = stored.Description
 		}
 	}
-	if err := putJobSecret(c.Request.Context(), g.rawClient, g.managementNamespace(), c.GetString(authSubjectKey), req, true); err != nil {
+	if err := replaceJobSecret(c.Request.Context(), g.rawClient, current, req); err != nil {
 		g.respondJobSecretError(c, err)
 		return
 	}
@@ -262,17 +274,21 @@ func readJobSecret(declaration *v1.Secret) (jobSecretRequest, error) {
 
 // distributeJobSecret delivers one of RLark's secret objects to one more cluster, its values as they are.
 func (g *Gateway) distributeJobSecret(ctx context.Context, name, cluster string) error {
-	current, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(name), metav1.GetOptions{})
+	// Clusters provisioned at the same time add themselves to the same secret.
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(name), metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		stored, err := readJobSecret(current)
+		if err != nil || slices.Contains(stored.Clusters, cluster) {
+			return err
+		}
+		stored.Clusters = append(stored.Clusters, cluster)
+		return replaceJobSecret(ctx, g.rawClient, current, stored)
+	})
 	if err != nil {
 		return fmt.Errorf("RLark's secret object %s: %w", name, err)
 	}
-	stored, err := readJobSecret(current)
-	if err != nil {
-		return fmt.Errorf("RLark's secret object %s: %w", name, err)
-	}
-	if slices.Contains(stored.Clusters, cluster) {
-		return nil
-	}
-	stored.Clusters = append(stored.Clusters, cluster)
-	return putJobSecret(ctx, g.rawClient, g.managementNamespace(), current.Annotations[tenant.CreatedByAnnotation], stored, true)
+	return nil
 }

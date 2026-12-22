@@ -282,7 +282,7 @@ func operations() []operation {
 		{use: "secret delete <name...>", method: remove, path: "/api/v1/secrets/{name}", short: "Delete a Job secret", note: "It goes from the management plane and its clusters."},
 
 		{use: "serviceaccount list", method: get, path: "/api/v1/service-accounts", short: "List service accounts; never their tokens", columns: "NAME=name DESCRIPTION=description ROLE=role TENANTS=tenantIds CLUSTERS=deliverClusters BY=createdBy CREATED=createdAt"},
-		{use: "serviceaccount create", method: post, path: "/api/v1/service-accounts", short: "Create a service account; its token is given once, to --out", fields: "name! description role=user tenant_ids:list deliver:map", sealed: true, note: "A Job secret that has the name it is delivered under is replaced."},
+		{use: "serviceaccount create", method: post, path: "/api/v1/service-accounts", short: "Create a service account; its token is given once, to --out", fields: "name! description role=user tenant_ids:list deliver:map", sealed: true, note: "Refused when a Job secret has the name it is to be delivered under."},
 		{use: "serviceaccount rotate <name>", method: post, path: "/api/v1/service-accounts/{name}/token", short: "Replace a service account's token, to --out", sealed: true, note: "The earlier token stops working at once."},
 		{use: "serviceaccount delete <name...>", method: remove, path: "/api/v1/service-accounts/{name}", short: "Delete a service account", note: "Its token stops working and its delivered secret goes."},
 
