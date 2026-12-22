@@ -5,6 +5,7 @@ import test from "node:test";
 import { ApiError } from "../dist/test/api.js";
 import { siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
 import { parseAdminRoute } from "../dist/test/utils/route.js";
+import { readStationCard } from "./read-station-card.mjs";
 
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const stations = (await Promise.all([
@@ -16,7 +17,7 @@ const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");
-const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
+const card = await readStationCard();
 const holder = await readFile(new URL("../src/astribot/components/RobotHolderSwitch.tsx", import.meta.url), "utf8");
 const guest = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
@@ -127,7 +128,8 @@ test("administrator robot actions use existing routes and expose write receipts 
   assert.equal(JSON.parse(calls[3].body).action, "roll_call");
   assert.match(card, /呼叫已发出/);
   assert.match(card, /期望回位已保存/);
-  assert.match(card, /role=\{commandFailed \? "alert" : "status"\}/);
+  assert.match(card, /alert=\{commands\.failed\}/);
+  assert.match(card, /role=\{alert \? "alert" : "status"\}/);
   assert.match(holder, /已发出接管/);
   assert.match(holder, /role=\{error \? "alert" : "status"\}/);
 });

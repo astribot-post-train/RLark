@@ -3,9 +3,10 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { cameraCells, cameraFramePath, guestSnapshotCells } from "../dist/test/astribot/lib/cameras.js";
+import { readStationCard } from "./read-station-card.mjs";
 
 const jpeg = await readFile(new URL("./astribot/fixtures/guest-frame-320x240.jpg", import.meta.url));
-const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
+const card = await readStationCard();
 const operator = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
