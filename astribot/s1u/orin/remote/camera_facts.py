@@ -1,6 +1,8 @@
 """Runs on the Orin as its account (orin_cameras.py sends it): each camera of /etc/config/camera_info.json on the USB by its
-serial, whether the vendor's camera process runs, what the Orbbec SDK last logged, the other USB devices and hubs.
+serial, whether the vendor's camera process runs, what the Orbbec SDK last logged, how often the head's stream stopped in
+the last hour, the other USB devices and hubs.
 Prints one line of JSON."""
+import glob
 import json
 import os
 import re
@@ -11,6 +13,8 @@ USB = "/sys/bus/usb/devices"
 CAMERA_INFO = "/etc/config/camera_info.json"
 SDK_LOG = os.path.expanduser("~/Log/OrbbecSDK.log.txt")
 SDK_LOG_BYTES = 400000  # of its end
+UVCKEEP_LOG = "/tmp/uvckeep.log"  # uvckeep.c's, the one before it beside it
+STOPS_SECONDS = 3600
 HUB_CLASS = "09"
 
 
@@ -70,6 +74,12 @@ def sdk_streams():
     return found
 
 
+def stops():
+    """How often in the last hour the head's stream stopped on a USB error and uvckeep.c brought it back."""
+    since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - STOPS_SECONDS))
+    return sum(": stopped, " in line and line[:len(since)] >= since for path in glob.glob(UVCKEEP_LOG + "*") for line in open(path))
+
+
 names = {serial: name for name, serial in json.load(open(CAMERA_INFO)).items()}
 cameras, others, hubs = {}, [], []
 for device in sorted(os.listdir(USB)):
@@ -82,5 +92,5 @@ for device in sorted(os.listdir(USB)):
     else:
         others.append("%s %s %s" % (device, identifier(device), read(device, "product") if exists(device, "product") else ""))
 process = subprocess.run(["pgrep", "-f", "astribot_camera_main"], stdout=subprocess.DEVNULL).returncode == 0
-print(json.dumps(dict(cameras=cameras, process=process, sdk=sdk_streams(), others=others, hubs=hubs,
+print(json.dumps(dict(cameras=cameras, process=process, sdk=sdk_streams(), stops=stops(), others=others, hubs=hubs,
                       serials={name: serial for serial, name in names.items()})))
