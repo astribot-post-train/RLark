@@ -201,6 +201,23 @@ function frameRate() {
   };
 }
 
+type CameraStream = {
+  streaming: boolean;
+  node: string;
+  namespace: string;
+  streamView?: CameraView;
+  bigName?: string;
+  fps: CameraFps;
+  zh: boolean;
+  nodeUID?: string;
+  load: CameraMediaClient["request"];
+  bigImage: RefObject<HTMLImageElement | null>;
+  metrics: RefObject<HTMLSpanElement | null>;
+  measuredFps: RefObject<HTMLSpanElement | null>;
+  cameraClock: RefObject<{ offsetMs: number } | undefined>;
+  keepShot: (view: CameraView, shot: CameraSnapshot) => void;
+};
+
 // Main camera MJPEG stream. Frames paint straight onto the <img> and metrics/rate straight onto their
 // DOM nodes, throttled by requestAnimationFrame and a 1s tick, so a 30 FPS preview never re-renders React.
 export function useCameraMjpegStream({
@@ -218,22 +235,7 @@ export function useCameraMjpegStream({
   measuredFps,
   cameraClock,
   keepShot,
-}: {
-  streaming: boolean;
-  node: string;
-  namespace: string;
-  streamView?: CameraView;
-  bigName?: string;
-  fps: CameraFps;
-  zh: boolean;
-  nodeUID?: string;
-  load: CameraMediaClient["request"];
-  bigImage: RefObject<HTMLImageElement | null>;
-  metrics: RefObject<HTMLSpanElement | null>;
-  measuredFps: RefObject<HTMLSpanElement | null>;
-  cameraClock: RefObject<{ offsetMs: number } | undefined>;
-  keepShot: (view: CameraView, shot: CameraSnapshot) => void;
-}) {
+}: CameraStream) {
   const [hasLiveFrame, setHasLiveFrame] = useState(false);
 
   useEffect(() => {
