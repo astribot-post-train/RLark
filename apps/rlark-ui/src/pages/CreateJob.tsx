@@ -39,31 +39,6 @@ function formatMi(mi: number): string {
   return `${mi}Mi`;
 }
 
-function formatImageUsage(usedAt: string, useCount: number, zh: boolean) {
-  const seconds = Math.max(
-    0,
-    Math.floor((Date.now() - Date.parse(usedAt)) / 1000),
-  );
-  const relative =
-    seconds < 60
-      ? zh
-        ? "刚刚"
-        : "just now"
-      : seconds < 3600
-        ? zh
-          ? `${Math.floor(seconds / 60)} 分钟前`
-          : `${Math.floor(seconds / 60)}m ago`
-        : seconds < 86400
-          ? zh
-            ? `${Math.floor(seconds / 3600)} 小时前`
-            : `${Math.floor(seconds / 3600)}h ago`
-          : zh
-            ? `${Math.floor(seconds / 86400)} 天前`
-            : `${Math.floor(seconds / 86400)}d ago`;
-  return zh
-    ? `${relative}使用 · ${useCount} 次`
-    : `${relative} · used ${useCount} times`;
-}
 import { Check, ChevronDown, Plus, Trash2, X } from "lucide-react";
 import {
   type Cluster,
@@ -349,14 +324,11 @@ export function CreateJobModal({
   const lastFetchedStorageClusterRef = useRef<string>("");
   const inferenceDoneRef = useRef(false);
 
-  const fetchRecentImages = () => {
+  useEffect(() => {
     imagesApi
       .list<ImageUsage>()
       .then(setRecentImages)
       .catch(() => {});
-  };
-
-  useEffect(() => {
     jobsApi
       .listTags()
       .then(setAllJobTags)
@@ -1566,6 +1538,7 @@ export function CreateJobModal({
                             value={rr.image}
                             onChange={(image) => updateRR(role, "image", image)}
                             recentImages={recentImages}
+                            errorId={imageHasWhitespace ? imageErrorId : undefined}
                           />
                           {imageHasWhitespace && (
                             <small

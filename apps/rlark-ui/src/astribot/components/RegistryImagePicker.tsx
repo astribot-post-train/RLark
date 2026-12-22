@@ -8,11 +8,13 @@ import "./RegistryImagePicker.css";
 type ImageUsage = { image: string; useCount: number; lastUsedAt: string };
 type Page = { items: string[]; next: string };
 
-export function RegistryImagePicker({ zh, value, onChange, recentImages }: {
+export function RegistryImagePicker({ zh, value, onChange, recentImages, errorId }: {
   zh: boolean;
   value: string;
   onChange: (image: string) => void;
   recentImages: ImageUsage[];
+  /** The element that says why the value is refused, while it is. */
+  errorId?: string;
 }): ReactElement {
   const t = bilingual(zh);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -26,6 +28,9 @@ export function RegistryImagePicker({ zh, value, onChange, recentImages }: {
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHistoryOpen(false); }}
       >
         <input
+          className={errorId && "input-invalid"}
+          aria-invalid={Boolean(errorId)}
+          aria-describedby={errorId}
           value={value}
           onFocus={() => setHistoryOpen(true)}
           onChange={(event) => { onChange(event.target.value); setHistoryOpen(true); }}
