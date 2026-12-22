@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// handOver gives RLark what it installs its part of the new cluster with: the administrator's credential, the CA of
+// registerControlPlane gives RLark what it installs its part of the new cluster with: the administrator's credential, the CA of
 // the registry this installer trusts and the machine's GPUs. The tunnel has just changed to the machine's own key, so
 // Station API may take a while to answer through it.
-func handOver(client *http.Client, server, code, publicKey string) error {
+func registerControlPlane(client *http.Client, server, code, publicKey string) error {
 	kubeconfig, err := os.ReadFile("/etc/kubernetes/admin.conf")
 	if err != nil {
 		return err

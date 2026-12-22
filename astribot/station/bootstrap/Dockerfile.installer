@@ -43,7 +43,7 @@ RUN set -e; test -n "$SUFFIX"; test -n "$(ls /installer-images/*/installer.tar)"
     if [ -n "$REGISTRY_CA" ]; then \
       certs=/bundle/certs.d/registry.rlark.internal:5443; mkdir -p "$certs"; \
       printf '%s\n' "$(echo "$REGISTRY_CA" | base64 -d)" > "$certs/ca.crt"; \
-      printf '%s\n' 'server = "https://registry.rlark.internal:5443"' '' '[host."https://registry.rlark.internal:5443"]' '  capabilities = ["pull", "resolve"]' '  ca = "ca.crt"' > "$certs/hosts.toml"; \
+      install -m 644 astribot/station/bootstrap/hosts.toml "$certs/"; \
     fi; \
     TAG="$(cut -d- -f1-2 /bundle/tag)-${SUFFIX}"; echo "${TAG}" > /bundle/tag; \
     install -m 755 /out/station-bootstrap /station-bootstrap; \

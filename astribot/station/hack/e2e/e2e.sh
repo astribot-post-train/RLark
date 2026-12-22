@@ -12,8 +12,8 @@
 # Needs docker, kind, kubectl, openssl, python3 and the host's wireguard
 # module. Nothing here touches a real site: all names start with E2E_PREFIX
 # (e2e); two runs with different prefixes stand beside each other.
-# Images: IMAGES_TAG names station-v2/{station-services,station-controller,
-# station-agent,station-wireguard} in the local docker.
+# Images: IMAGES_TAG names station-v2/{rlark,station-controller,
+# station-agent,station-wireguard} in the local docker (build-local.sh).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -43,11 +43,10 @@ down() {
 certificates() {
   mkdir -p "$D/pki" && cd "$D/pki"
   openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=station-$X-ca" -keyout ca.key -out ca.crt 2>/dev/null
-  for name in $X-station-api; do
-    openssl req -newkey rsa:2048 -nodes -subj "/CN=$name" -keyout $name.key -out $name.csr 2>/dev/null
-    openssl x509 -req -in $name.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -out $name.crt \
-      -extfile <(echo "subjectAltName=DNS:$name${STATION_API_IP:+,IP:$STATION_API_IP}") 2>/dev/null
-  done
+  local name=$X-station-api
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=$name" -keyout "$name.key" -out "$name.csr" 2>/dev/null
+  openssl x509 -req -in "$name.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -out "$name.crt" \
+    -extfile <(echo "subjectAltName=DNS:$name${STATION_API_IP:+,IP:$STATION_API_IP}") 2>/dev/null
   chmod 644 ./*.key
 }
 
@@ -55,8 +54,11 @@ create_cluster() { # cluster nodes
   local cluster=$1 nodes=$2 config="$D/$1.kind.yaml"
   # /boot: kubeadm's system verification reads the kernel configuration, which a node container lacks.
   local boot='  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]'
-  { echo "kind: Cluster"; echo "apiVersion: kind.x-k8s.io/v1alpha4"; echo "nodes:"; echo "- role: control-plane"; echo "$boot"
-    for _ in $(seq 2 "$nodes"); do echo "- role: worker"; echo "$boot"; done; echo "${KIND_NETWORKING:-}"; } > "$config"
+  {
+    printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n%s\n' "$boot"
+    for _ in $(seq 2 "$nodes"); do printf -- '- role: worker\n%s\n' "$boot"; done
+    echo "${KIND_NETWORKING:-}"
+  } > "$config"
   kind create cluster --name "$cluster" --image "$NODE_IMAGE" --config "$config" --kubeconfig "$D/$cluster.kubeconfig" --wait "${KIND_WAIT:-120s}" 2>&1 | tail -2
   load "$cluster"
 }
@@ -79,7 +81,11 @@ contexts: [{name: member, context: {cluster: member, user: reader}}]
 current-context: member
 EOF
   local secret
-  secret=$(python3 -c "import base64,hashlib,sys; print('station-member-'+base64.b32encode(hashlib.sha256(sys.argv[1].encode()).digest()[:10]).decode().rstrip('=').lower())" "$id")
+  # The Secret's name as Station derives it from the cluster's ID.
+  secret=$(python3 -c '
+import base64, hashlib, sys
+digest = hashlib.sha256(sys.argv[1].encode()).digest()[:10]
+print("station-member-" + base64.b32encode(digest).decode().rstrip("=").lower())' "$id")
   if ! mgmt get clusters.rlinf.io "$id" >/dev/null 2>&1; then
     mgmt create namespace "$id" --dry-run=client -o yaml | mgmt apply -f - >/dev/null
     mgmt apply -f - >/dev/null <<EOF
@@ -91,9 +97,11 @@ EOF
   fi
   mgmt -n station-member-credentials create secret generic "$secret" --from-file=kubeconfig="$D/$cluster.member.kubeconfig" \
     --from-literal=service-account-namespace=station-system --from-literal=service-account-name=station-agent \
-    --from-literal=service-account-uid="$uid" --from-literal=audience=station.rlark.io --dry-run=client -o yaml | mgmt apply -f - >/dev/null
+    --from-literal=service-account-uid="$uid" --from-literal=audience=station.rlark.io --dry-run=client -o yaml |
+    mgmt apply -f - >/dev/null
   mgmt -n station-member-credentials annotate secret "$secret" --overwrite station.rlark.io/cluster-id="$id" >/dev/null
-  member "$cluster" -n station-system create secret generic station-api-ca --from-file=ca.crt="$D/pki/ca.crt" --dry-run=client -o yaml | member "$cluster" apply -f - >/dev/null
+  member "$cluster" -n station-system create secret generic station-api-ca --from-file=ca.crt="$D/pki/ca.crt" --dry-run=client -o yaml |
+    member "$cluster" apply -f - >/dev/null
 }
 
 # agents installs the repository's DaemonSets with the images and endpoint filled in.
@@ -106,11 +114,13 @@ agents() { # cluster [id]
 # services (re)starts station-controller and station-api from the images of IMAGES_TAG.
 services() {
   docker rm -f $X-station-api $X-station-controller >/dev/null 2>&1 || true
-  docker run -d --restart unless-stopped --name $X-station-controller ${STATION_CONTROLLER_RUN:---network kind} -v "$D/identity/station-controller:/identity:ro" -v "$D/pki:/pki:ro" station-v2/station-controller:"$TAG" \
+  docker run -d --restart unless-stopped --name $X-station-controller ${STATION_CONTROLLER_RUN:---network kind} \
+    -v "$D/identity/station-controller:/identity:ro" -v "$D/pki:/pki:ro" station-v2/station-controller:"$TAG" \
     --management-kubeconfig=/identity/kubeconfig --member-credentials-namespace=station-member-credentials ${STATION_CONTROLLER_ARGS:-} >/dev/null
-  docker run -d --restart unless-stopped --name $X-station-api --network kind ${STATION_API_IP:+--ip $STATION_API_IP} -v "$D/identity/station-api:/identity:ro" -v "$D/pki:/pki:ro" \
-    station-v2/station-services:"$TAG" /usr/local/bin/station-api --addr=:18443 --kubeconfig=/identity/kubeconfig \
-    --member-credentials-namespace=station-member-credentials --tls-cert-file=/pki/$X-station-api.crt --tls-key-file=/pki/$X-station-api.key ${STATION_API_ARGS:-} >/dev/null
+  docker run -d --restart unless-stopped --name $X-station-api --network kind ${STATION_API_IP:+--ip $STATION_API_IP} --user 65532 \
+    -v "$D/identity/station-api:/identity:ro" -v "$D/pki:/pki:ro" station-v2/rlark:"$TAG" \
+    /usr/local/bin/station-api --addr=:18443 --kubeconfig=/identity/kubeconfig --member-credentials-namespace=station-member-credentials \
+    --tls-cert-file=/pki/$X-station-api.crt --tls-key-file=/pki/$X-station-api.key ${STATION_API_ARGS:-} >/dev/null
 }
 
 # load puts the agent and gateway images of IMAGES_TAG on every node of a cluster.
@@ -214,7 +224,11 @@ enable() { member "$1" label nodes --all --overwrite station.rlark.io/network="$
 ping() { local node=$1; shift; docker run --rm --network "container:$node" busybox:1.36 ping "$@"; }
 
 # wg shows a node's tunnel as the gateway sees it: wg CLUSTER NODE
-wg() { member "$1" -n station-system exec "$(member "$1" -n station-system get pods -o name --field-selector spec.nodeName="$2" -l app=station-agent-network)" -c wireguard -- /station-gateway --status; }
+wg() {
+  local pod
+  pod=$(member "$1" -n station-system get pods -o name --field-selector spec.nodeName="$2" -l app=station-agent-network)
+  member "$1" -n station-system exec "$pod" -c wireguard -- /station-gateway --status
+}
 
 up() {
   down

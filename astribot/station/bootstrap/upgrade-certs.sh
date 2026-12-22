@@ -17,7 +17,9 @@ phase_certs() {
   tunnel=$(tunnel_ip)
   install -d "$WATCH"
   admin get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' > "$WATCH/ClusterConfiguration.before.yaml"
-  lacking=$("$B/station-bootstrap" cert-sans "$WATCH/ClusterConfiguration.before.yaml" $P "${endpoint%:*}" $(echo "$client,$peer" | tr , '\n' | sed 's#^https://##; s#:[0-9]*$##') $tunnel 2>&1 > "$WATCH/ClusterConfiguration") || fail "$lacking"
+  etcd_addresses=$(echo "$client,$peer" | tr , '\n' | sed 's#^https://##; s#:[0-9]*$##')
+  lacking=$("$B/station-bootstrap" cert-sans "$WATCH/ClusterConfiguration.before.yaml" $P \
+    "${endpoint%:*}" $etcd_addresses $tunnel 2>&1 > "$WATCH/ClusterConfiguration") || fail "$lacking"
   [ -z "$lacking" ] || reissue_certs
   # A member that etcd knows at another peer address than the one it is
   # started with (the address of the day the cluster was made) is one that a
@@ -36,16 +38,37 @@ phase_certs() {
 reissue_certs() {
   echo "$lacking" | while read -r line; do stamp "$line"; done
   dir=/var/backups/rlark-kube-upgrade/certs-$(date +%Y%m%d%H%M%S)
+  keep_before_reissue
+  for crt in $(echo "$lacking" | cut -d' ' -f1); do reissue_cert "$crt"; done
+  stamp "issued anew by kubeadm $(kubeadm version -o short): $(echo "$lacking" | cut -d' ' -f1 | tr '\n' ' ')"
+  # The names go into the cluster's kubeadm configuration: kubeadm issues a
+  # certificate from it whenever it makes one anew.
+  admin create configmap kubeadm-config --from-file="ClusterConfiguration=$WATCH/ClusterConfiguration" --dry-run=client -o yaml |
+    admin replace -f - >/dev/null
+  restart_on_new_certs
+}
+
+# keep_before_reissue: /etc/kubernetes, etcd and the kubeadm configuration as they
+# are, in $dir, with the script $undo that puts the old certificates back.
+keep_before_reissue() {
   install -d -m 700 "$dir" "$dir/replaced"
   # Without kubeadm's own copies of etcd from earlier upgrades.
   (umask 077 && tar -cpf "$dir/etc-kubernetes.tar" -C / --exclude=etc/kubernetes/tmp etc/kubernetes)
-  etcdctl "$node" snapshot save /var/lib/etcd/rlark-snapshot-before-certs.db > "$dir/etcd-snapshot.log" 2>&1 || { tail -5 "$dir/etcd-snapshot.log" >&2; fail "etcd snapshot"; }
+  logged "$dir/etcd-snapshot.log" "etcd snapshot" etcdctl "$node" snapshot save /var/lib/etcd/rlark-snapshot-before-certs.db
   mv /var/lib/etcd/rlark-snapshot-before-certs.db "$dir/etcd-snapshot.db"
   cp "$WATCH/ClusterConfiguration.before.yaml" "$dir/"
   # kubeadm would take the node's name and address from the hostname and the
   # default route; they are the ones the node has in the cluster.
-  { printf 'apiVersion: %s\nkind: InitConfiguration\nlocalAPIEndpoint: {advertiseAddress: "%s", bindPort: %s}\nnodeRegistration: {name: "%s", criSocket: "unix://%s"}\n---\n' \
-      "$(sed -n 's/^apiVersion: //p' "$WATCH/ClusterConfiguration")" "${endpoint%:*}" "${endpoint##*:}" "$node" "$SOCKET"; cat "$WATCH/ClusterConfiguration"; } > "$dir/kubeadm.yaml"
+  {
+    cat <<INIT
+apiVersion: $(sed -n 's/^apiVersion: //p' "$WATCH/ClusterConfiguration")
+kind: InitConfiguration
+localAPIEndpoint: {advertiseAddress: "${endpoint%:*}", bindPort: ${endpoint##*:}}
+nodeRegistration: {name: "$node", criSocket: "unix://$SOCKET"}
+---
+INIT
+    cat "$WATCH/ClusterConfiguration"
+  } > "$dir/kubeadm.yaml"
   # Only the certificates are taken out of the archive on the way back: the
   # kubelet makes every static pod anew whose manifest is written again.
   undo=$dir/undo.sh
@@ -56,20 +79,25 @@ tar -xpf $dir/etc-kubernetes.tar -C / etc/kubernetes/pki && kill \$(port_pid ${c
 UNDO
   stamp "kept in $dir: /etc/kubernetes (etc-kubernetes.tar), etcd (etcd-snapshot.db), the cluster's kubeadm configuration (ClusterConfiguration.before.yaml)"
   stamp "to put the old certificates back, as root on this node (the kubelet starts etcd and the API server again, the API is away for about a minute; the names stay in the kubeadm configuration): sh $undo"
-  for crt in $(echo "$lacking" | cut -d' ' -f1); do
-    # kubeadm keeps a certificate it finds. etcd reads its certificate from
-    # the file for every connection: no failure may leave the node without it.
-    mv "$P/$crt" "$P/${crt%.crt}.key" "$dir/replaced/"
-    kubeadm init phase certs "$(echo "${crt%.crt}" | tr / -)" --config "$dir/kubeadm.yaml" > "$dir/kubeadm-$(basename "$crt").log" 2>&1 ||
-      { tar -xpf "$dir/etc-kubernetes.tar" -C / etc/kubernetes/pki; tail -15 "$dir/kubeadm-$(basename "$crt").log" >&2; fail "kubeadm init phase certs for $crt; the old certificates are back"; }
-  done
-  stamp "issued anew by kubeadm $(kubeadm version -o short): $(echo "$lacking" | cut -d' ' -f1 | tr '\n' ' ')"
-  # The names go into the cluster's kubeadm configuration: kubeadm issues a
-  # certificate from it whenever it makes one anew.
-  admin create configmap kubeadm-config --from-file="ClusterConfiguration=$WATCH/ClusterConfiguration" --dry-run=client -o yaml | admin replace -f - >/dev/null
-  # A static pod's container is started again by the kubelet when its
-  # process ends, at once or, one that was started not long ago, up to five
-  # minutes later; etcd first, the API server does not come up without it.
+}
+
+# reissue_cert CRT: kubeadm keeps a certificate it finds, so the old one is moved
+# away first. etcd reads its certificate from the file for every connection: no
+# failure may leave the node without it.
+reissue_cert() {
+  phase=$(echo "${1%.crt}" | tr / -) issue_log=$dir/kubeadm-$(basename "$1").log
+  mv "$P/$1" "$P/${1%.crt}.key" "$dir/replaced/"
+  if ! kubeadm init phase certs "$phase" --config "$dir/kubeadm.yaml" > "$issue_log" 2>&1; then
+    tar -xpf "$dir/etc-kubernetes.tar" -C / etc/kubernetes/pki
+    tail -15 "$issue_log" >&2
+    fail "kubeadm init phase certs for $1; the old certificates are back"
+  fi
+}
+
+# restart_on_new_certs: a static pod's container is started again by the kubelet
+# when its process ends, at once or, one that was started not long ago, up to five
+# minutes later; etcd first, the API server does not come up without it.
+restart_on_new_certs() {
   t0=$(date +%s)
   old=$(port_pid "${client##*:}"); kill "$old"
   while kill -0 "$old" 2>/dev/null; do sleep 1; done

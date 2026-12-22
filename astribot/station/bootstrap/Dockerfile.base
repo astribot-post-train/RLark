@@ -10,7 +10,7 @@
 #
 # The result is rlark/staging-artifact, install-<VERSION>.bundle.tar at its root: an environment's installer.base,
 # whose tag Dockerfile.installer takes the Kubernetes part of.
-# The parts' versions, each a release at least two weeks old when it was chosen (11-17):
+# The parts' versions, each a release at least two weeks old when it was chosen:
 #   CONTAINERD   containerd's static release (containerd, its shim, ctr); 2.x: Kubernetes 1.36 runs on no 1.x
 #   RUNC         runc's static release
 #   CNI_PLUGINS  the CNI plugins

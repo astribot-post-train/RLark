@@ -37,7 +37,10 @@ for binary in kubeadm kubelet kubectl; do install -m 755 "$KUBE_BIN/$binary" "$W
 for binary in containerd containerd-shim-runc-v2 ctr runc; do
   # A runtime linked against the build machine's C library does not start on an older machine (a kind node's
   # containerd on Ubuntu 20.04: "GLIBC_2.34 not found"); the projects' static releases start anywhere.
-  ! ldd "$CONTAINERD_BIN/$binary" 2>&1 | grep -q "=>" || { echo "$CONTAINERD_BIN/$binary is dynamically linked; take the static release (containerd-static-*.tar.gz, runc.amd64)" >&2; exit 1; }
+  if ldd "$CONTAINERD_BIN/$binary" 2>&1 | grep -q "=>"; then
+    echo "$CONTAINERD_BIN/$binary is dynamically linked; take the static release (containerd-static-*.tar.gz, runc.amd64)" >&2
+    exit 1
+  fi
   install -m 755 "$CONTAINERD_BIN/$binary" "$W/bundle/bin/"
 done
 [[ -z ${CNI_BIN:-} ]] || find "$CNI_BIN" -maxdepth 1 -type f -perm -u+x -exec install -m 755 {} "$W/bundle/cni/" \;
@@ -50,10 +53,10 @@ echo "${REF##*:}" > "$W/bundle/tag"
 # Byte for byte what registry-trust writes (v0.2.3): the CA beside hosts.toml,
 # named relative to it, so that the two fit under any runtime's config_path.
 if [[ -n ${REGISTRY_CA:-} ]]; then
-  mkdir -p "$W/bundle/certs.d/registry.rlark.internal:5443"
-  printf '%s\n' "$(cat "$REGISTRY_CA")" > "$W/bundle/certs.d/registry.rlark.internal:5443/ca.crt"
-  printf '%s\n' 'server = "https://registry.rlark.internal:5443"' '' '[host."https://registry.rlark.internal:5443"]' '  capabilities = ["pull", "resolve"]' '  ca = "ca.crt"' \
-    > "$W/bundle/certs.d/registry.rlark.internal:5443/hosts.toml"
+  certs="$W/bundle/certs.d/registry.rlark.internal:5443"
+  mkdir -p "$certs"
+  printf '%s\n' "$(cat "$REGISTRY_CA")" > "$certs/ca.crt"
+  install -m 644 "$HERE/hosts.toml" "$certs/"
 fi
 for script in "$HERE"/*.sh; do [[ ${script##*/} == build.sh ]] || install -m 755 "$script" "$W/bundle/"; done
 cat > "$W/Dockerfile" <<'DOCKERFILE'

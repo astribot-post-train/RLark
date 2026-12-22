@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"errors"
 	"io"
 	"io/fs"
 	"log"
@@ -25,27 +25,47 @@ import (
 // A script that fails fails this program, and so its Job: the failed unit stays
 // loaded (no --collect), and the next run of it clears it.
 func asUnit(unit, logFile string, settings []string, command []string, begin ...string) {
+	given := unitSettings(settings, begin)
 	arguments := []string{"--unit", unit, "--quiet", "--property=StandardOutput=file:" + logFile, "--property=StandardError=inherit"}
-	chosen, order := map[string]string{}, []string{}
-	for _, setting := range settings {
-		name := strings.SplitN(setting, "=", 2)[0]
-		if slices.ContainsFunc(begin, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
-			if _, seen := chosen[name]; !seen {
-				order = append(order, name)
-			}
-			chosen[name] = setting
-		}
-	}
-	for _, name := range order {
-		arguments = append(arguments, "--setenv="+chosen[name])
+	names := []string{}
+	for _, setting := range given {
+		arguments = append(arguments, "--setenv="+setting)
+		names = append(names, settingName(setting))
 	}
 	_ = os.Remove(logFile)
 	_ = exec.Command("systemctl", "reset-failed", unit).Run()
 	arguments = append(append(arguments, "/bin/sh"), command...)
 	if output, err := exec.Command("systemd-run", arguments...).CombinedOutput(); err != nil {
-		log.Fatalf("start %s (settings %s): %v: %s", unit, strings.Join(order, " "), err, output)
+		log.Fatalf("start %s (settings %s): %v: %s", unit, strings.Join(names, " "), err, output)
 	}
 	log.Printf("running as %s.service; its log is %s", unit, logFile)
+	followUnit(unit, logFile)
+}
+
+func settingName(setting string) string {
+	name, _, _ := strings.Cut(setting, "=")
+	return name
+}
+
+// unitSettings are the settings whose names begin as listed, each name once with its last value.
+func unitSettings(settings, begin []string) []string {
+	given := []string{}
+	for _, setting := range settings {
+		name := settingName(setting)
+		if !slices.ContainsFunc(begin, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+			continue
+		}
+		if at := slices.IndexFunc(given, func(other string) bool { return settingName(other) == name }); at >= 0 {
+			given[at] = setting
+		} else {
+			given = append(given, setting)
+		}
+	}
+	return given
+}
+
+// followUnit shows the unit's log until the unit has ended, and fails if it failed.
+func followUnit(unit, logFile string) {
 	for shown := 0; ; time.Sleep(time.Second) {
 		// Asked before the log is read: the last lines are there once it has ended.
 		state, _ := exec.Command("systemctl", "is-active", unit).Output()
@@ -71,32 +91,32 @@ func copyTree(from, to string) error {
 		if entry.IsDir() {
 			return os.MkdirAll(target, 0755)
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		source, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer source.Close()
-		temporary := target + ".new"
-		destination, err := os.OpenFile(temporary, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-		if err != nil {
-			return err
-		}
-		if _, err := io.Copy(destination, source); err != nil {
-			destination.Close()
-			return err
-		}
-		if err := destination.Close(); err != nil {
-			return err
-		}
-		if err := os.Rename(temporary, target); err != nil {
-			return fmt.Errorf("replace %s: %w", target, err)
-		}
-		return nil
+		return replaceFile(path, target)
 	})
+}
+
+// replaceFile puts a copy of the file from in the place of to by a rename: the
+// file there may be running (the snapshot service of a control plane that was
+// handed over).
+func replaceFile(from, to string) error {
+	source, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	info, err := source.Stat()
+	if err != nil {
+		return err
+	}
+	copied, err := os.OpenFile(to+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(copied, source)
+	if err := errors.Join(err, copied.Close()); err != nil {
+		return err
+	}
+	return os.Rename(to+".new", to)
 }
 
 // onHost is the other use of the image: a script of the bundle that needs
@@ -126,16 +146,7 @@ func enterHost() {
 		if err := copyTree("/bundle", hostRoot+stage); err != nil {
 			log.Fatalf("copy the bundle: %v", err)
 		}
-		self, err := os.ReadFile("/station-bootstrap")
-		if err != nil {
-			log.Fatal(err)
-		}
-		// In its place by a rename: the file may be running (the snapshot service
-		// of a control plane that was handed over).
-		if err := os.WriteFile(hostRoot+stage+"/station-bootstrap.new", self, 0755); err != nil {
-			log.Fatal(err)
-		}
-		if err := os.Rename(hostRoot+stage+"/station-bootstrap.new", hostRoot+stage+"/station-bootstrap"); err != nil {
+		if err := replaceFile("/station-bootstrap", hostRoot+stage+"/station-bootstrap"); err != nil {
 			log.Fatal(err)
 		}
 	}
