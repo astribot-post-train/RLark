@@ -26,8 +26,8 @@ const mockRejoinOps = new Map(storedMockRejoinOps().map((op) => [op.name, op]));
 
 // The phase and stage a simulated rejoin has reached after so many milliseconds.
 const mockRejoinTimeline: [number, "Pending" | "Running" | "Succeeded" | "Failed", string][] = [
-  [5500, "Succeeded", "VerifyAddons"],
-  [3500, "Running", "Install"],
+  [5500, "Succeeded", "VerifyRLark"],
+  [3500, "Running", "VerifyNode"],
   [1500, "Running", "Preflight"],
   [0, "Pending", ""],
 ];
