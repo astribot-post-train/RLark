@@ -162,6 +162,9 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	hub := documentHolder("NetworkEnrollment", "robots", "cp", "Enrolled", node.public(), `{"interface":"st-wg0","discovery":{"ranges":["10.0.0.0/24"],"includeUnclassified":false}}`)
 	_ = unstructured.SetNestedField(hub.Object, "Hub", "status", "role")
 	_ = unstructured.SetNestedField(hub.Object, "office", "status", "site")
+	_ = unstructured.SetNestedField(hub.Object, node.public(), "spec", "publicKey")
+	_ = unstructured.SetNestedField(hub.Object, "n", "spec", "nodeUID")
+	hub.SetGeneration(3)
 	secret := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]interface{}{"namespace": "default", "name": "station-relay-token-office"}, "data": map[string]interface{}{"token": base64.StdEncoding.EncodeToString([]byte(token))}}}
 	api, client := testNetworkDocuments(t, &now, hub, secret)
 	status, challenge := node.ask(api, "", "")
@@ -189,6 +192,13 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	}
 	if answer.ConfigHash != documentHash(t, answer.Config) {
 		t.Fatal("token-enriched config hash is stale")
+	}
+
+	// The Hub's agent stores its answer in the same file: it is the same document.
+	enroller := &KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"robots": "robots"}}
+	enrolled, err := enroller.Enroll(context.Background(), Evidence{ClusterID: "robots", NodeName: "cp", NodeUID: "n"}, NetworkEnrollmentRequest{PublicKey: node.public()})
+	if err != nil || !bytes.Equal(enrolled.Config, answer.Config) || enrolled.ConfigHash != answer.ConfigHash {
+		t.Fatalf("the agent's document: %+v, %v", enrolled, err)
 	}
 }
 

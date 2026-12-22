@@ -95,7 +95,7 @@ var ErrNodeNotRecorded = errors.New("the node record is not of this Node")
 
 // KubernetesNetworkEnroller writes the node's key and addresses into its
 // NetworkEnrollment and returns the status station-controller wrote for
-// exactly that request. Whose the record is, is not its to change.
+// exactly that request, a Hub's document with its site's relay token. Whose the record is, is not its to change.
 type KubernetesNetworkEnroller struct {
 	Client     dynamic.Interface
 	Namespaces ObservationNamespaceResolver
@@ -137,7 +137,11 @@ func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidenc
 	case v1alpha1.NetworkEnrollmentEnrolled:
 		answer.State = "enrolled"
 		if status.Config != "" {
-			answer.Config, answer.ConfigHash = json.RawMessage(status.Config), status.ConfigHash
+			config, hash, err := withGatewayRelayToken(ctx, s.Client, current, status.Config, status.ConfigHash)
+			if err != nil {
+				return NetworkEnrollmentAnswer{}, err
+			}
+			answer.Config, answer.ConfigHash = json.RawMessage(config), hash
 		}
 	case v1alpha1.NetworkEnrollmentRejected:
 		answer.State = "rejected"

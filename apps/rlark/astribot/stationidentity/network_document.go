@@ -235,12 +235,14 @@ func (d *NetworkDocuments) document(ctx context.Context, key string) (config, ha
 	if config == "" {
 		return config, hash, nil
 	}
-	return d.withGatewayRelayToken(ctx, holder, config, hash)
+	return withGatewayRelayToken(ctx, d.Client, holder, config, hash)
 }
 
 // withGatewayRelayToken keeps the token outside Kubernetes status. Only an
-// enrolled Hub proving possession of its WireGuard key receives the token.
-func (d *NetworkDocuments) withGatewayRelayToken(ctx context.Context, holder *unstructured.Unstructured, config, hash string) (string, string, error) {
+// enrolled Hub receives it, for its WireGuard key or its agent's Pod token.
+// Both answers go through here: agent and gateway store them in one file, and
+// two different documents would replace each other there.
+func withGatewayRelayToken(ctx context.Context, client dynamic.Interface, holder *unstructured.Unstructured, config, hash string) (string, string, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(config), &payload); err != nil {
 		return "", "", errors.New("stored network document is not an object")
@@ -253,7 +255,7 @@ func (d *NetworkDocuments) withGatewayRelayToken(ctx context.Context, holder *un
 	site := nestedString(holder, "status", "site")
 	if holder.GetKind() == "NetworkEnrollment" && nestedString(holder, "status", "role") == "Hub" && site != "" {
 		secrets := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-		secret, err := d.Client.Resource(secrets).Namespace("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
+		secret, err := client.Resource(secrets).Namespace("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
 		if err == nil {
 			if token, err := base64.StdEncoding.DecodeString(nestedString(secret, "data", "token")); err == nil && len(token) > 0 {
 				discovery["relayToken"], _ = json.Marshal(string(token))
