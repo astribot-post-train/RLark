@@ -2,7 +2,8 @@ import { useRef, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { iamRoleText, iamText as text, type IAMMessage } from "./i18n";
 import type { AuditEvent, IAMRole, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabel, initials, useFocusTrap } from "./parts";
+import { dateLabel, eventLabel, initials, useModalKeyboard } from "./parts";
+import { trapFocus } from "../components/dialogKeyboard";
 import { userActions, type UserAction } from "./IAMUsers";
 
 export type DialogKind = "create" | UserAction;
@@ -106,11 +107,11 @@ export function IAMDrawer({ zh, drawerUser, drawerEvent, sessions, currentUserId
 }) {
   const drawerRef = useRef<HTMLDivElement>(null);
   // Under a dialog the drawer leaves the keyboard to it, so one Escape closes only the dialog.
-  useFocusTrap(drawerRef, covered ? null : drawerUser ? `user:${drawerUser.id}` : drawerEvent ? `event:${drawerEvent.id}` : null, onClose);
+  useModalKeyboard(drawerRef, covered ? null : drawerUser ? `user:${drawerUser.id}` : drawerEvent ? `event:${drawerEvent.id}` : null, onClose);
   if (!drawerUser && !drawerEvent) return null;
   return (
     <div className="iam-drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <aside className="iam-drawer" ref={drawerRef} role="dialog" aria-modal="true" aria-labelledby="iam-drawer-title">
+      <aside className="iam-drawer" ref={drawerRef} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="iam-drawer-title">
         <div className="iam-drawer-head">
           <div>
             <span className="iam-eyebrow">{text(zh, drawerUser ? "accountInfo" : "eventDetails")}</span>
@@ -171,7 +172,7 @@ export function IAMDialog({
   onSaveUser: (event: FormEvent<HTMLFormElement>) => void; onConfirmAction: () => void; onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(dialogRef, dialog, onClose);
+  useModalKeyboard(dialogRef, dialog, onClose);
   if (!dialog || (dialog.kind !== "create" && !targetUser)) return null;
   const editing = dialog.kind === "edit";
   const isForm = dialog.kind === "create" || editing;
@@ -183,7 +184,7 @@ export function IAMDialog({
   const cancel = <button type="button" onClick={onClose}>{text(zh, "cancel")}</button>;
   return (
     <div className="iam-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="iam-modal" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="iam-dialog-title">
+      <div className="iam-modal" ref={dialogRef} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="iam-dialog-title">
         <div className="iam-modal-heading">
           <h2 id="iam-dialog-title">{text(zh, dialogLabels[dialog.kind])}</h2>
           <button type="button" className="iam-icon-button" aria-label={text(zh, "close")} onClick={onClose}><X size={18} /></button>
